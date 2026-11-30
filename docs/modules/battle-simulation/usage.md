@@ -282,6 +282,30 @@ An attacker that ceases to be a selectable living enemy before execution
 causes the counter to be dropped. Receiver bindings are local to the event
 and unavailable inside separately dispatched events such as `hit`.
 
+#### Death rattle actions
+
+Use a `death_rattle` trigger on the defeated unit and add
+`{"type":"request_death_rattle","action":"photo"}` to its effects. The named
+action must uniquely identify a `follow_up` on that unit with zero skill-point
+and energy costs and gains. Use `ability_target` in the queued action for the
+actual living regular opponent that dealt the lethal damage. Each matching
+unit instance has its own listener uses. Immediate revivals continue to
+dispatch `death` and skip `death_rattle`.
+
+The session completes the causing action or the current turn-opening or
+cycle-closing effects, then runs the queued death rattle actions in order
+at the same AV. They execute before enemy refill, wave changes and the
+elimination check, and count toward the complete action limit. If the source
+is no longer an eligible opponent when a request is queued or executed, the
+session skips that request. Cancellation and the action limit can end the
+session before the next queued action, with an incomplete result. Diagnostics
+use `death_rattle_queued`, `death_rattle_start` and
+`death_rattle_target_invalid` to locate these transitions.
+
+Use the reporter fixture's fixed photo grade when comparing a recorded
+selection. The game-specific grade, team resource, and alternate target
+selection need their own data and rules.
+
 #### Hit classification aliases
 
 Use `with_attack_type_alias` with `original`, `regarded_as`, and `effects`

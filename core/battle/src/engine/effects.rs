@@ -585,10 +585,15 @@ impl State<'_> {
             Effect::RequestCounter {
                 action: ref requested_action,
             } => {
-                let (_, attacker) = self
-                    .incoming_attack
-                    .filter(|&(recipient, _)| recipient == actor)
-                    .ok_or("request_counter requires the recipient's after_being_attacked event")?;
+                let attacker = match self.reaction {
+                    Some(Reaction::Received { recipient, source }) if recipient == actor => source,
+                    _ => {
+                        return Err(
+                            "request_counter requires the recipient's after_being_attacked event"
+                                .into(),
+                        )
+                    }
+                };
                 let selected = self.units[actor]
                     .spec
                     .actions
@@ -610,6 +615,19 @@ impl State<'_> {
                     })?;
                 }
             }
+            Effect::RequestDeathRattle {
+                action: ref requested_action,
+            } => match self.reaction {
+                Some(Reaction::DeathRattle { recipient, source }) if recipient == actor => {
+                    self.enqueue_death_rattle(actor, source, requested_action)?;
+                }
+                _ => {
+                    return Err(
+                        "request_death_rattle requires the deceased unit's death_rattle event"
+                            .into(),
+                    )
+                }
+            },
         }
         Ok(())
     }
@@ -688,7 +706,7 @@ impl State<'_> {
                 if self.apply_damage("break_damage", actor, recipient, action, amount, false) {
                     // A break triggered by a hit does not inherit that hit's category.
                     let prior_event_attack_type = self.event_attack_type.take();
-                    let result = self.resolve_death(recipient, action);
+                    let result = self.resolve_death(recipient, actor, action);
                     self.event_attack_type = prior_event_attack_type;
                     result?;
                 }

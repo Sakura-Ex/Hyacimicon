@@ -115,14 +115,27 @@ pub(super) struct Pending {
     /// A recipient reaction dedupes its own action while still queued.
     pub(super) is_counter: bool,
 }
+
+/// A free action that retains the defeated runtime owner and lethal source.
+pub(super) struct PendingDeathRattle {
+    pub(super) owner: usize,
+    pub(super) action: usize,
+    pub(super) source: usize,
+}
+
+/// Runtime participants of the current instance-owned reaction.
+pub(super) enum Reaction {
+    Received { recipient: usize, source: usize },
+    DeathRattle { recipient: usize, source: usize },
+}
 /// 一条监听规则在本场的剩余次数与寿命。
 pub(super) struct Hook {
     /// 原始定义的本场副本。
     pub(super) spec: Trigger,
     /// Shared clock for legacy listeners and initial clock for each recipient.
     pub(super) clock: HookClock,
-    /// Receiver-related hooks keep separate lifetimes and uses for each runtime owner.
-    pub(super) receiver_clocks: Option<std::collections::BTreeMap<usize, HookClock>>,
+    /// Instance-owned reactions have separate lifetimes and uses for each owner.
+    pub(super) instance_clocks: Option<std::collections::BTreeMap<usize, HookClock>>,
 }
 
 #[derive(Clone, Copy)]
@@ -146,7 +159,7 @@ impl HookClock {
 
 impl Hook {
     pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
-        match &mut self.receiver_clocks {
+        match &mut self.instance_clocks {
             Some(clocks) => clocks.entry(owner).or_insert(self.clock),
             None => &mut self.clock,
         }
@@ -164,6 +177,8 @@ pub(super) struct State<'a> {
     pub(super) timeline: Timeline,
     /// 按登记顺序排队的后续动作。
     pub(super) pending: std::collections::VecDeque<Pending>,
+    /// Permanent-death actions settle before refill and terminal checks.
+    pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
     /// 独立开场事件在执行者表中的索引。
     opening_event_actor: Option<usize>,
     /// 正在进行的普通 Turn 执行者。
@@ -192,8 +207,8 @@ pub(super) struct State<'a> {
     pub(super) attack_segment_targets: Option<Vec<usize>>,
     /// Original recipients of the attack whose finish listeners are running.
     pub(super) finished_attack_targets: Option<Vec<usize>>,
-    /// Runtime recipient and attacker for the current receiver event only.
-    pub(super) incoming_attack: Option<(usize, usize)>,
+    /// Runtime participants for the current reaction event only.
+    pub(super) reaction: Option<Reaction>,
     /// 已执行的完整 Action 数。
     pub(super) actions: u32,
     /// 当前敌方波次的内部索引。
@@ -231,6 +246,8 @@ pub(super) struct State<'a> {
     pub(super) attack_type_aliases: Vec<(usize, AttackType, AttackType)>,
     /// Whether the assembled rules use the natural turn's opening-phase end.
     pub(super) has_normal_turn_start_end: bool,
+    /// Whether assembled rules subscribe to the permanent-death event.
+    pub(super) has_death_rattle: bool,
     /// 能力与任务模板临时变量帧栈。
     pub(super) dynamic_scopes: crate::dynamic_scope::ScopeFrames,
 }
@@ -339,28 +356,18 @@ impl<'a> State<'a> {
                 .take(initial_count)
                 .map(|u| CombatUnit::new(u, false, &s.mechanics)),
         );
-        let phase_end = BattleEvent::NormalTurnStartEnd;
-        let has_normal_turn_start_end =
-            s.mechanics.modifier_definitions.values().any(|definition| {
-                definition
-                    .lifetime
-                    .as_ref()
-                    .is_some_and(|life| life.event == phase_end)
-            }) || s
-                .mechanics
+        let observes = |event| {
+            s.mechanics
                 .triggers
                 .iter()
-                .any(|trigger| trigger.event == phase_end || trigger.expires_on == Some(phase_end));
-        let receive = BattleEvent::AfterBeingAttacked;
-        let track_recipients = s
-            .mechanics
-            .triggers
-            .iter()
-            .any(|trigger| trigger.event == receive || trigger.expires_on == Some(receive))
-            || s.mechanics
-                .modifier_definitions
-                .values()
-                .any(crate::modifiers::ModifierDefinition::has_receiver_lifetime);
+                .any(|trigger| trigger.event == event || trigger.expires_on == Some(event))
+                || s.mechanics.modifier_definitions.values().any(|definition| {
+                    definition
+                        .lifetime
+                        .as_ref()
+                        .is_some_and(|life| life.event == event)
+                })
+        };
         Ok(Self {
             input,
             #[cfg(feature = "diagnostics")]
@@ -368,6 +375,7 @@ impl<'a> State<'a> {
             units,
             timeline,
             pending: Default::default(),
+            death_rattles: Default::default(),
             turn: None,
             hooks: s
                 .mechanics
@@ -379,8 +387,9 @@ impl<'a> State<'a> {
                         remaining: (t.uses != 0).then_some(t.uses),
                         duration: t.duration,
                     },
-                    receiver_clocks: (t.event == receive || t.expires_on == Some(receive))
-                        .then(std::collections::BTreeMap::new),
+                    instance_clocks: (t.event.is_recipient_reaction()
+                        || t.expires_on.is_some_and(BattleEvent::is_recipient_reaction))
+                    .then(std::collections::BTreeMap::new),
                 })
                 .collect(),
             event_depth: 0,
@@ -393,9 +402,9 @@ impl<'a> State<'a> {
             context_target: None,
             attack_owner: None,
             attack_targets: vec![],
-            attack_segment_targets: track_recipients.then(Vec::new),
+            attack_segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),
             finished_attack_targets: None,
-            incoming_attack: None,
+            reaction: None,
             actions: 0,
             wave: 0,
             queue_next: initial_count,
@@ -418,7 +427,8 @@ impl<'a> State<'a> {
             damage_attack_type: None,
             event_attack_type: None,
             attack_type_aliases: Vec::new(),
-            has_normal_turn_start_end,
+            has_normal_turn_start_end: observes(BattleEvent::NormalTurnStartEnd),
+            has_death_rattle: observes(BattleEvent::DeathRattle),
             dynamic_scopes: Default::default(),
         })
     }

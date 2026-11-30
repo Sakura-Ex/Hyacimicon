@@ -34,11 +34,17 @@ pub enum BattleEvent {
     Break,
     /// 本次命中造成死亡后分派。
     Death,
+    /// The actual recipient of lethal damage died after resolving revival.
+    DeathRattle,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }
 
 impl BattleEvent {
+    pub(crate) fn is_recipient_reaction(self) -> bool {
+        matches!(self, Self::AfterBeingAttacked | Self::DeathRattle)
+    }
+
     /// Global events have no unit subject and tick every present owner's lifetime.
     pub fn is_global(self) -> bool {
         matches!(self, Self::BattleStart | Self::WaveStart | Self::CycleEnd)

@@ -269,6 +269,11 @@ pub enum Effect {
         /// ID of the recipient's follow-up action with a bound primary hit.
         action: String,
     },
+    /// Queue a free action from this unit's permanent-death reaction.
+    RequestDeathRattle {
+        /// ID of the deceased unit's free follow-up.
+        action: String,
+    },
     /// 立即调整当前剩余行动距离。
     Advance {
         /// 以标准行动距离为基数的提前比例，负值表示延后。

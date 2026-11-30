@@ -69,14 +69,27 @@ impl State<'_> {
             None,
             None,
         );
+        self.dispatch_reaction(
+            BattleEvent::AfterBeingAttacked,
+            recipient,
+            action,
+            Reaction::Received {
+                recipient,
+                source: attacker,
+            },
+        )
+    }
+
+    fn dispatch_reaction(
+        &mut self,
+        event: BattleEvent,
+        recipient: usize,
+        action: &str,
+        reaction: Reaction,
+    ) -> Result<(), String> {
         let previous_bound = self.bound_target.take();
         let previous_target = self.context_target.take();
-        let result = self.dispatch_event(
-            BattleEvent::AfterBeingAttacked,
-            Some(recipient),
-            Some(action),
-            Some((recipient, attacker)),
-        );
+        let result = self.dispatch_event(event, Some(recipient), Some(action), Some(reaction));
         self.bound_target = previous_bound;
         self.context_target = previous_target;
         result
@@ -87,15 +100,15 @@ impl State<'_> {
         event: BattleEvent,
         subject: Option<usize>,
         action: Option<&str>,
-        incoming_attack: Option<(usize, usize)>,
+        reaction: Option<Reaction>,
     ) -> Result<(), String> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
         self.event_depth += 1;
-        let previous = std::mem::replace(&mut self.incoming_attack, incoming_attack);
+        let previous = std::mem::replace(&mut self.reaction, reaction);
         let result = self.run_listeners(event, subject, action);
-        self.incoming_attack = previous;
+        self.reaction = previous;
         self.event_depth -= 1;
         result
     }
@@ -107,7 +120,7 @@ impl State<'_> {
         action: Option<&str>,
     ) -> Result<(), String> {
         let subject_id = subject.map(|i| self.units[i].spec.id.clone());
-        let receiver_event = event == BattleEvent::AfterBeingAttacked;
+        let recipient_event = event.is_recipient_reaction();
         let global = event.is_global();
         #[cfg(feature = "diagnostics")]
         let weakness_before: Vec<_> = if self.input.mechanics.modifier_weaknesses.is_empty() {
@@ -124,10 +137,7 @@ impl State<'_> {
             if !unit.present() {
                 continue;
             }
-            let owner_is_subject = if matches!(
-                event,
-                BattleEvent::NormalTurnStartEnd | BattleEvent::AfterBeingAttacked
-            ) {
+            let owner_is_subject = if recipient_event || event == BattleEvent::NormalTurnStartEnd {
                 subject == Some(owner)
             } else {
                 subject_id.as_deref() == Some(&unit.spec.id)
@@ -161,7 +171,7 @@ impl State<'_> {
             if t.clock.remaining == Some(0) || t.spec.expires_on != Some(event) {
                 continue;
             }
-            if t.receiver_clocks.is_some() {
+            if t.instance_clocks.is_some() {
                 for (owner, unit) in self.units.iter().enumerate() {
                     if (global || subject == Some(owner))
                         && unit.spec.id == t.spec.owner
@@ -188,14 +198,14 @@ impl State<'_> {
             {
                 continue;
             }
-            let owners: Vec<usize> = if receiver_event {
+            let owners: Vec<usize> = if recipient_event {
                 // A duplicate ID in another slot or wave cannot take this callback.
                 subject
                     .filter(|_| subject_id.as_deref() == Some(&t.spec.owner))
                     .into_iter()
                     .collect()
             } else {
-                let limit = if t.receiver_clocks.is_some() {
+                let limit = if t.instance_clocks.is_some() {
                     usize::MAX
                 } else {
                     1
@@ -208,9 +218,10 @@ impl State<'_> {
                     .collect()
             };
             for owner in owners {
-                // Only the owner's own death can invoke its listener while dead.
+                // The owner's own death can invoke its listener while dead.
                 if !self.units[owner].alive()
-                    && !(event == BattleEvent::Death && subject == Some(owner))
+                    && !(matches!(event, BattleEvent::Death | BattleEvent::DeathRattle)
+                        && subject == Some(owner))
                 {
                     continue;
                 }
@@ -265,7 +276,12 @@ impl State<'_> {
     }
 
     /// 分派死亡事件并处理护盾清除、即时复活和当前轮罚时。
-    pub(super) fn resolve_death(&mut self, target: usize, action: &str) -> Result<(), String> {
+    pub(super) fn resolve_death(
+        &mut self,
+        target: usize,
+        source: usize,
+        action: &str,
+    ) -> Result<(), String> {
         trace!(
             self,
             "death",
@@ -313,6 +329,21 @@ impl State<'_> {
         }
         if self.units[target].ally && !self.units[target].alive() {
             self.dismiss_summons(target);
+        }
+        if self.has_death_rattle
+            && !self.units[target].alive()
+            && self.units[target].summon.is_none()
+            && !self.is_opening_event(target)
+        {
+            self.dispatch_reaction(
+                BattleEvent::DeathRattle,
+                target,
+                action,
+                Reaction::DeathRattle {
+                    recipient: target,
+                    source,
+                },
+            )?;
         }
         Ok(())
     }

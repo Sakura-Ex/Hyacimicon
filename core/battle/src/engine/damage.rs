@@ -236,7 +236,7 @@ impl State<'_> {
             .dispatch(BattleEvent::Hit, Some(actor), Some(action))
             .and_then(|()| {
                 if died {
-                    self.resolve_death(victim, action)?;
+                    self.resolve_death(victim, actor, action)?;
                 }
                 Ok(())
             });

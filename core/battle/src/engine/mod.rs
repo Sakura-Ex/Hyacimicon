@@ -35,7 +35,7 @@ use effects::finite;
 #[cfg(feature = "diagnostics")]
 pub(crate) use recorded_rng::RecordedDraw;
 use rng::{stream, uniform};
-use state::{Pending, State};
+use state::{Pending, PendingDeathRattle, Reaction, State};
 
 pub use session::{BattleSession, BattleStep};
 

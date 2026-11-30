@@ -16,6 +16,8 @@ enum Phase {
     Boundary,
     /// 插入选择提交后恢复排队请求或普通行动。
     AfterInsert,
+    /// A completed inserted action queued death rattles before its turn can end.
+    EndInsertedTurn(usize),
     /// 等待外部策略提交的决策。
     Awaiting(Decision),
     /// 已经完成的战斗结果。
@@ -188,7 +190,7 @@ impl<'input> BattleSession<'input> {
             Phase::Awaiting(decision) => Ok(BattleStep::Decision(decision)),
             Phase::Finished(result) => Ok(BattleStep::Finished(result)),
             Phase::Failed(error) => Err(error.clone()),
-            Phase::Boundary | Phase::AfterInsert => {
+            Phase::Boundary | Phase::AfterInsert | Phase::EndInsertedTurn(_) => {
                 unreachable!("advance_inner returns only at a decision or result")
             }
         }
@@ -324,20 +326,29 @@ impl<'input> BattleSession<'input> {
         } else if let Some(op) = choice {
             self.state.act(op.actor, op.action, false, primary_enemy)?;
             if point == DecisionPoint::ExtraTurn {
-                self.state
-                    .dispatch(BattleEvent::TurnEnd, Some(op.actor), None)?;
-                trace!(
-                    self.state,
-                    "extra_turn_end",
-                    op.actor,
-                    None,
-                    None,
-                    None,
-                    None
-                );
+                self.finish_or_defer_inserted_turn(op.actor)?;
+            } else {
+                self.phase = Phase::Boundary;
             }
-            self.phase = Phase::Boundary;
         }
+        Ok(())
+    }
+
+    /// Finish an inserted turn immediately unless its action queued death rattles.
+    fn finish_or_defer_inserted_turn(&mut self, actor: usize) -> Result<(), String> {
+        if self.state.death_rattles.is_empty() {
+            self.end_inserted_turn(actor)?;
+        } else {
+            self.phase = Phase::EndInsertedTurn(actor);
+        }
+        Ok(())
+    }
+
+    fn end_inserted_turn(&mut self, actor: usize) -> Result<(), String> {
+        self.state
+            .dispatch(BattleEvent::TurnEnd, Some(actor), None)?;
+        trace!(self.state, "extra_turn_end", actor, None, None, None, None);
+        self.phase = Phase::Boundary;
         Ok(())
     }
 
@@ -392,6 +403,78 @@ impl<'input> BattleSession<'input> {
         }
     }
 
+    /// Complete queued death reactions before other actions, refill or elimination.
+    fn drain_death_rattles(&mut self, cancel: &mut impl FnMut() -> bool) -> Result<bool, String> {
+        while let Some(request) = self.state.death_rattles.pop_front() {
+            let PendingDeathRattle {
+                owner,
+                action,
+                source,
+            } = request;
+            #[cfg(feature = "diagnostics")]
+            let action_id = self.state.units[owner].spec.actions[action].id.clone();
+            if !self.state.is_primary_enemy(owner, source) {
+                trace!(
+                    self.state,
+                    "death_rattle_target_invalid",
+                    owner,
+                    Some(source),
+                    Some(&action_id),
+                    None,
+                    None
+                );
+                continue;
+            }
+            if self.stop_before_action(cancel) {
+                return Ok(true);
+            }
+            trace!(
+                self.state,
+                "death_rattle_start",
+                owner,
+                Some(source),
+                Some(&action_id),
+                None,
+                None
+            );
+            // Registration verifies that this action has no costs or gains.
+            self.state.act(owner, action, true, Some(source))?;
+        }
+        Ok(false)
+    }
+
+    /// Check the shared safety stops before entering another complete action.
+    fn stop_before_action(&mut self, cancel: &mut impl FnMut() -> bool) -> bool {
+        if cancel() {
+            self.conclude(Outcome::Incomplete, Termination::Cancelled);
+        } else if self.state.actions >= self.state.input.max_actions {
+            self.conclude(Outcome::Incomplete, Termination::ActionLimit);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Finish the actions and refill before an already-entered turn proceeds.
+    fn settle_turn_opening_death_rattles(
+        &mut self,
+        actor: usize,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<bool, String> {
+        if self.drain_death_rattles(cancel)? || self.settle_elimination() {
+            return Ok(true);
+        }
+        // A defeated turn owner cannot take another action. Leave its ordinary
+        // turn and cycle bookkeeping to the usual boundary, even at zero AV.
+        if self.state.units[actor].alive() && self.state.enemies_present() {
+            if self.stop_before_action(cancel) {
+                return Ok(true);
+            }
+            self.state.refill_queue()?;
+        }
+        Ok(false)
+    }
+
     /// 分派普通回合结束事件并重置距离、应用下次提前。
     fn end_normal_turn(&mut self, actor: usize) -> Result<(), String> {
         self.state
@@ -421,8 +504,14 @@ impl<'input> BattleSession<'input> {
     fn advance_inner(&mut self, cancel: &mut impl FnMut() -> bool) -> Result<(), String> {
         let input = self.state.input;
         loop {
+            if let Phase::EndInsertedTurn(actor) = self.phase {
+                if self.drain_death_rattles(cancel)? || self.settle_elimination() {
+                    return Ok(());
+                }
+                self.end_inserted_turn(actor)?;
+            }
             if matches!(self.phase, Phase::Boundary) {
-                if self.settle_elimination() {
+                if self.drain_death_rattles(cancel)? || self.settle_elimination() {
                     return Ok(());
                 }
                 if !self.state.enemies_present() {
@@ -477,17 +566,17 @@ impl<'input> BattleSession<'input> {
                         None,
                     );
                     self.state.dispatch(BattleEvent::CycleEnd, None, None)?;
+                    if !self.state.death_rattles.is_empty()
+                        && (self.drain_death_rattles(cancel)? || self.settle_elimination())
+                    {
+                        return Ok(());
+                    }
                     if !self.state.timeline.next_cycle()? {
                         self.state.exhausted = true;
                     }
                     continue;
                 }
-                if cancel() {
-                    self.conclude(Outcome::Incomplete, Termination::Cancelled);
-                    return Ok(());
-                }
-                if self.state.actions >= input.max_actions {
-                    self.conclude(Outcome::Incomplete, Termination::ActionLimit);
+                if self.stop_before_action(cancel) {
                     return Ok(());
                 }
                 self.state.refill_queue()?;
@@ -516,6 +605,14 @@ impl<'input> BattleSession<'input> {
                     );
                     self.state
                         .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
+                    if !self.state.death_rattles.is_empty() {
+                        if self.settle_turn_opening_death_rattles(actor, cancel)? {
+                            return Ok(());
+                        }
+                        if !self.state.enemies_present() {
+                            continue;
+                        }
+                    }
                     if !self.state.units[actor].alive() {
                         continue;
                     }
@@ -559,6 +656,14 @@ impl<'input> BattleSession<'input> {
                     );
                     self.state
                         .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
+                    if !self.state.death_rattles.is_empty() {
+                        if self.settle_turn_opening_death_rattles(actor, cancel)? {
+                            return Ok(());
+                        }
+                        if !self.state.enemies_present() {
+                            continue;
+                        }
+                    }
                     if !self.state.units[actor].alive() {
                         continue;
                     }
@@ -586,9 +691,7 @@ impl<'input> BattleSession<'input> {
                     )?;
                 }
                 if request.kind != RequestKind::FollowUp {
-                    self.state
-                        .dispatch(BattleEvent::TurnEnd, Some(actor), None)?;
-                    trace!(self.state, "extra_turn_end", actor, None, None, None, None);
+                    self.finish_or_defer_inserted_turn(actor)?;
                 }
                 continue;
             }
@@ -650,12 +753,19 @@ impl<'input> BattleSession<'input> {
                 self.state.tick_burns(actor)?;
                 self.state
                     .dispatch(BattleEvent::NormalTurnStartEnd, Some(actor), None)?;
-                if self.settle_elimination() {
+            }
+            let has_death_rattles = !self.state.death_rattles.is_empty();
+            if has_death_rattles {
+                if self.settle_turn_opening_death_rattles(actor, cancel)? {
                     return Ok(());
                 }
-                if !self.state.enemies_present() {
-                    continue;
-                }
+            } else if self.state.has_normal_turn_start_end && self.settle_elimination() {
+                return Ok(());
+            }
+            if (self.state.has_normal_turn_start_end || has_death_rattles)
+                && !self.state.enemies_present()
+            {
+                continue;
             }
             if self.state.units[actor].summon.is_some() {
                 if self.state.units[actor].alive() {

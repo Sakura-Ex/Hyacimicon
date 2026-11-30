@@ -33,7 +33,7 @@ impl State<'_> {
         {
             return Ok(());
         }
-        if self.pending.len() >= 10000 {
+        if self.pending.len() + self.death_rattles.len() >= 10000 {
             return Err("pending action limit exceeded".into());
         }
         trace!(
@@ -46,6 +46,76 @@ impl State<'_> {
             None,
         );
         self.pending.push_back(request);
+        Ok(())
+    }
+
+    /// Register a resource-free reaction for a permanently defeated unit.
+    pub(super) fn enqueue_death_rattle(
+        &mut self,
+        owner: usize,
+        source: usize,
+        requested_action: &str,
+    ) -> Result<(), String> {
+        let mut matches = self.units[owner]
+            .spec
+            .actions
+            .iter()
+            .enumerate()
+            .filter(|(_, action)| action.id == requested_action);
+        let (action, skill) = matches
+            .next()
+            .ok_or_else(|| format!("unknown death rattle follow-up {requested_action:?}"))?;
+        if matches.next().is_some() {
+            return Err(format!(
+                "ambiguous death rattle action {requested_action:?}"
+            ));
+        }
+        if skill.kind != ActionKind::FollowUp
+            || skill.sp_cost != 0
+            || skill.sp_gain != 0
+            || skill.energy_cost != 0.0
+            || skill.energy_gain != 0.0
+        {
+            return Err(format!(
+                "death rattle action {requested_action:?} must be a resource-free follow-up"
+            ));
+        }
+        if !self.is_primary_enemy(owner, source) {
+            trace!(
+                self,
+                "death_rattle_target_invalid",
+                owner,
+                Some(source),
+                Some(requested_action),
+                None,
+                None
+            );
+            return Ok(());
+        }
+        if self
+            .death_rattles
+            .iter()
+            .any(|pending| pending.owner == owner && pending.action == action)
+        {
+            return Ok(());
+        }
+        if self.pending.len() + self.death_rattles.len() >= 10000 {
+            return Err("pending action limit exceeded".into());
+        }
+        trace!(
+            self,
+            "death_rattle_queued",
+            owner,
+            Some(source),
+            Some(requested_action),
+            None,
+            None
+        );
+        self.death_rattles.push_back(PendingDeathRattle {
+            owner,
+            action,
+            source,
+        });
         Ok(())
     }
 

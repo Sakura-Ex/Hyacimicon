@@ -91,10 +91,10 @@ pub struct ModifierDefinition {
 }
 
 impl ModifierDefinition {
-    pub(crate) fn has_receiver_lifetime(&self) -> bool {
+    pub(crate) fn has_recipient_lifetime(&self) -> bool {
         self.lifetime
             .as_ref()
-            .is_some_and(|life| life.event == BattleEvent::AfterBeingAttacked)
+            .is_some_and(|life| life.event.is_recipient_reaction())
     }
 }
 
@@ -174,7 +174,7 @@ impl ModifierBook {
                     .burn
                     .as_ref()
                     .is_some_and(|prior| prior.snapshot.source == burn.source),
-                None if definition.has_receiver_lifetime() => m.source_index == source_index,
+                None if definition.has_recipient_lifetime() => m.source_index == source_index,
                 None => m.state.source == source,
             };
             m.state.id == id && (definition.stack_mode == StackMode::ReplaceGlobal || same_source)
@@ -255,7 +255,7 @@ impl ModifierBook {
             let matches = m.state.id == id
                 && source.is_none_or(|(index, name)| match &m.burn {
                     Some(burn) => burn.snapshot.source == index,
-                    None if m.definition.has_receiver_lifetime() => m.source_index == index,
+                    None if m.definition.has_recipient_lifetime() => m.source_index == index,
                     None => m.state.source == name,
                 });
             #[cfg(feature = "diagnostics")]
@@ -282,7 +282,7 @@ impl ModifierBook {
             if let Some(lifetime) = &m.definition.lifetime {
                 let matches_unit = match lifetime.unit {
                     TickUnit::Owner => owner_is_subject,
-                    TickUnit::Source if event == BattleEvent::AfterBeingAttacked => {
+                    TickUnit::Source if event.is_recipient_reaction() => {
                         subject.is_some_and(|(source, _)| source == m.source_index)
                     }
                     TickUnit::Source => subject.is_some_and(|(_, id)| id == m.state.source),

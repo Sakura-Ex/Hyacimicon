@@ -246,3 +246,20 @@ do not determine the native cross-source stacking rule.
 [Blocking source](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L5885-L5925) ·
 [Source removal](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L1148-L1167) ·
 [Reference factors](https://github.com/pzc2004/HSR_Nous/blob/00185ddc4d57039894caf19467f602e716329e40/src/hsr_nous/sim/pipeline.py#L284-L292)
+
+## Death rattle order
+
+The same session advances lethal damage, immediate revival, the defeated
+unit's reaction, and elimination. Use the end of the complete lethal action
+as the ordering check, including effects that occur after the lethal hit.
+With a reserve opponent, the death rattle action finishes before the slot
+refills. With no reserve, it can change the battle outcome before elimination
+is evaluated. At a shared AV, use the event sequence to identify the order.
+
+In the fixed 4.7 Currency Wars reporter example, the first reporter takes
+a photo of Yunli after her enhanced counter completes and before the
+security hound enters. The replay represents the observed A grade with a
+fixed, unit-local diagnostic increase from 6 to 11 and a separate modifier
+marker. Game damage, grade selection, team Punchline and Elation require
+further comparison with the client.
+[4.7 reporter configuration](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Monster/Monster_W5_Limao_00_Ability.json#L2194-L2312)
