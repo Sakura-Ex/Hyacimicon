@@ -9,7 +9,6 @@ from __future__ import annotations
 import base64
 import collections
 import json
-import math
 from pathlib import Path
 from . import schema
 from .errors import Unsupported
@@ -34,15 +33,18 @@ class Compiler:
         evidence: Ordered source pointers and handling decisions.
     """
 
-    def __init__(self, files: list[Path], bindings: dict[str, float], points: list[str], hit_energy: float):
+    def __init__(self, files: list[Path], bindings: dict[str, float], points: list[str],
+                 hit_energy: float | None):
         """Load raw ability definitions; duplicate names are an input error."""
         self.abilities = {}
         self.modifiers = {}
         self.modifier_pointers = {}
         self.bindings = bindings
         self.points = set(points)
-        if not math.isfinite(hit_energy) or hit_energy < 0:
-            raise ValueError("hit_energy must be nonnegative and finite")
+        if hit_energy is not None:
+            schema.finite(hit_energy, "hit_energy")
+            if hit_energy < 0:
+                raise ValueError("hit_energy must be nonnegative")
         self.hit_energy = hit_energy
         self.evidence = []
         self.stack = []
@@ -326,7 +328,15 @@ class Compiler:
                         if field in attack: schema.text(attack[field], location + '/' + field)
                     for field in ['HitEffectHeight', 'HitPosHeight', 'HitAngleHorizontal', 'HitAngleVertical']:
                         if field in attack: schema.finite(attack[field], location + '/' + field)
-                    hit_energy_ratio = self.number(attack['SPHitRatio'], location + '/SPHitRatio') if 'SPHitRatio' in attack else 1.0
+                    energy_location = location + '/SPHitRatio'
+                    hit_energy_ratio = self.number(attack['SPHitRatio'], energy_location) if 'SPHitRatio' in attack else 1.0
+                    if self.hit_energy is None:
+                        if hit_energy_ratio != 0:
+                            raise Unsupported(f'{energy_location}: nonzero hit ratio requires known hit_energy')
+                        hit_energy = 0.0
+                    else:
+                        hit_energy = self.hit_energy * hit_energy_ratio
+                        schema.finite(hit_energy, energy_location)
                     # Unsplit-hit default is the existing explicit legacy convention.
                     split = self.number(attack['HitSplitRatio'], location + '/HitSplitRatio') if 'HitSplitRatio' in attack else 1.0
                     ratio = self.number(attack['DamagePercentage'], location + '/DamagePercentage') * split
@@ -335,8 +345,8 @@ class Compiler:
                     if 'StanceValue' in attack:
                         effects.append(dict(type='toughness', amount=self.number(attack['StanceValue'], location + '/StanceValue') * split,
                                             target='ability_target'))
-                    effects.append(dict(type='energy', amount=self.hit_energy * hit_energy_ratio, target='ability_target'))
-                    row.update(handling='ordered_damage_hit', ratio=ratio, hit_split=split, hit_energy=self.hit_energy * hit_energy_ratio,
+                    effects.append(dict(type='energy', amount=hit_energy, target='ability_target'))
+                    row.update(handling='ordered_damage_hit', ratio=ratio, hit_split=split, hit_energy=hit_energy,
                                element=attack['DamageType']['DamageType'])
                 elif kind == 'ModifyCurrentSkillDelayCost':
                     schema.fields(task, {'$type', 'NormalizedValue', 'TargetType'}, where, {'NormalizedValue'})

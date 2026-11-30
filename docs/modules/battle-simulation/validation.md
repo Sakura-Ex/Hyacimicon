@@ -113,6 +113,13 @@ action value. A missing ability or an unknown field inside the
 referenced camera payload returns exit code 2 and a source pointer. The
 synthetic Python test exercises both failures without requiring game files.
 
+Set `hit_energy` in the compile request to the resolved receiving-side energy
+amount before the attack's `SPHitRatio` is applied. An explicit `0` is a known
+value, including when a fixture declares no recipient energy. Set it to
+`null` when the amount is unknown. With an unknown amount, the compiler
+accepts a resolved zero ratio and rejects any nonzero ratio at its source
+pointer. Omitting `SPHitRatio` still uses the existing default ratio of 1.
+
 ### 3.3 示例场景对照与冒烟测试
 
 使用内建的四个基础场景运行单局与批次模拟（需开启 `diagnostics` 特性），确认无 Panic 与非正常退出：
