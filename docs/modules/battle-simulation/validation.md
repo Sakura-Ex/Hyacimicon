@@ -93,6 +93,26 @@ cargo fmt --all -- --check
 python -m unittest discover -s tools/tests -t . -p "test_*.py"
 ```
 
+The raw configuration CLI accepts an explicit ability source list. For a skill
+with a separate camera definition, include that file in `ability_files` and
+leave the original skill entry in `entry`. From `core/battle`, compile the full
+entry and the hit phase with identical bindings.
+
+```powershell
+python -m tools.raw_config ./full-entry-request.json ./full-entry-report.json
+python -m tools.raw_config ./hit-phase-request.json ./hit-phase-report.json
+```
+
+For the inspected basic attack, the two reports have equal `effects`. The
+full-entry report also records the camera and hit-phase references in
+`operations`. Animation waits can use a target alias or a `TargetFetchCaster`
+object with only its type field. The compiler validates those waits,
+`LookAt.Duration`, and visual `TriggerEffect` with `SkillPointEntity` and
+`ForceSimulateImmediately: false` without emitting battle effects or advancing
+action value. A missing ability or an unknown field inside the
+referenced camera payload returns exit code 2 and a source pointer. The
+synthetic Python test exercises both failures without requiring game files.
+
 ### 3.3 示例场景对照与冒烟测试
 
 使用内建的四个基础场景运行单局与批次模拟（需开启 `diagnostics` 特性），确认无 Panic 与非正常退出：

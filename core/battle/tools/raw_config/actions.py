@@ -19,7 +19,7 @@ from .expression import stable_hash
 # numeric tasks are never accepted by a name prefix or silently discarded.
 PRESENTATION = {
     'LookAt', 'TriggerAnimStateWithMove', 'TriggerAnimState', 'RadialBlurEffect',
-    'MoveToTargetPosition', 'VCameraConfigChange', 'StartAim', 'StopAim',
+    'MoveToTargetPosition', 'VCameraConfigChange', 'StartAim', 'StopAim', 'TriggerEffect',
 }
 WAITS = {'WaitAnimState', 'WaitSecond', 'WaitTimelineFinish'}
 MARKERS = {'DamagePerformFinish', 'SkillPerformFinish', 'SkillExecutionStart'}

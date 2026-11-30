@@ -42,8 +42,21 @@ def boolean(value: object, pointer: str) -> None:
 
 def finite(value: object, pointer: str) -> None:
     """Require a finite numeric scalar, excluding booleans."""
-    if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (float, int)):
         raise ValueError(f'{pointer}: expected finite numeric scalar')
+    try:
+        is_finite = math.isfinite(value)
+    except OverflowError:
+        is_finite = False
+    if not is_finite:
+        raise ValueError(f'{pointer}: expected finite numeric scalar')
+
+
+def duration(value: object, pointer: str) -> None:
+    """Require a finite, nonnegative presentation duration."""
+    finite(value, pointer)
+    if value < 0:
+        raise ValueError(f'{pointer}: expected nonnegative duration')
 
 
 def name(value: object, pointer: str) -> str:
@@ -63,6 +76,14 @@ def alias(value: object, pointer: str, permitted: set[str] | None = None) -> Non
     text(value['Alias'], child(pointer, 'Alias'))
     if permitted is not None and value['Alias'] not in permitted:
         raise ValueError(f'{child(pointer, "Alias")}: unsupported target {value["Alias"]}')
+
+
+def animation_wait_target(value: object, pointer: str) -> None:
+    """Accept an explicit alias or the fieldless caster selector for animation waits."""
+    if isinstance(value, dict) and value.get('$type') == 'RPG.GameCore.TargetFetchCaster':
+        fields(value, {'$type'}, pointer)
+    else:
+        alias(value, pointer)
 
 
 def number(value: object, pointer: str) -> None:
@@ -148,10 +169,21 @@ def moving_ranges(value: object, pointer: str) -> None:
             validator(entry, child(where, key))
 
 
+def skill_point_effect_target(value: object, pointer: str) -> None:
+    """Require the skill point used by the inspected visual effect."""
+    alias(value, pointer, {'SkillPointEntity'})
+
+
+def deferred_visual_effect(value: object, pointer: str) -> None:
+    """Accept the observed false flag for a visual effect without immediate simulation."""
+    if value is not False:
+        raise ValueError(f'{pointer}: expected false for a presentation-only effect')
+
+
 # Explicit presentation schemas inspected in the selected regular-skill sources.
 # These validators only check shape; excluded animation timing remains zero AV.
 PRESENTATION_FIELDS = {
-    'LookAt': {'TargetType': text},
+    'LookAt': {'TargetType': text, 'Duration': duration},
     'TriggerAnimStateWithMove': {'TargetType': alias, 'AnimStateName': text, 'MovingRangeList': moving_ranges},
     'TriggerAnimState': {'AnimLogicState': text, 'AnimStateName': text, 'NormalizedTimeEnd': number,
                          'NormalizedTimeWait': number, 'NormalizedTransitionDuration': number},
@@ -161,7 +193,10 @@ PRESENTATION_FIELDS = {
     'VCameraConfigChange': {'CameraConfig': camera},
     'StartAim': {'TargetType': alias, 'TargetAttachPoint': text},
     'StopAim': {},
-    'WaitAnimState': {'TargetType': alias, 'AnimStateName': text, 'NormalizedTimeEnd': number, 'IgnoreStateChangeCheck': boolean},
+    'WaitAnimState': {'TargetType': animation_wait_target, 'AnimStateName': text,
+                      'NormalizedTimeEnd': number, 'IgnoreStateChangeCheck': boolean},
+    'TriggerEffect': {'TargetType': skill_point_effect_target, 'EffectPath': text,
+                      'ForceSimulateImmediately': deferred_visual_effect},
     'WaitSecond': {'WaitTime': number},
     'WaitTimelineFinish': {'TimelineName': text},
     'DamagePerformFinish': {},
@@ -173,7 +208,9 @@ PRESENTATION_FIELDS = {
 def presentation(kind: str, node: dict, pointer: str) -> None:
     """Check every field of one explicitly supported presentation/marker task."""
     validators = PRESENTATION_FIELDS[kind]
-    fields(node, set(validators) | {'$type'}, pointer)
+    # A TriggerEffect needs all its fields to identify the supported visual shape.
+    required = set(validators) if kind == 'TriggerEffect' else frozenset()
+    fields(node, set(validators) | {'$type'}, pointer, required)
     for key, value in node.items():
         if key != '$type':
             validators[key](value, child(pointer, key))

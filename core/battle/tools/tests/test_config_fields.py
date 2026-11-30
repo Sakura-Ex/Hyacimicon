@@ -94,6 +94,68 @@ class FieldConsumptionTests(unittest.TestCase):
         self.assertEqual(self.compiler.tasks(nodes, 'probe'), [])
         self.assertTrue(all(row['handling'] in {'presentation_only', 'ordered_marker_zero_av'} for row in self.compiler.evidence))
 
+    def test_full_entry_resolves_its_camera_and_hit_phase(self) -> None:
+        """The recursively validated camera adds no effects to the skill's one hit."""
+        def reference(name: str) -> dict:
+            """Refer to a child ability in the caster context."""
+            return {'$type': 'RPG.GameCore.TriggerAbility', 'TargetType': target('Caster'),
+                    'AbilityName': {'Value': name}, 'IsSkillPerform': True}
+
+        cue_wait = {'$type': 'RPG.GameCore.WaitAnimState', 'AnimStateName': 'Cue',
+                    'TargetType': {'$type': 'RPG.GameCore.TargetFetchCaster'}}
+        cue = {'Name': 'cue', 'OnStart': [cue_wait, {
+            '$type': 'RPG.GameCore.VCameraConfigChange',
+            'CameraConfig': {'NormalConfig': {'CameraState': 'CameraMotion'}},
+        }]}
+        hit = {'Name': 'hit', 'OnStart': [{
+            '$type': 'RPG.GameCore.DamageByAttackProperty',
+            'TargetType': target('AbilityTargetEntity'),
+            'AttackProperty': {'$type': 'RPG.GameCore.AttackData',
+                               'DamageType': {'DamageType': 'Quantum'},
+                               'DamagePercentage': {'Value': 0.4}},
+        }]}
+        entry = {'Name': 'entry', 'OnStart': [
+            {'$type': 'RPG.GameCore.LookAt', 'TargetType': 'AbilityTargetEntity', 'Duration': 0.25},
+            reference('cue'), reference('hit'),
+            {'$type': 'RPG.GameCore.TriggerEffect', 'TargetType': target('SkillPointEntity'),
+             'EffectPath': 'Effects/Synthetic.prefab', 'ForceSimulateImmediately': False},
+        ]}
+        self.compiler.abilities.update(
+            {item['Name']: (item, item['Name'] + '#/AbilityList/0') for item in [entry, cue, hit]})
+        expected = self.compiler.ability('hit')
+        self.assertEqual(expected[0]['ratio'], 0.4)
+        self.compiler.evidence.clear()
+        self.assertEqual(self.compiler.ability('entry'), expected)
+        self.assertEqual(
+            [row['handling'] for row in self.compiler.evidence
+             if row['pointer'].startswith('cue#/AbilityList/0/OnStart/')],
+            ['ordered_marker_zero_av', 'presentation_only'],
+        )
+
+        cue_wait['TargetType']['TaskList'] = []
+        with self.assertRaisesRegex(Unsupported, r'cue#/AbilityList/0/OnStart/0/TargetType/TaskList'):
+            self.compiler.ability('entry')
+
+        del self.compiler.abilities['cue']
+        with self.assertRaisesRegex(Unsupported, 'missing ability cue'):
+            self.compiler.ability('entry')
+
+    def test_trigger_effect_requires_the_inspected_visual_shape(self) -> None:
+        """Reject immediate simulation, missing flags, and a different target alias."""
+        effect = {'$type': 'RPG.GameCore.TriggerEffect', 'TargetType': target('SkillPointEntity'),
+                  'EffectPath': 'Effects/Synthetic.prefab', 'ForceSimulateImmediately': False}
+        self.reject(dict(effect, ForceSimulateImmediately=True), 'probe/0/ForceSimulateImmediately')
+        self.reject(dict(effect, ForceSimulateImmediately=0), 'probe/0/ForceSimulateImmediately')
+        self.reject(dict(effect, TargetType=target('Caster')), 'probe/0/TargetType/Alias')
+        del effect['ForceSimulateImmediately']
+        self.reject(effect, 'probe/0/ForceSimulateImmediately')
+
+    def test_look_at_duration_rejects_invalid_scalars(self) -> None:
+        """Reject negative durations, invalid scalar types, and object payloads."""
+        for value in (-1, 10**309, True, float('inf'), {'Value': 1}):
+            with self.subTest(value=value):
+                self.reject({'$type': 'RPG.GameCore.LookAt', 'Duration': value}, 'probe/0/Duration')
+
     def test_numeric_wrappers_and_unused_operands_are_closed(self) -> None:
         """Legacy scalar and shared runtime expression compilers reject the same payloads."""
         cases = [
