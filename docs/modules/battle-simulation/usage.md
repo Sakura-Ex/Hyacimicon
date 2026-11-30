@@ -173,7 +173,8 @@ Within that sequence, `has_modifier` with `target: "context_target"`
 checks the selected living unit for the given modifier ID. When the
 triggering hit uses `context_target`, synchronous hit listeners can read
 that same target. Nested sequences restore the outer binding when they
-return. A context modifier check outside a target scope returns an error.
+return. Each effect selects its target independently unless it uses that
+binding. A context modifier check outside a target scope returns an error.
 
 存活目标的当前韧性从正数降至零时，引擎先计算伤害，再记录 `break` 并处理其监听器。目标在同一次存活中才继续结算 `break_damage`，由现有护盾、扣血和死亡逻辑处理。普通 `toughness` 效果继续只削韧并派发击破事件。回放用 `break_damage` 核对击破伤害量，用 `hp_loss` 核对实际扣血。击破伤害无普通命中事件或暴击判定。公式核对和实机待确认项见[普通虚数击破验证](validation.md#普通虚数击破)。
 
@@ -209,11 +210,11 @@ Use `with_attack_scope` for an attack launched from a listener. Ordinary
 actions already have a recipient list. The scope tracks the executing unit's
 distinct hit recipients and restores the enclosing list on exit.
 
-`attack_finish` dispatches the attack-end listeners with the recipient list
-frozen. In a listener for the same attacker, `for_each_attack_target` visits
-the recorded recipients in first-hit order and rechecks that each is alive.
-Each child sequence can use `context_target` for that recipient. A separate
-nested attack tracks its own recipients.
+At `attack_finish`, `for_each_attack_target` uses the recipient list captured
+before the listeners run. It visits recipients in first-hit order and rechecks
+that each is alive. Each child sequence can use `context_target` for that
+recipient. `retarget_attack_random` continues to draw from the current attack's
+live hit list. A separate nested attack tracks its own recipients.
 
 #### 首波独立战斗事件
 

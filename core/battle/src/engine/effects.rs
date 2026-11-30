@@ -149,20 +149,22 @@ impl State<'_> {
                 result?;
             }
             Effect::AttackFinish => {
-                let was_frozen = self.attack_targets_frozen;
-                self.attack_targets_frozen |= self.attack_owner == Some(actor);
+                let recipients =
+                    (self.attack_owner == Some(actor)).then(|| self.attack_targets.clone());
+                let saved_recipients =
+                    std::mem::replace(&mut self.finished_attack_targets, recipients);
                 let result = self.dispatch(BattleEvent::AfterAttack, Some(actor), Some(action));
-                self.attack_targets_frozen = was_frozen;
+                self.finished_attack_targets = saved_recipients;
                 result?;
             }
             Effect::WithAttackScope { ref effects } => {
                 let saved_owner = self.attack_owner.replace(actor);
                 let saved_targets = std::mem::take(&mut self.attack_targets);
-                let saved_frozen = std::mem::replace(&mut self.attack_targets_frozen, false);
+                let saved_recipients = self.finished_attack_targets.take();
                 let result = self.apply_effects(actor, action, effects);
                 self.attack_owner = saved_owner;
                 self.attack_targets = saved_targets;
-                self.attack_targets_frozen = saved_frozen;
+                self.finished_attack_targets = saved_recipients;
                 result?;
             }
             Effect::ForEachAttackTarget { ref effects } => {
@@ -171,7 +173,11 @@ impl State<'_> {
                 }
                 // Callbacks may add new hits or defeat a target. Keep this visit's
                 // membership fixed and recheck each recipient's liveness.
-                for target in self.attack_targets.clone() {
+                let recipients = self
+                    .finished_attack_targets
+                    .as_ref()
+                    .unwrap_or(&self.attack_targets);
+                for target in recipients.clone() {
                     if self.units[target].alive() {
                         self.apply_to_context_target(actor, action, target, effects)?;
                     }

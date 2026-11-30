@@ -500,14 +500,23 @@ fn attack_finish_listeners_see_the_same_recipients_after_additional_hits() {
                 }],
             }],
         ),
+        trigger(
+            BattleEvent::AfterAttack,
+            vec![Effect::RetargetAttackRandom {
+                effects: vec![strike(40.0, Target::ContextTarget, false)],
+                empty_effects: vec![],
+            }],
+        ),
     ];
-    let report = run(&battle, normal_script(Some("left"), vec![]), 42).unwrap();
+    let script = normal_script(Some("left"), vec![target("hit_retarget", "right")]);
+    let report = run(&battle, script, 42).unwrap();
     assert_eq!(
         damage_events(&report),
         [
             ("left", 100.0, false),
             ("left", 20.0, false),
             ("right", 20.0, false),
+            ("right", 40.0, false),
         ]
     );
     assert_eq!(report["units"][1]["id"], "left");
