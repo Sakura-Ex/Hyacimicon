@@ -63,7 +63,7 @@ pub struct Lifetime {
     pub event: BattleEvent,
     /// 寿命跟随持有者或来源单位。
     pub unit: TickUnit,
-    /// 初始寿命事件次数。
+    /// Positive initial expiry count. Omit the lifetime for a persistent modifier.
     pub ticks: u32,
 }
 

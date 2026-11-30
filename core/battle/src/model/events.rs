@@ -76,6 +76,7 @@ pub struct Trigger {
     /// Expire before any listeners of this event. Global ticks apply to present
     /// owners; unit ticks apply only when the owner is the event subject.
     pub expires_on: Option<BattleEvent>,
-    /// 剩余或初始寿命事件计数。
+    /// Initial expiry count. Must be positive when `expires_on` is set. Use
+    /// zero with no expiry event for a listener without a time limit.
     pub duration: u32,
 }

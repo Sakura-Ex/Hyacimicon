@@ -249,6 +249,25 @@ impl<'a> State<'a> {
     ) -> Result<Self, String> {
         let s = input;
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
+        for (index, trigger) in s.mechanics.triggers.iter().enumerate() {
+            if trigger.expires_on.is_some() && trigger.duration == 0 {
+                return Err(format!(
+                    "mechanics.triggers[{index}].duration must be positive when expires_on is set (owner {:?})",
+                    trigger.owner
+                ));
+            }
+        }
+        for (id, definition) in &s.mechanics.modifier_definitions {
+            if definition
+                .lifetime
+                .as_ref()
+                .is_some_and(|life| life.ticks == 0)
+            {
+                return Err(format!(
+                    "mechanics.modifier_definitions[{id:?}].lifetime.ticks must be positive"
+                ));
+            }
+        }
         let spawn_delays = &s.mechanics.enemy_spawn_delay_ratios;
         let mut max_spawn_distance = DISTANCE;
         for &ratio in spawn_delays {

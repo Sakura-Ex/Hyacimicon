@@ -151,6 +151,12 @@ Scenario JSON objects must use unique keys, including inside `mechanics` and uni
 - `queue_capacity`：有限敌人队列的在场槽位数。启用时，组装方将所有敌人按入场顺序放入唯一一波 `waves[0]`。敌人阵亡并结束当前 Action 后，引擎依序补足空槽。
 - `triggers`: 战局全局或单位级事件监听器（`BattleStart`、`WaveStart`、`Hit`、`Break`、`Death`、`TurnEnd` 等）。
 
+The battle session requires `duration` to be positive for a trigger with
+`expires_on`. Use `expires_on: null` with `duration: 0` for a listener without
+a time limit. The separate `uses` field still limits calls when positive.
+A modifier definition with a `lifetime` requires positive `lifetime.ticks`.
+Omit `lifetime` for a modifier that persists until removed.
+
 #### Enemy birth delay
 
 `enemy_spawn_delay_ratios` is an optional list of equally likely
