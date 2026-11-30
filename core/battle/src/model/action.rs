@@ -66,7 +66,7 @@ pub enum Effect {
     },
     /// One sourced hit with explicit element panels; no implicit toughness effect.
     ElementalDamage {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: crate::expression::Expression,
@@ -142,7 +142,7 @@ pub enum Effect {
     },
     /// 使用固定基础量和命中次数执行直接伤害。
     Damage {
-        /// 基础量采用的静态属性。
+        /// Source attribute read once for the base amount shared by all hits.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -157,7 +157,7 @@ pub enum Effect {
     },
     /// 计算治疗并限制到接受者生命上限。
     Heal {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -168,7 +168,7 @@ pub enum Effect {
     },
     /// 计算护盾并按容量和持续时间叠加。
     Shield {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,

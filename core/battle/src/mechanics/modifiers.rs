@@ -10,6 +10,8 @@ pub enum Property {
     CritDamage,
     /// 对伤害提高池作加法贡献。
     DamageBonus,
+    /// Add a ratio of the owner's base defense to its assembled defense.
+    DefenseAddedRatio,
 }
 
 #[derive(Clone, Debug)]

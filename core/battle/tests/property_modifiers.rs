@@ -87,6 +87,118 @@ fn mount(owner: &str, effects: Vec<Effect>) -> Trigger {
 }
 
 #[test]
+fn defense_ratio_uses_base_defense_and_expires_on_owner_clock() {
+    let mut hero = unit("hero", 100.0);
+    hero.stats.level = 80;
+    hero.stats.defense_ignore = 0.2;
+    hero.actions = vec![action("strike", vec![damage(100.0, Target::AbilityTarget)])];
+    let mut enemy = unit("enemy", 120.0);
+    enemy.stats.defense = 1500.0;
+    let mut input = scenario(vec![hero], vec![vec![enemy]]);
+    input.max_actions = 8;
+    input.mechanics.base_defense.insert("enemy".into(), 1000.0);
+    input.mechanics.modifier_definitions.insert(
+        "defense_down".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceGlobal,
+            max_stacks: 1,
+            lifetime: Some(Lifetime {
+                event: BattleEvent::TurnEnd,
+                unit: TickUnit::Owner,
+                ticks: 2,
+            }),
+            properties: vec![PropertyChange {
+                property: Property::DefenseAddedRatio,
+                value: num(-0.5),
+            }],
+        },
+    );
+    input.mechanics.triggers.push(Trigger {
+        owner: "hero".into(),
+        event: BattleEvent::TurnEnd,
+        subject: Some("hero".into()),
+        action: None,
+        uses: 1,
+        effects: vec![add("defense_down", Target::AllEnemies)],
+        expires_on: None,
+        duration: 0,
+    });
+
+    let result = simulate(&input, 4, true).unwrap();
+    let hits: Vec<_> = result
+        .events
+        .iter()
+        .filter(|event| event.kind == "damage")
+        .map(|event| event.amount.unwrap())
+        .collect();
+    assert_eq!(hits.len(), 4);
+    let assembled_hit = 100.0 * 1000.0 / (1000.0 + 1500.0 * 0.8);
+    close(hits[0], assembled_hit);
+    close(hits[1], 100.0 * 1000.0 / (1000.0 + 1000.0 * 0.8));
+    close(hits[2], assembled_hit);
+    close(hits[3], assembled_hit);
+    assert!(state(&result, "enemy").modifiers.is_empty());
+
+    input.mechanics.base_defense.clear();
+    assert_eq!(
+        simulate(&input, 4, false).unwrap_err(),
+        "missing base defense for unit enemy"
+    );
+    input
+        .mechanics
+        .base_defense
+        .insert("enemy".into(), f64::NAN);
+    assert_eq!(
+        simulate(&input, 4, false).unwrap_err(),
+        "base defense for unit enemy must be finite and non-negative"
+    );
+    input.mechanics.base_defense.insert("enemy".into(), 4000.0);
+    assert_eq!(
+        simulate(&input, 4, false).unwrap_err(),
+        "modified defense for unit enemy must be non-negative"
+    );
+}
+
+#[test]
+fn defense_scaled_shields_use_the_same_active_defense() {
+    let mut hero = unit("hero", 100.0);
+    hero.stats.defense = 600.0;
+    hero.actions = vec![action(
+        "shield",
+        vec![Effect::Shield {
+            scale: Scale::Defense,
+            ratio: 0.5,
+            flat: 25.0,
+            max_total: 1000.0,
+            duration_turns: 2,
+            target: Target::SelfUnit,
+        }],
+    )];
+    let mut input = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+    input.max_actions = 1;
+    input.mechanics.base_defense.insert("hero".into(), 400.0);
+    input.mechanics.modifier_definitions.insert(
+        "defense_down".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::DefenseAddedRatio,
+                value: num(-0.5),
+            }],
+        },
+    );
+    input.mechanics.triggers.push(mount(
+        "enemy",
+        vec![add("defense_down", Target::AllEnemies)],
+    ));
+
+    let result = simulate(&input, 4, false).unwrap();
+    close(state(&result, "hero").shield, 225.0);
+}
+
+#[test]
 fn sourced_property_values_apply_once_and_owner_expiry_restores_base() {
     let mut a = unit("a", 100.0);
     a.stats.crit_rate = 1.0;

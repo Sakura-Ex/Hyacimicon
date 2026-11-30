@@ -162,6 +162,23 @@ For a single-target attack that reduces toughness only on weakness, wrap its `im
 
 存活目标的当前韧性从正数降至零时，引擎先计算伤害，再记录 `break` 并处理其监听器。目标在同一次存活中才继续结算 `break_damage`，由现有护盾、扣血和死亡逻辑处理。普通 `toughness` 效果继续只削韧并派发击破事件。回放用 `break_damage` 核对击破伤害量，用 `hp_loss` 核对实际扣血。击破伤害无普通命中事件或暴击判定。公式核对和实机待确认项见[普通虚数击破验证](validation.md#普通虚数击破)。
 
+#### In-battle defense ratios
+
+Use `defense_added_ratio` in a modifier definition for changes proportional to
+the holder's base defense. Keep the assembled starting defense in
+`stats.defense` and supply the base separately in `mechanics.base_defense`,
+keyed by unit ID. Direct hits and ordinary Imaginary Break add
+`base defense × sum of active ratios` to the assembled value before applying
+the attacker's defense reduction and ignore. Effects that scale with their
+source's defense use the same active defense value. A unit with a zero total
+active ratio can still use its original panel alone. Reading defense with a
+nonzero total requires finite, non-negative base and resulting defense.
+
+Apply the modifier after the hit when the status application is known to have
+succeeded. Set stacking and lifetime in the modifier definition. The base
+chance, resistance, and native clock mapping for an individual skill require
+their own evidence.
+
 #### 首波独立战斗事件
 
 `mechanics.opening_battle_event` 可配置一次首波自动插入。用全场唯一的 `id` 记录来源，例如开拓银轨的 `"62603"`，填入已组装的 `stats` 和一个零费用、零收益的 `follow_up` 动作。把各段效果按执行顺序放入 `action.effects`。首波的开战与入波监听器处理完毕后登记事件，它只在首波执行。

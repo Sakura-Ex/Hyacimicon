@@ -298,7 +298,7 @@ impl State<'_> {
                 can_crit,
                 target,
             } => {
-                let base = finite(self.units[actor].scale(scale) * ratio + flat, "base damage")?;
+                let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
                 self.damage_hits(actor, action, base, hits, can_crit, target)?;
             }
             Effect::Heal {
@@ -307,10 +307,7 @@ impl State<'_> {
                 flat,
                 target,
             } => {
-                let base = finite(
-                    self.units[actor].scale(scale) * ratio + flat,
-                    "base healing",
-                )?;
+                let base = finite(self.scale(actor, scale)? * ratio + flat, "base healing")?;
                 for recipient in self.targets(actor, action, target)? {
                     let raw = math::heal(
                         base,
@@ -339,7 +336,7 @@ impl State<'_> {
                 duration_turns,
                 target,
             } => {
-                let base = finite(self.units[actor].scale(scale) * ratio + flat, "base shield")?;
+                let base = finite(self.scale(actor, scale)? * ratio + flat, "base shield")?;
                 let raw = math::shield(base, self.units[actor].spec.stats.shield_bonus)?;
                 for recipient in self.targets(actor, action, target)? {
                     let before = self.units[recipient].shield;

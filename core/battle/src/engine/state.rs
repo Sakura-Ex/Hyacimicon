@@ -73,14 +73,6 @@ impl CombatUnit {
     pub(super) fn regular_alive(&self) -> bool {
         self.summon.is_none() && self.alive()
     }
-    /// 按 scale 取得攻击、防御或生命上限，供效果合成基础量。
-    pub(super) fn scale(&self, scale: Scale) -> f64 {
-        match scale {
-            Scale::Attack => self.spec.stats.attack,
-            Scale::Defense => self.spec.stats.defense,
-            Scale::MaxHp => self.spec.stats.max_hp,
-        }
-    }
     /// 导出当前单位快照；观测和最终结果共用相同字段。
     fn snapshot(
         &self,
@@ -198,6 +190,45 @@ pub(super) struct State<'a> {
 }
 
 impl<'a> State<'a> {
+    /// Read the actor's current stat for a damage, heal, or shield effect.
+    pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
+        let stats = &self.units[actor].spec.stats;
+        match scale {
+            Scale::Attack => Ok(stats.attack),
+            Scale::Defense => self.effective_defense(actor),
+            Scale::MaxHp => Ok(stats.max_hp),
+        }
+    }
+
+    /// Add active base-defense contributions to the assembled defense panel.
+    pub(super) fn effective_defense(&self, actor: usize) -> Result<f64, String> {
+        let unit = &self.units[actor];
+        let defense = unit.spec.stats.defense;
+        let ratio = unit.modifiers.delta(Property::DefenseAddedRatio)?;
+        if ratio == 0.0 {
+            return Ok(defense);
+        }
+        let id = &unit.spec.id;
+        let base = self
+            .input
+            .mechanics
+            .base_defense
+            .get(id)
+            .ok_or_else(|| format!("missing base defense for unit {id}"))?;
+        if !base.is_finite() || *base < 0.0 {
+            return Err(format!(
+                "base defense for unit {id} must be finite and non-negative"
+            ));
+        }
+        let defense = finite(defense + base * ratio, "modified defense")?;
+        if defense < 0.0 {
+            return Err(format!(
+                "modified defense for unit {id} must be non-negative"
+            ));
+        }
+        Ok(defense)
+    }
+
     /// 按所属类型的初始配置建立独立运行状态。
     pub(super) fn new(
         input: &'a Scenario,

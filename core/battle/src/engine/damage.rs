@@ -67,6 +67,7 @@ impl State<'_> {
                 } else {
                     self.units[victim].spec.stats.resistance
                 };
+                let defense = self.effective_defense(victim)?;
                 let critical =
                     self.roll_critical(actor, action, victim, can_crit, attacker.crit_rate)?;
                 let defender = &self.units[victim].spec.stats;
@@ -74,7 +75,7 @@ impl State<'_> {
                     &math::DamageInput {
                         base_damage: base,
                         attacker_level: attacker.level,
-                        defense: defender.defense,
+                        defense,
                         defense_reduction: attacker.defense_reduction,
                         defense_ignore: attacker.defense_ignore,
                         resistance,
@@ -121,6 +122,7 @@ impl State<'_> {
         max_toughness: f64,
         profile: ImaginaryBreakDamage,
     ) -> Result<f64, String> {
+        let defense = self.effective_defense(victim)?;
         let victim = &self.units[victim].spec;
         for (name, value) in [
             ("level_multiplier", profile.level_multiplier),
@@ -155,7 +157,7 @@ impl State<'_> {
             &math::DamageInput {
                 base_damage: base,
                 attacker_level: attacker.level,
-                defense: defender.defense,
+                defense,
                 defense_reduction: attacker.defense_reduction,
                 defense_ignore: attacker.defense_ignore,
                 resistance,

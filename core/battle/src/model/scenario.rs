@@ -72,6 +72,12 @@ pub struct Mechanics {
     /// 本场共用的属性状态规则，按状态 ID 关联。
     pub modifier_definitions:
         std::collections::BTreeMap<String, crate::modifiers::ModifierDefinition>,
+    /// Unmodified base defense by unit ID for in-battle defense ratio changes.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub base_defense: std::collections::BTreeMap<String, f64>,
     /// Explicit initial actor variables; missing runtime reads are errors.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub dynamic_values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
@@ -121,6 +127,7 @@ impl Default for Mechanics {
             modifier_weaknesses: Default::default(),
             element_profiles: Default::default(),
             modifier_definitions: Default::default(),
+            base_defense: Default::default(),
             dynamic_values: Default::default(),
             cycles: vec![],
             ally_damage_factor: 1.0,

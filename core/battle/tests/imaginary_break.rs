@@ -4,7 +4,9 @@ mod common;
 use battle_core::{
     elements::{Element, ElementProfile},
     engine::simulate,
+    expression::Expression,
     model::*,
+    modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
 use common::{action, close, scenario, state, unit};
 
@@ -57,6 +59,38 @@ fn one_break_uses_full_toughness_after_partial_reduction() {
     let enemy = state(&result, "enemy");
     close(enemy.toughness, 0.0);
     close(enemy.hp, 10_000.0 - REFERENCE_DAMAGE);
+}
+
+#[test]
+fn imaginary_break_uses_the_active_defense_ratio() {
+    let target = Target::EnemyLowestHp;
+    let mut input = battle(
+        vec![
+            Effect::AddModifier {
+                id: "defense_down".into(),
+                stacks: Expression::Constant { value: 1.0 },
+                target,
+            },
+            imaginary(10.0, 10.0, target),
+        ],
+        10.0,
+    );
+    input.mechanics.base_defense.insert("enemy".into(), 400.0);
+    input.mechanics.modifier_definitions.insert(
+        "defense_down".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceGlobal,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::DefenseAddedRatio,
+                value: Expression::Constant { value: -0.5 },
+            }],
+        },
+    );
+    let result = simulate(&input, 42).unwrap();
+    let reduced_damage = REFERENCE_DAMAGE * 2000.0 / 1800.0;
+    close(state(&result, "enemy").hp, 10_000.0 - reduced_damage);
 }
 
 #[test]
