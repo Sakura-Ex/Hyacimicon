@@ -112,15 +112,45 @@ pub(super) struct Pending {
     pub(super) action: Option<usize>,
     /// Validated runtime instance selected when the request was registered.
     pub(super) primary_enemy: Option<usize>,
+    /// A recipient reaction dedupes its own action while still queued.
+    pub(super) is_counter: bool,
 }
 /// 一条监听规则在本场的剩余次数与寿命。
 pub(super) struct Hook {
     /// 原始定义的本场副本。
     pub(super) spec: Trigger,
+    /// Shared clock for legacy listeners and initial clock for each recipient.
+    pub(super) clock: HookClock,
+    /// Receiver-related hooks keep separate lifetimes and uses for each runtime owner.
+    pub(super) receiver_clocks: Option<std::collections::BTreeMap<usize, HookClock>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct HookClock {
     /// 剩余触发次数，None 表示无限，Some(0) 表示停用。
     pub(super) remaining: Option<u32>,
     /// 剩余或初始寿命事件计数。
     pub(super) duration: u32,
+}
+
+impl HookClock {
+    pub(super) fn tick(&mut self) {
+        if self.remaining != Some(0) {
+            self.duration -= 1;
+            if self.duration == 0 {
+                self.remaining = Some(0);
+            }
+        }
+    }
+}
+
+impl Hook {
+    pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
+        match &mut self.receiver_clocks {
+            Some(clocks) => clocks.entry(owner).or_insert(self.clock),
+            None => &mut self.clock,
+        }
+    }
 }
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 pub(super) struct State<'a> {
@@ -158,8 +188,12 @@ pub(super) struct State<'a> {
     pub(super) attack_owner: Option<usize>,
     /// 当前动作实际命中过的不同单位。
     pub(super) attack_targets: Vec<usize>,
+    /// Distinct hostile hits since the last finish in this scope, when observed.
+    pub(super) attack_segment_targets: Option<Vec<usize>>,
     /// Original recipients of the attack whose finish listeners are running.
     pub(super) finished_attack_targets: Option<Vec<usize>>,
+    /// Runtime recipient and attacker for the current receiver event only.
+    pub(super) incoming_attack: Option<(usize, usize)>,
     /// 已执行的完整 Action 数。
     pub(super) actions: u32,
     /// 当前敌方波次的内部索引。
@@ -317,6 +351,16 @@ impl<'a> State<'a> {
                 .triggers
                 .iter()
                 .any(|trigger| trigger.event == phase_end || trigger.expires_on == Some(phase_end));
+        let receive = BattleEvent::AfterBeingAttacked;
+        let track_recipients = s
+            .mechanics
+            .triggers
+            .iter()
+            .any(|trigger| trigger.event == receive || trigger.expires_on == Some(receive))
+            || s.mechanics
+                .modifier_definitions
+                .values()
+                .any(crate::modifiers::ModifierDefinition::has_receiver_lifetime);
         Ok(Self {
             input,
             #[cfg(feature = "diagnostics")]
@@ -331,8 +375,12 @@ impl<'a> State<'a> {
                 .iter()
                 .map(|t| Hook {
                     spec: t.clone(),
-                    remaining: if t.uses == 0 { None } else { Some(t.uses) },
-                    duration: t.duration,
+                    clock: HookClock {
+                        remaining: (t.uses != 0).then_some(t.uses),
+                        duration: t.duration,
+                    },
+                    receiver_clocks: (t.event == receive || t.expires_on == Some(receive))
+                        .then(std::collections::BTreeMap::new),
                 })
                 .collect(),
             event_depth: 0,
@@ -345,7 +393,9 @@ impl<'a> State<'a> {
             context_target: None,
             attack_owner: None,
             attack_targets: vec![],
+            attack_segment_targets: track_recipients.then(Vec::new),
             finished_attack_targets: None,
+            incoming_attack: None,
             actions: 0,
             wave: 0,
             queue_next: initial_count,
@@ -516,6 +566,7 @@ impl<'a> State<'a> {
             kind: RequestKind::FollowUp,
             action: Some(0),
             primary_enemy: None,
+            is_counter: false,
         })
     }
 

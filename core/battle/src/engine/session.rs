@@ -317,6 +317,7 @@ impl<'input> BattleSession<'input> {
                     kind: RequestKind::Ultimate,
                     action: Some(op.action),
                     primary_enemy,
+                    is_counter: false,
                 })?;
             }
             self.phase = Phase::AfterInsert;

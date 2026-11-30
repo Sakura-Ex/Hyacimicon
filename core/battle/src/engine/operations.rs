@@ -18,16 +18,18 @@ impl State<'_> {
         );
     }
 
-    /// 登记后续动作，去重同单位终结技并限制排队工作量。
+    /// Queue an insertion, deduplicating ultimates and like-for-like counters.
     pub(super) fn enqueue(&mut self, request: Pending) -> Result<(), String> {
         if self.units[request.actor].summon.is_some() && request.kind != RequestKind::FollowUp {
             return Err("traditional summons cannot request selectable turns".into());
         }
-        if request.kind == RequestKind::Ultimate
-            && self
-                .pending
-                .iter()
-                .any(|p| p.actor == request.actor && p.kind == RequestKind::Ultimate)
+        if (request.kind == RequestKind::Ultimate || request.is_counter)
+            && self.pending.iter().any(|pending| {
+                pending.actor == request.actor
+                    && pending.kind == request.kind
+                    && pending.is_counter == request.is_counter
+                    && (!request.is_counter || pending.action == request.action)
+            })
         {
             return Ok(());
         }
@@ -160,6 +162,9 @@ impl State<'_> {
         self.current_action_kind = (!self.is_opening_event(actor)).then_some(action.kind);
         self.attack_owner = Some(actor);
         self.attack_targets.clear();
+        if let Some(segment) = &mut self.attack_segment_targets {
+            segment.clear();
+        }
         let side = self.side(actor);
         if !prepaid {
             self.pay(actor, &action);
@@ -198,6 +203,9 @@ impl State<'_> {
         self.current_action_kind = None;
         self.attack_owner = None;
         self.attack_targets.clear();
+        if let Some(segment) = &mut self.attack_segment_targets {
+            segment.clear();
+        }
         Ok(())
     }
 }

@@ -50,11 +50,65 @@ impl State<'_> {
         subject: Option<usize>,
         action: Option<&str>,
     ) -> Result<(), String> {
+        self.dispatch_event(event, subject, action, None)
+    }
+
+    /// Enter the receiver's own listener context with the actual attack source.
+    pub(super) fn dispatch_received_attack(
+        &mut self,
+        attacker: usize,
+        recipient: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        trace!(
+            self,
+            "after_being_attacked",
+            attacker,
+            Some(recipient),
+            Some(action),
+            None,
+            None,
+        );
+        let previous_bound = self.bound_target.take();
+        let previous_target = self.context_target.take();
+        let result = self.dispatch_event(
+            BattleEvent::AfterBeingAttacked,
+            Some(recipient),
+            Some(action),
+            Some((recipient, attacker)),
+        );
+        self.bound_target = previous_bound;
+        self.context_target = previous_target;
+        result
+    }
+
+    fn dispatch_event(
+        &mut self,
+        event: BattleEvent,
+        subject: Option<usize>,
+        action: Option<&str>,
+        incoming_attack: Option<(usize, usize)>,
+    ) -> Result<(), String> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
         self.event_depth += 1;
+        let previous = std::mem::replace(&mut self.incoming_attack, incoming_attack);
+        let result = self.run_listeners(event, subject, action);
+        self.incoming_attack = previous;
+        self.event_depth -= 1;
+        result
+    }
+
+    fn run_listeners(
+        &mut self,
+        event: BattleEvent,
+        subject: Option<usize>,
+        action: Option<&str>,
+    ) -> Result<(), String> {
         let subject_id = subject.map(|i| self.units[i].spec.id.clone());
+        let receiver_event = event == BattleEvent::AfterBeingAttacked;
+        let global = event.is_global();
         #[cfg(feature = "diagnostics")]
         let weakness_before: Vec<_> = if self.input.mechanics.modifier_weaknesses.is_empty() {
             Vec::new()
@@ -70,14 +124,17 @@ impl State<'_> {
             if !unit.present() {
                 continue;
             }
-            let owner_is_subject = if event == BattleEvent::NormalTurnStartEnd {
+            let owner_is_subject = if matches!(
+                event,
+                BattleEvent::NormalTurnStartEnd | BattleEvent::AfterBeingAttacked
+            ) {
                 subject == Some(owner)
             } else {
                 subject_id.as_deref() == Some(&unit.spec.id)
             };
-            let _expired = unit
-                .modifiers
-                .tick(event, subject_id.as_deref(), owner_is_subject);
+            let _expired =
+                unit.modifiers
+                    .tick(event, subject.zip(subject_id.as_deref()), owner_is_subject);
             #[cfg(feature = "diagnostics")]
             expired.extend(_expired.into_iter().map(|modifier| (owner, modifier.id)));
         }
@@ -101,25 +158,27 @@ impl State<'_> {
         // events. Global events have no unit subject; absent future-wave owners
         // have not entered the battle and their lifetimes have not started.
         for t in &mut self.hooks {
-            if t.remaining == Some(0) {
+            if t.clock.remaining == Some(0) || t.spec.expires_on != Some(event) {
                 continue;
             }
-            let Some(owner) = self.units.iter().position(|u| u.spec.id == t.spec.owner) else {
-                continue;
-            };
-            if self.units[owner].present()
-                && t.spec.expires_on == Some(event)
-                && (event.is_global() || subject == Some(owner))
-            {
-                t.duration -= 1;
-                if t.duration == 0 {
-                    t.remaining = Some(0);
+            if t.receiver_clocks.is_some() {
+                for (owner, unit) in self.units.iter().enumerate() {
+                    if (global || subject == Some(owner))
+                        && unit.spec.id == t.spec.owner
+                        && unit.present()
+                    {
+                        t.clock_for(owner).tick();
+                    }
+                }
+            } else if let Some(owner) = self.units.iter().position(|u| u.spec.id == t.spec.owner) {
+                if self.units[owner].present() && (global || subject == Some(owner)) {
+                    t.clock.tick();
                 }
             }
         }
         for index in 0..self.hooks.len() {
-            let t = &mut self.hooks[index];
-            if t.remaining == Some(0)
+            let t = &self.hooks[index];
+            if t.clock.remaining == Some(0)
                 || t.spec.event != event
                 || t.spec
                     .subject
@@ -129,24 +188,45 @@ impl State<'_> {
             {
                 continue;
             }
-            let Some(owner) = self.units.iter().position(|u| u.spec.id == t.spec.owner) else {
-                continue;
+            let owners: Vec<usize> = if receiver_event {
+                // A duplicate ID in another slot or wave cannot take this callback.
+                subject
+                    .filter(|_| subject_id.as_deref() == Some(&t.spec.owner))
+                    .into_iter()
+                    .collect()
+            } else {
+                let limit = if t.receiver_clocks.is_some() {
+                    usize::MAX
+                } else {
+                    1
+                };
+                self.units
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(owner, unit)| (unit.spec.id == t.spec.owner).then_some(owner))
+                    .take(limit)
+                    .collect()
             };
-            // The owner's own death is the one event it receives while dead.
-            // Other dead-owner listeners remain inactive, including nested deaths.
-            if !self.units[owner].alive()
-                && !(event == BattleEvent::Death && subject == Some(owner))
-            {
-                continue;
+            for owner in owners {
+                // Only the owner's own death can invoke its listener while dead.
+                if !self.units[owner].alive()
+                    && !(event == BattleEvent::Death && subject == Some(owner))
+                {
+                    continue;
+                }
+                let t = &mut self.hooks[index];
+                let clock = t.clock_for(owner);
+                if clock.remaining == Some(0) {
+                    continue;
+                }
+                if let Some(left) = &mut clock.remaining {
+                    *left -= 1;
+                }
+                let effects = t.spec.effects.clone();
+                trace!(self, "trigger", owner, subject, action, None, None);
+                self.apply_effects(owner, action.unwrap_or("event"), &effects)?;
             }
-            if let Some(left) = &mut t.remaining {
-                *left -= 1;
-            }
-            let effects = t.spec.effects.clone();
-            trace!(self, "trigger", owner, subject, action, None, None);
-            self.apply_effects(owner, action.unwrap_or("event"), &effects)?;
         }
-        self.event_depth -= 1;
         Ok(())
     }
 

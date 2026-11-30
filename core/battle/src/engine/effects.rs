@@ -158,17 +158,33 @@ impl State<'_> {
                 let saved_recipients = self
                     .finished_attack_targets
                     .replace(self.attack_targets.clone());
+                let segment = self.attack_segment_targets.as_mut().map(std::mem::take);
                 let result = self.dispatch(BattleEvent::AfterAttack, Some(actor), Some(action));
                 self.finished_attack_targets = saved_recipients;
+                let result = result.and_then(|()| {
+                    for recipient in segment.into_iter().flatten() {
+                        if self.units[recipient].alive() {
+                            self.dispatch_received_attack(actor, recipient, action)?;
+                        }
+                    }
+                    Ok(())
+                });
+                // Any unclosed listener hits belong to the callback, not the
+                // attack segment that starts when the caller resumes.
+                if let Some(segment) = &mut self.attack_segment_targets {
+                    segment.clear();
+                }
                 result?;
             }
             Effect::WithAttackScope { ref effects } => {
                 let saved_owner = self.attack_owner.replace(actor);
                 let saved_targets = std::mem::take(&mut self.attack_targets);
+                let saved_segment = self.attack_segment_targets.as_mut().map(std::mem::take);
                 let saved_recipients = self.finished_attack_targets.take();
                 let result = self.apply_effects(actor, action, effects);
                 self.attack_owner = saved_owner;
                 self.attack_targets = saved_targets;
+                self.attack_segment_targets = saved_segment;
                 self.finished_attack_targets = saved_recipients;
                 result?;
             }
@@ -284,7 +300,7 @@ impl State<'_> {
                     let weakness_before = self.weakness_state(recipient);
                     let _count = self.units[recipient].modifiers.apply(
                         id,
-                        &source,
+                        (actor, &source),
                         count as u32,
                         &definition,
                         values.clone(),
@@ -552,6 +568,35 @@ impl State<'_> {
                         kind,
                         action: selected,
                         primary_enemy: None,
+                        is_counter: false,
+                    })?;
+                }
+            }
+            Effect::RequestCounter {
+                action: ref requested_action,
+            } => {
+                let (_, attacker) = self
+                    .incoming_attack
+                    .filter(|&(recipient, _)| recipient == actor)
+                    .ok_or("request_counter requires the recipient's after_being_attacked event")?;
+                let selected = self.units[actor]
+                    .spec
+                    .actions
+                    .iter()
+                    .position(|action| {
+                        action.kind == ActionKind::FollowUp && action.id == *requested_action
+                    })
+                    .ok_or_else(|| format!("unknown counter follow-up {requested_action:?}"))?;
+                if self
+                    .primary_enemy_candidates(actor, selected)?
+                    .any(|(candidate, _)| candidate == attacker)
+                {
+                    self.enqueue(Pending {
+                        actor,
+                        kind: RequestKind::FollowUp,
+                        action: Some(selected),
+                        primary_enemy: Some(attacker),
+                        is_counter: true,
                     })?;
                 }
             }

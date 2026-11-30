@@ -264,6 +264,11 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// During AfterBeingAttacked, queue a follow-up targeting the actual attacker.
+    RequestCounter {
+        /// ID of the recipient's follow-up action with a bound primary hit.
+        action: String,
+    },
     /// 立即调整当前剩余行动距离。
     Advance {
         /// 以标准行动距离为基数的提前比例，负值表示延后。

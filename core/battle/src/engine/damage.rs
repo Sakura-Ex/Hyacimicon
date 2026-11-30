@@ -40,8 +40,17 @@ impl State<'_> {
                 if !factor.is_finite() || factor < 0.0 {
                     return Err("ally_damage_factor must be finite and non-negative".into());
                 }
-                if self.attack_owner == Some(actor) && !self.attack_targets.contains(&victim) {
-                    self.attack_targets.push(victim);
+                if self.attack_owner == Some(actor) {
+                    if !self.attack_targets.contains(&victim) {
+                        self.attack_targets.push(victim);
+                    }
+                    if let Some(segment) = &mut self.attack_segment_targets {
+                        if self.units[actor].ally != self.units[victim].ally
+                            && !segment.contains(&victim)
+                        {
+                            segment.push(victim);
+                        }
+                    }
                 }
                 let mut attacker = self.attack_stats(actor, self.damage_element)?;
                 attacker.crit_damage = finite(

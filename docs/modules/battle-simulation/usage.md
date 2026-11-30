@@ -253,6 +253,27 @@ that each is alive. Each child sequence can use `context_target` for that
 recipient. `retarget_attack_random` continues to draw from the current attack's
 live hit list. A separate nested attack tracks its own recipients.
 
+When the encounter uses `after_being_attacked`, an owning `attack_finish`
+also delivers that event to each distinct living opponent hit in the current
+segment, in first-hit order after the attacker's `after_attack` listeners.
+Each finish consumes its segment. An empty finish, a hit from another owner
+without an attack scope, or a periodic Burn tick produces no receiver event.
+To finish a nested attack separately, use its own `with_attack_scope`.
+Only the recipient's listeners handle its receiver event. Use `self_unit`
+for effects such as its talent energy.
+Listener uses and expiry for receiver-related rules follow each runtime
+owner. Receiver-timed modifiers also use runtime identities for the
+holder and the source.
+
+Inside that event, `{"type":"request_counter","action":"counter"}` queues a
+named `follow_up` with an `ability_target` hit bound to the actual attacker.
+While one matching actor and action is still queued, a repeat keeps the
+first request. The queue retains its insertion order. An ultimate chosen at
+the next insert decision follows a counter already queued at attack finish.
+An attacker that ceases to be a selectable living enemy before execution
+causes the counter to be dropped. Receiver bindings are local to the event
+and unavailable inside separately dispatched events such as `hit`.
+
 #### Hit classification aliases
 
 Use `with_attack_type_alias` with `original`, `regarded_as`, and `effects`

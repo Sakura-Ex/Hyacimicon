@@ -209,3 +209,22 @@ as a reference for damage, healing, and shield formulas and for action-value
 scheduling. The [HSR_Nous MIT notice](../../../core/battle/HSR_NOUS_LICENSE)
 is included alongside the battle core. Hyacimicon is licensed under
 [GPL-3.0-only](../../../LICENSE).
+
+## Receiver event and source-bound counter
+
+An owning `attack_finish` has a separate receiver list from the existing
+attacker-side hit list. The receiver test uses two equally named units,
+repeated hits, an empty finish, and a second attack segment. A queued
+counter keeps the actual attacking instance even when another enemy has
+lower HP. A same-ID replacement after that attacker's death is not hit.
+The session test gives the defender two explicit energy gains from
+separate effects, then submits an ultimate at the next insert decision.
+It checks that the counter has already landed while the ultimate's full
+energy cost is still available.
+
+For the fixed 4.7 Yunli slice, the sample uses the received attack's
+`SPHitBase` and `SPHitRatio` in the hit and the talent's `ModifySPNew` in the
+receiver event. The original talent passes the attacking enemy to its queued
+counter. This mapping uses the battle session's existing FIFO queue. The
+native request priority for a different enqueue order remains unverified.
+[Fixed source](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L3554-L3685)

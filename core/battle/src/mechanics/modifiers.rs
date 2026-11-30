@@ -88,6 +88,14 @@ pub struct ModifierDefinition {
     pub burn_ratio: Option<Expression>,
 }
 
+impl ModifierDefinition {
+    pub(crate) fn has_receiver_lifetime(&self) -> bool {
+        self.lifetime
+            .as_ref()
+            .is_some_and(|life| life.event == BattleEvent::AfterBeingAttacked)
+    }
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 活动属性状态的来源、层数与剩余寿命。
@@ -106,6 +114,8 @@ pub struct ModifierState {
 pub(crate) struct ModifierInstance {
     /// 所属对象的当前运行状态。
     pub state: ModifierState,
+    /// Exact applying instance for recipient event lifetimes.
+    source_index: usize,
     /// 施加时使用的状态规则副本。
     pub definition: ModifierDefinition,
     // Values are evaluated at application/stack time and replaced on refresh.
@@ -149,18 +159,20 @@ impl ModifierBook {
     pub fn apply(
         &mut self,
         id: &str,
-        source: &str,
+        source: (usize, &str),
         stacks: u32,
         definition: &ModifierDefinition,
         values: Vec<(Property, f64)>,
         burn: Option<BurnSnapshot>,
     ) -> u32 {
+        let (source_index, source) = source;
         let position = self.instances.iter().position(|m| {
             let same_source = match &burn {
                 Some(burn) => m
                     .burn
                     .as_ref()
                     .is_some_and(|prior| prior.snapshot.source == burn.source),
+                None if definition.has_receiver_lifetime() => m.source_index == source_index,
                 None => m.state.source == source,
             };
             m.state.id == id && (definition.stack_mode == StackMode::ReplaceGlobal || same_source)
@@ -195,6 +207,7 @@ impl ModifierBook {
                 stacks,
                 remaining_ticks: definition.lifetime.as_ref().map(|l| l.ticks),
             },
+            source_index,
             definition: definition.clone(),
             values,
             burn,
@@ -240,6 +253,7 @@ impl ModifierBook {
             let matches = m.state.id == id
                 && source.is_none_or(|(index, name)| match &m.burn {
                     Some(burn) => burn.snapshot.source == index,
+                    None if m.definition.has_receiver_lifetime() => m.source_index == index,
                     None => m.state.source == name,
                 });
             #[cfg(feature = "diagnostics")]
@@ -255,7 +269,7 @@ impl ModifierBook {
     pub fn tick(
         &mut self,
         event: BattleEvent,
-        subject: Option<&str>,
+        subject: Option<(usize, &str)>,
         owner_is_subject: bool,
     ) -> Vec<ModifierState> {
         #[cfg(feature = "diagnostics")]
@@ -266,7 +280,10 @@ impl ModifierBook {
             if let Some(lifetime) = &m.definition.lifetime {
                 let matches_unit = match lifetime.unit {
                     TickUnit::Owner => owner_is_subject,
-                    TickUnit::Source => subject == Some(&m.state.source),
+                    TickUnit::Source if event == BattleEvent::AfterBeingAttacked => {
+                        subject.is_some_and(|(source, _)| source == m.source_index)
+                    }
+                    TickUnit::Source => subject.is_some_and(|(_, id)| id == m.state.source),
                 };
                 if lifetime.event == event && (event.is_global() || matches_unit) {
                     if m.burn

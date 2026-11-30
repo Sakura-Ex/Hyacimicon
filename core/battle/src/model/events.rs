@@ -22,6 +22,8 @@ pub enum BattleEvent {
     BeforeSkillUse,
     /// 由显式 AttackFinish 效果分派的攻击段结束。
     AfterAttack,
+    /// A living recipient was hit by a hostile attack completed by AttackFinish.
+    AfterBeingAttacked,
     /// The target is about to take a scheduled Burn tick, before its defense is read.
     BeforeBurnDamage,
     /// 完整动作效果及收益结算后分派。
