@@ -216,6 +216,21 @@ that each is alive. Each child sequence can use `context_target` for that
 recipient. `retarget_attack_random` continues to draw from the current attack's
 live hit list. A separate nested attack tracks its own recipients.
 
+#### Hit classification aliases
+
+Use `with_attack_type_alias` with `original`, `regarded_as`, and `effects`
+to make matching hits from the current source satisfy both
+`hit_attack_type` conditions while the effects run. A nested scope can
+override the same source and original category for its own effects. Hits
+from other sources keep their own classification. Diagnostics preserve
+`attack_type` and include `regarded_attack_type` when an alias applies.
+
+For a triggered action, the `follow_up` action and request still use the
+existing queue and listener flow. The alias leaves action selection,
+resource costs, AV and `action_kind` conditions unchanged. For the Yunli
+technique sequence, scope the alias from `insert` to `ultimate` around
+its hits and put `attack_finish` after the scope.
+
 #### Fire Burn on a natural turn
 
 Set `burn_ratio` on a modifier definition to an expression for Fire damage

@@ -185,8 +185,10 @@ pub(super) struct State<'a> {
     pub(super) damage_element: Option<Element>,
     /// 正在计算的伤害类别。
     pub(super) damage_attack_type: Option<AttackType>,
-    /// 当前事件关联的命中类别。
-    pub(super) event_attack_type: Option<AttackType>,
+    /// The current hit event's original category and optional additional category.
+    pub(super) event_attack_type: Option<(AttackType, Option<AttackType>)>,
+    /// Active aliases scoped to a runtime source, in order of entry.
+    pub(super) attack_type_aliases: Vec<(usize, AttackType, AttackType)>,
     /// Whether the assembled rules use the natural turn's opening-phase end.
     pub(super) has_normal_turn_start_end: bool,
     /// 能力与任务模板临时变量帧栈。
@@ -317,6 +319,7 @@ impl<'a> State<'a> {
             damage_element: None,
             damage_attack_type: None,
             event_attack_type: None,
+            attack_type_aliases: Vec::new(),
             has_normal_turn_start_end,
             dynamic_scopes: Default::default(),
         })
@@ -521,6 +524,18 @@ impl<'a> State<'a> {
             } else {
                 AttackType::Direct
             })
+    }
+
+    /// Use the innermost alias for this source and original hit category.
+    pub(super) fn regarded_hit_attack_type(
+        &self,
+        actor: usize,
+        original: AttackType,
+    ) -> Option<AttackType> {
+        self.attack_type_aliases
+            .iter()
+            .rev()
+            .find_map(|&(source, from, to)| (source == actor && from == original).then_some(to))
     }
 
     /// Retain departed instances for snapshots and invalidate their pending requests.

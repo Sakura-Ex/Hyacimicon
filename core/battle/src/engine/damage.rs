@@ -209,9 +209,12 @@ impl State<'_> {
     ) -> Result<(), String> {
         let died = self.apply_damage("damage", actor, victim, action, amount, critical);
         let hit_attack_type = self.hit_attack_type(actor);
+        let regarded_as = self.regarded_hit_attack_type(actor, hit_attack_type);
         let active_element = self.damage_element.take();
         let active_attack_type = self.damage_attack_type.take();
-        let prior_event_attack_type = self.event_attack_type.replace(hit_attack_type);
+        let prior_event_attack_type = self
+            .event_attack_type
+            .replace((hit_attack_type, regarded_as));
         let result = self
             .dispatch(BattleEvent::Hit, Some(actor), Some(action))
             .and_then(|()| {

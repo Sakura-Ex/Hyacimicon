@@ -64,7 +64,10 @@ impl State<'_> {
             }
             Condition::ActionKind { kind } => self.current_action_kind == Some(*kind),
             Condition::HitAttackType { attack_type } => {
-                self.event_attack_type == Some(*attack_type)
+                self.event_attack_type
+                    .is_some_and(|(original, regarded_as)| {
+                        original == *attack_type || regarded_as == Some(*attack_type)
+                    })
             }
             Condition::Not { condition } => !self.condition(actor, condition)?,
             Condition::All { conditions } => {

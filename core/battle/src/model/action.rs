@@ -99,6 +99,15 @@ pub enum Effect {
         /// Ordered effects executed with a fresh attack target list.
         effects: Vec<Effect>,
     },
+    /// Count this source's matching hits as an additional type within the effects.
+    WithAttackTypeAlias {
+        /// Actual hit classification in the original skill definition.
+        original: AttackType,
+        /// Additional classification available to hit conditions.
+        regarded_as: AttackType,
+        /// Effects executed while the classification is active.
+        effects: Vec<Effect>,
+    },
     /// Visit each distinct living recipient hit in the current attack scope.
     ForEachAttackTarget {
         /// Effects that read the current recipient through `ContextTarget`.
@@ -374,6 +383,8 @@ pub enum AttackType {
     Maze,
     /// Periodic damage. A tick does not register an attack recipient.
     Dot,
+    /// A hit with the Ultimate classification (`Ultra` in raw configuration).
+    Ultimate,
 }
 
 /// 由场景组装方提供的普通虚数击破伤害参数。

@@ -168,6 +168,7 @@ impl State<'_> {
             self.trace_truncated = true;
             return;
         }
+        let attack_type = (kind == "damage").then(|| self.hit_attack_type(actor));
         self.events.push(crate::diagnostics::Event {
             index: self.events.len() as u32,
             av: self.timeline.now(),
@@ -177,7 +178,9 @@ impl State<'_> {
             action: action.map(str::to_owned),
             amount,
             critical,
-            attack_type: (kind == "damage").then(|| self.hit_attack_type(actor)),
+            attack_type,
+            regarded_attack_type: attack_type
+                .and_then(|original| self.regarded_hit_attack_type(actor, original)),
         });
     }
 

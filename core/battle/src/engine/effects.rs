@@ -172,6 +172,17 @@ impl State<'_> {
                 self.finished_attack_targets = saved_recipients;
                 result?;
             }
+            Effect::WithAttackTypeAlias {
+                original,
+                regarded_as,
+                ref effects,
+            } => {
+                self.attack_type_aliases
+                    .push((actor, original, regarded_as));
+                let result = self.apply_effects(actor, action, effects);
+                self.attack_type_aliases.pop();
+                result?;
+            }
             Effect::ForEachAttackTarget { ref effects } => {
                 if self.attack_owner != Some(actor) {
                     return Err("attack target list does not belong to callback owner".into());
