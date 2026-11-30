@@ -38,8 +38,14 @@ fn execute() -> Result<Value, String> {
     let file = ScenarioFile::from_slice(&bytes).map_err(|e| format!("scenario schema: {e}"))?;
     let input = &file.battle;
     match args[1].as_str() {
-        "inspect" if args.len() == 3 => Ok(json!({"status":"parsed",
-            "scenario_sha256":file.fingerprint,"provenance":file.provenance,"rng":RNG_ALGORITHM})),
+        "inspect" if args.len() == 3 => {
+            let mut rng = RNG_ALGORITHM.to_owned();
+            if input.mechanics.enemy_spawn_delay_ratios.len() > 1 {
+                rng.push_str("; independent enemy-spawn-delay stream v1");
+            }
+            Ok(json!({"status":"parsed",
+                "scenario_sha256":file.fingerprint,"provenance":file.provenance,"rng":rng}))
+        }
         "simulate" if args.len() == 4 => {
             let seed = args[3]
                 .parse()

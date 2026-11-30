@@ -41,6 +41,13 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub queue_capacity: Option<usize>,
+    /// Equally likely, nonnegative additions to the default enemy birth distance,
+    /// expressed as ratios of the standard action distance. Empty leaves it unchanged.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub enemy_spawn_delay_ratios: Vec<f64>,
     /// Traditional summons configured for the starting allied roster.
     #[cfg_attr(
         feature = "diagnostics",
@@ -121,6 +128,7 @@ impl Default for Mechanics {
     fn default() -> Self {
         Self {
             queue_capacity: None,
+            enemy_spawn_delay_ratios: Vec::new(),
             traditional_summons: vec![],
             opening_battle_event: None,
             natural_weaknesses: Default::default(),

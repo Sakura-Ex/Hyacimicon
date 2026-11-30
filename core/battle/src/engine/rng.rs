@@ -57,6 +57,41 @@ fn recorded_unit_id<'a>(
 }
 
 impl State<'_> {
+    /// Select one configured birth delay, or consume its exact recorded option.
+    pub(super) fn draw_enemy_spawn_delay(
+        &mut self,
+        _actor: usize,
+        options: usize,
+    ) -> Result<usize, String> {
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = &mut self.recorded_random {
+            let id = &self.units[_actor].spec.id;
+            let result = recorded.take("enemy_spawn_delay", id, "enemy_spawn", None)?;
+            let super::recorded_rng::RecordedResult::EnemySpawnDelay { option } = result else {
+                return Err("expected recorded enemy spawn delay".into());
+            };
+            if option >= options {
+                return Err(format!(
+                    "illegal enemy spawn delay option {option} for {id:?}: expected 0..{options}"
+                ));
+            }
+            return Ok(option);
+        }
+        let rng = self
+            .enemy_spawn_delays
+            .as_mut()
+            .ok_or("enemy spawn delay stream is missing")?;
+        let modulus = options as u64;
+        // Reject the incomplete residue class so each option has equal probability.
+        let threshold = modulus.wrapping_neg() % modulus;
+        loop {
+            let sample = rng.next_u64();
+            if sample >= threshold {
+                return Ok((sample % modulus) as usize);
+            }
+        }
+    }
+
     pub(super) fn roll_critical(
         &mut self,
         _actor: usize,
@@ -158,7 +193,7 @@ impl State<'_> {
             .as_mut()
             .ok_or("recorded random source is missing")?
             .take(draw.kind(), source, action, None)?;
-        let target = result.target();
+        let target = result.target().ok_or("expected a recorded target result")?;
         let mut eligible = candidates
             .iter()
             .copied()

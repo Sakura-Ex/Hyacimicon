@@ -1,6 +1,10 @@
 //! 战斗拥有的可变状态、单位入场与有限队列。
 use super::*;
 
+fn has_finite_wait(distance: f64, speed: f64) -> bool {
+    speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
+}
+
 /// 单位的本场可变状态，初始定义在每场开始时复制。
 pub(super) struct CombatUnit {
     /// 原始定义的本场副本。
@@ -181,6 +185,8 @@ pub(super) struct State<'a> {
     pub(super) criticals: ChaCha8Rng,
     /// 元素选择专用随机流。
     pub(super) elements: ChaCha8Rng,
+    /// Seeded birth-delay draws are separate from action-time random streams.
+    pub(super) enemy_spawn_delays: Option<ChaCha8Rng>,
     /// 当前伤害的显式元素上下文。
     pub(super) damage_element: Option<Element>,
     /// 正在计算的伤害类别。
@@ -243,6 +249,27 @@ impl<'a> State<'a> {
     ) -> Result<Self, String> {
         let s = input;
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
+        let spawn_delays = &s.mechanics.enemy_spawn_delay_ratios;
+        let mut max_spawn_distance = DISTANCE;
+        for &ratio in spawn_delays {
+            let distance = DISTANCE * (1.0 + ratio);
+            if ratio < 0.0 || !distance.is_finite() {
+                return Err(
+                    "enemy spawn delay ratios must be nonnegative and give finite distances".into(),
+                );
+            }
+            max_spawn_distance = max_spawn_distance.max(distance);
+        }
+        if !spawn_delays.is_empty() {
+            for enemy in s.waves.iter().flatten() {
+                if !has_finite_wait(max_spawn_distance, enemy.stats.speed) {
+                    return Err(format!(
+                        "enemy spawn delay requires positive speed and finite waiting AV for {:?}",
+                        enemy.id
+                    ));
+                }
+            }
+        }
         let mut units: Vec<_> = s
             .allies
             .iter()
@@ -316,6 +343,8 @@ impl<'a> State<'a> {
             targets: stream(seed, b"targets"),
             criticals: stream(seed, b"criticals"),
             elements: stream(seed, b"elements"),
+            enemy_spawn_delays: (spawn_delays.len() > 1)
+                .then(|| stream(seed, b"enemy-spawn-delay")),
             damage_element: None,
             damage_attack_type: None,
             event_attack_type: None,
@@ -578,10 +607,64 @@ impl<'a> State<'a> {
             .collect()
     }
 
+    /// Set the enemy's birth distance before subsequent entry effects can read it.
+    pub(super) fn initialize_enemy_distance(&mut self, actor: usize) -> Result<(), String> {
+        let ratios = &self.input.mechanics.enemy_spawn_delay_ratios;
+        if ratios.is_empty() {
+            return Ok(());
+        }
+        let choice = if ratios.len() == 1 {
+            0
+        } else {
+            self.draw_enemy_spawn_delay(actor, ratios.len())?
+        };
+        let distance = DISTANCE * (1.0 + ratios[choice]);
+        self.units[actor].remaining = distance;
+        trace!(
+            self,
+            "enemy_spawn_delay",
+            actor,
+            None,
+            None,
+            Some(distance),
+            None
+        );
+        Ok(())
+    }
+
+    /// Keep the opted-in enemy axis representable after runtime speed or distance changes.
+    pub(super) fn check_enemy_spawn_axis(
+        &self,
+        actor: usize,
+        distance: f64,
+        speed: f64,
+    ) -> Result<(), String> {
+        let unit = &self.units[actor];
+        if !unit.ally
+            && !self.input.mechanics.enemy_spawn_delay_ratios.is_empty()
+            && !has_finite_wait(distance, speed)
+        {
+            return Err(format!(
+                "enemy spawn delay requires positive speed and finite waiting AV for {:?}",
+                unit.spec.id
+            ));
+        }
+        Ok(())
+    }
+
+    /// Append a new enemy instance with its own distance, regardless of its unit ID.
+    pub(super) fn spawn_enemy(&mut self, spec: &Unit) -> Result<usize, String> {
+        let index = self.units.len();
+        self.units
+            .push(CombatUnit::new(spec, false, &self.input.mechanics));
+        self.initialize_enemy_distance(index)?;
+        Ok(index)
+    }
+
     /// Reuse slots only after the previous complete Action. Revival has already resolved.
-    pub(super) fn refill_queue(&mut self) {
+    pub(super) fn refill_queue(&mut self) -> Result<(), String> {
         if self.input.mechanics.queue_capacity.is_none() {
-            return;
+            return Ok(());
         }
         let queue = &self.input.waves[0];
         for slot in 0..self.queue_slots.len() {
@@ -593,9 +676,7 @@ impl<'a> State<'a> {
                 continue;
             }
             let spec = &queue[self.queue_next];
-            let unit = CombatUnit::new(spec, false, &self.input.mechanics);
-            let index = self.units.len();
-            self.units.push(unit);
+            let index = self.spawn_enemy(spec)?;
             self.queue_slots[slot] = Some(index);
             self.queue_next += 1;
             trace!(
@@ -608,6 +689,7 @@ impl<'a> State<'a> {
                 None
             );
         }
+        Ok(())
     }
 
     /// 返回执行者所属资源侧的索引，零为我方。

@@ -132,6 +132,9 @@ impl<'input> BattleSession<'input> {
         {
             state.recorded_random = draws.map(super::recorded_rng::RecordedRandom::new);
         }
+        for enemy in input.allies.len()..state.units.len() {
+            state.initialize_enemy_distance(enemy)?;
+        }
         state.spawn_opening_summons()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
@@ -393,8 +396,11 @@ impl<'input> BattleSession<'input> {
         self.state
             .dispatch(BattleEvent::TurnEnd, Some(actor), None)?;
         if self.state.units[actor].summon.is_none() || self.state.units[actor].alive() {
-            self.state.units[actor].remaining =
-                (DISTANCE - self.state.units[actor].next_shift).max(0.0);
+            let unit = &self.state.units[actor];
+            let distance = (DISTANCE - unit.next_shift).max(0.0);
+            self.state
+                .check_enemy_spawn_axis(actor, distance, unit.spec.stats.speed)?;
+            self.state.units[actor].remaining = distance;
         }
         self.state.units[actor].next_shift = 0.0;
         self.state.turn = None;
@@ -424,9 +430,7 @@ impl<'input> BattleSession<'input> {
                     }
                     self.state.wave += 1;
                     for u in &input.waves[self.state.wave] {
-                        self.state
-                            .units
-                            .push(CombatUnit::new(u, false, &input.mechanics));
+                        self.state.spawn_enemy(u)?;
                     }
                     self.state.dispatch(BattleEvent::WaveStart, None, None)?;
                     continue;
@@ -436,7 +440,7 @@ impl<'input> BattleSession<'input> {
                 if self.state.timeline.remaining == 0.0 {
                     if let Some(actor) = self.state.turn {
                         // 完整Action后的补位先于TurnEnd，也先于新入场单位的插入检查。
-                        self.state.refill_queue();
+                        self.state.refill_queue()?;
                         let insert_first = input.mechanics.unit_before_cycle
                             && (!self.state.pending.is_empty()
                                 || !self
@@ -485,7 +489,7 @@ impl<'input> BattleSession<'input> {
                     self.conclude(Outcome::Incomplete, Termination::ActionLimit);
                     return Ok(());
                 }
-                self.state.refill_queue();
+                self.state.refill_queue()?;
                 self.pause(DecisionPoint::Insert, None)?;
                 return Ok(());
             }

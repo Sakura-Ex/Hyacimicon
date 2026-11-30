@@ -479,8 +479,10 @@ impl State<'_> {
                     if matches!(effect, Effect::AdvanceNext { .. }) {
                         self.units[recipient].next_shift += DISTANCE * fraction;
                     } else if self.turn != Some(recipient) {
-                        self.units[recipient].remaining =
-                            (self.units[recipient].remaining - DISTANCE * fraction).max(0.0);
+                        let unit = &self.units[recipient];
+                        let distance = (unit.remaining - DISTANCE * fraction).max(0.0);
+                        self.check_enemy_spawn_axis(recipient, distance, unit.spec.stats.speed)?;
+                        self.units[recipient].remaining = distance;
                     }
                     trace!(
                         self,
@@ -495,6 +497,7 @@ impl State<'_> {
             }
             Effect::Speed { value, target } => {
                 for recipient in self.targets(actor, action, target)? {
+                    self.check_enemy_spawn_axis(recipient, self.units[recipient].remaining, value)?;
                     let unit = &mut self.units[recipient];
                     if unit.summon.is_some() && (!value.is_finite() || value <= 0.0) {
                         return Err(format!(

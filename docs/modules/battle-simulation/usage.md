@@ -73,6 +73,18 @@ action. Omit `step` for draws before the first decision. A step includes
 submission and advance to its next decision or the end, so use the step
 where a queued action executes.
 
+For a variable enemy birth delay, record the born unit as `actor`,
+`enemy_spawn` as `action`, and the zero-based index in
+`mechanics.enemy_spawn_delay_ratios` as the result's `option`.
+Records follow birth order, including when several instances share an ID.
+Omit `step` for any birth before the first decision, including a wave
+change or queue refill caused by an opening effect. After the first
+decision, use the step whose advance produces the birth.
+
+```json
+{"actor":"enemy_2","action":"enemy_spawn","result":{"kind":"enemy_spawn_delay","option":1}}
+```
+
 An empty array enables strict replay with no expected variable outcomes.
 Omitting the array uses seeded replay. In strict mode, guaranteed critical or
 noncritical hits and single eligible targets follow from the scene and consume
@@ -138,6 +150,25 @@ Scenario JSON objects must use unique keys, including inside `mechanics` and uni
 - `ally_damage_factor` 是我方直接伤害的可选乘数。Rust `Mechanics::default()` 与省略此字段的开发 JSON 均取 `1.0`。填入有限非负数，`0.0` 表示该次直接伤害量为零。我方直接伤害命中存活目标时，在护盾和生命结算前乘算一次。敌方伤害使用 `1.0`。用于命中的值为负数或非有限值时返回 `ally_damage_factor must be finite and non-negative`。
 - `queue_capacity`：有限敌人队列的在场槽位数。启用时，组装方将所有敌人按入场顺序放入唯一一波 `waves[0]`。敌人阵亡并结束当前 Action 后，引擎依序补足空槽。
 - `triggers`: 战局全局或单位级事件监听器（`BattleStart`、`WaveStart`、`Hit`、`Break`、`Death`、`TurnEnd` 等）。
+
+#### Enemy birth delay
+
+`enemy_spawn_delay_ratios` is an optional list of equally likely
+nonnegative ratios. For example, `[0.3, 0.62]` gives each new enemy
+a distance of 13000 or 16200 before subsequent battle or wave entry
+effects. The engine uses `10000 × (1 + ratio)`. Supply the options
+for the assembled scenario. An empty list uses the default distance
+of 10000. A single option is deterministic and consumes no draw.
+Multiple options use a dedicated seeded stream or the explicit strict
+replay records above.
+
+The rule applies to the opening roster, subsequent waves, and enemies
+entering the finite queue. An existing unit keeps its current distance
+on revival and follows its usual reschedule rule after an action.
+The `enemy_spawn_delay` event records the distance at birth before
+other effects modify it.
+All configured options must produce finite waiting AV at each enemy's
+assembled positive speed.
 
 #### 普通虚数击破伤害
 
