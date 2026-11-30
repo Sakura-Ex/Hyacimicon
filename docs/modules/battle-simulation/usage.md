@@ -158,6 +158,8 @@ Scenario JSON objects must use unique keys, including inside `mechanics` and uni
 
 示例采用 80 级参考倍率与 100% 击破特攻。组装方填入伤害来源对应的 `level_multiplier` 和 `break_effect`。目标有 `element_profiles` 条目时须填虚数抗性，省略目标条目时使用 `stats.resistance`。
 
+For a single-target attack that reduces toughness only on weakness, wrap its `imaginary_toughness` effect in a `conditional` with `{"type":"ability_target_has_weakness","element":"imaginary"}` as the condition. Use `ability_target` for the hit and the toughness effect. The check reads the same live target and its current natural and modifier-contributed weaknesses without another target draw. Supply `mechanics.natural_weaknesses` for that target, using an empty list for a known absence of natural weaknesses. Missing data returns an error. A dead or absent primary target makes the condition false. An unwrapped `imaginary_toughness` effect still applies its configured reduction.
+
 存活目标的当前韧性从正数降至零时，引擎先计算伤害，再记录 `break` 并处理其监听器。目标在同一次存活中才继续结算 `break_damage`，由现有护盾、扣血和死亡逻辑处理。普通 `toughness` 效果继续只削韧并派发击破事件。回放用 `break_damage` 核对击破伤害量，用 `hp_loss` 核对实际扣血。击破伤害无普通命中事件或暴击判定。公式核对和实机待确认项见[普通虚数击破验证](validation.md#普通虚数击破)。
 
 #### 首波独立战斗事件

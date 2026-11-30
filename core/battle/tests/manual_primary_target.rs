@@ -9,8 +9,11 @@ use battle_core::{
         replay::{replay, ReplayScript},
         ScenarioFile,
     },
+    elements::Element,
     engine::{BattleSession, BattleStep},
+    expression::Expression,
     model::*,
+    modifiers::{ModifierDefinition, StackMode},
 };
 use common::{action, damage, scenario, state, unit};
 use serde_json::{json, to_value};
@@ -58,6 +61,124 @@ fn ultimate() -> Action {
         energy_cost: 20.0,
         ..action("ultimate", vec![damage(100.0, Target::AbilityTarget)])
     }
+}
+
+/// Use the fixed primary target for both the weakness check and the reduction.
+fn gated_toughness() -> Effect {
+    Effect::Conditional {
+        condition: Condition::AbilityTargetHasWeakness {
+            element: Element::Imaginary,
+        },
+        then_effects: vec![Effect::Toughness {
+            amount: 10.0,
+            target: Target::AbilityTarget,
+        }],
+        else_effects: vec![],
+    }
+}
+
+#[test]
+fn bound_target_weakness_controls_toughness_without_retargeting_the_hit() {
+    let mut hero = unit("hero", 100.0);
+    hero.actions = vec![Action {
+        energy_gain: 20.0,
+        sp_gain: 1,
+        ..action(
+            "strike",
+            vec![damage(10.0, Target::AbilityTarget), gated_toughness()],
+        )
+    }];
+    let mut input = two_enemies(hero);
+    input.max_actions = 1;
+    input.ally_skill_points.initial = 3;
+    input.mechanics.toughness = [("low".into(), 20.0), ("high".into(), 20.0)].into();
+    input.mechanics.natural_weaknesses = [
+        ("low".into(), vec![Element::Wind]),
+        ("high".into(), vec![Element::Imaginary]),
+    ]
+    .into();
+
+    for (selected, other, expected_toughness) in [("high", "low", 10.0), ("low", "high", 20.0)] {
+        let mut session = BattleSession::new(&input, 42).unwrap();
+        let decision = next_turn(&mut session);
+        session
+            .submit_targeted(decision.id, decision.legal[0].clone(), selected)
+            .unwrap();
+        let result = finish_without_inserts(session);
+        let selected_input = input.waves[0]
+            .iter()
+            .find(|unit| unit.id == selected)
+            .unwrap();
+        let other_input = input.waves[0].iter().find(|unit| unit.id == other).unwrap();
+        assert!(state(&result, selected).hp < selected_input.initial_hp);
+        assert_eq!(state(&result, other).hp, other_input.initial_hp);
+        assert_eq!(state(&result, selected).toughness, expected_toughness);
+        assert_eq!(state(&result, other).toughness, 20.0);
+        assert_eq!(state(&result, "hero").energy, 20.0);
+        assert_eq!(result.ally_skill_points, 4);
+    }
+
+    input.waves[0][0].initial_hp = 5.0;
+    input.mechanics.natural_weaknesses.remove("low");
+    let result = battle_core::engine::simulate(&input, 42).unwrap();
+    assert!(!state(&result, "low").alive);
+    assert_eq!(state(&result, "low").toughness, 20.0);
+    assert_eq!(state(&result, "high").toughness, 20.0);
+}
+
+#[test]
+fn bound_target_weakness_reads_attached_state_at_each_effect() {
+    let mut hero = unit("hero", 100.0);
+    hero.actions = vec![action(
+        "strike",
+        vec![
+            damage(10.0, Target::AbilityTarget),
+            gated_toughness(),
+            Effect::AddModifier {
+                id: "implant".into(),
+                stacks: Expression::Constant { value: 1.0 },
+                target: Target::AbilityTarget,
+            },
+            gated_toughness(),
+            Effect::RemoveModifier {
+                id: "implant".into(),
+                from_any_source: false,
+                target: Target::AbilityTarget,
+            },
+            gated_toughness(),
+        ],
+    )];
+    let mut input = two_enemies(hero);
+    input.max_actions = 1;
+    input.mechanics.toughness.insert("low".into(), 40.0);
+    input
+        .mechanics
+        .natural_weaknesses
+        .insert("low".into(), vec![]);
+    input
+        .mechanics
+        .modifier_weaknesses
+        .insert("implant".into(), vec![Element::Imaginary]);
+    input.mechanics.modifier_definitions.insert(
+        "implant".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![],
+        },
+    );
+
+    let result = battle_core::engine::simulate(&input, 42).unwrap();
+    assert_eq!(state(&result, "low").toughness, 30.0);
+    assert_eq!(state(&result, "high").toughness, 0.0);
+
+    input.mechanics.natural_weaknesses.remove("low");
+    let error = battle_core::engine::simulate(&input, 42).unwrap_err();
+    assert_eq!(
+        error,
+        "missing natural weaknesses for ability target \"low\""
+    );
 }
 
 #[test]

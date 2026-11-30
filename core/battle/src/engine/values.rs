@@ -17,6 +17,19 @@ impl State<'_> {
     /// 读取当前动作和命中上下文，短路计算条件树。
     pub(super) fn condition(&self, actor: usize, condition: &Condition) -> Result<bool, String> {
         Ok(match condition {
+            Condition::AbilityTargetHasWeakness { element } => {
+                let Some(target) = self.bound_target.filter(|&index| self.units[index].alive())
+                else {
+                    return Ok(false);
+                };
+                let weaknesses = self.weakness_state(target).ok_or_else(|| {
+                    format!(
+                        "missing natural weaknesses for ability target {:?}",
+                        self.units[target].spec.id
+                    )
+                })?;
+                weaknesses.all.contains(element)
+            }
             Condition::HasModifier { id, target } => {
                 self.units.iter().enumerate().any(|(i, u)| {
                     let selected = match target {

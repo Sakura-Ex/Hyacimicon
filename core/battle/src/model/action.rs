@@ -263,6 +263,11 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    /// Check the current natural and attached weaknesses of the bound primary target.
+    AbilityTargetHasWeakness {
+        /// Element that must be present on the target when the condition executes.
+        element: crate::elements::Element,
+    },
     /// Only self, bound ability target or any living enemy; never consumes RNG.
     HasModifier {
         /// 所属对象的稳定标识。
