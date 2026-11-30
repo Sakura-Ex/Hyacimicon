@@ -169,6 +169,12 @@ replay draw. Use `context_target` for the hit and its companion effects. A
 without selecting again. Supply its natural weaknesses just as for a primary
 target. The check is false if the context target is no longer alive.
 
+Within that sequence, `has_modifier` with `target: "context_target"`
+checks the selected living unit for the given modifier ID. When the
+triggering hit uses `context_target`, synchronous hit listeners can read
+that same target. Nested sequences restore the outer binding when they
+return. A context modifier check outside a target scope returns an error.
+
 存活目标的当前韧性从正数降至零时，引擎先计算伤害，再记录 `break` 并处理其监听器。目标在同一次存活中才继续结算 `break_damage`，由现有护盾、扣血和死亡逻辑处理。普通 `toughness` 效果继续只削韧并派发击破事件。回放用 `break_damage` 核对击破伤害量，用 `hp_loss` 核对实际扣血。击破伤害无普通命中事件或暴击判定。公式核对和实机待确认项见[普通虚数击破验证](validation.md#普通虚数击破)。
 
 #### In-battle defense ratios

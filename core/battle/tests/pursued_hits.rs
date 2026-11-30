@@ -1,4 +1,5 @@
 mod common;
+use battle_core::modifiers::{ModifierDefinition, StackMode};
 use battle_core::{diagnostics::simulate, elements::*, expression::Expression, model::*};
 use common::*;
 
@@ -50,6 +51,100 @@ fn when_pursued(effects: Vec<Effect>) -> Effect {
         then_effects: effects,
         else_effects: vec![],
     }
+}
+
+#[test]
+fn hit_listener_checks_the_bound_defender_and_pursued_damage_does_not_recurse() {
+    let scoped_status = Condition::HasModifier {
+        id: "slow".into(),
+        target: Target::ContextTarget,
+    };
+    let mut hero = unit("hero", 100.0);
+    hero.actions = vec![action(
+        "strike",
+        vec![Effect::WithEnemyTargets {
+            selection: EnemyTargetSelection::All,
+            effects: vec![damage(10.0, Target::ContextTarget)],
+        }],
+    )];
+    let mut slow = unit("slow_enemy", 1.0);
+    slow.initial_hp = 900.0;
+    let mut input = scenario(vec![hero], vec![vec![slow, unit("other", 1.0)]]);
+    input.max_actions = 1;
+    install_panels(&mut input);
+    input.mechanics.modifier_definitions.insert(
+        "slow".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![],
+        },
+    );
+    input.mechanics.triggers = vec![
+        Trigger {
+            owner: "hero".into(),
+            event: BattleEvent::BattleStart,
+            subject: None,
+            action: None,
+            uses: 1,
+            effects: vec![Effect::AddModifier {
+                id: "slow".into(),
+                stacks: num(1.0),
+                target: Target::EnemyLowestHp,
+            }],
+            expires_on: None,
+            duration: 0,
+        },
+        Trigger {
+            owner: "hero".into(),
+            event: BattleEvent::Hit,
+            subject: Some("hero".into()),
+            action: None,
+            uses: 0,
+            effects: vec![Effect::Conditional {
+                condition: Condition::All {
+                    conditions: vec![
+                        Condition::HitAttackType {
+                            attack_type: AttackType::Direct,
+                        },
+                        scoped_status.clone(),
+                    ],
+                },
+                then_effects: vec![Effect::WithEnemyTargets {
+                    selection: EnemyTargetSelection::All,
+                    effects: vec![Effect::Conditional {
+                        condition: scoped_status.clone(),
+                        then_effects: vec![elemental(
+                            DamageElement::Fixed {
+                                element: Element::Imaginary,
+                            },
+                            Target::ContextTarget,
+                        )],
+                        else_effects: vec![],
+                    }],
+                }],
+                else_effects: vec![],
+            }],
+            expires_on: None,
+            duration: 0,
+        },
+    ];
+    let result = simulate(&input, 42, true).unwrap();
+    close(state(&result, "slow_enemy").hp, 790.0);
+    close(state(&result, "other").hp, 990.0);
+
+    input.allies[0].actions[0]
+        .effects
+        .push(Effect::Conditional {
+            condition: scoped_status,
+            then_effects: vec![],
+            else_effects: vec![],
+        });
+    assert_eq!(
+        simulate(&input, 42, false).unwrap_err(),
+        "context target modifier check used outside a target scope"
+    );
 }
 
 #[test]

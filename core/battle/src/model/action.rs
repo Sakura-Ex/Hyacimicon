@@ -291,7 +291,7 @@ pub enum Condition {
         /// Element that must be present when the condition executes.
         element: crate::elements::Element,
     },
-    /// Only self, bound ability target or any living enemy; never consumes RNG.
+    /// Check one modifier ID on self, the primary or scoped target, or any enemy.
     HasModifier {
         /// 所属对象的稳定标识。
         id: String,

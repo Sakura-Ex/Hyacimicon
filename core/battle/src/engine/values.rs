@@ -27,12 +27,21 @@ impl State<'_> {
                 self.target_has_weakness(Some(target), *element, "context")?
             }
             Condition::HasModifier { id, target } => {
+                let context = if *target == Target::ContextTarget {
+                    Some(
+                        self.context_target
+                            .ok_or("context target modifier check used outside a target scope")?,
+                    )
+                } else {
+                    None
+                };
                 self.units.iter().enumerate().any(|(i, u)| {
                     let selected = match target {
                         Target::SelfUnit => i == actor,
                         Target::AbilityTarget => Some(i) == self.bound_target,
+                        Target::ContextTarget => Some(i) == context,
                         Target::AllEnemies => u.regular_alive() && u.ally != self.units[actor].ally,
-                        _ => false, // rejected by input validation
+                        _ => false,
                     };
                     selected && u.alive() && u.modifiers.instances.iter().any(|m| m.state.id == *id)
                 })
