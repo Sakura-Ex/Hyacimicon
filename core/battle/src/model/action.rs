@@ -395,6 +395,8 @@ pub enum AttackType {
     Dot,
     /// A hit with the Ultimate classification (`Ultra` in raw configuration).
     Ultimate,
+    /// A resolved amount that bypasses the normal damage multipliers.
+    TrueDamage,
 }
 
 /// 由场景组装方提供的普通虚数击破伤害参数。

@@ -138,6 +138,7 @@ impl<'input> BattleSession<'input> {
             state.initialize_enemy_distance(enemy)?;
         }
         state.spawn_opening_summons()?;
+        state.spawn_starskiff()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
         state.queue_opening_battle_event()?;
@@ -554,7 +555,8 @@ impl<'input> BattleSession<'input> {
                             .state
                             .units
                             .iter()
-                            .any(|u| u.alive() && u.remaining == 0.0));
+                            .enumerate()
+                            .any(|(actor, u)| self.state.on_axis(actor) && u.remaining == 0.0));
                 if self.state.timeline.remaining == 0.0 && !zero_time_due {
                     trace!(
                         self.state,
@@ -704,7 +706,7 @@ impl<'input> BattleSession<'input> {
                     .units
                     .iter()
                     .enumerate()
-                    .filter(|(_, u)| u.alive())
+                    .filter(|(actor, _)| self.state.on_axis(*actor))
                     .map(|(i, u)| (i, u.remaining, u.spec.stats.speed)),
             )
             .ok_or("empty axis")?;
@@ -712,12 +714,27 @@ impl<'input> BattleSession<'input> {
                 || (self.state.timeline.remaining == wait && !input.mechanics.unit_before_cycle);
             let delta = wait.min(self.state.timeline.remaining);
             self.state.timeline.advance(delta)?;
-            for u in &mut self.state.units {
-                if u.alive() {
-                    u.remaining = (u.remaining - delta * u.spec.stats.speed).max(0.0);
+            let starskiff = self.state.starskiff_actor();
+            let deadline_ties =
+                input.mechanics.unit_before_cycle && self.state.timeline.remaining == 0.0;
+            for (index, u) in self.state.units.iter_mut().enumerate() {
+                if u.alive() || starskiff == Some(index) {
+                    // Match the scheduler's due comparison when the next boundary
+                    // uses exact zero distance to detect units tied with CycleEnd.
+                    u.remaining = if deadline_ties && u.remaining / u.spec.stats.speed <= delta {
+                        0.0
+                    } else {
+                        (u.remaining - delta * u.spec.stats.speed).max(0.0)
+                    };
                 }
             }
             if cycle_first {
+                continue;
+            }
+            if starskiff == Some(actor) {
+                trace!(self.state, "starskiff_turn", actor, None, None, None, None);
+                self.state.act(actor, 0, true, None)?;
+                self.state.units[actor].remaining = DISTANCE;
                 continue;
             }
             self.state.turn = Some(actor);

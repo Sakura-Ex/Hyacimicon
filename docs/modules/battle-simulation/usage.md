@@ -321,6 +321,36 @@ resource costs, AV and `action_kind` conditions unchanged. For the Yunli
 technique sequence, scope the alias from `insert` to `ultimate` around
 its hits and put `attack_finish` after the scope.
 
+#### Fleet assist event
+
+Set `mechanics.starskiff` to the assembled S2 fleet inputs. Supply a unique
+event `id`, the effective `stats` panel with its final speed, the starting
+ally IDs in `members`, the `fire_base_damage`, raw `trait_level`, and
+`true_damage_ratio` as a fraction. Include the event's Fire damage bonus and
+the enemies' Fire resistance in `element_profiles`.
+
+The event appears in `observation.axis` and spends one complete action
+when its own distance reaches zero. The event has no life pool or policy
+operation. It keeps the same distance and damage ledger through waves,
+with regular enemy refill and terminal checks after the complete action.
+When the event and a unit are due at the cycle boundary, the same
+`unit_before_cycle` policy applies to both slots.
+
+The ledger counts positive hits whose source is a named member or its
+traditional summon. It records the resolved amount before shield absorption
+and the HP cap. At its own slot the event takes a snapshot,
+applies its noncritical Fire damage using the regular element formula,
+then at raw tier 2 or higher shares the snapshot times
+`true_damage_ratio` across the opponents still alive after Fire. The split
+bypasses the ordinary damage multipliers and uses the normal shield and HP
+settlement. Attack finish belongs to the full action, then the ledger
+clears. Diagnostics record the cumulative value, each action's snapshot
+and reset, and the `insert` and `true_damage` hit categories.
+
+Use the scenario's effective values for Fire base damage, speed, and
+ratio. Comparing them with native equipment, damage accounting and
+Fire resolution still requires same-battle observations.
+
 #### Fire Burn on a natural turn
 
 Set `burn_ratio` on a modifier definition to an expression for Fire damage

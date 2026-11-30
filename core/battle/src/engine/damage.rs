@@ -26,7 +26,10 @@ impl State<'_> {
         can_crit: bool,
         target: Target,
     ) -> Result<(), String> {
-        let factor = if self.units[actor].ally && !self.is_opening_event(actor) {
+        let factor = if self.units[actor].ally
+            && !self.is_opening_event(actor)
+            && self.starskiff_actor() != Some(actor)
+        {
             self.input.mechanics.ally_damage_factor
         } else {
             1.0
@@ -40,18 +43,7 @@ impl State<'_> {
                 if !factor.is_finite() || factor < 0.0 {
                     return Err("ally_damage_factor must be finite and non-negative".into());
                 }
-                if self.attack_owner == Some(actor) {
-                    if !self.attack_targets.contains(&victim) {
-                        self.attack_targets.push(victim);
-                    }
-                    if let Some(segment) = &mut self.attack_segment_targets {
-                        if self.units[actor].ally != self.units[victim].ally
-                            && !segment.contains(&victim)
-                        {
-                            segment.push(victim);
-                        }
-                    }
-                }
+                self.record_attack_recipient(actor, victim);
                 let mut attacker = self.attack_stats(actor, self.damage_element)?;
                 attacker.crit_damage = finite(
                     attacker.crit_damage
@@ -70,6 +62,46 @@ impl State<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Share a resolved amount between the enemies alive after the Fire portion.
+    pub(super) fn split_true_damage(
+        &mut self,
+        actor: usize,
+        action: &str,
+        total: f64,
+    ) -> Result<(), String> {
+        let targets = self.targets(actor, action, Target::AllEnemies)?;
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let amount = total / targets.len() as f64;
+        let previous_type = self.damage_attack_type.replace(AttackType::TrueDamage);
+        let result = (|| {
+            for victim in targets {
+                if self.units[victim].alive() {
+                    self.record_attack_recipient(actor, victim);
+                    self.resolve_hit(actor, victim, action, amount, false)?;
+                }
+            }
+            Ok(())
+        })();
+        self.damage_attack_type = previous_type;
+        result
+    }
+
+    fn record_attack_recipient(&mut self, actor: usize, victim: usize) {
+        if self.attack_owner != Some(actor) {
+            return;
+        }
+        if !self.attack_targets.contains(&victim) {
+            self.attack_targets.push(victim);
+        }
+        if let Some(segment) = &mut self.attack_segment_targets {
+            if self.units[actor].ally != self.units[victim].ally && !segment.contains(&victim) {
+                segment.push(victim);
+            }
+        }
     }
 
     /// Compose the source panel for the specified element with active outgoing bonuses.
@@ -224,7 +256,7 @@ impl State<'_> {
         amount: f64,
         critical: bool,
     ) -> Result<(), String> {
-        let died = self.apply_damage("damage", actor, victim, action, amount, critical);
+        let died = self.apply_damage("damage", actor, victim, action, amount, critical)?;
         let hit_attack_type = self.hit_attack_type(actor);
         let regarded_as = self.regarded_hit_attack_type(actor, hit_attack_type);
         let active_element = self.damage_element.take();
@@ -314,12 +346,13 @@ impl State<'_> {
     pub(super) fn apply_damage(
         &mut self,
         _kind: &str,
-        _actor: usize,
+        actor: usize,
         victim: usize,
-        _action: &str,
+        action: &str,
         amount: f64,
         _critical: bool,
-    ) -> bool {
+    ) -> Result<bool, String> {
+        self.record_starskiff_damage(actor, action, amount)?;
         let target = &mut self.units[victim];
         let absorbed = amount.min(target.shield);
         target.shield -= absorbed;
@@ -329,30 +362,30 @@ impl State<'_> {
         trace!(
             self,
             _kind,
-            _actor,
+            actor,
             Some(victim),
-            Some(_action),
+            Some(action),
             Some(amount),
             Some(_critical)
         );
         trace!(
             self,
             "shield_absorbed",
-            _actor,
+            actor,
             Some(victim),
-            Some(_action),
+            Some(action),
             Some(absorbed),
             None
         );
         trace!(
             self,
             "hp_loss",
-            _actor,
+            actor,
             Some(victim),
-            Some(_action),
+            Some(action),
             Some(hp_loss),
             None
         );
-        died
+        Ok(died)
     }
 }

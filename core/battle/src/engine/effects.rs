@@ -109,6 +109,12 @@ impl State<'_> {
                 if attack_type == AttackType::Dot {
                     return Err("DOT damage must be scheduled by a Burn modifier".into());
                 }
+                if attack_type == AttackType::TrueDamage {
+                    return Err(
+                        "ordinary elemental damage cannot use the true damage classification"
+                            .into(),
+                    );
+                }
                 let ratio = self.evaluate(actor, ratio)?;
                 let flat = self.evaluate(actor, flat)?;
                 if ratio < 0.0 || flat < 0.0 {
@@ -703,7 +709,7 @@ impl State<'_> {
                 self.units[recipient].alive()
                     && self.units[recipient].revivals_left == revivals_left
             }) {
-                if self.apply_damage("break_damage", actor, recipient, action, amount, false) {
+                if self.apply_damage("break_damage", actor, recipient, action, amount, false)? {
                     // A break triggered by a hit does not inherit that hit's category.
                     let prior_event_attack_type = self.event_attack_type.take();
                     let result = self.resolve_death(recipient, actor, action);

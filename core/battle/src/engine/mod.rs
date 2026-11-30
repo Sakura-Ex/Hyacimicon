@@ -26,6 +26,7 @@ mod recorded_rng;
 mod result;
 mod rng;
 mod session;
+mod starskiff;
 mod state;
 mod targets;
 mod timeline;

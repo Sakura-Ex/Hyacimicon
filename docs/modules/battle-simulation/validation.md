@@ -263,3 +263,22 @@ fixed, unit-local diagnostic increase from 6 to 11 and a separate modifier
 marker. Game damage, grade selection, team Punchline and Elation require
 further comparison with the client.
 [4.7 reporter configuration](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Monster/Monster_W5_Limao_00_Ability.json#L2194-L2312)
+
+## Starskiff action and damage split
+
+The fleet fixture puts the assist and ordinary units on one axis and
+compares the first attack with the later attack after the ledger clears.
+For the split test, Fire defeats an opponent before the extra hit and
+the remaining enemies receive equal shares. Matching controls change
+only the source's fleet membership or the tier. Check complete action
+counts, shield and HP, the absence of an assist selection, and the recorded
+snapshot, hit categories and reset.
+
+The 4.7 S2 stage config supplies the event `62606` and its own turn-opening
+insertion. It listens to member or summon damage, snapshots the ledger,
+selects live targets for the extra segment after Fire, and clears the ledger
+after the finish. Native `OneHitDamage` accounting and the role of target
+stats in `ByBaseDamage` still require client evidence. The test inputs make
+the simulator's calculation explicit.
+[Own-turn insertion](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/GridFight_Origin_100102_StageAbility.json#L1854-L1928) ·
+[Damage segments and reset](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/GridFight_Origin_100102_StageAbility.json#L2820-L2987)

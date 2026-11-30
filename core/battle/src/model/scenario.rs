@@ -60,6 +60,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub opening_battle_event: Option<OpeningBattleEvent>,
+    /// A fleet assist event with its own action distance and damage ledger.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub starskiff: Option<Starskiff>,
     /// Explicit immutable natural weaknesses. Missing units remain unknown.
     #[cfg_attr(
         feature = "diagnostics",
@@ -131,6 +137,7 @@ impl Default for Mechanics {
             enemy_spawn_delay_ratios: Vec::new(),
             traditional_summons: vec![],
             opening_battle_event: None,
+            starskiff: None,
             natural_weaknesses: Default::default(),
             modifier_weaknesses: Default::default(),
             element_profiles: Default::default(),
@@ -160,4 +167,23 @@ pub struct OpeningBattleEvent {
     pub stats: Stats,
     /// 以资源费用与收益均为零的 follow_up 动作承载顺序效果。
     pub action: Action,
+}
+
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+/// Assembled S2 fleet event inputs for the battle.
+pub struct Starskiff {
+    /// Unique event identity, normally the source-config ID.
+    pub id: String,
+    /// Effective panel, including the event's final speed.
+    pub stats: Stats,
+    /// IDs of eligible starting allies. Their traditional summons also contribute.
+    pub members: Vec<String>,
+    /// Assembled base damage per opponent for the Fire portion.
+    pub fire_base_damage: f64,
+    /// Raw fleet trait level. The extra split is enabled from level two.
+    pub trait_level: u8,
+    /// Fraction of the recorded damage used as the total of the extra split.
+    pub true_damage_ratio: f64,
 }

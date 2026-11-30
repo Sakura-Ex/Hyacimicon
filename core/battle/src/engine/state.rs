@@ -181,6 +181,8 @@ pub(super) struct State<'a> {
     pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
     /// 独立开场事件在执行者表中的索引。
     opening_event_actor: Option<usize>,
+    /// The fleet assist keeps an independent axis slot and cumulative damage.
+    pub(super) starskiff: Option<super::starskiff::StarskiffState>,
     /// 正在进行的普通 Turn 执行者。
     pub(super) turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
@@ -394,6 +396,7 @@ impl<'a> State<'a> {
                 .collect(),
             event_depth: 0,
             opening_event_actor: None,
+            starskiff: None,
             effect_depth: 0,
             effect_steps: 0,
             current_action_kind: None,
@@ -587,11 +590,15 @@ impl<'a> State<'a> {
 
     /// 将执行者索引转换为公开单位列表中的位置。
     pub(super) fn observed_actor_index(&self, actor: usize) -> usize {
-        actor - usize::from(self.opening_event_actor.is_some_and(|event| event < actor))
+        actor
+            - usize::from(self.opening_event_actor.is_some_and(|event| event < actor))
+            - usize::from(self.starskiff_actor().is_some_and(|event| event < actor))
     }
 
     /// 将已核对的公开操作索引还原为内部执行者位置。
     pub(super) fn runtime_actor_index(&self, actor: usize) -> usize {
+        // The fleet event enters before the one-time opening event.
+        let actor = actor + usize::from(self.starskiff_actor().is_some_and(|event| event <= actor));
         actor + usize::from(self.opening_event_actor.is_some_and(|event| event <= actor))
     }
 
@@ -682,7 +689,7 @@ impl<'a> State<'a> {
     /// 公开的单位列表只包含参战单位和已入场召唤物。
     pub(super) fn unit_snapshots(&self) -> Vec<UnitResult> {
         (0..self.units.len())
-            .filter(|&index| !self.is_opening_event(index))
+            .filter(|&index| !self.is_opening_event(index) && self.starskiff_actor() != Some(index))
             .map(|index| self.unit_snapshot(index))
             .collect()
     }
