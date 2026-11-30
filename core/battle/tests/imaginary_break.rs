@@ -79,6 +79,7 @@ fn imaginary_break_uses_the_active_defense_ratio() {
     input.mechanics.modifier_definitions.insert(
         "defense_down".into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
             lifetime: None,

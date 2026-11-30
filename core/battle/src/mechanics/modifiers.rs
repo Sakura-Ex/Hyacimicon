@@ -1,5 +1,8 @@
 //! Explicit property-modifier storage. No raw Config defaults are inferred.
-use crate::{expression::Expression, model::BattleEvent};
+use crate::{
+    expression::Expression,
+    model::{BattleEvent, Stats},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -77,6 +80,12 @@ pub struct ModifierDefinition {
     pub lifetime: Option<Lifetime>,
     /// 每层属性贡献表达式。
     pub properties: Vec<PropertyChange>,
+    /// Optional per-stack Fire Burn ratio, with source attack captured on application.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub burn_ratio: Option<Expression>,
 }
 
 #[derive(Clone, Debug)]
@@ -102,6 +111,29 @@ pub(crate) struct ModifierInstance {
     // Values are evaluated at application/stack time and replaced on refresh.
     /// 施加或刷新时求值的每层属性贡献快照。
     pub values: Vec<(Property, f64)>,
+    /// Frozen outgoing damage inputs for a scheduled Burn.
+    pub burn: Option<Box<ActiveBurn>>,
+}
+
+/// The snapshot and timer state of an applied Burn.
+pub(crate) struct ActiveBurn {
+    /// Identity per owner that survives refresh but changes after removal.
+    pub serial: u64,
+    /// A resolved tick can spend its current lifetime at the end of the phase.
+    pub ticked: bool,
+    /// Frozen damage inputs supplied by the first application.
+    pub snapshot: BurnSnapshot,
+}
+
+#[derive(Clone)]
+/// Source inputs captured by the runtime instance that first applies a Burn.
+pub(crate) struct BurnSnapshot {
+    /// Runtime index, retained even if the applying unit later dies.
+    pub source: usize,
+    /// Base fire damage before the current stack count and live target multipliers.
+    pub base_per_stack: f64,
+    /// Effective source damage panel as of application.
+    pub attacker: Stats,
 }
 
 #[derive(Default)]
@@ -109,6 +141,7 @@ pub(crate) struct ModifierInstance {
 pub(crate) struct ModifierBook {
     /// 当前所有活动状态实例。
     pub instances: Vec<ModifierInstance>,
+    next_burn_serial: u64,
 }
 
 impl ModifierBook {
@@ -120,10 +153,17 @@ impl ModifierBook {
         stacks: u32,
         definition: &ModifierDefinition,
         values: Vec<(Property, f64)>,
+        burn: Option<BurnSnapshot>,
     ) -> u32 {
         let position = self.instances.iter().position(|m| {
-            m.state.id == id
-                && (definition.stack_mode == StackMode::ReplaceGlobal || m.state.source == source)
+            let same_source = match &burn {
+                Some(burn) => m
+                    .burn
+                    .as_ref()
+                    .is_some_and(|prior| prior.snapshot.source == burn.source),
+                None => m.state.source == source,
+            };
+            m.state.id == id && (definition.stack_mode == StackMode::ReplaceGlobal || same_source)
         });
         let stacks = position
             .filter(|_| definition.stack_mode == StackMode::AddBySource)
@@ -131,6 +171,23 @@ impl ModifierBook {
                 self.instances[i].state.stacks.saturating_add(stacks)
             })
             .min(definition.max_stacks);
+        let burn = burn.map(|snapshot| {
+            let prior = position
+                .and_then(|index| self.instances[index].burn.as_deref())
+                .filter(|burn| burn.snapshot.source == snapshot.source);
+            let serial = match prior {
+                Some(burn) => burn.serial,
+                None => {
+                    self.next_burn_serial += 1;
+                    self.next_burn_serial
+                }
+            };
+            Box::new(ActiveBurn {
+                serial,
+                ticked: false,
+                snapshot,
+            })
+        });
         let instance = ModifierInstance {
             state: ModifierState {
                 id: id.into(),
@@ -140,6 +197,7 @@ impl ModifierBook {
             },
             definition: definition.clone(),
             values,
+            burn,
         };
         if let Some(i) = position {
             self.instances[i] = instance;
@@ -149,14 +207,41 @@ impl ModifierBook {
         stacks
     }
 
+    /// Look up the active burn by status ID and source instance.
+    pub fn burn_snapshot(&self, id: &str, source: usize) -> Option<&BurnSnapshot> {
+        self.instances
+            .iter()
+            .filter(|instance| instance.state.id == id)
+            .filter_map(|instance| instance.burn.as_deref().map(|burn| &burn.snapshot))
+            .find(|snapshot| snapshot.source == source)
+    }
+
+    /// Resolve an opening-phase entry if the same application is still active.
+    pub fn active_burn(&self, serial: u64) -> Option<(usize, u32, &BurnSnapshot)> {
+        self.instances
+            .iter()
+            .enumerate()
+            .find_map(|(index, instance)| {
+                let burn = instance
+                    .burn
+                    .as_deref()
+                    .filter(|burn| burn.serial == serial)?;
+                Some((index, instance.state.stacks, &burn.snapshot))
+            })
+    }
+
     /// 按 ID 和可选来源移除状态，诊断构建返回被移除快照。
-    pub fn remove(&mut self, id: &str, source: Option<&str>) -> Vec<ModifierState> {
+    pub fn remove(&mut self, id: &str, source: Option<(usize, &str)>) -> Vec<ModifierState> {
         #[cfg(feature = "diagnostics")]
         let mut removed = vec![];
         #[cfg(not(feature = "diagnostics"))]
         let removed = vec![];
         self.instances.retain(|m| {
-            let matches = m.state.id == id && source.is_none_or(|s| m.state.source == s);
+            let matches = m.state.id == id
+                && source.is_none_or(|(index, name)| match &m.burn {
+                    Some(burn) => burn.snapshot.source == index,
+                    None => m.state.source == name,
+                });
             #[cfg(feature = "diagnostics")]
             if matches {
                 removed.push(m.state.clone());
@@ -171,7 +256,7 @@ impl ModifierBook {
         &mut self,
         event: BattleEvent,
         subject: Option<&str>,
-        owner: &str,
+        owner_is_subject: bool,
     ) -> Vec<ModifierState> {
         #[cfg(feature = "diagnostics")]
         let mut removed = vec![];
@@ -179,11 +264,17 @@ impl ModifierBook {
         let removed = vec![];
         self.instances.retain_mut(|m| {
             if let Some(lifetime) = &m.definition.lifetime {
-                let unit = match lifetime.unit {
-                    TickUnit::Owner => owner,
-                    TickUnit::Source => &m.state.source,
+                let matches_unit = match lifetime.unit {
+                    TickUnit::Owner => owner_is_subject,
+                    TickUnit::Source => subject == Some(&m.state.source),
                 };
-                if lifetime.event == event && (event.is_global() || subject == Some(unit)) {
+                if lifetime.event == event && (event.is_global() || matches_unit) {
+                    if m.burn
+                        .as_mut()
+                        .is_some_and(|burn| !std::mem::take(&mut burn.ticked))
+                    {
+                        return true;
+                    }
                     let left = m
                         .state
                         .remaining_ticks

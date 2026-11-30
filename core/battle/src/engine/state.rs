@@ -187,6 +187,8 @@ pub(super) struct State<'a> {
     pub(super) damage_attack_type: Option<AttackType>,
     /// 当前事件关联的命中类别。
     pub(super) event_attack_type: Option<AttackType>,
+    /// Whether the assembled rules use the natural turn's opening-phase end.
+    pub(super) has_normal_turn_start_end: bool,
     /// 能力与任务模板临时变量帧栈。
     pub(super) dynamic_scopes: crate::dynamic_scope::ScopeFrames,
 }
@@ -255,6 +257,18 @@ impl<'a> State<'a> {
                 .take(initial_count)
                 .map(|u| CombatUnit::new(u, false, &s.mechanics)),
         );
+        let phase_end = BattleEvent::NormalTurnStartEnd;
+        let has_normal_turn_start_end =
+            s.mechanics.modifier_definitions.values().any(|definition| {
+                definition
+                    .lifetime
+                    .as_ref()
+                    .is_some_and(|life| life.event == phase_end)
+            }) || s
+                .mechanics
+                .triggers
+                .iter()
+                .any(|trigger| trigger.event == phase_end || trigger.expires_on == Some(phase_end));
         Ok(Self {
             input,
             #[cfg(feature = "diagnostics")]
@@ -303,6 +317,7 @@ impl<'a> State<'a> {
             damage_element: None,
             damage_attack_type: None,
             event_attack_type: None,
+            has_normal_turn_start_end,
             dynamic_scopes: Default::default(),
         })
     }

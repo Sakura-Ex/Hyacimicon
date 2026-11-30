@@ -361,6 +361,7 @@ fn all_enemies_condition_ignores_a_summons_self_modifier() {
     input.mechanics.modifier_definitions.insert(
         "mark".into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
             lifetime: None,
@@ -502,6 +503,7 @@ fn departed_summon_keeps_its_last_modifier_state() {
     input.mechanics.modifier_definitions.insert(
         "opening_mark".into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
             lifetime: Some(Lifetime {

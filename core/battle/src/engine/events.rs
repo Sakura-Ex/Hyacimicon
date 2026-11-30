@@ -66,20 +66,20 @@ impl State<'_> {
         // Settle all expiry before callbacks. Future-wave units are absent here.
         #[cfg(feature = "diagnostics")]
         let mut expired = vec![];
-        let units = self.units.iter_mut();
-        #[cfg(feature = "diagnostics")]
-        let units = units.enumerate();
-        #[cfg(not(feature = "diagnostics"))]
-        let units = units.map(|unit| ((), unit));
-        for (_owner, unit) in units {
+        for (owner, unit) in self.units.iter_mut().enumerate() {
             if !unit.present() {
                 continue;
             }
+            let owner_is_subject = if event == BattleEvent::NormalTurnStartEnd {
+                subject == Some(owner)
+            } else {
+                subject_id.as_deref() == Some(&unit.spec.id)
+            };
             let _expired = unit
                 .modifiers
-                .tick(event, subject_id.as_deref(), &unit.spec.id);
+                .tick(event, subject_id.as_deref(), owner_is_subject);
             #[cfg(feature = "diagnostics")]
-            expired.extend(_expired.into_iter().map(|modifier| (_owner, modifier.id)));
+            expired.extend(_expired.into_iter().map(|modifier| (owner, modifier.id)));
         }
         #[cfg(feature = "diagnostics")]
         for (_owner, _id) in expired {

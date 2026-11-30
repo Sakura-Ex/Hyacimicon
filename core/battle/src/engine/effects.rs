@@ -106,6 +106,9 @@ impl State<'_> {
                 can_crit,
                 target,
             } => {
+                if attack_type == AttackType::Dot {
+                    return Err("DOT damage must be scheduled by a Burn modifier".into());
+                }
                 let ratio = self.evaluate(actor, ratio)?;
                 let flat = self.evaluate(actor, flat)?;
                 if ratio < 0.0 || flat < 0.0 {
@@ -242,7 +245,30 @@ impl State<'_> {
                     .map(|p| self.evaluate(actor, &p.value).map(|v| (p.property, v)))
                     .collect::<Result<Vec<_>, _>>()?;
                 let source = self.units[actor].spec.id.clone();
+                if definition.burn_ratio.is_some() {
+                    if !definition.lifetime.as_ref().is_some_and(|life| {
+                        life.event == BattleEvent::NormalTurnStartEnd
+                            && life.unit == crate::modifiers::TickUnit::Owner
+                            && life.ticks > 0
+                    }) {
+                        return Err(
+                            "Burn requires a positive owner normal_turn_start_end lifetime".into(),
+                        );
+                    }
+                    if definition.max_stacks == 0 {
+                        return Err("Burn requires a positive stack cap".into());
+                    }
+                }
                 for recipient in self.targets(actor, action, target)? {
+                    let burn = match &definition.burn_ratio {
+                        Some(ratio) => {
+                            match self.units[recipient].modifiers.burn_snapshot(id, actor) {
+                                Some(snapshot) => Some(snapshot.clone()),
+                                None => Some(self.capture_burn(actor, ratio)?),
+                            }
+                        }
+                        None => None,
+                    };
                     #[cfg(feature = "diagnostics")]
                     let weakness_before = self.weakness_state(recipient);
                     let _count = self.units[recipient].modifiers.apply(
@@ -251,6 +277,7 @@ impl State<'_> {
                         count as u32,
                         &definition,
                         values.clone(),
+                        burn,
                     );
                     trace!(
                         self,
@@ -274,9 +301,14 @@ impl State<'_> {
                 for recipient in self.targets(actor, action, target)? {
                     #[cfg(feature = "diagnostics")]
                     let weakness_before = self.weakness_state(recipient);
-                    let removed = self.units[recipient]
-                        .modifiers
-                        .remove(id, if from_any_source { None } else { Some(&source) });
+                    let removed = self.units[recipient].modifiers.remove(
+                        id,
+                        if from_any_source {
+                            None
+                        } else {
+                            Some((actor, &source))
+                        },
+                    );
                     for _ in removed {
                         trace!(
                             self,

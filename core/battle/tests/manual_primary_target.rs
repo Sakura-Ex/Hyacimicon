@@ -162,6 +162,7 @@ fn bound_target_weakness_reads_attached_state_at_each_effect() {
     input.mechanics.modifier_definitions.insert(
         "implant".into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
             lifetime: None,

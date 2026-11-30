@@ -641,6 +641,17 @@ impl<'input> BattleSession<'input> {
             }
             self.state
                 .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
+            if self.state.has_normal_turn_start_end {
+                self.state.tick_burns(actor)?;
+                self.state
+                    .dispatch(BattleEvent::NormalTurnStartEnd, Some(actor), None)?;
+                if self.settle_elimination() {
+                    return Ok(());
+                }
+                if !self.state.enemies_present() {
+                    continue;
+                }
+            }
             if self.state.units[actor].summon.is_some() {
                 if self.state.units[actor].alive() {
                     self.state.act(actor, 0, false, None)?;

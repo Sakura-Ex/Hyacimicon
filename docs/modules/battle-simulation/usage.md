@@ -216,6 +216,35 @@ that each is alive. Each child sequence can use `context_target` for that
 recipient. `retarget_attack_random` continues to draw from the current attack's
 live hit list. A separate nested attack tracks its own recipients.
 
+#### Fire Burn on a natural turn
+
+Set `burn_ratio` on a modifier definition to an expression for Fire damage
+per stack, as a multiple of the applying unit's attack. Provide that unit's
+Fire damage bonus and the recipient's Fire resistance in `element_profiles`.
+Use a positive owner `normal_turn_start_end` lifetime. The stack mode and
+cap are configured on the modifier. A same-source refresh keeps the first
+outgoing damage snapshot, updates the stack count, and restarts the lifetime.
+
+At the recipient's natural turn start, the battle session runs turn-start
+listeners, resolves each active Burn, and then ticks the
+`normal_turn_start_end` lifetime before offering an action. The last tick
+therefore deals damage before expiry. Inserted ultimates and extra turns run
+their existing `turn_start` listeners without ticking this timer. A tick
+reads the recipient's current defense, Fire resistance, vulnerability, and
+toughness, and uses the normal shield and death paths. Its trace attack type
+is `dot`. It consumes no critical or target draw and does not enter attack
+recipient tracking. The direct-hit `ally_damage_factor` has no effect here.
+An application created during a Burn callback first ticks on the next
+eligible turn. The lifetime advances only for an application that dealt a
+scheduled tick and has not since been refreshed or removed.
+
+To grant vulnerability before a Burn tick, bind a `before_burn_damage`
+listener to the recipient. The recipient is the event subject and can be
+addressed as `context_target`. The listener owner remains the source of
+its own effects. Application and resistance outcomes are supplied by the
+caller. See [Burn validation](validation.md#fire-burn-validation) for the
+4.7 S2 evidence and the remaining measurements.
+
 #### 首波独立战斗事件
 
 `mechanics.opening_battle_event` 可配置一次首波自动插入。用全场唯一的 `id` 记录来源，例如开拓银轨的 `"62603"`，填入已组装的 `stats` 和一个零费用、零收益的 `follow_up` 动作。把各段效果按执行顺序放入 `action.effects`。首波的开战与入波监听器处理完毕后登记事件，它只在首波执行。

@@ -75,6 +75,7 @@ fn hit_listener_checks_the_bound_defender_and_pursued_damage_does_not_recurse() 
     input.mechanics.modifier_definitions.insert(
         "slow".into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
             lifetime: None,

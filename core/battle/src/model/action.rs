@@ -372,6 +372,8 @@ pub enum AttackType {
     Insert,
     /// A hit classified by the source as a Technique (`Maze`).
     Maze,
+    /// Periodic damage. A tick does not register an attack recipient.
+    Dot,
 }
 
 /// 由场景组装方提供的普通虚数击破伤害参数。

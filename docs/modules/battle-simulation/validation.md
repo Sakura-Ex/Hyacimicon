@@ -182,3 +182,21 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --lo
 当前验证覆盖人工场景和参考公式。那刻夏样例的资料版本、近似规则和覆盖范围见场景的 `provenance` 与 `mechanics.assumptions`，技能链、队列补位和轮次同刻顺序待按实机样本核对。
 
 以一场连续录像为单位，记录游戏版本、赛季、关卡和难度。保留实际阵容、装备、战前有效面板、初始能量和战技点、各轮 AV、敌人入场顺序及操作序列。将击中、回能、追击、补位、复活罚时和终止时点与模拟事件逐项对照。节点结算按[项目验证计划](../../project/roadmap.md#战斗与节点结算核对)采样。
+### Fire Burn validation
+
+The [4.7 S2 Guinaifen state definition](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/GridFight/4.7/Avatar_GridFight_S2_Guinaifen_00_Ability.json#L900-L1064)
+specifies a snapshot source, a Fire damage-over-time hit on the holder in
+`OnPhase1`, and expiry at `ModifierPhase1End`. The
+[Oil callback](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Guinaifen_00_Ability.json#L1722-L1845)
+attempts Firekiss before incoming Burn damage.
+
+`cargo test -p battle-core --features diagnostics --locked --test burn_ticks`
+checks three recipient starts, the last tick before expiry, extra and
+ultimate turns, pre-tick vulnerability from a separate source, and
+elimination before action selection. It also checks independent same-ID
+owners and sources, and new or replaced Burns created during a tick.
+The first-source snapshot on refresh
+follows the pinned [HSR_Nous simulation](https://github.com/pzc2004/HSR_Nous/blob/00185ddc4d57039894caf19467f602e716329e40/src/hsr_nous/sim/modifiers.py#L94-L111).
+Native snapshot fields and refresh behavior, including the rank-2 coefficient
+on reapplication, still need a controlled comparison. Application probability
+and version-specific damage factors also require independent inputs.

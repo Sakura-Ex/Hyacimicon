@@ -49,6 +49,7 @@ fn negative_runtime_property_totals_cannot_create_shields_or_healing() {
         input.mechanics.modifier_definitions.insert(
             "negative".into(),
             ModifierDefinition {
+                burn_ratio: None,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
                 lifetime: None,
@@ -74,6 +75,7 @@ fn add(id: &str, target: Target) -> Effect {
 }
 fn definition(mode: StackMode, lifetime: Option<Lifetime>, value: f64) -> ModifierDefinition {
     ModifierDefinition {
+        burn_ratio: None,
         stack_mode: mode,
         max_stacks: 2,
         lifetime,
@@ -110,6 +112,7 @@ fn defense_ratio_uses_base_defense_and_expires_on_owner_clock() {
     input.mechanics.modifier_definitions.insert(
         "defense_down".into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
             lifetime: Some(Lifetime {
@@ -190,6 +193,7 @@ fn defense_scaled_shields_use_the_same_active_defense() {
     input.mechanics.modifier_definitions.insert(
         "defense_down".into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
             lifetime: None,
@@ -232,6 +236,7 @@ fn sourced_property_values_apply_once_and_owner_expiry_restores_base() {
     s.mechanics.modifier_definitions.insert(
         "buff".into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
             lifetime,
@@ -462,6 +467,7 @@ fn vulnerability_uses_only_the_target_panel_and_active_modifier_sources() {
     s.mechanics.modifier_definitions.insert(
         mark.into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::AddBySource,
             max_stacks: 2,
             lifetime: None,
@@ -474,6 +480,7 @@ fn vulnerability_uses_only_the_target_panel_and_active_modifier_sources() {
     s.mechanics.modifier_definitions.insert(
         "defense".into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
             lifetime: None,

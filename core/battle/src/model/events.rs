@@ -12,6 +12,8 @@ pub enum BattleEvent {
     WaveStart,
     /// 单位回合开始，选招或执行技能前分派。
     TurnStart,
+    /// End of the natural turn's opening phase, after periodic damage.
+    NormalTurnStartEnd,
     /// 单位回合收尾时分派。
     TurnEnd,
     /// 完整动作付费后开始执行时分派。
@@ -20,6 +22,8 @@ pub enum BattleEvent {
     BeforeSkillUse,
     /// 由显式 AttackFinish 效果分派的攻击段结束。
     AfterAttack,
+    /// The target is about to take a scheduled Burn tick, before its defense is read.
+    BeforeBurnDamage,
     /// 完整动作效果及收益结算后分派。
     ActionEnd,
     /// 本击扣盾扣血后分派。
