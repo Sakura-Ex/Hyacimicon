@@ -526,6 +526,46 @@ fn attack_finish_listeners_see_the_same_recipients_after_additional_hits() {
 }
 
 #[test]
+fn a_foreign_finish_preserves_the_active_attackers_recipient_snapshot() {
+    let mut battle = input(vec![
+        strike(100.0, Target::AbilityTarget, false),
+        Effect::AttackFinish,
+    ]);
+    battle.allies.push(unit("helper", 1.0));
+    battle.mechanics.triggers = vec![
+        Trigger {
+            subject: Some("hero".into()),
+            ..trigger(
+                BattleEvent::AfterAttack,
+                vec![strike(20.0, Target::AllEnemies, false)],
+            )
+        },
+        Trigger {
+            owner: "helper".into(),
+            subject: Some("hero".into()),
+            ..trigger(BattleEvent::AfterAttack, vec![Effect::AttackFinish])
+        },
+        Trigger {
+            subject: Some("helper".into()),
+            ..trigger(
+                BattleEvent::AfterAttack,
+                vec![Effect::ForEachAttackTarget {
+                    effects: vec![Effect::Energy {
+                        amount: 3.0,
+                        target: Target::ContextTarget,
+                    }],
+                }],
+            )
+        },
+    ];
+    let report = run(&battle, normal_script(Some("left"), vec![]), 42).unwrap();
+    assert_eq!(report["units"][2]["id"], "left");
+    assert_eq!(report["units"][2]["energy"], 3.0);
+    assert_eq!(report["units"][3]["id"], "right");
+    assert_eq!(report["units"][3]["energy"], 0.0);
+}
+
+#[test]
 fn deterministic_branches_are_inferred_and_unsupported_randomness_is_visible() {
     let mut battle = input(vec![strike(100.0, Target::EnemyRandomUniform, true)]);
     battle.waves[0].truncate(1);

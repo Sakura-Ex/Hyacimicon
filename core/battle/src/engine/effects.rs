@@ -149,10 +149,12 @@ impl State<'_> {
                 result?;
             }
             Effect::AttackFinish => {
-                let recipients =
-                    (self.attack_owner == Some(actor)).then(|| self.attack_targets.clone());
-                let saved_recipients =
-                    std::mem::replace(&mut self.finished_attack_targets, recipients);
+                if self.attack_owner != Some(actor) {
+                    return self.dispatch(BattleEvent::AfterAttack, Some(actor), Some(action));
+                }
+                let saved_recipients = self
+                    .finished_attack_targets
+                    .replace(self.attack_targets.clone());
                 let result = self.dispatch(BattleEvent::AfterAttack, Some(actor), Some(action));
                 self.finished_attack_targets = saved_recipients;
                 result?;
