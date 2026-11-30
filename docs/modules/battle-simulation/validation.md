@@ -234,8 +234,9 @@ native request priority for a different enqueue order remains unverified.
 The guard test compares a 20% active reduction with and without a 25%
 assembled reduction. It then applies the same hit again after the counter
 action removes guard. The counter only queues if guard was still present at
-the receiver event. An invalid active reduction is rejected before damage
-can turn into recovery.
+the receiver event. The bounds test evaluates the reducer during application
+and rejects out-of-range results before any unit gains the modifier. It checks
+both endpoints before the first action.
 
 For the 4.7 comparison, Yunli's unlocked PointB2 adds a 20% reduction on
 Blocking, and the enhanced counter's successful start removes Blocking.

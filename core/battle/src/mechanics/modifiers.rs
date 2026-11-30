@@ -337,9 +337,6 @@ impl ModifierBook {
                 if *property != Property::DamageReduction {
                     continue;
                 }
-                if !(0.0..=1.0).contains(value) {
-                    return Err("damage reduction per stack must be in [0, 1]".into());
-                }
                 retained *= (1.0 - value).powf(f64::from(instance.state.stacks));
             }
         }

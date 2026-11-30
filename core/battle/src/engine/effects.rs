@@ -269,7 +269,17 @@ impl State<'_> {
                 let values = definition
                     .properties
                     .iter()
-                    .map(|p| self.evaluate(actor, &p.value).map(|v| (p.property, v)))
+                    .map(|property| {
+                        let value = self.evaluate(actor, &property.value)?;
+                        if property.property == Property::DamageReduction
+                            && !(0.0..=1.0).contains(&value)
+                        {
+                            return Err(format!(
+                                "damage reduction per stack in modifier {id:?} must be in [0, 1]"
+                            ));
+                        }
+                        Ok((property.property, value))
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 let source = self.units[actor].spec.id.clone();
                 if definition.burn_ratio.is_some() {

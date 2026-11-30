@@ -356,10 +356,27 @@ fn stacked_reductions_keep_a_small_nonzero_damage_factor() {
 }
 
 #[test]
-fn impossible_guard_reduction_is_rejected_before_incoming_damage() {
-    let input = guarded_duel(0.0, 1.01);
-    assert_eq!(
-        simulate(&input, 7).unwrap_err(),
-        "damage reduction per stack must be in [0, 1]"
-    );
+fn guard_reduction_bounds_are_checked_when_the_modifier_is_applied() {
+    for (change, valid) in [(-0.75, false), (-0.5, true), (0.5, true), (0.75, false)] {
+        let mut input = guarded_duel(0.0, 0.5);
+        input
+            .mechanics
+            .modifier_definitions
+            .get_mut("blocking")
+            .unwrap()
+            .properties[0]
+            .value = Expression::Add {
+            left: Box::new(Expression::Constant { value: 0.5 }),
+            right: Box::new(Expression::Constant { value: change }),
+        };
+        let session = BattleSession::new(&input, 7);
+        if valid {
+            assert!(session.is_ok());
+        } else {
+            assert_eq!(
+                session.err().as_deref(),
+                Some("damage reduction per stack in modifier \"blocking\" must be in [0, 1]")
+            );
+        }
+    }
 }
