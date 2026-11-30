@@ -201,3 +201,11 @@ follows the pinned [HSR_Nous simulation](https://github.com/pzc2004/HSR_Nous/blo
 Native snapshot fields and refresh behavior, including the rank-2 coefficient
 on reapplication, still need a controlled comparison. Application probability
 and version-specific damage factors also require independent inputs.
+
+## Reference attribution
+
+The battle simulator uses [HSR_Nous at f8935dd](https://github.com/pzc2004/HSR_Nous/tree/f8935ddb407b297732fbd3c624d55897e3e648b9)
+as a reference for damage, healing, and shield formulas and for action-value
+scheduling. The [HSR_Nous MIT notice](../../../core/battle/HSR_NOUS_LICENSE)
+is included alongside the battle core. Hyacimicon is licensed under
+[GPL-3.0-only](../../../LICENSE).
