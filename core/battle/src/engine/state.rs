@@ -154,6 +154,8 @@ pub(super) struct State<'a> {
     pub(super) attack_owner: Option<usize>,
     /// 当前动作实际命中过的不同单位。
     pub(super) attack_targets: Vec<usize>,
+    /// Freeze the completed attack recipients while its listeners run.
+    pub(super) attack_targets_frozen: bool,
     /// 已执行的完整 Action 数。
     pub(super) actions: u32,
     /// 当前敌方波次的内部索引。
@@ -281,6 +283,7 @@ impl<'a> State<'a> {
             context_target: None,
             attack_owner: None,
             attack_targets: vec![],
+            attack_targets_frozen: false,
             actions: 0,
             wave: 0,
             queue_next: initial_count,

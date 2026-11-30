@@ -43,7 +43,10 @@ impl State<'_> {
                 if !valid_factor {
                     return Err("ally_damage_factor must be finite and non-negative".into());
                 }
-                if self.attack_owner == Some(actor) && !self.attack_targets.contains(&victim) {
+                if self.attack_owner == Some(actor)
+                    && !self.attack_targets_frozen
+                    && !self.attack_targets.contains(&victim)
+                {
                     self.attack_targets.push(victim);
                 }
                 // A prior hit's callbacks may have changed active properties.

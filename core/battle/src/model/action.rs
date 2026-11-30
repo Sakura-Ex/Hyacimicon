@@ -94,6 +94,16 @@ pub enum Effect {
     },
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
+    /// Track this unit's hit recipients within a group outside or inside an action.
+    WithAttackScope {
+        /// Ordered effects executed with a fresh attack target list.
+        effects: Vec<Effect>,
+    },
+    /// Visit each distinct living recipient hit in the current attack scope.
+    ForEachAttackTarget {
+        /// Effects that read the current recipient through `ContextTarget`.
+        effects: Vec<Effect>,
+    },
     /// Execute one effect sequence per selected opponent with the same context target.
     WithEnemyTargets {
         /// Select the current opponent or opponents once before running effects.
