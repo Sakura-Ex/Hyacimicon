@@ -66,6 +66,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub starskiff: Option<Starskiff>,
+    /// Reporter IDs mapped to their resource-free photo action IDs.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub reporter_photos: std::collections::BTreeMap<String, String>,
     /// Explicit immutable natural weaknesses. Missing units remain unknown.
     #[cfg_attr(
         feature = "diagnostics",
@@ -138,6 +144,7 @@ impl Default for Mechanics {
             traditional_summons: vec![],
             opening_battle_event: None,
             starskiff: None,
+            reporter_photos: Default::default(),
             natural_weaknesses: Default::default(),
             modifier_weaknesses: Default::default(),
             element_profiles: Default::default(),

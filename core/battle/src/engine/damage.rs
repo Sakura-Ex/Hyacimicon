@@ -386,6 +386,7 @@ impl State<'_> {
             Some(hp_loss),
             None
         );
+        self.mark_reporter_hit(actor, victim, action)?;
         Ok(died)
     }
 }

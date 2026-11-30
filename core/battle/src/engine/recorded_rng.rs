@@ -20,6 +20,8 @@ pub(super) enum RecordedResult {
     UniformEnemy { target: String },
     TauntEnemy { target: String },
     HitRetarget { target: String },
+    ReporterMark { target: String },
+    ReporterDeathTarget { target: String },
     EnemySpawnDelay { option: usize },
 }
 
@@ -30,6 +32,8 @@ impl RecordedResult {
             Self::UniformEnemy { .. } => "uniform_enemy",
             Self::TauntEnemy { .. } => "taunt_enemy",
             Self::HitRetarget { .. } => "hit_retarget",
+            Self::ReporterMark { .. } => "reporter_mark",
+            Self::ReporterDeathTarget { .. } => "reporter_death_target",
             Self::EnemySpawnDelay { .. } => "enemy_spawn_delay",
         }
     }
@@ -39,7 +43,9 @@ impl RecordedResult {
             Self::Critical { target, .. }
             | Self::UniformEnemy { target }
             | Self::TauntEnemy { target }
-            | Self::HitRetarget { target } => Some(target),
+            | Self::HitRetarget { target }
+            | Self::ReporterMark { target }
+            | Self::ReporterDeathTarget { target } => Some(target),
             Self::EnemySpawnDelay { .. } => None,
         }
     }

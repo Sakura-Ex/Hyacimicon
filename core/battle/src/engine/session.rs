@@ -605,8 +605,10 @@ impl<'input> BattleSession<'input> {
                         None,
                         None
                     );
+                    self.state.opening_turn = Some(actor);
                     self.state
                         .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
+                    self.state.opening_turn = None;
                     if !self.state.death_rattles.is_empty() {
                         if self.settle_turn_opening_death_rattles(actor, cancel)? {
                             return Ok(());
@@ -656,8 +658,10 @@ impl<'input> BattleSession<'input> {
                         Some(self.state.units[actor].energy),
                         None,
                     );
+                    self.state.opening_turn = Some(actor);
                     self.state
                         .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
+                    self.state.opening_turn = None;
                     if !self.state.death_rattles.is_empty() {
                         if self.settle_turn_opening_death_rattles(actor, cancel)? {
                             return Ok(());
@@ -764,10 +768,14 @@ impl<'input> BattleSession<'input> {
                     );
                 }
             }
+            self.state.opening_turn = Some(actor);
             self.state
                 .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
             if self.state.has_normal_turn_start_end {
                 self.state.tick_burns(actor)?;
+            }
+            self.state.opening_turn = None;
+            if self.state.has_normal_turn_start_end {
                 self.state
                     .dispatch(BattleEvent::NormalTurnStartEnd, Some(actor), None)?;
             }

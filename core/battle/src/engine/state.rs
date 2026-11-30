@@ -33,6 +33,8 @@ pub(super) struct CombatUnit {
     pub(super) modifiers: ModifierBook,
     /// 本场剩余即时复活次数。
     pub(super) revivals_left: u8,
+    /// Most recent photo mark, stored by runtime instance.
+    pub(super) reporter_killer: Option<usize>,
 }
 /// Lifecycle of an opening traditional summon.
 pub(super) struct SummonPresence {
@@ -63,6 +65,7 @@ impl CombatUnit {
                 .unwrap_or_default(),
             modifiers: ModifierBook::default(),
             revivals_left: spec.revival.as_ref().map_or(0, |r| r.charges),
+            reporter_killer: None,
         }
     }
     /// Departed summons remain in the unit vector only for observations and results.
@@ -185,6 +188,8 @@ pub(super) struct State<'a> {
     pub(super) starskiff: Option<super::starskiff::StarskiffState>,
     /// 正在进行的普通 Turn 执行者。
     pub(super) turn: Option<usize>,
+    /// Turn owner during its opening effects, before selection or action.
+    pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
     pub(super) hooks: Vec<Hook>,
     /// 嵌套事件的当前深度。
@@ -232,6 +237,8 @@ pub(super) struct State<'a> {
     pub(super) trace_truncated: bool,
     /// 目标选择专用的独立随机流。
     pub(super) targets: ChaCha8Rng,
+    /// Reporter retarget draws leave ordinary targets' seed sequence intact.
+    pub(super) reporter_targets: Option<ChaCha8Rng>,
     /// 暴击专用随机流。
     pub(super) criticals: ChaCha8Rng,
     /// 元素选择专用随机流。
@@ -321,6 +328,7 @@ impl<'a> State<'a> {
                 ));
             }
         }
+        Self::validate_reporter_photos(s)?;
         let spawn_delays = &s.mechanics.enemy_spawn_delay_ratios;
         let mut max_spawn_distance = DISTANCE;
         for &ratio in spawn_delays {
@@ -379,6 +387,7 @@ impl<'a> State<'a> {
             pending: Default::default(),
             death_rattles: Default::default(),
             turn: None,
+            opening_turn: None,
             hooks: s
                 .mechanics
                 .triggers
@@ -422,6 +431,8 @@ impl<'a> State<'a> {
             #[cfg(feature = "diagnostics")]
             trace_truncated: false,
             targets: stream(seed, b"targets"),
+            reporter_targets: (!s.mechanics.reporter_photos.is_empty())
+                .then(|| stream(seed, b"reporter-photo-targets")),
             criticals: stream(seed, b"criticals"),
             elements: stream(seed, b"elements"),
             enemy_spawn_delays: (spawn_delays.len() > 1)

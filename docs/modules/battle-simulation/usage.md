@@ -303,8 +303,32 @@ use `death_rattle_queued`, `death_rattle_start` and
 `death_rattle_target_invalid` to locate these transitions.
 
 Use the reporter fixture's fixed photo grade when comparing a recorded
-selection. The game-specific grade, team resource, and alternate target
-selection need their own data and rules.
+selection. The game's grade and team resource rules need their own inputs.
+
+To enable the reporter's marker-based photo targeting, map its enemy unit
+ID to a resource-free follow-up in `mechanics.reporter_photos`. The engine
+validates the action for every matching unit in the roster, including
+reserves. For these reporters, the map also registers the photo on permanent
+death. The usual `death_rattle` trigger and explicit `request_death_rattle`
+remain available for direct-source reactions.
+
+A qualifying resolved hit replaces that reporter instance's mark with the
+eligible living character who dealt damage, or its traditional summon's
+living owner. If there is no eligible character source, draw one from the
+living regular opponents at the hit. `pursued` and `true_damage` leave the
+previous mark intact. The software maps the stored Burn applier to its
+source. Native avatar ownership and selectability can also depend on
+game-only states.
+
+At permanent death the reporter uses its living mark. With no eligible
+mark, or during its own opening turn effects, it draws a fresh living
+regular opposing target. The queued photo uses that instance through
+execution. For replay, record `reporter_mark` under the reporter and incoming
+action ID, and `reporter_death_target` under the reporter and photo action ID.
+When multiple reporter instances share an ID, record their draws in
+hit or death order. Target names must still identify one candidate.
+A single eligible target requires no record. Seeded draws use their own
+stream. The replay supplies grade and reward effects separately.
 
 #### Hit classification aliases
 

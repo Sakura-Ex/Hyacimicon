@@ -11,15 +11,23 @@ pub(super) enum TargetDraw {
     UniformEnemy,
     TauntEnemy,
     HitRetarget,
+    ReporterMark,
+    ReporterDeathTarget,
 }
 
-#[cfg(feature = "diagnostics")]
 impl TargetDraw {
+    fn is_reporter(self) -> bool {
+        matches!(self, Self::ReporterMark | Self::ReporterDeathTarget)
+    }
+
+    #[cfg(feature = "diagnostics")]
     fn kind(self) -> &'static str {
         match self {
             Self::UniformEnemy => "uniform_enemy",
             Self::TauntEnemy => "taunt_enemy",
             Self::HitRetarget => "hit_retarget",
+            Self::ReporterMark => "reporter_mark",
+            Self::ReporterDeathTarget => "reporter_death_target",
         }
     }
 }
@@ -173,6 +181,16 @@ impl State<'_> {
         if self.recorded_random.is_some() {
             return self.recorded_target(_actor, _action, candidates, draw);
         }
+        if draw.is_reporter() {
+            if let [only] = candidates {
+                return Ok(*only);
+            }
+            let rng = self
+                .reporter_targets
+                .as_mut()
+                .ok_or("reporter random stream is missing")?;
+            return Ok(candidates[(uniform(rng) * candidates.len() as f64) as usize]);
+        }
         Ok(candidates[(uniform(&mut self.targets) * candidates.len() as f64) as usize])
     }
 
@@ -187,7 +205,13 @@ impl State<'_> {
         if let [only] = candidates {
             return Ok(*only);
         }
-        let source = recorded_unit_id(&self.units, actor, "actor")?;
+        // Reporter owners are determined by each resolved hit or death.
+        // Same-ID instances consume their records in that runtime order.
+        let source = if draw.is_reporter() {
+            self.units[actor].spec.id.as_str()
+        } else {
+            recorded_unit_id(&self.units, actor, "actor")?
+        };
         let result = self
             .recorded_random
             .as_mut()

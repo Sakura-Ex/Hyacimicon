@@ -23,6 +23,7 @@ mod events;
 mod operations;
 #[cfg(feature = "diagnostics")]
 mod recorded_rng;
+mod reporter;
 mod result;
 mod rng;
 mod session;

@@ -49,15 +49,12 @@ impl State<'_> {
         Ok(())
     }
 
-    /// Register a resource-free reaction for a permanently defeated unit.
-    pub(super) fn enqueue_death_rattle(
-        &mut self,
-        owner: usize,
-        source: usize,
+    /// Resolve a unique resource-free follow-up.
+    pub(super) fn death_rattle_action_index(
+        unit: &Unit,
         requested_action: &str,
-    ) -> Result<(), String> {
-        let mut matches = self.units[owner]
-            .spec
+    ) -> Result<usize, String> {
+        let mut matches = unit
             .actions
             .iter()
             .enumerate()
@@ -80,6 +77,17 @@ impl State<'_> {
                 "death rattle action {requested_action:?} must be a resource-free follow-up"
             ));
         }
+        Ok(action)
+    }
+
+    /// Register a resource-free reaction for a permanently defeated unit.
+    pub(super) fn enqueue_death_rattle(
+        &mut self,
+        owner: usize,
+        source: usize,
+        requested_action: &str,
+    ) -> Result<(), String> {
+        let action = Self::death_rattle_action_index(&self.units[owner].spec, requested_action)?;
         if !self.is_primary_enemy(owner, source) {
             trace!(
                 self,

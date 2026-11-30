@@ -330,6 +330,9 @@ impl State<'_> {
         if self.units[target].ally && !self.units[target].alive() {
             self.dismiss_summons(target);
         }
+        if !self.units[target].alive() {
+            self.queue_reporter_photo(target)?;
+        }
         if self.has_death_rattle
             && !self.units[target].alive()
             && self.units[target].summon.is_none()

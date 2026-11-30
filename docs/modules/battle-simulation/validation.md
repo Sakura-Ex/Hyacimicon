@@ -264,6 +264,26 @@ marker. Game damage, grade selection, team Punchline and Elation require
 further comparison with the client.
 [4.7 reporter configuration](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Monster/Monster_W5_Limao_00_Ability.json#L2194-L2312)
 
+### Reporter mark and alternate target
+
+The 4.7 reporter's hit listener replaces its own mark on eligible hits.
+Avatar sources can be marked directly, while certain non-avatar sources
+can attribute to their avatar creator. An unowned BattleEvent such as the
+starskiff instead takes the hit-level random selection for its `Insert`
+segment. The `TrueDamage` segment leaves the mark intact. In the
+permanent-death callback, an absent living mark or the reporter's own
+turn-opening phase can trigger a separate selection.
+[Hit listener](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Monster/Monster_W5_Limao_00_Ability.json#L275-L555) ·
+[Death rattle](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Monster/Monster_W5_Limao_00_Ability.json#L2194-L2312)
+
+The fixed first-star replay supplies a recorded mark target and an explicit
+reward witness. Compare it with a nonlethal Fire hit followed by lethal
+true damage. The second case retains the mark set by Fire and does not
+consume an extra death-target draw. A dead mark and a death in the reporter's
+own opening phase exercise the separate death-target draw. Neither a single
+fixture target nor the assumed grade estimates the original game's random
+choice frequencies.
+
 ## Starskiff action and damage split
 
 The fleet fixture puts the assist and ordinary units on one axis and
