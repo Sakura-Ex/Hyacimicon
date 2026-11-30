@@ -93,10 +93,19 @@ cargo fmt --all -- --check
 python -m unittest discover -s tools/tests -t . -p "test_*.py"
 ```
 
-The raw configuration CLI accepts an explicit ability source list. For a skill
-with a separate camera definition, include that file in `ability_files` and
-leave the original skill entry in `entry`. From `core/battle`, compile the full
-entry and the hit phase with identical bindings.
+The 4.7 S2 Welt basic attack was checked against the fixed configuration snapshot
+`dad9155eb00fdeda31fb8456507c53590d49071f`. Save the [base ability][welt-base],
+[S2 ability][welt-s2] and [camera ability][welt-camera] in a local folder. From
+`core/battle`, create `full-entry-request.json` with those paths in `ability_files`,
+`entry` set to `Avatar_Advanced_Welt_00_Skill01_Phase01`,
+`bindings` set to `{"-1126825319":0.9,"1659254037":30}`, `active_points` set to
+`[]` and `hit_energy` set to `0`. These are explicit fixture values. Copy the
+request to `hit-phase-request.json` and change only `entry` to
+`Avatar_Advanced_Welt_00_Skill01_Phase02`.
+
+[welt-base]: https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Advanced/Avatar_Advanced_Welt_00_Ability.json
+[welt-s2]: https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/GridFight/4.7/Avatar_GridFight_S2_Welt_00_Ability.json
+[welt-camera]: https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Camera/Advanced/Avatar_Advanced_Welt_00_Camera.json
 
 ```powershell
 python -m tools.raw_config ./full-entry-request.json ./full-entry-report.json
@@ -113,7 +122,9 @@ action value. A missing ability or an unknown field inside the
 referenced camera payload returns exit code 2 and a source pointer. The
 synthetic Python test exercises both failures without requiring game files.
 
-The compile request and source ability JSON reject duplicate object fields before lowering.
+The compile request and source ability JSON reject duplicate fields and nonzero
+float literals that would round to zero. Diagnostic paths identify the input
+field before lowering.
 
 Set `hit_energy` in the compile request to the resolved receiving-side energy
 amount before the attack's `SPHitRatio` is applied. An explicit `0` is a known
