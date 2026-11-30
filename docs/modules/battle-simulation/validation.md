@@ -202,6 +202,23 @@ Native snapshot fields and refresh behavior, including the rank-2 coefficient
 on reapplication, still need a controlled comparison. Application probability
 and version-specific damage factors also require independent inputs.
 
+## Natural enemy toughness recovery
+
+The regression scenario breaks an enemy, resolves opening damage while it
+is still broken, then restores its main gauge before its normal action.
+The next direct hit uses the restored defense multiplier and can break the
+enemy again. Separate cases cover a lethal Burn on the enemy, an opening
+listener defeating the last ally, an extra turn and invalid gauges in
+later waves. The last ally test checks immediate settlement with and
+without gauge recovery enabled.
+
+The 4.7 S2 node 1-4 recording shows damage, a weakness recovery prompt, then
+the rain troupe's attack. This establishes the observed order for that
+turn. The local test inputs use a 90-point gauge and a synthetic damage
+effect. The original damage source, effective gauge value and recovery
+order for other statuses still need independent confirmation.
+[Recording at the troupe's turn](https://www.bilibili.com/video/BV1RB17zuEkL/?t=212)
+
 ## Reference attribution
 
 The battle simulator uses [HSR_Nous at f8935dd](https://github.com/pzc2004/HSR_Nous/tree/f8935ddb407b297732fbd3c624d55897e3e648b9)

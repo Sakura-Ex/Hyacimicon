@@ -118,6 +118,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub max_toughness: std::collections::BTreeMap<String, f64>,
+    /// Enemies that restore their main gauge during a natural turn opening.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub toughness_recovery: std::collections::BTreeSet<String>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的终结技优先级。
     pub ultimate_priority: std::collections::BTreeMap<String, i32>,
@@ -156,6 +162,7 @@ impl Default for Mechanics {
             triggers: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),
+            toughness_recovery: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,
             unit_before_cycle: false,

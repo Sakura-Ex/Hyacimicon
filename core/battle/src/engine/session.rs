@@ -784,22 +784,16 @@ impl<'input> BattleSession<'input> {
                 if self.settle_turn_opening_death_rattles(actor, cancel)? {
                     return Ok(());
                 }
-            } else if self.state.has_normal_turn_start_end && self.settle_elimination() {
+            } else if self.settle_elimination() {
                 return Ok(());
             }
-            if (self.state.has_normal_turn_start_end || has_death_rattles)
-                && !self.state.enemies_present()
-            {
+            if !self.state.enemies_present() || !self.state.units[actor].alive() {
                 continue;
             }
+            self.state.recover_toughness(actor)?;
             if self.state.units[actor].summon.is_some() {
-                if self.state.units[actor].alive() {
-                    self.state.act(actor, 0, false, None)?;
-                }
+                self.state.act(actor, 0, false, None)?;
                 // Resume the same refill/insert/pending/TurnEnd path as a chosen action.
-                continue;
-            }
-            if !self.state.units[actor].alive() {
                 continue;
             }
             self.pause(DecisionPoint::NormalTurn, Some(actor))?;

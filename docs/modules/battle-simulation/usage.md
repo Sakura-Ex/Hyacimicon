@@ -404,6 +404,21 @@ its own effects. Application and resistance outcomes are supplied by the
 caller. See [Burn validation](validation.md#fire-burn-validation) for the
 4.7 S2 evidence and the remaining measurements.
 
+#### Natural enemy toughness recovery
+
+Add an enemy ID to the `mechanics.toughness_recovery` array to restore that
+enemy's main toughness gauge on a natural turn. Give the ID an initial
+`mechanics.toughness` and a positive `mechanics.max_toughness`. All enemy
+specs with that ID, including reserves, must mark `toughness_broken` when the
+initial gauge is zero. The array defaults to empty.
+
+After opening effects and their death reactions resolve, a living broken
+enemy restores its gauge before the normal action decision. Diagnostics emit
+`toughness_recovered` with the restored gauge. Extra turns and inserted
+actions keep their existing behavior. See
+[natural recovery validation](validation.md#natural-enemy-toughness-recovery)
+for the replay and the game comparison.
+
 #### 首波独立战斗事件
 
 `mechanics.opening_battle_event` 可配置一次首波自动插入。用全场唯一的 `id` 记录来源，例如开拓银轨的 `"62603"`，填入已组装的 `stats` 和一个零费用、零收益的 `follow_up` 动作。把各段效果按执行顺序放入 `action.effects`。首波的开战与入波监听器处理完毕后登记事件，它只在首波执行。

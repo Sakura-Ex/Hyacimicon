@@ -31,6 +31,7 @@ mod starskiff;
 mod state;
 mod targets;
 mod timeline;
+mod toughness;
 mod values;
 
 use effects::finite;

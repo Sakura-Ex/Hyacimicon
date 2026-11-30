@@ -329,6 +329,7 @@ impl<'a> State<'a> {
             }
         }
         Self::validate_reporter_photos(s)?;
+        Self::validate_toughness_recovery(s)?;
         let spawn_delays = &s.mechanics.enemy_spawn_delay_ratios;
         let mut max_spawn_distance = DISTANCE;
         for &ratio in spawn_delays {
