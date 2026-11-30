@@ -113,6 +113,8 @@ action value. A missing ability or an unknown field inside the
 referenced camera payload returns exit code 2 and a source pointer. The
 synthetic Python test exercises both failures without requiring game files.
 
+The compile request and source ability JSON reject duplicate object fields before lowering.
+
 Set `hit_energy` in the compile request to the resolved receiving-side energy
 amount before the attack's `SPHitRatio` is applied. An explicit `0` is a known
 value, including when a fixture declares no recipient energy. Set it to

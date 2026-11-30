@@ -2,6 +2,8 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -155,6 +157,35 @@ class FieldConsumptionTests(unittest.TestCase):
         for value in (-1, 10**309, True, float('inf'), {'Value': 1}):
             with self.subTest(value=value):
                 self.reject({'$type': 'RPG.GameCore.LookAt', 'Duration': value}, 'probe/0/Duration')
+
+    def test_duplicate_json_fields_reject_before_compilation(self) -> None:
+        """Neither a request nor a raw task can overwrite an earlier field."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            ability = root / 'ability.json'
+            request = root / 'request.json'
+            output = root / 'output.json'
+            ability.write_text(
+                '{"AbilityList":[{"Name":"probe","OnStart":[{'
+                '"$type":"RPG.GameCore.TriggerEffect","ForceSimulateImmediately":true,'
+                '"ForceSimulateImmediately":false}]}]}',
+                encoding='utf-8',
+            )
+            request.write_text(json.dumps({
+                'ability_files': [str(ability)], 'bindings': {}, 'active_points': [],
+                'hit_energy': 0.0, 'entry': 'probe',
+            }), encoding='utf-8')
+            command = [sys.executable, '-B', '-m', 'tools.raw_config', str(request), str(output)]
+            cwd = Path(__file__).resolve().parents[2]
+            response = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+            self.assertEqual(response.returncode, 2, response.stderr)
+            self.assertIn("duplicate JSON field 'ForceSimulateImmediately'", response.stderr)
+            self.assertFalse(output.exists())
+            request.write_text('{"hit_energy":0,"hit_energy":null}', encoding='utf-8')
+            response = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+            self.assertEqual(response.returncode, 2, response.stderr)
+            self.assertIn("duplicate JSON field 'hit_energy'", response.stderr)
+            self.assertFalse(output.exists())
 
     def test_numeric_wrappers_and_unused_operands_are_closed(self) -> None:
         """Legacy scalar and shared runtime expression compilers reject the same payloads."""

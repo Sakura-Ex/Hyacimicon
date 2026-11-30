@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 import collections
-import json
 from pathlib import Path
 from . import schema
 from .errors import Unsupported
@@ -50,7 +49,7 @@ class Compiler:
         self.stack = []
         self.types = collections.Counter()
         for path in files:
-            data = json.loads(path.read_text(encoding='utf-8-sig'))
+            data = schema.read_json(path)
             self.scan(data)
             for i, ability in enumerate(data['AbilityList']):
                 name = ability['Name']

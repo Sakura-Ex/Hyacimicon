@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from . import schema
 from .actions import Compiler
 from .errors import Unsupported
 
@@ -13,9 +14,12 @@ def main() -> None:
     parser.add_argument('request', type=Path)
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
-    request = json.loads(args.request.read_text(encoding='utf-8-sig'))
-    files = [Path(p) for p in request['ability_files']]
-    compiler = Compiler(files, request['bindings'], request['active_points'], request['hit_energy'])
+    try:
+        request = schema.read_json(args.request)
+        files = [Path(p) for p in request['ability_files']]
+        compiler = Compiler(files, request['bindings'], request['active_points'], request['hit_energy'])
+    except (OSError, ValueError) as error:
+        parser.exit(2, f'{error}\n')
     result = {'scope': 'selected_regular_skill_chain_only', 'entry': request['entry'],
               'inputs': [{'path': str(p), 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()} for p in files]}
     try:

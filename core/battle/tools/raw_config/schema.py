@@ -3,7 +3,23 @@
 Every accepted object has named consumed or inspected presentation fields.
 Unknown fields reject at their JSON pointer, including inside display payloads.
 """
+import json
 import math
+from pathlib import Path
+
+
+def read_json(path: Path) -> object:
+    """Read a compiler input and reject duplicate names before field validation."""
+    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        """Build an object once each name has been checked."""
+        result = {}
+        for name, value in pairs:
+            if name in result:
+                raise ValueError(f'{path}: duplicate JSON field {name!r}')
+            result[name] = value
+        return result
+
+    return json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=unique_object)
 
 
 def child(pointer: str, key: str | int) -> str:
