@@ -18,17 +18,13 @@ impl State<'_> {
     pub(super) fn condition(&self, actor: usize, condition: &Condition) -> Result<bool, String> {
         Ok(match condition {
             Condition::AbilityTargetHasWeakness { element } => {
-                let Some(target) = self.bound_target.filter(|&index| self.units[index].alive())
-                else {
-                    return Ok(false);
-                };
-                let weaknesses = self.weakness_state(target).ok_or_else(|| {
-                    format!(
-                        "missing natural weaknesses for ability target {:?}",
-                        self.units[target].spec.id
-                    )
-                })?;
-                weaknesses.all.contains(element)
+                self.target_has_weakness(self.bound_target, *element, "ability")?
+            }
+            Condition::ContextTargetHasWeakness { element } => {
+                let target = self
+                    .context_target
+                    .ok_or("context target weakness used outside a target scope")?;
+                self.target_has_weakness(Some(target), *element, "context")?
             }
             Condition::HasModifier { id, target } => {
                 self.units.iter().enumerate().any(|(i, u)| {
@@ -83,5 +79,24 @@ impl State<'_> {
                 yes
             }
         })
+    }
+
+    /// Read current weaknesses for a target that can still receive effects.
+    fn target_has_weakness(
+        &self,
+        target: Option<usize>,
+        element: Element,
+        scope: &str,
+    ) -> Result<bool, String> {
+        let Some(target) = target.filter(|&index| self.units[index].alive()) else {
+            return Ok(false);
+        };
+        let weaknesses = self.weakness_state(target).ok_or_else(|| {
+            format!(
+                "missing natural weaknesses for {scope} target {:?}",
+                self.units[target].spec.id
+            )
+        })?;
+        Ok(weaknesses.all.contains(&element))
     }
 }

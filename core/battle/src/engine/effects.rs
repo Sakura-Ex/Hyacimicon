@@ -14,6 +14,20 @@ impl State<'_> {
             .try_for_each(|effect| self.apply_effect(actor, action, effect))
     }
 
+    /// Run the sequence with one target and restore the previous scope on return.
+    fn apply_to_context_target(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: usize,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        let saved = self.context_target.replace(target);
+        let result = self.apply_effects(actor, action, effects);
+        self.context_target = saved;
+        result
+    }
+
     /// 执行一个效果节点并维护当前递归深度和执行量。
     pub(super) fn apply_effect(
         &mut self,
@@ -137,6 +151,20 @@ impl State<'_> {
             Effect::AttackFinish => {
                 self.dispatch(BattleEvent::AfterAttack, Some(actor), Some(action))?;
             }
+            Effect::WithEnemyTargets {
+                selection,
+                ref effects,
+            } => {
+                let selector = match selection {
+                    EnemyTargetSelection::All => Target::AllEnemies,
+                    EnemyTargetSelection::RandomUniform => Target::EnemyRandomUniform,
+                };
+                for target in self.targets(actor, action, selector)? {
+                    if self.units[target].regular_alive() {
+                        self.apply_to_context_target(actor, action, target, effects)?;
+                    }
+                }
+            }
             Effect::RetargetAttackRandom {
                 ref effects,
                 ref empty_effects,
@@ -155,10 +183,7 @@ impl State<'_> {
                 } else {
                     let selected =
                         self.draw_target(actor, action, &choices, rng::TargetDraw::HitRetarget)?;
-                    let saved = self.context_target.replace(selected);
-                    let result = self.apply_effects(actor, action, effects);
-                    self.context_target = saved;
-                    result?;
+                    self.apply_to_context_target(actor, action, selected, effects)?;
                 }
             }
             Effect::AddModifier {
