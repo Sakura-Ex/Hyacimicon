@@ -63,8 +63,9 @@ class Compiler:
     def scan(self, value: object) -> None:
         """Count every typed node, including branches not selected for execution."""
         if isinstance(value, dict):
-            if '$type' in value:
-                self.types[value['$type']] += 1
+            kind = value.get('$type')
+            if isinstance(kind, str):
+                self.types[kind] += 1
             for child in value.values():
                 self.scan(child)
         elif isinstance(value, list):
@@ -107,6 +108,7 @@ class Compiler:
                         key = str(expr['DynamicHashes'][operand])
                         if key not in resolved:
                             raise Unsupported(f'unresolved dynamic hash {key}')
+                        schema.finite(resolved[key], pointer)
                         stack.append(resolved[key])
                 elif op == 14:
                     stack.append(-stack.pop())

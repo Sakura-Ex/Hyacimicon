@@ -187,6 +187,40 @@ class FieldConsumptionTests(unittest.TestCase):
             self.assertIn("duplicate JSON field 'hit_energy'", response.stderr)
             self.assertFalse(output.exists())
 
+    def test_numeric_literals_are_checked_before_float_conversion(self) -> None:
+        """Keep a nonzero input from becoming zero during JSON decoding."""
+        from tools.raw_config.schema import read_json
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'source.json'
+            for literal in ('1e-400', '-1e-400', '1e400'):
+                with self.subTest(literal=literal):
+                    source.write_text('{"value":' + literal + '}', encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, r'#/value: number outside supported'):
+                        read_json(source)
+            source.write_text('{"value":0e-400}', encoding='utf-8')
+            self.assertEqual(read_json(source), {'value': 0.0})
+
+    def test_animation_wait_reports_invalid_target_type(self) -> None:
+        """Counting typed nodes leaves malformed values to positioned validation."""
+        node = {
+            '$type': 'RPG.GameCore.WaitAnimState',
+            'TargetType': {'$type': []},
+            'AnimStateName': 'Skill01',
+        }
+        self.compiler.scan(node)
+        self.reject(node, 'probe/0/TargetType/$type')
+
+    def test_negating_non_numeric_binding_cannot_convert_it_to_zero(self) -> None:
+        """Reject a boolean binding before a numeric opcode can coerce it."""
+        compiler = Compiler([], {'123': False}, [], None)
+        value = {
+            'IsDynamic': True,
+            'PostfixExpr': {'OpCodes': 'AQAOEQ==', 'FixedValues': [], 'DynamicHashes': [123]},
+        }
+        with self.assertRaisesRegex(Unsupported, r'probe/SPHitRatio: expected finite numeric scalar'):
+            compiler.number(value, 'probe/SPHitRatio')
+
     def test_numeric_wrappers_and_unused_operands_are_closed(self) -> None:
         """Legacy scalar and shared runtime expression compilers reject the same payloads."""
         cases = [

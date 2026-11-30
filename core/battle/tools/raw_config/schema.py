@@ -8,18 +8,44 @@ import math
 from pathlib import Path
 
 
-def read_json(path: Path) -> object:
-    """Read a compiler input and reject duplicate names before field validation."""
-    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        """Build an object once each name has been checked."""
-        result = {}
-        for name, value in pairs:
-            if name in result:
-                raise ValueError(f'{path}: duplicate JSON field {name!r}')
-            result[name] = value
-        return result
+class _JsonObject(list[tuple[str, object]]):
+    """Preserve ordered object pairs until their paths can be checked."""
 
-    return json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=unique_object)
+
+class _JsonFloat(str):
+    """Keep a numeric literal intact until its representability is checked."""
+
+
+def _materialize_json(node: object, pointer: str) -> object:
+    """Check object keys and float range before lowering reads any value."""
+    if isinstance(node, _JsonObject):
+        result = {}
+        for key, value in node:
+            location = child(pointer, key)
+            if key in result:
+                raise ValueError(f'{location}: duplicate JSON field {key!r}')
+            result[key] = _materialize_json(value, location)
+        return result
+    if isinstance(node, list):
+        return [_materialize_json(value, child(pointer, index)) for index, value in enumerate(node)]
+    if isinstance(node, _JsonFloat):
+        number = float(node)
+        mantissa = node.lower().partition('e')[0]
+        if not math.isfinite(number) or (number == 0.0 and any(digit in '123456789' for digit in mantissa)):
+            raise ValueError(f'{pointer}: number outside supported floating-point range')
+        return number
+    return node
+
+
+def read_json(path: Path) -> object:
+    """Read a compiler input without losing numeric range or duplicate key errors."""
+    raw = json.loads(
+        path.read_text(encoding='utf-8-sig'),
+        object_pairs_hook=_JsonObject,
+        parse_float=_JsonFloat,
+        parse_constant=_JsonFloat,
+    )
+    return _materialize_json(raw, path.as_posix() + '#')
 
 
 def child(pointer: str, key: str | int) -> str:
@@ -96,6 +122,8 @@ def alias(value: object, pointer: str, permitted: set[str] | None = None) -> Non
 
 def animation_wait_target(value: object, pointer: str) -> None:
     """Accept an explicit alias or the fieldless caster selector for animation waits."""
+    if isinstance(value, dict) and '$type' in value:
+        text(value['$type'], child(pointer, '$type'))
     if isinstance(value, dict) and value.get('$type') == 'RPG.GameCore.TargetFetchCaster':
         fields(value, {'$type'}, pointer)
     else:
