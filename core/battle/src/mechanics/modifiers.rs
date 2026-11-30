@@ -17,6 +17,8 @@ pub enum Property {
     DefenseAddedRatio,
     /// Add to the holder's assembled damage taken ratio.
     Vulnerability,
+    /// Independently reduce incoming damage by this fraction per stack.
+    DamageReduction,
 }
 
 #[derive(Clone, Debug)]
@@ -325,6 +327,28 @@ impl ModifierBook {
             return Err("nonfinite modifier property sum".into());
         }
         Ok(value)
+    }
+
+    /// Calculate the retained incoming damage factor from the panel and active stacks.
+    pub fn damage_retention(&self, base: f64) -> Result<f64, String> {
+        let mut retained = 1.0;
+        for instance in &self.instances {
+            for (property, value) in &instance.values {
+                if *property != Property::DamageReduction {
+                    continue;
+                }
+                if !(0.0..=1.0).contains(value) {
+                    return Err("damage reduction per stack must be in [0, 1]".into());
+                }
+                retained *= (1.0 - value).powf(f64::from(instance.state.stacks));
+            }
+        }
+        if retained != 1.0 && (!base.is_finite() || base > 1.0) {
+            return Err(
+                "assembled damage reduction must be finite and at most 1 when modified".into(),
+            );
+        }
+        Ok((1.0 - base) * retained)
     }
 
     /// 导出当前活动状态的来源、层数和余寿命。

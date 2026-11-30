@@ -228,3 +228,20 @@ receiver event. The original talent passes the attacking enemy to its queued
 counter. This mapping uses the battle session's existing FIFO queue. The
 native request priority for a different enqueue order remains unverified.
 [Fixed source](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L3554-L3685)
+
+## Temporary incoming damage reduction
+
+The guard test compares a 20% active reduction with and without a 25%
+assembled reduction. It then applies the same hit again after the counter
+action removes guard. The counter only queues if guard was still present at
+the receiver event. An invalid active reduction is rejected before damage
+can turn into recovery.
+
+For the 4.7 comparison, Yunli's unlocked PointB2 adds a 20% reduction on
+Blocking, and the enhanced counter's successful start removes Blocking.
+Use an active modifier for the interval. Independent remaining-damage
+factors follow the fixed HSR_Nous reference. The data and this sample
+do not determine the native cross-source stacking rule.
+[Blocking source](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L5885-L5925) ·
+[Source removal](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L1148-L1167) ·
+[Reference factors](https://github.com/pzc2004/HSR_Nous/blob/00185ddc4d57039894caf19467f602e716329e40/src/hsr_nous/sim/pipeline.py#L284-L292)

@@ -49,6 +49,15 @@ fn finite(name: &str, value: f64) -> Result<f64, String> {
 /// 参数的静态范围由组装方保证，运行时检查合计增伤和暴伤的下界。
 /// 暴击结果由调用方采样；沿用参考实现的相乘顺序，保留浮点精度。
 pub fn damage(input: &DamageInput, critical: bool) -> Result<f64, String> {
+    damage_with_retention(input, critical, 1.0 - input.damage_reduction)
+}
+
+/// Apply a resolved retention factor without rounding through a reduction ratio.
+pub(crate) fn damage_with_retention(
+    input: &DamageInput,
+    critical: bool,
+    damage_reduction_multiplier: f64,
+) -> Result<f64, String> {
     // 这两项可由运行中的 Modifier 与元素增伤合成，静态配置无法保证合计下界。
     if input.damage_bonus < -1.0 {
         return Err("combined damage bonus must be >= -1".into());
@@ -80,8 +89,6 @@ pub fn damage(input: &DamageInput, critical: bool) -> Result<f64, String> {
     } else {
         1.0
     };
-    let damage_reduction_multiplier = 1.0 - input.damage_reduction;
-
     // 当前接口中的最终伤害与虚弱乘区取 1。
     let mut amount = input.base_damage;
     for factor in [

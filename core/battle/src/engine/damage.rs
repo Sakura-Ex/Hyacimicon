@@ -58,10 +58,14 @@ impl State<'_> {
                         + self.units[actor].modifiers.delta(Property::CritDamage)?,
                     "modified crit damage",
                 )?;
-                let input = self.hit_input(victim, base, &attacker, self.damage_element)?;
+                let (input, retention) =
+                    self.hit_input(victim, base, &attacker, self.damage_element)?;
                 let critical =
                     self.roll_critical(actor, action, victim, can_crit, attacker.crit_rate)?;
-                let amount = finite(math::damage(&input, critical)? * factor, "mode damage")?;
+                let amount = finite(
+                    math::damage_with_retention(&input, critical, retention)? * factor,
+                    "mode damage",
+                )?;
                 self.resolve_hit(actor, victim, action, amount, critical)?;
             }
         }
@@ -94,15 +98,16 @@ impl State<'_> {
         Ok(stats)
     }
 
-    /// Combine the resolved source inputs with the target's state at the hit.
+    /// Combine source inputs with the target's state and retained damage factor.
     fn hit_input(
         &self,
         victim: usize,
         base: f64,
         attacker: &Stats,
         element: Option<Element>,
-    ) -> Result<math::DamageInput, String> {
-        let defender = &self.units[victim].spec;
+    ) -> Result<(math::DamageInput, f64), String> {
+        let unit = &self.units[victim];
+        let defender = &unit.spec;
         let resistance = match element {
             Some(element) => *self
                 .input
@@ -115,7 +120,7 @@ impl State<'_> {
                 .ok_or("missing element resistance")?,
             None => defender.stats.resistance,
         };
-        Ok(math::DamageInput {
+        let input = math::DamageInput {
             base_damage: base,
             attacker_level: attacker.level,
             defense: self.effective_defense(victim)?,
@@ -129,7 +134,9 @@ impl State<'_> {
             damage_reduction: defender.stats.damage_reduction,
             independent_multiplier: attacker.independent_multiplier,
             crit_damage: attacker.crit_damage,
-        })
+        };
+        let retention = unit.modifiers.damage_retention(input.damage_reduction)?;
+        Ok((input, retention))
     }
 
     /// Capture the source's base and outgoing damage panel on first application.
@@ -193,8 +200,9 @@ impl State<'_> {
                 burn.base_per_stack * f64::from(stacks),
                 "stacked Burn damage",
             )?;
-            let input = self.hit_input(victim, base, &burn.attacker, Some(Element::Fire))?;
-            let amount = math::damage(&input, false)?;
+            let (input, retention) =
+                self.hit_input(victim, base, &burn.attacker, Some(Element::Fire))?;
+            let amount = math::damage_with_retention(&input, false, retention)?;
             let source = burn.source;
             if let Some(burn) = &mut self.units[victim].modifiers.instances[position].burn {
                 burn.ticked = true;

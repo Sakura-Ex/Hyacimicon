@@ -7,7 +7,7 @@ use battle_core::{
     engine::{simulate, BattleSession, BattleStep},
     expression::Expression,
     model::*,
-    modifiers::{Lifetime, ModifierDefinition, StackMode, TickUnit},
+    modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 use common::{action, damage, scenario, state, unit};
 
@@ -264,5 +264,102 @@ fn a_nested_unrelated_event_cannot_read_the_incoming_attacker() {
     assert_eq!(
         simulate(&input, 7).unwrap_err(),
         "request_counter requires the recipient's after_being_attacked event"
+    );
+}
+
+fn guarded_duel(base_reduction: f64, guard_reduction: f64) -> Scenario {
+    let mut defender = defender();
+    defender.stats.damage_reduction = base_reduction;
+    defender.actions[1].effects.insert(
+        0,
+        Effect::RemoveModifier {
+            id: "blocking".into(),
+            from_any_source: false,
+            target: Target::SelfUnit,
+        },
+    );
+    let attacker = enemy_with_attack(vec![
+        damage(100.0, Target::AbilityTarget),
+        Effect::AttackFinish,
+    ]);
+    let mut input = scenario(vec![defender], vec![vec![attacker]]);
+    input.max_actions = 3;
+    input.mechanics.modifier_definitions.insert(
+        "blocking".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::DamageReduction,
+                value: Expression::Constant {
+                    value: guard_reduction,
+                },
+            }],
+            burn_ratio: None,
+        },
+    );
+    input.mechanics.triggers.push(hook(
+        "defender",
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "blocking".into(),
+            stacks: Expression::Constant { value: 1.0 },
+            target: Target::SelfUnit,
+        }],
+    ));
+    input.mechanics.triggers.push(hook(
+        "defender",
+        BattleEvent::AfterBeingAttacked,
+        vec![Effect::Conditional {
+            condition: Condition::HasModifier {
+                id: "blocking".into(),
+                target: Target::SelfUnit,
+            },
+            then_effects: vec![counter_request()],
+            else_effects: vec![],
+        }],
+    ));
+    input
+}
+
+#[test]
+fn guard_reduces_the_hit_then_its_counter_removes_only_the_active_reduction() {
+    for (base, expected_hp) in [(0.0, 820.0), (0.25, 865.0), (-0.25, 775.0)] {
+        let input = guarded_duel(base, 0.2);
+        let result = simulate(&input, 7).unwrap();
+        assert_eq!(result.actions, 3);
+        assert_eq!(state(&result, "attacker").hp, 900.0);
+        let defender = state(&result, "defender");
+        common::close(defender.hp, expected_hp);
+        assert!(defender.modifiers.is_empty());
+    }
+}
+
+#[test]
+fn stacked_reductions_keep_a_small_nonzero_damage_factor() {
+    let mut input = guarded_duel(0.0, 0.99);
+    input.max_actions = 1;
+    input.waves[0][0].actions[0].effects[0] = damage(1e22, Target::AbilityTarget);
+    input
+        .mechanics
+        .modifier_definitions
+        .get_mut("blocking")
+        .unwrap()
+        .max_stacks = 10;
+    let Effect::AddModifier { stacks, .. } = &mut input.mechanics.triggers[0].effects[0] else {
+        panic!("expected a guard setup effect");
+    };
+    *stacks = Expression::Constant { value: 10.0 };
+    let result = simulate(&input, 7).unwrap();
+    common::close(state(&result, "defender").hp, 900.0);
+}
+
+#[test]
+fn impossible_guard_reduction_is_rejected_before_incoming_damage() {
+    let input = guarded_duel(0.0, 1.01);
+    assert_eq!(
+        simulate(&input, 7).unwrap_err(),
+        "damage reduction per stack must be in [0, 1]"
     );
 }

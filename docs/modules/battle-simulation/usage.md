@@ -241,6 +241,14 @@ A `vulnerability` modifier adds to the holder's assembled damage-taken ratio.
 Direct and elemental damage and ordinary Imaginary Break read this combined
 ratio alongside effective defense. The combined ratio must be at least −100%.
 
+Use a `damage_reduction` property change for an independent reduction on the
+recipient. Each active stack with ratio `r` multiplies the retained damage
+factor by `1 - r`. A panel with assembled reduction `0.25` plus an active
+reduction of `0.20` retains `0.75 × 0.80 = 0.60` of the otherwise resolved
+damage. Enter active reductions from zero to one. When an active reduction
+changes the factor, the assembled ratio must be finite and at most one.
+Direct hits and Burn read the holder's active reductions at damage time.
+
 #### Attack recipient scopes
 
 Use `with_attack_scope` for an attack launched from a listener. Ordinary
