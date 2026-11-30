@@ -194,6 +194,15 @@ succeeded. Set stacking and lifetime in the modifier definition. The base
 chance, resistance, and native clock mapping for an individual skill require
 their own evidence.
 
+#### Technique hits and damage taken modifiers
+
+Set `attack_type` to `maze` on a Technique hit. Hit listeners can read this
+classification while the caller supplies activation and scheduling.
+
+A `vulnerability` modifier adds to the holder's assembled damage-taken ratio.
+Direct and elemental damage and ordinary Imaginary Break read this combined
+ratio alongside effective defense. The combined ratio must be at least −100%.
+
 #### 首波独立战斗事件
 
 `mechanics.opening_battle_event` 可配置一次首波自动插入。用全场唯一的 `id` 记录来源，例如开拓银轨的 `"62603"`，填入已组装的 `stats` 和一个零费用、零收益的 `follow_up` 动作。把各段效果按执行顺序放入 `action.effects`。首波的开战与入波监听器处理完毕后登记事件，它只在首波执行。

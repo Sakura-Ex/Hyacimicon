@@ -12,6 +12,8 @@ pub enum Property {
     DamageBonus,
     /// Add a ratio of the owner's base defense to its assembled defense.
     DefenseAddedRatio,
+    /// Add to the holder's assembled damage taken ratio.
+    Vulnerability,
 }
 
 #[derive(Clone, Debug)]

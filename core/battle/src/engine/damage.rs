@@ -2,6 +2,20 @@
 use super::*;
 
 impl State<'_> {
+    /// 将目标面板与当前状态合成同一个易伤乘区。
+    fn target_vulnerability(&self, victim: usize) -> Result<f64, String> {
+        let defender = &self.units[victim];
+        let vulnerability = finite(
+            defender.spec.stats.vulnerability
+                + defender.modifiers.delta(Property::Vulnerability)?,
+            "combined vulnerability",
+        )?;
+        if vulnerability < -1.0 {
+            return Err("combined vulnerability must be >= -1".into());
+        }
+        Ok(vulnerability)
+    }
+
     /// 逐命中读取当前属性并结算伤害、护盾、生命和监听事件。
     pub(super) fn damage_hits(
         &mut self,
@@ -81,7 +95,7 @@ impl State<'_> {
                         resistance,
                         resistance_penetration: attacker.resistance_penetration,
                         damage_bonus: attacker.damage_bonus,
-                        vulnerability: defender.vulnerability,
+                        vulnerability: self.target_vulnerability(victim)?,
                         toughness_broken: defender.toughness_broken,
                         damage_reduction: defender.damage_reduction,
                         independent_multiplier: attacker.independent_multiplier,
@@ -123,6 +137,7 @@ impl State<'_> {
         profile: ImaginaryBreakDamage,
     ) -> Result<f64, String> {
         let defense = self.effective_defense(victim)?;
+        let vulnerability = self.target_vulnerability(victim)?;
         let victim = &self.units[victim].spec;
         for (name, value) in [
             ("level_multiplier", profile.level_multiplier),
@@ -163,7 +178,7 @@ impl State<'_> {
                 resistance,
                 resistance_penetration: attacker.resistance_penetration,
                 damage_bonus: 0.0,
-                vulnerability: defender.vulnerability,
+                vulnerability,
                 toughness_broken: true,
                 damage_reduction: 0.0,
                 independent_multiplier: 1.0,

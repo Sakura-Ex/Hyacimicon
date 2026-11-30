@@ -1,5 +1,11 @@
 mod common;
-use battle_core::{diagnostics::simulate, expression::Expression, model::*, modifiers::*};
+use battle_core::{
+    diagnostics::simulate,
+    elements::{DamageElement, Element, ElementProfile},
+    expression::Expression,
+    model::*,
+    modifiers::*,
+};
 use common::*;
 
 fn num(value: f64) -> Expression {
@@ -9,11 +15,21 @@ fn num(value: f64) -> Expression {
 /// 合法初始面板也可能被动态状态推到非法乘区，执行时应返回错误。
 #[test]
 fn negative_runtime_property_totals_cannot_create_shields_or_healing() {
-    for (property, expected) in [
-        (Property::DamageBonus, "combined damage bonus must be >= -1"),
+    for (owner, property, expected) in [
         (
+            "hero",
+            Property::DamageBonus,
+            "combined damage bonus must be >= -1",
+        ),
+        (
+            "hero",
             Property::CritDamage,
             "combined critical damage must be >= 0",
+        ),
+        (
+            "enemy",
+            Property::Vulnerability,
+            "combined vulnerability must be >= -1",
         ),
     ] {
         let mut hero = unit("hero", 100.0);
@@ -42,16 +58,10 @@ fn negative_runtime_property_totals_cannot_create_shields_or_healing() {
                 }],
             },
         );
-        input.mechanics.triggers.push(Trigger {
-            owner: "hero".into(),
-            event: BattleEvent::BattleStart,
-            subject: None,
-            action: None,
-            uses: 1,
-            effects: vec![add("negative", Target::SelfUnit)],
-            expires_on: None,
-            duration: 0,
-        });
+        input
+            .mechanics
+            .triggers
+            .push(mount(owner, vec![add("negative", Target::SelfUnit)]));
         assert_eq!(simulate(&input, 7, false).unwrap_err(), expected);
     }
 }
@@ -380,4 +390,141 @@ fn a_hit_listener_property_change_affects_the_next_hit_in_the_same_action() {
         .map(|e| e.amount.unwrap())
         .collect();
     assert_eq!(hits, vec![100.0, 130.0]);
+}
+
+#[test]
+fn vulnerability_uses_only_the_target_panel_and_active_modifier_sources() {
+    let mark = "vulnerability";
+    let mut hero = unit("hero", 100.0);
+    hero.actions = vec![action(
+        "strike",
+        vec![
+            damage(100.0, Target::AllEnemies),
+            add(mark, Target::AbilityTarget),
+            Effect::ElementalDamage {
+                scale: Scale::Attack,
+                ratio: num(0.0),
+                flat: num(100.0),
+                element: DamageElement::Fixed {
+                    element: Element::Fire,
+                },
+                attack_type: AttackType::Direct,
+                can_crit: false,
+                target: Target::AllEnemies,
+            },
+            add(mark, Target::AbilityTarget),
+            add(mark, Target::AbilityTarget),
+            Effect::ImaginaryToughness {
+                amount: 10.0,
+                break_damage: ImaginaryBreakDamage {
+                    level_multiplier: 80.0,
+                    break_effect: 0.0,
+                    stance_unit: 10.0,
+                },
+                target: Target::AbilityTarget,
+            },
+            damage(100.0, Target::AllEnemies),
+            Effect::RemoveModifier {
+                id: mark.into(),
+                from_any_source: false,
+                target: Target::AbilityTarget,
+            },
+            damage(100.0, Target::AllEnemies),
+        ],
+    )];
+    let mut enemy = unit("enemy", 1.0);
+    enemy.stats.vulnerability = 0.125;
+    enemy.stats.defense = 420.0;
+    enemy.stats.toughness_broken = false;
+    enemy.initial_hp = 990.0;
+    let mut other = unit("other", 1.0);
+    other.stats.vulnerability = 0.125;
+    let mut s = scenario(vec![hero], vec![vec![enemy, other]]);
+    s.max_actions = 1;
+    s.mechanics.base_defense.insert("enemy".into(), 420.0);
+    s.mechanics.toughness.insert("enemy".into(), 10.0);
+    s.mechanics.max_toughness.insert("enemy".into(), 10.0);
+    let element_panel = ElementProfile {
+        damage_bonus: Element::ALL
+            .into_iter()
+            .map(|element| (element, 0.0))
+            .collect(),
+        resistance: Element::ALL
+            .into_iter()
+            .map(|element| (element, 0.0))
+            .collect(),
+    };
+    for id in ["hero", "enemy", "other"] {
+        s.mechanics
+            .element_profiles
+            .insert(id.into(), element_panel.clone());
+    }
+    s.mechanics.modifier_definitions.insert(
+        mark.into(),
+        ModifierDefinition {
+            stack_mode: StackMode::AddBySource,
+            max_stacks: 2,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::Vulnerability,
+                value: num(0.0625),
+            }],
+        },
+    );
+    s.mechanics.modifier_definitions.insert(
+        "defense".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::DefenseAddedRatio,
+                value: num(-0.5),
+            }],
+        },
+    );
+    s.mechanics.triggers = vec![
+        mount("hero", vec![add(mark, Target::SelfUnit)]),
+        mount(
+            "enemy",
+            vec![
+                add(mark, Target::SelfUnit),
+                add("defense", Target::SelfUnit),
+            ],
+        ),
+    ];
+
+    let result = simulate(&s, 4, true).unwrap();
+    let hits: Vec<_> = result
+        .events
+        .iter()
+        .filter(|event| matches!(event.kind.as_str(), "damage" | "break_damage"))
+        .collect();
+    for ((target, amount), hit) in [
+        ("enemy", 53.4375),
+        ("other", 112.5),
+        ("enemy", 56.25),
+        ("other", 112.5),
+        ("enemy", 19.6875),
+        ("enemy", 65.625),
+        ("other", 112.5),
+        ("enemy", 59.375),
+        ("other", 112.5),
+    ]
+    .into_iter()
+    .zip(hits.iter())
+    {
+        assert_eq!(hit.target.as_deref(), Some(target));
+        close(hit.amount.unwrap(), amount);
+    }
+    assert_eq!(hits.len(), 9);
+    assert_eq!(hits[4].kind, "break_damage");
+    let active: Vec<_> = state(&result, "enemy")
+        .modifiers
+        .iter()
+        .filter(|modifier| modifier.id == mark)
+        .collect();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].source, "enemy");
+    assert_eq!(active[0].stacks, 1);
 }

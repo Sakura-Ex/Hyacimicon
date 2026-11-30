@@ -385,6 +385,55 @@ fn retarget_draw_requires_an_enemy_that_this_action_has_already_hit() {
 }
 
 #[test]
+fn nested_random_target_scopes_draw_once_and_restore_the_outer_target() {
+    let battle = input(vec![Effect::WithEnemyTargets {
+        selection: EnemyTargetSelection::RandomUniform,
+        effects: vec![
+            strike(100.0, Target::ContextTarget, false),
+            Effect::WithEnemyTargets {
+                selection: EnemyTargetSelection::RandomUniform,
+                effects: vec![strike(50.0, Target::ContextTarget, false)],
+            },
+            strike(25.0, Target::ContextTarget, false),
+        ],
+    }]);
+    let script = normal_script(
+        None,
+        vec![
+            target("uniform_enemy", "left"),
+            target("uniform_enemy", "right"),
+        ],
+    );
+    let report = run(&battle, script, 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [
+            ("left", 100.0, false),
+            ("right", 50.0, false),
+            ("left", 25.0, false)
+        ]
+    );
+}
+
+#[test]
+fn random_target_scope_skips_its_effects_when_no_enemy_remains() {
+    let battle = input(vec![
+        strike(2_000.0, Target::AllEnemies, false),
+        Effect::WithEnemyTargets {
+            selection: EnemyTargetSelection::RandomUniform,
+            effects: vec![Effect::Energy {
+                amount: 25.0,
+                target: Target::SelfUnit,
+            }],
+        },
+    ]);
+    let report = run(&battle, normal_script(None, vec![]), 42).unwrap();
+    assert_eq!(report["outcome"], "victory");
+    assert_eq!(report["units"][0]["energy"], 0.0);
+    assert_eq!(damage_events(&report).len(), 2);
+}
+
+#[test]
 fn deterministic_branches_are_inferred_and_unsupported_randomness_is_visible() {
     let mut battle = input(vec![strike(100.0, Target::EnemyRandomUniform, true)]);
     battle.waves[0].truncate(1);

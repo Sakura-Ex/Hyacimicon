@@ -360,6 +360,8 @@ pub enum AttackType {
     Pursued,
     /// 由战斗事件插入的命中。
     Insert,
+    /// A hit classified by the source as a Technique (`Maze`).
+    Maze,
 }
 
 /// 由场景组装方提供的普通虚数击破伤害参数。
