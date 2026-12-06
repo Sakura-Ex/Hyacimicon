@@ -31,7 +31,25 @@ For a synthetic timeout with supplied 20% effective progress, `NODE.json` can co
 }
 ```
 
-Use `null` or omit the progress or recovery value to report it as unknown. Use `0` for known inactive recovery. The example outputs the original `battle` replay report, the supplied `node_context`, and `ordinary_timed_node_hp` from the same battle result. For a completed battle with the inputs above, the preview reports 5 base loss, 8 progress loss, 79 HP after losses, 2 recovery, and 81 final HP. The progress percentage is an input. The example runs a preview without applying the change to run state.
+Use `null` or omit the progress or recovery value to report it as unknown. Use `0` for known inactive recovery. The example outputs the original `battle` replay report, the supplied `node_context`, and `ordinary_timed_node_hp` from the same battle result. For a completed battle with the inputs above, the preview reports 5 base loss, 8 progress loss, 79 HP after losses, 2 recovery, and 81 final HP. The example runs a preview without applying the change to run state.
+
+For an ordinary defeat-only node, the caller can use `defeat_progress_weights` instead of supplying `progress_percent`. Include a weight for every planned enemy in the scenario, even when it has yet to enter battle. Each `enemy_id` is the assembled instance ID. Copies of the same monster template need different IDs. Assign zero only when the caller has resolved that the instance does not contribute. A scoring enemy starts with positive HP. The example rejects ambiguous roster IDs, missing weights, and requests supplying both forms of progress.
+
+```json
+{
+  "hp_before": 84,
+  "hp_cap": 100,
+  "base_loss": 5,
+  "progress_loss_coefficient": 10,
+  "defeat_progress_weights": [
+    {"enemy_id": "wave-one-enemy", "weight": 3},
+    {"enemy_id": "wave-two-enemy", "weight": 3}
+  ],
+  "post_battle_healing": 2
+}
+```
+
+The optional `ordinary_defeat_progress` section shows changes at decision or terminal boundaries and the resulting settlement percent. The code derives earned weight from the retained, permanently defeated enemy instances. An enemy alive after immediate revival earns no score. Future or unspawned instances remain in the denominator. An ambiguous retirement leaves that snapshot's progress unknown, and an incomplete battle has no effective settlement progress. For a node with HP-based, escape-based, or other progress adjustments, supply a separately resolved effective progress value. This example's defeat-weight calculation rounds down and is covered by a fixed A5 replay with caller-supplied weights. Native scoring and the actual complete encounter roster require their own evidence.
 
 ## Validation
 

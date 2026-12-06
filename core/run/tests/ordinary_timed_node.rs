@@ -3,8 +3,9 @@
 use battle_core::{
     diagnostics::ScenarioFile,
     engine::simulate,
-    model::{Effect, Outcome, Scale, Scenario, Target, Termination},
+    model::{Effect, Outcome, Revival, Scale, Scenario, Target, Termination},
 };
+use run_core::progress::{DefeatProgressPlan, EnemyDefeatWeight};
 use run_core::{
     HpChange, OrdinaryTimedNodeHpRule, SquadHpLosses, TimedNodeHpInput, TimedNodeHpSettlement,
     settle_ordinary_timed_node_hp,
@@ -55,6 +56,103 @@ fn input(progress_percent: Option<u8>, post_battle_healing: Option<u32>) -> Time
 /// Construct a hand-calculated HP component for direct comparison.
 fn change(requested: u32, applied: u32) -> HpChange {
     HpChange { requested, applied }
+}
+
+/// Use the same explicit weight for each distinct planned instance in these tests.
+fn defeat_weights(scenario: &Scenario, weight: u32) -> Vec<EnemyDefeatWeight> {
+    scenario
+        .waves
+        .iter()
+        .flatten()
+        .map(|enemy| EnemyDefeatWeight {
+            enemy_id: enemy.id.clone(),
+            weight,
+        })
+        .collect()
+}
+
+#[test]
+fn weighted_progress_keeps_unentered_instances_in_the_denominator() {
+    let mut scene = scenario(Target::EnemyLowestHp);
+    let mut tail = scene.waves[0][0].clone();
+    tail.id = "later-wave-instance".into();
+    scene.waves.push(vec![tail]);
+    let mut roster = defeat_weights(&scene, 3);
+    roster.last_mut().unwrap().weight = 2;
+    let plan = DefeatProgressPlan::new(&scene, &roster).unwrap();
+    let battle = simulate(&scene, 42).unwrap();
+    assert_eq!(battle.termination, Termination::AvBudgetExhausted);
+    assert!(
+        !battle
+            .units
+            .iter()
+            .any(|unit| unit.id == "later-wave-instance")
+    );
+    let progress = plan.measure(&battle.units).unwrap().unwrap();
+    assert_eq!(
+        (
+            progress.defeated_weight,
+            progress.total_weight,
+            progress.percent
+        ),
+        (3, 17, 17)
+    );
+    assert_eq!(progress.defeated_ids, vec!["enemy_1"]);
+}
+
+#[test]
+fn immediate_revival_earns_progress_only_on_permanent_defeat() {
+    let mut scene = scenario(Target::EnemyLowestHp);
+    scene.waves[0].truncate(1);
+    scene.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.0,
+    });
+    scene.max_av = 250.0;
+    scene.mechanics.cycles = vec![50.0, 100.0, 100.0];
+    let roster = defeat_weights(&scene, 3);
+    let plan = DefeatProgressPlan::new(&scene, &roster).unwrap();
+    let mut one_hit = scene.clone();
+    one_hit.max_actions = 1;
+    let revived = simulate(&one_hit, 42).unwrap();
+    assert_eq!(revived.outcome, Outcome::Incomplete);
+    let enemy = revived.units.iter().find(|unit| !unit.ally).unwrap();
+    assert!(enemy.alive && enemy.hp > 0.0 && enemy.revivals_left == 0);
+    assert_eq!(plan.measure(&revived.units).unwrap().unwrap().percent, 0);
+    let retired = simulate(&scene, 42).unwrap();
+    assert_eq!(retired.outcome, Outcome::Victory);
+    assert_eq!(retired.actions, 2);
+    let progress = plan.measure(&retired.units).unwrap().unwrap();
+    assert_eq!((progress.defeated_weight, progress.percent), (3, 100));
+    assert_eq!(progress.defeated_ids, vec!["enemy_1"]);
+}
+
+#[test]
+fn weighted_progress_rejects_incomplete_or_ambiguous_rosters() {
+    let mut scene = scenario(Target::EnemyLowestHp);
+    let mut roster = defeat_weights(&scene, 3);
+    assert!(DefeatProgressPlan::new(&scene, &roster[..4]).is_err());
+    assert!(DefeatProgressPlan::new(&scene, &defeat_weights(&scene, 0)).is_err());
+    roster[4].enemy_id = "enemy_1".into();
+    assert_eq!(
+        DefeatProgressPlan::new(&scene, &roster).unwrap_err(),
+        "duplicate enemy defeat weight"
+    );
+    roster[4].enemy_id = "unplanned".into();
+    assert!(DefeatProgressPlan::new(&scene, &roster).is_err());
+    let repeated = scene.waves[0][0].clone();
+    scene.waves.push(vec![repeated]);
+    assert_eq!(
+        DefeatProgressPlan::new(&scene, &defeat_weights(&scene, 3)).unwrap_err(),
+        "defeat progress requires unique nonempty planned enemy IDs"
+    );
+    scene.waves.pop();
+    scene.waves[0][0].initial_hp = 0.0;
+    assert_eq!(
+        DefeatProgressPlan::new(&scene, &defeat_weights(&scene, 3)).unwrap_err(),
+        "a scoring enemy must start with positive finite HP"
+    );
 }
 
 #[test]

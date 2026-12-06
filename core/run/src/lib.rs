@@ -1,5 +1,6 @@
 //! Match route progression and squad-health settlement reference.
 
+pub mod progress;
 pub mod route;
 
 use battle_core::model::{BattleResult, Outcome};

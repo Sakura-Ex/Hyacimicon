@@ -4,8 +4,10 @@ use std::{env, fs};
 
 use battle_core::diagnostics::{
     ScenarioFile,
-    replay::{ReplayScript, replay},
+    replay::{ReplayReport, ReplayScript, replay},
 };
+use battle_core::model::Outcome;
+use run_core::progress::{DefeatProgress, DefeatProgressPlan, EnemyDefeatWeight};
 use run_core::{
     HpChange, OrdinaryTimedNodeHpRule, SquadHpLosses, TimedNodeHpInput, TimedNodeHpSettlement,
     settle_ordinary_timed_node_hp,
@@ -23,6 +25,8 @@ struct NodeContext {
     progress_loss_coefficient: u32,
     progress_percent: Option<u8>,
     post_battle_healing: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    defeat_progress_weights: Option<Vec<EnemyDefeatWeight>>,
 }
 
 impl NodeContext {
@@ -85,6 +89,38 @@ fn settlement_report(settlement: TimedNodeHpSettlement) -> Value {
     }
 }
 
+/// Stable decision and terminal progress readings for the explicit defeat-weight plan.
+#[derive(Serialize)]
+struct ProgressCheckpoint {
+    av: f64,
+    progress: Option<DefeatProgress>,
+}
+
+fn progress_checkpoints(
+    plan: &DefeatProgressPlan<'_>,
+    replay: &ReplayReport<'_>,
+) -> Result<Vec<ProgressCheckpoint>, &'static str> {
+    let result = replay.battle_result();
+    let states = replay
+        .decision_observations()
+        .map(|observation| (observation.now, observation.units.as_slice()))
+        .chain(std::iter::once((
+            result.elapsed_av,
+            result.units.as_slice(),
+        )));
+    let mut checkpoints = Vec::<ProgressCheckpoint>::new();
+    for (av, units) in states {
+        let progress = plan.measure(units)?;
+        if checkpoints
+            .last()
+            .is_none_or(|last| last.progress != progress)
+        {
+            checkpoints.push(ProgressCheckpoint { av, progress });
+        }
+    }
+    Ok(checkpoints)
+}
+
 fn preview(
     scenario: &ScenarioFile,
     seed: u64,
@@ -96,14 +132,46 @@ fn preview(
             "scenario: remove mechanics.settlement to preview the ordinary timed node".into(),
         );
     }
+    if node.progress_percent.is_some() && node.defeat_progress_weights.is_some() {
+        return Err(
+            "node context: supply an effective progress percent or defeat progress weights".into(),
+        );
+    }
+    let plan = node
+        .defeat_progress_weights
+        .as_deref()
+        .map(|weights| DefeatProgressPlan::new(&scenario.battle, weights))
+        .transpose()
+        .map_err(|error| format!("node context: {error}"))?;
     let battle = replay(scenario, seed, operations).map_err(|error| format!("replay: {error}"))?;
-    let squad_hp = settle_ordinary_timed_node_hp(battle.battle_result(), node.settlement_input())
+    let result = battle.battle_result();
+    let mut input = node.settlement_input();
+    let mut progress = None;
+    if let Some(plan) = plan {
+        let checkpoints = progress_checkpoints(&plan, &battle)
+            .map_err(|error| format!("defeat progress: {error}"))?;
+        if result.outcome != Outcome::Incomplete {
+            input.progress_percent = checkpoints
+                .last()
+                .and_then(|checkpoint| checkpoint.progress.as_ref())
+                .map(|progress| progress.percent);
+        }
+        progress = Some(json!({
+            "checkpoints": checkpoints,
+            "effective_progress_percent": input.progress_percent,
+        }));
+    }
+    let squad_hp = settle_ordinary_timed_node_hp(result, input)
         .map_err(|error| format!("squad HP: {error}"))?;
-    Ok(json!({
+    let mut report = json!({
         "battle": battle,
         "node_context": node,
         "ordinary_timed_node_hp": settlement_report(squad_hp),
-    }))
+    });
+    if let Some(progress) = progress {
+        report["ordinary_defeat_progress"] = progress;
+    }
+    Ok(report)
 }
 
 fn main() -> Result<(), String> {
@@ -168,6 +236,57 @@ mod tests {
                 "recovery": {"requested": 2, "applied": 2},
                 "hp_after": 81,
             })
+        );
+    }
+
+    #[test]
+    fn preview_derives_zero_progress_when_only_an_ally_was_defeated_and_revived() {
+        let scenario =
+            ScenarioFile::from_slice(include_bytes!("../../battle/examples/revival-budget.json"))
+                .unwrap();
+        let script = serde_json::from_slice(include_bytes!(
+            "../../battle/examples/revival-budget-operations.json"
+        ))
+        .unwrap();
+        let node = NodeContext::from_slice(
+            br#"{"hp_before":92,"hp_cap":100,"base_loss":5,"progress_loss_coefficient":10,
+                 "defeat_progress_weights":[{"enemy_id":"striker","weight":3}],"post_battle_healing":2}"#,
+        )
+        .unwrap();
+
+        let report = preview(&scenario, 42, &script, node).unwrap();
+        assert_eq!(
+            report["ordinary_defeat_progress"]["effective_progress_percent"],
+            json!(0)
+        );
+        assert_eq!(
+            report["ordinary_defeat_progress"]["checkpoints"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(report["ordinary_timed_node_hp"]["hp_after"], json!(79));
+        assert_eq!(report["node_context"]["progress_percent"], Value::Null);
+    }
+
+    #[test]
+    fn preview_rejects_conflicting_progress_inputs() {
+        let scenario =
+            ScenarioFile::from_slice(include_bytes!("../../battle/examples/revival-budget.json"))
+                .unwrap();
+        let script = serde_json::from_slice(include_bytes!(
+            "../../battle/examples/revival-budget-operations.json"
+        ))
+        .unwrap();
+        let node = NodeContext::from_slice(
+            br#"{"hp_before":92,"hp_cap":100,"base_loss":5,"progress_loss_coefficient":10,
+                 "progress_percent":20,"defeat_progress_weights":[{"enemy_id":"striker","weight":3}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            preview(&scenario, 42, &script, node).unwrap_err(),
+            "node context: supply an effective progress percent or defeat progress weights"
         );
     }
 }
