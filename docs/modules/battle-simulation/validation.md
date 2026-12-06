@@ -1,0 +1,321 @@
+# 战斗模拟验证与测试指南
+
+本文档阐述 `core/battle` 战斗模拟核心的自动化验证体系、测试分层、确定性保障原则以及本地回归执行方式。
+
+---
+
+## 1. 验证体系架构
+
+战斗模块的正确性由多层次测试套件共同保障：
+
+```mermaid
+flowchart TD
+    subgraph RustUnit["Rust 核心测试 (core/battle/tests/)"]
+        Formula["手算与参考公式验证 (math, reference_math)"]
+        StateTests["时序与生命周期测试 (session, runtime_control)"]
+        QueueTests["队列与结算边界测试 (queue_deadline, full_battle)"]
+        BatchTests["批次蒙特卡洛与种子测试 (batch)"]
+    end
+
+    subgraph ToolTests["工具与配置测试 (core/battle/tools/tests/)"]
+        RawConfig["Raw Config 技能编译器解析测试"]
+        RuntimeLowering["运行时效果与弱点生成测试"]
+    end
+
+    subgraph Determinism["确定性与精度保障"]
+        FloatRoundtrip["浮点序列化往返精度 (float_roundtrip)"]
+        SeedIsolation["三流随机数隔离 (Target / Crit / Element)"]
+        ReplayBit["固定种子的结果与事件顺序"]
+    end
+
+    Formula --> Determinism
+    StateTests --> Determinism
+    QueueTests --> Determinism
+    BatchTests --> Determinism
+```
+
+### 测试用例分布
+
+| 测试目录 / 文件 | 覆盖范围与验证要点 |
+| --- | --- |
+| `tests/reference_math.rs` | 用 18 组参考值核对直接伤害乘区。 |
+| `tests/session.rs` | 核对暂停期间重复读取、拒绝过期 ID 和非法操作、终结技扣能、取消及回合收尾顺序。 |
+| `tests/queue_deadline.rs` | 覆盖有限敌人队列与轮次耗尽边界：动作彻底完成后补位、超时快照保全、同刻 Cycle 结算次序。 |
+| `tests/enemy_spawn_delay.rs` | Covers assembly, delay before wave effects, strict birth-order replay for waves and queue refill, revival, and independent seeded streams. |
+| `tests/runtime_control.rs`、`tests/dynamic_scopes.rs` | 核对条件分支、循环次数上限、动作内目标绑定和调用帧变量隔离。 |
+| `tests/property_modifiers.rs` | 覆盖状态（Modifier）生命周期：叠层上限、按来源独立叠加、回合到期扣减、即时监听修改后续同 Action 命中数值。 |
+| `tests/batch.rs` | 核对种子派生参考值、逐场复现、已完成场次的胜负统计、取消与 95% Wilson 区间。 |
+| `tools/tests/` | 核对开发用原始配置转换、表达式解析、效果和弱点转换及那刻夏场景构建。 |
+
+---
+
+## 2. 确定性与回归原则
+
+固定场景、种子与操作序列后，可按以下规则核对模拟结果：
+
+1. **三流随机数隔离 (Three Independent RNG Streams)**：
+   - 每场战斗基于单一输入种子，通过 `rand_chacha` 派生三条完全独立的伪随机数流：**目标选择流**、**暴击判定流**、**元素选择流**。
+   - 各类抽样各自推进随机流。同一流上的抽样次数仍取决于实际执行路径。
+2. **64 位种子无损传输**：
+   - 随机种子在 Rust 内部为 `u64`。
+   - 在 JSON 格式中序列化为十进制字符串（如 `"18446744073709551615"`），防止外部语言或前端运行时解析为 JavaScript Number 时发生精度截断。
+3. **浮点往返序列化一致性**：
+   - 开发 JSON 使用 `serde_json` 的 `float_roundtrip` 特性。场景指纹基于解析后重新序列化的完整 JSON，包含开发元数据。
+4. **单局与批次对齐**：
+   - 用批次摘要里的派生种子重新运行同一场景，可比对完成场次的胜负、终止原因、AV 和动作数。逐事件回放由单局 `simulate` 输出。
+
+---
+
+## 3. 本地验证执行方式
+
+### 3.1 核心 Rust 测试与代码质量检查
+
+在仓库根目录下运行：
+
+```powershell
+# 1. 运行默认构建的核心流程测试
+cargo test -p battle-core --locked
+
+# 2. 运行含 diagnostics 的战斗测试
+cargo test -p battle-core --all-features --locked
+
+# 3. 执行严格静态代码检查（禁止任何 Warning）
+cargo clippy -p battle-core --all-targets --all-features --locked -- -D warnings
+
+# 4. 检查代码格式
+cargo fmt --all -- --check
+```
+
+### 3.2 Python 配置与工具测试
+
+在 `core/battle/` 目录下运行：
+
+```powershell
+python -m unittest discover -s tools/tests -t . -p "test_*.py"
+```
+
+The 4.7 S2 Welt basic attack was checked against the fixed configuration snapshot
+`dad9155eb00fdeda31fb8456507c53590d49071f`. Save the [base ability][welt-base],
+[S2 ability][welt-s2] and [camera ability][welt-camera] in a local folder. From
+`core/battle`, create `full-entry-request.json` with those paths in `ability_files`,
+`entry` set to `Avatar_Advanced_Welt_00_Skill01_Phase01`,
+`bindings` set to `{"-1126825319":0.9,"1659254037":30}`, `active_points` set to
+`[]` and `hit_energy` set to `0`. These are explicit fixture values. Copy the
+request to `hit-phase-request.json` and change only `entry` to
+`Avatar_Advanced_Welt_00_Skill01_Phase02`.
+
+[welt-base]: https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Advanced/Avatar_Advanced_Welt_00_Ability.json
+[welt-s2]: https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/GridFight/4.7/Avatar_GridFight_S2_Welt_00_Ability.json
+[welt-camera]: https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Camera/Advanced/Avatar_Advanced_Welt_00_Camera.json
+
+```powershell
+python -m tools.raw_config ./full-entry-request.json ./full-entry-report.json
+python -m tools.raw_config ./hit-phase-request.json ./hit-phase-report.json
+```
+
+For the inspected basic attack, the two reports have equal `effects`. The
+full-entry report also records the camera and hit-phase references in
+`operations`. Animation waits can use a target alias or a `TargetFetchCaster`
+object with only its type field. The compiler validates those waits,
+`LookAt.Duration`, and visual `TriggerEffect` with `SkillPointEntity` and
+`ForceSimulateImmediately: false` without emitting battle effects or advancing
+action value. A missing ability or an unknown field inside the
+referenced camera payload returns exit code 2 and a source pointer. The
+synthetic Python test exercises both failures without requiring game files.
+
+The compile request and source ability JSON reject duplicate fields and nonzero
+float literals that would round to zero. Diagnostic paths identify the input
+field before lowering.
+
+Set `hit_energy` in the compile request to the resolved receiving-side energy
+amount before the attack's `SPHitRatio` is applied. An explicit `0` is a known
+value, including when a fixture declares no recipient energy. Set it to
+`null` when the amount is unknown. With an unknown amount, the compiler
+accepts a resolved zero ratio and rejects any nonzero ratio at its source
+pointer. Omitting `SPHitRatio` still uses the existing default ratio of 1.
+
+### 3.3 示例场景对照与冒烟测试
+
+使用内建的四个基础场景运行单局与批次模拟（需开启 `diagnostics` 特性），确认无 Panic 与非正常退出：
+
+```powershell
+cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --locked -- simulate core/battle/examples/duel.json 42
+cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --locked -- simulate core/battle/examples/team-waves.json 42
+cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --locked -- simulate core/battle/examples/revival-budget.json 42
+cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --locked -- simulate core/battle/examples/anaxa-s2-full-battle.json 42
+
+cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --locked -- batch core/battle/examples/duel.json 100 42
+```
+
+### 固定操作回放
+
+按[固定操作回放用法](usage.md#13-固定操作回放)用种子 `42` 分别运行换波和复活样例。`cli` 回归核对每步的实际操作、事件区间与同种子 `simulate` 的完整报告，并重跑比较结果。两份固定脚本选择与这些样例的默认策略一致。
+
+| 样例 | 核对结果 |
+| --- | --- |
+| `team-waves` | 49 个决策点、18 个 Action。AV 约 272.73 时第一波清空，终结技先入队，推进时扣 60 能量，命中第二波的 `wave2_boss`。两波清场获胜，剩余约 954.55 AV。 |
+| `revival-budget` | 13 个决策点、4 个 Action。两次死亡后各恢复到 100 HP 并扣 25 AV，罚时没有推进实际时钟。本场推进 300 AV，耗尽预算判负，剩余 0 AV。 |
+
+两组均为合成场景。脚本核对换波后终结技的登记能量、实际扣能和首段伤害，以及两次复活的生命和罚时。将第一次复活的预期罚时改为 26 AV，诊断在第 4 步的事件 16 返回错误，报告实际为 25 AV。用真实战斗记录时，按操作核对执行者、目标、事件顺序和可见数值，再对照终局结算。
+
+### 那刻夏 S2 样例
+
+[`anaxa-s2-full-battle.json`](../../../core/battle/examples/anaxa-s2-full-battle.json) 在种子 42 下返回 `victory / enemies_defeated`。场上容量为 2，最终清空 6 名敌人，执行 40 个 Action，消耗 1250 AV，剩余约 1150 AV。样例诊断 `settlement.hp_after` 为 63。
+
+### 开拓银轨开场事件
+
+4.7 赛季 2 配置为中立战斗事件 `62603`，伤害计入我方，初始列车在首波向全体敌人登记插入。基础列车为五段 15% 和末段 25%，模板的命中类别为 `Insert`。 [首波配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/GridFight_Origin_100502_StageAbility.json#L193-L274) · [六段效果与结束事件](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/BattleEvent_GridFight_Origin_100502_01_Ability.json#L1131-L1245)
+
+运行 `cargo test -p battle-core --features diagnostics --test opening_battle_event --locked`。合成三目标样例把 18 笔命中结算为 AV 0 的一个动作，事件来源均为 `62603`。开场清空首波时在换波前清理待执行的开场请求，第二波顺序保持一次插入选择后进入正常回合。换波和补位后的合法操作均使用公开单位列表的执行者索引。回归还覆盖来源 ID 冲突、全灭判定以及普通直伤系数的对照。
+
+样例验收事件身份、动作时序和配置接口。列车的绝对伤害仍需同场 `LevelBaseAttack`、原生 `ByBaseDamage` 乘区和有效目标面板。
+
+### 普通虚数击破
+
+赛季 2 所用的 4.7 公共解包配置在普通虚数击破模板中读取目标最大韧性。解码后的韧性与元素项为 `0.5 × (2 + 最大韧性 / StanceUnit) / 4`。本模块以 HSR_Nous 的击破公式为数值参考，应用击破来源的等级倍率和击破特攻，以及防御、抗性、穿透和易伤乘区。普通增伤、暴击、独立增伤、通用减伤及货币战争我方直接伤害系数在这条计算中均取中性值。 [4.7 普通虚数击破模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigGlobalTaskListTemplate/GlobalTaskListTemplate.json#L1350-L1431) · [HSR_Nous 固定版本规则](https://github.com/pzc2004/HSR_Nous/blob/00185ddc4d57039894caf19467f602e716329e40/src/hsr_nous/sim_schema/rulebook.yaml#L389-L395)
+
+从仓库根目录运行 `cargo test -p battle-core --features diagnostics --test imaginary_break --locked`。基准用 80 级来源、100% 击破特攻、1000 目标防御、120 最大韧性和 10 韧性单位，击破伤害为 `6593.218275`。回归核对单次归零、多目标、护盾吸收、监听器导致的复活、缺少最大韧性和直接伤害乘区隔离。
+
+护盾优先吸收沿用本引擎的结算约定。游戏中普通虚数击破与护盾、通用减伤及货币战争难度系数的关系待实机确认。虚数禁锢单独核对。4.7 货币战争 1-1 开战录像出现的三次 `231` 仍需确认伤害来源、目标有效面板和削韧时序。
+
+## 4. 实机核对
+
+当前验证覆盖人工场景和参考公式。那刻夏样例的资料版本、近似规则和覆盖范围见场景的 `provenance` 与 `mechanics.assumptions`，技能链、队列补位和轮次同刻顺序待按实机样本核对。
+
+以一场连续录像为单位，记录游戏版本、赛季、关卡和难度。保留实际阵容、装备、战前有效面板、初始能量和战技点、各轮 AV、敌人入场顺序及操作序列。将击中、回能、追击、补位、复活罚时和终止时点与模拟事件逐项对照。节点结算按[项目验证计划](../../project/roadmap.md#战斗与节点结算核对)采样。
+### Fire Burn validation
+
+The [4.7 S2 Guinaifen state definition](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/GridFight/4.7/Avatar_GridFight_S2_Guinaifen_00_Ability.json#L900-L1064)
+specifies a snapshot source, a Fire damage-over-time hit on the holder in
+`OnPhase1`, and expiry at `ModifierPhase1End`. The
+[Oil callback](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Guinaifen_00_Ability.json#L1722-L1845)
+attempts Firekiss before incoming Burn damage.
+
+`cargo test -p battle-core --features diagnostics --locked --test burn_ticks`
+checks three recipient starts, the last tick before expiry, extra and
+ultimate turns, pre-tick vulnerability from a separate source, and
+elimination before action selection. It also checks independent same-ID
+owners and sources, and new or replaced Burns created during a tick.
+The first-source snapshot on refresh
+follows the pinned [HSR_Nous simulation](https://github.com/pzc2004/HSR_Nous/blob/00185ddc4d57039894caf19467f602e716329e40/src/hsr_nous/sim/modifiers.py#L94-L111).
+Native snapshot fields and refresh behavior, including the rank-2 coefficient
+on reapplication, still need a controlled comparison. Application probability
+and version-specific damage factors also require independent inputs.
+
+## Natural enemy toughness recovery
+
+The regression scenario breaks an enemy, resolves opening damage while it
+is still broken, then restores its main gauge before its normal action.
+The next direct hit uses the restored defense multiplier and can break the
+enemy again. Separate cases cover a lethal Burn on the enemy, an opening
+listener defeating the last ally, an extra turn and invalid gauges in
+later waves. The last ally test checks immediate settlement with and
+without gauge recovery enabled.
+
+The 4.7 S2 node 1-4 recording shows damage, a weakness recovery prompt, then
+the rain troupe's attack. This establishes the observed order for that
+turn. The local test inputs use a 90-point gauge and a synthetic damage
+effect. The original damage source, effective gauge value and recovery
+order for other statuses still need independent confirmation.
+[Recording at the troupe's turn](https://www.bilibili.com/video/BV1RB17zuEkL/?t=212)
+
+## Reference attribution
+
+The battle simulator uses [HSR_Nous at f8935dd](https://github.com/pzc2004/HSR_Nous/tree/f8935ddb407b297732fbd3c624d55897e3e648b9)
+as a reference for damage, healing, and shield formulas and for action-value
+scheduling. The [HSR_Nous MIT notice](../../../core/battle/HSR_NOUS_LICENSE)
+is included alongside the battle core. Hyacimicon is licensed under
+[GPL-3.0-only](../../../LICENSE).
+
+## Receiver event and source-bound counter
+
+An owning `attack_finish` has a separate receiver list from the existing
+attacker-side hit list. The receiver test uses two equally named units,
+repeated hits, an empty finish, and a second attack segment. A queued
+counter keeps the actual attacking instance even when another enemy has
+lower HP. A same-ID replacement after that attacker's death is not hit.
+The session test gives the defender two explicit energy gains from
+separate effects, then submits an ultimate at the next insert decision.
+It checks that the counter has already landed while the ultimate's full
+energy cost is still available.
+
+For the fixed 4.7 Yunli slice, the sample uses the received attack's
+`SPHitBase` and `SPHitRatio` in the hit and the talent's `ModifySPNew` in the
+receiver event. The original talent passes the attacking enemy to its queued
+counter. This mapping uses the battle session's existing FIFO queue. The
+native request priority for a different enqueue order remains unverified.
+[Fixed source](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L3554-L3685)
+
+## Temporary incoming damage reduction
+
+The guard test compares a 20% active reduction with and without a 25%
+assembled reduction. It then applies the same hit again after the counter
+action removes guard. The counter only queues if guard was still present at
+the receiver event. The bounds test evaluates the reducer during application
+and rejects out-of-range results before any unit gains the modifier. It checks
+both endpoints before the first action.
+
+For the 4.7 comparison, Yunli's unlocked PointB2 adds a 20% reduction on
+Blocking, and the enhanced counter's successful start removes Blocking.
+Use an active modifier for the interval. Independent remaining-damage
+factors follow the fixed HSR_Nous reference. The data and this sample
+do not determine the native cross-source stacking rule.
+[Blocking source](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L5885-L5925) ·
+[Source removal](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L1148-L1167) ·
+[Reference factors](https://github.com/pzc2004/HSR_Nous/blob/00185ddc4d57039894caf19467f602e716329e40/src/hsr_nous/sim/pipeline.py#L284-L292)
+
+## Death rattle order
+
+The same session advances lethal damage, immediate revival, the defeated
+unit's reaction, and elimination. Use the end of the complete lethal action
+as the ordering check, including effects that occur after the lethal hit.
+With a reserve opponent, the death rattle action finishes before the slot
+refills. With no reserve, it can change the battle outcome before elimination
+is evaluated. At a shared AV, use the event sequence to identify the order.
+
+In the fixed 4.7 Currency Wars reporter example, the first reporter takes
+a photo of Yunli after her enhanced counter completes and before the
+security hound enters. The replay represents the observed A grade with a
+fixed, unit-local diagnostic increase from 6 to 11 and a separate modifier
+marker. Game damage, grade selection, team Punchline and Elation require
+further comparison with the client.
+[4.7 reporter configuration](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Monster/Monster_W5_Limao_00_Ability.json#L2194-L2312)
+
+### Reporter mark and alternate target
+
+The 4.7 reporter's hit listener replaces its own mark on eligible hits.
+Avatar sources can be marked directly, while certain non-avatar sources
+can attribute to their avatar creator. An unowned BattleEvent such as the
+starskiff instead takes the hit-level random selection for its `Insert`
+segment. The `TrueDamage` segment leaves the mark intact. In the
+permanent-death callback, an absent living mark or the reporter's own
+turn-opening phase can trigger a separate selection.
+[Hit listener](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Monster/Monster_W5_Limao_00_Ability.json#L275-L555) ·
+[Death rattle](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Monster/Monster_W5_Limao_00_Ability.json#L2194-L2312)
+
+The fixed first-star replay supplies a recorded mark target and an explicit
+reward witness. Compare it with a nonlethal Fire hit followed by lethal
+true damage. The second case retains the mark set by Fire and does not
+consume an extra death-target draw. A dead mark and a death in the reporter's
+own opening phase exercise the separate death-target draw. Neither a single
+fixture target nor the assumed grade estimates the original game's random
+choice frequencies.
+
+## Starskiff action and damage split
+
+The fleet fixture puts the assist and ordinary units on one axis and
+compares the first attack with the later attack after the ledger clears.
+For the split test, Fire defeats an opponent before the extra hit and
+the remaining enemies receive equal shares. Matching controls change
+only the source's fleet membership or the tier. Check complete action
+counts, shield and HP, the absence of an assist selection, and the recorded
+snapshot, hit categories and reset.
+
+The 4.7 S2 stage config supplies the event `62606` and its own turn-opening
+insertion. It listens to member or summon damage, snapshots the ledger,
+selects live targets for the extra segment after Fire, and clears the ledger
+after the finish. Native `OneHitDamage` accounting and the role of target
+stats in `ByBaseDamage` still require client evidence. The test inputs make
+the simulator's calculation explicit.
+[Own-turn insertion](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/GridFight_Origin_100102_StageAbility.json#L1854-L1928) ·
+[Damage segments and reset](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/GridFight_Origin_100102_StageAbility.json#L2820-L2987)
