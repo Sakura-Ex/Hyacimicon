@@ -1,0 +1,6 @@
+[package]
+name = "run-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "货币战争对局内存状态"
