@@ -23,6 +23,15 @@ impl RunState {
         id
     }
 
+    /// 遍历当前角色及其稳定 ID，跳过已经离场的槽位。
+    pub fn units(&self) -> impl Iterator<Item = (UnitId, &Unit)> {
+        self.units
+            .0
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| slot.as_ref().map(|unit| (UnitId(index), unit)))
+    }
+
     pub fn unit_slots(&self) -> &[Option<Unit>] {
         &self.units.0
     }
@@ -61,5 +70,9 @@ mod tests {
         assert_eq!(run.unit(second), Some(&unit));
         assert_eq!(run.unit_slots(), &[None, Some(unit), Some(unit)]);
         assert!(run.unit_mut(first).is_none());
+        let ids: Vec<_> = run.units().map(|(id, _)| id).collect();
+        assert_eq!(ids, [second, third]);
+        run.set_position(crate::Position::Field(0), Some(ids[0]));
+        assert_eq!(run.field(), &[Some(second)]);
     }
 }
