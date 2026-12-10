@@ -19,6 +19,13 @@ pub enum CrystalReward {
     Item(u32),
 }
 
+/// 本关实际掉落的一枚晶矿；结算成功时取得本局编号。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrystalDrop {
+    pub quality: CrystalQuality,
+    pub contents: Box<[CrystalReward]>,
+}
+
 #[derive(Clone, Debug)]
 struct Crystal {
     id: CrystalId,

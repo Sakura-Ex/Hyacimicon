@@ -19,7 +19,7 @@ pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, Characte
 use std::sync::Arc;
 mod board;
 mod crystal;
-pub use crystal::{CrystalId, CrystalQuality, CrystalReward};
+pub use crystal::{CrystalDrop, CrystalId, CrystalQuality, CrystalReward};
 mod economy;
 pub use economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
 mod items;

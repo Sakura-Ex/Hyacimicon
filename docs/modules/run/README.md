@@ -65,6 +65,8 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。前后台合计，每个角色定义 ID 最多上阵一个实例。跨区放置或交换会在写入前检查，冲突返回 `Err(CharacterAlreadyFielded)`。备战席和溢出格可保留同名实例，同名角色可直接换下场上的实例。 |
 | `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。 |
 
+常规奖励关通过 `route.finish_reward_node(&mut run, opening_coins, &mut drops, below)` 结算。调用方按掉落顺序传入每枚矿的品质和内容（`CrystalDrop`），零掉落传空列表。结算成功后矿进入待开列表，输入列表清空；结算失败时原列表可直接重试。备战席满时仍可领矿，空位检查在开矿时执行。
+
 晶矿由独立的 `crystal` 模块维护。2026-12-11 玩家确认晶矿可以晚开。模拟方通过 `add_crystal(quality, contents)` 存入一枚白、蓝、金或彩矿。内容由调用方提供，序列可包含金币、角色、装备和道具，同类奖励可重复。策略用 `pending_crystals()` 查看待开编号与品质，按 2026-12-11 玩家确认的规则，`open_crystal(id)` 在开矿前检查备战席。满席时保留晶矿并返回 `None`，包括纯金币矿。有空位时按顺序发完整枚矿，返回已发奖励清单。角色按补给规则扣牌、优先进入空备战格、满席进入溢出格并立即尝试升星。金币直接入账，装备创建于部品栏，道具按定义 ID 存入道具栏（`consumables()`）。再次开启同一编号返回 `None`。
 
 用 `run.add_equipment(definition_id)` 创建部品栏装备并取得本局的实例 ID。每次创建分配一个新编号，移除或合成消耗的编号不再使用。初始化局面时用 `with_equipment_recipes(EquipmentRecipes::new([(材料A, 材料B, 产物), ...]))` 配置合成表。同一对材料按任意顺序都能匹配，每对材料登记一次。配方表可克隆给多个对局共享，默认表为空。

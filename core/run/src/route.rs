@@ -208,6 +208,21 @@ impl RouteProgress {
         Ok((settlement, next))
     }
 
+    /// 结算常规奖励关。成功后按顺序移走本关掉落，保留输入列表的容量。
+    pub fn finish_reward_node(
+        &mut self,
+        run: &mut RunState,
+        opening_coins: u32,
+        drops: &mut Vec<crate::CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        let result = self.finish_node(run, opening_coins, NodeOutcome::RewardClaimed, below)?;
+        for drop in drops.drain(..) {
+            run.add_crystal(drop.quality, drop.contents);
+        }
+        Ok(result)
+    }
+
     /// Counts formal node entries, including the opening node and excluding supplies.
     pub fn entered_nodes(&self) -> usize {
         self.entered_nodes
@@ -305,6 +320,72 @@ impl RouteProgress {
 #[cfg(test)]
 mod settlement_tests {
     use super::*;
+
+    #[test]
+    fn reward_crystals_survive_rejected_settlement_and_wait_for_bench_space() {
+        use crate::{CrystalDrop, CrystalQuality, CrystalReward, Position, Unit};
+        let mut run = crate::tests::state();
+        let mut route = RouteProgress::default();
+        let unit = Unit {
+            character: crate::tests::character(0),
+            stars: 1,
+        };
+        let bench = [0, 1].map(|slot| {
+            let id = run.insert_unit(unit);
+            run.set_position(Position::Bench(slot), Some(id)).unwrap();
+            id
+        });
+        let extra = run.insert_unit(unit);
+        let pos = run.board.reward_position();
+        run.set_position(pos, Some(extra)).unwrap();
+        let mut drops = vec![
+            CrystalDrop {
+                quality: CrystalQuality::Blue,
+                contents: [CrystalReward::Coins(9)].into(),
+            },
+            CrystalDrop {
+                quality: CrystalQuality::Gold,
+                contents: [CrystalReward::Equipment(3)].into(),
+            },
+        ];
+        let expected = drops.clone();
+        assert_eq!(
+            route.finish_reward_node(&mut run, 0, &mut drops, |_| 0),
+            Err(FinishNodeError::OverflowOccupied)
+        );
+        assert_eq!(drops, expected);
+        assert_eq!(run.pending_crystals().len(), 0);
+        assert_eq!(route.current().id, "1-1");
+        run.sell_unit(extra);
+        let coins = run.coins();
+        let (_, next) = route
+            .finish_reward_node(&mut run, coins, &mut drops, |_| 0)
+            .unwrap();
+        assert_eq!(next, RouteChange::Entered(ROUTE[1]));
+        assert!(drops.is_empty());
+        assert_eq!(run.coins(), coins + 3);
+        let minerals: Vec<_> = run.pending_crystals().collect();
+        assert_eq!(
+            minerals
+                .iter()
+                .map(|&(_, quality)| quality)
+                .collect::<Vec<_>>(),
+            [CrystalQuality::Blue, CrystalQuality::Gold]
+        );
+        assert!(run.open_crystal(minerals[0].0).is_none());
+        route
+            .finish_reward_node(&mut run, coins + 3, &mut drops, |_| 0)
+            .unwrap();
+        assert_eq!(run.pending_crystals().len(), 2);
+        run.sell_unit(bench[0]);
+        let before_open = run.coins();
+        run.open_crystal(minerals[0].0).unwrap();
+        assert_eq!(run.coins(), before_open + 9);
+        assert!(run.open_crystal(minerals[0].0).is_none());
+        assert!(run.equipment().is_empty());
+        run.open_crystal(minerals[1].0).unwrap();
+        assert_eq!(run.equipment()[0].definition_id, 3);
+    }
 
     #[test]
     fn shop_draws_once_on_entry_after_investment_or_supply() {
