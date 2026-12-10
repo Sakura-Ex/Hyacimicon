@@ -40,6 +40,7 @@ pub(crate) struct Shop {
     level: u8,
     experience: u32,
     offers: Box<[Option<CharacterId>]>,
+    locked: bool,
 }
 
 impl Shop {
@@ -47,6 +48,7 @@ impl Shop {
         Self {
             level: 1,
             experience: 0,
+            locked: false,
             offers: vec![None; size].into(),
         }
     }
@@ -253,6 +255,23 @@ impl RunState {
         crate::pool::weighted_index(self.shop_cost_odds(), usize::from(roll)) as u8 + 1
     }
 
+    pub fn shop_locked(&self) -> bool {
+        self.shop.locked
+    }
+
+    pub fn set_shop_locked(&mut self, locked: bool) {
+        self.shop.locked = locked;
+    }
+
+    /// 回合自动刷新。锁店只保留一次货架，空货位也原样保留。
+    pub fn auto_refresh_shop(&mut self, below: impl FnMut(usize) -> usize) {
+        if self.shop.locked {
+            self.shop.locked = false;
+            return;
+        }
+        self.refresh_shop(below);
+    }
+
     /// 以普通手动刷新价格重新发牌。局面需要关联牌库。
     pub fn buy_shop_refresh(
         &mut self,
@@ -286,6 +305,7 @@ impl RunState {
         for offer in &mut self.shop.offers {
             *offer = pool.deal(&odds, &mut below);
         }
+        self.shop.locked = false;
     }
 
     pub fn offers(&self) -> &[Option<CharacterId>] {
@@ -312,6 +332,47 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::tests::character as fixture_character;
+    #[test]
+    fn lock_preserves_a_partly_bought_shelf_for_one_auto_refresh() {
+        let pool = crate::CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
+        let first = pool.character_id(1, 0);
+        let last = pool.character_id(1, 1);
+        let mut run = RunState::with_card_pool(
+            crate::Layout {
+                offers: 2,
+                field: 0,
+                bench: 1,
+                crystal_kinds: 0,
+            },
+            pool,
+        );
+        assert!(!run.shop_locked());
+        run.set_offer(0, Some(first));
+        run.set_offer(1, Some(last));
+        run.set_coins(1);
+        run.set_shop_locked(true);
+        run.buy_shop_offer(0, |_, _| None).unwrap();
+        assert!(run.shop_locked());
+        assert_eq!(
+            run.buy_shop_refresh(|_| panic!("insufficient coins")),
+            Err(PurchaseError::InsufficientCoins)
+        );
+        assert!(run.shop_locked());
+        run.auto_refresh_shop(|_| panic!("locked shelf should not draw"));
+        assert!(!run.shop_locked());
+        assert_eq!(run.offers(), &[None, Some(last)]);
+        assert_eq!(run.card_pool().unwrap().remaining(first), 29);
+        assert_eq!(run.card_pool().unwrap().remaining(last), 29);
+        run.auto_refresh_shop(|_| 0);
+        assert_eq!(run.offers(), &[Some(first); 2]);
+        assert_eq!(run.coins(), 0);
+
+        run.set_shop_locked(true);
+        run.buy_shop_refresh_at(0, |n| n - 1).unwrap();
+        assert!(!run.shop_locked());
+        assert_eq!(run.offers(), &[Some(last); 2]);
+    }
+
     #[test]
     fn manual_refresh_charges_once_and_preserves_stock_on_rejection() {
         let pool = crate::CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
