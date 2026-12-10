@@ -135,7 +135,7 @@ fn main() {
     measure("buy_two_full_bench", &full, 1, buy);
 
     for slot in 0..2 {
-        let filler = full.run.bench()[slot].unwrap();
+        let filler = full.run.bench()[slot].unwrap().unit().unwrap();
         full.run.sell_unit(filler);
     }
     let second = place(&mut full.run, 2, 0, 2, Position::Bench(0));

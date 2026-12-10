@@ -109,8 +109,10 @@ impl RunState {
     pub(crate) fn remove_reserved_unit(&mut self, id: UnitId) -> Unit {
         debug_assert!(
             !self.field().contains(&Some(id))
-                && !self.bench().contains(&Some(id))
-                && !self.overflow().contains(&Some(id))
+                && !self.bench().contains(&Some(crate::BenchOccupant::Unit(id)))
+                && !self
+                    .overflow()
+                    .contains(&Some(crate::BenchOccupant::Unit(id)))
         );
         debug_assert!(!self.equipment().iter().any(
             |e| matches!(e.location, crate::EquipmentLocation::Equipped { unit, .. } if unit == id)

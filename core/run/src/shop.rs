@@ -123,21 +123,21 @@ impl RunState {
         self.field()
             .iter()
             .enumerate()
-            .map(|(i, id)| (Position::Field(i), id))
+            .map(|(i, id)| (Position::Field(i), *id))
             .chain(
                 self.bench()
                     .iter()
                     .enumerate()
-                    .map(|(i, id)| (Position::Bench(i), id)),
+                    .map(|(i, id)| (Position::Bench(i), id.and_then(crate::BenchOccupant::unit))),
             )
-            .chain(
-                self.overflow()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, id)| (Position::Overflow(i), id)),
-            )
+            .chain(self.overflow().iter().enumerate().map(|(i, id)| {
+                (
+                    Position::Overflow(i),
+                    id.and_then(crate::BenchOccupant::unit),
+                )
+            }))
             .filter_map(move |(pos, slot)| {
-                let id = (*slot)?;
+                let id = slot?;
                 let unit = self.unit(id);
                 (unit.character == character && unit.stars == stars).then_some((pos, id))
             })
@@ -587,7 +587,10 @@ mod tests {
         assert_eq!(run.buy_shop_offer(1), Err(PurchaseError::InsufficientCoins));
         assert_eq!(run.coins(), 1);
         assert_eq!(run.offers(), &[Some(held.character), Some(card), None]);
-        assert_eq!(run.bench(), &[Some(first), None]);
+        assert_eq!(
+            run.bench(),
+            &[Some(crate::BenchOccupant::Unit(first)), None]
+        );
         assert_eq!(run.unit_slots(), &[Some(held)]);
 
         run.set_coins(2);
@@ -604,7 +607,13 @@ mod tests {
         assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::BenchFull));
         assert_eq!(run.coins(), 1);
         assert_eq!(run.offers(), &[Some(held.character), None, None]);
-        assert_eq!(run.bench(), &[Some(first), Some(bought)]);
+        assert_eq!(
+            run.bench(),
+            &[
+                Some(crate::BenchOccupant::Unit(first)),
+                Some(crate::BenchOccupant::Unit(bought))
+            ]
+        );
         assert_eq!(
             run.unit_slots(),
             &[
@@ -716,7 +725,10 @@ mod tests {
         assert_eq!(keep, field);
         assert_eq!(run.unit(keep).stars, 2);
         assert_eq!(run.field(), &[Some(field)]);
-        assert_eq!(run.bench(), &[None, Some(filler)]);
+        assert_eq!(
+            run.bench(),
+            &[None, Some(crate::BenchOccupant::Unit(filler))]
+        );
         assert_eq!(run.coins(), 0);
         assert_eq!(run.offers(), &[Some(character), None, None]);
         let gear = run.equipment();
@@ -785,7 +797,10 @@ mod tests {
             run.set_offer(1, Some(character));
             run.set_coins(1);
             let keep = run.buy_shop_offer(1).unwrap();
-            assert_eq!(run.bench()[usize::from(full)], Some(keep));
+            assert_eq!(
+                run.bench()[usize::from(full)],
+                Some(crate::BenchOccupant::Unit(keep))
+            );
             assert_eq!(run.unit(keep).stars, 2);
             assert_eq!(
                 run.units()

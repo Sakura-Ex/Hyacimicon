@@ -73,11 +73,17 @@ fn swapping_positions_preserves_instances_and_equipment() {
     let item = run.equipment()[0];
     run.swap_positions(Position::Field(0), Position::Bench(1))
         .unwrap();
-    assert_eq!(run.bench(), &[Some(first), None]);
+    assert_eq!(
+        run.bench(),
+        &[Some(crate::BenchOccupant::Unit(first)), None]
+    );
     assert_eq!(run.field(), &[Some(second)]);
     run.swap_positions(Position::Field(0), Position::Bench(0))
         .unwrap();
-    assert_eq!(run.bench(), &[Some(second), None]);
+    assert_eq!(
+        run.bench(),
+        &[Some(crate::BenchOccupant::Unit(second)), None]
+    );
     assert_eq!(run.field(), &[Some(first)]);
     assert_eq!(run.unit(first), &unit);
     assert_eq!(run.unit(second), &Unit { stars: 2, ..unit });
@@ -138,7 +144,10 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
         assert_eq!(run.sell_unit(sold), 8);
         assert_eq!(run.coins(), 15);
         assert_eq!(run.field(), &[None]);
-        assert_eq!(run.bench(), &[None, Some(other)]);
+        assert_eq!(
+            run.bench(),
+            &[None, Some(crate::BenchOccupant::Unit(other))]
+        );
         assert_eq!(
             run.units().map(|(id, u)| (id, u.stars)).collect::<Vec<_>>(),
             [(other, 1)]
@@ -157,7 +166,13 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
         );
         run.set_offer(0, Some(unit.character));
         let bought = run.buy_shop_offer(0).unwrap();
-        assert_eq!(run.bench(), &[Some(bought), Some(other)]);
+        assert_eq!(
+            run.bench(),
+            &[
+                Some(crate::BenchOccupant::Unit(bought)),
+                Some(crate::BenchOccupant::Unit(other))
+            ]
+        );
         assert_eq!(run.coins(), 12);
     }
 }

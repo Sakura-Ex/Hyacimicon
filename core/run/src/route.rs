@@ -166,7 +166,7 @@ impl RouteProgress {
         self.require_stage(RouteStage::NodeEntered)
             .map_err(FinishNodeError::WrongStage)?;
         let node = self.current();
-        if !matches!(outcome, NodeOutcome::TeaBreakClaimed) && run.has_overflow_units() {
+        if !matches!(outcome, NodeOutcome::TeaBreakClaimed) && run.has_overflow_occupants() {
             return Err(FinishNodeError::OverflowOccupied);
         }
         let event = match (node.kind, outcome) {

@@ -53,8 +53,8 @@ mod tests {
             equipment: &[],
         };
         offer.grant(&mut run);
-        let extra = run.overflow()[0].unwrap();
-        assert_eq!(run.bench(), &[Some(owned)]);
+        let extra = run.overflow()[0].unwrap().unit().unwrap();
+        assert_eq!(run.bench(), &[Some(crate::BenchOccupant::Unit(owned))]);
         assert_eq!(run.card_pool().unwrap().remaining(character), 0);
         let mut route = RouteProgress::default();
         assert_eq!(
@@ -65,8 +65,8 @@ mod tests {
         assert_eq!(run.card_pool().unwrap().remaining(character), 8);
         run.swap_positions(Position::Overflow(0), Position::Bench(0))
             .unwrap();
-        assert!(!run.has_overflow_units());
-        assert_eq!(run.bench(), &[Some(extra)]);
+        assert!(!run.has_overflow_occupants());
+        assert_eq!(run.bench(), &[Some(crate::BenchOccupant::Unit(extra))]);
         run.sell_unit(extra);
         assert_eq!(run.card_pool().unwrap().remaining(character), 9);
     }
@@ -99,7 +99,7 @@ mod tests {
         assert_eq!(run.field(), &[Some(field)]);
         assert_eq!(run.unit(field).stars, 2);
         assert_eq!(run.units().count(), 1);
-        assert!(!run.has_overflow_units());
+        assert!(!run.has_overflow_occupants());
     }
 
     #[test]
@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(route.entered_nodes(), 5);
         assert_eq!(run.units().count(), 1);
         assert_eq!(
-            run.unit(run.bench()[0].unwrap()).character,
+            run.unit(run.bench()[0].unwrap().unit().unwrap()).character,
             offers[1].character
         );
         assert_eq!(

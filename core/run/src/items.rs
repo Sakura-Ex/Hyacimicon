@@ -1,4 +1,5 @@
-mod basic_box;
+mod equipment_box;
+pub use equipment_box::EquipmentBoxKind;
 mod catalog;
 pub use catalog::EquipmentCatalog;
 mod privilege;
@@ -15,7 +16,6 @@ pub enum Consumable {
     PrecisionWrench,
     Furnace,
     PrivilegeCard,
-    BasicEquipmentBox,
     Other(u32),
 }
 

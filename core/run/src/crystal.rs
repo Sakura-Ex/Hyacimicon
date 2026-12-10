@@ -17,6 +17,7 @@ pub enum CrystalReward {
     Character(CharacterId),
     Equipment(u32),
     Item(Consumable),
+    Box(crate::EquipmentBoxKind),
 }
 
 /// 本关实际掉落的一枚晶矿；结算成功时取得本局编号。
@@ -82,6 +83,10 @@ impl RunState {
                 CrystalReward::Equipment(definition) => {
                     self.add_equipment(definition);
                 }
+                CrystalReward::Box(kind) => {
+                    let pos = self.board.reward_position();
+                    self.board.put(pos, Some(crate::BenchOccupant::Box(kind)));
+                }
                 CrystalReward::Item(definition) => self.grant_consumable(definition),
             }
         }
@@ -136,13 +141,13 @@ mod tests {
         let pool = run.card_pool().unwrap();
         let before = [a, b].map(|id| pool.remaining(id));
         assert!(run.open_crystal(crystal).is_some());
-        let kept = run.unit(run.bench()[0].unwrap());
+        let kept = run.unit(run.bench()[0].unwrap().unit().unwrap());
         assert_eq!((kept.character, kept.stars), (a, 2));
         let overflow: Vec<_> = run
             .overflow()
             .iter()
             .flatten()
-            .map(|&id| run.unit(id).character)
+            .map(|entry| run.unit(entry.unit().unwrap()).character)
             .collect();
         assert_eq!(overflow, [b]);
         let pool = run.card_pool().unwrap();

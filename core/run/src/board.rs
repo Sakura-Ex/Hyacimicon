@@ -1,4 +1,4 @@
-use crate::{RunState, UnitId};
+use crate::{EquipmentBoxKind, RunState, UnitId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Position {
@@ -8,13 +8,32 @@ pub enum Position {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CharacterAlreadyFielded;
+pub enum PositionError {
+    CharacterAlreadyFielded,
+    BoxOnField,
+    BoxOccupied,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchOccupant {
+    Unit(UnitId),
+    Box(EquipmentBoxKind),
+}
+
+impl BenchOccupant {
+    pub fn unit(self) -> Option<UnitId> {
+        match self {
+            Self::Unit(id) => Some(id),
+            Self::Box(_) => None,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Board {
     field: Box<[Option<UnitId>]>,
-    bench: Box<[Option<UnitId>]>,
-    overflow: Vec<Option<UnitId>>,
+    bench: Box<[Option<BenchOccupant>]>,
+    overflow: Vec<Option<BenchOccupant>>,
 }
 
 impl Board {
@@ -31,11 +50,16 @@ impl Board {
             .iter()
             .position(occupied)
             .map(Position::Field)
-            .or_else(|| self.bench.iter().position(occupied).map(Position::Bench))
+            .or_else(|| {
+                self.bench
+                    .iter()
+                    .position(|s| *s == Some(BenchOccupant::Unit(id)))
+                    .map(Position::Bench)
+            })
             .or_else(|| {
                 self.overflow
                     .iter()
-                    .position(occupied)
+                    .position(|s| *s == Some(BenchOccupant::Unit(id)))
                     .map(Position::Overflow)
             })
     }
@@ -51,11 +75,24 @@ impl Board {
         Position::Overflow(self.overflow.len() - 1)
     }
 
-    fn slot(&mut self, position: Position) -> &mut Option<UnitId> {
-        match position {
-            Position::Field(i) => &mut self.field[i],
-            Position::Overflow(i) => &mut self.overflow[i],
-            Position::Bench(i) => &mut self.bench[i],
+    pub(crate) fn occupant(&self, pos: Position) -> Option<BenchOccupant> {
+        match pos {
+            Position::Field(i) => self.field[i].map(BenchOccupant::Unit),
+            Position::Bench(i) => self.bench[i],
+            Position::Overflow(i) => self.overflow[i],
+        }
+    }
+
+    pub(crate) fn put(&mut self, pos: Position, occupant: Option<BenchOccupant>) {
+        match pos {
+            Position::Field(i) => {
+                self.field[i] = occupant.map(|entry| match entry {
+                    BenchOccupant::Unit(id) => id,
+                    BenchOccupant::Box(_) => unreachable!("box on field"),
+                })
+            }
+            Position::Bench(i) => self.bench[i] = occupant,
+            Position::Overflow(i) => self.overflow[i] = occupant,
         }
     }
 }
@@ -64,15 +101,15 @@ impl RunState {
     pub fn field(&self) -> &[Option<UnitId>] {
         &self.board.field
     }
-    pub fn bench(&self) -> &[Option<UnitId>] {
+    pub fn bench(&self) -> &[Option<BenchOccupant>] {
         &self.board.bench
     }
 
-    pub fn overflow(&self) -> &[Option<UnitId>] {
+    pub fn overflow(&self) -> &[Option<BenchOccupant>] {
         &self.board.overflow
     }
 
-    pub fn has_overflow_units(&self) -> bool {
+    pub fn has_overflow_occupants(&self) -> bool {
         self.overflow().iter().any(Option::is_some)
     }
 
@@ -81,7 +118,10 @@ impl RunState {
         &mut self,
         position: Position,
         unit: Option<UnitId>,
-    ) -> Result<(), CharacterAlreadyFielded> {
+    ) -> Result<(), PositionError> {
+        if matches!(self.board.occupant(position), Some(BenchOccupant::Box(_))) {
+            return Err(PositionError::BoxOccupied);
+        }
         if let (Position::Field(slot), Some(id)) = (position, unit) {
             self.check_field_entry(slot, id)?;
         }
@@ -89,16 +129,12 @@ impl RunState {
         Ok(())
     }
 
-    fn check_field_entry(
-        &self,
-        field_slot: usize,
-        incoming: UnitId,
-    ) -> Result<(), CharacterAlreadyFielded> {
+    fn check_field_entry(&self, field_slot: usize, incoming: UnitId) -> Result<(), PositionError> {
         let character = self.unit(incoming).character;
         for (slot, occupant) in self.field().iter().enumerate() {
             if slot != field_slot && occupant.is_some_and(|id| self.unit(id).character == character)
             {
-                return Err(CharacterAlreadyFielded);
+                return Err(PositionError::CharacterAlreadyFielded);
             }
         }
         Ok(())
@@ -109,41 +145,42 @@ impl RunState {
         debug_assert!(
             !matches!((position, unit), (Position::Field(i), Some(id)) if self.check_field_entry(i, id).is_err())
         );
-        debug_assert!(unit.is_none_or(|id| self.has_unit(id)
-            && !self.field().contains(&Some(id))
-            && !self.bench().contains(&Some(id))
-            && !self.overflow().contains(&Some(id))));
-        let slot = self.board.slot(position);
-        debug_assert!(unit.is_none() || slot.is_none());
-        let old = std::mem::replace(slot, unit);
+        debug_assert!(unit.is_none_or(|id| {
+            self.has_unit(id)
+                && !self.field().contains(&Some(id))
+                && !self.bench().contains(&Some(crate::BenchOccupant::Unit(id)))
+                && !self
+                    .overflow()
+                    .contains(&Some(crate::BenchOccupant::Unit(id)))
+        }));
+        let old = self.board.occupant(position);
+        debug_assert!(unit.is_none() || old.is_none());
+        self.board.put(position, unit.map(BenchOccupant::Unit));
         if matches!(position, Position::Field(_)) {
-            self.field_traits_changed(old, unit);
+            self.field_traits_changed(old.and_then(BenchOccupant::unit), unit);
         }
     }
 
-    pub fn swap_positions(
-        &mut self,
-        a: Position,
-        b: Position,
-    ) -> Result<(), CharacterAlreadyFielded> {
-        let entry = match (a, b) {
+    pub fn swap_positions(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
+        let first = self.board.occupant(a);
+        let second = self.board.occupant(b);
+        let field_change = match (a, b) {
             (Position::Field(_), Position::Field(_)) => None,
-            (Position::Field(i), other) | (other, Position::Field(i)) => {
-                self.board.slot(other).map(|id| (i, id))
-            }
+            (Position::Field(i), _) => Some((i, first, second)),
+            (_, Position::Field(i)) => Some((i, second, first)),
             _ => None,
         };
-        if let Some((slot, id)) = entry {
+        if let Some((slot, _, Some(incoming))) = field_change {
+            let id = incoming.unit().ok_or(PositionError::BoxOnField)?;
             self.check_field_entry(slot, id)?;
         }
-        let first = *self.board.slot(a);
-        let second = std::mem::replace(self.board.slot(b), first);
-        *self.board.slot(a) = second;
-        match (a, b) {
-            (Position::Field(_), Position::Field(_)) => {}
-            (Position::Field(_), _) => self.field_traits_changed(first, second),
-            (_, Position::Field(_)) => self.field_traits_changed(second, first),
-            _ => {}
+        self.board.put(a, second);
+        self.board.put(b, first);
+        if let Some((_, outgoing, incoming)) = field_change {
+            self.field_traits_changed(
+                outgoing.and_then(BenchOccupant::unit),
+                incoming.and_then(BenchOccupant::unit),
+            );
         }
         Ok(())
     }
@@ -186,7 +223,7 @@ mod tests {
         run.set_position(field(0), Some(one)).unwrap();
         assert_eq!(
             run.set_position(field(2), Some(two)),
-            Err(CharacterAlreadyFielded)
+            Err(PositionError::CharacterAlreadyFielded)
         );
         run.set_position(field(1), Some(other)).unwrap();
         run.set_position(bench, Some(two)).unwrap();
@@ -197,25 +234,25 @@ mod tests {
             for target in [field(1), field(2)] {
                 assert_eq!(
                     run.swap_positions(pos, target),
-                    Err(CharacterAlreadyFielded)
+                    Err(PositionError::CharacterAlreadyFielded)
                 );
                 assert_eq!(
                     run.swap_positions(target, pos),
-                    Err(CharacterAlreadyFielded)
+                    Err(PositionError::CharacterAlreadyFielded)
                 );
             }
         }
         assert_eq!(run.field(), &[Some(one), Some(other), None]);
-        assert_eq!(run.bench(), &[Some(two)]);
-        assert_eq!(run.overflow(), &[Some(three)]);
+        assert_eq!(run.bench(), &[Some(crate::BenchOccupant::Unit(two))]);
+        assert_eq!(run.overflow(), &[Some(crate::BenchOccupant::Unit(three))]);
 
         run.swap_positions(field(0), bench).unwrap();
-        assert_eq!(run.bench(), &[Some(one)]);
+        assert_eq!(run.bench(), &[Some(crate::BenchOccupant::Unit(one))]);
         assert_eq!(run.field()[0], Some(two));
         run.swap_positions(field(0), field(1)).unwrap();
         run.swap_positions(overflow, field(1)).unwrap();
         assert_eq!(run.field(), &[Some(other), Some(three), None]);
-        assert_eq!(run.overflow(), &[Some(two)]);
+        assert_eq!(run.overflow(), &[Some(crate::BenchOccupant::Unit(two))]);
         run.sell_unit(three);
         run.swap_positions(bench, field(2)).unwrap();
         assert_eq!(run.field(), &[Some(other), None, Some(one)]);

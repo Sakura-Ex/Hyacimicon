@@ -47,7 +47,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 补给候选由调用方按显示顺序传入，每个 `SupplyOption` 含一个角色定义 ID 和一组装备定义 ID，选中并领取时才创建装备实例。基础三组，每解锁一项「额外补给」增加一组；候选数量、品质与刷新由提供候选的一侧控制。第一、二位面提供简易装备，第三位面提供进阶装备，钻石装备另有解锁条件。依据为[4.7 规则快照](https://github.com/Sakura-Ex/Hyacimicon-data/blob/a2fa24d/match.md#补给)。
 
-2026-12-11 玩家确认：候选独立于牌库，仅在领取时扣一张，库存为零也能领取。角色优先进入最左空备战格，满席进入溢出格，随后按现有配方和位置优先级立即尝试升星。装备按顺序进入部品栏。开战前用 `has_overflow_units()` 检查待处理角色，可出售或换位清空。超额领取采用有符号库存记账，归还时先抵消超领份数，商店仅抽取正库存。
+2026-12-11 玩家确认：候选独立于牌库，仅在领取时扣一张，库存为零也能领取。角色优先进入最左空备战格，满席进入溢出格，随后按现有配方和位置优先级立即尝试升星。装备按顺序进入部品栏。开战前用 `has_overflow_occupants()` 检查溢出占位，角色可出售或换位，箱典可开启。超额领取采用有符号库存记账，归还时先抵消超领份数，商店仅抽取正库存。
 
 
 `run_core::route` 保存 4.7 S2 的路线配置和阶段推进，区分补给、投资待选、正式节点进入和结束。该规则原型来自 `f6a56916`，保留其完整路线及错误阶段回归测试；正式运营接入应复用此路线或由同一版本规则数据生成路线，避免重复维护。早期独立 `match-session` crate 的向上取整结算不再接入。
@@ -62,7 +62,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | --- | --- |
 | `unit` | `insert_unit` 分配本局稳定的实例 ID，`unit` 访问单个角色，`units` 遍历存活实例及 ID，`unit_slots` 读取含空槽的切片。清空站位并收回装备后可调用 `remove_unit`，离场角色留下空槽。 |
 | `shop` | `set_shop_progress` 写入等级和经验，`set_offer` 写入单个货位，`offers` 顺序读取货架。 |
-| `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。前后台合计，每个角色定义 ID 最多上阵一个实例。跨区放置或交换会在写入前检查，冲突返回 `Err(CharacterAlreadyFielded)`。备战席和溢出格可保留同名实例，同名角色可直接换下场上的实例。 |
+| `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。前后台合计，每个角色定义 ID 最多上阵一个实例。跨区放置或交换会在写入前检查，冲突返回 `Err(PositionError::CharacterAlreadyFielded)`。备战席和溢出格可保留同名实例，同名角色可直接换下场上的实例。 |
 | `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。 |
 
 常规奖励关通过 `route.finish_reward_node(&mut run, opening_coins, &mut drops, below)` 结算。调用方按掉落顺序传入每枚矿的品质和内容（`CrystalDrop`），零掉落传空列表。结算成功后矿进入待开列表，输入列表清空；结算失败时原列表可直接重试。备战席满时仍可领矿，空位检查在开矿时执行。
@@ -77,7 +77,9 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 普通冶金炉（350103）按次数堆叠，用 `Consumable::Furnace` 发放，`furnace_uses()` 返回余量。冶金炉从共享装备定义表读取重铸分组。2026-12-11 玩家确认简易、进阶、特权、星辉分别重铸为同组另一件，蓝钻与红钻互换。模拟从其他同组定义中等概率选择，只有一个候选时直接采用。调用 `use_furnace(target, below)` 对部品栏单件装备重铸时，仅成功才扣一次；对穿有装备的角色使用时，按槽位从左到右处理并把全部装备追加到部品栏，即使全部无法重铸也扣一次。装备保留实例 ID，不支持重铸的装备保留原定义。当前模拟约定为空装备角色返回失败并保留次数。依据见[整局规则](https://github.com/Sakura-Ex/Hyacimicon-data/blob/203d7c8480dc11472e1dbeed4a1a9c317f387330/match.md#L91)及[道具数据 350103](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)。
 
-普通简易武装箱（99999）从四件简易装备中选一件，使用后消失。晶矿通过 `Consumable::BasicEquipmentBox` 发箱。调用 `open_basic_equipment_box(box_id, &offers, choice)` 时传入当前展示的四个装备定义 ID 和从零开始的选项下标。四件均须在共享装备定义表中登记为 `EquipmentKind::Basic`。成功时消耗选中的箱子，在部品栏创建一件装备并返回实例 ID。候选生成由调用方负责。`EquipmentCatalog::kind` 可查询当前登记的简易、进阶、特权、星徽和宝钻分组。规则依据为[普通武装箱数据 99999](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)。
+简易武装箱（99999）、进阶武装箱（99998）、特权武装箱（99997）和星徽秘典（99991）共用 `open_equipment_box(position, &offers, choice)`。四个候选按显示顺序传入，下标从零开始。库根据该格箱典的种类，分别校验四件均为简易、进阶、特权或星徽。成功时腾出原格，将选中的一件装备放入部品栏并返回实例 ID。无效选择保留箱典。候选生成由调用方负责。[四种普通箱典的道具原文](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)
+
+2026-12-11 玩家确认未开启的箱典占备战席。晶矿通过 `CrystalReward::Box(kind)` 发放；备战席和溢出格的占位用 `BenchOccupant` 表示。当前沿用角色奖励的落位约定：先填最左空备战格，同一枚矿的后续箱典可进溢出格，并可直接从溢出格开启。箱典可在这两区换位，上阵区仅接收角色。
 
 普通特权赋予卡（350104）以 `Consumable::PrivilegeCard` 逐张领取。升级使用共享装备定义表中的进阶→特权映射。对部品栏装备使用时直接选装备，对角色使用时由玩家从其已穿戴的进阶装备中选一件，选定后调用 `use_privilege_card(card_id, equipment_id)`。升级成功才消耗指定卡。升级保留装备实例 ID。2026-12-11 玩家确认，对角色使用时选中的装备升级后回到部品栏；原本就在部品栏的装备原位升级。道具规则见[道具数据 350104](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)，定义 ID 示例见[装备数据](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/s2/item.json)。
 

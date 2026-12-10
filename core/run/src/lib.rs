@@ -32,10 +32,10 @@ mod supply;
 pub use supply::{SupplyOption, TakeSupplyError};
 mod unit;
 
-pub use board::{CharacterAlreadyFielded, Position};
+pub use board::{BenchOccupant, Position, PositionError};
 pub use items::{
-    Consumable, ConsumableId, ConsumableInstance, Equipment, EquipmentCatalog, EquipmentKind,
-    EquipmentLocation, ReforgePool, ReforgeTarget,
+    Consumable, ConsumableId, ConsumableInstance, Equipment, EquipmentBoxKind, EquipmentCatalog,
+    EquipmentKind, EquipmentLocation, ReforgePool, ReforgeTarget,
 };
 pub use unit::{Unit, UnitId};
 

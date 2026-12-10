@@ -94,7 +94,7 @@ mod tests {
         for (id, pos) in lineup {
             let slot = match pos {
                 Position::Field(i) => run.field()[i],
-                Position::Bench(i) => run.bench()[i],
+                Position::Bench(i) => run.bench()[i].and_then(crate::BenchOccupant::unit),
                 Position::Overflow(_) => unreachable!(),
             };
             assert_eq!(
