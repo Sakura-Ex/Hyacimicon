@@ -1,4 +1,4 @@
-use crate::{EquipmentBoxKind, RunState, UnitId};
+use crate::{EquipmentBox, RunState, UnitId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Position {
@@ -17,7 +17,7 @@ pub enum PositionError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchOccupant {
     Unit(UnitId),
-    Box(EquipmentBoxKind),
+    Box(EquipmentBox),
 }
 
 impl BenchOccupant {

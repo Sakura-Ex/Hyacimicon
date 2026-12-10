@@ -77,7 +77,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 普通冶金炉（350103）按次数堆叠，用 `Consumable::Furnace` 发放，`furnace_uses()` 返回余量。冶金炉从共享装备定义表读取重铸分组。2026-12-11 玩家确认简易、进阶、特权、星辉分别重铸为同组另一件，蓝钻与红钻互换。模拟从其他同组定义中等概率选择，只有一个候选时直接采用。调用 `use_furnace(target, below)` 对部品栏单件装备重铸时，仅成功才扣一次；对穿有装备的角色使用时，按槽位从左到右处理并把全部装备追加到部品栏，即使全部无法重铸也扣一次。装备保留实例 ID，不支持重铸的装备保留原定义。当前模拟约定为空装备角色返回失败并保留次数。依据见[整局规则](https://github.com/Sakura-Ex/Hyacimicon-data/blob/203d7c8480dc11472e1dbeed4a1a9c317f387330/match.md#L91)及[道具数据 350103](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)。
 
-简易武装箱（99999）、进阶武装箱（99998）、特权武装箱（99997）和星徽秘典（99991）共用 `open_equipment_box(position, &offers, choice)`。四个候选按显示顺序传入，下标从零开始。库根据该格箱典的种类，分别校验四件均为简易、进阶、特权或星徽。成功时腾出原格，将选中的一件装备放入部品栏并返回实例 ID。无效选择保留箱典。候选生成由调用方负责。[四种普通箱典的道具原文](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)
+简易武装箱（99999）、进阶武装箱（99998）、特权武装箱（99997）和星徽秘典（99991）共用查看与领取接口。调用 `view_equipment_box(position, below)` 查看候选，首次查看从该种类的装备定义中等概率、不放回抽四件，按抽取顺序显示。调用方提供均匀随机源；种类内少于四件时返回 `None` 并保留箱典。关闭查看窗口只需结束展示。四件候选随箱典保留，再次查看或换位后查看都返回原来的选项。用 `open_equipment_box(position, choice)` 确认已查看的选项，下标从零开始。成功后原格腾空，所选装备进入部品栏；未查看或下标无效时保留箱典。[四种普通箱典的道具原文](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)
 
 2026-12-11 玩家确认未开启的箱典占备战席。晶矿通过 `CrystalReward::Box(kind)` 发放；备战席和溢出格的占位用 `BenchOccupant` 表示。当前沿用角色奖励的落位约定：先填最左空备战格，同一枚矿的后续箱典可进溢出格，并可直接从溢出格开启。箱典可在这两区换位，上阵区仅接收角色。
 

@@ -1,5 +1,5 @@
 mod equipment_box;
-pub use equipment_box::EquipmentBoxKind;
+pub use equipment_box::{EquipmentBox, EquipmentBoxKind};
 mod catalog;
 pub use catalog::EquipmentCatalog;
 mod privilege;

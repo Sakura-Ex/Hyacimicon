@@ -54,6 +54,10 @@ impl ReforgePool {
         }
     }
 
+    pub(super) fn definitions(&self, kind: EquipmentKind) -> &[u32] {
+        &self.definitions[kind as usize]
+    }
+
     pub(super) fn kind(&self, definition: u32) -> Option<EquipmentKind> {
         self.positions.get(&definition).map(|&(kind, _)| kind)
     }

@@ -34,8 +34,8 @@ mod unit;
 
 pub use board::{BenchOccupant, Position, PositionError};
 pub use items::{
-    Consumable, ConsumableId, ConsumableInstance, Equipment, EquipmentBoxKind, EquipmentCatalog,
-    EquipmentKind, EquipmentLocation, ReforgePool, ReforgeTarget,
+    Consumable, ConsumableId, ConsumableInstance, Equipment, EquipmentBox, EquipmentBoxKind,
+    EquipmentCatalog, EquipmentKind, EquipmentLocation, ReforgePool, ReforgeTarget,
 };
 pub use unit::{Unit, UnitId};
 

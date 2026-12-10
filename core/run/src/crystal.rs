@@ -85,7 +85,10 @@ impl RunState {
                 }
                 CrystalReward::Box(kind) => {
                     let pos = self.board.reward_position();
-                    self.board.put(pos, Some(crate::BenchOccupant::Box(kind)));
+                    self.board.put(
+                        pos,
+                        Some(crate::BenchOccupant::Box(crate::EquipmentBox::new(kind))),
+                    );
                 }
                 CrystalReward::Item(definition) => self.grant_consumable(definition),
             }
