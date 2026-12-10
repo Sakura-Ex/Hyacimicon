@@ -111,6 +111,9 @@ impl RunState {
         }
         self.coins = balance;
         self.shop.offers[index] = None;
+        if let Some(pool) = &mut self.pool {
+            pool.acquire_reserved(character, if second.is_some() { 1 } else { 2 });
+        }
         self.unit_mut(keep).stars = 2;
         Ok(self.finish_promotion(promoted, character))
     }

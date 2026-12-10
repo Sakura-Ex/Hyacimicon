@@ -3,10 +3,26 @@ use std::sync::Arc;
 
 const COPIES_PER_CHARACTER: [u32; 5] = [30, 25, 18, 10, 9];
 
+#[derive(Clone, Copy, Debug)]
+struct CharacterStock {
+    remaining: i64,
+    owned: u32,
+}
+
+impl CharacterStock {
+    fn drawable(self) -> usize {
+        if self.owned >= 9 {
+            0
+        } else {
+            self.remaining.max(0) as usize
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CardPool {
     catalog: Arc<CharacterCatalog>,
-    stock: Vec<i64>,
+    stock: Vec<CharacterStock>,
     totals: [usize; 5],
 }
 
@@ -16,7 +32,13 @@ impl CardPool {
         let totals = std::array::from_fn(|tier| {
             let range = catalog.tier_range(tier);
             let copies = COPIES_PER_CHARACTER[tier];
-            stock.resize(range.end, i64::from(copies));
+            stock.resize(
+                range.end,
+                CharacterStock {
+                    remaining: i64::from(copies),
+                    owned: 0,
+                },
+            );
             range.len() * copies as usize
         });
         Self {
@@ -38,31 +60,45 @@ impl CardPool {
     }
 
     pub fn remaining(&self, id: CharacterId) -> u32 {
-        self.stock[id.index()].max(0) as u32
+        self.stock[id.index()].remaining.max(0) as u32
+    }
+
+    fn update_stock(&mut self, id: CharacterId, update: impl FnOnce(&mut CharacterStock)) {
+        let tier = usize::from(self.catalog.get(id).base_cost - 1);
+        let stock = &mut self.stock[id.index()];
+        let previous = stock.drawable();
+        update(stock);
+        self.totals[tier] = self.totals[tier] - previous + stock.drawable();
     }
 
     pub fn return_copies(&mut self, id: CharacterId, copies: u32) {
-        let tier = usize::from(self.catalog.get(id).base_cost - 1);
-        let entry = &mut self.stock[id.index()];
-        let previous = (*entry).max(0);
-        *entry += i64::from(copies);
-        debug_assert!(*entry <= i64::from(COPIES_PER_CHARACTER[tier]));
-        self.totals[tier] += ((*entry).max(0) - previous) as usize;
+        self.update_stock(id, |s| s.remaining += i64::from(copies));
+        debug_assert!(self.stock[id.index()].remaining <= i64::from(self.capacity(id)));
     }
 
     pub(crate) fn reserve(&mut self, id: CharacterId, copies: u32) {
-        let tier = usize::from(self.catalog.get(id).base_cost - 1);
-        let entry = &mut self.stock[id.index()];
-        assert!(*entry >= i64::from(copies), "enough copies in the pool");
-        *entry -= i64::from(copies);
-        self.totals[tier] -= copies as usize;
+        self.update_stock(id, |s| {
+            assert!(
+                s.remaining >= i64::from(copies),
+                "enough copies in the pool"
+            );
+            s.remaining -= i64::from(copies);
+        });
+    }
+
+    pub(crate) fn acquire_reserved(&mut self, id: CharacterId, copies: u32) {
+        self.update_stock(id, |s| s.owned += copies);
+    }
+
+    pub(crate) fn return_owned(&mut self, id: CharacterId, copies: u32) {
+        self.update_stock(id, |s| {
+            s.owned -= copies;
+            s.remaining += i64::from(copies);
+        });
     }
 
     pub(crate) fn claim_reward_copy(&mut self, id: CharacterId) {
-        let tier = usize::from(self.catalog.get(id).base_cost - 1);
-        let stock = &mut self.stock[id.index()];
-        self.totals[tier] -= usize::from(*stock > 0);
-        *stock -= 1;
+        self.update_stock(id, |s| s.remaining -= 1);
     }
 
     /// 先按剩余费用档的权重抽档，再按该档剩余张数抽一张。
@@ -86,9 +122,9 @@ impl CardPool {
         let mut roll = below(self.totals[tier]);
         for index in self.catalog.tier_range(tier) {
             let copies = &mut self.stock[index];
-            let available = (*copies).max(0) as usize;
+            let available = copies.drawable();
             if roll < available {
-                *copies -= 1;
+                copies.remaining -= 1;
                 self.totals[tier] -= 1;
                 return Some(self.catalog.id_at(index));
             }

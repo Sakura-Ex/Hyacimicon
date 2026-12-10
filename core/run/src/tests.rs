@@ -216,6 +216,7 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     }
     verify(&run);
     run.refresh_shop(|_| 0);
+    assert_eq!(run.offers(), &[Some(id), Some(id)]);
     assert_eq!(run.card_pool().unwrap().remaining(id), 20);
     assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::InsufficientCoins));
     verify(&run);
@@ -223,11 +224,12 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     let upgraded = run.buy_shop_offer(0).unwrap();
     assert_eq!(run.unit(upgraded).stars, 3);
     verify(&run);
-    run.refresh_shop(|_| 0);
-    assert_eq!(run.offers(), &[Some(id), Some(id)]);
+    assert_eq!(run.offers(), &[None, Some(id)]);
+    run.refresh_shop(|_| unreachable!("all copies excluded"));
+    assert_eq!(run.offers(), &[None, None]);
     verify(&run);
     assert_eq!(run.sell_unit(upgraded), 9);
-    assert_eq!(run.card_pool().unwrap().remaining(id), 28);
+    assert_eq!(run.card_pool().unwrap().remaining(id), 30);
     verify(&run);
     run.refresh_shop(|_| 0);
     assert_eq!(run.card_pool().unwrap().remaining(id), 28);

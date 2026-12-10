@@ -49,6 +49,9 @@ impl RunState {
     }
 
     pub(crate) fn insert_reserved_unit(&mut self, unit: Unit) -> UnitId {
+        if let Some(pool) = &mut self.pool {
+            pool.acquire_reserved(unit.character, unit.copies());
+        }
         let id = UnitId(self.units.0.len());
         self.units.0.push(Some(unit));
         id
@@ -101,7 +104,7 @@ impl RunState {
     pub fn remove_unit(&mut self, id: UnitId) -> Unit {
         let unit = self.remove_reserved_unit(id);
         if let Some(pool) = &mut self.pool {
-            pool.return_copies(unit.character, unit.copies());
+            pool.return_owned(unit.character, unit.copies());
         }
         unit
     }
