@@ -34,7 +34,7 @@ mod unit;
 
 pub use board::{CharacterAlreadyFielded, Position};
 pub use items::{
-    Consumable, ConsumableId, ConsumableInstance, Equipment, EquipmentLocation, EquipmentRecipes,
+    Consumable, ConsumableId, ConsumableInstance, Equipment, EquipmentCatalog, EquipmentLocation,
     ReforgePool, ReforgeTarget,
 };
 pub use unit::{Unit, UnitId};

@@ -1,5 +1,5 @@
 use crate::{RunState, UnitId};
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReforgeTarget {
@@ -7,15 +7,12 @@ pub enum ReforgeTarget {
     Character(UnitId),
 }
 
-#[derive(Debug, Default)]
-struct Groups {
+/// 同类装备的定义分组。材料和候选顺序由调用方提供。
+#[derive(Clone, Debug, Default)]
+pub struct ReforgePool {
     definitions: [Vec<u32>; 5],
     positions: HashMap<u32, (usize, usize)>,
 }
-
-/// 同类装备的定义 ID 由调用方在初始化时提供，对局间可共享。
-#[derive(Clone, Debug, Default)]
-pub struct ReforgePool(Arc<Groups>);
 
 impl ReforgePool {
     pub fn new(
@@ -35,15 +32,15 @@ impl ReforgePool {
                 );
             }
         }
-        Self(Arc::new(Groups {
+        Self {
             definitions,
             positions,
-        }))
+        }
     }
 
     fn replacement(&self, definition: u32, below: &mut impl FnMut(usize) -> usize) -> Option<u32> {
-        let &(group, current) = self.0.positions.get(&definition)?;
-        let ids = &self.0.definitions[group];
+        let &(group, current) = self.positions.get(&definition)?;
+        let ids = &self.definitions[group];
         let alternatives = ids.len() - 1;
         let roll = match alternatives {
             0 => return None,
@@ -56,11 +53,6 @@ impl ReforgePool {
 }
 
 impl RunState {
-    pub fn with_reforge_pool(mut self, pool: ReforgePool) -> Self {
-        self.items.reforge_pool = pool;
-        self
-    }
-
     pub fn furnace_uses(&self) -> u32 {
         self.items.furnace_uses
     }
@@ -82,6 +74,7 @@ impl RunState {
                 };
                 let item = &mut items.equipment[index];
                 let Some(new) = items
+                    .catalog
                     .reforge_pool
                     .replacement(item.definition_id, &mut below)
                 else {
@@ -96,6 +89,7 @@ impl RunState {
                 }
                 for item in &mut items.equipment[returned] {
                     if let Some(new) = items
+                        .catalog
                         .reforge_pool
                         .replacement(item.definition_id, &mut below)
                     {
@@ -136,13 +130,14 @@ mod tests {
 
     #[test]
     fn bag_and_character_targets_charge_once_and_only_reroll_eligible_gear() {
-        let mut run = crate::tests::state().with_reforge_pool(ReforgePool::new(
-            vec![1, 2, 3],
-            vec![],
-            vec![],
-            vec![],
-            [10, 11],
-        ));
+        let mut run = crate::tests::state().with_equipment_catalog(
+            crate::EquipmentCatalog::new(
+                [],
+                ReforgePool::new(vec![1, 2, 3], vec![], vec![], vec![], [10, 11]),
+                Default::default(),
+            )
+            .into(),
+        );
         let crystal = run.add_crystal(
             CrystalQuality::Blue,
             [CrystalReward::Item(Consumable::Furnace); 3],

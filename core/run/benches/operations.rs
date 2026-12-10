@@ -23,7 +23,10 @@ fn fixture() -> Fixture {
         },
         CardPool::new(catalog.into()),
     )
-    .with_equipment_recipes(run_core::EquipmentRecipes::new([(1, 2, 12)]));
+    .with_equipment_catalog(
+        run_core::EquipmentCatalog::new([(1, 2, 12)], Default::default(), Default::default())
+            .into(),
+    );
     run.set_shop_progress(7, 0);
     run.set_coins(100);
     run.set_health(run_core::Health {

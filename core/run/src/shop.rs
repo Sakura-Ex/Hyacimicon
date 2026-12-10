@@ -675,8 +675,10 @@ mod tests {
     #[test]
     fn full_bench_buys_one_and_merges_equipment_across_advanced_items() {
         use crate::EquipmentLocation;
-        let mut run = crate::tests::state()
-            .with_equipment_recipes(crate::EquipmentRecipes::new([(1, 2, 12)]));
+        let mut run = crate::tests::state().with_equipment_catalog(
+            crate::EquipmentCatalog::new([(1, 2, 12)], Default::default(), Default::default())
+                .into(),
+        );
         let character = run.catalog().character_id(3, 0);
         let copy = Unit {
             character,
@@ -808,7 +810,14 @@ mod tests {
                 },
                 crate::tests::fixtures(),
             );
-            let mut run = run.with_equipment_recipes(crate::EquipmentRecipes::new([(10, 20, 30)]));
+            let mut run = run.with_equipment_catalog(
+                crate::EquipmentCatalog::new(
+                    [(10, 20, 30)],
+                    Default::default(),
+                    Default::default(),
+                )
+                .into(),
+            );
             let character = fixture_character(5);
             let double = Unit {
                 character,

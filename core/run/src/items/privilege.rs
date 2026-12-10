@@ -1,13 +1,6 @@
 use crate::{Consumable, ConsumableId, RunState};
-use std::{collections::HashMap, sync::Arc};
 
 impl RunState {
-    /// 在局面初始化时提供进阶装备到对应特权装备的定义 ID 映射。
-    pub fn with_privilege_upgrades(mut self, upgrades: Arc<HashMap<u32, u32>>) -> Self {
-        self.items.privilege_upgrades = upgrades;
-        self
-    }
-
     /// 消耗选中的普通卡，升级选中的一件装备；已穿戴的产物回到部品栏。
     pub fn use_privilege_card(&mut self, card: ConsumableId, equipment_id: u32) -> bool {
         let items = &mut self.items;
@@ -26,7 +19,11 @@ impl RunState {
             return false;
         };
         let equipment = &mut items.equipment[index];
-        let Some(&upgrade) = items.privilege_upgrades.get(&equipment.definition_id) else {
+        let Some(&upgrade) = items
+            .catalog
+            .privilege_upgrades
+            .get(&equipment.definition_id)
+        else {
             return false;
         };
         equipment.definition_id = upgrade;
@@ -47,8 +44,10 @@ mod tests {
 
     #[test]
     fn privilege_card_upgrades_only_the_selected_instance_and_spends_only_the_selected_card() {
-        let mut run = crate::tests::state()
-            .with_privilege_upgrades(Arc::new(HashMap::from([(35030101, 35040101)])));
+        let mut run = crate::tests::state().with_equipment_catalog(
+            crate::EquipmentCatalog::new([], Default::default(), [(35030101, 35040101)].into())
+                .into(),
+        );
         let crystal = run.add_crystal(
             CrystalQuality::Blue,
             [

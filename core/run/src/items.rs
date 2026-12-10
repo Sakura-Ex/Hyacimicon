@@ -1,3 +1,5 @@
+mod catalog;
+pub use catalog::EquipmentCatalog;
 mod privilege;
 mod reforge;
 pub use reforge::{ReforgePool, ReforgeTarget};
@@ -38,39 +40,9 @@ pub struct Equipment {
     pub location: EquipmentLocation,
 }
 
-/// 共享的只读配方表。每对材料对应一个产物，材料顺序可互换。
-#[derive(Clone, Debug, Default)]
-pub struct EquipmentRecipes(std::sync::Arc<[(u32, u32, u32)]>);
-
-impl EquipmentRecipes {
-    pub fn new(entries: impl IntoIterator<Item = (u32, u32, u32)>) -> Self {
-        let mut recipes: Vec<_> = entries
-            .into_iter()
-            .map(|(a, b, product)| (a.min(b), a.max(b), product))
-            .collect();
-        recipes.sort_unstable();
-        assert!(
-            recipes
-                .windows(2)
-                .all(|pair| (pair[0].0, pair[0].1) != (pair[1].0, pair[1].1)),
-            "duplicate equipment recipe"
-        );
-        Self(recipes.into())
-    }
-
-    fn product(&self, a: u32, b: u32) -> Option<u32> {
-        self.0
-            .binary_search_by_key(&(a.min(b), a.max(b)), |&(left, right, _)| (left, right))
-            .ok()
-            .map(|index| self.0[index].2)
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Items {
-    recipes: EquipmentRecipes,
-    reforge_pool: ReforgePool,
-    privilege_upgrades: std::sync::Arc<std::collections::HashMap<u32, u32>>,
+    catalog: std::sync::Arc<EquipmentCatalog>,
     furnace_uses: u32,
     last_instance_id: u32,
     equipment: Vec<Equipment>,
@@ -87,7 +59,7 @@ impl Items {
     }
 
     fn combine_pair(&mut self, keep: usize, consume: usize) -> bool {
-        let Some(product) = self.recipes.product(
+        let Some(product) = self.catalog.product(
             self.equipment[keep].definition_id,
             self.equipment[consume].definition_id,
         ) else {
@@ -119,9 +91,9 @@ impl Items {
 }
 
 impl RunState {
-    /// 初始化局面时传入配方表。克隆配方表或局面时共享同一份配方数据。
-    pub fn with_equipment_recipes(mut self, recipes: EquipmentRecipes) -> Self {
-        self.items.recipes = recipes;
+    /// 初始化时传入共享定义表。后续动作直接查询该表。
+    pub fn with_equipment_catalog(mut self, catalog: std::sync::Arc<EquipmentCatalog>) -> Self {
+        self.items.catalog = catalog;
         self
     }
 
@@ -267,7 +239,7 @@ impl RunState {
             let definition = equipment[index].definition_id;
             if let Some((earlier, product)) = kept.iter().find_map(|&previous| {
                 self.items
-                    .recipes
+                    .catalog
                     .product(equipment[previous].definition_id, definition)
                     .map(|product| (previous, product))
             }) {
@@ -312,8 +284,9 @@ mod tests {
     #[test]
     fn bag_combination_keeps_first_selection_and_moves_only_consumed_material() {
         for reverse in [false, true] {
-            let mut run =
-                crate::tests::state().with_equipment_recipes(EquipmentRecipes::new([(2, 3, 20)]));
+            let mut run = crate::tests::state().with_equipment_catalog(
+                EquipmentCatalog::new([(2, 3, 20)], Default::default(), Default::default()).into(),
+            );
             let a = run.add_equipment(2);
             let middle = run.add_equipment(7);
             let b = run.add_equipment(3);
@@ -341,8 +314,9 @@ mod tests {
 
     #[test]
     fn bag_combination_requires_two_distinct_bag_instances_and_a_recipe() {
-        let mut run =
-            crate::tests::state().with_equipment_recipes(EquipmentRecipes::new([(2, 2, 20)]));
+        let mut run = crate::tests::state().with_equipment_catalog(
+            EquipmentCatalog::new([(2, 2, 20)], Default::default(), Default::default()).into(),
+        );
         let unit = run.insert_unit(crate::Unit {
             character: crate::tests::character(0),
             stars: 1,
@@ -470,8 +444,14 @@ mod tests {
 
     #[test]
     fn full_loadout_combines_with_first_matching_slot_in_slot_order() {
-        let mut run = crate::tests::state()
-            .with_equipment_recipes(EquipmentRecipes::new([(9, 2, 20), (9, 3, 20)]));
+        let mut run = crate::tests::state().with_equipment_catalog(
+            EquipmentCatalog::new(
+                [(9, 2, 20), (9, 3, 20)],
+                Default::default(),
+                Default::default(),
+            )
+            .into(),
+        );
         let unit = run.insert_unit(crate::Unit {
             character: crate::tests::character(0),
             stars: 1,
@@ -502,8 +482,14 @@ mod tests {
 
     #[test]
     fn first_empty_slot_is_used_only_after_checking_recipes() {
-        let mut run = crate::tests::state()
-            .with_equipment_recipes(EquipmentRecipes::new([(2, 1, 12), (8, 3, 99)]));
+        let mut run = crate::tests::state().with_equipment_catalog(
+            EquipmentCatalog::new(
+                [(2, 1, 12), (8, 3, 99)],
+                Default::default(),
+                Default::default(),
+            )
+            .into(),
+        );
         let unit = run.insert_unit(crate::Unit {
             character: crate::tests::character(0),
             stars: 1,
