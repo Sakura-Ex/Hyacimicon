@@ -15,6 +15,18 @@ const COST_ODDS: [[u8; 5]; 11] = [
     [3, 7, 15, 45, 30],
 ];
 
+// 下标为当前等级减一。十级为普通经验升级的终点。
+const XP_TO_NEXT: [u32; 9] = [0, 0, 4, 6, 20, 40, 52, 72, 84];
+const NORMAL_LEVEL_CAP: u8 = 10;
+pub const SHOP_XP_PRICE: u32 = 4;
+const XP_PER_PURCHASE: u32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuyXpError {
+    AtLevelCap,
+    InsufficientCoins,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PurchaseError {
     EmptyOffer,
@@ -178,6 +190,45 @@ impl RunState {
         self.shop.level = level;
         self.shop.experience = experience;
     }
+    /// 增加经验并返回结算后的（等级，当前级经验）。
+    pub fn add_shop_xp(&mut self, amount: u32) -> (u8, u32) {
+        let shop = &mut self.shop;
+        if amount > 0 && shop.level < NORMAL_LEVEL_CAP {
+            let mut xp = u64::from(shop.experience) + u64::from(amount);
+            while shop.level < NORMAL_LEVEL_CAP {
+                let required = u64::from(XP_TO_NEXT[usize::from(shop.level - 1)]);
+                if xp < required {
+                    break;
+                }
+                xp -= required;
+                shop.level += 1;
+            }
+            shop.experience = if shop.level == NORMAL_LEVEL_CAP {
+                0
+            } else {
+                xp as u32
+            };
+        }
+        (shop.level, shop.experience)
+    }
+
+    /// 按基础价购买四点经验。
+    pub fn buy_shop_xp(&mut self) -> Result<(u8, u32), BuyXpError> {
+        self.buy_shop_xp_at(SHOP_XP_PRICE)
+    }
+
+    /// price 是本次结算的金币数，零表示免费。
+    pub fn buy_shop_xp_at(&mut self, price: u32) -> Result<(u8, u32), BuyXpError> {
+        if self.shop.level >= NORMAL_LEVEL_CAP {
+            return Err(BuyXpError::AtLevelCap);
+        }
+        self.coins = self
+            .coins
+            .checked_sub(price)
+            .ok_or(BuyXpError::InsufficientCoins)?;
+        Ok(self.add_shop_xp(XP_PER_PURCHASE))
+    }
+
     /// 当前等级的一至五费百分比。
     pub fn shop_cost_odds(&self) -> &[u8; 5] {
         &COST_ODDS[usize::from(self.shop.level - 1)]
@@ -225,6 +276,65 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::tests::character as fixture_character;
+    #[test]
+    fn buying_xp_carries_excess_and_only_changes_future_draws() {
+        let pool = crate::CardPool::new(crate::tests::catalog([1, 1, 1, 1, 1], 3));
+        let current = pool.character_id(1, 0);
+        let next = pool.character_id(4, 0);
+        let mut run = RunState::with_card_pool(
+            crate::Layout {
+                offers: 1,
+                field: 0,
+                bench: 0,
+                crystal_kinds: 0,
+            },
+            pool,
+        );
+        run.set_shop_progress(4, 5);
+        run.set_offer(0, Some(current));
+        run.set_coins(6);
+        assert_eq!(run.roll_shop_cost(99), 3);
+        assert_eq!(run.buy_shop_xp(), Ok((5, 3)));
+        assert_eq!(run.coins(), 2);
+        assert_eq!(run.offers(), &[Some(current)]);
+        run.refresh_shop(|bound| bound - 1);
+        assert_eq!(run.offers(), &[Some(next)]);
+    }
+
+    #[test]
+    fn xp_prices_change_only_the_current_payment() {
+        let mut run = crate::tests::state();
+        run.set_shop_progress(5, 0);
+        run.set_coins(3);
+        assert_eq!(run.buy_shop_xp(), Err(BuyXpError::InsufficientCoins));
+        assert_eq!(
+            (run.coins(), run.shop_level(), run.shop_experience()),
+            (3, 5, 0)
+        );
+        assert_eq!(run.buy_shop_xp_at(2), Ok((5, 4)));
+        assert_eq!(run.buy_shop_xp_at(0), Ok((5, 8)));
+        assert_eq!(run.coins(), 1);
+        assert_eq!(run.buy_shop_xp(), Err(BuyXpError::InsufficientCoins));
+        assert_eq!(run.shop_experience(), 8);
+    }
+
+    #[test]
+    fn xp_crosses_multiple_levels_and_stops_at_the_normal_cap() {
+        let mut run = crate::tests::state();
+        assert_eq!(run.add_shop_xp(0), (1, 0));
+        assert_eq!(run.add_shop_xp(11), (5, 1));
+        assert_eq!(run.add_shop_xp(19), (6, 0));
+        assert_eq!(run.add_shop_xp(40 + 52 + 72), (9, 0));
+        assert_eq!(run.add_shop_xp(83), (9, 83));
+        run.set_coins(10);
+        assert_eq!(run.buy_shop_xp(), Ok((10, 0)));
+        assert_eq!(run.buy_shop_xp(), Err(BuyXpError::AtLevelCap));
+        assert_eq!(run.coins(), 6);
+        run.set_shop_progress(11, 0);
+        assert_eq!(run.buy_shop_xp_at(0), Err(BuyXpError::AtLevelCap));
+        assert_eq!(run.add_shop_xp(u32::MAX), (11, 0));
+    }
+
     #[test]
     fn every_level_allocates_exactly_its_percentages() {
         let mut run = crate::tests::state();
