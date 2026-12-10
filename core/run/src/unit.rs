@@ -8,8 +8,6 @@ pub struct UnitId(usize);
 pub struct Unit {
     pub character: CharacterId,
     pub stars: u8,
-    /// 从该角色定义取得的最高星级。
-    pub max_stars: u8,
 }
 
 impl Unit {
@@ -18,7 +16,7 @@ impl Unit {
     }
 
     /// base_cost 是角色定义中的一星费用。高星的非一费角色整次出售扣一金币。
-    pub fn sale_price(&self, base_cost: u8) -> u32 {
+    pub(crate) fn sale_price(&self, base_cost: u8) -> u32 {
         debug_assert!(base_cost > 0 && self.stars > 0);
         let copies = self.copies();
         u32::from(base_cost) * copies - u32::from(base_cost > 1 && self.stars > 1)
@@ -30,7 +28,7 @@ pub(crate) struct Units(Vec<Option<Unit>>);
 
 impl RunState {
     pub fn insert_unit(&mut self, unit: Unit) -> UnitId {
-        debug_assert!((1..=unit.max_stars).contains(&unit.stars));
+        debug_assert!((1..=self.catalog.get(unit.character).max_stars).contains(&unit.stars));
         if let Some(pool) = &mut self.pool {
             pool.reserve(unit.character, unit.copies());
         }
@@ -68,9 +66,14 @@ impl RunState {
         self.units.0.get(id.0).is_some_and(Option::is_some)
     }
 
+    pub fn sale_price(&self, id: UnitId) -> u32 {
+        let unit = self.unit(id);
+        unit.sale_price(self.catalog.get(unit.character).base_cost)
+    }
+
     /// 出售本局存活实例，按装备槽顺序收回装备并返回入账金币。
-    pub fn sell_unit(&mut self, id: UnitId, base_cost: u8) -> u32 {
-        let price = self.unit(id).sale_price(base_cost);
+    pub fn sell_unit(&mut self, id: UnitId) -> u32 {
+        let price = self.sale_price(id);
         let balance = self
             .coins
             .checked_add(price)
@@ -109,7 +112,6 @@ mod tests {
         let unit = Unit {
             character: crate::tests::character(5),
             stars: 1,
-            max_stars: 3,
         };
         let first = run.insert_unit(unit);
         let second = run.insert_unit(unit);

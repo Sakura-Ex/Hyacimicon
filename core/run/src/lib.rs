@@ -1,21 +1,24 @@
 //! Match state, route progression and squad-health settlement reference.
 //!
 //! ```
-//! use run_core::{CardPool, Layout, Position, RunState, Unit};
+//! use run_core::{CharacterCatalog, CharacterSpec, CardPool, Layout, Position, RunState, Unit};
 //!
-//! let pool = CardPool::new([1, 0, 0, 0, 0]);
+//! let pool = CardPool::new(CharacterCatalog::new([vec![CharacterSpec {max_stars: 4}],vec![],vec![],vec![],vec![]]).into());
 //! let character = pool.character_id(1, 0);
 //! let mut run = RunState::with_card_pool(Layout { offers: 3, field: 1, bench: 2, crystal_kinds: 2 }, pool);
-//! let id = run.insert_unit(Unit { character, stars: 1, max_stars: 3 });
+//! let id = run.insert_unit(Unit { character, stars: 1 });
 //! run.set_position(Position::Bench(0), Some(id));
 //! run.swap_positions(Position::Bench(0), Position::Field(0));
 //! assert_eq!(run.field(), &[Some(id)]);
 //! ```
 
+mod character;
+pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
+use std::sync::Arc;
 mod board;
 mod items;
 mod pool;
-pub use pool::{CardPool, CharacterId};
+pub use pool::CardPool;
 mod shop;
 pub use shop::PurchaseError;
 mod unit;
@@ -40,6 +43,7 @@ pub struct Layout {
 
 #[derive(Clone, Debug)]
 pub struct RunState {
+    catalog: Arc<CharacterCatalog>,
     pool: Option<CardPool>,
     coins: u32,
     health: Health,
@@ -50,8 +54,9 @@ pub struct RunState {
 }
 
 impl RunState {
-    pub fn empty(layout: Layout) -> Self {
+    pub fn empty(layout: Layout, catalog: Arc<CharacterCatalog>) -> Self {
         Self {
+            catalog,
             pool: None,
             coins: 0,
             health: Health::default(),
@@ -63,10 +68,15 @@ impl RunState {
     }
 
     pub fn with_card_pool(layout: Layout, pool: CardPool) -> Self {
+        let catalog = Arc::clone(pool.catalog());
         Self {
             pool: Some(pool),
-            ..Self::empty(layout)
+            ..Self::empty(layout, catalog)
         }
+    }
+
+    pub fn catalog(&self) -> &CharacterCatalog {
+        &self.catalog
     }
 
     pub fn card_pool(&self) -> Option<&CardPool> {

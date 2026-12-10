@@ -1,19 +1,27 @@
 use crate::*;
 
-/// 用于无牌库局面的合成角色名单。
+pub(super) fn catalog(counts: [usize; 5], cap: u8) -> std::sync::Arc<CharacterCatalog> {
+    CharacterCatalog::new(counts.map(|count| vec![CharacterSpec { max_stars: cap }; count])).into()
+}
+pub(super) fn fixtures() -> std::sync::Arc<CharacterCatalog> {
+    static CATALOG: std::sync::LazyLock<std::sync::Arc<CharacterCatalog>> =
+        std::sync::LazyLock::new(|| catalog([56, 1, 1, 0, 0], 3));
+    CATALOG.clone()
+}
 pub(super) fn character(ordinal: usize) -> CharacterId {
-    static POOL: std::sync::LazyLock<CardPool> =
-        std::sync::LazyLock::new(|| CardPool::new([56, 0, 0, 0, 0]));
-    POOL.character_id(1, ordinal)
+    fixtures().character_id(1, ordinal)
 }
 
 pub(super) fn state() -> RunState {
-    RunState::empty(Layout {
-        offers: 3,
-        field: 1,
-        bench: 2,
-        crystal_kinds: 2,
-    })
+    RunState::empty(
+        Layout {
+            offers: 3,
+            field: 1,
+            bench: 2,
+            crystal_kinds: 2,
+        },
+        fixtures(),
+    )
 }
 
 #[test]
@@ -45,7 +53,6 @@ fn swapping_positions_preserves_instances_and_equipment() {
     let unit = Unit {
         character: character(42),
         stars: 1,
-        max_stars: 3,
     };
     let first = run.insert_unit(unit);
     let second = run.insert_unit(Unit { stars: 2, ..unit });
@@ -95,7 +102,6 @@ fn sale_prices_by_cost_and_stars() {
             let unit = Unit {
                 character: character(7),
                 stars,
-                max_stars: 4,
             };
             assert_eq!(unit.sale_price(base_cost), price);
         }
@@ -107,9 +113,8 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
     for position in [Position::Bench(0), Position::Field(0)] {
         let mut run = state();
         let unit = Unit {
-            character: character(9),
+            character: run.catalog().character_id(3, 0),
             stars: 2,
-            max_stars: 3,
         };
         let sold = run.insert_unit(unit);
         let other = run.insert_unit(Unit { stars: 1, ..unit });
@@ -129,7 +134,7 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
                 location,
             });
         }
-        assert_eq!(run.sell_unit(sold, 3), 8);
+        assert_eq!(run.sell_unit(sold), 8);
         assert_eq!(run.coins(), 15);
         assert_eq!(run.field(), &[None]);
         assert_eq!(run.bench(), &[None, Some(other)]);
@@ -150,7 +155,7 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
             ]
         );
         run.set_offer(0, Some(unit.character));
-        let bought = run.buy_shop_offer(0, 3, |_| 3, |_, _| None).unwrap();
+        let bought = run.buy_shop_offer(0, |_, _| None).unwrap();
         assert_eq!(run.bench(), &[Some(bought), Some(other)]);
         assert_eq!(run.coins(), 12);
     }
@@ -158,7 +163,7 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
 
 #[test]
 fn pool_conserves_stock_through_refresh_promotion_and_sale() {
-    let pool = CardPool::new([1, 0, 0, 0, 0]);
+    let pool = CardPool::new(crate::tests::catalog([1, 0, 0, 0, 0], 3));
     let id = pool.character_id(1, 0);
     let mut run = RunState::with_card_pool(
         Layout {
@@ -191,7 +196,6 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
         let unit = run.insert_unit(Unit {
             character: id,
             stars,
-            max_stars: 3,
         });
         run.set_position(pos, Some(unit));
     }
@@ -199,18 +203,18 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     run.refresh_shop(|_| 0);
     assert_eq!(run.card_pool().unwrap().remaining(id), 20);
     assert_eq!(
-        run.buy_shop_offer(0, 1, |_| 3, |_, _| None),
+        run.buy_shop_offer(0, |_, _| None),
         Err(PurchaseError::InsufficientCoins)
     );
     verify(&run);
     run.set_coins(1);
-    let upgraded = run.buy_shop_offer(0, 1, |_| 3, |_, _| None).unwrap();
+    let upgraded = run.buy_shop_offer(0, |_, _| None).unwrap();
     assert_eq!(run.unit(upgraded).stars, 3);
     verify(&run);
     run.refresh_shop(|_| 0);
     assert_eq!(run.offers(), &[Some(id), Some(id)]);
     verify(&run);
-    assert_eq!(run.sell_unit(upgraded, 1), 9);
+    assert_eq!(run.sell_unit(upgraded), 9);
     assert_eq!(run.card_pool().unwrap().remaining(id), 28);
     verify(&run);
     run.refresh_shop(|_| 0);
@@ -220,7 +224,7 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
 
 #[test]
 fn pool_keeps_both_paid_cards_reserved_on_full_bench_purchase() {
-    let pool = CardPool::new([1, 0, 0, 0, 0]);
+    let pool = CardPool::new(crate::tests::catalog([1, 0, 0, 0, 0], 3));
     let id = pool.character_id(1, 0);
     let mut run = RunState::with_card_pool(
         Layout {
@@ -232,13 +236,61 @@ fn pool_keeps_both_paid_cards_reserved_on_full_bench_purchase() {
         pool,
     );
     run.refresh_shop(|_| 0);
-    let first = run.buy_shop_offer(0, 0, |_| 3, |_, _| None).unwrap();
+    run.set_coins(3);
+    let first = run.buy_shop_offer(0, |_, _| None).unwrap();
     assert_eq!(run.card_pool().unwrap().remaining(id), 28);
     run.refresh_shop(|_| 0);
-    let second = run.buy_shop_offer(1, 0, |_| 3, |_, _| None).unwrap();
+    let second = run.buy_shop_offer(1, |_, _| None).unwrap();
     assert_eq!(first, second);
     assert_eq!(run.offers(), &[None, None]);
     assert_eq!(run.card_pool().unwrap().remaining(id), 27);
-    run.sell_unit(second, 1);
+    run.sell_unit(second);
     assert_eq!(run.card_pool().unwrap().remaining(id), 30);
+}
+
+#[test]
+fn two_runs_share_definitions_and_trade_from_separate_pools() {
+    let catalog: std::sync::Arc<_> = CharacterCatalog::new([
+        vec![],
+        vec![
+            CharacterSpec { max_stars: 3 },
+            CharacterSpec { max_stars: 4 },
+        ],
+        vec![],
+        vec![],
+        vec![],
+    ])
+    .into();
+    let id = catalog.character_id(2, 1);
+    let layout = Layout {
+        offers: 3,
+        field: 1,
+        bench: 3,
+        crystal_kinds: 0,
+    };
+    let mut run = RunState::with_card_pool(layout, CardPool::new(catalog.clone()));
+    let other = RunState::with_card_pool(layout, CardPool::new(catalog.clone()));
+    assert!(std::ptr::eq(run.catalog(), other.catalog()));
+    assert_eq!(run.catalog().get(id).max_stars, 4);
+    run.set_coins(6);
+    for slot in 0..3 {
+        run.set_offer(slot, Some(id));
+    }
+    run.buy_shop_offer(0, |_, _| None).unwrap();
+    assert_eq!(run.coins(), 4);
+    run.buy_shop_offer(1, |_, _| None).unwrap();
+    let upgraded = run.buy_shop_offer(2, |_, _| None).unwrap();
+    assert_eq!(
+        run.unit(upgraded),
+        &Unit {
+            character: id,
+            stars: 2
+        }
+    );
+    assert_eq!(run.card_pool().unwrap().remaining(id), 22);
+    assert_eq!(other.card_pool().unwrap().remaining(id), 25);
+    assert_eq!(run.sale_price(upgraded), 5);
+    assert_eq!(run.sell_unit(upgraded), 5);
+    assert_eq!(run.coins(), 5);
+    assert_eq!(run.card_pool().unwrap().remaining(id), 25);
 }
