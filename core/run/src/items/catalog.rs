@@ -1,4 +1,4 @@
-use super::ReforgePool;
+use super::{EquipmentKind, ReforgePool};
 use std::collections::HashMap;
 
 /// 所有局面共用的只读装备规则，局内实例与次数由各个局面持有。
@@ -31,6 +31,11 @@ impl EquipmentCatalog {
             reforge_pool,
             privilege_upgrades,
         }
+    }
+
+    /// 查询已登记的装备定义所属种类。
+    pub fn kind(&self, definition: u32) -> Option<EquipmentKind> {
+        self.reforge_pool.kind(definition)
     }
 
     pub(super) fn product(&self, a: u32, b: u32) -> Option<u32> {

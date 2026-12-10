@@ -7,11 +7,20 @@ pub enum ReforgeTarget {
     Character(UnitId),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquipmentKind {
+    Basic,
+    Advanced,
+    Privilege,
+    StarEmblem,
+    Diamond,
+}
+
 /// 同类装备的定义分组。材料和候选顺序由调用方提供。
 #[derive(Clone, Debug, Default)]
 pub struct ReforgePool {
     definitions: [Vec<u32>; 5],
-    positions: HashMap<u32, (usize, usize)>,
+    positions: HashMap<u32, (EquipmentKind, usize)>,
 }
 
 impl ReforgePool {
@@ -24,7 +33,14 @@ impl ReforgePool {
     ) -> Self {
         let definitions = [basic, advanced, privilege, star_emblems, diamonds.into()];
         let mut positions = HashMap::new();
-        for (group, ids) in definitions.iter().enumerate() {
+        let kinds = [
+            EquipmentKind::Basic,
+            EquipmentKind::Advanced,
+            EquipmentKind::Privilege,
+            EquipmentKind::StarEmblem,
+            EquipmentKind::Diamond,
+        ];
+        for (group, ids) in kinds.into_iter().zip(&definitions) {
             for (index, &id) in ids.iter().enumerate() {
                 assert!(
                     positions.insert(id, (group, index)).is_none(),
@@ -38,9 +54,13 @@ impl ReforgePool {
         }
     }
 
+    pub(super) fn kind(&self, definition: u32) -> Option<EquipmentKind> {
+        self.positions.get(&definition).map(|&(kind, _)| kind)
+    }
+
     fn replacement(&self, definition: u32, below: &mut impl FnMut(usize) -> usize) -> Option<u32> {
         let &(group, current) = self.positions.get(&definition)?;
-        let ids = &self.definitions[group];
+        let ids = &self.definitions[group as usize];
         let alternatives = ids.len() - 1;
         let roll = match alternatives {
             0 => return None,

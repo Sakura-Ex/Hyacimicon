@@ -1,8 +1,9 @@
+mod basic_box;
 mod catalog;
 pub use catalog::EquipmentCatalog;
 mod privilege;
 mod reforge;
-pub use reforge::{ReforgePool, ReforgeTarget};
+pub use reforge::{EquipmentKind, ReforgePool, ReforgeTarget};
 
 use crate::{RunState, UnitId};
 
@@ -14,6 +15,7 @@ pub enum Consumable {
     PrecisionWrench,
     Furnace,
     PrivilegeCard,
+    BasicEquipmentBox,
     Other(u32),
 }
 
