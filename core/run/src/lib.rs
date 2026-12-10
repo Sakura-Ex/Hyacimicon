@@ -13,7 +13,7 @@
 //! ```
 
 mod traits;
-pub use traits::{TraitDefinition, TraitId, TraitKind, TraitStatus};
+pub use traits::{TraitDefinition, TraitId, TraitKind, TraitStatus, TraitThresholdChange};
 mod character;
 pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
 use std::sync::Arc;

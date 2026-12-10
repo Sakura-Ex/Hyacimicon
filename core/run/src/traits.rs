@@ -34,8 +34,16 @@ pub struct TraitStatus {
     pub active_threshold: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TraitThresholdChange {
+    pub id: TraitId,
+    pub previous: usize,
+    pub current: usize,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
+    changes: Vec<TraitThresholdChange>,
     counts: Box<[TraitStatus]>,
     extra: HashMap<CharacterId, Vec<TraitId>>,
 }
@@ -43,14 +51,22 @@ pub(crate) struct Traits {
 impl Traits {
     pub(crate) fn new(size: usize) -> Self {
         Self {
+            changes: Vec::new(),
             counts: vec![TraitStatus::default(); size].into(),
             extra: HashMap::new(),
         }
     }
 }
 
-fn update_count(counts: &mut [TraitStatus], catalog: &CharacterCatalog, id: TraitId, add: bool) {
+fn update_count(
+    counts: &mut [TraitStatus],
+    changes: &mut Vec<TraitThresholdChange>,
+    catalog: &CharacterCatalog,
+    id: TraitId,
+    add: bool,
+) {
     let status = &mut counts[id.index()];
+    let previous = status.active_threshold;
     if add {
         status.members += 1;
     } else {
@@ -63,9 +79,31 @@ fn update_count(counts: &mut [TraitStatus], catalog: &CharacterCatalog, id: Trai
     } else {
         thresholds[reached - 1]
     };
+    let current = status.active_threshold;
+    if previous == current {
+        return;
+    }
+    if let Some(index) = changes.iter().position(|change| change.id == id) {
+        if changes[index].previous == current {
+            changes.swap_remove(index);
+        } else {
+            changes[index].current = current;
+        }
+    } else {
+        changes.push(TraitThresholdChange {
+            id,
+            previous,
+            current,
+        });
+    }
 }
 
 impl RunState {
+    /// 取出自上次读取以来的净档位变化。逐动作监听时在每个动作完成后读取。
+    pub fn drain_trait_changes(&mut self) -> impl Iterator<Item = TraitThresholdChange> + '_ {
+        self.traits.changes.drain(..)
+    }
+
     pub fn trait_status(&self, id: TraitId) -> TraitStatus {
         self.traits.counts[id.index()]
     }
@@ -85,7 +123,13 @@ impl RunState {
         if !self.catalog.get(character).innate_traits.contains(&id)
             && self.character_is_fielded(character)
         {
-            update_count(&mut self.traits.counts, &self.catalog, id, true);
+            update_count(
+                &mut self.traits.counts,
+                &mut self.traits.changes,
+                &self.catalog,
+                id,
+                true,
+            );
         }
     }
 
@@ -103,7 +147,13 @@ impl RunState {
         if !self.catalog.get(character).innate_traits.contains(&id)
             && self.character_is_fielded(character)
         {
-            update_count(&mut self.traits.counts, &self.catalog, id, false);
+            update_count(
+                &mut self.traits.counts,
+                &mut self.traits.changes,
+                &self.catalog,
+                id,
+                false,
+            );
         }
     }
 
@@ -128,12 +178,24 @@ impl RunState {
             let Some(character) = character else { continue };
             let native = &self.catalog.get(character).innate_traits;
             for &id in native.iter() {
-                update_count(&mut self.traits.counts, &self.catalog, id, add);
+                update_count(
+                    &mut self.traits.counts,
+                    &mut self.traits.changes,
+                    &self.catalog,
+                    id,
+                    add,
+                );
             }
             if let Some(extra) = self.traits.extra.get(&character) {
                 for &id in extra {
                     if !native.contains(&id) {
-                        update_count(&mut self.traits.counts, &self.catalog, id, add);
+                        update_count(
+                            &mut self.traits.counts,
+                            &mut self.traits.changes,
+                            &self.catalog,
+                            id,
+                            add,
+                        );
                     }
                 }
             }
@@ -177,6 +239,59 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn notifications_report_only_net_threshold_changes() {
+        let mut catalog = CharacterCatalog::new([
+            vec![CharacterSpec { max_stars: 3 }; 2],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        ]);
+        let shared = catalog.define_trait(TraitKind::Style, [1, 2]);
+        let extra = catalog.define_trait(TraitKind::Faction, [1]);
+        let chars = [0, 1].map(|n| catalog.character_id(1, n));
+        for ch in chars {
+            catalog.set_innate_traits(ch, [shared]);
+        }
+        let mut run = RunState::empty(
+            Layout {
+                offers: 0,
+                field: 2,
+                bench: 1,
+                crystal_kinds: 0,
+            },
+            catalog.into(),
+        );
+        let [a, b] = chars.map(|character| {
+            run.insert_unit(Unit {
+                character,
+                stars: 1,
+            })
+        });
+        let change = |id, previous, current| TraitThresholdChange {
+            id,
+            previous,
+            current,
+        };
+        run.set_position(Position::Field(0), Some(a)).unwrap();
+        run.set_position(Position::Bench(0), Some(b)).unwrap();
+        assert!(run.drain_trait_changes().eq([change(shared, 0, 1)]));
+        run.swap_positions(Position::Field(0), Position::Bench(0))
+            .unwrap();
+        assert_eq!(run.drain_trait_changes().count(), 0);
+        run.add_extra_trait(chars[1], extra);
+        run.remove_extra_trait(chars[1], extra);
+        assert_eq!(run.drain_trait_changes().count(), 0);
+        run.swap_positions(Position::Bench(0), Position::Field(1))
+            .unwrap();
+        assert!(run.drain_trait_changes().eq([change(shared, 1, 2)]));
+        run.sell_unit(a);
+        run.sell_unit(b);
+        assert!(run.drain_trait_changes().eq([change(shared, 2, 0)]));
+        assert_eq!(run.drain_trait_changes().count(), 0);
     }
 
     #[test]

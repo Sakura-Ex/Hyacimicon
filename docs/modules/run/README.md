@@ -97,6 +97,8 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 `trait_status(id)` 直接返回上阵人数和最高已达门槛（0 表示未激活）。上下阵、出售及在场角色的额外羁绊变化都会更新对应人数与档位，场内换位保持计数。备战席和溢出格不贡献人数。
 
+每个动作完成后，上层可用 `drain_trait_changes()` 取出变化，按羁绊 ID 分发给关心它的机制。每条记录包含原档位和当前档位，0 表示未激活。跨多个动作读取时，每个羁绊合并为一条净变化，回到原档位的羁绊会抵消。
+
 ### 按费用刷新商店
 
 `set_shop_progress(level, experience)` 设置等级与经验。空局面的商店为一级，支持等级 1～11。普通升级由经验结算推进，特殊等级由调用方解锁。概率采用项目快照 `a2fa24d` 的[商店等级与刷新概率](../../game-data/economy-rules.md)，已固化在 `shop.rs`；游戏版本与实测状态见该资料。
