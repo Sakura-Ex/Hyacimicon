@@ -67,13 +67,13 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 常规奖励关通过 `route.finish_reward_node(&mut run, opening_coins, &mut drops, below)` 结算。调用方按掉落顺序传入每枚矿的品质和内容（`CrystalDrop`），零掉落传空列表。结算成功后矿进入待开列表，输入列表清空；结算失败时原列表可直接重试。备战席满时仍可领矿，空位检查在开矿时执行。
 
-晶矿由独立的 `crystal` 模块维护。2026-12-11 玩家确认晶矿可以晚开。模拟方通过 `add_crystal(quality, contents)` 存入一枚白、蓝、金或彩矿。内容由调用方提供，序列可包含金币、角色、装备和道具，同类奖励可重复。策略用 `pending_crystals()` 查看待开编号与品质，按 2026-12-11 玩家确认的规则，`open_crystal(id)` 在开矿前检查备战席。满席时保留晶矿并返回 `None`，包括纯金币矿。有空位时按顺序发完整枚矿，返回已发奖励清单。角色按补给规则扣牌、优先进入空备战格、满席进入溢出格并立即尝试升星。金币直接入账，装备创建于部品栏，道具按领取顺序存入道具栏（`consumables()`）。再次开启同一编号返回 `None`。
+晶矿由独立的 `crystal` 模块维护。2026-12-11 玩家确认晶矿可以晚开。模拟方通过 `add_crystal(quality, contents)` 存入一枚白、蓝、金或彩矿。内容由调用方提供，序列可包含金币、角色、装备和道具，同类奖励可重复。策略用 `pending_crystals()` 查看待开编号与品质，按 2026-12-11 玩家确认的规则，`open_crystal(id)` 在开矿前检查备战席。满席时保留晶矿并返回 `None`，包括纯金币矿。有空位时按顺序发完整枚矿，返回已发奖励清单。角色按补给规则扣牌、优先进入空备战格、满席进入溢出格并立即尝试升星。金币直接入账，装备创建于部品栏，道具发往道具栏。再次开启同一编号返回 `None`。
 
 用 `run.add_equipment(definition_id)` 创建部品栏装备并取得本局的实例 ID。每次创建分配一个新编号，移除或合成消耗的编号不再使用。初始化局面时用 `with_equipment_recipes(EquipmentRecipes::new([(材料A, 材料B, 产物), ...]))` 配置合成表。同一对材料按任意顺序都能匹配，每对材料登记一次。配方表可克隆给多个对局共享，默认表为空。
 
-晶矿可通过 `CrystalReward::Item(Consumable::RemovalWrench)` 发放拆装扳手。2026-12-11 玩家确认，一把扳手卸下目标角色的全部装备。`use_removal_wrench(unit)` 按装备槽从左到右将原实例追加至部品栏，成功时消耗一把。当前模拟约定为无扳手或目标未穿装备时返回 `false`，保留道具。其他道具仍可按定义 ID 登记为 `Consumable::Other(id)`。
+晶矿可通过 `CrystalReward::Item(Consumable::RemovalWrench)` 发放拆装扳手。2026-12-11 玩家确认，普通拆装扳手按次数堆叠，每领取一把增加一次。道具栏读取 `removal_wrench_uses()`，正数显示一叠及剩余次数，零次隐藏。`use_removal_wrench(unit)` 卸下目标角色的全部装备，按槽位从左到右将原实例追加至部品栏，成功时扣一次。当前模拟约定为无扳手或目标未穿装备时返回 `false`，保留道具。其他道具仍可按定义 ID 登记为 `Consumable::Other(id)`。
 
-精密扳手用 `Consumable::PrecisionWrench` 发放。`consumables()` 按领取顺序返回道具实例，通过 `kind` 读取种类、`id` 选中具体的一把。2026-12-11 玩家确认，`use_precision_wrench(id, unit)` 卸下目标角色的全部装备，使用后同一把立即可再次使用。多把精密扳手各自保留本局签发的稳定 ID。
+精密扳手用 `Consumable::PrecisionWrench` 发放。`consumables()` 按领取顺序返回独立道具实例，通过 `kind` 读取种类、`id` 选中具体的一把。2026-12-11 玩家确认，`use_precision_wrench(id, unit)` 卸下目标角色的全部装备，使用后同一把立即可再次使用。多把精密扳手各自保留本局签发的稳定 ID。
 
 部品栏内合成调用 `combine_in_bag(first_id, second_id)`，传入两件装备的实例 ID。匹配配方后，第一件变为产物，第二件消耗，其余装备保持相对顺序。成功返回 `true`；材料缺失、重复选中同一实例、材料已穿戴或无配方时返回 `false`，保留原装备。
 

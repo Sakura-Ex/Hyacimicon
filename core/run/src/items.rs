@@ -65,6 +65,7 @@ pub(crate) struct Items {
     recipes: EquipmentRecipes,
     last_instance_id: u32,
     equipment: Vec<Equipment>,
+    removal_wrench_uses: u32,
     last_consumable_id: u32,
     consumables: Vec<ConsumableInstance>,
 }
@@ -116,12 +117,21 @@ impl RunState {
         self
     }
 
-    /// 按获得顺序读取道具，每件道具占一项。
+    /// 普通拆装扳手的剩余次数。道具栏在次数大于零时展示一叠。
+    pub fn removal_wrench_uses(&self) -> u32 {
+        self.items.removal_wrench_uses
+    }
+
+    /// 按领取顺序读取独立道具实例。普通扳手的叠数由 removal_wrench_uses 提供。
     pub fn consumables(&self) -> &[ConsumableInstance] {
         &self.items.consumables
     }
 
     pub(crate) fn grant_consumable(&mut self, item: Consumable) {
+        if item == Consumable::RemovalWrench {
+            self.items.removal_wrench_uses += 1;
+            return;
+        }
         let next = self
             .items
             .last_consumable_id
@@ -136,18 +146,10 @@ impl RunState {
 
     /// 从道具栏消耗一把拆装扳手，将目标角色的装备按槽位顺序追加到部品栏。
     pub fn use_removal_wrench(&mut self, unit: UnitId) -> bool {
-        let Some(index) = self
-            .items
-            .consumables
-            .iter()
-            .position(|item| item.kind == Consumable::RemovalWrench)
-        else {
-            return false;
-        };
-        if !self.items.return_to_bag(unit) {
+        if self.items.removal_wrench_uses == 0 || !self.items.return_to_bag(unit) {
             return false;
         }
-        self.items.consumables.remove(index);
+        self.items.removal_wrench_uses -= 1;
         true
     }
 
@@ -353,13 +355,14 @@ mod tests {
             CrystalQuality::Blue,
             [
                 Consumable::RemovalWrench,
+                Consumable::Other(5),
                 Consumable::PrecisionWrench,
                 Consumable::PrecisionWrench,
             ]
             .map(CrystalReward::Item),
         );
         run.open_crystal(crystal).unwrap();
-        let ordinary = run.consumables()[0].id;
+        let other = run.consumables()[0].id;
         let a = run.consumables()[1].id;
         let b = run.consumables()[2].id;
         assert_ne!(a, b);
@@ -369,7 +372,7 @@ mod tests {
         });
         let gear = [2, 0, 1]
             .map(|slot| place_equipment(&mut run, 10, EquipmentLocation::Equipped { unit, slot }));
-        assert!(!run.use_precision_wrench(ordinary, unit));
+        assert!(!run.use_precision_wrench(other, unit));
         assert!(run.use_removal_wrench(unit));
         let wrenches = run.consumables().to_vec();
         for wrench in [a, a, b, b] {
@@ -414,6 +417,7 @@ mod tests {
             .map(CrystalReward::Item),
         );
         run.open_crystal(crystal).unwrap();
+        assert_eq!(run.removal_wrench_uses(), 2);
         assert!(run.use_removal_wrench(target));
         assert!(!run.use_removal_wrench(target));
         assert_eq!(
@@ -421,7 +425,7 @@ mod tests {
                 .iter()
                 .map(|item| item.kind)
                 .collect::<Vec<_>>(),
-            [Consumable::Other(7), Consumable::RemovalWrench]
+            [Consumable::Other(7)]
         );
         assert_eq!(run.field()[0], Some(target));
         assert_eq!(
@@ -437,6 +441,19 @@ mod tests {
                 (last, EquipmentLocation::Bag)
             ]
         );
+        assert_eq!(run.removal_wrench_uses(), 1);
+        assert!(run.use_removal_wrench(other));
+        assert_eq!(run.removal_wrench_uses(), 0);
+        assert!(run.equip_from_bag(first, target));
+        assert!(!run.use_removal_wrench(target));
+        let refill = run.add_crystal(
+            CrystalQuality::Blue,
+            [CrystalReward::Item(Consumable::RemovalWrench)],
+        );
+        run.open_crystal(refill).unwrap();
+        assert_eq!(run.removal_wrench_uses(), 1);
+        assert!(run.use_removal_wrench(target));
+        assert_eq!(run.removal_wrench_uses(), 0);
     }
 
     #[test]
