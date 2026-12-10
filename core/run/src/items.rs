@@ -61,6 +61,55 @@ impl RunState {
         self.items.equipment.remove(index)
     }
 
+    /// 依角色与原装备槽排序；产物占用较早材料的位置，再将前三件装回角色。
+    pub(crate) fn merge_equipment(
+        &mut self,
+        keep: UnitId,
+        consumed: &[UnitId],
+        recipe: &impl Fn(u32, u32) -> Option<u32>,
+    ) {
+        let equipment = &mut self.items.equipment;
+        let mut ordered = Vec::new();
+        for (index, item) in equipment.iter().enumerate() {
+            if let EquipmentLocation::Equipped { unit, slot } = item.location {
+                let rank = if unit == keep {
+                    0
+                } else if let Some(i) = consumed.iter().position(|&id| id == unit) {
+                    i + 1
+                } else {
+                    continue;
+                };
+                ordered.push((rank, slot, index));
+            }
+        }
+        ordered.sort_unstable();
+        let mut kept: Vec<usize> = Vec::new();
+        let mut used = Vec::new();
+        for (_, _, index) in ordered {
+            let definition = equipment[index].definition_id;
+            if let Some((earlier, product)) = kept.iter().find_map(|&previous| {
+                recipe(equipment[previous].definition_id, definition)
+                    .map(|product| (previous, product))
+            }) {
+                equipment[earlier].definition_id = product;
+                used.push(index);
+            } else {
+                kept.push(index);
+            }
+        }
+        for (slot, index) in kept.into_iter().enumerate() {
+            equipment[index].location = if slot < 3 {
+                EquipmentLocation::Equipped { unit: keep, slot }
+            } else {
+                EquipmentLocation::Bag
+            };
+        }
+        used.sort_unstable();
+        for index in used.into_iter().rev() {
+            equipment.remove(index);
+        }
+    }
+
     fn location_available(&self, location: EquipmentLocation, instance: u32) -> bool {
         match location {
             EquipmentLocation::Bag => true,

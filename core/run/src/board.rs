@@ -1,6 +1,6 @@
 use crate::{RunState, UnitId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Position {
     Field(usize),
     Bench(usize),
