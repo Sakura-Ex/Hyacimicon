@@ -122,7 +122,9 @@ pub enum NodeOutcome {
         result: NodeResult,
         progress_percent: f64,
     },
-    RewardClaimed,
+    RewardClaimed {
+        opening_coins: u32,
+    },
     TeaBreakClaimed,
 }
 
@@ -148,6 +150,7 @@ pub struct RouteProgress {
     stage: RouteStage,
     entered_nodes: usize,
     tea_break_claimed: bool,
+    battle_opening_coins: u32,
 }
 
 impl Default for RouteProgress {
@@ -157,6 +160,7 @@ impl Default for RouteProgress {
             stage: RouteStage::NodeEntered,
             entered_nodes: 1,
             tea_break_claimed: false,
+            battle_opening_coins: 0,
         }
     }
 }
@@ -170,8 +174,8 @@ impl RouteProgress {
         self.stage
     }
 
-    /// 开始普通战斗、遭遇或首领战，返回用于计息的开战金币。
-    pub fn start_battle(&mut self, run: &RunState) -> Result<u32, StartBattleError> {
+    /// 开始普通战斗、遭遇或首领战，记录用于计息的开战金币。
+    pub fn start_battle(&mut self, run: &RunState) -> Result<(), StartBattleError> {
         self.require_stage(RouteStage::NodeEntered)
             .map_err(StartBattleError::WrongStage)?;
         if !self.current().is_combat() {
@@ -181,7 +185,8 @@ impl RouteProgress {
             return Err(StartBattleError::OverflowOccupied);
         }
         self.stage = RouteStage::BattleStarted;
-        Ok(run.coins())
+        self.battle_opening_coins = run.coins();
+        Ok(())
     }
 
     fn require_settlement_stage(&self) -> Result<(), WrongRouteStage> {
@@ -196,17 +201,16 @@ impl RouteProgress {
     pub fn finish_node(
         &mut self,
         run: &mut RunState,
-        opening_coins: u32,
         outcome: NodeOutcome,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_settlement_stage()
             .map_err(FinishNodeError::WrongStage)?;
         let node = self.current();
-        if outcome == NodeOutcome::RewardClaimed && run.has_overflow_occupants() {
+        if matches!(outcome, NodeOutcome::RewardClaimed { .. }) && run.has_overflow_occupants() {
             return Err(FinishNodeError::OverflowOccupied);
         }
-        let event = match (node.kind, outcome) {
+        let (event, opening_coins) = match (node.kind, outcome) {
             (
                 NodeKind::Battle | NodeKind::Encounter | NodeKind::Boss,
                 NodeOutcome::Combat {
@@ -219,16 +223,16 @@ impl RouteProgress {
                 }
                 let loss = node.hp_loss(progress_percent);
                 run.settle_combat_health(loss);
-                CompletedNode::Battle(result)
+                (CompletedNode::Battle(result), self.battle_opening_coins)
             }
-            (NodeKind::Reward, NodeOutcome::RewardClaimed) => {
+            (NodeKind::Reward, NodeOutcome::RewardClaimed { opening_coins }) => {
                 run.settle_combat_health(0);
-                CompletedNode::Reward(node)
+                (CompletedNode::Reward(node), opening_coins)
             }
             (NodeKind::Reward, NodeOutcome::TeaBreakClaimed)
                 if !self.tea_break_claimed && matches!(node.id, "1-8" | "2-6" | "3-6") =>
             {
-                CompletedNode::TeaBreak
+                (CompletedNode::TeaBreak, 0)
             }
             _ => return Err(FinishNodeError::InvalidOutcome),
         };
@@ -253,7 +257,7 @@ impl RouteProgress {
         drops: &mut Vec<crate::CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        let result = self.finish_node(run, opening_coins, NodeOutcome::RewardClaimed, below)?;
+        let result = self.finish_node(run, NodeOutcome::RewardClaimed { opening_coins }, below)?;
         for drop in drops.drain(..) {
             run.add_crystal(drop.quality, drop.contents);
         }
@@ -394,7 +398,6 @@ mod settlement_tests {
             assert!(matches!(
                 route.finish_node(
                     &mut run,
-                    0,
                     NodeOutcome::Combat {
                         result: NodeResult::Win,
                         progress_percent: 100.0,
@@ -415,7 +418,7 @@ mod settlement_tests {
                 }
             }
             assert!(run.bench().iter().all(Option::is_some));
-            assert_eq!(route.start_battle(&run), Ok(run.coins()));
+            assert_eq!(route.start_battle(&run), Ok(()));
             assert_eq!(route.stage(), RouteStage::BattleStarted);
         }
     }
@@ -508,16 +511,22 @@ mod settlement_tests {
             let mut route = RouteProgress::default();
             let mut draws = 0;
             route
-                .finish_node(&mut run, 0, NodeOutcome::RewardClaimed, |_| {
-                    draws += 1;
-                    0
-                })
+                .finish_node(
+                    &mut run,
+                    NodeOutcome::RewardClaimed { opening_coins: 0 },
+                    |_| {
+                        draws += 1;
+                        0
+                    },
+                )
                 .unwrap();
             assert_eq!((route.current().id, draws), ("1-2", 2));
             route
-                .finish_node(&mut run, 0, NodeOutcome::RewardClaimed, |_| {
-                    panic!("investment pending")
-                })
+                .finish_node(
+                    &mut run,
+                    NodeOutcome::RewardClaimed { opening_coins: 0 },
+                    |_| panic!("investment pending"),
+                )
                 .unwrap();
             route
                 .complete_investment(&mut run, |_| {
@@ -532,7 +541,7 @@ mod settlement_tests {
             };
             route.start_battle(&run).unwrap();
             route
-                .finish_node(&mut run, 0, win, |_| {
+                .finish_node(&mut run, win, |_| {
                     draws += 1;
                     0
                 })
@@ -541,7 +550,7 @@ mod settlement_tests {
             run.set_shop_locked(locked);
             route.start_battle(&run).unwrap();
             route
-                .finish_node(&mut run, 0, win, |_| panic!("supply pending"))
+                .finish_node(&mut run, win, |_| panic!("supply pending"))
                 .unwrap();
             assert_eq!((route.current().id, run.shop_locked()), ("1-5", locked));
             assert_eq!(run.offers(), &[Some(first)]);
@@ -587,7 +596,6 @@ mod settlement_tests {
             let (_, change) = route
                 .finish_node(
                     &mut run,
-                    0,
                     NodeOutcome::Combat {
                         result: if progress == 100.0 {
                             NodeResult::Win
@@ -677,20 +685,20 @@ mod settlement_tests {
                 assert_eq!(route.stage(), RouteStage::InvestmentChoice);
                 route.complete_investment(&mut run, |_| 0).unwrap();
             }
-            let opening = if node.is_combat() {
-                route.start_battle(&run).unwrap()
-            } else {
-                run.coins()
-            };
+            if node.is_combat() {
+                route.start_battle(&run).unwrap();
+            }
             let original_route = route.clone();
             let outcome = match node.kind {
                 NodeKind::Reward if node.id == "1-8" => NodeOutcome::TeaBreakClaimed,
                 NodeKind::Reward => {
                     assert_eq!(
-                        route.finish_node(&mut run, opening, NodeOutcome::TeaBreakClaimed, |_| 0),
+                        route.finish_node(&mut run, NodeOutcome::TeaBreakClaimed, |_| 0),
                         Err(FinishNodeError::InvalidOutcome)
                     );
-                    NodeOutcome::RewardClaimed
+                    NodeOutcome::RewardClaimed {
+                        opening_coins: run.coins(),
+                    }
                 }
                 _ => NodeOutcome::Combat {
                     result: NodeResult::Win,
@@ -703,10 +711,12 @@ mod settlement_tests {
                     progress_percent: 0.0,
                 }
             } else {
-                NodeOutcome::RewardClaimed
+                NodeOutcome::RewardClaimed {
+                    opening_coins: run.coins(),
+                }
             };
             assert_eq!(
-                route.finish_node(&mut run, opening, wrong, |_| 0),
+                route.finish_node(&mut run, wrong, |_| 0),
                 Err(FinishNodeError::InvalidOutcome)
             );
             assert_eq!(route, original_route);
@@ -720,9 +730,7 @@ mod settlement_tests {
                 before
             );
             run.set_coins(0);
-            let (paid, _) = route
-                .finish_node(&mut run, opening, outcome, |_| 0)
-                .unwrap();
+            let (paid, _) = route.finish_node(&mut run, outcome, |_| 0).unwrap();
             assert_eq!(paid.gold.interest, (before.0 / 10).min(5));
             assert_eq!(paid.shop_xp, if node.id == "1-8" { 0 } else { 2 });
             assert_eq!(run.coins(), paid.gold.total());

@@ -76,14 +76,12 @@ fn refresh(f: &mut Fixture) {
 }
 
 fn settle(f: &mut Fixture, outcome: NodeOutcome) {
-    let opening = if matches!(outcome, NodeOutcome::Combat { .. }) {
-        f.route.start_battle(&f.run).unwrap()
-    } else {
-        f.run.coins()
-    };
+    if matches!(outcome, NodeOutcome::Combat { .. }) {
+        f.route.start_battle(&f.run).unwrap();
+    }
     black_box(
         f.route
-            .finish_node(&mut f.run, opening, outcome, below(&mut f.rng))
+            .finish_node(&mut f.run, outcome, below(&mut f.rng))
             .unwrap(),
     );
 }
@@ -176,8 +174,10 @@ fn main() {
     }
 
     let mut battle = base.clone();
-    settle(&mut battle, NodeOutcome::RewardClaimed);
-    settle(&mut battle, NodeOutcome::RewardClaimed);
+    for _ in 0..2 {
+        let opening_coins = battle.run.coins();
+        settle(&mut battle, NodeOutcome::RewardClaimed { opening_coins });
+    }
     battle
         .route
         .complete_investment(&mut battle.run, below(&mut battle.rng))
@@ -228,7 +228,9 @@ fn main() {
             refresh(f);
             buy(f);
             let outcome = if f.route.current().kind == NodeKind::Reward {
-                NodeOutcome::RewardClaimed
+                NodeOutcome::RewardClaimed {
+                    opening_coins: f.run.coins(),
+                }
             } else {
                 NodeOutcome::Combat {
                     result: NodeResult::Win,

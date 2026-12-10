@@ -58,7 +58,11 @@ mod tests {
         assert_eq!(run.card_pool().unwrap().remaining(character), 0);
         let mut route = RouteProgress::default();
         assert_eq!(
-            route.finish_node(&mut run, 0, NodeOutcome::RewardClaimed, |_| 0),
+            route.finish_node(
+                &mut run,
+                NodeOutcome::RewardClaimed { opening_coins: 0 },
+                |_| 0
+            ),
             Err(crate::route::FinishNodeError::OverflowOccupied)
         );
         run.sell_unit(owned);
@@ -112,16 +116,19 @@ mod tests {
         let mut route = RouteProgress::default();
         for _ in 0..2 {
             route
-                .finish_node(&mut run, 0, NodeOutcome::RewardClaimed, |_| 0)
+                .finish_node(
+                    &mut run,
+                    NodeOutcome::RewardClaimed { opening_coins: 0 },
+                    |_| 0,
+                )
                 .unwrap();
         }
         route.complete_investment(&mut run, |_| 0).unwrap();
         for _ in 0..2 {
-            let opening = route.start_battle(&run).unwrap();
+            route.start_battle(&run).unwrap();
             route
                 .finish_node(
                     &mut run,
-                    opening,
                     NodeOutcome::Combat {
                         result: NodeResult::Win,
                         progress_percent: 100.0,

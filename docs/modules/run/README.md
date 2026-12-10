@@ -41,7 +41,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 标准开局调用 `RunState::start_standard(layout, catalog, starting_hp, lineup, below)`，返回局面和已进入 `1-1` 的路线。调用方传入初始满血值和四个一星角色的定义 ID、站位，每个角色占一个不同的场格或备战格，上阵角色的定义 ID 必须互异。先从本局牌库扣除初始阵容，再按 3 级商店概率免费发一次货架。此时余额为 3 金币，商店经验为 0，可直接买牌。
 
-普通战斗、遭遇及首领战先调用 `route.start_battle(&run)`。溢出格有角色或箱典时返回 `StartBattleError::OverflowOccupied`，整理后可重试。成功时路线进入 `BattleStarted`，返回开战金币作为 `opening_coins`。奖励节点直接记录 `run.coins()`，正式领取时调用 `route.finish_node(&mut run, opening_coins, outcome, below)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat { result, progress_percent }`，常规奖励传 `RewardClaimed`，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。战斗按实际进度扣除小队生命，剩余生命为零时结束路线，否则推进。请在开始对局时设置小队生命。
+普通战斗、遭遇及首领战先调用 `route.start_battle(&run)`。溢出格有角色或箱典时返回 `StartBattleError::OverflowOccupied`，整理后可重试。成功时路线进入 `BattleStarted`，保存此刻金币用于本场利息。结算时调用 `route.finish_node(&mut run, outcome, below)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat { result, progress_percent }`，常规奖励传 `RewardClaimed { opening_coins }`，沿用调用方记录的奖励关计息余额，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。战斗按实际进度扣除小队生命，剩余生命为零时结束路线，否则推进。请在开始对局时设置小队生命。
 
 路线停在投资选择时，应用选项后调用 `complete_investment(&mut run, below)` 再记录开战余额。停在补给选择时，调用 `route.take_supply(&mut run, &options, choice, below)`，按下标领取一组并推进，期间节点金币与经验均为零。
 
