@@ -75,6 +75,8 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 晶矿可通过 `CrystalReward::Item(Consumable::RemovalWrench)` 发放拆装扳手。2026-12-11 玩家确认，普通拆装扳手按次数堆叠，每领取一把增加一次。道具栏读取 `removal_wrench_uses()`，正数显示一叠及剩余次数，零次隐藏。`use_removal_wrench(unit)` 卸下目标角色的全部装备，按槽位从左到右将原实例追加至部品栏，成功时扣一次。当前模拟约定为无扳手或目标未穿装备时返回 `false`，保留道具。其他道具仍可按定义 ID 登记为 `Consumable::Other(id)`。
 
+员工投影仪用 `Consumable::EmployeeProjector` 发放并堆叠，`employee_projector_uses()` 返回库存。资料依据为数据仓库 Nanoka 4.6.54 的 `forge-consumable.json` 条目 350105。对一至三费角色使用 `use_employee_projector(unit)` 消耗一个，获得一张同名一星角色。按 2026-12-11 玩家确认的规则，复制先扣一张牌库库存，允许负库存，副本进入备战席或溢出格并立即参与升星。
+
 精密扳手用 `Consumable::PrecisionWrench` 发放。`consumables()` 按领取顺序返回独立道具实例，通过 `kind` 读取种类、`id` 选中具体的一把。2026-12-11 玩家确认，`use_precision_wrench(id, unit)` 卸下目标角色的全部装备，使用后同一把立即可再次使用。多把精密扳手各自保留本局签发的稳定 ID。
 
 普通冶金炉（350103）按次数堆叠，用 `Consumable::Furnace` 发放，`furnace_uses()` 返回余量。冶金炉从共享装备定义表读取重铸分组。2026-12-11 玩家确认简易、进阶、特权、星辉分别重铸为同组另一件，蓝钻与红钻互换。模拟从其他同组定义中等概率选择，只有一个候选时直接采用。调用 `use_furnace(target, below)` 对部品栏单件装备重铸时，仅成功才扣一次；对穿有装备的角色使用时，按槽位从左到右处理并把全部装备追加到部品栏，即使全部无法重铸也扣一次。装备保留实例 ID，不支持重铸的装备保留原定义。当前模拟约定为空装备角色返回失败并保留次数。依据见[整局规则](https://github.com/Sakura-Ex/Hyacimicon-data/blob/203d7c8480dc11472e1dbeed4a1a9c317f387330/match.md#L91)及[道具数据 350103](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)。

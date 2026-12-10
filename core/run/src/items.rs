@@ -3,6 +3,7 @@ pub use equipment_box::{EquipmentBox, EquipmentBoxKind};
 mod catalog;
 pub use catalog::EquipmentCatalog;
 mod privilege;
+mod projector;
 mod reforge;
 pub use reforge::{EquipmentKind, ReforgePool, ReforgeTarget};
 
@@ -14,6 +15,7 @@ const EQUIPMENT_SLOTS: usize = 3;
 pub enum Consumable {
     RemovalWrench,
     PrecisionWrench,
+    EmployeeProjector,
     Furnace,
     PrivilegeCard,
     Other(u32),
@@ -46,6 +48,7 @@ pub struct Equipment {
 pub(crate) struct Items {
     catalog: std::sync::Arc<EquipmentCatalog>,
     furnace_uses: u32,
+    employee_projector_uses: u32,
     last_instance_id: u32,
     equipment: Vec<Equipment>,
     removal_wrench_uses: u32,
@@ -112,6 +115,10 @@ impl RunState {
     pub(crate) fn grant_consumable(&mut self, item: Consumable) {
         if item == Consumable::RemovalWrench {
             self.items.removal_wrench_uses += 1;
+            return;
+        }
+        if item == Consumable::EmployeeProjector {
+            self.items.employee_projector_uses += 1;
             return;
         }
         if item == Consumable::Furnace {
