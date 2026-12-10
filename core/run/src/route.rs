@@ -123,6 +123,7 @@ pub enum FinishNodeError {
     WrongStage(WrongRouteStage),
     InvalidOutcome,
     InvalidProgress,
+    OverflowOccupied,
 }
 
 /// Route position after the opening environment has been selected.
@@ -164,6 +165,9 @@ impl RouteProgress {
         self.require_stage(RouteStage::NodeEntered)
             .map_err(FinishNodeError::WrongStage)?;
         let node = self.current();
+        if !matches!(outcome, NodeOutcome::TeaBreakClaimed) && run.has_overflow_units() {
+            return Err(FinishNodeError::OverflowOccupied);
+        }
         let event = match (node.kind, outcome) {
             (
                 NodeKind::Battle | NodeKind::Encounter | NodeKind::Boss,
@@ -212,6 +216,22 @@ impl RouteProgress {
     pub fn complete_investment(&mut self) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::InvestmentChoice)?;
         Ok(self.enter())
+    }
+
+    /// 选择可见候选中的一组，发放后直接进入下一位置。
+    pub fn take_supply(
+        &mut self,
+        run: &mut RunState,
+        options: &[crate::SupplyOption<'_>],
+        choice: usize,
+        recipe: impl Fn(u32, u32) -> Option<u32>,
+    ) -> Result<RouteChange, crate::TakeSupplyError> {
+        use crate::TakeSupplyError;
+        self.require_stage(RouteStage::SupplyChoice)
+            .map_err(TakeSupplyError::WrongStage)?;
+        let option = options.get(choice).ok_or(TakeSupplyError::InvalidChoice)?;
+        option.grant(run, &recipe);
+        Ok(self.advance())
     }
 
     /// Called after one supply option has been granted.

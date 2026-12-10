@@ -133,6 +133,12 @@ impl RunState {
                     .enumerate()
                     .map(|(i, id)| (Position::Bench(i), id)),
             )
+            .chain(
+                self.overflow()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| (Position::Overflow(i), id)),
+            )
             .filter_map(move |(pos, slot)| {
                 let id = (*slot)?;
                 let unit = self.unit(id);
@@ -157,7 +163,7 @@ impl RunState {
         survivor
     }
 
-    fn finish_promotion(
+    pub(crate) fn finish_promotion(
         &mut self,
         mut promoted: (Position, UnitId),
         character: CharacterId,

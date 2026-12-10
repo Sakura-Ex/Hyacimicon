@@ -196,7 +196,17 @@ fn main() {
                     f.route.complete_investment().unwrap();
                 }
                 RouteStage::SupplyChoice => {
-                    f.route.complete_supply().unwrap();
+                    let equipment = [run_core::SupplyEquipment {
+                        instance_id: 1,
+                        definition_id: 1,
+                    }];
+                    let supply = run_core::SupplyOption {
+                        character: f.run.catalog().character_id(1, 0),
+                        equipment: &equipment,
+                    };
+                    f.route
+                        .take_supply(&mut f.run, &[supply; 3], 0, |_, _| None)
+                        .unwrap();
                 }
                 _ => {}
             }

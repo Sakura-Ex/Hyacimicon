@@ -6,7 +6,7 @@ const COPIES_PER_CHARACTER: [u32; 5] = [30, 25, 18, 10, 9];
 #[derive(Clone, Debug)]
 pub struct CardPool {
     catalog: Arc<CharacterCatalog>,
-    stock: Vec<u32>,
+    stock: Vec<i64>,
     totals: [usize; 5],
 }
 
@@ -16,7 +16,7 @@ impl CardPool {
         let totals = std::array::from_fn(|tier| {
             let range = catalog.tier_range(tier);
             let copies = COPIES_PER_CHARACTER[tier];
-            stock.resize(range.end, copies);
+            stock.resize(range.end, i64::from(copies));
             range.len() * copies as usize
         });
         Self {
@@ -38,24 +38,31 @@ impl CardPool {
     }
 
     pub fn remaining(&self, id: CharacterId) -> u32 {
-        self.stock[id.index()]
+        self.stock[id.index()].max(0) as u32
     }
 
     pub fn return_copies(&mut self, id: CharacterId, copies: u32) {
         let tier = usize::from(self.catalog.get(id).base_cost - 1);
         let entry = &mut self.stock[id.index()];
-        debug_assert!(copies <= COPIES_PER_CHARACTER[tier] - *entry);
-        *entry += copies;
-        self.totals[tier] += copies as usize;
+        let previous = (*entry).max(0);
+        *entry += i64::from(copies);
+        debug_assert!(*entry <= i64::from(COPIES_PER_CHARACTER[tier]));
+        self.totals[tier] += ((*entry).max(0) - previous) as usize;
     }
 
     pub(crate) fn reserve(&mut self, id: CharacterId, copies: u32) {
         let tier = usize::from(self.catalog.get(id).base_cost - 1);
         let entry = &mut self.stock[id.index()];
-        *entry = entry
-            .checked_sub(copies)
-            .expect("enough copies in the pool");
+        assert!(*entry >= i64::from(copies), "enough copies in the pool");
+        *entry -= i64::from(copies);
         self.totals[tier] -= copies as usize;
+    }
+
+    pub(crate) fn claim_supply_copy(&mut self, id: CharacterId) {
+        let tier = usize::from(self.catalog.get(id).base_cost - 1);
+        let stock = &mut self.stock[id.index()];
+        self.totals[tier] -= usize::from(*stock > 0);
+        *stock -= 1;
     }
 
     /// 先按剩余费用档的权重抽档，再按该档剩余张数抽一张。
@@ -79,12 +86,13 @@ impl CardPool {
         let mut roll = below(self.totals[tier]);
         for index in self.catalog.tier_range(tier) {
             let copies = &mut self.stock[index];
-            if roll < *copies as usize {
+            let available = (*copies).max(0) as usize;
+            if roll < available {
                 *copies -= 1;
                 self.totals[tier] -= 1;
                 return Some(self.catalog.id_at(index));
             }
-            roll -= *copies as usize;
+            roll -= available;
         }
         unreachable!("draw must be below the tier total")
     }
