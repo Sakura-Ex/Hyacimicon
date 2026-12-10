@@ -188,14 +188,7 @@ impl RunState {
     /// 根据 0..100 的均匀抽样返回费用 1..=5，可独立用于仅模拟费用的场景。
     pub fn roll_shop_cost(&self, roll: u8) -> u8 {
         debug_assert!(roll < 100);
-        let mut end = 0;
-        for (i, &weight) in self.shop_cost_odds().iter().enumerate() {
-            end += weight;
-            if roll < end {
-                return i as u8 + 1;
-            }
-        }
-        unreachable!("shop cost probabilities total 100")
+        weighted_tier(self.shop_cost_odds(), roll) as u8 + 1
     }
 
     /// available 是本次刷新开始时可抽的一至五费牌，列表中的每个元素代表一张。
@@ -205,15 +198,25 @@ impl RunState {
         available: &mut [Vec<CharacterId>; 5],
         mut below: impl FnMut(usize) -> usize,
     ) {
-        for slot in 0..self.shop.offers.len() {
-            let cost = self.roll_shop_cost(below(100) as u8);
-            let cards = &mut available[usize::from(cost - 1)];
-            self.shop.offers[slot] = if cards.is_empty() {
-                None
-            } else {
-                let index = below(cards.len());
-                Some(cards.swap_remove(index))
-            };
+        let mut weights = *self.shop_cost_odds();
+        for (weight, cards) in weights.iter_mut().zip(available.iter()) {
+            if cards.is_empty() {
+                *weight = 0;
+            }
+        }
+        let mut total: u8 = weights.iter().sum();
+        for slot in &mut self.shop.offers {
+            if total == 0 {
+                *slot = None;
+                continue;
+            }
+            let tier = weighted_tier(&weights, below(usize::from(total)) as u8);
+            let cards = &mut available[tier];
+            *slot = Some(cards.swap_remove(below(cards.len())));
+            if cards.is_empty() {
+                total -= weights[tier];
+                weights[tier] = 0;
+            }
         }
     }
 
@@ -223,6 +226,17 @@ impl RunState {
     pub fn set_offer(&mut self, index: usize, offer: Option<CharacterId>) {
         self.shop.offers[index] = offer;
     }
+}
+
+fn weighted_tier(weights: &[u8; 5], roll: u8) -> usize {
+    let mut end = 0;
+    for (i, &weight) in weights.iter().enumerate() {
+        end += weight;
+        if roll < end {
+            return i;
+        }
+    }
+    unreachable!("roll must be below the sum of weights")
 }
 
 #[cfg(test)]
@@ -248,6 +262,38 @@ mod tests {
     }
 
     #[test]
+    fn partial_pool_preserves_relative_odds() {
+        let mut run = RunState::empty(crate::Layout {
+            offers: 1,
+            field: 0,
+            bench: 0,
+            crystal_kinds: 0,
+        });
+        run.set_shop_progress(7, 0);
+        let mut three_cost = 0;
+        for roll in 0..50 {
+            let mut cards = [
+                vec![],
+                vec![],
+                vec![CharacterId(3)],
+                vec![CharacterId(4)],
+                vec![],
+            ];
+            run.refresh_shop(&mut cards, |bound| match bound {
+                50 => roll,
+                1 => 0,
+                _ => panic!("unexpected draw range"),
+            });
+            if run.offers()[0] == Some(CharacterId(3)) {
+                three_cost += 1;
+            } else {
+                assert_eq!(run.offers()[0], Some(CharacterId(4)));
+            }
+        }
+        assert_eq!(three_cost, 40);
+    }
+
+    #[test]
     fn refresh_draws_cost_then_one_remaining_copy() {
         let mut run = RunState::empty(crate::Layout {
             offers: 7,
@@ -269,15 +315,16 @@ mod tests {
             (3, 1),
             (100, 5),
             (1, 0),
-            (100, 15),
+            (90, 5),
             (1, 0),
-            (100, 35),
+            (70, 5),
             (1, 0),
-            (100, 75),
+            (30, 5),
             (1, 0),
-            (100, 99),
-            (100, 0),
+            (5, 4),
             (2, 1),
+            (5, 0),
+            (1, 0),
         ]
         .into_iter();
         run.set_offer(5, Some(id(999)));
@@ -295,11 +342,11 @@ mod tests {
                 Some(id(30)),
                 Some(id(40)),
                 Some(id(50)),
-                None,
+                Some(id(10)),
                 Some(id(10))
             ]
         );
-        assert_eq!(cards, [vec![id(10)], vec![], vec![], vec![], vec![]]);
+        assert!(cards.iter().all(Vec::is_empty));
     }
 
     #[test]
