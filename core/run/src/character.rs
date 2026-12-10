@@ -1,3 +1,5 @@
+use crate::{TraitDefinition, TraitId, TraitKind};
+
 /// 由角色定义表签发的角色定义 ID，适用于采用同一角色排列的局面。
 ///
 /// ```compile_fail
@@ -20,8 +22,9 @@ pub struct CharacterSpec {
     pub max_stars: u8,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct CharacterDefinition {
+    pub innate_traits: Box<[TraitId]>,
     pub base_cost: u8,
     pub max_stars: u8,
 }
@@ -30,6 +33,7 @@ pub struct CharacterDefinition {
 pub struct CharacterCatalog {
     definitions: Vec<CharacterDefinition>,
     offsets: [usize; 6],
+    traits: Vec<TraitDefinition>,
 }
 
 impl CharacterCatalog {
@@ -40,6 +44,7 @@ impl CharacterCatalog {
             for spec in group {
                 assert!(spec.max_stars > 0, "max_stars must be positive");
                 definitions.push(CharacterDefinition {
+                    innate_traits: Box::default(),
                     base_cost: tier as u8 + 1,
                     max_stars: spec.max_stars,
                 });
@@ -51,9 +56,42 @@ impl CharacterCatalog {
             "too many characters"
         );
         Self {
+            traits: Vec::new(),
             definitions,
             offsets,
         }
+    }
+
+    /// 在共享定义表之前登记羁绊。门槛为严格递增的正人数。
+    pub fn define_trait(
+        &mut self,
+        kind: TraitKind,
+        thresholds: impl Into<Box<[usize]>>,
+    ) -> TraitId {
+        let thresholds = thresholds.into();
+        assert!(
+            thresholds.first().is_none_or(|&n| n > 0) && thresholds.windows(2).all(|w| w[0] < w[1])
+        );
+        let id = TraitId::from_index(self.traits.len());
+        self.traits.push(TraitDefinition { kind, thresholds });
+        id
+    }
+
+    pub fn trait_definition(&self, id: TraitId) -> &TraitDefinition {
+        &self.traits[id.index()]
+    }
+    pub fn trait_count(&self) -> usize {
+        self.traits.len()
+    }
+
+    pub fn set_innate_traits(&mut self, character: CharacterId, ids: impl Into<Box<[TraitId]>>) {
+        let ids = ids.into();
+        assert!(
+            ids.iter()
+                .enumerate()
+                .all(|(i, id)| id.index() < self.traits.len() && !ids[..i].contains(id))
+        );
+        self.definitions[character.index()].innate_traits = ids;
     }
 
     pub fn character_id(&self, cost: u8, ordinal: usize) -> CharacterId {

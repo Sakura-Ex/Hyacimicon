@@ -25,16 +25,19 @@ impl Board {
             bench: vec![None; bench].into(),
         }
     }
-    pub(crate) fn clear_unit(&mut self, id: UnitId) {
-        if let Some(slot) = self
-            .field
-            .iter_mut()
-            .chain(&mut self.bench)
-            .chain(&mut self.overflow)
-            .find(|slot| **slot == Some(id))
-        {
-            *slot = None;
-        }
+    pub(crate) fn position_of(&self, id: UnitId) -> Option<Position> {
+        let occupied = |slot: &Option<UnitId>| *slot == Some(id);
+        self.field
+            .iter()
+            .position(occupied)
+            .map(Position::Field)
+            .or_else(|| self.bench.iter().position(occupied).map(Position::Bench))
+            .or_else(|| {
+                self.overflow
+                    .iter()
+                    .position(occupied)
+                    .map(Position::Overflow)
+            })
     }
 
     pub(crate) fn reward_position(&mut self) -> Position {
@@ -112,7 +115,10 @@ impl RunState {
             && !self.overflow().contains(&Some(id))));
         let slot = self.board.slot(position);
         debug_assert!(unit.is_none() || slot.is_none());
-        *slot = unit;
+        let old = std::mem::replace(slot, unit);
+        if matches!(position, Position::Field(_)) {
+            self.field_traits_changed(old, unit);
+        }
     }
 
     pub fn swap_positions(
@@ -133,6 +139,12 @@ impl RunState {
         let first = *self.board.slot(a);
         let second = std::mem::replace(self.board.slot(b), first);
         *self.board.slot(a) = second;
+        match (a, b) {
+            (Position::Field(_), Position::Field(_)) => {}
+            (Position::Field(_), _) => self.field_traits_changed(first, second),
+            (_, Position::Field(_)) => self.field_traits_changed(second, first),
+            _ => {}
+        }
         Ok(())
     }
 }

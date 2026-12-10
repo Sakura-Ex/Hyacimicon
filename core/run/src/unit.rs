@@ -1,7 +1,7 @@
 use crate::{CharacterId, RunState};
 
 /// 仅在分配它的局面及其副本中使用。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UnitId(usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +75,9 @@ impl RunState {
     pub fn sell_unit(&mut self, id: UnitId) -> u32 {
         let price = self.sale_price(id);
         let balance = self.coins + price;
-        self.board.clear_unit(id);
+        if let Some(pos) = self.board.position_of(id) {
+            self.write_position(pos, None);
+        }
         self.items.return_to_bag(id);
         self.remove_unit(id);
         self.coins = balance;
@@ -100,6 +102,7 @@ impl RunState {
         debug_assert!(!self.equipment().iter().any(
             |e| matches!(e.location, crate::EquipmentLocation::Equipped { unit, .. } if unit == id)
         ));
+        self.traits.forget(id);
         self.units.0[id.0].take().expect("live unit ID")
     }
 }

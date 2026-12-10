@@ -12,6 +12,8 @@
 //! assert_eq!(run.field(), &[Some(id)]);
 //! ```
 
+mod traits;
+pub use traits::{TraitDefinition, TraitId, TraitKind, TraitStatus};
 mod character;
 pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
 use std::sync::Arc;
@@ -57,6 +59,7 @@ pub struct RunState {
     long_campaign: bool,
     insurance_available: bool,
     investment_loss_multiplier: u8,
+    traits: traits::Traits,
     units: unit::Units,
     shop: shop::Shop,
     board: board::Board,
@@ -66,6 +69,7 @@ pub struct RunState {
 impl RunState {
     pub fn empty(layout: Layout, catalog: Arc<CharacterCatalog>) -> Self {
         Self {
+            traits: traits::Traits::new(catalog.trait_count()),
             catalog,
             pool: None,
             coins: 0,
