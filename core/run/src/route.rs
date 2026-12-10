@@ -249,6 +249,26 @@ impl RouteProgress {
         Ok((settlement, next))
     }
 
+    /// 结算普通战斗、遭遇或首领战，并将调用方传入的晶矿加入待开列表。
+    pub fn finish_combat_node(
+        &mut self,
+        run: &mut RunState,
+        result: NodeResult,
+        progress_percent: f64,
+        drops: &mut Vec<crate::CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        self.finish_with_drops(
+            run,
+            NodeOutcome::Combat {
+                result,
+                progress_percent,
+            },
+            drops,
+            below,
+        )
+    }
+
     /// 结算常规奖励关。成功后按顺序移走本关掉落，保留输入列表的容量。
     pub fn finish_reward_node(
         &mut self,
@@ -257,7 +277,22 @@ impl RouteProgress {
         drops: &mut Vec<crate::CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        let result = self.finish_node(run, NodeOutcome::RewardClaimed { opening_coins }, below)?;
+        self.finish_with_drops(
+            run,
+            NodeOutcome::RewardClaimed { opening_coins },
+            drops,
+            below,
+        )
+    }
+
+    fn finish_with_drops(
+        &mut self,
+        run: &mut RunState,
+        outcome: NodeOutcome,
+        drops: &mut Vec<crate::CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        let result = self.finish_node(run, outcome, below)?;
         for drop in drops.drain(..) {
             run.add_crystal(drop.quality, drop.contents);
         }
@@ -420,6 +455,69 @@ mod settlement_tests {
             assert!(run.bench().iter().all(Option::is_some));
             assert_eq!(route.start_battle(&run), Ok(()));
             assert_eq!(route.stage(), RouteStage::BattleStarted);
+        }
+    }
+
+    #[test]
+    fn combat_drops_wait_for_success_and_remain_unopened() {
+        use crate::{CrystalDrop, CrystalQuality, CrystalReward, Health};
+
+        for (index, result, progress) in [
+            (2, NodeResult::Win, 100.0),
+            (6, NodeResult::Loss, 50.0),
+            (8, NodeResult::Loss, 0.0),
+        ] {
+            let mut run = crate::tests::state();
+            run.set_health(Health {
+                current: 20,
+                maximum: 100,
+            });
+            let mut route = RouteProgress {
+                index,
+                ..Default::default()
+            };
+            let prior = run.add_crystal(CrystalQuality::White, []);
+            let mut drops = vec![
+                CrystalDrop {
+                    quality: CrystalQuality::Gold,
+                    contents: [CrystalReward::Coins(12)].into(),
+                },
+                CrystalDrop {
+                    quality: CrystalQuality::Blue,
+                    contents: [CrystalReward::Equipment(7)].into(),
+                },
+            ];
+            let expected = drops.clone();
+            assert!(matches!(
+                route.finish_combat_node(&mut run, result, progress, &mut drops, |_| 0),
+                Err(FinishNodeError::WrongStage(_))
+            ));
+            route.start_battle(&run).unwrap();
+            assert_eq!(
+                route.finish_combat_node(&mut run, result, 101.0, &mut drops, |_| 0),
+                Err(FinishNodeError::InvalidProgress)
+            );
+            assert_eq!(drops, expected);
+            assert_eq!(run.pending_crystals().len(), 1);
+            let (paid, change) = route
+                .finish_combat_node(&mut run, result, progress, &mut drops, |_| 0)
+                .unwrap();
+            assert_eq!(change == RouteChange::Finished, index == 8);
+            assert!(drops.is_empty());
+            assert_eq!(run.coins(), paid.gold.total());
+            assert!(run.equipment().is_empty());
+            let pending: Vec<_> = run.pending_crystals().collect();
+            assert_eq!(pending[0], (prior, CrystalQuality::White));
+            assert_eq!(
+                pending.iter().map(|entry| entry.1).collect::<Vec<_>>(),
+                [
+                    CrystalQuality::White,
+                    CrystalQuality::Gold,
+                    CrystalQuality::Blue
+                ]
+            );
+            run.open_crystal(pending[1].0).unwrap();
+            assert_eq!(run.coins(), paid.gold.total() + 12);
         }
     }
 
