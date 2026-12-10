@@ -1,52 +1,78 @@
 use crate::CharacterId;
-use std::collections::BTreeMap;
 
-/// 每个角色只有一条库存记录。五组输入依次为一到五费，同档保留输入顺序。
+const COPIES_PER_CHARACTER: [u32; 5] = [30, 25, 18, 10, 9];
+
+#[derive(Clone, Debug)]
+struct Stock {
+    tier: usize,
+    remaining: u32,
+}
+
+/// ID 按一至五费连续分配，同一档内按从零开始的序号排列。
 #[derive(Clone, Debug)]
 pub struct CardPool {
-    tiers: [Vec<(CharacterId, u32)>; 5],
-    locations: BTreeMap<u32, (usize, usize)>,
+    stock: Vec<Stock>,
+    offsets: [usize; 6],
     totals: [usize; 5],
 }
 
 impl CardPool {
-    pub fn new(tiers: [Vec<(CharacterId, u32)>; 5]) -> Self {
-        let mut locations = BTreeMap::new();
+    pub fn new(kinds_per_cost: [u16; 5]) -> Self {
+        let mut stock = Vec::with_capacity(kinds_per_cost.iter().map(|&n| usize::from(n)).sum());
+        let mut offsets = [0; 6];
         let mut totals = [0; 5];
-        for (tier, entries) in tiers.iter().enumerate() {
-            for (index, &(id, copies)) in entries.iter().enumerate() {
-                assert!(
-                    locations.insert(id.0, (tier, index)).is_none(),
-                    "duplicate pool character"
-                );
-                totals[tier] += copies as usize;
-            }
+        for (tier, kinds) in kinds_per_cost.into_iter().enumerate() {
+            let copies = COPIES_PER_CHARACTER[tier];
+            stock.resize(
+                stock.len() + usize::from(kinds),
+                Stock {
+                    tier,
+                    remaining: copies,
+                },
+            );
+            offsets[tier + 1] = stock.len();
+            totals[tier] = usize::from(kinds) * copies as usize;
         }
         Self {
-            tiers,
-            locations,
+            stock,
+            offsets,
             totals,
         }
     }
 
+    /// 将费用（1～5）和档内序号映射到本牌库的角色定义 ID。
+    pub fn character_id(&self, cost: u8, ordinal: usize) -> CharacterId {
+        let tier = usize::from(cost - 1);
+        let start = self.offsets[tier];
+        assert!(
+            ordinal < self.offsets[tier + 1] - start,
+            "character ordinal outside cost tier"
+        );
+        CharacterId((start + ordinal) as u32)
+    }
+
+    pub fn capacity(&self, id: CharacterId) -> u32 {
+        COPIES_PER_CHARACTER[self.stock[id.0 as usize].tier]
+    }
+
     pub fn remaining(&self, id: CharacterId) -> u32 {
-        let (tier, index) = self.locations[&id.0];
-        self.tiers[tier][index].1
+        self.stock[id.0 as usize].remaining
     }
 
     pub fn return_copies(&mut self, id: CharacterId, copies: u32) {
-        let (tier, index) = self.locations[&id.0];
-        self.tiers[tier][index].1 += copies;
-        self.totals[tier] += copies as usize;
+        let entry = &mut self.stock[id.0 as usize];
+        debug_assert!(copies <= COPIES_PER_CHARACTER[entry.tier] - entry.remaining);
+        entry.remaining += copies;
+        self.totals[entry.tier] += copies as usize;
     }
 
     pub(crate) fn reserve(&mut self, id: CharacterId, copies: u32) {
-        let (tier, index) = self.locations[&id.0];
-        let quantity = &mut self.tiers[tier][index].1;
-        *quantity = quantity
+        let entry = &mut self.stock[id.0 as usize];
+        entry.remaining = entry
+            .remaining
             .checked_sub(copies)
             .expect("enough copies in the pool");
-        self.totals[tier] -= copies as usize;
+        self.totals[entry.tier] -= copies as usize;
     }
 
     /// 先按剩余费用档的权重抽档，再按该档剩余张数抽一张。
@@ -68,11 +94,12 @@ impl CardPool {
         }
         let tier = weighted_index(&weights, below(total));
         let mut roll = below(self.totals[tier]);
-        for (id, copies) in &mut self.tiers[tier] {
+        for index in self.offsets[tier]..self.offsets[tier + 1] {
+            let copies = &mut self.stock[index].remaining;
             if roll < *copies as usize {
                 *copies -= 1;
                 self.totals[tier] -= 1;
-                return Some(*id);
+                return Some(CharacterId(index as u32));
             }
             roll -= *copies as usize;
         }
@@ -88,4 +115,36 @@ pub(crate) fn weighted_index(weights: &[u8; 5], mut roll: usize) -> usize {
         roll -= usize::from(weight);
     }
     unreachable!("draw must be below the weight total")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_define_ids_and_capacity_per_character() {
+        let mut pool = CardPool::new([2, 1, 2, 1, 1]);
+        for (index, (cost, ordinal, copies)) in [
+            (1, 0, 30),
+            (1, 1, 30),
+            (2, 0, 25),
+            (3, 0, 18),
+            (3, 1, 18),
+            (4, 0, 10),
+            (5, 0, 9),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = pool.character_id(cost, ordinal);
+            assert_eq!(id, CharacterId(index as u32));
+            assert_eq!((pool.capacity(id), pool.remaining(id)), (copies, copies));
+        }
+        let first = pool.character_id(1, 0);
+        let second = pool.character_id(1, 1);
+        pool.reserve(first, 30);
+        assert_eq!(pool.capacity(first), 30);
+        assert_eq!(pool.remaining(second), 30);
+        assert_eq!(pool.deal(&[100, 0, 0, 0, 0], |_| 0), Some(second));
+    }
 }

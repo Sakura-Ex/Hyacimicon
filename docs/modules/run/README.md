@@ -79,7 +79,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 `set_shop_progress(level, experience)` 设置等级与经验。空局面的商店为一级，支持等级 1～11。调用方决定何时升级或启用特殊等级。概率采用项目快照 `a2fa24d` 的[商店等级与刷新概率](../../game-data/economy-rules.md)，已固化在 `shop.rs`；游戏版本与实测状态见该资料。
 
 - `shop_cost_odds()` 返回当前等级的一至五费概率。仅模拟费用时，将 0～99 的均匀随机数传给 `roll_shop_cost(roll)` 即可得到费用。
-- `CardPool::new(tiers)` 接收一至五费的五组 `(CharacterId, 张数)`，每个角色登记一次。`RunState::with_card_pool(layout, pool)` 建立带牌库的局面，`run.card_pool().unwrap().remaining(id)` 查询可发张数。`RunState::empty` 用于手动构造无牌库局面。
+- `CardPool::new([n1, n2, n3, n4, n5])` 接收一至五费各有多少种角色。每种角色的初始张数依次为 30、25、18、10、9（同上规则快照）。`pool.character_id(cost, ordinal)` 根据费用与从零开始的档内序号取得角色定义 ID；ID 从零开始跨费用档连续分配。同一份配置下角色列表顺序应固定，调整前面费用档的种类数会改变后面角色的 ID。`capacity(id)` 和 `remaining(id)` 分别读取该 ID 的初始总张数和当前库存。`RunState::with_card_pool(layout, pool)` 建立带牌库的局面，`run.card_pool().unwrap().remaining(id)` 查询可发张数。`RunState::empty` 用于手动构造无牌库局面。
 - `refresh_shop(below)` 先退回所有未买的旧货位，再逐格调用牌库的 `deal`。先按剩余档位的原权重选费用，再按该档各角色的库存张数抽一张。随机函数返回 `0..n` 的均匀整数。七级只剩三费和四费时，两档概率为 80% 和 20%；所有正权重档抽空后剩余货位为空。
 - 发牌时预留一张。买入和升星转移已预留的牌；出售按一、二、三、四星分别退回 1、3、9、27 张，与售价分别计算。手动写入货位或插入角色也占用对应份数，清空货位或移除角色会归还。每个角色的可发库存、货位张数和持有张数之和保持初始总量。
 - 单独使用牌库时，`deal(&weights, below)` 发牌，`return_copies(id, count)` 归还已取出的牌。牌库登记顺序固定时，相同初始库存及随机输入能重现相同结果。

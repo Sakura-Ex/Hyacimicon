@@ -255,25 +255,19 @@ mod tests {
                 bench: 0,
                 crystal_kinds: 0,
             },
-            crate::CardPool::new([
-                vec![],
-                vec![],
-                vec![(CharacterId(3), 1)],
-                vec![(CharacterId(4), 1)],
-                vec![],
-            ]),
+            crate::CardPool::new([0, 0, 1, 1, 0]),
         );
         run.set_shop_progress(7, 0);
         for roll in 0..50 {
             run.refresh_shop(|bound| match bound {
                 50 => roll,
-                1 => 0,
+                18 | 10 => 0,
                 _ => panic!("unexpected draw range"),
             });
-            if run.offers()[0] == Some(CharacterId(3)) {
+            if run.offers()[0] == Some(CharacterId(0)) {
                 three_cost += 1;
             } else {
-                assert_eq!(run.offers()[0], Some(CharacterId(4)));
+                assert_eq!(run.offers()[0], Some(CharacterId(1)));
             }
         }
         assert_eq!(three_cost, 40);
@@ -282,13 +276,11 @@ mod tests {
     #[test]
     fn refresh_draws_cost_then_one_remaining_copy() {
         let id = CharacterId;
-        let pool = crate::CardPool::new([
-            vec![(id(10), 2), (id(11), 1)],
-            vec![(id(20), 1)],
-            vec![(id(30), 1)],
-            vec![(id(40), 1)],
-            vec![(id(50), 1)],
-        ]);
+        let mut pool = crate::CardPool::new([2, 1, 1, 1, 1]);
+        // 将库存缩到可在一次刷新内依次抽尽各档。
+        for (index, held) in [28, 29, 24, 17, 9, 8].into_iter().enumerate() {
+            pool.reserve(id(index as u32), held);
+        }
         let mut run = RunState::with_card_pool(
             crate::Layout {
                 offers: 7,
@@ -316,7 +308,7 @@ mod tests {
             (1, 0),
         ]
         .into_iter();
-        run.set_offer(5, Some(id(11)));
+        run.set_offer(5, Some(id(1)));
         run.refresh_shop(|bound| {
             let (expected, value) = draws.next().unwrap();
             assert_eq!(bound, expected);
@@ -326,16 +318,16 @@ mod tests {
         assert_eq!(
             run.offers(),
             &[
-                Some(id(11)),
-                Some(id(20)),
-                Some(id(30)),
-                Some(id(40)),
-                Some(id(50)),
-                Some(id(10)),
-                Some(id(10))
+                Some(id(1)),
+                Some(id(2)),
+                Some(id(3)),
+                Some(id(4)),
+                Some(id(5)),
+                Some(id(0)),
+                Some(id(0))
             ]
         );
-        assert_eq!(run.card_pool().unwrap().remaining(id(10)), 0);
+        assert_eq!(run.card_pool().unwrap().remaining(id(0)), 0);
     }
 
     #[test]
