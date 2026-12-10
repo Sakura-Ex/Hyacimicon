@@ -20,7 +20,6 @@ fn fixture() -> Fixture {
             offers: 5,
             field: 13,
             bench: 9,
-            crystal_kinds: 0,
         },
         CardPool::new(catalog.into()),
     )

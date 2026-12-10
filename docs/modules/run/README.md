@@ -56,14 +56,16 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 对局内存状态
 
-`RunState::empty(layout, catalog)` 创建空局面。调用方提供货位、上阵区、备战区和晶矿种类的槽数。根模块维护金币和整局血量，并导出接口使用的值类型。
+`RunState::empty(layout, catalog)` 创建空局面。调用方提供货位、上阵区和备战区的槽数。根模块维护金币和整局血量，并导出接口使用的值类型。
 
 | 模块 | 状态与接口 |
 | --- | --- |
 | `unit` | `insert_unit` 分配本局稳定的实例 ID，`unit` 访问单个角色，`units` 遍历存活实例及 ID，`unit_slots` 读取含空槽的切片。清空站位并收回装备后可调用 `remove_unit`，离场角色留下空槽。 |
 | `shop` | `set_shop_progress` 写入等级和经验，`set_offer` 写入单个货位，`offers` 顺序读取货架。 |
 | `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。前后台合计，每个角色定义 ID 最多上阵一个实例。跨区放置或交换会在写入前检查，冲突返回 `Err(CharacterAlreadyFielded)`。备战席和溢出格可保留同名实例，同名角色可直接换下场上的实例。 |
-| `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。`crystals` 和 `set_crystals` 按种类读取与设置数量。 |
+| `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。 |
+
+晶矿由独立的 `crystal` 模块维护。2026-12-11 玩家确认晶矿可以晚开。模拟方通过 `add_crystal(quality, contents)` 存入一枚白、蓝、金或彩矿。内容由调用方提供，序列可包含金币、角色、装备和道具，同类奖励可重复。策略用 `pending_crystals()` 查看待开编号与品质，用 `open_crystal(id)` 取出整枚矿的奖励序列，交给调用方发放。再次开启同一编号返回 `None`。
 
 用 `run.add_equipment(definition_id)` 创建部品栏装备并取得本局的实例 ID。每次创建分配一个新编号，移除或合成消耗的编号不再使用。初始化局面时用 `with_equipment_recipes(EquipmentRecipes::new([(材料A, 材料B, 产物), ...]))` 配置合成表。同一对材料按任意顺序都能匹配，每对材料登记一次。配方表可克隆给多个对局共享，默认表为空。
 

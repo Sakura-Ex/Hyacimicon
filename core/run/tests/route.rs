@@ -39,7 +39,6 @@ fn advances_through_all_positions_with_mandatory_choices() {
             field: 0,
             bench: 0,
             offers: 0,
-            crystal_kinds: 0,
         },
         run_core::CharacterCatalog::new(Default::default()).into(),
     );
@@ -89,7 +88,6 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
             field: 0,
             bench: 0,
             offers: 0,
-            crystal_kinds: 0,
         },
         run_core::CharacterCatalog::new(Default::default()).into(),
     );

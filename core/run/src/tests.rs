@@ -29,23 +29,20 @@ pub(super) fn state() -> RunState {
             offers: 3,
             field: 1,
             bench: 2,
-            crystal_kinds: 2,
         },
         fixtures(),
     )
 }
 
 #[test]
-fn scalar_values_and_crystals_are_independent() {
+fn scalar_values_are_independent() {
     let mut run = state();
-    assert_eq!(run.crystals(), &[0, 0]);
     run.set_coins(12);
     run.set_health(Health {
         current: 75,
         maximum: 100,
     });
     run.set_shop_progress(4, 3);
-    run.set_crystals(1, 7);
     assert_eq!(run.coins(), 12);
     assert_eq!(
         run.health(),
@@ -55,7 +52,6 @@ fn scalar_values_and_crystals_are_independent() {
         }
     );
     assert_eq!((run.shop_level(), run.shop_experience()), (4, 3));
-    assert_eq!(run.crystals(), &[0, 7]);
 }
 
 #[test]
@@ -175,7 +171,6 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
             offers: 2,
             field: 1,
             bench: 3,
-            crystal_kinds: 0,
         },
         pool,
     );
@@ -233,7 +228,6 @@ fn pool_keeps_both_paid_cards_reserved_on_full_bench_purchase() {
             offers: 2,
             field: 0,
             bench: 1,
-            crystal_kinds: 0,
         },
         pool,
     );
@@ -268,7 +262,6 @@ fn two_runs_share_definitions_and_trade_from_separate_pools() {
         offers: 3,
         field: 1,
         bench: 3,
-        crystal_kinds: 0,
     };
     let mut run = RunState::with_card_pool(layout, CardPool::new(catalog.clone()));
     let other = RunState::with_card_pool(layout, CardPool::new(catalog.clone()));

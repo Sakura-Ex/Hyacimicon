@@ -277,7 +277,6 @@ mod tests {
                 offers: 1,
                 field: 1,
                 bench: 1,
-                crystal_kinds: 0,
             },
             pool,
         );

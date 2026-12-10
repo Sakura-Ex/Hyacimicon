@@ -318,7 +318,6 @@ mod settlement_tests {
                     field: 1,
                     bench: 1,
                     offers: 1,
-                    crystal_kinds: 0,
                 },
                 pool,
             );

@@ -49,7 +49,6 @@ mod tests {
                 field: 1,
                 bench: 1,
                 offers: 1,
-                crystal_kinds: 0,
             },
             pool,
         );
@@ -89,7 +88,6 @@ mod tests {
                 field: 1,
                 bench: 1,
                 offers: 0,
-                crystal_kinds: 0,
             },
             crate::tests::fixtures(),
         );

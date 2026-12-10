@@ -5,7 +5,7 @@
 //!
 //! let pool = CardPool::new(CharacterCatalog::new([vec![CharacterSpec {max_stars: 4}],vec![],vec![],vec![],vec![]]).into());
 //! let character = pool.character_id(1, 0);
-//! let mut run = RunState::with_card_pool(Layout { offers: 3, field: 1, bench: 2, crystal_kinds: 2 }, pool);
+//! let mut run = RunState::with_card_pool(Layout { offers: 3, field: 1, bench: 2 }, pool);
 //! let id = run.insert_unit(Unit { character, stars: 1 });
 //! run.set_position(Position::Bench(0), Some(id)).unwrap();
 //! run.swap_positions(Position::Bench(0), Position::Field(0)).unwrap();
@@ -18,6 +18,8 @@ mod character;
 pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
 use std::sync::Arc;
 mod board;
+mod crystal;
+pub use crystal::{CrystalId, CrystalQuality, CrystalReward};
 mod economy;
 pub use economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
 mod items;
@@ -45,7 +47,6 @@ pub struct Layout {
     pub offers: usize,
     pub field: usize,
     pub bench: usize,
-    pub crystal_kinds: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +65,7 @@ pub struct RunState {
     shop: shop::Shop,
     board: board::Board,
     items: items::Items,
+    crystals: crystal::Crystals,
 }
 
 impl RunState {
@@ -82,7 +84,8 @@ impl RunState {
             units: unit::Units::default(),
             shop: shop::Shop::empty(layout.offers),
             board: board::Board::empty(layout.field, layout.bench),
-            items: items::Items::empty(layout.crystal_kinds),
+            items: items::Items::default(),
+            crystals: crystal::Crystals::default(),
         }
     }
 

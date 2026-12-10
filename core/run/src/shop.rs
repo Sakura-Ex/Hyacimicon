@@ -334,7 +334,6 @@ mod tests {
                 offers: 2,
                 field: 0,
                 bench: 1,
-                crystal_kinds: 0,
             },
             pool,
         );
@@ -375,7 +374,6 @@ mod tests {
                 offers: 1,
                 field: 0,
                 bench: 0,
-                crystal_kinds: 0,
             },
             pool,
         );
@@ -418,7 +416,6 @@ mod tests {
                 offers: 1,
                 field: 0,
                 bench: 0,
-                crystal_kinds: 0,
             },
             pool,
         );
@@ -497,7 +494,6 @@ mod tests {
                 offers: 1,
                 field: 0,
                 bench: 0,
-                crystal_kinds: 0,
             },
             pool,
         );
@@ -531,7 +527,6 @@ mod tests {
                 offers: 7,
                 field: 0,
                 bench: 0,
-                crystal_kinds: 0,
             },
             pool,
         );
@@ -770,7 +765,6 @@ mod tests {
                     offers: 2,
                     field: 0,
                     bench: 3,
-                    crystal_kinds: 0,
                 },
                 crate::tests::fixtures(),
             );
@@ -811,7 +805,6 @@ mod tests {
                     offers: 3,
                     field: 2,
                     bench: bench_size + 1,
-                    crystal_kinds: 0,
                 },
                 crate::tests::fixtures(),
             );
@@ -893,7 +886,6 @@ mod tests {
                     offers: 1,
                     field: 1,
                     bench: 6,
-                    crystal_kinds: 0,
                 },
                 defs,
             );

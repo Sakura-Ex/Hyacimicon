@@ -58,7 +58,6 @@ mod tests {
                     offers: 5,
                     field: 13,
                     bench: 9,
-                    crystal_kinds: 4,
                 },
                 Arc::clone(&catalog),
                 80,

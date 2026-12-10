@@ -161,7 +161,6 @@ mod tests {
                 offers: 0,
                 field: 3,
                 bench: 1,
-                crystal_kinds: 0,
             },
             crate::tests::fixtures(),
         );

@@ -43,12 +43,11 @@ impl EquipmentRecipes {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Items {
     recipes: EquipmentRecipes,
     last_instance_id: u32,
     equipment: Vec<Equipment>,
-    crystals: Box<[u32]>,
 }
 
 impl Items {
@@ -69,15 +68,6 @@ impl Items {
             self.equipment.push(item);
         }
     }
-
-    pub(crate) fn empty(kinds: usize) -> Self {
-        Self {
-            recipes: EquipmentRecipes::default(),
-            last_instance_id: 0,
-            equipment: Vec::new(),
-            crystals: vec![0; kinds].into(),
-        }
-    }
 }
 
 impl RunState {
@@ -87,12 +77,6 @@ impl RunState {
         self
     }
 
-    pub fn crystals(&self) -> &[u32] {
-        &self.items.crystals
-    }
-    pub fn set_crystals(&mut self, kind: usize, count: u32) {
-        self.items.crystals[kind] = count;
-    }
     pub fn equipment(&self) -> &[Equipment] {
         &self.items.equipment
     }

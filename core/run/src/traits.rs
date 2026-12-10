@@ -261,7 +261,6 @@ mod tests {
                 offers: 0,
                 field: 2,
                 bench: 1,
-                crystal_kinds: 0,
             },
             catalog.into(),
         );
@@ -318,7 +317,6 @@ mod tests {
                 offers: 1,
                 field: 3,
                 bench: 3,
-                crystal_kinds: 0,
             },
             catalog.into(),
         );
