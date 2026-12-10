@@ -5,7 +5,18 @@ const EQUIPMENT_SLOTS: usize = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consumable {
     RemovalWrench,
+    PrecisionWrench,
     Other(u32),
+}
+
+/// 由当前对局在领取道具时签发。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConsumableId(u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConsumableInstance {
+    pub id: ConsumableId,
+    pub kind: Consumable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +65,8 @@ pub(crate) struct Items {
     recipes: EquipmentRecipes,
     last_instance_id: u32,
     equipment: Vec<Equipment>,
-    consumables: Vec<Consumable>,
+    last_consumable_id: u32,
+    consumables: Vec<ConsumableInstance>,
 }
 
 impl Items {
@@ -105,12 +117,21 @@ impl RunState {
     }
 
     /// 按获得顺序读取道具，每件道具占一项。
-    pub fn consumables(&self) -> &[Consumable] {
+    pub fn consumables(&self) -> &[ConsumableInstance] {
         &self.items.consumables
     }
 
     pub(crate) fn grant_consumable(&mut self, item: Consumable) {
-        self.items.consumables.push(item);
+        let next = self
+            .items
+            .last_consumable_id
+            .checked_add(1)
+            .expect("consumable IDs exhausted");
+        self.items.last_consumable_id = next;
+        self.items.consumables.push(ConsumableInstance {
+            id: ConsumableId(next),
+            kind: item,
+        });
     }
 
     /// 从道具栏消耗一把拆装扳手，将目标角色的装备按槽位顺序追加到部品栏。
@@ -119,7 +140,7 @@ impl RunState {
             .items
             .consumables
             .iter()
-            .position(|&item| item == Consumable::RemovalWrench)
+            .position(|item| item.kind == Consumable::RemovalWrench)
         else {
             return false;
         };
@@ -128,6 +149,14 @@ impl RunState {
         }
         self.items.consumables.remove(index);
         true
+    }
+
+    /// 使用指定的精密扳手卸下全部装备，该实例立即可再次使用。
+    pub fn use_precision_wrench(&mut self, wrench: ConsumableId, unit: UnitId) -> bool {
+        self.items.consumables.contains(&ConsumableInstance {
+            id: wrench,
+            kind: Consumable::PrecisionWrench,
+        }) && self.items.return_to_bag(unit)
     }
 
     pub fn equipment(&self) -> &[Equipment] {
@@ -317,6 +346,47 @@ mod tests {
     }
 
     #[test]
+    fn individual_precision_wrenches_can_be_reused_immediately() {
+        use crate::{CrystalQuality, CrystalReward, Unit};
+        let mut run = crate::tests::state();
+        let crystal = run.add_crystal(
+            CrystalQuality::Blue,
+            [
+                Consumable::RemovalWrench,
+                Consumable::PrecisionWrench,
+                Consumable::PrecisionWrench,
+            ]
+            .map(CrystalReward::Item),
+        );
+        run.open_crystal(crystal).unwrap();
+        let ordinary = run.consumables()[0].id;
+        let a = run.consumables()[1].id;
+        let b = run.consumables()[2].id;
+        assert_ne!(a, b);
+        let unit = run.insert_unit(Unit {
+            character: crate::tests::character(0),
+            stars: 1,
+        });
+        let gear = [2, 0, 1]
+            .map(|slot| place_equipment(&mut run, 10, EquipmentLocation::Equipped { unit, slot }));
+        assert!(!run.use_precision_wrench(ordinary, unit));
+        assert!(run.use_removal_wrench(unit));
+        let wrenches = run.consumables().to_vec();
+        for wrench in [a, a, b, b] {
+            for id in gear {
+                assert!(run.equip_from_bag(id, unit));
+            }
+            assert!(run.use_precision_wrench(wrench, unit));
+            assert!(
+                run.equipment()
+                    .iter()
+                    .all(|item| item.location == EquipmentLocation::Bag)
+            );
+            assert_eq!(run.consumables(), wrenches);
+        }
+    }
+
+    #[test]
     fn crystal_wrench_returns_all_target_slots_in_order() {
         use crate::{CrystalQuality, CrystalReward, Position, Unit};
         let mut run = crate::tests::state();
@@ -347,8 +417,11 @@ mod tests {
         assert!(run.use_removal_wrench(target));
         assert!(!run.use_removal_wrench(target));
         assert_eq!(
-            run.consumables(),
-            &[Consumable::Other(7), Consumable::RemovalWrench]
+            run.consumables()
+                .iter()
+                .map(|item| item.kind)
+                .collect::<Vec<_>>(),
+            [Consumable::Other(7), Consumable::RemovalWrench]
         );
         assert_eq!(run.field()[0], Some(target));
         assert_eq!(

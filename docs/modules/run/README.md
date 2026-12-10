@@ -73,6 +73,8 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 晶矿可通过 `CrystalReward::Item(Consumable::RemovalWrench)` 发放拆装扳手。2026-12-11 玩家确认，一把扳手卸下目标角色的全部装备。`use_removal_wrench(unit)` 按装备槽从左到右将原实例追加至部品栏，成功时消耗一把。当前模拟约定为无扳手或目标未穿装备时返回 `false`，保留道具。其他道具仍可按定义 ID 登记为 `Consumable::Other(id)`。
 
+精密扳手用 `Consumable::PrecisionWrench` 发放。`consumables()` 按领取顺序返回道具实例，通过 `kind` 读取种类、`id` 选中具体的一把。2026-12-11 玩家确认，`use_precision_wrench(id, unit)` 卸下目标角色的全部装备，使用后同一把立即可再次使用。多把精密扳手各自保留本局签发的稳定 ID。
+
 部品栏内合成调用 `combine_in_bag(first_id, second_id)`，传入两件装备的实例 ID。匹配配方后，第一件变为产物，第二件消耗，其余装备保持相对顺序。成功返回 `true`；材料缺失、重复选中同一实例、材料已穿戴或无配方时返回 `false`，保留原装备。
 
 手动穿装备调用 `equip_from_bag(instance_id, unit)`，传入本局装备实例 ID 和目标角色实例。按槽位从左到右，用已穿装备和部品栏装备的定义 ID 查询配方。首个匹配材料保留实例 ID 和槽位，定义更新为产物，部品栏材料被消耗。有配方时满三槽也能合成。无配方时放入第一个空槽；满槽且无配方、实例已消耗或已穿戴时返回 `false`，成功返回 `true`。依据为 2026-12-11 玩家确认，适用游戏版本待补。

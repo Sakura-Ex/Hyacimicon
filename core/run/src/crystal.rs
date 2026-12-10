@@ -169,7 +169,12 @@ mod tests {
             run.open_crystal(second).as_deref(),
             Some(rewards.as_slice())
         );
-        assert_eq!(run.consumables(), &[Consumable::Other(4)]);
+        assert!(
+            run.consumables()
+                .iter()
+                .map(|item| item.kind)
+                .eq([Consumable::Other(4)])
+        );
         assert_eq!(run.equipment().len(), 2);
         assert_ne!(
             run.equipment()[0].instance_id,
@@ -187,7 +192,12 @@ mod tests {
             Some([CrystalReward::Coins(3)].as_slice())
         );
         assert_eq!(run.coins(), 13);
-        assert_eq!(run.consumables(), &[Consumable::Other(4)]);
+        assert!(
+            run.consumables()
+                .iter()
+                .map(|item| item.kind)
+                .eq([Consumable::Other(4)])
+        );
         assert_eq!(
             branch.open_crystal(second).as_deref(),
             Some(rewards.as_slice())
