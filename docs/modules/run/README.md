@@ -65,6 +65,8 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。前后台合计，每个角色定义 ID 最多上阵一个实例。跨区放置或交换会在写入前检查，冲突返回 `Err(CharacterAlreadyFielded)`。备战席和溢出格可保留同名实例，同名角色可直接换下场上的实例。 |
 | `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。`crystals` 和 `set_crystals` 按种类读取与设置数量。 |
 
+手动穿装备调用 `equip_from_bag(index, unit, recipe)`，传入装备切片的当前下标和目标角色实例。按槽位从左到右，用已穿装备和部品栏装备的定义 ID 查询配方。首个匹配材料保留实例 ID 和槽位，定义更新为产物，部品栏材料被消耗。有配方时满三槽也能合成。无配方时放入第一个空槽；满槽或来源已穿戴时返回 `false`，成功返回 `true`。依据为 2026-12-11 玩家确认，适用游戏版本待补。
+
 站位和装备引用使用同一局面的角色实例 ID。调用方提供有效槽位和唯一的装备实例 ID。调试构建会核对角色占位、装备归属与 ID 约定。运行 `cargo test -p run-core --locked` 验证。
 
 ### 角色定义表
