@@ -20,7 +20,7 @@ mod items;
 mod pool;
 pub use pool::CardPool;
 mod shop;
-pub use shop::{BuyXpError, PurchaseError, SHOP_XP_PRICE};
+pub use shop::{BuyXpError, PurchaseError, SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
 mod unit;
 
 pub use board::Position;

@@ -18,6 +18,7 @@ const COST_ODDS: [[u8; 5]; 11] = [
 // 下标为当前等级减一。十级为普通经验升级的终点。
 const XP_TO_NEXT: [u32; 9] = [0, 0, 4, 6, 20, 40, 52, 72, 84];
 const NORMAL_LEVEL_CAP: u8 = 10;
+pub const SHOP_REFRESH_PRICE: u32 = 2;
 pub const SHOP_XP_PRICE: u32 = 4;
 const XP_PER_PURCHASE: u32 = 4;
 
@@ -240,6 +241,29 @@ impl RunState {
         crate::pool::weighted_index(self.shop_cost_odds(), usize::from(roll)) as u8 + 1
     }
 
+    /// 以普通手动刷新价格重新发牌。局面需要关联牌库。
+    pub fn buy_shop_refresh(
+        &mut self,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(), PurchaseError> {
+        self.buy_shop_refresh_at(SHOP_REFRESH_PRICE, below)
+    }
+
+    /// 按本次成交价刷新，零表示免费。余额不足时不会消耗随机数。
+    pub fn buy_shop_refresh_at(
+        &mut self,
+        price: u32,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(), PurchaseError> {
+        let balance = self
+            .coins
+            .checked_sub(price)
+            .ok_or(PurchaseError::InsufficientCoins)?;
+        self.refresh_shop(below);
+        self.coins = balance;
+        Ok(())
+    }
+
     /// 先退回所有未购买的货位，再从本局牌库发牌。
     pub fn refresh_shop(&mut self, mut below: impl FnMut(usize) -> usize) {
         let odds = *self.shop_cost_odds();
@@ -276,6 +300,49 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::tests::character as fixture_character;
+    #[test]
+    fn manual_refresh_charges_once_and_preserves_stock_on_rejection() {
+        let pool = crate::CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
+        let first = pool.character_id(1, 0);
+        let last = pool.character_id(1, 1);
+        let mut run = RunState::with_card_pool(
+            crate::Layout {
+                offers: 1,
+                field: 0,
+                bench: 0,
+                crystal_kinds: 0,
+            },
+            pool,
+        );
+        run.set_offer(0, Some(first));
+        run.set_coins(1);
+        assert_eq!(
+            run.buy_shop_refresh(|_| panic!("rejected refresh drew a random number")),
+            Err(PurchaseError::InsufficientCoins)
+        );
+        assert_eq!(run.coins(), 1);
+        assert_eq!(run.offers(), &[Some(first)]);
+        assert_eq!(run.card_pool().unwrap().remaining(first), 29);
+        assert_eq!(run.card_pool().unwrap().remaining(last), 30);
+
+        run.buy_shop_refresh_at(1, |n| n - 1).unwrap();
+        assert_eq!(run.coins(), 0);
+        assert_eq!(run.offers(), &[Some(last)]);
+        assert_eq!(run.card_pool().unwrap().remaining(first), 30);
+        assert_eq!(run.card_pool().unwrap().remaining(last), 29);
+
+        run.buy_shop_refresh_at(0, |_| 0).unwrap();
+        assert_eq!(run.coins(), 0);
+        assert_eq!(run.offers(), &[Some(first)]);
+
+        run.set_coins(2);
+        run.buy_shop_refresh(|n| n - 1).unwrap();
+        assert_eq!(run.coins(), 0);
+        assert_eq!(run.offers(), &[Some(last)]);
+        assert_eq!(run.card_pool().unwrap().remaining(first), 30);
+        assert_eq!(run.card_pool().unwrap().remaining(last), 29);
+    }
+
     #[test]
     fn buying_xp_carries_excess_and_only_changes_future_draws() {
         let pool = crate::CardPool::new(crate::tests::catalog([1, 1, 1, 1, 1], 3));

@@ -84,6 +84,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 - `shop_cost_odds()` 返回当前等级的一至五费概率。仅模拟费用时，将 0～99 的均匀随机数传给 `roll_shop_cost(roll)` 即可得到费用。
 - `CardPool::new(catalog)` 从各费用组的角色数量初始化库存。每种角色的初始张数依次为 30、25、18、10、9（同上规则快照）。`pool.character_id(cost, ordinal)` 根据费用与从零开始的档内序号取得角色定义 ID；角色定义 ID 由定义表发放，货位与局内实例共用该 ID。调用方用 `id.index()` 读取对应角色资料。购买同一角色两次时，两个实例共享 `CharacterId`，各自持有独立的 `UnitId`。角色定义 ID 从零开始跨费用档连续分配。同一份配置下角色列表顺序应固定，调整前面费用档的种类数会改变后面角色的 ID。`capacity(id)` 和 `remaining(id)` 分别读取该 ID 的初始总张数和当前库存。`RunState::with_card_pool(layout, pool)` 建立带牌库的局面，`run.card_pool().unwrap().remaining(id)` 查询可发张数。`RunState::empty` 用于手动构造无牌库局面。
+- 手动刷新调用 `buy_shop_refresh(below)`，普通价格为 2 金币（2026-12-10 玩家确认，游戏版本待补）。优惠时调用 `buy_shop_refresh_at(price, below)`，免费传 0。余额不足时返回 `PurchaseError::InsufficientCoins`，保留货架、库存、金币及随机源状态。
 - `refresh_shop(below)` 先退回所有未买的旧货位，再逐格调用牌库的 `deal`。先按剩余档位的原权重选费用，再按该档各角色的库存张数抽一张。随机函数返回 `0..n` 的均匀整数。七级只剩三费和四费时，两档概率为 80% 和 20%；所有正权重档抽空后剩余货位为空。
 - 发牌时预留一张。买入和升星转移已预留的牌；出售按一、二、三、四星分别退回 1、3、9、27 张，与售价分别计算。手动写入货位或插入角色也占用对应份数，清空货位或移除角色会归还。每个角色的可发库存、货位张数和持有张数之和保持初始总量。
 - 单独使用牌库时，`deal(&weights, below)` 发牌，`return_copies(id, count)` 归还已取出的牌。牌库登记顺序固定时，相同初始库存及随机输入能重现相同结果。
