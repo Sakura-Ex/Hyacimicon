@@ -8,7 +8,7 @@ impl RunState {
         self
     }
 
-    /// 消耗选中的普通卡，原地升级部品栏或角色身上选中的一件装备。
+    /// 消耗选中的普通卡，升级选中的一件装备；已穿戴的产物回到部品栏。
     pub fn use_privilege_card(&mut self, card: ConsumableId, equipment_id: u32) -> bool {
         let items = &mut self.items;
         let Some(card_index) = items
@@ -18,17 +18,23 @@ impl RunState {
         else {
             return false;
         };
-        let Some(equipment) = items
+        let Some(index) = items
             .equipment
-            .iter_mut()
-            .find(|item| item.instance_id == equipment_id)
+            .iter()
+            .position(|item| item.instance_id == equipment_id)
         else {
             return false;
         };
+        let equipment = &mut items.equipment[index];
         let Some(&upgrade) = items.privilege_upgrades.get(&equipment.definition_id) else {
             return false;
         };
         equipment.definition_id = upgrade;
+        if equipment.location != crate::EquipmentLocation::Bag {
+            let mut upgraded = items.equipment.remove(index);
+            upgraded.location = crate::EquipmentLocation::Bag;
+            items.equipment.push(upgraded);
+        }
         items.consumables.remove(card_index);
         true
     }
@@ -64,21 +70,24 @@ mod tests {
         let slot = |slot| EquipmentLocation::Equipped { unit, slot };
         crate::tests::place_equipment(&mut run, 35030101, slot(0));
         let selected = crate::tests::place_equipment(&mut run, 35030101, slot(1));
+        run.add_equipment(77);
         let before = run.equipment().to_vec();
         assert!(!run.use_privilege_card(wrench, selected));
         assert!(run.use_privilege_card(second, selected));
         assert_eq!(
-            run.equipment()[2],
+            run.equipment()[3],
             crate::Equipment {
                 definition_id: 35040101,
+                location: EquipmentLocation::Bag,
                 ..before[2]
             }
         );
+        assert_eq!(run.equipment()[2], before[3]);
         assert_eq!(run.equipment()[..2], before[..2]);
         assert!(!run.use_privilege_card(first, selected));
         assert!(!run.use_privilege_card(second, bag));
         let removed = run.add_equipment(35030101);
-        run.remove_equipment(3);
+        run.remove_equipment(4);
         assert!(!run.use_privilege_card(first, removed));
         assert!(run.use_privilege_card(first, bag));
         assert_eq!(
