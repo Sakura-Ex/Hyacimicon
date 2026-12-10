@@ -3,6 +3,12 @@ use crate::{RunState, UnitId};
 const EQUIPMENT_SLOTS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Consumable {
+    RemovalWrench,
+    Other(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EquipmentLocation {
     Bag,
     Equipped { unit: UnitId, slot: usize },
@@ -48,26 +54,28 @@ pub(crate) struct Items {
     recipes: EquipmentRecipes,
     last_instance_id: u32,
     equipment: Vec<Equipment>,
-    consumables: Vec<u32>,
+    consumables: Vec<Consumable>,
 }
 
 impl Items {
-    pub(crate) fn return_to_bag(&mut self, owner: UnitId) {
-        let mut returned = Vec::new();
+    pub(crate) fn return_to_bag(&mut self, owner: UnitId) -> bool {
+        let mut slots = [None; EQUIPMENT_SLOTS];
         self.equipment.retain(|item| {
-            if let EquipmentLocation::Equipped { unit, slot } = item.location {
-                if unit == owner {
-                    returned.push((slot, *item));
-                    return false;
-                }
+            if let EquipmentLocation::Equipped { unit, slot } = item.location
+                && unit == owner
+            {
+                slots[slot] = Some(Equipment {
+                    location: EquipmentLocation::Bag,
+                    ..*item
+                });
+                return false;
             }
             true
         });
-        returned.sort_unstable_by_key(|(slot, _)| *slot);
-        for (_, mut item) in returned {
-            item.location = EquipmentLocation::Bag;
-            self.equipment.push(item);
-        }
+        let mut returned = slots.into_iter().flatten().peekable();
+        let removed_any = returned.peek().is_some();
+        self.equipment.extend(returned);
+        removed_any
     }
 }
 
@@ -78,13 +86,30 @@ impl RunState {
         self
     }
 
-    /// 按获得顺序读取道具定义 ID，每件道具占一项。
-    pub fn consumables(&self) -> &[u32] {
+    /// 按获得顺序读取道具，每件道具占一项。
+    pub fn consumables(&self) -> &[Consumable] {
         &self.items.consumables
     }
 
-    pub(crate) fn grant_consumable(&mut self, definition: u32) {
-        self.items.consumables.push(definition);
+    pub(crate) fn grant_consumable(&mut self, item: Consumable) {
+        self.items.consumables.push(item);
+    }
+
+    /// 从道具栏消耗一把拆装扳手，将目标角色的装备按槽位顺序追加到部品栏。
+    pub fn use_removal_wrench(&mut self, unit: UnitId) -> bool {
+        let Some(index) = self
+            .items
+            .consumables
+            .iter()
+            .position(|&item| item == Consumable::RemovalWrench)
+        else {
+            return false;
+        };
+        if !self.items.return_to_bag(unit) {
+            return false;
+        }
+        self.items.consumables.remove(index);
+        true
     }
 
     pub fn equipment(&self) -> &[Equipment] {
@@ -217,6 +242,56 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::tests::place_equipment;
+    #[test]
+    fn crystal_wrench_returns_all_target_slots_in_order() {
+        use crate::{CrystalQuality, CrystalReward, Position, Unit};
+        let mut run = crate::tests::state();
+        let [target, other] = [0, 1].map(|i| {
+            run.insert_unit(Unit {
+                character: crate::tests::character(i),
+                stars: 1,
+            })
+        });
+        run.set_position(Position::Field(0), Some(target)).unwrap();
+        let worn = |unit, slot| EquipmentLocation::Equipped { unit, slot };
+        let last = place_equipment(&mut run, 9, worn(target, 2));
+        let untouched = place_equipment(&mut run, 9, worn(other, 0));
+        let bag = run.add_equipment(10);
+        let first = place_equipment(&mut run, 9, worn(target, 0));
+        let middle = place_equipment(&mut run, 11, worn(target, 1));
+        assert!(!run.use_removal_wrench(target));
+        let crystal = run.add_crystal(
+            CrystalQuality::Blue,
+            [
+                Consumable::Other(7),
+                Consumable::RemovalWrench,
+                Consumable::RemovalWrench,
+            ]
+            .map(CrystalReward::Item),
+        );
+        run.open_crystal(crystal).unwrap();
+        assert!(run.use_removal_wrench(target));
+        assert!(!run.use_removal_wrench(target));
+        assert_eq!(
+            run.consumables(),
+            &[Consumable::Other(7), Consumable::RemovalWrench]
+        );
+        assert_eq!(run.field()[0], Some(target));
+        assert_eq!(
+            run.equipment()
+                .iter()
+                .map(|e| (e.instance_id, e.location))
+                .collect::<Vec<_>>(),
+            [
+                (untouched, worn(other, 0)),
+                (bag, EquipmentLocation::Bag),
+                (first, EquipmentLocation::Bag),
+                (middle, EquipmentLocation::Bag),
+                (last, EquipmentLocation::Bag)
+            ]
+        );
+    }
+
     #[test]
     fn full_loadout_combines_with_first_matching_slot_in_slot_order() {
         let mut run = crate::tests::state()

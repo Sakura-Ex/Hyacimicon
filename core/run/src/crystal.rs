@@ -1,4 +1,4 @@
-use crate::{CharacterId, RunState};
+use crate::{CharacterId, Consumable, RunState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CrystalQuality {
@@ -16,7 +16,7 @@ pub enum CrystalReward {
     Coins(u32),
     Character(CharacterId),
     Equipment(u32),
-    Item(u32),
+    Item(Consumable),
 }
 
 /// 本关实际掉落的一枚晶矿；结算成功时取得本局编号。
@@ -160,7 +160,7 @@ mod tests {
             CrystalReward::Equipment(9),
             CrystalReward::Equipment(9),
             CrystalReward::Character(crate::tests::character(0)),
-            CrystalReward::Item(4),
+            CrystalReward::Item(Consumable::Other(4)),
         ];
         let second = run.add_crystal(CrystalQuality::Blue, rewards);
         run.set_coins(10);
@@ -169,7 +169,7 @@ mod tests {
             run.open_crystal(second).as_deref(),
             Some(rewards.as_slice())
         );
-        assert_eq!(run.consumables(), &[4]);
+        assert_eq!(run.consumables(), &[Consumable::Other(4)]);
         assert_eq!(run.equipment().len(), 2);
         assert_ne!(
             run.equipment()[0].instance_id,
@@ -187,7 +187,7 @@ mod tests {
             Some([CrystalReward::Coins(3)].as_slice())
         );
         assert_eq!(run.coins(), 13);
-        assert_eq!(run.consumables(), &[4]);
+        assert_eq!(run.consumables(), &[Consumable::Other(4)]);
         assert_eq!(
             branch.open_crystal(second).as_deref(),
             Some(rewards.as_slice())
