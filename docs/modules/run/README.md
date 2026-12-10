@@ -39,6 +39,11 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 整局路线
 
+对局调用方在开战时用 `route.node_opening(&run)` 记录当前位置与计息余额，正式领取时调用 `route.finish_node(&mut run, opening, outcome)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat(result)`，常规奖励传 `RewardClaimed`，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。旧位置、已结束的路线或与节点不符的结果会在发奖前返回错误。
+
+路线停在投资选择时，应用选项后调用 `complete_investment()` 再记录开战余额。停在补给选择时，发放所选补给后调用 `complete_supply()` 推进，期间节点金币与经验均为零。
+
+
 `run_core::route` 保存 4.7 S2 的路线配置和阶段推进，区分补给、投资待选、正式节点进入和结束。该规则原型来自 `f6a56916`，保留其完整路线及错误阶段回归测试；正式运营接入应复用此路线或由同一版本规则数据生成路线，避免重复维护。早期独立 `match-session` crate 的向上取整结算不再接入。
 
 普通计时节点 HP 预览仍按当前参考实现进行整数截断；早期玩家观察记录中的四舍五入、门槛、回血及保底顺序尚需核对，正式结算不得将两种算法视为已统一。详见[整局规则](../../game-data/match.md)及[观察记录](../../game-data/match-observations.md)。

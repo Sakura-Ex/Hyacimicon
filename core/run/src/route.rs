@@ -1,5 +1,6 @@
 //! 4.7 S2 route positions and mandatory entry choices.
 
+use crate::{CompletedNode, NodeResult, NodeSettlement, RunState};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -88,12 +89,35 @@ pub struct WrongRouteStage {
     pub actual: RouteStage,
 }
 
+/// 开战时记录，正式领取收益时原样传回。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NodeOpening {
+    node_index: usize,
+    coins: u32,
+}
+
+/// 调用方提供当前节点的结束方式；路线负责确定节点类型。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeOutcome {
+    Combat(NodeResult),
+    RewardClaimed,
+    TeaBreakClaimed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinishNodeError {
+    StaleOpening,
+    WrongStage(WrongRouteStage),
+    InvalidOutcome,
+}
+
 /// Route position after the opening environment has been selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteProgress {
     index: usize,
     stage: RouteStage,
     entered_nodes: usize,
+    tea_break_claimed: bool,
 }
 
 impl Default for RouteProgress {
@@ -102,6 +126,7 @@ impl Default for RouteProgress {
             index: 0,
             stage: RouteStage::NodeEntered,
             entered_nodes: 1,
+            tea_break_claimed: false,
         }
     }
 }
@@ -113,6 +138,48 @@ impl RouteProgress {
 
     pub fn stage(&self) -> RouteStage {
         self.stage
+    }
+
+    /// 在开战时固定路线位置和计息余额。
+    pub fn node_opening(&self, run: &RunState) -> Result<NodeOpening, WrongRouteStage> {
+        self.require_stage(RouteStage::NodeEntered)?;
+        Ok(NodeOpening {
+            node_index: self.index,
+            coins: run.coins(),
+        })
+    }
+
+    /// 校验结束方式后，一次性发放收益并推进当前路线。
+    pub fn finish_node(
+        &mut self,
+        run: &mut RunState,
+        opening: NodeOpening,
+        outcome: NodeOutcome,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        if opening.node_index != self.index {
+            return Err(FinishNodeError::StaleOpening);
+        }
+        self.require_stage(RouteStage::NodeEntered)
+            .map_err(FinishNodeError::WrongStage)?;
+        let node = self.current();
+        let event = match (node.kind, outcome) {
+            (
+                NodeKind::Battle | NodeKind::Encounter | NodeKind::Boss,
+                NodeOutcome::Combat(result),
+            ) => CompletedNode::Battle(result),
+            (NodeKind::Reward, NodeOutcome::RewardClaimed) => CompletedNode::Reward(node),
+            (NodeKind::Reward, NodeOutcome::TeaBreakClaimed)
+                if !self.tea_break_claimed && matches!(node.id, "1-8" | "2-6" | "3-6") =>
+            {
+                CompletedNode::TeaBreak
+            }
+            _ => return Err(FinishNodeError::InvalidOutcome),
+        };
+        let settlement = run.settle_node(event, opening.coins);
+        if outcome == NodeOutcome::TeaBreakClaimed {
+            self.tea_break_claimed = true;
+        }
+        Ok((settlement, self.advance()))
     }
 
     /// Counts formal node entries, including the opening node and excluding supplies.
@@ -177,5 +244,122 @@ impl RouteProgress {
         self.stage = RouteStage::NodeEntered;
         self.entered_nodes += 1;
         RouteChange::Entered(self.current())
+    }
+}
+
+#[cfg(test)]
+mod settlement_tests {
+    use super::*;
+
+    #[test]
+    fn complete_route_pays_once_and_honors_choice_stages() {
+        let mut route = RouteProgress::default();
+        let mut run = crate::tests::state();
+        run.set_coins(40);
+        for node in ROUTE {
+            assert_eq!(route.current(), node);
+            let before = (
+                run.coins(),
+                run.shop_level(),
+                run.shop_experience(),
+                run.win_streak(),
+            );
+            if node.kind == NodeKind::Supply {
+                assert_eq!(
+                    route.node_opening(&run).unwrap_err().actual,
+                    RouteStage::SupplyChoice
+                );
+                route.complete_supply().unwrap();
+                assert_eq!(
+                    (
+                        run.coins(),
+                        run.shop_level(),
+                        run.shop_experience(),
+                        run.win_streak()
+                    ),
+                    before
+                );
+                continue;
+            }
+            if node.investment_before_entry {
+                assert_eq!(
+                    route.node_opening(&run).unwrap_err().actual,
+                    RouteStage::InvestmentChoice
+                );
+                route.complete_investment().unwrap();
+            }
+            let opening = route.node_opening(&run).unwrap();
+            let original_route = route.clone();
+            let outcome = match node.kind {
+                NodeKind::Reward if node.id == "1-8" => NodeOutcome::TeaBreakClaimed,
+                NodeKind::Reward => {
+                    assert_eq!(
+                        route.finish_node(&mut run, opening, NodeOutcome::TeaBreakClaimed),
+                        Err(FinishNodeError::InvalidOutcome)
+                    );
+                    NodeOutcome::RewardClaimed
+                }
+                _ => NodeOutcome::Combat(NodeResult::Win),
+            };
+            let wrong = if node.kind == NodeKind::Reward {
+                NodeOutcome::Combat(NodeResult::Loss)
+            } else {
+                NodeOutcome::RewardClaimed
+            };
+            assert_eq!(
+                route.finish_node(&mut run, opening, wrong),
+                Err(FinishNodeError::InvalidOutcome)
+            );
+            assert_eq!(route, original_route);
+            assert_eq!(
+                (
+                    run.coins(),
+                    run.shop_level(),
+                    run.shop_experience(),
+                    run.win_streak()
+                ),
+                before
+            );
+            run.set_coins(0);
+            let (paid, next) = route.finish_node(&mut run, opening, outcome).unwrap();
+            assert_eq!(paid.gold.interest, (before.0 / 10).min(5));
+            assert_eq!(paid.shop_xp, if node.id == "1-8" { 0 } else { 2 });
+            assert_eq!(run.coins(), paid.gold.total());
+            assert_eq!(
+                run.win_streak(),
+                before.3 + u32::from(node.kind != NodeKind::Reward)
+            );
+            let after = (
+                run.coins(),
+                run.shop_level(),
+                run.shop_experience(),
+                run.win_streak(),
+            );
+            let advanced = route.clone();
+            let expected_error = if next == RouteChange::Finished {
+                FinishNodeError::WrongStage(WrongRouteStage {
+                    expected: RouteStage::NodeEntered,
+                    actual: RouteStage::Finished,
+                })
+            } else {
+                FinishNodeError::StaleOpening
+            };
+            assert_eq!(
+                route.finish_node(&mut run, opening, outcome),
+                Err(expected_error)
+            );
+            assert_eq!(route, advanced);
+            assert_eq!(
+                (
+                    run.coins(),
+                    run.shop_level(),
+                    run.shop_experience(),
+                    run.win_streak()
+                ),
+                after
+            );
+        }
+        assert_eq!(route.stage(), RouteStage::Finished);
+        assert_eq!((run.shop_level(), run.shop_experience()), (6, 8));
     }
 }
