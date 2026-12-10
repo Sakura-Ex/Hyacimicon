@@ -19,6 +19,17 @@ impl Board {
             bench: vec![None; bench].into(),
         }
     }
+    pub(crate) fn clear_unit(&mut self, id: UnitId) {
+        if let Some(slot) = self
+            .field
+            .iter_mut()
+            .chain(&mut self.bench)
+            .find(|slot| **slot == Some(id))
+        {
+            *slot = None;
+        }
+    }
+
     fn slot(&mut self, position: Position) -> &mut Option<UnitId> {
         match position {
             Position::Field(i) => &mut self.field[i],

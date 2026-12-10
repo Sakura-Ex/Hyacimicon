@@ -20,6 +20,24 @@ pub(crate) struct Items {
 }
 
 impl Items {
+    pub(crate) fn return_to_bag(&mut self, owner: UnitId) {
+        let mut returned = Vec::new();
+        self.equipment.retain(|item| {
+            if let EquipmentLocation::Equipped { unit, slot } = item.location {
+                if unit == owner {
+                    returned.push((slot, *item));
+                    return false;
+                }
+            }
+            true
+        });
+        returned.sort_unstable_by_key(|(slot, _)| *slot);
+        for (_, mut item) in returned {
+            item.location = EquipmentLocation::Bag;
+            self.equipment.push(item);
+        }
+    }
+
     pub(crate) fn empty(kinds: usize) -> Self {
         Self {
             equipment: Vec::new(),

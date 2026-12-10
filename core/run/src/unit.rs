@@ -15,6 +15,15 @@ pub struct Unit {
     pub max_stars: u8,
 }
 
+impl Unit {
+    /// base_cost 是角色定义中的一星费用。高星的非一费角色整次出售扣一金币。
+    pub fn sale_price(&self, base_cost: u8) -> u32 {
+        debug_assert!(base_cost > 0 && self.stars > 0);
+        let copies = 3u32.pow(u32::from(self.stars - 1));
+        u32::from(base_cost) * copies - u32::from(base_cost > 1 && self.stars > 1)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Units(Vec<Option<Unit>>);
 
@@ -49,6 +58,20 @@ impl RunState {
 
     pub(crate) fn has_unit(&self, id: UnitId) -> bool {
         self.units.0.get(id.0).is_some_and(Option::is_some)
+    }
+
+    /// 出售本局存活实例，按装备槽顺序收回装备并返回入账金币。
+    pub fn sell_unit(&mut self, id: UnitId, base_cost: u8) -> u32 {
+        let price = self.unit(id).sale_price(base_cost);
+        let balance = self
+            .coins
+            .checked_add(price)
+            .expect("coin balance fits u32");
+        self.board.clear_unit(id);
+        self.items.return_to_bag(id);
+        self.remove_unit(id);
+        self.coins = balance;
+        price
     }
 
     /// 调用方先清空站位，并收回该角色的装备。

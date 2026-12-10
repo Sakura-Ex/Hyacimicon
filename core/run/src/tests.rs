@@ -74,3 +74,77 @@ fn swapping_positions_preserves_instances_and_equipment() {
         }
     );
 }
+
+#[test]
+fn sale_prices_by_cost_and_stars() {
+    for (base_cost, expected) in [
+        (1, [1, 3, 9, 27]),
+        (2, [2, 5, 17, 53]),
+        (3, [3, 8, 26, 80]),
+        (4, [4, 11, 35, 107]),
+        (5, [5, 14, 44, 134]),
+    ] {
+        for (stars, price) in (1..=4).zip(expected) {
+            let unit = Unit {
+                character: CharacterId(7),
+                stars,
+                max_stars: 4,
+            };
+            assert_eq!(unit.sale_price(base_cost), price);
+        }
+    }
+}
+
+#[test]
+fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
+    for position in [Position::Bench(0), Position::Field(0)] {
+        let mut run = state();
+        let unit = Unit {
+            character: CharacterId(9),
+            stars: 2,
+            max_stars: 3,
+        };
+        let sold = run.insert_unit(unit);
+        let other = run.insert_unit(Unit { stars: 1, ..unit });
+        run.set_position(position, Some(sold));
+        run.set_position(Position::Bench(1), Some(other));
+        run.set_coins(7);
+        let worn = |unit, slot| EquipmentLocation::Equipped { unit, slot };
+        for (id, location) in [
+            (4, worn(sold, 2)),
+            (5, worn(other, 0)),
+            (2, EquipmentLocation::Bag),
+            (3, worn(sold, 0)),
+        ] {
+            run.add_equipment(Equipment {
+                instance_id: id,
+                definition_id: id,
+                location,
+            });
+        }
+        assert_eq!(run.sell_unit(sold, 3), 8);
+        assert_eq!(run.coins(), 15);
+        assert_eq!(run.field(), &[None]);
+        assert_eq!(run.bench(), &[None, Some(other)]);
+        assert_eq!(
+            run.units().map(|(id, u)| (id, u.stars)).collect::<Vec<_>>(),
+            [(other, 1)]
+        );
+        assert_eq!(
+            run.equipment()
+                .iter()
+                .map(|e| (e.instance_id, e.location))
+                .collect::<Vec<_>>(),
+            [
+                (5, worn(other, 0)),
+                (2, EquipmentLocation::Bag),
+                (3, EquipmentLocation::Bag),
+                (4, EquipmentLocation::Bag)
+            ]
+        );
+        run.set_offer(0, Some(unit.character));
+        let bought = run.buy_shop_offer(0, 3, |_| 3, |_, _| None).unwrap();
+        assert_eq!(run.bench(), &[Some(bought), Some(other)]);
+        assert_eq!(run.coins(), 12);
+    }
+}
