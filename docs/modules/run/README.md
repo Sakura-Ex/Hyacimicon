@@ -85,7 +85,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 简易武装箱（99999）、进阶武装箱（99998）、特权武装箱（99997）和星徽秘典（99991）共用查看与领取接口。调用 `view_equipment_box(position, below)` 查看候选，首次查看从该种类的装备定义中等概率、不放回抽四件，按抽取顺序显示。调用方提供均匀随机源；种类内少于四件时返回 `None` 并保留箱典。关闭查看窗口只需结束展示。四件候选随箱典保留，再次查看或换位后查看都返回原来的选项。用 `open_equipment_box(position, choice)` 确认已查看的选项，下标从零开始。成功后原格腾空，所选装备进入部品栏；未查看或下标无效时保留箱典。[四种普通箱典的道具原文](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)
 
-2026-12-11 玩家确认未开启的箱典占备战席。晶矿通过 `CrystalReward::Box(kind)` 发放；备战席和溢出格的占位用 `BenchOccupant` 表示。当前沿用角色奖励的落位约定：先填最左空备战格，同一枚矿的后续箱典可进溢出格，并可直接从溢出格开启。箱典可在这两区换位，上阵区仅接收角色。
+2026-12-11 玩家确认，溢出格属于备战席。晶矿通过 `CrystalReward::Box(kind)` 发放箱典，优先放入最左空普通格，普通格满后可发到溢出格。箱典可在普通格之间移动，与角色或其他箱典交换；发到溢出格的箱典可原地查看、开启，也可移回普通格。手动换位时，任何一方的箱典从原位移入溢出格就返回 `PositionError::BoxIntoOverflow`；箱典上阵返回 `PositionError::BoxOnField`。
 
 普通特权赋予卡（350104）以 `Consumable::PrivilegeCard` 逐张领取。升级使用共享装备定义表中的进阶→特权映射。对部品栏装备使用时直接选装备，对角色使用时由玩家从其已穿戴的进阶装备中选一件，选定后调用 `use_privilege_card(card_id, equipment_id)`。升级成功才消耗指定卡。升级保留装备实例 ID。2026-12-11 玩家确认，对角色使用时选中的装备升级后回到部品栏；原本就在部品栏的装备原位升级。道具规则见[道具数据 350104](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)，定义 ID 示例见[装备数据](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/s2/item.json)。
 

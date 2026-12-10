@@ -11,6 +11,7 @@ pub enum Position {
 pub enum PositionError {
     CharacterAlreadyFielded,
     BoxOnField,
+    BoxIntoOverflow,
     BoxOccupied,
 }
 
@@ -164,6 +165,17 @@ impl RunState {
     pub fn swap_positions(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
         let first = self.board.occupant(a);
         let second = self.board.occupant(b);
+        if a != b
+            && (matches!(
+                (first, b),
+                (Some(BenchOccupant::Box(_)), Position::Overflow(_))
+            ) || matches!(
+                (second, a),
+                (Some(BenchOccupant::Box(_)), Position::Overflow(_))
+            ))
+        {
+            return Err(PositionError::BoxIntoOverflow);
+        }
         let field_change = match (a, b) {
             (Position::Field(_), Position::Field(_)) => None,
             (Position::Field(i), _) => Some((i, first, second)),

@@ -216,22 +216,57 @@ mod tests {
             .view_equipment_box(Position::Overflow(0), |_| 0)
             .unwrap();
         assert!(run.equipment().is_empty());
-        run.swap_positions(Position::Overflow(0), Position::Bench(1))
-            .unwrap();
-        assert!(run.has_overflow_occupants());
+        let overflow = Position::Overflow(0);
+        let unit_slot = Position::Bench(0);
+        let box_slot = Position::Bench(1);
+        for (a, b) in [(box_slot, overflow), (overflow, box_slot)] {
+            assert_eq!(
+                run.swap_positions(a, b),
+                Err(PositionError::BoxIntoOverflow)
+            );
+        }
         assert_eq!(
-            run.view_equipment_box(Position::Overflow(0), |_| unreachable!()),
+            run.view_equipment_box(overflow, |_| unreachable!()),
+            Some(basic)
+        );
+        assert_eq!(
+            run.view_equipment_box(box_slot, |_| unreachable!()),
+            Some(advanced)
+        );
+
+        // 溢出格属于备战席：箱子可以和普通格的角色交换，角色进入溢出格。
+        let mut open_in_place = run.clone();
+        assert!(open_in_place.open_equipment_box(overflow, 0).is_some());
+        assert!(!open_in_place.has_overflow_occupants());
+        let unit = run.bench()[0];
+        run.swap_positions(overflow, unit_slot).unwrap();
+        assert_eq!(run.overflow()[0], unit);
+        for (a, b) in [(unit_slot, overflow), (overflow, unit_slot)] {
+            assert_eq!(
+                run.swap_positions(a, b),
+                Err(PositionError::BoxIntoOverflow)
+            );
+        }
+        run.swap_positions(unit_slot, box_slot).unwrap();
+        assert_eq!(
+            run.view_equipment_box(unit_slot, |_| unreachable!()),
             Some(advanced)
         );
         assert_eq!(
-            run.view_equipment_box(Position::Bench(1), |_| unreachable!()),
+            run.view_equipment_box(box_slot, |_| unreachable!()),
             Some(basic)
         );
-        assert!(run.open_equipment_box(Position::Overflow(0), 3).is_some());
+        assert!(run.open_equipment_box(unit_slot, 3).is_some());
+        run.swap_positions(box_slot, unit_slot).unwrap();
+        run.swap_positions(overflow, box_slot).unwrap();
         assert!(!run.has_overflow_occupants());
-        assert!(run.open_equipment_box(Position::Bench(1), 1).is_some());
+        assert_eq!(
+            run.swap_positions(unit_slot, overflow),
+            Err(PositionError::BoxIntoOverflow)
+        );
+        assert!(run.open_equipment_box(unit_slot, 1).is_some());
         assert!(run.open_crystal(unopened).is_some());
         let bought = run.buy_shop_offer(0).unwrap();
-        assert_eq!(run.bench()[1], Some(BenchOccupant::Unit(bought)));
+        assert_eq!(run.bench()[0], Some(BenchOccupant::Unit(bought)));
     }
 }
