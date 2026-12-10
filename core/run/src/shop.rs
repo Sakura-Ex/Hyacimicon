@@ -679,7 +679,7 @@ mod tests {
 
     #[test]
     fn full_bench_buys_one_and_merges_equipment_across_advanced_items() {
-        use crate::{Equipment, EquipmentLocation};
+        use crate::EquipmentLocation;
         let mut run = crate::tests::state()
             .with_equipment_recipes(crate::EquipmentRecipes::new([(1, 2, 12)]));
         let character = run.catalog().character_id(3, 0);
@@ -697,20 +697,21 @@ mod tests {
         run.set_position(Position::Bench(0), Some(bench)).unwrap();
         run.set_position(Position::Bench(1), Some(filler)).unwrap();
         // 装备的插入顺序故意与位置顺序相反。
-        for (instance_id, definition_id, unit, slot) in [
-            (6, 60, bench, 2),
-            (5, 50, bench, 1),
-            (4, 2, bench, 0),
-            (3, 30, field, 2),
-            (2, 20, field, 1),
-            (1, 1, field, 0),
-        ] {
-            run.add_equipment(Equipment {
-                instance_id,
-                definition_id,
-                location: EquipmentLocation::Equipped { unit, slot },
-            });
-        }
+        let [bag_right, bag_left, _, field_right, field_middle, product] = [
+            (60, bench, 2),
+            (50, bench, 1),
+            (2, bench, 0),
+            (30, field, 2),
+            (20, field, 1),
+            (1, field, 0),
+        ]
+        .map(|(definition, unit, slot)| {
+            crate::tests::place_equipment(
+                &mut run,
+                definition,
+                EquipmentLocation::Equipped { unit, slot },
+            )
+        });
         run.set_offer(0, Some(character));
         run.set_offer(2, Some(character));
         run.set_coins(3);
@@ -725,7 +726,7 @@ mod tests {
         assert_eq!(gear.len(), 5);
         for (id, definition, location) in [
             (
-                1,
+                product,
                 12,
                 EquipmentLocation::Equipped {
                     unit: field,
@@ -733,7 +734,7 @@ mod tests {
                 },
             ),
             (
-                2,
+                field_middle,
                 20,
                 EquipmentLocation::Equipped {
                     unit: field,
@@ -741,15 +742,15 @@ mod tests {
                 },
             ),
             (
-                3,
+                field_right,
                 30,
                 EquipmentLocation::Equipped {
                     unit: field,
                     slot: 2,
                 },
             ),
-            (5, 50, EquipmentLocation::Bag),
-            (6, 60, EquipmentLocation::Bag),
+            (bag_left, 50, EquipmentLocation::Bag),
+            (bag_right, 60, EquipmentLocation::Bag),
         ] {
             let item = gear.iter().find(|e| e.instance_id == id).unwrap();
             assert_eq!((item.definition_id, item.location), (definition, location));
@@ -825,12 +826,12 @@ mod tests {
             run.set_position(Position::Field(0), Some(front)).unwrap();
             run.set_position(Position::Bench(bench_size), Some(back))
                 .unwrap();
-            for (id, unit, definition) in [(1, front, 10), (2, back, 90)] {
-                run.add_equipment(Equipment {
-                    instance_id: id,
-                    definition_id: definition,
-                    location: EquipmentLocation::Equipped { unit, slot: 0 },
-                });
+            for (unit, definition) in [(front, 10), (back, 90)] {
+                crate::tests::place_equipment(
+                    &mut run,
+                    definition,
+                    EquipmentLocation::Equipped { unit, slot: 0 },
+                );
             }
             for slot in 0..singles {
                 let id = run.insert_unit(Unit {
@@ -839,11 +840,11 @@ mod tests {
                 });
                 run.set_position(Position::Bench(slot), Some(id)).unwrap();
                 if slot == singles - 1 {
-                    run.add_equipment(Equipment {
-                        instance_id: 3,
-                        definition_id: 20,
-                        location: EquipmentLocation::Equipped { unit: id, slot: 0 },
-                    });
+                    crate::tests::place_equipment(
+                        &mut run,
+                        20,
+                        EquipmentLocation::Equipped { unit: id, slot: 0 },
+                    );
                 }
             }
             for index in 0..3 {

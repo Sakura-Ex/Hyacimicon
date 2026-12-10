@@ -12,6 +12,17 @@ pub(super) fn character(ordinal: usize) -> CharacterId {
     fixtures().character_id(1, ordinal)
 }
 
+pub(super) fn place_equipment(
+    run: &mut RunState,
+    definition: u32,
+    location: EquipmentLocation,
+) -> u32 {
+    let index = run.equipment().len();
+    let id = run.add_equipment(definition);
+    run.set_equipment_location(index, location);
+    id
+}
+
 pub(super) fn state() -> RunState {
     RunState::empty(
         Layout {
@@ -62,12 +73,8 @@ fn swapping_positions_preserves_instances_and_equipment() {
         unit: second,
         slot: 0,
     };
-    let item = Equipment {
-        instance_id: 7,
-        definition_id: 13,
-        location,
-    };
-    run.add_equipment(item);
+    place_equipment(&mut run, 13, location);
+    let item = run.equipment()[0];
     run.swap_positions(Position::Field(0), Position::Bench(1))
         .unwrap();
     assert_eq!(run.bench(), &[Some(first), None]);
@@ -130,11 +137,7 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
             (2, EquipmentLocation::Bag),
             (3, worn(sold, 0)),
         ] {
-            run.add_equipment(Equipment {
-                instance_id: id,
-                definition_id: id,
-                location,
-            });
+            place_equipment(&mut run, id, location);
         }
         assert_eq!(run.sell_unit(sold), 8);
         assert_eq!(run.coins(), 15);
@@ -147,7 +150,7 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
         assert_eq!(
             run.equipment()
                 .iter()
-                .map(|e| (e.instance_id, e.location))
+                .map(|e| (e.definition_id, e.location))
                 .collect::<Vec<_>>(),
             [
                 (5, worn(other, 0)),

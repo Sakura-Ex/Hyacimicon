@@ -45,7 +45,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 路线停在投资选择时，应用选项后调用 `complete_investment(&mut run, below)` 再记录开战余额。停在补给选择时，调用 `route.take_supply(&mut run, &options, choice, below)`，按下标领取一组并推进，期间节点金币与经验均为零。
 
-补给候选由调用方按显示顺序传入，每个 `SupplyOption` 含一个角色定义 ID 和一组装备实例。基础三组，每解锁一项「额外补给」增加一组；候选数量、品质与刷新由提供候选的一侧控制。第一、二位面提供简易装备，第三位面提供进阶装备，钻石装备另有解锁条件。依据为[4.7 规则快照](https://github.com/Sakura-Ex/Hyacimicon-data/blob/a2fa24d/match.md#补给)。
+补给候选由调用方按显示顺序传入，每个 `SupplyOption` 含一个角色定义 ID 和一组装备定义 ID，选中并领取时才创建装备实例。基础三组，每解锁一项「额外补给」增加一组；候选数量、品质与刷新由提供候选的一侧控制。第一、二位面提供简易装备，第三位面提供进阶装备，钻石装备另有解锁条件。依据为[4.7 规则快照](https://github.com/Sakura-Ex/Hyacimicon-data/blob/a2fa24d/match.md#补给)。
 
 2026-12-11 玩家确认：候选独立于牌库，仅在领取时扣一张，库存为零也能领取。角色优先进入最左空备战格，满席进入溢出格，随后按现有配方和位置优先级立即尝试升星。装备按顺序进入部品栏。开战前用 `has_overflow_units()` 检查待处理角色，可出售或换位清空。超额领取采用有符号库存记账，归还时先抵消超领份数，商店仅抽取正库存。
 
@@ -65,11 +65,11 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。前后台合计，每个角色定义 ID 最多上阵一个实例。跨区放置或交换会在写入前检查，冲突返回 `Err(CharacterAlreadyFielded)`。备战席和溢出格可保留同名实例，同名角色可直接换下场上的实例。 |
 | `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。`crystals` 和 `set_crystals` 按种类读取与设置数量。 |
 
-用 `Equipment::new(instance_id, definition_id)` 创建部品栏装备。初始化局面时用 `with_equipment_recipes(EquipmentRecipes::new([(材料A, 材料B, 产物), ...]))` 配置合成表。同一对材料按任意顺序都能匹配，每对材料登记一次。配方表可克隆给多个对局共享，默认表为空。
+用 `run.add_equipment(definition_id)` 创建部品栏装备并取得本局的实例 ID。每次创建分配一个新编号，移除或合成消耗的编号不再使用。初始化局面时用 `with_equipment_recipes(EquipmentRecipes::new([(材料A, 材料B, 产物), ...]))` 配置合成表。同一对材料按任意顺序都能匹配，每对材料登记一次。配方表可克隆给多个对局共享，默认表为空。
 
 手动穿装备调用 `equip_from_bag(index, unit)`，传入装备切片的当前下标和目标角色实例。按槽位从左到右，用已穿装备和部品栏装备的定义 ID 查询配方。首个匹配材料保留实例 ID 和槽位，定义更新为产物，部品栏材料被消耗。有配方时满三槽也能合成。无配方时放入第一个空槽；满槽或来源已穿戴时返回 `false`，成功返回 `true`。依据为 2026-12-11 玩家确认，适用游戏版本待补。
 
-站位和装备引用使用同一局面的角色实例 ID。调用方提供有效槽位和唯一的装备实例 ID。调试构建会核对角色占位、装备归属与 ID 约定。运行 `cargo test -p run-core --locked` 验证。
+站位和装备引用使用同一局面的角色实例 ID。调用方提供有效槽位，装备实例 ID 由对局签发。调试构建会核对角色占位、装备归属与 ID 约定。运行 `cargo test -p run-core --locked` 验证。
 
 ### 角色定义表
 

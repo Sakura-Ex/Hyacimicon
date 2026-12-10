@@ -15,17 +15,6 @@ pub struct Equipment {
     pub location: EquipmentLocation,
 }
 
-impl Equipment {
-    /// 用已有实例 ID 和定义 ID 创建部品栏中的装备。
-    pub fn new(instance_id: u32, definition_id: u32) -> Self {
-        Self {
-            instance_id,
-            definition_id,
-            location: EquipmentLocation::Bag,
-        }
-    }
-}
-
 /// 共享的只读配方表。每对材料对应一个产物，材料顺序可互换。
 #[derive(Clone, Debug, Default)]
 pub struct EquipmentRecipes(std::sync::Arc<[(u32, u32, u32)]>);
@@ -57,6 +46,7 @@ impl EquipmentRecipes {
 #[derive(Clone, Debug)]
 pub(crate) struct Items {
     recipes: EquipmentRecipes,
+    last_instance_id: u32,
     equipment: Vec<Equipment>,
     crystals: Box<[u32]>,
 }
@@ -83,6 +73,7 @@ impl Items {
     pub(crate) fn empty(kinds: usize) -> Self {
         Self {
             recipes: EquipmentRecipes::default(),
+            last_instance_id: 0,
             equipment: Vec::new(),
             crystals: vec![0; kinds].into(),
         }
@@ -106,16 +97,20 @@ impl RunState {
         &self.items.equipment
     }
 
-    pub fn add_equipment(&mut self, item: Equipment) {
-        debug_assert!(
-            self.equipment()
-                .iter()
-                .all(|held| held.instance_id != item.instance_id),
-            "duplicate equipment instance ID: {}",
-            item.instance_id
-        );
-        debug_assert!(self.location_available(item.location, item.instance_id));
-        self.items.equipment.push(item);
+    /// 在部品栏创建装备，返回本局签发的稳定实例 ID。
+    pub fn add_equipment(&mut self, definition_id: u32) -> u32 {
+        let instance_id = self
+            .items
+            .last_instance_id
+            .checked_add(1)
+            .expect("equipment instance IDs exhausted");
+        self.items.equipment.push(Equipment {
+            instance_id,
+            definition_id,
+            location: EquipmentLocation::Bag,
+        });
+        self.items.last_instance_id = instance_id;
+        instance_id
     }
 
     /// 将 equipment()[index] 的部品栏装备穿给本局有效角色。成功穿戴或合成返回 true。
@@ -227,14 +222,7 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn item(instance_id: u32, location: EquipmentLocation) -> Equipment {
-        Equipment {
-            instance_id,
-            definition_id: instance_id,
-            location,
-        }
-    }
-
+    use crate::tests::place_equipment;
     #[test]
     fn full_loadout_combines_with_first_matching_slot_in_slot_order() {
         let mut run = crate::tests::state()
@@ -244,11 +232,11 @@ mod tests {
             stars: 1,
         });
         let equipped = |slot| EquipmentLocation::Equipped { unit, slot };
-        run.add_equipment(item(9, EquipmentLocation::Bag));
-        run.add_equipment(item(3, equipped(2)));
-        run.add_equipment(item(1, equipped(0)));
-        run.add_equipment(item(2, equipped(1)));
-        run.add_equipment(Equipment::new(10, 77));
+        run.add_equipment(9);
+        place_equipment(&mut run, 3, equipped(2));
+        place_equipment(&mut run, 1, equipped(0));
+        place_equipment(&mut run, 2, equipped(1));
+        run.add_equipment(77);
         let before = run.equipment().to_vec();
         assert!(!run.equip_from_bag(4, unit));
         assert_eq!(run.equipment(), before);
@@ -279,37 +267,40 @@ mod tests {
             character: crate::tests::character(1),
             stars: 1,
         });
-        run.add_equipment(item(
+        place_equipment(
+            &mut run,
             8,
             EquipmentLocation::Equipped {
                 unit: other,
                 slot: 0,
             },
-        ));
-        run.add_equipment(item(1, EquipmentLocation::Equipped { unit, slot: 2 }));
-        run.add_equipment(item(2, EquipmentLocation::Bag));
-        run.add_equipment(item(3, EquipmentLocation::Bag));
+        );
+        place_equipment(&mut run, 1, EquipmentLocation::Equipped { unit, slot: 2 });
+        run.add_equipment(2);
+        let third = run.add_equipment(3);
         assert!(run.equip_from_bag(2, unit));
         assert_eq!(run.equipment()[1].definition_id, 12);
         assert!(run.equip_from_bag(2, unit));
         assert_eq!(
             run.equipment()[2],
-            item(3, EquipmentLocation::Equipped { unit, slot: 0 })
+            Equipment {
+                instance_id: third,
+                definition_id: 3,
+                location: EquipmentLocation::Equipped { unit, slot: 0 }
+            }
         );
         assert!(!run.equip_from_bag(2, other));
     }
 
     #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "duplicate equipment instance ID: 7")]
-    fn duplicate_equipment_id_trips_debug_assertion() {
+    fn removed_equipment_ids_are_not_reissued() {
         let mut run = crate::tests::state();
-        let item = Equipment {
-            instance_id: 7,
-            definition_id: 13,
-            location: EquipmentLocation::Bag,
-        };
-        run.add_equipment(item);
-        run.add_equipment(item);
+        let first = run.add_equipment(13);
+        let second = run.add_equipment(13);
+        assert_ne!(first, second);
+        assert_eq!(run.remove_equipment(1).instance_id, second);
+        let third = run.add_equipment(13);
+        assert!(third > second);
+        assert_eq!(run.equipment()[0].instance_id, first);
     }
 }

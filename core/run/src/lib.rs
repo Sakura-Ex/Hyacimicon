@@ -27,7 +27,7 @@ pub use pool::CardPool;
 mod shop;
 pub use shop::{BuyXpError, PurchaseError, SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
 mod supply;
-pub use supply::{SupplyEquipment, SupplyOption, TakeSupplyError};
+pub use supply::{SupplyOption, TakeSupplyError};
 mod unit;
 
 pub use board::{CharacterAlreadyFielded, Position};

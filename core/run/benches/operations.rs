@@ -1,7 +1,7 @@
 use run_core::route::{NodeKind, NodeOutcome, RouteProgress, RouteStage};
 use run_core::{
-    CardPool, CharacterCatalog, CharacterSpec, Equipment, EquipmentLocation, Layout, NodeResult,
-    Position, RunState, Unit, UnitId,
+    CardPool, CharacterCatalog, CharacterSpec, EquipmentLocation, Layout, NodeResult, Position,
+    RunState, Unit, UnitId,
 };
 use std::{hint::black_box, time::Instant};
 
@@ -50,12 +50,10 @@ fn place(run: &mut RunState, cost: u8, ordinal: usize, stars: u8, pos: Position)
     id
 }
 
-fn equip(run: &mut RunState, owner: UnitId, slot: usize, instance_id: u32, definition_id: u32) {
-    run.add_equipment(Equipment {
-        instance_id,
-        definition_id,
-        location: EquipmentLocation::Equipped { unit: owner, slot },
-    });
+fn equip(run: &mut RunState, owner: UnitId, slot: usize, definition_id: u32) {
+    let index = run.equipment().len();
+    run.add_equipment(definition_id);
+    run.set_equipment_location(index, EquipmentLocation::Equipped { unit: owner, slot });
 }
 
 fn buy(f: &mut Fixture) -> UnitId {
@@ -140,8 +138,8 @@ fn main() {
     }
     let second = place(&mut full.run, 2, 0, 2, Position::Bench(0));
     place(&mut full.run, 2, 0, 2, Position::Bench(1));
-    equip(&mut full.run, first, 0, 1, 1);
-    equip(&mut full.run, second, 0, 2, 2);
+    equip(&mut full.run, first, 0, 1);
+    equip(&mut full.run, second, 0, 2);
     let mut check = full.clone();
     let id = buy(&mut check);
     assert_eq!(
@@ -165,7 +163,7 @@ fn main() {
         let unit = place(&mut f.run, 2, 0, stars, Position::Field(0));
         if stars == 3 {
             for slot in 0..3 {
-                equip(&mut f.run, unit, slot, slot as u32, 10);
+                equip(&mut f.run, unit, slot, 10);
             }
         }
         measure(name, &f, 1, |f| f.run.sell_unit(unit));
@@ -210,10 +208,7 @@ fn main() {
                         .unwrap();
                 }
                 RouteStage::SupplyChoice => {
-                    let equipment = [run_core::SupplyEquipment {
-                        instance_id: 1,
-                        definition_id: 1,
-                    }];
+                    let equipment = [1];
                     let supply = run_core::SupplyOption {
                         character: f.run.catalog().character_id(1, 0),
                         equipment: &equipment,

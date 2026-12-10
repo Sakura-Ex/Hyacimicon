@@ -1,17 +1,10 @@
 use crate::{CharacterId, route::WrongRouteStage};
 
-/// 候选装备由调用方分配实例 ID，领取时放入部品栏。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SupplyEquipment {
-    pub instance_id: u32,
-    pub definition_id: u32,
-}
-
 /// 一组可见的角色与装备。调用方持有整组候选，策略返回所选下标。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SupplyOption<'a> {
     pub character: CharacterId,
-    pub equipment: &'a [SupplyEquipment],
+    pub equipment: &'a [u32],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,8 +25,8 @@ impl SupplyOption<'_> {
         });
         run.write_position(pos, Some(id));
         run.finish_promotion((pos, id), self.character);
-        for item in self.equipment {
-            run.add_equipment(crate::Equipment::new(item.instance_id, item.definition_id));
+        for &definition in self.equipment {
+            run.add_equipment(definition);
         }
     }
 }
@@ -159,16 +152,7 @@ mod tests {
             run.shop_experience(),
             run.health(),
         );
-        let items = [
-            SupplyEquipment {
-                instance_id: 7,
-                definition_id: 20,
-            },
-            SupplyEquipment {
-                instance_id: 8,
-                definition_id: 30,
-            },
-        ];
+        let items = [20, 30, 30];
         let offers = [0, 1, 2].map(|i| SupplyOption {
             character: run.catalog().character_id(1, i),
             equipment: if i == 1 { &items[1..] } else { &items[..1] },
@@ -187,11 +171,18 @@ mod tests {
         );
         assert_eq!(
             run.equipment(),
-            &[crate::Equipment {
-                instance_id: 8,
-                definition_id: 30,
-                location: EquipmentLocation::Bag
-            }]
+            &[
+                crate::Equipment {
+                    instance_id: 1,
+                    definition_id: 30,
+                    location: EquipmentLocation::Bag
+                },
+                crate::Equipment {
+                    instance_id: 2,
+                    definition_id: 30,
+                    location: EquipmentLocation::Bag
+                }
+            ]
         );
         assert_eq!(
             (
