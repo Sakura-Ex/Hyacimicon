@@ -11,6 +11,8 @@ pub struct UnitId(usize);
 pub struct Unit {
     pub character: CharacterId,
     pub stars: u8,
+    /// 从该角色定义取得的最高星级。
+    pub max_stars: u8,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -18,6 +20,7 @@ pub(crate) struct Units(Vec<Option<Unit>>);
 
 impl RunState {
     pub fn insert_unit(&mut self, unit: Unit) -> UnitId {
+        debug_assert!((1..=unit.max_stars).contains(&unit.stars));
         let id = UnitId(self.units.0.len());
         self.units.0.push(Some(unit));
         id
@@ -67,6 +70,7 @@ mod tests {
         let unit = Unit {
             character: CharacterId(5),
             stars: 1,
+            max_stars: 3,
         };
         let first = run.insert_unit(unit);
         let second = run.insert_unit(unit);

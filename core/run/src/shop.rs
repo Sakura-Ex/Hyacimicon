@@ -31,6 +31,7 @@ impl RunState {
         &mut self,
         index: usize,
         price: u32,
+        max_stars_for: impl FnOnce(CharacterId) -> u8,
         recipe: impl Fn(u32, u32) -> Option<u32>,
     ) -> Result<UnitId, PurchaseError> {
         let character = self.shop.offers[index].ok_or(PurchaseError::EmptyOffer)?;
@@ -38,8 +39,12 @@ impl RunState {
             .coins
             .checked_sub(price)
             .ok_or(PurchaseError::InsufficientCoins)?;
+        let max_stars = max_stars_for(character);
+        debug_assert!(max_stars >= 1);
         let empty = self.bench().iter().position(Option::is_none);
-        let (first, second) = {
+        let (first, second) = if max_stars == 1 {
+            (None, None)
+        } else {
             let mut copies = self.positioned_copies(character, 1);
             (copies.next(), copies.next())
         };
@@ -47,6 +52,7 @@ impl RunState {
             let bought = self.insert_unit(Unit {
                 character,
                 stars: 1,
+                max_stars,
             });
             self.set_position(Position::Bench(slot), Some(bought));
             self.coins = balance;
@@ -127,20 +133,25 @@ impl RunState {
 
     fn finish_promotion(
         &mut self,
-        promoted: (Position, UnitId),
+        mut promoted: (Position, UnitId),
         character: CharacterId,
         recipe: &impl Fn(u32, u32) -> Option<u32>,
     ) -> UnitId {
-        let (first, second) = {
-            let mut others = self
-                .positioned_copies(character, 2)
-                .filter(|&(_, id)| id != promoted.1);
-            (others.next(), others.next())
-        };
-        match (first, second) {
-            (Some(a), Some(b)) => self.merge_three([promoted, a, b], recipe).1,
-            _ => promoted.1,
+        loop {
+            let unit = self.unit(promoted.1);
+            if unit.stars >= unit.max_stars {
+                break;
+            }
+            let pair = {
+                let mut others = self
+                    .positioned_copies(character, unit.stars)
+                    .filter(|&(_, id)| id != promoted.1);
+                others.next().zip(others.next())
+            };
+            let Some((a, b)) = pair else { break };
+            promoted = self.merge_three([promoted, a, b], recipe);
         }
+        promoted.1
     }
 
     pub fn shop_level(&self) -> u8 {
@@ -170,6 +181,7 @@ mod tests {
         let held = Unit {
             character: CharacterId(2),
             stars: 1,
+            max_stars: 3,
         };
         let first = run.insert_unit(held);
         run.set_position(Position::Bench(0), Some(first));
@@ -179,7 +191,7 @@ mod tests {
         run.set_coins(2);
 
         assert_eq!(
-            run.buy_shop_offer(1, 3, |_, _| None),
+            run.buy_shop_offer(1, 3, |_| 3, |_, _| None),
             Err(PurchaseError::InsufficientCoins)
         );
         assert_eq!(run.coins(), 2);
@@ -187,20 +199,21 @@ mod tests {
         assert_eq!(run.bench(), &[Some(first), None]);
         assert_eq!(run.unit_slots(), &[Some(held)]);
 
-        let bought = run.buy_shop_offer(1, 2, |_, _| None).unwrap();
+        let bought = run.buy_shop_offer(1, 2, |_| 3, |_, _| None).unwrap();
         assert_eq!(
             run.unit(bought),
             &Unit {
                 character: card,
-                stars: 1
+                stars: 1,
+                max_stars: 3
             }
         );
         assert_eq!(
-            run.buy_shop_offer(1, 2, |_, _| None),
+            run.buy_shop_offer(1, 2, |_| 3, |_, _| None),
             Err(PurchaseError::EmptyOffer)
         );
         assert_eq!(
-            run.buy_shop_offer(0, 0, |_, _| None),
+            run.buy_shop_offer(0, 0, |_| 3, |_, _| None),
             Err(PurchaseError::BenchFull)
         );
         assert_eq!(run.coins(), 0);
@@ -212,7 +225,8 @@ mod tests {
                 Some(held),
                 Some(Unit {
                     character: card,
-                    stars: 1
+                    stars: 1,
+                    max_stars: 3
                 })
             ]
         );
@@ -239,12 +253,14 @@ mod tests {
         let survivor = run.insert_unit(Unit {
             character: target,
             stars: 1,
+            max_stars: 3,
         });
         run.set_position(Position::Field(0), Some(survivor));
         for slot in 0..2 {
             let filler = run.insert_unit(Unit {
                 character: CharacterId(4),
                 stars: 1,
+                max_stars: 3,
             });
             run.set_position(Position::Bench(slot), Some(filler));
         }
@@ -253,19 +269,20 @@ mod tests {
         }
         run.set_coins(3);
         assert_eq!(
-            run.buy_shop_offer(2, 2, |_, _| None),
+            run.buy_shop_offer(2, 2, |_| 3, |_, _| None),
             Err(PurchaseError::InsufficientCoins)
         );
         assert_eq!(run.coins(), 3);
         assert_eq!(run.offers(), &[Some(target); 3]);
         assert_eq!(run.unit(survivor).stars, 1);
         run.set_coins(4);
-        let promoted = run.buy_shop_offer(2, 2, |_, _| None).unwrap();
+        let promoted = run.buy_shop_offer(2, 2, |_| 3, |_, _| None).unwrap();
         assert_eq!(
             run.unit(promoted),
             &Unit {
                 character: target,
-                stars: 2
+                stars: 2,
+                max_stars: 3
             }
         );
         assert_eq!(run.field(), &[Some(promoted)]);
@@ -282,12 +299,14 @@ mod tests {
         let copy = Unit {
             character,
             stars: 1,
+            max_stars: 3,
         };
         let bench = run.insert_unit(copy);
         let field = run.insert_unit(copy);
         let filler = run.insert_unit(Unit {
             character,
             stars: 2,
+            max_stars: 3,
         });
         run.set_position(Position::Field(0), Some(field));
         run.set_position(Position::Bench(0), Some(bench));
@@ -311,7 +330,7 @@ mod tests {
         run.set_offer(2, Some(character));
         run.set_coins(3);
         let keep = run
-            .buy_shop_offer(2, 3, |a, b| ((a, b) == (1, 2)).then_some(12))
+            .buy_shop_offer(2, 3, |_| 3, |a, b| ((a, b) == (1, 2)).then_some(12))
             .unwrap();
         assert_eq!(keep, field);
         assert_eq!(run.unit(keep).stars, 2);
@@ -360,6 +379,7 @@ mod tests {
         let unit = Unit {
             character,
             stars: 1,
+            max_stars: 3,
         };
         for full in [false, true] {
             let mut run = RunState::empty(crate::Layout {
@@ -376,13 +396,14 @@ mod tests {
                 let other = run.insert_unit(Unit {
                     character: CharacterId(9),
                     stars: 1,
+                    max_stars: 3,
                 });
                 run.set_position(Position::Bench(0), Some(other));
             }
             run.set_offer(0, Some(character));
             run.set_offer(1, Some(character));
             run.set_coins(1);
-            let keep = run.buy_shop_offer(1, 1, |_, _| None).unwrap();
+            let keep = run.buy_shop_offer(1, 1, |_| 3, |_, _| None).unwrap();
             assert_eq!(run.bench()[usize::from(full)], Some(keep));
             assert_eq!(run.unit(keep).stars, 2);
             assert_eq!(
@@ -410,6 +431,7 @@ mod tests {
             let double = Unit {
                 character,
                 stars: 2,
+                max_stars: 3,
             };
             let front = run.insert_unit(double);
             let back = run.insert_unit(double);
@@ -426,6 +448,7 @@ mod tests {
                 let id = run.insert_unit(Unit {
                     character,
                     stars: 1,
+                    max_stars: 3,
                 });
                 run.set_position(Position::Bench(slot), Some(id));
                 if slot == singles - 1 {
@@ -441,7 +464,7 @@ mod tests {
             }
             run.set_coins(5);
             let result = run
-                .buy_shop_offer(2, 1, |a, b| ((a, b) == (10, 20)).then_some(30))
+                .buy_shop_offer(2, 1, |_| 3, |a, b| ((a, b) == (10, 20)).then_some(30))
                 .unwrap();
             assert_eq!(result, front);
             assert_eq!(run.unit(result).stars, 3);
@@ -472,5 +495,48 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn character_data_controls_the_last_promotion() {
+        for cap in [3, 4] {
+            let character = CharacterId(21);
+            let mut run = RunState::empty(crate::Layout {
+                offers: 1,
+                field: 6,
+                bench: 1,
+                crystal_kinds: 0,
+            });
+            for (slot, stars) in [3, 3, 2, 2, 1, 1].into_iter().enumerate() {
+                let id = run.insert_unit(Unit {
+                    character,
+                    stars,
+                    max_stars: cap,
+                });
+                run.set_position(Position::Field(slot), Some(id));
+            }
+            run.set_offer(0, Some(character));
+            let id = run
+                .buy_shop_offer(
+                    0,
+                    0,
+                    |offered| {
+                        assert_eq!(offered, character);
+                        cap
+                    },
+                    |_, _| None,
+                )
+                .unwrap();
+            assert_eq!((run.unit(id).stars, run.unit(id).max_stars), (cap, cap));
+            assert_eq!(run.units().count(), if cap == 4 { 1 } else { 3 });
+        }
+    }
+
+    #[test]
+    fn purchase_copies_the_provided_cap_into_a_new_instance() {
+        let mut run = crate::tests::state();
+        run.set_offer(1, Some(CharacterId(55)));
+        let id = run.buy_shop_offer(1, 0, |_| 4, |_, _| None).unwrap();
+        assert_eq!((run.unit(id).stars, run.unit(id).max_stars), (1, 4));
     }
 }

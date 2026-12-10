@@ -4,7 +4,7 @@
 //! use run_core::{CharacterId, Layout, Position, RunState, Unit};
 //!
 //! let mut run = RunState::empty(Layout { offers: 3, field: 1, bench: 2, crystal_kinds: 2 });
-//! let id = run.insert_unit(Unit { character: CharacterId(42), stars: 1 });
+//! let id = run.insert_unit(Unit { character: CharacterId(42), stars: 1, max_stars: 3 });
 //! run.set_position(Position::Bench(0), Some(id));
 //! run.swap_positions(Position::Bench(0), Position::Field(0));
 //! assert_eq!(run.field(), &[Some(id)]);

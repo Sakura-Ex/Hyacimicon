@@ -38,6 +38,7 @@ fn swapping_positions_preserves_instances_and_equipment() {
     let unit = Unit {
         character: CharacterId(42),
         stars: 1,
+        max_stars: 3,
     };
     let first = run.insert_unit(unit);
     let second = run.insert_unit(Unit { stars: 2, ..unit });
