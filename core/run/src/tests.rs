@@ -179,8 +179,17 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
 
 #[test]
 fn pool_conserves_stock_through_refresh_promotion_and_sale() {
-    let pool = CardPool::new(crate::tests::catalog([1, 0, 0, 0, 0], 3));
-    let id = pool.character_id(1, 0);
+    let mut catalog = CharacterCatalog::new([
+        vec![CharacterSpec { max_stars: 3 }],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+    ]);
+    let faction = catalog.define_trait(TraitKind::Faction, [1]);
+    let id = catalog.character_id(1, 0);
+    catalog.set_innate_traits(id, [faction]);
+    let pool = CardPool::new(catalog.into());
     let mut run = RunState::with_card_pool(
         Layout {
             offers: 2,
@@ -228,10 +237,26 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     run.refresh_shop(|_| unreachable!("all copies excluded"));
     assert_eq!(run.offers(), &[None, None]);
     verify(&run);
+    assert_eq!(run.field()[0], Some(upgraded));
+    assert_eq!(
+        run.trait_status(faction),
+        TraitStatus {
+            members: 1,
+            active_threshold: 1
+        }
+    );
     assert_eq!(run.sell_unit(upgraded), 9);
+    assert_eq!(
+        run.trait_status(faction),
+        TraitStatus {
+            members: 0,
+            active_threshold: 0
+        }
+    );
     assert_eq!(run.card_pool().unwrap().remaining(id), 30);
     verify(&run);
     run.refresh_shop(|_| 0);
+    assert_eq!(run.offers(), &[Some(id), Some(id)]);
     assert_eq!(run.card_pool().unwrap().remaining(id), 28);
     verify(&run);
 }
