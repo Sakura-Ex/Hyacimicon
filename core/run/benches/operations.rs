@@ -63,20 +63,26 @@ fn buy(f: &mut Fixture) -> UnitId {
         .unwrap()
 }
 
+fn below(rng: &mut u64) -> impl FnMut(usize) -> usize + '_ {
+    |bound| {
+        *rng ^= *rng << 13;
+        *rng ^= *rng >> 7;
+        *rng ^= *rng << 17;
+        ((u128::from(*rng) * bound as u128) >> 64) as usize
+    }
+}
+
 fn refresh(f: &mut Fixture) {
-    f.run
-        .buy_shop_refresh(|bound| {
-            f.rng ^= f.rng << 13;
-            f.rng ^= f.rng >> 7;
-            f.rng ^= f.rng << 17;
-            ((u128::from(f.rng) * bound as u128) >> 64) as usize
-        })
-        .unwrap();
+    f.run.buy_shop_refresh(below(&mut f.rng)).unwrap();
 }
 
 fn settle(f: &mut Fixture, outcome: NodeOutcome) {
     let opening = f.run.coins();
-    black_box(f.route.finish_node(&mut f.run, opening, outcome).unwrap());
+    black_box(
+        f.route
+            .finish_node(&mut f.run, opening, outcome, below(&mut f.rng))
+            .unwrap(),
+    );
 }
 
 // 一个样本计时整批操作，克隆、输入准备、析构均在计时区间外。
@@ -165,7 +171,10 @@ fn main() {
     let mut battle = base.clone();
     settle(&mut battle, NodeOutcome::RewardClaimed);
     settle(&mut battle, NodeOutcome::RewardClaimed);
-    battle.route.complete_investment().unwrap();
+    battle
+        .route
+        .complete_investment(&mut battle.run, below(&mut battle.rng))
+        .unwrap();
     for (name, xp) in [("settle_battle", 0), ("settle_level_up", 50)] {
         battle.run.set_shop_progress(7, xp);
         let mut check = battle.clone();
@@ -193,7 +202,9 @@ fn main() {
         for _ in 0..8 {
             match f.route.stage() {
                 RouteStage::InvestmentChoice => {
-                    f.route.complete_investment().unwrap();
+                    f.route
+                        .complete_investment(&mut f.run, below(&mut f.rng))
+                        .unwrap();
                 }
                 RouteStage::SupplyChoice => {
                     let equipment = [run_core::SupplyEquipment {
@@ -205,7 +216,7 @@ fn main() {
                         equipment: &equipment,
                     };
                     f.route
-                        .take_supply(&mut f.run, &[supply; 3], 0, |_, _| None)
+                        .take_supply(&mut f.run, &[supply; 3], 0, |_, _| None, below(&mut f.rng))
                         .unwrap();
                 }
                 _ => {}

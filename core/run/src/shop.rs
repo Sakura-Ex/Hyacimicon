@@ -269,7 +269,9 @@ impl RunState {
             self.shop.locked = false;
             return;
         }
-        self.refresh_shop(below);
+        if self.pool.is_some() {
+            self.refresh_shop(below);
+        }
     }
 
     /// 以普通手动刷新价格重新发牌。局面需要关联牌库。

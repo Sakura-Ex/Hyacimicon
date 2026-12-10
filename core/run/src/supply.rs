@@ -83,7 +83,7 @@ mod tests {
         assert_eq!(run.card_pool().unwrap().remaining(character), 0);
         let mut route = RouteProgress::default();
         assert_eq!(
-            route.finish_node(&mut run, 0, NodeOutcome::RewardClaimed),
+            route.finish_node(&mut run, 0, NodeOutcome::RewardClaimed, |_| 0),
             Err(crate::route::FinishNodeError::OverflowOccupied)
         );
         run.sell_unit(owned);
@@ -137,10 +137,10 @@ mod tests {
         let mut route = RouteProgress::default();
         for _ in 0..2 {
             route
-                .finish_node(&mut run, 0, NodeOutcome::RewardClaimed)
+                .finish_node(&mut run, 0, NodeOutcome::RewardClaimed, |_| 0)
                 .unwrap();
         }
-        route.complete_investment().unwrap();
+        route.complete_investment(&mut run, |_| 0).unwrap();
         for _ in 0..2 {
             let opening = run.coins();
             route
@@ -151,6 +151,7 @@ mod tests {
                         result: NodeResult::Win,
                         progress_percent: 100.0,
                     },
+                    |_| 0,
                 )
                 .unwrap();
         }
@@ -180,11 +181,11 @@ mod tests {
             equipment: if i == 1 { &items[1..] } else { &items[..1] },
         });
         assert_eq!(
-            route.take_supply(&mut run, &offers, 3, |_, _| None),
+            route.take_supply(&mut run, &offers, 3, |_, _| None, |_| 0),
             Err(TakeSupplyError::InvalidChoice)
         );
         let next = route
-            .take_supply(&mut run, &offers, 1, |_, _| None)
+            .take_supply(&mut run, &offers, 1, |_, _| None, |_| 0)
             .unwrap();
         assert_eq!(next, RouteChange::Entered(ROUTE[5]));
         assert_eq!(route.entered_nodes(), 5);

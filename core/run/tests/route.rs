@@ -34,6 +34,15 @@ fn advances_through_all_positions_with_mandatory_choices() {
     ];
 
     let mut route = RouteProgress::default();
+    let mut run = run_core::RunState::empty(
+        run_core::Layout {
+            field: 0,
+            bench: 0,
+            offers: 0,
+            crystal_kinds: 0,
+        },
+        run_core::CharacterCatalog::new(Default::default()).into(),
+    );
     for (id, stage, count) in expected {
         assert_eq!(
             (route.current().id, route.stage(), route.entered_nodes()),
@@ -41,7 +50,7 @@ fn advances_through_all_positions_with_mandatory_choices() {
         );
         match stage {
             NodeEntered => {
-                let change = route.complete_node().unwrap();
+                let change = route.complete_node(&mut run, |_| 0).unwrap();
                 if id == "3-7" {
                     assert_eq!(change, RouteChange::Finished);
                 }
@@ -49,13 +58,13 @@ fn advances_through_all_positions_with_mandatory_choices() {
             InvestmentChoice => {
                 assert_eq!(route.current().kind, NodeKind::Battle);
                 assert_eq!(
-                    route.complete_investment(),
+                    route.complete_investment(&mut run, |_| 0),
                     Ok(RouteChange::Entered(route.current()))
                 );
             }
             SupplyChoice => {
                 assert_eq!(route.current().kind, NodeKind::Supply);
-                let next = route.complete_supply().unwrap();
+                let next = route.complete_supply(&mut run, |_| 0).unwrap();
                 assert_eq!(next, RouteChange::Entered(route.current()));
             }
             Finished => unreachable!("finished is checked after the final node"),
@@ -64,7 +73,7 @@ fn advances_through_all_positions_with_mandatory_choices() {
     assert_eq!(route.stage(), Finished);
     assert_eq!(route.entered_nodes(), 20);
     assert_eq!(
-        route.complete_node(),
+        route.complete_node(&mut run, |_| 0),
         Err(WrongRouteStage {
             expected: NodeEntered,
             actual: Finished
@@ -75,8 +84,17 @@ fn advances_through_all_positions_with_mandatory_choices() {
 #[test]
 fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
     let mut route = RouteProgress::default();
-    route.complete_node().unwrap();
-    let choice = route.complete_node().unwrap();
+    let mut run = run_core::RunState::empty(
+        run_core::Layout {
+            field: 0,
+            bench: 0,
+            offers: 0,
+            crystal_kinds: 0,
+        },
+        run_core::CharacterCatalog::new(Default::default()).into(),
+    );
+    route.complete_node(&mut run, |_| 0).unwrap();
+    let choice = route.complete_node(&mut run, |_| 0).unwrap();
     assert_eq!(
         choice,
         RouteChange::ChoiceRequired {
@@ -86,7 +104,7 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
     );
     let before = route.clone();
     assert_eq!(
-        route.complete_node(),
+        route.complete_node(&mut run, |_| 0),
         Err(WrongRouteStage {
             expected: RouteStage::NodeEntered,
             actual: RouteStage::InvestmentChoice
@@ -94,9 +112,9 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
     );
     assert_eq!(route, before);
 
-    route.complete_investment().unwrap();
-    route.complete_node().unwrap();
-    let choice = route.complete_node().unwrap();
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    route.complete_node(&mut run, |_| 0).unwrap();
+    let choice = route.complete_node(&mut run, |_| 0).unwrap();
     assert_eq!(
         choice,
         RouteChange::ChoiceRequired {
@@ -106,7 +124,7 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
     );
     let before = route.clone();
     assert_eq!(
-        route.complete_node(),
+        route.complete_node(&mut run, |_| 0),
         Err(WrongRouteStage {
             expected: RouteStage::NodeEntered,
             actual: RouteStage::SupplyChoice

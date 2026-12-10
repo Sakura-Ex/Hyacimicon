@@ -161,6 +161,7 @@ impl RouteProgress {
         run: &mut RunState,
         opening_coins: u32,
         outcome: NodeOutcome,
+        below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_stage(RouteStage::NodeEntered)
             .map_err(FinishNodeError::WrongStage)?;
@@ -202,7 +203,7 @@ impl RouteProgress {
             self.stage = RouteStage::Finished;
             RouteChange::Finished
         } else {
-            self.advance()
+            self.advance(run, below)
         };
         Ok((settlement, next))
     }
@@ -213,9 +214,13 @@ impl RouteProgress {
     }
 
     /// Called after the selected strategy is applied. The result signals node entry.
-    pub fn complete_investment(&mut self) -> Result<RouteChange, WrongRouteStage> {
+    pub fn complete_investment(
+        &mut self,
+        run: &mut RunState,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::InvestmentChoice)?;
-        Ok(self.enter())
+        Ok(self.enter(run, below))
     }
 
     /// 选择可见候选中的一组，发放后直接进入下一位置。
@@ -225,25 +230,34 @@ impl RouteProgress {
         options: &[crate::SupplyOption<'_>],
         choice: usize,
         recipe: impl Fn(u32, u32) -> Option<u32>,
+        below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, crate::TakeSupplyError> {
         use crate::TakeSupplyError;
         self.require_stage(RouteStage::SupplyChoice)
             .map_err(TakeSupplyError::WrongStage)?;
         let option = options.get(choice).ok_or(TakeSupplyError::InvalidChoice)?;
         option.grant(run, &recipe);
-        Ok(self.advance())
+        Ok(self.advance(run, below))
     }
 
     /// Called after one supply option has been granted.
-    pub fn complete_supply(&mut self) -> Result<RouteChange, WrongRouteStage> {
+    pub fn complete_supply(
+        &mut self,
+        run: &mut RunState,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::SupplyChoice)?;
-        Ok(self.advance())
+        Ok(self.advance(run, below))
     }
 
     /// Called after the currently entered node has settled.
-    pub fn complete_node(&mut self) -> Result<RouteChange, WrongRouteStage> {
+    pub fn complete_node(
+        &mut self,
+        run: &mut RunState,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::NodeEntered)?;
-        Ok(self.advance())
+        Ok(self.advance(run, below))
     }
 
     fn require_stage(&self, expected: RouteStage) -> Result<(), WrongRouteStage> {
@@ -256,7 +270,7 @@ impl RouteProgress {
         })
     }
 
-    fn advance(&mut self) -> RouteChange {
+    fn advance(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
         if self.index + 1 == ROUTE.len() {
             self.stage = RouteStage::Finished;
             return RouteChange::Finished;
@@ -273,7 +287,7 @@ impl RouteProgress {
                 investment_before_entry: true,
                 ..
             } => RouteStage::InvestmentChoice,
-            _ => return self.enter(),
+            _ => return self.enter(run, below),
         };
         RouteChange::ChoiceRequired {
             node,
@@ -281,9 +295,10 @@ impl RouteProgress {
         }
     }
 
-    fn enter(&mut self) -> RouteChange {
+    fn enter(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
         self.stage = RouteStage::NodeEntered;
         self.entered_nodes += 1;
+        run.auto_refresh_shop(below);
         RouteChange::Entered(self.current())
     }
 }
@@ -291,6 +306,96 @@ impl RouteProgress {
 #[cfg(test)]
 mod settlement_tests {
     use super::*;
+
+    #[test]
+    fn shop_draws_once_on_entry_after_investment_or_supply() {
+        use crate::{CardPool, Layout, SupplyOption};
+        for locked in [false, true] {
+            let pool = CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
+            let first = pool.character_id(1, 0);
+            let last = pool.character_id(1, 1);
+            let mut run = RunState::with_card_pool(
+                Layout {
+                    field: 1,
+                    bench: 1,
+                    offers: 1,
+                    crystal_kinds: 0,
+                },
+                pool,
+            );
+            run.set_health(crate::Health {
+                current: 100,
+                maximum: 100,
+            });
+            let mut route = RouteProgress::default();
+            let mut draws = 0;
+            route
+                .finish_node(&mut run, 0, NodeOutcome::RewardClaimed, |_| {
+                    draws += 1;
+                    0
+                })
+                .unwrap();
+            assert_eq!((route.current().id, draws), ("1-2", 2));
+            route
+                .finish_node(&mut run, 0, NodeOutcome::RewardClaimed, |_| {
+                    panic!("investment pending")
+                })
+                .unwrap();
+            route
+                .complete_investment(&mut run, |_| {
+                    draws += 1;
+                    0
+                })
+                .unwrap();
+            assert_eq!((route.current().id, draws), ("1-3", 4));
+            let win = NodeOutcome::Combat {
+                result: NodeResult::Win,
+                progress_percent: 100.0,
+            };
+            route
+                .finish_node(&mut run, 0, win, |_| {
+                    draws += 1;
+                    0
+                })
+                .unwrap();
+            assert_eq!((route.current().id, draws), ("1-4", 6));
+            run.set_shop_locked(locked);
+            route
+                .finish_node(&mut run, 0, win, |_| panic!("supply pending"))
+                .unwrap();
+            assert_eq!((route.current().id, run.shop_locked()), ("1-5", locked));
+            assert_eq!(run.offers(), &[Some(first)]);
+            let coins = run.coins();
+            let option = SupplyOption {
+                character: first,
+                equipment: &[],
+            };
+            route
+                .take_supply(
+                    &mut run,
+                    &[option],
+                    0,
+                    |_, _| None,
+                    |n| {
+                        draws += 1;
+                        n - 1
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                (route.current().id, run.coins(), run.shop_locked()),
+                ("1-6", coins, false)
+            );
+            let (expected_draws, offer, last_stock) = if locked {
+                (6, first, 30)
+            } else {
+                (8, last, 29)
+            };
+            assert_eq!(draws, expected_draws);
+            assert_eq!(run.offers(), &[Some(offer)]);
+            assert_eq!(run.card_pool().unwrap().remaining(last), last_stock);
+        }
+    }
 
     #[test]
     fn combat_writes_hp_and_ends_the_route_at_zero() {
@@ -301,9 +406,9 @@ mod settlement_tests {
                 maximum: 100,
             });
             let mut route = RouteProgress::default();
-            route.complete_node().unwrap();
-            route.complete_node().unwrap();
-            route.complete_investment().unwrap();
+            route.complete_node(&mut run, |_| 0).unwrap();
+            route.complete_node(&mut run, |_| 0).unwrap();
+            route.complete_investment(&mut run, |_| 0).unwrap();
             let (_, change) = route
                 .finish_node(
                     &mut run,
@@ -316,6 +421,7 @@ mod settlement_tests {
                         },
                         progress_percent: progress,
                     },
+                    |_| 0,
                 )
                 .unwrap();
             assert_eq!(run.health().current, after);
@@ -380,7 +486,7 @@ mod settlement_tests {
             );
             if node.kind == NodeKind::Supply {
                 assert_eq!(route.stage(), RouteStage::SupplyChoice);
-                route.complete_supply().unwrap();
+                route.complete_supply(&mut run, |_| 0).unwrap();
                 assert_eq!(
                     (
                         run.coins(),
@@ -394,7 +500,7 @@ mod settlement_tests {
             }
             if node.investment_before_entry {
                 assert_eq!(route.stage(), RouteStage::InvestmentChoice);
-                route.complete_investment().unwrap();
+                route.complete_investment(&mut run, |_| 0).unwrap();
             }
             let opening = run.coins();
             let original_route = route.clone();
@@ -402,7 +508,7 @@ mod settlement_tests {
                 NodeKind::Reward if node.id == "1-8" => NodeOutcome::TeaBreakClaimed,
                 NodeKind::Reward => {
                     assert_eq!(
-                        route.finish_node(&mut run, opening, NodeOutcome::TeaBreakClaimed),
+                        route.finish_node(&mut run, opening, NodeOutcome::TeaBreakClaimed, |_| 0),
                         Err(FinishNodeError::InvalidOutcome)
                     );
                     NodeOutcome::RewardClaimed
@@ -421,7 +527,7 @@ mod settlement_tests {
                 NodeOutcome::RewardClaimed
             };
             assert_eq!(
-                route.finish_node(&mut run, opening, wrong),
+                route.finish_node(&mut run, opening, wrong, |_| 0),
                 Err(FinishNodeError::InvalidOutcome)
             );
             assert_eq!(route, original_route);
@@ -435,7 +541,9 @@ mod settlement_tests {
                 before
             );
             run.set_coins(0);
-            let (paid, _) = route.finish_node(&mut run, opening, outcome).unwrap();
+            let (paid, _) = route
+                .finish_node(&mut run, opening, outcome, |_| 0)
+                .unwrap();
             assert_eq!(paid.gold.interest, (before.0 / 10).min(5));
             assert_eq!(paid.shop_xp, if node.id == "1-8" { 0 } else { 2 });
             assert_eq!(run.coins(), paid.gold.total());
