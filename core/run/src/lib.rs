@@ -17,7 +17,7 @@ pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, Characte
 use std::sync::Arc;
 mod board;
 mod economy;
-pub use economy::NodeGold;
+pub use economy::{NodeGold, NodeResult, StreakBonuses};
 mod items;
 mod pool;
 pub use pool::CardPool;
@@ -48,6 +48,8 @@ pub struct RunState {
     catalog: Arc<CharacterCatalog>,
     pool: Option<CardPool>,
     coins: u32,
+    win_streak: u32,
+    streak_bonuses: StreakBonuses,
     health: Health,
     units: unit::Units,
     shop: shop::Shop,
@@ -61,6 +63,8 @@ impl RunState {
             catalog,
             pool: None,
             coins: 0,
+            win_streak: 0,
+            streak_bonuses: StreakBonuses::default(),
             health: Health::default(),
             units: unit::Units::default(),
             shop: shop::Shop::empty(layout.offers),

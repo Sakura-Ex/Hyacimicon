@@ -97,8 +97,10 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 基础价和经验量按 2026-12-10 玩家说明，升级门槛采用上述商店规则快照，适用游戏版本待补。
 
-### 节点基础金币和利息
+### 节点金币与火热连胜
 
-`NodeGold::for_node(node, coins_at_battle_start)` 预览收益，`settle_node_gold(node, coins_at_battle_start)` 将同一笔收益加到当前金币，并返回基础奖励与利息的明细。在进入战斗时记录金币，正式完成节点时由调用方结算一次；可反复调用预览。节点取自标准博弈路线，例如 `route.current()`。
+`run.preview_node_gold(node, coins_at_battle_start, result)` 预览收益，`run.settle_node_gold(node, coins_at_battle_start, result)` 将同一笔收益加到当前金币，并返回基础奖励、利息、连胜奖励和结算后的连胜数。在进入战斗时记录金币，正式完成节点时由调用方结算一次；可反复调用预览。节点取自标准博弈路线，例如 `route.current()`。
 
-4.7 标准博弈中，`1-1` 基础奖励 3 金币，`1-2` 为 4，其余正式节点为 5。每 10 个开战前金币产生 1 利息，上限 5。三个补给位（`1-5`、`2-3`、`3-3`）的基础收入和利息均为 0。依据为 2026-12-10 玩家确认、[4.7 晶矿与节点奖励表](https://github.com/Sakura-Ex/Hyacimicon-data/blob/130d4c6f5c722440cf9bd061d307d8a134fe13eb/currency-wars-crystal-rewards.md)和[较早的结算记录](../../game-data/match.md)。入场收益、连胜奖励和经验分别计算。
+4.7 标准博弈中，`1-1` 基础奖励 3 金币，`1-2` 为 4，其余正式节点为 5。每 10 个开战前金币产生 1 利息，上限 5。三个补给位（`1-5`、`2-3`、`3-3`）的基础收入和利息均为 0。依据为 2026-12-10 玩家确认、[4.7 晶矿与节点奖励表](https://github.com/Sakura-Ex/Hyacimicon-data/blob/130d4c6f5c722440cf9bd061d307d8a134fe13eb/currency-wars-crystal-rewards.md)和[较早的结算记录](../../game-data/match.md)。入场收益与经验分别计算。
+
+普通战斗、遭遇和首领胜利加一连胜，失败清零。奖励节点保持连胜并按原连胜领奖；补给位保持连胜且金币收入为零。以结算后的连胜数确定金币：0 连胜得 0，1 连胜得 1，2～4 连胜得 2，5 连胜起得 3。已解锁「理赔业务」时 0 连胜得 1，「神奇动物」使 6 连胜起得 4。通过 `set_streak_bonuses` 传入已确认的解锁状态，默认两项均关闭。档位依据为资料快照 `a2fa24d` 的[金币、经验与掉落](../../game-data/match.md#金币经验与掉落)。
