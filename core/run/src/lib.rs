@@ -17,7 +17,7 @@ pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, Characte
 use std::sync::Arc;
 mod board;
 mod economy;
-pub use economy::{NodeGold, NodeResult, StreakBonuses};
+pub use economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
 mod items;
 mod pool;
 pub use pool::CardPool;
