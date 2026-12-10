@@ -58,6 +58,18 @@ pub(crate) struct Items {
 }
 
 impl Items {
+    fn combine_pair(&mut self, keep: usize, consume: usize) -> bool {
+        let Some(product) = self.recipes.product(
+            self.equipment[keep].definition_id,
+            self.equipment[consume].definition_id,
+        ) else {
+            return false;
+        };
+        self.equipment[keep].definition_id = product;
+        self.equipment.remove(consume);
+        true
+    }
+
     pub(crate) fn return_to_bag(&mut self, owner: UnitId) -> bool {
         let mut slots = [None; EQUIPMENT_SLOTS];
         self.equipment.retain(|item| {
@@ -132,10 +144,27 @@ impl RunState {
         instance_id
     }
 
+    /// 用两件部品栏装备的实例 ID 合成，产物沿用第一件的 ID。
+    pub fn combine_in_bag(&mut self, first_id: u32, second_id: u32) -> bool {
+        if first_id == second_id {
+            return false;
+        }
+        let bag_index = |id| {
+            self.items
+                .equipment
+                .iter()
+                .position(|e| e.instance_id == id && e.location == EquipmentLocation::Bag)
+        };
+        let (Some(first), Some(second)) = (bag_index(first_id), bag_index(second_id)) else {
+            return false;
+        };
+        self.items.combine_pair(first, second)
+    }
+
     /// 将 equipment()[index] 的部品栏装备穿给本局有效角色。成功穿戴或合成返回 true。
     pub fn equip_from_bag(&mut self, index: usize, unit: UnitId) -> bool {
         debug_assert!(self.has_unit(unit));
-        let equipment = &mut self.items.equipment;
+        let equipment = &self.items.equipment;
         let incoming = equipment[index];
         if incoming.location != EquipmentLocation::Bag {
             return false;
@@ -150,20 +179,14 @@ impl RunState {
             }
         }
         for held in slots.iter().flatten().copied() {
-            if let Some(product) = self
-                .items
-                .recipes
-                .product(equipment[held].definition_id, incoming.definition_id)
-            {
-                equipment[held].definition_id = product;
-                equipment.remove(index);
+            if self.items.combine_pair(held, index) {
                 return true;
             }
         }
         let Some(slot) = slots.iter().position(Option::is_none) else {
             return false;
         };
-        equipment[index].location = EquipmentLocation::Equipped { unit, slot };
+        self.items.equipment[index].location = EquipmentLocation::Equipped { unit, slot };
         true
     }
 
@@ -242,6 +265,56 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::tests::place_equipment;
+    #[test]
+    fn bag_combination_keeps_first_selection_and_moves_only_consumed_material() {
+        for reverse in [false, true] {
+            let mut run =
+                crate::tests::state().with_equipment_recipes(EquipmentRecipes::new([(2, 3, 20)]));
+            let a = run.add_equipment(2);
+            let middle = run.add_equipment(7);
+            let b = run.add_equipment(3);
+            let (first, second) = if reverse { (b, a) } else { (a, b) };
+            assert!(run.combine_in_bag(first, second));
+            let result: Vec<_> = run
+                .equipment()
+                .iter()
+                .map(|item| (item.instance_id, item.definition_id))
+                .collect();
+            let expected = if reverse {
+                [(middle, 7), (first, 20)]
+            } else {
+                [(first, 20), (middle, 7)]
+            };
+            assert_eq!(result, expected);
+            assert!(
+                run.equipment()
+                    .iter()
+                    .all(|item| item.location == EquipmentLocation::Bag)
+            );
+            assert!(!run.combine_in_bag(first, second));
+        }
+    }
+
+    #[test]
+    fn bag_combination_requires_two_distinct_bag_instances_and_a_recipe() {
+        let mut run =
+            crate::tests::state().with_equipment_recipes(EquipmentRecipes::new([(2, 2, 20)]));
+        let unit = run.insert_unit(crate::Unit {
+            character: crate::tests::character(0),
+            stars: 1,
+        });
+        let worn = place_equipment(&mut run, 2, EquipmentLocation::Equipped { unit, slot: 0 });
+        let a = run.add_equipment(2);
+        let b = run.add_equipment(2);
+        let other = run.add_equipment(3);
+        let before = run.equipment().to_vec();
+        for (first, second) in [(a, a), (a, other), (a, worn), (worn, a)] {
+            assert!(!run.combine_in_bag(first, second));
+            assert_eq!(run.equipment(), before);
+        }
+        assert!(run.combine_in_bag(a, b));
+    }
+
     #[test]
     fn crystal_wrench_returns_all_target_slots_in_order() {
         use crate::{CrystalQuality, CrystalReward, Position, Unit};
