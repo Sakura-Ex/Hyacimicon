@@ -58,6 +58,12 @@ pub(crate) struct Items {
 }
 
 impl Items {
+    fn bag_index(&self, instance_id: u32) -> Option<usize> {
+        self.equipment.iter().position(|item| {
+            item.instance_id == instance_id && item.location == EquipmentLocation::Bag
+        })
+    }
+
     fn combine_pair(&mut self, keep: usize, consume: usize) -> bool {
         let Some(product) = self.recipes.product(
             self.equipment[keep].definition_id,
@@ -149,29 +155,24 @@ impl RunState {
         if first_id == second_id {
             return false;
         }
-        let bag_index = |id| {
-            self.items
-                .equipment
-                .iter()
-                .position(|e| e.instance_id == id && e.location == EquipmentLocation::Bag)
-        };
-        let (Some(first), Some(second)) = (bag_index(first_id), bag_index(second_id)) else {
+        let (Some(first), Some(second)) = (
+            self.items.bag_index(first_id),
+            self.items.bag_index(second_id),
+        ) else {
             return false;
         };
         self.items.combine_pair(first, second)
     }
 
-    /// 将 equipment()[index] 的部品栏装备穿给本局有效角色。成功穿戴或合成返回 true。
-    pub fn equip_from_bag(&mut self, index: usize, unit: UnitId) -> bool {
+    /// 按实例 ID 将部品栏装备穿给本局有效角色。成功穿戴或合成返回 true。
+    pub fn equip_from_bag(&mut self, instance_id: u32, unit: UnitId) -> bool {
         debug_assert!(self.has_unit(unit));
-        let equipment = &self.items.equipment;
-        let incoming = equipment[index];
-        if incoming.location != EquipmentLocation::Bag {
+        let Some(index) = self.items.bag_index(instance_id) else {
             return false;
-        }
+        };
 
         let mut slots = [None; EQUIPMENT_SLOTS];
-        for (held, item) in equipment.iter().enumerate() {
+        for (held, item) in self.items.equipment.iter().enumerate() {
             if let EquipmentLocation::Equipped { unit: owner, slot } = item.location
                 && owner == unit
             {
@@ -374,15 +375,15 @@ mod tests {
             stars: 1,
         });
         let equipped = |slot| EquipmentLocation::Equipped { unit, slot };
-        run.add_equipment(9);
+        let matching = run.add_equipment(9);
         place_equipment(&mut run, 3, equipped(2));
         place_equipment(&mut run, 1, equipped(0));
         place_equipment(&mut run, 2, equipped(1));
-        run.add_equipment(77);
+        let unmatched = run.add_equipment(77);
         let before = run.equipment().to_vec();
-        assert!(!run.equip_from_bag(4, unit));
+        assert!(!run.equip_from_bag(unmatched, unit));
         assert_eq!(run.equipment(), before);
-        assert!(run.equip_from_bag(0, unit));
+        assert!(run.equip_from_bag(matching, unit));
         assert_eq!(
             run.equipment(),
             &[
@@ -418,11 +419,12 @@ mod tests {
             },
         );
         place_equipment(&mut run, 1, EquipmentLocation::Equipped { unit, slot: 2 });
-        run.add_equipment(2);
+        let material = run.add_equipment(2);
         let third = run.add_equipment(3);
-        assert!(run.equip_from_bag(2, unit));
+        assert!(run.equip_from_bag(material, unit));
         assert_eq!(run.equipment()[1].definition_id, 12);
-        assert!(run.equip_from_bag(2, unit));
+        assert!(!run.equip_from_bag(material, unit));
+        assert!(run.equip_from_bag(third, unit));
         assert_eq!(
             run.equipment()[2],
             Equipment {
@@ -431,7 +433,7 @@ mod tests {
                 location: EquipmentLocation::Equipped { unit, slot: 0 }
             }
         );
-        assert!(!run.equip_from_bag(2, other));
+        assert!(!run.equip_from_bag(third, other));
     }
 
     #[test]
