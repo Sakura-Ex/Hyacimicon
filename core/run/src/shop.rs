@@ -1,5 +1,20 @@
 use crate::{CharacterId, Position, RunState, Unit, UnitId};
 
+/// 按商店等级排列，每行从一费到五费，单位为百分比。
+const COST_ODDS: [[u8; 5]; 11] = [
+    [100, 0, 0, 0, 0],
+    [100, 0, 0, 0, 0],
+    [100, 0, 0, 0, 0],
+    [65, 25, 10, 0, 0],
+    [45, 33, 20, 2, 0],
+    [30, 40, 25, 5, 0],
+    [19, 30, 40, 10, 1],
+    [18, 25, 32, 22, 3],
+    [15, 20, 25, 30, 10],
+    [5, 10, 20, 40, 25],
+    [3, 7, 15, 45, 30],
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PurchaseError {
     EmptyOffer,
@@ -17,7 +32,7 @@ pub(crate) struct Shop {
 impl Shop {
     pub(crate) fn empty(size: usize) -> Self {
         Self {
-            level: 0,
+            level: 1,
             experience: 0,
             offers: vec![None; size].into(),
         }
@@ -161,9 +176,47 @@ impl RunState {
         self.shop.experience
     }
     pub fn set_shop_progress(&mut self, level: u8, experience: u32) {
+        assert!((1..=11).contains(&level), "shop level must be in 1..=11");
         self.shop.level = level;
         self.shop.experience = experience;
     }
+    /// 当前等级的一至五费百分比。
+    pub fn shop_cost_odds(&self) -> &[u8; 5] {
+        &COST_ODDS[usize::from(self.shop.level - 1)]
+    }
+
+    /// 根据 0..100 的均匀抽样返回费用 1..=5，可独立用于仅模拟费用的场景。
+    pub fn roll_shop_cost(&self, roll: u8) -> u8 {
+        debug_assert!(roll < 100);
+        let mut end = 0;
+        for (i, &weight) in self.shop_cost_odds().iter().enumerate() {
+            end += weight;
+            if roll < end {
+                return i as u8 + 1;
+            }
+        }
+        unreachable!("shop cost probabilities total 100")
+    }
+
+    /// available 是本次刷新开始时可抽的一至五费牌，列表中的每个元素代表一张。
+    /// below(n) 提供 0..n 的均匀随机数。已抽出的牌从输入列表移除。
+    pub fn refresh_shop(
+        &mut self,
+        available: &mut [Vec<CharacterId>; 5],
+        mut below: impl FnMut(usize) -> usize,
+    ) {
+        for slot in 0..self.shop.offers.len() {
+            let cost = self.roll_shop_cost(below(100) as u8);
+            let cards = &mut available[usize::from(cost - 1)];
+            self.shop.offers[slot] = if cards.is_empty() {
+                None
+            } else {
+                let index = below(cards.len());
+                Some(cards.swap_remove(index))
+            };
+        }
+    }
+
     pub fn offers(&self) -> &[Option<CharacterId>] {
         &self.shop.offers
     }
@@ -175,6 +228,80 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_level_allocates_exactly_its_percentages() {
+        let mut run = crate::tests::state();
+        assert_eq!(run.shop_level(), 1);
+        for level in 1..=11 {
+            run.set_shop_progress(level, 0);
+            let mut counts = [0; 5];
+            for roll in 0..100 {
+                counts[usize::from(run.roll_shop_cost(roll) - 1)] += 1;
+            }
+            assert_eq!(&counts, run.shop_cost_odds());
+        }
+        run.set_shop_progress(7, 0);
+        assert_eq!(
+            [0, 18, 19, 48, 49, 88, 89, 98, 99].map(|r| run.roll_shop_cost(r)),
+            [1, 1, 2, 2, 3, 3, 4, 4, 5]
+        );
+    }
+
+    #[test]
+    fn refresh_draws_cost_then_one_remaining_copy() {
+        let mut run = RunState::empty(crate::Layout {
+            offers: 7,
+            field: 0,
+            bench: 0,
+            crystal_kinds: 0,
+        });
+        run.set_shop_progress(10, 0);
+        let id = CharacterId;
+        let mut cards = [
+            vec![id(10), id(11), id(10)],
+            vec![id(20)],
+            vec![id(30)],
+            vec![id(40)],
+            vec![id(50)],
+        ];
+        let mut draws = [
+            (100, 0),
+            (3, 1),
+            (100, 5),
+            (1, 0),
+            (100, 15),
+            (1, 0),
+            (100, 35),
+            (1, 0),
+            (100, 75),
+            (1, 0),
+            (100, 99),
+            (100, 0),
+            (2, 1),
+        ]
+        .into_iter();
+        run.set_offer(5, Some(id(999)));
+        run.refresh_shop(&mut cards, |bound| {
+            let (expected, value) = draws.next().unwrap();
+            assert_eq!(bound, expected);
+            value
+        });
+        assert!(draws.next().is_none());
+        assert_eq!(
+            run.offers(),
+            &[
+                Some(id(11)),
+                Some(id(20)),
+                Some(id(30)),
+                Some(id(40)),
+                Some(id(50)),
+                None,
+                Some(id(10))
+            ]
+        );
+        assert_eq!(cards, [vec![id(10)], vec![], vec![], vec![], vec![]]);
+    }
+
     #[test]
     fn ordinary_purchase_is_atomic() {
         let mut run = crate::tests::state();
