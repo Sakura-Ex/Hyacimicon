@@ -115,10 +115,7 @@ impl RunState {
     /// 正式完成节点时调用一次，以开战余额算利息并入账金币与商店经验。
     pub fn settle_node(&mut self, node: CompletedNode, opening_coins: u32) -> NodeSettlement {
         let payout = self.preview_node(node, opening_coins);
-        self.coins = self
-            .coins
-            .checked_add(payout.gold.total())
-            .expect("coin balance fits u32");
+        self.coins += payout.gold.total();
         self.win_streak = payout.gold.streak_after;
         self.add_shop_xp(payout.shop_xp);
         payout

@@ -74,10 +74,7 @@ impl RunState {
     /// 出售本局存活实例，按装备槽顺序收回装备并返回入账金币。
     pub fn sell_unit(&mut self, id: UnitId) -> u32 {
         let price = self.sale_price(id);
-        let balance = self
-            .coins
-            .checked_add(price)
-            .expect("coin balance fits u32");
+        let balance = self.coins + price;
         self.board.clear_unit(id);
         self.items.return_to_bag(id);
         self.remove_unit(id);

@@ -193,23 +193,29 @@ impl RunState {
     }
     /// 增加经验并返回结算后的（等级，当前级经验）。
     pub fn add_shop_xp(&mut self, amount: u32) -> (u8, u32) {
-        let shop = &mut self.shop;
-        if amount > 0 && shop.level < NORMAL_LEVEL_CAP {
-            let mut xp = u64::from(shop.experience) + u64::from(amount);
-            while shop.level < NORMAL_LEVEL_CAP {
-                let required = u64::from(XP_TO_NEXT[usize::from(shop.level - 1)]);
-                if xp < required {
-                    break;
-                }
-                xp -= required;
-                shop.level += 1;
-            }
-            shop.experience = if shop.level == NORMAL_LEVEL_CAP {
-                0
-            } else {
-                xp as u32
-            };
+        if amount == 0 || self.shop.level >= NORMAL_LEVEL_CAP {
+            return (self.shop.level, self.shop.experience);
         }
+        self.apply_shop_xp(amount)
+    }
+
+    fn apply_shop_xp(&mut self, amount: u32) -> (u8, u32) {
+        let shop = &mut self.shop;
+        debug_assert!(amount > 0 && shop.level < NORMAL_LEVEL_CAP);
+        let mut xp = u64::from(shop.experience) + u64::from(amount);
+        while shop.level < NORMAL_LEVEL_CAP {
+            let required = u64::from(XP_TO_NEXT[usize::from(shop.level - 1)]);
+            if xp < required {
+                break;
+            }
+            xp -= required;
+            shop.level += 1;
+        }
+        shop.experience = if shop.level == NORMAL_LEVEL_CAP {
+            0
+        } else {
+            xp as u32
+        };
         (shop.level, shop.experience)
     }
 
@@ -227,7 +233,7 @@ impl RunState {
             .coins
             .checked_sub(price)
             .ok_or(BuyXpError::InsufficientCoins)?;
-        Ok(self.add_shop_xp(XP_PER_PURCHASE))
+        Ok(self.apply_shop_xp(XP_PER_PURCHASE))
     }
 
     /// 当前等级的一至五费百分比。
