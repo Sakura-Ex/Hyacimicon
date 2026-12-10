@@ -55,13 +55,9 @@ impl Shop {
 }
 
 impl RunState {
-    /// 购买指定货位的一星角色。按角色定义的基础费用成交，recipe 按两个装备定义查询合成产物。
+    /// 购买指定货位的一星角色。按角色定义的基础费用成交。
     /// field 按前台从左到右、后台从左到右排列。
-    pub fn buy_shop_offer(
-        &mut self,
-        index: usize,
-        recipe: impl Fn(u32, u32) -> Option<u32>,
-    ) -> Result<UnitId, PurchaseError> {
+    pub fn buy_shop_offer(&mut self, index: usize) -> Result<UnitId, PurchaseError> {
         let character = self.shop.offers[index].ok_or(PurchaseError::EmptyOffer)?;
         let definition = self.catalog.get(character);
         let price = u32::from(definition.base_cost);
@@ -89,16 +85,15 @@ impl RunState {
                 return Ok(bought);
             };
             // 新买的一星进入备战席后，三个位置共同决定保留实例。
-            let promoted =
-                self.merge_three([first, second, (Position::Bench(slot), bought)], &recipe);
-            return Ok(self.finish_promotion(promoted, character, &recipe));
+            let promoted = self.merge_three([first, second, (Position::Bench(slot), bought)]);
+            return Ok(self.finish_promotion(promoted, character));
         }
 
         // 满席的商店材料直接参与升星，没有临时站位或实例。
         let promoted = first.ok_or(PurchaseError::BenchFull)?;
         let (_, keep) = promoted;
         if let Some((position, consumed)) = second {
-            self.merge_equipment(keep, &[consumed], &recipe);
+            self.merge_equipment(keep, &[consumed]);
             self.write_position(position, None);
             self.remove_reserved_unit(consumed);
         } else {
@@ -117,7 +112,7 @@ impl RunState {
         self.coins = balance;
         self.shop.offers[index] = None;
         self.unit_mut(keep).stars = 2;
-        Ok(self.finish_promotion(promoted, character, &recipe))
+        Ok(self.finish_promotion(promoted, character))
     }
 
     fn positioned_copies(
@@ -148,15 +143,11 @@ impl RunState {
             })
     }
 
-    fn merge_three(
-        &mut self,
-        mut copies: [(Position, UnitId); 3],
-        recipe: &impl Fn(u32, u32) -> Option<u32>,
-    ) -> (Position, UnitId) {
+    fn merge_three(&mut self, mut copies: [(Position, UnitId); 3]) -> (Position, UnitId) {
         copies.sort_unstable_by_key(|(position, _)| *position);
         let [survivor, (pos_b, b), (pos_c, c)] = copies;
         let (_, keep) = survivor;
-        self.merge_equipment(keep, &[b, c], recipe);
+        self.merge_equipment(keep, &[b, c]);
         for (position, id) in [(pos_b, b), (pos_c, c)] {
             self.write_position(position, None);
             self.remove_reserved_unit(id);
@@ -169,7 +160,6 @@ impl RunState {
         &mut self,
         mut promoted: (Position, UnitId),
         character: CharacterId,
-        recipe: &impl Fn(u32, u32) -> Option<u32>,
     ) -> UnitId {
         loop {
             let unit = self.unit(promoted.1);
@@ -183,7 +173,7 @@ impl RunState {
                 others.next().zip(others.next())
             };
             let Some((a, b)) = pair else { break };
-            promoted = self.merge_three([promoted, a, b], recipe);
+            promoted = self.merge_three([promoted, a, b]);
         }
         promoted.1
     }
@@ -353,7 +343,7 @@ mod tests {
         run.set_offer(1, Some(last));
         run.set_coins(1);
         run.set_shop_locked(true);
-        run.buy_shop_offer(0, |_, _| None).unwrap();
+        run.buy_shop_offer(0).unwrap();
         assert!(run.shop_locked());
         assert_eq!(
             run.buy_shop_refresh(|_| panic!("insufficient coins")),
@@ -599,17 +589,14 @@ mod tests {
         run.set_offer(1, Some(card));
         run.set_coins(1);
 
-        assert_eq!(
-            run.buy_shop_offer(1, |_, _| None),
-            Err(PurchaseError::InsufficientCoins)
-        );
+        assert_eq!(run.buy_shop_offer(1), Err(PurchaseError::InsufficientCoins));
         assert_eq!(run.coins(), 1);
         assert_eq!(run.offers(), &[Some(held.character), Some(card), None]);
         assert_eq!(run.bench(), &[Some(first), None]);
         assert_eq!(run.unit_slots(), &[Some(held)]);
 
         run.set_coins(2);
-        let bought = run.buy_shop_offer(1, |_, _| None).unwrap();
+        let bought = run.buy_shop_offer(1).unwrap();
         assert_eq!(
             run.unit(bought),
             &Unit {
@@ -617,15 +604,9 @@ mod tests {
                 stars: 1,
             }
         );
-        assert_eq!(
-            run.buy_shop_offer(1, |_, _| None),
-            Err(PurchaseError::EmptyOffer)
-        );
+        assert_eq!(run.buy_shop_offer(1), Err(PurchaseError::EmptyOffer));
         run.set_coins(1);
-        assert_eq!(
-            run.buy_shop_offer(0, |_, _| None),
-            Err(PurchaseError::BenchFull)
-        );
+        assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::BenchFull));
         assert_eq!(run.coins(), 1);
         assert_eq!(run.offers(), &[Some(held.character), None, None]);
         assert_eq!(run.bench(), &[Some(first), Some(bought)]);
@@ -677,15 +658,12 @@ mod tests {
             run.set_offer(index, Some(target));
         }
         run.set_coins(3);
-        assert_eq!(
-            run.buy_shop_offer(2, |_, _| None),
-            Err(PurchaseError::InsufficientCoins)
-        );
+        assert_eq!(run.buy_shop_offer(2), Err(PurchaseError::InsufficientCoins));
         assert_eq!(run.coins(), 3);
         assert_eq!(run.offers(), &[Some(target); 3]);
         assert_eq!(run.unit(survivor).stars, 1);
         run.set_coins(4);
-        let promoted = run.buy_shop_offer(2, |_, _| None).unwrap();
+        let promoted = run.buy_shop_offer(2).unwrap();
         assert_eq!(
             run.unit(promoted),
             &Unit {
@@ -702,7 +680,8 @@ mod tests {
     #[test]
     fn full_bench_buys_one_and_merges_equipment_across_advanced_items() {
         use crate::{Equipment, EquipmentLocation};
-        let mut run = crate::tests::state();
+        let mut run = crate::tests::state()
+            .with_equipment_recipes(crate::EquipmentRecipes::new([(1, 2, 12)]));
         let character = run.catalog().character_id(3, 0);
         let copy = Unit {
             character,
@@ -735,9 +714,7 @@ mod tests {
         run.set_offer(0, Some(character));
         run.set_offer(2, Some(character));
         run.set_coins(3);
-        let keep = run
-            .buy_shop_offer(2, |a, b| ((a, b) == (1, 2)).then_some(12))
-            .unwrap();
+        let keep = run.buy_shop_offer(2).unwrap();
         assert_eq!(keep, field);
         assert_eq!(run.unit(keep).stars, 2);
         assert_eq!(run.field(), &[Some(field)]);
@@ -810,7 +787,7 @@ mod tests {
             run.set_offer(0, Some(character));
             run.set_offer(1, Some(character));
             run.set_coins(1);
-            let keep = run.buy_shop_offer(1, |_, _| None).unwrap();
+            let keep = run.buy_shop_offer(1).unwrap();
             assert_eq!(run.bench()[usize::from(full)], Some(keep));
             assert_eq!(run.unit(keep).stars, 2);
             assert_eq!(
@@ -828,7 +805,7 @@ mod tests {
         use crate::{Equipment, EquipmentLocation, Layout};
         // 有空格买一张、满席买一张、满席补买两张均走同一段二星升三星逻辑。
         for (bench_size, singles, cost) in [(3, 2, 1), (2, 2, 1), (1, 1, 2)] {
-            let mut run = RunState::empty(
+            let run = RunState::empty(
                 Layout {
                     offers: 3,
                     field: 2,
@@ -837,6 +814,7 @@ mod tests {
                 },
                 crate::tests::fixtures(),
             );
+            let mut run = run.with_equipment_recipes(crate::EquipmentRecipes::new([(10, 20, 30)]));
             let character = fixture_character(5);
             let double = Unit {
                 character,
@@ -872,9 +850,7 @@ mod tests {
                 run.set_offer(index, Some(character));
             }
             run.set_coins(5);
-            let result = run
-                .buy_shop_offer(2, |a, b| ((a, b) == (10, 20)).then_some(30))
-                .unwrap();
+            let result = run.buy_shop_offer(2).unwrap();
             assert_eq!(result, front);
             assert_eq!(run.unit(result).stars, 3);
             assert_eq!(run.units().count(), 1);
@@ -931,7 +907,7 @@ mod tests {
             }
             run.set_offer(0, Some(character));
             run.set_coins(1);
-            let id = run.buy_shop_offer(0, |_, _| None).unwrap();
+            let id = run.buy_shop_offer(0).unwrap();
             assert_eq!(
                 (
                     run.unit(id).stars,

@@ -117,7 +117,7 @@ mod tests {
             assert_eq!(pool.remaining(id), pool.capacity(id) - held - offered);
             assert_eq!(pool.remaining(id), copy.card_pool().unwrap().remaining(id));
         }
-        run.buy_shop_offer(0, |_, _| None).unwrap();
+        run.buy_shop_offer(0).unwrap();
         assert_eq!(run.coins(), 2);
         assert_eq!(copy.coins(), 3);
         assert!(copy.offers()[0].is_some());

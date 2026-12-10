@@ -15,8 +15,48 @@ pub struct Equipment {
     pub location: EquipmentLocation,
 }
 
+impl Equipment {
+    /// 用已有实例 ID 和定义 ID 创建部品栏中的装备。
+    pub fn new(instance_id: u32, definition_id: u32) -> Self {
+        Self {
+            instance_id,
+            definition_id,
+            location: EquipmentLocation::Bag,
+        }
+    }
+}
+
+/// 共享的只读配方表。每对材料对应一个产物，材料顺序可互换。
+#[derive(Clone, Debug, Default)]
+pub struct EquipmentRecipes(std::sync::Arc<[(u32, u32, u32)]>);
+
+impl EquipmentRecipes {
+    pub fn new(entries: impl IntoIterator<Item = (u32, u32, u32)>) -> Self {
+        let mut recipes: Vec<_> = entries
+            .into_iter()
+            .map(|(a, b, product)| (a.min(b), a.max(b), product))
+            .collect();
+        recipes.sort_unstable();
+        assert!(
+            recipes
+                .windows(2)
+                .all(|pair| (pair[0].0, pair[0].1) != (pair[1].0, pair[1].1)),
+            "duplicate equipment recipe"
+        );
+        Self(recipes.into())
+    }
+
+    fn product(&self, a: u32, b: u32) -> Option<u32> {
+        self.0
+            .binary_search_by_key(&(a.min(b), a.max(b)), |&(left, right, _)| (left, right))
+            .ok()
+            .map(|index| self.0[index].2)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Items {
+    recipes: EquipmentRecipes,
     equipment: Vec<Equipment>,
     crystals: Box<[u32]>,
 }
@@ -42,6 +82,7 @@ impl Items {
 
     pub(crate) fn empty(kinds: usize) -> Self {
         Self {
+            recipes: EquipmentRecipes::default(),
             equipment: Vec::new(),
             crystals: vec![0; kinds].into(),
         }
@@ -49,6 +90,12 @@ impl Items {
 }
 
 impl RunState {
+    /// 初始化局面时传入配方表。克隆配方表或局面时共享同一份配方数据。
+    pub fn with_equipment_recipes(mut self, recipes: EquipmentRecipes) -> Self {
+        self.items.recipes = recipes;
+        self
+    }
+
     pub fn crystals(&self) -> &[u32] {
         &self.items.crystals
     }
@@ -72,12 +119,7 @@ impl RunState {
     }
 
     /// 将 equipment()[index] 的部品栏装备穿给本局有效角色。成功穿戴或合成返回 true。
-    pub fn equip_from_bag(
-        &mut self,
-        index: usize,
-        unit: UnitId,
-        recipe: impl Fn(u32, u32) -> Option<u32>,
-    ) -> bool {
+    pub fn equip_from_bag(&mut self, index: usize, unit: UnitId) -> bool {
         debug_assert!(self.has_unit(unit));
         let equipment = &mut self.items.equipment;
         let incoming = equipment[index];
@@ -94,7 +136,11 @@ impl RunState {
             }
         }
         for held in slots.iter().flatten().copied() {
-            if let Some(product) = recipe(equipment[held].definition_id, incoming.definition_id) {
+            if let Some(product) = self
+                .items
+                .recipes
+                .product(equipment[held].definition_id, incoming.definition_id)
+            {
                 equipment[held].definition_id = product;
                 equipment.remove(index);
                 return true;
@@ -118,12 +164,7 @@ impl RunState {
     }
 
     /// 依角色与原装备槽排序；产物占用较早材料的位置，再将前三件装回角色。
-    pub(crate) fn merge_equipment(
-        &mut self,
-        keep: UnitId,
-        consumed: &[UnitId],
-        recipe: &impl Fn(u32, u32) -> Option<u32>,
-    ) {
+    pub(crate) fn merge_equipment(&mut self, keep: UnitId, consumed: &[UnitId]) {
         let equipment = &mut self.items.equipment;
         let mut ordered = Vec::new();
         for (index, item) in equipment.iter().enumerate() {
@@ -144,7 +185,9 @@ impl RunState {
         for (_, _, index) in ordered {
             let definition = equipment[index].definition_id;
             if let Some((earlier, product)) = kept.iter().find_map(|&previous| {
-                recipe(equipment[previous].definition_id, definition)
+                self.items
+                    .recipes
+                    .product(equipment[previous].definition_id, definition)
                     .map(|product| (previous, product))
             }) {
                 equipment[earlier].definition_id = product;
@@ -194,7 +237,8 @@ mod tests {
 
     #[test]
     fn full_loadout_combines_with_first_matching_slot_in_slot_order() {
-        let mut run = crate::tests::state();
+        let mut run = crate::tests::state()
+            .with_equipment_recipes(EquipmentRecipes::new([(9, 2, 20), (9, 3, 20)]));
         let unit = run.insert_unit(crate::Unit {
             character: crate::tests::character(0),
             stars: 1,
@@ -204,10 +248,11 @@ mod tests {
         run.add_equipment(item(3, equipped(2)));
         run.add_equipment(item(1, equipped(0)));
         run.add_equipment(item(2, equipped(1)));
+        run.add_equipment(Equipment::new(10, 77));
         let before = run.equipment().to_vec();
-        assert!(!run.equip_from_bag(0, unit, |_, _| None));
+        assert!(!run.equip_from_bag(4, unit));
         assert_eq!(run.equipment(), before);
-        assert!(run.equip_from_bag(0, unit, |a, b| (a >= 2 && b == 9).then_some(20)));
+        assert!(run.equip_from_bag(0, unit));
         assert_eq!(
             run.equipment(),
             &[
@@ -216,14 +261,16 @@ mod tests {
                 Equipment {
                     definition_id: 20,
                     ..before[3]
-                }
+                },
+                before[4]
             ]
         );
     }
 
     #[test]
     fn first_empty_slot_is_used_only_after_checking_recipes() {
-        let mut run = crate::tests::state();
+        let mut run = crate::tests::state()
+            .with_equipment_recipes(EquipmentRecipes::new([(2, 1, 12), (8, 3, 99)]));
         let unit = run.insert_unit(crate::Unit {
             character: crate::tests::character(0),
             stars: 1,
@@ -242,14 +289,14 @@ mod tests {
         run.add_equipment(item(1, EquipmentLocation::Equipped { unit, slot: 2 }));
         run.add_equipment(item(2, EquipmentLocation::Bag));
         run.add_equipment(item(3, EquipmentLocation::Bag));
-        assert!(run.equip_from_bag(2, unit, |a, b| (a == 1 && b == 2).then_some(12)));
+        assert!(run.equip_from_bag(2, unit));
         assert_eq!(run.equipment()[1].definition_id, 12);
-        assert!(run.equip_from_bag(2, unit, |a, _| (a == 8).then_some(99)));
+        assert!(run.equip_from_bag(2, unit));
         assert_eq!(
             run.equipment()[2],
             item(3, EquipmentLocation::Equipped { unit, slot: 0 })
         );
-        assert!(!run.equip_from_bag(2, other, |_, _| None));
+        assert!(!run.equip_from_bag(2, other));
     }
 
     #[test]

@@ -374,7 +374,7 @@ mod tests {
         run.set_position(bench(2), Some(single)).unwrap();
         run.set_offer(0, Some(chars[1]));
         run.set_coins(1);
-        assert_eq!(run.buy_shop_offer(0, |_, _| None).unwrap(), replacement);
+        assert_eq!(run.buy_shop_offer(0).unwrap(), replacement);
         assert_eq!(run.unit(replacement).stars, 3);
         assert_eq!(run.extra_traits(chars[1]), &[faction]);
         check(&run, &ids);

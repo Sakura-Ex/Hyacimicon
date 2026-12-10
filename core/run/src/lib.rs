@@ -31,7 +31,7 @@ pub use supply::{SupplyEquipment, SupplyOption, TakeSupplyError};
 mod unit;
 
 pub use board::{CharacterAlreadyFielded, Position};
-pub use items::{Equipment, EquipmentLocation};
+pub use items::{Equipment, EquipmentLocation, EquipmentRecipes};
 pub use unit::{Unit, UnitId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

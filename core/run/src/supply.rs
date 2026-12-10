@@ -21,11 +21,7 @@ pub enum TakeSupplyError {
 }
 
 impl SupplyOption<'_> {
-    pub(crate) fn grant(
-        self,
-        run: &mut crate::RunState,
-        recipe: &impl Fn(u32, u32) -> Option<u32>,
-    ) {
+    pub(crate) fn grant(self, run: &mut crate::RunState) {
         if let Some(pool) = &mut run.pool {
             pool.claim_supply_copy(self.character);
         }
@@ -35,13 +31,9 @@ impl SupplyOption<'_> {
             stars: 1,
         });
         run.write_position(pos, Some(id));
-        run.finish_promotion((pos, id), self.character, recipe);
+        run.finish_promotion((pos, id), self.character);
         for item in self.equipment {
-            run.add_equipment(crate::Equipment {
-                definition_id: item.definition_id,
-                instance_id: item.instance_id,
-                location: crate::EquipmentLocation::Bag,
-            });
+            run.add_equipment(crate::Equipment::new(item.instance_id, item.definition_id));
         }
     }
 }
@@ -77,7 +69,7 @@ mod tests {
             character,
             equipment: &[],
         };
-        offer.grant(&mut run, &|_, _| None);
+        offer.grant(&mut run);
         let extra = run.overflow()[0].unwrap();
         assert_eq!(run.bench(), &[Some(owned)]);
         assert_eq!(run.card_pool().unwrap().remaining(character), 0);
@@ -121,7 +113,7 @@ mod tests {
             character,
             equipment: &[],
         }
-        .grant(&mut run, &|_, _| None);
+        .grant(&mut run);
         assert_eq!(run.field(), &[Some(field)]);
         assert_eq!(run.unit(field).stars, 2);
         assert_eq!(run.units().count(), 1);
@@ -182,12 +174,10 @@ mod tests {
             equipment: if i == 1 { &items[1..] } else { &items[..1] },
         });
         assert_eq!(
-            route.take_supply(&mut run, &offers, 3, |_, _| None, |_| 0),
+            route.take_supply(&mut run, &offers, 3, |_| 0),
             Err(TakeSupplyError::InvalidChoice)
         );
-        let next = route
-            .take_supply(&mut run, &offers, 1, |_, _| None, |_| 0)
-            .unwrap();
+        let next = route.take_supply(&mut run, &offers, 1, |_| 0).unwrap();
         assert_eq!(next, RouteChange::Entered(ROUTE[5]));
         assert_eq!(route.entered_nodes(), 5);
         assert_eq!(run.units().count(), 1);

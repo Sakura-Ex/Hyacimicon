@@ -229,14 +229,13 @@ impl RouteProgress {
         run: &mut RunState,
         options: &[crate::SupplyOption<'_>],
         choice: usize,
-        recipe: impl Fn(u32, u32) -> Option<u32>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, crate::TakeSupplyError> {
         use crate::TakeSupplyError;
         self.require_stage(RouteStage::SupplyChoice)
             .map_err(TakeSupplyError::WrongStage)?;
         let option = options.get(choice).ok_or(TakeSupplyError::InvalidChoice)?;
-        option.grant(run, &recipe);
+        option.grant(run);
         Ok(self.advance(run, below))
     }
 
@@ -371,16 +370,10 @@ mod settlement_tests {
                 equipment: &[],
             };
             route
-                .take_supply(
-                    &mut run,
-                    &[option],
-                    0,
-                    |_, _| None,
-                    |n| {
-                        draws += 1;
-                        n - 1
-                    },
-                )
+                .take_supply(&mut run, &[option], 0, |n| {
+                    draws += 1;
+                    n - 1
+                })
                 .unwrap();
             assert_eq!(
                 (route.current().id, run.coins(), run.shop_locked()),

@@ -23,7 +23,8 @@ fn fixture() -> Fixture {
             crystal_kinds: 0,
         },
         CardPool::new(catalog.into()),
-    );
+    )
+    .with_equipment_recipes(run_core::EquipmentRecipes::new([(1, 2, 12)]));
     run.set_shop_progress(7, 0);
     run.set_coins(100);
     run.set_health(run_core::Health {
@@ -58,9 +59,7 @@ fn equip(run: &mut RunState, owner: UnitId, slot: usize, instance_id: u32, defin
 }
 
 fn buy(f: &mut Fixture) -> UnitId {
-    f.run
-        .buy_shop_offer(0, |a, b| ((a, b) == (1, 2)).then_some(12))
-        .unwrap()
+    f.run.buy_shop_offer(0).unwrap()
 }
 
 fn below(rng: &mut u64) -> impl FnMut(usize) -> usize + '_ {
@@ -220,7 +219,7 @@ fn main() {
                         equipment: &equipment,
                     };
                     f.route
-                        .take_supply(&mut f.run, &[supply; 3], 0, |_, _| None, below(&mut f.rng))
+                        .take_supply(&mut f.run, &[supply; 3], 0, below(&mut f.rng))
                         .unwrap();
                 }
                 _ => {}

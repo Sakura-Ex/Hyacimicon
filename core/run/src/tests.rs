@@ -157,7 +157,7 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
             ]
         );
         run.set_offer(0, Some(unit.character));
-        let bought = run.buy_shop_offer(0, |_, _| None).unwrap();
+        let bought = run.buy_shop_offer(0).unwrap();
         assert_eq!(run.bench(), &[Some(bought), Some(other)]);
         assert_eq!(run.coins(), 12);
     }
@@ -204,13 +204,10 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     verify(&run);
     run.refresh_shop(|_| 0);
     assert_eq!(run.card_pool().unwrap().remaining(id), 20);
-    assert_eq!(
-        run.buy_shop_offer(0, |_, _| None),
-        Err(PurchaseError::InsufficientCoins)
-    );
+    assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::InsufficientCoins));
     verify(&run);
     run.set_coins(1);
-    let upgraded = run.buy_shop_offer(0, |_, _| None).unwrap();
+    let upgraded = run.buy_shop_offer(0).unwrap();
     assert_eq!(run.unit(upgraded).stars, 3);
     verify(&run);
     run.refresh_shop(|_| 0);
@@ -239,10 +236,10 @@ fn pool_keeps_both_paid_cards_reserved_on_full_bench_purchase() {
     );
     run.refresh_shop(|_| 0);
     run.set_coins(3);
-    let first = run.buy_shop_offer(0, |_, _| None).unwrap();
+    let first = run.buy_shop_offer(0).unwrap();
     assert_eq!(run.card_pool().unwrap().remaining(id), 28);
     run.refresh_shop(|_| 0);
-    let second = run.buy_shop_offer(1, |_, _| None).unwrap();
+    let second = run.buy_shop_offer(1).unwrap();
     assert_eq!(first, second);
     assert_eq!(run.offers(), &[None, None]);
     assert_eq!(run.card_pool().unwrap().remaining(id), 27);
@@ -278,10 +275,10 @@ fn two_runs_share_definitions_and_trade_from_separate_pools() {
     for slot in 0..3 {
         run.set_offer(slot, Some(id));
     }
-    run.buy_shop_offer(0, |_, _| None).unwrap();
+    run.buy_shop_offer(0).unwrap();
     assert_eq!(run.coins(), 4);
-    run.buy_shop_offer(1, |_, _| None).unwrap();
-    let upgraded = run.buy_shop_offer(2, |_, _| None).unwrap();
+    run.buy_shop_offer(1).unwrap();
+    let upgraded = run.buy_shop_offer(2).unwrap();
     assert_eq!(
         run.unit(upgraded),
         &Unit {
