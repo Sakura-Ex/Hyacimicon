@@ -13,6 +13,7 @@
 mod board;
 mod items;
 mod shop;
+pub use shop::PurchaseError;
 mod unit;
 
 pub use board::Position;

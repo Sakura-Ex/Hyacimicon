@@ -37,7 +37,7 @@ impl RunState {
 
     /// 传入本局尚未放置的实例，目标为空格。传入 None 可清空该格。
     pub fn set_position(&mut self, position: Position, unit: Option<UnitId>) {
-        debug_assert!(unit.is_none_or(|id| self.unit(id).is_some()
+        debug_assert!(unit.is_none_or(|id| self.has_unit(id)
             && !self.field().contains(&Some(id))
             && !self.bench().contains(&Some(id))));
         let slot = self.board.slot(position);

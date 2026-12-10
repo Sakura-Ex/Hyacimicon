@@ -35,20 +35,26 @@ impl RunState {
     pub fn unit_slots(&self) -> &[Option<Unit>] {
         &self.units.0
     }
-    pub fn unit(&self, id: UnitId) -> Option<&Unit> {
-        self.units.0.get(id.0)?.as_ref()
+    /// id 必须指向本局仍在场或备战的实例，也可以是尚未放置的存活实例。
+    pub fn unit(&self, id: UnitId) -> &Unit {
+        self.units.0[id.0].as_ref().expect("live unit ID")
     }
-    pub fn unit_mut(&mut self, id: UnitId) -> Option<&mut Unit> {
-        self.units.0.get_mut(id.0)?.as_mut()
+    /// 使用与 unit 相同的存活 ID 约定。
+    pub fn unit_mut(&mut self, id: UnitId) -> &mut Unit {
+        self.units.0[id.0].as_mut().expect("live unit ID")
+    }
+
+    pub(crate) fn has_unit(&self, id: UnitId) -> bool {
+        self.units.0.get(id.0).is_some_and(Option::is_some)
     }
 
     /// 调用方先清空站位，并收回该角色的装备。
-    pub fn remove_unit(&mut self, id: UnitId) -> Option<Unit> {
+    pub fn remove_unit(&mut self, id: UnitId) -> Unit {
         debug_assert!(!self.field().contains(&Some(id)) && !self.bench().contains(&Some(id)));
         debug_assert!(!self.equipment().iter().any(
             |e| matches!(e.location, crate::EquipmentLocation::Equipped { unit, .. } if unit == id)
         ));
-        self.units.0.get_mut(id.0)?.take()
+        self.units.0[id.0].take().expect("live unit ID")
     }
 }
 
@@ -64,12 +70,13 @@ mod tests {
         };
         let first = run.insert_unit(unit);
         let second = run.insert_unit(unit);
-        assert_eq!(run.remove_unit(first), Some(unit));
+        assert_eq!(run.remove_unit(first), unit);
         let third = run.insert_unit(unit);
         assert_ne!(first, third);
-        assert_eq!(run.unit(second), Some(&unit));
+        assert_eq!(run.unit(second), &unit);
         assert_eq!(run.unit_slots(), &[None, Some(unit), Some(unit)]);
-        assert!(run.unit_mut(first).is_none());
+        run.unit_mut(second).stars = 2;
+        assert_eq!(run.unit(second).stars, 2);
         let ids: Vec<_> = run.units().map(|(id, _)| id).collect();
         assert_eq!(ids, [second, third]);
         run.set_position(crate::Position::Field(0), Some(ids[0]));

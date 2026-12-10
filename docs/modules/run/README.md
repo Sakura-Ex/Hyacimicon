@@ -55,3 +55,9 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。`crystals` 和 `set_crystals` 按种类读取与设置数量。 |
 
 站位和装备引用使用同一局面的角色实例 ID。调用方提供有效槽位和唯一的装备实例 ID。调试构建会核对角色占位、装备归属与 ID 约定。运行 `cargo test -p run-core --locked` 验证。
+
+### 普通购买
+
+`buy_to_bench(index, price)` 用于无需升星的普通购买。调用方传入有效货位和该货位的实际价格。成功时返回新的一星角色 ID，扣款、清空货位并落到第一个备战空格。货位为空、余额不足或备战席满时返回对应的 `PurchaseError`，保留交易前的状态。角色访问和移除使用本局仍存活的 ID；遍历活跃实例可直接使用 `units()`。
+
+首个空格与按角色费用扣款沿用历史运营原型 `72cc194d` 的处理约定。当前测试使用合成价格和局面；该落位顺序的适用游戏版本及实测结果待核对。

@@ -65,7 +65,7 @@ impl RunState {
         match location {
             EquipmentLocation::Bag => true,
             EquipmentLocation::Equipped { unit, .. } => {
-                self.unit(unit).is_some()
+                self.has_unit(unit)
                     && self
                         .equipment()
                         .iter()

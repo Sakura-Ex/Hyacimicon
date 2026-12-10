@@ -59,12 +59,12 @@ fn swapping_positions_preserves_instances_and_equipment() {
     run.swap_positions(Position::Field(0), Position::Bench(0));
     assert_eq!(run.bench(), &[Some(second), None]);
     assert_eq!(run.field(), &[Some(first)]);
-    assert_eq!(run.unit(first), Some(&unit));
-    assert_eq!(run.unit(second), Some(&Unit { stars: 2, ..unit }));
+    assert_eq!(run.unit(first), &unit);
+    assert_eq!(run.unit(second), &Unit { stars: 2, ..unit });
     assert_eq!(run.equipment(), &[item]);
     run.set_equipment_location(0, EquipmentLocation::Bag);
     run.set_position(Position::Bench(0), None);
-    assert!(run.remove_unit(second).is_some());
+    assert_eq!(run.remove_unit(second), Unit { stars: 2, ..unit });
     assert_eq!(
         run.remove_equipment(0),
         Equipment {
