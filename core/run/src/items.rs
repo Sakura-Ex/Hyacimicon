@@ -1,3 +1,6 @@
+mod reforge;
+pub use reforge::{ReforgePool, ReforgeTarget};
+
 use crate::{RunState, UnitId};
 
 const EQUIPMENT_SLOTS: usize = 3;
@@ -6,6 +9,7 @@ const EQUIPMENT_SLOTS: usize = 3;
 pub enum Consumable {
     RemovalWrench,
     PrecisionWrench,
+    Furnace,
     Other(u32),
 }
 
@@ -63,6 +67,8 @@ impl EquipmentRecipes {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Items {
     recipes: EquipmentRecipes,
+    reforge_pool: ReforgePool,
+    furnace_uses: u32,
     last_instance_id: u32,
     equipment: Vec<Equipment>,
     removal_wrench_uses: u32,
@@ -89,7 +95,7 @@ impl Items {
         true
     }
 
-    pub(crate) fn return_to_bag(&mut self, owner: UnitId) -> bool {
+    pub(crate) fn return_to_bag(&mut self, owner: UnitId) -> std::ops::Range<usize> {
         let mut slots = [None; EQUIPMENT_SLOTS];
         self.equipment.retain(|item| {
             if let EquipmentLocation::Equipped { unit, slot } = item.location
@@ -103,10 +109,9 @@ impl Items {
             }
             true
         });
-        let mut returned = slots.into_iter().flatten().peekable();
-        let removed_any = returned.peek().is_some();
-        self.equipment.extend(returned);
-        removed_any
+        let start = self.equipment.len();
+        self.equipment.extend(slots.into_iter().flatten());
+        start..self.equipment.len()
     }
 }
 
@@ -132,6 +137,10 @@ impl RunState {
             self.items.removal_wrench_uses += 1;
             return;
         }
+        if item == Consumable::Furnace {
+            self.items.furnace_uses += 1;
+            return;
+        }
         let next = self
             .items
             .last_consumable_id
@@ -146,7 +155,7 @@ impl RunState {
 
     /// 从道具栏消耗一把拆装扳手，将目标角色的装备按槽位顺序追加到部品栏。
     pub fn use_removal_wrench(&mut self, unit: UnitId) -> bool {
-        if self.items.removal_wrench_uses == 0 || !self.items.return_to_bag(unit) {
+        if self.items.removal_wrench_uses == 0 || self.items.return_to_bag(unit).is_empty() {
             return false;
         }
         self.items.removal_wrench_uses -= 1;
@@ -158,7 +167,7 @@ impl RunState {
         self.items.consumables.contains(&ConsumableInstance {
             id: wrench,
             kind: Consumable::PrecisionWrench,
-        }) && self.items.return_to_bag(unit)
+        }) && !self.items.return_to_bag(unit).is_empty()
     }
 
     pub fn equipment(&self) -> &[Equipment] {
