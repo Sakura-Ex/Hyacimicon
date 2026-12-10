@@ -39,7 +39,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 整局路线
 
-标准开局调用 `RunState::start_standard(layout, catalog, starting_hp, lineup, below)`，返回局面和已进入 `1-1` 的路线。调用方传入初始满血值和四个一星角色的定义 ID、站位，每个角色占一个不同的场格或备战格。先从本局牌库扣除初始阵容，再按 3 级商店概率免费发一次货架。此时余额为 3 金币，商店经验为 0，可直接买牌。
+标准开局调用 `RunState::start_standard(layout, catalog, starting_hp, lineup, below)`，返回局面和已进入 `1-1` 的路线。调用方传入初始满血值和四个一星角色的定义 ID、站位，每个角色占一个不同的场格或备战格，上阵角色的定义 ID 必须互异。先从本局牌库扣除初始阵容，再按 3 级商店概率免费发一次货架。此时余额为 3 金币，商店经验为 0，可直接买牌。
 
 对局调用方在开战时记录计息余额 `opening_coins = run.coins()`，正式领取时调用 `route.finish_node(&mut run, opening_coins, outcome, below)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat { result, progress_percent }`，常规奖励传 `RewardClaimed`，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。战斗按实际进度扣除小队生命，剩余生命为零时结束路线，否则推进。请在开始对局时设置小队生命。
 
@@ -62,7 +62,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | --- | --- |
 | `unit` | `insert_unit` 分配本局稳定的实例 ID，`unit` 访问单个角色，`units` 遍历存活实例及 ID，`unit_slots` 读取含空槽的切片。清空站位并收回装备后可调用 `remove_unit`，离场角色留下空槽。 |
 | `shop` | `set_shop_progress` 写入等级和经验，`set_offer` 写入单个货位，`offers` 顺序读取货架。 |
-| `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。 |
+| `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。前后台合计，每个角色定义 ID 最多上阵一个实例。跨区放置或交换会在写入前检查，冲突返回 `Err(CharacterAlreadyFielded)`。备战席和溢出格可保留同名实例，同名角色可直接换下场上的实例。 |
 | `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。`crystals` 和 `set_crystals` 按种类读取与设置数量。 |
 
 站位和装备引用使用同一局面的角色实例 ID。调用方提供有效槽位和唯一的装备实例 ID。调试构建会核对角色占位、装备归属与 ID 约定。运行 `cargo test -p run-core --locked` 验证。

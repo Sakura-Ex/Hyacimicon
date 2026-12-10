@@ -27,7 +27,8 @@ impl RunState {
                 character,
                 stars: 1,
             });
-            run.set_position(position, Some(unit));
+            run.set_position(position, Some(unit))
+                .expect("starting field contains distinct characters");
         }
         run.auto_refresh_shop(below);
         (run, RouteProgress::default())

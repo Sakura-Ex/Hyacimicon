@@ -7,8 +7,8 @@
 //! let character = pool.character_id(1, 0);
 //! let mut run = RunState::with_card_pool(Layout { offers: 3, field: 1, bench: 2, crystal_kinds: 2 }, pool);
 //! let id = run.insert_unit(Unit { character, stars: 1 });
-//! run.set_position(Position::Bench(0), Some(id));
-//! run.swap_positions(Position::Bench(0), Position::Field(0));
+//! run.set_position(Position::Bench(0), Some(id)).unwrap();
+//! run.swap_positions(Position::Bench(0), Position::Field(0)).unwrap();
 //! assert_eq!(run.field(), &[Some(id)]);
 //! ```
 
@@ -28,7 +28,7 @@ mod supply;
 pub use supply::{SupplyEquipment, SupplyOption, TakeSupplyError};
 mod unit;
 
-pub use board::Position;
+pub use board::{CharacterAlreadyFielded, Position};
 pub use items::{Equipment, EquipmentLocation};
 pub use unit::{Unit, UnitId};
 

@@ -125,7 +125,8 @@ mod tests {
         assert_eq!(run.unit(second).stars, 2);
         let ids: Vec<_> = run.units().map(|(id, _)| id).collect();
         assert_eq!(ids, [second, third]);
-        run.set_position(crate::Position::Field(0), Some(ids[0]));
+        run.set_position(crate::Position::Field(0), Some(ids[0]))
+            .unwrap();
         assert_eq!(run.field(), &[Some(second)]);
     }
 }

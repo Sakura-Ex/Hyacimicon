@@ -56,8 +56,8 @@ fn swapping_positions_preserves_instances_and_equipment() {
     };
     let first = run.insert_unit(unit);
     let second = run.insert_unit(Unit { stars: 2, ..unit });
-    run.set_position(Position::Bench(0), Some(first));
-    run.set_position(Position::Bench(1), Some(second));
+    run.set_position(Position::Bench(0), Some(first)).unwrap();
+    run.set_position(Position::Bench(1), Some(second)).unwrap();
     let location = EquipmentLocation::Equipped {
         unit: second,
         slot: 0,
@@ -68,17 +68,19 @@ fn swapping_positions_preserves_instances_and_equipment() {
         location,
     };
     run.add_equipment(item);
-    run.swap_positions(Position::Field(0), Position::Bench(1));
+    run.swap_positions(Position::Field(0), Position::Bench(1))
+        .unwrap();
     assert_eq!(run.bench(), &[Some(first), None]);
     assert_eq!(run.field(), &[Some(second)]);
-    run.swap_positions(Position::Field(0), Position::Bench(0));
+    run.swap_positions(Position::Field(0), Position::Bench(0))
+        .unwrap();
     assert_eq!(run.bench(), &[Some(second), None]);
     assert_eq!(run.field(), &[Some(first)]);
     assert_eq!(run.unit(first), &unit);
     assert_eq!(run.unit(second), &Unit { stars: 2, ..unit });
     assert_eq!(run.equipment(), &[item]);
     run.set_equipment_location(0, EquipmentLocation::Bag);
-    run.set_position(Position::Bench(0), None);
+    run.set_position(Position::Bench(0), None).unwrap();
     assert_eq!(run.remove_unit(second), Unit { stars: 2, ..unit });
     assert_eq!(
         run.remove_equipment(0),
@@ -118,8 +120,8 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
         };
         let sold = run.insert_unit(unit);
         let other = run.insert_unit(Unit { stars: 1, ..unit });
-        run.set_position(position, Some(sold));
-        run.set_position(Position::Bench(1), Some(other));
+        run.set_position(position, Some(sold)).unwrap();
+        run.set_position(Position::Bench(1), Some(other)).unwrap();
         run.set_coins(7);
         let worn = |unit, slot| EquipmentLocation::Equipped { unit, slot };
         for (id, location) in [
@@ -197,7 +199,7 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
             character: id,
             stars,
         });
-        run.set_position(pos, Some(unit));
+        run.set_position(pos, Some(unit)).unwrap();
     }
     verify(&run);
     run.refresh_shop(|_| 0);

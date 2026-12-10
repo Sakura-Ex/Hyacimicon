@@ -45,7 +45,7 @@ fn place(run: &mut RunState, cost: u8, ordinal: usize, stars: u8, pos: Position)
         character: run.catalog().character_id(cost, ordinal),
         stars,
     });
-    run.set_position(pos, Some(id));
+    run.set_position(pos, Some(id)).unwrap();
     id
 }
 
@@ -135,8 +135,12 @@ fn main() {
     assert_eq!((check.run.unit(id).stars, check.run.coins()), (2, 96));
     measure("buy_two_full_bench", &full, 1, buy);
 
-    let second = place(&mut full.run, 2, 0, 2, Position::Field(1));
-    place(&mut full.run, 2, 0, 2, Position::Field(2));
+    for slot in 0..2 {
+        let filler = full.run.bench()[slot].unwrap();
+        full.run.sell_unit(filler);
+    }
+    let second = place(&mut full.run, 2, 0, 2, Position::Bench(0));
+    place(&mut full.run, 2, 0, 2, Position::Bench(1));
     equip(&mut full.run, first, 0, 1, 1);
     equip(&mut full.run, second, 0, 2, 2);
     let mut check = full.clone();

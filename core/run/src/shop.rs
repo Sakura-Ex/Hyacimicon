@@ -82,7 +82,7 @@ impl RunState {
                 character,
                 stars: 1,
             });
-            self.set_position(Position::Bench(slot), Some(bought));
+            self.write_position(Position::Bench(slot), Some(bought));
             self.coins = balance;
             self.shop.offers[index] = None;
             let (Some(first), Some(second)) = (first, second) else {
@@ -99,7 +99,7 @@ impl RunState {
         let (_, keep) = promoted;
         if let Some((position, consumed)) = second {
             self.merge_equipment(keep, &[consumed], &recipe);
-            self.set_position(position, None);
+            self.write_position(position, None);
             self.remove_reserved_unit(consumed);
         } else {
             let other = self
@@ -158,7 +158,7 @@ impl RunState {
         let (_, keep) = survivor;
         self.merge_equipment(keep, &[b, c], recipe);
         for (position, id) in [(pos_b, b), (pos_c, c)] {
-            self.set_position(position, None);
+            self.write_position(position, None);
             self.remove_reserved_unit(id);
         }
         self.unit_mut(keep).stars += 1;
@@ -593,7 +593,7 @@ mod tests {
             stars: 1,
         };
         let first = run.insert_unit(held);
-        run.set_position(Position::Bench(0), Some(first));
+        run.set_position(Position::Bench(0), Some(first)).unwrap();
         let card = run.catalog().character_id(2, 0);
         run.set_offer(0, Some(held.character));
         run.set_offer(1, Some(card));
@@ -663,13 +663,15 @@ mod tests {
             character: target,
             stars: 1,
         });
-        run.set_position(Position::Field(0), Some(survivor));
+        run.set_position(Position::Field(0), Some(survivor))
+            .unwrap();
         for slot in 0..2 {
             let filler = run.insert_unit(Unit {
                 character: fixture_character(4),
                 stars: 1,
             });
-            run.set_position(Position::Bench(slot), Some(filler));
+            run.set_position(Position::Bench(slot), Some(filler))
+                .unwrap();
         }
         for index in 0..3 {
             run.set_offer(index, Some(target));
@@ -712,9 +714,9 @@ mod tests {
             character,
             stars: 2,
         });
-        run.set_position(Position::Field(0), Some(field));
-        run.set_position(Position::Bench(0), Some(bench));
-        run.set_position(Position::Bench(1), Some(filler));
+        run.set_position(Position::Field(0), Some(field)).unwrap();
+        run.set_position(Position::Bench(0), Some(bench)).unwrap();
+        run.set_position(Position::Bench(1), Some(filler)).unwrap();
         // 装备的插入顺序故意与位置顺序相反。
         for (instance_id, definition_id, unit, slot) in [
             (6, 60, bench, 2),
@@ -796,14 +798,14 @@ mod tests {
             );
             let right = run.insert_unit(unit);
             let middle = run.insert_unit(unit);
-            run.set_position(Position::Bench(2), Some(right));
-            run.set_position(Position::Bench(1), Some(middle));
+            run.set_position(Position::Bench(2), Some(right)).unwrap();
+            run.set_position(Position::Bench(1), Some(middle)).unwrap();
             if full {
                 let other = run.insert_unit(Unit {
                     character: fixture_character(9),
                     stars: 1,
                 });
-                run.set_position(Position::Bench(0), Some(other));
+                run.set_position(Position::Bench(0), Some(other)).unwrap();
             }
             run.set_offer(0, Some(character));
             run.set_offer(1, Some(character));
@@ -830,7 +832,7 @@ mod tests {
                 Layout {
                     offers: 3,
                     field: 2,
-                    bench: bench_size,
+                    bench: bench_size + 1,
                     crystal_kinds: 0,
                 },
                 crate::tests::fixtures(),
@@ -842,8 +844,9 @@ mod tests {
             };
             let front = run.insert_unit(double);
             let back = run.insert_unit(double);
-            run.set_position(Position::Field(0), Some(front));
-            run.set_position(Position::Field(1), Some(back));
+            run.set_position(Position::Field(0), Some(front)).unwrap();
+            run.set_position(Position::Bench(bench_size), Some(back))
+                .unwrap();
             for (id, unit, definition) in [(1, front, 10), (2, back, 90)] {
                 run.add_equipment(Equipment {
                     instance_id: id,
@@ -856,7 +859,7 @@ mod tests {
                     character,
                     stars: 1,
                 });
-                run.set_position(Position::Bench(slot), Some(id));
+                run.set_position(Position::Bench(slot), Some(id)).unwrap();
                 if slot == singles - 1 {
                     run.add_equipment(Equipment {
                         instance_id: 3,
@@ -911,15 +914,20 @@ mod tests {
             let mut run = RunState::empty(
                 crate::Layout {
                     offers: 1,
-                    field: 6,
-                    bench: 1,
+                    field: 1,
+                    bench: 6,
                     crystal_kinds: 0,
                 },
                 defs,
             );
             for (slot, stars) in [3, 3, 2, 2, 1, 1].into_iter().enumerate() {
                 let id = run.insert_unit(Unit { character, stars });
-                run.set_position(Position::Field(slot), Some(id));
+                let pos = if slot == 0 {
+                    Position::Field(0)
+                } else {
+                    Position::Bench(slot - 1)
+                };
+                run.set_position(pos, Some(id)).unwrap();
             }
             run.set_offer(0, Some(character));
             run.set_coins(1);

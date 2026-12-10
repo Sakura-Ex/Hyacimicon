@@ -34,7 +34,7 @@ impl SupplyOption<'_> {
             character: self.character,
             stars: 1,
         });
-        run.set_position(pos, Some(id));
+        run.write_position(pos, Some(id));
         run.finish_promotion((pos, id), self.character, recipe);
         for item in self.equipment {
             run.add_equipment(crate::Equipment {
@@ -72,7 +72,7 @@ mod tests {
             character,
             stars: 3,
         });
-        run.set_position(Position::Bench(0), Some(owned));
+        run.set_position(Position::Bench(0), Some(owned)).unwrap();
         let offer = SupplyOption {
             character,
             equipment: &[],
@@ -88,7 +88,8 @@ mod tests {
         );
         run.sell_unit(owned);
         assert_eq!(run.card_pool().unwrap().remaining(character), 8);
-        run.swap_positions(Position::Overflow(0), Position::Bench(0));
+        run.swap_positions(Position::Overflow(0), Position::Bench(0))
+            .unwrap();
         assert!(!run.has_overflow_units());
         assert_eq!(run.bench(), &[Some(extra)]);
         run.sell_unit(extra);
@@ -114,8 +115,8 @@ mod tests {
         };
         let field = run.insert_unit(copy);
         let bench = run.insert_unit(copy);
-        run.set_position(Position::Field(0), Some(field));
-        run.set_position(Position::Bench(0), Some(bench));
+        run.set_position(Position::Field(0), Some(field)).unwrap();
+        run.set_position(Position::Bench(0), Some(bench)).unwrap();
         SupplyOption {
             character,
             equipment: &[],
