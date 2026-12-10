@@ -1,3 +1,4 @@
+mod privilege;
 mod reforge;
 pub use reforge::{ReforgePool, ReforgeTarget};
 
@@ -10,6 +11,7 @@ pub enum Consumable {
     RemovalWrench,
     PrecisionWrench,
     Furnace,
+    PrivilegeCard,
     Other(u32),
 }
 
@@ -68,6 +70,7 @@ impl EquipmentRecipes {
 pub(crate) struct Items {
     recipes: EquipmentRecipes,
     reforge_pool: ReforgePool,
+    privilege_upgrades: std::sync::Arc<std::collections::HashMap<u32, u32>>,
     furnace_uses: u32,
     last_instance_id: u32,
     equipment: Vec<Equipment>,
