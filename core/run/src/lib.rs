@@ -16,6 +16,8 @@ mod character;
 pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
 use std::sync::Arc;
 mod board;
+mod economy;
+pub use economy::NodeGold;
 mod items;
 mod pool;
 pub use pool::CardPool;

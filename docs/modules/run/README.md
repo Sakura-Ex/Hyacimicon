@@ -96,3 +96,9 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 回合奖励等直接调用 `add_shop_xp(amount)`。每次达到升级门槛时扣除该级所需经验，余数继续计入新等级，可以一次跨多级。货架保留到下次刷新。普通经验升至 10 级封顶，本库在封顶时将经验归零；10、11 级购买经验会返回 `AtLevelCap`。余额不足时返回 `InsufficientCoins`。
 
 基础价和经验量按 2026-12-10 玩家说明，升级门槛采用上述商店规则快照，适用游戏版本待补。
+
+### 节点基础金币和利息
+
+`NodeGold::battle(coins_at_battle_start)` 预览收益，`settle_battle_gold(coins_at_battle_start)` 将同一笔收益加到当前金币，并返回基础奖励与利息的明细。在进入战斗时记录金币，正式完成节点时由调用方结算一次；可反复调用预览。奖励战、普通战、遭遇战和首领战共用这项计算。
+
+资料快照 `a2fa24d` 的[整局规则](../../game-data/match.md)和[玩家观察](../../game-data/match-observations.md)均记录每场基础奖励 5 金币。2026-12-10 玩家确认每 10 金币产生 1 点利息、常规上限 5。入场收益、连胜奖励和经验属于单独的收益项。适用游戏版本及实测样本待补。
