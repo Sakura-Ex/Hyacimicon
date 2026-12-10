@@ -1,6 +1,6 @@
 //! 4.7 S2 route positions and mandatory entry choices.
 
-use crate::{CompletedNode, NodeResult, NodeSettlement, RunState};
+use crate::{CompletedNode, NodeResult, NodeSettlement, OrdinaryTimedNodeHpRule, RunState};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -19,6 +19,24 @@ pub struct RouteNode {
     pub id: &'static str,
     pub kind: NodeKind,
     pub investment_before_entry: bool,
+}
+
+impl RouteNode {
+    fn hp_loss(self, progress: f64) -> u32 {
+        // 标准路线的编号首位为位面；前两个位面的首领提前进入下一档基础失血。
+        let plane = u32::from(self.id.as_bytes()[0] - b'0');
+        let rule = OrdinaryTimedNodeHpRule {
+            base_loss: 5 * (plane + u32::from(self.kind == NodeKind::Boss)).min(3),
+            progress_loss_coefficient: 5 * (plane + 1),
+        };
+        let (base, variable) = rule.losses(progress);
+        let double = match self.kind {
+            NodeKind::Encounter => progress < 25.0,
+            NodeKind::Boss => progress < 33.0,
+            _ => false,
+        };
+        (base + variable) * if double { 2 } else { 1 }
+    }
 }
 
 const fn node(id: &'static str, kind: NodeKind) -> RouteNode {
@@ -90,9 +108,12 @@ pub struct WrongRouteStage {
 }
 
 /// 调用方提供当前节点的结束方式；路线负责确定节点类型。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NodeOutcome {
-    Combat(NodeResult),
+    Combat {
+        result: NodeResult,
+        progress_percent: f64,
+    },
     RewardClaimed,
     TeaBreakClaimed,
 }
@@ -101,6 +122,7 @@ pub enum NodeOutcome {
 pub enum FinishNodeError {
     WrongStage(WrongRouteStage),
     InvalidOutcome,
+    InvalidProgress,
 }
 
 /// Route position after the opening environment has been selected.
@@ -145,8 +167,18 @@ impl RouteProgress {
         let event = match (node.kind, outcome) {
             (
                 NodeKind::Battle | NodeKind::Encounter | NodeKind::Boss,
-                NodeOutcome::Combat(result),
-            ) => CompletedNode::Battle(result),
+                NodeOutcome::Combat {
+                    result,
+                    progress_percent,
+                },
+            ) => {
+                if !(0.0..=100.0).contains(&progress_percent) {
+                    return Err(FinishNodeError::InvalidProgress);
+                }
+                let loss = node.hp_loss(progress_percent);
+                run.health.current = run.health.current.saturating_sub(loss);
+                CompletedNode::Battle(result)
+            }
             (NodeKind::Reward, NodeOutcome::RewardClaimed) => CompletedNode::Reward(node),
             (NodeKind::Reward, NodeOutcome::TeaBreakClaimed)
                 if !self.tea_break_claimed && matches!(node.id, "1-8" | "2-6" | "3-6") =>
@@ -159,7 +191,13 @@ impl RouteProgress {
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
         }
-        Ok((settlement, self.advance()))
+        let next = if matches!(outcome, NodeOutcome::Combat { .. }) && run.health.current == 0 {
+            self.stage = RouteStage::Finished;
+            RouteChange::Finished
+        } else {
+            self.advance()
+        };
+        Ok((settlement, next))
     }
 
     /// Counts formal node entries, including the opening node and excluding supplies.
@@ -232,10 +270,63 @@ mod settlement_tests {
     use super::*;
 
     #[test]
+    fn combat_writes_hp_and_ends_the_route_at_zero() {
+        for (hp, progress, after) in [(12, 85.0, 5), (7, 85.01, 1), (7, 85.0, 0), (7, 100.0, 7)] {
+            let mut run = crate::tests::state();
+            run.set_health(crate::Health {
+                current: hp,
+                maximum: 100,
+            });
+            let mut route = RouteProgress::default();
+            route.complete_node().unwrap();
+            route.complete_node().unwrap();
+            route.complete_investment().unwrap();
+            let (_, change) = route
+                .finish_node(
+                    &mut run,
+                    0,
+                    NodeOutcome::Combat {
+                        result: if progress == 100.0 {
+                            NodeResult::Win
+                        } else {
+                            NodeResult::Loss
+                        },
+                        progress_percent: progress,
+                    },
+                )
+                .unwrap();
+            assert_eq!(run.health().current, after);
+            if after == 0 {
+                assert_eq!(
+                    (change, route.stage()),
+                    (RouteChange::Finished, RouteStage::Finished)
+                );
+            } else {
+                assert_eq!(change, RouteChange::Entered(ROUTE[3]));
+            }
+        }
+    }
+
+    #[test]
+    fn plane_rates_and_special_node_thresholds_use_actual_progress() {
+        assert_eq!(ROUTE[6].hp_loss(24.99), 26);
+        assert_eq!(ROUTE[6].hp_loss(25.0), 13);
+        assert_eq!(ROUTE[8].hp_loss(32.99), 34);
+        assert_eq!(ROUTE[8].hp_loss(33.0), 17);
+        assert_eq!(ROUTE[9].hp_loss(50.0), 18);
+        assert_eq!(ROUTE[15].hp_loss(50.0), 23);
+        assert_eq!(ROUTE[16].hp_loss(50.0), 25);
+    }
+
+    #[test]
     fn standard_route_settles_in_order() {
         let mut route = RouteProgress::default();
         let mut run = crate::tests::state();
         run.set_coins(40);
+        run.set_health(crate::Health {
+            current: 100,
+            maximum: 100,
+        });
         for node in ROUTE {
             assert_eq!(route.current(), node);
             let before = (
@@ -273,10 +364,16 @@ mod settlement_tests {
                     );
                     NodeOutcome::RewardClaimed
                 }
-                _ => NodeOutcome::Combat(NodeResult::Win),
+                _ => NodeOutcome::Combat {
+                    result: NodeResult::Win,
+                    progress_percent: 100.0,
+                },
             };
             let wrong = if node.kind == NodeKind::Reward {
-                NodeOutcome::Combat(NodeResult::Loss)
+                NodeOutcome::Combat {
+                    result: NodeResult::Loss,
+                    progress_percent: 0.0,
+                }
             } else {
                 NodeOutcome::RewardClaimed
             };

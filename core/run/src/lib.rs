@@ -115,12 +115,22 @@ use battle_core::model::{BattleResult, Outcome};
 pub struct OrdinaryTimedNodeHpRule {
     /// Squad HP requested as a base loss when effective progress is below 100%.
     pub base_loss: u32,
-    /// Squad HP requested for the unfinished fraction, before integer truncation.
+    /// Squad HP requested for the unfinished fraction, before rounding to the nearest integer.
     pub progress_loss_coefficient: u32,
 }
 
+impl OrdinaryTimedNodeHpRule {
+    fn losses(self, progress: f64) -> (u32, u32) {
+        if progress == 100.0 {
+            return (0, 0);
+        }
+        let variable = (100.0 - progress) * f64::from(self.progress_loss_coefficient) / 100.0;
+        (self.base_loss, variable.round() as u32)
+    }
+}
+
 /// Squad state and inputs resolved by the caller for the completed node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimedNodeHpInput {
     /// Squad HP immediately before the node settles.
     pub hp_before: u32,
@@ -128,8 +138,8 @@ pub struct TimedNodeHpInput {
     pub hp_cap: u32,
     /// Effective rule for the selected ordinary timed node.
     pub rule: OrdinaryTimedNodeHpRule,
-    /// Effective integer progress percent after node-specific adjustments, or unknown.
-    pub progress_percent: Option<u8>,
+    /// Actual progress percent after node-specific adjustments, or unknown.
+    pub progress_percent: Option<f64>,
     /// Resolved recovery amount. Use Some(0) for known inactive and None for unknown.
     pub post_battle_healing: Option<u32>,
 }
@@ -195,18 +205,10 @@ pub fn settle_ordinary_timed_node_hp(
     let Some(progress) = input.progress_percent else {
         return Ok(TimedNodeHpSettlement::ProgressUnknown);
     };
-    let unfinished = 100u8
-        .checked_sub(progress)
-        .ok_or("effective progress must be between 0 and 100 percent")?;
-    let base_requested = if unfinished == 0 {
-        0
-    } else {
-        input.rule.base_loss
-    };
-    // The widened product fits in u64. Dividing by 100 brings the result
-    // back within the coefficient's u32 range because unfinished is at most 100.
-    let progress_requested =
-        (u64::from(unfinished) * u64::from(input.rule.progress_loss_coefficient) / 100) as u32;
+    if !(0.0..=100.0).contains(&progress) {
+        return Err("effective progress must be between 0 and 100 percent");
+    }
+    let (base_requested, progress_requested) = input.rule.losses(progress);
     let base_applied = base_requested.min(input.hp_before);
     let hp_after_base = input.hp_before - base_applied;
     let progress_applied = progress_requested.min(hp_after_base);

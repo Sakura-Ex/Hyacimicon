@@ -39,7 +39,7 @@ fn scenario(target: Target) -> Scenario {
 }
 
 /// Use the reference rule with explicitly supplied progress and recovery.
-fn input(progress_percent: Option<u8>, post_battle_healing: Option<u32>) -> TimedNodeHpInput {
+fn input(progress_percent: Option<f64>, post_battle_healing: Option<u32>) -> TimedNodeHpInput {
     TimedNodeHpInput {
         hp_before: 92,
         hp_cap: 100,
@@ -69,7 +69,7 @@ fn timeout_preserves_av_and_applies_separate_squad_hp_changes() {
         1
     );
     assert_eq!(
-        settle_ordinary_timed_node_hp(&battle, input(Some(20), Some(2))),
+        settle_ordinary_timed_node_hp(&battle, input(Some(20.0), Some(2))),
         Ok(TimedNodeHpSettlement::Settled {
             losses: SquadHpLosses {
                 base: change(5, 5),
@@ -90,7 +90,7 @@ fn victory_preserves_av_and_full_progress_uses_the_hp_cap() {
     assert_eq!(battle.elapsed_av, 100.0);
     assert_eq!(battle.remaining_av, 50.0);
     assert_eq!(
-        settle_ordinary_timed_node_hp(&battle, input(Some(100), Some(2))),
+        settle_ordinary_timed_node_hp(&battle, input(Some(100.0), Some(2))),
         Ok(TimedNodeHpSettlement::Settled {
             losses: SquadHpLosses {
                 base: change(0, 0),
@@ -103,7 +103,7 @@ fn victory_preserves_av_and_full_progress_uses_the_hp_cap() {
     );
     let capped = TimedNodeHpInput {
         hp_before: 99,
-        ..input(Some(100), Some(2))
+        ..input(Some(100.0), Some(2))
     };
     assert_eq!(
         settle_ordinary_timed_node_hp(&battle, capped),
@@ -120,17 +120,19 @@ fn victory_preserves_av_and_full_progress_uses_the_hp_cap() {
 }
 
 #[test]
-fn progress_controls_the_loss_and_the_last_fraction_truncates() {
+fn progress_controls_the_loss_and_fractional_progress_rounds_half_up() {
     let victory = simulate(&scenario(Target::AllEnemies), 42).unwrap();
     let defeat = simulate(&scenario(Target::EnemyLowestHp), 42).unwrap();
     for battle in [&victory, &defeat] {
         for (p, base, progress) in [
-            (10, 5, 9),
-            (11, 5, 8),
-            (20, 5, 8),
-            (21, 5, 7),
-            (99, 5, 0),
-            (100, 0, 0),
+            (0.0, 5, 10),
+            (11.0, 5, 9),
+            (21.0, 5, 8),
+            (84.99, 5, 2),
+            (85.0, 5, 2),
+            (85.01, 5, 1),
+            (99.99, 5, 0),
+            (100.0, 0, 0),
         ] {
             let after = 92 - base - progress;
             assert_eq!(
@@ -157,7 +159,7 @@ fn missing_progress_or_recovery_and_incomplete_battles_are_explicit() {
         Ok(TimedNodeHpSettlement::ProgressUnknown)
     );
     assert_eq!(
-        settle_ordinary_timed_node_hp(&battle, input(Some(20), None)),
+        settle_ordinary_timed_node_hp(&battle, input(Some(20.0), None)),
         Ok(TimedNodeHpSettlement::RecoveryUnknown {
             losses: SquadHpLosses {
                 base: change(5, 5),
@@ -171,7 +173,7 @@ fn missing_progress_or_recovery_and_incomplete_battles_are_explicit() {
     let incomplete = simulate(&limited, 42).unwrap();
     assert_eq!(incomplete.termination, Termination::ActionLimit);
     assert_eq!(
-        settle_ordinary_timed_node_hp(&incomplete, input(Some(20), Some(2))),
+        settle_ordinary_timed_node_hp(&incomplete, input(Some(20.0), Some(2))),
         Ok(TimedNodeHpSettlement::Incomplete)
     );
 }
@@ -182,7 +184,7 @@ fn reaching_zero_stops_recovery_even_if_its_amount_is_unknown() {
     for healing in [Some(2), None] {
         let input = TimedNodeHpInput {
             hp_before: 8,
-            ..input(Some(20), healing)
+            ..input(Some(20.0), healing)
         };
         assert_eq!(
             settle_ordinary_timed_node_hp(&battle, input),
@@ -203,12 +205,12 @@ fn reaching_zero_stops_recovery_even_if_its_amount_is_unknown() {
 fn rejects_invalid_effective_progress_and_squad_hp() {
     let battle = simulate(&scenario(Target::AllEnemies), 42).unwrap();
     assert_eq!(
-        settle_ordinary_timed_node_hp(&battle, input(Some(101), Some(2))),
+        settle_ordinary_timed_node_hp(&battle, input(Some(101.0), Some(2))),
         Err("effective progress must be between 0 and 100 percent")
     );
     let over_cap = TimedNodeHpInput {
         hp_before: 101,
-        ..input(Some(100), Some(2))
+        ..input(Some(100.0), Some(2))
     };
     assert_eq!(
         settle_ordinary_timed_node_hp(&battle, over_cap),

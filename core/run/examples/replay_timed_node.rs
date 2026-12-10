@@ -21,7 +21,7 @@ struct NodeContext {
     hp_cap: u32,
     base_loss: u32,
     progress_loss_coefficient: u32,
-    progress_percent: Option<u8>,
+    progress_percent: Option<f64>,
     post_battle_healing: Option<u32>,
 }
 

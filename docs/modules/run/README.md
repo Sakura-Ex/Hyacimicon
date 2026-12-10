@@ -4,9 +4,9 @@
 
 ## Inputs and rules
 
-Use this interface for ordinary timed nodes without an additional threshold penalty. Supply the effective base loss and progress loss coefficient, the squad's current HP and cap, the effective whole-number progress percentage after node adjustments, and the resolved recovery amount.
+Use this interface for ordinary timed nodes without an additional threshold penalty. Supply the effective base loss and progress loss coefficient, the squad's current HP and cap, the actual progress percentage (including fractional values) after node adjustments, and the resolved recovery amount.
 
-The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss coefficient of 10. The March7thHoney 4.7 reference calculation waives both losses at 100% progress. Below 100%, apply the base loss first, then round `(100 - effective progress) × coefficient / 100` down and apply the progress loss. A squad at zero HP skips recovery. Otherwise, recovery is limited by the HP cap. The preview reports the requested and applied amount for each step. [4.7 penalty table](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPenaltyRule.json#L823-L956) · [4.7 reference settlement](https://github.com/Mar7thDev/March7thHoney/blob/d729daba9604e1e183e52519d0bc5590cb6f2bef/GameServer/Game/GridFight/GridFightSession.cs#L1835-L1883)
+The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss coefficient of 10. The 4.7 run rules waive both losses at 100% progress. Below 100%, apply the base loss first, then round `(100 - actual progress) × coefficient / 100` to the nearest integer (half up) and apply the progress loss. A squad at zero HP skips recovery. Otherwise, recovery is limited by the HP cap. The preview reports the requested and applied amount for each step. [4.7 penalty table](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPenaltyRule.json#L823-L956) · [4.7 reference settlement](https://github.com/Mar7thDev/March7thHoney/blob/d729daba9604e1e183e52519d0bc5590cb6f2bef/GameServer/Game/GridFight/GridFightSession.cs#L1835-L1883)
 
 `Incomplete` means the battle has yet to reach settlement. `ProgressUnknown` means the effective progress is missing. `RecoveryUnknown` retains the two loss components and the HP after applying them. Pass `Some(0)` when the caller has established that no recovery applies. The caller resolves effective progress and talent activation. Verifying them against a complete in-game settlement remains separate from the reference calculation.
 
@@ -39,14 +39,14 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 整局路线
 
-对局调用方在开战时记录计息余额 `opening_coins = run.coins()`，正式领取时调用 `route.finish_node(&mut run, opening_coins, outcome)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat(result)`，常规奖励传 `RewardClaimed`，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。每次成功结算后，路线向前推进。
+对局调用方在开战时记录计息余额 `opening_coins = run.coins()`，正式领取时调用 `route.finish_node(&mut run, opening_coins, outcome)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat { result, progress_percent }`，常规奖励传 `RewardClaimed`，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。战斗按实际进度扣除小队生命，剩余生命为零时结束路线，否则推进。请在开始对局时设置小队生命。
 
 路线停在投资选择时，应用选项后调用 `complete_investment()` 再记录开战余额。停在补给选择时，发放所选补给后调用 `complete_supply()` 推进，期间节点金币与经验均为零。
 
 
 `run_core::route` 保存 4.7 S2 的路线配置和阶段推进，区分补给、投资待选、正式节点进入和结束。该规则原型来自 `f6a56916`，保留其完整路线及错误阶段回归测试；正式运营接入应复用此路线或由同一版本规则数据生成路线，避免重复维护。早期独立 `match-session` crate 的向上取整结算不再接入。
 
-普通计时节点 HP 预览仍按当前参考实现进行整数截断；早期玩家观察记录中的四舍五入、门槛、回血及保底顺序尚需核对，正式结算不得将两种算法视为已统一。详见[整局规则](../../game-data/match.md)及[观察记录](../../game-data/match-observations.md)。
+普通计时节点预览和标准战斗结算共用四舍五入算法（资料快照 `a2fa24d`，2026-12-10 玩家确认采用）。输入为实际百分数，保留小数。第一位面普通战斗进度 85% 扣 7，85.01% 扣 6，100% 免除两项失血。标准路线按位面和节点取基础值与系数，遭遇低于 25%、首领低于 33% 时将两项之和翻倍。当前路线结算适用于基础失血，投资倍率、回血与保险待接入。详见[整局规则](../../game-data/match.md#战斗血量结算)。
 
 ## 对局内存状态
 

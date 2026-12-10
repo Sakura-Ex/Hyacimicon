@@ -26,6 +26,10 @@ fn fixture() -> Fixture {
     );
     run.set_shop_progress(7, 0);
     run.set_coins(100);
+    run.set_health(run_core::Health {
+        current: 100,
+        maximum: 100,
+    });
     for slot in 0..5 {
         run.set_offer(slot, Some(run.catalog().character_id(2, slot)));
     }
@@ -165,10 +169,22 @@ fn main() {
     for (name, xp) in [("settle_battle", 0), ("settle_level_up", 50)] {
         battle.run.set_shop_progress(7, xp);
         let mut check = battle.clone();
-        settle(&mut check, NodeOutcome::Combat(NodeResult::Win));
+        settle(
+            &mut check,
+            NodeOutcome::Combat {
+                result: NodeResult::Win,
+                progress_percent: 100.0,
+            },
+        );
         assert_eq!(check.run.shop_level(), if xp == 0 { 7 } else { 8 });
         measure(name, &battle, 1, |f| {
-            settle(f, NodeOutcome::Combat(NodeResult::Win))
+            settle(
+                f,
+                NodeOutcome::Combat {
+                    result: NodeResult::Win,
+                    progress_percent: 100.0,
+                },
+            )
         });
     }
 
@@ -189,7 +205,10 @@ fn main() {
             let outcome = if f.route.current().kind == NodeKind::Reward {
                 NodeOutcome::RewardClaimed
             } else {
-                NodeOutcome::Combat(NodeResult::Win)
+                NodeOutcome::Combat {
+                    result: NodeResult::Win,
+                    progress_percent: 100.0,
+                }
             };
             settle(f, outcome);
         }
