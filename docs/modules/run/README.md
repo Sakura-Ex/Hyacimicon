@@ -6,7 +6,7 @@
 
 Use this interface for ordinary timed nodes without an additional threshold penalty. Supply the effective base loss and progress loss coefficient, the squad's current HP and cap, the actual progress percentage (including fractional values) after node adjustments, and the resolved recovery amount.
 
-The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss coefficient of 10. The 4.7 run rules waive both losses at 100% progress. Below 100%, apply the base loss first, then round `(100 - actual progress) × coefficient / 100` to the nearest integer (half up) and apply the progress loss. A squad at zero HP skips recovery. Otherwise, recovery is limited by the HP cap. The preview reports the requested and applied amount for each step. [4.7 penalty table](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPenaltyRule.json#L823-L956) · [4.7 reference settlement](https://github.com/Mar7thDev/March7thHoney/blob/d729daba9604e1e183e52519d0bc5590cb6f2bef/GameServer/Game/GridFight/GridFightSession.cs#L1835-L1883)
+The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss coefficient of 10. The 4.7 run rules waive both losses at 100% progress. Below 100%, apply the base loss first, then round `(100 - actual progress) × coefficient / 100` to the nearest integer (half up) and apply the progress loss. Intermediate HP may be negative. Apply recovery first, then consume available insurance if the signed result is zero or negative. Cap positive HP at the squad maximum. The preview reports the requested and applied amount for each step. [4.7 penalty table](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPenaltyRule.json#L823-L956) · [4.7 reference settlement](https://github.com/Mar7thDev/March7thHoney/blob/d729daba9604e1e183e52519d0bc5590cb6f2bef/GameServer/Game/GridFight/GridFightSession.cs#L1835-L1883)
 
 `Incomplete` means the battle has yet to reach settlement. `ProgressUnknown` means the effective progress is missing. `RecoveryUnknown` retains the two loss components and the HP after applying them. Pass `Some(0)` when the caller has established that no recovery applies. The caller resolves effective progress and talent activation. Verifying them against a complete in-game settlement remains separate from the reference calculation.
 
@@ -46,7 +46,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 `run_core::route` 保存 4.7 S2 的路线配置和阶段推进，区分补给、投资待选、正式节点进入和结束。该规则原型来自 `f6a56916`，保留其完整路线及错误阶段回归测试；正式运营接入应复用此路线或由同一版本规则数据生成路线，避免重复维护。早期独立 `match-session` crate 的向上取整结算不再接入。
 
-普通计时节点预览和标准战斗结算共用四舍五入算法（资料快照 `a2fa24d`，2026-12-10 玩家确认采用）。输入为实际百分数，保留小数。第一位面普通战斗进度 85% 扣 7，85.01% 扣 6，100% 免除两项失血。标准路线按位面和节点取基础值与系数，遭遇低于 25%、首领低于 33% 时将两项之和翻倍。当前路线结算适用于基础失血，投资倍率、回血与保险待接入。详见[整局规则](../../game-data/match.md#战斗血量结算)。
+普通计时节点预览和标准战斗结算共用四舍五入算法（资料快照 `a2fa24d`，2026-12-10 玩家确认采用）。输入为实际百分数，保留小数。第一位面普通战斗进度 85% 扣 7，85.01% 扣 6，100% 免除两项失血。标准路线按位面和节点取基础值与系数，遭遇低于 25%、首领低于 33% 时将两项之和翻倍。投资生效时通过 `set_investment_loss_multiplier` 设置当前整数倍率（默认 1），在节点门槛翻倍后乘入。开局用 `set_health_bonuses` 设置长线作战及可用保险。按 2026-12-11 玩家确认，扣血后保留负值，发生战斗时计入长线作战的 2 点回血（含常规奖励关），净血量 ≤ 0 时才消耗可用保险保留 1 血，否则归零。正数受生命上限约束。详见[整局规则](../../game-data/match.md#战斗血量结算)。
 
 ## 对局内存状态
 

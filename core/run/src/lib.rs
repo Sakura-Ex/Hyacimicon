@@ -51,6 +51,9 @@ pub struct RunState {
     win_streak: u32,
     streak_bonuses: StreakBonuses,
     health: Health,
+    long_campaign: bool,
+    insurance_available: bool,
+    investment_loss_multiplier: u8,
     units: unit::Units,
     shop: shop::Shop,
     board: board::Board,
@@ -66,6 +69,9 @@ impl RunState {
             win_streak: 0,
             streak_bonuses: StreakBonuses::default(),
             health: Health::default(),
+            long_campaign: false,
+            insurance_available: false,
+            investment_loss_multiplier: 1,
             units: unit::Units::default(),
             shop: shop::Shop::empty(layout.offers),
             board: board::Board::empty(layout.field, layout.bench),
@@ -98,6 +104,35 @@ impl RunState {
     pub fn health(&self) -> Health {
         self.health
     }
+    /// 开局或恢复局面时设置解锁状态与尚可使用的保险。
+    pub fn set_health_bonuses(&mut self, long_campaign: bool, insurance_available: bool) {
+        self.long_campaign = long_campaign;
+        self.insurance_available = insurance_available;
+    }
+
+    pub fn insurance_available(&self) -> bool {
+        self.insurance_available
+    }
+
+    /// 投资生效或结束时设置当前整数倍率，普通倍率为 1。
+    pub fn set_investment_loss_multiplier(&mut self, multiplier: u8) {
+        self.investment_loss_multiplier = multiplier;
+    }
+
+    fn settle_combat_health(&mut self, loss: u32) {
+        let after_loss = i64::from(self.health.current)
+            - i64::from(loss) * i64::from(self.investment_loss_multiplier);
+        let healing = 2 * u32::from(self.long_campaign);
+        let (hp, used) = final_health(
+            after_loss,
+            healing,
+            self.health.maximum,
+            self.insurance_available,
+        );
+        self.health.current = hp;
+        self.insurance_available &= !used;
+    }
+
     pub fn set_health(&mut self, health: Health) {
         self.health = health;
     }
@@ -129,6 +164,16 @@ impl OrdinaryTimedNodeHpRule {
     }
 }
 
+/// 扣血可暂时产生负值。回血后才判定是否触发保险或结束对局。
+fn final_health(after_loss: i64, healing: u32, cap: u32, insurance: bool) -> (u32, bool) {
+    let net = after_loss + i64::from(healing);
+    if net <= 0 {
+        (u32::from(insurance), insurance)
+    } else {
+        (net.min(i64::from(cap)) as u32, false)
+    }
+}
+
 /// Squad state and inputs resolved by the caller for the completed node.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimedNodeHpInput {
@@ -142,6 +187,7 @@ pub struct TimedNodeHpInput {
     pub progress_percent: Option<f64>,
     /// Resolved recovery amount. Use Some(0) for known inactive and None for unknown.
     pub post_battle_healing: Option<u32>,
+    pub insurance_available: bool,
 }
 
 /// A requested HP change and its magnitude after the applicable HP limit.
@@ -161,7 +207,7 @@ pub struct SquadHpLosses {
     /// Progress loss, applied after the base loss.
     pub progress: HpChange,
     /// Squad HP after both loss components and before any recovery.
-    pub hp_after_losses: u32,
+    pub hp_after_losses: i64,
 }
 
 /// Preview of the squad HP changes, with incomplete or unresolved inputs made explicit.
@@ -180,8 +226,9 @@ pub enum TimedNodeHpSettlement {
     Settled {
         /// Losses and HP before recovery.
         losses: SquadHpLosses,
-        /// Recovery after applying the HP cap. None means HP reached zero before this step.
-        recovery: Option<HpChange>,
+        /// Recovery after applying the HP cap.
+        recovery: HpChange,
+        insurance_used: bool,
         /// Squad HP after settlement.
         hp_after: u32,
     },
@@ -209,39 +256,38 @@ pub fn settle_ordinary_timed_node_hp(
         return Err("effective progress must be between 0 and 100 percent");
     }
     let (base_requested, progress_requested) = input.rule.losses(progress);
-    let base_applied = base_requested.min(input.hp_before);
-    let hp_after_base = input.hp_before - base_applied;
-    let progress_applied = progress_requested.min(hp_after_base);
-    let hp_after_losses = hp_after_base - progress_applied;
+    let hp_after_losses =
+        i64::from(input.hp_before) - i64::from(base_requested) - i64::from(progress_requested);
     let losses = SquadHpLosses {
         base: HpChange {
             requested: base_requested,
-            applied: base_applied,
+            applied: base_requested,
         },
         progress: HpChange {
             requested: progress_requested,
-            applied: progress_applied,
+            applied: progress_requested,
         },
         hp_after_losses,
     };
 
-    if hp_after_losses == 0 {
-        return Ok(TimedNodeHpSettlement::Settled {
-            losses,
-            recovery: None,
-            hp_after: 0,
-        });
-    }
     let Some(recovery_requested) = input.post_battle_healing else {
         return Ok(TimedNodeHpSettlement::RecoveryUnknown { losses });
     };
-    let recovery_applied = recovery_requested.min(input.hp_cap - hp_after_losses);
+    let recovery_applied =
+        i64::from(recovery_requested).min(i64::from(input.hp_cap) - hp_after_losses) as u32;
+    let (hp_after, insurance_used) = final_health(
+        hp_after_losses,
+        recovery_requested,
+        input.hp_cap,
+        input.insurance_available,
+    );
     Ok(TimedNodeHpSettlement::Settled {
         losses,
-        recovery: Some(HpChange {
+        recovery: HpChange {
             requested: recovery_requested,
             applied: recovery_applied,
-        }),
-        hp_after: hp_after_losses + recovery_applied,
+        },
+        insurance_used,
+        hp_after,
     })
 }

@@ -49,6 +49,7 @@ fn input(progress_percent: Option<f64>, post_battle_healing: Option<u32>) -> Tim
         },
         progress_percent,
         post_battle_healing,
+        insurance_available: false,
     }
 }
 
@@ -76,7 +77,8 @@ fn timeout_preserves_av_and_applies_separate_squad_hp_changes() {
                 progress: change(8, 8),
                 hp_after_losses: 79,
             },
-            recovery: Some(change(2, 2)),
+            recovery: change(2, 2),
+            insurance_used: false,
             hp_after: 81,
         })
     );
@@ -97,7 +99,8 @@ fn victory_preserves_av_and_full_progress_uses_the_hp_cap() {
                 progress: change(0, 0),
                 hp_after_losses: 92,
             },
-            recovery: Some(change(2, 2)),
+            recovery: change(2, 2),
+            insurance_used: false,
             hp_after: 94,
         })
     );
@@ -113,7 +116,8 @@ fn victory_preserves_av_and_full_progress_uses_the_hp_cap() {
                 progress: change(0, 0),
                 hp_after_losses: 99,
             },
-            recovery: Some(change(2, 1)),
+            recovery: change(2, 1),
+            insurance_used: false,
             hp_after: 100,
         })
     );
@@ -141,9 +145,10 @@ fn progress_controls_the_loss_and_fractional_progress_rounds_half_up() {
                     losses: SquadHpLosses {
                         base: change(base, base),
                         progress: change(progress, progress),
-                        hp_after_losses: after,
+                        hp_after_losses: i64::from(after),
                     },
-                    recovery: Some(change(0, 0)),
+                    recovery: change(0, 0),
+                    insurance_used: false,
                     hp_after: after,
                 })
             );
@@ -179,26 +184,42 @@ fn missing_progress_or_recovery_and_incomplete_battles_are_explicit() {
 }
 
 #[test]
-fn reaching_zero_stops_recovery_even_if_its_amount_is_unknown() {
+fn insurance_checks_signed_hp_after_recovery() {
     let battle = simulate(&scenario(Target::EnemyLowestHp), 42).unwrap();
-    for healing in [Some(2), None] {
-        let input = TimedNodeHpInput {
+    let losses = SquadHpLosses {
+        base: change(5, 5),
+        progress: change(8, 8),
+        hp_after_losses: -5,
+    };
+    for (healing, insurance, hp_after, used) in [
+        (6, true, 1, false),
+        (5, true, 1, true),
+        (2, true, 1, true),
+        (5, false, 0, false),
+    ] {
+        let data = TimedNodeHpInput {
             hp_before: 8,
-            ..input(Some(20.0), healing)
+            insurance_available: insurance,
+            ..input(Some(20.0), Some(healing))
         };
         assert_eq!(
-            settle_ordinary_timed_node_hp(&battle, input),
+            settle_ordinary_timed_node_hp(&battle, data),
             Ok(TimedNodeHpSettlement::Settled {
-                losses: SquadHpLosses {
-                    base: change(5, 5),
-                    progress: change(8, 3),
-                    hp_after_losses: 0,
-                },
-                recovery: None,
-                hp_after: 0,
+                losses,
+                recovery: change(healing, healing),
+                insurance_used: used,
+                hp_after
             })
         );
     }
+    let unresolved = TimedNodeHpInput {
+        hp_before: 8,
+        ..input(Some(20.0), None)
+    };
+    assert_eq!(
+        settle_ordinary_timed_node_hp(&battle, unresolved),
+        Ok(TimedNodeHpSettlement::RecoveryUnknown { losses })
+    );
 }
 
 #[test]

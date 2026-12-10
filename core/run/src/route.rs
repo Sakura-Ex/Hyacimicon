@@ -176,10 +176,13 @@ impl RouteProgress {
                     return Err(FinishNodeError::InvalidProgress);
                 }
                 let loss = node.hp_loss(progress_percent);
-                run.health.current = run.health.current.saturating_sub(loss);
+                run.settle_combat_health(loss);
                 CompletedNode::Battle(result)
             }
-            (NodeKind::Reward, NodeOutcome::RewardClaimed) => CompletedNode::Reward(node),
+            (NodeKind::Reward, NodeOutcome::RewardClaimed) => {
+                run.settle_combat_health(0);
+                CompletedNode::Reward(node)
+            }
             (NodeKind::Reward, NodeOutcome::TeaBreakClaimed)
                 if !self.tea_break_claimed && matches!(node.id, "1-8" | "2-6" | "3-6") =>
             {
@@ -305,6 +308,26 @@ mod settlement_tests {
                 assert_eq!(change, RouteChange::Entered(ROUTE[3]));
             }
         }
+    }
+
+    #[test]
+    fn insurance_is_spent_only_after_healing_and_only_once() {
+        let mut run = crate::tests::state();
+        run.set_health(crate::Health {
+            current: 5,
+            maximum: 10,
+        });
+        run.set_health_bonuses(true, true);
+        run.set_investment_loss_multiplier(2);
+        run.settle_combat_health(3);
+        assert_eq!((run.health().current, run.insurance_available()), (1, true));
+        run.settle_combat_health(3);
+        assert_eq!(
+            (run.health().current, run.insurance_available()),
+            (1, false)
+        );
+        run.settle_combat_health(3);
+        assert_eq!(run.health().current, 0);
     }
 
     #[test]
