@@ -4,6 +4,7 @@ mod catalog;
 pub use catalog::EquipmentCatalog;
 mod privilege;
 mod projector;
+pub use projector::ProjectorKind;
 mod reforge;
 pub use reforge::{EquipmentKind, ReforgePool, ReforgeTarget};
 
@@ -16,6 +17,8 @@ pub enum Consumable {
     RemovalWrench,
     PrecisionWrench,
     EmployeeProjector,
+    InternProjector,
+    PerfectProjector,
     Furnace,
     PrivilegeCard,
     Other(u32),
@@ -48,7 +51,7 @@ pub struct Equipment {
 pub(crate) struct Items {
     catalog: std::sync::Arc<EquipmentCatalog>,
     furnace_uses: u32,
-    employee_projector_uses: u32,
+    projector_uses: [u32; 3],
     last_instance_id: u32,
     equipment: Vec<Equipment>,
     removal_wrench_uses: u32,
@@ -117,8 +120,14 @@ impl RunState {
             self.items.removal_wrench_uses += 1;
             return;
         }
-        if item == Consumable::EmployeeProjector {
-            self.items.employee_projector_uses += 1;
+        let projector = match item {
+            Consumable::EmployeeProjector => Some(ProjectorKind::Employee),
+            Consumable::InternProjector => Some(ProjectorKind::Intern),
+            Consumable::PerfectProjector => Some(ProjectorKind::Perfect),
+            _ => None,
+        };
+        if let Some(kind) = projector {
+            self.items.projector_uses[kind as usize] += 1;
             return;
         }
         if item == Consumable::Furnace {

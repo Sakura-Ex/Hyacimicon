@@ -93,9 +93,7 @@ impl RunState {
         let promoted = first.ok_or(PurchaseError::BenchFull)?;
         let (_, keep) = promoted;
         if let Some((position, consumed)) = second {
-            self.merge_equipment(keep, &[consumed]);
-            self.write_position(position, None);
-            self.remove_reserved_unit(consumed);
+            self.consume_promotion_material(keep, position, consumed);
         } else {
             let other = self
                 .offers()
@@ -118,7 +116,7 @@ impl RunState {
         Ok(self.finish_promotion(promoted, character))
     }
 
-    fn positioned_copies(
+    pub(crate) fn positioned_copies(
         &self,
         character: CharacterId,
         stars: u8,
@@ -144,6 +142,17 @@ impl RunState {
                 let unit = self.unit(id);
                 (unit.character == character && unit.stars == stars).then_some((pos, id))
             })
+    }
+
+    pub(crate) fn consume_promotion_material(
+        &mut self,
+        keep: UnitId,
+        position: Position,
+        consumed: UnitId,
+    ) {
+        self.merge_equipment(keep, &[consumed]);
+        self.write_position(position, None);
+        self.remove_reserved_unit(consumed);
     }
 
     fn merge_three(&mut self, mut copies: [(Position, UnitId); 3]) -> (Position, UnitId) {
