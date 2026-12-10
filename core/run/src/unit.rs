@@ -27,6 +27,19 @@ impl Unit {
 pub(crate) struct Units(Vec<Option<Unit>>);
 
 impl RunState {
+    pub(crate) fn grant_reward_character(&mut self, character: CharacterId) {
+        if let Some(pool) = &mut self.pool {
+            pool.claim_reward_copy(character);
+        }
+        let pos = self.board.reward_position();
+        let id = self.insert_reserved_unit(Unit {
+            character,
+            stars: 1,
+        });
+        self.write_position(pos, Some(id));
+        self.finish_promotion((pos, id), character);
+    }
+
     pub fn insert_unit(&mut self, unit: Unit) -> UnitId {
         debug_assert!((1..=self.catalog.get(unit.character).max_stars).contains(&unit.stars));
         if let Some(pool) = &mut self.pool {

@@ -33,7 +33,7 @@ pub(crate) struct Crystals {
 }
 
 impl RunState {
-    /// 保存一枚已提供内容的晶矿，奖励在开启时移交给调用方。
+    /// 保存一枚已提供内容的晶矿，奖励在成功开启时入账。
     pub fn add_crystal(
         &mut self,
         quality: CrystalQuality,
@@ -60,17 +60,90 @@ impl RunState {
         self.crystals.pending.iter().map(|c| (c.id, c.quality))
     }
 
-    /// 移出指定晶矿并返回其中的全部奖励。已开启的编号返回 None。
+    /// 备战席有空位时发放整枚矿，返回已发奖励。满席或编号不在待开列表时返回 None。
     pub fn open_crystal(&mut self, id: CrystalId) -> Option<Box<[CrystalReward]>> {
+        if !self.bench().contains(&None) {
+            return None;
+        }
         let pending = &mut self.crystals.pending;
         let index = pending.iter().position(|crystal| crystal.id == id)?;
-        Some(pending.remove(index).contents)
+        let contents = pending.remove(index).contents;
+        for &reward in &contents {
+            match reward {
+                CrystalReward::Coins(amount) => self.coins += amount,
+                CrystalReward::Character(character) => self.grant_reward_character(character),
+                CrystalReward::Equipment(definition) => {
+                    self.add_equipment(definition);
+                }
+                CrystalReward::Item(definition) => self.grant_consumable(definition),
+            }
+        }
+        Some(contents)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_bench_blocks_even_a_coin_crystal_until_a_slot_is_free() {
+        let mut run = crate::tests::state();
+        let character = crate::tests::character(0);
+        let units = [0, 1].map(|slot| {
+            let id = run.insert_unit(crate::Unit {
+                character,
+                stars: 1,
+            });
+            run.set_position(crate::Position::Bench(slot), Some(id))
+                .unwrap();
+            id
+        });
+        let crystal = run.add_crystal(CrystalQuality::White, [CrystalReward::Coins(3)]);
+        assert!(run.open_crystal(crystal).is_none());
+        assert_eq!(run.pending_crystals().len(), 1);
+        assert_eq!(run.coins(), 0);
+        let price = run.sell_unit(units[0]);
+        assert!(run.open_crystal(crystal).is_some());
+        assert_eq!(run.coins(), price + 3);
+        assert!(run.open_crystal(crystal).is_none());
+        assert_eq!(run.coins(), price + 3);
+    }
+
+    #[test]
+    fn one_free_slot_admits_all_rewards_and_promotes_between_grants() {
+        let catalog = crate::tests::fixtures();
+        let [a, b] = [0, 1].map(|i| catalog.character_id(1, i));
+        let mut run = RunState::with_card_pool(
+            crate::Layout {
+                field: 0,
+                bench: 1,
+                offers: 0,
+            },
+            crate::CardPool::new(catalog),
+        );
+        let crystal = run.add_crystal(
+            CrystalQuality::Gold,
+            [a, b, a, a].map(CrystalReward::Character),
+        );
+        let pool = run.card_pool().unwrap();
+        let before = [a, b].map(|id| pool.remaining(id));
+        assert!(run.open_crystal(crystal).is_some());
+        let kept = run.unit(run.bench()[0].unwrap());
+        assert_eq!((kept.character, kept.stars), (a, 2));
+        let overflow: Vec<_> = run
+            .overflow()
+            .iter()
+            .flatten()
+            .map(|&id| run.unit(id).character)
+            .collect();
+        assert_eq!(overflow, [b]);
+        let pool = run.card_pool().unwrap();
+        assert_eq!(
+            [pool.remaining(a), pool.remaining(b)],
+            [before[0] - 3, before[1] - 1]
+        );
+    }
 
     #[test]
     fn crystals_can_wait_and_be_opened_individually() {
@@ -89,6 +162,12 @@ mod tests {
             run.open_crystal(second).as_deref(),
             Some(rewards.as_slice())
         );
+        assert_eq!(run.consumables(), &[4]);
+        assert_eq!(run.equipment().len(), 2);
+        assert_ne!(
+            run.equipment()[0].instance_id,
+            run.equipment()[1].instance_id
+        );
         let third = run.add_crystal(CrystalQuality::Gold, []);
         assert_eq!(run.open_crystal(second), None);
         assert_eq!(
@@ -100,6 +179,8 @@ mod tests {
             run.open_crystal(first).as_deref(),
             Some([CrystalReward::Coins(3)].as_slice())
         );
+        assert_eq!(run.coins(), 13);
+        assert_eq!(run.consumables(), &[4]);
         assert_eq!(
             branch.open_crystal(second).as_deref(),
             Some(rewards.as_slice())

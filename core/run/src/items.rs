@@ -48,6 +48,7 @@ pub(crate) struct Items {
     recipes: EquipmentRecipes,
     last_instance_id: u32,
     equipment: Vec<Equipment>,
+    consumables: Vec<u32>,
 }
 
 impl Items {
@@ -75,6 +76,15 @@ impl RunState {
     pub fn with_equipment_recipes(mut self, recipes: EquipmentRecipes) -> Self {
         self.items.recipes = recipes;
         self
+    }
+
+    /// 按获得顺序读取道具定义 ID，每件道具占一项。
+    pub fn consumables(&self) -> &[u32] {
+        &self.items.consumables
+    }
+
+    pub(crate) fn grant_consumable(&mut self, definition: u32) {
+        self.items.consumables.push(definition);
     }
 
     pub fn equipment(&self) -> &[Equipment] {

@@ -15,16 +15,7 @@ pub enum TakeSupplyError {
 
 impl SupplyOption<'_> {
     pub(crate) fn grant(self, run: &mut crate::RunState) {
-        if let Some(pool) = &mut run.pool {
-            pool.claim_supply_copy(self.character);
-        }
-        let pos = run.board.reward_position();
-        let id = run.insert_reserved_unit(crate::Unit {
-            character: self.character,
-            stars: 1,
-        });
-        run.write_position(pos, Some(id));
-        run.finish_promotion((pos, id), self.character);
+        run.grant_reward_character(self.character);
         for &definition in self.equipment {
             run.add_equipment(definition);
         }

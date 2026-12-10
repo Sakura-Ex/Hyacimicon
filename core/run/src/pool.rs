@@ -58,7 +58,7 @@ impl CardPool {
         self.totals[tier] -= copies as usize;
     }
 
-    pub(crate) fn claim_supply_copy(&mut self, id: CharacterId) {
+    pub(crate) fn claim_reward_copy(&mut self, id: CharacterId) {
         let tier = usize::from(self.catalog.get(id).base_cost - 1);
         let stock = &mut self.stock[id.index()];
         self.totals[tier] -= usize::from(*stock > 0);
