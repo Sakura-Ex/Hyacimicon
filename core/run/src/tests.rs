@@ -1,5 +1,12 @@
 use crate::*;
 
+/// 用于无牌库局面的合成角色名单。
+pub(super) fn character(ordinal: usize) -> CharacterId {
+    static POOL: std::sync::LazyLock<CardPool> =
+        std::sync::LazyLock::new(|| CardPool::new([56, 0, 0, 0, 0]));
+    POOL.character_id(1, ordinal)
+}
+
 pub(super) fn state() -> RunState {
     RunState::empty(Layout {
         offers: 3,
@@ -36,7 +43,7 @@ fn scalar_values_and_crystals_are_independent() {
 fn swapping_positions_preserves_instances_and_equipment() {
     let mut run = state();
     let unit = Unit {
-        character: CharacterId(42),
+        character: character(42),
         stars: 1,
         max_stars: 3,
     };
@@ -86,7 +93,7 @@ fn sale_prices_by_cost_and_stars() {
     ] {
         for (stars, price) in (1..=4).zip(expected) {
             let unit = Unit {
-                character: CharacterId(7),
+                character: character(7),
                 stars,
                 max_stars: 4,
             };
@@ -100,7 +107,7 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
     for position in [Position::Bench(0), Position::Field(0)] {
         let mut run = state();
         let unit = Unit {
-            character: CharacterId(9),
+            character: character(9),
             stars: 2,
             max_stars: 3,
         };
@@ -151,7 +158,8 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
 
 #[test]
 fn pool_conserves_stock_through_refresh_promotion_and_sale() {
-    let id = CharacterId(0);
+    let pool = CardPool::new([1, 0, 0, 0, 0]);
+    let id = pool.character_id(1, 0);
     let mut run = RunState::with_card_pool(
         Layout {
             offers: 2,
@@ -159,7 +167,7 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
             bench: 3,
             crystal_kinds: 0,
         },
-        CardPool::new([1, 0, 0, 0, 0]),
+        pool,
     );
     let verify = |run: &RunState| {
         let reserved = run
@@ -212,7 +220,8 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
 
 #[test]
 fn pool_keeps_both_paid_cards_reserved_on_full_bench_purchase() {
-    let id = CharacterId(0);
+    let pool = CardPool::new([1, 0, 0, 0, 0]);
+    let id = pool.character_id(1, 0);
     let mut run = RunState::with_card_pool(
         Layout {
             offers: 2,
@@ -220,7 +229,7 @@ fn pool_keeps_both_paid_cards_reserved_on_full_bench_purchase() {
             bench: 1,
             crystal_kinds: 0,
         },
-        CardPool::new([1, 0, 0, 0, 0]),
+        pool,
     );
     run.refresh_shop(|_| 0);
     let first = run.buy_shop_offer(0, 0, |_| 3, |_, _| None).unwrap();

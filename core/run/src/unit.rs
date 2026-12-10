@@ -1,7 +1,4 @@
-use crate::RunState;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CharacterId(pub u32);
+use crate::{CharacterId, RunState};
 
 /// 仅在分配它的局面及其副本中使用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,7 +107,7 @@ mod tests {
     fn removal_leaves_stable_ids() {
         let mut run = crate::tests::state();
         let unit = Unit {
-            character: CharacterId(5),
+            character: crate::tests::character(5),
             stars: 1,
             max_stars: 3,
         };

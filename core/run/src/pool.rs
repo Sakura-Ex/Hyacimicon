@@ -1,4 +1,18 @@
-use crate::CharacterId;
+/// 由牌库签发的角色定义 ID，适用于采用同一角色排列的局面。
+///
+/// ```compile_fail
+/// use run_core::CharacterId;
+/// let id = CharacterId(42);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharacterId(u32);
+
+impl CharacterId {
+    /// 读取角色定义表下标。
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
 
 const COPIES_PER_CHARACTER: [u32; 5] = [30, 25, 18, 10, 9];
 
@@ -52,22 +66,22 @@ impl CardPool {
     }
 
     pub fn capacity(&self, id: CharacterId) -> u32 {
-        COPIES_PER_CHARACTER[self.stock[id.0 as usize].tier]
+        COPIES_PER_CHARACTER[self.stock[id.index()].tier]
     }
 
     pub fn remaining(&self, id: CharacterId) -> u32 {
-        self.stock[id.0 as usize].remaining
+        self.stock[id.index()].remaining
     }
 
     pub fn return_copies(&mut self, id: CharacterId, copies: u32) {
-        let entry = &mut self.stock[id.0 as usize];
+        let entry = &mut self.stock[id.index()];
         debug_assert!(copies <= COPIES_PER_CHARACTER[entry.tier] - entry.remaining);
         entry.remaining += copies;
         self.totals[entry.tier] += copies as usize;
     }
 
     pub(crate) fn reserve(&mut self, id: CharacterId, copies: u32) {
-        let entry = &mut self.stock[id.0 as usize];
+        let entry = &mut self.stock[id.index()];
         entry.remaining = entry
             .remaining
             .checked_sub(copies)
@@ -137,7 +151,7 @@ mod tests {
         .enumerate()
         {
             let id = pool.character_id(cost, ordinal);
-            assert_eq!(id, CharacterId(index as u32));
+            assert_eq!(id.index(), index);
             assert_eq!((pool.capacity(id), pool.remaining(id)), (copies, copies));
         }
         let first = pool.character_id(1, 0);

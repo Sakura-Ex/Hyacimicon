@@ -226,6 +226,7 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::character as fixture_character;
     #[test]
     fn every_level_allocates_exactly_its_percentages() {
         let mut run = crate::tests::state();
@@ -248,6 +249,9 @@ mod tests {
     #[test]
     fn partial_pool_preserves_relative_odds() {
         let mut three_cost = 0;
+        let pool = crate::CardPool::new([0, 0, 1, 1, 0]);
+        let three = pool.character_id(3, 0);
+        let four = pool.character_id(4, 0);
         let mut run = RunState::with_card_pool(
             crate::Layout {
                 offers: 1,
@@ -255,7 +259,7 @@ mod tests {
                 bench: 0,
                 crystal_kinds: 0,
             },
-            crate::CardPool::new([0, 0, 1, 1, 0]),
+            pool,
         );
         run.set_shop_progress(7, 0);
         for roll in 0..50 {
@@ -264,10 +268,10 @@ mod tests {
                 18 | 10 => 0,
                 _ => panic!("unexpected draw range"),
             });
-            if run.offers()[0] == Some(CharacterId(0)) {
+            if run.offers()[0] == Some(three) {
                 three_cost += 1;
             } else {
-                assert_eq!(run.offers()[0], Some(CharacterId(1)));
+                assert_eq!(run.offers()[0], Some(four));
             }
         }
         assert_eq!(three_cost, 40);
@@ -275,11 +279,12 @@ mod tests {
 
     #[test]
     fn refresh_draws_cost_then_one_remaining_copy() {
-        let id = CharacterId;
         let mut pool = crate::CardPool::new([2, 1, 1, 1, 1]);
+        let ids = [(1, 0), (1, 1), (2, 0), (3, 0), (4, 0), (5, 0)]
+            .map(|(cost, i)| pool.character_id(cost, i));
         // 将库存缩到可在一次刷新内依次抽尽各档。
         for (index, held) in [28, 29, 24, 17, 9, 8].into_iter().enumerate() {
-            pool.reserve(id(index as u32), held);
+            pool.reserve(ids[index], held);
         }
         let mut run = RunState::with_card_pool(
             crate::Layout {
@@ -308,7 +313,7 @@ mod tests {
             (1, 0),
         ]
         .into_iter();
-        run.set_offer(5, Some(id(1)));
+        run.set_offer(5, Some(ids[1]));
         run.refresh_shop(|bound| {
             let (expected, value) = draws.next().unwrap();
             assert_eq!(bound, expected);
@@ -318,29 +323,29 @@ mod tests {
         assert_eq!(
             run.offers(),
             &[
-                Some(id(1)),
-                Some(id(2)),
-                Some(id(3)),
-                Some(id(4)),
-                Some(id(5)),
-                Some(id(0)),
-                Some(id(0))
+                Some(ids[1]),
+                Some(ids[2]),
+                Some(ids[3]),
+                Some(ids[4]),
+                Some(ids[5]),
+                Some(ids[0]),
+                Some(ids[0])
             ]
         );
-        assert_eq!(run.card_pool().unwrap().remaining(id(0)), 0);
+        assert_eq!(run.card_pool().unwrap().remaining(ids[0]), 0);
     }
 
     #[test]
     fn ordinary_purchase_is_atomic() {
         let mut run = crate::tests::state();
         let held = Unit {
-            character: CharacterId(2),
+            character: fixture_character(2),
             stars: 1,
             max_stars: 3,
         };
         let first = run.insert_unit(held);
         run.set_position(Position::Bench(0), Some(first));
-        let card = CharacterId(7);
+        let card = fixture_character(7);
         run.set_offer(0, Some(held.character));
         run.set_offer(1, Some(card));
         run.set_coins(2);
@@ -392,19 +397,19 @@ mod tests {
         let mut run = crate::tests::state();
         assert_eq!(run.offers(), &[None; 3]);
         for (index, id) in [4, 4, 8].into_iter().enumerate() {
-            run.set_offer(index, Some(CharacterId(id)));
+            run.set_offer(index, Some(fixture_character(id)));
         }
         run.set_offer(1, None);
         assert_eq!(
             run.offers(),
-            &[Some(CharacterId(4)), None, Some(CharacterId(8))]
+            &[Some(fixture_character(4)), None, Some(fixture_character(8))]
         );
     }
 
     #[test]
     fn full_bench_can_buy_two_cards_in_one_click() {
         let mut run = crate::tests::state();
-        let target = CharacterId(7);
+        let target = fixture_character(7);
         let survivor = run.insert_unit(Unit {
             character: target,
             stars: 1,
@@ -413,7 +418,7 @@ mod tests {
         run.set_position(Position::Field(0), Some(survivor));
         for slot in 0..2 {
             let filler = run.insert_unit(Unit {
-                character: CharacterId(4),
+                character: fixture_character(4),
                 stars: 1,
                 max_stars: 3,
             });
@@ -450,7 +455,7 @@ mod tests {
     fn full_bench_buys_one_and_merges_equipment_across_advanced_items() {
         use crate::{Equipment, EquipmentLocation};
         let mut run = crate::tests::state();
-        let character = CharacterId(7);
+        let character = fixture_character(7);
         let copy = Unit {
             character,
             stars: 1,
@@ -530,7 +535,7 @@ mod tests {
 
     #[test]
     fn bench_only_purchase_uses_leftmost_result_and_minimum_cards() {
-        let character = CharacterId(3);
+        let character = fixture_character(3);
         let unit = Unit {
             character,
             stars: 1,
@@ -549,7 +554,7 @@ mod tests {
             run.set_position(Position::Bench(1), Some(middle));
             if full {
                 let other = run.insert_unit(Unit {
-                    character: CharacterId(9),
+                    character: fixture_character(9),
                     stars: 1,
                     max_stars: 3,
                 });
@@ -582,7 +587,7 @@ mod tests {
                 bench: bench_size,
                 crystal_kinds: 0,
             });
-            let character = CharacterId(5);
+            let character = fixture_character(5);
             let double = Unit {
                 character,
                 stars: 2,
@@ -655,7 +660,7 @@ mod tests {
     #[test]
     fn character_data_controls_the_last_promotion() {
         for cap in [3, 4] {
-            let character = CharacterId(21);
+            let character = fixture_character(21);
             let mut run = RunState::empty(crate::Layout {
                 offers: 1,
                 field: 6,
@@ -690,7 +695,7 @@ mod tests {
     #[test]
     fn purchase_copies_the_provided_cap_into_a_new_instance() {
         let mut run = crate::tests::state();
-        run.set_offer(1, Some(CharacterId(55)));
+        run.set_offer(1, Some(fixture_character(55)));
         let id = run.buy_shop_offer(1, 0, |_| 4, |_, _| None).unwrap();
         assert_eq!((run.unit(id).stars, run.unit(id).max_stars), (1, 4));
     }

@@ -1,10 +1,12 @@
 //! Match state, route progression and squad-health settlement reference.
 //!
 //! ```
-//! use run_core::{CharacterId, Layout, Position, RunState, Unit};
+//! use run_core::{CardPool, Layout, Position, RunState, Unit};
 //!
-//! let mut run = RunState::empty(Layout { offers: 3, field: 1, bench: 2, crystal_kinds: 2 });
-//! let id = run.insert_unit(Unit { character: CharacterId(42), stars: 1, max_stars: 3 });
+//! let pool = CardPool::new([1, 0, 0, 0, 0]);
+//! let character = pool.character_id(1, 0);
+//! let mut run = RunState::with_card_pool(Layout { offers: 3, field: 1, bench: 2, crystal_kinds: 2 }, pool);
+//! let id = run.insert_unit(Unit { character, stars: 1, max_stars: 3 });
 //! run.set_position(Position::Bench(0), Some(id));
 //! run.swap_positions(Position::Bench(0), Position::Field(0));
 //! assert_eq!(run.field(), &[Some(id)]);
@@ -13,14 +15,14 @@
 mod board;
 mod items;
 mod pool;
-pub use pool::CardPool;
+pub use pool::{CardPool, CharacterId};
 mod shop;
 pub use shop::PurchaseError;
 mod unit;
 
 pub use board::Position;
 pub use items::{Equipment, EquipmentLocation};
-pub use unit::{CharacterId, Unit, UnitId};
+pub use unit::{Unit, UnitId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Health {
