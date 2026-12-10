@@ -19,6 +19,7 @@ mod board;
 mod economy;
 pub use economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
 mod items;
+mod opening;
 mod pool;
 pub use pool::CardPool;
 mod shop;
