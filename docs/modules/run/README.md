@@ -99,6 +99,6 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ### 节点基础金币和利息
 
-`NodeGold::battle(coins_at_battle_start)` 预览收益，`settle_battle_gold(coins_at_battle_start)` 将同一笔收益加到当前金币，并返回基础奖励与利息的明细。在进入战斗时记录金币，正式完成节点时由调用方结算一次；可反复调用预览。奖励战、普通战、遭遇战和首领战共用这项计算。
+`NodeGold::for_node(node, coins_at_battle_start)` 预览收益，`settle_node_gold(node, coins_at_battle_start)` 将同一笔收益加到当前金币，并返回基础奖励与利息的明细。在进入战斗时记录金币，正式完成节点时由调用方结算一次；可反复调用预览。节点取自标准博弈路线，例如 `route.current()`。
 
-资料快照 `a2fa24d` 的[整局规则](../../game-data/match.md)和[玩家观察](../../game-data/match-observations.md)均记录每场基础奖励 5 金币。2026-12-10 玩家确认每 10 金币产生 1 点利息、常规上限 5。入场收益、连胜奖励和经验属于单独的收益项。适用游戏版本及实测样本待补。
+4.7 标准博弈中，`1-1` 基础奖励 3 金币，`1-2` 为 4，其余正式节点为 5。每 10 个开战前金币产生 1 利息，上限 5。三个补给位（`1-5`、`2-3`、`3-3`）的基础收入和利息均为 0。依据为 2026-12-10 玩家确认、[4.7 晶矿与节点奖励表](https://github.com/Sakura-Ex/Hyacimicon-data/blob/130d4c6f5c722440cf9bd061d307d8a134fe13eb/currency-wars-crystal-rewards.md)和[较早的结算记录](../../game-data/match.md)。入场收益、连胜奖励和经验分别计算。
