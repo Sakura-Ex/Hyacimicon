@@ -14,3 +14,7 @@ serde.workspace = true
 [dev-dependencies]
 battle-core = { path = "../battle", features = ["diagnostics"] }
 serde_json.workspace = true
+
+[[bench]]
+name = "operations"
+harness = false
