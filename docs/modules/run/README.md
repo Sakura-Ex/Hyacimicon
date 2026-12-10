@@ -93,7 +93,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 在共享角色定义表前，用 `define_trait(kind, thresholds)` 登记羁绊并取得 `TraitId`，门槛按人数递增排列。流派用 `TraitKind::Style`，阵营用 `TraitKind::Faction`；需要区分类别时读取 `catalog.trait_definition(id).kind`。用 `set_innate_traits(character, ids)` 设置角色的固有羁绊。
 
-角色实例的额外羁绊默认为空，用 `add_extra_trait`、`remove_extra_trait` 和 `extra_traits` 增删与读取。同一实例的固有与额外列表各自保存，重叠时合计贡献一人。合成保留实例的额外列表，消耗实例的列表随实例移除。
+每局按角色定义 ID（`CharacterId`）保存额外羁绊，默认列表为空。用 `add_extra_trait`、`remove_extra_trait` 和 `extra_traits` 按角色增删与读取。同一角色的所有星级和实例共用这份列表，全部卖出后再次获得也会沿用。固有与额外羁绊分别保存，同一羁绊重叠时，上阵角色贡献一人。
 
 `trait_status(id)` 直接返回上阵人数和最高已达门槛（0 表示未激活）。上下阵、出售及在场角色的额外羁绊变化都会更新对应人数与档位，场内换位保持计数。备战席和溢出格不贡献人数。
 

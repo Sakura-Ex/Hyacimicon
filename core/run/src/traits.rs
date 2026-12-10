@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{CharacterCatalog, RunState, UnitId};
+use crate::{CharacterCatalog, CharacterId, RunState, UnitId};
 
 /// 使用签发此 ID 的角色定义表查询羁绊。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub struct TraitStatus {
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
     counts: Box<[TraitStatus]>,
-    extra: HashMap<UnitId, Vec<TraitId>>,
+    extra: HashMap<CharacterId, Vec<TraitId>>,
 }
 
 impl Traits {
@@ -46,9 +46,6 @@ impl Traits {
             counts: vec![TraitStatus::default(); size].into(),
             extra: HashMap::new(),
         }
-    }
-    pub(crate) fn forget(&mut self, unit: UnitId) {
-        self.extra.remove(&unit);
     }
 }
 
@@ -73,28 +70,27 @@ impl RunState {
         self.traits.counts[id.index()]
     }
 
-    pub fn extra_traits(&self, id: UnitId) -> &[TraitId] {
-        self.traits.extra.get(&id).map_or(&[], Vec::as_slice)
+    pub fn extra_traits(&self, character: CharacterId) -> &[TraitId] {
+        self.traits.extra.get(&character).map_or(&[], Vec::as_slice)
     }
 
     /// 同一额外羁绊只登记一次。同一角色对一个羁绊最多贡献一人。
-    pub fn add_extra_trait(&mut self, unit: UnitId, id: TraitId) {
-        let character = self.unit(unit).character;
+    pub fn add_extra_trait(&mut self, character: CharacterId, id: TraitId) {
         debug_assert!(id.index() < self.catalog.trait_count());
-        let extra = self.traits.extra.entry(unit).or_default();
+        let extra = self.traits.extra.entry(character).or_default();
         if extra.contains(&id) {
             return;
         }
         extra.push(id);
         if !self.catalog.get(character).innate_traits.contains(&id)
-            && self.field().contains(&Some(unit))
+            && self.character_is_fielded(character)
         {
             update_count(&mut self.traits.counts, &self.catalog, id, true);
         }
     }
 
-    pub fn remove_extra_trait(&mut self, unit: UnitId, id: TraitId) {
-        let Some(extra) = self.traits.extra.get_mut(&unit) else {
+    pub fn remove_extra_trait(&mut self, character: CharacterId, id: TraitId) {
+        let Some(extra) = self.traits.extra.get_mut(&character) else {
             return;
         };
         let Some(i) = extra.iter().position(|&existing| existing == id) else {
@@ -102,17 +98,20 @@ impl RunState {
         };
         extra.remove(i);
         if extra.is_empty() {
-            self.traits.extra.remove(&unit);
+            self.traits.extra.remove(&character);
         }
-        if !self
-            .catalog
-            .get(self.unit(unit).character)
-            .innate_traits
-            .contains(&id)
-            && self.field().contains(&Some(unit))
+        if !self.catalog.get(character).innate_traits.contains(&id)
+            && self.character_is_fielded(character)
         {
             update_count(&mut self.traits.counts, &self.catalog, id, false);
         }
+    }
+
+    fn character_is_fielded(&self, character: CharacterId) -> bool {
+        self.field()
+            .iter()
+            .flatten()
+            .any(|&unit| self.unit(unit).character == character)
     }
 
     pub(crate) fn field_traits_changed(
@@ -120,17 +119,18 @@ impl RunState {
         outgoing: Option<UnitId>,
         incoming: Option<UnitId>,
     ) {
-        let same_character = matches!((outgoing, incoming), (Some(a), Some(b))
-            if self.unit(a).character == self.unit(b).character);
-        for (unit, add) in [(outgoing, false), (incoming, true)] {
-            let Some(unit) = unit else { continue };
-            let native = &self.catalog.get(self.unit(unit).character).innate_traits;
-            if !same_character {
-                for &id in native.iter() {
-                    update_count(&mut self.traits.counts, &self.catalog, id, add);
-                }
+        let outgoing = outgoing.map(|unit| self.unit(unit).character);
+        let incoming = incoming.map(|unit| self.unit(unit).character);
+        if outgoing == incoming {
+            return;
+        }
+        for (character, add) in [(outgoing, false), (incoming, true)] {
+            let Some(character) = character else { continue };
+            let native = &self.catalog.get(character).innate_traits;
+            for &id in native.iter() {
+                update_count(&mut self.traits.counts, &self.catalog, id, add);
             }
-            if let Some(extra) = self.traits.extra.get(&unit) {
+            if let Some(extra) = self.traits.extra.get(&character) {
                 for &id in extra {
                     if !native.contains(&id) {
                         update_count(&mut self.traits.counts, &self.catalog, id, add);
@@ -157,7 +157,7 @@ mod tests {
                         .get(run.unit(unit).character)
                         .innate_traits
                         .contains(&id)
-                        || run.extra_traits(unit).contains(&id)
+                        || run.extra_traits(run.unit(unit).character).contains(&id)
                 })
                 .count();
             let active_threshold = run
@@ -216,16 +216,16 @@ mod tests {
             })
         });
         for (i, &unit) in units.iter().enumerate() {
-            assert!(run.extra_traits(unit).is_empty());
+            assert!(run.extra_traits(run.unit(unit).character).is_empty());
             run.set_position(field(i), Some(unit)).unwrap();
             check(&run, &ids);
         }
         assert_eq!(run.trait_status(style).active_threshold, 3);
-        run.add_extra_trait(units[0], faction);
-        run.add_extra_trait(units[0], faction);
-        assert_eq!(run.extra_traits(units[0]), &[faction]);
+        run.add_extra_trait(chars[0], faction);
+        run.add_extra_trait(chars[0], faction);
+        assert_eq!(run.extra_traits(chars[0]), &[faction]);
         assert_eq!(run.trait_status(faction).members, 1);
-        run.remove_extra_trait(units[0], faction);
+        run.remove_extra_trait(chars[0], faction);
         check(&run, &ids);
 
         let replacement = run.insert_unit(Unit {
@@ -233,25 +233,25 @@ mod tests {
             stars: 2,
         });
         run.set_position(bench(0), Some(replacement)).unwrap();
-        run.add_extra_trait(replacement, faction);
+        run.add_extra_trait(chars[1], faction);
         check(&run, &ids);
+        assert_eq!(run.trait_status(faction).members, 2);
         run.swap_positions(field(1), bench(0)).unwrap();
         check(&run, &ids);
         assert_eq!(run.trait_status(faction).active_threshold, 2);
-        run.remove_extra_trait(replacement, faction);
+        run.remove_extra_trait(chars[1], faction);
         check(&run, &ids);
-        run.add_extra_trait(replacement, faction);
+        run.add_extra_trait(chars[1], faction);
         run.swap_positions(field(0), field(1)).unwrap();
         assert!(run.swap_positions(bench(0), field(2)).is_err());
         check(&run, &ids);
 
-        // 备战席二星与新合出的二星作为材料，场上的二星保留额外羁绊。
+        // 备战席二星与新合出的二星作为材料，升星后仍使用该角色的额外羁绊。
         let spare = run.insert_unit(Unit {
             character: chars[1],
             stars: 2,
         });
         run.set_position(bench(1), Some(spare)).unwrap();
-        run.add_extra_trait(spare, faction);
         let single = run.insert_unit(Unit {
             character: chars[1],
             stars: 1,
@@ -261,10 +261,22 @@ mod tests {
         run.set_coins(1);
         assert_eq!(run.buy_shop_offer(0, |_, _| None).unwrap(), replacement);
         assert_eq!(run.unit(replacement).stars, 3);
-        assert_eq!(run.extra_traits(replacement), &[faction]);
+        assert_eq!(run.extra_traits(chars[1]), &[faction]);
         check(&run, &ids);
         let mut copy = run.clone();
         copy.sell_unit(replacement);
+        assert_eq!(copy.extra_traits(chars[1]), &[faction]);
+        assert_eq!(copy.trait_status(faction).members, 1);
+        let reacquired = copy.insert_unit(Unit {
+            character: chars[1],
+            stars: 1,
+        });
+        copy.set_position(field(0), Some(reacquired)).unwrap();
+        assert_eq!(copy.trait_status(faction).members, 2);
+        copy.remove_extra_trait(chars[1], faction);
+        assert_eq!(copy.trait_status(faction).members, 1);
+        assert_eq!(run.extra_traits(chars[1]), &[faction]);
+        copy.sell_unit(reacquired);
         check(&copy, &ids);
         assert_eq!(
             copy.trait_status(style),

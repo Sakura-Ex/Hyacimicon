@@ -102,7 +102,6 @@ impl RunState {
         debug_assert!(!self.equipment().iter().any(
             |e| matches!(e.location, crate::EquipmentLocation::Equipped { unit, .. } if unit == id)
         ));
-        self.traits.forget(id);
         self.units.0[id.0].take().expect("live unit ID")
     }
 }

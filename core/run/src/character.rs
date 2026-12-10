@@ -6,7 +6,7 @@ use crate::{TraitDefinition, TraitId, TraitKind};
 /// use run_core::CharacterId;
 /// let id = CharacterId(42);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CharacterId(u32);
 
 impl CharacterId {
