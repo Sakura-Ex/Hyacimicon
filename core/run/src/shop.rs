@@ -39,24 +39,10 @@ impl RunState {
             .checked_sub(price)
             .ok_or(PurchaseError::InsufficientCoins)?;
         let empty = self.bench().iter().position(Option::is_none);
-        let mut matches = self
-            .field()
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (Position::Field(i), id))
-            .chain(
-                self.bench()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, id)| (Position::Bench(i), id)),
-            )
-            .filter_map(|(pos, slot)| {
-                let id = (*slot)?;
-                let unit = self.unit(id);
-                (unit.character == character && unit.stars == 1).then_some((pos, id))
-            });
-        let first = matches.next();
-        let second = matches.next();
+        let (first, second) = {
+            let mut copies = self.positioned_copies(character, 1);
+            (copies.next(), copies.next())
+        };
         if let Some(slot) = empty {
             let bought = self.insert_unit(Unit {
                 character,
@@ -69,20 +55,14 @@ impl RunState {
                 return Ok(bought);
             };
             // 新买的一星进入备战席后，三个位置共同决定保留实例。
-            let mut copies = [first, second, (Position::Bench(slot), bought)];
-            copies.sort_unstable_by_key(|(position, _)| *position);
-            let [(_, keep), (pos_b, b), (pos_c, c)] = copies;
-            self.merge_equipment(keep, &[b, c], &recipe);
-            for (pos, id) in [(pos_b, b), (pos_c, c)] {
-                self.set_position(pos, None);
-                self.remove_unit(id);
-            }
-            self.unit_mut(keep).stars = 2;
-            return Ok(keep);
+            let promoted =
+                self.merge_three([first, second, (Position::Bench(slot), bought)], &recipe);
+            return Ok(self.finish_promotion(promoted, character, &recipe));
         }
 
         // 满席的商店材料直接参与升星，没有临时站位或实例。
-        let (_, keep) = first.ok_or(PurchaseError::BenchFull)?;
+        let promoted = first.ok_or(PurchaseError::BenchFull)?;
+        let (_, keep) = promoted;
         if let Some((position, consumed)) = second {
             self.merge_equipment(keep, &[consumed], &recipe);
             self.set_position(position, None);
@@ -103,7 +83,64 @@ impl RunState {
         self.coins = balance;
         self.shop.offers[index] = None;
         self.unit_mut(keep).stars = 2;
-        Ok(keep)
+        Ok(self.finish_promotion(promoted, character, &recipe))
+    }
+
+    fn positioned_copies(
+        &self,
+        character: CharacterId,
+        stars: u8,
+    ) -> impl Iterator<Item = (Position, UnitId)> + '_ {
+        self.field()
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (Position::Field(i), id))
+            .chain(
+                self.bench()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| (Position::Bench(i), id)),
+            )
+            .filter_map(move |(pos, slot)| {
+                let id = (*slot)?;
+                let unit = self.unit(id);
+                (unit.character == character && unit.stars == stars).then_some((pos, id))
+            })
+    }
+
+    fn merge_three(
+        &mut self,
+        mut copies: [(Position, UnitId); 3],
+        recipe: &impl Fn(u32, u32) -> Option<u32>,
+    ) -> (Position, UnitId) {
+        copies.sort_unstable_by_key(|(position, _)| *position);
+        let [survivor, (pos_b, b), (pos_c, c)] = copies;
+        let (_, keep) = survivor;
+        self.merge_equipment(keep, &[b, c], recipe);
+        for (position, id) in [(pos_b, b), (pos_c, c)] {
+            self.set_position(position, None);
+            self.remove_unit(id);
+        }
+        self.unit_mut(keep).stars += 1;
+        survivor
+    }
+
+    fn finish_promotion(
+        &mut self,
+        promoted: (Position, UnitId),
+        character: CharacterId,
+        recipe: &impl Fn(u32, u32) -> Option<u32>,
+    ) -> UnitId {
+        let (first, second) = {
+            let mut others = self
+                .positioned_copies(character, 2)
+                .filter(|&(_, id)| id != promoted.1);
+            (others.next(), others.next())
+        };
+        match (first, second) {
+            (Some(a), Some(b)) => self.merge_three([promoted, a, b], recipe).1,
+            _ => promoted.1,
+        }
     }
 
     pub fn shop_level(&self) -> u8 {
@@ -355,6 +392,85 @@ mod tests {
                 1
             );
             assert_eq!(run.offers(), &[Some(character), None]);
+        }
+    }
+
+    #[test]
+    fn purchase_chains_to_three_stars_with_equipment_in_position_order() {
+        use crate::{Equipment, EquipmentLocation, Layout};
+        // 有空格买一张、满席买一张、满席补买两张均走同一段二星升三星逻辑。
+        for (bench_size, singles, cost) in [(3, 2, 1), (2, 2, 1), (1, 1, 2)] {
+            let mut run = RunState::empty(Layout {
+                offers: 3,
+                field: 2,
+                bench: bench_size,
+                crystal_kinds: 0,
+            });
+            let character = CharacterId(5);
+            let double = Unit {
+                character,
+                stars: 2,
+            };
+            let front = run.insert_unit(double);
+            let back = run.insert_unit(double);
+            run.set_position(Position::Field(0), Some(front));
+            run.set_position(Position::Field(1), Some(back));
+            for (id, unit, definition) in [(1, front, 10), (2, back, 90)] {
+                run.add_equipment(Equipment {
+                    instance_id: id,
+                    definition_id: definition,
+                    location: EquipmentLocation::Equipped { unit, slot: 0 },
+                });
+            }
+            for slot in 0..singles {
+                let id = run.insert_unit(Unit {
+                    character,
+                    stars: 1,
+                });
+                run.set_position(Position::Bench(slot), Some(id));
+                if slot == singles - 1 {
+                    run.add_equipment(Equipment {
+                        instance_id: 3,
+                        definition_id: 20,
+                        location: EquipmentLocation::Equipped { unit: id, slot: 0 },
+                    });
+                }
+            }
+            for index in 0..3 {
+                run.set_offer(index, Some(character));
+            }
+            run.set_coins(5);
+            let result = run
+                .buy_shop_offer(2, 1, |a, b| ((a, b) == (10, 20)).then_some(30))
+                .unwrap();
+            assert_eq!(result, front);
+            assert_eq!(run.unit(result).stars, 3);
+            assert_eq!(run.units().count(), 1);
+            assert_eq!(run.field(), &[Some(front), None]);
+            assert!(run.bench().iter().all(Option::is_none));
+            assert_eq!(run.coins(), 5 - cost);
+            assert_eq!(run.offers().iter().flatten().count(), 3 - cost as usize);
+            assert_eq!(
+                run.equipment(),
+                &[
+                    Equipment {
+                        instance_id: 1,
+                        definition_id: 30,
+                        location: EquipmentLocation::Equipped {
+                            unit: front,
+                            slot: 0
+                        }
+                    },
+                    Equipment {
+                        instance_id: 2,
+                        definition_id: 90,
+                        location: EquipmentLocation::Equipped {
+                            unit: front,
+                            slot: 1
+                        }
+                    },
+                ]
+            );
         }
     }
 }
