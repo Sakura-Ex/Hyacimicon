@@ -41,13 +41,13 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 标准开局调用 `RunState::start_standard(layout, catalog, starting_hp, lineup, below)`，返回局面和已进入 `1-1` 的路线。调用方传入初始满血值和四个一星角色的定义 ID、站位，每个角色占一个不同的场格或备战格，上阵角色的定义 ID 必须互异。先从本局牌库扣除初始阵容，再按 3 级商店概率免费发一次货架。此时余额为 3 金币，商店经验为 0，可直接买牌。
 
-对局调用方在开战时记录计息余额 `opening_coins = run.coins()`，正式领取时调用 `route.finish_node(&mut run, opening_coins, outcome, below)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat { result, progress_percent }`，常规奖励传 `RewardClaimed`，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。战斗按实际进度扣除小队生命，剩余生命为零时结束路线，否则推进。请在开始对局时设置小队生命。
+普通战斗、遭遇及首领战先调用 `route.start_battle(&run)`。溢出格有角色或箱典时返回 `StartBattleError::OverflowOccupied`，整理后可重试。成功时路线进入 `BattleStarted`，返回开战金币作为 `opening_coins`。奖励节点直接记录 `run.coins()`，正式领取时调用 `route.finish_node(&mut run, opening_coins, outcome, below)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat { result, progress_percent }`，常规奖励传 `RewardClaimed`，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。战斗按实际进度扣除小队生命，剩余生命为零时结束路线，否则推进。请在开始对局时设置小队生命。
 
 路线停在投资选择时，应用选项后调用 `complete_investment(&mut run, below)` 再记录开战余额。停在补给选择时，调用 `route.take_supply(&mut run, &options, choice, below)`，按下标领取一组并推进，期间节点金币与经验均为零。
 
 补给候选由调用方按显示顺序传入，每个 `SupplyOption` 含一个角色定义 ID 和一组装备定义 ID，选中并领取时才创建装备实例。基础三组，每解锁一项「额外补给」增加一组；候选数量、品质与刷新由提供候选的一侧控制。第一、二位面提供简易装备，第三位面提供进阶装备，钻石装备另有解锁条件。依据为[4.7 规则快照](https://github.com/Sakura-Ex/Hyacimicon-data/blob/a2fa24d/match.md#补给)。
 
-2026-12-11 玩家确认：候选独立于牌库，仅在领取时扣一张，库存为零也能领取。角色优先进入最左空备战格，满席进入溢出格，随后按现有配方和位置优先级立即尝试升星。装备按顺序进入部品栏。开战前用 `has_overflow_occupants()` 检查溢出占位，角色可出售或换位，箱典可开启。超额领取采用有符号库存记账，归还时先抵消超领份数，商店仅抽取正库存。
+2026-12-11 玩家确认：候选独立于牌库，仅在领取时扣一张，库存为零也能领取。角色优先进入最左空备战格，满席进入溢出格，随后按现有配方和位置优先级立即尝试升星。装备按顺序进入部品栏。开战入口通过 `has_overflow_occupants()` 检查溢出占位，角色可出售或换位，箱典可开启。超额领取采用有符号库存记账，归还时先抵消超领份数，商店仅抽取正库存。
 
 
 `run_core::route` 保存 4.7 S2 的路线配置和阶段推进，区分补给、投资待选、正式节点进入和结束。该规则原型来自 `f6a56916`，保留其完整路线及错误阶段回归测试；正式运营接入应复用此路线或由同一版本规则数据生成路线，避免重复维护。早期独立 `match-session` crate 的向上取整结算不再接入。

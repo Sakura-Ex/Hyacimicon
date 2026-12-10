@@ -76,7 +76,11 @@ fn refresh(f: &mut Fixture) {
 }
 
 fn settle(f: &mut Fixture, outcome: NodeOutcome) {
-    let opening = f.run.coins();
+    let opening = if matches!(outcome, NodeOutcome::Combat { .. }) {
+        f.route.start_battle(&f.run).unwrap()
+    } else {
+        f.run.coins()
+    };
     black_box(
         f.route
             .finish_node(&mut f.run, opening, outcome, below(&mut f.rng))

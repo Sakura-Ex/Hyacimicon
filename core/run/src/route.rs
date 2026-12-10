@@ -22,6 +22,13 @@ pub struct RouteNode {
 }
 
 impl RouteNode {
+    fn is_combat(self) -> bool {
+        matches!(
+            self.kind,
+            NodeKind::Battle | NodeKind::Encounter | NodeKind::Boss
+        )
+    }
+
     fn hp_loss(self, progress: f64) -> u32 {
         // 标准路线的编号首位为位面；前两个位面的首领提前进入下一档基础失血。
         let plane = u32::from(self.id.as_bytes()[0] - b'0');
@@ -88,6 +95,7 @@ pub const ROUTE: [RouteNode; 23] = {
 #[serde(rename_all = "camelCase")]
 pub enum RouteStage {
     NodeEntered,
+    BattleStarted,
     InvestmentChoice,
     SupplyChoice,
     Finished,
@@ -126,6 +134,13 @@ pub enum FinishNodeError {
     OverflowOccupied,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartBattleError {
+    WrongStage(WrongRouteStage),
+    NotCombatNode,
+    OverflowOccupied,
+}
+
 /// Route position after the opening environment has been selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteProgress {
@@ -155,6 +170,28 @@ impl RouteProgress {
         self.stage
     }
 
+    /// 开始普通战斗、遭遇或首领战，返回用于计息的开战金币。
+    pub fn start_battle(&mut self, run: &RunState) -> Result<u32, StartBattleError> {
+        self.require_stage(RouteStage::NodeEntered)
+            .map_err(StartBattleError::WrongStage)?;
+        if !self.current().is_combat() {
+            return Err(StartBattleError::NotCombatNode);
+        }
+        if run.has_overflow_occupants() {
+            return Err(StartBattleError::OverflowOccupied);
+        }
+        self.stage = RouteStage::BattleStarted;
+        Ok(run.coins())
+    }
+
+    fn require_settlement_stage(&self) -> Result<(), WrongRouteStage> {
+        self.require_stage(if self.current().is_combat() {
+            RouteStage::BattleStarted
+        } else {
+            RouteStage::NodeEntered
+        })
+    }
+
     /// 校验结束方式后，一次性发放收益并推进当前路线。
     pub fn finish_node(
         &mut self,
@@ -163,10 +200,10 @@ impl RouteProgress {
         outcome: NodeOutcome,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.require_stage(RouteStage::NodeEntered)
+        self.require_settlement_stage()
             .map_err(FinishNodeError::WrongStage)?;
         let node = self.current();
-        if !matches!(outcome, NodeOutcome::TeaBreakClaimed) && run.has_overflow_occupants() {
+        if outcome == NodeOutcome::RewardClaimed && run.has_overflow_occupants() {
             return Err(FinishNodeError::OverflowOccupied);
         }
         let event = match (node.kind, outcome) {
@@ -270,7 +307,7 @@ impl RouteProgress {
         run: &mut RunState,
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
-        self.require_stage(RouteStage::NodeEntered)?;
+        self.require_settlement_stage()?;
         Ok(self.advance(run, below))
     }
 
@@ -320,6 +357,68 @@ impl RouteProgress {
 #[cfg(test)]
 mod settlement_tests {
     use super::*;
+
+    #[test]
+    fn combat_requires_empty_overflow_and_allows_a_full_bench() {
+        use crate::{BenchOccupant, CrystalQuality, CrystalReward, EquipmentBoxKind, Position};
+        let character = crate::tests::character(0);
+        for excess in [
+            CrystalReward::Character(character),
+            CrystalReward::Box(EquipmentBoxKind::Basic),
+        ] {
+            let mut run = crate::tests::state();
+            let mut route = RouteProgress::default();
+            assert_eq!(
+                route.start_battle(&run),
+                Err(StartBattleError::NotCombatNode)
+            );
+            route.complete_node(&mut run, |_| 0).unwrap();
+            route.complete_node(&mut run, |_| 0).unwrap();
+            route.complete_investment(&mut run, |_| 0).unwrap();
+            let box_reward = CrystalReward::Box(EquipmentBoxKind::Basic);
+            let crystal = run.add_crystal(
+                CrystalQuality::Gold,
+                [
+                    CrystalReward::Character(crate::tests::character(1)),
+                    box_reward,
+                    excess,
+                ],
+            );
+            run.open_crystal(crystal).unwrap();
+            assert_eq!(
+                route.start_battle(&run),
+                Err(StartBattleError::OverflowOccupied)
+            );
+            assert_eq!(route.stage(), RouteStage::NodeEntered);
+            assert!(route.complete_node(&mut run, |_| 0).is_err());
+            assert!(matches!(
+                route.finish_node(
+                    &mut run,
+                    0,
+                    NodeOutcome::Combat {
+                        result: NodeResult::Win,
+                        progress_percent: 100.0,
+                    },
+                    |_| 0
+                ),
+                Err(FinishNodeError::WrongStage(_))
+            ));
+            match run.overflow()[0].unwrap() {
+                BenchOccupant::Unit(id) => {
+                    run.sell_unit(id);
+                }
+                BenchOccupant::Box(_) => {
+                    let id = run.bench()[0].unwrap().unit().unwrap();
+                    run.swap_positions(Position::Overflow(0), Position::Bench(0))
+                        .unwrap();
+                    run.sell_unit(id);
+                }
+            }
+            assert!(run.bench().iter().all(Option::is_some));
+            assert_eq!(route.start_battle(&run), Ok(run.coins()));
+            assert_eq!(route.stage(), RouteStage::BattleStarted);
+        }
+    }
 
     #[test]
     fn reward_crystals_survive_rejected_settlement_and_wait_for_bench_space() {
@@ -431,6 +530,7 @@ mod settlement_tests {
                 result: NodeResult::Win,
                 progress_percent: 100.0,
             };
+            route.start_battle(&run).unwrap();
             route
                 .finish_node(&mut run, 0, win, |_| {
                     draws += 1;
@@ -439,6 +539,7 @@ mod settlement_tests {
                 .unwrap();
             assert_eq!((route.current().id, draws), ("1-4", 6));
             run.set_shop_locked(locked);
+            route.start_battle(&run).unwrap();
             route
                 .finish_node(&mut run, 0, win, |_| panic!("supply pending"))
                 .unwrap();
@@ -482,6 +583,7 @@ mod settlement_tests {
             route.complete_node(&mut run, |_| 0).unwrap();
             route.complete_node(&mut run, |_| 0).unwrap();
             route.complete_investment(&mut run, |_| 0).unwrap();
+            route.start_battle(&run).unwrap();
             let (_, change) = route
                 .finish_node(
                     &mut run,
@@ -575,7 +677,11 @@ mod settlement_tests {
                 assert_eq!(route.stage(), RouteStage::InvestmentChoice);
                 route.complete_investment(&mut run, |_| 0).unwrap();
             }
-            let opening = run.coins();
+            let opening = if node.is_combat() {
+                route.start_battle(&run).unwrap()
+            } else {
+                run.coins()
+            };
             let original_route = route.clone();
             let outcome = match node.kind {
                 NodeKind::Reward if node.id == "1-8" => NodeOutcome::TeaBreakClaimed,

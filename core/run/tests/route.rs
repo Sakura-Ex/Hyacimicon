@@ -49,6 +49,9 @@ fn advances_through_all_positions_with_mandatory_choices() {
         );
         match stage {
             NodeEntered => {
+                if route.current().kind != NodeKind::Reward {
+                    route.start_battle(&run).unwrap();
+                }
                 let change = route.complete_node(&mut run, |_| 0).unwrap();
                 if id == "3-7" {
                     assert_eq!(change, RouteChange::Finished);
@@ -66,7 +69,7 @@ fn advances_through_all_positions_with_mandatory_choices() {
                 let next = route.complete_supply(&mut run, |_| 0).unwrap();
                 assert_eq!(next, RouteChange::Entered(route.current()));
             }
-            Finished => unreachable!("finished is checked after the final node"),
+            BattleStarted | Finished => unreachable!("finished is checked after the final node"),
         }
     }
     assert_eq!(route.stage(), Finished);
@@ -74,7 +77,7 @@ fn advances_through_all_positions_with_mandatory_choices() {
     assert_eq!(
         route.complete_node(&mut run, |_| 0),
         Err(WrongRouteStage {
-            expected: NodeEntered,
+            expected: BattleStarted,
             actual: Finished
         })
     );
@@ -104,14 +107,16 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
     assert_eq!(
         route.complete_node(&mut run, |_| 0),
         Err(WrongRouteStage {
-            expected: RouteStage::NodeEntered,
+            expected: RouteStage::BattleStarted,
             actual: RouteStage::InvestmentChoice
         })
     );
     assert_eq!(route, before);
 
     route.complete_investment(&mut run, |_| 0).unwrap();
+    route.start_battle(&run).unwrap();
     route.complete_node(&mut run, |_| 0).unwrap();
+    route.start_battle(&run).unwrap();
     let choice = route.complete_node(&mut run, |_| 0).unwrap();
     assert_eq!(
         choice,

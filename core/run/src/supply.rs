@@ -117,7 +117,7 @@ mod tests {
         }
         route.complete_investment(&mut run, |_| 0).unwrap();
         for _ in 0..2 {
-            let opening = run.coins();
+            let opening = route.start_battle(&run).unwrap();
             route
                 .finish_node(
                     &mut run,
