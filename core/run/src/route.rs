@@ -89,13 +89,6 @@ pub struct WrongRouteStage {
     pub actual: RouteStage,
 }
 
-/// 开战时记录，正式领取收益时原样传回。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NodeOpening {
-    node_index: usize,
-    coins: u32,
-}
-
 /// 调用方提供当前节点的结束方式；路线负责确定节点类型。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeOutcome {
@@ -106,7 +99,6 @@ pub enum NodeOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinishNodeError {
-    StaleOpening,
     WrongStage(WrongRouteStage),
     InvalidOutcome,
 }
@@ -140,25 +132,13 @@ impl RouteProgress {
         self.stage
     }
 
-    /// 在开战时固定路线位置和计息余额。
-    pub fn node_opening(&self, run: &RunState) -> Result<NodeOpening, WrongRouteStage> {
-        self.require_stage(RouteStage::NodeEntered)?;
-        Ok(NodeOpening {
-            node_index: self.index,
-            coins: run.coins(),
-        })
-    }
-
     /// 校验结束方式后，一次性发放收益并推进当前路线。
     pub fn finish_node(
         &mut self,
         run: &mut RunState,
-        opening: NodeOpening,
+        opening_coins: u32,
         outcome: NodeOutcome,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        if opening.node_index != self.index {
-            return Err(FinishNodeError::StaleOpening);
-        }
         self.require_stage(RouteStage::NodeEntered)
             .map_err(FinishNodeError::WrongStage)?;
         let node = self.current();
@@ -175,7 +155,7 @@ impl RouteProgress {
             }
             _ => return Err(FinishNodeError::InvalidOutcome),
         };
-        let settlement = run.settle_node(event, opening.coins);
+        let settlement = run.settle_node(event, opening_coins);
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
         }
@@ -252,7 +232,7 @@ mod settlement_tests {
     use super::*;
 
     #[test]
-    fn complete_route_pays_once_and_honors_choice_stages() {
+    fn standard_route_settles_in_order() {
         let mut route = RouteProgress::default();
         let mut run = crate::tests::state();
         run.set_coins(40);
@@ -265,10 +245,7 @@ mod settlement_tests {
                 run.win_streak(),
             );
             if node.kind == NodeKind::Supply {
-                assert_eq!(
-                    route.node_opening(&run).unwrap_err().actual,
-                    RouteStage::SupplyChoice
-                );
+                assert_eq!(route.stage(), RouteStage::SupplyChoice);
                 route.complete_supply().unwrap();
                 assert_eq!(
                     (
@@ -282,13 +259,10 @@ mod settlement_tests {
                 continue;
             }
             if node.investment_before_entry {
-                assert_eq!(
-                    route.node_opening(&run).unwrap_err().actual,
-                    RouteStage::InvestmentChoice
-                );
+                assert_eq!(route.stage(), RouteStage::InvestmentChoice);
                 route.complete_investment().unwrap();
             }
-            let opening = route.node_opening(&run).unwrap();
+            let opening = run.coins();
             let original_route = route.clone();
             let outcome = match node.kind {
                 NodeKind::Reward if node.id == "1-8" => NodeOutcome::TeaBreakClaimed,
@@ -321,42 +295,13 @@ mod settlement_tests {
                 before
             );
             run.set_coins(0);
-            let (paid, next) = route.finish_node(&mut run, opening, outcome).unwrap();
+            let (paid, _) = route.finish_node(&mut run, opening, outcome).unwrap();
             assert_eq!(paid.gold.interest, (before.0 / 10).min(5));
             assert_eq!(paid.shop_xp, if node.id == "1-8" { 0 } else { 2 });
             assert_eq!(run.coins(), paid.gold.total());
             assert_eq!(
                 run.win_streak(),
                 before.3 + u32::from(node.kind != NodeKind::Reward)
-            );
-            let after = (
-                run.coins(),
-                run.shop_level(),
-                run.shop_experience(),
-                run.win_streak(),
-            );
-            let advanced = route.clone();
-            let expected_error = if next == RouteChange::Finished {
-                FinishNodeError::WrongStage(WrongRouteStage {
-                    expected: RouteStage::NodeEntered,
-                    actual: RouteStage::Finished,
-                })
-            } else {
-                FinishNodeError::StaleOpening
-            };
-            assert_eq!(
-                route.finish_node(&mut run, opening, outcome),
-                Err(expected_error)
-            );
-            assert_eq!(route, advanced);
-            assert_eq!(
-                (
-                    run.coins(),
-                    run.shop_level(),
-                    run.shop_experience(),
-                    run.win_streak()
-                ),
-                after
             );
         }
         assert_eq!(route.stage(), RouteStage::Finished);

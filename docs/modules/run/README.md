@@ -39,7 +39,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 整局路线
 
-对局调用方在开战时用 `route.node_opening(&run)` 记录当前位置与计息余额，正式领取时调用 `route.finish_node(&mut run, opening, outcome)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat(result)`，常规奖励传 `RewardClaimed`，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。旧位置、已结束的路线或与节点不符的结果会在发奖前返回错误。
+对局调用方在开战时记录计息余额 `opening_coins = run.coins()`，正式领取时调用 `route.finish_node(&mut run, opening_coins, outcome)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat(result)`，常规奖励传 `RewardClaimed`，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。每次成功结算后，路线向前推进。
 
 路线停在投资选择时，应用选项后调用 `complete_investment()` 再记录开战余额。停在补给选择时，发放所选补给后调用 `complete_supply()` 推进，期间节点金币与经验均为零。
 
