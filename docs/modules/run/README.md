@@ -49,7 +49,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 | 模块 | 状态与接口 |
 | --- | --- |
-| `unit` | `insert_unit` 分配本局稳定的实例 ID，`unit`、`unit_mut` 访问单个角色，`units` 遍历存活实例及 ID，`unit_slots` 读取含空槽的切片。清空站位并收回装备后可调用 `remove_unit`，离场角色留下空槽。 |
+| `unit` | `insert_unit` 分配本局稳定的实例 ID，`unit` 访问单个角色，`units` 遍历存活实例及 ID，`unit_slots` 读取含空槽的切片。清空站位并收回装备后可调用 `remove_unit`，离场角色留下空槽。 |
 | `shop` | `set_shop_progress` 写入等级和经验，`set_offer` 写入单个货位，`offers` 顺序读取货架。 |
 | `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。 |
 | `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。`crystals` 和 `set_crystals` 按种类读取与设置数量。 |
@@ -79,5 +79,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 `set_shop_progress(level, experience)` 设置等级与经验。空局面的商店为一级，支持等级 1～11。调用方决定何时升级或启用特殊等级。概率采用项目快照 `a2fa24d` 的[商店等级与刷新概率](../../game-data/economy-rules.md)，已固化在 `shop.rs`；游戏版本与实测状态见该资料。
 
 - `shop_cost_odds()` 返回当前等级的一至五费概率。仅模拟费用时，将 0～99 的均匀随机数传给 `roll_shop_cost(roll)` 即可得到费用。
-- `refresh_shop(available, below)` 逐格填充货架。调用方传入本次可抽的五组角色牌，以及返回 `0..n` 均匀整数的随机函数。每张副本在列表里占一个元素。先抽费用，再从该组等概率取走一个元素；本次刷新结束后输入列表留下剩余牌，列表内顺序可能改变。
-- 可抽列表由调用方按本次刷新前的库存准备，包括本次允许回库的旧货架牌。抽尽的费用档退出抽选，其余有牌费用档按当前等级的原权重比例补位。例如七级只剩三费和四费时，权重 40 和 10 对应 80% 和 20%。调用方传入的候选牌不足，且所有正权重档都已抽空时，剩余货位为空。补牌规则来自 2026-12-10 的玩家说明。
+- `CardPool::new(tiers)` 接收一至五费的五组 `(CharacterId, 张数)`，每个角色登记一次。`RunState::with_card_pool(layout, pool)` 建立带牌库的局面，`run.card_pool().unwrap().remaining(id)` 查询可发张数。`RunState::empty` 用于手动构造无牌库局面。
+- `refresh_shop(below)` 先退回所有未买的旧货位，再逐格调用牌库的 `deal`。先按剩余档位的原权重选费用，再按该档各角色的库存张数抽一张。随机函数返回 `0..n` 的均匀整数。七级只剩三费和四费时，两档概率为 80% 和 20%；所有正权重档抽空后剩余货位为空。
+- 发牌时预留一张。买入和升星转移已预留的牌；出售按一、二、三、四星分别退回 1、3、9、27 张，与售价分别计算。手动写入货位或插入角色也占用对应份数，清空货位或移除角色会归还。每个角色的可发库存、货位张数和持有张数之和保持初始总量。
+- 单独使用牌库时，`deal(&weights, below)` 发牌，`return_copies(id, count)` 归还已取出的牌。牌库登记顺序固定时，相同初始库存及随机输入能重现相同结果。

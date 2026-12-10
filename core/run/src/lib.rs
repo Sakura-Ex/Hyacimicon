@@ -12,6 +12,8 @@
 
 mod board;
 mod items;
+mod pool;
+pub use pool::CardPool;
 mod shop;
 pub use shop::PurchaseError;
 mod unit;
@@ -36,6 +38,7 @@ pub struct Layout {
 
 #[derive(Clone, Debug)]
 pub struct RunState {
+    pool: Option<CardPool>,
     coins: u32,
     health: Health,
     units: unit::Units,
@@ -47,6 +50,7 @@ pub struct RunState {
 impl RunState {
     pub fn empty(layout: Layout) -> Self {
         Self {
+            pool: None,
             coins: 0,
             health: Health::default(),
             units: unit::Units::default(),
@@ -54,6 +58,17 @@ impl RunState {
             board: board::Board::empty(layout.field, layout.bench),
             items: items::Items::empty(layout.crystal_kinds),
         }
+    }
+
+    pub fn with_card_pool(layout: Layout, pool: CardPool) -> Self {
+        Self {
+            pool: Some(pool),
+            ..Self::empty(layout)
+        }
+    }
+
+    pub fn card_pool(&self) -> Option<&CardPool> {
+        self.pool.as_ref()
     }
 
     pub fn coins(&self) -> u32 {

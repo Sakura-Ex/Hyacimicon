@@ -148,3 +148,88 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
         assert_eq!(run.coins(), 12);
     }
 }
+
+#[test]
+fn pool_conserves_stock_through_refresh_promotion_and_sale() {
+    let id = CharacterId(7);
+    let mut run = RunState::with_card_pool(
+        Layout {
+            offers: 2,
+            field: 1,
+            bench: 3,
+            crystal_kinds: 0,
+        },
+        CardPool::new([vec![(id, 10)], vec![], vec![], vec![], vec![]]),
+    );
+    let verify = |run: &RunState| {
+        let reserved = run
+            .offers()
+            .iter()
+            .filter(|&&card| card == Some(id))
+            .count() as u32;
+        let owned: u32 = run.units().map(|(_, u)| u.copies()).sum();
+        assert_eq!(
+            run.card_pool().unwrap().remaining(id) + reserved + owned,
+            10
+        );
+    };
+    // 两个二星，两个一星；备战席已满。买一张即可连升三星。
+    for (pos, stars) in [
+        (Position::Field(0), 2),
+        (Position::Bench(0), 2),
+        (Position::Bench(1), 1),
+        (Position::Bench(2), 1),
+    ] {
+        let unit = run.insert_unit(Unit {
+            character: id,
+            stars,
+            max_stars: 3,
+        });
+        run.set_position(pos, Some(unit));
+    }
+    verify(&run);
+    run.refresh_shop(|_| 0);
+    assert_eq!(run.card_pool().unwrap().remaining(id), 0);
+    assert_eq!(
+        run.buy_shop_offer(0, 1, |_| 3, |_, _| None),
+        Err(PurchaseError::InsufficientCoins)
+    );
+    verify(&run);
+    run.set_coins(1);
+    let upgraded = run.buy_shop_offer(0, 1, |_| 3, |_, _| None).unwrap();
+    assert_eq!(run.unit(upgraded).stars, 3);
+    verify(&run);
+    run.refresh_shop(|_| 0);
+    assert_eq!(run.offers(), &[Some(id), None]);
+    verify(&run);
+    assert_eq!(run.sell_unit(upgraded, 1), 9);
+    assert_eq!(run.card_pool().unwrap().remaining(id), 9);
+    verify(&run);
+    run.refresh_shop(|_| 0);
+    assert_eq!(run.card_pool().unwrap().remaining(id), 8);
+    verify(&run);
+}
+
+#[test]
+fn pool_keeps_both_paid_cards_reserved_on_full_bench_purchase() {
+    let id = CharacterId(7);
+    let mut run = RunState::with_card_pool(
+        Layout {
+            offers: 2,
+            field: 0,
+            bench: 1,
+            crystal_kinds: 0,
+        },
+        CardPool::new([vec![(id, 3)], vec![], vec![], vec![], vec![]]),
+    );
+    run.refresh_shop(|_| 0);
+    let first = run.buy_shop_offer(0, 0, |_| 3, |_, _| None).unwrap();
+    assert_eq!(run.card_pool().unwrap().remaining(id), 1);
+    run.refresh_shop(|_| 0);
+    let second = run.buy_shop_offer(1, 0, |_| 3, |_, _| None).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(run.offers(), &[None, None]);
+    assert_eq!(run.card_pool().unwrap().remaining(id), 0);
+    run.sell_unit(second, 1);
+    assert_eq!(run.card_pool().unwrap().remaining(id), 3);
+}

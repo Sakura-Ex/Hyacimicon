@@ -64,7 +64,7 @@ impl RunState {
             (copies.next(), copies.next())
         };
         if let Some(slot) = empty {
-            let bought = self.insert_unit(Unit {
+            let bought = self.insert_reserved_unit(Unit {
                 character,
                 stars: 1,
                 max_stars,
@@ -87,7 +87,7 @@ impl RunState {
         if let Some((position, consumed)) = second {
             self.merge_equipment(keep, &[consumed], &recipe);
             self.set_position(position, None);
-            self.remove_unit(consumed);
+            self.remove_reserved_unit(consumed);
         } else {
             let other = self
                 .offers()
@@ -140,7 +140,7 @@ impl RunState {
         self.merge_equipment(keep, &[b, c], recipe);
         for (position, id) in [(pos_b, b), (pos_c, c)] {
             self.set_position(position, None);
-            self.remove_unit(id);
+            self.remove_reserved_unit(id);
         }
         self.unit_mut(keep).stars += 1;
         survivor
@@ -188,35 +188,18 @@ impl RunState {
     /// 根据 0..100 的均匀抽样返回费用 1..=5，可独立用于仅模拟费用的场景。
     pub fn roll_shop_cost(&self, roll: u8) -> u8 {
         debug_assert!(roll < 100);
-        weighted_tier(self.shop_cost_odds(), roll) as u8 + 1
+        crate::pool::weighted_index(self.shop_cost_odds(), usize::from(roll)) as u8 + 1
     }
 
-    /// available 是本次刷新开始时可抽的一至五费牌，列表中的每个元素代表一张。
-    /// below(n) 提供 0..n 的均匀随机数。已抽出的牌从输入列表移除。
-    pub fn refresh_shop(
-        &mut self,
-        available: &mut [Vec<CharacterId>; 5],
-        mut below: impl FnMut(usize) -> usize,
-    ) {
-        let mut weights = *self.shop_cost_odds();
-        for (weight, cards) in weights.iter_mut().zip(available.iter()) {
-            if cards.is_empty() {
-                *weight = 0;
-            }
+    /// 先退回所有未购买的货位，再从本局牌库发牌。
+    pub fn refresh_shop(&mut self, mut below: impl FnMut(usize) -> usize) {
+        let odds = *self.shop_cost_odds();
+        let pool = self.pool.as_mut().expect("refresh requires a card pool");
+        for id in self.shop.offers.iter().flatten() {
+            pool.return_copies(*id, 1);
         }
-        let mut total: u8 = weights.iter().sum();
-        for slot in &mut self.shop.offers {
-            if total == 0 {
-                *slot = None;
-                continue;
-            }
-            let tier = weighted_tier(&weights, below(usize::from(total)) as u8);
-            let cards = &mut available[tier];
-            *slot = Some(cards.swap_remove(below(cards.len())));
-            if cards.is_empty() {
-                total -= weights[tier];
-                weights[tier] = 0;
-            }
+        for offer in &mut self.shop.offers {
+            *offer = pool.deal(&odds, &mut below);
         }
     }
 
@@ -224,19 +207,20 @@ impl RunState {
         &self.shop.offers
     }
     pub fn set_offer(&mut self, index: usize, offer: Option<CharacterId>) {
+        let old = self.shop.offers[index];
+        if old == offer {
+            return;
+        }
+        if let Some(pool) = &mut self.pool {
+            if let Some(id) = offer {
+                pool.reserve(id, 1);
+            }
+            if let Some(id) = old {
+                pool.return_copies(id, 1);
+            }
+        }
         self.shop.offers[index] = offer;
     }
-}
-
-fn weighted_tier(weights: &[u8; 5], roll: u8) -> usize {
-    let mut end = 0;
-    for (i, &weight) in weights.iter().enumerate() {
-        end += weight;
-        if roll < end {
-            return i;
-        }
-    }
-    unreachable!("roll must be below the sum of weights")
 }
 
 #[cfg(test)]
@@ -263,23 +247,25 @@ mod tests {
 
     #[test]
     fn partial_pool_preserves_relative_odds() {
-        let mut run = RunState::empty(crate::Layout {
-            offers: 1,
-            field: 0,
-            bench: 0,
-            crystal_kinds: 0,
-        });
-        run.set_shop_progress(7, 0);
         let mut three_cost = 0;
+        let mut run = RunState::with_card_pool(
+            crate::Layout {
+                offers: 1,
+                field: 0,
+                bench: 0,
+                crystal_kinds: 0,
+            },
+            crate::CardPool::new([
+                vec![],
+                vec![],
+                vec![(CharacterId(3), 1)],
+                vec![(CharacterId(4), 1)],
+                vec![],
+            ]),
+        );
+        run.set_shop_progress(7, 0);
         for roll in 0..50 {
-            let mut cards = [
-                vec![],
-                vec![],
-                vec![CharacterId(3)],
-                vec![CharacterId(4)],
-                vec![],
-            ];
-            run.refresh_shop(&mut cards, |bound| match bound {
+            run.refresh_shop(|bound| match bound {
                 50 => roll,
                 1 => 0,
                 _ => panic!("unexpected draw range"),
@@ -295,24 +281,27 @@ mod tests {
 
     #[test]
     fn refresh_draws_cost_then_one_remaining_copy() {
-        let mut run = RunState::empty(crate::Layout {
-            offers: 7,
-            field: 0,
-            bench: 0,
-            crystal_kinds: 0,
-        });
-        run.set_shop_progress(10, 0);
         let id = CharacterId;
-        let mut cards = [
-            vec![id(10), id(11), id(10)],
-            vec![id(20)],
-            vec![id(30)],
-            vec![id(40)],
-            vec![id(50)],
-        ];
+        let pool = crate::CardPool::new([
+            vec![(id(10), 2), (id(11), 1)],
+            vec![(id(20), 1)],
+            vec![(id(30), 1)],
+            vec![(id(40), 1)],
+            vec![(id(50), 1)],
+        ]);
+        let mut run = RunState::with_card_pool(
+            crate::Layout {
+                offers: 7,
+                field: 0,
+                bench: 0,
+                crystal_kinds: 0,
+            },
+            pool,
+        );
+        run.set_shop_progress(10, 0);
         let mut draws = [
             (100, 0),
-            (3, 1),
+            (3, 2),
             (100, 5),
             (1, 0),
             (90, 5),
@@ -327,8 +316,8 @@ mod tests {
             (1, 0),
         ]
         .into_iter();
-        run.set_offer(5, Some(id(999)));
-        run.refresh_shop(&mut cards, |bound| {
+        run.set_offer(5, Some(id(11)));
+        run.refresh_shop(|bound| {
             let (expected, value) = draws.next().unwrap();
             assert_eq!(bound, expected);
             value
@@ -346,7 +335,7 @@ mod tests {
                 Some(id(10))
             ]
         );
-        assert!(cards.iter().all(Vec::is_empty));
+        assert_eq!(run.card_pool().unwrap().remaining(id(10)), 0);
     }
 
     #[test]
