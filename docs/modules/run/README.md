@@ -67,7 +67,9 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 常规奖励关通过 `route.finish_reward_node(&mut run, opening_coins, &mut drops, below)` 结算。调用方按掉落顺序传入每枚矿的品质和内容（`CrystalDrop`），零掉落传空列表。结算成功后矿进入待开列表，输入列表清空；结算失败时原列表可直接重试。备战席满时仍可领矿，空位检查在开矿时执行。
 
-晶矿由独立的 `crystal` 模块维护。2026-12-11 玩家确认晶矿可以晚开。模拟方通过 `add_crystal(quality, contents)` 存入一枚白、蓝、金或彩矿。内容由调用方提供，序列可包含金币、角色、装备和道具，同类奖励可重复。策略用 `pending_crystals()` 查看待开编号与品质，按 2026-12-11 玩家确认的规则，`open_crystal(id)` 在开矿前检查备战席。满席时保留晶矿并返回 `None`，包括纯金币矿。有空位时按顺序发完整枚矿，返回已发奖励清单。角色按补给规则扣牌、优先进入空备战格、满席进入溢出格并立即尝试升星。金币直接入账，装备创建于部品栏，道具发往道具栏。再次开启同一编号返回 `None`。
+晶矿由独立的 `crystal` 模块维护。2026-12-11 玩家确认晶矿可以晚开。模拟方通过 `add_crystal(quality, contents)` 存入一枚白、蓝、金或彩矿。内容由调用方提供，序列可包含金币、角色、装备、道具、箱典和子矿，同类奖励可重复。策略用 `pending_crystals()` 查看待开编号与品质，按 2026-12-11 玩家确认的规则，`open_crystal(id)` 在开矿前检查备战席。满席时保留晶矿并返回 `None`，包括纯金币矿。有空位时按顺序发完整枚矿，返回已发奖励清单。角色按补给规则扣牌、优先进入空备战格、满席进入溢出格并立即尝试升星。金币直接入账，装备创建于部品栏，道具发往道具栏。再次开启同一编号返回 `None`。
+
+用 `CrystalReward::Crystal(CrystalDrop { quality, contents })` 指定子矿。开启母矿时，每枚子矿取得独立编号，按奖励顺序追加到待开列表；返回清单用 `GrantedCrystalReward::Crystal(id)` 标识它。玩家随后用该编号单独点开，届时按当时的备战席空位检查、发放该层奖励。资料中的[蓝色连锁晶矿](https://github.com/Sakura-Ex/Hyacimicon-data/blob/203d7c8480dc11472e1dbeed4a1a9c317f387330/currency-wars-crystal-rewards.md#L447)包含当层奖励和下一枚晶矿。
 
 用 `run.add_equipment(definition_id)` 创建部品栏装备并取得本局的实例 ID。每次创建分配一个新编号，移除或合成消耗的编号不再使用。用 `EquipmentCatalog::new(recipes, reforge_pool, privilege_upgrades)` 创建装备定义表，分别传入材料配方、重铸分组和进阶→特权映射。同一对材料按任意顺序都能匹配，每对材料登记一次。对局初始化时调用一次 `with_equipment_catalog(Arc::clone(&catalog))`。多个对局共享同一份只读数据，每局独立保存装备、道具及次数。默认定义表为空。
 

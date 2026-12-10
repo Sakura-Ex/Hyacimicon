@@ -164,7 +164,7 @@ mod tests {
         );
         let crystal = run.add_crystal(
             CrystalQuality::Blue,
-            [CrystalReward::Item(Consumable::Furnace); 3],
+            [Consumable::Furnace; 3].map(CrystalReward::Item),
         );
         run.open_crystal(crystal).unwrap();
         let unit = run.insert_unit(Unit {

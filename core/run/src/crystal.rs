@@ -12,7 +12,8 @@ pub enum CrystalQuality {
 pub struct CrystalId(u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CrystalReward {
+pub enum CrystalReward<C = CrystalDrop> {
+    Crystal(C),
     Coins(u32),
     Character(CharacterId),
     Equipment(u32),
@@ -20,7 +21,10 @@ pub enum CrystalReward {
     Box(crate::EquipmentBoxKind),
 }
 
-/// 本关实际掉落的一枚晶矿；结算成功时取得本局编号。
+/// 已发放的奖励。新获得的子矿以本局编号表示，内容留到开启时揭晓。
+pub type GrantedCrystalReward = CrystalReward<CrystalId>;
+
+/// 节点或母矿掉落的一枚晶矿，发放时取得本局编号。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrystalDrop {
     pub quality: CrystalQuality,
@@ -69,19 +73,31 @@ impl RunState {
     }
 
     /// 备战席有空位时发放整枚矿，返回已发奖励。满席或编号不在待开列表时返回 None。
-    pub fn open_crystal(&mut self, id: CrystalId) -> Option<Box<[CrystalReward]>> {
+    pub fn open_crystal(&mut self, id: CrystalId) -> Option<Box<[GrantedCrystalReward]>> {
         if !self.bench().contains(&None) {
             return None;
         }
         let pending = &mut self.crystals.pending;
         let index = pending.iter().position(|crystal| crystal.id == id)?;
         let contents = pending.remove(index).contents;
-        for &reward in &contents {
-            match reward {
-                CrystalReward::Coins(amount) => self.coins += amount,
-                CrystalReward::Character(character) => self.grant_reward_character(character),
+        let granted = contents
+            .into_vec()
+            .into_iter()
+            .map(|reward| match reward {
+                CrystalReward::Crystal(drop) => {
+                    GrantedCrystalReward::Crystal(self.add_crystal(drop.quality, drop.contents))
+                }
+                CrystalReward::Coins(amount) => {
+                    self.coins += amount;
+                    GrantedCrystalReward::Coins(amount)
+                }
+                CrystalReward::Character(character) => {
+                    self.grant_reward_character(character);
+                    GrantedCrystalReward::Character(character)
+                }
                 CrystalReward::Equipment(definition) => {
                     self.add_equipment(definition);
+                    GrantedCrystalReward::Equipment(definition)
                 }
                 CrystalReward::Box(kind) => {
                     let pos = self.board.reward_position();
@@ -89,17 +105,93 @@ impl RunState {
                         pos,
                         Some(crate::BenchOccupant::Box(crate::EquipmentBox::new(kind))),
                     );
+                    GrantedCrystalReward::Box(kind)
                 }
-                CrystalReward::Item(definition) => self.grant_consumable(definition),
-            }
-        }
-        Some(contents)
+                CrystalReward::Item(item) => {
+                    self.grant_consumable(item);
+                    GrantedCrystalReward::Item(item)
+                }
+            })
+            .collect();
+        Some(granted)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_drops_wait_for_separate_clicks_and_obey_bench_capacity() {
+        use crate::{Position, Unit};
+        use CrystalQuality::{Blue, Gold, White};
+        let mut run = crate::tests::state();
+        let character = crate::tests::character(0);
+        let filler = run.insert_unit(Unit {
+            character,
+            stars: 1,
+        });
+        run.set_position(Position::Bench(0), Some(filler)).unwrap();
+        let waiting = run.add_crystal(White, []);
+        let parent = run.add_crystal(
+            Gold,
+            [
+                CrystalReward::Character(character),
+                CrystalReward::Crystal(CrystalDrop {
+                    quality: Blue,
+                    contents: [
+                        CrystalReward::Coins(7),
+                        CrystalReward::Crystal(CrystalDrop {
+                            quality: Gold,
+                            contents: [CrystalReward::Equipment(42)].into(),
+                        }),
+                    ]
+                    .into(),
+                }),
+                CrystalReward::Crystal(CrystalDrop {
+                    quality: Blue,
+                    contents: [CrystalReward::Coins(2)].into(),
+                }),
+            ],
+        );
+        let receipt = run.open_crystal(parent).unwrap();
+        let [
+            GrantedCrystalReward::Character(_),
+            GrantedCrystalReward::Crystal(first),
+            GrantedCrystalReward::Crystal(second),
+        ] = *receipt
+        else {
+            panic!("expected two child crystals")
+        };
+        assert_ne!(first, second);
+        assert_eq!(
+            run.pending_crystals().collect::<Vec<_>>(),
+            [(waiting, White), (first, Blue), (second, Blue)]
+        );
+        assert!(run.open_crystal(first).is_none());
+        assert_eq!(run.coins(), 0);
+        let sale = run.sell_unit(filler);
+        assert!(run.open_crystal(parent).is_none());
+        run.open_crystal(second).unwrap();
+        assert_eq!(run.coins(), sale + 2);
+        let receipt = run.open_crystal(first).unwrap();
+        let [
+            GrantedCrystalReward::Coins(7),
+            GrantedCrystalReward::Crystal(grandchild),
+        ] = *receipt
+        else {
+            panic!("expected grandchild")
+        };
+        assert_eq!(run.coins(), sale + 9);
+        assert_eq!(
+            run.pending_crystals().collect::<Vec<_>>(),
+            [(waiting, White), (grandchild, Gold)]
+        );
+        assert!(run.equipment().is_empty());
+        run.open_crystal(grandchild).unwrap();
+        assert_eq!(run.equipment()[0].definition_id, 42);
+        assert!(run.open_crystal(grandchild).is_none());
+    }
 
     #[test]
     fn full_bench_blocks_even_a_coin_crystal_until_a_slot_is_free() {
@@ -164,18 +256,20 @@ mod tests {
     fn crystals_can_wait_and_be_opened_individually() {
         let mut run = crate::tests::state();
         let first = run.add_crystal(CrystalQuality::Blue, [CrystalReward::Coins(3)]);
-        let rewards = [
-            CrystalReward::Equipment(9),
-            CrystalReward::Equipment(9),
-            CrystalReward::Character(crate::tests::character(0)),
-            CrystalReward::Item(Consumable::Other(4)),
-        ];
-        let second = run.add_crystal(CrystalQuality::Blue, rewards);
+        fn rewards<C>() -> [CrystalReward<C>; 4] {
+            [
+                CrystalReward::Equipment(9),
+                CrystalReward::Equipment(9),
+                CrystalReward::Character(crate::tests::character(0)),
+                CrystalReward::Item(Consumable::Other(4)),
+            ]
+        }
+        let second = run.add_crystal(CrystalQuality::Blue, rewards());
         run.set_coins(10);
         let mut branch = run.clone();
         assert_eq!(
             run.open_crystal(second).as_deref(),
-            Some(rewards.as_slice())
+            Some(rewards().as_slice())
         );
         assert!(
             run.consumables()
@@ -208,7 +302,7 @@ mod tests {
         );
         assert_eq!(
             branch.open_crystal(second).as_deref(),
-            Some(rewards.as_slice())
+            Some(rewards().as_slice())
         );
     }
 }
