@@ -1,5 +1,8 @@
 //! 4.7 S2 route positions and mandatory entry choices.
 
+mod battle_effects;
+pub(crate) use battle_effects::BattleEffects;
+
 pub(crate) mod opening;
 
 pub(crate) mod supply;

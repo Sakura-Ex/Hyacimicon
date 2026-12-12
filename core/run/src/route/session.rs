@@ -14,6 +14,8 @@ pub struct AttemptId(u64);
 pub struct BattleStart {
     pub id: AttemptId,
     pub seed: u64,
+    /// 本次尝试使用的敌人难度增减值。
+    pub enemy_difficulty_delta: i16,
 }
 
 #[derive(Clone, Debug)]
@@ -33,6 +35,7 @@ impl MatchSession {
             last: BattleStart {
                 id: AttemptId(0),
                 seed: 0,
+                enemy_difficulty_delta: 0,
             },
         })
     }
@@ -87,6 +90,8 @@ impl MatchSession {
     fn issue(&mut self, seed: u64) -> BattleStart {
         self.last.id.0 += 1;
         self.last.seed = seed;
+        self.last.enemy_difficulty_delta =
+            self.run.enemy_difficulty_delta(self.route.current().kind);
         self.last
     }
 

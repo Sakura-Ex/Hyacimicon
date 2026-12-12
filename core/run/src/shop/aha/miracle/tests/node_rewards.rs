@@ -1,7 +1,7 @@
 use super::{aha_transform::ascended, *};
 use crate::{
     CompletedNode, NodeResult, Position,
-    route::{NodeOutcome, ROUTE, RouteProgress},
+    route::{NodeKind, NodeOutcome, ROUTE, RouteProgress, session::MatchSession},
 };
 
 #[test]
@@ -200,4 +200,123 @@ fn recurring_aha_keeps_its_identity_after_ascending() {
     assert_eq!(run.unit(copy).character, rules.aha);
     assert_eq!(run.unit(copy).stars, 1);
     assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 8);
+}
+
+#[test]
+fn difficulty_follows_the_battle_until_a_valid_result() {
+    let mut run = ascended();
+    run.set_health(Health {
+        current: 50,
+        maximum: 50,
+    });
+    let mut game = MatchSession::new(run, RouteProgress::default()).unwrap();
+    for (id, delta) in [(327, 0), (334, -3)] {
+        let run = game.preparation().unwrap();
+        let before = run.coins();
+        buy(run, id);
+        assert_eq!(run.coins(), before - if id == 327 { 4 } else { 0 });
+        let attempt = game.start_battle(|| 7).unwrap();
+        assert_eq!(attempt.enemy_difficulty_delta, delta);
+        game.finish_battle(attempt.id, NodeResult::Win, 100.0, &mut vec![], |_| 0)
+            .unwrap();
+        assert_eq!(game.run().free_shop_refreshes(), 0);
+        assert_eq!(game.run().enemy_difficulty_delta(NodeKind::Battle), 10);
+    }
+    game.complete_investment(|_| 0).unwrap();
+    buy(game.preparation().unwrap(), 434);
+    let first = game.start_battle(|| 8).unwrap();
+    assert_eq!(first.enemy_difficulty_delta, 4);
+    assert_eq!(game.restart_battle().unwrap().enemy_difficulty_delta, 4);
+    game.leave_battle().unwrap();
+    let last = game.reenter_battle(|| 9).unwrap();
+    assert_eq!(last.enemy_difficulty_delta, 4);
+    for (id, progress) in [(first.id, 100.0), (last.id, 101.0)] {
+        assert!(
+            game.finish_battle(
+                id,
+                NodeResult::Win,
+                progress,
+                &mut vec![],
+                |_| unreachable!()
+            )
+            .is_err()
+        );
+        assert_eq!(game.run().free_shop_refreshes(), 0);
+        assert_eq!(game.run().enemy_difficulty_delta(NodeKind::Battle), 4);
+    }
+    game.finish_battle(last.id, NodeResult::Win, 100.0, &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(game.run().free_shop_refreshes(), 3);
+    assert_eq!(
+        game.run().bench()[0],
+        Some(BenchOccupant::Box(EquipmentBox::new(
+            EquipmentBoxKind::Basic
+        )))
+    );
+    assert_eq!(game.start_battle(|| 10).unwrap().enemy_difficulty_delta, 0);
+}
+
+#[test]
+fn zero_net_difficulty_still_pays_only_for_a_perfect_win() {
+    for (result, progress, earned) in [
+        (NodeResult::Win, 100.0, 3),
+        (NodeResult::Win, 99.99, 0),
+        (NodeResult::Loss, 100.0, 0),
+    ] {
+        let mut run = ascended();
+        run.set_health(Health {
+            current: 100,
+            maximum: 100,
+        });
+        let mut route = RouteProgress::default();
+        buy(&mut run, 427);
+        assert_eq!(run.coins(), 26);
+        for _ in 0..2 {
+            route
+                .finish_reward_node(&mut run, 0, &mut vec![], |_| 0)
+                .unwrap();
+        }
+        route.complete_investment(&mut run, |_| 0).unwrap();
+        assert_eq!(run.enemy_difficulty_delta(NodeKind::Boss), 6);
+        buy(&mut run, 434);
+        route.start_battle(&run).unwrap();
+        assert_eq!(run.enemy_difficulty_delta(NodeKind::Battle), 0);
+        route
+            .finish_combat_node(&mut run, result, progress, &mut vec![], |_| 0)
+            .unwrap();
+        run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
+        assert_eq!(run.free_shop_refreshes(), earned);
+        assert_eq!(
+            run.bench().iter().flatten().count(),
+            usize::from(earned > 0)
+        );
+    }
+}
+
+#[test]
+fn risk_stacks_across_rewards_and_full_bench_boxes_overflow() {
+    let (mut run, _) = reward_run();
+    buy(&mut run, 327);
+    run.settle_node(CompletedNode::Reward(ROUTE[0]), 0);
+    buy(&mut run, 427);
+    run.settle_node(CompletedNode::Reward(ROUTE[1]), 0);
+    buy(&mut run, 334);
+    for node in [CompletedNode::TeaBreak, CompletedNode::Supply] {
+        run.settle_node(node, 0);
+        assert_eq!(run.enemy_difficulty_delta(NodeKind::Supply), 0);
+        assert_eq!(run.enemy_difficulty_delta(NodeKind::Reward), -3);
+        for kind in [NodeKind::Encounter, NodeKind::Battle, NodeKind::Boss] {
+            assert_eq!(run.enemy_difficulty_delta(kind), 13);
+        }
+    }
+    run.grant_reward_box(EquipmentBoxKind::Advanced);
+    run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
+    assert_eq!(run.free_shop_refreshes(), 6);
+    assert_eq!(
+        run.overflow(),
+        &[Some(BenchOccupant::Box(EquipmentBox::new(
+            EquipmentBoxKind::Basic
+        ))); 2]
+    );
+    assert_eq!(run.enemy_difficulty_delta(NodeKind::Boss), 0);
 }

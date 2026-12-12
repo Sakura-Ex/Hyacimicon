@@ -66,17 +66,22 @@ impl RunState {
             458 => self.coins += 6,
             325 | 425 => self.coins += 1 + u32::from(miracle.ascended()) + 4 * below(2) as u32,
             // 战后香槟、垄断亮相
-            326 => self.champagne_gold += 5,
-            426 => self.champagne_gold += 6,
+            326 => self.battle_effects.champagne_gold += 5,
+            426 => self.battle_effects.champagne_gold += 6,
             338 | 438 => self.start_recurring_recruit(below)?,
+            // 风险回报、难度削减
+            327 => self.battle_effects.add_risk(10),
+            427 => self.battle_effects.add_risk(6),
+            334 => self.battle_effects.reduction += 3,
+            434 => self.battle_effects.reduction += 6,
             // 下个窗口见、阿哈返现、对影成双
             305 | 405 => self.shop.effects.lineup_refreshes += 2,
             459 => self.shop.effects.cashback_purchases = 2,
             462 => self.shop.effects.bonus_purchases = 1,
             // 免费视窗、幸运连环
-            302 | 402 => self.shop.free_refreshes += 2,
-            340 => self.shop.free_refreshes += 7,
-            440 => self.shop.free_refreshes += 10,
+            302 | 402 => self.grant_free_refreshes(2),
+            340 => self.grant_free_refreshes(7),
+            440 => self.grant_free_refreshes(10),
             // 同类相吸、同费易容、本心侧写
             304 | 404 => {
                 self.refresh_matching_pair(below)?;

@@ -342,6 +342,10 @@ impl RunState {
         self.shop.free_refreshes
     }
 
+    pub(crate) fn grant_free_refreshes(&mut self, count: u32) {
+        self.shop.free_refreshes += count;
+    }
+
     /// 以普通手动刷新价格重新发牌。局面需要关联牌库。
     pub fn buy_shop_refresh(
         &mut self,

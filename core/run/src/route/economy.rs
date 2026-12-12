@@ -117,7 +117,7 @@ impl RunState {
     }
 
     pub fn pending_champagne_gold(&self) -> u32 {
-        self.champagne_gold
+        self.battle_effects.champagne_gold
     }
 
     /// 简化结算将胜利和常规奖励领取视为完胜。含实际进度的战斗由路线结算。
@@ -133,7 +133,7 @@ impl RunState {
     ) -> NodeSettlement {
         let mut payout = node.settlement(opening_coins, self.win_streak, self.streak_bonuses);
         if perfect {
-            payout.gold.miracle_gold = self.champagne_gold;
+            payout.gold.miracle_gold = self.battle_effects.champagne_gold;
         }
         payout
     }
@@ -156,7 +156,7 @@ impl RunState {
         self.settle_shop_effects(node);
         self.close_trailblaze_shop();
         if matches!(node, CompletedNode::Battle(_) | CompletedNode::Reward(_)) {
-            self.champagne_gold = 0;
+            self.settle_battle_effects(node, perfect);
             self.settle_trailblaze();
         }
         payout
