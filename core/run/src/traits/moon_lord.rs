@@ -108,6 +108,15 @@ impl RunState {
         self.catalog.get(character).base_cost
     }
 
+    pub(crate) fn moon_lord_memberships(&self, ch: CharacterId) -> (bool, bool) {
+        let rules = self.traits.moon_lord_rules();
+        let native = &self.catalog.get(ch).innate_traits;
+        let extra = self.extra_traits(ch);
+        let has =
+            |id| native.contains(&id) || extra.contains(&id) || self.imbibitor_contributes(ch, id);
+        (has(rules.elation), has(rules.moon_game))
+    }
+
     pub(super) fn sync_moon_lord(&mut self) {
         let Some(lord) = &self.traits.moon_lord else {
             return;
@@ -121,15 +130,11 @@ impl RunState {
             let unit = self.unit(unit);
             let ch = unit.character;
             progress.active |= ch == rules.aha;
-            let native = &self.catalog.get(ch).innate_traits;
-            let extra = self.extra_traits(ch);
-            let has = |id| {
-                native.contains(&id) || extra.contains(&id) || self.imbibitor_contributes(ch, id)
-            };
-            if has(rules.elation) {
+            let (elation, moon_game) = self.moon_lord_memberships(ch);
+            if elation {
                 progress.elation_stars += u16::from(unit.stars);
             }
-            if has(rules.moon_game) {
+            if moon_game {
                 progress.moon_stars += u16::from(unit.stars);
             }
         }

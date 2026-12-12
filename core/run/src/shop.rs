@@ -38,6 +38,7 @@ pub enum PurchaseError {
     InsufficientCoins,
     BenchFull,
     UnsupportedMiracle,
+    InsufficientCandidates,
 }
 
 #[derive(Clone, Debug)]

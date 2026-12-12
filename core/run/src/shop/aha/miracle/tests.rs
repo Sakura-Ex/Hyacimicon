@@ -174,3 +174,149 @@ fn gold_reuses_unsold_copies_before_falling_back_to_other_tiers() {
     assert_eq!(run.card_pool().unwrap().remaining(five), 0);
     assert_eq!(run.card_pool().unwrap().remaining(one), 28);
 }
+
+fn reward_run() -> (RunState, crate::MoonLordRules) {
+    use crate::{
+        CardPool, CharacterCatalog, CharacterSpec, Layout, MoonLordRules, Position, TraitKind,
+    };
+    let mut catalog =
+        CharacterCatalog::new([3, 0, 0, 6, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let aha = catalog.character_id(4, 0);
+    let elation = catalog.define_trait(TraitKind::Style, [3, 5, 6, 8]);
+    let moon = catalog.define_trait(TraitKind::Faction, [3, 5, 7, 9]);
+    catalog.set_innate_traits(aha, [elation]);
+    for i in 0..3 {
+        catalog.set_innate_traits(catalog.character_id(1, i), [elation]);
+    }
+    let rules = MoonLordRules::new(aha, elation, moon);
+    let mut run = RunState::with_card_pool(
+        Layout {
+            field: 10,
+            bench: 1,
+            offers: 5,
+        },
+        CardPool::new(catalog.into()),
+    );
+    run.set_coins(100);
+    assert!(run.set_shop_progress(10, 0));
+    assert!(run.enable_moon_lord(rules));
+    run.grant_reward_character(aha);
+    run.swap_positions(Position::Bench(0), Position::Field(0))
+        .unwrap();
+    (run, rules)
+}
+
+#[test]
+fn new_recruits_exclude_field_bench_and_overflow_but_not_shop() {
+    let (mut run, _) = reward_run();
+    let [a, b, c, d, e] = [1, 2, 3, 4, 5].map(|i| run.catalog().character_id(4, i));
+    run.grant_reward_character(a);
+    run.grant_reward_character(b);
+    run.set_offer(0, Some(c));
+    offer(&mut run, 311);
+    run.buy_aha_offer(|n| n - 1).unwrap();
+    assert_eq!(run.coins(), 93);
+    assert_eq!(run.units().count(), 5);
+    for ch in [a, b, d, e] {
+        assert_eq!(run.card_pool().unwrap().remaining(ch), 9);
+    }
+    let product = offer(&mut run, 411);
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::InsufficientCandidates)
+    );
+    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
+    assert_eq!(run.coins(), 93);
+    assert_eq!(run.card_pool().unwrap().remaining(c), 9);
+    assert_eq!(run.units().count(), 5);
+    let id = run.units().find(|(_, u)| u.character == e).unwrap().0;
+    run.sell_unit(id);
+    run.buy_aha_offer(|_| 0).unwrap();
+    assert_eq!(run.card_pool().unwrap().remaining(c), 8);
+    assert_eq!(run.offers()[0], Some(c));
+}
+
+#[test]
+fn singles_use_actual_cost_and_can_promote_from_an_empty_pool() {
+    let (mut run, rules) = reward_run();
+    offer(&mut run, 308);
+    run.buy_aha_offer(|n| {
+        assert_eq!(n, 6);
+        0
+    })
+    .unwrap();
+    assert_eq!(run.moon_lord_progress().unwrap().power, 2);
+    for _ in 0..3 {
+        run.grant_reward_character(rules.aha);
+    }
+    offer(&mut run, 309);
+    run.buy_aha_offer(|n| {
+        assert_eq!(n, 3);
+        0
+    })
+    .unwrap();
+    assert_eq!(run.coins(), 96);
+    offer(&mut run, 408);
+    run.buy_aha_offer(|n| {
+        assert_eq!(n, 5);
+        0
+    })
+    .unwrap();
+    let five = run.catalog().character_id(5, 1);
+    run.grant_reward_character(five);
+    run.grant_reward_character(five);
+    run.pool.as_mut().unwrap().reserve(five, 7);
+    offer(&mut run, 409);
+    run.buy_aha_offer(|n| n - 1).unwrap();
+    let (id, unit) = run.units().find(|(_, u)| u.character == five).unwrap();
+    assert_eq!(unit.stars, 2);
+    assert_eq!(run.coins(), 89);
+    run.sell_unit(id);
+    assert_eq!(run.card_pool().unwrap().remaining(five), 2);
+}
+
+#[test]
+fn showcase_uses_fives_and_herald_samples_the_trait_union_once() {
+    use crate::{Position, Unit};
+    let (mut run, rules) = reward_run();
+    for _ in 0..4 {
+        run.grant_reward_character(rules.aha);
+    }
+    buy(&mut run, 337);
+    assert_eq!(run.coins(), 60);
+    assert_eq!(run.units().count(), 3);
+    assert!(run.has_overflow_occupants());
+    for i in 0..3 {
+        let id = run.insert_unit(Unit {
+            character: run.catalog().character_id(1, i),
+            stars: 3,
+        });
+        run.set_position(Position::Field(i + 1), Some(id)).unwrap();
+    }
+    assert_eq!(run.character_cost(rules.aha), 7);
+    buy(&mut run, 437);
+    assert_eq!(run.coins(), 15);
+    assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 9);
+    for i in 0..2 {
+        assert_eq!(
+            run.card_pool()
+                .unwrap()
+                .remaining(run.catalog().character_id(5, i)),
+            7
+        );
+    }
+    let dual = run.catalog().character_id(4, 1);
+    run.add_extra_trait(dual, rules.moon_game);
+    run.add_extra_trait(dual, rules.elation);
+    for i in [1, 0] {
+        offer(&mut run, 461);
+        run.buy_aha_offer(|n| {
+            assert_eq!(n, 2);
+            i
+        })
+        .unwrap();
+    }
+    assert_eq!(run.card_pool().unwrap().remaining(dual), 9);
+    assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 8);
+    assert_eq!(run.coins(), 9);
+}

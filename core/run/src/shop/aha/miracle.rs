@@ -1,3 +1,4 @@
+mod characters;
 use crate::{Consumable, EquipmentBoxKind, PurchaseError, RunState};
 
 // 4.7 S2，shops-regular，快照 270e1d4。按阶段 ID 递增排列，升格档跳过 412。
@@ -73,6 +74,21 @@ impl RunState {
             }
             342 | 442 => self.refresh_shop_at_cost(4, below),
             341 | 441 => self.refresh_shop_at_cost(5, below),
+            // 优秀新人、王牌新人、新人报到、明星汇演、谒者登场
+            308 | 408 => self.grant_recruits::<1>(|run, ch| run.character_cost(ch) == 4, below)?,
+            309 | 409 => self.grant_recruits::<1>(|run, ch| run.character_cost(ch) == 5, below)?,
+            311 | 411 => self.grant_recruits::<2>(
+                |run, ch| run.character_cost(ch) == 4 && !run.pool.as_ref().unwrap().owns(ch),
+                below,
+            )?,
+            337 | 437 => self.grant_all_fives()?,
+            461 => self.grant_recruits::<1>(
+                |run, ch| {
+                    let (elation, moon_game) = run.moon_lord_memberships(ch);
+                    elation || moon_game
+                },
+                below,
+            )?,
             // 浅浅小憩、深度睡眠
             332 | 432 => {
                 let heal = if miracle.ascended() { 4 } else { 2 };

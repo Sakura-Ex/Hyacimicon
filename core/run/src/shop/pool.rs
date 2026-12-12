@@ -66,6 +66,10 @@ impl CardPool {
         self.stock[id.index()].drawable() as u32
     }
 
+    pub(super) fn owns(&self, id: CharacterId) -> bool {
+        self.stock[id.index()].owned != 0
+    }
+
     pub fn remaining(&self, id: CharacterId) -> u32 {
         self.stock[id.index()].remaining.max(0) as u32
     }
