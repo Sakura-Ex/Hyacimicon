@@ -10,6 +10,7 @@ pub enum Position {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionError {
     MovementLocked,
+    InvalidSlot,
     CharacterAlreadyFielded,
     PopulationFull,
     LockedFieldSlot,
@@ -129,12 +130,16 @@ impl RunState {
             return false;
         }
         let slots = self.front().len() + back_slots;
-        if slots > self.field().len()
-            || self.field()[slots..].iter().any(Option::is_some)
+        if self.field().iter().skip(slots).any(Option::is_some)
             || self.field().iter().flatten().count()
                 > usize::from(self.shop_level()) + usize::from(extra_population)
         {
             return false;
+        }
+        if slots > self.field().len() {
+            let mut field = std::mem::take(&mut self.board.field).into_vec();
+            field.resize(slots, None);
+            self.board.field = field.into_boxed_slice();
         }
         self.board.available_slots = slots;
         self.board.extra_population = extra_population;
@@ -159,9 +164,7 @@ impl RunState {
         position: Position,
         unit: Option<UnitId>,
     ) -> Result<(), PositionError> {
-        if matches!(position, Position::Field(i) if i >= self.board.available_slots) {
-            return Err(PositionError::LockedFieldSlot);
-        }
+        self.check_slot(position)?;
         if matches!(self.board.occupant(position), Some(BenchOccupant::Box(_))) {
             return Err(PositionError::BoxOccupied);
         }
@@ -172,10 +175,19 @@ impl RunState {
         Ok(())
     }
 
-    fn check_field_entry(&self, field_slot: usize, incoming: UnitId) -> Result<(), PositionError> {
-        if field_slot >= self.board.available_slots {
-            return Err(PositionError::LockedFieldSlot);
+    fn check_slot(&self, pos: Position) -> Result<(), PositionError> {
+        match pos {
+            Position::Field(i) if i >= self.board.available_slots => {
+                Err(PositionError::LockedFieldSlot)
+            }
+            Position::Bench(i) if i >= self.bench().len() => Err(PositionError::InvalidSlot),
+            Position::Overflow(i) if i >= self.overflow().len() => Err(PositionError::InvalidSlot),
+            _ => Ok(()),
         }
+    }
+
+    fn check_field_entry(&self, field_slot: usize, incoming: UnitId) -> Result<(), PositionError> {
+        debug_assert!(field_slot < self.board.available_slots);
         let character = self.unit(incoming).character;
         let mut others = 0;
         for (slot, occupant) in self.field().iter().enumerate() {
@@ -216,11 +228,8 @@ impl RunState {
     }
 
     pub fn swap_positions(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
-        if matches!(a, Position::Field(i) if i >= self.board.available_slots)
-            || matches!(b, Position::Field(i) if i >= self.board.available_slots)
-        {
-            return Err(PositionError::LockedFieldSlot);
-        }
+        self.check_slot(a)?;
+        self.check_slot(b)?;
         let first = self.board.occupant(a);
         let second = self.board.occupant(b);
         if a != b
@@ -260,6 +269,29 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::{Layout, Unit};
+
+    #[test]
+    fn standard_back_row_can_expand_without_preallocating_extra_slots() {
+        let mut run = RunState::empty(
+            Layout {
+                offers: 5,
+                field: 10,
+                bench: 9,
+            },
+            crate::tests::fixtures(),
+        );
+        crate::tests::place_front(&mut run);
+        let front = run.front()[0];
+        assert!(run.set_team_capacity(0, 9));
+        assert_eq!(run.back().len(), 9);
+        assert_eq!(run.front()[0], front);
+        assert!(!run.set_team_capacity(0, 10));
+        assert_eq!(
+            run.swap_positions(Position::Field(0), Position::Overflow(0)),
+            Err(PositionError::InvalidSlot)
+        );
+        assert_eq!(run.front()[0], front);
+    }
 
     #[test]
     fn duplicates_are_rejected_before_writing_but_can_replace_each_other() {
