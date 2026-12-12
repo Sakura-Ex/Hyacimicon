@@ -24,7 +24,7 @@ fn setup_pool(n: usize, basic: Vec<u32>, advanced: Vec<u32>) -> (RunState, Trait
     let gear = EquipmentCatalog::new(
         [(1, 3, 10), (2, 3, 11)],
         ReforgePool::new(basic, advanced, vec![12], vec![], [13, 14]),
-        Default::default(),
+        [(10, 12)].into(),
     );
     let mut run = RunState::empty(
         Layout {
@@ -286,4 +286,72 @@ fn insufficient_alternatives_leave_furnace_and_gear_untouched() {
     assert!(!run.use_aha_furnace(furnace, original.instance_id, 0));
     assert_eq!(run.consumables()[0].id, furnace);
     assert_eq!(run.aha_slots()[0], Some(original));
+}
+
+#[test]
+fn privilege_card_upgrades_one_aha_piece_and_invalidates_its_reforge_choices() {
+    let (mut run, furnace, _) = furnace_setup();
+    let drop = run.add_crystal(
+        CrystalQuality::Gold,
+        [
+            Consumable::AhaPrivilegeCard,
+            Consumable::PrivilegeCard,
+            Consumable::AhaPrivilegeCard,
+        ]
+        .map(CrystalReward::Item),
+    );
+    run.open_crystal(drop).unwrap();
+    let cards = run.consumables().to_vec();
+    let spare = cards[3].id;
+    let ordinary = cards[4].id;
+    let card = cards[5].id;
+    let normal = run.add_equipment(10);
+    for _ in 0..2 {
+        let material = run.add_aha_equipment(3).unwrap();
+        assert!(run.equip_aha(material));
+    }
+    let target = run.aha_slots()[0].unwrap().instance_id;
+    let other = run.aha_slots()[1].unwrap();
+    assert_eq!(other.definition_id, 11);
+    let untouched = run.aha_slots()[2];
+    assert!(!run.use_privilege_card(card, normal));
+    assert!(!run.use_aha_privilege_card(ordinary, target));
+    assert!(!run.use_aha_privilege_card(card, other.instance_id));
+    assert!(!run.use_aha_privilege_card(card, untouched.unwrap().instance_id));
+    assert_eq!(run.consumables(), cards);
+    run.view_aha_furnace(furnace, target, |_| 0).unwrap();
+    assert!(run.use_aha_privilege_card(card, target));
+    assert_eq!(run.aha_slots(), &[None, Some(other), untouched]);
+    assert_eq!(
+        run.aha_bag(),
+        &[AhaEquipment {
+            instance_id: target,
+            definition_id: 12
+        }]
+    );
+    assert_eq!(run.consumables(), &cards[..5]);
+    assert_eq!(run.equipment()[0].definition_id, 10);
+    assert!(run.equip_aha(target));
+    assert!(!run.use_aha_furnace(furnace, target, 0));
+    assert!(!run.use_aha_privilege_card(spare, target));
+    assert_eq!(run.aha_slots()[0].unwrap().definition_id, 12);
+    assert_eq!(run.consumables(), &cards[..5]);
+}
+
+#[test]
+fn privilege_card_rejects_bag_and_locked_slots_without_spending() {
+    let (mut run, _) = setup(8);
+    run.grant_consumable(Consumable::AhaPrivilegeCard);
+    let card = run.consumables()[0];
+    let target = run.add_aha_equipment(10).unwrap();
+    assert!(!run.use_aha_privilege_card(card.id, target));
+    assert!(run.equip_aha(target));
+    run.swap_positions(Field(7), Bench(0)).unwrap();
+    assert!(!run.use_aha_privilege_card(card.id, target));
+    assert_eq!(run.consumables(), &[card]);
+    run.swap_positions(Bench(0), Field(7)).unwrap();
+    assert!(run.use_aha_privilege_card(card.id, target));
+    assert_eq!(run.aha_slots()[3], None);
+    assert_eq!(run.aha_bag()[0].instance_id, target);
+    assert!(run.consumables().is_empty());
 }

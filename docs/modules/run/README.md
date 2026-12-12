@@ -178,7 +178,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 玩家于 2026-12-12 确认，阿哈商品占用普通商店最右侧的第 5 格。前四格照常发牌。第 5 格命中阿哈商品时跳过该格的角色抽取，牌库只扣前四格的牌。手动刷新和节点自动刷新共用此规则。锁店保留整份货架，包括已买空的第 5 格。
 
-调用 `enable_aha` 绑定欢愉后，用 `set_aha_shop_weights(five, six)` 分别指定 5 欢愉、6 欢愉及以上的相对权重。每组 `AhaShopWeights` 包含普通角色和下表五类商品。低于 5 欢愉、货架不足五格或未配置有效商品权重时沿用普通发牌。装备在对应分组中等概率抽取，空分组和候选不足四件的武装箱跳过。
+调用 `enable_aha` 绑定欢愉后，用 `set_aha_shop_weights(five, six)` 分别指定 5 欢愉、6 欢愉及以上的相对权重。每组 `AhaShopWeights` 包含普通角色和下表六类商品。低于 5 欢愉、货架不足五格或未配置有效商品权重时沿用普通发牌。装备在对应分组中等概率抽取，空分组和候选不足四件的武装箱跳过。
 
 | 阿哈商品 | 售价（金币） | 购买后去向 |
 | --- | --- | --- |
@@ -187,10 +187,11 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | 简易武装箱 | 6 | 第一个空备战格 |
 | 拆装扳手 | 1 | 独立道具实例 |
 | 冶金炉 | 1 | 独立道具实例 |
+| 特权赋予卡 | 由调用方提供 | 独立道具实例 |
 
 用 `shop_offer(4)` 读取第 5 格角色、阿哈商品或空位。`offers()` 保留角色视图，其中阿哈商品对应 `None`。用 `buy_aha_offer()` 购买当前上架的阿哈商品。余额不足或购买武装箱时备战席已满，保留金币和商品。
 
-档位与价格依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `trait_details.json`（`traits-020`）及 `shops.json`（`shops-regular`）。实际概率未确认。暂按降档后已上架商品仍可购买、满席拒绝购买箱子处理。阿哈·特权赋予卡价格、幻乐之主对商品的额外提升与神迹另行接入。
+档位与价格依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `trait_details.json`（`traits-020`）及 `shops.json`（`shops-regular`）。实际概率未确认。暂按降档后已上架商品仍可购买、满席拒绝购买箱子处理。图鉴未列阿哈·特权赋予卡售价。用 `AhaShopWeights::privilege_card` 传入 `Some((权重, 金币售价))`，默认 `None` 时不上架。锁店保留上架时的售价。幻乐之主对商品的额外提升与神迹另行接入。
 
 #### 阿哈·简易武装箱与阿哈·冶金炉
 
@@ -199,6 +200,12 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 - 两种冶金炉共用同类抽取规则。普通炉随机抽取一件替换品，阿哈炉提供四个不同选项。候选按炉子和目标实例保存，反复查看及切换目标保留选项。目标合成或重铸后，旧选项失效。目标卸下或所在栏位锁定时无法确认。候选不足、道具无效或选择越界时保留道具和装备。
 
 依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `data/encyclopedia/special_items.json`（`special_items-008`、`special_items-015`）。阿哈炉排除原装备定义、四个候选等概率不重复、关闭保留候选和原位替换均为当前模拟约定，待实测。
+
+#### 阿哈·特权赋予卡
+
+使用 `CrystalReward::Item(Consumable::AhaPrivilegeCard)` 发放，或在普通商店第 5 格购买。每张卡独立持有。调用 `use_aha_privilege_card(card_id, target)`，从阿哈当前生效栏位中选一件进阶装备。升级沿用装备定义表的进阶到特权映射。成功后消耗指定卡，原装备实例保留编号，旧的冶金炉候选失效。普通卡和阿哈卡各自适用于本类装备。目标在部品栏、栏位锁定、装备等级不符或缺少对应配方时，卡和装备保持原状。
+
+依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `data/nanoka/4.6.54/zh/forge-consumable.json`（`350117`）及 `data/encyclopedia/special_items.json`（`special_items-016`）。道具原文确认可选一件阿哈进阶装备升级，未说明升级后的去向。暂按普通特权卡的卸装规则退回阿哈专属部品栏，可再次穿给阿哈，待实测。
 
 ### 开拓银轨与开拓商店
 

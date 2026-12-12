@@ -4,11 +4,7 @@ impl RunState {
     /// 消耗选中的普通卡，升级选中的一件装备；已穿戴的产物回到部品栏。
     pub fn use_privilege_card(&mut self, card: ConsumableId, equipment_id: u32) -> bool {
         let items = &mut self.items;
-        let Some(card_index) = items
-            .consumables
-            .iter()
-            .position(|item| item.id == card && item.kind == Consumable::PrivilegeCard)
-        else {
+        let Some(card_index) = items.consumable_index(card, Consumable::PrivilegeCard) else {
             return false;
         };
         let Some(index) = items

@@ -14,6 +14,8 @@ pub struct AhaShopWeights {
     pub basic_box: u16,
     pub wrench: u16,
     pub furnace: u16,
+    /// 阿哈·特权赋予卡的（权重，金币售价）。未提供时不上架。
+    pub privilege_card: Option<(u16, u32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +25,7 @@ pub enum AhaProduct {
     BasicBox,
     RemovalWrench,
     Furnace,
+    PrivilegeCard { price: u32 },
 }
 
 impl AhaProduct {
@@ -31,6 +34,7 @@ impl AhaProduct {
             Self::Basic(_) => 4,
             Self::Advanced(_) | Self::BasicBox => 6,
             Self::RemovalWrench | Self::Furnace => 1,
+            Self::PrivilegeCard { price } => price,
         }
     }
 }
@@ -49,6 +53,7 @@ impl AhaShopWeights {
     ) -> Option<AhaProduct> {
         let basic = items.aha_definitions(EquipmentKind::Basic);
         let advanced = items.aha_definitions(EquipmentKind::Advanced);
+        let (card_weight, price) = self.privilege_card.unwrap_or_default();
         let weights = [
             self.character,
             if basic.is_empty() { 0 } else { self.basic },
@@ -60,6 +65,7 @@ impl AhaShopWeights {
             if basic.len() < 4 { 0 } else { self.basic_box },
             self.wrench,
             self.furnace,
+            card_weight,
         ];
         let total: usize = weights.iter().map(|&w| usize::from(w)).sum();
         if total == usize::from(self.character) {
@@ -71,7 +77,8 @@ impl AhaShopWeights {
             2 => Some(AhaProduct::Advanced(advanced[below(advanced.len())])),
             3 => Some(AhaProduct::BasicBox),
             4 => Some(AhaProduct::RemovalWrench),
-            _ => Some(AhaProduct::Furnace),
+            5 => Some(AhaProduct::Furnace),
+            _ => Some(AhaProduct::PrivilegeCard { price }),
         }
     }
 }
@@ -123,6 +130,7 @@ impl RunState {
             }
             AhaProduct::RemovalWrench => self.grant_consumable(Consumable::AhaRemovalWrench),
             AhaProduct::Furnace => self.grant_consumable(Consumable::AhaFurnace),
+            AhaProduct::PrivilegeCard { .. } => self.grant_consumable(Consumable::AhaPrivilegeCard),
         }
         self.coins = balance;
         self.shop.aha_offer = None;

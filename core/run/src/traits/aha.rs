@@ -96,6 +96,15 @@ impl RunState {
         self.items.reforge_aha(furnace, piece, choice)
     }
 
+    /// 选中生效栏位的一件阿哈进阶装备，升级后退回阿哈专属部品栏。
+    pub fn use_aha_privilege_card(&mut self, card: ConsumableId, target: AhaEquipmentId) -> bool {
+        let Some(aha) = &mut self.traits.aha else {
+            return false;
+        };
+        self.items
+            .upgrade_aha(card, target, &mut aha.slots[..aha.stars])
+    }
+
     /// 专属扳手卸下所有曾开放栏位中的装备，包括降档后暂时锁定的装备。
     pub fn use_aha_removal_wrench(&mut self, id: ConsumableId) -> bool {
         let Some(aha) = &mut self.traits.aha else {

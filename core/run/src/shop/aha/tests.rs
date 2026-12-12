@@ -177,3 +177,31 @@ fn tools_and_explicit_slot_replacement_do_not_leave_stale_products() {
     assert!(short.offers().iter().all(Option::is_some));
     assert_eq!(short.shop_offer(4), None);
 }
+
+#[test]
+fn privilege_card_preserves_the_quoted_price_until_purchased() {
+    let mut run = setup(5, 5);
+    let weights = AhaShopWeights {
+        privilege_card: Some((1, 7)),
+        ..Default::default()
+    };
+    run.set_aha_shop_weights(weights, Default::default());
+    run.refresh_shop(|_| 0);
+    let product = AhaProduct::PrivilegeCard { price: 7 };
+    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
+    run.set_coins(6);
+    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::InsufficientCoins));
+    assert_eq!(run.coins(), 6);
+    assert!(run.consumables().is_empty());
+    run.set_aha_shop_weights(Default::default(), Default::default());
+    run.set_shop_locked(true);
+    run.auto_refresh_shop(|_| unreachable!());
+    run.set_coins(8);
+    assert_eq!(run.buy_aha_offer(), Ok(product));
+    assert_eq!(run.coins(), 1);
+    assert_eq!(run.consumables().len(), 1);
+    assert_eq!(run.consumables()[0].kind, Consumable::AhaPrivilegeCard);
+    assert_eq!(run.shop_offer(4), None);
+    run.refresh_shop(|_| 0);
+    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+}

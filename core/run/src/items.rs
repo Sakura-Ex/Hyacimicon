@@ -22,6 +22,7 @@ pub enum Consumable {
     RemovalWrench,
     AhaRemovalWrench,
     AhaFurnace,
+    AhaPrivilegeCard,
     PrecisionWrench,
     EmployeeProjector,
     InternProjector,
@@ -71,6 +72,12 @@ pub(crate) struct Items {
 }
 
 impl Items {
+    fn consumable_index(&self, id: ConsumableId, kind: Consumable) -> Option<usize> {
+        self.consumables
+            .iter()
+            .position(|item| item.id == id && item.kind == kind)
+    }
+
     fn next_equipment_id(&mut self) -> u32 {
         self.last_instance_id = self
             .last_instance_id

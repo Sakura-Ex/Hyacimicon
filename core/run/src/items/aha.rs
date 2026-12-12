@@ -31,10 +31,34 @@ impl Items {
         self.catalog.reforge_pool.definitions(kind)
     }
 
-    fn aha_furnace_index(&self, id: ConsumableId) -> Option<usize> {
-        self.consumables
-            .iter()
-            .position(|c| c.id == id && c.kind == Consumable::AhaFurnace)
+    pub(crate) fn upgrade_aha(
+        &mut self,
+        card: ConsumableId,
+        target: AhaEquipmentId,
+        slots: &mut [Option<AhaEquipment>],
+    ) -> bool {
+        let Some(index) = self.consumable_index(card, Consumable::AhaPrivilegeCard) else {
+            return false;
+        };
+        let Some(slot) = slots
+            .iter_mut()
+            .find(|s| s.is_some_and(|piece| piece.instance_id == target))
+        else {
+            return false;
+        };
+        let mut piece = slot.unwrap();
+        if self.catalog.kind(piece.definition_id) != Some(EquipmentKind::Advanced) {
+            return false;
+        }
+        let Some(&upgrade) = self.catalog.privilege_upgrades.get(&piece.definition_id) else {
+            return false;
+        };
+        piece.definition_id = upgrade;
+        *slot = None;
+        self.aha_bag.push(piece);
+        self.aha_reforges.retain(|draw| draw.target != target);
+        self.consumables.remove(index);
+        true
     }
 
     pub(crate) fn view_aha_reforge(
@@ -43,7 +67,7 @@ impl Items {
         target: AhaEquipment,
         below: impl FnMut(usize) -> usize,
     ) -> Option<[u32; 4]> {
-        self.aha_furnace_index(furnace)?;
+        self.consumable_index(furnace, Consumable::AhaFurnace)?;
         let id = target.instance_id;
         if let Some(draw) = self
             .aha_reforges
@@ -70,7 +94,7 @@ impl Items {
         target: &mut AhaEquipment,
         choice: usize,
     ) -> bool {
-        let Some(index) = self.aha_furnace_index(furnace) else {
+        let Some(index) = self.consumable_index(furnace, Consumable::AhaFurnace) else {
             return false;
         };
         let Some(&definition) = self
@@ -146,11 +170,7 @@ impl Items {
         id: ConsumableId,
         slots: &mut [Option<AhaEquipment>],
     ) -> bool {
-        let Some(index) = self
-            .consumables
-            .iter()
-            .position(|c| c.id == id && c.kind == Consumable::AhaRemovalWrench)
-        else {
+        let Some(index) = self.consumable_index(id, Consumable::AhaRemovalWrench) else {
             return false;
         };
         if slots.iter().all(Option::is_none) {
