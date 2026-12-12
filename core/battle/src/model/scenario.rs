@@ -59,6 +59,15 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub queue_capacity: Option<usize>,
+    /// 首批在场敌人直接失去的生命，以各自生命上限的百分比给出。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub opening_enemy_hp_loss_percent: u16,
+    /// 按 allies 顺序给出的开场护盾，取各自生命上限的百分比。空表表示无盾。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub opening_ally_shield_percent: Vec<u16>,
     /// Traditional summons configured for the starting allied roster.
     #[cfg_attr(
         feature = "diagnostics",
@@ -139,6 +148,8 @@ impl Default for Mechanics {
     fn default() -> Self {
         Self {
             queue_capacity: None,
+            opening_enemy_hp_loss_percent: 0,
+            opening_ally_shield_percent: Vec::new(),
             traditional_summons: vec![],
             opening_battle_event: None,
             natural_weaknesses: Default::default(),

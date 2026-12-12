@@ -634,3 +634,65 @@ fn personal_damage_percent_applies_before_shield_and_only_to_assigned_allies() {
         "ally_damage_percent must be empty or match allies"
     );
 }
+
+#[test]
+fn opening_loss_uses_max_hp_and_only_initial_enemies() {
+    let mut enemy = unit("e", 100.0);
+    enemy.initial_hp = 600.0;
+    enemy.stats.damage_reduction = 0.5;
+    let mut weak = unit("weak", 100.0);
+    weak.initial_hp = 10.0;
+    weak.revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.0,
+    });
+    let mut s = scenario(
+        vec![unit("a", 150.0)],
+        vec![vec![enemy, weak, unit("waiting", 50.0)]],
+    );
+    s.mechanics.queue_capacity = Some(2);
+    s.mechanics.ally_damage_factor = 0.0;
+    s.mechanics.opening_enemy_hp_loss_percent = 12;
+    s.max_actions = 1;
+    let r = run(s.clone());
+    close(state(&r, "e").hp, 480.0);
+    close(state(&r, "weak").hp, 500.0);
+    assert_eq!(state(&r, "weak").revivals_left, 0);
+    s.waves[0][1].revival = None;
+    let r = run(s);
+    close(state(&r, "waiting").hp, 1000.0);
+}
+
+#[test]
+fn timed_shield_expires_without_removing_opening_shield() {
+    let mut a = unit("a", 100.0);
+    a.initial_hp = 400.0;
+    let mut s = scenario(vec![a], vec![vec![unit("e", 10.0)]]);
+    s.max_actions = 1;
+    s.mechanics.opening_ally_shield_percent = vec![25];
+    s.mechanics.triggers = vec![
+        hook(
+            "a",
+            BattleEvent::BattleStart,
+            vec![Effect::Shield {
+                scale: Scale::Attack,
+                ratio: 0.0,
+                flat: 100.0,
+                max_total: 500.0,
+                duration_turns: 1,
+                target: Target::SelfUnit,
+            }],
+        ),
+        hook(
+            "e",
+            BattleEvent::WaveStart,
+            vec![damage(60.0, Target::AllEnemies)],
+        ),
+    ];
+    let r = run(s.clone());
+    close(state(&r, "a").hp, 400.0);
+    close(state(&r, "a").shield, 250.0);
+    s.mechanics.opening_ally_shield_percent.push(0);
+    assert!(simulate_in_memory(&s, 7).is_err());
+}

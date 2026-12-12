@@ -13,6 +13,8 @@ pub(super) struct CombatUnit {
     pub(super) hp: f64,
     /// 当前护盾容量。
     pub(super) shield: f64,
+    /// 总盾量中不随普通回合过期的部分。
+    pub(super) opening_shield: f64,
     /// 护盾剩余普通回合计数。
     pub(super) shield_turns: u16,
     /// 当前能量。
@@ -47,6 +49,7 @@ impl CombatUnit {
             summon: None,
             hp: spec.initial_hp,
             shield: 0.0,
+            opening_shield: 0.0,
             shield_turns: 0,
             energy: spec.initial_energy,
             remaining: DISTANCE,
@@ -275,6 +278,64 @@ impl<'a> State<'a> {
             event_attack_type: None,
             dynamic_scopes: Default::default(),
         })
+    }
+
+    /// 仅初始化首批单位。后续补位、换波和复活沿用常规入场流程。
+    pub(super) fn apply_opening_effects(&mut self) -> Result<(), String> {
+        let mechanics = &self.input.mechanics;
+        let shields = &mechanics.opening_ally_shield_percent;
+        let allies = self.input.allies.len();
+        if !shields.is_empty() && shields.len() != allies {
+            return Err("opening_ally_shield_percent must be empty or match allies".into());
+        }
+        for (index, &percent) in shields.iter().enumerate() {
+            let unit = &mut self.units[index];
+            if percent == 0 || !unit.alive() {
+                continue;
+            }
+            let shield = finite(
+                unit.spec.stats.max_hp * (f64::from(percent) / 100.0),
+                "opening shield",
+            )?;
+            unit.opening_shield = shield;
+            unit.shield = shield;
+            trace!(
+                self,
+                "opening_shield",
+                index,
+                Some(index),
+                None,
+                Some(shield),
+                None
+            );
+        }
+        let loss = f64::from(mechanics.opening_enemy_hp_loss_percent) / 100.0;
+        if loss == 0.0 {
+            return Ok(());
+        }
+        let first_wave_end = self.units.len();
+        for index in allies..first_wave_end {
+            let unit = &mut self.units[index];
+            if !unit.alive() {
+                continue;
+            }
+            let amount = (unit.spec.stats.max_hp * loss).min(unit.hp);
+            unit.hp -= amount;
+            let died = unit.hp == 0.0;
+            trace!(
+                self,
+                "opening_hp_loss",
+                index,
+                Some(index),
+                None,
+                Some(amount),
+                None
+            );
+            if died {
+                self.resolve_death(index, "opening_hp_loss")?;
+            }
+        }
+        Ok(())
     }
 
     /// Instantiate opening summons after the normal roster, preserving queue slot indexes.

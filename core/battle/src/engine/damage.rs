@@ -200,6 +200,8 @@ impl State<'_> {
         let target = &mut self.units[victim];
         let absorbed = amount.min(target.shield);
         target.shield -= absorbed;
+        // 优先消耗限时护盾，剩余总盾量限制仍可保留的开场盾。
+        target.opening_shield = target.opening_shield.min(target.shield);
         let hp_loss = (amount - absorbed).min(target.hp);
         target.hp -= hp_loss;
         let died = target.hp == 0.0;

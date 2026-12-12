@@ -194,6 +194,7 @@ impl State<'_> {
         );
         self.dispatch(BattleEvent::Death, Some(target), Some(action))?;
         self.units[target].shield = 0.0;
+        self.units[target].opening_shield = 0.0;
         self.units[target].shield_turns = 0;
         if self.units[target].revivals_left > 0 {
             let r = self.units[target]

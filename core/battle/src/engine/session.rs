@@ -132,6 +132,7 @@ impl<'input> BattleSession<'input> {
         {
             state.recorded_random = draws.map(super::recorded_rng::RecordedRandom::new);
         }
+        state.apply_opening_effects()?;
         state.spawn_opening_summons()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
@@ -626,8 +627,9 @@ impl<'input> BattleSession<'input> {
                 self.state.units[actor].shield_turns -= 1;
                 if self.state.units[actor].shield_turns == 0 {
                     #[cfg(feature = "diagnostics")]
-                    let expired = self.state.units[actor].shield;
-                    self.state.units[actor].shield = 0.0;
+                    let expired =
+                        self.state.units[actor].shield - self.state.units[actor].opening_shield;
+                    self.state.units[actor].shield = self.state.units[actor].opening_shield;
                     trace!(
                         self.state,
                         "shield_expired",
