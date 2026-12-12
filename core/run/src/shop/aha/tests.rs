@@ -179,26 +179,31 @@ fn tools_and_explicit_slot_replacement_do_not_leave_stale_products() {
 }
 
 #[test]
-fn privilege_card_preserves_the_quoted_price_until_purchased() {
+fn direct_privilege_card_is_free_but_its_miracle_is_paid() {
     let mut run = setup(5, 5);
     let weights = AhaShopWeights {
-        privilege_card: Some((1, 7)),
+        privilege_card: 1,
         ..Default::default()
     };
     run.set_aha_shop_weights(weights, Default::default());
     run.refresh_shop(|_| 0);
-    let product = AhaProduct::PrivilegeCard { price: 7 };
+    let product = AhaProduct::PrivilegeCard;
+    assert_eq!(product.price(), 0);
+    // 神迹「阿哈，点点关注！」在两个形态中都有独立售价。
+    for (ascended, index, id, price) in [(false, 51, 352, 12), (true, 50, 452, 9)] {
+        let miracle = Miracle::draw(ascended, &mut |_| index);
+        assert_eq!(miracle.id(), id);
+        assert_eq!(AhaProduct::Miracle(miracle).price(), price);
+    }
     assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
-    run.set_coins(6);
-    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::InsufficientCoins));
-    assert_eq!(run.coins(), 6);
+    run.set_coins(0);
     assert!(run.consumables().is_empty());
     run.set_aha_shop_weights(Default::default(), Default::default());
     run.set_shop_locked(true);
     run.auto_refresh_shop(|_| unreachable!());
-    run.set_coins(8);
     assert_eq!(run.buy_aha_offer(), Ok(product));
-    assert_eq!(run.coins(), 1);
+    assert_eq!(run.coins(), 0);
+    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::EmptyOffer));
     assert_eq!(run.consumables().len(), 1);
     assert_eq!(run.consumables()[0].kind, Consumable::AhaPrivilegeCard);
     assert_eq!(run.shop_offer(4), None);
