@@ -1,5 +1,6 @@
 mod aha_transform;
 mod effects;
+mod node_rewards;
 mod transform;
 use super::super::tests::setup;
 use super::*;

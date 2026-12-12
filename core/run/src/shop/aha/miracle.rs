@@ -65,6 +65,10 @@ impl RunState {
             401 => self.coins += 3,
             458 => self.coins += 6,
             325 | 425 => self.coins += 1 + u32::from(miracle.ascended()) + 4 * below(2) as u32,
+            // 战后香槟、垄断亮相
+            326 => self.champagne_gold += 5,
+            426 => self.champagne_gold += 6,
+            338 | 438 => self.start_recurring_recruit(below)?,
             // 下个窗口见、阿哈返现、对影成双
             305 | 405 => self.shop.effects.lineup_refreshes += 2,
             459 => self.shop.effects.cashback_purchases = 2,

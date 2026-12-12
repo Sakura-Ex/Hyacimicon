@@ -2,11 +2,11 @@ use crate::{CharacterId, PurchaseError, RunState, sampling::distinct_indices};
 
 impl RunState {
     /// 四费及以上角色按 ID 等概率抽取，发放时再扣牌库份数。
-    pub(super) fn grant_recruits<const N: usize>(
-        &mut self,
+    fn pick_recruits<const N: usize>(
+        &self,
         eligible: impl Fn(&Self, CharacterId) -> bool,
         below: impl FnMut(usize) -> usize,
-    ) -> Result<(), PurchaseError> {
+    ) -> Result<[CharacterId; N], PurchaseError> {
         // 先选齐所有人，再发奖，防止中途升星或升费改变本次候选。
         let range = self.catalog.tier_range(3).start..self.catalog.tier_range(4).end;
         let candidates = || {
@@ -19,10 +19,27 @@ impl RunState {
         if count < N {
             return Err(PurchaseError::InsufficientCandidates);
         }
-        let selected = distinct_indices::<N>(count, below).map(|i| candidates().nth(i).unwrap());
-        for ch in selected {
+        Ok(distinct_indices::<N>(count, below).map(|i| candidates().nth(i).unwrap()))
+    }
+
+    pub(super) fn grant_recruits<const N: usize>(
+        &mut self,
+        eligible: impl Fn(&Self, CharacterId) -> bool,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(), PurchaseError> {
+        for ch in self.pick_recruits::<N>(eligible, below)? {
             self.grant_reward_character(ch);
         }
+        Ok(())
+    }
+
+    pub(super) fn start_recurring_recruit(
+        &mut self,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(), PurchaseError> {
+        let [ch] = self.pick_recruits(|run, ch| run.character_cost(ch) == 5, below)?;
+        self.recurring_recruits.push(ch);
+        self.grant_reward_character(ch);
         Ok(())
     }
 

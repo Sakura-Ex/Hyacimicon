@@ -39,16 +39,22 @@ pub struct NodeGold {
     pub base: u32,
     pub interest: u32,
     pub streak_gold: u32,
+    pub miracle_gold: u32,
     pub streak_after: u32,
 }
 
 impl NodeGold {
     pub fn total(self) -> u32 {
-        self.base + self.interest + self.streak_gold
+        self.base + self.interest + self.streak_gold + self.miracle_gold
     }
 }
 
 impl CompletedNode {
+    // 未附带进度的胜利或奖励领取按已打满处理。正式路线传入实际完胜判定。
+    fn assumed_perfect(self) -> bool {
+        matches!(self, Self::Battle(NodeResult::Win) | Self::Reward(_))
+    }
+
     fn settlement(
         self,
         opening_coins: u32,
@@ -74,6 +80,7 @@ impl CompletedNode {
                         base: 0,
                         interest: 0,
                         streak_gold: 0,
+                        miracle_gold: 0,
                         streak_after: streak_before,
                     },
                     shop_xp: 0,
@@ -92,6 +99,7 @@ impl CompletedNode {
                 base,
                 interest: (opening_coins / 10).min(5),
                 streak_gold,
+                miracle_gold: 0,
                 streak_after,
             },
             shop_xp,
@@ -108,19 +116,47 @@ impl RunState {
         self.streak_bonuses = bonuses;
     }
 
-    pub fn preview_node(&self, node: CompletedNode, opening_coins: u32) -> NodeSettlement {
-        node.settlement(opening_coins, self.win_streak, self.streak_bonuses)
+    pub fn pending_champagne_gold(&self) -> u32 {
+        self.champagne_gold
     }
 
-    /// 正式完成节点时调用一次，以开战余额算利息并入账金币与商店经验。
+    /// 简化结算将胜利和常规奖励领取视为完胜。含实际进度的战斗由路线结算。
+    pub fn preview_node(&self, node: CompletedNode, opening_coins: u32) -> NodeSettlement {
+        self.preview_with_perfect(node, opening_coins, node.assumed_perfect())
+    }
+
+    fn preview_with_perfect(
+        &self,
+        node: CompletedNode,
+        opening_coins: u32,
+        perfect: bool,
+    ) -> NodeSettlement {
+        let mut payout = node.settlement(opening_coins, self.win_streak, self.streak_bonuses);
+        if perfect {
+            payout.gold.miracle_gold = self.champagne_gold;
+        }
+        payout
+    }
+
+    /// 与 preview_node 采用相同的完胜约定，以开战余额计算利息。
     pub fn settle_node(&mut self, node: CompletedNode, opening_coins: u32) -> NodeSettlement {
-        let payout = self.preview_node(node, opening_coins);
+        self.settle_with_perfect(node, opening_coins, node.assumed_perfect())
+    }
+
+    pub(super) fn settle_with_perfect(
+        &mut self,
+        node: CompletedNode,
+        opening_coins: u32,
+        perfect: bool,
+    ) -> NodeSettlement {
+        let payout = self.preview_with_perfect(node, opening_coins, perfect);
         self.coins += payout.gold.total();
         self.win_streak = payout.gold.streak_after;
         self.add_shop_xp(payout.shop_xp);
         self.settle_shop_effects(node);
         self.close_trailblaze_shop();
         if matches!(node, CompletedNode::Battle(_) | CompletedNode::Reward(_)) {
+            self.champagne_gold = 0;
             self.settle_trailblaze();
         }
         payout
@@ -239,6 +275,7 @@ mod tests {
                     base,
                     interest,
                     streak_gold: 0,
+                    miracle_gold: 0,
                     streak_after: 0
                 },
                 "{}",
@@ -268,6 +305,7 @@ mod tests {
                     base: 5,
                     interest,
                     streak_gold: 0,
+                    miracle_gold: 0,
                     streak_after: 0
                 }
             );

@@ -182,6 +182,19 @@ impl Default for RouteProgress {
     }
 }
 
+impl RunState {
+    /// 垄断亮相按购买顺序记录角色，后续入场沿用同一 ID。
+    pub fn recurring_recruits(&self) -> &[crate::CharacterId] {
+        &self.recurring_recruits
+    }
+
+    fn grant_entry_recruits(&mut self) {
+        for i in 0..self.recurring_recruits.len() {
+            self.grant_reward_character(self.recurring_recruits[i]);
+        }
+    }
+}
+
 impl RouteProgress {
     pub(crate) fn opening(
         run: &mut RunState,
@@ -340,11 +353,7 @@ impl RouteProgress {
             }
             _ => return Err(FinishNodeError::InvalidOutcome),
         };
-        let settlement = run.settle_node(event, opening_coins);
-        for drop in drops.drain(..) {
-            run.add_crystal(drop.quality, drop.contents);
-        }
-        match outcome {
+        let perfect = match outcome {
             NodeOutcome::Combat {
                 result,
                 progress_percent,
@@ -353,12 +362,18 @@ impl RouteProgress {
                 result,
                 progress_percent,
                 ..
-            } => run.settle_wish(result == NodeResult::Win && progress_percent == 100.0),
-            NodeOutcome::RewardClaimed { .. } => run.settle_wish(true),
-            NodeOutcome::TeaBreakClaimed => {}
+            } => result == NodeResult::Win && progress_percent == 100.0,
+            NodeOutcome::RewardClaimed { .. } => true,
+            NodeOutcome::TeaBreakClaimed => false,
+        };
+        let settlement = run.settle_with_perfect(event, opening_coins, perfect);
+        for drop in drops.drain(..) {
+            run.add_crystal(drop.quality, drop.contents);
         }
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
+        } else {
+            run.settle_wish(perfect);
         }
         let next = if matches!(outcome, NodeOutcome::Combat { .. }) && run.health.current == 0 {
             self.stage = RouteStage::Finished;
@@ -538,6 +553,7 @@ impl RouteProgress {
             );
         }
         run.enter_garden_node();
+        run.grant_entry_recruits();
         run.auto_refresh_shop(below);
     }
 }
