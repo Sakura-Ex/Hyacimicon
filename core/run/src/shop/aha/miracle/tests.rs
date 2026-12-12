@@ -4,6 +4,7 @@ mod damage;
 mod effects;
 mod green;
 mod node_rewards;
+mod opening;
 mod transform;
 use super::super::tests::setup;
 use super::*;

@@ -69,6 +69,11 @@ impl RunState {
             326 => self.battle_effects.champagne_gold += 5,
             426 => self.battle_effects.champagne_gold += 6,
             338 | 438 => self.start_recurring_recruit(below)?,
+            // 开幕雷击、开幕叠甲
+            320 => self.battle_effects.opening_enemy_loss += 12,
+            420 => self.battle_effects.opening_enemy_loss += 18,
+            321 => self.battle_effects.opening_front_shield += 25,
+            421 => self.battle_effects.opening_front_shield += 50,
             // 负重回报、舍命悬赏
             328 => self.battle_effects.add_burden(2),
             428 => self.battle_effects.add_burden(3),

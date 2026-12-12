@@ -39,6 +39,8 @@ pub(crate) struct BattleEffects {
     pub(crate) champagne_gold: u32,
     damage: FrontDamage,
     pub(super) damage_gold: u32,
+    pub(crate) opening_enemy_loss: u16,
+    pub(crate) opening_front_shield: u16,
     pub(crate) reduction: i16,
     risk_increase: i16,
     risk_rewards: u16,
@@ -87,6 +89,8 @@ impl RunState {
         effects.champagne_gold = 0;
         effects.damage = FrontDamage::default();
         effects.damage_gold = 0;
+        effects.opening_enemy_loss = 0;
+        effects.opening_front_shield = 0;
         effects.reduction = 0;
         if matches!(node, CompletedNode::Battle(_)) {
             effects.risk_increase = 0;

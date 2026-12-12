@@ -17,6 +17,28 @@ pub struct BattleStart {
     /// 本次尝试使用的敌人难度增减值。
     pub enemy_difficulty_delta: i16,
     pub front_damage: super::FrontDamage,
+    pub opening_enemy_loss: u16,
+    pub opening_front_shield: u16,
+}
+
+impl BattleStart {
+    /// 按 allies 顺序传入场格下标。重用场景时覆盖上次的倍率与开场效果。
+    pub fn apply_to(&self, mechanics: &mut battle_core::model::Mechanics, fields: &[usize]) {
+        self.front_damage
+            .apply_to(mechanics, fields.iter().copied());
+        mechanics.opening_enemy_hp_loss_percent = self.opening_enemy_loss;
+        let shields = &mut mechanics.opening_ally_shield_percent;
+        shields.clear();
+        if self.opening_front_shield > 0 {
+            shields.extend(fields.iter().map(|&i| {
+                if i < crate::board::FRONT_SLOTS {
+                    self.opening_front_shield
+                } else {
+                    0
+                }
+            }));
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -38,6 +60,8 @@ impl MatchSession {
                 seed: 0,
                 enemy_difficulty_delta: 0,
                 front_damage: super::FrontDamage::default(),
+                opening_enemy_loss: 0,
+                opening_front_shield: 0,
             },
         })
     }
@@ -93,6 +117,8 @@ impl MatchSession {
         self.last.id.0 += 1;
         self.last.seed = seed;
         self.last.front_damage = self.run.front_damage();
+        self.last.opening_enemy_loss = self.run.battle_effects.opening_enemy_loss;
+        self.last.opening_front_shield = self.run.battle_effects.opening_front_shield;
         self.last.enemy_difficulty_delta =
             self.run.enemy_difficulty_delta(self.route.current().kind);
         self.last
