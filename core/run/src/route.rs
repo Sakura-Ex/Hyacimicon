@@ -327,7 +327,7 @@ impl RouteProgress {
             (NodeKind::Reward, NodeOutcome::TeaBreakClaimed)
                 if !self.tea_break_claimed && matches!(node.id, "1-8" | "2-6" | "3-6") =>
             {
-                (CompletedNode::TeaBreak, 0)
+                (CompletedNode::TeaBreak, run.coins())
             }
             _ => return Err(FinishNodeError::InvalidOutcome),
         };
@@ -1047,6 +1047,27 @@ mod settlement_tests {
         assert_eq!(ROUTE[9].hp_loss(50.0), 18);
         assert_eq!(ROUTE[15].hp_loss(50.0), 23);
         assert_eq!(ROUTE[16].hp_loss(50.0), 25);
+    }
+
+    #[test]
+    fn tea_break_pays_interest_on_current_balance_without_shop_xp() {
+        let mut route = RouteProgress {
+            index: 7,
+            ..RouteProgress::default()
+        };
+        assert_eq!(route.current().id, "1-8");
+        let mut run = crate::tests::state();
+        run.set_coins(39);
+        run.set_health(crate::Health {
+            current: 100,
+            maximum: 100,
+        });
+        let (paid, _) = route
+            .finish_node(&mut run, NodeOutcome::TeaBreakClaimed, |_| 0)
+            .unwrap();
+        assert_eq!(paid.gold.interest, 3);
+        assert_eq!(paid.shop_xp, 0);
+        assert_eq!(run.coins(), 39 + paid.gold.total());
     }
 
     #[test]
