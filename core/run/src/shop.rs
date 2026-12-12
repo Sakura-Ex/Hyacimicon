@@ -828,6 +828,57 @@ mod tests {
     }
 
     #[test]
+    fn overflow_equipment_from_first_merge_cannot_combine_in_second_merge() {
+        use crate::{EquipmentCatalog, EquipmentLocation, Layout};
+        let mut run = RunState::empty(
+            Layout {
+                offers: 3,
+                field: 1,
+                bench: 3,
+            },
+            crate::tests::fixtures(),
+        )
+        .with_equipment_catalog(
+            EquipmentCatalog::new([(10, 20, 30)], Default::default(), Default::default()).into(),
+        );
+        let character = fixture_character(0);
+        for (pos, stars, items) in [
+            (Position::Field(0), 2, &[10][..]),
+            (Position::Bench(0), 1, &[40, 50, 60]),
+            (Position::Bench(1), 1, &[20]),
+            (Position::Bench(2), 2, &[]),
+        ] {
+            let unit = run.insert_unit(Unit { character, stars });
+            run.set_position(pos, Some(unit)).unwrap();
+            for (slot, &definition) in items.iter().enumerate() {
+                crate::tests::place_equipment(
+                    &mut run,
+                    definition,
+                    EquipmentLocation::Equipped { unit, slot },
+                );
+            }
+        }
+        run.set_offer(0, Some(character));
+        run.set_coins(1);
+        let keep = run.buy_shop_offer(0).unwrap();
+        assert_eq!(run.unit(keep).stars, 3);
+        let mut equipped = [0; 3];
+        let mut bag = vec![];
+        for item in run.equipment() {
+            match item.location {
+                EquipmentLocation::Equipped { unit, slot } => {
+                    assert_eq!(unit, keep);
+                    equipped[slot] = item.definition_id;
+                }
+                EquipmentLocation::Bag => bag.push(item.definition_id),
+            }
+        }
+        assert_eq!(equipped, [10, 40, 50]);
+        bag.sort_unstable();
+        assert_eq!(bag, [20, 60]);
+    }
+
+    #[test]
     fn purchase_chains_to_three_stars_with_equipment_in_position_order() {
         use crate::{Equipment, EquipmentLocation, Layout};
         // 有空格买一张、满席买一张、满席补买两张均走同一段二星升三星逻辑。
