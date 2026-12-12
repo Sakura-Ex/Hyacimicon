@@ -1,5 +1,24 @@
 //! 单局、单位与回放记录的输出格式。
 
+/// 雪衣的枷锁灵柩按整场战斗计次，跨轮次保留。
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
+pub struct ShackleCoffinState {
+    /// 剩余锁定时间，单独列出，计量单位为 AV。
+    pub remaining_av: f64,
+    /// 包括当前这一次在内，实际生效的次数。
+    pub activations: u8,
+}
+impl ShackleCoffinState {
+    pub(crate) fn active(&self) -> bool {
+        self.remaining_av > 0.0
+    }
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn unused(&self) -> bool {
+        self.activations == 0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -63,7 +82,7 @@ pub struct UnitResult {
     pub revivals_left: u8,
     /// 距下次普通行动的剩余距离。
     pub remaining_distance: f64,
-    /// 当前或入场速度，等待 AV 等于剩余距离除以速度。
+    /// 行动条速度。自然推进期间每 AV 扣除对应距离。
     pub speed: f64,
     /// 单位当前韧性或按单位关联的初始韧性。
     pub toughness: f64,
@@ -126,6 +145,12 @@ pub struct BattleResult {
     pub cycle: usize,
     /// 当前轮剩余 AV。
     pub cycle_remaining_av: f64,
+    /// 枷锁灵柩剩余的自然时间缓冲，以及本场已生效次数。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "ShackleCoffinState::unused")
+    )]
+    pub shackle_coffin: ShackleCoffinState,
     /// 当前及后续轮次剩余 AV 的合计。
     pub remaining_av: f64,
     /// 实际扣除的复活罚时合计。

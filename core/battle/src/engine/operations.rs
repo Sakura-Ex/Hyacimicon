@@ -128,7 +128,10 @@ impl State<'_> {
     ) -> Vec<Operation> {
         let mut legal = Vec::new();
         for (i, u) in self.units.iter().enumerate() {
-            if !u.alive() || actor.is_some_and(|a| a != i) {
+            if !u.alive()
+                || (self.shackle_coffin.active() && !u.ally && point == DecisionPoint::Insert)
+                || actor.is_some_and(|a| a != i)
+            {
                 continue;
             }
             if point == DecisionPoint::Insert && self.pending.has_ultimate(i) {
@@ -183,7 +186,12 @@ impl State<'_> {
                 summon_owner: u.summon().map(|_| self.units[u.unit()].spec.id.to_owned()),
                 remaining_distance: u.remaining,
                 speed: u.speed,
-                waiting_av: u.remaining / u.speed,
+                waiting_av: u.remaining / u.speed
+                    + if u.is_enemy(&self.units) {
+                        self.shackle_coffin.remaining_av
+                    } else {
+                        0.0
+                    },
             })
             .collect();
         axis.sort_by(|a, b| a.waiting_av.total_cmp(&b.waiting_av));
@@ -191,6 +199,7 @@ impl State<'_> {
             now: self.timeline.now,
             cycle: self.timeline.cycle + 1,
             cycle_remaining_av: self.cycle_av(),
+            shackle_coffin: self.shackle_coffin,
             remaining_av: self.timeline.remaining_total(self.cycle_av()),
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],

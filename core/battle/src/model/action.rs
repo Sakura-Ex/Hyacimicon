@@ -72,6 +72,11 @@ pub enum EnemyTargetSelection {
 )]
 /// 按声明顺序执行的效果树，分支只携带各自所需参数。
 pub enum Effect {
+    /// 雪衣终结技生成枷锁灵柩。持续时间与生效上限取决于星级。
+    ShackleCoffin {
+        /// 一至三星。
+        stars: u8,
+    },
     /// A fresh invocation frame, removed on return even after a runtime error.
     WithDynamicScope {
         /// 临时变量所属调用范围。

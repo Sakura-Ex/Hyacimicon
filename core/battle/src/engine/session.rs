@@ -169,7 +169,7 @@ impl<'input> BattleSession<'input> {
         let finishing_turn = matches!(self.phase, Phase::AfterInsert)
             && self.state.cycle_av() == 0.0
             && self.state.turn.is_some()
-            && self.state.pending.is_empty();
+            && !self.state.has_ready_request();
         if !finishing_turn
             && matches!(self.phase, Phase::Awaiting(_) | Phase::AfterInsert)
             && cancel()
@@ -556,7 +556,7 @@ impl<'input> BattleSession<'input> {
                         // 完整Action后的补位先于TurnEnd，也先于新入场单位的插入检查。
                         self.state.refill_queue()?;
                         let insert_first = input.mechanics.unit_before_cycle
-                            && (!self.state.pending.is_empty()
+                            && (self.state.has_ready_request()
                                 || !self
                                     .state
                                     .legal_operations(DecisionPoint::Insert, None)
@@ -573,8 +573,12 @@ impl<'input> BattleSession<'input> {
                 }
                 let zero_time_due = input.mechanics.unit_before_cycle
                     && (self.state.turn.is_some()
-                        || !self.state.pending.is_empty()
-                        || self.state.active_axes().any(|(_, u)| u.remaining == 0.0));
+                        || self.state.has_ready_request()
+                        || self.state.active_axes().any(|(_, u)| {
+                            u.remaining == 0.0
+                                && !(self.state.shackle_coffin.active()
+                                    && u.is_enemy(&self.state.units))
+                        }));
                 if self.state.cycle_av() == 0.0 && !zero_time_due {
                     trace!(
                         self.state,
@@ -608,7 +612,7 @@ impl<'input> BattleSession<'input> {
                 return Ok(());
             }
             self.phase = Phase::Boundary;
-            if let Some(request) = self.state.pending.pop_front() {
+            if let Some(request) = self.state.pop_ready_request() {
                 let actor = request.actor;
                 if !self.state.can_execute_request(actor) {
                     trace!(self.state, "request_invalid", actor, None, None, None, None);
@@ -685,10 +689,9 @@ impl<'input> BattleSession<'input> {
                 self.end_normal_turn(actor)?;
                 continue;
             }
-            let axis = self.state.advance_to_next_axis()?;
-            if axis == COUNTDOWN {
+            let axis::Next::Act(axis) = self.state.advance_to_next_axis()? else {
                 continue;
-            }
+            };
             if matches!(self.state.axes[axis].kind, AxisKind::Starskiff) {
                 self.state.act_starskiff(axis)?;
                 self.state.axes[axis].remaining = DISTANCE;

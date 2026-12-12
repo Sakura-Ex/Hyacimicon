@@ -32,6 +32,7 @@ impl State<'_> {
             queue,
             cycle: self.timeline.cycle + 1,
             cycle_remaining_av: self.cycle_av(),
+            shackle_coffin: self.shackle_coffin,
             remaining_av: self.timeline.remaining_total(self.cycle_av()),
             outcome,
             termination,

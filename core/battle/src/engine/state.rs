@@ -163,17 +163,11 @@ impl PendingQueue {
             RequestKind::FollowUp => self.follow_ups.push_back(request),
         }
     }
-    pub(super) fn pop_front(&mut self) -> Option<Pending> {
-        self.turns
-            .pop_front()
-            .or_else(|| self.follow_ups.pop_front())
-    }
+
     pub(super) fn len(&self) -> usize {
         self.turns.len() + self.follow_ups.len()
     }
-    pub(super) fn is_empty(&self) -> bool {
-        self.turns.is_empty() && self.follow_ups.is_empty()
-    }
+
     pub(super) fn has_ultimate(&self, actor: usize) -> bool {
         self.turns
             .iter()
@@ -316,6 +310,7 @@ pub(super) struct State<'a> {
     pub(super) summons: Vec<SummonAxis<'a>>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
+    pub(super) shackle_coffin: ShackleCoffinState,
     /// 按登记顺序排队的后续动作。
     pub(super) pending: PendingQueue,
     /// Permanent-death actions settle before refill and terminal checks.
@@ -405,6 +400,28 @@ pub(super) struct State<'a> {
 }
 
 impl<'a> State<'a> {
+    // 锁定期间保留敌方主动请求的队列顺序，追击和反击仍可执行。
+    fn ready_turn(&self) -> Option<usize> {
+        if self.shackle_coffin.active() {
+            self.pending
+                .turns
+                .iter()
+                .position(|p| self.units[p.actor].ally)
+        } else {
+            (!self.pending.turns.is_empty()).then_some(0)
+        }
+    }
+    pub(super) fn has_ready_request(&self) -> bool {
+        !self.pending.follow_ups.is_empty() || self.ready_turn().is_some()
+    }
+    pub(super) fn pop_ready_request(&mut self) -> Option<Pending> {
+        if let Some(i) = self.ready_turn() {
+            self.pending.turns.remove(i)
+        } else {
+            self.pending.follow_ups.pop_front()
+        }
+    }
+
     /// Read the actor's current stat for a damage, heal, or shield effect.
     pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
         let stats = self.units[actor].spec.stats;
@@ -535,6 +552,7 @@ impl<'a> State<'a> {
             axes,
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
+            shackle_coffin: ShackleCoffinState::default(),
             pending: Default::default(),
             death_rattles: Default::default(),
             turn: None,

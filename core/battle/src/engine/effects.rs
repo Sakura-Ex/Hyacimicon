@@ -102,6 +102,27 @@ impl<'a> State<'a> {
         effect: &Effect,
     ) -> Result<(), String> {
         match *effect {
+            Effect::ShackleCoffin { stars } => {
+                let (duration, limit) = match stars {
+                    1 => (25.0, 2),
+                    2 => (25.0, 3),
+                    3 => (999.0, 1),
+                    _ => return Err("shackle coffin requires 1 to 3 stars".into()),
+                };
+                if !self.shackle_coffin.active() && self.shackle_coffin.activations < limit {
+                    self.shackle_coffin.activations += 1;
+                    self.shackle_coffin.remaining_av = duration;
+                    trace!(
+                        self,
+                        "shackle_coffin_start",
+                        actor,
+                        None,
+                        Some(action),
+                        Some(duration),
+                        None
+                    );
+                }
+            }
             Effect::WithDynamicScope { scope, ref effects } => {
                 self.dynamic_scopes.push(actor, scope);
                 trace!(
