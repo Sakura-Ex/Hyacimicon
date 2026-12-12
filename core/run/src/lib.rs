@@ -36,8 +36,9 @@ pub use route::session;
 pub use route::supply::{SupplyOption, TakeSupplyError};
 pub use shop::{BuyXpError, CardPool, PurchaseError, SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
 pub use traits::{
-    Chimera, ChimeraId, ChimeraKind, Garden, Recruitment, TargetRule, TraitDefinition, TraitId,
-    TraitKind, TraitStatus, TraitThresholdChange, WishProgress,
+    Chimera, ChimeraId, ChimeraKind, Garden, Recruitment, TargetRule, TrailblazeOffer,
+    TrailblazeProduct, TrailblazeShop, TraitDefinition, TraitId, TraitKind, TraitStatus,
+    TraitThresholdChange, WishProgress,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

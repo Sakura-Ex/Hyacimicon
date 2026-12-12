@@ -45,7 +45,7 @@ impl RunState {
             .find(|&id| self.unit(id).character == character)
         {
             self.update_imbibitor(None, Some(id));
-            self.sync_garden();
+            self.sync_trait_effects();
         }
         true
     }
@@ -74,7 +74,7 @@ impl RunState {
         }
         choice.selected = Some(id);
         self.apply_imbibitor(choice);
-        self.sync_garden();
+        self.sync_trait_effects();
         true
     }
 

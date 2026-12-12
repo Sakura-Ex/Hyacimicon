@@ -99,6 +99,7 @@ impl MatchSession {
             .require_stage(RouteStage::NodeEntered)
             .map_err(StartBattleError::WrongStage)?;
         self.route.begin_attempt(&self.run)?;
+        self.run.close_trailblaze_shop();
         Ok(self.issue(seed()))
     }
 

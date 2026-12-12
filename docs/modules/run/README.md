@@ -73,7 +73,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | [`board.rs`](../../../core/run/src/board.rs) | 角色定义、实例、站位与人口 |
 | [`shop.rs`](../../../core/run/src/shop.rs) | 货架、牌库、买卖、升星和商店经验 |
 | [`items.rs`](../../../core/run/src/items.rs) | 装备、道具、武装箱和晶矿 |
-| [`traits.rs`](../../../core/run/src/traits.rs) | 羁绊计数、指定目标、饮月选择、愿力和奇兽花园 |
+| [`traits.rs`](../../../core/run/src/traits.rs) | 羁绊计数、指定目标、饮月选择、愿力、奇兽花园和开拓商店 |
 | [`route.rs`](../../../core/run/src/route.rs) | 开局、节点推进、补给、经济结算和战斗尝试 |
 
 `RunState::empty(layout, catalog)` 创建空局面。调用方提供货位、上阵区和备战区的槽数。根模块维护金币和整局血量，并导出接口使用的值类型。
@@ -154,6 +154,25 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 舞伴、巡海游侠和从师的指定对象按同名角色保留。用 `set_target_rule` 登记对应羁绊的选人规则，`select_trait_targets` 设置目标，`trait_targets` 读已选角色，`active_trait_targets` 读当前生效的组合。2026-12-12 玩家确认，同名换星保留指定，羁绊失效或前台目标转到后台时暂停，恢复资格时自动生效。目标离开上阵区后清除该目标，重新上阵需再指定。
 
 2026-12-12 玩家确认，饮月初次上阵时由玩家主动选择羁绊。用 `enable_imbibitor` 登记角色和四个羁绊，`imbibitor_options` 读取候选，`choose_imbibitor_trait` 选择或改选，`imbibitor_traits` 读取生效项。上阵三星饮月自动贡献全部四项并关闭选择。固有、额外和所选羁绊重合时只计一人。
+
+### 开拓银轨与开拓商店
+
+用 `enable_trailblaze_shop` 绑定开拓银轨羁绊和本局固定商品表。每个 `TrailblazeOffer` 指定最低羁绊档位、单价、库存和商品。商店不能刷新，普通商店刷新也保留这份库存。
+
+| 羁绊人数 | 每场战斗结束获得的开拓力 |
+| --- | --- |
+| 2 | 20 |
+| 4 | 45 |
+| 6 | 75 |
+| 8 | 125 |
+| 10 | 225 |
+
+- 战斗胜负均结算，奖励战也计入。补给、茶歇和作废的战斗尝试不发开拓力。用 `trailblaze_shop()` 查看余额 `power()`、累计消费 `spent()` 和打开状态 `is_open()`。
+- 调用 `open_trailblaze_shop()` 打开商店，`offers()` 列出已解锁且有库存的商品和原始下标。四档、六档可开放更高档商品，羁绊专属改件最低六档。调用 `close_trailblaze_shop()` 关闭。羁绊失效时自动关闭。
+- `buy_trailblaze_offer(index)` 每次购买一件。商店关闭、下标无效、档位不足、售罄或余额不足时返回 `false`，保留余额和库存。成功后按售价累计消费，即使商品本身返还开拓力也按原价记录。
+- 一星角色扣牌库份数并自动升星，消耗品进入道具栏，改件进入部品栏。属性加成和列车强化按购买顺序记录在 `upgrades()`，具体战斗效果与强化前置条件留待接入。
+
+依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `data/encyclopedia/trait_details.json`（`traits-006`）与 `shops.json`（`shops-trailblaze`）。图鉴列出 44 种商品，实际货架、售价和数量由调用方提供。暂按当前档位决定可购买范围，降档后保留余额、库存和已购强化，重新达档后恢复购买。满席买角色沿用补给的溢出格规则。降档与满席行为待实测。
 
 ### 奇兽花园
 

@@ -1,3 +1,5 @@
+mod trailblaze;
+pub use trailblaze::{TrailblazeOffer, TrailblazeProduct, TrailblazeShop};
 mod garden;
 pub(crate) use garden::GardenDefinition;
 pub use garden::{Chimera, ChimeraId, ChimeraKind, Garden, Recruitment};
@@ -51,6 +53,7 @@ pub struct TraitThresholdChange {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
+    trailblaze: Option<Box<TrailblazeShop>>,
     garden: Option<Box<Garden>>,
     wish: Option<Box<wish::Wish>>,
     imbibitor: Option<imbibitor::Choice>,
@@ -67,6 +70,7 @@ impl Traits {
 
     pub(crate) fn new(catalog: &CharacterCatalog) -> Self {
         Self {
+            trailblaze: None,
             garden: catalog.garden.as_ref().map(Garden::new),
             wish: None,
             imbibitor: None,
@@ -151,7 +155,7 @@ impl RunState {
                 id,
                 true,
             );
-            self.sync_garden();
+            self.sync_trait_effects();
         }
     }
 
@@ -177,7 +181,13 @@ impl RunState {
                 id,
                 false,
             );
+            self.sync_trait_effects();
         }
+    }
+
+    fn sync_trait_effects(&mut self) {
+        self.sync_garden();
+        self.sync_trailblaze();
     }
 
     fn character_is_fielded(&self, character: CharacterId) -> bool {
@@ -189,7 +199,7 @@ impl RunState {
 
     pub(crate) fn field_unit_promoted(&mut self, unit: UnitId) {
         self.update_imbibitor(None, Some(unit));
-        self.sync_garden();
+        self.sync_trait_effects();
     }
 
     pub(crate) fn field_traits_changed(
@@ -198,7 +208,7 @@ impl RunState {
         incoming: Option<UnitId>,
     ) {
         self.update_field_traits(outgoing, incoming);
-        self.sync_garden();
+        self.sync_trait_effects();
     }
 
     fn update_field_traits(&mut self, outgoing: Option<UnitId>, incoming: Option<UnitId>) {
