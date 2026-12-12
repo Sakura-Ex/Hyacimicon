@@ -10,11 +10,11 @@ pub enum BattleEvent {
     BattleStart,
     /// 每次装载新波次后分派的全局事件。
     WaveStart,
-    /// 单位回合开始，选招或执行技能前分派。
+    /// 自然回合开始，选招或执行技能前分派。
     TurnStart,
     /// End of the natural turn's opening phase, after periodic damage.
     NormalTurnStartEnd,
-    /// 单位回合收尾时分派。
+    /// 自然回合收尾时分派。
     TurnEnd,
     /// 完整动作付费后开始执行时分派。
     ActionStart,
@@ -59,9 +59,9 @@ impl BattleEvent {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 后续动作采用的付费、选招及回合调度方式。
 pub enum RequestKind {
-    /// 入插入 Turn 时先付费的终结技。
+    /// 固定释放终结技的额外回合，取得执行权后付费。
     Ultimate,
-    /// 进入额外回合并在回合开始事件后选招。
+    /// 额外回合，可预选动作或在取得执行权后选招。
     ExtraTurn,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,

@@ -325,7 +325,7 @@ fn an_insert_can_draw_during_a_later_step_than_its_submission() {
     let hero = &mut battle.allies[0];
     hero.initial_energy = 20.0;
     hero.actions.push(Action {
-        kind: ActionKind::FollowUp,
+        kind: ActionKind::Skill,
         ..action("prepared", vec![])
     });
     hero.actions.push(Action {
@@ -337,7 +337,7 @@ fn an_insert_can_draw_during_a_later_step_than_its_submission() {
     battle.mechanics.triggers.push(trigger(
         BattleEvent::BattleStart,
         vec![Effect::Request {
-            kind: RequestKind::FollowUp,
+            kind: RequestKind::ExtraTurn,
             action: Some("prepared".into()),
             target: Target::SelfUnit,
         }],

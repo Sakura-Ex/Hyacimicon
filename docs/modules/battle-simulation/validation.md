@@ -244,14 +244,12 @@ counter keeps the actual attacking instance even when another enemy has
 lower HP. A same-ID replacement after that attacker's death is not hit.
 The session test gives the defender two explicit energy gains from
 separate effects, then submits an ultimate at the next insert decision.
-It checks that the counter has already landed while the ultimate's full
-energy cost is still available.
+It checks that the ultimate spends its energy first and the subsequent counter hits the original attacker.
 
 For the fixed 4.7 Yunli slice, the sample uses the received attack's
 `SPHitBase` and `SPHitRatio` in the hit and the talent's `ModifySPNew` in the
 receiver event. The original talent passes the attacking enemy to its queued
-counter. This mapping uses the battle session's existing FIFO queue. The
-native request priority for a different enqueue order remains unverified.
+counter. The simulator uses the project owner’s confirmed priority for inserted turns over follow-ups.
 [Fixed source](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Yunli_00_Ability.json#L3554-L3685)
 
 ## Temporary incoming damage reduction

@@ -71,14 +71,9 @@ Ambiguous IDs and illegal targets leave the current decision open.
 ### 3.1 终结技排队与能量扣减时机
 
 - 在 `Insert` 决策点提交终结技仅表示将该操作登记入待执行队列。
-- 当该终结技真正切入 Turn 获得执行权时，引擎会**二次核对单位存活性与能量资源**，并在触发 `TurnStart` 监听器前扣除能量。
-- 切入时若单位已阵亡或资源不足，引擎放弃该请求。
-
-A queued explicit target keeps its original runtime instance. If it is already
-invalid at turn entry, the request is cancelled before energy is paid. If a
-`TurnStart` listener invalidates it after payment, the turn ends without
-executing the action. Both paths record `request_target_invalid`. These
-dispatcher rules await comparison with the game.
+- 终结技与其他额外回合按提交顺序执行，均优先于待执行的追加攻击。已有额外回合在排队时，提交终结技后可能先收到该额外回合的选招请求。
+- 终结技取得执行权时，引擎核对执行者、资源与原先选定的敌人实例。校验通过后扣费一次并执行动作。执行者阵亡、资源不足或目标失效会取消请求并保留能量。目标失效时记录 `request_target_invalid`，补位的同名敌人也需要重新选定。
+- 额外回合期间保留按自然回合开始和结束计时的状态，详见[插入动作与回合优先级](design.md#22-插入动作与回合优先级)。
 
 ### 3.2 轮次耗尽与回合收尾次序
 

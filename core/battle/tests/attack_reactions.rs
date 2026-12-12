@@ -166,7 +166,7 @@ fn source_timed_receiver_modifier_uses_the_applying_instance() {
 }
 
 #[test]
-fn a_counter_keeps_the_incoming_attacker_and_runs_before_a_later_ultimate() {
+fn a_later_ultimate_precedes_the_counter_without_changing_its_attacker() {
     let mut defender = defender();
     defender.initial_energy = 95.0;
     defender.max_energy = 120.0;
@@ -195,15 +195,15 @@ fn a_counter_keeps_the_incoming_attacker_and_runs_before_a_later_ultimate() {
     ));
     let mut session = BattleSession::new(&input, 7).unwrap();
     let mut selected_ultimate = false;
-    let mut saw_counter_before_ultimate = false;
+    let mut saw_ultimate_before_counter = false;
     while let BattleStep::Decision(decision) = session.advance().unwrap() {
         let choice = decision.legal.first().cloned();
         if selected_ultimate && decision.point == DecisionPoint::Insert {
             let units = &decision.observation.units;
             let attacker = units.iter().find(|u| u.id == "attacker").unwrap();
-            assert_eq!(attacker.hp, 900.0);
-            assert_eq!(units[0].energy, 120.0);
-            saw_counter_before_ultimate = true;
+            assert_eq!(attacker.hp, 1000.0);
+            assert_eq!(units[0].energy, 3.0);
+            saw_ultimate_before_counter = true;
         }
         if decision.point == DecisionPoint::Insert && choice.is_some() {
             assert!(!selected_ultimate);
@@ -216,7 +216,7 @@ fn a_counter_keeps_the_incoming_attacker_and_runs_before_a_later_ultimate() {
     }
     let result = session.into_result().unwrap();
     assert!(selected_ultimate);
-    assert!(saw_counter_before_ultimate);
+    assert!(saw_ultimate_before_counter);
     assert_eq!(result.actions, 3);
     assert_eq!(state(&result, "attacker").hp, 900.0);
     assert_eq!(state(&result, "low").hp, 500.0);

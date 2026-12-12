@@ -23,14 +23,7 @@ impl State<'_> {
         if request.summon.is_some() && request.kind != RequestKind::FollowUp {
             return Err("traditional summons cannot request selectable turns".into());
         }
-        if (request.kind == RequestKind::Ultimate || request.is_counter)
-            && self.pending.iter().any(|pending| {
-                pending.actor == request.actor
-                    && pending.kind == request.kind
-                    && pending.is_counter == request.is_counter
-                    && (!request.is_counter || pending.action == request.action)
-            })
-        {
+        if self.pending.duplicate(&request) {
             return Ok(());
         }
         if self.pending.len() + self.death_rattles.len() >= 10000 {
@@ -45,7 +38,7 @@ impl State<'_> {
             Some(self.units[request.actor].energy),
             None,
         );
-        self.pending.push_back(request);
+        self.pending.push(request);
         Ok(())
     }
 
@@ -138,12 +131,7 @@ impl State<'_> {
             if !u.alive() || actor.is_some_and(|a| a != i) {
                 continue;
             }
-            if point == DecisionPoint::Insert
-                && self
-                    .pending
-                    .iter()
-                    .any(|p| p.actor == i && p.kind == RequestKind::Ultimate)
-            {
+            if point == DecisionPoint::Insert && self.pending.has_ultimate(i) {
                 continue;
             }
             for (j, a) in u.spec.actions.iter().enumerate() {

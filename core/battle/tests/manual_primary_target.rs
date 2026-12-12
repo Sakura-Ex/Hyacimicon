@@ -300,15 +300,15 @@ fn invalidated_queued_ultimate_does_not_spend_energy_or_take_the_reused_slot() {
                     target: Target::SelfUnit,
                 },
                 Effect::Request {
-                    kind: RequestKind::FollowUp,
-                    action: Some("follow".into()),
+                    kind: RequestKind::ExtraTurn,
+                    action: None,
                     target: Target::SelfUnit,
                 },
             ],
         ),
         Action {
-            kind: ActionKind::FollowUp,
-            ..action("follow", vec![damage(1000.0, Target::EnemyLowestHp)])
+            kind: ActionKind::Skill,
+            ..action("finish_low", vec![damage(1000.0, Target::EnemyLowestHp)])
         },
         ultimate(),
     ];
@@ -324,6 +324,11 @@ fn invalidated_queued_ultimate_does_not_spend_energy_or_take_the_reused_slot() {
     let insert = next(&mut battle);
     battle
         .submit_targeted(insert.id, insert.legal[0].clone(), "low")
+        .unwrap();
+    let extra = next_turn(&mut battle);
+    assert_eq!(extra.point, DecisionPoint::ExtraTurn);
+    battle
+        .submit(extra.id, Some(extra.legal[1].clone()))
         .unwrap();
     let refill = next(&mut battle);
     assert!(refill
@@ -357,7 +362,7 @@ fn invalidated_queued_ultimate_does_not_spend_energy_or_take_the_reused_slot() {
 }
 
 #[test]
-fn target_removed_during_ultimate_turn_start_keeps_entry_payment_without_a_redirect() {
+fn ultimate_skips_normal_turn_start_and_hits_the_bound_target() {
     let mut hero = unit("hero", 100.0);
     hero.initial_energy = 20.0;
     hero.actions.push(ultimate());
@@ -382,12 +387,12 @@ fn target_removed_during_ultimate_turn_start_keeps_entry_payment_without_a_redir
     assert_eq!(state(&result, "hero").energy, 0.0);
     assert_eq!(state(&result, "low").hp, 0.0);
     assert_eq!(state(&result, "high").hp, 1000.0);
-    assert!(result
+    assert!(!result
         .events
         .iter()
         .any(|e| e.kind == "request_target_invalid"));
     assert!(result.events.iter().any(|e| e.kind == "extra_turn_end"));
-    assert!(!result
+    assert!(result
         .events
         .iter()
         .any(|e| e.action.as_deref() == Some("ultimate") && e.kind == "action"));

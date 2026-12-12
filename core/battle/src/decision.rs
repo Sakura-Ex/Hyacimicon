@@ -20,7 +20,7 @@ pub enum DecisionPoint {
     Insert,
     /// 普通单位回合的选招窗口。
     NormalTurn,
-    /// 进入额外回合并在回合开始事件后选招。
+    /// 未指定动作的额外回合取得执行权后选招。
     ExtraTurn,
 }
 #[derive(Clone, Debug)]

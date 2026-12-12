@@ -149,6 +149,47 @@ pub(super) struct Pending {
     pub(super) is_counter: bool,
 }
 
+/// 额外回合按入队顺序执行，追加攻击在所有待执行回合之后。
+#[derive(Default)]
+pub(super) struct PendingQueue {
+    turns: std::collections::VecDeque<Pending>,
+    follow_ups: std::collections::VecDeque<Pending>,
+}
+
+impl PendingQueue {
+    pub(super) fn push(&mut self, request: Pending) {
+        match request.kind {
+            RequestKind::Ultimate | RequestKind::ExtraTurn => self.turns.push_back(request),
+            RequestKind::FollowUp => self.follow_ups.push_back(request),
+        }
+    }
+    pub(super) fn pop_front(&mut self) -> Option<Pending> {
+        self.turns
+            .pop_front()
+            .or_else(|| self.follow_ups.pop_front())
+    }
+    pub(super) fn len(&self) -> usize {
+        self.turns.len() + self.follow_ups.len()
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.turns.is_empty() && self.follow_ups.is_empty()
+    }
+    pub(super) fn has_ultimate(&self, actor: usize) -> bool {
+        self.turns
+            .iter()
+            .any(|p| p.actor == actor && p.kind == RequestKind::Ultimate)
+    }
+    pub(super) fn duplicate(&self, request: &Pending) -> bool {
+        if request.is_counter {
+            self.follow_ups
+                .iter()
+                .any(|p| p.is_counter && p.actor == request.actor && p.action == request.action)
+        } else {
+            request.kind == RequestKind::Ultimate && self.has_ultimate(request.actor)
+        }
+    }
+}
+
 /// A free action that retains the defeated runtime owner and lethal source.
 pub(super) struct PendingDeathRattle {
     pub(super) owner: usize,
@@ -276,7 +317,7 @@ pub(super) struct State<'a> {
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
     /// 按登记顺序排队的后续动作。
-    pub(super) pending: std::collections::VecDeque<Pending>,
+    pub(super) pending: PendingQueue,
     /// Permanent-death actions settle before refill and terminal checks.
     pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
     /// 独立开场事件在执行者表中的索引。
@@ -764,7 +805,9 @@ impl<'a> State<'a> {
     /// 首波结束时清除尚未执行的开场请求，保留其他已登记动作。
     pub(super) fn expire_opening_battle_event(&mut self) {
         if let Some(actor) = self.opening_event_actor {
-            self.pending.retain(|request| request.actor != actor);
+            self.pending
+                .follow_ups
+                .retain(|request| request.actor != actor);
         }
     }
 
@@ -832,6 +875,7 @@ impl<'a> State<'a> {
             }
         }
         self.pending
+            .follow_ups
             .retain(|p| p.actor != owner || p.summon.is_none());
     }
 

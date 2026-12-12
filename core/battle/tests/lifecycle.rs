@@ -60,7 +60,7 @@ fn initialization_and_each_wave_dispatch_real_effects() {
     assert_eq!(r.waves_cleared, 2);
 }
 #[test]
-fn ultimate_payment_precedes_turn_start_and_is_not_repeated() {
+fn ultimate_pays_once_and_skips_normal_turn_start() {
     for gain in [20.0, -100.0] {
         let mut a = unit("a", 100.0);
         a.initial_energy = 100.0;
@@ -79,7 +79,7 @@ fn ultimate_payment_precedes_turn_start_and_is_not_repeated() {
             }],
         )];
         let r = run(s);
-        close(state(&r, "a").energy, gain.max(0.0));
+        close(state(&r, "a").energy, 0.0);
         close(r.elapsed_av, 0.0);
         let entry = r
             .events
@@ -429,7 +429,7 @@ fn cycle_end_damage_settles_victory_at_the_shared_boundary() {
 }
 
 #[test]
-fn extra_turn_entry_death_invalidates_request_and_settles_defeat() {
+fn lethal_turn_start_waits_until_the_next_natural_turn() {
     let mut s = scenario(vec![unit("a", 100.0)], vec![vec![unit("e", 1.0)]]);
     s.mechanics.triggers = vec![
         hook(
@@ -445,8 +445,102 @@ fn extra_turn_entry_death_invalidates_request_and_settles_defeat() {
     ];
     let r = run(s);
     assert_eq!(r.outcome, Outcome::Defeat);
-    assert_eq!(r.actions, 0);
-    close(r.elapsed_av, 0.0);
+    assert_eq!(r.actions, 1);
+    close(r.elapsed_av, 100.0);
+}
+
+#[test]
+fn inserted_turns_are_fifo_before_followups_without_normal_turn_ticks() {
+    use battle_core::{
+        expression::Expression,
+        modifiers::{Lifetime, ModifierDefinition, StackMode, TickUnit},
+    };
+    for ultimate_first in [false, true] {
+        let mut hero = unit("hero", 100.0);
+        hero.initial_energy = 100.0;
+        hero.actions = vec![
+            action("chosen", vec![]),
+            Action {
+                kind: ActionKind::Ultimate,
+                energy_cost: 100.0,
+                ..action("ult", vec![])
+            },
+            Action {
+                kind: ActionKind::FollowUp,
+                ..action("follow", vec![])
+            },
+        ];
+        let mut input = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+        input.max_actions = 3;
+        let mut marks = Vec::new();
+        for (id, event) in [
+            ("start", BattleEvent::TurnStart),
+            ("end", BattleEvent::TurnEnd),
+        ] {
+            input.mechanics.modifier_definitions.insert(
+                id.into(),
+                ModifierDefinition {
+                    burn_ratio: None,
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime: Some(Lifetime {
+                        event,
+                        unit: TickUnit::Owner,
+                        ticks: 2,
+                    }),
+                    properties: vec![],
+                },
+            );
+            marks.push(Effect::AddModifier {
+                id: id.into(),
+                stacks: Expression::Constant { value: 1.0 },
+                target: Target::SelfUnit,
+            });
+        }
+        let mut requests = vec![
+            request(RequestKind::FollowUp, Some("follow")),
+            request(RequestKind::ExtraTurn, None),
+            request(RequestKind::Ultimate, Some("ult")),
+        ];
+        if ultimate_first {
+            requests.swap(1, 2);
+        }
+        input.mechanics.triggers = vec![
+            hook("hero", BattleEvent::BattleStart, marks),
+            hook("hero", BattleEvent::BattleStart, requests),
+            hook(
+                "hero",
+                BattleEvent::TurnStart,
+                vec![damage(10.0, Target::AllEnemies)],
+            ),
+            hook(
+                "hero",
+                BattleEvent::TurnEnd,
+                vec![damage(20.0, Target::AllEnemies)],
+            ),
+        ];
+        let result = run(input);
+        let actions: Vec<_> = result
+            .events
+            .iter()
+            .filter(|e| e.kind == "action")
+            .map(|e| e.action.as_deref().unwrap())
+            .collect();
+        assert_eq!(
+            actions,
+            if ultimate_first {
+                ["ult", "chosen", "follow"]
+            } else {
+                ["chosen", "ult", "follow"]
+            }
+        );
+        let marks = &state(&result, "hero").modifiers;
+        assert_eq!(marks.len(), 2);
+        assert!(marks.iter().all(|m| m.remaining_ticks == Some(2)));
+        close(result.elapsed_av, 0.0);
+        close(state(&result, "enemy").hp, 1000.0);
+        close(state(&result, "hero").energy, 0.0);
+    }
 }
 
 #[test]

@@ -127,7 +127,7 @@ fn photo_follows_action_end_and_runs_before_refill_extra_turn_and_cycle_end() {
 
 #[test]
 #[cfg(feature = "diagnostics")]
-fn photo_runs_before_the_lethal_action_turn_end_for_normal_extra_and_ultimate_turns() {
+fn photo_follows_lethal_actions_and_only_natural_turns_trigger_turn_end() {
     for (entry, lethal_action, av) in [
         (DecisionPoint::NormalTurn, "strike", 50.0),
         (DecisionPoint::ExtraTurn, "strike", 0.0),
@@ -174,7 +174,14 @@ fn photo_runs_before_the_lethal_action_turn_end_for_normal_extra_and_ultimate_tu
         );
         assert_eq!(result.actions, 2, "{entry:?}");
         close(state(&result, "hero").hp, 800.0);
-        close(state(&result, "hero").shield, 50.0);
+        close(
+            state(&result, "hero").shield,
+            if entry == DecisionPoint::NormalTurn {
+                50.0
+            } else {
+                0.0
+            },
+        );
         close(state(&result, "reserve").hp, 1000.0);
         let action_end = result
             .events
@@ -195,14 +202,18 @@ fn photo_runs_before_the_lethal_action_turn_end_for_normal_extra_and_ultimate_tu
         let turn_end_effect = result
             .events
             .iter()
-            .find(|e| e.kind == "shield" && e.actor == "hero")
-            .unwrap();
+            .find(|e| e.kind == "shield" && e.actor == "hero");
         assert_eq!(photo.target.as_deref(), Some("hero"));
-        assert!(
-            action_end.index < photo.index && photo.index < turn_end_effect.index,
-            "{entry:?}"
+        assert!(action_end.index < photo.index);
+        assert_eq!(
+            turn_end_effect.is_some(),
+            entry == DecisionPoint::NormalTurn
         );
-        for event in [action_end, photo, turn_end_effect] {
+        if let Some(end) = turn_end_effect {
+            assert!(photo.index < end.index);
+            close(end.av, av);
+        }
+        for event in [action_end, photo] {
             close(event.av, av);
         }
     }
@@ -302,7 +313,7 @@ fn opening_rattle_case(entry: DecisionPoint) -> Scenario {
 }
 
 #[test]
-fn a_photo_using_the_last_action_slot_blocks_the_turn_that_started_it() {
+fn action_limit_stops_after_the_opening_photo_or_the_inserted_attack() {
     for entry in [
         DecisionPoint::NormalTurn,
         DecisionPoint::ExtraTurn,
@@ -319,13 +330,29 @@ fn a_photo_using_the_last_action_slot_blocks_the_turn_that_started_it() {
         let id = d.id;
         let choice = d.legal.first().cloned();
         session.submit(id, choice).unwrap();
+        if entry == DecisionPoint::ExtraTurn {
+            let BattleStep::Decision(d) = session.advance().unwrap() else {
+                panic!("expected extra turn")
+            };
+            assert_eq!(d.point, DecisionPoint::ExtraTurn);
+            let id = d.id;
+            let choice = d.legal.first().cloned();
+            session.submit(id, choice).unwrap();
+        }
         let BattleStep::Finished(result) = session.advance().unwrap() else {
             panic!("the {entry:?} case exposed a choice after consuming the action cap");
         };
         assert_eq!(result.outcome, Outcome::Incomplete);
         assert_eq!(result.termination, Termination::ActionLimit);
         assert_eq!(result.actions, 1);
-        close(state(result, "hero").hp, 900.0);
+        close(
+            state(result, "hero").hp,
+            if entry == DecisionPoint::NormalTurn {
+                900.0
+            } else {
+                1000.0
+            },
+        );
         close(state(result, "reserve").hp, 1000.0);
         assert!(!state(result, "reporter").alive);
     }
@@ -333,7 +360,7 @@ fn a_photo_using_the_last_action_slot_blocks_the_turn_that_started_it() {
 
 #[test]
 #[cfg(feature = "diagnostics")]
-fn a_turn_opening_photo_finishes_before_refill_and_the_turn_can_hit_the_replacement() {
+fn only_a_natural_turn_can_trigger_the_opening_photo_before_its_action() {
     for (entry, next_action, av) in [
         (DecisionPoint::NormalTurn, "strike", 50.0),
         (DecisionPoint::ExtraTurn, "strike", 0.0),
@@ -353,7 +380,14 @@ fn a_turn_opening_photo_finishes_before_refill_and_the_turn_can_hit_the_replacem
         );
         assert_eq!(result.actions, 2, "{entry:?}");
         close(state(&result, "hero").hp, 900.0);
-        close(state(&result, "reserve").hp, 1000.0);
+        close(
+            state(&result, "reserve").hp,
+            if entry == DecisionPoint::NormalTurn {
+                1000.0
+            } else {
+                2000.0
+            },
+        );
         let events = &result.events;
         let photo_end = events
             .iter()
@@ -368,7 +402,12 @@ fn a_turn_opening_photo_finishes_before_refill_and_the_turn_can_hit_the_replacem
             .find(|e| e.kind == "action" && e.action.as_deref() == Some(next_action))
             .unwrap();
         assert!(
-            photo_end.index < refill.index && refill.index < follow_on.index,
+            photo_end.index < refill.index
+                && if entry == DecisionPoint::NormalTurn {
+                    refill.index < follow_on.index
+                } else {
+                    follow_on.index < photo_end.index
+                },
             "{entry:?}"
         );
         for event in [photo_end, refill, follow_on] {

@@ -338,7 +338,7 @@ impl<'input> BattleSession<'input> {
         } else if let Some(op) = choice {
             self.state.act(op.actor, op.action, false, primary_enemy)?;
             if point == DecisionPoint::ExtraTurn {
-                self.finish_or_defer_inserted_turn(op.actor)?;
+                self.finish_or_defer_inserted_turn(op.actor);
             } else {
                 self.phase = Phase::Boundary;
             }
@@ -347,21 +347,17 @@ impl<'input> BattleSession<'input> {
     }
 
     /// Finish an inserted turn immediately unless its action queued death rattles.
-    fn finish_or_defer_inserted_turn(&mut self, actor: usize) -> Result<(), String> {
+    fn finish_or_defer_inserted_turn(&mut self, actor: usize) {
         if self.state.death_rattles.is_empty() {
-            self.end_inserted_turn(actor)?;
+            self.end_inserted_turn(actor);
         } else {
             self.phase = Phase::EndInsertedTurn(actor);
         }
-        Ok(())
     }
 
-    fn end_inserted_turn(&mut self, actor: usize) -> Result<(), String> {
-        self.state
-            .dispatch(BattleEvent::TurnEnd, Some(actor), None)?;
-        trace!(self.state, "extra_turn_end", actor, None, None, None, None);
+    fn end_inserted_turn(&mut self, _actor: usize) {
+        trace!(self.state, "extra_turn_end", _actor, None, None, None, None);
         self.phase = Phase::Boundary;
-        Ok(())
     }
 
     /// 自动选招只读取合法操作。外部调用者在同一位置取得完整观测。
@@ -535,7 +531,7 @@ impl<'input> BattleSession<'input> {
                 if self.drain_death_rattles(cancel)? || self.settle_elimination() {
                     return Ok(());
                 }
-                self.end_inserted_turn(actor)?;
+                self.end_inserted_turn(actor);
             }
             if matches!(self.phase, Phase::Boundary) {
                 if self.drain_death_rattles(cancel)? || self.settle_elimination() {
@@ -617,7 +613,7 @@ impl<'input> BattleSession<'input> {
                     continue;
                 }
 
-                if request.kind == RequestKind::ExtraTurn {
+                if request.kind == RequestKind::ExtraTurn && request.action.is_none() {
                     trace!(
                         self.state,
                         "extra_turn_start",
@@ -627,21 +623,6 @@ impl<'input> BattleSession<'input> {
                         None,
                         None
                     );
-                    self.state.opening_turn = Some(actor);
-                    self.state
-                        .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
-                    self.state.opening_turn = None;
-                    if !self.state.death_rattles.is_empty() {
-                        if self.settle_turn_opening_death_rattles(actor, cancel)? {
-                            return Ok(());
-                        }
-                        if !self.state.enemies_present() {
-                            continue;
-                        }
-                    }
-                    if !self.state.units[actor].alive() {
-                        continue;
-                    }
                     self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic)?;
                     continue;
                 }
@@ -673,58 +654,28 @@ impl<'input> BattleSession<'input> {
                     trace!(self.state, "request_invalid", actor, None, None, None, None);
                     continue;
                 }
-                if request.kind == RequestKind::Ultimate {
-                    let skill = &self.state.units[actor].spec.actions[action];
-                    self.state.pay(actor, skill);
+                let inserted = request.kind != RequestKind::FollowUp;
+                if inserted {
+                    self.state
+                        .pay(actor, &self.state.units[actor].spec.actions[action]);
                     trace!(
                         self.state,
-                        "ultimate_turn_start",
+                        if request.kind == RequestKind::Ultimate {
+                            "ultimate_turn_start"
+                        } else {
+                            "extra_turn_start"
+                        },
                         actor,
                         None,
                         None,
                         Some(self.state.units[actor].energy),
-                        None,
-                    );
-                    self.state.opening_turn = Some(actor);
-                    self.state
-                        .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
-                    self.state.opening_turn = None;
-                    if !self.state.death_rattles.is_empty() {
-                        if self.settle_turn_opening_death_rattles(actor, cancel)? {
-                            return Ok(());
-                        }
-                        if !self.state.enemies_present() {
-                            continue;
-                        }
-                    }
-                    if !self.state.units[actor].alive() {
-                        continue;
-                    }
-                }
-                if let Some(_target) = request
-                    .primary_enemy
-                    .filter(|&target| !self.state.is_primary_enemy(actor, target))
-                {
-                    // TurnStart listeners can remove a target after entry payment.
-                    trace!(
-                        self.state,
-                        "request_target_invalid",
-                        actor,
-                        Some(_target),
-                        None,
-                        None,
                         None
                     );
-                } else {
-                    self.state.act(
-                        actor,
-                        action,
-                        request.kind == RequestKind::Ultimate,
-                        request.primary_enemy,
-                    )?;
                 }
-                if request.kind != RequestKind::FollowUp {
-                    self.finish_or_defer_inserted_turn(actor)?;
+                self.state
+                    .act(actor, action, inserted, request.primary_enemy)?;
+                if inserted {
+                    self.finish_or_defer_inserted_turn(actor);
                 }
                 continue;
             }
