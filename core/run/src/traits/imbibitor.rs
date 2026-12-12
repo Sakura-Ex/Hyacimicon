@@ -45,6 +45,7 @@ impl RunState {
             .find(|&id| self.unit(id).character == character)
         {
             self.update_imbibitor(None, Some(id));
+            self.sync_garden();
         }
         true
     }
@@ -73,6 +74,7 @@ impl RunState {
         }
         choice.selected = Some(id);
         self.apply_imbibitor(choice);
+        self.sync_garden();
         true
     }
 
@@ -82,7 +84,7 @@ impl RunState {
             .is_some_and(|c| c.character == character && c.contributes(id))
     }
 
-    pub(crate) fn update_imbibitor(&mut self, outgoing: Option<UnitId>, incoming: Option<UnitId>) {
+    pub(super) fn update_imbibitor(&mut self, outgoing: Option<UnitId>, incoming: Option<UnitId>) {
         let Some(mut choice) = self.traits.imbibitor else {
             return;
         };

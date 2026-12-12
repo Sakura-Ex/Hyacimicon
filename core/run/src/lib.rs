@@ -17,6 +17,7 @@ use std::sync::Arc;
 mod board;
 mod items;
 pub mod route;
+mod sampling;
 mod shop;
 mod traits;
 
@@ -35,8 +36,8 @@ pub use route::session;
 pub use route::supply::{SupplyOption, TakeSupplyError};
 pub use shop::{BuyXpError, CardPool, PurchaseError, SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
 pub use traits::{
-    TargetRule, TraitDefinition, TraitId, TraitKind, TraitStatus, TraitThresholdChange,
-    WishProgress,
+    Chimera, ChimeraId, ChimeraKind, Garden, Recruitment, TargetRule, TraitDefinition, TraitId,
+    TraitKind, TraitStatus, TraitThresholdChange, WishProgress,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,7 +75,7 @@ pub struct RunState {
 impl RunState {
     pub fn empty(layout: Layout, catalog: Arc<CharacterCatalog>) -> Self {
         Self {
-            traits: traits::Traits::new(catalog.trait_count()),
+            traits: traits::Traits::new(&catalog),
             catalog,
             pool: None,
             coins: 0,

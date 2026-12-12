@@ -1,3 +1,6 @@
+mod garden;
+pub(crate) use garden::GardenDefinition;
+pub use garden::{Chimera, ChimeraId, ChimeraKind, Garden, Recruitment};
 mod wish;
 pub use wish::WishProgress;
 mod imbibitor;
@@ -48,6 +51,7 @@ pub struct TraitThresholdChange {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
+    garden: Option<Box<Garden>>,
     wish: Option<Box<wish::Wish>>,
     imbibitor: Option<imbibitor::Choice>,
     targets: Vec<targets::Selection>,
@@ -61,13 +65,14 @@ impl Traits {
         self.counts[id.index()]
     }
 
-    pub(crate) fn new(size: usize) -> Self {
+    pub(crate) fn new(catalog: &CharacterCatalog) -> Self {
         Self {
+            garden: catalog.garden.as_ref().map(Garden::new),
             wish: None,
             imbibitor: None,
             targets: Vec::new(),
             changes: Vec::new(),
-            counts: vec![TraitStatus::default(); size].into(),
+            counts: vec![TraitStatus::default(); catalog.trait_count()].into(),
             extra: HashMap::new(),
         }
     }
@@ -146,6 +151,7 @@ impl RunState {
                 id,
                 true,
             );
+            self.sync_garden();
         }
     }
 
@@ -181,11 +187,21 @@ impl RunState {
             .any(|&unit| self.unit(unit).character == character)
     }
 
+    pub(crate) fn field_unit_promoted(&mut self, unit: UnitId) {
+        self.update_imbibitor(None, Some(unit));
+        self.sync_garden();
+    }
+
     pub(crate) fn field_traits_changed(
         &mut self,
         outgoing: Option<UnitId>,
         incoming: Option<UnitId>,
     ) {
+        self.update_field_traits(outgoing, incoming);
+        self.sync_garden();
+    }
+
+    fn update_field_traits(&mut self, outgoing: Option<UnitId>, incoming: Option<UnitId>) {
         self.update_imbibitor(outgoing, incoming);
         let outgoing = outgoing.map(|unit| self.unit(unit).character);
         let incoming = incoming.map(|unit| self.unit(unit).character);

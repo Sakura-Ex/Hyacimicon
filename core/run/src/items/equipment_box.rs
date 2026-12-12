@@ -31,28 +31,11 @@ impl EquipmentBox {
     }
 }
 
-fn draw_offers(pool: &[u32], mut below: impl FnMut(usize) -> usize) -> Option<[u32; 4]> {
-    let mut offers = [0; 4];
-    if pool.len() < offers.len() {
+fn draw_offers(pool: &[u32], below: impl FnMut(usize) -> usize) -> Option<[u32; 4]> {
+    if pool.len() < 4 {
         return None;
     }
-    let mut used = [0; 4];
-    for (i, offer) in offers.iter_mut().enumerate() {
-        let remaining = pool.len() - i;
-        let mut index = if remaining == 1 { 0 } else { below(remaining) };
-        debug_assert!(index < remaining);
-        // 将剩余候选中的下标映射回原表，跳过之前抽中的位置。
-        for &skip in &used[..i] {
-            if index < skip {
-                break;
-            }
-            index += 1;
-        }
-        *offer = pool[index];
-        used[i] = index;
-        used[..=i].sort_unstable();
-    }
-    Some(offers)
+    Some(crate::sampling::distinct_indices(pool.len(), below).map(|i| pool[i]))
 }
 
 impl RunState {

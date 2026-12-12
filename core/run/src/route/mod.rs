@@ -537,6 +537,7 @@ impl RouteProgress {
                 [crate::CrystalReward::Coins(2)],
             );
         }
+        run.enter_garden_node();
         run.auto_refresh_shop(below);
     }
 }

@@ -32,6 +32,7 @@ pub struct CharacterDefinition {
 
 #[derive(Debug)]
 pub struct CharacterCatalog {
+    pub(crate) garden: Option<std::sync::Arc<crate::traits::GardenDefinition>>,
     definitions: Vec<CharacterDefinition>,
     offsets: [usize; 6],
     traits: Vec<TraitDefinition>,
@@ -59,6 +60,7 @@ impl CharacterCatalog {
             "too many characters"
         );
         Self {
+            garden: None,
             traits: Vec::new(),
             target_rules: Vec::new(),
             definitions,
