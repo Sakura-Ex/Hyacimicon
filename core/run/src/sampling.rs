@@ -23,3 +23,13 @@ pub(crate) fn distinct_indices<const N: usize>(
     }
     offers
 }
+
+pub(crate) fn weighted_index<T: Copy + Into<usize>>(weights: &[T], mut roll: usize) -> usize {
+    for (i, &weight) in weights.iter().enumerate() {
+        if roll < weight.into() {
+            return i;
+        }
+        roll -= weight.into();
+    }
+    unreachable!("draw must be below the weight total")
+}

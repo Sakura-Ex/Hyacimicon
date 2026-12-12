@@ -27,6 +27,10 @@ pub(super) struct Reforge {
 }
 
 impl Items {
+    pub(crate) fn aha_definitions(&self, kind: EquipmentKind) -> &[u32] {
+        self.catalog.reforge_pool.definitions(kind)
+    }
+
     fn aha_furnace_index(&self, id: ConsumableId) -> Option<usize> {
         self.consumables
             .iter()
@@ -95,7 +99,7 @@ impl Items {
         &mut self,
         mut below: impl FnMut(usize) -> usize,
     ) -> Option<[AhaEquipment; 3]> {
-        let pool = self.catalog.reforge_pool.definitions(EquipmentKind::Basic);
+        let pool = self.aha_definitions(EquipmentKind::Basic);
         if pool.is_empty() {
             return None;
         }

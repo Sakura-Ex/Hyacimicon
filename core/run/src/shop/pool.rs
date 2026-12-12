@@ -112,7 +112,7 @@ impl CardPool {
         odds: &[u8; 5],
         mut below: impl FnMut(usize) -> usize,
     ) -> Option<CharacterId> {
-        let weights = std::array::from_fn(|tier| {
+        let weights: [u8; 5] = std::array::from_fn(|tier| {
             if self.totals[tier] == 0 {
                 0
             } else {
@@ -123,7 +123,7 @@ impl CardPool {
         if total == 0 {
             return None;
         }
-        let tier = weighted_index(&weights, below(total));
+        let tier = crate::sampling::weighted_index(&weights, below(total));
         let mut roll = below(self.totals[tier]);
         for index in self.catalog.tier_range(tier) {
             let copies = &mut self.stock[index];
@@ -137,16 +137,6 @@ impl CardPool {
         }
         unreachable!("draw must be below the tier total")
     }
-}
-
-pub(crate) fn weighted_index(weights: &[u8; 5], mut roll: usize) -> usize {
-    for (i, &weight) in weights.iter().enumerate() {
-        if roll < usize::from(weight) {
-            return i;
-        }
-        roll -= usize::from(weight);
-    }
-    unreachable!("draw must be below the weight total")
 }
 
 #[cfg(test)]

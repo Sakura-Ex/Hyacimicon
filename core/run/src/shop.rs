@@ -1,3 +1,5 @@
+mod aha;
+pub use aha::{AhaProduct, AhaShopWeights, ShopOffer};
 mod pool;
 use crate::{CharacterId, Position, RunState, Unit, UnitId};
 pub use pool::CardPool;
@@ -42,6 +44,8 @@ pub(crate) struct Shop {
     level: u8,
     experience: u32,
     offers: Box<[Option<CharacterId>]>,
+    aha_offer: Option<AhaProduct>,
+    aha_weights: [AhaShopWeights; 2],
     locked: bool,
 }
 
@@ -51,6 +55,8 @@ impl Shop {
             level: 1,
             experience: 0,
             locked: false,
+            aha_offer: None,
+            aha_weights: [AhaShopWeights::default(); 2],
             offers: vec![None; size].into(),
         }
     }
@@ -268,7 +274,7 @@ impl RunState {
     /// 根据 0..100 的均匀抽样返回费用 1..=5，可独立用于仅模拟费用的场景。
     pub fn roll_shop_cost(&self, roll: u8) -> u8 {
         debug_assert!(roll < 100);
-        pool::weighted_index(self.shop_cost_odds(), usize::from(roll)) as u8 + 1
+        crate::sampling::weighted_index(self.shop_cost_odds(), usize::from(roll)) as u8 + 1
     }
 
     pub fn shop_locked(&self) -> bool {
@@ -316,21 +322,35 @@ impl RunState {
     /// 先退回所有未购买的货位，再从本局牌库发牌。
     pub fn refresh_shop(&mut self, mut below: impl FnMut(usize) -> usize) {
         let odds = *self.shop_cost_odds();
+        let stars = self.aha_stars();
         let pool = self.pool.as_mut().expect("refresh requires a card pool");
         for id in self.shop.offers.iter().flatten() {
             pool.return_copies(*id, 1);
         }
-        for offer in &mut self.shop.offers {
+        self.shop.aha_offer = None;
+        for (index, offer) in self.shop.offers.iter_mut().enumerate() {
+            if index == aha::AHA_SLOT && stars >= 2 {
+                let weights = self.shop.aha_weights[usize::from(stars >= 3)];
+                self.shop.aha_offer = weights.draw(&self.items, &mut below);
+                if self.shop.aha_offer.is_some() {
+                    *offer = None;
+                    continue;
+                }
+            }
             *offer = pool.deal(&odds, &mut below);
         }
         self.shop.locked = false;
     }
 
+    /// 角色货架视图，阿哈商品在此处为 None。完整货位用 shop_offer 读取。
     pub fn offers(&self) -> &[Option<CharacterId>] {
         &self.shop.offers
     }
     pub fn set_offer(&mut self, index: usize, offer: Option<CharacterId>) {
         let old = self.shop.offers[index];
+        if index == aha::AHA_SLOT {
+            self.shop.aha_offer = None;
+        }
         if old == offer {
             return;
         }
