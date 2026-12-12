@@ -126,7 +126,10 @@ impl RunState {
 
     /// 设置额外人口和已开放的后台格数。缩容时先移走超额角色。
     pub fn set_team_capacity(&mut self, extra_population: u8, back_slots: usize) -> bool {
-        if back_slots > 9 || back_slots < self.field().len().saturating_sub(4).min(6) {
+        if (self.field().len() < 4 && back_slots != 0)
+            || back_slots > 9
+            || back_slots < self.field().len().saturating_sub(4).min(6)
+        {
             return false;
         }
         let slots = self.front().len() + back_slots;
@@ -269,6 +272,15 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::{Layout, Unit};
+
+    #[test]
+    fn short_front_row_cannot_grow_by_requesting_back_slots() {
+        let mut run = crate::tests::state();
+        assert!(!run.set_team_capacity(0, 1));
+        assert_eq!(run.front().len(), 1);
+        assert!(run.back().is_empty());
+        assert!(run.set_team_capacity(0, 0));
+    }
 
     #[test]
     fn standard_back_row_can_expand_without_preallocating_extra_slots() {
