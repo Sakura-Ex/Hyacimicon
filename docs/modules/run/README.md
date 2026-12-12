@@ -173,6 +173,17 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 依据为 4.7 S2 数据仓库 `data/encyclopedia/trait_details.json` 的 `traits-004` 及玩家确认的实现方案。三选一、三星上限、十档发放方式与能量消耗、跨档和重新激活行为按当前方案模拟，仍待实测。具体奇美拉名录与战斗效果后续接入。
 
+#### 奇美拉投影仪与奇巧零食
+
+按 4.7 S2 数据仓库快照 `270e1d4` 的 `data/encyclopedia/items.json`，两件道具都用于已经入住的角色专属奇美拉。用 `CrystalReward::Item` 发放，调用 `use_garden_item(item_id, target)` 时从 `consumables()` 选道具，从 `Garden::residents()` 按种类和星级选目标。成功后消耗选中的一件道具，立即按招聘规则合成，保留当前招聘选项和次数。
+
+| 道具 | 效果 |
+| --- | --- |
+| 奇美拉投影仪 `ChimeraProjector`（`items-152`） | 保留原目标，新增同种一星。已有一星和二星时，再复制一只会连升到三星。 |
+| 奇巧零食 `ChimeraSnack`（`items-153`） | 目标直接升一星。已有一星和二星时，给一星使用后，两只二星合成三星。 |
+
+暂按花园失效时暂停使用、三星可复制且无法继续吃零食处理，这些边界待实测。使用失败时保留道具和花园状态。
+
 ### 幻月游戏·愿力
 
 按[愿力等级与奖励](../../game-data/match.md#愿力等级与奖励)和 2026-12-12 玩家批注，调用 `enable_wish` 绑定本局羁绊并提供二级至满级的十份矿内奖励。门槛必须为 3、5、7、9，配置不匹配时返回 `false`，可重新绑定。战斗结束按 3、5、7、9 档分别加 3、10、20、60 点，胜利且实际进度达到 100% 时翻倍。奖励战通过 `MatchSession::finish_battle` 传入胜负和实际进度，便捷接口 `finish_reward_battle` 默认胜利并接收实际进度，原 `finish_reward_node` 对应打满领取。补给、茶歇和未激活时保留进度。跨级按顺序发矿，余量带入下一级，满级停止累计。调用 `wish_progress()` 查看等级和进度。

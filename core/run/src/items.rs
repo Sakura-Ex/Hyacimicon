@@ -24,6 +24,8 @@ pub enum Consumable {
     PerfectProjector,
     Furnace,
     PrivilegeCard,
+    ChimeraProjector,
+    ChimeraSnack,
     Other(u32),
 }
 
@@ -116,6 +118,23 @@ impl RunState {
     /// 按领取顺序读取独立道具实例。普通扳手的叠数由 removal_wrench_uses 提供。
     pub fn consumables(&self) -> &[ConsumableInstance] {
         &self.items.consumables
+    }
+
+    /// 在花园中选中指定种类和星级的奇美拉，成功后消耗这件道具。
+    pub fn use_garden_item(&mut self, item: ConsumableId, target: crate::Chimera) -> bool {
+        let Some(index) = self
+            .items
+            .consumables
+            .iter()
+            .position(|entry| entry.id == item)
+        else {
+            return false;
+        };
+        if !self.apply_garden_item(self.items.consumables[index].kind, target) {
+            return false;
+        }
+        self.items.consumables.remove(index);
+        true
     }
 
     pub(crate) fn grant_consumable(&mut self, item: Consumable) {

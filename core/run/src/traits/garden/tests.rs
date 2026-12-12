@@ -177,3 +177,100 @@ fn opening_counts_once_and_supply_investment_and_retries_grant_no_energy() {
     assert_eq!(game.route().current().id, "1-5");
     assert_eq!(game.run().garden().unwrap().pending(), 2);
 }
+
+fn give_items<const N: usize>(
+    run: &mut RunState,
+    items: [Consumable; N],
+) -> [crate::ConsumableId; N] {
+    let crystal = run.add_crystal(
+        crate::CrystalQuality::Blue,
+        items.map(crate::CrystalReward::Item),
+    );
+    run.open_crystal(crystal).unwrap();
+    std::array::from_fn(|i| run.consumables()[i].id)
+}
+
+fn recruit_first(run: &mut RunState) -> Chimera {
+    let id = run.open_recruitment(|_| 0).unwrap().choices[0];
+    assert!(run.recruit_chimera(id));
+    Chimera { id, stars: 1 }
+}
+
+#[test]
+fn projector_copies_one_star_and_chains_promotions() {
+    let (mut run, _) = fielded(5);
+    let one = recruit_first(&mut run);
+    recruit_first(&mut run);
+    let two = Chimera { stars: 2, ..one };
+    let three = Chimera { stars: 3, ..one };
+    let [first, second, third] = give_items(&mut run, [Consumable::ChimeraProjector; 3]);
+    assert!(run.use_garden_item(second, two));
+    assert_eq!(run.garden().unwrap().residents(), &[two, one]);
+    assert!(!run.use_garden_item(second, two));
+    assert!(run.use_garden_item(first, two));
+    assert_eq!(run.garden().unwrap().residents(), &[three]);
+    assert!(run.use_garden_item(third, three));
+    assert_eq!(run.garden().unwrap().residents(), &[three, one]);
+    assert!(run.consumables().is_empty());
+}
+
+#[test]
+fn snack_promotes_selected_star_then_merges_with_matching_resident() {
+    let (mut run, _) = fielded(7);
+    let one = recruit_first(&mut run);
+    let [upgrade, merge, spare] = give_items(&mut run, [Consumable::ChimeraSnack; 3]);
+    assert!(run.use_garden_item(upgrade, one));
+    let two = Chimera { stars: 2, ..one };
+    assert_eq!(run.garden().unwrap().residents(), &[two]);
+    recruit_first(&mut run);
+    let offer = run.open_recruitment(|_| 0);
+    assert!(run.use_garden_item(merge, one));
+    let three = Chimera { stars: 3, ..one };
+    assert!(!run.use_garden_item(spare, three));
+    assert!(!run.use_garden_item(spare, one));
+    let garden = run.garden().unwrap();
+    assert_eq!(garden.residents(), &[three]);
+    assert_eq!(garden.pending(), 1);
+    assert_eq!(garden.offer(), offer);
+    assert_eq!(run.consumables().len(), 1);
+    assert_eq!(run.consumables()[0].id, spare);
+}
+
+#[test]
+fn ordinary_absent_and_inactive_targets_preserve_bag_and_garden() {
+    let (mut run, _) = fielded(5);
+    let exclusive = recruit_first(&mut run);
+    let id = run.open_recruitment(|_| 0).unwrap().choices[1];
+    assert!(run.recruit_chimera(id));
+    let ordinary = Chimera { id, stars: 1 };
+    let [projector, snack, wrench] = give_items(
+        &mut run,
+        [
+            Consumable::ChimeraProjector,
+            Consumable::ChimeraSnack,
+            Consumable::PrecisionWrench,
+        ],
+    );
+    let before = run.consumables().to_vec();
+    assert!(!run.use_garden_item(wrench, exclusive));
+    for item in [projector, snack] {
+        assert!(!run.use_garden_item(item, ordinary));
+        assert!(!run.use_garden_item(
+            item,
+            Chimera {
+                id: ChimeraId(2),
+                stars: 1
+            }
+        ));
+    }
+    for i in 2..5 {
+        run.swap_positions(Field(i), Bench(i)).unwrap();
+    }
+    assert!(!run.use_garden_item(projector, exclusive));
+    assert!(!run.use_garden_item(snack, exclusive));
+    assert_eq!(run.consumables(), before);
+    assert_eq!(run.garden().unwrap().residents(), &[exclusive, ordinary]);
+    run.swap_positions(Bench(2), Field(2)).unwrap();
+    assert!(run.use_garden_item(snack, exclusive));
+    assert_eq!(run.consumables(), &[before[0], before[2]]);
+}

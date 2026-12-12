@@ -1,6 +1,7 @@
-use crate::{CharacterCatalog, RunState, TraitId};
+use crate::{CharacterCatalog, Consumable, RunState, TraitId};
 use std::sync::Arc;
 
+const MAX_STARS: u8 = 3;
 const TIERS: [usize; 4] = [3, 5, 7, 10];
 
 /// 按基础池、扩展池的传入顺序编号。
@@ -74,10 +75,9 @@ impl Garden {
         self.offer
     }
 
-    fn grant(&mut self, id: ChimeraId) {
-        let mut stars = 1;
+    fn grant(&mut self, id: ChimeraId, mut stars: u8) {
         if self.definition.kinds[id.index()] == ChimeraKind::Exclusive {
-            while stars < 3 {
+            while stars < MAX_STARS {
                 let Some(i) = self
                     .residents
                     .iter()
@@ -145,7 +145,7 @@ impl RunState {
         garden.unlocked = reached;
         if tier == 10 {
             for i in 0..garden.definition.kinds.len() {
-                garden.grant(ChimeraId(i));
+                garden.grant(ChimeraId(i), 1);
             }
         }
     }
@@ -154,6 +154,31 @@ impl RunState {
         let garden = self.traits.garden.as_deref_mut()?;
         let tier = self.traits.counts[garden.definition.trait_id.index()].active_threshold;
         (tier > 0).then_some((garden, tier))
+    }
+
+    pub(crate) fn apply_garden_item(&mut self, item: Consumable, target: Chimera) -> bool {
+        let Some((garden, _)) = self.active_garden() else {
+            return false;
+        };
+        let Some(index) = garden
+            .residents
+            .iter()
+            .position(|&resident| resident == target)
+        else {
+            return false;
+        };
+        if garden.definition.kinds[target.id.index()] != ChimeraKind::Exclusive {
+            return false;
+        }
+        match item {
+            Consumable::ChimeraProjector => garden.grant(target.id, 1),
+            Consumable::ChimeraSnack if target.stars < MAX_STARS => {
+                garden.residents.swap_remove(index);
+                garden.grant(target.id, target.stars + 1);
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub(crate) fn enter_garden_node(&mut self) {
@@ -212,7 +237,7 @@ impl RunState {
         {
             return false;
         }
-        garden.grant(id);
+        garden.grant(id, 1);
         garden.offer = None;
         garden.pending -= 1;
         true
