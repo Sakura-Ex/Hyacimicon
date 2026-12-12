@@ -125,6 +125,10 @@ pub enum NodeOutcome {
     RewardClaimed {
         opening_coins: u32,
     },
+    RewardBattle {
+        opening_coins: u32,
+        progress_percent: f64,
+    },
     TeaBreakClaimed,
 }
 
@@ -236,7 +240,11 @@ impl RouteProgress {
         self.require_settlement_stage()
             .map_err(FinishNodeError::WrongStage)?;
         let node = self.current();
-        if matches!(outcome, NodeOutcome::RewardClaimed { .. }) && run.has_overflow_occupants() {
+        if matches!(
+            outcome,
+            NodeOutcome::RewardClaimed { .. } | NodeOutcome::RewardBattle { .. }
+        ) && run.has_overflow_occupants()
+        {
             return Err(FinishNodeError::OverflowOccupied);
         }
         let (event, opening_coins) = match (node.kind, outcome) {
@@ -254,7 +262,19 @@ impl RouteProgress {
                 run.settle_combat_health(loss);
                 (CompletedNode::Battle(result), self.battle_opening_coins)
             }
-            (NodeKind::Reward, NodeOutcome::RewardClaimed { opening_coins }) => {
+            (
+                NodeKind::Reward,
+                NodeOutcome::RewardBattle {
+                    progress_percent, ..
+                },
+            ) if !(0.0..=100.0).contains(&progress_percent) => {
+                return Err(FinishNodeError::InvalidProgress);
+            }
+            (
+                NodeKind::Reward,
+                NodeOutcome::RewardClaimed { opening_coins }
+                | NodeOutcome::RewardBattle { opening_coins, .. },
+            ) => {
                 run.settle_combat_health(0);
                 (CompletedNode::Reward(node), opening_coins)
             }
@@ -268,6 +288,17 @@ impl RouteProgress {
         let settlement = run.settle_node(event, opening_coins);
         for drop in drops.drain(..) {
             run.add_crystal(drop.quality, drop.contents);
+        }
+        match outcome {
+            NodeOutcome::Combat {
+                result,
+                progress_percent,
+            } => run.settle_wish(result == NodeResult::Win && progress_percent == 100.0),
+            NodeOutcome::RewardBattle {
+                progress_percent, ..
+            } => run.settle_wish(progress_percent == 100.0),
+            NodeOutcome::RewardClaimed { .. } => run.settle_wish(true),
+            NodeOutcome::TeaBreakClaimed => {}
         }
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
@@ -301,7 +332,26 @@ impl RouteProgress {
         )
     }
 
-    /// 结算常规奖励关。成功后按顺序移走本关掉落，保留输入列表的容量。
+    pub fn finish_reward_battle(
+        &mut self,
+        run: &mut RunState,
+        opening_coins: u32,
+        progress_percent: f64,
+        drops: &mut Vec<crate::CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        self.finish_with_drops(
+            run,
+            NodeOutcome::RewardBattle {
+                opening_coins,
+                progress_percent,
+            },
+            drops,
+            below,
+        )
+    }
+
+    /// 结算已打满的常规奖励关。成功后按顺序移走本关掉落，保留输入列表的容量。
     pub fn finish_reward_node(
         &mut self,
         run: &mut RunState,

@@ -13,9 +13,11 @@
 //! ```
 
 mod traits;
+mod wish;
 pub use traits::{
     TargetRule, TraitDefinition, TraitId, TraitKind, TraitStatus, TraitThresholdChange,
 };
+pub use wish::WishProgress;
 mod character;
 pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
 use std::sync::Arc;
@@ -66,6 +68,7 @@ pub struct RunState {
     long_campaign: bool,
     insurance_available: bool,
     investment_loss_multiplier: u8,
+    wish: Option<Box<wish::Wish>>,
     traits: traits::Traits,
     units: unit::Units,
     shop: shop::Shop,
@@ -77,6 +80,7 @@ pub struct RunState {
 impl RunState {
     pub fn empty(layout: Layout, catalog: Arc<CharacterCatalog>) -> Self {
         Self {
+            wish: None,
             traits: traits::Traits::new(catalog.trait_count()),
             catalog,
             pool: None,

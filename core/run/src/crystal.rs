@@ -44,6 +44,23 @@ pub(crate) struct Crystals {
     pending: Vec<Crystal>,
 }
 
+impl Crystals {
+    pub(crate) fn grant(
+        &mut self,
+        quality: CrystalQuality,
+        contents: Box<[CrystalReward]>,
+    ) -> CrystalId {
+        self.last_id = self.last_id.checked_add(1).expect("crystal IDs exhausted");
+        let id = CrystalId(self.last_id);
+        self.pending.push(Crystal {
+            id,
+            quality,
+            contents,
+        });
+        id
+    }
+}
+
 impl RunState {
     /// 保存一枚已提供内容的晶矿，奖励在成功开启时入账。
     pub fn add_crystal(
@@ -51,18 +68,7 @@ impl RunState {
         quality: CrystalQuality,
         contents: impl Into<Box<[CrystalReward]>>,
     ) -> CrystalId {
-        let crystals = &mut self.crystals;
-        crystals.last_id = crystals
-            .last_id
-            .checked_add(1)
-            .expect("crystal IDs exhausted");
-        let id = CrystalId(crystals.last_id);
-        crystals.pending.push(Crystal {
-            id,
-            quality,
-            contents: contents.into(),
-        });
-        id
+        self.crystals.grant(quality, contents.into())
     }
 
     /// 按获得顺序列出尚未开启的晶矿。

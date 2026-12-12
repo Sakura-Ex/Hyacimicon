@@ -52,6 +52,10 @@ pub(crate) struct Traits {
 }
 
 impl Traits {
+    pub(crate) fn status(&self, id: TraitId) -> TraitStatus {
+        self.counts[id.index()]
+    }
+
     pub(crate) fn new(size: usize) -> Self {
         Self {
             targets: Vec::new(),
@@ -109,7 +113,7 @@ impl RunState {
     }
 
     pub fn trait_status(&self, id: TraitId) -> TraitStatus {
-        self.traits.counts[id.index()]
+        self.traits.status(id)
     }
 
     pub fn extra_traits(&self, character: CharacterId) -> &[TraitId] {
