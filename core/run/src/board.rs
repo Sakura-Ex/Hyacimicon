@@ -38,6 +38,7 @@ impl BenchOccupant {
 pub(crate) struct Board {
     field: Box<[Option<UnitId>]>,
     available_slots: usize,
+    initial_back: u8,
     extra_population: u8,
     bench: Box<[Option<BenchOccupant>]>,
     overflow: Vec<Option<BenchOccupant>>,
@@ -48,6 +49,7 @@ impl Board {
         Self {
             overflow: Vec::new(),
             available_slots: field.min(10),
+            initial_back: field.saturating_sub(4).min(6) as u8,
             extra_population: 0,
             field: vec![None; field].into(),
             bench: vec![None; bench].into(),
@@ -118,6 +120,11 @@ impl RunState {
         &self.field()[self.front().len()..self.board.available_slots]
     }
 
+    pub(crate) fn fits_shop_level(&self, level: u8) -> bool {
+        self.field().iter().flatten().count()
+            <= usize::from(level) + usize::from(self.board.extra_population)
+    }
+
     pub fn population_limit(&self) -> usize {
         self.board
             .available_slots
@@ -128,7 +135,7 @@ impl RunState {
     pub fn set_team_capacity(&mut self, extra_population: u8, back_slots: usize) -> bool {
         if (self.field().len() < 4 && back_slots != 0)
             || back_slots > 9
-            || back_slots < self.field().len().saturating_sub(4).min(6)
+            || back_slots < usize::from(self.board.initial_back)
         {
             return false;
         }
@@ -274,6 +281,33 @@ mod tests {
     use crate::{Layout, Unit};
 
     #[test]
+    fn capacity_and_shop_changes_preserve_the_layout_and_roster() {
+        let mut run = RunState::empty(
+            Layout {
+                field: 4,
+                bench: 1,
+                offers: 0,
+            },
+            crate::tests::fixtures(),
+        );
+        assert!(run.set_team_capacity(0, 9));
+        assert!(run.set_team_capacity(0, 0));
+        assert!(run.back().is_empty());
+        assert!(run.set_shop_progress(3, 2));
+        for i in 0..2 {
+            let id = run.insert_unit(Unit {
+                character: crate::tests::character(i),
+                stars: 1,
+            });
+            run.set_position(Position::Field(i), Some(id)).unwrap();
+        }
+        assert!(!run.set_shop_progress(1, 0));
+        assert_eq!((run.shop_level(), run.shop_experience()), (3, 2));
+        assert!(run.set_team_capacity(1, 0));
+        assert!(run.set_shop_progress(1, 0));
+    }
+
+    #[test]
     fn short_front_row_cannot_grow_by_requesting_back_slots() {
         let mut run = crate::tests::state();
         assert!(!run.set_team_capacity(0, 1));
@@ -298,6 +332,8 @@ mod tests {
         assert_eq!(run.back().len(), 9);
         assert_eq!(run.front()[0], front);
         assert!(!run.set_team_capacity(0, 10));
+        assert!(!run.set_team_capacity(0, 5));
+        assert!(run.set_team_capacity(0, 6));
         assert_eq!(
             run.swap_positions(Position::Field(0), Position::Overflow(0)),
             Err(PositionError::InvalidSlot)

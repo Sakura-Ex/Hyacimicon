@@ -71,7 +71,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | 模块 | 状态与接口 |
 | --- | --- |
 | `unit` | `insert_unit` 分配本局稳定的实例 ID，`unit` 访问单个角色，`units` 遍历存活实例及 ID，`unit_slots` 读取含空槽的切片。清空站位并收回装备后可调用 `remove_unit`，离场角色留下空槽。 |
-| `shop` | `set_shop_progress` 写入等级和经验，`set_offer` 写入单个货位，`offers` 顺序读取货架。 |
+| `shop` | `set_shop_progress` 成功返回 `true`，等级越界或降级导致超人口时保留原等级与经验并返回 `false`。购买越界或空货位返回 `EmptyOffer`，`set_offer` 写入单个货位，`offers` 顺序读取货架。 |
 | `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。前后台合计，每个角色定义 ID 最多上阵一个实例。跨区放置或交换会在写入前检查，冲突返回 `Err(PositionError::CharacterAlreadyFielded)`。备战席和溢出格可保留同名实例，同名角色可直接换下场上的实例。 |
 | `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。 |
 
@@ -129,7 +129,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ### 上阵与赋能
 
-2026-12-12 玩家确认，标准布局前台四格、后台初始六格，后台最多九格。前台不足四格的自定义布局无法开放后台。标准十格布局可按需扩展至十三格，调用 `front()` 和 `back()` 读取已开放格位，`set_team_capacity` 设置额外人口和开放的后台格数。总人口按商店等级加额外人口计算，前后台自由分配。满人口允许换人，同名角色高低星可双向交换。普通战斗、遭遇和首领战开始时前台至少一人。角色定义表通过 `set_skill_ids` 登记技能编号，赋能由战斗系统处理。
+2026-12-12 玩家确认，标准布局前台四格、后台初始六格，后台最多九格。前台不足四格的自定义布局无法开放后台。后台缩容下限取决于初始开放格数，标准十格布局可按需扩展至十三格，调用 `front()` 和 `back()` 读取已开放格位，`set_team_capacity` 设置额外人口和开放的后台格数。总人口按商店等级加额外人口计算，前后台自由分配。满人口允许换人，同名角色高低星可双向交换。普通战斗、遭遇和首领战开始时前台至少一人。角色定义表通过 `set_skill_ids` 登记技能编号，赋能由战斗系统处理。
 
 ### 羁绊
 

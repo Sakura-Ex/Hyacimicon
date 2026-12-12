@@ -58,7 +58,13 @@ impl RunState {
     /// 购买指定货位的一星角色。按角色定义的基础费用成交。
     /// field 按前台从左到右、后台从左到右排列。
     pub fn buy_shop_offer(&mut self, index: usize) -> Result<UnitId, PurchaseError> {
-        let character = self.shop.offers[index].ok_or(PurchaseError::EmptyOffer)?;
+        let character = self
+            .shop
+            .offers
+            .get(index)
+            .copied()
+            .flatten()
+            .ok_or(PurchaseError::EmptyOffer)?;
         let definition = self.catalog.get(character);
         let price = u32::from(definition.base_cost);
         let max_stars = definition.max_stars;
@@ -199,10 +205,13 @@ impl RunState {
     pub fn shop_experience(&self) -> u32 {
         self.shop.experience
     }
-    pub fn set_shop_progress(&mut self, level: u8, experience: u32) {
-        assert!((1..=11).contains(&level), "shop level must be in 1..=11");
+    pub fn set_shop_progress(&mut self, level: u8, experience: u32) -> bool {
+        if !(1..=11).contains(&level) || (level < self.shop.level && !self.fits_shop_level(level)) {
+            return false;
+        }
         self.shop.level = level;
         self.shop.experience = experience;
+        true
     }
     /// 增加经验并返回结算后的（等级，当前级经验）。
     pub fn add_shop_xp(&mut self, amount: u32) -> (u8, u32) {
@@ -599,6 +608,10 @@ mod tests {
         run.set_offer(1, Some(card));
         run.set_coins(1);
 
+        assert_eq!(
+            run.buy_shop_offer(run.offers().len()),
+            Err(PurchaseError::EmptyOffer)
+        );
         assert_eq!(run.buy_shop_offer(1), Err(PurchaseError::InsufficientCoins));
         assert_eq!(run.coins(), 1);
         assert_eq!(run.offers(), &[Some(held.character), Some(card), None]);
