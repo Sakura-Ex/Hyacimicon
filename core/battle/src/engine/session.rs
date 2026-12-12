@@ -141,6 +141,7 @@ impl<'input> BattleSession<'input> {
         state.spawn_opening_summons()?;
         state.spawn_starskiff()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
+        state.dispatch(BattleEvent::CycleStart, None, None)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
         state.queue_opening_battle_event()?;
         Ok(Self {
@@ -166,7 +167,7 @@ impl<'input> BattleSession<'input> {
         // 已放弃插入且仅剩到期回合收尾时，先完成TurnEnd/CycleEnd。
         // 其他恢复点仍在推进时间或执行新Action前观察暂停期间的取消。
         let finishing_turn = matches!(self.phase, Phase::AfterInsert)
-            && self.state.timeline.remaining == 0.0
+            && self.state.cycle_av() == 0.0
             && self.state.turn.is_some()
             && self.state.pending.is_empty();
         if !finishing_turn
@@ -550,7 +551,7 @@ impl<'input> BattleSession<'input> {
                 }
                 // 负责人确认（2026-11-17）：清场/全灭与倒计时回合结束是独立
                 // 结算触发。额度归零时，已进入的单位Turn先完成收尾。
-                if self.state.timeline.remaining == 0.0 {
+                if self.state.cycle_av() == 0.0 {
                     if let Some(actor) = self.state.turn {
                         // 完整Action后的补位先于TurnEnd，也先于新入场单位的插入检查。
                         self.state.refill_queue()?;
@@ -574,23 +575,24 @@ impl<'input> BattleSession<'input> {
                     && (self.state.turn.is_some()
                         || !self.state.pending.is_empty()
                         || self.state.active_axes().any(|(_, u)| u.remaining == 0.0));
-                if self.state.timeline.remaining == 0.0 && !zero_time_due {
+                if self.state.cycle_av() == 0.0 && !zero_time_due {
                     trace!(
                         self.state,
                         "cycle_end",
-                        0,
+                        TraceAxis(COUNTDOWN),
                         None,
                         None,
                         Some((self.state.timeline.cycle + 1) as f64),
                         None,
                     );
                     self.state.dispatch(BattleEvent::CycleEnd, None, None)?;
-                    if !self.state.death_rattles.is_empty()
-                        && (self.drain_death_rattles(cancel)? || self.settle_elimination())
-                    {
+                    if self.drain_death_rattles(cancel)? || self.settle_elimination() {
                         return Ok(());
                     }
-                    if !self.state.timeline.next_cycle()? {
+                    if self.state.timeline.next_cycle()? {
+                        self.state.axes[COUNTDOWN].remaining = self.state.timeline.budget();
+                        self.state.dispatch(BattleEvent::CycleStart, None, None)?;
+                    } else {
                         self.state.exhausted = true;
                     }
                     continue;
@@ -683,21 +685,8 @@ impl<'input> BattleSession<'input> {
                 self.end_normal_turn(actor)?;
                 continue;
             }
-            let (axis, wait) = scheduler::next_normal(
-                self.state
-                    .active_axes()
-                    .map(|(i, u)| (i, u.remaining, u.speed)),
-            )
-            .ok_or("empty axis")?;
-            let cycle_first = self.state.timeline.remaining < wait
-                || (self.state.timeline.remaining == wait && !input.mechanics.unit_before_cycle);
-            let delta = wait.min(self.state.timeline.remaining);
-            self.state.timeline.advance(delta)?;
-
-            let deadline_ties =
-                input.mechanics.unit_before_cycle && self.state.timeline.remaining == 0.0;
-            self.state.advance_axes(delta, deadline_ties);
-            if cycle_first {
+            let axis = self.state.advance_to_next_axis()?;
+            if axis == COUNTDOWN {
                 continue;
             }
             if matches!(self.state.axes[axis].kind, AxisKind::Starskiff) {

@@ -115,7 +115,7 @@ fn photo_follows_action_end_and_runs_before_refill_extra_turn_and_cycle_end() {
     let photo_end = event("action_end", "reporter", Some("photo"));
     let refill = event("queue_spawn", "replacement", None);
     let extra_turn = event("extra_turn_start", "bystander", None);
-    let cycle_end = event("cycle_end", "hero", None);
+    let cycle_end = event("cycle_end", "$countdown", None);
     assert_eq!(photo.target.as_deref(), Some("hero"));
     assert!(lethal_end.index < photo.index && photo.index < photo_end.index);
     assert!(photo_end.index < refill.index && refill.index < extra_turn.index);

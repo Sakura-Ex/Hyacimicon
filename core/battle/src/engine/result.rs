@@ -31,8 +31,8 @@ impl State<'_> {
         BattleResult {
             queue,
             cycle: self.timeline.cycle + 1,
-            cycle_remaining_av: self.timeline.remaining,
-            remaining_av: self.timeline.remaining_total(),
+            cycle_remaining_av: self.cycle_av(),
+            remaining_av: self.timeline.remaining_total(self.cycle_av()),
             outcome,
             termination,
             elapsed_av: self.timeline.now(),

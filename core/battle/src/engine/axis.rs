@@ -1,11 +1,15 @@
 //! 行动条维护排期。角色和召唤物关联战斗实体，独立事件直接执行。
 use super::*;
 
+/// 第一个轴位始终为倒计时，速度为 1，距离直接使用 AV。
+pub(super) const COUNTDOWN: usize = 0;
+
 #[derive(Clone, Copy)]
 pub(super) enum AxisKind {
     Normal,
     Summon(usize),
     Starskiff,
+    Countdown,
 }
 
 pub(super) struct Axis<'a> {
@@ -68,10 +72,27 @@ impl<'a> State<'a> {
         self.axes
             .iter()
             .enumerate()
+            .skip(1)
             .filter(|(_, axis)| axis.active(&self.units))
     }
 
-    pub(super) fn advance_axes(&mut self, delta: f64, deadline_ties: bool) {
+    pub(super) fn cycle_av(&self) -> f64 {
+        self.axes[COUNTDOWN].remaining
+    }
+    /// 倒计时参加同一轮选取，同刻仅调整它和其他条的先后关系。
+    pub(super) fn advance_to_next_axis(&mut self) -> Result<usize, String> {
+        let unit_first = self.input.mechanics.unit_before_cycle;
+        let mut next = COUNTDOWN;
+        let mut delta = self.cycle_av();
+        for (i, axis) in self.active_axes() {
+            let wait = axis.remaining / axis.speed;
+            if wait < delta || (unit_first && next == COUNTDOWN && wait == delta) {
+                delta = wait;
+                next = i;
+            }
+        }
+        self.timeline.advance(delta)?;
+        let deadline_ties = unit_first && delta == self.cycle_av();
         for axis in &mut self.axes {
             if axis.active(&self.units) {
                 axis.remaining = if deadline_ties && axis.remaining / axis.speed <= delta {
@@ -81,6 +102,7 @@ impl<'a> State<'a> {
                 };
             }
         }
+        Ok(next)
     }
 
     pub(super) fn summon_snapshots(&self) -> Vec<SummonAxisResult> {

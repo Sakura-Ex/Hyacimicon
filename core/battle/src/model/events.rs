@@ -36,6 +36,8 @@ pub enum BattleEvent {
     Death,
     /// The actual recipient of lethal damage died after resolving revival.
     DeathRattle,
+    /// 首轮或后续轮次装载完额度后分派。
+    CycleStart,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }
@@ -50,7 +52,10 @@ impl BattleEvent {
 
     /// Global events have no unit subject and tick every present owner's lifetime.
     pub fn is_global(self) -> bool {
-        matches!(self, Self::BattleStart | Self::WaveStart | Self::CycleEnd)
+        matches!(
+            self,
+            Self::BattleStart | Self::WaveStart | Self::CycleStart | Self::CycleEnd
+        )
     }
 }
 

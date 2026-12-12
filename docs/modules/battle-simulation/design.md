@@ -103,8 +103,8 @@ stateDiagram-v2
 2. **行动等待时间（Action Value, AV）**：
    $$\Delta \text{AV} = \frac{\text{remaining\_distance}}{\text{speed}}$$
 3. **时间步推进**：
-   - 选取所有存活单位中等待时间最小的单位，其等待时间为步长 $\Delta t$。
-   - 所有存活单位的行动距离同步扣减：
+   - 从角色、传统召唤物、星槎和倒计时中选取等待时间最短的行动条，其等待时间为步长 $\Delta t$。
+   - 所有活动条的行动距离同步扣减：
      $$\text{remaining\_distance} \leftarrow \text{remaining\_distance} - \Delta t \times \text{speed}$$
    - 全局已流逝时间累计 $\text{now} \leftarrow \text{now} + \Delta t$。
 4. **变速与拉条规则**：
@@ -112,6 +112,8 @@ stateDiagram-v2
    - **行动提前 / 推条**：`advance` 修改当前距离，普通回合中的执行者除外。`advance_next` 记录下次重置距离时的偏移。
    - **多条行动条**：`advance_axes` 先用 `target` 选角色，再用 `scope` 指定本体 `primary`、该角色的全部传统召唤物 `summons` 或两者 `all`。例如按项目负责人描述的星期日效果，`all` 配合 `fraction: 1.0` 同时拉满本体和召唤物，正在行动的条保持原状。同一时刻到达的条沿用原有顺序。此规则已用合成场景验证，具体游戏版本待标注。
    - 普通回合结束时，引擎分派 `TurnEnd`，再按基础距离和已登记的下次提前量重置该单位的距离。
+
+倒计时使用独立行动条，速度为 1，距离等于本轮剩余 AV。首轮在 `BattleStart` 后派发 `CycleStart`。倒计时到达零时派发 `CycleEnd`，若战斗继续且还有下一轮，装载新额度后再派发 `CycleStart`。换轮不计入动作数。复活罚时直接缩短当前倒计时，超出部分舍弃。观测仍通过 `cycle_remaining_av` 和 `remaining_av` 读取，回放中 `cycle_end` 来源为 `$countdown`。
 
 ### 2.2 插入动作与回合优先级
 

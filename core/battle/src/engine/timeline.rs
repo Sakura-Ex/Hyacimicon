@@ -11,8 +11,6 @@ pub struct Timeline {
     pub now: f64,
     /// 当前倒计时轮次的内部索引，从零开始。
     pub cycle: usize,
-    /// 当前 Cycle 剩余 AV 额度。
-    pub remaining: f64,
     /// 累计实际扣除的当前轮罚时。
     pub penalty: f64,
     /// 各倒计时轮次的初始额度。
@@ -46,7 +44,6 @@ impl Timeline {
         Ok(Self {
             now: 0.0,
             cycle: 0,
-            remaining,
             penalty: 0.0,
             budgets: allowances.to_vec(),
             later_allowances,
@@ -60,27 +57,31 @@ impl Timeline {
     pub fn penalty(&self) -> f64 {
         self.penalty
     }
-    /// 返回当前轮余额与后续轮初始额度之和。
-    pub fn remaining_total(&self) -> f64 {
-        self.remaining + self.later_allowances
+    /// 当前轮的初始额度。
+    pub fn budget(&self) -> f64 {
+        self.budgets[self.cycle]
+    }
+    /// 当前轮余额与后续轮初始额度之和。
+    pub fn remaining_total(&self, current: f64) -> f64 {
+        current + self.later_allowances
     }
     /// 最多扣光当前轮额度，累计并返回实际扣除量。
-    pub fn penalize(&mut self, amount: f64) -> Result<f64, String> {
+    pub fn penalize(&mut self, remaining: &mut f64, amount: f64) -> Result<f64, String> {
         if !amount.is_finite() || amount < 0.0 {
             return Err("revival AV penalty must be finite and non-negative".into());
         }
-        let applied = amount.min(self.remaining);
+        let applied = amount.min(*remaining);
         self.penalty = finite(self.penalty + applied, "cumulative revival AV penalty")?;
-        self.remaining -= applied;
+        *remaining -= applied;
         Ok(applied)
     }
-    /// 推进实际 AV 并扣减当前轮额度。
+    /// 推进实际 AV，行动条统一更新各自的距离。
     pub fn advance(&mut self, delta: f64) -> Result<(), String> {
         if delta < 0.0 {
             return Err("AV advance must be non-negative".into());
         }
         self.now = finite(self.now + delta, "elapsed AV")?;
-        self.remaining = (self.remaining - delta).max(0.0);
+
         Ok(())
     }
     /// 存在下一轮时装载其额度并返回 true。
@@ -96,7 +97,7 @@ impl Timeline {
             checked_cycle_total(remaining, later)?.0
         };
         self.cycle = next;
-        self.remaining = remaining;
+
         self.later_allowances = later_allowances;
         Ok(true)
     }
@@ -107,11 +108,4 @@ fn checked_cycle_total(remaining: f64, later: &[f64]) -> Result<(f64, f64), Stri
     let later_allowances = later.iter().sum::<f64>();
     let total = finite(remaining + later_allowances, "mechanics.cycles total AV")?;
     Ok((later_allowances, total))
-}
-
-/// 按距离除以速度选择最近的单位，同刻按索引稳定排序。
-pub fn next_normal(items: impl Iterator<Item = (usize, f64, f64)>) -> Option<(usize, f64)> {
-    items
-        .map(|(i, d, s)| (i, d / s))
-        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
 }

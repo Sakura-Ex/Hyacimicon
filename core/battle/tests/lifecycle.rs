@@ -415,6 +415,46 @@ fn config_bound_target_is_not_reselected_after_first_hit_kills() {
 }
 
 #[test]
+fn countdown_opens_each_cycle_once_without_spending_an_action() {
+    let mut s = scenario(vec![unit("a", 1.0)], vec![vec![unit("e", 1.0)]]);
+    s.max_av = 60.0;
+    s.mechanics.cycles = vec![10.0, 0.0, 50.0];
+    for (event, amount) in [(BattleEvent::CycleStart, 1.0), (BattleEvent::CycleEnd, 2.0)] {
+        let mut t = hook(
+            "a",
+            event,
+            vec![Effect::Energy {
+                amount,
+                target: Target::SelfUnit,
+            }],
+        );
+        t.uses = 0;
+        s.mechanics.triggers.push(t);
+    }
+    let result = run(s);
+    assert_eq!(result.actions, 0);
+    assert_eq!(result.cycle, 3);
+    close(result.elapsed_av, 60.0);
+    let events: Vec<_> = result
+        .events
+        .iter()
+        .filter(|e| e.kind == "energy")
+        .map(|e| (e.av, e.amount.unwrap()))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            (0.0, 1.0),
+            (10.0, 2.0),
+            (10.0, 1.0),
+            (10.0, 2.0),
+            (10.0, 1.0),
+            (60.0, 2.0)
+        ]
+    );
+}
+
+#[test]
 fn cycle_end_damage_settles_victory_at_the_shared_boundary() {
     let mut s = scenario(vec![unit("a", 1.0)], vec![vec![unit("e", 1.0)]]);
     s.max_av = 30.0;

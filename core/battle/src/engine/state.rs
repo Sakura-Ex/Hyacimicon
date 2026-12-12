@@ -504,7 +504,15 @@ impl<'a> State<'a> {
                 .take(initial_count)
                 .map(|u| CombatUnit::new(u, false, &s.mechanics)),
         );
-        let mut axes = Vec::with_capacity(units.len() + s.mechanics.traditional_summons.len());
+        let mut axes = Vec::with_capacity(
+            1 + units.len()
+                + s.mechanics.traditional_summons.len()
+                + usize::from(s.mechanics.starskiff.is_some()),
+        );
+        axes.push(Axis {
+            remaining: timeline.budget(),
+            ..Axis::independent("$countdown", 1.0, AxisKind::Countdown)
+        });
         for (owner, unit) in units.iter_mut().enumerate() {
             unit.axis = Some(axes.len());
             axes.push(Axis::new(

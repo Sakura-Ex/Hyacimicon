@@ -2,7 +2,7 @@
 use crate::{
     decision::*,
     elements::{DamageElement, Element},
-    engine::timeline::{self as scheduler, Timeline, DISTANCE},
+    engine::timeline::{Timeline, DISTANCE},
     math,
     model::*,
     modifiers::{ModifierBook, Property},
@@ -18,7 +18,7 @@ macro_rules! trace {
 }
 
 mod axis;
-use axis::{Axis, AxisKind, SummonAxis};
+use axis::{Axis, AxisKind, SummonAxis, COUNTDOWN};
 use events::Source;
 #[cfg(feature = "diagnostics")]
 use Source::Axis as TraceAxis;

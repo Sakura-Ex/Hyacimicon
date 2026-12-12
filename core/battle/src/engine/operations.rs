@@ -190,8 +190,8 @@ impl State<'_> {
         let observation = Observation {
             now: self.timeline.now,
             cycle: self.timeline.cycle + 1,
-            cycle_remaining_av: self.timeline.remaining,
-            remaining_av: self.timeline.remaining_total(),
+            cycle_remaining_av: self.cycle_av(),
+            remaining_av: self.timeline.remaining_total(self.cycle_av()),
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],
             axis,
