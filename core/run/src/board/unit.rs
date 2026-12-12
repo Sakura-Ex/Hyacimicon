@@ -15,11 +15,14 @@ impl Unit {
         3u32.pow(u32::from(self.stars - 1))
     }
 
+    pub(crate) fn purchase_price(&self, cost: u8) -> u32 {
+        u32::from(cost) * self.copies()
+    }
+
     /// base_cost 是角色定义中的一星费用。高星的非一费角色整次出售扣一金币。
     pub(crate) fn sale_price(&self, base_cost: u8) -> u32 {
         debug_assert!(base_cost > 0 && self.stars > 0);
-        let copies = self.copies();
-        u32::from(base_cost) * copies - u32::from(base_cost > 1 && self.stars > 1)
+        self.purchase_price(base_cost) - u32::from(base_cost > 1 && self.stars > 1)
     }
 }
 

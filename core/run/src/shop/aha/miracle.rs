@@ -89,6 +89,11 @@ impl RunState {
             }
             310 | 410 => self.split_same_cost(below)?,
             345 | 445 => self.exchange_projectors()?,
+            // 商店变绿！
+            307 | 407 => {
+                self.refresh_two_star_shop(below);
+                return Ok(self.shop.aha_offer);
+            }
             // 商店变蓝！、商店变紫、商店镀金！
             303 | 403 => {
                 self.refresh_shop_at_cost(3, below);

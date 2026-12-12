@@ -48,6 +48,8 @@ pub(crate) struct Shop {
     level: u8,
     experience: u32,
     offers: Box<[Option<CharacterId>]>,
+    // 普通货架为空，出现二星商品时才按货位记录星级。
+    offer_stars: Vec<u8>,
     aha_offer: Option<AhaProduct>,
     aha_weights: [AhaShopWeights; 2],
     locked: bool,
@@ -58,11 +60,25 @@ pub(crate) struct Shop {
 }
 
 impl Shop {
+    fn stars(&self, index: usize) -> u8 {
+        self.offer_stars.get(index).copied().unwrap_or(1)
+    }
+
+    fn offered_unit(&self, index: usize, character: CharacterId) -> Unit {
+        Unit {
+            character,
+            stars: self.stars(index),
+        }
+    }
+
     /// 归还未售角色，调用方随后覆盖所有角色货位。
     fn begin_refresh(&mut self, pool: &mut CardPool) {
-        for &id in self.offers.iter().flatten() {
-            pool.return_copies(id, 1);
+        for (index, &offer) in self.offers.iter().enumerate() {
+            if let Some(id) = offer {
+                pool.return_copies(id, self.offered_unit(index, id).copies());
+            }
         }
+        self.offer_stars.clear();
         self.aha_offer = None;
         self.locked = false;
     }
@@ -76,6 +92,7 @@ impl Shop {
             effects: ShopEffects::default(),
             miracle_ready: false,
             last_lineup: Vec::new(),
+            offer_stars: Vec::new(),
             aha_offer: None,
             aha_weights: [AhaShopWeights::default(); 2],
             offers: vec![None; size].into(),
@@ -84,18 +101,24 @@ impl Shop {
 }
 
 impl RunState {
-    /// 购买指定货位的一星角色。按角色当前费用成交。
-    /// field 按前台从左到右、后台从左到右排列。
+    /// 返回角色商品的定义和星级。空位、阿哈道具和神迹均返回 None。
+    pub fn shop_unit(&self, index: usize) -> Option<Unit> {
+        let character = self.shop.offers.get(index).copied().flatten()?;
+        Some(self.shop.offered_unit(index, character))
+    }
+
+    /// 单个角色货位的价格。满席合成可能还需购买另一个同名同星货位。
+    pub fn shop_unit_price(&self, index: usize) -> Option<u32> {
+        let unit = self.shop_unit(index)?;
+        Some(unit.purchase_price(self.character_cost(unit.character)))
+    }
+
+    /// 购买指定货位的角色，返回合成后存活的实例。
     pub fn buy_shop_offer(&mut self, index: usize) -> Result<UnitId, PurchaseError> {
-        let character = self
-            .shop
-            .offers
-            .get(index)
-            .copied()
-            .flatten()
-            .ok_or(PurchaseError::EmptyOffer)?;
+        let offer = self.shop_unit(index).ok_or(PurchaseError::EmptyOffer)?;
+        let character = offer.character;
         let cost = self.character_cost(character);
-        let (unit, count) = self.purchase_character(index, character, u32::from(cost))?;
+        let (unit, count) = self.purchase_character(index, offer, offer.purchase_price(cost))?;
         if cost == 5 {
             return Ok(self.apply_five_cost_purchase(character, unit, count));
         }
@@ -106,9 +129,10 @@ impl RunState {
     fn purchase_character(
         &mut self,
         index: usize,
-        character: CharacterId,
+        offer: Unit,
         price: u32,
     ) -> Result<(UnitId, u32), PurchaseError> {
+        let Unit { character, stars } = offer;
         let max_stars = self.catalog.get(character).max_stars;
         let mut balance = self
             .coins
@@ -118,30 +142,27 @@ impl RunState {
             self.coins = balance;
             self.shop.offers[index] = None;
             if let Some(pool) = &mut self.pool {
-                pool.return_copies(character, 1);
+                pool.return_copies(character, offer.copies());
             }
             self.absorb_moon_lord();
             return Ok((body, 1));
         }
         let empty = self.bench().iter().position(Option::is_none);
-        let (first, second) = if max_stars == 1 {
+        let (first, second) = if stars >= max_stars {
             (None, None)
         } else {
-            let mut copies = self.positioned_copies(character, 1);
+            let mut copies = self.positioned_copies(character, stars);
             (copies.next(), copies.next())
         };
         if let Some(slot) = empty {
-            let bought = self.insert_reserved_unit(Unit {
-                character,
-                stars: 1,
-            });
+            let bought = self.insert_reserved_unit(offer);
             self.write_position(Position::Bench(slot), Some(bought));
             self.coins = balance;
             self.shop.offers[index] = None;
             let (Some(first), Some(second)) = (first, second) else {
                 return Ok((bought, 1));
             };
-            // 新买的一星进入备战席后，三个位置共同决定保留实例。
+            // 新买的角色进入备战席后，三个位置共同决定保留实例。
             let promoted = self.merge_three([first, second, (Position::Bench(slot), bought)]);
             return Ok((self.finish_promotion(promoted, character), 1));
         }
@@ -156,7 +177,9 @@ impl RunState {
                 .offers()
                 .iter()
                 .enumerate()
-                .find(|(i, offer)| *i != index && **offer == Some(character))
+                .find(|(i, other)| {
+                    *i != index && **other == Some(character) && self.shop.stars(*i) == stars
+                })
                 .map(|(i, _)| i)
                 .ok_or(PurchaseError::BenchFull)?;
             balance = balance
@@ -168,7 +191,7 @@ impl RunState {
         self.shop.offers[index] = None;
         let count = if second.is_some() { 1 } else { 2 };
         if let Some(pool) = &mut self.pool {
-            pool.acquire_reserved(character, count);
+            pool.acquire_reserved(character, count * offer.copies());
         }
         self.promote_unit(promoted);
         Ok((self.finish_promotion(promoted, character), count))
@@ -412,6 +435,27 @@ impl RunState {
         protected
     }
 
+    /// 商店变绿先正常发牌，再为每个二星商品补扣两份库存。
+    fn refresh_two_star_shop(&mut self, below: impl FnMut(usize) -> usize) {
+        self.shop.miracle_ready = false;
+        self.refresh_shop(below);
+        let single = self
+            .moon_lord_progress()
+            .filter(|lord| lord.cost < 7)
+            .map(|_| self.traits.moon_lord_rules().aha);
+        let pool = self.pool.as_mut().unwrap();
+        self.shop.offer_stars.resize(self.shop.offers.len(), 1);
+        for (slot, stars) in self.shop.offers.iter().zip(&mut self.shop.offer_stars) {
+            if let Some(ch) = *slot
+                && Some(ch) != single
+                && self.catalog.get(ch).max_stars >= 2
+            {
+                *stars = 2;
+                pool.claim_reward_copies(ch, 2);
+            }
+        }
+    }
+
     /// 神迹优先发指定费用的角色，缺牌时按本级其余费用的权重补位。
     fn refresh_shop_at_cost(&mut self, cost: u8, mut below: impl FnMut(usize) -> usize) {
         let tier = usize::from(cost - 1);
@@ -435,21 +479,28 @@ impl RunState {
     pub fn offers(&self) -> &[Option<CharacterId>] {
         &self.shop.offers
     }
+    /// 改写成一星角色或清空货位，退回原商品占用的全部份数。
     pub fn set_offer(&mut self, index: usize, offer: Option<CharacterId>) {
         let old = self.shop.offers[index];
         if index == aha::AHA_SLOT {
             self.shop.aha_offer = None;
         }
-        if old == offer {
+        if old == offer && self.shop.stars(index) == 1 {
             return;
         }
         if let Some(pool) = &mut self.pool {
-            if let Some(id) = offer {
+            if let Some(id) = offer
+                && old != offer
+            {
                 pool.reserve(id, 1);
             }
             if let Some(id) = old {
-                pool.return_copies(id, 1);
+                let retained = u32::from(old == offer);
+                pool.return_copies(id, self.shop.offered_unit(index, id).copies() - retained);
             }
+        }
+        if let Some(stars) = self.shop.offer_stars.get_mut(index) {
+            *stars = 1;
         }
         self.shop.offers[index] = offer;
     }

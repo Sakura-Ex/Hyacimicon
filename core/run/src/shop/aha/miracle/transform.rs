@@ -52,7 +52,7 @@ impl RunState {
             let ch = unit.character;
             (unit.stars < self.catalog.get(ch).max_stars
                 && self.moon_lord_body(ch).is_none()
-                && pool.can_offer_pair(ch, self.offers()))
+                && pool.can_offer_pair(ch, &self.shop))
             .then_some(ch)
         });
         let ch = pick(candidates, &mut below).ok_or(PurchaseError::InsufficientCandidates)?;
