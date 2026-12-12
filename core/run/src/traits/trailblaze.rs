@@ -112,6 +112,16 @@ impl RunState {
         }
     }
 
+    pub(crate) fn join_trailblaze(&mut self, character: CharacterId, power: u32) -> bool {
+        let Some(shop) = &mut self.traits.trailblaze else {
+            return false;
+        };
+        let id = shop.trait_id;
+        shop.power += power;
+        self.add_extra_trait(character, id);
+        true
+    }
+
     pub(crate) fn settle_trailblaze(&mut self) {
         let Some(shop) = &mut self.traits.trailblaze else {
             return;

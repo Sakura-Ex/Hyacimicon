@@ -1,4 +1,5 @@
 mod aha_transform;
+mod completion;
 mod effects;
 mod node_rewards;
 mod transform;
@@ -180,6 +181,11 @@ fn gold_reuses_unsold_copies_before_falling_back_to_other_tiers() {
 }
 
 fn reward_run() -> (RunState, crate::MoonLordRules) {
+    let (run, rules, _) = reward_run_with_rail();
+    (run, rules)
+}
+
+fn reward_run_with_rail() -> (RunState, crate::MoonLordRules, crate::TraitId) {
     use crate::{
         CardPool, CharacterCatalog, CharacterSpec, Layout, MoonLordRules, Position, TraitKind,
     };
@@ -188,6 +194,7 @@ fn reward_run() -> (RunState, crate::MoonLordRules) {
     let aha = catalog.character_id(4, 0);
     let elation = catalog.define_trait(TraitKind::Style, [3, 5, 6, 8]);
     let moon = catalog.define_trait(TraitKind::Faction, [3, 5, 7, 9]);
+    let rail = catalog.define_trait(TraitKind::Faction, [2, 4, 6, 8, 10]);
     catalog.set_innate_traits(aha, [elation]);
     for i in 0..3 {
         catalog.set_innate_traits(catalog.character_id(1, i), [elation]);
@@ -207,7 +214,7 @@ fn reward_run() -> (RunState, crate::MoonLordRules) {
     run.grant_reward_character(aha);
     run.swap_positions(Position::Bench(0), Position::Field(0))
         .unwrap();
-    (run, rules)
+    (run, rules, rail)
 }
 
 #[test]

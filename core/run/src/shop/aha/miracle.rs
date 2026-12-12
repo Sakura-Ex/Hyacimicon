@@ -120,6 +120,19 @@ impl RunState {
                 self.health.maximum += 15;
                 self.health.current += 15;
             }
+            // 装备补完
+            314 | 414 => {
+                if !self.items.complete_equipment(miracle.ascended(), below) {
+                    return Err(PurchaseError::InsufficientCandidates);
+                }
+            }
+            // 哈基维利
+            347 | 447 => {
+                let power = if miracle.ascended() { 500 } else { 150 };
+                if !self.join_trailblaze(self.traits.moon_lord_rules().aha, power) {
+                    return Err(PurchaseError::InsufficientCandidates);
+                }
+            }
             // 教练热身？！、阿哈亮相
             335 | 435 => {
                 let rules = self.traits.moon_lord_rules();
