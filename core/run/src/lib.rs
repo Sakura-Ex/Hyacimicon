@@ -180,8 +180,17 @@ impl OrdinaryTimedNodeHpRule {
         if progress == 100.0 {
             return (0, 0);
         }
-        let variable = (100.0 - progress) * f64::from(self.progress_loss_coefficient) / 100.0;
-        (self.base_loss, variable.round() as u32)
+        let coefficient = f64::from(self.progress_loss_coefficient);
+        if coefficient == 0.0 {
+            return (self.base_loss, 0);
+        }
+        let whole = ((100.0 - progress) * coefficient / 100.0).floor();
+        // 在输入进度上比较半点分界，避免 97.2% 对应的 3.5 被减法误差压低。
+        let boundary = (coefficient - whole - 0.5) * 100.0 / coefficient;
+        (
+            self.base_loss,
+            whole as u32 + u32::from(progress <= boundary),
+        )
     }
 }
 

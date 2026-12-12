@@ -44,6 +44,27 @@ pub(super) fn state() -> RunState {
 }
 
 #[test]
+fn hp_rounds_at_decimal_boundaries_without_rounding_progress_first() {
+    let rule = OrdinaryTimedNodeHpRule {
+        base_loss: 5,
+        progress_loss_coefficient: 125,
+    };
+    for (progress, expected) in [(97.19, 4), (97.2, 4), (97.2_f64.next_up(), 3), (97.21, 3)] {
+        assert_eq!(rule.losses(progress), (5, expected));
+    }
+    for coefficient in [0, 10, 15, 20, 125] {
+        let rule = OrdinaryTimedNodeHpRule {
+            progress_loss_coefficient: coefficient,
+            ..rule
+        };
+        for basis_points in 0..=10000 {
+            let expected = ((10000 - basis_points) * coefficient + 5000) / 10000;
+            assert_eq!(rule.losses(f64::from(basis_points) / 100.0).1, expected);
+        }
+    }
+}
+
+#[test]
 fn scalar_values_are_independent() {
     let mut run = state();
     run.set_coins(12);
