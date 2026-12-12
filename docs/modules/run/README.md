@@ -1,12 +1,14 @@
 # Run settlement
 
+[4.7 S2 标准博弈机制审阅稿](development-plan.md)
+
 `run-core` previews squad HP changes for completed ordinary timed nodes. Keep the battle outcome, termination reason, and remaining total action value (AV) from `BattleResult`, and call [`settle_ordinary_timed_node_hp`](../../../core/run/src/lib.rs) to calculate the HP changes. The caller that owns the run state decides when to apply them.
 
 ## Inputs and rules
 
-Use this interface for ordinary timed nodes without an additional threshold penalty. Supply the effective base loss and progress loss coefficient, the squad's current HP and cap, the effective whole-number progress percentage after node adjustments, and the resolved recovery amount.
+Use this interface for ordinary timed nodes without an additional threshold penalty. Supply the effective base loss and progress loss coefficient, the squad's current HP and cap, the actual progress percentage (including fractional values) after node adjustments, and the resolved recovery amount.
 
-The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss coefficient of 10. The March7thHoney 4.7 reference calculation waives both losses at 100% progress. Below 100%, apply the base loss first, then round `(100 - effective progress) × coefficient / 100` down and apply the progress loss. A squad at zero HP skips recovery. Otherwise, recovery is limited by the HP cap. The preview reports the requested and applied amount for each step. [4.7 penalty table](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPenaltyRule.json#L823-L956) · [4.7 reference settlement](https://github.com/Mar7thDev/March7thHoney/blob/d729daba9604e1e183e52519d0bc5590cb6f2bef/GameServer/Game/GridFight/GridFightSession.cs#L1835-L1883)
+The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss coefficient of 10. The 4.7 run rules waive both losses at 100% progress. Below 100%, apply the base loss first, then round `(100 - actual progress) × coefficient / 100` to the nearest integer (half up) and apply the progress loss. Intermediate HP may be negative. Apply recovery first, then consume available insurance if the signed result is zero or negative. Cap positive HP at the squad maximum. The preview reports the requested and applied amount for each step. [4.7 penalty table](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPenaltyRule.json#L823-L956) · [4.7 reference settlement](https://github.com/Mar7thDev/March7thHoney/blob/d729daba9604e1e183e52519d0bc5590cb6f2bef/GameServer/Game/GridFight/GridFightSession.cs#L1835-L1883)
 
 `Incomplete` means the battle has yet to reach settlement. `ProgressUnknown` means the effective progress is missing. `RecoveryUnknown` retains the two loss components and the HP after applying them. Pass `Some(0)` when the caller has established that no recovery applies. The caller resolves effective progress and talent activation. Verifying them against a complete in-game settlement remains separate from the reference calculation.
 
@@ -39,19 +41,164 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 整局路线
 
+标准开局调用 `RunState::start_standard(layout, catalog, starting_hp, lineup, below)`，返回局面和已进入 `1-1` 的路线。初始满血值必须大于零，传零会触发断言。调用方同时传入四个一星角色的定义 ID、站位，每个角色占一个不同的场格或备战格，上阵角色的定义 ID 必须互异。先从本局牌库扣除初始阵容，再按 3 级商店概率免费发一次货架。此时余额为 3 金币，商店经验为 0，可直接买牌。
+
+标准开局可通过 `start_standard_with_bonuses` 传入金币赐福解锁状态和上一局第一位面通关记录。两项成立时，1-1、2-1、3-1 各追加一枚含 2 金币的白矿，开矿后到账。前一关的掉落排在入场白矿之前。
+
+普通战斗、遭遇及首领战先调用 `route.start_battle(&run)`。溢出格有角色或箱典时返回 `StartBattleError::OverflowOccupied`，整理后可重试。成功时路线进入 `BattleStarted`，保存此刻金币用于本场利息。结算时调用 `route.finish_node(&mut run, outcome, below)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat { result, progress_percent }`，常规奖励传 `RewardClaimed { opening_coins }`，沿用调用方记录的奖励关计息余额，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。战斗按实际进度扣除小队生命，剩余生命为零时结束路线，否则推进。请在开始对局时设置小队生命。
+
+路线停在投资选择时，应用选项后调用 `complete_investment(&mut run, below)` 再记录开战余额。停在补给选择时，调用 `route.take_supply(&mut run, &options, choice, below)`，按下标领取一组并推进，期间节点金币与经验均为零。
+
+补给候选由调用方按显示顺序传入，每个 `SupplyOption` 含一个角色定义 ID 和一组装备定义 ID，选中并领取时才创建装备实例。基础三组，每解锁一项「额外补给」增加一组；候选数量、品质与刷新由提供候选的一侧控制。第一、二位面提供简易装备，第三位面提供进阶装备，钻石装备另有解锁条件。依据为[4.7 规则快照](https://github.com/Sakura-Ex/Hyacimicon-data/blob/a2fa24d/match.md#补给)。
+
+2026-12-11 玩家确认：候选独立于牌库，仅在领取时扣一张，库存为零也能领取。角色优先进入最左空备战格，满席进入溢出格，随后按现有配方和位置优先级立即尝试升星。装备按顺序进入部品栏。开战入口通过 `has_overflow_occupants()` 检查溢出占位，角色可出售或换位，箱典可开启。超额领取采用有符号库存记账，归还时先抵消超领份数，商店仅抽取正库存。
+
+
 `run_core::route` 保存 4.7 S2 的路线配置和阶段推进，区分补给、投资待选、正式节点进入和结束。该规则原型来自 `f6a56916`，保留其完整路线及错误阶段回归测试；正式运营接入应复用此路线或由同一版本规则数据生成路线，避免重复维护。早期独立 `match-session` crate 的向上取整结算不再接入。
 
-普通计时节点 HP 预览仍按当前参考实现进行整数截断；早期玩家观察记录中的四舍五入、门槛、回血及保底顺序尚需核对，正式结算不得将两种算法视为已统一。详见[整局规则](../../game-data/match.md)及[观察记录](../../game-data/match-observations.md)。
+普通计时节点预览和标准战斗结算共用四舍五入算法（资料快照 `a2fa24d`，2026-12-10 玩家确认采用）。按实际百分数与半点对应的进度分界比较，保留输入精度。系数为 125 时，97.2% 的进度失血为 4，97.21% 为 3。第一位面普通战斗进度 85% 扣 7，85.01% 扣 6，100% 免除两项失血。标准路线按位面和节点取基础值与系数，遭遇低于 25%、首领低于 33% 时将两项之和翻倍。投资生效时通过 `set_investment_loss_multiplier` 设置当前整数倍率（默认 1），在节点门槛翻倍后乘入。开局用 `set_health_bonuses` 设置长线作战及可用保险。按 2026-12-11 玩家确认，扣血后保留负值，发生战斗时计入长线作战的 2 点回血（含常规奖励关），净血量 ≤ 0 时才消耗可用保险保留 1 血，否则归零。正数受生命上限约束。详见[整局规则](../../game-data/match.md#战斗血量结算)。
+
+### 重开与暂离
+
+使用 `session::MatchSession::new(run, route)` 接管备战中的局面。普通备战通过 `preparation()` 操作，投资和补给待选时可用 `open_crystal` 开矿。战斗中只读局面。奖励战和其他战斗均可通过 `start_battle` 开始，取得本局尝试编号和战斗种子。直接重开 `restart_battle` 沿用种子并换编号。暂离 `leave_battle` 后可用 `reposition` 换位，重进 `reenter_battle` 在确认前台和溢出格合法后向调用方取得新种子。
+
+`finish_battle` 只接收当前尝试的战果、实际进度和最终掉落。迟到或重复的回执保留输入和局面。按 2026-12-12 玩家说明，矿内内容由掉落来源决定。待开列表展示编号和品质，开启才发放内容。[战斗规则](../../game-data/match.md#战斗与结算)
 
 ## 对局内存状态
 
-`RunState::empty(Layout)` 创建空局面。调用方提供货位、上阵区、备战区和晶矿种类的槽数。根模块维护金币和整局血量，并导出接口使用的值类型。四个内部模块分别实现 `RunState` 上的相关方法。
+`RunState::empty(layout, catalog)` 创建空局面。调用方提供货位、上阵区和备战区的槽数。根模块维护金币和整局血量，并导出接口使用的值类型。
 
 | 模块 | 状态与接口 |
 | --- | --- |
-| `unit` | `insert_unit` 分配本局稳定的实例 ID，`unit`、`unit_mut` 访问单个角色，`units` 遍历存活实例及 ID，`unit_slots` 读取含空槽的切片。清空站位并收回装备后可调用 `remove_unit`，离场角色留下空槽。 |
-| `shop` | `set_shop_progress` 写入等级和经验，`set_offer` 写入单个货位，`offers` 顺序读取货架。 |
-| `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。 |
-| `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。`crystals` 和 `set_crystals` 按种类读取与设置数量。 |
+| `unit` | `insert_unit` 分配本局稳定的实例 ID，`unit` 访问单个角色，`units` 遍历存活实例及 ID，`unit_slots` 读取含空槽的切片。清空站位并收回装备后可调用 `remove_unit`，离场角色留下空槽。 |
+| `shop` | `set_shop_progress` 成功返回 `true`，等级越界或降级导致超人口时保留原等级与经验并返回 `false`。购买越界或空货位返回 `EmptyOffer`，`set_offer` 写入单个货位，`offers` 顺序读取货架。 |
+| `board` | `field`、`bench` 读取站位，`set_position` 放置或清空角色，`swap_positions` 交换两个格子，可跨区使用。前后台合计，每个角色定义 ID 最多上阵一个实例。跨区放置或交换会在写入前检查，冲突返回 `Err(PositionError::CharacterAlreadyFielded)`。备战席和溢出格可保留同名实例，同名角色可直接换下场上的实例。 |
+| `items` | `equipment` 读取装备，`add_equipment` 添加实例，`set_equipment_location` 和 `remove_equipment` 使用装备切片下标。删除后后续下标前移，实例 ID 保持稳定。 |
 
-站位和装备引用使用同一局面的角色实例 ID。调用方提供有效槽位和唯一的装备实例 ID。调试构建会核对角色占位、装备归属与 ID 约定。运行 `cargo test -p run-core --locked` 验证。
+普通战斗、遭遇和首领战通过 `route.finish_combat_node(&mut run, result, progress_percent, &mut drops, below)` 结算本场掉落，包括小队生命归零的最后一战。常规奖励关通过 `route.finish_reward_node(&mut run, opening_coins, &mut drops, below)` 结算。调用方按掉落顺序传入每枚矿的品质和内容（`CrystalDrop`），零掉落传空列表。结算成功后矿进入待开列表，输入列表清空；结算失败时原列表可直接重试。备战席满时仍可领矿，空位检查在开矿时执行。
+
+晶矿由独立的 `crystal` 模块维护。2026-12-11 玩家确认晶矿可以晚开。模拟方通过 `add_crystal(quality, contents)` 存入一枚白、蓝、金或彩矿。内容由调用方提供，序列可包含金币、角色、装备、道具、箱典和子矿，同类奖励可重复。策略用 `pending_crystals()` 查看待开编号与品质，按 2026-12-11 玩家确认的规则，`open_crystal(id)` 在开矿前检查备战席。满席时保留晶矿并返回 `None`，包括纯金币矿。有空位时按顺序发完整枚矿，返回已发奖励清单。角色按补给规则扣牌、优先进入空备战格、满席进入溢出格并立即尝试升星。金币直接入账，装备创建于部品栏，道具发往道具栏。再次开启同一编号返回 `None`。
+
+用 `CrystalReward::Crystal(CrystalDrop { quality, contents })` 指定子矿。开启母矿时，每枚子矿取得独立编号，按奖励顺序追加到待开列表；返回清单用 `GrantedCrystalReward::Crystal(id)` 标识它。玩家随后用该编号单独点开，届时按当时的备战席空位检查、发放该层奖励。资料中的[蓝色连锁晶矿](https://github.com/Sakura-Ex/Hyacimicon-data/blob/203d7c8480dc11472e1dbeed4a1a9c317f387330/currency-wars-crystal-rewards.md#L447)包含当层奖励和下一枚晶矿。
+
+用 `run.add_equipment(definition_id)` 创建部品栏装备并取得本局的实例 ID。每次创建分配一个新编号，移除或合成消耗的编号不再使用。用 `EquipmentCatalog::new(recipes, reforge_pool, privilege_upgrades)` 创建装备定义表，分别传入材料配方、重铸分组和进阶→特权映射。同一对材料按任意顺序都能匹配，每对材料登记一次。对局初始化时调用一次 `with_equipment_catalog(Arc::clone(&catalog))`。多个对局共享同一份只读数据，每局独立保存装备、道具及次数。默认定义表为空。
+
+晶矿可通过 `CrystalReward::Item(Consumable::RemovalWrench)` 发放拆装扳手。2026-12-11 玩家确认，普通拆装扳手按次数堆叠，每领取一把增加一次。道具栏读取 `removal_wrench_uses()`，正数显示一叠及剩余次数，零次隐藏。`use_removal_wrench(unit)` 卸下目标角色的全部装备，按槽位从左到右将原实例追加至部品栏，成功时扣一次。当前模拟约定为无扳手或目标未穿装备时返回 `false`，保留道具。其他道具仍可按定义 ID 登记为 `Consumable::Other(id)`。
+
+投影仪按种类分别堆叠。`projector_uses(kind)` 查询数量，`can_use_projector(kind, unit)` 只读查询当前能否复制，`use_projector(kind, unit)` 对目标使用一个。实习生投影仪限一费，员工投影仪限一至三费，完美投影仪没有费用限制。三者都复制一张同名一星。费用与星级见 Nanoka 4.6.54 的 `forge-consumable.json` 条目 350108、350105、350106。
+
+按 2026-12-11 玩家确认的规则，有空席时副本进入备战席并参与升星。满席时须有两张可参与合成的同名一星，副本直接作为第三张材料并可触发连续升星。无法合成时返回 `false`，保留道具和库存。复制成功扣一张牌库库存，允许负库存。
+
+精密扳手用 `Consumable::PrecisionWrench` 发放。`consumables()` 按领取顺序返回独立道具实例，通过 `kind` 读取种类、`id` 选中具体的一把。2026-12-11 玩家确认，`use_precision_wrench(id, unit)` 卸下目标角色的全部装备，使用后同一把立即可再次使用。多把精密扳手各自保留本局签发的稳定 ID。
+
+普通冶金炉（350103）按次数堆叠，用 `Consumable::Furnace` 发放，`furnace_uses()` 返回余量。冶金炉从共享装备定义表读取重铸分组。2026-12-11 玩家确认简易、进阶、特权、星辉分别重铸为同组另一件，蓝钻与红钻互换。模拟从其他同组定义中等概率选择，只有一个候选时直接采用。调用 `use_furnace(target, below)` 对部品栏单件装备重铸时，仅成功才扣一次；对穿有装备的角色使用时，按槽位从左到右处理并把全部装备追加到部品栏，即使全部无法重铸也扣一次。装备保留实例 ID，不支持重铸的装备保留原定义。当前模拟约定为空装备角色返回失败并保留次数。依据见[整局规则](https://github.com/Sakura-Ex/Hyacimicon-data/blob/203d7c8480dc11472e1dbeed4a1a9c317f387330/match.md#L91)及[道具数据 350103](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)。
+
+简易武装箱（99999）、进阶武装箱（99998）、特权武装箱（99997）和星徽秘典（99991）共用查看与领取接口。调用 `view_equipment_box(position, below)` 查看候选，首次查看从该种类的装备定义中等概率、不放回抽四件，按抽取顺序显示。调用方提供均匀随机源；种类内少于四件时返回 `None` 并保留箱典。关闭查看窗口只需结束展示。四件候选随箱典保留，再次查看或换位后查看都返回原来的选项。用 `open_equipment_box(position, choice)` 确认已查看的选项，下标从零开始。成功后原格腾空，所选装备进入部品栏；未查看或下标无效时保留箱典。[四种普通箱典的道具原文](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)
+
+2026-12-11 玩家确认，溢出格属于备战席。晶矿通过 `CrystalReward::Box(kind)` 发放箱典，优先放入最左空普通格，普通格满后可发到溢出格。箱典可在普通格之间移动，与角色或其他箱典交换；发到溢出格的箱典可原地查看、开启，也可移回普通格。手动换位时，任何一方的箱典从原位移入溢出格就返回 `PositionError::BoxIntoOverflow`；箱典上阵返回 `PositionError::BoxOnField`。
+
+普通特权赋予卡（350104）以 `Consumable::PrivilegeCard` 逐张领取。升级使用共享装备定义表中的进阶→特权映射。对部品栏装备使用时直接选装备，对角色使用时由玩家从其已穿戴的进阶装备中选一件，选定后调用 `use_privilege_card(card_id, equipment_id)`。升级成功才消耗指定卡。升级保留装备实例 ID。2026-12-11 玩家确认，对角色使用时选中的装备升级后回到部品栏；原本就在部品栏的装备原位升级。道具规则见[道具数据 350104](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/forge-consumable.json)，定义 ID 示例见[装备数据](https://github.com/Sakura-Ex/hsr-currency-wars-data/blob/735534e0a5bed70a9b8f5be0a8b0eeee6394fa0e/data/nanoka/4.6.54/zh/s2/item.json)。
+
+部品栏内合成调用 `combine_in_bag(first_id, second_id)`，传入两件装备的实例 ID。匹配配方后，第一件变为产物，第二件消耗，其余装备保持相对顺序。成功返回 `true`；材料缺失、重复选中同一实例、材料已穿戴或无配方时返回 `false`，保留原装备。
+
+手动穿装备调用 `equip_from_bag(instance_id, unit)`，传入本局装备实例 ID 和目标角色实例。按槽位从左到右，用已穿装备和部品栏装备的定义 ID 查询配方。首个匹配材料保留实例 ID 和槽位，定义更新为产物，部品栏材料被消耗。有配方时满三槽也能合成。无配方时放入第一个空槽；满槽且无配方、实例已消耗或已穿戴时返回 `false`，成功返回 `true`。依据为 2026-12-11 玩家确认，适用游戏版本待补。
+
+站位和装备引用使用同一局面的角色实例 ID。调用方提供有效槽位，装备实例 ID 由对局签发。调试构建会核对角色占位、装备归属与 ID 约定。运行 `cargo test -p run-core --locked` 验证。
+
+### 角色定义表
+
+`CharacterCatalog::new(groups)` 按一至五费接收五组 `CharacterSpec { max_stars }`。组别决定基础费用，组内顺序决定 ID。`catalog.character_id(cost, ordinal)` 取得 ID，`catalog.get(id)` 读取其 `base_cost` 和 `max_stars`。初始化一次后，用 `Arc<CharacterCatalog>` 在多个局面间共享定义。每局用 `CardPool::new(catalog.clone())` 创建独立库存。未来的数据适配层可以在构造时保存外部角色编号与此 ID 的映射。
+
+### 购买与连续升星
+
+调用 `buy_shop_offer(index)` 购买指定货位的一星角色。费用和星级上限按货位的角色 ID 从定义表读取，升星使用局面共享的配方表，有配方的两个简易装备即可配对。成功返回最终保留的实例 ID。
+
+- 有备战空格时，只买点击的一张，放入第一个空格，再检查三个同名一星是否可以合成二星。
+- 满席时，将上阵区和备战席的同名一星一起计数。已有两张只买点击的一张；已有一张则加买另一张同名货位。总价或材料不足时局面保持原样。
+- 实例的 `Unit.stars` 是当前星级，`catalog.get(unit.character).max_stars` 是共享定义中的上限。同局同名实例使用同一份定义。每次升星后，只要低于上限且还有两个同名同星实例，就继续合成。每一级单独决定保留位置和装备顺序，购买接口返回最后保留的实例 ID。
+- 保留位置按前台、后台、备战席排序，各区从左到右。调用方按前台、后台的顺序排列 field 槽。
+- 按角色位置优先级拼接装备，同一角色按原装备槽排序。两个简易装备可以隔着进阶装备合成，产物占用第一件材料的位置。合成后前三件穿在保留实例上，其余回物品栏。
+
+依据为 2026-12-10 的玩家说明，适用游戏版本待补。多个可补购货位中选择下标最小者、合成产物使用第一件材料的实例 ID，是当前模拟约定。测试使用合成价格与配方。
+
+### 出售角色
+
+`run.sale_price(id)` 预览售价，`sell_unit(id)` 出售指定实例并返回入账金额。出售按角色 ID 读取定义中的一星费用。每升一星，等价一星牌数乘三。一费角色按全部一星牌的总价出售；费用大于一的角色在二星及以上从总价扣一金币。一星按原价出售。
+
+出售会腾出原格，将角色装备按装备槽从左到右追加到物品栏，再移除实例。规则依据为 2026-12-10 的玩家说明，游戏版本待补。
+
+### 上阵与赋能
+
+2026-12-12 玩家确认，标准布局前台四格、后台初始六格，后台最多九格。前台不足四格的自定义布局无法开放后台。后台缩容下限取决于初始开放格数，标准十格布局可按需扩展至十三格，调用 `front()` 和 `back()` 读取已开放格位，`set_team_capacity` 设置额外人口和开放的后台格数。总人口按商店等级加额外人口计算，前后台自由分配。满人口允许换人，同名角色高低星可双向交换。普通战斗、遭遇和首领战开始时前台至少一人。角色定义表通过 `set_skill_ids` 登记技能编号，赋能由战斗系统处理。
+
+### 羁绊
+
+在共享角色定义表前，用 `define_trait(kind, thresholds)` 登记羁绊并取得 `TraitId`，门槛按人数递增排列。流派用 `TraitKind::Style`，阵营用 `TraitKind::Faction`；需要区分类别时读取 `catalog.trait_definition(id).kind`。用 `set_innate_traits(character, ids)` 设置角色的固有羁绊。
+
+每局按角色定义 ID（`CharacterId`）保存额外羁绊，默认列表为空。用 `add_extra_trait`、`remove_extra_trait` 和 `extra_traits` 按角色增删与读取。同一角色的所有星级和实例共用这份列表，全部卖出后再次获得也会沿用。固有与额外羁绊分别保存，同一羁绊重叠时，上阵角色贡献一人。
+
+`trait_status(id)` 直接返回上阵人数和最高已达门槛（0 表示未激活）。上下阵、出售及在场角色的额外羁绊变化都会更新对应人数与档位，场内换位保持计数。备战席和溢出格不贡献人数。
+
+每个动作完成后，上层可用 `drain_trait_changes()` 取出变化，按羁绊 ID 分发给关心它的机制。每条记录包含原档位和当前档位，0 表示未激活。跨多个动作读取时，每个羁绊合并为一条净变化，回到原档位的羁绊会抵消。
+
+舞伴、巡海游侠和从师的指定对象按同名角色保留。用 `set_target_rule` 登记对应羁绊的选人规则，`select_trait_targets` 设置目标，`trait_targets` 读已选角色，`active_trait_targets` 读当前生效的组合。2026-12-12 玩家确认，同名换星保留指定，羁绊失效或前台目标转到后台时暂停，恢复资格时自动生效。目标离开上阵区后清除该目标，重新上阵需再指定。
+
+2026-12-12 玩家确认，饮月初次上阵时由玩家主动选择羁绊。用 `enable_imbibitor` 登记角色和四个羁绊，`imbibitor_options` 读取候选，`choose_imbibitor_trait` 选择或改选，`imbibitor_traits` 读取生效项。上阵三星饮月自动贡献全部四项并关闭选择。固有、额外和所选羁绊重合时只计一人。
+
+### 幻月游戏·愿力
+
+按[愿力等级与奖励](../../game-data/match.md#愿力等级与奖励)和 2026-12-12 玩家批注，调用 `enable_wish` 绑定本局羁绊并提供二级至满级的十份矿内奖励。门槛必须为 3、5、7、9，配置不匹配时返回 `false`，可重新绑定。战斗结束按 3、5、7、9 档分别加 3、10、20、60 点，胜利且实际进度达到 100% 时翻倍。奖励战通过 `MatchSession::finish_battle` 传入胜负和实际进度，便捷接口 `finish_reward_battle` 默认胜利并接收实际进度，原 `finish_reward_node` 对应打满领取。补给、茶歇和未激活时保留进度。跨级按顺序发矿，余量带入下一级，满级停止累计。调用 `wish_progress()` 查看等级和进度。
+
+### 按费用刷新商店
+
+`set_shop_progress(level, experience)` 设置等级与经验。空局面的商店为一级，支持等级 1～11。普通升级由经验结算推进，特殊等级由调用方解锁。概率采用项目快照 `a2fa24d` 的[商店等级与刷新概率](../../game-data/economy-rules.md)，已固化在 `shop.rs`；游戏版本与实测状态见该资料。
+
+- `shop_cost_odds()` 返回当前等级的一至五费概率。仅模拟费用时，将 0～99 的均匀随机数传给 `roll_shop_cost(roll)` 即可得到费用。
+- `CardPool::new(catalog)` 从各费用组的角色数量初始化库存。每种角色的初始张数依次为 30、25、18、10、9（同上规则快照）。`pool.character_id(cost, ordinal)` 根据费用与从零开始的档内序号取得角色定义 ID；角色定义 ID 由定义表发放，货位与局内实例共用该 ID。调用方用 `id.index()` 读取对应角色资料。购买同一角色两次时，两个实例共享 `CharacterId`，各自持有独立的 `UnitId`。角色定义 ID 从零开始跨费用档连续分配。同一份配置下角色列表顺序应固定，调整前面费用档的种类数会改变后面角色的 ID。`capacity(id)` 和 `remaining(id)` 分别读取该 ID 的初始总张数和当前库存。`RunState::with_card_pool(layout, pool)` 建立带牌库的局面，`run.card_pool().unwrap().remaining(id)` 查询剩余库存，负数显示为零。`drawable(id)` 查询可新抽取的张数，持有九张或更多时为零，已有货位仍可购买。`RunState::empty` 用于手动构造无牌库局面。
+- `set_shop_locked(true)` 保留货架到下一次回合自动刷新，传 `false` 可提前解锁。锁定期间照常买牌。路线每次进入下一个正式节点时调用 `auto_refresh_shop(below)`（使用调用方传入的随机源），若已锁定就解锁并保留全部货位及库存，跳过随机抽取；否则免费刷新。补给待选、投资待选和路线结束均跳过刷新。手动构造的无牌库局面保留货架。手动刷新成功后解锁。
+- 手动刷新调用 `buy_shop_refresh(below)`，普通价格为 2 金币（2026-12-10 玩家确认，游戏版本待补）。优惠时调用 `buy_shop_refresh_at(price, below)`，免费传 0。余额不足时返回 `PurchaseError::InsufficientCoins`，保留货架、库存、金币及随机源状态。
+- `refresh_shop(below)` 先退回所有未买的旧货位，再逐格调用牌库的 `deal`。先按剩余档位的原权重选费用，再按该档各角色的库存张数抽一张。随机函数返回 `0..n` 的均匀整数。七级只剩三费和四费时，两档概率为 80% 和 20%；所有正权重档抽空后剩余货位为空。
+- 按本局实际持有的同名一星等价张数判断禁刷，二、三、四星分别计 3、9、27 张。达到 9 张后从新发货位中排除该角色，卖至 9 张以下恢复。已有货位保留。刷新产生的货位只预留库存，刷新前持有 8 张且库存充足时，同次仍可发多张。[经济规则](../../game-data/economy-rules.md)记录三星禁刷，张数与货架边界由玩家于 2026-12-11 确认。
+- 发牌时预留一张。买入和升星转移已预留的牌；出售按一、二、三、四星分别退回 1、3、9、27 张，与售价分别计算。手动写入货位或插入角色也占用对应份数，清空货位或移除角色会归还。每个角色的内部有符号库存、货位张数和持有张数之和保持初始总量。例如五费角色持有十张、货架零张时，内部库存为 −1，初始总量为 9。
+- 单独使用牌库时，`deal(&weights, below)` 发牌，`return_copies(id, count)` 归还已取出的牌。牌库登记顺序固定时，相同初始库存及随机输入能重现相同结果。
+
+### 商店经验
+
+`buy_shop_xp()` 按基础价 4 金币购买 4 点经验。`buy_shop_xp_at(price)` 接受调用方算好的本次成交价，例如半价传 2，免费传 0。两者返回升级后的等级和当前级经验。一次性优惠可由调用方在购买成功后消耗。
+
+回合奖励等直接调用 `add_shop_xp(amount)`。每次达到升级门槛时扣除该级所需经验，余数继续计入新等级，可以一次跨多级。货架保留到下次刷新。普通经验升至 10 级封顶，本库在封顶时将经验归零；10、11 级购买经验会返回 `AtLevelCap`。余额不足时返回 `InsufficientCoins`。
+
+基础价和经验量按 2026-12-10 玩家说明，升级门槛采用上述商店规则快照，适用游戏版本待补。
+
+### 节点金币与火热连胜
+
+`run.preview_node(event, opening_coins)` 预览收益，`run.settle_node(event, opening_coins)` 在正式完成节点时一次性入账金币与商店经验。两者都返回 `NodeSettlement`，其中 `gold` 包含金币明细和结算后的连胜数，`shop_xp` 是该节点发放的经验。利息取开战余额。
+
+普通战斗、遭遇和首领使用 `CompletedNode::Battle(NodeResult::Win)` 或 `Loss`，常规奖励关使用 `CompletedNode::Reward(route.current())`。以上均发 2 点经验，并按商店已有规则升级和结转。补给使用 `Supply`，金币与经验均为 0。调用方确定幕后茶歇替代奖励战后，在 1-8、2-6 或 3-6 备战时调用 `MatchSession::claim_tea_break` 或 `RouteProgress::claim_tea_break`。每局限一次，成功按顺序收下本关晶矿并推进，失败保留掉落列表。领取奖励使用 `TeaBreak`，按领取时的金币余额计息，照发该关基础金币和连胜金币，经验为 0。见 4.7 资料快照 `a2fa24d` 的[玩家观察记录](../../game-data/match-observations.md)。
+
+4.7 标准博弈中，`1-1` 基础奖励 3 金币，`1-2` 为 4，其余正式节点为 5。每 10 个开战前金币产生 1 利息，上限 5。三个补给位（`1-5`、`2-3`、`3-3`）的基础收入和利息均为 0。依据为 2026-12-10 玩家确认、[4.7 晶矿与节点奖励表](https://github.com/Sakura-Ex/Hyacimicon-data/blob/130d4c6f5c722440cf9bd061d307d8a134fe13eb/currency-wars-crystal-rewards.md)和[较早的结算记录](../../game-data/match.md)。入场收益与经验分别计算。
+
+普通战斗、遭遇和首领胜利加一连胜，失败清零。奖励节点保持连胜并按原连胜领奖；补给位保持连胜且金币收入为零。以结算后的连胜数确定金币：0 连胜得 0，1 连胜得 1，2～4 连胜得 2，5 连胜起得 3。已解锁「理赔业务」时 0 连胜得 1，「神奇动物」使 6 连胜起得 4。通过 `set_streak_bonuses` 传入已确认的解锁状态，默认两项均关闭。档位依据为资料快照 `a2fa24d` 的[金币、经验与掉落](../../game-data/match.md#金币经验与掉落)。
+
+### 运营操作微基准
+
+在仓库根目录运行 `cargo bench -p run-core --bench operations --locked --offline`。基准使用单线程、优化构建和可复现的随机种子。合成局面含 60 种角色、5 个货位、13 个上阵格和 9 个备战格。抽尽档位的样例用一个三星角色占完五费档的 9 张牌。
+
+每项预热 5 批，再计时 51 批，每批 256 个独立局面。表中的分位数取自各批的平均每步耗时，单位为微秒。局面克隆和销毁在计时区间外，操作本身引起的分配、随机抽取与状态写入均在区间内。混合场景按第一阶段的 8 个正式节点连续执行刷新、买牌和结算，共 24 步，计时包含途中的投资与补给阶段推进。
+
+2026-12-11 本机参考值（Windows，Intel Core i9-14900K，rustc 1.100.0）。
+
+| 操作 | P10 | 中位数 | P90 |
+| --- | ---: | ---: | ---: |
+| 普通购买 | 0.039 | 0.041 | 0.055 |
+| 满席买两张升二星 | 0.055 | 0.056 | 0.057 |
+| 满席连升三星并合成装备 | 0.131 | 0.134 | 0.145 |
+| 刷新五个货位 | 0.106 | 0.108 | 0.111 |
+| 五费抽尽时刷新 | 0.106 | 0.108 | 0.119 |
+| 卖无装备一星 | 0.007 | 0.007 | 0.008 |
+| 卖三件装备的三星角色并还牌 | 0.039 | 0.040 | 0.052 |
+| 普通战斗结算、推进并刷新 | 0.115 | 0.117 | 0.119 |
+| 结算、升级并刷新商店 | 0.120 | 0.122 | 0.125 |
+| 第一阶段混合操作（每步） | 0.094 | 0.097 | 0.115 |
+
+混合场景的中位吞吐约为每秒 1034 万步。这里计量内存中的运营操作，完整训练还需计入策略推理、战斗模拟和样本处理。

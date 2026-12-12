@@ -1,23 +1,48 @@
 //! Match state, route progression and squad-health settlement reference.
 //!
 //! ```
-//! use run_core::{CharacterId, Layout, Position, RunState, Unit};
+//! use run_core::{CharacterCatalog, CharacterSpec, CardPool, Layout, Position, RunState, Unit};
 //!
-//! let mut run = RunState::empty(Layout { offers: 3, field: 1, bench: 2, crystal_kinds: 2 });
-//! let id = run.insert_unit(Unit { character: CharacterId(42), stars: 1 });
-//! run.set_position(Position::Bench(0), Some(id));
-//! run.swap_positions(Position::Bench(0), Position::Field(0));
+//! let pool = CardPool::new(CharacterCatalog::new([vec![CharacterSpec {max_stars: 4}],vec![],vec![],vec![],vec![]]).into());
+//! let character = pool.character_id(1, 0);
+//! let mut run = RunState::with_card_pool(Layout { offers: 3, field: 1, bench: 2 }, pool);
+//! let id = run.insert_unit(Unit { character, stars: 1 });
+//! run.set_position(Position::Bench(0), Some(id)).unwrap();
+//! run.swap_positions(Position::Bench(0), Position::Field(0)).unwrap();
 //! assert_eq!(run.field(), &[Some(id)]);
 //! ```
 
+mod traits;
+mod wish;
+pub use traits::{
+    TargetRule, TraitDefinition, TraitId, TraitKind, TraitStatus, TraitThresholdChange,
+};
+pub use wish::WishProgress;
+mod character;
+pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
+use std::sync::Arc;
 mod board;
+mod crystal;
+pub use crystal::{CrystalDrop, CrystalId, CrystalQuality, CrystalReward, GrantedCrystalReward};
+mod economy;
+pub use economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
 mod items;
+mod opening;
+pub use opening::OpeningBonuses;
+mod pool;
+pub use pool::CardPool;
 mod shop;
+pub use shop::{BuyXpError, PurchaseError, SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
+mod supply;
+pub use supply::{SupplyOption, TakeSupplyError};
 mod unit;
 
-pub use board::Position;
-pub use items::{Equipment, EquipmentLocation};
-pub use unit::{CharacterId, Unit, UnitId};
+pub use board::{BenchOccupant, Position, PositionError};
+pub use items::{
+    Consumable, ConsumableId, ConsumableInstance, Equipment, EquipmentBox, EquipmentBoxKind,
+    EquipmentCatalog, EquipmentKind, EquipmentLocation, ProjectorKind, ReforgePool, ReforgeTarget,
+};
+pub use unit::{Unit, UnitId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Health {
@@ -30,29 +55,64 @@ pub struct Layout {
     pub offers: usize,
     pub field: usize,
     pub bench: usize,
-    pub crystal_kinds: usize,
 }
 
 #[derive(Clone, Debug)]
 pub struct RunState {
+    catalog: Arc<CharacterCatalog>,
+    pool: Option<CardPool>,
     coins: u32,
+    win_streak: u32,
+    streak_bonuses: StreakBonuses,
     health: Health,
+    long_campaign: bool,
+    insurance_available: bool,
+    investment_loss_multiplier: u8,
+    wish: Option<Box<wish::Wish>>,
+    traits: traits::Traits,
     units: unit::Units,
     shop: shop::Shop,
     board: board::Board,
     items: items::Items,
+    crystals: crystal::Crystals,
 }
 
 impl RunState {
-    pub fn empty(layout: Layout) -> Self {
+    pub fn empty(layout: Layout, catalog: Arc<CharacterCatalog>) -> Self {
         Self {
+            wish: None,
+            traits: traits::Traits::new(catalog.trait_count()),
+            catalog,
+            pool: None,
             coins: 0,
+            win_streak: 0,
+            streak_bonuses: StreakBonuses::default(),
             health: Health::default(),
+            long_campaign: false,
+            insurance_available: false,
+            investment_loss_multiplier: 1,
             units: unit::Units::default(),
             shop: shop::Shop::empty(layout.offers),
             board: board::Board::empty(layout.field, layout.bench),
-            items: items::Items::empty(layout.crystal_kinds),
+            items: items::Items::default(),
+            crystals: crystal::Crystals::default(),
         }
+    }
+
+    pub fn with_card_pool(layout: Layout, pool: CardPool) -> Self {
+        let catalog = Arc::clone(pool.catalog());
+        Self {
+            pool: Some(pool),
+            ..Self::empty(layout, catalog)
+        }
+    }
+
+    pub fn catalog(&self) -> &CharacterCatalog {
+        &self.catalog
+    }
+
+    pub fn card_pool(&self) -> Option<&CardPool> {
+        self.pool.as_ref()
     }
 
     pub fn coins(&self) -> u32 {
@@ -64,6 +124,35 @@ impl RunState {
     pub fn health(&self) -> Health {
         self.health
     }
+    /// 开局或恢复局面时设置解锁状态与尚可使用的保险。
+    pub fn set_health_bonuses(&mut self, long_campaign: bool, insurance_available: bool) {
+        self.long_campaign = long_campaign;
+        self.insurance_available = insurance_available;
+    }
+
+    pub fn insurance_available(&self) -> bool {
+        self.insurance_available
+    }
+
+    /// 投资生效或结束时设置当前整数倍率，普通倍率为 1。
+    pub fn set_investment_loss_multiplier(&mut self, multiplier: u8) {
+        self.investment_loss_multiplier = multiplier;
+    }
+
+    fn settle_combat_health(&mut self, loss: u32) {
+        let after_loss = i64::from(self.health.current)
+            - i64::from(loss) * i64::from(self.investment_loss_multiplier);
+        let healing = 2 * u32::from(self.long_campaign);
+        let (hp, used) = final_health(
+            after_loss,
+            healing,
+            self.health.maximum,
+            self.insurance_available,
+        );
+        self.health.current = hp;
+        self.insurance_available &= !used;
+    }
+
     pub fn set_health(&mut self, health: Health) {
         self.health = health;
     }
@@ -73,6 +162,7 @@ impl RunState {
 mod tests;
 
 pub mod route;
+pub mod session;
 
 use battle_core::model::{BattleResult, Outcome};
 
@@ -81,12 +171,41 @@ use battle_core::model::{BattleResult, Outcome};
 pub struct OrdinaryTimedNodeHpRule {
     /// Squad HP requested as a base loss when effective progress is below 100%.
     pub base_loss: u32,
-    /// Squad HP requested for the unfinished fraction, before integer truncation.
+    /// Squad HP requested for the unfinished fraction, before rounding to the nearest integer.
     pub progress_loss_coefficient: u32,
 }
 
+impl OrdinaryTimedNodeHpRule {
+    fn losses(self, progress: f64) -> (u32, u32) {
+        if progress == 100.0 {
+            return (0, 0);
+        }
+        let coefficient = f64::from(self.progress_loss_coefficient);
+        if coefficient == 0.0 {
+            return (self.base_loss, 0);
+        }
+        let whole = ((100.0 - progress) * coefficient / 100.0).floor();
+        // 在输入进度上比较半点分界，避免 97.2% 对应的 3.5 被减法误差压低。
+        let boundary = (coefficient - whole - 0.5) * 100.0 / coefficient;
+        (
+            self.base_loss,
+            whole as u32 + u32::from(progress <= boundary),
+        )
+    }
+}
+
+/// 扣血可暂时产生负值。回血后才判定是否触发保险或结束对局。
+fn final_health(after_loss: i64, healing: u32, cap: u32, insurance: bool) -> (u32, bool) {
+    let net = after_loss + i64::from(healing);
+    if net <= 0 {
+        (u32::from(insurance), insurance)
+    } else {
+        (net.min(i64::from(cap)) as u32, false)
+    }
+}
+
 /// Squad state and inputs resolved by the caller for the completed node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimedNodeHpInput {
     /// Squad HP immediately before the node settles.
     pub hp_before: u32,
@@ -94,10 +213,11 @@ pub struct TimedNodeHpInput {
     pub hp_cap: u32,
     /// Effective rule for the selected ordinary timed node.
     pub rule: OrdinaryTimedNodeHpRule,
-    /// Effective integer progress percent after node-specific adjustments, or unknown.
-    pub progress_percent: Option<u8>,
+    /// Actual progress percent after node-specific adjustments, or unknown.
+    pub progress_percent: Option<f64>,
     /// Resolved recovery amount. Use Some(0) for known inactive and None for unknown.
     pub post_battle_healing: Option<u32>,
+    pub insurance_available: bool,
 }
 
 /// A requested HP change and its magnitude after the applicable HP limit.
@@ -117,7 +237,7 @@ pub struct SquadHpLosses {
     /// Progress loss, applied after the base loss.
     pub progress: HpChange,
     /// Squad HP after both loss components and before any recovery.
-    pub hp_after_losses: u32,
+    pub hp_after_losses: i64,
 }
 
 /// Preview of the squad HP changes, with incomplete or unresolved inputs made explicit.
@@ -136,8 +256,9 @@ pub enum TimedNodeHpSettlement {
     Settled {
         /// Losses and HP before recovery.
         losses: SquadHpLosses,
-        /// Recovery after applying the HP cap. None means HP reached zero before this step.
-        recovery: Option<HpChange>,
+        /// Recovery after applying the HP cap.
+        recovery: HpChange,
+        insurance_used: bool,
         /// Squad HP after settlement.
         hp_after: u32,
     },
@@ -161,51 +282,42 @@ pub fn settle_ordinary_timed_node_hp(
     let Some(progress) = input.progress_percent else {
         return Ok(TimedNodeHpSettlement::ProgressUnknown);
     };
-    let unfinished = 100u8
-        .checked_sub(progress)
-        .ok_or("effective progress must be between 0 and 100 percent")?;
-    let base_requested = if unfinished == 0 {
-        0
-    } else {
-        input.rule.base_loss
-    };
-    // The widened product fits in u64. Dividing by 100 brings the result
-    // back within the coefficient's u32 range because unfinished is at most 100.
-    let progress_requested =
-        (u64::from(unfinished) * u64::from(input.rule.progress_loss_coefficient) / 100) as u32;
-    let base_applied = base_requested.min(input.hp_before);
-    let hp_after_base = input.hp_before - base_applied;
-    let progress_applied = progress_requested.min(hp_after_base);
-    let hp_after_losses = hp_after_base - progress_applied;
+    if !(0.0..=100.0).contains(&progress) {
+        return Err("effective progress must be between 0 and 100 percent");
+    }
+    let (base_requested, progress_requested) = input.rule.losses(progress);
+    let hp_after_losses =
+        i64::from(input.hp_before) - i64::from(base_requested) - i64::from(progress_requested);
     let losses = SquadHpLosses {
         base: HpChange {
             requested: base_requested,
-            applied: base_applied,
+            applied: base_requested,
         },
         progress: HpChange {
             requested: progress_requested,
-            applied: progress_applied,
+            applied: progress_requested,
         },
         hp_after_losses,
     };
 
-    if hp_after_losses == 0 {
-        return Ok(TimedNodeHpSettlement::Settled {
-            losses,
-            recovery: None,
-            hp_after: 0,
-        });
-    }
     let Some(recovery_requested) = input.post_battle_healing else {
         return Ok(TimedNodeHpSettlement::RecoveryUnknown { losses });
     };
-    let recovery_applied = recovery_requested.min(input.hp_cap - hp_after_losses);
+    let recovery_applied =
+        i64::from(recovery_requested).min(i64::from(input.hp_cap) - hp_after_losses) as u32;
+    let (hp_after, insurance_used) = final_health(
+        hp_after_losses,
+        recovery_requested,
+        input.hp_cap,
+        input.insurance_available,
+    );
     Ok(TimedNodeHpSettlement::Settled {
         losses,
-        recovery: Some(HpChange {
+        recovery: HpChange {
             requested: recovery_requested,
             applied: recovery_applied,
-        }),
-        hp_after: hp_after_losses + recovery_applied,
+        },
+        insurance_used,
+        hp_after,
     })
 }

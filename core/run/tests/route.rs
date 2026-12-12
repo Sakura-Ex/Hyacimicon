@@ -34,6 +34,22 @@ fn advances_through_all_positions_with_mandatory_choices() {
     ];
 
     let mut route = RouteProgress::default();
+    let mut run = run_core::RunState::empty(
+        run_core::Layout {
+            field: 1,
+            bench: 0,
+            offers: 0,
+        },
+        run_core::CharacterCatalog::new([
+            vec![run_core::CharacterSpec { max_stars: 3 }],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        ])
+        .into(),
+    );
+    place_front(&mut run);
     for (id, stage, count) in expected {
         assert_eq!(
             (route.current().id, route.stage(), route.entered_nodes()),
@@ -41,7 +57,10 @@ fn advances_through_all_positions_with_mandatory_choices() {
         );
         match stage {
             NodeEntered => {
-                let change = route.complete_node().unwrap();
+                if route.current().kind != NodeKind::Reward {
+                    route.start_battle(&run).unwrap();
+                }
+                let change = route.complete_node(&mut run, |_| 0).unwrap();
                 if id == "3-7" {
                     assert_eq!(change, RouteChange::Finished);
                 }
@@ -49,24 +68,26 @@ fn advances_through_all_positions_with_mandatory_choices() {
             InvestmentChoice => {
                 assert_eq!(route.current().kind, NodeKind::Battle);
                 assert_eq!(
-                    route.complete_investment(),
+                    route.complete_investment(&mut run, |_| 0),
                     Ok(RouteChange::Entered(route.current()))
                 );
             }
             SupplyChoice => {
                 assert_eq!(route.current().kind, NodeKind::Supply);
-                let next = route.complete_supply().unwrap();
+                let next = route.complete_supply(&mut run, |_| 0).unwrap();
                 assert_eq!(next, RouteChange::Entered(route.current()));
             }
-            Finished => unreachable!("finished is checked after the final node"),
+            BattleStarted | BattlePaused | Finished => {
+                unreachable!("finished is checked after the final node")
+            }
         }
     }
     assert_eq!(route.stage(), Finished);
     assert_eq!(route.entered_nodes(), 20);
     assert_eq!(
-        route.complete_node(),
+        route.complete_node(&mut run, |_| 0),
         Err(WrongRouteStage {
-            expected: NodeEntered,
+            expected: BattleStarted,
             actual: Finished
         })
     );
@@ -75,8 +96,24 @@ fn advances_through_all_positions_with_mandatory_choices() {
 #[test]
 fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
     let mut route = RouteProgress::default();
-    route.complete_node().unwrap();
-    let choice = route.complete_node().unwrap();
+    let mut run = run_core::RunState::empty(
+        run_core::Layout {
+            field: 1,
+            bench: 0,
+            offers: 0,
+        },
+        run_core::CharacterCatalog::new([
+            vec![run_core::CharacterSpec { max_stars: 3 }],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        ])
+        .into(),
+    );
+    place_front(&mut run);
+    route.complete_node(&mut run, |_| 0).unwrap();
+    let choice = route.complete_node(&mut run, |_| 0).unwrap();
     assert_eq!(
         choice,
         RouteChange::ChoiceRequired {
@@ -86,17 +123,19 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
     );
     let before = route.clone();
     assert_eq!(
-        route.complete_node(),
+        route.complete_node(&mut run, |_| 0),
         Err(WrongRouteStage {
-            expected: RouteStage::NodeEntered,
+            expected: RouteStage::BattleStarted,
             actual: RouteStage::InvestmentChoice
         })
     );
     assert_eq!(route, before);
 
-    route.complete_investment().unwrap();
-    route.complete_node().unwrap();
-    let choice = route.complete_node().unwrap();
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    route.start_battle(&run).unwrap();
+    route.complete_node(&mut run, |_| 0).unwrap();
+    route.start_battle(&run).unwrap();
+    let choice = route.complete_node(&mut run, |_| 0).unwrap();
     assert_eq!(
         choice,
         RouteChange::ChoiceRequired {
@@ -106,11 +145,21 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
     );
     let before = route.clone();
     assert_eq!(
-        route.complete_node(),
+        route.complete_node(&mut run, |_| 0),
         Err(WrongRouteStage {
             expected: RouteStage::NodeEntered,
             actual: RouteStage::SupplyChoice
         })
     );
     assert_eq!(route, before);
+}
+
+fn place_front(run: &mut run_core::RunState) {
+    let character = run.catalog().character_id(1, 0);
+    let unit = run.insert_unit(run_core::Unit {
+        character,
+        stars: 1,
+    });
+    run.set_position(run_core::Position::Field(0), Some(unit))
+        .unwrap();
 }

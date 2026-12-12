@@ -1,0 +1,228 @@
+use crate::{CharacterId, Position, RunState, Unit, UnitId};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectorKind {
+    Intern,
+    Employee,
+    Perfect,
+}
+
+impl ProjectorKind {
+    fn accepts(self, cost: u8) -> bool {
+        match self {
+            Self::Intern => cost == 1,
+            Self::Employee => cost <= 3,
+            Self::Perfect => true,
+        }
+    }
+}
+
+enum ProjectorPlacement {
+    Bench(usize),
+    Promote {
+        survivor: (Position, UnitId),
+        material: (Position, UnitId),
+    },
+}
+
+impl RunState {
+    pub fn projector_uses(&self, kind: ProjectorKind) -> u32 {
+        self.items.projector_uses[kind as usize]
+    }
+
+    pub fn employee_projector_uses(&self) -> u32 {
+        self.projector_uses(ProjectorKind::Employee)
+    }
+
+    pub fn use_employee_projector(&mut self, target: UnitId) -> bool {
+        self.use_projector(ProjectorKind::Employee, target)
+    }
+
+    fn projector_placement(
+        &self,
+        kind: ProjectorKind,
+        target: UnitId,
+    ) -> Option<(CharacterId, ProjectorPlacement)> {
+        if self.projector_uses(kind) == 0 || !self.has_unit(target) {
+            return None;
+        }
+        let character = self.unit(target).character;
+        let definition = self.catalog.get(character);
+        if !kind.accepts(definition.base_cost) {
+            return None;
+        }
+        let placement = if let Some(slot) = self.bench().iter().position(Option::is_none) {
+            ProjectorPlacement::Bench(slot)
+        } else {
+            if definition.max_stars < 2 {
+                return None;
+            }
+            let mut copies = self.positioned_copies(character, 1);
+            ProjectorPlacement::Promote {
+                survivor: copies.next()?,
+                material: copies.next()?,
+            }
+        };
+        Some((character, placement))
+    }
+
+    /// 查询当前局面中指定投影仪能否对目标使用。
+    pub fn can_use_projector(&self, kind: ProjectorKind, target: UnitId) -> bool {
+        self.projector_placement(kind, target).is_some()
+    }
+
+    /// 消耗一个对应投影仪。满席时副本直接作为第三张一星材料。
+    pub fn use_projector(&mut self, kind: ProjectorKind, target: UnitId) -> bool {
+        let Some((character, placement)) = self.projector_placement(kind, target) else {
+            return false;
+        };
+        let promoted = match placement {
+            ProjectorPlacement::Bench(slot) => {
+                let copy = self.insert_reserved_unit(Unit {
+                    character,
+                    stars: 1,
+                });
+                let position = Position::Bench(slot);
+                self.write_position(position, Some(copy));
+                (position, copy)
+            }
+            ProjectorPlacement::Promote {
+                survivor,
+                material: (position, consumed),
+            } => {
+                self.consume_promotion_material(survivor.1, position, consumed);
+                self.unit_mut(survivor.1).stars = 2;
+                if let Some(pool) = &mut self.pool {
+                    pool.acquire_reserved(character, 1);
+                }
+                survivor
+            }
+        };
+        if let Some(pool) = &mut self.pool {
+            pool.claim_reward_copy(character);
+        }
+        self.items.projector_uses[kind as usize] -= 1;
+        self.finish_promotion(promoted, character);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+
+    fn setup(cost: u8, charges: usize, item: Consumable) -> (RunState, CharacterId) {
+        let pool = CardPool::new(crate::tests::catalog([1; 5], 3));
+        let character = pool.character_id(cost, 0);
+        let mut run = RunState::with_card_pool(
+            Layout {
+                offers: 2,
+                field: 1,
+                bench: 1,
+            },
+            pool,
+        );
+        let crystal = run.add_crystal(
+            CrystalQuality::Blue,
+            vec![CrystalReward::Item(item); charges],
+        );
+        run.open_crystal(crystal).unwrap();
+        (run, character)
+    }
+
+    #[test]
+    fn projector_copies_low_cost_units_at_one_star() {
+        assert!(ProjectorKind::Perfect.accepts(6));
+        for (kind, item, max) in [
+            (ProjectorKind::Intern, Consumable::InternProjector, 1),
+            (ProjectorKind::Employee, Consumable::EmployeeProjector, 3),
+            (ProjectorKind::Perfect, Consumable::PerfectProjector, 5),
+        ] {
+            for cost in 1..=5 {
+                let (mut run, character) = setup(cost, 1, item);
+                let id = run.insert_unit(Unit {
+                    character,
+                    stars: 2,
+                });
+                run.set_position(Position::Field(0), Some(id)).unwrap();
+                let gear = run.add_equipment(42);
+                assert!(run.equip_from_bag(gear, id));
+                let before = run.card_pool().unwrap().remaining(character);
+                let eligible = cost <= max;
+                assert_eq!(run.can_use_projector(kind, id), eligible);
+                assert_eq!(run.use_projector(kind, id), eligible);
+                assert_eq!(run.projector_uses(kind), u32::from(!eligible));
+                assert_eq!(
+                    run.card_pool().unwrap().remaining(character),
+                    before - u32::from(eligible)
+                );
+                assert_eq!(run.equipment().len(), 1);
+                if eligible {
+                    let copy = run.bench()[0].unwrap().unit().unwrap();
+                    assert_eq!(
+                        *run.unit(copy),
+                        Unit {
+                            character,
+                            stars: 1
+                        }
+                    );
+                    assert!(!run.can_use_projector(kind, id));
+                    assert!(!run.use_projector(kind, id));
+                } else {
+                    assert_eq!(run.bench()[0], None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn full_bench_requires_an_immediate_promotion() {
+        let (mut run, character) = setup(3, 2, Consumable::EmployeeProjector);
+        let field = run.insert_unit(Unit {
+            character,
+            stars: 1,
+        });
+        run.set_position(Position::Field(0), Some(field)).unwrap();
+        let other = run.insert_unit(Unit {
+            character,
+            stars: 2,
+        });
+        run.set_position(Position::Bench(0), Some(other)).unwrap();
+        assert!(!run.can_use_projector(ProjectorKind::Employee, field));
+        assert!(!run.use_employee_projector(field));
+        assert_eq!(run.employee_projector_uses(), 2);
+        assert_eq!(run.card_pool().unwrap().remaining(character), 14);
+        assert_eq!(run.unit_slots().len(), 2);
+        run.sell_unit(other);
+        assert!(!run.can_use_projector(ProjectorKind::Employee, other));
+        assert!(!run.use_employee_projector(other));
+        let bench = run.insert_unit(Unit {
+            character,
+            stars: 1,
+        });
+        run.set_position(Position::Bench(0), Some(bench)).unwrap();
+        assert!(run.can_use_projector(ProjectorKind::Employee, field));
+        assert!(run.use_employee_projector(field));
+        assert_eq!(run.unit(field).stars, 2);
+        assert_eq!(run.employee_projector_uses(), 1);
+        assert_eq!(run.unit_slots().len(), 3);
+        assert_eq!(run.bench()[0], None);
+        assert!(run.overflow().is_empty());
+        assert_eq!(run.card_pool().unwrap().remaining(character), 15);
+    }
+
+    #[test]
+    fn perfect_projector_can_borrow_from_an_empty_pool() {
+        let (mut run, character) = setup(5, 1, Consumable::PerfectProjector);
+        let field = run.insert_unit(Unit {
+            character,
+            stars: 3,
+        });
+        run.set_position(Position::Field(0), Some(field)).unwrap();
+        assert_eq!(run.card_pool().unwrap().remaining(character), 0);
+        assert!(run.can_use_projector(ProjectorKind::Perfect, field));
+        assert!(run.use_projector(ProjectorKind::Perfect, field));
+        run.sell_unit(field);
+        assert_eq!(run.card_pool().unwrap().remaining(character), 8);
+    }
+}

@@ -21,8 +21,10 @@ struct NodeContext {
     hp_cap: u32,
     base_loss: u32,
     progress_loss_coefficient: u32,
-    progress_percent: Option<u8>,
+    progress_percent: Option<f64>,
     post_battle_healing: Option<u32>,
+    #[serde(default)]
+    insurance_available: bool,
 }
 
 impl NodeContext {
@@ -48,6 +50,7 @@ impl NodeContext {
             },
             progress_percent: self.progress_percent,
             post_battle_healing: self.post_battle_healing,
+            insurance_available: self.insurance_available,
         }
     }
 }
@@ -75,11 +78,13 @@ fn settlement_report(settlement: TimedNodeHpSettlement) -> Value {
         TimedNodeHpSettlement::Settled {
             losses,
             recovery,
+            insurance_used,
             hp_after,
         } => json!({
             "status": "settled",
             "losses": loss_report(losses),
-            "recovery": recovery.map(change_report),
+            "recovery": change_report(recovery),
+            "insurance_used": insurance_used,
             "hp_after": hp_after,
         }),
     }
@@ -167,6 +172,7 @@ mod tests {
                 },
                 "recovery": {"requested": 2, "applied": 2},
                 "hp_after": 81,
+                "insurance_used": false,
             })
         );
     }
