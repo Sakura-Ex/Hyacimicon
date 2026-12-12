@@ -121,6 +121,10 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 出售会腾出原格，将角色装备按装备槽从左到右追加到物品栏，再移除实例。规则依据为 2026-12-10 的玩家说明，游戏版本待补。
 
+### 上阵与赋能
+
+2026-12-12 玩家确认，标准布局前台四格、后台初始六格，后台最多九格。为扩容预留十三个上阵位置，调用 `front()` 和 `back()` 读取已开放格位，`set_team_capacity` 设置额外人口和开放的后台格数。总人口按商店等级加额外人口计算，前后台自由分配。满人口允许换人，同名角色高低星可双向交换。普通战斗、遭遇和首领战开始时前台至少一人。角色定义表通过 `set_skill_ids` 登记技能编号，赋能由战斗系统处理。
+
 ### 羁绊
 
 在共享角色定义表前，用 `define_trait(kind, thresholds)` 登记羁绊并取得 `TraitId`，门槛按人数递增排列。流派用 `TraitKind::Style`，阵营用 `TraitKind::Faction`；需要区分类别时读取 `catalog.trait_definition(id).kind`。用 `set_innate_traits(character, ids)` 设置角色的固有羁绊。

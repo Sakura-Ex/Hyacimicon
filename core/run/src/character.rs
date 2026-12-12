@@ -24,6 +24,7 @@ pub struct CharacterSpec {
 
 #[derive(Clone, Debug)]
 pub struct CharacterDefinition {
+    pub skill_ids: Box<[u32]>,
     pub innate_traits: Box<[TraitId]>,
     pub base_cost: u8,
     pub max_stars: u8,
@@ -44,6 +45,7 @@ impl CharacterCatalog {
             for spec in group {
                 assert!(spec.max_stars > 0, "max_stars must be positive");
                 definitions.push(CharacterDefinition {
+                    skill_ids: Box::default(),
                     innate_traits: Box::default(),
                     base_cost: tier as u8 + 1,
                     max_stars: spec.max_stars,
@@ -84,6 +86,10 @@ impl CharacterCatalog {
         self.traits.len()
     }
 
+    pub fn set_skill_ids(&mut self, character: CharacterId, ids: impl Into<Box<[u32]>>) {
+        self.definitions[character.index()].skill_ids = ids.into();
+    }
+
     pub fn set_innate_traits(&mut self, character: CharacterId, ids: impl Into<Box<[TraitId]>>) {
         let ids = ids.into();
         assert!(
@@ -111,5 +117,24 @@ impl CharacterCatalog {
 
     pub(crate) fn tier_range(&self, tier: usize) -> std::ops::Range<usize> {
         self.offsets[tier]..self.offsets[tier + 1]
+    }
+}
+
+#[cfg(test)]
+mod skill_tests {
+    use super::*;
+    #[test]
+    fn skills_belong_to_the_character_definition() {
+        let mut catalog = CharacterCatalog::new([
+            vec![CharacterSpec { max_stars: 3 }; 2],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        ]);
+        let character = catalog.character_id(1, 0);
+        catalog.set_skill_ids(character, [14, 27]);
+        assert_eq!(&*catalog.get(character).skill_ids, &[14, 27]);
+        assert!(catalog.get(catalog.character_id(1, 1)).skill_ids.is_empty());
     }
 }

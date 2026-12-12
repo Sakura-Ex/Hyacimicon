@@ -36,12 +36,20 @@ fn advances_through_all_positions_with_mandatory_choices() {
     let mut route = RouteProgress::default();
     let mut run = run_core::RunState::empty(
         run_core::Layout {
-            field: 0,
+            field: 1,
             bench: 0,
             offers: 0,
         },
-        run_core::CharacterCatalog::new(Default::default()).into(),
+        run_core::CharacterCatalog::new([
+            vec![run_core::CharacterSpec { max_stars: 3 }],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        ])
+        .into(),
     );
+    place_front(&mut run);
     for (id, stage, count) in expected {
         assert_eq!(
             (route.current().id, route.stage(), route.entered_nodes()),
@@ -88,12 +96,20 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
     let mut route = RouteProgress::default();
     let mut run = run_core::RunState::empty(
         run_core::Layout {
-            field: 0,
+            field: 1,
             bench: 0,
             offers: 0,
         },
-        run_core::CharacterCatalog::new(Default::default()).into(),
+        run_core::CharacterCatalog::new([
+            vec![run_core::CharacterSpec { max_stars: 3 }],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        ])
+        .into(),
     );
+    place_front(&mut run);
     route.complete_node(&mut run, |_| 0).unwrap();
     let choice = route.complete_node(&mut run, |_| 0).unwrap();
     assert_eq!(
@@ -134,4 +150,14 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
         })
     );
     assert_eq!(route, before);
+}
+
+fn place_front(run: &mut run_core::RunState) {
+    let character = run.catalog().character_id(1, 0);
+    let unit = run.insert_unit(run_core::Unit {
+        character,
+        stars: 1,
+    });
+    run.set_position(run_core::Position::Field(0), Some(unit))
+        .unwrap();
 }

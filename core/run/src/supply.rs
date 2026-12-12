@@ -109,6 +109,7 @@ mod tests {
     #[test]
     fn first_supply_grants_the_selected_bundle_and_enters_one_six() {
         let mut run = crate::tests::state();
+        crate::tests::place_front(&mut run);
         run.set_health(Health {
             current: 100,
             maximum: 100,
@@ -160,7 +161,7 @@ mod tests {
         let next = route.take_supply(&mut run, &offers, 1, |_| 0).unwrap();
         assert_eq!(next, RouteChange::Entered(ROUTE[5]));
         assert_eq!(route.entered_nodes(), 5);
-        assert_eq!(run.units().count(), 1);
+        assert_eq!(run.units().count(), 2);
         assert_eq!(
             run.unit(run.bench()[0].unwrap().unit().unwrap()).character,
             offers[1].character

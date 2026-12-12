@@ -264,6 +264,7 @@ mod tests {
             },
             catalog.into(),
         );
+        run.set_shop_progress(3, 0);
         let [a, b] = chars.map(|character| {
             run.insert_unit(Unit {
                 character,
@@ -320,6 +321,7 @@ mod tests {
             },
             catalog.into(),
         );
+        run.set_shop_progress(3, 0);
         let field = Position::Field;
         let bench = Position::Bench;
         let units = chars.map(|character| {

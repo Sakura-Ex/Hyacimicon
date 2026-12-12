@@ -174,6 +174,7 @@ fn main() {
     }
 
     let mut battle = base.clone();
+    place(&mut battle.run, 1, 14, 1, Position::Field(0));
     for _ in 0..2 {
         let opening_coins = battle.run.coins();
         settle(&mut battle, NodeOutcome::RewardClaimed { opening_coins });
@@ -205,7 +206,9 @@ fn main() {
     }
 
     // 第一阶段的八个正式节点各执行刷新、购买、结算三个操作。
-    measure("stage_one_mixed", &base, 24, |f| {
+    let mut mixed = base.clone();
+    place(&mut mixed.run, 1, 14, 1, Position::Field(0));
+    measure("stage_one_mixed", &mixed, 24, |f| {
         for _ in 0..8 {
             match f.route.stage() {
                 RouteStage::InvestmentChoice => {

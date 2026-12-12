@@ -140,6 +140,7 @@ pub enum FinishNodeError {
 pub enum StartBattleError {
     WrongStage(WrongRouteStage),
     NotCombatNode,
+    EmptyFront,
     OverflowOccupied,
 }
 
@@ -198,6 +199,9 @@ impl RouteProgress {
         }
         if run.has_overflow_occupants() {
             return Err(StartBattleError::OverflowOccupied);
+        }
+        if run.front().iter().all(Option::is_none) {
+            return Err(StartBattleError::EmptyFront);
         }
         self.stage = RouteStage::BattleStarted;
         self.battle_opening_coins = run.coins();
@@ -422,6 +426,51 @@ mod settlement_tests {
     use super::*;
 
     #[test]
+    fn only_front_presence_is_required_within_the_shared_population_limit() {
+        use crate::{Layout, Position::*, PositionError, Unit};
+        let mut run = RunState::empty(
+            Layout {
+                field: 13,
+                bench: 9,
+                offers: 0,
+            },
+            crate::tests::fixtures(),
+        );
+        run.set_shop_progress(3, 0);
+        assert_eq!((run.front().len(), run.back().len()), (4, 6));
+        for i in 0..4 {
+            let id = run.insert_unit(Unit {
+                character: crate::tests::character(i),
+                stars: 1,
+            });
+            run.set_position(if i < 3 { Field(i + 4) } else { Bench(0) }, Some(id))
+                .unwrap();
+        }
+        let mut route = RouteProgress {
+            index: 2,
+            ..Default::default()
+        };
+        assert_eq!(route.start_battle(&run), Err(StartBattleError::EmptyFront));
+        assert_eq!(
+            run.swap_positions(Bench(0), Field(0)),
+            Err(PositionError::PopulationFull)
+        );
+        run.swap_positions(Field(4), Bench(0)).unwrap();
+        run.swap_positions(Field(4), Field(0)).unwrap();
+        assert_eq!(
+            run.swap_positions(Field(0), Field(10)),
+            Err(PositionError::LockedFieldSlot)
+        );
+        run.add_shop_xp(4);
+        run.swap_positions(Bench(0), Field(4)).unwrap();
+        assert!(run.set_team_capacity(1, 9));
+        assert_eq!((run.population_limit(), run.back().len()), (5, 9));
+        run.swap_positions(Field(4), Field(12)).unwrap();
+        assert!(!run.set_team_capacity(0, 6));
+        route.start_battle(&run).unwrap();
+    }
+
+    #[test]
     fn blessing_follows_final_drops_on_every_plane_and_pays_only_on_open() {
         use crate::{CrystalDrop, CrystalQuality, Health, OpeningBonuses};
         for unlocked in [false, true] {
@@ -491,6 +540,7 @@ mod settlement_tests {
             CrystalReward::Box(EquipmentBoxKind::Basic),
         ] {
             let mut run = crate::tests::state();
+            crate::tests::place_front(&mut run);
             let mut route = RouteProgress::default();
             assert_eq!(
                 route.start_battle(&run),
@@ -557,6 +607,7 @@ mod settlement_tests {
                 current: 20,
                 maximum: 100,
             });
+            crate::tests::place_front(&mut run);
             let mut route = RouteProgress {
                 index,
                 ..Default::default()
@@ -691,6 +742,12 @@ mod settlement_tests {
                 current: 100,
                 maximum: 100,
             });
+            let front = run.insert_unit(crate::Unit {
+                character: first,
+                stars: 1,
+            });
+            run.set_position(crate::Position::Field(0), Some(front))
+                .unwrap();
             let mut route = RouteProgress::default();
             let mut draws = 0;
             route
@@ -771,6 +828,7 @@ mod settlement_tests {
                 current: hp,
                 maximum: 100,
             });
+            crate::tests::place_front(&mut run);
             let mut route = RouteProgress::default();
             route.complete_node(&mut run, |_| 0).unwrap();
             route.complete_node(&mut run, |_| 0).unwrap();
@@ -837,6 +895,7 @@ mod settlement_tests {
     fn standard_route_settles_in_order() {
         let mut route = RouteProgress::default();
         let mut run = crate::tests::state();
+        crate::tests::place_front(&mut run);
         run.set_coins(40);
         run.set_health(crate::Health {
             current: 100,

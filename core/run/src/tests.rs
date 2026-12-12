@@ -23,6 +23,15 @@ pub(super) fn place_equipment(
     id
 }
 
+pub(super) fn place_front(run: &mut RunState) {
+    let character = run.catalog().character_id(2, 0);
+    let unit = run.insert_unit(Unit {
+        character,
+        stars: 1,
+    });
+    run.set_position(Position::Field(0), Some(unit)).unwrap();
+}
+
 pub(super) fn state() -> RunState {
     RunState::empty(
         Layout {

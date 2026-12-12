@@ -10,6 +10,8 @@ pub enum Position {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionError {
     CharacterAlreadyFielded,
+    PopulationFull,
+    LockedFieldSlot,
     BoxOnField,
     BoxIntoOverflow,
     BoxOccupied,
@@ -33,6 +35,8 @@ impl BenchOccupant {
 #[derive(Clone, Debug)]
 pub(crate) struct Board {
     field: Box<[Option<UnitId>]>,
+    available_slots: usize,
+    extra_population: u8,
     bench: Box<[Option<BenchOccupant>]>,
     overflow: Vec<Option<BenchOccupant>>,
 }
@@ -41,6 +45,8 @@ impl Board {
     pub(crate) fn empty(field: usize, bench: usize) -> Self {
         Self {
             overflow: Vec::new(),
+            available_slots: field.min(10),
+            extra_population: 0,
             field: vec![None; field].into(),
             bench: vec![None; bench].into(),
         }
@@ -102,6 +108,38 @@ impl RunState {
     pub fn field(&self) -> &[Option<UnitId>] {
         &self.board.field
     }
+    pub fn front(&self) -> &[Option<UnitId>] {
+        &self.field()[..self.field().len().min(4)]
+    }
+
+    pub fn back(&self) -> &[Option<UnitId>] {
+        &self.field()[self.front().len()..self.board.available_slots]
+    }
+
+    pub fn population_limit(&self) -> usize {
+        self.board
+            .available_slots
+            .min(usize::from(self.shop_level()) + usize::from(self.board.extra_population))
+    }
+
+    /// 设置额外人口和已开放的后台格数。缩容时先移走超额角色。
+    pub fn set_team_capacity(&mut self, extra_population: u8, back_slots: usize) -> bool {
+        if back_slots > 9 || back_slots < self.field().len().saturating_sub(4).min(6) {
+            return false;
+        }
+        let slots = self.front().len() + back_slots;
+        if slots > self.field().len()
+            || self.field()[slots..].iter().any(Option::is_some)
+            || self.field().iter().flatten().count()
+                > usize::from(self.shop_level()) + usize::from(extra_population)
+        {
+            return false;
+        }
+        self.board.available_slots = slots;
+        self.board.extra_population = extra_population;
+        true
+    }
+
     pub fn bench(&self) -> &[Option<BenchOccupant>] {
         &self.board.bench
     }
@@ -120,6 +158,9 @@ impl RunState {
         position: Position,
         unit: Option<UnitId>,
     ) -> Result<(), PositionError> {
+        if matches!(position, Position::Field(i) if i >= self.board.available_slots) {
+            return Err(PositionError::LockedFieldSlot);
+        }
         if matches!(self.board.occupant(position), Some(BenchOccupant::Box(_))) {
             return Err(PositionError::BoxOccupied);
         }
@@ -131,12 +172,23 @@ impl RunState {
     }
 
     fn check_field_entry(&self, field_slot: usize, incoming: UnitId) -> Result<(), PositionError> {
+        if field_slot >= self.board.available_slots {
+            return Err(PositionError::LockedFieldSlot);
+        }
         let character = self.unit(incoming).character;
+        let mut others = 0;
         for (slot, occupant) in self.field().iter().enumerate() {
-            if slot != field_slot && occupant.is_some_and(|id| self.unit(id).character == character)
+            if slot != field_slot
+                && let Some(id) = occupant
             {
-                return Err(PositionError::CharacterAlreadyFielded);
+                if self.unit(*id).character == character {
+                    return Err(PositionError::CharacterAlreadyFielded);
+                }
+                others += 1;
             }
+        }
+        if others >= self.population_limit() {
+            return Err(PositionError::PopulationFull);
         }
         Ok(())
     }
@@ -163,6 +215,11 @@ impl RunState {
     }
 
     pub fn swap_positions(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
+        if matches!(a, Position::Field(i) if i >= self.board.available_slots)
+            || matches!(b, Position::Field(i) if i >= self.board.available_slots)
+        {
+            return Err(PositionError::LockedFieldSlot);
+        }
         let first = self.board.occupant(a);
         let second = self.board.occupant(b);
         if a != b
@@ -213,6 +270,7 @@ mod tests {
             },
             crate::tests::fixtures(),
         );
+        run.set_shop_progress(3, 0);
         let character = crate::tests::character(0);
         let one = run.insert_unit(Unit {
             character,
@@ -261,6 +319,9 @@ mod tests {
         run.swap_positions(field(0), bench).unwrap();
         assert_eq!(run.bench(), &[Some(crate::BenchOccupant::Unit(one))]);
         assert_eq!(run.field()[0], Some(two));
+        run.swap_positions(bench, field(0)).unwrap();
+        assert_eq!(run.field()[0], Some(one));
+        run.swap_positions(field(0), bench).unwrap();
         run.swap_positions(field(0), field(1)).unwrap();
         run.swap_positions(overflow, field(1)).unwrap();
         assert_eq!(run.field(), &[Some(other), Some(three), None]);
