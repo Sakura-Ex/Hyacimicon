@@ -104,6 +104,35 @@ fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 }
 
 #[test]
+fn lucky_hit_records_are_independent_of_crit_and_check_the_target() {
+    let mut battle = input(vec![strike(100.0, Target::AbilityTarget, true)]);
+    battle
+        .mechanics
+        .currency_wars
+        .push(CurrencyWarsPanel::default());
+    let script = |target: &str| {
+        normal_script(
+            Some("right"),
+            vec![
+                crit(Some(1), "strike", "right", true),
+                draw(
+                    Some(1),
+                    "strike",
+                    json!({"kind":"lucky_hit","target":target,"lucky":true}),
+                ),
+            ],
+        )
+    };
+    for seed in [2, 17] {
+        let report = run(&battle, script("right"), seed).unwrap();
+        assert_eq!(damage_events(&report), [("right", 400.0, true)]);
+    }
+    assert!(run(&battle, script("left"), 2)
+        .unwrap_err()
+        .contains("mismatch"));
+}
+
+#[test]
 fn chosen_primary_random_enemy_and_two_critical_outcomes_drive_damage() {
     let battle = input(vec![
         strike(100.0, Target::AbilityTarget, true),

@@ -17,6 +17,8 @@ macro_rules! trace {
     };
 }
 
+mod currency_wars;
+use currency_wars::{Factors, HitKind};
 mod damage;
 mod effects;
 mod events;

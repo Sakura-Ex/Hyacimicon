@@ -38,6 +38,9 @@ pub enum Termination {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 供策略及最终结果共用的当前单位状态。
 pub struct UnitResult {
+    /// 直接伤害的综合减免，含基础、活动状态和货币战争面板。
+    #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "zero_reduction"))]
+    pub damage_reduction: f64,
     /// None means no natural-weakness input, not an empty natural weakness set.
     #[cfg_attr(
         feature = "diagnostics",
@@ -128,4 +131,9 @@ pub struct BattleResult {
     /// 诊断回放是否达到记录上限。
     #[cfg(feature = "diagnostics")]
     pub trace_truncated: bool,
+}
+
+#[cfg(feature = "diagnostics")]
+fn zero_reduction(value: &f64) -> bool {
+    *value == 0.0
 }

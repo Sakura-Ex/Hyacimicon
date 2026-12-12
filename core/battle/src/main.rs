@@ -40,6 +40,9 @@ fn execute() -> Result<Value, String> {
     match args[1].as_str() {
         "inspect" if args.len() == 3 => {
             let mut rng = RNG_ALGORITHM.to_owned();
+            if !input.mechanics.currency_wars.is_empty() {
+                rng.push_str("; independent lucky-hits stream v1");
+            }
             if input.mechanics.enemy_spawn_delay_ratios.len() > 1 {
                 rng.push_str("; independent enemy-spawn-delay stream v1");
             }

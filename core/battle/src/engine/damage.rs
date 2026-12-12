@@ -256,8 +256,15 @@ impl State<'_> {
         amount: f64,
         critical: bool,
     ) -> Result<(), String> {
-        let died = self.apply_damage("damage", actor, victim, action, amount, critical)?;
         let hit_attack_type = self.hit_attack_type(actor);
+        let died = self.apply_damage(
+            HitKind::Attack(hit_attack_type),
+            actor,
+            victim,
+            action,
+            amount,
+            critical,
+        )?;
         let regarded_as = self.regarded_hit_attack_type(actor, hit_attack_type);
         let active_element = self.damage_element.take();
         let active_attack_type = self.damage_attack_type.take();
@@ -345,7 +352,7 @@ impl State<'_> {
     /// 使用已计算的伤害扣盾和生命，返回目标是否因本次伤害倒下。
     pub(super) fn apply_damage(
         &mut self,
-        _kind: &str,
+        kind: HitKind,
         actor: usize,
         victim: usize,
         action: &str,
@@ -354,7 +361,11 @@ impl State<'_> {
     ) -> Result<bool, String> {
         // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
         let percentages = &self.input.mechanics.ally_damage_percent;
-        let mut amount = amount;
+        let mut amount = if self.factors.is_empty() {
+            amount
+        } else {
+            self.mode_damage(kind, actor, victim, action, amount)?
+        };
         if !percentages.is_empty() {
             if let Some(source) = percentages.get(actor) {
                 amount *= f64::from(source.dealt) / 100.0;
@@ -375,7 +386,10 @@ impl State<'_> {
         let died = target.hp == 0.0;
         trace!(
             self,
-            _kind,
+            match kind {
+                HitKind::Attack(_) => "damage",
+                HitKind::Break => "break_damage",
+            },
             actor,
             Some(victim),
             Some(action),

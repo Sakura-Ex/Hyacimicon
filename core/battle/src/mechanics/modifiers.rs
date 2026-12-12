@@ -317,8 +317,7 @@ impl<'a> ModifierBook<'a> {
         Ok(value)
     }
 
-    /// Calculate the retained incoming damage factor from the panel and active stacks.
-    pub fn damage_retention(&self, base: f64) -> Result<f64, String> {
+    pub(crate) fn stack_retention(&self) -> f64 {
         let mut retained = 1.0;
         for instance in &self.instances {
             for (property, value) in &instance.values {
@@ -328,6 +327,12 @@ impl<'a> ModifierBook<'a> {
                 retained *= (1.0 - value).powf(f64::from(instance.state.stacks));
             }
         }
+        retained
+    }
+
+    /// 合并面板和活动状态的承伤倍率。
+    pub fn damage_retention(&self, base: f64) -> Result<f64, String> {
+        let retained = self.stack_retention();
         if retained != 1.0 && (!base.is_finite() || base > 1.0) {
             return Err(
                 "assembled damage reduction must be finite and at most 1 when modified".into(),

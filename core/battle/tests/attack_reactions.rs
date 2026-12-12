@@ -337,6 +337,25 @@ fn guard_reduces_the_hit_then_its_counter_removes_only_the_active_reduction() {
 }
 
 #[test]
+fn currency_wars_reduction_tracks_guard_removal_in_observations_and_damage() {
+    let mut input = guarded_duel(0.0, 0.2);
+    input.mechanics.currency_wars.push(CurrencyWarsPanel {
+        reductions: vec![0.2],
+        lucky_hit_rate: 0.0,
+        ..Default::default()
+    });
+    let mut session = BattleSession::new(&input, 7).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("expected opening decision")
+    };
+    common::close(d.observation.units[0].damage_reduction, 0.36);
+    let result = simulate(&input, 7).unwrap();
+    let hero = state(&result, "defender");
+    common::close(hero.damage_reduction, 0.2);
+    common::close(hero.hp, 856.0);
+}
+
+#[test]
 fn stacked_reductions_keep_a_small_nonzero_damage_factor() {
     let mut input = guarded_duel(0.0, 0.99);
     input.max_actions = 1;

@@ -135,6 +135,7 @@ impl<'a> CombatUnit<'a> {
         &self,
         weaknesses: Option<crate::weakness::WeaknessState>,
         summon_owner: Option<String>,
+        mode_retention: f64,
     ) -> UnitResult {
         UnitResult {
             weaknesses,
@@ -144,6 +145,10 @@ impl<'a> CombatUnit<'a> {
             shield: self.shield,
             energy: self.energy,
             summon_owner,
+            damage_reduction: 1.0
+                - (1.0 - self.spec.stats.damage_reduction)
+                    * self.modifiers.stack_retention()
+                    * mode_retention,
             alive: self.alive(),
             revivals_left: self.revivals_left,
             remaining_distance: self.remaining,
@@ -355,6 +360,8 @@ pub(super) struct State<'a> {
     pub(super) reporter_targets: Option<ChaCha8Rng>,
     /// 暴击专用随机流。
     pub(super) criticals: ChaCha8Rng,
+    pub(super) factors: Vec<Factors>,
+    pub(super) lucky_hits: Option<ChaCha8Rng>,
     /// 元素选择专用随机流。
     pub(super) elements: ChaCha8Rng,
     /// Seeded birth-delay draws are separate from action-time random streams.
@@ -426,6 +433,14 @@ impl<'a> State<'a> {
         if !percentages.is_empty() && percentages.len() != s.allies.len() {
             return Err("ally_damage_percent must be empty or match allies".into());
         }
+        let panels = &s.mechanics.currency_wars;
+        if !panels.is_empty() && panels.len() != s.allies.len() {
+            return Err("currency_wars must be empty or match allies".into());
+        }
+        let factors = panels
+            .iter()
+            .map(Factors::new)
+            .collect::<Result<Vec<_>, _>>()?;
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
         let (hooks, by_event) = Hook::index(&s.mechanics)?;
         Self::validate_reporter_photos(s)?;
@@ -515,6 +530,8 @@ impl<'a> State<'a> {
             reporter_targets: (!s.mechanics.reporter_photos.is_empty())
                 .then(|| stream(seed, b"reporter-photo-targets")),
             criticals: stream(seed, b"criticals"),
+            factors,
+            lucky_hits: (!panels.is_empty()).then(|| stream(seed, b"lucky-hits")),
             elements: stream(seed, b"elements"),
             enemy_spawn_delays: (spawn_delays.len() > 1)
                 .then(|| stream(seed, b"enemy-spawn-delay")),
@@ -821,7 +838,11 @@ impl<'a> State<'a> {
             .summon
             .as_ref()
             .map(|summon| self.units[summon.owner].spec.id.to_owned());
-        unit.snapshot(self.weakness_state(index), owner)
+        unit.snapshot(
+            self.weakness_state(index),
+            owner,
+            self.factors.get(index).map_or(1.0, |p| p.retention),
+        )
     }
 
     /// 公开的单位列表只包含参战单位和已入场召唤物。

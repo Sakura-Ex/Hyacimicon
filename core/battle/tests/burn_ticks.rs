@@ -96,6 +96,22 @@ fn burn_case() -> Scenario {
 }
 
 #[test]
+fn currency_wars_burn_rolls_lucky_and_uses_only_the_dot_bonus() {
+    let mut input = burn_case();
+    input.mechanics.currency_wars.push(CurrencyWarsPanel {
+        damage_bonus: 0.25,
+        dot_bonus: 0.5,
+        basic_bonus: 3.0,
+        break_bonus: 2.0,
+        lucky_hit_rate: 1.0,
+        ..Default::default()
+    });
+    let result = battle_core::engine::simulate(&input, 42).unwrap();
+    // 3 次灼烧，每次 2880 × 1.25 × 1.5 × 2。
+    close(state(&result, "enemy").hp, 67_600.0);
+}
+
+#[test]
 #[cfg(feature = "diagnostics")]
 fn burn_uses_three_recipient_natural_starts_and_expires_after_the_last_damage() {
     let mut input = burn_case();

@@ -45,6 +45,26 @@ fn battle(effects: Vec<Effect>, current_toughness: f64) -> Scenario {
 }
 
 #[test]
+fn currency_wars_break_uses_the_break_bonus_and_can_be_lucky() {
+    let mut input = battle(vec![imaginary(10.0, 10.0, Target::EnemyLowestHp)], 10.0);
+    input.waves[0][0].initial_hp = 50_000.0;
+    input.waves[0][0].stats.max_hp = 50_000.0;
+    input.mechanics.currency_wars.push(CurrencyWarsPanel {
+        damage_bonus: 0.25,
+        break_bonus: 0.5,
+        dot_bonus: 3.0,
+        basic_bonus: 2.0,
+        lucky_hit_rate: 1.0,
+        ..Default::default()
+    });
+    let result = simulate(&input, 42).unwrap();
+    close(
+        state(&result, "enemy").hp,
+        50_000.0 - REFERENCE_DAMAGE * 3.75,
+    );
+}
+
+#[test]
 fn one_break_uses_full_toughness_after_partial_reduction() {
     let target = Target::EnemyLowestHp;
     let input = battle(

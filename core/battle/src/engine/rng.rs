@@ -100,6 +100,33 @@ impl State<'_> {
         }
     }
 
+    pub(super) fn roll_lucky_hit(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+        _victim: usize,
+        rate: f64,
+    ) -> Result<bool, String> {
+        if rate <= 0.0 || rate >= 1.0 {
+            return Ok(rate >= 1.0);
+        }
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = &mut self.recorded_random {
+            let actor = recorded_unit_id(&self.units, _actor, "actor")?;
+            let victim = recorded_unit_id(&self.units, _victim, "lucky hit target")?;
+            let result = recorded.take("lucky_hit", actor, _action, Some(victim))?;
+            return Ok(matches!(
+                result,
+                super::recorded_rng::RecordedResult::LuckyHit { lucky: true, .. }
+            ));
+        }
+        let rng = self
+            .lucky_hits
+            .as_mut()
+            .expect("currency wars panel initializes lucky hits");
+        Ok(uniform(rng) < rate)
+    }
+
     pub(super) fn roll_critical(
         &mut self,
         _actor: usize,

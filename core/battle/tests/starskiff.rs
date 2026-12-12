@@ -437,4 +437,11 @@ fn fleet_counts_modified_member_damage_once_and_excludes_opening_hp_loss() {
     let result = simulate(&input, 42).unwrap();
     // 开幕雷击扣 120，成员打 200，星槎打 100 火伤与 50 真伤。
     close(state(&result, "enemy").hp, 530.0);
+    input.mechanics.currency_wars.push(CurrencyWarsPanel {
+        lucky_hit_rate: 1.0,
+        ..Default::default()
+    });
+    let lucky = simulate(&input, 42).unwrap();
+    // 成员幸运一击造成 400，星槎记录 400 并造成 100 火伤和 100 真伤。
+    close(state(&lucky, "enemy").hp, 280.0);
 }

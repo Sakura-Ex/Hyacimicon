@@ -24,7 +24,7 @@ impl Default for DamagePercent {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 局面运营层组装完成的单场配置，调用方保证静态数据与引用完整。
 ///
-/// 账号面板经局面运营和战斗准备后传入；额外局内乘区留待中间层接入。
+/// 账号面板经局面运营和战斗准备后传入；货币战争乘区按我方阵容顺序传入。
 pub struct Scenario {
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 本场选用的机制配置。
@@ -138,6 +138,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub ally_damage_percent: Vec<DamagePercent>,
+    /// 按 allies 顺序传入开战面板。空表关闭货币战争专属乘区。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub currency_wars: Vec<CurrencyWarsPanel>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按声明顺序执行的规则监听器。
     pub triggers: Vec<Trigger>,
@@ -194,6 +200,7 @@ impl Default for Mechanics {
             cycles: vec![],
             ally_damage_factor: 1.0,
             ally_damage_percent: Vec::new(),
+            currency_wars: Vec::new(),
             triggers: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),

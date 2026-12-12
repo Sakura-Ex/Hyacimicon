@@ -159,10 +159,31 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 4. **防御乘区 (DefMult)**：
    $$\text{DefMult} = \frac{10 \times \text{level} + 200}{10 \times \text{level} + 200 + \text{defense} \times \max(0, 1 - \text{defense\_reduction} - \text{defense\_ignore})}$$
 5. **抗性乘区 (ResMult)**：将目标抗性减去攻击方抗性穿透，约束到 $[-1.0, 0.9]$ 后以 1 减去所得值。
-6. **击破状态乘区 (BrokenMult)**：按输入面板的 `toughness_broken` 取 1.0 或 0.9。韧性扣减和 `Break` 事件由对应效果处理。
-7. **独立乘区、暴击和减伤**：独立乘区直接使用攻击方面板的 `independent_multiplier`。暴击时乘以 `1 + crit_damage`，其余命中取 1。减伤乘区取 `1 - damage_reduction`。
+6. **击破状态乘区 (BrokenMult)**：按受击实例当前的 `toughness_broken` 取 1.0 或 0.9。韧性扣减和 `Break` 事件由对应效果处理。
+7. **独立乘区、暴击和减伤**：独立乘区直接使用攻击方面板的 `independent_multiplier`。暴击时乘以 `1 + crit_damage`，其余命中取 1。基础减伤和活动状态分别计算承伤比例，再相乘。
 8. **我方伤害系数 (Factor)**：我方单位造成直接伤害时应用 `mechanics.ally_damage_factor`，默认值为 1.0，敌方单位造成伤害时取 1。
-9. **个人伤害倍率** 在护盾吸收前按来源的 Dealt 和目标的 Taken 应用 `mechanics.ally_damage_percent`。直接伤害与虚数击破伤害共用此步骤。默认造成和承受伤害均为 100%。
+9. **货币战争专属乘区** 按下文的开战面板计算。
+10. **个人伤害倍率** 在护盾吸收前按来源的 Dealt 和目标的 Taken 应用 `mechanics.ally_damage_percent`。直接伤害与虚数击破伤害共用此步骤。默认造成和承受伤害均为 100%。
+
+#### 货币战争 S2 伤害面板
+
+4.7 版本。项目负责人确认各乘区的叠加规则。图鉴数据仓库的 `data/encyclopedia/character_role_stats.json` 提供每魂修正及基础幸运一击率 5%、幸运一击额外伤害 100%。角色修正、站位和星级强度由组装方填写。
+
+将 `CurrencyWarsPanel` 按 `Scenario.allies` 顺序放入 `Mechanics.currency_wars`，每人一份。空列表沿用原场景。每个加成字段填同类来源之和，20% 填 0.2。开战时按 `row` 选择前台或后台强度并计算下列各项的乘积。
+
+| 乘区 | 计算方式 |
+| --- | --- |
+| 角色修正 | 1 + 基础修正 + 星魂数 × 每魂修正 |
+| 站位强度 | 基础强度点数 × (1 + 该站位强度增幅) ÷ 100 |
+| 通用增幅 | 1 + 伤害增幅 |
+| 类型增幅 | 1 + 当前类型增幅，支持普攻本体、灼烧、普通虚数击破 |
+| 独立倍率 | 各项预先相乘后填入 `independent_multiplier` |
+
+每次命中每个目标独立判定幸运一击，触发时再乘以 1 + 幸运一击伤害。幸运一击与暴击使用不同随机流。回放在成功时记录 `lucky_hit` 事件，严格回放在非必然的幸运判定处按目标读取 `{"kind":"lucky_hit","target":"enemy","lucky":true}`，同一次命中先判暴击。
+
+每个独立减免来源在 `reductions` 中占一项。实际承伤倍率为各项 `1 - 减免` 的乘积。两项 20% 得到 64% 承伤，面板显示 36% 减免。`CurrencyWarsPanel.damage_reduction()` 统计开战面板来源，`UnitResult.damage_reduction` 还包含原始面板和当前活动状态对直接伤害的减免。取值为零时诊断输出省略该字段。既有个人造成和承受倍率单独结算。
+
+目前按以下约定处理，仍待游戏实测。灼烧每次跳伤和普通虚数击破各自可触发幸运一击。普攻增幅只作用于普攻本体的直接命中。召唤物、开场事件和星槎独立结算，星槎按成员最终伤害累计，派生真实伤害跳过专属乘区。
 
 ### 3.2 护盾吸收与生命扣减
 
