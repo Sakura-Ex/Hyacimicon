@@ -119,16 +119,13 @@ impl State<'_> {
         _action: &str,
         amount: f64,
     ) -> Result<(), String> {
+        let member = self.combat_source(actor);
         let Some(event) = self.starskiff.as_mut() else {
             return Ok(());
         };
         if amount <= 0.0 {
             return Ok(());
         }
-        let member = self.units[actor]
-            .summon
-            .as_ref()
-            .map_or(actor, |summon| summon.owner);
         if !event.members.contains(&member) {
             return Ok(());
         }

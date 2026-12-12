@@ -341,7 +341,11 @@ fn a_lethal_traditional_summon_hit_marks_its_living_avatar_owner() {
     let lethal = result
         .events
         .iter()
-        .find(|event| event.kind == "damage" && event.actor == "summon")
+        .find(|event| {
+            event.kind == "damage"
+                && event.actor == "alice"
+                && event.action.as_deref() == Some("summon_strike")
+        })
         .unwrap();
     assert_eq!(lethal.target.as_deref(), Some(REPORTER));
     let hits = photo_hits(&result);

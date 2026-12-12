@@ -309,7 +309,8 @@ fn fleet_burn_and_summon_count_but_an_outsider_cannot_fund_true_damage() {
         assert_eq!(hits[0].actor, "member");
         assert_eq!(hits[0].attack_type, Some(AttackType::Dot));
         close(hits[0].amount.unwrap(), 70.0);
-        assert_eq!(hits[1].actor, "summon");
+        assert_eq!(hits[1].actor, "member");
+        assert_eq!(hits[1].action.as_deref(), Some("summon_attack"));
         close(hits[1].amount.unwrap(), 30.0);
         assert_eq!(hits[2].actor, "outsider");
         close(hits[2].amount.unwrap(), 40.0);
@@ -325,7 +326,7 @@ fn fleet_burn_and_summon_count_but_an_outsider_cannot_fund_true_damage() {
             .collect();
         assert_eq!(credits.len(), 2);
         assert_eq!(credits[0].actor, "member");
-        assert_eq!(credits[1].actor, "summon");
+        assert_eq!(credits[1].actor, "member");
         close(credits[0].amount.unwrap(), 70.0);
         close(credits[1].amount.unwrap(), 100.0);
     }
@@ -441,6 +442,11 @@ fn fleet_counts_modified_member_damage_once_and_excludes_opening_hp_loss() {
         lucky_hit_rate: 1.0,
         ..Default::default()
     });
+    let ineligible = simulate(&input, 42).unwrap();
+    close(state(&ineligible, "enemy").hp, 530.0);
+    if let Effect::Damage { can_crit, .. } = &mut input.allies[0].actions[0].effects[0] {
+        *can_crit = true;
+    }
     let lucky = simulate(&input, 42).unwrap();
     // 成员幸运一击造成 400，星槎记录 400 并造成 100 火伤和 100 真伤。
     close(state(&lucky, "enemy").hp, 280.0);

@@ -104,6 +104,38 @@ fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 }
 
 #[test]
+fn non_critical_damage_consumes_no_lucky_draw_even_with_a_panel() {
+    let mut battle = input(vec![
+        strike(100.0, Target::AbilityTarget, false),
+        strike(100.0, Target::AbilityTarget, true),
+    ]);
+    battle
+        .mechanics
+        .currency_wars
+        .push(CurrencyWarsPanel::default());
+    let report = run(
+        &battle,
+        normal_script(
+            Some("right"),
+            vec![
+                crit(Some(1), "strike", "right", false),
+                draw(
+                    Some(1),
+                    "strike",
+                    json!({"kind":"lucky_hit","target":"right","lucky":true}),
+                ),
+            ],
+        ),
+        2,
+    )
+    .unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [("right", 100.0, false), ("right", 200.0, false)]
+    );
+}
+
+#[test]
 fn lucky_hit_records_are_independent_of_crit_and_check_the_target() {
     let mut battle = input(vec![strike(100.0, Target::AbilityTarget, true)]);
     battle

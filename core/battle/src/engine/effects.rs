@@ -55,6 +55,35 @@ impl State<'_> {
         action: &str,
         effect: &Effect,
     ) -> Result<(), String> {
+        // 召唤物自己的调度效果作用于轴位，嵌套监听器仍使用各自的主体。
+        let actor = match effect {
+            Effect::Speed {
+                target: Target::SelfUnit,
+                ..
+            }
+            | Effect::Advance {
+                target: Target::SelfUnit,
+                ..
+            }
+            | Effect::AdvanceNext {
+                target: Target::SelfUnit,
+                ..
+            }
+            | Effect::Request {
+                target: Target::SelfUnit,
+                ..
+            } if self.event_depth == 0 => self.summon_axis.unwrap_or(actor),
+            // 轴位监听器（如回合结束）也可能直接产生伤害。
+            Effect::Damage { .. }
+            | Effect::ElementalDamage { .. }
+            | Effect::Toughness { .. }
+            | Effect::ImaginaryToughness { .. }
+                if self.event_depth != 0 =>
+            {
+                self.combat_source(actor)
+            }
+            _ => actor,
+        };
         match *effect {
             Effect::WithDynamicScope { scope, ref effects } => {
                 self.dynamic_scopes.push(actor, scope);

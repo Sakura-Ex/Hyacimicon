@@ -22,6 +22,69 @@ fn opening_summon() -> Scenario {
 }
 
 #[test]
+fn summon_uses_owner_stats_and_stacks_but_independent_memosprite_does_not_stack_for_owner() {
+    use battle_core::{
+        expression::Expression,
+        modifiers::{ModifierDefinition, StackMode},
+    };
+    let mut input = opening_summon();
+    input.allies[0].stats.attack = 50.0;
+    input.allies[0].actions = vec![action("owner_hit", vec![damage(10.0, Target::AllEnemies)])];
+    let mut sprite = unit("memosprite", 90.0);
+    sprite.actions = vec![action("sprite_hit", vec![damage(20.0, Target::AllEnemies)])];
+    input.allies.push(sprite);
+    let panel = CurrencyWarsPanel {
+        damage_bonus: 0.5,
+        lucky_hit_rate: 1.0,
+        ..Default::default()
+    };
+    input.mechanics.currency_wars = vec![panel.clone(), panel];
+    input.mechanics.traditional_summons[0].action.effects = vec![Effect::Damage {
+        scale: Scale::Attack,
+        ratio: 1.0,
+        flat: 0.0,
+        hits: 1,
+        can_crit: true,
+        target: Target::AllEnemies,
+    }];
+    input.mechanics.modifier_definitions.insert(
+        "equipment".into(),
+        ModifierDefinition {
+            burn_ratio: None,
+            stack_mode: StackMode::AddBySource,
+            max_stacks: 10,
+            lifetime: None,
+            properties: vec![],
+        },
+    );
+    input.mechanics.triggers.push(Trigger {
+        owner: "owner".into(),
+        event: BattleEvent::Hit,
+        subject: Some("owner".into()),
+        action: None,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::AddModifier {
+            id: "equipment".into(),
+            stacks: Expression::Constant { value: 1.0 },
+            target: Target::SelfUnit,
+        }],
+    });
+    let result = simulate(&input, 42).unwrap();
+    // 主人 15，忆灵 30，传统召唤物按主人攻击力和幸运一击结算 150。
+    close(state(&result, "enemy").hp, 805.0);
+    assert_eq!(state(&result, "owner").modifiers[0].stacks, 2);
+    assert!(state(&result, "memosprite").modifiers.is_empty());
+    // 截止到忆灵行动后、传统召唤物行动前，只有主人自己的命中计入装备。
+    input.max_av = 120.0;
+    let before_summon = simulate(&input, 42).unwrap();
+    close(state(&before_summon, "enemy").hp, 955.0);
+    assert_eq!(state(&before_summon, "owner").modifiers[0].stacks, 1);
+    assert!(state(&result, "summon").modifiers.is_empty());
+}
+
+#[test]
 fn opening_summon_runs_at_125_without_a_policy_choice() {
     let input = opening_summon();
     let mut session = BattleSession::new(&input, 42).unwrap();
@@ -279,7 +342,7 @@ fn pursued_hit_can_dismiss_the_summon_without_running_its_queued_action() {
         damage_bonus: Element::ALL.into_iter().map(|e| (e, 0.0)).collect(),
         resistance: Element::ALL.into_iter().map(|e| (e, 0.0)).collect(),
     };
-    for id in ["summon", "enemy"] {
+    for id in ["owner", "enemy"] {
         input
             .mechanics
             .element_profiles
@@ -306,7 +369,7 @@ fn pursued_hit_can_dismiss_the_summon_without_running_its_queued_action() {
     input.mechanics.triggers.push(Trigger {
         owner: "enemy".into(),
         event: BattleEvent::Hit,
-        subject: Some("summon".into()),
+        subject: Some("owner".into()),
         action: None,
         uses: 1,
         effects: vec![Effect::Conditional {

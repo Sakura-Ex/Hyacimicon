@@ -38,10 +38,7 @@ impl State<'_> {
         {
             return Ok(());
         }
-        let source = self.units[actor]
-            .summon
-            .as_ref()
-            .map_or(actor, |summon| summon.owner);
+        let source = self.combat_source(actor);
         let mark = if self.is_primary_enemy(reporter, source) {
             Some(source)
         } else {

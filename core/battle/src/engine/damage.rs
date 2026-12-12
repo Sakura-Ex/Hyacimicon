@@ -52,10 +52,17 @@ impl State<'_> {
                 )?;
                 let (input, retention) =
                     self.hit_input(victim, base, &attacker, self.damage_element)?;
-                let critical =
-                    self.roll_critical(actor, action, victim, can_crit, attacker.crit_rate)?;
+                // 两次判定共用伤害资格，各自使用独立概率和随机流。
+                let (critical, lucky) = if can_crit {
+                    (
+                        self.roll_critical(actor, action, victim, attacker.crit_rate)?,
+                        self.lucky_multiplier(actor, action, victim)?,
+                    )
+                } else {
+                    (false, 1.0)
+                };
                 let amount = finite(
-                    math::damage_with_retention(&input, critical, retention)? * factor,
+                    math::damage_with_retention(&input, critical, retention)? * factor * lucky,
                     "mode damage",
                 )?;
                 self.resolve_hit(actor, victim, action, amount, critical)?;
@@ -364,7 +371,7 @@ impl State<'_> {
         let mut amount = if self.factors.is_empty() {
             amount
         } else {
-            self.mode_damage(kind, actor, victim, action, amount)?
+            self.mode_damage(kind, actor, victim, amount)?
         };
         if !percentages.is_empty() {
             if let Some(source) = percentages.get(actor) {

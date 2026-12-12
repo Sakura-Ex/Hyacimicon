@@ -222,12 +222,13 @@ impl State<'_> {
     /// 执行一个完整动作，依次处理绑定、付费、效果、收益与结束事件。
     pub(super) fn act(
         &mut self,
-        actor: usize,
+        axis: usize,
         action_index: usize,
         prepaid: bool,
         primary_enemy: Option<usize>,
     ) -> Result<(), String> {
-        let action = &self.units[actor].spec.actions[action_index];
+        let action = &self.units[axis].spec.actions[action_index];
+        let actor = self.combat_source(axis);
         let starskiff = self.starskiff_actor() == Some(actor);
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // Bind once even when a nested conditional/loop is the first target use.
@@ -257,7 +258,7 @@ impl State<'_> {
         trace!(
             self,
             "action",
-            actor,
+            axis,
             primary_enemy,
             Some(&action.id),
             None,
@@ -266,7 +267,9 @@ impl State<'_> {
         if starskiff {
             self.starskiff_effects(actor, action)?;
         } else {
+            self.summon_axis = (axis != actor).then_some(axis);
             self.apply_effects(actor, &action.id, &action.effects)?;
+            self.summon_axis = None;
         }
         if self.units[actor].alive() {
             self.sp[side] = self.sp[side]
@@ -276,15 +279,7 @@ impl State<'_> {
                 .min(self.units[actor].spec.max_energy);
         }
         self.dispatch(BattleEvent::ActionEnd, Some(actor), Some(&action.id))?;
-        trace!(
-            self,
-            "action_end",
-            actor,
-            None,
-            Some(&action.id),
-            None,
-            None
-        );
+        trace!(self, "action_end", axis, None, Some(&action.id), None, None);
         self.bound_target = None;
         self.current_action_kind = None;
         self.attack_owner = None;

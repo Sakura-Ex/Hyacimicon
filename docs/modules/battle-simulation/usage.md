@@ -148,7 +148,7 @@ Scenario JSON objects must use unique keys, including inside `mechanics` and uni
 
 - `cycles` lists the AV allowance for each cycle. The battle session requires finite, non-negative allowances whose sum equals `max_av` within floating-point rounding. An empty list uses `max_av` as the only allowance.
 - `ally_damage_factor` 是我方直接伤害的可选乘数。Rust `Mechanics::default()` 与省略此字段的开发 JSON 均取 `1.0`。填入有限非负数，`0.0` 表示该次直接伤害量为零。我方直接伤害命中存活目标时，在护盾和生命结算前乘算一次。敌方伤害使用 `1.0`。用于命中的值为负数或非有限值时返回 `ally_damage_factor must be finite and non-negative`。
-- `ally_damage_percent` 按 `allies` 顺序给每名角色指定 `dealt`（造成伤害）和 `taken`（承受伤害）的整数百分比。省略或传空表时全员取 100，非空表的长度必须与我方角色数量相同。直接伤害和虚数击破伤害在扣盾前依次乘以来源和目标的对应倍率。召唤物与开场事件各自使用 100%。
+- `ally_damage_percent` 按 `allies` 顺序给每名角色指定 `dealt`（造成伤害）和 `taken`（承受伤害）的整数百分比。省略或传空表时全员取 100，非空表的长度必须与我方角色数量相同。直接伤害和虚数击破伤害在扣盾前依次乘以来源和目标的对应倍率。传统召唤物的攻击使用主人的倍率，开场事件使用 100%。
 - `opening_ally_shield_percent` 按 `allies` 的顺序给出开场护盾占各自生命上限的百分比。空表表示无开场盾。非空表长度与我方角色数相同。
 - `opening_enemy_hp_loss_percent` 是首批敌人开场时失去的生命占各自生命上限的百分比，默认值为 0。两个开场参数均使用整数百分比，填 25 表示 25%。
 - `queue_capacity`：有限敌人队列的在场槽位数。启用时，组装方将所有敌人按入场顺序放入唯一一波 `waves[0]`。敌人阵亡并结束当前 Action 后，引擎依序补足空槽。
@@ -432,7 +432,7 @@ for the replay and the game comparison.
 
 `mechanics.traditional_summons` 为开战时仍存活的主人配置召唤物，召唤物在 `BattleStart` 前入场。每条配置包含非空且全场唯一的 `id`、开战我方名单中的主人 `owner`、有效面板 `stats` 以及一个自动执行的 `action`。`stats.speed` 和 `stats.max_hp` 均须为有限正数。`action.kind` 设为 `follow_up`，`sp_cost`、`sp_gain`、`energy_cost` 和 `energy_gain` 均填 `0`。
 
-用 `elemental_damage` 表达元素伤害，并将 `attack_type` 设为 `pursued`，命中时会带上追击类型供监听器筛选。`mechanics.element_profiles` 以单位 ID 为键，每个可能使用的元素都需要召唤物对应的 `damage_bonus` 和每个可能命中目标对应的 `resistance`。
+用 `elemental_damage` 表达元素伤害，并将 `attack_type` 设为 `pursued`，命中时会带上追击类型供监听器筛选。`mechanics.element_profiles` 以单位 ID 为键，每个可能使用的元素都需要主人对应的 `damage_bonus` 和每个可能命中目标对应的 `resistance`。
 
 以下 PowerShell 命令从仓库根目录运行。它读取[开战召唤物合成场景](../../../core/battle/examples/opening-summon.json)，在临时文件中将原有伤害替换为风属性追击，然后以种子 42 运行并取出召唤物的伤害事件。
 
@@ -451,7 +451,7 @@ $scenario.mechanics.traditional_summons[0].action.effects = @(
     }
 )
 $scenario.mechanics | Add-Member -NotePropertyName element_profiles -NotePropertyValue @{
-    summon = @{ damage_bonus = @{ wind = 0 }; resistance = @{ wind = 0 } }
+    owner = @{ damage_bonus = @{ wind = 0 }; resistance = @{ wind = 0 } }
     enemy = @{ damage_bonus = @{ wind = 0 }; resistance = @{ wind = 0 } }
 }
 
@@ -462,7 +462,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "hcwa-battle exited with $LASTEXITCODE" }
     $report = ($reportJson -join [Environment]::NewLine) | ConvertFrom-Json
     $report.events |
-        Where-Object { $_.kind -eq 'damage' -and $_.actor -eq 'summon' } |
+        Where-Object { $_.kind -eq 'damage' -and $_.actor -eq 'owner' -and $_.action -eq 'summon_strike' } |
         Select-Object kind, actor, target, av, amount, attack_type |
         ConvertTo-Json
 } finally {
@@ -475,7 +475,7 @@ try {
 ```json
 {
   "kind": "damage",
-  "actor": "summon",
+  "actor": "owner",
   "target": "enemy",
   "av": 125.0,
   "amount": 40.0,

@@ -62,18 +62,49 @@ pub(super) enum HitKind {
 }
 
 impl State<'_> {
-    pub(super) fn mode_damage(
+    /// 轴位快照和由传统召唤物发起的效果共用主人的专属倍率。
+    pub(super) fn mode_factors(&self, unit: usize) -> Option<&Factors> {
+        self.factors.get(self.combat_source(unit))
+    }
+
+    pub(super) fn lucky_multiplier(
         &mut self,
+        actor: usize,
+        action: &str,
+        victim: usize,
+    ) -> Result<f64, String> {
+        let Some(source) = self.mode_factors(actor) else {
+            return Ok(1.0);
+        };
+        let rate = source.lucky_rate;
+        let multiplier = source.lucky_multiplier;
+        if self.roll_lucky_hit(actor, action, victim, rate)? {
+            trace!(
+                self,
+                "lucky_hit",
+                actor,
+                Some(victim),
+                Some(action),
+                Some(multiplier),
+                None
+            );
+            Ok(multiplier)
+        } else {
+            Ok(1.0)
+        }
+    }
+
+    pub(super) fn mode_damage(
+        &self,
         kind: HitKind,
         actor: usize,
         victim: usize,
-        action: &str,
         mut amount: f64,
     ) -> Result<f64, String> {
         if matches!(kind, HitKind::Attack(AttackType::TrueDamage)) {
             return Ok(amount);
         }
-        if let Some(source) = self.factors.get(actor) {
+        if let Some(source) = self.mode_factors(actor) {
             amount *= match kind {
                 HitKind::Break => source.break_damage,
                 HitKind::Attack(AttackType::Dot) => source.dot,
@@ -86,22 +117,8 @@ impl State<'_> {
                 }
                 _ => source.direct,
             };
-            let rate = source.lucky_rate;
-            let multiplier = source.lucky_multiplier;
-            if self.roll_lucky_hit(actor, action, victim, rate)? {
-                amount *= multiplier;
-                trace!(
-                    self,
-                    "lucky_hit",
-                    actor,
-                    Some(victim),
-                    Some(action),
-                    Some(multiplier),
-                    None
-                );
-            }
         }
-        if let Some(target) = self.factors.get(victim) {
+        if let Some(target) = self.mode_factors(victim) {
             amount *= target.retention;
         }
         finite(amount, "currency wars damage")

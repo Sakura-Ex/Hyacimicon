@@ -45,7 +45,7 @@ fn battle(effects: Vec<Effect>, current_toughness: f64) -> Scenario {
 }
 
 #[test]
-fn currency_wars_break_uses_the_break_bonus_and_can_be_lucky() {
+fn non_critical_break_keeps_break_bonus_without_lucky_hits() {
     let mut input = battle(vec![imaginary(10.0, 10.0, Target::EnemyLowestHp)], 10.0);
     input.waves[0][0].initial_hp = 50_000.0;
     input.waves[0][0].stats.max_hp = 50_000.0;
@@ -60,7 +60,7 @@ fn currency_wars_break_uses_the_break_bonus_and_can_be_lucky() {
     let result = simulate(&input, 42).unwrap();
     close(
         state(&result, "enemy").hp,
-        50_000.0 - REFERENCE_DAMAGE * 3.75,
+        50_000.0 - REFERENCE_DAMAGE * 1.875,
     );
 }
 

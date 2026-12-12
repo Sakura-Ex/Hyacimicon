@@ -132,12 +132,8 @@ impl State<'_> {
         _actor: usize,
         _action: &str,
         _victim: usize,
-        can_crit: bool,
         rate: f64,
     ) -> Result<bool, String> {
-        if !can_crit {
-            return Ok(false);
-        }
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = &mut self.recorded_random {
             let rate = finite(rate, "recorded critical rate")?;

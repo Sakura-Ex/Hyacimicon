@@ -327,6 +327,8 @@ pub(super) struct State<'a> {
     pub(super) context_target: Option<usize>,
     /// 已命中目标列表所属的动作执行者。
     pub(super) attack_owner: Option<usize>,
+    /// 传统召唤物的轴位仅用于自身调速、拉条及再次排队。
+    pub(super) summon_axis: Option<usize>,
     /// 当前动作实际命中过的不同单位。
     pub(super) attack_targets: Vec<usize>,
     /// Distinct hostile hits since the last finish in this scope, when observed.
@@ -383,6 +385,11 @@ pub(super) struct State<'a> {
 }
 
 impl<'a> State<'a> {
+    /// 传统召唤物提供轴位和技能，战斗行为归主人。独立单位保留自己的身份。
+    pub(super) fn combat_source(&self, actor: usize) -> usize {
+        self.units[actor].summon.as_ref().map_or(actor, |s| s.owner)
+    }
+
     /// Read the actor's current stat for a damage, heal, or shield effect.
     pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
         let stats = self.units[actor].spec.stats;
@@ -509,6 +516,7 @@ impl<'a> State<'a> {
             bound_target: None,
             context_target: None,
             attack_owner: None,
+            summon_axis: None,
             attack_targets: vec![],
             attack_segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),
             finished_attack_targets: None,
@@ -841,7 +849,7 @@ impl<'a> State<'a> {
         unit.snapshot(
             self.weakness_state(index),
             owner,
-            self.factors.get(index).map_or(1.0, |p| p.retention),
+            self.mode_factors(index).map_or(1.0, |p| p.retention),
         )
     }
 
