@@ -20,7 +20,7 @@ impl State<'_> {
                     .iter()
                     .map(|i| {
                         i.filter(|&i| self.units[i].alive())
-                            .map(|i| self.units[i].spec.id.clone())
+                            .map(|i| self.units[i].spec.id.to_owned())
                     })
                     .collect(),
                 remaining_ids: self.input.waves[0][self.queue_next..]

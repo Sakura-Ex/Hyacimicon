@@ -43,14 +43,14 @@ impl State<'_> {
         let unit = &mut self.units[actor];
         let mechanics = &self.input.mechanics;
         if unit.ally
-            || !unit.spec.stats.toughness_broken
-            || !mechanics.toughness_recovery.contains(&unit.spec.id)
+            || !unit.toughness_broken
+            || !mechanics.toughness_recovery.contains(unit.spec.id)
         {
             return Ok(());
         }
         let maximum = mechanics
             .max_toughness
-            .get(&unit.spec.id)
+            .get(unit.spec.id)
             .copied()
             .ok_or_else(|| {
                 format!(
@@ -59,7 +59,7 @@ impl State<'_> {
                 )
             })?;
         unit.toughness = maximum;
-        unit.spec.stats.toughness_broken = false;
+        unit.toughness_broken = false;
         trace!(
             self,
             "toughness_recovered",

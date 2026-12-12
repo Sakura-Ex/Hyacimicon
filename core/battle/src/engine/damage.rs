@@ -116,7 +116,7 @@ impl State<'_> {
                 .input
                 .mechanics
                 .element_profiles
-                .get(&self.units[actor].spec.id)
+                .get(self.units[actor].spec.id)
                 .ok_or("missing attack element panel")?;
             stats.damage_bonus = finite(
                 stats.damage_bonus
@@ -145,7 +145,7 @@ impl State<'_> {
                 .input
                 .mechanics
                 .element_profiles
-                .get(&defender.id)
+                .get(defender.id)
                 .ok_or("missing defense element panel")?
                 .resistance
                 .get(&element)
@@ -162,7 +162,7 @@ impl State<'_> {
             resistance_penetration: attacker.resistance_penetration,
             damage_bonus: attacker.damage_bonus,
             vulnerability: self.target_vulnerability(victim)?,
-            toughness_broken: defender.stats.toughness_broken,
+            toughness_broken: unit.toughness_broken,
             damage_reduction: defender.stats.damage_reduction,
             independent_multiplier: attacker.independent_multiplier,
             crit_damage: attacker.crit_damage,
@@ -309,9 +309,9 @@ impl State<'_> {
                 * (1.0 + profile.break_effect),
             "imaginary break base damage",
         )?;
-        let attacker = &self.units[actor].spec.stats;
-        let defender = &victim.stats;
-        let resistance = match self.input.mechanics.element_profiles.get(&victim.id) {
+        let attacker = self.units[actor].spec.stats;
+        let defender = victim.stats;
+        let resistance = match self.input.mechanics.element_profiles.get(victim.id) {
             Some(panel) => *panel
                 .resistance
                 .get(&Element::Imaginary)

@@ -67,40 +67,25 @@ impl State<'_> {
             members.push(index);
         }
 
-        let fire = Effect::ElementalDamage {
-            scale: Scale::Attack,
-            flat: Expression::Constant {
-                value: config.fire_base_damage,
-            },
-            ratio: Expression::Constant { value: 0.0 },
-            element: DamageElement::Fixed {
-                element: Element::Fire,
-            },
-            attack_type: AttackType::Insert,
-            can_crit: false,
-            target: Target::AllEnemies,
-        };
-        let spec = Unit {
-            id: id.clone(),
-            stats: config.stats.clone(),
-            initial_hp: 0.0,
-            initial_energy: 0.0,
-            max_energy: 0.0,
-            revival: None,
-            actions: vec![Action {
-                id: "starskiff_attack".into(),
-                kind: ActionKind::FollowUp,
-                sp_cost: 0,
-                sp_gain: 0,
-                energy_cost: 0.0,
-                energy_gain: 0.0,
-                effects: vec![fire],
-            }],
-        };
+        // 星槎共享动作定义，伤害基数由各场景的配置决定。
+        static ATTACK: std::sync::LazyLock<Action> = std::sync::LazyLock::new(|| Action {
+            id: "starskiff_attack".into(),
+            kind: ActionKind::FollowUp,
+            sp_cost: 0,
+            sp_gain: 0,
+            energy_cost: 0.0,
+            energy_gain: 0.0,
+            effects: vec![],
+        });
         let actor = self.units.len();
         // The event attacks the enemy team but has no targetable life pool.
-        self.units
-            .push(state::CombatUnit::new(&spec, true, mechanics));
+        self.units.push(state::CombatUnit::auxiliary(
+            id,
+            &config.stats,
+            &ATTACK,
+            0.0,
+            mechanics,
+        ));
         self.starskiff = Some(StarskiffState {
             actor,
             members,
@@ -191,7 +176,20 @@ impl State<'_> {
             Some(total),
             None
         );
-        self.apply_effects(actor, &action.id, &action.effects)?;
+        let fire = Effect::ElementalDamage {
+            scale: Scale::Attack,
+            flat: Expression::Constant {
+                value: config.fire_base_damage,
+            },
+            ratio: Expression::Constant { value: 0.0 },
+            element: DamageElement::Fixed {
+                element: Element::Fire,
+            },
+            attack_type: AttackType::Insert,
+            can_crit: false,
+            target: Target::AllEnemies,
+        };
+        self.apply_effects(actor, &action.id, &[fire])?;
         if split > 0.0 {
             self.split_true_damage(actor, &action.id, split)?;
         }

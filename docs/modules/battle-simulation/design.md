@@ -180,6 +180,10 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 
 ### 4.1 输入配置模型 ([`model`](../../../core/battle/src/model/mod.rs))
 
+同一个 `Scenario` 可以供多场战斗同时使用。角色、敌人、召唤物与开场事件借用场景中的属性、动作和效果。星槎共用固定的动作定义，每次攻击从当前场景读取伤害基数。触发器与状态效果也借用场景定义，各场独立维护触发次数和持续时间。
+
+每个入场实例都有自己的速度、击破状态、韧性、生命值、能量和动态变量。同名敌人分波入场时，各自从初始定义创建实例。行动轴和伤害结算读取实例的当前速度与击破状态。
+
 - [`Scenario`](../../../core/battle/src/model/scenario.rs)：运行时战斗配置结构体。包含队伍列表、波次定义、AV 预算、行动步数上限及底层机制配置（`mechanics`）。
 - [`Unit`](../../../core/battle/src/model/unit.rs)：单位基础定义，包含静态面板 [`Stats`](../../../core/battle/src/model/unit.rs)、初始能量/生命、复活配置及技能动作列表。
 - [`Action`](../../../core/battle/src/model/action.rs)：动作单元，包含动作类型（普攻/战技/终结技/追击）、费用与能量收益、以及树状嵌套的有序效果列表（`Vec<Effect>`）。

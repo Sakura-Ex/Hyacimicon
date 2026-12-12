@@ -5,10 +5,20 @@ fn has_finite_wait(distance: f64, speed: f64) -> bool {
     speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
 }
 
-/// 单位的本场可变状态，初始定义在每场开始时复制。
-pub(super) struct CombatUnit {
-    /// 原始定义的本场副本。
-    pub(super) spec: Unit,
+/// 角色、召唤物和独立事件共用的只读视图，动作和效果由场景持有。
+pub(super) struct UnitSpec<'a> {
+    pub(super) id: &'a str,
+    pub(super) stats: &'a Stats,
+    pub(super) actions: &'a [Action],
+    pub(super) max_energy: f64,
+    pub(super) revival: Option<&'a Revival>,
+}
+
+/// 每个入场实例独立维护速度、击破与资源。
+pub(super) struct CombatUnit<'a> {
+    pub(super) spec: UnitSpec<'a>,
+    pub(super) speed: f64,
+    pub(super) toughness_broken: bool,
     /// 是否属于我方。
     pub(super) ally: bool,
     /// Original ally index and whether the summon is still in battle.
@@ -32,7 +42,7 @@ pub(super) struct CombatUnit {
     /// 单位持久变量表或按单位关联的初始变量。
     pub(super) dynamic_values: std::collections::BTreeMap<String, f64>,
     /// 当前活动属性状态。
-    pub(super) modifiers: ModifierBook,
+    pub(super) modifiers: ModifierBook<'a>,
     /// 本场剩余即时复活次数。
     pub(super) revivals_left: u8,
     /// Most recent photo mark, stored by runtime instance.
@@ -46,28 +56,65 @@ pub(super) struct SummonPresence {
     pub(super) present: bool,
 }
 
-impl CombatUnit {
+impl<'a> CombatUnit<'a> {
     /// 按所属类型的初始配置建立独立运行状态。
-    pub(super) fn new(spec: &Unit, ally: bool, mechanics: &Mechanics) -> Self {
+    pub(super) fn new(unit: &'a Unit, ally: bool, mechanics: &Mechanics) -> Self {
+        let spec = UnitSpec {
+            id: &unit.id,
+            stats: &unit.stats,
+            actions: &unit.actions,
+            max_energy: unit.max_energy,
+            revival: unit.revival.as_ref(),
+        };
+        Self::from_spec(spec, ally, unit.initial_hp, unit.initial_energy, mechanics)
+    }
+
+    /// 召唤物与事件只有一个无资源消耗的追加动作。
+    pub(super) fn auxiliary(
+        id: &'a str,
+        stats: &'a Stats,
+        action: &'a Action,
+        hp: f64,
+        mechanics: &Mechanics,
+    ) -> Self {
+        let spec = UnitSpec {
+            id,
+            stats,
+            actions: std::slice::from_ref(action),
+            max_energy: 0.0,
+            revival: None,
+        };
+        Self::from_spec(spec, true, hp, 0.0, mechanics)
+    }
+
+    fn from_spec(
+        spec: UnitSpec<'a>,
+        ally: bool,
+        hp: f64,
+        energy: f64,
+        mechanics: &Mechanics,
+    ) -> Self {
         Self {
-            spec: spec.clone(),
+            speed: spec.stats.speed,
+            toughness_broken: spec.stats.toughness_broken,
             ally,
             summon: None,
-            hp: spec.initial_hp,
+            hp,
             shield: 0.0,
             opening_shield: 0.0,
             shield_turns: 0,
-            energy: spec.initial_energy,
+            energy,
             remaining: DISTANCE,
             next_shift: 0.0,
-            toughness: mechanics.toughness.get(&spec.id).copied().unwrap_or(0.0),
+            toughness: mechanics.toughness.get(spec.id).copied().unwrap_or(0.0),
             dynamic_values: mechanics
                 .dynamic_values
-                .get(&spec.id)
+                .get(spec.id)
                 .cloned()
                 .unwrap_or_default(),
             modifiers: ModifierBook::default(),
-            revivals_left: spec.revival.as_ref().map_or(0, |r| r.charges),
+            revivals_left: spec.revival.map_or(0, |r| r.charges),
+            spec,
             reporter_killer: None,
         }
     }
@@ -91,7 +138,7 @@ impl CombatUnit {
     ) -> UnitResult {
         UnitResult {
             weaknesses,
-            id: self.spec.id.clone(),
+            id: self.spec.id.to_owned(),
             ally: self.ally,
             hp: self.hp,
             shield: self.shield,
@@ -100,7 +147,7 @@ impl CombatUnit {
             alive: self.alive(),
             revivals_left: self.revivals_left,
             remaining_distance: self.remaining,
-            speed: self.spec.stats.speed,
+            speed: self.speed,
             toughness: self.toughness,
             dynamic_values: self.dynamic_values.clone(),
             modifiers: self.modifiers.states(),
@@ -135,9 +182,9 @@ pub(super) enum Reaction {
     DeathRattle { recipient: usize, source: usize },
 }
 /// 一条监听规则在本场的剩余次数与寿命。
-pub(super) struct Hook {
-    /// 原始定义的本场副本。
-    pub(super) spec: Trigger,
+pub(super) struct Hook<'a> {
+    /// 场景中的只读触发条件与效果。
+    pub(super) spec: &'a Trigger,
     /// Shared clock for legacy listeners and initial clock for each recipient.
     pub(super) clock: HookClock,
     /// Instance-owned reactions have separate lifetimes and uses for each owner.
@@ -163,7 +210,7 @@ impl HookClock {
     }
 }
 
-impl Hook {
+impl Hook<'_> {
     pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
         match &mut self.instance_clocks {
             Some(clocks) => clocks.entry(owner).or_insert(self.clock),
@@ -178,7 +225,7 @@ pub(super) struct State<'a> {
     #[cfg(feature = "diagnostics")]
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
     /// 已经入场的单位，死亡记录保留。
-    pub(super) units: Vec<CombatUnit>,
+    pub(super) units: Vec<CombatUnit<'a>>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
     /// 按登记顺序排队的后续动作。
@@ -194,7 +241,7 @@ pub(super) struct State<'a> {
     /// Turn owner during its opening effects, before selection or action.
     pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
-    pub(super) hooks: Vec<Hook>,
+    pub(super) hooks: Vec<Hook<'a>>,
     /// 嵌套事件的当前深度。
     pub(super) event_depth: u32,
     /// 嵌套效果的当前深度。
@@ -267,7 +314,7 @@ pub(super) struct State<'a> {
 impl<'a> State<'a> {
     /// Read the actor's current stat for a damage, heal, or shield effect.
     pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
-        let stats = &self.units[actor].spec.stats;
+        let stats = self.units[actor].spec.stats;
         match scale {
             Scale::Attack => Ok(stats.attack),
             Scale::Defense => self.effective_defense(actor),
@@ -283,7 +330,7 @@ impl<'a> State<'a> {
         if ratio == 0.0 {
             return Ok(defense);
         }
-        let id = &unit.spec.id;
+        let id = unit.spec.id;
         let base = self
             .input
             .mechanics
@@ -401,7 +448,7 @@ impl<'a> State<'a> {
                 .triggers
                 .iter()
                 .map(|t| Hook {
-                    spec: t.clone(),
+                    spec: t,
                     clock: HookClock {
                         remaining: (t.uses != 0).then_some(t.uses),
                         duration: t.duration,
@@ -576,16 +623,8 @@ impl<'a> State<'a> {
             if !self.units[owner].alive() {
                 continue;
             }
-            let unit = Unit {
-                id: id.clone(),
-                stats: stats.clone(),
-                initial_hp: stats.max_hp,
-                initial_energy: 0.0,
-                max_energy: 0.0,
-                revival: None,
-                actions: vec![action.clone()],
-            };
-            let mut unit = CombatUnit::new(&unit, true, &self.input.mechanics);
+            let mut unit =
+                CombatUnit::auxiliary(id, stats, action, stats.max_hp, &self.input.mechanics);
             unit.summon = Some(SummonPresence {
                 owner,
                 present: true,
@@ -638,18 +677,14 @@ impl<'a> State<'a> {
 
         // The shared action code needs a stable actor index. With no life pool,
         // the event is excluded from combatant targeting and the natural axis.
-        let source = Unit {
-            id: event.id.clone(),
-            stats: event.stats.clone(),
-            initial_hp: 0.0,
-            initial_energy: 0.0,
-            max_energy: 0.0,
-            revival: None,
-            actions: vec![action.clone()],
-        };
         let actor = self.units.len();
-        self.units
-            .push(CombatUnit::new(&source, true, &self.input.mechanics));
+        self.units.push(CombatUnit::auxiliary(
+            id,
+            &event.stats,
+            action,
+            0.0,
+            &self.input.mechanics,
+        ));
         self.opening_event_actor = Some(actor);
         self.enqueue(Pending {
             actor,
@@ -759,7 +794,7 @@ impl<'a> State<'a> {
         let owner = unit
             .summon
             .as_ref()
-            .map(|summon| self.units[summon.owner].spec.id.clone());
+            .map(|summon| self.units[summon.owner].spec.id.to_owned());
         unit.snapshot(self.weakness_state(index), owner)
     }
 
@@ -817,7 +852,7 @@ impl<'a> State<'a> {
     }
 
     /// Append a new enemy instance with its own distance, regardless of its unit ID.
-    pub(super) fn spawn_enemy(&mut self, spec: &Unit) -> Result<usize, String> {
+    pub(super) fn spawn_enemy(&mut self, spec: &'a Unit) -> Result<usize, String> {
         let index = self.units.len();
         self.units
             .push(CombatUnit::new(spec, false, &self.input.mechanics));

@@ -209,6 +209,43 @@ fn step_by_step_replays_the_full_existing_scenarios_and_independent_sessions() {
 }
 
 #[test]
+fn shared_scenario_keeps_speed_and_break_local_to_each_session() {
+    let mut hero = unit("hero", 200.0);
+    hero.actions = vec![action(
+        "slow_and_break",
+        vec![
+            Effect::Speed {
+                value: 50.0,
+                target: Target::AllEnemies,
+            },
+            Effect::Toughness {
+                amount: 10.0,
+                target: Target::AllEnemies,
+            },
+        ],
+    )];
+    let mut enemy = unit("enemy", 100.0);
+    enemy.stats.toughness_broken = false;
+    let mut input = scenario(vec![hero], vec![vec![enemy]]);
+    input.mechanics.toughness.insert("enemy".into(), 10.0);
+    input.max_actions = 1;
+    let left = BattleSession::new(&input, 7).unwrap();
+    let mut right = BattleSession::new(&input, 7).unwrap();
+    let result = finish(left);
+    let broken = state(&result, "enemy");
+    close(broken.speed, 50.0);
+    close(broken.toughness, 0.0);
+
+    let start = turn(&mut right);
+    let fresh = &start.observation.units[1];
+    assert_eq!(fresh.id, "enemy");
+    close(fresh.speed, 100.0);
+    close(fresh.toughness, 10.0);
+    close(input.waves[0][0].stats.speed, 100.0);
+    assert!(!input.waves[0][0].stats.toughness_broken);
+}
+
+#[test]
 fn automatic_matches_observed_choices_and_trace_for_fixed_seeds() {
     use battle_core::{decision::Observation, diagnostics, engine};
 

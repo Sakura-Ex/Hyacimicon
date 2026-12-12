@@ -51,11 +51,10 @@ impl State<'_> {
 
     /// Resolve a unique resource-free follow-up.
     pub(super) fn death_rattle_action_index(
-        unit: &Unit,
+        actions: &[Action],
         requested_action: &str,
     ) -> Result<usize, String> {
-        let mut matches = unit
-            .actions
+        let mut matches = actions
             .iter()
             .enumerate()
             .filter(|(_, action)| action.id == requested_action);
@@ -87,7 +86,8 @@ impl State<'_> {
         source: usize,
         requested_action: &str,
     ) -> Result<(), String> {
-        let action = Self::death_rattle_action_index(&self.units[owner].spec, requested_action)?;
+        let action =
+            Self::death_rattle_action_index(self.units[owner].spec.actions, requested_action)?;
         if !self.is_primary_enemy(owner, source) {
             trace!(
                 self,
@@ -166,7 +166,7 @@ impl State<'_> {
                 let priority = |op: &Operation| {
                     *rules
                         .ultimate_priority
-                        .get(&self.units[op.actor].spec.id)
+                        .get(self.units[op.actor].spec.id)
                         .unwrap_or(&0)
                 };
                 let order = priority(a).cmp(&priority(b));
@@ -194,10 +194,10 @@ impl State<'_> {
             .enumerate()
             .filter(|(actor, _)| self.on_axis(*actor))
             .map(|(_, u)| AxisPosition {
-                id: u.spec.id.clone(),
+                id: u.spec.id.to_owned(),
                 remaining_distance: u.remaining,
-                speed: u.spec.stats.speed,
-                waiting_av: u.remaining / u.spec.stats.speed,
+                speed: u.speed,
+                waiting_av: u.remaining / u.speed,
             })
             .collect();
         axis.sort_by(|a, b| a.waiting_av.total_cmp(&b.waiting_av));
@@ -227,7 +227,7 @@ impl State<'_> {
         prepaid: bool,
         primary_enemy: Option<usize>,
     ) -> Result<(), String> {
-        let action = self.units[actor].spec.actions[action_index].clone();
+        let action = &self.units[actor].spec.actions[action_index];
         let starskiff = self.starskiff_actor() == Some(actor);
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // Bind once even when a nested conditional/loop is the first target use.
@@ -249,7 +249,7 @@ impl State<'_> {
         }
         let side = self.side(actor);
         if !prepaid {
-            self.pay(actor, &action);
+            self.pay(actor, action);
         }
         self.actions += 1;
         self.dispatch(BattleEvent::ActionStart, Some(actor), Some(&action.id))?;
@@ -264,7 +264,7 @@ impl State<'_> {
             None
         );
         if starskiff {
-            self.starskiff_effects(actor, &action)?;
+            self.starskiff_effects(actor, action)?;
         } else {
             self.apply_effects(actor, &action.id, &action.effects)?;
         }

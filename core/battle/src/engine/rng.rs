@@ -53,7 +53,7 @@ fn recorded_unit_id<'a>(
     index: usize,
     role: &str,
 ) -> Result<&'a str, String> {
-    let id = units[index].spec.id.as_str();
+    let id = units[index].spec.id;
     if units
         .iter()
         .enumerate()
@@ -73,7 +73,7 @@ impl State<'_> {
     ) -> Result<usize, String> {
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = &mut self.recorded_random {
-            let id = &self.units[_actor].spec.id;
+            let id = self.units[_actor].spec.id;
             let result = recorded.take("enemy_spawn_delay", id, "enemy_spawn", None)?;
             let super::recorded_rng::RecordedResult::EnemySpawnDelay { option } = result else {
                 return Err("expected recorded enemy spawn delay".into());
@@ -208,7 +208,7 @@ impl State<'_> {
         // Reporter owners are determined by each resolved hit or death.
         // Same-ID instances consume their records in that runtime order.
         let source = if draw.is_reporter() {
-            self.units[actor].spec.id.as_str()
+            self.units[actor].spec.id
         } else {
             recorded_unit_id(&self.units, actor, "actor")?
         };

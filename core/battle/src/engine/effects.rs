@@ -266,8 +266,7 @@ impl State<'_> {
                     .mechanics
                     .modifier_definitions
                     .get(id)
-                    .ok_or_else(|| format!("unknown modifier definition {id}"))?
-                    .clone();
+                    .ok_or_else(|| format!("unknown modifier definition {id}"))?;
                 let count = self.evaluate(actor, stacks)?;
                 if count < 1.0 || count > 10_000.0 || count.fract() != 0.0 {
                     return Err("modifier stacks must be an integer in 1..10000".into());
@@ -287,7 +286,7 @@ impl State<'_> {
                         Ok((property.property, value))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let source = self.units[actor].spec.id.clone();
+                let source = self.units[actor].spec.id;
                 if definition.burn_ratio.is_some() {
                     if !definition.lifetime.as_ref().is_some_and(|life| {
                         life.event == BattleEvent::NormalTurnStartEnd
@@ -316,9 +315,9 @@ impl State<'_> {
                     let weakness_before = self.trace.then(|| self.weakness_state(recipient));
                     let _count = self.units[recipient].modifiers.apply(
                         id,
-                        (actor, &source),
+                        (actor, source),
                         count as u32,
-                        &definition,
+                        definition,
                         values.clone(),
                         burn,
                     );
@@ -342,7 +341,7 @@ impl State<'_> {
                 from_any_source,
                 target,
             } => {
-                let source = self.units[actor].spec.id.clone();
+                let source = self.units[actor].spec.id;
                 for recipient in self.targets(actor, action, target)? {
                     #[cfg(feature = "diagnostics")]
                     let weakness_before = self.trace.then(|| self.weakness_state(recipient));
@@ -351,7 +350,7 @@ impl State<'_> {
                         if from_any_source {
                             None
                         } else {
-                            Some((actor, &source))
+                            Some((actor, source))
                         },
                     );
                     #[cfg(feature = "diagnostics")]
@@ -520,7 +519,7 @@ impl State<'_> {
                     } else if self.turn != Some(recipient) {
                         let unit = &self.units[recipient];
                         let distance = (unit.remaining - DISTANCE * fraction).max(0.0);
-                        self.check_enemy_spawn_axis(recipient, distance, unit.spec.stats.speed)?;
+                        self.check_enemy_spawn_axis(recipient, distance, unit.speed)?;
                         self.units[recipient].remaining = distance;
                     }
                     trace!(
@@ -544,7 +543,7 @@ impl State<'_> {
                             unit.spec.id
                         ));
                     }
-                    unit.spec.stats.speed = value;
+                    unit.speed = value;
                     trace!(
                         self,
                         "speed",
@@ -660,7 +659,7 @@ impl State<'_> {
             }
             let before = self.units[recipient].toughness;
             let break_input = if let Some(profile) = imaginary {
-                let id = &self.units[recipient].spec.id;
+                let id = self.units[recipient].spec.id;
                 let max = self.input.mechanics.max_toughness.get(id).copied();
                 if !before.is_finite() || before < 0.0 {
                     return Err(format!(
@@ -691,7 +690,7 @@ impl State<'_> {
 
             let damage = break_input
                 .map(|(profile, max)| {
-                    let id = &self.units[recipient].spec.id;
+                    let id = self.units[recipient].spec.id;
                     let max = max.ok_or_else(|| {
                         format!("missing max_toughness for imaginary break target {id}")
                     })?;
@@ -700,7 +699,7 @@ impl State<'_> {
                 .transpose()?;
             let revivals_left = self.units[recipient].revivals_left;
             self.units[recipient].toughness = after;
-            self.units[recipient].spec.stats.toughness_broken = true;
+            self.units[recipient].toughness_broken = true;
             trace!(
                 self,
                 "break",

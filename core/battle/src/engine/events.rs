@@ -6,7 +6,7 @@ impl State<'_> {
     pub(super) fn weakness_state(&self, owner: usize) -> Option<crate::weakness::WeaknessState> {
         let mechanics = &self.input.mechanics;
         let unit = &self.units[owner];
-        let natural = mechanics.natural_weaknesses.get(&unit.spec.id)?;
+        let natural = mechanics.natural_weaknesses.get(unit.spec.id)?;
         let attached = unit.modifiers.instances.iter().flat_map(|instance| {
             mechanics
                 .modifier_weaknesses
@@ -119,7 +119,7 @@ impl State<'_> {
         subject: Option<usize>,
         action: Option<&str>,
     ) -> Result<(), String> {
-        let subject_id = subject.map(|i| self.units[i].spec.id.clone());
+        let subject_id = subject.map(|i| self.units[i].spec.id);
         let recipient_event = event.is_recipient_reaction();
         let global = event.is_global();
         #[cfg(feature = "diagnostics")]
@@ -141,19 +141,15 @@ impl State<'_> {
             let owner_is_subject = if recipient_event || event == BattleEvent::NormalTurnStartEnd {
                 subject == Some(owner)
             } else {
-                subject_id.as_deref() == Some(&unit.spec.id)
+                subject_id == Some(unit.spec.id)
             };
-            unit.modifiers.tick(
-                event,
-                subject.zip(subject_id.as_deref()),
-                owner_is_subject,
-                |_id| {
+            unit.modifiers
+                .tick(event, subject.zip(subject_id), owner_is_subject, |_id| {
                     #[cfg(feature = "diagnostics")]
                     if self.trace {
                         expired.push((owner, _id.to_owned()));
                     }
-                },
-            );
+                });
         }
         #[cfg(feature = "diagnostics")]
         for (_owner, _id) in expired {
@@ -199,8 +195,8 @@ impl State<'_> {
                 || t.spec.event != event
                 || t.spec
                     .subject
-                    .as_ref()
-                    .is_some_and(|id| Some(id) != subject_id.as_ref())
+                    .as_deref()
+                    .is_some_and(|id| Some(id) != subject_id)
                 || t.spec.action.as_deref().is_some_and(|a| Some(a) != action)
             {
                 continue;
@@ -208,7 +204,7 @@ impl State<'_> {
             let owners: Vec<usize> = if recipient_event {
                 // A duplicate ID in another slot or wave cannot take this callback.
                 subject
-                    .filter(|_| subject_id.as_deref() == Some(&t.spec.owner))
+                    .filter(|_| subject_id == Some(&t.spec.owner))
                     .into_iter()
                     .collect()
             } else {
@@ -240,9 +236,9 @@ impl State<'_> {
                 if let Some(left) = &mut clock.remaining {
                     *left -= 1;
                 }
-                let effects = t.spec.effects.clone();
+                let effects = &t.spec.effects;
                 trace!(self, "trigger", owner, subject, action, None, None);
-                self.apply_effects(owner, action.unwrap_or("event"), &effects)?;
+                self.apply_effects(owner, action.unwrap_or("event"), effects)?;
             }
         }
         Ok(())
@@ -271,8 +267,8 @@ impl State<'_> {
             index: self.events.len() as u32,
             av: self.timeline.now(),
             kind: kind.into(),
-            actor: self.units[actor].spec.id.clone(),
-            target: target.map(|i| self.units[i].spec.id.clone()),
+            actor: self.units[actor].spec.id.to_owned(),
+            target: target.map(|i| self.units[i].spec.id.to_owned()),
             action: action.map(str::to_owned),
             amount,
             critical,
@@ -306,9 +302,7 @@ impl State<'_> {
             let r = self.units[target]
                 .spec
                 .revival
-                .as_ref()
-                .ok_or("revival state missing policy")?
-                .clone();
+                .ok_or("revival state missing policy")?;
             self.units[target].revivals_left -= 1;
             self.units[target].hp = finite(
                 self.units[target].spec.stats.max_hp * r.hp_fraction,

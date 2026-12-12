@@ -24,7 +24,7 @@ impl State<'_> {
             .enumerate()
             .filter_map(move |(index, unit)| {
                 self.is_primary_enemy(actor, index)
-                    .then_some((index, unit.spec.id.as_str()))
+                    .then_some((index, unit.spec.id))
             }))
     }
 

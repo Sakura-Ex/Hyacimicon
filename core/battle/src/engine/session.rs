@@ -86,7 +86,7 @@ impl<'input> BattleSession<'input> {
     #[cfg(feature = "diagnostics")]
     pub(crate) fn operation_names(&self, op: &Operation) -> (&str, &str) {
         let unit = &self.state.units[self.state.runtime_actor_index(op.actor)].spec;
-        (&unit.id, &unit.actions[op.action].id)
+        (unit.id, &unit.actions[op.action].id)
     }
 
     /// 读取当前波次编号，首波为 1。
@@ -435,14 +435,14 @@ impl<'input> BattleSession<'input> {
                 source,
             } = request;
             #[cfg(feature = "diagnostics")]
-            let action_id = self.state.units[owner].spec.actions[action].id.clone();
+            let action_id = &self.state.units[owner].spec.actions[action].id;
             if !self.state.is_primary_enemy(owner, source) {
                 trace!(
                     self.state,
                     "death_rattle_target_invalid",
                     owner,
                     Some(source),
-                    Some(&action_id),
+                    Some(action_id),
                     None,
                     None
                 );
@@ -456,7 +456,7 @@ impl<'input> BattleSession<'input> {
                 "death_rattle_start",
                 owner,
                 Some(source),
-                Some(&action_id),
+                Some(action_id),
                 None,
                 None
             );
@@ -506,7 +506,7 @@ impl<'input> BattleSession<'input> {
             let unit = &self.state.units[actor];
             let distance = (DISTANCE - unit.next_shift).max(0.0);
             self.state
-                .check_enemy_spawn_axis(actor, distance, unit.spec.stats.speed)?;
+                .check_enemy_spawn_axis(actor, distance, unit.speed)?;
             self.state.units[actor].remaining = distance;
         }
         self.state.units[actor].next_shift = 0.0;
@@ -673,8 +673,8 @@ impl<'input> BattleSession<'input> {
                     continue;
                 }
                 if request.kind == RequestKind::Ultimate {
-                    let skill = self.state.units[actor].spec.actions[action].clone();
-                    self.state.pay(actor, &skill);
+                    let skill = &self.state.units[actor].spec.actions[action];
+                    self.state.pay(actor, skill);
                     trace!(
                         self.state,
                         "ultimate_turn_start",
@@ -737,7 +737,7 @@ impl<'input> BattleSession<'input> {
                     .iter()
                     .enumerate()
                     .filter(|(actor, _)| self.state.on_axis(*actor))
-                    .map(|(i, u)| (i, u.remaining, u.spec.stats.speed)),
+                    .map(|(i, u)| (i, u.remaining, u.speed)),
             )
             .ok_or("empty axis")?;
             let cycle_first = self.state.timeline.remaining < wait
@@ -751,10 +751,10 @@ impl<'input> BattleSession<'input> {
                 if u.alive() || starskiff == Some(index) {
                     // Match the scheduler's due comparison when the next boundary
                     // uses exact zero distance to detect units tied with CycleEnd.
-                    u.remaining = if deadline_ties && u.remaining / u.spec.stats.speed <= delta {
+                    u.remaining = if deadline_ties && u.remaining / u.speed <= delta {
                         0.0
                     } else {
-                        (u.remaining - delta * u.spec.stats.speed).max(0.0)
+                        (u.remaining - delta * u.speed).max(0.0)
                     };
                 }
             }

@@ -113,13 +113,13 @@ pub struct ModifierState {
 }
 
 /// 状态定义与施加或刷新时求值的属性快照。
-pub(crate) struct ModifierInstance {
+pub(crate) struct ModifierInstance<'a> {
     /// 所属对象的当前运行状态。
     pub state: ModifierState,
     /// Exact applying instance for recipient event lifetimes.
     source_index: usize,
     /// 施加时使用的状态规则副本。
-    pub definition: ModifierDefinition,
+    pub definition: &'a ModifierDefinition,
     // Values are evaluated at application/stack time and replaced on refresh.
     /// 施加或刷新时求值的每层属性贡献快照。
     pub values: Vec<(Property, f64)>,
@@ -150,20 +150,20 @@ pub(crate) struct BurnSnapshot {
 
 #[derive(Default)]
 /// 单个单位拥有的全部活动属性状态。
-pub(crate) struct ModifierBook {
+pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。
-    pub instances: Vec<ModifierInstance>,
+    pub instances: Vec<ModifierInstance<'a>>,
     next_burn_serial: u64,
 }
 
-impl ModifierBook {
+impl<'a> ModifierBook<'a> {
     /// 按 ID、来源和叠层规则施加状态，返回最终层数。
     pub fn apply(
         &mut self,
         id: &str,
         source: (usize, &str),
         stacks: u32,
-        definition: &ModifierDefinition,
+        definition: &'a ModifierDefinition,
         values: Vec<(Property, f64)>,
         burn: Option<BurnSnapshot>,
     ) -> u32 {
@@ -210,7 +210,7 @@ impl ModifierBook {
                 remaining_ticks: definition.lifetime.as_ref().map(|l| l.ticks),
             },
             source_index,
-            definition: definition.clone(),
+            definition,
             values,
             burn,
         };
