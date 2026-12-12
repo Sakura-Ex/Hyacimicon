@@ -313,7 +313,7 @@ impl State<'_> {
                         None => None,
                     };
                     #[cfg(feature = "diagnostics")]
-                    let weakness_before = self.weakness_state(recipient);
+                    let weakness_before = self.trace.then(|| self.weakness_state(recipient));
                     let _count = self.units[recipient].modifiers.apply(
                         id,
                         (actor, &source),
@@ -332,7 +332,9 @@ impl State<'_> {
                         None,
                     );
                     #[cfg(feature = "diagnostics")]
-                    self.record_weakness_change(recipient, weakness_before, Some(id));
+                    if let Some(before) = weakness_before {
+                        self.record_weakness_change(recipient, before, Some(id));
+                    }
                 }
             }
             Effect::RemoveModifier {
@@ -343,8 +345,8 @@ impl State<'_> {
                 let source = self.units[actor].spec.id.clone();
                 for recipient in self.targets(actor, action, target)? {
                     #[cfg(feature = "diagnostics")]
-                    let weakness_before = self.weakness_state(recipient);
-                    let removed = self.units[recipient].modifiers.remove(
+                    let weakness_before = self.trace.then(|| self.weakness_state(recipient));
+                    let _removed = self.units[recipient].modifiers.remove(
                         id,
                         if from_any_source {
                             None
@@ -352,19 +354,24 @@ impl State<'_> {
                             Some((actor, &source))
                         },
                     );
-                    for _ in removed {
-                        trace!(
-                            self,
-                            "modifier_removed",
-                            actor,
-                            Some(recipient),
-                            Some(id),
-                            None,
-                            None,
-                        );
+                    #[cfg(feature = "diagnostics")]
+                    if self.trace {
+                        for _ in 0.._removed {
+                            trace!(
+                                self,
+                                "modifier_removed",
+                                actor,
+                                Some(recipient),
+                                Some(id),
+                                None,
+                                None,
+                            );
+                        }
                     }
                     #[cfg(feature = "diagnostics")]
-                    self.record_weakness_change(recipient, weakness_before, Some(id));
+                    if let Some(before) = weakness_before {
+                        self.record_weakness_change(recipient, before, Some(id));
+                    }
                 }
             }
             Effect::Conditional {

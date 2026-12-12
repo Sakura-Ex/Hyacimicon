@@ -209,6 +209,47 @@ fn step_by_step_replays_the_full_existing_scenarios_and_independent_sessions() {
 }
 
 #[test]
+fn automatic_matches_observed_choices_and_trace_for_fixed_seeds() {
+    use battle_core::{decision::Observation, diagnostics, engine};
+
+    for raw in [
+        include_str!("../examples/duel.json"),
+        include_str!("../examples/team-waves.json"),
+        include_str!("../examples/anaxa-s2-full-battle.json"),
+    ] {
+        let input = diagnostics::ScenarioFile::from_slice(raw.as_bytes())
+            .unwrap()
+            .battle;
+        for seed in 0..32 {
+            let mut saw_axis = false;
+            let mut first = |_: DecisionPoint, state: &Observation, legal: &[Operation]| {
+                assert!(!state.units.is_empty());
+                saw_axis |= !state.axis.is_empty();
+                legal.first().cloned()
+            };
+            let mut observed =
+                diagnostics::simulate_with_policy(&input, seed, true, &mut || false, &mut first)
+                    .unwrap();
+            assert!(saw_axis);
+            assert!(!observed.events.is_empty());
+            let traced = simulate(&input, seed, true).unwrap();
+            assert_eq!(
+                serde_json::to_vec(&traced).unwrap(),
+                serde_json::to_vec(&observed).unwrap(),
+                "trace seed {seed}"
+            );
+            observed.events.clear();
+            let fast = engine::simulate(&input, seed).unwrap();
+            assert_eq!(
+                serde_json::to_vec(&fast).unwrap(),
+                serde_json::to_vec(&observed).unwrap(),
+                "result seed {seed}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_external_policy_can_choose_a_different_action_without_changing_the_engine() {
     let mut hero = unit("hero", 100.0);
     hero.actions = vec![action("basic", vec![damage(1.0, Target::AllEnemies)])];

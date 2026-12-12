@@ -178,13 +178,22 @@ impl<'input> BattleSession<'input> {
         self.advance_continuous(cancel)
     }
 
+    /// 默认策略持续推进到结算或取消，沿用分步执行的调度与动作结算。
+    pub(crate) fn run_automatic(
+        mut self,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<BattleResult, String> {
+        self.advance_inner(cancel, true)?;
+        self.into_result()
+    }
+
     /// 同步适配器连续选招后恢复原调度，沿用连续运行的边界取消轮询。
     /// 公开分步入口在调用本函数前另检查外部暂停期间的取消信号。
     pub(super) fn advance_continuous(
         &mut self,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<BattleStep<'_>, String> {
-        if let Err(error) = self.advance_inner(cancel) {
+        if let Err(error) = self.advance_inner(cancel, false) {
             self.phase = Phase::Failed(error.clone());
             return Err(error);
         }
@@ -354,8 +363,20 @@ impl<'input> BattleSession<'input> {
         Ok(())
     }
 
-    /// 创建当前决策并递增会话内编号。
-    fn pause(&mut self, point: DecisionPoint, actor: Option<usize>) -> Result<(), String> {
+    /// 自动选招只读取合法操作。外部调用者在同一位置取得完整观测。
+    fn decide_or_pause(
+        &mut self,
+        point: DecisionPoint,
+        actor: Option<usize>,
+        automatic: bool,
+    ) -> Result<(), String> {
+        if automatic {
+            let choice = Automatic::choose(&self.state.legal_operations(point, actor));
+            if choice.is_none() && point != DecisionPoint::Insert {
+                return Err("turn policy declined all legal actions".into());
+            }
+            return self.execute_choice(point, choice, None);
+        }
         let id = self.next_decision_id;
         self.next_decision_id = id.checked_add(1).ok_or("decision sequence exhausted")?;
         self.phase = Phase::Awaiting(self.state.decision(point, actor, id));
@@ -503,7 +524,11 @@ impl<'input> BattleSession<'input> {
     }
 
     /// 按战斗边界推进换波、倒计时、插入及普通行动，直到暂停或结束。
-    fn advance_inner(&mut self, cancel: &mut impl FnMut() -> bool) -> Result<(), String> {
+    fn advance_inner(
+        &mut self,
+        cancel: &mut impl FnMut() -> bool,
+        automatic: bool,
+    ) -> Result<(), String> {
         let input = self.state.input;
         loop {
             if let Phase::EndInsertedTurn(actor) = self.phase {
@@ -583,8 +608,8 @@ impl<'input> BattleSession<'input> {
                     return Ok(());
                 }
                 self.state.refill_queue()?;
-                self.pause(DecisionPoint::Insert, None)?;
-                return Ok(());
+                self.decide_or_pause(DecisionPoint::Insert, None, automatic)?;
+                continue;
             }
             if !matches!(self.phase, Phase::AfterInsert) {
                 return Ok(());
@@ -621,8 +646,8 @@ impl<'input> BattleSession<'input> {
                     if !self.state.units[actor].alive() {
                         continue;
                     }
-                    self.pause(DecisionPoint::ExtraTurn, Some(actor))?;
-                    return Ok(());
+                    self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic)?;
+                    continue;
                 }
                 let action = request.action.ok_or("request has no preselected action")?;
                 if let Some(_target) = request
@@ -798,8 +823,7 @@ impl<'input> BattleSession<'input> {
                 // Resume the same refill/insert/pending/TurnEnd path as a chosen action.
                 continue;
             }
-            self.pause(DecisionPoint::NormalTurn, Some(actor))?;
-            return Ok(());
+            self.decide_or_pause(DecisionPoint::NormalTurn, Some(actor), automatic)?;
         }
     }
 }

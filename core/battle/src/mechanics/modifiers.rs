@@ -245,12 +245,9 @@ impl ModifierBook {
             })
     }
 
-    /// 按 ID 和可选来源移除状态，诊断构建返回被移除快照。
-    pub fn remove(&mut self, id: &str, source: Option<(usize, &str)>) -> Vec<ModifierState> {
-        #[cfg(feature = "diagnostics")]
-        let mut removed = vec![];
-        #[cfg(not(feature = "diagnostics"))]
-        let removed = vec![];
+    /// 按 ID 和可选来源移除状态，返回移除数量。
+    pub fn remove(&mut self, id: &str, source: Option<(usize, &str)>) -> usize {
+        let before = self.instances.len();
         self.instances.retain(|m| {
             let matches = m.state.id == id
                 && source.is_none_or(|(index, name)| match &m.burn {
@@ -258,26 +255,19 @@ impl ModifierBook {
                     None if m.definition.has_recipient_lifetime() => m.source_index == index,
                     None => m.state.source == name,
                 });
-            #[cfg(feature = "diagnostics")]
-            if matches {
-                removed.push(m.state.clone());
-            }
             !matches
         });
-        removed
+        before - self.instances.len()
     }
 
-    /// 按事件和主体扣减寿命，移除到期状态并返回诊断快照。
+    /// 按事件和主体扣减寿命，移除到期状态并按顺序报告其 ID。
     pub fn tick(
         &mut self,
         event: BattleEvent,
         subject: Option<(usize, &str)>,
         owner_is_subject: bool,
-    ) -> Vec<ModifierState> {
-        #[cfg(feature = "diagnostics")]
-        let mut removed = vec![];
-        #[cfg(not(feature = "diagnostics"))]
-        let removed = vec![];
+        mut on_expire: impl FnMut(&str),
+    ) {
         self.instances.retain_mut(|m| {
             if let Some(lifetime) = &m.definition.lifetime {
                 let matches_unit = match lifetime.unit {
@@ -301,15 +291,13 @@ impl ModifierBook {
                         .expect("有限寿命在状态施加时初始化");
                     *left -= 1;
                     if *left == 0 {
-                        #[cfg(feature = "diagnostics")]
-                        removed.push(m.state.clone());
+                        on_expire(&m.state.id);
                         return false;
                     }
                 }
             }
             true
         });
-        removed
     }
 
     /// 合计指定属性的每层贡献乘层数，非有限合计返回错误。

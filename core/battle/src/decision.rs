@@ -86,6 +86,11 @@ pub trait Policy {
 }
 /// 选择合法列表首项的默认策略。
 pub struct Automatic;
+impl Automatic {
+    pub(crate) fn choose(legal: &[Operation]) -> Option<Operation> {
+        legal.first().cloned()
+    }
+}
 impl Policy for Automatic {
     /// 从 legal 中选择操作；插入窗口可返回 None 表示放弃。
     fn decide(
@@ -94,7 +99,7 @@ impl Policy for Automatic {
         _: &Observation,
         legal: &[Operation],
     ) -> Option<Operation> {
-        legal.first().cloned()
+        Self::choose(legal)
     }
 }
 /// Script closure receives the same observation and legal list as Automatic.

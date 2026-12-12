@@ -123,13 +123,14 @@ impl State<'_> {
         let recipient_event = event.is_recipient_reaction();
         let global = event.is_global();
         #[cfg(feature = "diagnostics")]
-        let weakness_before: Vec<_> = if self.input.mechanics.modifier_weaknesses.is_empty() {
-            Vec::new()
-        } else {
-            (0..self.units.len())
-                .map(|i| self.weakness_state(i))
-                .collect()
-        };
+        let weakness_before: Vec<_> =
+            if !self.trace || self.input.mechanics.modifier_weaknesses.is_empty() {
+                Vec::new()
+            } else {
+                (0..self.units.len())
+                    .map(|i| self.weakness_state(i))
+                    .collect()
+            };
         // Settle all expiry before callbacks. Future-wave units are absent here.
         #[cfg(feature = "diagnostics")]
         let mut expired = vec![];
@@ -142,11 +143,17 @@ impl State<'_> {
             } else {
                 subject_id.as_deref() == Some(&unit.spec.id)
             };
-            let _expired =
-                unit.modifiers
-                    .tick(event, subject.zip(subject_id.as_deref()), owner_is_subject);
-            #[cfg(feature = "diagnostics")]
-            expired.extend(_expired.into_iter().map(|modifier| (owner, modifier.id)));
+            unit.modifiers.tick(
+                event,
+                subject.zip(subject_id.as_deref()),
+                owner_is_subject,
+                |_id| {
+                    #[cfg(feature = "diagnostics")]
+                    if self.trace {
+                        expired.push((owner, _id.to_owned()));
+                    }
+                },
+            );
         }
         #[cfg(feature = "diagnostics")]
         for (_owner, _id) in expired {

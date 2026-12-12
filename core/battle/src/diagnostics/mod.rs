@@ -162,7 +162,7 @@ pub fn simulate_cancellable(
     trace: bool,
     cancel: &mut impl FnMut() -> bool,
 ) -> Result<BattleResult, String> {
-    simulate_with_policy(input, seed, trace, cancel, &mut crate::decision::Automatic)
+    crate::engine::BattleSession::with_trace(input, seed, trace)?.run_automatic(cancel)
 }
 
 /// 使用外部策略运行开发场景，并按 trace 选项收集回放。

@@ -94,3 +94,7 @@ required-features = ["diagnostics"]
 [[test]]
 name = "weakness_attachments"
 required-features = ["diagnostics"]
+
+[[example]]
+name = "benchmark_auto"
+required-features = ["diagnostics"]

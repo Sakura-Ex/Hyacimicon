@@ -65,7 +65,7 @@ pub fn simulate_cancellable(
     seed: u64,
     cancel: &mut impl FnMut() -> bool,
 ) -> Result<BattleResult, String> {
-    simulate_with_policy(input, seed, cancel, &mut Automatic)
+    BattleSession::new(input, seed)?.run_automatic(cancel)
 }
 
 /// 让外部策略从当前合法操作中选招，执行规则由同一会话维护。
