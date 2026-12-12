@@ -133,7 +133,8 @@ impl RunState {
     ) -> NodeSettlement {
         let mut payout = node.settlement(opening_coins, self.win_streak, self.streak_bonuses);
         if perfect {
-            payout.gold.miracle_gold = self.battle_effects.champagne_gold;
+            payout.gold.miracle_gold =
+                self.battle_effects.champagne_gold + self.battle_effects.damage_gold;
         }
         payout
     }

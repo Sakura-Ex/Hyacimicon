@@ -69,6 +69,11 @@ impl RunState {
             326 => self.battle_effects.champagne_gold += 5,
             426 => self.battle_effects.champagne_gold += 6,
             338 | 438 => self.start_recurring_recruit(below)?,
+            // 负重回报、舍命悬赏
+            328 => self.battle_effects.add_burden(2),
+            428 => self.battle_effects.add_burden(3),
+            329 => self.battle_effects.add_bounty(6),
+            429 => self.battle_effects.add_bounty(8),
             // 风险回报、难度削减
             327 => self.battle_effects.add_risk(10),
             427 => self.battle_effects.add_risk(6),

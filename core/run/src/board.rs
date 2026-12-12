@@ -1,4 +1,5 @@
 pub(crate) use unit::Units;
+pub(crate) const FRONT_SLOTS: usize = 4;
 mod character;
 pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
 mod unit;
@@ -54,7 +55,7 @@ impl Board {
         Self {
             overflow: Vec::new(),
             available_slots: field.min(10),
-            initial_back: field.saturating_sub(4).min(6) as u8,
+            initial_back: field.saturating_sub(FRONT_SLOTS).min(6) as u8,
             extra_population: 0,
             field: vec![None; field].into(),
             bench: vec![None; bench].into(),
@@ -128,7 +129,7 @@ impl RunState {
         &self.board.field
     }
     pub fn front(&self) -> &[Option<UnitId>] {
-        &self.field()[..self.field().len().min(4)]
+        &self.field()[..self.field().len().min(FRONT_SLOTS)]
     }
 
     pub fn back(&self) -> &[Option<UnitId>] {

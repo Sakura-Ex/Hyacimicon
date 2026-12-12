@@ -1,5 +1,6 @@
 mod aha_transform;
 mod completion;
+mod damage;
 mod effects;
 mod green;
 mod node_rewards;

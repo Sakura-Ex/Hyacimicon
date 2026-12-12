@@ -2,6 +2,7 @@
 
 mod battle_effects;
 pub(crate) use battle_effects::BattleEffects;
+pub use battle_effects::FrontDamage;
 
 pub(crate) mod opening;
 

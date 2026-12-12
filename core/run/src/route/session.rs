@@ -16,6 +16,7 @@ pub struct BattleStart {
     pub seed: u64,
     /// 本次尝试使用的敌人难度增减值。
     pub enemy_difficulty_delta: i16,
+    pub front_damage: super::FrontDamage,
 }
 
 #[derive(Clone, Debug)]
@@ -36,6 +37,7 @@ impl MatchSession {
                 id: AttemptId(0),
                 seed: 0,
                 enemy_difficulty_delta: 0,
+                front_damage: super::FrontDamage::default(),
             },
         })
     }
@@ -90,6 +92,7 @@ impl MatchSession {
     fn issue(&mut self, seed: u64) -> BattleStart {
         self.last.id.0 += 1;
         self.last.seed = seed;
+        self.last.front_damage = self.run.front_damage();
         self.last.enemy_difficulty_delta =
             self.run.enemy_difficulty_delta(self.route.current().kind);
         self.last
