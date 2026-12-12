@@ -142,8 +142,8 @@ impl CardPool {
         Some(self.draw_tier(tier, below(self.totals[tier])))
     }
 
-    /// 按指定费用换牌。七费阿哈可以正常抽到，但不作为四升五的结果。
-    pub(super) fn upgrade_stock(&self, cost: u8, exclude_seven: bool) -> usize {
+    /// 指定费用的可抽份数。升费阿哈在五费档末尾，缩小抽取范围即可排除七费形态。
+    pub(super) fn exact_cost_stock(&self, cost: u8, exclude_seven: bool) -> usize {
         let mut count = self.totals[usize::from(cost - 1)];
         if cost == 5
             && exclude_seven

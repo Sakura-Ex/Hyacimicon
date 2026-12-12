@@ -66,6 +66,13 @@ impl RunState {
             302 | 402 => self.shop.free_refreshes += 2,
             340 => self.shop.free_refreshes += 7,
             440 => self.shop.free_refreshes += 10,
+            // 商店变蓝！、商店变紫、商店镀金！
+            303 | 403 => {
+                self.refresh_shop_at_cost(3, below);
+                self.coins += u32::from(miracle.ascended());
+            }
+            342 | 442 => self.refresh_shop_at_cost(4, below),
+            341 | 441 => self.refresh_shop_at_cost(5, below),
             // 浅浅小憩、深度睡眠
             332 | 432 => {
                 let heal = if miracle.ascended() { 4 } else { 2 };

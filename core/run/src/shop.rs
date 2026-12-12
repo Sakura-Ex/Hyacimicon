@@ -52,6 +52,15 @@ pub(crate) struct Shop {
 }
 
 impl Shop {
+    /// 归还未售角色，调用方随后覆盖所有角色货位。
+    fn begin_refresh(&mut self, pool: &mut CardPool) {
+        for &id in self.offers.iter().flatten() {
+            pool.return_copies(id, 1);
+        }
+        self.aha_offer = None;
+        self.locked = false;
+    }
+
     pub(crate) fn empty(size: usize) -> Self {
         Self {
             level: 1,
@@ -349,10 +358,7 @@ impl RunState {
         let stars = self.aha_stars();
         let lord = self.traits.active_moon_lord();
         let pool = self.pool.as_mut().expect("refresh requires a card pool");
-        for id in self.shop.offers.iter().flatten() {
-            pool.return_copies(*id, 1);
-        }
-        self.shop.aha_offer = None;
+        self.shop.begin_refresh(pool);
         for (index, offer) in self.shop.offers.iter_mut().enumerate() {
             if index == aha::AHA_SLOT {
                 self.shop.aha_offer =
@@ -364,7 +370,25 @@ impl RunState {
             }
             *offer = pool.deal(&odds, &mut below);
         }
-        self.shop.locked = false;
+    }
+
+    /// 神迹优先发指定费用的角色，缺牌时按本级其余费用的权重补位。
+    fn refresh_shop_at_cost(&mut self, cost: u8, mut below: impl FnMut(usize) -> usize) {
+        let tier = usize::from(cost - 1);
+        let mut odds = *self.shop_cost_odds();
+        let seven = self.moon_lord_progress().is_some_and(|lord| lord.cost == 7);
+        let pool = self.pool.as_mut().expect("refresh requires a card pool");
+        self.shop.begin_refresh(pool);
+        let available = pool.exact_cost_stock(cost, seven);
+        let count = available.min(self.shop.offers.len());
+        let (target, rest) = self.shop.offers.split_at_mut(count);
+        for (i, offer) in target.iter_mut().enumerate() {
+            *offer = Some(pool.draw_tier(tier, below(available - i)));
+        }
+        odds[tier] = 0;
+        for offer in rest {
+            *offer = pool.deal(&odds, &mut below);
+        }
     }
 
     /// 角色货架视图，阿哈商品在此处为 None。完整货位用 shop_offer 读取。

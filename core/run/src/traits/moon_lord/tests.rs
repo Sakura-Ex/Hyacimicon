@@ -399,3 +399,75 @@ fn aha_rewards_gain_power_then_refund_and_moon_membership_can_ascend() {
     assert_eq!(run.character_cost(rules.aha), 7);
     assert_eq!(run.coins(), 68);
 }
+
+#[test]
+fn color_miracles_replace_all_slots_and_charge_only_the_listed_price() {
+    for (id, cost, balance) in [
+        (303, 3, 100),
+        (403, 3, 101),
+        (342, 4, 99),
+        (442, 4, 100),
+        (341, 5, 97),
+        (441, 5, 98),
+    ] {
+        let (mut run, rules) = setup_with_miracles(100);
+        let ascended = id >= 400;
+        if ascended {
+            reach_five(&mut run, rules.aha);
+            for i in 0..3 {
+                let ch = run.catalog().character_id(1, i);
+                field(&mut run, ch, i + 1, 3);
+            }
+        } else {
+            field(&mut run, rules.aha, 0, 1);
+        }
+        assert!(run.set_shop_progress(5, 0));
+        let old = run.catalog().character_id(1, if ascended { 3 } else { 0 });
+        let before = run.card_pool().unwrap().remaining(old);
+        let size = if ascended { 65 } else { 57 };
+        let pick = usize::from(id % 100 - 1 - u16::from(id > 412));
+        run.refresh_shop(|n| if n == size { pick } else { 0 });
+        assert_eq!(miracle(&run).id(), id);
+        assert_eq!(run.card_pool().unwrap().remaining(old), before - 4);
+        run.set_shop_locked(true);
+        run.buy_aha_offer(|n| n - 1).unwrap();
+        assert_eq!(run.coins(), balance);
+        assert!(!run.shop_locked());
+        assert_eq!(run.card_pool().unwrap().remaining(old), before);
+        let target = run.catalog().character_id(cost, usize::from(cost == 4));
+        assert_eq!(run.offers(), &[Some(target); 5]);
+        assert_eq!(run.shop_offer(4), Some(ShopOffer::Character(target)));
+        assert_eq!(
+            run.card_pool().unwrap().remaining(target),
+            run.card_pool().unwrap().capacity(target) - 5
+        );
+        run.refresh_shop(|_| 0);
+        assert_eq!(
+            run.card_pool().unwrap().remaining(target),
+            run.card_pool().unwrap().capacity(target)
+        );
+    }
+}
+
+#[test]
+fn gold_miracle_draws_five_cost_aha_and_keeps_free_rolls() {
+    let (mut run, rules) = setup_with_miracles(100);
+    reach_five(&mut run, rules.aha);
+    run.refresh_shop(|n| if n == 57 { 1 } else { 0 });
+    run.buy_aha_offer(|_| unreachable!()).unwrap();
+    run.refresh_shop(|n| if n == 57 { 40 } else { 0 });
+    run.set_coins(2);
+    let old = run.offers().to_vec();
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::InsufficientCoins)
+    );
+    assert_eq!(run.offers(), old);
+    assert_eq!(miracle(&run).id(), 341);
+    run.set_coins(3);
+    run.buy_aha_offer(|n| n - 1).unwrap();
+    assert_eq!(run.offers(), &[Some(rules.aha); 5]);
+    assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 4);
+    assert_eq!(run.free_shop_refreshes(), 2);
+    assert_eq!(run.coins(), 0);
+}

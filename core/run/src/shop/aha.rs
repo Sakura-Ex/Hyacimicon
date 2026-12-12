@@ -125,7 +125,7 @@ impl RunState {
                         let cost = self.character_cost(ch);
                         (Some(index) != previous
                             && cost < ceiling
-                            && pool.upgrade_stock(cost + 1, lord.cost == 7) > 0)
+                            && pool.exact_cost_stock(cost + 1, lord.cost == 7) > 0)
                             .then_some((index, ch, cost))
                     })
             };
@@ -135,7 +135,7 @@ impl RunState {
             }
             let pick = if count == 1 { 0 } else { below(count) };
             let (index, old, cost) = eligible().nth(pick).unwrap();
-            let roll = below(pool.upgrade_stock(cost + 1, lord.cost == 7));
+            let roll = below(pool.exact_cost_stock(cost + 1, lord.cost == 7));
             let pool = self.pool.as_mut().unwrap();
             let replacement = pool.draw_tier(usize::from(cost), roll);
             pool.return_copies(old, 1);

@@ -136,3 +136,41 @@ fn pending_effects_leave_coins_and_offer_intact() {
     assert_eq!(run.coins(), 10);
     assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
 }
+
+#[test]
+fn gold_reuses_unsold_copies_before_falling_back_to_other_tiers() {
+    use crate::{CardPool, CharacterCatalog, CharacterSpec, Layout, Unit};
+    let catalog =
+        CharacterCatalog::new([1, 0, 0, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let five = catalog.character_id(5, 0);
+    let one = catalog.character_id(1, 0);
+    let mut run = RunState::with_card_pool(
+        Layout {
+            field: 1,
+            bench: 3,
+            offers: 5,
+        },
+        CardPool::new(catalog.into()),
+    );
+    for slot in 0..2 {
+        let unit = run.insert_unit(Unit {
+            character: five,
+            stars: 2,
+        });
+        run.set_position(crate::Position::Bench(slot), Some(unit))
+            .unwrap();
+    }
+    for slot in 0..3 {
+        run.set_offer(slot, Some(five));
+    }
+    assert_eq!(run.card_pool().unwrap().remaining(five), 0);
+    run.set_coins(3);
+    offer(&mut run, 341);
+    run.buy_aha_offer(|_| 0).unwrap();
+    assert_eq!(
+        run.offers(),
+        &[Some(five), Some(five), Some(five), Some(one), Some(one)]
+    );
+    assert_eq!(run.card_pool().unwrap().remaining(five), 0);
+    assert_eq!(run.card_pool().unwrap().remaining(one), 28);
+}
