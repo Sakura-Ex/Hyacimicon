@@ -66,15 +66,15 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 对局内存状态
 
-源码位于 [core/run/src](../../../core/run/src)。`lib.rs` 组装对局状态并导出公共接口。
+源码位于 [core/run/src](../../../core/run/src)。`lib.rs` 组装对局状态并导出公共接口。模块入口使用模块名作为文件名，子模块放在同名目录中。例如，`traits.rs` 组织各项羁绊，`traits/garden.rs` 实现奇兽花园，`traits/garden/tests.rs` 存放对应测试。
 
-| 目录 | 职责 |
+| 模块入口 | 职责 |
 | --- | --- |
-| `board/` | 角色定义、实例、站位与人口 |
-| `shop/` | 货架、牌库、买卖、升星和商店经验 |
-| `items/` | 装备、道具、武装箱和晶矿 |
-| `traits/` | 羁绊计数、指定目标、饮月选择、愿力和奇兽花园 |
-| `route/` | 开局、节点推进、补给、经济结算和战斗尝试 |
+| [`board.rs`](../../../core/run/src/board.rs) | 角色定义、实例、站位与人口 |
+| [`shop.rs`](../../../core/run/src/shop.rs) | 货架、牌库、买卖、升星和商店经验 |
+| [`items.rs`](../../../core/run/src/items.rs) | 装备、道具、武装箱和晶矿 |
+| [`traits.rs`](../../../core/run/src/traits.rs) | 羁绊计数、指定目标、饮月选择、愿力和奇兽花园 |
+| [`route.rs`](../../../core/run/src/route.rs) | 开局、节点推进、补给、经济结算和战斗尝试 |
 
 `RunState::empty(layout, catalog)` 创建空局面。调用方提供货位、上阵区和备战区的槽数。根模块维护金币和整局血量，并导出接口使用的值类型。
 
