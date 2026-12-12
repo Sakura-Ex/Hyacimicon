@@ -774,6 +774,68 @@ mod settlement_tests {
     }
 
     #[test]
+    fn locked_partial_shop_keeps_empty_slots_across_supply() {
+        use crate::{CardPool, Health, Layout, Position, SupplyOption, Unit};
+        let pool = CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
+        let offered = pool.character_id(1, 0);
+        let other = pool.character_id(1, 1);
+        let mut run = RunState::with_card_pool(
+            Layout {
+                field: 10,
+                bench: 9,
+                offers: 5,
+            },
+            pool,
+        );
+        run.set_shop_progress(3, 0);
+        run.set_health(Health {
+            current: 100,
+            maximum: 100,
+        });
+        run.set_coins(20);
+        let front = run.insert_unit(Unit {
+            character: other,
+            stars: 1,
+        });
+        run.set_position(Position::Field(0), Some(front)).unwrap();
+        let mut route = RouteProgress {
+            index: 3,
+            ..Default::default()
+        };
+        run.refresh_shop(|_| 0);
+        run.buy_shop_offer(0).unwrap();
+        run.buy_shop_offer(3).unwrap();
+        run.set_shop_locked(true);
+        let expected = [None, Some(offered), Some(offered), None, Some(offered)];
+        assert_eq!(run.offers(), expected);
+        route.start_battle(&run).unwrap();
+        route
+            .finish_combat_node(
+                &mut run,
+                NodeResult::Win,
+                100.0,
+                &mut vec![],
+                |_| unreachable!(),
+            )
+            .unwrap();
+        assert_eq!(route.current().id, "1-5");
+        assert!(run.shop_locked());
+        assert_eq!(run.offers(), expected);
+        let options = [SupplyOption {
+            character: other,
+            equipment: &[],
+        }];
+        route
+            .take_supply(&mut run, &options, 0, |_| unreachable!())
+            .unwrap();
+        assert_eq!(route.current().id, "1-6");
+        assert!(!run.shop_locked());
+        assert_eq!(run.offers(), expected);
+        assert_eq!(run.card_pool().unwrap().remaining(offered), 25);
+        assert_eq!(run.card_pool().unwrap().remaining(other), 28);
+    }
+
+    #[test]
     fn shop_draws_once_on_entry_after_investment_or_supply() {
         use crate::{CardPool, Layout, SupplyOption};
         for locked in [false, true] {
