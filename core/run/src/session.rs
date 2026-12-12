@@ -248,4 +248,53 @@ mod tests {
         assert_eq!(game.run().equipment()[0].definition_id, 10);
         assert!(game.preparation().is_ok());
     }
+
+    #[test]
+    fn restarting_every_battle_grants_one_drop_per_battle_across_three_planes() {
+        let mut run = crate::tests::state();
+        crate::tests::place_front(&mut run);
+        run.set_health(Health {
+            current: 100,
+            maximum: 100,
+        });
+        let mut game = MatchSession::new(run, RouteProgress::default()).unwrap();
+        let supply = [SupplyOption {
+            character: crate::tests::character(0),
+            equipment: &[10],
+        }];
+        for node in crate::route::ROUTE {
+            assert_eq!(game.route().current(), node);
+            match game.route().stage() {
+                RouteStage::SupplyChoice => {
+                    game.take_supply(&supply, 0, |_| 0).unwrap();
+                    continue;
+                }
+                RouteStage::InvestmentChoice => {
+                    game.complete_investment(|_| 0).unwrap();
+                }
+                stage => assert_eq!(stage, RouteStage::NodeEntered),
+            }
+            let first = game.start_battle(|| 42).unwrap();
+            let retry = game.restart_battle().unwrap();
+            let mut drops = vec![CrystalDrop {
+                quality: CrystalQuality::Blue,
+                contents: [CrystalReward::Coins(1)].into(),
+            }];
+            assert_eq!(
+                game.finish_battle(
+                    first.id,
+                    NodeResult::Loss,
+                    0.0,
+                    &mut drops,
+                    |_| unreachable!()
+                ),
+                Err(FinishNodeError::StaleAttempt)
+            );
+            game.finish_battle(retry.id, NodeResult::Win, 100.0, &mut drops, |_| 0)
+                .unwrap();
+        }
+        assert_eq!(game.route().stage(), RouteStage::Finished);
+        assert_eq!(game.run().health().current, 100);
+        assert_eq!(game.run().pending_crystals().len(), 20);
+    }
 }
