@@ -150,6 +150,7 @@ pub struct RouteProgress {
     stage: RouteStage,
     entered_nodes: usize,
     tea_break_claimed: bool,
+    coin_blessing: bool,
     battle_opening_coins: u32,
 }
 
@@ -160,12 +161,26 @@ impl Default for RouteProgress {
             stage: RouteStage::NodeEntered,
             entered_nodes: 1,
             tea_break_claimed: false,
+            coin_blessing: false,
             battle_opening_coins: 0,
         }
     }
 }
 
 impl RouteProgress {
+    pub(crate) fn opening(
+        run: &mut RunState,
+        bonuses: crate::OpeningBonuses,
+        below: impl FnMut(usize) -> usize,
+    ) -> Self {
+        let route = Self {
+            coin_blessing: bonuses.coin_blessing_unlocked && bonuses.cleared_first_plane_last_run,
+            ..Self::default()
+        };
+        route.apply_entry(run, below);
+        route
+    }
+
     pub fn current(&self) -> RouteNode {
         ROUTE[self.index]
     }
@@ -204,6 +219,16 @@ impl RouteProgress {
         outcome: NodeOutcome,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        self.finish_with_drops(run, outcome, &mut Vec::new(), below)
+    }
+
+    fn finish_with_drops(
+        &mut self,
+        run: &mut RunState,
+        outcome: NodeOutcome,
+        drops: &mut Vec<crate::CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_settlement_stage()
             .map_err(FinishNodeError::WrongStage)?;
         let node = self.current();
@@ -237,6 +262,9 @@ impl RouteProgress {
             _ => return Err(FinishNodeError::InvalidOutcome),
         };
         let settlement = run.settle_node(event, opening_coins);
+        for drop in drops.drain(..) {
+            run.add_crystal(drop.quality, drop.contents);
+        }
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
         }
@@ -283,20 +311,6 @@ impl RouteProgress {
             drops,
             below,
         )
-    }
-
-    fn finish_with_drops(
-        &mut self,
-        run: &mut RunState,
-        outcome: NodeOutcome,
-        drops: &mut Vec<crate::CrystalDrop>,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        let result = self.finish_node(run, outcome, below)?;
-        for drop in drops.drain(..) {
-            run.add_crystal(drop.quality, drop.contents);
-        }
-        Ok(result)
     }
 
     /// Counts formal node entries, including the opening node and excluding supplies.
@@ -388,14 +402,85 @@ impl RouteProgress {
     fn enter(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
         self.stage = RouteStage::NodeEntered;
         self.entered_nodes += 1;
-        run.auto_refresh_shop(below);
+        self.apply_entry(run, below);
         RouteChange::Entered(self.current())
+    }
+
+    fn apply_entry(&self, run: &mut RunState, below: impl FnMut(usize) -> usize) {
+        if self.coin_blessing && matches!(self.current().id, "1-1" | "2-1" | "3-1") {
+            run.add_crystal(
+                crate::CrystalQuality::White,
+                [crate::CrystalReward::Coins(2)],
+            );
+        }
+        run.auto_refresh_shop(below);
     }
 }
 
 #[cfg(test)]
 mod settlement_tests {
     use super::*;
+
+    #[test]
+    fn blessing_follows_final_drops_on_every_plane_and_pays_only_on_open() {
+        use crate::{CrystalDrop, CrystalQuality, Health, OpeningBonuses};
+        for unlocked in [false, true] {
+            for cleared in [false, true] {
+                let mut run = crate::tests::state();
+                run.set_health(Health {
+                    current: 100,
+                    maximum: 100,
+                });
+                let front = run.insert_unit(crate::Unit {
+                    character: crate::tests::character(0),
+                    stars: 1,
+                });
+                run.set_position(crate::Position::Field(0), Some(front))
+                    .unwrap();
+                let mut route = RouteProgress::opening(
+                    &mut run,
+                    OpeningBonuses {
+                        coin_blessing_unlocked: unlocked,
+                        cleared_first_plane_last_run: cleared,
+                    },
+                    |_| 0,
+                );
+                for index in [0, 9, 16] {
+                    if index > 0 {
+                        route.index = index - 1;
+                        route.stage = RouteStage::BattleStarted;
+                        let mut drops = vec![CrystalDrop {
+                            quality: CrystalQuality::Gold,
+                            contents: Box::default(),
+                        }];
+                        route
+                            .finish_combat_node(&mut run, NodeResult::Win, 100.0, &mut drops, |_| 0)
+                            .unwrap();
+                        let (id, quality) = run.pending_crystals().next().unwrap();
+                        assert_eq!(quality, CrystalQuality::Gold);
+                        run.open_crystal(id).unwrap();
+                    }
+                    assert_eq!(route.current(), ROUTE[index]);
+                    assert_eq!(
+                        run.pending_crystals().len(),
+                        usize::from(unlocked && cleared)
+                    );
+                    if unlocked && cleared {
+                        let before = run.coins();
+                        let (id, quality) = run.pending_crystals().next().unwrap();
+                        assert_eq!(quality, CrystalQuality::White);
+                        run.open_crystal(id).unwrap();
+                        assert_eq!(run.coins(), before + 2);
+                    }
+                    if route.current().is_combat() {
+                        route.start_battle(&run).unwrap();
+                    }
+                    route.complete_node(&mut run, |_| 0).unwrap();
+                    assert_eq!(run.pending_crystals().len(), 0);
+                }
+            }
+        }
+    }
 
     #[test]
     fn combat_requires_empty_overflow_and_allows_a_full_bench() {

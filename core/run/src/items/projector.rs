@@ -8,11 +8,11 @@ pub enum ProjectorKind {
 }
 
 impl ProjectorKind {
-    fn max_cost(self) -> u8 {
+    fn accepts(self, cost: u8) -> bool {
         match self {
-            Self::Intern => 1,
-            Self::Employee => 3,
-            Self::Perfect => 5,
+            Self::Intern => cost == 1,
+            Self::Employee => cost <= 3,
+            Self::Perfect => true,
         }
     }
 }
@@ -48,7 +48,7 @@ impl RunState {
         }
         let character = self.unit(target).character;
         let definition = self.catalog.get(character);
-        if definition.base_cost > kind.max_cost() {
+        if !kind.accepts(definition.base_cost) {
             return None;
         }
         let placement = if let Some(slot) = self.bench().iter().position(Option::is_none) {
@@ -132,6 +132,7 @@ mod tests {
 
     #[test]
     fn projector_copies_low_cost_units_at_one_star() {
+        assert!(ProjectorKind::Perfect.accepts(6));
         for (kind, item, max) in [
             (ProjectorKind::Intern, Consumable::InternProjector, 1),
             (ProjectorKind::Employee, Consumable::EmployeeProjector, 3),

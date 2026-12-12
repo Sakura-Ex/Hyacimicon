@@ -5,6 +5,12 @@ use crate::{
     route::RouteProgress,
 };
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OpeningBonuses {
+    pub coin_blessing_unlocked: bool,
+    pub cleared_first_plane_last_run: bool,
+}
+
 impl RunState {
     /// 创建已进入 1-1 的标准局面。四个一星角色使用调用方给定的空场格或备战格。
     pub fn start_standard(
@@ -12,6 +18,24 @@ impl RunState {
         catalog: Arc<CharacterCatalog>,
         starting_hp: u32,
         lineup: [(CharacterId, Position); 4],
+        below: impl FnMut(usize) -> usize,
+    ) -> (Self, RouteProgress) {
+        Self::start_standard_with_bonuses(
+            layout,
+            catalog,
+            starting_hp,
+            lineup,
+            OpeningBonuses::default(),
+            below,
+        )
+    }
+
+    pub fn start_standard_with_bonuses(
+        layout: Layout,
+        catalog: Arc<CharacterCatalog>,
+        starting_hp: u32,
+        lineup: [(CharacterId, Position); 4],
+        bonuses: OpeningBonuses,
         below: impl FnMut(usize) -> usize,
     ) -> (Self, RouteProgress) {
         debug_assert!(starting_hp > 0);
@@ -30,8 +54,8 @@ impl RunState {
             run.set_position(position, Some(unit))
                 .expect("starting field contains distinct characters");
         }
-        run.auto_refresh_shop(below);
-        (run, RouteProgress::default())
+        let route = RouteProgress::opening(&mut run, bonuses, below);
+        (run, route)
     }
 }
 

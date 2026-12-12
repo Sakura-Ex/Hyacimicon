@@ -43,6 +43,8 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 标准开局调用 `RunState::start_standard(layout, catalog, starting_hp, lineup, below)`，返回局面和已进入 `1-1` 的路线。调用方传入初始满血值和四个一星角色的定义 ID、站位，每个角色占一个不同的场格或备战格，上阵角色的定义 ID 必须互异。先从本局牌库扣除初始阵容，再按 3 级商店概率免费发一次货架。此时余额为 3 金币，商店经验为 0，可直接买牌。
 
+标准开局可通过 `start_standard_with_bonuses` 传入金币赐福解锁状态和上一局第一位面通关记录。两项成立时，1-1、2-1、3-1 各追加一枚含 2 金币的白矿，开矿后到账。前一关的掉落排在入场白矿之前。
+
 普通战斗、遭遇及首领战先调用 `route.start_battle(&run)`。溢出格有角色或箱典时返回 `StartBattleError::OverflowOccupied`，整理后可重试。成功时路线进入 `BattleStarted`，保存此刻金币用于本场利息。结算时调用 `route.finish_node(&mut run, outcome, below)`。返回值包含金币与经验明细以及下一步路线变化。战斗传 `NodeOutcome::Combat { result, progress_percent }`，常规奖励传 `RewardClaimed { opening_coins }`，沿用调用方记录的奖励关计息余额，实际触发幕后茶歇并领取时传 `TeaBreakClaimed`。茶歇可替代 1-8、2-6、3-6 中的一关，每局最多一次。战斗按实际进度扣除小队生命，剩余生命为零时结束路线，否则推进。请在开始对局时设置小队生命。
 
 路线停在投资选择时，应用选项后调用 `complete_investment(&mut run, below)` 再记录开战余额。停在补给选择时，调用 `route.take_supply(&mut run, &options, choice, below)`，按下标领取一组并推进，期间节点金币与经验均为零。
@@ -77,7 +79,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 晶矿可通过 `CrystalReward::Item(Consumable::RemovalWrench)` 发放拆装扳手。2026-12-11 玩家确认，普通拆装扳手按次数堆叠，每领取一把增加一次。道具栏读取 `removal_wrench_uses()`，正数显示一叠及剩余次数，零次隐藏。`use_removal_wrench(unit)` 卸下目标角色的全部装备，按槽位从左到右将原实例追加至部品栏，成功时扣一次。当前模拟约定为无扳手或目标未穿装备时返回 `false`，保留道具。其他道具仍可按定义 ID 登记为 `Consumable::Other(id)`。
 
-投影仪按种类分别堆叠。`projector_uses(kind)` 查询数量，`can_use_projector(kind, unit)` 只读查询当前能否复制，`use_projector(kind, unit)` 对目标使用一个。实习生投影仪限一费，员工投影仪限一至三费，完美投影仪适用于全部五档费用。三者都复制一张同名一星。费用与星级见 Nanoka 4.6.54 的 `forge-consumable.json` 条目 350108、350105、350106。
+投影仪按种类分别堆叠。`projector_uses(kind)` 查询数量，`can_use_projector(kind, unit)` 只读查询当前能否复制，`use_projector(kind, unit)` 对目标使用一个。实习生投影仪限一费，员工投影仪限一至三费，完美投影仪没有费用限制。三者都复制一张同名一星。费用与星级见 Nanoka 4.6.54 的 `forge-consumable.json` 条目 350108、350105、350106。
 
 按 2026-12-11 玩家确认的规则，有空席时副本进入备战席并参与升星。满席时须有两张可参与合成的同名一星，副本直接作为第三张材料并可触发连续升星。无法合成时返回 `false`，保留道具和库存。复制成功扣一张牌库库存，允许负库存。
 
