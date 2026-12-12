@@ -1,5 +1,7 @@
 # Run settlement
 
+[运营模拟器开发路线与程序架构（审阅稿）](development-plan.md)
+
 `run-core` previews squad HP changes for completed ordinary timed nodes. Keep the battle outcome, termination reason, and remaining total action value (AV) from `BattleResult`, and call [`settle_ordinary_timed_node_hp`](../../../core/run/src/lib.rs) to calculate the HP changes. The caller that owns the run state decides when to apply them.
 
 ## Inputs and rules
