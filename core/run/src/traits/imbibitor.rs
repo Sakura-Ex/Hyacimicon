@@ -1,0 +1,182 @@
+use super::update_count;
+use crate::{CharacterId, RunState, TraitId, UnitId};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Choice {
+    character: CharacterId,
+    options: [TraitId; 4],
+    selected: Option<TraitId>,
+    field_stars: u8,
+}
+
+impl Choice {
+    fn contributes(self, id: TraitId) -> bool {
+        match self.field_stars {
+            0 => false,
+            1 | 2 => self.selected == Some(id),
+            _ => self.options.contains(&id),
+        }
+    }
+}
+
+impl RunState {
+    /// 登记本局饮月及召唤、连击、治疗、反击四项羁绊。首次由玩家主动选择。
+    pub fn enable_imbibitor(&mut self, character: CharacterId, options: [TraitId; 4]) -> bool {
+        if character.index() >= self.catalog.tier_range(4).end
+            || self.traits.imbibitor.is_some()
+            || options.iter().enumerate().any(|(i, id)| {
+                id.index() >= self.catalog.trait_count() || options[..i].contains(id)
+            })
+        {
+            return false;
+        }
+        let choice = Choice {
+            character,
+            options,
+            selected: None,
+            field_stars: 0,
+        };
+        self.traits.imbibitor = Some(choice);
+        if let Some(id) = self
+            .field()
+            .iter()
+            .flatten()
+            .copied()
+            .find(|&id| self.unit(id).character == character)
+        {
+            self.update_imbibitor(None, Some(id));
+        }
+        true
+    }
+
+    pub fn imbibitor_options(&self) -> &[TraitId] {
+        match &self.traits.imbibitor {
+            Some(choice) if matches!(choice.field_stars, 1 | 2) => &choice.options,
+            _ => &[],
+        }
+    }
+
+    pub fn imbibitor_traits(&self) -> &[TraitId] {
+        match &self.traits.imbibitor {
+            Some(choice) if choice.field_stars >= 3 => &choice.options,
+            Some(choice) if choice.field_stars > 0 => choice.selected.as_slice(),
+            _ => &[],
+        }
+    }
+
+    pub fn choose_imbibitor_trait(&mut self, id: TraitId) -> bool {
+        let Some(mut choice) = self.traits.imbibitor else {
+            return false;
+        };
+        if !self.imbibitor_options().contains(&id) {
+            return false;
+        }
+        choice.selected = Some(id);
+        self.apply_imbibitor(choice);
+        true
+    }
+
+    pub(super) fn imbibitor_contributes(&self, character: CharacterId, id: TraitId) -> bool {
+        self.traits
+            .imbibitor
+            .is_some_and(|c| c.character == character && c.contributes(id))
+    }
+
+    pub(crate) fn update_imbibitor(&mut self, outgoing: Option<UnitId>, incoming: Option<UnitId>) {
+        let Some(mut choice) = self.traits.imbibitor else {
+            return;
+        };
+        if let Some(unit) = incoming
+            .map(|id| self.unit(id))
+            .filter(|u| u.character == choice.character)
+        {
+            choice.field_stars = unit.stars;
+        } else if outgoing.is_some_and(|id| self.unit(id).character == choice.character) {
+            choice.field_stars = 0;
+        } else {
+            return;
+        }
+        self.apply_imbibitor(choice);
+    }
+
+    fn apply_imbibitor(&mut self, next: Choice) {
+        let previous = self.traits.imbibitor.replace(next).unwrap();
+        for id in next.options {
+            let add = next.contributes(id);
+            if previous.contributes(id) == add
+                || self.catalog.get(next.character).innate_traits.contains(&id)
+                || self.extra_traits(next.character).contains(&id)
+            {
+                continue;
+            }
+            update_count(
+                &mut self.traits.counts,
+                &mut self.traits.changes,
+                &self.catalog,
+                id,
+                add,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+    use Position::*;
+
+    #[test]
+    fn manual_choice_then_promotion_and_same_character_swap() {
+        let mut catalog = CharacterCatalog::new([
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![CharacterSpec { max_stars: 3 }],
+        ]);
+        let character = catalog.character_id(5, 0);
+        let options = std::array::from_fn(|_| catalog.define_trait(TraitKind::Style, [1]));
+        let mut run = RunState::empty(
+            Layout {
+                field: 1,
+                bench: 4,
+                offers: 1,
+            },
+            catalog.into(),
+        );
+        assert!(run.enable_imbibitor(character, options));
+        for (position, stars) in [(Field(0), 2), (Bench(0), 2), (Bench(1), 1), (Bench(2), 1)] {
+            let id = run.insert_unit(Unit { character, stars });
+            run.set_position(position, Some(id)).unwrap();
+        }
+        assert_eq!(run.imbibitor_options(), options);
+        assert!(run.imbibitor_traits().is_empty());
+        assert!(options.iter().all(|&id| run.trait_status(id).members == 0));
+        assert!(run.choose_imbibitor_trait(options[0]));
+        run.add_extra_trait(character, options[0]);
+        assert_eq!(run.trait_status(options[0]).members, 1);
+        assert!(run.choose_imbibitor_trait(options[1]));
+        assert_eq!(run.trait_status(options[0]).members, 1);
+        run.remove_extra_trait(character, options[0]);
+        assert_eq!(run.trait_status(options[0]).members, 0);
+        assert_eq!(run.imbibitor_traits(), [options[1]]);
+        run.set_offer(0, Some(character));
+        run.set_coins(5);
+        let promoted = run.buy_shop_offer(0).unwrap();
+        assert_eq!(run.unit(promoted).stars, 3);
+        assert_eq!(run.imbibitor_traits(), options);
+        assert!(run.imbibitor_options().is_empty());
+        assert!(!run.choose_imbibitor_trait(options[2]));
+        assert!(options.iter().all(|&id| run.trait_status(id).members == 1));
+        let spare = run.insert_unit(Unit {
+            character,
+            stars: 1,
+        });
+        run.set_position(Bench(0), Some(spare)).unwrap();
+        run.swap_positions(Field(0), Bench(0)).unwrap();
+        assert_eq!(options.map(|id| run.trait_status(id).members), [0, 1, 0, 0]);
+        run.swap_positions(Field(0), Bench(0)).unwrap();
+        run.sell_unit(promoted);
+        assert!(options.iter().all(|&id| run.trait_status(id).members == 0));
+    }
+}

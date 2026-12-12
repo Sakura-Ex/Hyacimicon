@@ -1,3 +1,4 @@
+mod imbibitor;
 mod targets;
 use std::collections::HashMap;
 pub use targets::TargetRule;
@@ -45,6 +46,7 @@ pub struct TraitThresholdChange {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
+    imbibitor: Option<imbibitor::Choice>,
     targets: Vec<targets::Selection>,
     changes: Vec<TraitThresholdChange>,
     counts: Box<[TraitStatus]>,
@@ -58,6 +60,7 @@ impl Traits {
 
     pub(crate) fn new(size: usize) -> Self {
         Self {
+            imbibitor: None,
             targets: Vec::new(),
             changes: Vec::new(),
             counts: vec![TraitStatus::default(); size].into(),
@@ -129,6 +132,7 @@ impl RunState {
         }
         extra.push(id);
         if !self.catalog.get(character).innate_traits.contains(&id)
+            && !self.imbibitor_contributes(character, id)
             && self.character_is_fielded(character)
         {
             update_count(
@@ -153,6 +157,7 @@ impl RunState {
             self.traits.extra.remove(&character);
         }
         if !self.catalog.get(character).innate_traits.contains(&id)
+            && !self.imbibitor_contributes(character, id)
             && self.character_is_fielded(character)
         {
             update_count(
@@ -177,6 +182,7 @@ impl RunState {
         outgoing: Option<UnitId>,
         incoming: Option<UnitId>,
     ) {
+        self.update_imbibitor(outgoing, incoming);
         let outgoing = outgoing.map(|unit| self.unit(unit).character);
         let incoming = incoming.map(|unit| self.unit(unit).character);
         if outgoing == incoming {

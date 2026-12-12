@@ -165,6 +165,9 @@ impl RunState {
             self.remove_reserved_unit(id);
         }
         self.unit_mut(keep).stars += 1;
+        if self.unit(keep).stars == 3 && matches!(survivor.0, Position::Field(_)) {
+            self.update_imbibitor(None, Some(keep));
+        }
         survivor
     }
 

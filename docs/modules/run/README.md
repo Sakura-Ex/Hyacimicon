@@ -137,6 +137,8 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 舞伴、巡海游侠和从师的指定对象按同名角色保留。用 `set_target_rule` 登记对应羁绊的选人规则，`select_trait_targets` 设置目标，`trait_targets` 读已选角色，`active_trait_targets` 读当前生效的组合。2026-12-12 玩家确认，同名换星保留指定，羁绊失效或前台目标转到后台时暂停，恢复资格时自动生效。目标离开上阵区后清除该目标，重新上阵需再指定。
 
+2026-12-12 玩家确认，饮月初次上阵时由玩家主动选择羁绊。用 `enable_imbibitor` 登记角色和四个羁绊，`imbibitor_options` 读取候选，`choose_imbibitor_trait` 选择或改选，`imbibitor_traits` 读取生效项。上阵三星饮月自动贡献全部四项并关闭选择。固有、额外和所选羁绊重合时只计一人。
+
 ### 幻月游戏·愿力
 
 按[愿力等级与奖励](../../game-data/match.md#愿力等级与奖励)和 2026-12-12 玩家批注，调用 `enable_wish` 绑定本局羁绊并提供二级至满级的十份矿内奖励。战斗结束按 3、5、7、9 档分别加 3、10、20、60 点，胜利且实际进度达到 100% 时翻倍。普通奖励战通过 `finish_reward_battle` 传入实际进度，原 `finish_reward_node` 对应打满领取。补给、茶歇和未激活时保留进度。跨级按顺序发矿，余量带入下一级，满级停止累计。调用 `wish_progress()` 查看等级和进度。
