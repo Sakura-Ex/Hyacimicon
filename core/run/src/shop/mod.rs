@@ -1,4 +1,6 @@
+mod pool;
 use crate::{CharacterId, Position, RunState, Unit, UnitId};
+pub use pool::CardPool;
 
 /// 按商店等级排列，每行从一费到五费，单位为百分比。
 const COST_ODDS: [[u8; 5]; 11] = [
@@ -266,7 +268,7 @@ impl RunState {
     /// 根据 0..100 的均匀抽样返回费用 1..=5，可独立用于仅模拟费用的场景。
     pub fn roll_shop_cost(&self, roll: u8) -> u8 {
         debug_assert!(roll < 100);
-        crate::pool::weighted_index(self.shop_cost_odds(), usize::from(roll)) as u8 + 1
+        pool::weighted_index(self.shop_cost_odds(), usize::from(roll)) as u8 + 1
     }
 
     pub fn shop_locked(&self) -> bool {

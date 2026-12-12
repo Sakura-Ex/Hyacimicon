@@ -66,6 +66,16 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 对局内存状态
 
+源码位于 [core/run/src](../../../core/run/src)。`lib.rs` 组装对局状态并导出公共接口。
+
+| 目录 | 职责 |
+| --- | --- |
+| `board/` | 角色定义、实例、站位与人口 |
+| `shop/` | 货架、牌库、买卖、升星和商店经验 |
+| `items/` | 装备、道具、武装箱和晶矿 |
+| `traits/` | 羁绊计数、指定目标、饮月选择和愿力 |
+| `route/` | 开局、节点推进、补给、经济结算和战斗尝试 |
+
 `RunState::empty(layout, catalog)` 创建空局面。调用方提供货位、上阵区和备战区的槽数。根模块维护金币和整局血量，并导出接口使用的值类型。
 
 | 模块 | 状态与接口 |

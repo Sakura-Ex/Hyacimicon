@@ -12,37 +12,32 @@
 //! assert_eq!(run.field(), &[Some(id)]);
 //! ```
 
+use std::sync::Arc;
+
+mod board;
+mod items;
+pub mod route;
+mod shop;
 mod traits;
-mod wish;
+
+pub use board::{
+    BenchOccupant, CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec, Position,
+    PositionError, Unit, UnitId,
+};
+pub use items::{
+    Consumable, ConsumableId, ConsumableInstance, CrystalDrop, CrystalId, CrystalQuality,
+    CrystalReward, Equipment, EquipmentBox, EquipmentBoxKind, EquipmentCatalog, EquipmentKind,
+    EquipmentLocation, GrantedCrystalReward, ProjectorKind, ReforgePool, ReforgeTarget,
+};
+pub use route::economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
+pub use route::opening::OpeningBonuses;
+pub use route::session;
+pub use route::supply::{SupplyOption, TakeSupplyError};
+pub use shop::{BuyXpError, CardPool, PurchaseError, SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
 pub use traits::{
     TargetRule, TraitDefinition, TraitId, TraitKind, TraitStatus, TraitThresholdChange,
+    WishProgress,
 };
-pub use wish::WishProgress;
-mod character;
-pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
-use std::sync::Arc;
-mod board;
-mod crystal;
-pub use crystal::{CrystalDrop, CrystalId, CrystalQuality, CrystalReward, GrantedCrystalReward};
-mod economy;
-pub use economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
-mod items;
-mod opening;
-pub use opening::OpeningBonuses;
-mod pool;
-pub use pool::CardPool;
-mod shop;
-pub use shop::{BuyXpError, PurchaseError, SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
-mod supply;
-pub use supply::{SupplyOption, TakeSupplyError};
-mod unit;
-
-pub use board::{BenchOccupant, Position, PositionError};
-pub use items::{
-    Consumable, ConsumableId, ConsumableInstance, Equipment, EquipmentBox, EquipmentBoxKind,
-    EquipmentCatalog, EquipmentKind, EquipmentLocation, ProjectorKind, ReforgePool, ReforgeTarget,
-};
-pub use unit::{Unit, UnitId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Health {
@@ -68,19 +63,17 @@ pub struct RunState {
     long_campaign: bool,
     insurance_available: bool,
     investment_loss_multiplier: u8,
-    wish: Option<Box<wish::Wish>>,
     traits: traits::Traits,
-    units: unit::Units,
+    units: board::Units,
     shop: shop::Shop,
     board: board::Board,
     items: items::Items,
-    crystals: crystal::Crystals,
+    crystals: items::Crystals,
 }
 
 impl RunState {
     pub fn empty(layout: Layout, catalog: Arc<CharacterCatalog>) -> Self {
         Self {
-            wish: None,
             traits: traits::Traits::new(catalog.trait_count()),
             catalog,
             pool: None,
@@ -91,11 +84,11 @@ impl RunState {
             long_campaign: false,
             insurance_available: false,
             investment_loss_multiplier: 1,
-            units: unit::Units::default(),
+            units: board::Units::default(),
             shop: shop::Shop::empty(layout.offers),
             board: board::Board::empty(layout.field, layout.bench),
             items: items::Items::default(),
-            crystals: crystal::Crystals::default(),
+            crystals: items::Crystals::default(),
         }
     }
 
@@ -160,9 +153,6 @@ impl RunState {
 
 #[cfg(test)]
 mod tests;
-
-pub mod route;
-pub mod session;
 
 use battle_core::model::{BattleResult, Outcome};
 

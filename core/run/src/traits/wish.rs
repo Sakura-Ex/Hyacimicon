@@ -22,7 +22,7 @@ impl WishProgress {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Wish {
+pub(super) struct Wish {
     trait_id: TraitId,
     progress: WishProgress,
     rewards: [Box<[CrystalReward]>; 10],
@@ -31,13 +31,13 @@ pub(crate) struct Wish {
 impl RunState {
     /// 选择本局愿力规则。按升到二级至满级的顺序提供十份矿内奖励。
     pub fn enable_wish(&mut self, trait_id: TraitId, rewards: [Box<[CrystalReward]>; 10]) -> bool {
-        if self.wish.is_some()
+        if self.traits.wish.is_some()
             || trait_id.index() >= self.catalog.trait_count()
             || self.catalog.trait_definition(trait_id).thresholds.as_ref() != [3, 5, 7, 9]
         {
             return false;
         }
-        self.wish = Some(Box::new(Wish {
+        self.traits.wish = Some(Box::new(Wish {
             trait_id,
             progress: WishProgress {
                 level: 1,
@@ -49,12 +49,14 @@ impl RunState {
     }
 
     pub fn wish_progress(&self) -> Option<WishProgress> {
-        self.wish.as_ref().map(|wish| wish.progress)
+        self.traits.wish.as_ref().map(|wish| wish.progress)
     }
 
     pub(crate) fn settle_wish(&mut self, perfect: bool) {
-        let Some(wish) = &mut self.wish else { return };
-        let points = match self.traits.status(wish.trait_id).active_threshold {
+        let Some(wish) = &mut self.traits.wish else {
+            return;
+        };
+        let points = match self.traits.counts[wish.trait_id.index()].active_threshold {
             3 => 3,
             5 => 10,
             7 => 20,

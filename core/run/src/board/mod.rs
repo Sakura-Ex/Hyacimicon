@@ -1,4 +1,9 @@
-use crate::{EquipmentBox, RunState, UnitId};
+pub(crate) use unit::Units;
+mod character;
+pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
+mod unit;
+use crate::{EquipmentBox, RunState};
+pub use unit::{Unit, UnitId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Position {

@@ -1,5 +1,12 @@
 //! 4.7 S2 route positions and mandatory entry choices.
 
+pub(crate) mod opening;
+
+pub(crate) mod supply;
+
+pub(crate) mod economy;
+
+pub mod session;
 use crate::{CompletedNode, NodeResult, NodeSettlement, OrdinaryTimedNodeHpRule, RunState};
 use serde::Serialize;
 

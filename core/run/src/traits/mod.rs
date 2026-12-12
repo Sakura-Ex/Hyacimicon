@@ -1,3 +1,5 @@
+mod wish;
+pub use wish::WishProgress;
 mod imbibitor;
 mod targets;
 use std::collections::HashMap;
@@ -46,6 +48,7 @@ pub struct TraitThresholdChange {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
+    wish: Option<Box<wish::Wish>>,
     imbibitor: Option<imbibitor::Choice>,
     targets: Vec<targets::Selection>,
     changes: Vec<TraitThresholdChange>,
@@ -60,6 +63,7 @@ impl Traits {
 
     pub(crate) fn new(size: usize) -> Self {
         Self {
+            wish: None,
             imbibitor: None,
             targets: Vec::new(),
             changes: Vec::new(),

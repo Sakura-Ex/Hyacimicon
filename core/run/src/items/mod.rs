@@ -1,3 +1,6 @@
+pub(crate) use crystal::Crystals;
+mod crystal;
+pub use crystal::{CrystalDrop, CrystalId, CrystalQuality, CrystalReward, GrantedCrystalReward};
 mod equipment_box;
 pub use equipment_box::{EquipmentBox, EquipmentBoxKind};
 mod catalog;
