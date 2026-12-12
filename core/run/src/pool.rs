@@ -59,6 +59,11 @@ impl CardPool {
         COPIES_PER_CHARACTER[usize::from(self.catalog.get(id).base_cost - 1)]
     }
 
+    /// 当前允许商店新抽取的张数，持有九张时归零。
+    pub fn drawable(&self, id: CharacterId) -> u32 {
+        self.stock[id.index()].drawable() as u32
+    }
+
     pub fn remaining(&self, id: CharacterId) -> u32 {
         self.stock[id.index()].remaining.max(0) as u32
     }
@@ -147,6 +152,17 @@ pub(crate) fn weighted_index(weights: &[u8; 5], mut roll: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_cap_blocks_dealing_but_preserves_stock() {
+        let mut pool = CardPool::new(crate::tests::fixtures());
+        let id = pool.character_id(1, 0);
+        pool.reserve(id, 9);
+        pool.acquire_reserved(id, 9);
+        assert_eq!((pool.remaining(id), pool.drawable(id)), (21, 0));
+        pool.return_owned(id, 1);
+        assert_eq!((pool.remaining(id), pool.drawable(id)), (22, 22));
+    }
 
     #[test]
     fn counts_define_ids_and_capacity_per_character() {
