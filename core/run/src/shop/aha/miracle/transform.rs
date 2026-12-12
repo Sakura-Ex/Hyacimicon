@@ -39,15 +39,12 @@ impl RunState {
             })
     }
 
-    fn replace_reserve(&mut self, id: UnitId, target: CharacterId) {
+    pub(super) fn replace_reserve(&mut self, id: UnitId, target: Unit) {
         let old = *self.unit(id);
-        self.pool
-            .as_mut()
-            .unwrap()
-            .exchange_owned(old.character, target, old.copies());
+        self.pool.as_mut().unwrap().exchange_owned(old, target);
         self.forget_moon_lord(id);
-        self.unit_mut(id).character = target;
-        self.track_moon_lord(target, id);
+        *self.unit_mut(id) = target;
+        self.track_moon_lord(target.character, id);
     }
 
     pub(super) fn transform_one(
@@ -64,7 +61,13 @@ impl RunState {
         });
         let (pos, id) = pick(sources, &mut below).ok_or(PurchaseError::InsufficientCandidates)?;
         let target = pick(self.transform_targets(*self.unit(id), cost + 1), &mut below).unwrap();
-        self.replace_reserve(id, target);
+        self.replace_reserve(
+            id,
+            Unit {
+                character: target,
+                stars: self.unit(id).stars,
+            },
+        );
         self.finish_promotion((pos, id), target);
         Ok(())
     }
@@ -100,7 +103,13 @@ impl RunState {
             let Some(target) = pick(self.transform_targets(old, cost), &mut below) else {
                 continue;
             };
-            self.replace_reserve(id, target);
+            self.replace_reserve(
+                id,
+                Unit {
+                    character: target,
+                    ..old
+                },
+            );
             changed = true;
         }
         if !changed {

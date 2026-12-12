@@ -108,7 +108,7 @@ impl RunState {
             }
         };
         if let Some(pool) = &mut self.pool {
-            pool.claim_reward_copy(character);
+            pool.claim_reward_copies(character, 1);
         }
         self.items.projector_uses[kind as usize] -= 1;
         self.finish_promotion(promoted, character);

@@ -121,16 +121,17 @@ impl CardPool {
         });
     }
 
-    pub(super) fn exchange_owned(&mut self, old: CharacterId, new: CharacterId, copies: u32) {
-        self.return_owned(old, copies);
-        self.update_stock(new, |s| {
+    pub(super) fn exchange_owned(&mut self, old: crate::Unit, new: crate::Unit) {
+        self.return_owned(old.character, old.copies());
+        let copies = new.copies();
+        self.update_stock(new.character, |s| {
             s.remaining -= i64::from(copies);
             s.owned += copies;
         });
     }
 
-    pub(crate) fn claim_reward_copy(&mut self, id: CharacterId) {
-        self.update_stock(id, |s| s.remaining -= 1);
+    pub(crate) fn claim_reward_copies(&mut self, id: CharacterId, copies: u32) {
+        self.update_stock(id, |s| s.remaining -= i64::from(copies));
     }
 
     /// 先按剩余费用档的权重抽档，再按该档剩余张数抽一张。

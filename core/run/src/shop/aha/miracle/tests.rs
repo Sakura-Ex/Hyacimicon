@@ -1,3 +1,4 @@
+mod aha_transform;
 mod transform;
 use super::super::tests::setup;
 use super::*;

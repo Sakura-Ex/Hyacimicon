@@ -1,3 +1,4 @@
+mod aha_transform;
 mod characters;
 mod transform;
 use crate::{Consumable, EquipmentBoxKind, PurchaseError, RunState};
@@ -141,6 +142,10 @@ impl RunState {
                     self.grant_reward_box(EquipmentBoxKind::AhaBasic);
                 }
             }
+            463 => self.convert_leftmost_five()?,
+            464 => self.combine_mixed_costs()?,
+            465 => self.combine_fives()?,
+            466 => self.graduate_aha()?,
             _ => return Err(PurchaseError::UnsupportedMiracle),
         }
         Ok(())

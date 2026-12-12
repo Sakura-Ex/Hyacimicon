@@ -32,16 +32,21 @@ impl RunState {
             self.absorb_moon_lord();
             return;
         }
-        if let Some(pool) = &mut self.pool {
-            pool.claim_reward_copy(character);
-        }
-        let pos = self.board.reward_position();
-        let id = self.insert_reserved_unit(Unit {
+        self.grant_reward_unit(Unit {
             character,
             stars: 1,
         });
+    }
+
+    pub(crate) fn grant_reward_unit(&mut self, unit: Unit) {
+        debug_assert!((1..=self.catalog.get(unit.character).max_stars).contains(&unit.stars));
+        if let Some(pool) = &mut self.pool {
+            pool.claim_reward_copies(unit.character, unit.copies());
+        }
+        let pos = self.board.reward_position();
+        let id = self.insert_reserved_unit(unit);
         self.write_position(pos, Some(id));
-        self.finish_promotion((pos, id), character);
+        self.finish_promotion((pos, id), unit.character);
     }
 
     pub fn insert_unit(&mut self, unit: Unit) -> UnitId {
