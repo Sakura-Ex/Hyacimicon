@@ -205,6 +205,10 @@ impl<'a> State<'a> {
         #[cfg(feature = "diagnostics")] trace: bool,
     ) -> Result<Self, String> {
         let s = input;
+        let percentages = &s.mechanics.ally_damage_percent;
+        if !percentages.is_empty() && percentages.len() != s.allies.len() {
+            return Err("ally_damage_percent must be empty or match allies".into());
+        }
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
         let mut units: Vec<_> = s
             .allies

@@ -140,7 +140,8 @@ flowchart LR
     Base[基础数值与当前属性] --> CritRNG[逐命中暴击判定]
     CritRNG --> Multipliers[检查动态数值并计算直接伤害]
     Multipliers --> AllyFactor[我方伤害系数 ally_damage_factor]
-    AllyFactor --> Shield[护盾优先吸收]
+    AllyFactor --> Personal[个人造成与承受伤害倍率]
+    Personal --> Shield[护盾优先吸收]
     Shield --> HP[扣减剩余生命值]
     HP --> Events[分派 Hit 并处理死亡]
 ```
@@ -149,7 +150,7 @@ flowchart LR
 
 每次命中（Hit）的理论伤害计算公式如下：
 
-$$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independent} \times \text{DefMult} \times \text{ResMult} \times \text{BrokenMult} \times (1 + \text{Vulnerability}) \times \text{CritMult} \times (1 - \text{DmgReduction}) \times \text{Factor}$$
+$$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independent} \times \text{DefMult} \times \text{ResMult} \times \text{BrokenMult} \times (1 + \text{Vulnerability}) \times \text{CritMult} \times (1 - \text{DmgReduction}) \times \text{Factor} \times \frac{\text{Dealt}}{100} \times \frac{\text{Taken}}{100}$$
 
 1. **基础数值 (Base)**：由攻击者面板（攻击力、防御力或生命上限比例）结合动作配置确定。
 2. **增伤乘区 (DmgBonus)**：全局增伤与当前命中对应元素的属性增伤之和，加上实时活动的 Modifier 增益。
@@ -161,6 +162,7 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 6. **击破状态乘区 (BrokenMult)**：按输入面板的 `toughness_broken` 取 1.0 或 0.9。韧性扣减和 `Break` 事件由对应效果处理。
 7. **独立乘区、暴击和减伤**：独立乘区直接使用攻击方面板的 `independent_multiplier`。暴击时乘以 `1 + crit_damage`，其余命中取 1。减伤乘区取 `1 - damage_reduction`。
 8. **我方伤害系数 (Factor)**：我方单位造成直接伤害时应用 `mechanics.ally_damage_factor`，默认值为 1.0，敌方单位造成伤害时取 1。
+9. **个人伤害倍率** 在护盾吸收前按来源的 Dealt 和目标的 Taken 应用 `mechanics.ally_damage_percent`。直接伤害与虚数击破伤害共用此步骤。默认造成和承受伤害均为 100%。
 
 ### 3.2 护盾吸收与生命扣减
 

@@ -136,6 +136,7 @@ Scenario JSON objects must use unique keys, including inside `mechanics` and uni
 
 - `cycles` lists the AV allowance for each cycle. The battle session requires finite, non-negative allowances whose sum equals `max_av` within floating-point rounding. An empty list uses `max_av` as the only allowance.
 - `ally_damage_factor` 是我方直接伤害的可选乘数。Rust `Mechanics::default()` 与省略此字段的开发 JSON 均取 `1.0`。填入有限非负数，`0.0` 表示该次直接伤害量为零。我方直接伤害命中存活目标时，在护盾和生命结算前乘算一次。敌方伤害使用 `1.0`。用于命中的值为负数或非有限值时返回 `ally_damage_factor must be finite and non-negative`。
+- `ally_damage_percent` 按 `allies` 顺序给每名角色指定 `dealt`（造成伤害）和 `taken`（承受伤害）的整数百分比。省略或传空表时全员取 100，非空表的长度必须与我方角色数量相同。直接伤害和虚数击破伤害在扣盾前依次乘以来源和目标的对应倍率。召唤物与开场事件各自使用 100%。
 - `queue_capacity`：有限敌人队列的在场槽位数。启用时，组装方将所有敌人按入场顺序放入唯一一波 `waves[0]`。敌人阵亡并结束当前 Action 后，引擎依序补足空槽。
 - `triggers`: 战局全局或单位级事件监听器（`BattleStart`、`WaveStart`、`Hit`、`Break`、`Death`、`TurnEnd` 等）。
 

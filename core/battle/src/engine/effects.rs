@@ -528,7 +528,7 @@ impl State<'_> {
                 self.units[recipient].alive()
                     && self.units[recipient].revivals_left == revivals_left
             }) {
-                if self.apply_damage("break_damage", actor, recipient, action, amount, false) {
+                if self.apply_damage("break_damage", actor, recipient, action, amount, false)? {
                     // A break triggered by a hit does not inherit that hit's category.
                     let prior_event_attack_type = self.event_attack_type.take();
                     let result = self.resolve_death(recipient, action);

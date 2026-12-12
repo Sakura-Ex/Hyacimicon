@@ -1,6 +1,24 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
 
+/// 单名角色造成、承受的最终伤害百分比。100 表示原伤害。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct DamagePercent {
+    pub dealt: u16,
+    pub taken: u16,
+}
+
+impl Default for DamagePercent {
+    fn default() -> Self {
+        Self {
+            dealt: 100,
+            taken: 100,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -81,6 +99,12 @@ pub struct Mechanics {
     #[cfg_attr(feature = "diagnostics", serde(default = "one"))]
     /// 我方直接伤害的可选乘数，默认 1，取有限非负值。每次命中结算一次。
     pub ally_damage_factor: f64,
+    /// 按 allies 顺序给出各角色的伤害百分比。空表表示全员使用原伤害。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub ally_damage_percent: Vec<DamagePercent>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按声明顺序执行的规则监听器。
     pub triggers: Vec<Trigger>,
@@ -124,6 +148,7 @@ impl Default for Mechanics {
             dynamic_values: Default::default(),
             cycles: vec![],
             ally_damage_factor: 1.0,
+            ally_damage_percent: Vec::new(),
             triggers: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),

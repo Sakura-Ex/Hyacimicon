@@ -280,3 +280,17 @@ fn lethal_break_inside_a_hit_has_no_attack_type_and_restores_the_hits_type() {
     assert!(!state(&result, "enemy").alive);
     close(state(&result, "hero").energy, 10.0);
 }
+
+#[test]
+fn personal_damage_percent_also_scales_break_damage() {
+    let mut input = battle(vec![imaginary(10.0, 10.0, Target::EnemyLowestHp)], 10.0);
+    input.mechanics.ally_damage_percent = vec![DamagePercent {
+        dealt: 50,
+        taken: 100,
+    }];
+    let result = simulate(&input, 42).unwrap();
+    close(
+        state(&result, "enemy").hp,
+        10_000.0 - REFERENCE_DAMAGE * 0.5,
+    );
+}

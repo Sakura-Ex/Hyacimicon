@@ -90,7 +90,7 @@ impl State<'_> {
                 )? * factor;
                 finite(amount, "mode damage")?;
                 let died_from_this_hit =
-                    self.apply_damage("damage", actor, victim, action, amount, critical);
+                    self.apply_damage("damage", actor, victim, action, amount, critical)?;
                 // The active element belongs to this hit, not nested hits
                 // dispatched by listeners. Such hits select their own panel.
                 let hit_attack_type = self.hit_attack_type(actor);
@@ -179,12 +179,24 @@ impl State<'_> {
     pub(super) fn apply_damage(
         &mut self,
         _kind: &str,
-        _actor: usize,
+        actor: usize,
         victim: usize,
         _action: &str,
         amount: f64,
         _critical: bool,
-    ) -> bool {
+    ) -> Result<bool, String> {
+        // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
+        let percentages = &self.input.mechanics.ally_damage_percent;
+        let mut amount = amount;
+        if !percentages.is_empty() {
+            if let Some(source) = percentages.get(actor) {
+                amount *= f64::from(source.dealt) / 100.0;
+            }
+            if let Some(target) = percentages.get(victim) {
+                amount *= f64::from(target.taken) / 100.0;
+            }
+            finite(amount, "unit damage")?;
+        }
         let target = &mut self.units[victim];
         let absorbed = amount.min(target.shield);
         target.shield -= absorbed;
@@ -194,7 +206,7 @@ impl State<'_> {
         trace!(
             self,
             _kind,
-            _actor,
+            actor,
             Some(victim),
             Some(_action),
             Some(amount),
@@ -203,7 +215,7 @@ impl State<'_> {
         trace!(
             self,
             "shield_absorbed",
-            _actor,
+            actor,
             Some(victim),
             Some(_action),
             Some(absorbed),
@@ -212,12 +224,12 @@ impl State<'_> {
         trace!(
             self,
             "hp_loss",
-            _actor,
+            actor,
             Some(victim),
             Some(_action),
             Some(hp_loss),
             None
         );
-        died
+        Ok(died)
     }
 }

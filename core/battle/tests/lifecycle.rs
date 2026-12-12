@@ -593,3 +593,44 @@ fn death_listener_queues_followup_after_the_remaining_effects() {
         .unwrap();
     assert!(end < follow);
 }
+
+#[test]
+fn personal_damage_percent_applies_before_shield_and_only_to_assigned_allies() {
+    let mut a = unit("a", 120.0);
+    a.actions = vec![action(
+        "hit",
+        vec![
+            damage(100.0, Target::AllEnemies),
+            Effect::Shield {
+                scale: Scale::Attack,
+                ratio: 0.0,
+                flat: 50.0,
+                max_total: 50.0,
+                duration_turns: 2,
+                target: Target::SelfUnit,
+            },
+        ],
+    )];
+    let b = unit("b", 10.0);
+    let mut enemy = unit("e", 100.0);
+    enemy.actions = vec![action("counter", vec![damage(100.0, Target::AllEnemies)])];
+    let mut s = scenario(vec![a, b], vec![vec![enemy]]);
+    s.max_actions = 2;
+    s.mechanics.ally_damage_factor = 0.5;
+    s.mechanics.ally_damage_percent = vec![
+        DamagePercent {
+            dealt: 150,
+            taken: 150,
+        },
+        DamagePercent::default(),
+    ];
+    let r = simulate_in_memory(&s, 7).unwrap();
+    close(state(&r, "e").hp, 925.0);
+    close(state(&r, "a").hp, 900.0);
+    close(state(&r, "b").hp, 900.0);
+    s.mechanics.ally_damage_percent.pop();
+    assert_eq!(
+        simulate_in_memory(&s, 7).unwrap_err(),
+        "ally_damage_percent must be empty or match allies"
+    );
+}
