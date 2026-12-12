@@ -4,7 +4,7 @@ use crate::{
     Position::*, TraitKind, Unit, UnitId,
 };
 
-fn ascended() -> RunState {
+pub(super) fn ascended() -> RunState {
     let mut catalog =
         CharacterCatalog::new([0, 0, 1, 2, 3].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     let aha = catalog.character_id(4, 0);
@@ -33,7 +33,7 @@ fn ascended() -> RunState {
     run
 }
 
-fn place(run: &mut RunState, cost: u8, ordinal: usize, stars: u8) -> UnitId {
+pub(super) fn place(run: &mut RunState, cost: u8, ordinal: usize, stars: u8) -> UnitId {
     let character = run.catalog().character_id(cost, ordinal);
     let id = run.insert_unit(Unit { character, stars });
     let pos = run.board.reward_position();

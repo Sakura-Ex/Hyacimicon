@@ -1,3 +1,5 @@
+mod effects;
+pub use effects::ShopEffects;
 mod aha;
 pub use aha::{AhaProduct, AhaShopWeights, Miracle, ShopOffer};
 mod pool;
@@ -50,6 +52,8 @@ pub(crate) struct Shop {
     aha_weights: [AhaShopWeights; 2],
     locked: bool,
     free_refreshes: u32,
+    effects: ShopEffects,
+    last_lineup: Vec<CharacterId>,
 }
 
 impl Shop {
@@ -68,6 +72,8 @@ impl Shop {
             experience: 0,
             locked: false,
             free_refreshes: 0,
+            effects: ShopEffects::default(),
+            last_lineup: Vec::new(),
             aha_offer: None,
             aha_weights: [AhaShopWeights::default(); 2],
             offers: vec![None; size].into(),
@@ -86,9 +92,22 @@ impl RunState {
             .copied()
             .flatten()
             .ok_or(PurchaseError::EmptyOffer)?;
-        let definition = self.catalog.get(character);
-        let price = u32::from(self.character_cost(character));
-        let max_stars = definition.max_stars;
+        let cost = self.character_cost(character);
+        let (unit, count) = self.purchase_character(index, character, u32::from(cost))?;
+        if cost == 5 {
+            return Ok(self.apply_five_cost_purchase(character, unit, count));
+        }
+        Ok(unit)
+    }
+
+    /// 成交后返回存活实例，以及这次实际买下的张数。
+    fn purchase_character(
+        &mut self,
+        index: usize,
+        character: CharacterId,
+        price: u32,
+    ) -> Result<(UnitId, u32), PurchaseError> {
+        let max_stars = self.catalog.get(character).max_stars;
         let mut balance = self
             .coins
             .checked_sub(price)
@@ -100,7 +119,7 @@ impl RunState {
                 pool.return_copies(character, 1);
             }
             self.absorb_moon_lord();
-            return Ok(body);
+            return Ok((body, 1));
         }
         let empty = self.bench().iter().position(Option::is_none);
         let (first, second) = if max_stars == 1 {
@@ -118,11 +137,11 @@ impl RunState {
             self.coins = balance;
             self.shop.offers[index] = None;
             let (Some(first), Some(second)) = (first, second) else {
-                return Ok(bought);
+                return Ok((bought, 1));
             };
             // 新买的一星进入备战席后，三个位置共同决定保留实例。
             let promoted = self.merge_three([first, second, (Position::Bench(slot), bought)]);
-            return Ok(self.finish_promotion(promoted, character));
+            return Ok((self.finish_promotion(promoted, character), 1));
         }
 
         // 满席的商店材料直接参与升星，没有临时站位或实例。
@@ -145,11 +164,12 @@ impl RunState {
         }
         self.coins = balance;
         self.shop.offers[index] = None;
+        let count = if second.is_some() { 1 } else { 2 };
         if let Some(pool) = &mut self.pool {
-            pool.acquire_reserved(character, if second.is_some() { 1 } else { 2 });
+            pool.acquire_reserved(character, count);
         }
         self.promote_unit(promoted);
-        Ok(self.finish_promotion(promoted, character))
+        Ok((self.finish_promotion(promoted, character), count))
     }
 
     pub(crate) fn positioned_copies(
@@ -311,8 +331,8 @@ impl RunState {
             return;
         }
         if self.pool.is_some() {
-            self.refresh_shop(&mut below);
-            self.upgrade_moon_lord_offers(below);
+            let protected = self.refresh_with_guaranteed([], &mut below);
+            self.upgrade_moon_lord_offers(protected, below);
         }
     }
 
@@ -355,7 +375,7 @@ impl RunState {
         &mut self,
         guaranteed: [CharacterId; N],
         mut below: impl FnMut(usize) -> usize,
-    ) {
+    ) -> usize {
         let odds = *self.shop_cost_odds();
         let stars = self.aha_stars();
         let lord = self.traits.active_moon_lord();
@@ -365,7 +385,8 @@ impl RunState {
             pool.reserve(character, 1);
             *slot = Some(character);
         }
-        for (index, offer) in self.shop.offers.iter_mut().enumerate().skip(N) {
+        let protected = N + self.shop.reserve_last_lineup(pool, N, &mut below);
+        for (index, offer) in self.shop.offers.iter_mut().enumerate().skip(protected) {
             if index == aha::AHA_SLOT {
                 self.shop.aha_offer =
                     AhaProduct::draw(lord, stars, &self.shop.aha_weights, &self.items, &mut below);
@@ -376,6 +397,7 @@ impl RunState {
             }
             *offer = pool.deal(&odds, &mut below);
         }
+        protected
     }
 
     /// 神迹优先发指定费用的角色，缺牌时按本级其余费用的权重补位。

@@ -37,7 +37,7 @@ pub use route::session;
 pub use route::supply::{SupplyOption, TakeSupplyError};
 pub use shop::{
     AhaProduct, AhaShopWeights, BuyXpError, CardPool, Miracle, PurchaseError, SHOP_REFRESH_PRICE,
-    SHOP_XP_PRICE, ShopOffer,
+    SHOP_XP_PRICE, ShopEffects, ShopOffer,
 };
 pub use traits::{
     Chimera, ChimeraId, ChimeraKind, Garden, MoonLordProgress, MoonLordRules, Recruitment,

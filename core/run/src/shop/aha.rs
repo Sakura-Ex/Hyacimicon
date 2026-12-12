@@ -108,7 +108,11 @@ impl AhaShopWeights {
 
 impl RunState {
     /// 节点入场时从能升一费的不同货位中等概率选择，最多替换两格。
-    pub(super) fn upgrade_moon_lord_offers(&mut self, mut below: impl FnMut(usize) -> usize) {
+    pub(super) fn upgrade_moon_lord_offers(
+        &mut self,
+        protected: usize,
+        mut below: impl FnMut(usize) -> usize,
+    ) {
         let Some(lord) = self.moon_lord_progress().filter(|p| p.active) else {
             return;
         };
@@ -120,6 +124,7 @@ impl RunState {
                 self.offers()
                     .iter()
                     .enumerate()
+                    .skip(protected)
                     .filter_map(|(index, offer)| {
                         let ch = (*offer)?;
                         let cost = self.character_cost(ch);

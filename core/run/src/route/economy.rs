@@ -118,6 +118,7 @@ impl RunState {
         self.coins += payout.gold.total();
         self.win_streak = payout.gold.streak_after;
         self.add_shop_xp(payout.shop_xp);
+        self.settle_shop_effects(node);
         self.close_trailblaze_shop();
         if matches!(node, CompletedNode::Battle(_) | CompletedNode::Reward(_)) {
             self.settle_trailblaze();
