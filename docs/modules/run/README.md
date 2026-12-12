@@ -135,6 +135,8 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 每个动作完成后，上层可用 `drain_trait_changes()` 取出变化，按羁绊 ID 分发给关心它的机制。每条记录包含原档位和当前档位，0 表示未激活。跨多个动作读取时，每个羁绊合并为一条净变化，回到原档位的羁绊会抵消。
 
+舞伴、巡海游侠和从师的指定对象按同名角色保留。用 `set_target_rule` 登记对应羁绊的选人规则，`select_trait_targets` 设置目标，`trait_targets` 读已选角色，`active_trait_targets` 读当前生效的组合。2026-12-12 玩家确认，同名换星保留指定，羁绊失效或前台目标转到后台时暂停，恢复资格时自动生效。目标离开上阵区后清除该目标，重新上阵需再指定。
+
 ### 按费用刷新商店
 
 `set_shop_progress(level, experience)` 设置等级与经验。空局面的商店为一级，支持等级 1～11。普通升级由经验结算推进，特殊等级由调用方解锁。概率采用项目快照 `a2fa24d` 的[商店等级与刷新概率](../../game-data/economy-rules.md)，已固化在 `shop.rs`；游戏版本与实测状态见该资料。

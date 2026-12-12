@@ -35,6 +35,7 @@ pub struct CharacterCatalog {
     definitions: Vec<CharacterDefinition>,
     offsets: [usize; 6],
     traits: Vec<TraitDefinition>,
+    target_rules: Vec<(TraitId, crate::TargetRule)>,
 }
 
 impl CharacterCatalog {
@@ -59,6 +60,7 @@ impl CharacterCatalog {
         );
         Self {
             traits: Vec::new(),
+            target_rules: Vec::new(),
             definitions,
             offsets,
         }
@@ -77,6 +79,22 @@ impl CharacterCatalog {
         let id = TraitId::from_index(self.traits.len());
         self.traits.push(TraitDefinition { kind, thresholds });
         id
+    }
+
+    pub fn set_target_rule(&mut self, id: TraitId, rule: crate::TargetRule) {
+        assert!(id.index() < self.trait_count());
+        if let Some(entry) = self.target_rules.iter_mut().find(|entry| entry.0 == id) {
+            entry.1 = rule;
+        } else {
+            self.target_rules.push((id, rule));
+        }
+    }
+
+    pub(crate) fn target_rule(&self, id: TraitId) -> Option<crate::TargetRule> {
+        self.target_rules
+            .iter()
+            .find(|entry| entry.0 == id)
+            .map(|entry| entry.1)
     }
 
     pub fn trait_definition(&self, id: TraitId) -> &TraitDefinition {

@@ -1,4 +1,6 @@
+mod targets;
 use std::collections::HashMap;
+pub use targets::TargetRule;
 
 use crate::{CharacterCatalog, CharacterId, RunState, UnitId};
 
@@ -43,6 +45,7 @@ pub struct TraitThresholdChange {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
+    targets: Vec<targets::Selection>,
     changes: Vec<TraitThresholdChange>,
     counts: Box<[TraitStatus]>,
     extra: HashMap<CharacterId, Vec<TraitId>>,
@@ -51,6 +54,7 @@ pub(crate) struct Traits {
 impl Traits {
     pub(crate) fn new(size: usize) -> Self {
         Self {
+            targets: Vec::new(),
             changes: Vec::new(),
             counts: vec![TraitStatus::default(); size].into(),
             extra: HashMap::new(),
@@ -173,6 +177,11 @@ impl RunState {
         let incoming = incoming.map(|unit| self.unit(unit).character);
         if outgoing == incoming {
             return;
+        }
+        if let Some(leaving) = outgoing {
+            for selection in &mut self.traits.targets {
+                selection.remove(leaving);
+            }
         }
         for (character, add) in [(outgoing, false), (incoming, true)] {
             let Some(character) = character else { continue };
