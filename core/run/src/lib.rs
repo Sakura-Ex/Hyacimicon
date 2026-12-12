@@ -36,7 +36,7 @@ pub use route::opening::OpeningBonuses;
 pub use route::session;
 pub use route::supply::{SupplyOption, TakeSupplyError};
 pub use shop::{
-    AhaProduct, AhaShopWeights, BuyXpError, CardPool, PurchaseError, SHOP_REFRESH_PRICE,
+    AhaProduct, AhaShopWeights, BuyXpError, CardPool, Miracle, PurchaseError, SHOP_REFRESH_PRICE,
     SHOP_XP_PRICE, ShopOffer,
 };
 pub use traits::{

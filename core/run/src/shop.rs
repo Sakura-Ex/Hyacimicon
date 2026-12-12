@@ -1,5 +1,5 @@
 mod aha;
-pub use aha::{AhaProduct, AhaShopWeights, ShopOffer};
+pub use aha::{AhaProduct, AhaShopWeights, Miracle, ShopOffer};
 mod pool;
 use crate::{CharacterId, Position, RunState, Unit, UnitId};
 pub use pool::CardPool;
@@ -337,16 +337,16 @@ impl RunState {
     pub fn refresh_shop(&mut self, mut below: impl FnMut(usize) -> usize) {
         let odds = *self.shop_cost_odds();
         let stars = self.aha_stars();
-        let enhanced = self.enhanced_aha_weights();
+        let lord = self.traits.active_moon_lord();
         let pool = self.pool.as_mut().expect("refresh requires a card pool");
         for id in self.shop.offers.iter().flatten() {
             pool.return_copies(*id, 1);
         }
         self.shop.aha_offer = None;
         for (index, offer) in self.shop.offers.iter_mut().enumerate() {
-            if index == aha::AHA_SLOT && stars >= 2 {
-                let weights = enhanced.unwrap_or(self.shop.aha_weights[usize::from(stars >= 3)]);
-                self.shop.aha_offer = weights.draw(&self.items, &mut below);
+            if index == aha::AHA_SLOT {
+                self.shop.aha_offer =
+                    AhaProduct::draw(lord, stars, &self.shop.aha_weights, &self.items, &mut below);
                 if self.shop.aha_offer.is_some() {
                     *offer = None;
                     continue;

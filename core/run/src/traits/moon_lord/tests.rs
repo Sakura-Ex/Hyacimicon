@@ -5,6 +5,10 @@ use crate::{
 };
 
 fn setup() -> (RunState, MoonLordRules) {
+    setup_with_miracles(0)
+}
+
+fn setup_with_miracles(chance: u8) -> (RunState, MoonLordRules) {
     let mut catalog =
         CharacterCatalog::new([8, 1, 1, 2, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     let aha = catalog.character_id(4, 0);
@@ -18,6 +22,7 @@ fn setup() -> (RunState, MoonLordRules) {
         );
     }
     let mut rules = MoonLordRules::new(aha, elation, moon);
+    rules.miracle_chance = chance;
     rules.enhanced_props = Some(AhaShopWeights {
         furnace: 1,
         ..Default::default()
@@ -272,4 +277,90 @@ fn full_power_can_ascend_immediately_and_projectors_resume_normal_merging() {
     assert_eq!(run.unit(body).stars, 2);
     assert_eq!(run.coins(), 100);
     assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 7);
+}
+
+fn miracle(run: &RunState) -> crate::Miracle {
+    let Some(ShopOffer::Aha(AhaProduct::Miracle(m))) = run.shop_offer(4) else {
+        panic!("expected a miracle");
+    };
+    m
+}
+
+#[test]
+fn miracle_requires_fielded_aha_but_no_elation_tier() {
+    let (mut run, rules) = setup_with_miracles(100);
+    run.refresh_shop(|_| 0);
+    let one = run.catalog().character_id(1, 0);
+    let before = run.card_pool().unwrap().remaining(one);
+    let body = field(&mut run, rules.aha, 0, 1);
+    run.refresh_shop(|n| if n == 57 { 11 } else { 0 });
+    let m = miracle(&run);
+    assert_eq!((m.id(), m.price(), m.ascended()), (312, 0, false));
+    assert_eq!(
+        run.offers(),
+        &[Some(one), Some(one), Some(one), Some(one), None]
+    );
+    assert_eq!(run.card_pool().unwrap().remaining(one), before + 1);
+    run.set_coins(0);
+    assert_eq!(run.buy_aha_offer(), Ok(AhaProduct::Miracle(m)));
+    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::EmptyOffer));
+    run.swap_positions(Field(0), Bench(0)).unwrap();
+    assert_eq!(run.bench()[0], Some(crate::BenchOccupant::Unit(body)));
+    run.refresh_shop(|_| 0);
+    assert_eq!(run.offers()[4], Some(one));
+    assert_eq!(run.card_pool().unwrap().remaining(one), before);
+}
+
+#[test]
+fn locked_miracle_keeps_its_price_until_the_next_draw() {
+    let (mut run, rules) = setup_with_miracles(100);
+    reach_five(&mut run, rules.aha);
+    run.auto_refresh_shop(|n| if n == 57 { 1 } else { 0 });
+    let m = miracle(&run);
+    assert_eq!((m.id(), m.price()), (302, 2));
+    run.set_shop_locked(true);
+    for i in 0..3 {
+        let ch = run.catalog().character_id(1, i);
+        field(&mut run, ch, i + 1, 3);
+    }
+    assert_eq!(run.character_cost(rules.aha), 7);
+    run.auto_refresh_shop(|_| panic!("locked"));
+    run.set_coins(1);
+    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::InsufficientCoins));
+    assert_eq!(run.coins(), 1);
+    assert_eq!(miracle(&run), m);
+    run.refresh_shop(|n| if n == 65 { 1 } else { 0 });
+    let upgraded = miracle(&run);
+    assert_eq!(
+        (upgraded.id(), upgraded.price(), upgraded.ascended()),
+        (402, 1, true)
+    );
+    assert_eq!(run.buy_aha_offer(), Ok(AhaProduct::Miracle(upgraded)));
+    assert_eq!(run.coins(), 0);
+    assert_eq!(run.shop_offer(4), None);
+}
+
+#[test]
+fn ascended_pool_skips_normal_only_furnace_and_includes_exclusives() {
+    let (mut run, rules) = setup_with_miracles(100);
+    reach_five(&mut run, rules.aha);
+    for i in 0..3 {
+        let ch = run.catalog().character_id(1, i);
+        field(&mut run, ch, i + 1, 3);
+    }
+    for (index, id, price) in [(10, 411, 7), (11, 413, 0), (56, 458, 0), (64, 466, 30)] {
+        run.refresh_shop(|n| if n == 65 { index } else { 0 });
+        let m = miracle(&run);
+        assert_eq!((m.id(), m.price()), (id, price));
+    }
+}
+
+#[test]
+fn miracle_chance_falls_back_to_the_fifth_character_on_a_miss() {
+    let (mut run, rules) = setup_with_miracles(20);
+    field(&mut run, rules.aha, 0, 1);
+    run.refresh_shop(|n| if n == 100 { 19 } else { 0 });
+    assert_eq!(miracle(&run).id(), 301);
+    run.refresh_shop(|n| if n == 100 { 20 } else { 0 });
+    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
 }

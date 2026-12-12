@@ -1,7 +1,9 @@
+mod miracle;
 use super::PurchaseError;
 use crate::{
     BenchOccupant, Consumable, EquipmentBox, EquipmentBoxKind, EquipmentKind, Position, RunState,
 };
+pub use miracle::Miracle;
 
 pub(super) const AHA_SLOT: usize = 4;
 
@@ -20,6 +22,7 @@ pub struct AhaShopWeights {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AhaProduct {
+    Miracle(Miracle),
     Basic(u32),
     Advanced(u32),
     BasicBox,
@@ -31,11 +34,33 @@ pub enum AhaProduct {
 impl AhaProduct {
     pub fn price(self) -> u32 {
         match self {
+            Self::Miracle(miracle) => miracle.price(),
             Self::Basic(_) => 4,
             Self::Advanced(_) | Self::BasicBox => 6,
             Self::RemovalWrench | Self::Furnace => 1,
             Self::PrivilegeCard { price } => price,
         }
+    }
+
+    pub(super) fn draw(
+        lord: Option<(&crate::MoonLordRules, u8)>,
+        stars: usize,
+        weights: &[AhaShopWeights; 2],
+        items: &crate::items::Items,
+        below: &mut impl FnMut(usize) -> usize,
+    ) -> Option<Self> {
+        if let Some((rules, cost)) = lord {
+            let chance = usize::from(rules.miracle_chance);
+            if chance == 100 || (chance > 0 && below(100) < chance) {
+                return Some(Self::Miracle(Miracle::draw(cost == 7, below)));
+            }
+        }
+        if stars < 2 {
+            return None;
+        }
+        lord.and_then(|(rules, _)| rules.enhanced_props)
+            .unwrap_or(weights[usize::from(stars >= 3)])
+            .draw(items, below)
     }
 }
 
@@ -46,7 +71,7 @@ pub enum ShopOffer {
 }
 
 impl AhaShopWeights {
-    pub(super) fn draw(
+    fn draw(
         self,
         items: &crate::items::Items,
         below: &mut impl FnMut(usize) -> usize,
@@ -140,6 +165,7 @@ impl RunState {
             .map(ShopOffer::Character)
     }
 
+    /// 神迹成交后将上架形态交给调用方结算。
     /// 按货架上保留的商品成交，不重新抽取或判断当前羁绊。
     pub fn buy_aha_offer(&mut self) -> Result<AhaProduct, PurchaseError> {
         let product = self.shop.aha_offer.ok_or(PurchaseError::EmptyOffer)?;
@@ -148,6 +174,7 @@ impl RunState {
             .checked_sub(product.price())
             .ok_or(PurchaseError::InsufficientCoins)?;
         match product {
+            AhaProduct::Miracle(_) => {}
             AhaProduct::Basic(id) | AhaProduct::Advanced(id) => {
                 self.add_aha_equipment(id)
                     .ok_or(PurchaseError::EmptyOffer)?;

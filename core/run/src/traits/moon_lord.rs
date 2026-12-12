@@ -9,6 +9,8 @@ pub struct MoonLordRules {
     pub moon_game: TraitId,
     pub elation_required: u16,
     pub moon_required: u16,
+    /// 阿哈上场时第五格出现神迹的百分比，0 表示关闭。
+    pub miracle_chance: u8,
     pub enhanced_props: Option<AhaShopWeights>,
 }
 
@@ -20,6 +22,7 @@ impl MoonLordRules {
             moon_game,
             elation_required: 10,
             moon_required: 12,
+            miracle_chance: 0,
             enhanced_props: None,
         }
     }
@@ -41,6 +44,15 @@ pub(super) struct MoonLord {
     body: Option<UnitId>,
 }
 
+impl super::Traits {
+    pub(crate) fn active_moon_lord(&self) -> Option<(&MoonLordRules, u8)> {
+        let lord = self.moon_lord.as_ref()?;
+        lord.progress
+            .active
+            .then_some((&lord.rules, lord.progress.cost))
+    }
+}
+
 impl RunState {
     /// 开局绑定四费阿哈及两组羁绊，允许局面中已有一名一星阿哈。
     pub fn enable_moon_lord(&mut self, rules: MoonLordRules) -> bool {
@@ -49,6 +61,7 @@ impl RunState {
             || rules.elation == rules.moon_game
             || rules.elation.index() >= self.catalog.trait_count()
             || rules.moon_game.index() >= self.catalog.trait_count()
+            || rules.miracle_chance > 100
             || rules.elation_required == 0
             || rules.moon_required == 0
         {
@@ -88,15 +101,6 @@ impl RunState {
             return lord.progress.cost;
         }
         self.catalog.get(character).base_cost
-    }
-
-    pub(crate) fn enhanced_aha_weights(&self) -> Option<AhaShopWeights> {
-        let lord = self.traits.moon_lord.as_ref()?;
-        if lord.progress.active {
-            lord.rules.enhanced_props
-        } else {
-            None
-        }
     }
 
     pub(super) fn sync_moon_lord(&mut self) {
