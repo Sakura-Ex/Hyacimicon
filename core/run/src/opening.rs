@@ -38,7 +38,7 @@ impl RunState {
         bonuses: OpeningBonuses,
         below: impl FnMut(usize) -> usize,
     ) -> (Self, RouteProgress) {
-        debug_assert!(starting_hp > 0);
+        assert!(starting_hp > 0, "starting HP must be positive");
         let mut run = Self::with_card_pool(layout, CardPool::new(catalog));
         run.set_health(Health {
             current: starting_hp,
@@ -63,6 +63,22 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::route::RouteStage;
+
+    #[test]
+    #[should_panic(expected = "starting HP must be positive")]
+    fn rejects_zero_health_before_dealing() {
+        RunState::start_standard(
+            Layout {
+                offers: 5,
+                field: 10,
+                bench: 9,
+            },
+            crate::tests::fixtures(),
+            0,
+            std::array::from_fn(|i| (crate::tests::character(i), Position::Bench(i))),
+            |_| unreachable!(),
+        );
+    }
 
     #[test]
     fn opening_reserves_lineup_before_a_single_free_deal() {

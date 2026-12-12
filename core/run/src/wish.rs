@@ -31,7 +31,10 @@ pub(crate) struct Wish {
 impl RunState {
     /// 选择本局愿力规则。按升到二级至满级的顺序提供十份矿内奖励。
     pub fn enable_wish(&mut self, trait_id: TraitId, rewards: [Box<[CrystalReward]>; 10]) -> bool {
-        if self.wish.is_some() || trait_id.index() >= self.catalog.trait_count() {
+        if self.wish.is_some()
+            || trait_id.index() >= self.catalog.trait_count()
+            || self.catalog.trait_definition(trait_id).thresholds.as_ref() != [3, 5, 7, 9]
+        {
             return false;
         }
         self.wish = Some(Box::new(Wish {
@@ -89,6 +92,7 @@ mod tests {
             vec![],
             vec![],
         ]);
+        let other = catalog.define_trait(TraitKind::Faction, [2, 4, 6, 8]);
         let id = catalog.define_trait(TraitKind::Faction, [3, 5, 7, 9]);
         let chars: [CharacterId; 9] = std::array::from_fn(|i| catalog.character_id(1, i));
         for ch in chars {
@@ -117,6 +121,7 @@ mod tests {
         let rewards = std::array::from_fn(|i| {
             Box::<[CrystalReward]>::from([CrystalReward::Coins(i as u32 + 3)])
         });
+        assert!(!run.enable_wish(other, Default::default()));
         assert!(run.enable_wish(id, rewards));
         run
     }

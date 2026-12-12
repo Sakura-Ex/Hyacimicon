@@ -41,7 +41,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 整局路线
 
-标准开局调用 `RunState::start_standard(layout, catalog, starting_hp, lineup, below)`，返回局面和已进入 `1-1` 的路线。调用方传入初始满血值和四个一星角色的定义 ID、站位，每个角色占一个不同的场格或备战格，上阵角色的定义 ID 必须互异。先从本局牌库扣除初始阵容，再按 3 级商店概率免费发一次货架。此时余额为 3 金币，商店经验为 0，可直接买牌。
+标准开局调用 `RunState::start_standard(layout, catalog, starting_hp, lineup, below)`，返回局面和已进入 `1-1` 的路线。初始满血值必须大于零，传零会触发断言。调用方同时传入四个一星角色的定义 ID、站位，每个角色占一个不同的场格或备战格，上阵角色的定义 ID 必须互异。先从本局牌库扣除初始阵容，再按 3 级商店概率免费发一次货架。此时余额为 3 金币，商店经验为 0，可直接买牌。
 
 标准开局可通过 `start_standard_with_bonuses` 传入金币赐福解锁状态和上一局第一位面通关记录。两项成立时，1-1、2-1、3-1 各追加一枚含 2 金币的白矿，开矿后到账。前一关的掉落排在入场白矿之前。
 
@@ -147,7 +147,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ### 幻月游戏·愿力
 
-按[愿力等级与奖励](../../game-data/match.md#愿力等级与奖励)和 2026-12-12 玩家批注，调用 `enable_wish` 绑定本局羁绊并提供二级至满级的十份矿内奖励。战斗结束按 3、5、7、9 档分别加 3、10、20、60 点，胜利且实际进度达到 100% 时翻倍。奖励战通过 `MatchSession::finish_battle` 传入胜负和实际进度，便捷接口 `finish_reward_battle` 默认胜利并接收实际进度，原 `finish_reward_node` 对应打满领取。补给、茶歇和未激活时保留进度。跨级按顺序发矿，余量带入下一级，满级停止累计。调用 `wish_progress()` 查看等级和进度。
+按[愿力等级与奖励](../../game-data/match.md#愿力等级与奖励)和 2026-12-12 玩家批注，调用 `enable_wish` 绑定本局羁绊并提供二级至满级的十份矿内奖励。门槛必须为 3、5、7、9，配置不匹配时返回 `false`，可重新绑定。战斗结束按 3、5、7、9 档分别加 3、10、20、60 点，胜利且实际进度达到 100% 时翻倍。奖励战通过 `MatchSession::finish_battle` 传入胜负和实际进度，便捷接口 `finish_reward_battle` 默认胜利并接收实际进度，原 `finish_reward_node` 对应打满领取。补给、茶歇和未激活时保留进度。跨级按顺序发矿，余量带入下一级，满级停止累计。调用 `wish_progress()` 查看等级和进度。
 
 ### 按费用刷新商店
 
