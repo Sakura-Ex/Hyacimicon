@@ -1,7 +1,34 @@
 //! 监听器到期、事件分派、复活与回放记录。
 use super::*;
 
+#[cfg(feature = "diagnostics")]
+#[derive(Clone, Copy)]
+pub(super) enum TraceActor {
+    Unit(usize),
+    Axis(usize),
+}
+#[cfg(feature = "diagnostics")]
+impl From<usize> for TraceActor {
+    fn from(i: usize) -> Self {
+        Self::Unit(i)
+    }
+}
 impl State<'_> {
+    #[cfg(feature = "diagnostics")]
+    pub(super) fn trace_actor(&self, actor: usize, summon: Option<usize>) -> TraceActor {
+        summon.map_or(TraceActor::Unit(actor), |i| TraceAxis(self.summons[i].axis))
+    }
+    pub(super) fn dispatch_turn(&mut self, event: BattleEvent, axis: usize) -> Result<(), String> {
+        let a = &self.axes[axis];
+        let summon = a.summon();
+        self.dispatch_event(
+            event,
+            summon.is_none().then_some(a.owner),
+            None,
+            None,
+            summon,
+        )
+    }
     /// 从自然弱点与当前活动状态合成单位弱点。
     pub(super) fn weakness_state(&self, owner: usize) -> Option<crate::weakness::WeaknessState> {
         let mechanics = &self.input.mechanics;
@@ -50,7 +77,7 @@ impl State<'_> {
         subject: Option<usize>,
         action: Option<&str>,
     ) -> Result<(), String> {
-        self.dispatch_event(event, subject, action, None)
+        self.dispatch_event(event, subject, action, None, None)
     }
 
     /// Enter the receiver's own listener context with the actual attack source.
@@ -89,7 +116,8 @@ impl State<'_> {
     ) -> Result<(), String> {
         let previous_bound = self.bound_target.take();
         let previous_target = self.context_target.take();
-        let result = self.dispatch_event(event, Some(recipient), Some(action), Some(reaction));
+        let result =
+            self.dispatch_event(event, Some(recipient), Some(action), Some(reaction), None);
         self.bound_target = previous_bound;
         self.context_target = previous_target;
         result
@@ -101,13 +129,14 @@ impl State<'_> {
         subject: Option<usize>,
         action: Option<&str>,
         reaction: Option<Reaction>,
+        subject_axis: Option<usize>,
     ) -> Result<(), String> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
         self.event_depth += 1;
         let previous = std::mem::replace(&mut self.reaction, reaction);
-        let result = self.run_listeners(event, subject, action);
+        let result = self.run_listeners(event, subject, action, subject_axis);
         self.reaction = previous;
         self.event_depth -= 1;
         result
@@ -118,9 +147,12 @@ impl State<'_> {
         event: BattleEvent,
         subject: Option<usize>,
         action: Option<&str>,
+        subject_axis: Option<usize>,
     ) -> Result<(), String> {
         let entry = self.by_event[event as usize];
-        let subject_id = subject.map(|i| self.units[i].spec.id);
+        let subject_id = subject_axis
+            .map(|i| self.axes[self.summons[i].axis].id)
+            .or_else(|| subject.map(|i| self.units[i].spec.id));
         let recipient_event = event.is_recipient_reaction();
         let global = event.is_global();
         if entry.ticks_modifiers {
@@ -137,9 +169,6 @@ impl State<'_> {
             #[cfg(feature = "diagnostics")]
             let mut expired = vec![];
             for (owner, unit) in self.units.iter_mut().enumerate() {
-                if !unit.present() {
-                    continue;
-                }
                 let owner_is_subject =
                     if recipient_event || event == BattleEvent::NormalTurnStartEnd {
                         subject == Some(owner)
@@ -150,14 +179,28 @@ impl State<'_> {
                     .tick(event, subject.zip(subject_id), owner_is_subject, |_id| {
                         #[cfg(feature = "diagnostics")]
                         if self.trace {
-                            expired.push((owner, _id.to_owned()));
+                            expired.push((TraceActor::Unit(owner), _id.to_owned()));
                         }
                     });
             }
+            for (i, s) in self.summons.iter_mut().enumerate() {
+                if self.axes[s.axis].active(&self.units) {
+                    s.modifiers.tick(
+                        event,
+                        subject.zip(subject_id),
+                        subject_axis == Some(i),
+                        |_id| {
+                            #[cfg(feature = "diagnostics")]
+                            if self.trace {
+                                expired.push((TraceAxis(s.axis), _id.to_owned()));
+                            }
+                        },
+                    );
+                }
+            }
             #[cfg(feature = "diagnostics")]
             for (_owner, _id) in expired {
-                trace!(
-                    self,
+                self.emit(
                     "modifier_expired",
                     _owner,
                     Some(_owner),
@@ -180,17 +223,20 @@ impl State<'_> {
             if t.clock.remaining == Some(0) {
                 continue;
             }
-            if t.instance_clocks.is_some() {
+            if let Some(i) = t.summon {
+                if (global || subject_axis == Some(i))
+                    && self.axes[self.summons[i].axis].active(&self.units)
+                {
+                    t.clock.tick();
+                }
+            } else if t.instance_clocks.is_some() {
                 for (owner, unit) in self.units.iter().enumerate() {
-                    if (global || subject == Some(owner))
-                        && unit.spec.id == t.spec.owner
-                        && unit.present()
-                    {
+                    if (global || subject == Some(owner)) && unit.spec.id == t.spec.owner {
                         t.clock_for(owner).tick();
                     }
                 }
             } else if let Some(owner) = self.units.iter().position(|u| u.spec.id == t.spec.owner) {
-                if self.units[owner].present() && (global || subject == Some(owner)) {
+                if global || subject == Some(owner) {
                     t.clock.tick();
                 }
             }
@@ -215,6 +261,12 @@ impl State<'_> {
                     .filter(|_| subject_id == Some(&t.spec.owner))
                     .into_iter()
                     .collect()
+            } else if let Some(i) = t.summon {
+                let axis = &self.axes[self.summons[i].axis];
+                if !axis.active(&self.units) {
+                    continue;
+                }
+                vec![axis.owner]
             } else {
                 let limit = if t.instance_clocks.is_some() {
                     usize::MAX
@@ -245,8 +297,23 @@ impl State<'_> {
                     *left -= 1;
                 }
                 let effects = &t.spec.effects;
-                trace!(self, "trigger", owner, subject, action, None, None);
-                self.apply_effects(owner, action.unwrap_or("event"), effects)?;
+                let summon = t.summon;
+                #[cfg(feature = "diagnostics")]
+                self.emit(
+                    "trigger",
+                    self.trace_actor(owner, summon),
+                    subject_axis
+                        .map(|i| TraceAxis(self.summons[i].axis))
+                        .or_else(|| subject.map(TraceActor::Unit)),
+                    action,
+                    None,
+                    None,
+                );
+                let previous = self.summon_axis;
+                self.summon_axis = summon;
+                let result = self.apply_effects(owner, action.unwrap_or("event"), effects);
+                self.summon_axis = previous;
+                result?;
             }
         }
         Ok(())
@@ -257,8 +324,8 @@ impl State<'_> {
     pub(super) fn emit(
         &mut self,
         kind: &str,
-        actor: usize,
-        target: Option<usize>,
+        actor: impl Into<TraceActor>,
+        target: Option<TraceActor>,
         action: Option<&str>,
         amount: Option<f64>,
         critical: Option<bool>,
@@ -270,13 +337,23 @@ impl State<'_> {
             self.trace_truncated = true;
             return;
         }
+        let (actor, actor_id) = match actor.into() {
+            TraceActor::Unit(i) => (i, self.units[i].spec.id),
+            TraceAxis(i) => (self.axes[i].owner, self.axes[i].id),
+        };
         let attack_type = (kind == "damage").then(|| self.hit_attack_type(actor));
         self.events.push(crate::diagnostics::Event {
             index: self.events.len() as u32,
             av: self.timeline.now(),
             kind: kind.into(),
-            actor: self.units[actor].spec.id.to_owned(),
-            target: target.map(|i| self.units[i].spec.id.to_owned()),
+            actor: actor_id.to_owned(),
+            target: target.map(|t| {
+                match t {
+                    TraceActor::Unit(i) => self.units[i].spec.id,
+                    TraceAxis(i) => self.axes[i].id,
+                }
+                .to_owned()
+            }),
             action: action.map(str::to_owned),
             amount,
             critical,
@@ -347,11 +424,7 @@ impl State<'_> {
         let Some(source) = source else {
             return Ok(());
         };
-        if self.has_death_rattle
-            && !self.units[target].alive()
-            && self.units[target].summon.is_none()
-            && !self.is_opening_event(target)
-        {
+        if self.has_death_rattle && !self.units[target].alive() && !self.is_opening_event(target) {
             self.dispatch_reaction(
                 BattleEvent::DeathRattle,
                 target,

@@ -64,7 +64,7 @@ pub(super) enum HitKind {
 impl State<'_> {
     /// 轴位快照和由传统召唤物发起的效果共用主人的专属倍率。
     pub(super) fn mode_factors(&self, unit: usize) -> Option<&Factors> {
-        self.factors.get(self.combat_source(unit))
+        self.factors.get(unit)
     }
 
     pub(super) fn lucky_multiplier(

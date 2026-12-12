@@ -430,7 +430,7 @@ for the replay and the game comparison.
 
 #### 传统召唤物
 
-`mechanics.traditional_summons` 为开战时仍存活的主人配置召唤物，召唤物在 `BattleStart` 前入场。每条配置包含非空且全场唯一的 `id`、开战我方名单中的主人 `owner`、有效面板 `stats` 以及一个自动执行的 `action`。`stats.speed` 和 `stats.max_hp` 均须为有限正数。`action.kind` 设为 `follow_up`，`sp_cost`、`sp_gain`、`energy_cost` 和 `energy_gain` 均填 `0`。
+`mechanics.traditional_summons` 为开战时仍存活的主人配置召唤物，召唤物在 `BattleStart` 前入场。每条配置包含非空且全场唯一的 `id`、开战我方名单中的主人 `owner`、调度参数 `stats` 以及一个自动执行的 `action`。为兼容现有场景，输入沿用 `Stats` 结构。引擎仅读取 `stats.speed`，其值须为有限正数。`action.kind` 设为 `follow_up`，`sp_cost`、`sp_gain`、`energy_cost` 和 `energy_gain` 均填 `0`。
 
 用 `elemental_damage` 表达元素伤害，并将 `attack_type` 设为 `pursued`，命中时会带上追击类型供监听器筛选。`mechanics.element_profiles` 以单位 ID 为键，每个可能使用的元素都需要主人对应的 `damage_bonus` 和每个可能命中目标对应的 `resistance`。
 

@@ -5,7 +5,7 @@ fn has_finite_wait(distance: f64, speed: f64) -> bool {
     speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
 }
 
-/// 角色、召唤物和独立事件共用的只读视图，动作和效果由场景持有。
+/// 角色和独立事件共用的只读视图，动作和效果由场景持有。
 pub(super) struct UnitSpec<'a> {
     pub(super) id: &'a str,
     pub(super) stats: &'a Stats,
@@ -14,15 +14,13 @@ pub(super) struct UnitSpec<'a> {
     pub(super) revival: Option<&'a Revival>,
 }
 
-/// 每个入场实例独立维护速度、击破与资源。
+/// 每个入场实例独立维护击破与资源，主行动条可为空。
 pub(super) struct CombatUnit<'a> {
     pub(super) spec: UnitSpec<'a>,
-    pub(super) speed: f64,
+    pub(super) axis: Option<usize>,
     pub(super) toughness_broken: bool,
     /// 是否属于我方。
     pub(super) ally: bool,
-    /// Original ally index and whether the summon is still in battle.
-    pub(super) summon: Option<SummonPresence>,
     /// 当前生命值。
     pub(super) hp: f64,
     /// 当前护盾容量。
@@ -33,10 +31,6 @@ pub(super) struct CombatUnit<'a> {
     pub(super) shield_turns: u16,
     /// 当前能量。
     pub(super) energy: f64,
-    /// 距下次普通行动的剩余距离。
-    pub(super) remaining: f64,
-    /// 普通 Turn 结束重排时应用的距离调整。
-    pub(super) next_shift: f64,
     /// 单位当前韧性或按单位关联的初始韧性。
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
@@ -47,13 +41,6 @@ pub(super) struct CombatUnit<'a> {
     pub(super) revivals_left: u8,
     /// Most recent photo mark, stored by runtime instance.
     pub(super) reporter_killer: Option<usize>,
-}
-/// Lifecycle of an opening traditional summon.
-pub(super) struct SummonPresence {
-    /// Stable index of its owner in the starting roster.
-    pub(super) owner: usize,
-    /// False after the owner has been defeated and revival has resolved.
-    pub(super) present: bool,
 }
 
 impl<'a> CombatUnit<'a> {
@@ -69,7 +56,7 @@ impl<'a> CombatUnit<'a> {
         Self::from_spec(spec, ally, unit.initial_hp, unit.initial_energy, mechanics)
     }
 
-    /// 召唤物与事件只有一个无资源消耗的追加动作。
+    /// 独立事件使用一个无资源消耗的追加动作。
     pub(super) fn auxiliary(
         id: &'a str,
         stats: &'a Stats,
@@ -95,17 +82,14 @@ impl<'a> CombatUnit<'a> {
         mechanics: &Mechanics,
     ) -> Self {
         Self {
-            speed: spec.stats.speed,
+            axis: None,
             toughness_broken: spec.stats.toughness_broken,
             ally,
-            summon: None,
             hp,
             shield: 0.0,
             opening_shield: 0.0,
             shield_turns: 0,
             energy,
-            remaining: DISTANCE,
-            next_shift: 0.0,
             toughness: mechanics.toughness.get(spec.id).copied().unwrap_or(0.0),
             dynamic_values: mechanics
                 .dynamic_values
@@ -118,23 +102,14 @@ impl<'a> CombatUnit<'a> {
             reporter_killer: None,
         }
     }
-    /// Departed summons remain in the unit vector only for observations and results.
-    pub(super) fn present(&self) -> bool {
-        self.summon.as_ref().is_none_or(|summon| summon.present)
-    }
-    /// A departed summon retains its last panel but cannot participate.
     pub(super) fn alive(&self) -> bool {
-        self.hp > 0.0 && self.present()
-    }
-    /// Regular living units can be selected by generic side-based selectors.
-    pub(super) fn regular_alive(&self) -> bool {
-        self.summon.is_none() && self.alive()
+        self.hp > 0.0
     }
     /// 导出当前单位快照；观测和最终结果共用相同字段。
     fn snapshot(
         &self,
         weaknesses: Option<crate::weakness::WeaknessState>,
-        summon_owner: Option<String>,
+        axis: &Axis<'_>,
         mode_retention: f64,
     ) -> UnitResult {
         UnitResult {
@@ -144,15 +119,14 @@ impl<'a> CombatUnit<'a> {
             hp: self.hp,
             shield: self.shield,
             energy: self.energy,
-            summon_owner,
             damage_reduction: 1.0
                 - (1.0 - self.spec.stats.damage_reduction)
                     * self.modifiers.stack_retention()
                     * mode_retention,
             alive: self.alive(),
             revivals_left: self.revivals_left,
-            remaining_distance: self.remaining,
-            speed: self.speed,
+            remaining_distance: axis.remaining,
+            speed: axis.speed,
             toughness: self.toughness,
             dynamic_values: self.dynamic_values.clone(),
             modifiers: self.modifiers.states(),
@@ -166,6 +140,7 @@ pub(super) struct Pending {
     pub(super) actor: usize,
     /// 本次请求的调度方式。
     pub(super) kind: RequestKind,
+    pub(super) summon: Option<usize>,
     /// 可选动作标识或该执行者动作列表中的索引。
     pub(super) action: Option<usize>,
     /// Validated runtime instance selected when the request was registered.
@@ -198,6 +173,7 @@ pub(super) struct EventHooks {
 pub(super) struct Hook<'a> {
     /// 场景中的只读触发条件与效果。
     pub(super) spec: &'a Trigger,
+    pub(super) summon: Option<usize>,
     pub(super) next: usize,
     pub(super) next_expiry: usize,
     /// Shared clock for legacy listeners and initial clock for each recipient.
@@ -264,6 +240,7 @@ impl<'a> Hook<'a> {
             });
             hooks.push(Hook {
                 spec: t,
+                summon: None,
                 next,
                 next_expiry,
                 clock: HookClock {
@@ -294,6 +271,8 @@ pub(super) struct State<'a> {
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
     /// 已经入场的单位，死亡记录保留。
     pub(super) units: Vec<CombatUnit<'a>>,
+    pub(super) axes: Vec<Axis<'a>>,
+    pub(super) summons: Vec<SummonAxis<'a>>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
     /// 按登记顺序排队的后续动作。
@@ -304,7 +283,7 @@ pub(super) struct State<'a> {
     opening_event_actor: Option<usize>,
     /// The fleet assist keeps an independent axis slot and cumulative damage.
     pub(super) starskiff: Option<super::starskiff::StarskiffState>,
-    /// 正在进行的普通 Turn 执行者。
+    /// 正在进行的自然回合的行动条索引。
     pub(super) turn: Option<usize>,
     /// Turn owner during its opening effects, before selection or action.
     pub(super) opening_turn: Option<usize>,
@@ -385,11 +364,6 @@ pub(super) struct State<'a> {
 }
 
 impl<'a> State<'a> {
-    /// 传统召唤物提供轴位和技能，战斗行为归主人。独立单位保留自己的身份。
-    pub(super) fn combat_source(&self, actor: usize) -> usize {
-        self.units[actor].summon.as_ref().map_or(actor, |s| s.owner)
-    }
-
     /// Read the actor's current stat for a damage, heal, or shield effect.
     pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
         let stats = self.units[actor].spec.stats;
@@ -489,6 +463,16 @@ impl<'a> State<'a> {
                 .take(initial_count)
                 .map(|u| CombatUnit::new(u, false, &s.mechanics)),
         );
+        let mut axes = Vec::with_capacity(units.len() + s.mechanics.traditional_summons.len());
+        for (owner, unit) in units.iter_mut().enumerate() {
+            unit.axis = Some(axes.len());
+            axes.push(Axis::new(
+                unit.spec.id,
+                owner,
+                unit.spec.stats.speed,
+                AxisKind::Normal,
+            ));
+        }
         let end = hooks.len();
         let observes = |event: BattleEvent| {
             let entry = by_event[event as usize];
@@ -499,6 +483,8 @@ impl<'a> State<'a> {
             #[cfg(feature = "diagnostics")]
             recorded_random: None,
             units,
+            axes,
+            summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
             pending: Default::default(),
             death_rattles: Default::default(),
@@ -666,23 +652,32 @@ impl<'a> State<'a> {
                     "traditional summon {id} needs finite positive speed"
                 ));
             }
-            if !stats.max_hp.is_finite() || stats.max_hp <= 0.0 {
-                return Err(format!(
-                    "traditional summon {id} needs finite positive max_hp"
-                ));
-            }
             if !self.units[owner].alive() {
                 continue;
             }
-            let mut unit =
-                CombatUnit::auxiliary(id, stats, action, stats.max_hp, &self.input.mechanics);
-            unit.summon = Some(SummonPresence {
-                owner,
-                present: true,
+            let axis = self.axes.len();
+            let index = self.summons.len();
+            for hook in &mut self.hooks {
+                if hook.spec.owner == *id {
+                    hook.summon = Some(index);
+                }
+            }
+            self.axes
+                .push(Axis::new(id, owner, stats.speed, AxisKind::Summon(index)));
+            self.summons.push(SummonAxis {
+                axis,
+                action,
+                modifiers: ModifierBook::default(),
             });
-            let _index = self.units.len();
-            self.units.push(unit);
-            trace!(self, "summon_spawn", _index, Some(owner), None, None, None);
+            trace!(
+                self,
+                "summon_spawn",
+                TraceAxis(axis),
+                Some(owner),
+                None,
+                None,
+                None
+            );
         }
         Ok(())
     }
@@ -738,6 +733,7 @@ impl<'a> State<'a> {
         ));
         self.opening_event_actor = Some(actor);
         self.enqueue(Pending {
+            summon: None,
             actor,
             kind: RequestKind::FollowUp,
             action: Some(0),
@@ -783,9 +779,7 @@ impl<'a> State<'a> {
 
     /// 当前仍有参战队员。
     pub(super) fn allies_present(&self) -> bool {
-        self.units
-            .iter()
-            .any(|unit| unit.ally && unit.regular_alive())
+        self.units.iter().any(|unit| unit.ally && unit.alive())
     }
 
     /// 当前仍有敌方单位或本波有限队列中的替补。
@@ -819,41 +813,37 @@ impl<'a> State<'a> {
 
     /// Retain departed instances for snapshots and invalidate their pending requests.
     pub(super) fn dismiss_summons(&mut self, owner: usize) {
-        if self.input.mechanics.traditional_summons.is_empty() {
+        if self.summons.is_empty() {
             return;
         }
-        for index in 0..self.units.len() {
-            let Some(summon) = &mut self.units[index].summon else {
-                continue;
-            };
-            if summon.owner == owner && summon.present {
-                summon.present = false;
-                trace!(self, "summon_despawn", index, Some(owner), None, None, None);
+        #[cfg(feature = "diagnostics")]
+        for i in 0..self.summons.len() {
+            let axis = self.summons[i].axis;
+            if self.axes[axis].owner == owner {
+                trace!(
+                    self,
+                    "summon_despawn",
+                    TraceAxis(axis),
+                    Some(owner),
+                    None,
+                    None,
+                    None
+                );
             }
         }
-        self.pending.retain(|request| {
-            self.units[request.actor]
-                .summon
-                .as_ref()
-                .is_none_or(|summon| summon.present)
-        });
+        self.pending
+            .retain(|p| p.actor != owner || p.summon.is_none());
     }
 
-    /// Build the same unit view for any observation or battle result.
     fn unit_snapshot(&self, index: usize) -> UnitResult {
-        let unit = &self.units[index];
-        let owner = unit
-            .summon
-            .as_ref()
-            .map(|summon| self.units[summon.owner].spec.id.to_owned());
-        unit.snapshot(
+        self.units[index].snapshot(
             self.weakness_state(index),
-            owner,
-            self.mode_factors(index).map_or(1.0, |p| p.retention),
+            &self.axes[self.primary(index)],
+            self.factors.get(index).map_or(1.0, |p| p.retention),
         )
     }
 
-    /// 公开的单位列表只包含参战单位和已入场召唤物。
+    /// 公开单位仅包含参战实体。
     pub(super) fn unit_snapshots(&self) -> Vec<UnitResult> {
         (0..self.units.len())
             .filter(|&index| !self.is_opening_event(index) && self.starskiff_actor() != Some(index))
@@ -873,7 +863,8 @@ impl<'a> State<'a> {
             self.draw_enemy_spawn_delay(actor, ratios.len())?
         };
         let distance = DISTANCE * (1.0 + ratios[choice]);
-        self.units[actor].remaining = distance;
+        let axis = self.primary(actor);
+        self.axes[axis].remaining = distance;
         trace!(
             self,
             "enemy_spawn_delay",
@@ -909,8 +900,15 @@ impl<'a> State<'a> {
     /// Append a new enemy instance with its own distance, regardless of its unit ID.
     pub(super) fn spawn_enemy(&mut self, spec: &'a Unit) -> Result<usize, String> {
         let index = self.units.len();
-        self.units
-            .push(CombatUnit::new(spec, false, &self.input.mechanics));
+        let mut unit = CombatUnit::new(spec, false, &self.input.mechanics);
+        unit.axis = Some(self.axes.len());
+        self.axes.push(Axis::new(
+            &spec.id,
+            index,
+            spec.stats.speed,
+            AxisKind::Normal,
+        ));
+        self.units.push(unit);
         self.initialize_enemy_distance(index)?;
         Ok(index)
     }

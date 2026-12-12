@@ -86,6 +86,9 @@ impl State<'_> {
             0.0,
             mechanics,
         ));
+        self.units[actor].axis = Some(self.axes.len());
+        self.axes
+            .push(Axis::new(id, actor, speed, AxisKind::Starskiff));
         self.starskiff = Some(StarskiffState {
             actor,
             members,
@@ -107,11 +110,6 @@ impl State<'_> {
         self.starskiff.as_ref().map(|event| event.actor)
     }
 
-    /// Battle events may take an axis slot without being a combat target.
-    pub(super) fn on_axis(&self, actor: usize) -> bool {
-        self.units[actor].alive() || self.starskiff_actor() == Some(actor)
-    }
-
     /// Credit the current resolved amount to a member or its traditional summon.
     pub(super) fn record_starskiff_damage(
         &mut self,
@@ -119,14 +117,13 @@ impl State<'_> {
         _action: &str,
         amount: f64,
     ) -> Result<(), String> {
-        let member = self.combat_source(actor);
         let Some(event) = self.starskiff.as_mut() else {
             return Ok(());
         };
         if amount <= 0.0 {
             return Ok(());
         }
-        if !event.members.contains(&member) {
+        if !event.members.contains(&actor) {
             return Ok(());
         }
         let total = finite(event.damage_total + amount, "starskiff accumulated damage")?;

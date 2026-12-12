@@ -27,6 +27,12 @@ pub enum DecisionPoint {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 一名存活单位当前普通行动的位置。
 pub struct AxisPosition {
+    /// 传统召唤物所属角色的 ID。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub summon_owner: Option<String>,
     /// 所属对象的稳定标识。
     pub id: String,
     /// 距下次普通行动的剩余距离。

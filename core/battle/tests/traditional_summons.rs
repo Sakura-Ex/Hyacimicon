@@ -7,6 +7,14 @@ use battle_core::{
 };
 use common::*;
 
+fn summon(result: &BattleResult) -> &SummonAxisResult {
+    result
+        .summon_axes
+        .iter()
+        .find(|s| s.id == "summon")
+        .unwrap()
+}
+
 fn opening_summon() -> Scenario {
     let mut input = scenario(vec![unit("owner", 100.0)], vec![vec![unit("enemy", 1.0)]]);
     input.max_av = 140.0;
@@ -81,7 +89,65 @@ fn summon_uses_owner_stats_and_stacks_but_independent_memosprite_does_not_stack_
     let before_summon = simulate(&input, 42).unwrap();
     close(state(&before_summon, "enemy").hp, 955.0);
     assert_eq!(state(&before_summon, "owner").modifiers[0].stacks, 1);
-    assert!(state(&result, "summon").modifiers.is_empty());
+    assert!(summon(&result).modifiers.is_empty());
+}
+
+#[test]
+fn two_summons_shift_independently_and_leave_the_owner_shield_clock_alone() {
+    let mut input = opening_summon();
+    input.allies[0].actions = vec![action(
+        "ward",
+        vec![Effect::Shield {
+            scale: Scale::Attack,
+            ratio: 0.0,
+            flat: 20.0,
+            max_total: 20.0,
+            duration_turns: 1,
+            target: Target::SelfUnit,
+        }],
+    )];
+    let mut fast = input.mechanics.traditional_summons[0].clone();
+    fast.id = "fast".into();
+    fast.stats.speed = 160.0;
+    fast.stats.max_hp = 0.0;
+    fast.action.id = "fast_strike".into();
+    fast.action.effects = vec![
+        damage(15.0, Target::EnemyLowestHp),
+        Effect::Speed {
+            value: 60.0,
+            target: Target::SelfUnit,
+        },
+        Effect::AdvanceNext {
+            fraction: 0.25,
+            target: Target::SelfUnit,
+        },
+    ];
+    input.mechanics.traditional_summons.push(fast);
+    let result = simulate(&input, 42).unwrap();
+    assert_eq!(result.units.len(), 2);
+    assert_eq!(result.summon_axes.len(), 2);
+    assert_eq!(result.actions, 3);
+    close(state(&result, "enemy").hp, 945.0);
+    let owner = state(&result, "owner");
+    close(owner.shield, 20.0);
+    close(owner.remaining_distance, 6000.0);
+    close(summon(&result).remaining_distance, 8800.0);
+    let fast = &result.summon_axes[1];
+    assert_eq!(fast.owner, "owner");
+    close(fast.speed, 60.0);
+    // AV 62.5 行动，下一条从 7500 距离开始，以 60 速推进至 AV 140。
+    close(fast.remaining_distance, 2850.0);
+    #[cfg(feature = "diagnostics")]
+    {
+        let report = battle_core::diagnostics::simulate(&input, 42, true).unwrap();
+        let shifts: Vec<_> = report
+            .events
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "speed" | "advance"))
+            .map(|e| (e.actor.as_str(), e.target.as_deref()))
+            .collect();
+        assert_eq!(shifts, [("fast", Some("fast")); 2]);
+    }
 }
 
 #[test]
@@ -97,6 +163,7 @@ fn opening_summon_runs_at_125_without_a_policy_choice() {
                 .iter()
                 .find(|entry| entry.id == "summon")
                 .unwrap();
+            assert_eq!(summon.summon_owner.as_deref(), Some("owner"));
             close(summon.waiting_av, 125.0);
         }
         if decision.point != DecisionPoint::Insert {
@@ -113,11 +180,8 @@ fn opening_summon_runs_at_125_without_a_policy_choice() {
         assert_eq!(result.termination, Termination::AvBudgetExhausted);
         close(result.elapsed_av, 140.0);
         close(state(&result, "enemy").hp, 960.0);
-        close(state(&result, "summon").remaining_distance, 8800.0);
-        assert_eq!(
-            state(&result, "summon").summon_owner.as_deref(),
-            Some("owner")
-        );
+        close(summon(&result).remaining_distance, 8800.0);
+        assert_eq!(summon(&result).owner, "owner");
     }
 }
 
@@ -177,9 +241,9 @@ fn owner_loss_dismisses_the_summon_but_immediate_revival_preserves_its_axis() {
         let result = simulate(&input, 42).unwrap();
         assert_eq!(result.termination, Termination::AvBudgetExhausted);
         assert_eq!(state(&result, "owner").alive, revives);
-        let summon = state(&result, "summon");
-        assert_eq!(summon.alive, revives);
-        close(summon.hp, 1000.0);
+        let summon = summon(&result);
+        assert_eq!(summon.present, revives);
+
         close(
             summon.remaining_distance,
             if revives { 8800.0 } else { 1200.0 },
@@ -322,8 +386,7 @@ fn generic_ally_buffs_and_random_enemy_attacks_exclude_the_summon() {
     for seed in 0..32 {
         let result = simulate(&input, seed).unwrap();
         close(state(&result, "owner").shield, 10.0);
-        close(state(&result, "summon").shield, 0.0);
-        close(state(&result, "summon").hp, 1000.0);
+        assert!(result.units.iter().all(|u| u.id != "summon"));
     }
 }
 
@@ -385,7 +448,7 @@ fn pursued_hit_can_dismiss_the_summon_without_running_its_queued_action() {
 
     let result = battle_core::diagnostics::simulate(&input, 42, true).unwrap();
     assert!(!state(&result, "owner").alive);
-    assert!(!state(&result, "summon").alive);
+    assert!(!summon(&result).present);
     assert_eq!(result.actions, 2);
     let events: Vec<_> = result
         .events
@@ -459,7 +522,7 @@ fn all_enemies_condition_ignores_a_summons_self_modifier() {
         }],
     )];
     let result = simulate(&input, 42).unwrap();
-    assert_eq!(state(&result, "summon").modifiers[0].id, "mark");
+    assert_eq!(summon(&result).modifiers[0].id, "mark");
     close(state(&result, "owner").hp, 990.0);
 }
 
@@ -593,7 +656,7 @@ fn departed_summon_keeps_its_last_modifier_state() {
     });
     let result = simulate(&input, 42).unwrap();
     assert_eq!(result.termination, Termination::AvBudgetExhausted);
-    let summon = state(&result, "summon");
-    assert!(!summon.alive);
+    let summon = summon(&result);
+    assert!(!summon.present);
     assert_eq!(summon.modifiers[0].remaining_ticks, Some(1));
 }

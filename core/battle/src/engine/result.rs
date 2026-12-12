@@ -42,6 +42,7 @@ impl State<'_> {
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],
             units: self.unit_snapshots(),
+            summon_axes: self.summon_snapshots(),
             #[cfg(feature = "diagnostics")]
             events: std::mem::take(&mut self.events),
             #[cfg(feature = "diagnostics")]

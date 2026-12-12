@@ -1,7 +1,24 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
 use super::*;
 
-impl State<'_> {
+impl<'a> State<'a> {
+    fn self_summon(&self, target: Target) -> Option<usize> {
+        self.summon_axis.filter(|_| target == Target::SelfUnit)
+    }
+    fn effect_axis(&self, recipient: usize, target: Target) -> Option<usize> {
+        self.self_summon(target)
+            .map(|i| self.summons[i].axis)
+            .or(self.units[recipient].axis)
+    }
+    fn effect_modifiers(&mut self, recipient: usize, target: Target) -> &mut ModifierBook<'a> {
+        // 轴位监听器拥有自己的标记。固定动作产生的战斗效果归主人。
+        if self.event_depth > 0 {
+            if let Some(i) = self.self_summon(target) {
+                return &mut self.summons[i].modifiers;
+            }
+        }
+        &mut self.units[recipient].modifiers
+    }
     /// 顺序执行每个子效果，保留单效果入口的计数和递归限制。
     pub(super) fn apply_effects(
         &mut self,
@@ -55,35 +72,6 @@ impl State<'_> {
         action: &str,
         effect: &Effect,
     ) -> Result<(), String> {
-        // 召唤物自己的调度效果作用于轴位，嵌套监听器仍使用各自的主体。
-        let actor = match effect {
-            Effect::Speed {
-                target: Target::SelfUnit,
-                ..
-            }
-            | Effect::Advance {
-                target: Target::SelfUnit,
-                ..
-            }
-            | Effect::AdvanceNext {
-                target: Target::SelfUnit,
-                ..
-            }
-            | Effect::Request {
-                target: Target::SelfUnit,
-                ..
-            } if self.event_depth == 0 => self.summon_axis.unwrap_or(actor),
-            // 轴位监听器（如回合结束）也可能直接产生伤害。
-            Effect::Damage { .. }
-            | Effect::ElementalDamage { .. }
-            | Effect::Toughness { .. }
-            | Effect::ImaginaryToughness { .. }
-                if self.event_depth != 0 =>
-            {
-                self.combat_source(actor)
-            }
-            _ => actor,
-        };
         match *effect {
             Effect::WithDynamicScope { scope, ref effects } => {
                 self.dynamic_scopes.push(actor, scope);
@@ -259,7 +247,7 @@ impl State<'_> {
                     EnemyTargetSelection::RandomUniform => Target::EnemyRandomUniform,
                 };
                 for target in self.targets(actor, action, selector)? {
-                    if self.units[target].regular_alive() {
+                    if self.units[target].alive() {
                         self.apply_to_context_target(actor, action, target, effects)?;
                     }
                 }
@@ -333,7 +321,10 @@ impl State<'_> {
                 for recipient in self.targets(actor, action, target)? {
                     let burn = match &definition.burn_ratio {
                         Some(ratio) => {
-                            match self.units[recipient].modifiers.burn_snapshot(id, actor) {
+                            match self
+                                .effect_modifiers(recipient, target)
+                                .burn_snapshot(id, actor)
+                            {
                                 Some(snapshot) => Some(snapshot.clone()),
                                 None => Some(self.capture_burn(actor, ratio)?),
                             }
@@ -342,7 +333,7 @@ impl State<'_> {
                     };
                     #[cfg(feature = "diagnostics")]
                     let weakness_before = self.trace.then(|| self.weakness_state(recipient));
-                    let _count = self.units[recipient].modifiers.apply(
+                    let _count = self.effect_modifiers(recipient, target).apply(
                         id,
                         (actor, source),
                         count as u32,
@@ -350,11 +341,14 @@ impl State<'_> {
                         values.clone(),
                         burn,
                     );
-                    trace!(
-                        self,
+                    #[cfg(feature = "diagnostics")]
+                    self.emit(
                         "modifier_applied",
-                        actor,
-                        Some(recipient),
+                        self.trace_actor(actor, self.summon_axis.filter(|_| self.event_depth > 0)),
+                        Some(self.trace_actor(
+                            recipient,
+                            self.self_summon(target).filter(|_| self.event_depth > 0),
+                        )),
                         Some(id),
                         Some(f64::from(_count)),
                         None,
@@ -374,7 +368,7 @@ impl State<'_> {
                 for recipient in self.targets(actor, action, target)? {
                     #[cfg(feature = "diagnostics")]
                     let weakness_before = self.trace.then(|| self.weakness_state(recipient));
-                    let _removed = self.units[recipient].modifiers.remove(
+                    let _removed = self.effect_modifiers(recipient, target).remove(
                         id,
                         if from_any_source {
                             None
@@ -385,11 +379,17 @@ impl State<'_> {
                     #[cfg(feature = "diagnostics")]
                     if self.trace {
                         for _ in 0.._removed {
-                            trace!(
-                                self,
+                            #[cfg(feature = "diagnostics")]
+                            self.emit(
                                 "modifier_removed",
-                                actor,
-                                Some(recipient),
+                                self.trace_actor(
+                                    actor,
+                                    self.summon_axis.filter(|_| self.event_depth > 0),
+                                ),
+                                Some(self.trace_actor(
+                                    recipient,
+                                    self.self_summon(target).filter(|_| self.event_depth > 0),
+                                )),
                                 Some(id),
                                 None,
                                 None,
@@ -543,41 +543,47 @@ impl State<'_> {
             }
             Effect::Advance { fraction, target } | Effect::AdvanceNext { fraction, target } => {
                 for recipient in self.targets(actor, action, target)? {
+                    let Some(axis) = self.effect_axis(recipient, target) else {
+                        continue;
+                    };
                     if matches!(effect, Effect::AdvanceNext { .. }) {
-                        self.units[recipient].next_shift += DISTANCE * fraction;
-                    } else if self.turn != Some(recipient) {
-                        let unit = &self.units[recipient];
+                        self.axes[axis].next_shift += DISTANCE * fraction;
+                    } else if self.turn != Some(axis) {
+                        let unit = &self.axes[axis];
                         let distance = (unit.remaining - DISTANCE * fraction).max(0.0);
                         self.check_enemy_spawn_axis(recipient, distance, unit.speed)?;
-                        self.units[recipient].remaining = distance;
+                        self.axes[axis].remaining = distance;
                     }
-                    trace!(
-                        self,
+                    #[cfg(feature = "diagnostics")]
+                    self.emit(
                         "advance",
-                        actor,
-                        Some(recipient),
+                        self.trace_actor(actor, self.self_summon(target)),
+                        Some(TraceAxis(axis)),
                         Some(action),
-                        Some(self.units[recipient].remaining),
+                        Some(self.axes[axis].remaining),
                         None,
                     );
                 }
             }
             Effect::Speed { value, target } => {
                 for recipient in self.targets(actor, action, target)? {
-                    self.check_enemy_spawn_axis(recipient, self.units[recipient].remaining, value)?;
-                    let unit = &mut self.units[recipient];
-                    if unit.summon.is_some() && (!value.is_finite() || value <= 0.0) {
+                    let Some(axis) = self.effect_axis(recipient, target) else {
+                        continue;
+                    };
+                    self.check_enemy_spawn_axis(recipient, self.axes[axis].remaining, value)?;
+                    let unit = &mut self.axes[axis];
+                    if unit.summon().is_some() && (!value.is_finite() || value <= 0.0) {
                         return Err(format!(
                             "traditional summon {} needs finite positive speed",
-                            unit.spec.id
+                            unit.id
                         ));
                     }
                     unit.speed = value;
-                    trace!(
-                        self,
+                    #[cfg(feature = "diagnostics")]
+                    self.emit(
                         "speed",
-                        actor,
-                        Some(recipient),
+                        self.trace_actor(actor, self.self_summon(target)),
+                        Some(TraceAxis(axis)),
                         Some(action),
                         Some(value),
                         None,
@@ -603,18 +609,21 @@ impl State<'_> {
                 target,
             } => {
                 for recipient in self.targets(actor, action, target)? {
+                    let summon = self.self_summon(target);
                     let selected = requested_action
                         .as_ref()
                         .map(|id| {
-                            self.units[recipient]
-                                .spec
-                                .actions
-                                .iter()
-                                .position(|a| &a.id == id)
-                                .ok_or_else(|| format!("unknown requested action {id}"))
+                            match summon {
+                                Some(i) => std::slice::from_ref(self.summons[i].action),
+                                None => self.units[recipient].spec.actions,
+                            }
+                            .iter()
+                            .position(|a| &a.id == id)
+                            .ok_or_else(|| format!("unknown requested action {id}"))
                         })
                         .transpose()?;
                     self.enqueue(Pending {
+                        summon,
                         actor: recipient,
                         kind,
                         action: selected,
@@ -648,6 +657,7 @@ impl State<'_> {
                     .any(|(candidate, _)| candidate == attacker)
                 {
                     self.enqueue(Pending {
+                        summon: None,
                         actor,
                         kind: RequestKind::FollowUp,
                         action: Some(selected),

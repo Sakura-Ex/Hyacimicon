@@ -38,9 +38,9 @@ impl State<'_> {
         {
             return Ok(());
         }
-        let source = self.combat_source(actor);
-        let mark = if self.is_primary_enemy(reporter, source) {
-            Some(source)
+
+        let mark = if self.is_primary_enemy(reporter, actor) {
+            Some(actor)
         } else {
             self.draw_reporter_target(reporter, action, TargetDraw::ReporterMark)?
         };

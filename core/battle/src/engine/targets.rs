@@ -5,7 +5,7 @@ impl State<'_> {
     /// Only living regular opponents may be selected as primary enemies.
     pub(super) fn is_primary_enemy(&self, actor: usize, index: usize) -> bool {
         let unit = &self.units[index];
-        unit.regular_alive() && unit.ally != self.units[actor].ally
+        unit.alive() && unit.ally != self.units[actor].ally
     }
 
     /// Return selectable runtime instances for an already validated operation.
@@ -65,7 +65,7 @@ impl State<'_> {
             .units
             .iter()
             .enumerate()
-            .filter(|(_, u)| u.regular_alive() && (u.ally == side) == allies)
+            .filter(|(_, u)| u.alive() && (u.ally == side) == allies)
             .map(|(i, _)| i)
             .collect();
         if candidates.is_empty() {

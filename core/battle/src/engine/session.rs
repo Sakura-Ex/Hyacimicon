@@ -326,6 +326,7 @@ impl<'input> BattleSession<'input> {
         if point == DecisionPoint::Insert {
             if let Some(op) = choice {
                 self.state.enqueue(Pending {
+                    summon: None,
                     actor: op.actor,
                     kind: RequestKind::Ultimate,
                     action: Some(op.action),
@@ -390,12 +391,12 @@ impl<'input> BattleSession<'input> {
         if let Some(actor) = self
             .state
             .turn
-            .filter(|&actor| self.state.units[actor].summon.is_some())
+            .filter(|&actor| self.state.axes[actor].summon().is_some())
         {
             trace!(
                 self.state,
                 "normal_turn_interrupted",
-                actor,
+                TraceAxis(actor),
                 None,
                 None,
                 None,
@@ -499,25 +500,24 @@ impl<'input> BattleSession<'input> {
     }
 
     /// 分派普通回合结束事件并重置距离、应用下次提前。
-    fn end_normal_turn(&mut self, actor: usize) -> Result<(), String> {
-        self.state
-            .dispatch(BattleEvent::TurnEnd, Some(actor), None)?;
-        if self.state.units[actor].summon.is_none() || self.state.units[actor].alive() {
-            let unit = &self.state.units[actor];
+    fn end_normal_turn(&mut self, axis: usize) -> Result<(), String> {
+        self.state.dispatch_turn(BattleEvent::TurnEnd, axis)?;
+        let unit = &self.state.axes[axis];
+        if unit.summon().is_none() || unit.active(&self.state.units) {
             let distance = (DISTANCE - unit.next_shift).max(0.0);
             self.state
-                .check_enemy_spawn_axis(actor, distance, unit.speed)?;
-            self.state.units[actor].remaining = distance;
+                .check_enemy_spawn_axis(unit.owner, distance, unit.speed)?;
+            self.state.axes[axis].remaining = distance;
         }
-        self.state.units[actor].next_shift = 0.0;
+        self.state.axes[axis].next_shift = 0.0;
         self.state.turn = None;
         trace!(
             self.state,
             "normal_turn_end",
-            actor,
+            TraceAxis(axis),
             None,
             None,
-            Some(self.state.units[actor].remaining),
+            Some(self.state.axes[axis].remaining),
             None,
         );
         Ok(())
@@ -577,12 +577,7 @@ impl<'input> BattleSession<'input> {
                 let zero_time_due = input.mechanics.unit_before_cycle
                     && (self.state.turn.is_some()
                         || !self.state.pending.is_empty()
-                        || self
-                            .state
-                            .units
-                            .iter()
-                            .enumerate()
-                            .any(|(actor, u)| self.state.on_axis(actor) && u.remaining == 0.0));
+                        || self.state.active_axes().any(|(_, u)| u.remaining == 0.0));
                 if self.state.timeline.remaining == 0.0 && !zero_time_due {
                     trace!(
                         self.state,
@@ -621,6 +616,7 @@ impl<'input> BattleSession<'input> {
                     trace!(self.state, "request_invalid", actor, None, None, None, None);
                     continue;
                 }
+
                 if request.kind == RequestKind::ExtraTurn {
                     trace!(
                         self.state,
@@ -650,6 +646,11 @@ impl<'input> BattleSession<'input> {
                     continue;
                 }
                 let action = request.action.ok_or("request has no preselected action")?;
+                if let Some(i) = request.summon {
+                    debug_assert_eq!(action, 0);
+                    self.state.act_summon(i)?;
+                    continue;
+                }
                 if let Some(_target) = request
                     .primary_enemy
                     .filter(|&target| !self.state.is_primary_enemy(actor, target))
@@ -731,12 +732,9 @@ impl<'input> BattleSession<'input> {
                 self.end_normal_turn(actor)?;
                 continue;
             }
-            let (actor, wait) = scheduler::next_normal(
+            let (axis, wait) = scheduler::next_normal(
                 self.state
-                    .units
-                    .iter()
-                    .enumerate()
-                    .filter(|(actor, _)| self.state.on_axis(*actor))
+                    .active_axes()
                     .map(|(i, u)| (i, u.remaining, u.speed)),
             )
             .ok_or("empty axis")?;
@@ -744,67 +742,61 @@ impl<'input> BattleSession<'input> {
                 || (self.state.timeline.remaining == wait && !input.mechanics.unit_before_cycle);
             let delta = wait.min(self.state.timeline.remaining);
             self.state.timeline.advance(delta)?;
-            let starskiff = self.state.starskiff_actor();
+
             let deadline_ties =
                 input.mechanics.unit_before_cycle && self.state.timeline.remaining == 0.0;
-            for (index, u) in self.state.units.iter_mut().enumerate() {
-                if u.alive() || starskiff == Some(index) {
-                    // Match the scheduler's due comparison when the next boundary
-                    // uses exact zero distance to detect units tied with CycleEnd.
-                    u.remaining = if deadline_ties && u.remaining / u.speed <= delta {
-                        0.0
-                    } else {
-                        (u.remaining - delta * u.speed).max(0.0)
-                    };
-                }
-            }
+            self.state.advance_axes(delta, deadline_ties);
             if cycle_first {
                 continue;
             }
-            if starskiff == Some(actor) {
+            let actor = self.state.axes[axis].owner;
+            if matches!(self.state.axes[axis].kind, AxisKind::Starskiff) {
                 trace!(self.state, "starskiff_turn", actor, None, None, None, None);
                 self.state.act(actor, 0, true, None)?;
-                self.state.units[actor].remaining = DISTANCE;
+                self.state.axes[axis].remaining = DISTANCE;
                 continue;
             }
-            self.state.turn = Some(actor);
+            self.state.turn = Some(axis);
             trace!(
                 self.state,
                 "normal_turn_start",
-                actor,
+                TraceAxis(axis),
                 None,
                 None,
-                Some(self.state.units[actor].remaining),
+                Some(self.state.axes[axis].remaining),
                 None,
             );
-            if self.state.units[actor].shield_turns > 0 {
-                self.state.units[actor].shield_turns -= 1;
-                if self.state.units[actor].shield_turns == 0 {
-                    #[cfg(feature = "diagnostics")]
-                    let expired =
-                        self.state.units[actor].shield - self.state.units[actor].opening_shield;
-                    self.state.units[actor].shield = self.state.units[actor].opening_shield;
-                    trace!(
-                        self.state,
-                        "shield_expired",
-                        actor,
-                        Some(actor),
-                        None,
-                        Some(expired),
-                        None,
-                    );
+            let summon = self.state.axes[axis].summon();
+            if summon.is_none() {
+                if self.state.units[actor].shield_turns > 0 {
+                    self.state.units[actor].shield_turns -= 1;
+                    if self.state.units[actor].shield_turns == 0 {
+                        #[cfg(feature = "diagnostics")]
+                        let expired =
+                            self.state.units[actor].shield - self.state.units[actor].opening_shield;
+                        self.state.units[actor].shield = self.state.units[actor].opening_shield;
+                        trace!(
+                            self.state,
+                            "shield_expired",
+                            actor,
+                            Some(actor),
+                            None,
+                            Some(expired),
+                            None,
+                        );
+                    }
                 }
+
+                self.state.opening_turn = Some(actor);
             }
-            self.state.opening_turn = Some(actor);
-            self.state
-                .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
-            if self.state.has_normal_turn_start_end {
+            self.state.dispatch_turn(BattleEvent::TurnStart, axis)?;
+            if self.state.has_normal_turn_start_end && summon.is_none() {
                 self.state.tick_burns(actor)?;
             }
             self.state.opening_turn = None;
             if self.state.has_normal_turn_start_end {
                 self.state
-                    .dispatch(BattleEvent::NormalTurnStartEnd, Some(actor), None)?;
+                    .dispatch_turn(BattleEvent::NormalTurnStartEnd, axis)?;
             }
             let has_death_rattles = !self.state.death_rattles.is_empty();
             if has_death_rattles {
@@ -817,12 +809,11 @@ impl<'input> BattleSession<'input> {
             if !self.state.enemies_present() || !self.state.units[actor].alive() {
                 continue;
             }
-            self.state.recover_toughness(actor)?;
-            if self.state.units[actor].summon.is_some() {
-                self.state.act(actor, 0, false, None)?;
-                // Resume the same refill/insert/pending/TurnEnd path as a chosen action.
+            if let Some(i) = summon {
+                self.state.act_summon(i)?;
                 continue;
             }
+            self.state.recover_toughness(actor)?;
             self.decide_or_pause(DecisionPoint::NormalTurn, Some(actor), automatic)?;
         }
     }

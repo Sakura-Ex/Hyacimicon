@@ -40,7 +40,7 @@ impl State<'_> {
                         Target::SelfUnit => i == actor,
                         Target::AbilityTarget => Some(i) == self.bound_target,
                         Target::ContextTarget => Some(i) == context,
-                        Target::AllEnemies => u.regular_alive() && u.ally != self.units[actor].ally,
+                        Target::AllEnemies => u.alive() && u.ally != self.units[actor].ally,
                         _ => false,
                     };
                     selected && u.alive() && u.modifiers.instances.iter().any(|m| m.state.id == *id)

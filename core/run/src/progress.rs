@@ -106,10 +106,7 @@ impl<'a> DefeatProgressPlan<'a> {
         let mut defeated_ids = Vec::new();
         let mut defeated_weight = 0u64;
         let mut unresolved = false;
-        for unit in units
-            .iter()
-            .filter(|unit| !unit.ally && unit.summon_owner.is_none())
-        {
+        for unit in units.iter().filter(|unit| !unit.ally) {
             let Some(&weight) = self.weights.get(unit.id.as_str()) else {
                 return Err("battle observation contains an enemy outside the planned roster");
             };

@@ -51,7 +51,7 @@ flowchart TD
 - **行动轴排序**：所有存活单位按行动顺序排列的 [`AxisPosition`](../../../core/battle/src/decision.rs) 列表（包含单位 ID、剩余行动距离、实时速度与等待 AV）。
 - **单位快照**：已入场单位的状态，包含阵亡记录，以及生命、护盾、能量、韧性、动态变量、Modifier 和自然/附加弱点。
 
-存活且在场的召唤物进入行动轴。单位快照和最终结果通过 `summon_owner` 标识召唤物的主人 ID，召唤物离场后仍保留记录，`alive` 为 `false`，`hp` 保留离场时的数值。
+在 `Observation.axis` 中，传统召唤物的 `id` 标识行动条，`summon_owner` 指向 `Observation.units` 里的主人 ID。主人离场后，对应行动条退出调度。最终结果的 `BattleResult.summon_axes` 保留各条记录，包括 `owner`、`speed`、`remaining_distance`、`modifiers` 和在场标记 `present`。原先从 `UnitResult.summon_owner` 查找召唤物的调用方应改读这些字段。
 
 `legal` 中的 `Operation` 由单位索引和动作索引组成。
 

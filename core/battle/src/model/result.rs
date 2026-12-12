@@ -57,12 +57,6 @@ pub struct UnitResult {
     pub shield: f64,
     /// 当前能量。
     pub energy: f64,
-    /// Owner ID for a traditional summon. An absent summon remains in the snapshot.
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(skip_serializing_if = "Option::is_none")
-    )]
-    pub summon_owner: Option<String>,
     /// Whether the unit is alive and present for battle rules.
     pub alive: bool,
     /// 本场剩余即时复活次数。
@@ -76,6 +70,24 @@ pub struct UnitResult {
     /// 单位持久变量表或按单位关联的初始变量。
     pub dynamic_values: std::collections::BTreeMap<String, f64>,
     /// 当前活动属性状态。
+    pub modifiers: Vec<crate::modifiers::ModifierState>,
+}
+
+/// 传统召唤物的行动条快照。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
+pub struct SummonAxisResult {
+    /// 轴位 ID。
+    pub id: String,
+    /// 执行动作的角色 ID。
+    pub owner: String,
+    /// 当前速度。
+    pub speed: f64,
+    /// 距下次行动的剩余距离。
+    pub remaining_distance: f64,
+    /// 主人仍在场时为真。
+    pub present: bool,
+    /// 轴位自身的标记。
     pub modifiers: Vec<crate::modifiers::ModifierState>,
 }
 
@@ -95,6 +107,9 @@ pub struct QueueResult {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 单场执行结果，交给局面运营层完成整局结算。
 pub struct BattleResult {
+    /// 传统召唤物的独立行动条，保留已离场的记录。
+    #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "Vec::is_empty"))]
+    pub summon_axes: Vec<SummonAxisResult>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")

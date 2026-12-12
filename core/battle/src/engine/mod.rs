@@ -11,12 +11,16 @@ use rand_chacha::ChaCha8Rng;
 
 // 编译时排除回放及其参数构造，正式执行保留同一套规则分派。
 macro_rules! trace {
-    ($state:expr, $($argument:expr),* $(,)?) => {
+    ($state:expr, $kind:expr, $actor:expr, $target:expr, $($argument:expr),* $(,)?) => {
         #[cfg(feature = "diagnostics")]
-        $state.emit($($argument),*);
+        $state.emit($kind,$actor,$target.map(events::TraceActor::Unit),$($argument),*);
     };
 }
 
+mod axis;
+use axis::{Axis, AxisKind, SummonAxis};
+#[cfg(feature = "diagnostics")]
+use events::TraceActor::Axis as TraceAxis;
 mod currency_wars;
 use currency_wars::{Factors, HitKind};
 mod damage;
