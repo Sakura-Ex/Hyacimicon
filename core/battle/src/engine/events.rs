@@ -119,59 +119,65 @@ impl State<'_> {
         subject: Option<usize>,
         action: Option<&str>,
     ) -> Result<(), String> {
+        let entry = self.by_event[event as usize];
         let subject_id = subject.map(|i| self.units[i].spec.id);
         let recipient_event = event.is_recipient_reaction();
         let global = event.is_global();
-        #[cfg(feature = "diagnostics")]
-        let weakness_before: Vec<_> =
-            if !self.trace || self.input.mechanics.modifier_weaknesses.is_empty() {
-                Vec::new()
-            } else {
-                (0..self.units.len())
-                    .map(|i| self.weakness_state(i))
-                    .collect()
-            };
-        // Settle all expiry before callbacks. Future-wave units are absent here.
-        #[cfg(feature = "diagnostics")]
-        let mut expired = vec![];
-        for (owner, unit) in self.units.iter_mut().enumerate() {
-            if !unit.present() {
-                continue;
+        if entry.ticks_modifiers {
+            #[cfg(feature = "diagnostics")]
+            let weakness_before: Vec<_> =
+                if !self.trace || self.input.mechanics.modifier_weaknesses.is_empty() {
+                    Vec::new()
+                } else {
+                    (0..self.units.len())
+                        .map(|i| self.weakness_state(i))
+                        .collect()
+                };
+            // Settle all expiry before callbacks. Future-wave units are absent here.
+            #[cfg(feature = "diagnostics")]
+            let mut expired = vec![];
+            for (owner, unit) in self.units.iter_mut().enumerate() {
+                if !unit.present() {
+                    continue;
+                }
+                let owner_is_subject =
+                    if recipient_event || event == BattleEvent::NormalTurnStartEnd {
+                        subject == Some(owner)
+                    } else {
+                        subject_id == Some(unit.spec.id)
+                    };
+                unit.modifiers
+                    .tick(event, subject.zip(subject_id), owner_is_subject, |_id| {
+                        #[cfg(feature = "diagnostics")]
+                        if self.trace {
+                            expired.push((owner, _id.to_owned()));
+                        }
+                    });
             }
-            let owner_is_subject = if recipient_event || event == BattleEvent::NormalTurnStartEnd {
-                subject == Some(owner)
-            } else {
-                subject_id == Some(unit.spec.id)
-            };
-            unit.modifiers
-                .tick(event, subject.zip(subject_id), owner_is_subject, |_id| {
-                    #[cfg(feature = "diagnostics")]
-                    if self.trace {
-                        expired.push((owner, _id.to_owned()));
-                    }
-                });
-        }
-        #[cfg(feature = "diagnostics")]
-        for (_owner, _id) in expired {
-            trace!(
-                self,
-                "modifier_expired",
-                _owner,
-                Some(_owner),
-                Some(&_id),
-                None,
-                None,
-            );
-        }
-        #[cfg(feature = "diagnostics")]
-        for (owner, before) in weakness_before.into_iter().enumerate() {
-            self.record_weakness_change(owner, before, action);
+            #[cfg(feature = "diagnostics")]
+            for (_owner, _id) in expired {
+                trace!(
+                    self,
+                    "modifier_expired",
+                    _owner,
+                    Some(_owner),
+                    Some(&_id),
+                    None,
+                    None,
+                );
+            }
+            #[cfg(feature = "diagnostics")]
+            for (owner, before) in weakness_before.into_iter().enumerate() {
+                self.record_weakness_change(owner, before, action);
+            }
         }
         // Expire every applicable status before any listener can dispatch nested
         // events. Global events have no unit subject; absent future-wave owners
         // have not entered the battle and their lifetimes have not started.
-        for t in &mut self.hooks {
-            if t.clock.remaining == Some(0) || t.spec.expires_on != Some(event) {
+        let mut next = entry.expiry;
+        while let Some(t) = self.hooks.get_mut(next) {
+            next = t.next_expiry;
+            if t.clock.remaining == Some(0) {
                 continue;
             }
             if t.instance_clocks.is_some() {
@@ -189,10 +195,12 @@ impl State<'_> {
                 }
             }
         }
-        for index in 0..self.hooks.len() {
-            let t = &self.hooks[index];
+        // 游标保存在当前调用栈，嵌套事件可以独立遍历同一条链。
+        let mut next = entry.first;
+        while let Some(t) = self.hooks.get(next) {
+            let index = next;
+            next = t.next;
             if t.clock.remaining == Some(0)
-                || t.spec.event != event
                 || t.spec
                     .subject
                     .as_deref()

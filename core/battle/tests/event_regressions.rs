@@ -27,6 +27,40 @@ fn run(s: Scenario) -> BattleResult {
 }
 
 #[test]
+fn nested_hits_resume_in_declaration_order_after_expiry() {
+    let mut s = scenario(
+        vec![unit("a", 200.0), unit("b", 100.0), unit("c", 100.0)],
+        vec![vec![unit("enemy", 100.0)]],
+    );
+    s.max_actions = 1;
+    let hit = || damage(1.0, Target::AllEnemies);
+    let mut once = hook("b", BattleEvent::Hit, vec![hit()]);
+    once.uses = 1;
+    s.mechanics.triggers = vec![
+        hook("a", BattleEvent::BattleStart, vec![hit()]),
+        once,
+        hook("c", BattleEvent::TurnEnd, vec![]),
+        expiring(
+            hook("a", BattleEvent::Hit, vec![]),
+            BattleEvent::BattleStart,
+            1,
+        ),
+        hook("c", BattleEvent::Hit, vec![]),
+        hook("b", BattleEvent::BattleStart, vec![]),
+    ];
+    let result = run(s);
+    let order: Vec<_> = result
+        .events
+        .iter()
+        .take_while(|e| e.kind != "action")
+        .filter(|e| e.kind == "trigger")
+        .map(|e| e.actor.as_str())
+        .collect();
+    // 内层命中先触发 c，外层命中再触发 c，最后回到开战事件的 b。
+    assert_eq!(order, ["a", "b", "c", "c", "b"]);
+}
+
+#[test]
 fn own_death_listener_runs_but_dead_owner_ignores_nested_other_death() {
     let mut e = unit("e", 200.0);
     e.actions = vec![action("kill", vec![damage(1000.0, Target::EnemyLowestHp)])];

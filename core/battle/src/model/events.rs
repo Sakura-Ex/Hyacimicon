@@ -41,6 +41,9 @@ pub enum BattleEvent {
 }
 
 impl BattleEvent {
+    /// 事件按声明顺序连续编号，新增事件放在 CycleEnd 之前。
+    pub(crate) const COUNT: usize = Self::CycleEnd as usize + 1;
+
     pub(crate) fn is_recipient_reaction(self) -> bool {
         matches!(self, Self::AfterBeingAttacked | Self::DeathRattle)
     }

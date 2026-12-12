@@ -181,10 +181,20 @@ pub(super) enum Reaction {
     Received { recipient: usize, source: usize },
     DeathRattle { recipient: usize, source: usize },
 }
+/// 同一事件分别索引触发和到期，链尾使用监听器总数。
+#[derive(Clone, Copy)]
+pub(super) struct EventHooks {
+    pub(super) first: usize,
+    pub(super) expiry: usize,
+    pub(super) ticks_modifiers: bool,
+}
+
 /// 一条监听规则在本场的剩余次数与寿命。
 pub(super) struct Hook<'a> {
     /// 场景中的只读触发条件与效果。
     pub(super) spec: &'a Trigger,
+    pub(super) next: usize,
+    pub(super) next_expiry: usize,
     /// Shared clock for legacy listeners and initial clock for each recipient.
     pub(super) clock: HookClock,
     /// Instance-owned reactions have separate lifetimes and uses for each owner.
@@ -210,7 +220,60 @@ impl HookClock {
     }
 }
 
-impl Hook<'_> {
+impl<'a> Hook<'a> {
+    fn index(
+        mechanics: &'a Mechanics,
+    ) -> Result<(Vec<Self>, [EventHooks; BattleEvent::COUNT]), String> {
+        for (index, trigger) in mechanics.triggers.iter().enumerate() {
+            if trigger.expires_on.is_some() && trigger.duration == 0 {
+                return Err(format!(
+                    "mechanics.triggers[{index}].duration must be positive when expires_on is set (owner {:?})",
+                    trigger.owner
+                ));
+            }
+        }
+        let end = mechanics.triggers.len();
+        let mut by_event = [EventHooks {
+            first: end,
+            expiry: end,
+            ticks_modifiers: false,
+        }; BattleEvent::COUNT];
+        for (id, definition) in &mechanics.modifier_definitions {
+            let Some(life) = &definition.lifetime else {
+                continue;
+            };
+            by_event[life.event as usize].ticks_modifiers = true;
+            if life.ticks == 0 {
+                return Err(format!(
+                    "mechanics.modifier_definitions[{id:?}].lifetime.ticks must be positive"
+                ));
+            }
+        }
+        // 倒序插入链首，保证每条链按场景声明顺序执行。
+        let mut hooks = Vec::with_capacity(end);
+        for t in mechanics.triggers.iter().rev() {
+            let index = hooks.len();
+            let next = std::mem::replace(&mut by_event[t.event as usize].first, index);
+            let next_expiry = t.expires_on.map_or(end, |event| {
+                std::mem::replace(&mut by_event[event as usize].expiry, index)
+            });
+            hooks.push(Hook {
+                spec: t,
+                next,
+                next_expiry,
+                clock: HookClock {
+                    remaining: (t.uses != 0).then_some(t.uses),
+                    duration: t.duration,
+                },
+                instance_clocks: (t.event.is_recipient_reaction()
+                    || t.expires_on.is_some_and(BattleEvent::is_recipient_reaction))
+                .then(std::collections::BTreeMap::new),
+            });
+        }
+
+        Ok((hooks, by_event))
+    }
+
     pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
         match &mut self.instance_clocks {
             Some(clocks) => clocks.entry(owner).or_insert(self.clock),
@@ -242,6 +305,7 @@ pub(super) struct State<'a> {
     pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
     pub(super) hooks: Vec<Hook<'a>>,
+    pub(super) by_event: [EventHooks; BattleEvent::COUNT],
     /// 嵌套事件的当前深度。
     pub(super) event_depth: u32,
     /// 嵌套效果的当前深度。
@@ -363,25 +427,7 @@ impl<'a> State<'a> {
             return Err("ally_damage_percent must be empty or match allies".into());
         }
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
-        for (index, trigger) in s.mechanics.triggers.iter().enumerate() {
-            if trigger.expires_on.is_some() && trigger.duration == 0 {
-                return Err(format!(
-                    "mechanics.triggers[{index}].duration must be positive when expires_on is set (owner {:?})",
-                    trigger.owner
-                ));
-            }
-        }
-        for (id, definition) in &s.mechanics.modifier_definitions {
-            if definition
-                .lifetime
-                .as_ref()
-                .is_some_and(|life| life.ticks == 0)
-            {
-                return Err(format!(
-                    "mechanics.modifier_definitions[{id:?}].lifetime.ticks must be positive"
-                ));
-            }
-        }
+        let (hooks, by_event) = Hook::index(&s.mechanics)?;
         Self::validate_reporter_photos(s)?;
         Self::validate_toughness_recovery(s)?;
         let spawn_delays = &s.mechanics.enemy_spawn_delay_ratios;
@@ -421,17 +467,10 @@ impl<'a> State<'a> {
                 .take(initial_count)
                 .map(|u| CombatUnit::new(u, false, &s.mechanics)),
         );
-        let observes = |event| {
-            s.mechanics
-                .triggers
-                .iter()
-                .any(|trigger| trigger.event == event || trigger.expires_on == Some(event))
-                || s.mechanics.modifier_definitions.values().any(|definition| {
-                    definition
-                        .lifetime
-                        .as_ref()
-                        .is_some_and(|life| life.event == event)
-                })
+        let end = hooks.len();
+        let observes = |event: BattleEvent| {
+            let entry = by_event[event as usize];
+            entry.first != end || entry.expiry != end || entry.ticks_modifiers
         };
         Ok(Self {
             input,
@@ -443,21 +482,8 @@ impl<'a> State<'a> {
             death_rattles: Default::default(),
             turn: None,
             opening_turn: None,
-            hooks: s
-                .mechanics
-                .triggers
-                .iter()
-                .map(|t| Hook {
-                    spec: t,
-                    clock: HookClock {
-                        remaining: (t.uses != 0).then_some(t.uses),
-                        duration: t.duration,
-                    },
-                    instance_clocks: (t.event.is_recipient_reaction()
-                        || t.expires_on.is_some_and(BattleEvent::is_recipient_reaction))
-                    .then(std::collections::BTreeMap::new),
-                })
-                .collect(),
+            hooks,
+            by_event,
             event_depth: 0,
             opening_event_actor: None,
             starskiff: None,
