@@ -147,7 +147,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ### 幻月游戏·愿力
 
-按[愿力等级与奖励](../../game-data/match.md#愿力等级与奖励)和 2026-12-12 玩家批注，调用 `enable_wish` 绑定本局羁绊并提供二级至满级的十份矿内奖励。战斗结束按 3、5、7、9 档分别加 3、10、20、60 点，胜利且实际进度达到 100% 时翻倍。普通奖励战通过 `finish_reward_battle` 传入实际进度，原 `finish_reward_node` 对应打满领取。补给、茶歇和未激活时保留进度。跨级按顺序发矿，余量带入下一级，满级停止累计。调用 `wish_progress()` 查看等级和进度。
+按[愿力等级与奖励](../../game-data/match.md#愿力等级与奖励)和 2026-12-12 玩家批注，调用 `enable_wish` 绑定本局羁绊并提供二级至满级的十份矿内奖励。战斗结束按 3、5、7、9 档分别加 3、10、20、60 点，胜利且实际进度达到 100% 时翻倍。奖励战通过 `MatchSession::finish_battle` 传入胜负和实际进度，便捷接口 `finish_reward_battle` 默认胜利并接收实际进度，原 `finish_reward_node` 对应打满领取。补给、茶歇和未激活时保留进度。跨级按顺序发矿，余量带入下一级，满级停止累计。调用 `wish_progress()` 查看等级和进度。
 
 ### 按费用刷新商店
 

@@ -81,8 +81,7 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use crate::{route::*, *};
-    #[test]
-    fn wish_tracks_final_progress_and_keeps_remainders_when_inactive() {
+    fn wish_run(count: usize) -> RunState {
         let mut catalog = CharacterCatalog::new([
             vec![CharacterSpec { max_stars: 3 }; 9],
             vec![],
@@ -108,7 +107,7 @@ mod tests {
             current: 100,
             maximum: 100,
         });
-        for (i, character) in chars.into_iter().enumerate() {
+        for (i, character) in chars.into_iter().take(count).enumerate() {
             let unit = run.insert_unit(Unit {
                 character,
                 stars: 1,
@@ -119,6 +118,23 @@ mod tests {
             Box::<[CrystalReward]>::from([CrystalReward::Coins(i as u32 + 3)])
         });
         assert!(run.enable_wish(id, rewards));
+        run
+    }
+
+    #[test]
+    fn full_progress_reward_battle_requires_victory_for_double_wish() {
+        let mut game = session::MatchSession::new(wish_run(3), RouteProgress::default()).unwrap();
+        for (result, total) in [(NodeResult::Loss, 3), (NodeResult::Win, 9)] {
+            let battle = game.start_battle(|| 0).unwrap();
+            game.finish_battle(battle.id, result, 100.0, &mut vec![], |_| 0)
+                .unwrap();
+            assert_eq!(game.run().wish_progress().unwrap().points, total);
+        }
+    }
+
+    #[test]
+    fn wish_tracks_final_progress_and_keeps_remainders_when_inactive() {
+        let mut run = wish_run(9);
         let mut route = RouteProgress::default();
         route.complete_node(&mut run, |_| 0).unwrap();
         route.complete_node(&mut run, |_| 0).unwrap();

@@ -127,6 +127,7 @@ pub enum NodeOutcome {
         opening_coins: u32,
     },
     RewardBattle {
+        result: NodeResult,
         opening_coins: u32,
         progress_percent: f64,
     },
@@ -240,6 +241,7 @@ impl RouteProgress {
         self.settle_valid_stage(
             run,
             NodeOutcome::RewardBattle {
+                result,
                 opening_coins: self.battle_opening_coins,
                 progress_percent: progress,
             },
@@ -339,10 +341,12 @@ impl RouteProgress {
             NodeOutcome::Combat {
                 result,
                 progress_percent,
+            }
+            | NodeOutcome::RewardBattle {
+                result,
+                progress_percent,
+                ..
             } => run.settle_wish(result == NodeResult::Win && progress_percent == 100.0),
-            NodeOutcome::RewardBattle {
-                progress_percent, ..
-            } => run.settle_wish(progress_percent == 100.0),
             NodeOutcome::RewardClaimed { .. } => run.settle_wish(true),
             NodeOutcome::TeaBreakClaimed => {}
         }
@@ -389,6 +393,7 @@ impl RouteProgress {
         self.finish_with_drops(
             run,
             NodeOutcome::RewardBattle {
+                result: NodeResult::Win,
                 opening_coins,
                 progress_percent,
             },
