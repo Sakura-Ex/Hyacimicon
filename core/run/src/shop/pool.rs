@@ -66,6 +66,15 @@ impl CardPool {
         self.stock[id.index()].drawable() as u32
     }
 
+    /// 判断退回旧货架后能否预留两张，保留有符号库存以抵消超领份数。
+    pub(super) fn can_offer_pair(&self, id: CharacterId, shelf: &[Option<CharacterId>]) -> bool {
+        let mut stock = self.stock[id.index()];
+        if stock.remaining < 2 {
+            stock.remaining += shelf.iter().filter(|&&ch| ch == Some(id)).count() as i64;
+        }
+        stock.drawable() >= 2
+    }
+
     pub(super) fn owns(&self, id: CharacterId) -> bool {
         self.stock[id.index()].owned != 0
     }

@@ -210,3 +210,31 @@ fn missing_material_keeps_the_entire_transaction_unchanged() {
         assert_eq!(run.board.unit_at(Bench(1)), Some(four));
     }
 }
+
+#[test]
+fn seven_cost_aha_can_match_a_pair_but_has_no_projector_or_same_cost_pool() {
+    let mut run = ascended();
+    let aha = run.catalog().character_id(4, 0);
+    run.grant_reward_character(aha);
+    let copy = run.board.unit_at(Bench(0)).unwrap();
+    run.set_health(Health {
+        current: 20,
+        maximum: 25,
+    });
+    for id in [410, 445] {
+        offer(&mut run, id);
+        assert_eq!(
+            run.buy_aha_offer(|_| unreachable!()),
+            Err(PurchaseError::InsufficientCandidates)
+        );
+    }
+    assert_eq!(run.coins(), 30);
+    assert_eq!(run.health().current, 20);
+    place(&mut run, 5, 0, 1);
+    buy(&mut run, 445);
+    assert_eq!(run.board.unit_at(Bench(0)), Some(copy));
+    assert_eq!(run.projector_uses(ProjectorKind::Perfect), 1);
+    offer(&mut run, 404);
+    run.buy_aha_offer(|_| 0).unwrap();
+    assert_eq!(run.offers()[..2], [Some(aha); 2]);
+}

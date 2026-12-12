@@ -52,12 +52,12 @@ impl Miracle {
 }
 
 impl RunState {
-    /// 按图鉴形态 ID 结算。购买入口统一处理售价与货位。
+    /// 返回刷新后第五格新上架的阿哈商品。
     pub(super) fn apply_miracle(
         &mut self,
         miracle: Miracle,
         mut below: impl FnMut(usize) -> usize,
-    ) -> Result<(), PurchaseError> {
+    ) -> Result<Option<super::AhaProduct>, PurchaseError> {
         use Consumable::*;
         match miracle.id {
             // 来，财来、阿哈请客、翻飞之币
@@ -69,6 +69,13 @@ impl RunState {
             302 | 402 => self.shop.free_refreshes += 2,
             340 => self.shop.free_refreshes += 7,
             440 => self.shop.free_refreshes += 10,
+            // 同类相吸、同费易容、本心侧写
+            304 | 404 => {
+                self.refresh_matching_pair(below)?;
+                return Ok(self.shop.aha_offer);
+            }
+            310 | 410 => self.split_same_cost(below)?,
+            345 | 445 => self.exchange_projectors()?,
             // 商店变蓝！、商店变紫、商店镀金！
             303 | 403 => {
                 self.refresh_shop_at_cost(3, below);
@@ -148,7 +155,7 @@ impl RunState {
             466 => self.graduate_aha()?,
             _ => return Err(PurchaseError::UnsupportedMiracle),
         }
-        Ok(())
+        Ok(None)
     }
 }
 

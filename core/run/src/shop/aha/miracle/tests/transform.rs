@@ -5,6 +5,10 @@ use crate::{
 };
 
 fn game() -> RunState {
+    game_with_chance(0)
+}
+
+fn game_with_chance(chance: u8) -> RunState {
     let mut tiers = [2, 1, 1, 3, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]);
     tiers[2][0].max_stars = 4;
     tiers[3][1].max_stars = 1;
@@ -20,7 +24,9 @@ fn game() -> RunState {
         },
         CardPool::new(catalog.into()),
     );
-    assert!(run.enable_moon_lord(MoonLordRules::new(aha, elation, moon)));
+    let mut rules = MoonLordRules::new(aha, elation, moon);
+    rules.miracle_chance = chance;
+    assert!(run.enable_moon_lord(rules));
     assert!(run.set_shop_progress(10, 0));
     run.set_coins(10);
     let body = run.insert_unit(Unit {
@@ -213,4 +219,204 @@ fn replacing_the_aha_body_preserves_power_and_only_one_body_can_return() {
     assert_eq!(run.card_pool().unwrap().remaining(aha), 9);
     run.grant_reward_character(aha);
     assert_eq!(run.moon_lord_progress().unwrap().power, 3);
+}
+
+#[test]
+fn pair_reuses_old_reservations_and_keeps_the_new_fifth_slot() {
+    for (id, coins) in [(304, 9), (404, 10)] {
+        let mut run = game_with_chance(100);
+        reserve(&mut run, 4, 1); // 星级上限为一
+        let eligible = reserve(&mut run, 5, 2);
+        let ch = run.unit(eligible).character;
+        run.pool.as_mut().unwrap().reserve(ch, 4);
+        run.set_offer(2, Some(ch));
+        run.set_offer(3, Some(ch));
+        assert_eq!(run.card_pool().unwrap().remaining(ch), 0);
+        run.set_shop_locked(true);
+        let product = offer(&mut run, id);
+        assert_eq!(run.buy_aha_offer(|_| 0), Ok(product));
+        assert_eq!(run.coins(), coins);
+        assert!(!run.shop_locked());
+        assert_eq!(run.offers()[..2], [Some(ch); 2]);
+        assert_eq!(run.card_pool().unwrap().remaining(ch), 0);
+        assert!(
+            matches!(run.shop_offer(4),Some(ShopOffer::Aha(AhaProduct::Miracle(m))) if m.id()==301)
+        );
+        run.buy_aha_offer(|_| unreachable!()).unwrap();
+        assert_eq!(run.coins(), coins + 1);
+    }
+}
+
+#[test]
+fn pair_avoids_capped_heroes_and_does_not_overdraw() {
+    let mut run = game();
+    reserve(&mut run, 3, 3); // 支持四星，但已经拥有九张
+    let target = reserve(&mut run, 5, 2);
+    let ch = run.unit(target).character;
+    run.pool.as_mut().unwrap().reserve(ch, 5);
+    run.set_offer(2, Some(ch));
+    let old = run.offers().to_vec();
+    let product = offer(&mut run, 304);
+    run.set_shop_locked(true);
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::InsufficientCandidates)
+    );
+    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
+    assert_eq!(run.offers(), old);
+    assert_eq!(run.coins(), 10);
+    assert!(run.shop_locked());
+    assert_eq!(run.card_pool().unwrap().remaining(ch), 0);
+}
+
+#[test]
+fn pair_chooses_a_reserve_instance_and_leaves_free_rolls_alone() {
+    let mut run = game();
+    buy(&mut run, 302);
+    reserve(&mut run, 2, 1);
+    let chosen = reserve(&mut run, 3, 1);
+    let ch = run.unit(chosen).character;
+    offer(&mut run, 304);
+    let mut first = true;
+    run.buy_aha_offer(|n| {
+        if first {
+            first = false;
+            assert_eq!(n, 2);
+            1
+        } else {
+            0
+        }
+    })
+    .unwrap();
+    assert_eq!(&run.offers()[..2], &[Some(ch); 2]);
+    assert_eq!(run.free_shop_refreshes(), 2);
+    assert_eq!(run.coins(), 7);
+    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+}
+
+#[test]
+fn same_cost_returns_high_star_copies_and_rolls_three_independent_units() {
+    for (id, coins) in [(310, 5), (410, 6)] {
+        let mut run = game();
+        run.grant_reward_box(EquipmentBoxKind::Basic);
+        let box_slot = run.bench()[0];
+        let original = reserve(&mut run, 1, 3);
+        let old = run.unit(original).character;
+        let other = run.catalog().character_id(1, 1);
+        let later = reserve(&mut run, 5, 1);
+        let item = run.add_equipment(12);
+        assert!(run.equip_from_bag(item, original));
+        offer(&mut run, id);
+        let mut rolls = [0, 1, 1].into_iter();
+        run.buy_aha_offer(|n| {
+            assert_eq!(n, 2);
+            rolls.next().unwrap()
+        })
+        .unwrap();
+        assert_eq!(rolls.len(), 0);
+        assert_eq!(run.coins(), coins);
+        assert_eq!(run.bench()[0], box_slot);
+        assert_eq!(run.board.unit_at(Overflow(1)), Some(later));
+        assert!(!run.has_unit(original));
+        assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
+        assert_eq!(run.card_pool().unwrap().remaining(old), 29);
+        assert_eq!(run.card_pool().unwrap().remaining(other), 28);
+        assert_eq!(
+            run.units()
+                .filter(|(_, u)| u.character == other && u.stars == 1)
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn three_identical_results_merge_immediately() {
+    let mut run = game();
+    reserve(&mut run, 2, 1);
+    buy(&mut run, 310);
+    let survivor = run.board.unit_at(Bench(0)).unwrap();
+    assert_eq!(run.unit(survivor).stars, 2);
+    assert_eq!(
+        run.card_pool()
+            .unwrap()
+            .remaining(run.unit(survivor).character),
+        22
+    );
+    assert!(!run.has_overflow_occupants());
+}
+
+#[test]
+fn projectors_count_units_not_copies_and_leave_field_boxes_and_insurance_alone() {
+    for id in [345, 445] {
+        let mut run = game();
+        run.set_health(Health {
+            current: 25,
+            maximum: 30,
+        });
+        run.set_health_bonuses(true, true);
+        let body = run.field()[0];
+        run.grant_reward_box(EquipmentBoxKind::Basic);
+        let box_slot = run.bench()[0];
+        let units = [(1, 2), (2, 1), (3, 3), (4, 1), (5, 2)]
+            .map(|(cost, stars)| reserve(&mut run, cost, stars));
+        let chars = units.map(|unit| run.unit(unit).character);
+        let item = run.add_equipment(77);
+        assert!(run.equip_from_bag(item, units[0]));
+        buy(&mut run, id);
+        assert_eq!(run.coins(), 10);
+        assert_eq!((run.health().current, run.health().maximum), (1, 30));
+        assert!(run.insurance_available());
+        assert_eq!(run.projector_uses(ProjectorKind::Intern), 1);
+        assert_eq!(run.projector_uses(ProjectorKind::Employee), 2);
+        assert_eq!(run.projector_uses(ProjectorKind::Perfect), 2);
+        assert_eq!(run.field()[0], body);
+        assert_eq!(run.bench()[0], box_slot);
+        assert!(!run.has_overflow_occupants());
+        assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
+        let pool = run.card_pool().unwrap();
+        for ch in chars {
+            assert_eq!(pool.remaining(ch), pool.capacity(ch));
+        }
+    }
+}
+
+#[test]
+fn no_target_keeps_health_and_the_offer() {
+    let mut run = game();
+    run.set_health(Health {
+        current: 25,
+        maximum: 30,
+    });
+    run.grant_reward_box(EquipmentBoxKind::Basic);
+    for id in [304, 310, 345] {
+        let product = offer(&mut run, id);
+        assert_eq!(
+            run.buy_aha_offer(|_| unreachable!()),
+            Err(PurchaseError::InsufficientCandidates)
+        );
+        assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
+        assert_eq!(run.coins(), 10);
+        assert_eq!(run.health().current, 25);
+    }
+}
+
+#[test]
+fn unascended_aha_cannot_be_the_pair_target() {
+    let mut run = game();
+    run.swap_positions(Field(0), Bench(0)).unwrap();
+    let aha = run.catalog().character_id(4, 0);
+    for cost in [4, 5] {
+        assert_eq!(run.character_cost(aha), cost);
+        offer(&mut run, 304);
+        assert_eq!(
+            run.buy_aha_offer(|_| unreachable!()),
+            Err(PurchaseError::InsufficientCandidates)
+        );
+        if cost == 4 {
+            for _ in 0..4 {
+                run.grant_reward_character(aha);
+            }
+        }
+    }
 }

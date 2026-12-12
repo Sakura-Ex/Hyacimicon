@@ -130,7 +130,7 @@ fn reward_boxes_overflow_and_paid_card_includes_aha_box() {
 #[test]
 fn pending_effects_leave_coins_and_offer_intact() {
     let mut run = setup(0, 5);
-    let product = offer(&mut run, 304);
+    let product = offer(&mut run, 305);
     assert_eq!(
         run.buy_aha_offer(|_| unreachable!()),
         Err(PurchaseError::UnsupportedMiracle)

@@ -347,13 +347,25 @@ impl RunState {
     }
 
     /// 先退回所有未购买的货位，再从本局牌库发牌。
-    pub fn refresh_shop(&mut self, mut below: impl FnMut(usize) -> usize) {
+    pub fn refresh_shop(&mut self, below: impl FnMut(usize) -> usize) {
+        self.refresh_with_guaranteed([], below);
+    }
+
+    fn refresh_with_guaranteed<const N: usize>(
+        &mut self,
+        guaranteed: [CharacterId; N],
+        mut below: impl FnMut(usize) -> usize,
+    ) {
         let odds = *self.shop_cost_odds();
         let stars = self.aha_stars();
         let lord = self.traits.active_moon_lord();
         let pool = self.pool.as_mut().expect("refresh requires a card pool");
         self.shop.begin_refresh(pool);
-        for (index, offer) in self.shop.offers.iter_mut().enumerate() {
+        for (slot, character) in self.shop.offers.iter_mut().zip(guaranteed) {
+            pool.reserve(character, 1);
+            *slot = Some(character);
+        }
+        for (index, offer) in self.shop.offers.iter_mut().enumerate().skip(N) {
             if index == aha::AHA_SLOT {
                 self.shop.aha_offer =
                     AhaProduct::draw(lord, stars, &self.shop.aha_weights, &self.items, &mut below);

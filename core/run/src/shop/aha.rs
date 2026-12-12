@@ -173,8 +173,9 @@ impl RunState {
         if self.coins < price {
             return Err(PurchaseError::InsufficientCoins);
         }
+        let mut next_offer = None;
         match product {
-            AhaProduct::Miracle(miracle) => self.apply_miracle(miracle, below)?,
+            AhaProduct::Miracle(miracle) => next_offer = self.apply_miracle(miracle, below)?,
             AhaProduct::Basic(id) | AhaProduct::Advanced(id) => {
                 self.add_aha_equipment(id)
                     .ok_or(PurchaseError::EmptyOffer)?;
@@ -197,7 +198,7 @@ impl RunState {
             AhaProduct::PrivilegeCard => self.grant_consumable(Consumable::AhaPrivilegeCard),
         }
         self.coins -= price;
-        self.shop.aha_offer = None;
+        self.shop.aha_offer = next_offer;
         Ok(product)
     }
 }
