@@ -40,6 +40,12 @@ fn draw_offers(pool: &[u32], below: impl FnMut(usize) -> usize) -> Option<[u32; 
 }
 
 impl RunState {
+    pub(crate) fn grant_reward_box(&mut self, kind: EquipmentBoxKind) {
+        let pos = self.board.reward_position();
+        self.board
+            .put(pos, Some(BenchOccupant::Box(EquipmentBox::new(kind))));
+    }
+
     fn equipment_box_at(&self, pos: Position) -> Option<EquipmentBox> {
         let slot = match pos {
             Position::Bench(i) => self.bench().get(i),

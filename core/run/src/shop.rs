@@ -37,6 +37,7 @@ pub enum PurchaseError {
     EmptyOffer,
     InsufficientCoins,
     BenchFull,
+    UnsupportedMiracle,
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +48,7 @@ pub(crate) struct Shop {
     aha_offer: Option<AhaProduct>,
     aha_weights: [AhaShopWeights; 2],
     locked: bool,
+    free_refreshes: u32,
 }
 
 impl Shop {
@@ -55,6 +57,7 @@ impl Shop {
             level: 1,
             experience: 0,
             locked: false,
+            free_refreshes: 0,
             aha_offer: None,
             aha_weights: [AhaShopWeights::default(); 2],
             offers: vec![None; size].into(),
@@ -310,6 +313,10 @@ impl RunState {
         }
     }
 
+    pub fn free_shop_refreshes(&self) -> u32 {
+        self.shop.free_refreshes
+    }
+
     /// 以普通手动刷新价格重新发牌。局面需要关联牌库。
     pub fn buy_shop_refresh(
         &mut self,
@@ -318,18 +325,21 @@ impl RunState {
         self.buy_shop_refresh_at(SHOP_REFRESH_PRICE, below)
     }
 
-    /// 按本次成交价刷新，零表示免费。余额不足时不会消耗随机数。
+    /// 正价或折扣刷新优先用免费次数。外部已免单时保留次数。
     pub fn buy_shop_refresh_at(
         &mut self,
         price: u32,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(), PurchaseError> {
-        let balance = self
-            .coins
-            .checked_sub(price)
-            .ok_or(PurchaseError::InsufficientCoins)?;
+        if price > 0 && self.shop.free_refreshes > 0 {
+            self.shop.free_refreshes -= 1;
+        } else {
+            self.coins = self
+                .coins
+                .checked_sub(price)
+                .ok_or(PurchaseError::InsufficientCoins)?;
+        }
         self.refresh_shop(below);
-        self.coins = balance;
         Ok(())
     }
 

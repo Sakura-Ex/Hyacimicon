@@ -5,7 +5,7 @@ use crate::{
 };
 use Position::*;
 
-fn setup(members: usize, offers: usize) -> RunState {
+pub(super) fn setup(members: usize, offers: usize) -> RunState {
     let mut catalog = CharacterCatalog::new([
         vec![CharacterSpec { max_stars: 3 }; 6],
         vec![],
@@ -84,7 +84,10 @@ fn fifth_slot_replaces_one_draw_and_never_reserves_a_hidden_card() {
     assert_eq!(stock(&run), initial - 4);
     run.refresh_shop(|_| 0);
     assert_eq!(run.shop_offer(4), Some(ShopOffer::Character(ch)));
-    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::EmptyOffer));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::EmptyOffer)
+    );
     assert_eq!(stock(&run), initial - 5);
 }
 
@@ -105,16 +108,25 @@ fn tiers_and_lock_only_change_the_shelf_on_an_actual_refresh() {
     run.set_shop_locked(true);
     run.swap_positions(Field(5), Bench(0)).unwrap();
     run.auto_refresh_shop(|_| unreachable!());
-    assert_eq!(run.buy_aha_offer(), Ok(AhaProduct::Advanced(10)));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Ok(AhaProduct::Advanced(10))
+    );
     assert_eq!(run.coins(), 4);
     assert_eq!(run.aha_bag()[0].definition_id, 10);
     assert!(run.equipment().is_empty());
-    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::EmptyOffer));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::EmptyOffer)
+    );
     run.set_shop_locked(true);
     run.auto_refresh_shop(|_| unreachable!());
     assert_eq!(run.shop_offer(4), None);
     run.auto_refresh_shop(|_| 0);
-    assert_eq!(run.buy_aha_offer(), Ok(AhaProduct::Basic(1)));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Ok(AhaProduct::Basic(1))
+    );
     assert_eq!(run.coins(), 0);
     assert_eq!(run.aha_bag().len(), 2);
     run.set_position(Field(4), None).unwrap();
@@ -134,15 +146,24 @@ fn box_failure_keeps_product_and_balance_then_grants_only_aha_gear() {
     );
     run.refresh_shop(|_| 0);
     run.set_coins(5);
-    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::InsufficientCoins));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::InsufficientCoins)
+    );
     assert_eq!(run.coins(), 5);
     run.set_coins(7);
     let unit = run.buy_shop_offer(0).unwrap();
-    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::BenchFull));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::BenchFull)
+    );
     assert_eq!(run.coins(), 6);
     assert!(!run.has_overflow_occupants());
     run.sell_unit(unit);
-    assert_eq!(run.buy_aha_offer(), Ok(AhaProduct::BasicBox));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Ok(AhaProduct::BasicBox)
+    );
     assert_eq!(run.coins(), 1);
     assert_eq!(run.view_equipment_box(Bench(0), |_| 0), Some([1, 2, 3, 4]));
     assert!(run.open_aha_equipment_box(Bench(0), 2).is_some());
@@ -165,9 +186,15 @@ fn tools_and_explicit_slot_replacement_do_not_leave_stale_products() {
     run.set_offer(4, Some(run.catalog().character_id(1, 0)));
     assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
     run.refresh_shop(|_| 0);
-    assert_eq!(run.buy_aha_offer(), Ok(AhaProduct::RemovalWrench));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Ok(AhaProduct::RemovalWrench)
+    );
     run.refresh_shop(|n| n - 1);
-    assert_eq!(run.buy_aha_offer(), Ok(AhaProduct::Furnace));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Ok(AhaProduct::Furnace)
+    );
     assert_eq!(run.consumables()[0].kind, Consumable::AhaRemovalWrench);
     assert_eq!(run.consumables()[1].kind, Consumable::AhaFurnace);
     assert_eq!(run.coins(), 8);
@@ -201,9 +228,12 @@ fn direct_privilege_card_is_free_but_its_miracle_is_paid() {
     run.set_aha_shop_weights(Default::default(), Default::default());
     run.set_shop_locked(true);
     run.auto_refresh_shop(|_| unreachable!());
-    assert_eq!(run.buy_aha_offer(), Ok(product));
+    assert_eq!(run.buy_aha_offer(|_| unreachable!()), Ok(product));
     assert_eq!(run.coins(), 0);
-    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::EmptyOffer));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::EmptyOffer)
+    );
     assert_eq!(run.consumables().len(), 1);
     assert_eq!(run.consumables()[0].kind, Consumable::AhaPrivilegeCard);
     assert_eq!(run.shop_offer(4), None);

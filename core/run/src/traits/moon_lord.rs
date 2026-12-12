@@ -45,6 +45,11 @@ pub(super) struct MoonLord {
 }
 
 impl super::Traits {
+    /// 已上架的神迹在阿哈撤下后仍可购买。
+    pub(crate) fn moon_lord_rules(&self) -> &MoonLordRules {
+        &self.moon_lord.as_ref().unwrap().rules
+    }
+
     pub(crate) fn active_moon_lord(&self) -> Option<(&MoonLordRules, u8)> {
         let lord = self.moon_lord.as_ref()?;
         lord.progress

@@ -163,16 +163,18 @@ impl RunState {
             .map(ShopOffer::Character)
     }
 
-    /// 神迹成交后将上架形态交给调用方结算。
     /// 按货架上保留的商品成交，不重新抽取或判断当前羁绊。
-    pub fn buy_aha_offer(&mut self) -> Result<AhaProduct, PurchaseError> {
+    pub fn buy_aha_offer(
+        &mut self,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<AhaProduct, PurchaseError> {
         let product = self.shop.aha_offer.ok_or(PurchaseError::EmptyOffer)?;
-        let balance = self
-            .coins
-            .checked_sub(product.price())
-            .ok_or(PurchaseError::InsufficientCoins)?;
+        let price = product.price();
+        if self.coins < price {
+            return Err(PurchaseError::InsufficientCoins);
+        }
         match product {
-            AhaProduct::Miracle(_) => {}
+            AhaProduct::Miracle(miracle) => self.apply_miracle(miracle, below)?,
             AhaProduct::Basic(id) | AhaProduct::Advanced(id) => {
                 self.add_aha_equipment(id)
                     .ok_or(PurchaseError::EmptyOffer)?;
@@ -194,7 +196,7 @@ impl RunState {
             AhaProduct::Furnace => self.grant_consumable(Consumable::AhaFurnace),
             AhaProduct::PrivilegeCard => self.grant_consumable(Consumable::AhaPrivilegeCard),
         }
-        self.coins = balance;
+        self.coins -= price;
         self.shop.aha_offer = None;
         Ok(product)
     }

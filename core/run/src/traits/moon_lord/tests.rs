@@ -302,8 +302,14 @@ fn miracle_requires_fielded_aha_but_no_elation_tier() {
     );
     assert_eq!(run.card_pool().unwrap().remaining(one), before + 1);
     run.set_coins(0);
-    assert_eq!(run.buy_aha_offer(), Ok(AhaProduct::Miracle(m)));
-    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::EmptyOffer));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Ok(AhaProduct::Miracle(m))
+    );
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::EmptyOffer)
+    );
     run.swap_positions(Field(0), Bench(0)).unwrap();
     assert_eq!(run.bench()[0], Some(crate::BenchOccupant::Unit(body)));
     run.refresh_shop(|_| 0);
@@ -326,7 +332,10 @@ fn locked_miracle_keeps_its_price_until_the_next_draw() {
     assert_eq!(run.character_cost(rules.aha), 7);
     run.auto_refresh_shop(|_| panic!("locked"));
     run.set_coins(1);
-    assert_eq!(run.buy_aha_offer(), Err(PurchaseError::InsufficientCoins));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::InsufficientCoins)
+    );
     assert_eq!(run.coins(), 1);
     assert_eq!(miracle(&run), m);
     run.refresh_shop(|n| if n == 65 { 1 } else { 0 });
@@ -335,7 +344,10 @@ fn locked_miracle_keeps_its_price_until_the_next_draw() {
         (upgraded.id(), upgraded.price(), upgraded.ascended()),
         (402, 1, true)
     );
-    assert_eq!(run.buy_aha_offer(), Ok(AhaProduct::Miracle(upgraded)));
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Ok(AhaProduct::Miracle(upgraded))
+    );
     assert_eq!(run.coins(), 0);
     assert_eq!(run.shop_offer(4), None);
 }
@@ -363,4 +375,27 @@ fn miracle_chance_falls_back_to_the_fifth_character_on_a_miss() {
     assert_eq!(miracle(&run).id(), 301);
     run.refresh_shop(|n| if n == 100 { 20 } else { 0 });
     assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+}
+
+#[test]
+fn aha_rewards_gain_power_then_refund_and_moon_membership_can_ascend() {
+    let (mut run, rules) = setup_with_miracles(100);
+    field(&mut run, rules.aha, 0, 1);
+    for _ in 0..5 {
+        run.refresh_shop(|n| if n == 57 { 45 } else { 0 });
+        assert_eq!(miracle(&run).id(), 346);
+        run.buy_aha_offer(|_| unreachable!()).unwrap();
+    }
+    assert_eq!(run.character_cost(rules.aha), 5);
+    assert_eq!(run.coins(), 80);
+    for (slot, i) in (4..8).enumerate() {
+        let ch = run.catalog().character_id(1, i);
+        field(&mut run, ch, slot + 1, if i == 7 { 2 } else { 3 });
+    }
+    assert_eq!(run.moon_lord_progress().unwrap().moon_stars, 11);
+    run.refresh_shop(|n| if n == 57 { 34 } else { 0 });
+    run.buy_aha_offer(|_| unreachable!()).unwrap();
+    assert_eq!(run.extra_traits(rules.aha), &[rules.moon_game]);
+    assert_eq!(run.character_cost(rules.aha), 7);
+    assert_eq!(run.coins(), 68);
 }

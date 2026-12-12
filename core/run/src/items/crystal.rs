@@ -106,11 +106,7 @@ impl RunState {
                     GrantedCrystalReward::Equipment(definition)
                 }
                 CrystalReward::Box(kind) => {
-                    let pos = self.board.reward_position();
-                    self.board.put(
-                        pos,
-                        Some(crate::BenchOccupant::Box(crate::EquipmentBox::new(kind))),
-                    );
+                    self.grant_reward_box(kind);
                     GrantedCrystalReward::Box(kind)
                 }
                 CrystalReward::Item(item) => {

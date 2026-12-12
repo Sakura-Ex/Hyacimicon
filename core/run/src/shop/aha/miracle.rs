@@ -1,3 +1,5 @@
+use crate::{Consumable, EquipmentBoxKind, PurchaseError, RunState};
+
 // 4.7 S2，shops-regular，快照 270e1d4。按阶段 ID 递增排列，升格档跳过 412。
 const NORMAL: [u8; 57] = [
     0, 2, 0, 1, 2, 3, 1, 4, 5, 5, 7, 0, 1, 3, 1, 3, 7, 1, 0, 1, 0, 2, 2, 5, 1, 1, 4, 0, 3, 0, 0, 0,
@@ -45,3 +47,76 @@ impl Miracle {
         }
     }
 }
+
+impl RunState {
+    /// 按图鉴形态 ID 结算。购买入口统一处理售价与货位。
+    pub(super) fn apply_miracle(
+        &mut self,
+        miracle: Miracle,
+        mut below: impl FnMut(usize) -> usize,
+    ) -> Result<(), PurchaseError> {
+        use Consumable::*;
+        match miracle.id {
+            // 来，财来、阿哈请客、翻飞之币
+            301 => self.coins += 1,
+            401 => self.coins += 3,
+            458 => self.coins += 6,
+            325 | 425 => self.coins += 1 + u32::from(miracle.ascended()) + 4 * below(2) as u32,
+            // 免费视窗、幸运连环
+            302 | 402 => self.shop.free_refreshes += 2,
+            340 => self.shop.free_refreshes += 7,
+            440 => self.shop.free_refreshes += 10,
+            // 浅浅小憩、深度睡眠
+            332 | 432 => {
+                let heal = if miracle.ascended() { 4 } else { 2 };
+                self.health.current = (self.health.current + heal).min(self.health.maximum);
+            }
+            333 | 433 => {
+                self.health.maximum += 15;
+                self.health.current += 15;
+            }
+            // 教练热身？！、阿哈亮相
+            335 | 435 => {
+                let rules = self.traits.moon_lord_rules();
+                self.add_extra_trait(rules.aha, rules.moon_game);
+            }
+            346 | 446 => self.grant_reward_character(self.traits.moon_lord_rules().aha),
+            // 肖像速写、完美光影、敲敲打打、火与钢、欢愉武备
+            306 | 406 => self.grant_consumable(EmployeeProjector),
+            339 | 439 => self.grant_consumable(PerfectProjector),
+            312 => self.grant_consumable(Furnace),
+            318 | 418 => {
+                self.grant_consumable(Furnace);
+                self.grant_consumable(RemovalWrench);
+            }
+            317 | 417 => {
+                self.grant_reward_box(EquipmentBoxKind::Basic);
+                self.grant_reward_box(EquipmentBoxKind::AhaBasic);
+            }
+            // 阿哈，拆拆捡捡！、阿哈，敲敲打打！、阿哈，点点关注！
+            350 | 450 => {
+                self.grant_consumable(AhaRemovalWrench);
+                if miracle.ascended() {
+                    self.grant_consumable(AhaFurnace);
+                }
+            }
+            351 | 451 => {
+                self.grant_consumable(AhaFurnace);
+                if miracle.ascended() {
+                    self.grant_consumable(Furnace);
+                }
+            }
+            352 | 452 => {
+                self.grant_consumable(AhaPrivilegeCard);
+                if miracle.ascended() {
+                    self.grant_reward_box(EquipmentBoxKind::AhaBasic);
+                }
+            }
+            _ => return Err(PurchaseError::UnsupportedMiracle),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
