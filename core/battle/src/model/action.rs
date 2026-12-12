@@ -40,6 +40,19 @@ pub enum Target {
     SelfUnit,
 }
 
+/// 指定目标角色需要调整的行动条。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum AxisScope {
+    /// 角色本体。
+    Primary,
+    /// 该角色的全部传统召唤物。
+    Summons,
+    /// 本体和全部传统召唤物。
+    All,
+}
+
 /// Select regular living opponents for a scoped effect sequence.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -273,6 +286,15 @@ pub enum Effect {
     RequestDeathRattle {
         /// ID of the deceased unit's free follow-up.
         action: String,
+    },
+    /// 按角色选择一组行动条，立即调整剩余距离。
+    AdvanceAxes {
+        /// 标准距离的比例，负数表示延后。
+        fraction: f64,
+        /// 选择行动条所属角色。
+        target: Target,
+        /// 调整范围。
+        scope: AxisScope,
     },
     /// 立即调整当前剩余行动距离。
     Advance {

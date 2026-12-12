@@ -151,6 +151,54 @@ fn two_summons_shift_independently_and_leave_the_owner_shield_clock_alone() {
 }
 
 #[test]
+fn ally_advance_selects_the_owner_and_only_its_own_summons() {
+    for (scope, owner_moves, summons_move) in [
+        (AxisScope::Primary, true, false),
+        (AxisScope::Summons, false, true),
+        (AxisScope::All, true, true),
+    ] {
+        let mut input = opening_summon();
+        input.max_av = 51.0;
+        input.allies[0].initial_hp = 500.0;
+        let mut support = unit("support", 200.0);
+        support.actions = vec![action(
+            "pull",
+            vec![Effect::AdvanceAxes {
+                fraction: 1.0,
+                target: Target::AllyLowestHp,
+                scope,
+            }],
+        )];
+        input.allies.push(support);
+        let mut second = input.mechanics.traditional_summons[0].clone();
+        second.id = "second".into();
+        let mut other = second.clone();
+        other.id = "other".into();
+        other.owner = "support".into();
+        input.mechanics.traditional_summons.extend([second, other]);
+        let result = simulate(&input, 42).unwrap();
+        close(
+            state(&result, "owner").remaining_distance,
+            if owner_moves { 9900.0 } else { 4900.0 },
+        );
+        for bar in &result.summon_axes {
+            close(
+                bar.remaining_distance,
+                if summons_move && bar.owner == "owner" {
+                    9920.0
+                } else {
+                    5920.0
+                },
+            );
+        }
+        close(
+            state(&result, "enemy").hp,
+            if summons_move { 920.0 } else { 1000.0 },
+        );
+    }
+}
+
+#[test]
 fn opening_summon_runs_at_125_without_a_policy_choice() {
     let input = opening_summon();
     let mut session = BattleSession::new(&input, 42).unwrap();

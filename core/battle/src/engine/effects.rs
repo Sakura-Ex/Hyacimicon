@@ -2,6 +2,35 @@
 use super::*;
 
 impl<'a> State<'a> {
+    fn shift_axis(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+        axis: usize,
+        fraction: f64,
+        next: bool,
+        _summon: Option<usize>,
+    ) -> Result<(), String> {
+        if next {
+            self.axes[axis].next_shift += DISTANCE * fraction;
+        } else if self.turn != Some(axis) {
+            let bar = &self.axes[axis];
+            let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
+            self.check_enemy_spawn_axis(bar.owner, distance, bar.speed)?;
+            self.axes[axis].remaining = distance;
+        }
+        #[cfg(feature = "diagnostics")]
+        self.emit(
+            "advance",
+            self.trace_actor(_actor, _summon),
+            Some(TraceAxis(axis)),
+            Some(_action),
+            Some(self.axes[axis].remaining),
+            None,
+        );
+        Ok(())
+    }
+
     fn self_summon(&self, target: Target) -> Option<usize> {
         self.summon_axis.filter(|_| target == Target::SelfUnit)
     }
@@ -546,23 +575,35 @@ impl<'a> State<'a> {
                     let Some(axis) = self.effect_axis(recipient, target) else {
                         continue;
                     };
-                    if matches!(effect, Effect::AdvanceNext { .. }) {
-                        self.axes[axis].next_shift += DISTANCE * fraction;
-                    } else if self.turn != Some(axis) {
-                        let unit = &self.axes[axis];
-                        let distance = (unit.remaining - DISTANCE * fraction).max(0.0);
-                        self.check_enemy_spawn_axis(recipient, distance, unit.speed)?;
-                        self.axes[axis].remaining = distance;
+                    self.shift_axis(
+                        actor,
+                        action,
+                        axis,
+                        fraction,
+                        matches!(effect, Effect::AdvanceNext { .. }),
+                        self.self_summon(target),
+                    )?;
+                }
+            }
+            Effect::AdvanceAxes {
+                fraction,
+                target,
+                scope,
+            } => {
+                for recipient in self.targets(actor, action, target)? {
+                    if scope != AxisScope::Summons {
+                        if let Some(axis) = self.units[recipient].axis {
+                            self.shift_axis(actor, action, axis, fraction, false, None)?;
+                        }
                     }
-                    #[cfg(feature = "diagnostics")]
-                    self.emit(
-                        "advance",
-                        self.trace_actor(actor, self.self_summon(target)),
-                        Some(TraceAxis(axis)),
-                        Some(action),
-                        Some(self.axes[axis].remaining),
-                        None,
-                    );
+                    if scope != AxisScope::Primary {
+                        for i in 0..self.summons.len() {
+                            let axis = self.summons[i].axis;
+                            if self.axes[axis].owner == recipient {
+                                self.shift_axis(actor, action, axis, fraction, false, None)?;
+                            }
+                        }
+                    }
                 }
             }
             Effect::Speed { value, target } => {
