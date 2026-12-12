@@ -382,6 +382,18 @@ impl RouteProgress {
         )
     }
 
+    /// 领取一次茶歇奖励。拒绝时保留调用方的掉落列表。
+    pub fn claim_tea_break(
+        &mut self,
+        run: &mut RunState,
+        drops: &mut Vec<crate::CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        self.require_stage(RouteStage::NodeEntered)
+            .map_err(FinishNodeError::WrongStage)?;
+        self.settle_valid_stage(run, NodeOutcome::TeaBreakClaimed, drops, below)
+    }
+
     pub fn finish_reward_battle(
         &mut self,
         run: &mut RunState,
@@ -1052,6 +1064,69 @@ mod settlement_tests {
         assert_eq!(ROUTE[9].hp_loss(50.0), 18);
         assert_eq!(ROUTE[15].hp_loss(50.0), 23);
         assert_eq!(ROUTE[16].hp_loss(50.0), 25);
+    }
+
+    #[test]
+    fn tea_break_drops_are_granted_once_in_order_before_advancing() {
+        use crate::{
+            CrystalDrop,
+            CrystalQuality::{Blue, Gold},
+            session::MatchSession,
+        };
+        let mut run = crate::tests::state();
+        crate::tests::place_front(&mut run);
+        run.set_health(crate::Health {
+            current: 80,
+            maximum: 100,
+        });
+        let mut drops = vec![
+            CrystalDrop {
+                quality: Blue,
+                contents: Box::default(),
+            },
+            CrystalDrop {
+                quality: Gold,
+                contents: Box::default(),
+            },
+        ];
+        let mut route = RouteProgress::default();
+        assert_eq!(
+            route.claim_tea_break(&mut run, &mut drops, |_| unreachable!()),
+            Err(FinishNodeError::InvalidOutcome)
+        );
+        assert_eq!(drops.len(), 2);
+        route.index = 7;
+        let mut game = MatchSession::new(run, route).unwrap();
+        let (paid, _) = game.claim_tea_break(&mut drops, |_| 0).unwrap();
+        assert_eq!(paid.shop_xp, 0);
+        assert_eq!(game.route().current().id, "1-9");
+        assert_eq!(
+            game.run()
+                .pending_crystals()
+                .map(|(_, q)| q)
+                .collect::<Vec<_>>(),
+            [Blue, Gold]
+        );
+        assert!(drops.is_empty());
+        drops.push(CrystalDrop {
+            quality: Blue,
+            contents: Box::default(),
+        });
+        game.start_battle(|| 17).unwrap();
+        assert!(matches!(
+            game.claim_tea_break(&mut drops, |_| unreachable!()),
+            Err(FinishNodeError::WrongStage(_))
+        ));
+        let mut later = game.route().clone();
+        later.index = ROUTE.iter().position(|node| node.id == "2-6").unwrap();
+        later.stage = RouteStage::NodeEntered;
+        let mut later = MatchSession::new(game.run().clone(), later).unwrap();
+        assert_eq!(
+            later.claim_tea_break(&mut drops, |_| unreachable!()),
+            Err(FinishNodeError::InvalidOutcome)
+        );
+        assert_eq!(drops.len(), 1);
+        assert_eq!(later.run().pending_crystals().len(), 2);
     }
 
     #[test]

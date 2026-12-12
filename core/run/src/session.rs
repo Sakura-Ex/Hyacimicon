@@ -58,6 +58,15 @@ impl MatchSession {
         }
     }
 
+    /// 备战时用茶歇替代本关奖励战。
+    pub fn claim_tea_break(
+        &mut self,
+        drops: &mut Vec<CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        self.route.claim_tea_break(&mut self.run, drops, below)
+    }
+
     pub fn complete_investment(
         &mut self,
         below: impl FnMut(usize) -> usize,
