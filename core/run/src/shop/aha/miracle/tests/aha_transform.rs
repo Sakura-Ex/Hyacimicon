@@ -166,6 +166,7 @@ fn graduation_from_a_real_offer_overflows_and_accounts_for_nine_copies() {
     run.grant_reward_box(EquipmentBoxKind::Basic);
     run.grant_reward_box(EquipmentBoxKind::Basic);
     assert!(run.set_shop_progress(10, 0));
+    run.settle_shop_effects(crate::CompletedNode::Battle(crate::NodeResult::Win));
     run.refresh_shop(|n| n - 1);
     assert_eq!(run.offers()[..4], [Some(aha); 4]);
     assert_eq!(run.card_pool().unwrap().remaining(aha), 5);

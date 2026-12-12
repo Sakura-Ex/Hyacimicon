@@ -10,6 +10,11 @@ pub struct ShopEffects {
 }
 
 impl RunState {
+    /// 阿哈已随队战斗且本节点尚未购买神迹，可以在刷新时抽取。
+    pub fn miracle_ready(&self) -> bool {
+        self.shop.miracle_ready
+    }
+
     pub fn shop_effects(&self) -> ShopEffects {
         self.shop.effects
     }
@@ -27,6 +32,7 @@ impl RunState {
         if node == CompletedNode::TeaBreak {
             return;
         }
+        self.shop.miracle_ready = self.moon_lord_progress().is_some_and(|lord| lord.active);
         self.shop.last_lineup.clear();
         for i in 0..self.field().len() {
             if let Some(id) = self.field()[i] {
@@ -39,23 +45,23 @@ impl RunState {
     pub(super) fn apply_five_cost_purchase(
         &mut self,
         character: CharacterId,
-        mut survivor: UnitId,
+        survivor: UnitId,
         count: u32,
     ) -> UnitId {
         let effects = &mut self.shop.effects;
-        let refunds = effects.cashback_purchases.min(count);
-        effects.cashback_purchases -= refunds;
-        self.coins += 2 * refunds;
-        let gifts = effects.bonus_purchases.min(count);
-        effects.bonus_purchases -= gifts;
-        for _ in 0..gifts {
+        if effects.cashback_purchases > 0 {
+            let refunds = effects.cashback_purchases.min(count);
+            effects.cashback_purchases -= refunds;
+            self.coins += 2 * refunds;
+        } else if effects.bonus_purchases > 0 {
+            effects.bonus_purchases = 0;
             let granted = self.grant_reward_unit(Unit {
                 character,
                 stars: 1,
             });
             // 赠送的一星可能触发连续合成，成交返回的实例必须仍然存活。
             if !self.has_unit(survivor) {
-                survivor = granted;
+                return granted;
             }
         }
         survivor

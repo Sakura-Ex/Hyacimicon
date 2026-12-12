@@ -222,9 +222,10 @@ fn replacing_the_aha_body_preserves_power_and_only_one_body_can_return() {
 }
 
 #[test]
-fn pair_reuses_old_reservations_and_keeps_the_new_fifth_slot() {
+fn pair_reuses_old_reservations_without_drawing_a_second_miracle() {
     for (id, coins) in [(304, 9), (404, 10)] {
         let mut run = game_with_chance(100);
+        run.settle_shop_effects(crate::CompletedNode::Battle(crate::NodeResult::Win));
         reserve(&mut run, 4, 1); // 星级上限为一
         let eligible = reserve(&mut run, 5, 2);
         let ch = run.unit(eligible).character;
@@ -239,11 +240,8 @@ fn pair_reuses_old_reservations_and_keeps_the_new_fifth_slot() {
         assert!(!run.shop_locked());
         assert_eq!(run.offers()[..2], [Some(ch); 2]);
         assert_eq!(run.card_pool().unwrap().remaining(ch), 0);
-        assert!(
-            matches!(run.shop_offer(4),Some(ShopOffer::Aha(AhaProduct::Miracle(m))) if m.id()==301)
-        );
-        run.buy_aha_offer(|_| unreachable!()).unwrap();
-        assert_eq!(run.coins(), coins + 1);
+        assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+        assert!(!run.miracle_ready());
     }
 }
 

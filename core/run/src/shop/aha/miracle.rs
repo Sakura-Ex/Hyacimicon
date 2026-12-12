@@ -67,8 +67,8 @@ impl RunState {
             325 | 425 => self.coins += 1 + u32::from(miracle.ascended()) + 4 * below(2) as u32,
             // 下个窗口见、阿哈返现、对影成双
             305 | 405 => self.shop.effects.lineup_refreshes += 2,
-            459 => self.shop.effects.cashback_purchases += 2,
-            462 => self.shop.effects.bonus_purchases += 1,
+            459 => self.shop.effects.cashback_purchases = 2,
+            462 => self.shop.effects.bonus_purchases = 1,
             // 免费视窗、幸运连环
             302 | 402 => self.shop.free_refreshes += 2,
             340 => self.shop.free_refreshes += 7,

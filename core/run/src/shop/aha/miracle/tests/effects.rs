@@ -5,77 +5,73 @@ use super::{
 use crate::{CompletedNode, NodeResult, Position::*, ShopEffects};
 
 #[test]
-fn successful_five_cost_purchases_trigger_both_effects_and_return_the_survivor() {
+fn bonus_purchase_returns_the_survivor() {
     let mut run = ascended();
     let five = run.catalog().character_id(5, 0);
     let first = place(&mut run, 5, 0, 1);
-    buy(&mut run, 459);
     buy(&mut run, 462);
     run.set_offer(0, Some(five));
     run.set_coins(4);
     assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::InsufficientCoins));
-    assert_eq!(run.shop_effects().cashback_purchases, 2);
     assert_eq!(run.shop_effects().bonus_purchases, 1);
     run.set_coins(10);
-    let kept = run.buy_shop_offer(0).unwrap();
-    assert_eq!(kept, first);
-    assert_eq!(run.unit(kept).stars, 2);
-    assert_eq!(run.coins(), 7);
-    assert_eq!(run.shop_effects().cashback_purchases, 1);
-    assert_eq!(run.shop_effects().bonus_purchases, 0);
+    assert_eq!(run.buy_shop_offer(0), Ok(first));
+    assert_eq!(run.unit(first).stars, 2);
+    assert_eq!(run.coins(), 5);
     assert_eq!(run.card_pool().unwrap().remaining(five), 6);
     assert!(!run.has_overflow_occupants());
-    run.set_offer(1, Some(five));
-    run.buy_shop_offer(1).unwrap();
-    assert_eq!(run.coins(), 4);
     assert_eq!(run.shop_effects(), ShopEffects::default());
 }
 
 #[test]
 fn full_bench_counts_each_paid_copy_and_gifts_can_overflow() {
-    let mut run = ascended();
-    let first = place(&mut run, 5, 0, 1);
-    let five = run.unit(first).character;
-    run.grant_reward_box(EquipmentBoxKind::Basic);
-    buy(&mut run, 459);
-    buy(&mut run, 462);
-    run.set_offer(0, Some(five));
-    assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::BenchFull));
-    run.set_offer(1, Some(five));
-    run.set_coins(9);
-    assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::InsufficientCoins));
-    assert_eq!(run.shop_effects().cashback_purchases, 2);
-    run.set_coins(10);
-    assert_eq!(run.buy_shop_offer(0), Ok(first));
-    assert_eq!(run.unit(first).stars, 2);
-    assert_eq!(run.coins(), 4);
-    let bonus = run.board.unit_at(Overflow(0)).unwrap();
-    assert_eq!(run.unit(bonus).character, five);
-    assert_eq!(run.unit(bonus).stars, 1);
-    assert_eq!(run.card_pool().unwrap().remaining(five), 5);
-    assert_eq!(run.shop_effects(), ShopEffects::default());
+    for id in [459, 462] {
+        let mut run = ascended();
+        let first = place(&mut run, 5, 0, 1);
+        let five = run.unit(first).character;
+        run.grant_reward_box(EquipmentBoxKind::Basic);
+        buy(&mut run, id);
+        let before = run.shop_effects();
+        run.set_offer(0, Some(five));
+        assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::BenchFull));
+        run.set_offer(1, Some(five));
+        run.set_coins(9);
+        assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::InsufficientCoins));
+        assert_eq!(run.shop_effects(), before);
+        run.set_coins(10);
+        assert_eq!(run.buy_shop_offer(0), Ok(first));
+        assert_eq!(run.unit(first).stars, 2);
+        if id == 459 {
+            assert_eq!(run.coins(), 4);
+            assert!(!run.has_overflow_occupants());
+        } else {
+            assert_eq!(run.coins(), 0);
+            let bonus = run.board.unit_at(Overflow(0)).unwrap();
+            assert_eq!(run.unit(bonus).character, five);
+            assert_eq!(run.unit(bonus).stars, 1);
+            assert_eq!(run.card_pool().unwrap().remaining(five), 5);
+        }
+        assert_eq!(run.shop_effects(), ShopEffects::default());
+    }
 }
 
 #[test]
-fn node_effects_stack_ignore_other_costs_and_expire_at_settlement() {
-    let mut run = ascended();
-    for _ in 0..2 {
-        buy(&mut run, 459);
-        buy(&mut run, 462);
+fn node_effects_ignore_other_costs_and_expire_at_settlement() {
+    for id in [459, 462] {
+        let mut run = ascended();
+        buy(&mut run, id);
+        let before = run.shop_effects();
+        let aha = run.catalog().character_id(4, 0);
+        let four = run.catalog().character_id(4, 1);
+        for ch in [aha, four] {
+            run.set_offer(0, Some(ch));
+            run.buy_shop_offer(0).unwrap();
+        }
+        run.settle_node(CompletedNode::Supply, 0);
+        assert_eq!(run.shop_effects(), before);
+        run.settle_node(CompletedNode::Battle(NodeResult::Loss), 0);
+        assert_eq!(run.shop_effects(), ShopEffects::default());
     }
-    let aha = run.catalog().character_id(4, 0);
-    let four = run.catalog().character_id(4, 1);
-    for ch in [aha, four] {
-        run.set_offer(0, Some(ch));
-        run.buy_shop_offer(0).unwrap();
-    }
-    assert_eq!(run.coins(), 11);
-    assert_eq!(run.shop_effects().cashback_purchases, 4);
-    assert_eq!(run.shop_effects().bonus_purchases, 2);
-    run.settle_node(CompletedNode::Supply, 0);
-    assert_eq!(run.shop_effects().bonus_purchases, 2);
-    run.settle_node(CompletedNode::Battle(NodeResult::Loss), 0);
-    assert_eq!(run.shop_effects(), ShopEffects::default());
 }
 
 #[test]
@@ -111,6 +107,7 @@ fn lineup_remembers_sold_units_and_protects_both_guarantees_on_entry() {
 #[test]
 fn lineup_refreshes_wait_for_an_available_character_and_coexist_with_matching_pair() {
     let mut run = ascended();
+    assert!(run.set_shop_progress(10, 0));
     buy(&mut run, 305);
     assert_eq!(run.coins(), 28);
     run.refresh_shop(|_| 0);
@@ -122,11 +119,12 @@ fn lineup_refreshes_wait_for_an_available_character_and_coexist_with_matching_pa
     offer(&mut run, 403);
     run.buy_aha_offer(|_| 0).unwrap();
     assert_eq!(run.shop_effects().lineup_refreshes, 2);
+    run.settle_shop_effects(CompletedNode::Battle(NodeResult::Win));
     offer(&mut run, 404);
     run.buy_aha_offer(|_| 0).unwrap();
     assert_eq!(run.offers()[..3], [Some(target), Some(target), Some(aha)]);
     assert_eq!(run.shop_effects().lineup_refreshes, 1);
-    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Aha(_))));
+    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
     run.refresh_shop(|_| 0);
     assert_eq!(run.shop_effects().lineup_refreshes, 0);
 }
@@ -140,9 +138,9 @@ fn reward_settlement_expires_purchase_effects_before_next_node_refresh() {
     run.swap_positions(Bench(0), Field(1)).unwrap();
     let ch = run.unit(unit).character;
     let aha = run.unit(run.field()[0].unwrap()).character;
-    buy(&mut run, 459);
-    buy(&mut run, 462);
     buy(&mut run, 405);
+    run.settle_shop_effects(CompletedNode::Battle(NodeResult::Win));
+    buy(&mut run, 459);
     let before = run.shop_effects();
     assert!(
         route
@@ -156,7 +154,7 @@ fn reward_settlement_expires_purchase_effects_before_next_node_refresh() {
             .is_err()
     );
     assert_eq!(run.shop_effects(), before);
-    assert!(run.last_battle_lineup().is_empty());
+    assert_eq!(run.last_battle_lineup(), &[aha, ch]);
     route
         .finish_reward_node(&mut run, 0, &mut vec![], |_| 0)
         .unwrap();

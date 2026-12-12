@@ -56,6 +56,8 @@ impl RunState {
             .then_some(ch)
         });
         let ch = pick(candidates, &mut below).ok_or(PurchaseError::InsufficientCandidates)?;
+        // 本次购买已经成功，先关闭神迹再重发第五格。
+        self.shop.miracle_ready = false;
         self.refresh_with_guaranteed([ch; 2], below);
         Ok(())
     }

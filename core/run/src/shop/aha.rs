@@ -43,12 +43,13 @@ impl AhaProduct {
 
     pub(super) fn draw(
         lord: Option<(&crate::MoonLordRules, u8)>,
+        miracle_ready: bool,
         stars: usize,
         weights: &[AhaShopWeights; 2],
         items: &crate::items::Items,
         below: &mut impl FnMut(usize) -> usize,
     ) -> Option<Self> {
-        if let Some((rules, cost)) = lord {
+        if miracle_ready && let Some((rules, cost)) = lord {
             let chance = usize::from(rules.miracle_chance);
             if chance == 100 || (chance > 0 && below(100) < chance) {
                 return Some(Self::Miracle(Miracle::draw(cost == 7, below)));
@@ -180,7 +181,10 @@ impl RunState {
         }
         let mut next_offer = None;
         match product {
-            AhaProduct::Miracle(miracle) => next_offer = self.apply_miracle(miracle, below)?,
+            AhaProduct::Miracle(miracle) => {
+                next_offer = self.apply_miracle(miracle, below)?;
+                self.shop.miracle_ready = false;
+            }
             AhaProduct::Basic(id) | AhaProduct::Advanced(id) => {
                 self.add_aha_equipment(id)
                     .ok_or(PurchaseError::EmptyOffer)?;

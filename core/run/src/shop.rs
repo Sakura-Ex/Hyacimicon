@@ -53,6 +53,7 @@ pub(crate) struct Shop {
     locked: bool,
     free_refreshes: u32,
     effects: ShopEffects,
+    pub(crate) miracle_ready: bool,
     last_lineup: Vec<CharacterId>,
 }
 
@@ -73,6 +74,7 @@ impl Shop {
             locked: false,
             free_refreshes: 0,
             effects: ShopEffects::default(),
+            miracle_ready: false,
             last_lineup: Vec::new(),
             aha_offer: None,
             aha_weights: [AhaShopWeights::default(); 2],
@@ -388,8 +390,14 @@ impl RunState {
         let protected = N + self.shop.reserve_last_lineup(pool, N, &mut below);
         for (index, offer) in self.shop.offers.iter_mut().enumerate().skip(protected) {
             if index == aha::AHA_SLOT {
-                self.shop.aha_offer =
-                    AhaProduct::draw(lord, stars, &self.shop.aha_weights, &self.items, &mut below);
+                self.shop.aha_offer = AhaProduct::draw(
+                    lord,
+                    self.shop.miracle_ready,
+                    stars,
+                    &self.shop.aha_weights,
+                    &self.items,
+                    &mut below,
+                );
                 if self.shop.aha_offer.is_some() {
                     *offer = None;
                     continue;

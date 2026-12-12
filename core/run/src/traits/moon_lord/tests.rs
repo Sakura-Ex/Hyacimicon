@@ -200,7 +200,7 @@ fn only_unlocked_node_entries_upgrade_distinct_character_slots() {
 
 #[test]
 fn enhanced_props_keep_the_fifth_slot_and_lose_the_boost_when_benched() {
-    let (run, rules) = setup();
+    let (run, rules) = setup_with_miracles(50);
     let gear = EquipmentCatalog::new(
         [],
         ReforgePool::new(vec![1], vec![], vec![], vec![], [2, 3]),
@@ -221,6 +221,18 @@ fn enhanced_props_keep_the_fifth_slot_and_lose_the_boost_when_benched() {
         Default::default(),
     );
     run.auto_refresh_shop(|_| 0);
+    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(AhaProduct::Furnace)));
+    fight(&mut run);
+    run.refresh_shop(|n| n - 1);
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Ok(AhaProduct::Furnace)
+    );
+    assert!(run.miracle_ready());
+    run.refresh_shop(|_| 0);
+    assert_eq!(miracle(&run).id(), 301);
+    run.buy_aha_offer(|_| unreachable!()).unwrap();
+    run.refresh_shop(|_| 0);
     assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(AhaProduct::Furnace)));
     run.swap_positions(Field(0), Bench(0)).unwrap();
     run.refresh_shop(|_| 0);
@@ -286,6 +298,10 @@ fn miracle(run: &RunState) -> crate::Miracle {
     m
 }
 
+fn fight(run: &mut RunState) {
+    run.settle_shop_effects(crate::CompletedNode::Battle(crate::NodeResult::Win));
+}
+
 #[test]
 fn miracle_requires_fielded_aha_but_no_elation_tier() {
     let (mut run, rules) = setup_with_miracles(100);
@@ -293,6 +309,7 @@ fn miracle_requires_fielded_aha_but_no_elation_tier() {
     let one = run.catalog().character_id(1, 0);
     let before = run.card_pool().unwrap().remaining(one);
     let body = field(&mut run, rules.aha, 0, 1);
+    fight(&mut run);
     run.refresh_shop(|n| if n == 57 { 11 } else { 0 });
     let m = miracle(&run);
     assert_eq!((m.id(), m.price(), m.ascended()), (312, 0, false));
@@ -321,6 +338,7 @@ fn miracle_requires_fielded_aha_but_no_elation_tier() {
 fn locked_miracle_keeps_its_price_until_the_next_draw() {
     let (mut run, rules) = setup_with_miracles(100);
     reach_five(&mut run, rules.aha);
+    fight(&mut run);
     run.auto_refresh_shop(|n| if n == 57 { 1 } else { 0 });
     let m = miracle(&run);
     assert_eq!((m.id(), m.price()), (302, 2));
@@ -360,6 +378,7 @@ fn ascended_pool_skips_normal_only_furnace_and_includes_exclusives() {
         let ch = run.catalog().character_id(1, i);
         field(&mut run, ch, i + 1, 3);
     }
+    fight(&mut run);
     for (index, id, price) in [(10, 411, 7), (11, 413, 0), (56, 458, 0), (64, 466, 30)] {
         run.refresh_shop(|n| if n == 65 { index } else { 0 });
         let m = miracle(&run);
@@ -371,6 +390,7 @@ fn ascended_pool_skips_normal_only_furnace_and_includes_exclusives() {
 fn miracle_chance_falls_back_to_the_fifth_character_on_a_miss() {
     let (mut run, rules) = setup_with_miracles(20);
     field(&mut run, rules.aha, 0, 1);
+    fight(&mut run);
     run.refresh_shop(|n| if n == 100 { 19 } else { 0 });
     assert_eq!(miracle(&run).id(), 301);
     run.refresh_shop(|n| if n == 100 { 20 } else { 0 });
@@ -382,6 +402,7 @@ fn aha_rewards_gain_power_then_refund_and_moon_membership_can_ascend() {
     let (mut run, rules) = setup_with_miracles(100);
     field(&mut run, rules.aha, 0, 1);
     for _ in 0..5 {
+        fight(&mut run);
         run.refresh_shop(|n| if n == 57 { 45 } else { 0 });
         assert_eq!(miracle(&run).id(), 346);
         run.buy_aha_offer(|_| unreachable!()).unwrap();
@@ -393,6 +414,7 @@ fn aha_rewards_gain_power_then_refund_and_moon_membership_can_ascend() {
         field(&mut run, ch, slot + 1, if i == 7 { 2 } else { 3 });
     }
     assert_eq!(run.moon_lord_progress().unwrap().moon_stars, 11);
+    fight(&mut run);
     run.refresh_shop(|n| if n == 57 { 34 } else { 0 });
     run.buy_aha_offer(|_| unreachable!()).unwrap();
     assert_eq!(run.extra_traits(rules.aha), &[rules.moon_game]);
@@ -424,6 +446,7 @@ fn color_miracles_replace_all_slots_and_charge_only_the_listed_price() {
         assert!(run.set_shop_progress(5, 0));
         let old = run.catalog().character_id(1, if ascended { 3 } else { 0 });
         let before = run.card_pool().unwrap().remaining(old);
+        fight(&mut run);
         let size = if ascended { 65 } else { 57 };
         let pick = usize::from(id % 100 - 1 - u16::from(id > 412));
         run.refresh_shop(|n| if n == size { pick } else { 0 });
@@ -453,8 +476,10 @@ fn color_miracles_replace_all_slots_and_charge_only_the_listed_price() {
 fn gold_miracle_draws_five_cost_aha_and_keeps_free_rolls() {
     let (mut run, rules) = setup_with_miracles(100);
     reach_five(&mut run, rules.aha);
+    fight(&mut run);
     run.refresh_shop(|n| if n == 57 { 1 } else { 0 });
     run.buy_aha_offer(|_| unreachable!()).unwrap();
+    fight(&mut run);
     run.refresh_shop(|n| if n == 57 { 40 } else { 0 });
     run.set_coins(2);
     let old = run.offers().to_vec();
@@ -470,4 +495,60 @@ fn gold_miracle_draws_five_cost_aha_and_keeps_free_rolls() {
     assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 4);
     assert_eq!(run.free_shop_refreshes(), 2);
     assert_eq!(run.coins(), 0);
+}
+
+#[test]
+fn leaving_the_field_requires_another_battle_even_if_aha_returns_immediately() {
+    use crate::{CompletedNode, NodeResult};
+    let (mut run, rules) = setup_with_miracles(100);
+    field(&mut run, rules.aha, 0, 1);
+    run.refresh_shop(|_| 0);
+    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+    run.settle_node(CompletedNode::TeaBreak, 0);
+    assert!(!run.miracle_ready());
+    run.settle_node(CompletedNode::Battle(NodeResult::Loss), 0);
+    run.swap_positions(Field(0), Field(4)).unwrap();
+    assert!(run.miracle_ready());
+    run.refresh_shop(|_| 0);
+    assert_eq!(miracle(&run).id(), 301);
+    run.swap_positions(Field(4), Bench(0)).unwrap();
+    assert!(!run.miracle_ready());
+    run.swap_positions(Bench(0), Field(0)).unwrap();
+    run.refresh_shop(|_| 0);
+    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+    run.settle_node(CompletedNode::Supply, 0);
+    assert!(!run.miracle_ready());
+    run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
+    run.refresh_shop(|_| 0);
+    assert_eq!(miracle(&run).id(), 301);
+}
+
+#[test]
+fn only_a_successful_miracle_purchase_spends_the_node_limit() {
+    use crate::{CompletedNode, NodeResult};
+    let (mut run, rules) = setup_with_miracles(100);
+    field(&mut run, rules.aha, 0, 1);
+    let mut route = crate::route::RouteProgress::default();
+    route
+        .finish_reward_node(&mut run, 0, &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(miracle(&run).id(), 301);
+    run.refresh_shop(|n| if n == 57 { 1 } else { 0 });
+    run.set_coins(0);
+    assert_eq!(
+        run.buy_aha_offer(|_| unreachable!()),
+        Err(PurchaseError::InsufficientCoins)
+    );
+    assert!(run.miracle_ready());
+    run.refresh_shop(|_| 0);
+    assert_eq!(miracle(&run).id(), 301);
+    run.buy_aha_offer(|_| unreachable!()).unwrap();
+    assert!(!run.miracle_ready());
+    run.buy_shop_refresh_at(0, |_| 0).unwrap();
+    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+    run.settle_node(CompletedNode::Supply, 0);
+    assert!(!run.miracle_ready());
+    run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
+    run.refresh_shop(|_| 0);
+    assert_eq!(miracle(&run).id(), 301);
 }

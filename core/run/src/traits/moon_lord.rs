@@ -138,6 +138,7 @@ impl RunState {
                 progress.moon_stars += u16::from(unit.stars);
             }
         }
+        self.shop.miracle_ready &= progress.active;
         if progress.power == FULL_POWER
             && progress.active
             && (progress.elation_stars >= rules.elation_required
