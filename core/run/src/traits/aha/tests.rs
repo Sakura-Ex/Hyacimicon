@@ -5,6 +5,11 @@ use crate::{
 };
 
 fn setup(n: usize) -> (RunState, TraitId) {
+    setup_pool(n, vec![1, 2, 3], vec![10, 11])
+}
+
+fn setup_pool(n: usize, basic: Vec<u32>, advanced: Vec<u32>) -> (RunState, TraitId) {
+    let count = basic.len();
     let mut catalog = CharacterCatalog::new([
         vec![CharacterSpec { max_stars: 3 }; 8],
         vec![],
@@ -18,7 +23,7 @@ fn setup(n: usize) -> (RunState, TraitId) {
     }
     let gear = EquipmentCatalog::new(
         [(1, 3, 10), (2, 3, 11)],
-        ReforgePool::new(vec![1, 2, 3], vec![10, 11], vec![12], vec![], [13, 14]),
+        ReforgePool::new(basic, advanced, vec![12], vec![], [13, 14]),
         Default::default(),
     );
     let mut run = RunState::empty(
@@ -41,7 +46,7 @@ fn setup(n: usize) -> (RunState, TraitId) {
     }
     let mut rolls = [0, 1, 0].into_iter();
     assert!(run.enable_aha(id, |bound| {
-        assert_eq!(bound, 3);
+        assert_eq!(bound, count);
         rolls.next().unwrap()
     }));
     assert_eq!(rolls.len(), 0);
@@ -171,4 +176,114 @@ fn wrench_skips_unseen_slots_and_inactive_aha_preserves_inventory() {
     }
     assert_eq!(low.aha_slots()[0], None);
     assert_eq!(low.aha_slots()[1].unwrap().definition_id, 2);
+}
+
+fn furnace_setup() -> (RunState, ConsumableId, ConsumableId) {
+    let (mut run, _) = setup_pool(6, vec![1, 2, 3, 4, 5, 6], vec![10, 11, 20, 21, 22]);
+    let drop = run.add_crystal(
+        CrystalQuality::Blue,
+        [
+            Consumable::AhaFurnace,
+            Consumable::Furnace,
+            Consumable::AhaFurnace,
+            Consumable::AhaRemovalWrench,
+        ]
+        .map(CrystalReward::Item),
+    );
+    run.open_crystal(drop).unwrap();
+    let first = run.consumables()[0].id;
+    let second = run.consumables()[1].id;
+    (run, first, second)
+}
+
+#[test]
+fn furnace_previews_are_stable_per_item_and_target_and_charge_once() {
+    let (mut run, first, second) = furnace_setup();
+    let before = run.aha_slots().to_vec();
+    let id = before[1].unwrap().instance_id;
+    let other = before[0].unwrap().instance_id;
+    let wrench = run.consumables()[2].id;
+    let bag = run.add_aha_equipment(3).unwrap();
+    let ordinary = run.add_equipment(2);
+    assert_eq!(run.view_aha_furnace(first, bag, |_| unreachable!()), None);
+    assert_eq!(run.view_aha_furnace(wrench, id, |_| unreachable!()), None);
+    assert!(!run.use_aha_furnace(first, id, 0));
+    let offers = run.view_aha_furnace(first, id, |_| 0).unwrap();
+    assert_eq!(offers, [1, 3, 4, 5]);
+    assert_eq!(
+        run.view_aha_furnace(second, id, |n| n - 1),
+        Some([6, 5, 4, 3])
+    );
+    assert_eq!(
+        run.view_aha_furnace(first, other, |_| 0),
+        Some([2, 3, 4, 5])
+    );
+    assert_eq!(
+        run.view_aha_furnace(first, id, |_| unreachable!()),
+        Some(offers)
+    );
+    assert!(!run.use_aha_furnace(first, id, 4));
+    assert_eq!(run.aha_slots(), before);
+    assert_eq!(run.consumables().len(), 3);
+    assert!(run.use_aha_furnace(first, id, 2));
+    assert_eq!(
+        run.aha_slots()[1],
+        Some(AhaEquipment {
+            instance_id: id,
+            definition_id: 4
+        })
+    );
+    assert_eq!(run.aha_slots()[0], before[0]);
+    assert_eq!(run.aha_slots()[2], before[2]);
+    assert!(!run.use_aha_furnace(first, other, 0));
+    assert!(!run.use_aha_furnace(second, id, 0));
+    assert_eq!(run.view_aha_furnace(second, id, |_| 0), Some([1, 2, 3, 5]));
+    assert_eq!(run.consumables().len(), 2);
+    assert_eq!(run.aha_bag()[0].instance_id, bag);
+    assert_eq!(run.furnace_uses(), 1);
+    assert_eq!(run.equipment()[0].instance_id, ordinary);
+    assert_eq!(run.equipment()[0].definition_id, 2);
+}
+
+#[test]
+fn crafting_discards_old_choices_and_locked_or_removed_gear_cannot_be_reforged() {
+    let (mut run, first, second) = furnace_setup();
+    let target = run.aha_slots()[0].unwrap().instance_id;
+    run.view_aha_furnace(first, target, |_| 0).unwrap();
+    let material = run.add_aha_equipment(3).unwrap();
+    assert!(run.equip_aha(material));
+    assert!(!run.use_aha_furnace(first, target, 0));
+    assert_eq!(
+        run.view_aha_furnace(first, target, |_| 0),
+        Some([11, 20, 21, 22])
+    );
+    assert!(run.use_aha_furnace(first, target, 1));
+    assert_eq!(run.aha_slots()[0].unwrap().definition_id, 20);
+    let third = run.aha_slots()[2].unwrap().instance_id;
+    run.view_aha_furnace(second, third, |_| 0).unwrap();
+    run.swap_positions(Field(5), Bench(0)).unwrap();
+    assert!(!run.use_aha_furnace(second, third, 0));
+    assert_eq!(
+        run.view_aha_furnace(second, third, |_| unreachable!()),
+        None
+    );
+    let wrench = run.consumables()[1].id;
+    assert!(run.use_aha_removal_wrench(wrench));
+    assert!(!run.use_aha_furnace(second, third, 1));
+    assert_eq!(run.consumables()[0].id, second);
+}
+
+#[test]
+fn insufficient_alternatives_leave_furnace_and_gear_untouched() {
+    let (mut run, _) = setup_pool(3, vec![1, 2, 3, 4], vec![10, 11]);
+    run.grant_consumable(Consumable::AhaFurnace);
+    let furnace = run.consumables()[0].id;
+    let original = run.aha_slots()[0].unwrap();
+    assert_eq!(
+        run.view_aha_furnace(furnace, original.instance_id, |_| unreachable!()),
+        None
+    );
+    assert!(!run.use_aha_furnace(furnace, original.instance_id, 0));
+    assert_eq!(run.consumables()[0].id, furnace);
+    assert_eq!(run.aha_slots()[0], Some(original));
 }

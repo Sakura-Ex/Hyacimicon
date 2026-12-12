@@ -19,7 +19,71 @@ pub struct AhaEquipment {
     pub definition_id: u32,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct Reforge {
+    furnace: ConsumableId,
+    target: AhaEquipmentId,
+    offers: [u32; 4],
+}
+
 impl Items {
+    fn aha_furnace_index(&self, id: ConsumableId) -> Option<usize> {
+        self.consumables
+            .iter()
+            .position(|c| c.id == id && c.kind == Consumable::AhaFurnace)
+    }
+
+    pub(crate) fn view_aha_reforge(
+        &mut self,
+        furnace: ConsumableId,
+        target: AhaEquipment,
+        below: impl FnMut(usize) -> usize,
+    ) -> Option<[u32; 4]> {
+        self.aha_furnace_index(furnace)?;
+        let id = target.instance_id;
+        if let Some(draw) = self
+            .aha_reforges
+            .iter()
+            .find(|r| r.furnace == furnace && r.target == id)
+        {
+            return Some(draw.offers);
+        }
+        let offers = self
+            .catalog
+            .reforge_pool
+            .replacements(target.definition_id, below)?;
+        self.aha_reforges.push(Reforge {
+            furnace,
+            target: id,
+            offers,
+        });
+        Some(offers)
+    }
+
+    pub(crate) fn reforge_aha(
+        &mut self,
+        furnace: ConsumableId,
+        target: &mut AhaEquipment,
+        choice: usize,
+    ) -> bool {
+        let Some(index) = self.aha_furnace_index(furnace) else {
+            return false;
+        };
+        let Some(&definition) = self
+            .aha_reforges
+            .iter()
+            .find(|r| r.furnace == furnace && r.target == target.instance_id)
+            .and_then(|r| r.offers.get(choice))
+        else {
+            return false;
+        };
+        target.definition_id = definition;
+        self.consumables.remove(index);
+        self.aha_reforges
+            .retain(|r| r.furnace != furnace && r.target != target.instance_id);
+        true
+    }
+
     fn new_aha_piece(&mut self, definition_id: u32) -> AhaEquipment {
         AhaEquipment {
             instance_id: AhaEquipmentId(self.next_equipment_id()),
@@ -59,6 +123,8 @@ impl Items {
                     && self.catalog.kind(product) == Some(EquipmentKind::Advanced)
                 {
                     held.definition_id = product;
+                    self.aha_reforges
+                        .retain(|r| r.target != held.instance_id && r.target != id);
                     self.aha_bag.remove(index);
                     return true;
                 }

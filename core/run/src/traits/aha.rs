@@ -60,6 +60,42 @@ impl RunState {
         aha.stars > 0 && self.items.wear_aha(id, &mut aha.slots[..aha.stars])
     }
 
+    /// 选取当前生效栏位中的一件装备。关闭后再次查看沿用原候选。
+    pub fn view_aha_furnace(
+        &mut self,
+        furnace: ConsumableId,
+        target: AhaEquipmentId,
+        below: impl FnMut(usize) -> usize,
+    ) -> Option<[u32; 4]> {
+        let piece = self
+            .aha_slots()
+            .iter()
+            .flatten()
+            .find(|p| p.instance_id == target)
+            .copied()?;
+        self.items.view_aha_reforge(furnace, piece, below)
+    }
+
+    /// 在原槽位重铸选中装备，成功后消耗所选的阿哈冶金炉。
+    pub fn use_aha_furnace(
+        &mut self,
+        furnace: ConsumableId,
+        target: AhaEquipmentId,
+        choice: usize,
+    ) -> bool {
+        let Some(aha) = &mut self.traits.aha else {
+            return false;
+        };
+        let Some(piece) = aha.slots[..aha.stars]
+            .iter_mut()
+            .flatten()
+            .find(|p| p.instance_id == target)
+        else {
+            return false;
+        };
+        self.items.reforge_aha(furnace, piece, choice)
+    }
+
     /// 专属扳手卸下所有曾开放栏位中的装备，包括降档后暂时锁定的装备。
     pub fn use_aha_removal_wrench(&mut self, id: ConsumableId) -> bool {
         let Some(aha) = &mut self.traits.aha else {

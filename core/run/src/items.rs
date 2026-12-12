@@ -21,6 +21,7 @@ const EQUIPMENT_SLOTS: usize = 3;
 pub enum Consumable {
     RemovalWrench,
     AhaRemovalWrench,
+    AhaFurnace,
     PrecisionWrench,
     EmployeeProjector,
     InternProjector,
@@ -63,6 +64,7 @@ pub(crate) struct Items {
     last_instance_id: u32,
     equipment: Vec<Equipment>,
     aha_bag: Vec<AhaEquipment>,
+    aha_reforges: Vec<aha::Reforge>,
     removal_wrench_uses: u32,
     last_consumable_id: u32,
     consumables: Vec<ConsumableInstance>,

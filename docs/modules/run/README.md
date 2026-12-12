@@ -174,6 +174,14 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `data/encyclopedia/trait_details.json`（`traits-020`）、`shops.json`（`shops-regular`）、`special_items.json`（`special_items-014`）及玩家确认的装备隔离规则。羁绊总述写明初始穿戴三件随机简易装备，分档说明从二星两格开始列出栏位。暂按绑定时独立随机预装前三格、允许重复、逐星开放、第四格初始为空处理。降档保留暂时锁定的装备，专属扳手可卸下所有曾开放栏位中的装备，尚未开放的初始装备继续保留。以上初始配置和降档行为待实测。
 
+#### 阿哈·简易武装箱与阿哈·冶金炉
+
+- 用 `CrystalReward::Box(EquipmentBoxKind::AhaBasic)` 发放武装箱。与普通箱典共用备战席、溢出格和 `view_equipment_box`。从简易池等概率抽四个不同选项，换位或关闭后保留原选项。调用 `open_aha_equipment_box(position, choice)` 领取一件阿哈简易装备并腾空原格。普通箱与阿哈箱各自的领取入口只接受对应箱种。
+- 用 `CrystalReward::Item(Consumable::AhaFurnace)` 发放独立的阿哈冶金炉。通过 `view_aha_furnace(furnace, target, below)` 选中阿哈生效栏位中的一件装备，查看四件同类型候选。调用 `use_aha_furnace(furnace, target, choice)` 确认，选项从零编号。成功后消耗指定炉子，目标保留实例编号和原槽位，其他装备保持原状。
+- 两种冶金炉共用同类抽取规则。普通炉随机抽取一件替换品，阿哈炉提供四个不同选项。候选按炉子和目标实例保存，反复查看及切换目标保留选项。目标合成或重铸后，旧选项失效。目标卸下或所在栏位锁定时无法确认。候选不足、道具无效或选择越界时保留道具和装备。
+
+依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `data/encyclopedia/special_items.json`（`special_items-008`、`special_items-015`）。阿哈炉排除原装备定义、四个候选等概率不重复、关闭保留候选和原位替换均为当前模拟约定，待实测。
+
 ### 开拓银轨与开拓商店
 
 用 `enable_trailblaze_shop` 绑定开拓银轨羁绊和本局固定商品表。每个 `TrailblazeOffer` 指定最低羁绊档位、单价、库存和商品。商店不能刷新，普通商店刷新也保留这份库存。
