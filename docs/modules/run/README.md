@@ -73,7 +73,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | [`board.rs`](../../../core/run/src/board.rs) | 角色定义、实例、站位与人口 |
 | [`shop.rs`](../../../core/run/src/shop.rs) | 货架、牌库、买卖、升星和商店经验 |
 | [`items.rs`](../../../core/run/src/items.rs) | 装备、道具、武装箱和晶矿 |
-| [`traits.rs`](../../../core/run/src/traits.rs) | 羁绊计数、指定目标、饮月选择、愿力、阿哈装备栏、奇兽花园和开拓商店 |
+| [`traits.rs`](../../../core/run/src/traits.rs) | 羁绊计数、指定目标、饮月选择、愿力、阿哈装备栏、幻乐之主、奇兽花园和开拓商店 |
 | [`route.rs`](../../../core/run/src/route.rs) | 开局、节点推进、补给、经济结算和战斗尝试 |
 
 `RunState::empty(layout, catalog)` 创建空局面。调用方提供货位、上阵区和备战区的槽数。根模块维护金币和整局血量，并导出接口使用的值类型。
@@ -121,7 +121,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ### 购买与连续升星
 
-调用 `buy_shop_offer(index)` 购买指定货位的一星角色。费用和星级上限按货位的角色 ID 从定义表读取，升星使用局面共享的配方表，有配方的两个简易装备即可配对。成功返回最终保留的实例 ID。
+调用 `buy_shop_offer(index)` 购买指定货位的一星角色。费用按 `character_cost(id)` 读取，星级上限由角色定义表提供，升星使用局面共享的配方表，有配方的两个简易装备即可配对。成功返回最终保留的实例 ID。
 
 - 有备战空格时，只买点击的一张，放入第一个空格，再检查三个同名一星是否可以合成二星。
 - 满席时，将上阵区和备战席的同名一星一起计数。已有两张只买点击的一张；已有一张则加买另一张同名货位。总价或材料不足时局面保持原样。
@@ -133,7 +133,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ### 出售角色
 
-`run.sale_price(id)` 预览售价，`sell_unit(id)` 出售指定实例并返回入账金额。出售按角色 ID 读取定义中的一星费用。每升一星，等价一星牌数乘三。一费角色按全部一星牌的总价出售；费用大于一的角色在二星及以上从总价扣一金币。一星按原价出售。
+`run.sale_price(id)` 预览售价，`sell_unit(id)` 出售指定实例并返回入账金额。出售按角色 ID 读取本局当前的一星费用。每升一星，等价一星牌数乘三。一费角色按全部一星牌的总价出售；费用大于一的角色在二星及以上从总价扣一金币。一星按原价出售。
 
 出售会腾出原格，将角色装备按装备槽从左到右追加到物品栏，再移除实例。规则依据为 2026-12-10 的玩家说明，游戏版本待补。
 
@@ -191,7 +191,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 用 `shop_offer(4)` 读取第 5 格角色、阿哈商品或空位。`offers()` 保留角色视图，其中阿哈商品对应 `None`。用 `buy_aha_offer()` 购买当前上架的阿哈商品。余额不足或购买武装箱时备战席已满，保留金币和商品。
 
-档位与价格依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `trait_details.json`（`traits-020`）及 `shops.json`（`shops-regular`）。实际概率未确认。暂按降档后已上架商品仍可购买、满席拒绝购买箱子处理。图鉴未列阿哈·特权赋予卡售价。用 `AhaShopWeights::privilege_card` 传入 `Some((权重, 金币售价))`，默认 `None` 时不上架。锁店保留上架时的售价。幻乐之主对商品的额外提升与神迹另行接入。
+档位与价格依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `trait_details.json`（`traits-020`）及 `shops.json`（`shops-regular`）。实际概率未确认。暂按降档后已上架商品仍可购买、满席拒绝购买箱子处理。图鉴未列阿哈·特权赋予卡售价。用 `AhaShopWeights::privilege_card` 传入 `Some((权重, 金币售价))`，默认 `None` 时不上架。锁店保留上架时的售价。幻乐之主可覆盖小道具权重，具体神迹另行接入。
 
 #### 阿哈·简易武装箱与阿哈·冶金炉
 
@@ -206,6 +206,24 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 使用 `CrystalReward::Item(Consumable::AhaPrivilegeCard)` 发放，或在普通商店第 5 格购买。每张卡独立持有。调用 `use_aha_privilege_card(card_id, target)`，从阿哈当前生效栏位中选一件进阶装备。升级沿用装备定义表的进阶到特权映射。成功后消耗指定卡，原装备实例保留编号，旧的冶金炉候选失效。普通卡和阿哈卡各自适用于本类装备。目标在部品栏、栏位锁定、装备等级不符或缺少对应配方时，卡和装备保持原状。
 
 依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `data/nanoka/4.6.54/zh/forge-consumable.json`（`350117`）及 `data/encyclopedia/special_items.json`（`special_items-016`）。道具原文确认可选一件阿哈进阶装备升级，未说明升级后的去向。暂按普通特权卡的卸装规则退回阿哈专属部品栏，可再次穿给阿哈，待实测。
+
+### 幻乐之主
+
+开局通过 `MoonLordRules::new(aha, elation, moon_game)` 指定四费星神★阿哈、欢愉和幻月游戏的 ID，调用 `enable_moon_lord` 绑定本局规则。允许绑定时已有一名一星本体。角色定义表按四费登记，星级上限填写七费形态的上限。升费沿用同一角色 ID 和实例，`character_cost(id)` 返回实际买卖费用。`moon_lord_progress()` 返回幻月之力、当前费用、两组场上总星级和上阵状态。
+
+| 当前费用 | 重复获取 | 上阵后进入新节点 |
+| --- | --- | --- |
+| 4 | 本体计 1 点幻月之力，重复获取每张加 1 点，满 5 点升至五费 | 至多替换一格，最高换到四费 |
+| 5 | 完美投影仪消耗一次，获得 5 金币 | 至多替换两格，最高换到五费 |
+| 7 | 恢复一星副本和普通三合一升星 | 沿用两格强化，神迹进入升格阶段 |
+
+- 幻月之力满 5 点且阿哈在场时，欢愉总星级达到 10 或幻月游戏总星级达到 12 即升七费。两组分别累计，同一角色可计入两组，每组内只计一次。上阵、换人、升星和额外羁绊变化后重新判定，达到时可直接从四费升至七费。
+- 未锁店的节点自动刷新先按普通规则发牌，再从可升费的不同角色货位中等概率选择，按下一费用档剩余份数抽牌，归还被替换的牌。目标档抽空时保留原牌。手动刷新和锁店不触发角色替换。第 5 格若已是阿哈商品，则保留商品。
+- `enhanced_props` 可提供幻乐之主上阵时的阿哈商品权重。仍需达到 5 欢愉，未提供时沿用当前欢愉档位的权重。具体神迹效果留待后续接入。
+
+4.7 S2 依据为数据仓库快照 `270e1d4` 的 `characters-001`、`traits-026` 及[米游社入画奇航资料](https://www.miyoushe.com/sr/wiki/content/8195/detail?bbs_presentation_style=no_header)。[米游社攻略](https://www.miyoushe.com/planet/article/79616739)记载本体加四次获取即可升五费，七费门槛两组均为 10 星。[角色图鉴](https://wiki.biligame.com/sr/货币战争/星神★阿哈)给出欢愉 10 星、幻月游戏 12 星，当前默认采用该组数值，可通过 `elation_required`、`moon_required` 调整。
+
+以下行为待实测。暂按重复获取的四费阿哈只计进度，已有五费本体时额外买入或领取也折算 5 金币。两种情况都不增加持有张数，商店预留的牌退回池中。卖出或撤下保留进度和已升费用，重新获得本体延续原进度。升费后库存总量沿用四费定义，五费与七费形态均从普通商店最高费用档抽取。七费阿哈不参与四升五换牌。
 
 ### 开拓银轨与开拓商店
 

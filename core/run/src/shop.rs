@@ -63,7 +63,7 @@ impl Shop {
 }
 
 impl RunState {
-    /// 购买指定货位的一星角色。按角色定义的基础费用成交。
+    /// 购买指定货位的一星角色。按角色当前费用成交。
     /// field 按前台从左到右、后台从左到右排列。
     pub fn buy_shop_offer(&mut self, index: usize) -> Result<UnitId, PurchaseError> {
         let character = self
@@ -74,12 +74,21 @@ impl RunState {
             .flatten()
             .ok_or(PurchaseError::EmptyOffer)?;
         let definition = self.catalog.get(character);
-        let price = u32::from(definition.base_cost);
+        let price = u32::from(self.character_cost(character));
         let max_stars = definition.max_stars;
         let mut balance = self
             .coins
             .checked_sub(price)
             .ok_or(PurchaseError::InsufficientCoins)?;
+        if let Some(body) = self.moon_lord_body(character) {
+            self.coins = balance;
+            self.shop.offers[index] = None;
+            if let Some(pool) = &mut self.pool {
+                pool.return_copies(character, 1);
+            }
+            self.absorb_moon_lord();
+            return Ok(body);
+        }
         let empty = self.bench().iter().position(Option::is_none);
         let (first, second) = if max_stars == 1 {
             (None, None)
@@ -126,7 +135,7 @@ impl RunState {
         if let Some(pool) = &mut self.pool {
             pool.acquire_reserved(character, if second.is_some() { 1 } else { 2 });
         }
-        self.unit_mut(keep).stars = 2;
+        self.promote_unit(promoted);
         Ok(self.finish_promotion(promoted, character))
     }
 
@@ -169,6 +178,13 @@ impl RunState {
         self.remove_reserved_unit(consumed);
     }
 
+    pub(crate) fn promote_unit(&mut self, (position, unit): (Position, UnitId)) {
+        self.unit_mut(unit).stars += 1;
+        if matches!(position, Position::Field(_)) {
+            self.field_unit_promoted(unit);
+        }
+    }
+
     fn merge_three(&mut self, mut copies: [(Position, UnitId); 3]) -> (Position, UnitId) {
         copies.sort_unstable_by_key(|(position, _)| *position);
         let [survivor, (pos_b, b), (pos_c, c)] = copies;
@@ -178,10 +194,7 @@ impl RunState {
             self.write_position(position, None);
             self.remove_reserved_unit(id);
         }
-        self.unit_mut(keep).stars += 1;
-        if self.unit(keep).stars == 3 && matches!(survivor.0, Position::Field(_)) {
-            self.field_unit_promoted(keep);
-        }
+        self.promote_unit(survivor);
         survivor
     }
 
@@ -286,13 +299,14 @@ impl RunState {
     }
 
     /// 回合自动刷新。锁店只保留一次货架，空货位也原样保留。
-    pub fn auto_refresh_shop(&mut self, below: impl FnMut(usize) -> usize) {
+    pub fn auto_refresh_shop(&mut self, mut below: impl FnMut(usize) -> usize) {
         if self.shop.locked {
             self.shop.locked = false;
             return;
         }
         if self.pool.is_some() {
-            self.refresh_shop(below);
+            self.refresh_shop(&mut below);
+            self.upgrade_moon_lord_offers(below);
         }
     }
 
@@ -323,6 +337,7 @@ impl RunState {
     pub fn refresh_shop(&mut self, mut below: impl FnMut(usize) -> usize) {
         let odds = *self.shop_cost_odds();
         let stars = self.aha_stars();
+        let enhanced = self.enhanced_aha_weights();
         let pool = self.pool.as_mut().expect("refresh requires a card pool");
         for id in self.shop.offers.iter().flatten() {
             pool.return_copies(*id, 1);
@@ -330,7 +345,7 @@ impl RunState {
         self.shop.aha_offer = None;
         for (index, offer) in self.shop.offers.iter_mut().enumerate() {
             if index == aha::AHA_SLOT && stars >= 2 {
-                let weights = self.shop.aha_weights[usize::from(stars >= 3)];
+                let weights = enhanced.unwrap_or(self.shop.aha_weights[usize::from(stars >= 3)]);
                 self.shop.aha_offer = weights.draw(&self.items, &mut below);
                 if self.shop.aha_offer.is_some() {
                     *offer = None;

@@ -84,6 +84,43 @@ impl AhaShopWeights {
 }
 
 impl RunState {
+    /// 节点入场时从能升一费的不同货位中等概率选择，最多替换两格。
+    pub(super) fn upgrade_moon_lord_offers(&mut self, mut below: impl FnMut(usize) -> usize) {
+        let Some(lord) = self.moon_lord_progress().filter(|p| p.active) else {
+            return;
+        };
+        let ceiling = lord.cost.min(5);
+        let mut previous = None;
+        for _ in 0..if lord.cost == 4 { 1 } else { 2 } {
+            let pool = self.pool.as_ref().unwrap();
+            let eligible = || {
+                self.offers()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, offer)| {
+                        let ch = (*offer)?;
+                        let cost = self.character_cost(ch);
+                        (Some(index) != previous
+                            && cost < ceiling
+                            && pool.upgrade_stock(cost + 1, lord.cost == 7) > 0)
+                            .then_some((index, ch, cost))
+                    })
+            };
+            let count = eligible().count();
+            if count == 0 {
+                break;
+            }
+            let pick = if count == 1 { 0 } else { below(count) };
+            let (index, old, cost) = eligible().nth(pick).unwrap();
+            let roll = below(pool.upgrade_stock(cost + 1, lord.cost == 7));
+            let pool = self.pool.as_mut().unwrap();
+            let replacement = pool.draw_tier(usize::from(cost), roll);
+            pool.return_copies(old, 1);
+            self.shop.offers[index] = Some(replacement);
+            previous = Some(index);
+        }
+    }
+
     /// 分别设置五欢愉和六欢愉以上的商品权重，下一次刷新生效。
     pub fn set_aha_shop_weights(&mut self, five: AhaShopWeights, six: AhaShopWeights) {
         self.shop.aha_weights = [five, six];

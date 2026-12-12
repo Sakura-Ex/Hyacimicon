@@ -28,6 +28,10 @@ pub(crate) struct Units(Vec<Option<Unit>>);
 
 impl RunState {
     pub(crate) fn grant_reward_character(&mut self, character: CharacterId) {
+        if self.moon_lord_body(character).is_some() {
+            self.absorb_moon_lord();
+            return;
+        }
         if let Some(pool) = &mut self.pool {
             pool.claim_reward_copy(character);
         }
@@ -54,6 +58,7 @@ impl RunState {
         }
         let id = UnitId(self.units.0.len());
         self.units.0.push(Some(unit));
+        self.track_moon_lord(unit.character, id);
         id
     }
 
@@ -84,7 +89,7 @@ impl RunState {
 
     pub fn sale_price(&self, id: UnitId) -> u32 {
         let unit = self.unit(id);
-        unit.sale_price(self.catalog.get(unit.character).base_cost)
+        unit.sale_price(self.character_cost(unit.character))
     }
 
     /// 出售本局存活实例，按装备槽顺序收回装备并返回入账金币。
@@ -120,6 +125,7 @@ impl RunState {
         debug_assert!(!self.equipment().iter().any(
             |e| matches!(e.location, crate::EquipmentLocation::Equipped { unit, .. } if unit == id)
         ));
+        self.forget_moon_lord(id);
         self.units.0[id.0].take().expect("live unit ID")
     }
 }

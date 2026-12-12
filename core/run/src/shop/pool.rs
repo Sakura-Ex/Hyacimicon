@@ -24,6 +24,7 @@ pub struct CardPool {
     catalog: Arc<CharacterCatalog>,
     stock: Vec<CharacterStock>,
     totals: [usize; 5],
+    promoted_aha: Option<CharacterId>,
 }
 
 impl CardPool {
@@ -45,6 +46,7 @@ impl CardPool {
             catalog,
             stock,
             totals,
+            promoted_aha: None,
         }
     }
 
@@ -68,8 +70,21 @@ impl CardPool {
         self.stock[id.index()].remaining.max(0) as u32
     }
 
+    /// 升费沿用同一份库存。五费和七费形态共用最高抽取档。
+    pub(crate) fn promote_aha(&mut self, id: CharacterId) {
+        debug_assert!(self.promoted_aha.is_none() && self.catalog.get(id).base_cost == 4);
+        let count = self.stock[id.index()].drawable();
+        self.totals[3] -= count;
+        self.totals[4] += count;
+        self.promoted_aha = Some(id);
+    }
+
     fn update_stock(&mut self, id: CharacterId, update: impl FnOnce(&mut CharacterStock)) {
-        let tier = usize::from(self.catalog.get(id).base_cost - 1);
+        let tier = if self.promoted_aha == Some(id) {
+            4
+        } else {
+            usize::from(self.catalog.get(id).base_cost - 1)
+        };
         let stock = &mut self.stock[id.index()];
         let previous = stock.drawable();
         update(stock);
@@ -124,14 +139,34 @@ impl CardPool {
             return None;
         }
         let tier = crate::sampling::weighted_index(&weights, below(total));
-        let mut roll = below(self.totals[tier]);
-        for index in self.catalog.tier_range(tier) {
+        Some(self.draw_tier(tier, below(self.totals[tier])))
+    }
+
+    /// 按指定费用换牌。七费阿哈可以正常抽到，但不作为四升五的结果。
+    pub(super) fn upgrade_stock(&self, cost: u8, exclude_seven: bool) -> usize {
+        let mut count = self.totals[usize::from(cost - 1)];
+        if cost == 5
+            && exclude_seven
+            && let Some(id) = self.promoted_aha
+        {
+            count -= self.stock[id.index()].drawable();
+        }
+        count
+    }
+
+    pub(super) fn draw_tier(&mut self, tier: usize, mut roll: usize) -> CharacterId {
+        let moved = self.promoted_aha.map(CharacterId::index);
+        let extra = if tier == 4 { moved } else { None };
+        for index in self.catalog.tier_range(tier).chain(extra) {
+            if tier == 3 && moved == Some(index) {
+                continue;
+            }
             let copies = &mut self.stock[index];
             let available = copies.drawable();
             if roll < available {
                 copies.remaining -= 1;
                 self.totals[tier] -= 1;
-                return Some(self.catalog.id_at(index));
+                return self.catalog.id_at(index);
             }
             roll -= available;
         }

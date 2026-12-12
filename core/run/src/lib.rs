@@ -40,9 +40,9 @@ pub use shop::{
     SHOP_XP_PRICE, ShopOffer,
 };
 pub use traits::{
-    Chimera, ChimeraId, ChimeraKind, Garden, Recruitment, TargetRule, TrailblazeOffer,
-    TrailblazeProduct, TrailblazeShop, TraitDefinition, TraitId, TraitKind, TraitStatus,
-    TraitThresholdChange, WishProgress,
+    Chimera, ChimeraId, ChimeraKind, Garden, MoonLordProgress, MoonLordRules, Recruitment,
+    TargetRule, TrailblazeOffer, TrailblazeProduct, TrailblazeShop, TraitDefinition, TraitId,
+    TraitKind, TraitStatus, TraitThresholdChange, WishProgress,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

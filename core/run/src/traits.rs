@@ -1,3 +1,5 @@
+mod moon_lord;
+pub use moon_lord::{MoonLordProgress, MoonLordRules};
 mod aha;
 mod trailblaze;
 pub use trailblaze::{TrailblazeOffer, TrailblazeProduct, TrailblazeShop};
@@ -54,6 +56,7 @@ pub struct TraitThresholdChange {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
+    moon_lord: Option<Box<moon_lord::MoonLord>>,
     aha: Option<Box<aha::Aha>>,
     trailblaze: Option<Box<TrailblazeShop>>,
     garden: Option<Box<Garden>>,
@@ -72,6 +75,7 @@ impl Traits {
 
     pub(crate) fn new(catalog: &CharacterCatalog) -> Self {
         Self {
+            moon_lord: None,
             aha: None,
             trailblaze: None,
             garden: catalog.garden.as_ref().map(Garden::new),
@@ -189,6 +193,7 @@ impl RunState {
     }
 
     fn sync_trait_effects(&mut self) {
+        self.sync_moon_lord();
         self.sync_aha();
         self.sync_garden();
         self.sync_trailblaze();
@@ -202,8 +207,12 @@ impl RunState {
     }
 
     pub(crate) fn field_unit_promoted(&mut self, unit: UnitId) {
-        self.update_imbibitor(None, Some(unit));
-        self.sync_trait_effects();
+        if self.unit(unit).stars == 3 {
+            self.update_imbibitor(None, Some(unit));
+            self.sync_trait_effects();
+        } else {
+            self.sync_moon_lord();
+        }
     }
 
     pub(crate) fn field_traits_changed(
