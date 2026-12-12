@@ -1,0 +1,251 @@
+//! 对局持有运营状态。每次尝试只将只读局面与战斗种子交给战斗端。
+use crate::route::{
+    FinishNodeError, RouteChange, RouteProgress, RouteStage, StartBattleError, WrongRouteStage,
+};
+use crate::{
+    CrystalDrop, CrystalId, GrantedCrystalReward, NodeResult, NodeSettlement, Position,
+    PositionError, RunState, SupplyOption, TakeSupplyError,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttemptId(u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BattleStart {
+    pub id: AttemptId,
+    pub seed: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct MatchSession {
+    run: RunState,
+    route: RouteProgress,
+    last: BattleStart,
+}
+
+impl MatchSession {
+    /// 接管标准开局或已进入备战的局面。
+    pub fn new(run: RunState, route: RouteProgress) -> Result<Self, WrongRouteStage> {
+        route.require_stage(RouteStage::NodeEntered)?;
+        Ok(Self {
+            run,
+            route,
+            last: BattleStart {
+                id: AttemptId(0),
+                seed: 0,
+            },
+        })
+    }
+
+    pub fn run(&self) -> &RunState {
+        &self.run
+    }
+    pub fn route(&self) -> &RouteProgress {
+        &self.route
+    }
+
+    pub fn preparation(&mut self) -> Result<&mut RunState, WrongRouteStage> {
+        self.route.require_stage(RouteStage::NodeEntered)?;
+        Ok(&mut self.run)
+    }
+
+    pub fn open_crystal(&mut self, id: CrystalId) -> Option<Box<[GrantedCrystalReward]>> {
+        match self.route.stage() {
+            RouteStage::NodeEntered | RouteStage::InvestmentChoice | RouteStage::SupplyChoice => {
+                self.run.open_crystal(id)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn complete_investment(
+        &mut self,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, WrongRouteStage> {
+        self.route.complete_investment(&mut self.run, below)
+    }
+
+    pub fn take_supply(
+        &mut self,
+        options: &[SupplyOption<'_>],
+        choice: usize,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, TakeSupplyError> {
+        self.route
+            .take_supply(&mut self.run, options, choice, below)
+    }
+
+    fn issue(&mut self, seed: u64) -> BattleStart {
+        self.last.id.0 += 1;
+        self.last.seed = seed;
+        self.last
+    }
+
+    /// 奖励战、普通战、遭遇与首领战共用开战入口。校验通过后才取种子。
+    pub fn start_battle(
+        &mut self,
+        seed: impl FnOnce() -> u64,
+    ) -> Result<BattleStart, StartBattleError> {
+        self.route
+            .require_stage(RouteStage::NodeEntered)
+            .map_err(StartBattleError::WrongStage)?;
+        self.route.begin_attempt(&self.run)?;
+        Ok(self.issue(seed()))
+    }
+
+    pub fn restart_battle(&mut self) -> Result<BattleStart, WrongRouteStage> {
+        self.route.require_stage(RouteStage::BattleStarted)?;
+        Ok(self.issue(self.last.seed))
+    }
+
+    pub fn leave_battle(&mut self) -> Result<(), WrongRouteStage> {
+        self.route.pause_attempt()
+    }
+
+    pub fn reposition(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
+        if !matches!(
+            self.route.stage(),
+            RouteStage::NodeEntered | RouteStage::BattlePaused
+        ) {
+            return Err(PositionError::MovementLocked);
+        }
+        self.run.swap_positions(a, b)
+    }
+
+    pub fn reenter_battle(
+        &mut self,
+        seed: impl FnOnce() -> u64,
+    ) -> Result<BattleStart, StartBattleError> {
+        self.route
+            .require_stage(RouteStage::BattlePaused)
+            .map_err(StartBattleError::WrongStage)?;
+        self.route.begin_attempt(&self.run)?;
+        Ok(self.issue(seed()))
+    }
+
+    /// 回执编号只在本局有效。掉落由最终尝试提供，失败或过期时保留原列表。
+    pub fn finish_battle(
+        &mut self,
+        id: AttemptId,
+        result: NodeResult,
+        progress: f64,
+        drops: &mut Vec<CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        if self.route.stage() != RouteStage::BattleStarted || id != self.last.id {
+            return Err(FinishNodeError::StaleAttempt);
+        }
+        self.route
+            .finish_attempt(&mut self.run, result, progress, drops, below)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CrystalQuality, CrystalReward, Health};
+    use Position::*;
+
+    #[test]
+    fn restart_and_reentry_only_settle_the_final_attempt() {
+        let mut run = crate::tests::state();
+        crate::tests::place_front(&mut run);
+        run.set_health(Health {
+            current: 100,
+            maximum: 100,
+        });
+        run.set_coins(29);
+        let mut game = MatchSession::new(run, RouteProgress::default()).unwrap();
+        let old = game.start_battle(|| 42).unwrap();
+        assert!(game.preparation().is_err());
+        assert_eq!(
+            game.reposition(Field(0), Bench(0)),
+            Err(PositionError::MovementLocked)
+        );
+        let restart = game.restart_battle().unwrap();
+        assert_eq!(old.seed, restart.seed);
+        assert_ne!(old.id, restart.id);
+        let mut drops = vec![CrystalDrop {
+            quality: CrystalQuality::Blue,
+            contents: [CrystalReward::Coins(3)].into(),
+        }];
+        let stale = |game: &mut MatchSession, id, drops: &mut Vec<CrystalDrop>| {
+            assert_eq!(
+                game.finish_battle(id, NodeResult::Loss, 0.0, drops, |_| unreachable!()),
+                Err(FinishNodeError::StaleAttempt)
+            );
+            assert_eq!(drops.len(), 1);
+        };
+        stale(&mut game, old.id, &mut drops);
+        game.leave_battle().unwrap();
+        stale(&mut game, restart.id, &mut drops);
+        assert!(game.preparation().is_err());
+        game.reposition(Field(0), Bench(0)).unwrap();
+        assert_eq!(
+            game.reenter_battle(|| unreachable!()),
+            Err(StartBattleError::EmptyFront)
+        );
+        game.reposition(Bench(0), Field(0)).unwrap();
+        let current = game.reenter_battle(|| 88).unwrap();
+        assert_eq!(current.seed, 88);
+        stale(&mut game, restart.id, &mut drops);
+        assert_eq!(
+            game.finish_battle(current.id, NodeResult::Win, 101.0, &mut drops, |_| 0),
+            Err(FinishNodeError::InvalidProgress)
+        );
+        assert_eq!(game.route().stage(), RouteStage::BattleStarted);
+        assert_eq!(game.run().coins(), 29);
+        assert_eq!(game.run().pending_crystals().len(), 0);
+        let mut final_drops = vec![CrystalDrop {
+            quality: CrystalQuality::Gold,
+            contents: [CrystalReward::Coins(7)].into(),
+        }];
+        let (paid, _) = game
+            .finish_battle(current.id, NodeResult::Win, 100.0, &mut final_drops, |_| 0)
+            .unwrap();
+        assert_eq!(paid.gold.interest, 2);
+        assert!(final_drops.is_empty());
+        stale(&mut game, current.id, &mut drops);
+        let (id, quality) = game.run().pending_crystals().next().unwrap();
+        assert_eq!(quality, CrystalQuality::Gold);
+        let second = game.start_battle(|| 3).unwrap();
+        assert!(game.open_crystal(id).is_none());
+        game.finish_battle(second.id, NodeResult::Win, 100.0, &mut vec![], |_| 0)
+            .unwrap();
+        assert_eq!(game.route().stage(), RouteStage::InvestmentChoice);
+        let before = game.run().coins();
+        game.open_crystal(id).unwrap();
+        assert_eq!(game.run().coins(), before + 7);
+        game.complete_investment(|_| 0).unwrap();
+        let first = game.start_battle(|| 5).unwrap();
+        let retry = game.restart_battle().unwrap();
+        stale(&mut game, first.id, &mut drops);
+        assert_eq!(game.run().health().current, 100);
+        game.finish_battle(retry.id, NodeResult::Loss, 50.0, &mut vec![], |_| 0)
+            .unwrap();
+        assert_eq!(game.run().health().current, 90);
+        assert_eq!(game.route().current().id, "1-4");
+        game.preparation().unwrap().set_shop_locked(true);
+        let battle = game.start_battle(|| 9).unwrap();
+        game.finish_battle(
+            battle.id,
+            NodeResult::Win,
+            100.0,
+            &mut vec![],
+            |_| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(game.route().stage(), RouteStage::SupplyChoice);
+        assert!(game.run().shop_locked());
+        assert!(game.preparation().is_err());
+        let supply = SupplyOption {
+            character: crate::tests::character(0),
+            equipment: &[10],
+        };
+        game.take_supply(&[supply], 0, |_| unreachable!()).unwrap();
+        assert_eq!(game.route().current().id, "1-6");
+        assert!(!game.run().shop_locked());
+        assert_eq!(game.run().equipment()[0].definition_id, 10);
+        assert!(game.preparation().is_ok());
+    }
+}

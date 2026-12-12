@@ -162,6 +162,7 @@ impl RunState {
 mod tests;
 
 pub mod route;
+pub mod session;
 
 use battle_core::model::{BattleResult, Outcome};
 

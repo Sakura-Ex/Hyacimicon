@@ -96,6 +96,7 @@ pub const ROUTE: [RouteNode; 23] = {
 pub enum RouteStage {
     NodeEntered,
     BattleStarted,
+    BattlePaused,
     InvestmentChoice,
     SupplyChoice,
     Finished,
@@ -137,6 +138,7 @@ pub enum FinishNodeError {
     WrongStage(WrongRouteStage),
     InvalidOutcome,
     InvalidProgress,
+    StaleAttempt,
     OverflowOccupied,
 }
 
@@ -201,6 +203,10 @@ impl RouteProgress {
         if !self.current().is_combat() {
             return Err(StartBattleError::NotCombatNode);
         }
+        self.begin_attempt(run)
+    }
+
+    pub(crate) fn begin_attempt(&mut self, run: &RunState) -> Result<(), StartBattleError> {
         if run.has_overflow_occupants() {
             return Err(StartBattleError::OverflowOccupied);
         }
@@ -210,6 +216,36 @@ impl RouteProgress {
         self.stage = RouteStage::BattleStarted;
         self.battle_opening_coins = run.coins();
         Ok(())
+    }
+
+    pub(crate) fn pause_attempt(&mut self) -> Result<(), WrongRouteStage> {
+        self.require_stage(RouteStage::BattleStarted)?;
+        self.stage = RouteStage::BattlePaused;
+        Ok(())
+    }
+
+    pub(crate) fn finish_attempt(
+        &mut self,
+        run: &mut RunState,
+        result: NodeResult,
+        progress: f64,
+        drops: &mut Vec<crate::CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        if self.current().kind != NodeKind::Reward {
+            return self.finish_combat_node(run, result, progress, drops, below);
+        }
+        self.require_stage(RouteStage::BattleStarted)
+            .map_err(FinishNodeError::WrongStage)?;
+        self.settle_valid_stage(
+            run,
+            NodeOutcome::RewardBattle {
+                opening_coins: self.battle_opening_coins,
+                progress_percent: progress,
+            },
+            drops,
+            below,
+        )
     }
 
     fn require_settlement_stage(&self) -> Result<(), WrongRouteStage> {
@@ -239,6 +275,16 @@ impl RouteProgress {
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_settlement_stage()
             .map_err(FinishNodeError::WrongStage)?;
+        self.settle_valid_stage(run, outcome, drops, below)
+    }
+
+    fn settle_valid_stage(
+        &mut self,
+        run: &mut RunState,
+        outcome: NodeOutcome,
+        drops: &mut Vec<crate::CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         let node = self.current();
         if matches!(
             outcome,
@@ -418,7 +464,7 @@ impl RouteProgress {
         Ok(self.advance(run, below))
     }
 
-    fn require_stage(&self, expected: RouteStage) -> Result<(), WrongRouteStage> {
+    pub(crate) fn require_stage(&self, expected: RouteStage) -> Result<(), WrongRouteStage> {
         if self.stage == expected {
             return Ok(());
         }

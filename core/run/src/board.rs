@@ -9,6 +9,7 @@ pub enum Position {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionError {
+    MovementLocked,
     CharacterAlreadyFielded,
     PopulationFull,
     LockedFieldSlot,

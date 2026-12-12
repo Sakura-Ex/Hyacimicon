@@ -77,7 +77,9 @@ fn advances_through_all_positions_with_mandatory_choices() {
                 let next = route.complete_supply(&mut run, |_| 0).unwrap();
                 assert_eq!(next, RouteChange::Entered(route.current()));
             }
-            BattleStarted | Finished => unreachable!("finished is checked after the final node"),
+            BattleStarted | BattlePaused | Finished => {
+                unreachable!("finished is checked after the final node")
+            }
         }
     }
     assert_eq!(route.stage(), Finished);
