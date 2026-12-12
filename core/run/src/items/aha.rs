@@ -1,0 +1,113 @@
+use super::{Consumable, ConsumableId, EquipmentKind, Items};
+use crate::RunState;
+
+/// 阿哈专属实例。普通装备的实例编号不能直接传给 equip_aha。
+/// ```compile_fail
+/// fn equip(run: &mut run_core::RunState, normal: u32) { run.equip_aha(normal); }
+/// ```
+/// ```compile_fail
+/// fn equip(run: &mut run_core::RunState, aha: run_core::AhaEquipmentId, unit: run_core::UnitId) {
+///     run.equip_from_bag(aha, unit);
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AhaEquipmentId(u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AhaEquipment {
+    pub instance_id: AhaEquipmentId,
+    pub definition_id: u32,
+}
+
+impl Items {
+    fn new_aha_piece(&mut self, definition_id: u32) -> AhaEquipment {
+        AhaEquipment {
+            instance_id: AhaEquipmentId(self.next_equipment_id()),
+            definition_id,
+        }
+    }
+
+    pub(crate) fn initial_aha_gear(
+        &mut self,
+        mut below: impl FnMut(usize) -> usize,
+    ) -> Option<[AhaEquipment; 3]> {
+        let pool = self.catalog.reforge_pool.definitions(EquipmentKind::Basic);
+        if pool.is_empty() {
+            return None;
+        }
+        let ids: [u32; 3] = std::array::from_fn(|_| pool[below(pool.len())]);
+        Some(ids.map(|id| self.new_aha_piece(id)))
+    }
+
+    pub(crate) fn wear_aha(
+        &mut self,
+        id: AhaEquipmentId,
+        slots: &mut [Option<AhaEquipment>],
+    ) -> bool {
+        let Some(index) = self
+            .aha_bag
+            .iter()
+            .position(|piece| piece.instance_id == id)
+        else {
+            return false;
+        };
+        let incoming = self.aha_bag[index].definition_id;
+        if self.catalog.kind(incoming) == Some(EquipmentKind::Basic) {
+            for held in slots.iter_mut().flatten() {
+                if self.catalog.kind(held.definition_id) == Some(EquipmentKind::Basic)
+                    && let Some(product) = self.catalog.product(held.definition_id, incoming)
+                    && self.catalog.kind(product) == Some(EquipmentKind::Advanced)
+                {
+                    held.definition_id = product;
+                    self.aha_bag.remove(index);
+                    return true;
+                }
+            }
+        }
+        let Some(empty) = slots.iter_mut().find(|slot| slot.is_none()) else {
+            return false;
+        };
+        *empty = Some(self.aha_bag.remove(index));
+        true
+    }
+
+    pub(crate) fn strip_aha(
+        &mut self,
+        id: ConsumableId,
+        slots: &mut [Option<AhaEquipment>],
+    ) -> bool {
+        let Some(index) = self
+            .consumables
+            .iter()
+            .position(|c| c.id == id && c.kind == Consumable::AhaRemovalWrench)
+        else {
+            return false;
+        };
+        if slots.iter().all(Option::is_none) {
+            return false;
+        }
+        self.aha_bag
+            .extend(slots.iter_mut().filter_map(Option::take));
+        self.consumables.remove(index);
+        true
+    }
+}
+
+impl RunState {
+    pub fn aha_bag(&self) -> &[AhaEquipment] {
+        &self.items.aha_bag
+    }
+
+    /// 以对应简易或进阶定义创建阿哈版装备，放入专属部品栏。
+    pub fn add_aha_equipment(&mut self, definition_id: u32) -> Option<AhaEquipmentId> {
+        if !matches!(
+            self.items.catalog.kind(definition_id),
+            Some(EquipmentKind::Basic | EquipmentKind::Advanced)
+        ) {
+            return None;
+        }
+        let piece = self.items.new_aha_piece(definition_id);
+        self.items.aha_bag.push(piece);
+        Some(piece.instance_id)
+    }
+}

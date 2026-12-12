@@ -73,7 +73,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 | [`board.rs`](../../../core/run/src/board.rs) | 角色定义、实例、站位与人口 |
 | [`shop.rs`](../../../core/run/src/shop.rs) | 货架、牌库、买卖、升星和商店经验 |
 | [`items.rs`](../../../core/run/src/items.rs) | 装备、道具、武装箱和晶矿 |
-| [`traits.rs`](../../../core/run/src/traits.rs) | 羁绊计数、指定目标、饮月选择、愿力、奇兽花园和开拓商店 |
+| [`traits.rs`](../../../core/run/src/traits.rs) | 羁绊计数、指定目标、饮月选择、愿力、阿哈装备栏、奇兽花园和开拓商店 |
 | [`route.rs`](../../../core/run/src/route.rs) | 开局、节点推进、补给、经济结算和战斗尝试 |
 
 `RunState::empty(layout, catalog)` 创建空局面。调用方提供货位、上阵区和备战区的槽数。根模块维护金币和整局血量，并导出接口使用的值类型。
@@ -154,6 +154,25 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 舞伴、巡海游侠和从师的指定对象按同名角色保留。用 `set_target_rule` 登记对应羁绊的选人规则，`select_trait_targets` 设置目标，`trait_targets` 读已选角色，`active_trait_targets` 读当前生效的组合。2026-12-12 玩家确认，同名换星保留指定，羁绊失效或前台目标转到后台时暂停，恢复资格时自动生效。目标离开上阵区后清除该目标，重新上阵需再指定。
 
 2026-12-12 玩家确认，饮月初次上阵时由玩家主动选择羁绊。用 `enable_imbibitor` 登记角色和四个羁绊，`imbibitor_options` 读取候选，`choose_imbibitor_trait` 选择或改选，`imbibitor_traits` 读取生效项。上阵三星饮月自动贡献全部四项并关闭选择。固有、额外和所选羁绊重合时只计一人。
+
+### 欢愉与阿哈专属装备
+
+阿哈和普通角色各自持有装备。阿哈版简易、进阶装备沿用对应的定义编号和配方，通过 `add_aha_equipment` 创建独立的 `AhaEquipmentId`，放入 `aha_bag()`。普通角色的穿戴、合成、升星和卸装只处理普通装备。阿哈专属装备无法作为普通合成材料，普通装备也无法穿给阿哈。
+
+配置好装备定义表及简易、进阶分组后，调用 `enable_aha(trait_id, below)` 绑定欢愉。用 `aha_stars()` 和 `aha_slots()` 读取当前星级和生效栏位。
+
+| 欢愉人数 | 阿哈星级 | 生效栏位 |
+| --- | --- | --- |
+| 低于 3 | 未激活 | 0 |
+| 3 至 4 | 一星 | 1 |
+| 5 | 二星 | 2 |
+| 6 至 7 | 三星 | 3 |
+| 8 及以上 | 四星 | 4 |
+
+- `equip_aha(id)` 从左到右找能与传入简易装备合成的第一件阿哈简易装备。合成保留原栏位和实例编号。无配方时穿到第一个空位，满栏仍可合成。
+- `use_aha_removal_wrench(id)` 使用一把 `Consumable::AhaRemovalWrench`，按栏位顺序将装备退回专属部品栏。未激活、没有可卸装备或使用其他扳手时保留原状。
+
+依据为 4.7 S2 数据仓库快照 `270e1d4` 的 `data/encyclopedia/trait_details.json`（`traits-020`）、`shops.json`（`shops-regular`）、`special_items.json`（`special_items-014`）及玩家确认的装备隔离规则。羁绊总述写明初始穿戴三件随机简易装备，分档说明从二星两格开始列出栏位。暂按绑定时独立随机预装前三格、允许重复、逐星开放、第四格初始为空处理。降档保留暂时锁定的装备，专属扳手可卸下所有曾开放栏位中的装备，尚未开放的初始装备继续保留。以上初始配置和降档行为待实测。
 
 ### 开拓银轨与开拓商店
 

@@ -26,9 +26,10 @@ pub use board::{
     PositionError, Unit, UnitId,
 };
 pub use items::{
-    Consumable, ConsumableId, ConsumableInstance, CrystalDrop, CrystalId, CrystalQuality,
-    CrystalReward, Equipment, EquipmentBox, EquipmentBoxKind, EquipmentCatalog, EquipmentKind,
-    EquipmentLocation, GrantedCrystalReward, ProjectorKind, ReforgePool, ReforgeTarget,
+    AhaEquipment, AhaEquipmentId, Consumable, ConsumableId, ConsumableInstance, CrystalDrop,
+    CrystalId, CrystalQuality, CrystalReward, Equipment, EquipmentBox, EquipmentBoxKind,
+    EquipmentCatalog, EquipmentKind, EquipmentLocation, GrantedCrystalReward, ProjectorKind,
+    ReforgePool, ReforgeTarget,
 };
 pub use route::economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
 pub use route::opening::OpeningBonuses;

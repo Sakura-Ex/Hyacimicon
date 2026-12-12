@@ -1,3 +1,4 @@
+mod aha;
 mod trailblaze;
 pub use trailblaze::{TrailblazeOffer, TrailblazeProduct, TrailblazeShop};
 mod garden;
@@ -53,6 +54,7 @@ pub struct TraitThresholdChange {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
+    aha: Option<Box<aha::Aha>>,
     trailblaze: Option<Box<TrailblazeShop>>,
     garden: Option<Box<Garden>>,
     wish: Option<Box<wish::Wish>>,
@@ -70,6 +72,7 @@ impl Traits {
 
     pub(crate) fn new(catalog: &CharacterCatalog) -> Self {
         Self {
+            aha: None,
             trailblaze: None,
             garden: catalog.garden.as_ref().map(Garden::new),
             wish: None,
@@ -186,6 +189,7 @@ impl RunState {
     }
 
     fn sync_trait_effects(&mut self) {
+        self.sync_aha();
         self.sync_garden();
         self.sync_trailblaze();
     }
