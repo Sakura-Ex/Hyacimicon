@@ -162,17 +162,10 @@ impl RunState {
             .enumerate()
             .map(|(i, id)| (Position::Field(i), *id))
             .chain(
-                self.bench()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, id)| (Position::Bench(i), id.and_then(crate::BenchOccupant::unit))),
+                self.board
+                    .reserve_positions()
+                    .map(|pos| (pos, self.board.unit_at(pos))),
             )
-            .chain(self.overflow().iter().enumerate().map(|(i, id)| {
-                (
-                    Position::Overflow(i),
-                    id.and_then(crate::BenchOccupant::unit),
-                )
-            }))
             .filter_map(move |(pos, slot)| {
                 let id = slot?;
                 let unit = self.unit(id);

@@ -1,4 +1,5 @@
 mod characters;
+mod transform;
 use crate::{Consumable, EquipmentBoxKind, PurchaseError, RunState};
 
 // 4.7 S2，shops-regular，快照 270e1d4。按阶段 ID 递增排列，升格档跳过 412。
@@ -89,6 +90,11 @@ impl RunState {
                 },
                 below,
             )?,
+            // 摇身一变！、摇身一变！！！、变身魔术、变身魔法
+            330 | 430 => self.transform_one(3, below)?,
+            331 | 431 => self.transform_one(4, below)?,
+            343 | 443 => self.transform_bench(transform::Mode::Random, below)?,
+            344 | 444 => self.transform_bench(transform::Mode::Upgrade, below)?,
             // 浅浅小憩、深度睡眠
             332 | 432 => {
                 let heal = if miracle.ascended() { 4 } else { 2 };

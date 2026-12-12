@@ -1,3 +1,4 @@
+mod transform;
 use super::super::tests::setup;
 use super::*;
 use crate::{AhaProduct, BenchOccupant, EquipmentBox, Health, ProjectorKind, ShopOffer};

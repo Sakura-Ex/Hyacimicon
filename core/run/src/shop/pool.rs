@@ -121,6 +121,14 @@ impl CardPool {
         });
     }
 
+    pub(super) fn exchange_owned(&mut self, old: CharacterId, new: CharacterId, copies: u32) {
+        self.return_owned(old, copies);
+        self.update_stock(new, |s| {
+            s.remaining -= i64::from(copies);
+            s.owned += copies;
+        });
+    }
+
     pub(crate) fn claim_reward_copy(&mut self, id: CharacterId) {
         self.update_stock(id, |s| s.remaining -= 1);
     }

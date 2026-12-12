@@ -91,6 +91,16 @@ impl Board {
         Position::Overflow(self.overflow.len() - 1)
     }
 
+    pub(crate) fn reserve_positions(&self) -> impl Iterator<Item = Position> + Clone + use<> {
+        (0..self.bench.len())
+            .map(Position::Bench)
+            .chain((0..self.overflow.len()).map(Position::Overflow))
+    }
+
+    pub(crate) fn unit_at(&self, pos: Position) -> Option<UnitId> {
+        self.occupant(pos)?.unit()
+    }
+
     pub(crate) fn occupant(&self, pos: Position) -> Option<BenchOccupant> {
         match pos {
             Position::Field(i) => self.field[i].map(BenchOccupant::Unit),
