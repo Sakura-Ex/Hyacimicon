@@ -180,7 +180,7 @@ impl State<'_> {
             .active_axes()
             .map(|(_, u)| AxisPosition {
                 id: u.id.to_owned(),
-                summon_owner: u.summon().map(|_| self.units[u.owner].spec.id.to_owned()),
+                summon_owner: u.summon().map(|_| self.units[u.unit()].spec.id.to_owned()),
                 remaining_distance: u.remaining,
                 speed: u.speed,
                 waiting_av: u.remaining / u.speed,
@@ -223,7 +223,7 @@ impl State<'_> {
     }
     pub(super) fn act_summon(&mut self, i: usize) -> Result<(), String> {
         let s = &self.summons[i];
-        self.execute_action(self.axes[s.axis].owner, s.action, Some(i), false, None)
+        self.execute_action(self.axes[s.axis].unit(), s.action, Some(i), false, None)
     }
     fn execute_action(
         &mut self,
@@ -233,20 +233,18 @@ impl State<'_> {
         prepaid: bool,
         primary_enemy: Option<usize>,
     ) -> Result<(), String> {
-        let starskiff = self.starskiff_actor() == Some(actor);
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // Bind once even when a nested conditional/loop is the first target use.
         self.bound_target = match primary_enemy {
             Some(target) => Some(target),
-            None if starskiff => None,
+
             None => self
                 .targets(actor, &action.id, Target::EnemyLowestHp)?
                 .first()
                 .copied(),
         };
         // The event uses the follow-up queue without becoming a character follow-up.
-        self.current_action_kind =
-            (!self.is_opening_event(actor) && !starskiff).then_some(action.kind);
+        self.current_action_kind = (!self.is_opening_event(actor)).then_some(action.kind);
         self.attack_owner = Some(actor);
         self.attack_targets.clear();
         if let Some(segment) = &mut self.attack_segment_targets {
@@ -268,13 +266,9 @@ impl State<'_> {
             None,
             None
         );
-        if starskiff {
-            self.starskiff_effects(actor, action)?;
-        } else {
-            self.summon_axis = summon;
-            self.apply_effects(actor, &action.id, &action.effects)?;
-            self.summon_axis = None;
-        }
+        self.summon_axis = summon;
+        self.apply_effects(actor, &action.id, &action.effects)?;
+        self.summon_axis = None;
         if self.units[actor].alive() {
             self.sp[side] = self.sp[side]
                 .saturating_add(action.sp_gain)

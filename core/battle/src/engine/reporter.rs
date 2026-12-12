@@ -20,7 +20,7 @@ impl State<'_> {
     /// A qualifying hit replaces this reporter's own mark, even on lethal damage.
     pub(super) fn mark_reporter_hit(
         &mut self,
-        actor: usize,
+        actor: Source,
         reporter: usize,
         action: &str,
     ) -> Result<(), String> {
@@ -32,15 +32,16 @@ impl State<'_> {
                 .reporter_photos
                 .contains_key(unit.spec.id)
             || matches!(
-                self.hit_attack_type(actor),
+                self.source_attack_type(actor),
                 AttackType::Pursued | AttackType::TrueDamage
             )
         {
             return Ok(());
         }
 
-        let mark = if self.is_primary_enemy(reporter, actor) {
-            Some(actor)
+        let mark = if let Some(unit) = actor.unit().filter(|&i| self.is_primary_enemy(reporter, i))
+        {
+            Some(unit)
         } else {
             self.draw_reporter_target(reporter, action, TargetDraw::ReporterMark)?
         };

@@ -26,10 +26,7 @@ impl State<'_> {
         can_crit: bool,
         target: Target,
     ) -> Result<(), String> {
-        let factor = if self.units[actor].ally
-            && !self.is_opening_event(actor)
-            && self.starskiff_actor() != Some(actor)
-        {
+        let factor = if self.units[actor].ally && !self.is_opening_event(actor) {
             self.input.mechanics.ally_damage_factor
         } else {
             1.0
@@ -65,36 +62,10 @@ impl State<'_> {
                     math::damage_with_retention(&input, critical, retention)? * factor * lucky,
                     "mode damage",
                 )?;
-                self.resolve_hit(actor, victim, action, amount, critical)?;
+                self.resolve_hit(actor.into(), victim, action, amount, critical)?;
             }
         }
         Ok(())
-    }
-
-    /// Share a resolved amount between the enemies alive after the Fire portion.
-    pub(super) fn split_true_damage(
-        &mut self,
-        actor: usize,
-        action: &str,
-        total: f64,
-    ) -> Result<(), String> {
-        let targets = self.targets(actor, action, Target::AllEnemies)?;
-        if targets.is_empty() {
-            return Ok(());
-        }
-        let amount = total / targets.len() as f64;
-        let previous_type = self.damage_attack_type.replace(AttackType::TrueDamage);
-        let result = (|| {
-            for victim in targets {
-                if self.units[victim].alive() {
-                    self.record_attack_recipient(actor, victim);
-                    self.resolve_hit(actor, victim, action, amount, false)?;
-                }
-            }
-            Ok(())
-        })();
-        self.damage_attack_type = previous_type;
-        result
     }
 
     fn record_attack_recipient(&mut self, actor: usize, victim: usize) {
@@ -118,12 +89,20 @@ impl State<'_> {
             stats.damage_bonus + self.units[actor].modifiers.delta(Property::DamageBonus)?,
             "modified damage bonus",
         )?;
+        self.element_stats(stats, self.units[actor].spec.id, element)
+    }
+    pub(super) fn element_stats(
+        &self,
+        mut stats: Stats,
+        id: &str,
+        element: Option<Element>,
+    ) -> Result<Stats, String> {
         if let Some(element) = element {
             let source = self
                 .input
                 .mechanics
                 .element_profiles
-                .get(self.units[actor].spec.id)
+                .get(id)
                 .ok_or("missing attack element panel")?;
             stats.damage_bonus = finite(
                 stats.damage_bonus
@@ -138,7 +117,7 @@ impl State<'_> {
     }
 
     /// Combine source inputs with the target's state and retained damage factor.
-    fn hit_input(
+    pub(super) fn hit_input(
         &self,
         victim: usize,
         base: f64,
@@ -247,7 +226,7 @@ impl State<'_> {
                 burn.ticked = true;
             }
             let previous_type = self.damage_attack_type.replace(AttackType::Dot);
-            let result = self.resolve_hit(source, victim, &id, amount, false);
+            let result = self.resolve_hit(source.into(), victim, &id, amount, false);
             self.damage_attack_type = previous_type;
             result?;
         }
@@ -255,15 +234,15 @@ impl State<'_> {
     }
 
     /// Apply damage and route hit and death callbacks using the current hit classification.
-    fn resolve_hit(
+    pub(super) fn resolve_hit(
         &mut self,
-        actor: usize,
+        actor: Source,
         victim: usize,
         action: &str,
         amount: f64,
         critical: bool,
     ) -> Result<(), String> {
-        let hit_attack_type = self.hit_attack_type(actor);
+        let hit_attack_type = self.source_attack_type(actor);
         let died = self.apply_damage(
             HitKind::Attack(hit_attack_type),
             actor,
@@ -272,14 +251,16 @@ impl State<'_> {
             amount,
             critical,
         )?;
-        let regarded_as = self.regarded_hit_attack_type(actor, hit_attack_type);
+        let regarded_as = actor
+            .unit()
+            .and_then(|i| self.regarded_hit_attack_type(i, hit_attack_type));
         let active_element = self.damage_element.take();
         let active_attack_type = self.damage_attack_type.take();
         let prior_event_attack_type = self
             .event_attack_type
             .replace((hit_attack_type, regarded_as));
         let result = self
-            .dispatch(BattleEvent::Hit, Some(actor), Some(action))
+            .dispatch_source(BattleEvent::Hit, actor, action)
             .and_then(|()| {
                 if died {
                     self.resolve_death(victim, Some(actor), action)?;
@@ -360,29 +341,32 @@ impl State<'_> {
     pub(super) fn apply_damage(
         &mut self,
         kind: HitKind,
-        actor: usize,
+        actor: Source,
         victim: usize,
         action: &str,
         amount: f64,
         _critical: bool,
     ) -> Result<bool, String> {
-        // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
-        let percentages = &self.input.mechanics.ally_damage_percent;
-        let mut amount = if self.factors.is_empty() {
-            amount
-        } else {
-            self.mode_damage(kind, actor, victim, amount)?
-        };
-        if !percentages.is_empty() {
-            if let Some(source) = percentages.get(actor) {
-                amount *= f64::from(source.dealt) / 100.0;
+        let mut amount = amount;
+        if let Source::Unit(actor) = actor {
+            // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
+            let percentages = &self.input.mechanics.ally_damage_percent;
+            amount = if self.factors.is_empty() {
+                amount
+            } else {
+                self.mode_damage(kind, actor, victim, amount)?
+            };
+            if !percentages.is_empty() {
+                if let Some(source) = percentages.get(actor) {
+                    amount *= f64::from(source.dealt) / 100.0;
+                }
+                if let Some(target) = percentages.get(victim) {
+                    amount *= f64::from(target.taken) / 100.0;
+                }
+                finite(amount, "unit damage")?;
             }
-            if let Some(target) = percentages.get(victim) {
-                amount *= f64::from(target.taken) / 100.0;
-            }
-            finite(amount, "unit damage")?;
+            self.record_starskiff_damage(actor, action, amount)?;
         }
-        self.record_starskiff_damage(actor, action, amount)?;
         let target = &mut self.units[victim];
         let absorbed = amount.min(target.shield);
         target.shield -= absorbed;

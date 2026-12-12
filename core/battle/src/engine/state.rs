@@ -199,8 +199,8 @@ pub(super) struct PendingDeathRattle {
 
 /// Runtime participants of the current instance-owned reaction.
 pub(super) enum Reaction {
-    Received { recipient: usize, source: usize },
-    DeathRattle { recipient: usize, source: usize },
+    Received { recipient: usize, source: Source },
+    DeathRattle { recipient: usize, source: Source },
 }
 /// 同一事件分别索引触发和到期，链尾使用监听器总数。
 #[derive(Clone, Copy)]
@@ -790,15 +790,11 @@ impl<'a> State<'a> {
 
     /// 将执行者索引转换为公开单位列表中的位置。
     pub(super) fn observed_actor_index(&self, actor: usize) -> usize {
-        actor
-            - usize::from(self.opening_event_actor.is_some_and(|event| event < actor))
-            - usize::from(self.starskiff_actor().is_some_and(|event| event < actor))
+        actor - usize::from(self.opening_event_actor.is_some_and(|event| event < actor))
     }
 
     /// 将已核对的公开操作索引还原为内部执行者位置。
     pub(super) fn runtime_actor_index(&self, actor: usize) -> usize {
-        // The fleet event enters before the one-time opening event.
-        let actor = actor + usize::from(self.starskiff_actor().is_some_and(|event| event <= actor));
         actor + usize::from(self.opening_event_actor.is_some_and(|event| event <= actor))
     }
 
@@ -862,7 +858,7 @@ impl<'a> State<'a> {
         #[cfg(feature = "diagnostics")]
         for i in 0..self.summons.len() {
             let axis = self.summons[i].axis;
-            if self.axes[axis].owner == owner {
+            if self.axes[axis].owner == Some(owner) {
                 trace!(
                     self,
                     "summon_despawn",
@@ -890,7 +886,7 @@ impl<'a> State<'a> {
     /// 公开单位仅包含参战实体。
     pub(super) fn unit_snapshots(&self) -> Vec<UnitResult> {
         (0..self.units.len())
-            .filter(|&index| !self.is_opening_event(index) && self.starskiff_actor() != Some(index))
+            .filter(|&index| !self.is_opening_event(index))
             .map(|index| self.unit_snapshot(index))
             .collect()
     }

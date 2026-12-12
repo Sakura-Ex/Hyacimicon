@@ -93,6 +93,38 @@ fn two_activations() -> Scenario {
 }
 
 #[test]
+fn an_independent_hit_triggers_the_receiver_without_a_counter_target() {
+    let mut enemy = unit("enemy", 1.0);
+    enemy.actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action("counter", vec![damage(50.0, Target::AbilityTarget)])
+    });
+    let mut input = with_starskiff(vec![unit("member", 1.0)], vec![enemy]);
+    input.max_av = 101.0;
+    input.mechanics.triggers.push(once(
+        "enemy",
+        BattleEvent::AfterBeingAttacked,
+        Some("enemy"),
+        Effect::RequestCounter {
+            action: "counter".into(),
+        },
+    ));
+    input.mechanics.triggers.push(once(
+        "enemy",
+        BattleEvent::AfterBeingAttacked,
+        Some("enemy"),
+        Effect::Energy {
+            amount: 10.0,
+            target: Target::SelfUnit,
+        },
+    ));
+    let result = simulate(&input, 42).unwrap();
+    assert_eq!(result.actions, 1);
+    close(state(&result, "enemy").energy, 10.0);
+    close(state(&result, "member").hp, 1000.0);
+}
+
+#[test]
 fn the_starskiff_uses_its_own_axis_without_a_policy_action_or_hp_pool() {
     let input = two_activations();
     let mut session = BattleSession::new(&input, 42).unwrap();

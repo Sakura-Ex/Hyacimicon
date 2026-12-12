@@ -1,33 +1,53 @@
 //! 监听器到期、事件分派、复活与回放记录。
 use super::*;
 
-#[cfg(feature = "diagnostics")]
 #[derive(Clone, Copy)]
-pub(super) enum TraceActor {
+pub(super) enum Source {
     Unit(usize),
     Axis(usize),
 }
-#[cfg(feature = "diagnostics")]
-impl From<usize> for TraceActor {
+impl Source {
+    pub(super) fn unit(self) -> Option<usize> {
+        match self {
+            Self::Unit(i) => Some(i),
+            Self::Axis(_) => None,
+        }
+    }
+}
+impl From<usize> for Source {
     fn from(i: usize) -> Self {
         Self::Unit(i)
     }
 }
 impl State<'_> {
+    pub(super) fn source_attack_type(&self, source: Source) -> AttackType {
+        match source {
+            Source::Unit(i) => self.hit_attack_type(i),
+            Source::Axis(_) => self.damage_attack_type.unwrap_or(AttackType::Insert),
+        }
+    }
+    pub(super) fn dispatch_source(
+        &mut self,
+        event: BattleEvent,
+        source: Source,
+        action: &str,
+    ) -> Result<(), String> {
+        match source {
+            Source::Unit(i) => self.dispatch(event, Some(i), Some(action)),
+            Source::Axis(i) => self.dispatch_event(event, None, Some(action), None, Some(i)),
+        }
+    }
     #[cfg(feature = "diagnostics")]
-    pub(super) fn trace_actor(&self, actor: usize, summon: Option<usize>) -> TraceActor {
-        summon.map_or(TraceActor::Unit(actor), |i| TraceAxis(self.summons[i].axis))
+    pub(super) fn trace_actor(&self, actor: usize, summon: Option<usize>) -> Source {
+        summon.map_or(Source::Unit(actor), |i| TraceAxis(self.summons[i].axis))
     }
     pub(super) fn dispatch_turn(&mut self, event: BattleEvent, axis: usize) -> Result<(), String> {
         let a = &self.axes[axis];
-        let summon = a.summon();
-        self.dispatch_event(
-            event,
-            summon.is_none().then_some(a.owner),
-            None,
-            None,
-            summon,
-        )
+        if a.summon().is_some() {
+            self.dispatch_event(event, None, None, None, Some(axis))
+        } else {
+            self.dispatch(event, a.owner, None)
+        }
     }
     /// 从自然弱点与当前活动状态合成单位弱点。
     pub(super) fn weakness_state(&self, owner: usize) -> Option<crate::weakness::WeaknessState> {
@@ -83,7 +103,7 @@ impl State<'_> {
     /// Enter the receiver's own listener context with the actual attack source.
     pub(super) fn dispatch_received_attack(
         &mut self,
-        attacker: usize,
+        attacker: Source,
         recipient: usize,
         action: &str,
     ) -> Result<(), String> {
@@ -151,7 +171,7 @@ impl State<'_> {
     ) -> Result<(), String> {
         let entry = self.by_event[event as usize];
         let subject_id = subject_axis
-            .map(|i| self.axes[self.summons[i].axis].id)
+            .map(|i| self.axes[i].id)
             .or_else(|| subject.map(|i| self.units[i].spec.id));
         let recipient_event = event.is_recipient_reaction();
         let global = event.is_global();
@@ -179,16 +199,16 @@ impl State<'_> {
                     .tick(event, subject.zip(subject_id), owner_is_subject, |_id| {
                         #[cfg(feature = "diagnostics")]
                         if self.trace {
-                            expired.push((TraceActor::Unit(owner), _id.to_owned()));
+                            expired.push((Source::Unit(owner), _id.to_owned()));
                         }
                     });
             }
-            for (i, s) in self.summons.iter_mut().enumerate() {
+            for s in &mut self.summons {
                 if self.axes[s.axis].active(&self.units) {
                     s.modifiers.tick(
                         event,
                         subject.zip(subject_id),
-                        subject_axis == Some(i),
+                        subject_axis == Some(s.axis),
                         |_id| {
                             #[cfg(feature = "diagnostics")]
                             if self.trace {
@@ -224,7 +244,7 @@ impl State<'_> {
                 continue;
             }
             if let Some(i) = t.summon {
-                if (global || subject_axis == Some(i))
+                if (global || subject_axis == Some(self.summons[i].axis))
                     && self.axes[self.summons[i].axis].active(&self.units)
                 {
                     t.clock.tick();
@@ -266,7 +286,7 @@ impl State<'_> {
                 if !axis.active(&self.units) {
                     continue;
                 }
-                vec![axis.owner]
+                vec![axis.unit()]
             } else {
                 let limit = if t.instance_clocks.is_some() {
                     usize::MAX
@@ -303,8 +323,8 @@ impl State<'_> {
                     "trigger",
                     self.trace_actor(owner, summon),
                     subject_axis
-                        .map(|i| TraceAxis(self.summons[i].axis))
-                        .or_else(|| subject.map(TraceActor::Unit)),
+                        .map(TraceAxis)
+                        .or_else(|| subject.map(Source::Unit)),
                     action,
                     None,
                     None,
@@ -324,8 +344,8 @@ impl State<'_> {
     pub(super) fn emit(
         &mut self,
         kind: &str,
-        actor: impl Into<TraceActor>,
-        target: Option<TraceActor>,
+        actor: impl Into<Source>,
+        target: Option<Source>,
         action: Option<&str>,
         amount: Option<f64>,
         critical: Option<bool>,
@@ -337,11 +357,12 @@ impl State<'_> {
             self.trace_truncated = true;
             return;
         }
-        let (actor, actor_id) = match actor.into() {
-            TraceActor::Unit(i) => (i, self.units[i].spec.id),
-            TraceAxis(i) => (self.axes[i].owner, self.axes[i].id),
+        let actor = actor.into();
+        let actor_id = match actor {
+            Source::Unit(i) => self.units[i].spec.id,
+            TraceAxis(i) => self.axes[i].id,
         };
-        let attack_type = (kind == "damage").then(|| self.hit_attack_type(actor));
+        let attack_type = (kind == "damage").then(|| self.source_attack_type(actor));
         self.events.push(crate::diagnostics::Event {
             index: self.events.len() as u32,
             av: self.timeline.now(),
@@ -349,7 +370,7 @@ impl State<'_> {
             actor: actor_id.to_owned(),
             target: target.map(|t| {
                 match t {
-                    TraceActor::Unit(i) => self.units[i].spec.id,
+                    Source::Unit(i) => self.units[i].spec.id,
                     TraceAxis(i) => self.axes[i].id,
                 }
                 .to_owned()
@@ -358,8 +379,11 @@ impl State<'_> {
             amount,
             critical,
             attack_type,
-            regarded_attack_type: attack_type
-                .and_then(|original| self.regarded_hit_attack_type(actor, original)),
+            regarded_attack_type: attack_type.and_then(|original| {
+                actor
+                    .unit()
+                    .and_then(|i| self.regarded_hit_attack_type(i, original))
+            }),
         });
     }
 
@@ -367,7 +391,7 @@ impl State<'_> {
     pub(super) fn resolve_death(
         &mut self,
         target: usize,
-        source: Option<usize>,
+        source: Option<Source>,
         action: &str,
     ) -> Result<(), String> {
         trace!(

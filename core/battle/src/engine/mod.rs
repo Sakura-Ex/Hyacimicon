@@ -13,14 +13,15 @@ use rand_chacha::ChaCha8Rng;
 macro_rules! trace {
     ($state:expr, $kind:expr, $actor:expr, $target:expr, $($argument:expr),* $(,)?) => {
         #[cfg(feature = "diagnostics")]
-        $state.emit($kind,$actor,$target.map(events::TraceActor::Unit),$($argument),*);
+        $state.emit($kind,$actor,$target.map(Source::Unit),$($argument),*);
     };
 }
 
 mod axis;
 use axis::{Axis, AxisKind, SummonAxis};
+use events::Source;
 #[cfg(feature = "diagnostics")]
-use events::TraceActor::Axis as TraceAxis;
+use Source::Axis as TraceAxis;
 mod currency_wars;
 use currency_wars::{Factors, HitKind};
 mod damage;

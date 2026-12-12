@@ -1,4 +1,4 @@
-//! 行动条只维护排期。普通条提供选招，固定条由所属实体执行指定动作。
+//! 行动条维护排期。角色和召唤物关联战斗实体，独立事件直接执行。
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -10,7 +10,7 @@ pub(super) enum AxisKind {
 
 pub(super) struct Axis<'a> {
     pub id: &'a str,
-    pub owner: usize,
+    pub owner: Option<usize>,
     pub kind: AxisKind,
     pub speed: f64,
     pub remaining: f64,
@@ -20,17 +20,26 @@ pub(super) struct Axis<'a> {
 impl<'a> Axis<'a> {
     pub fn new(id: &'a str, owner: usize, speed: f64, kind: AxisKind) -> Self {
         Self {
+            owner: Some(owner),
+            ..Self::independent(id, speed, kind)
+        }
+    }
+
+    pub fn independent(id: &'a str, speed: f64, kind: AxisKind) -> Self {
+        Self {
             id,
-            owner,
-            speed,
+            owner: None,
             kind,
+            speed,
             remaining: DISTANCE,
             next_shift: 0.0,
         }
     }
-
+    pub fn unit(&self) -> usize {
+        self.owner.expect("unit-owned axis")
+    }
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {
-        matches!(self.kind, AxisKind::Starskiff) || units[self.owner].alive()
+        self.owner.is_none_or(|i| units[i].alive())
     }
 
     pub fn summon(&self) -> Option<usize> {
@@ -81,7 +90,7 @@ impl<'a> State<'a> {
                 let axis = &self.axes[summon.axis];
                 SummonAxisResult {
                     id: axis.id.to_owned(),
-                    owner: self.units[axis.owner].spec.id.to_owned(),
+                    owner: self.units[axis.unit()].spec.id.to_owned(),
                     speed: axis.speed,
                     remaining_distance: axis.remaining,
                     present: axis.active(&self.units),

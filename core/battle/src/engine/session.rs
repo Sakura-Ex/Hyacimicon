@@ -502,7 +502,7 @@ impl<'input> BattleSession<'input> {
         if unit.summon().is_none() || unit.active(&self.state.units) {
             let distance = (DISTANCE - unit.next_shift).max(0.0);
             self.state
-                .check_enemy_spawn_axis(unit.owner, distance, unit.speed)?;
+                .check_enemy_spawn_axis(unit.unit(), distance, unit.speed)?;
             self.state.axes[axis].remaining = distance;
         }
         self.state.axes[axis].next_shift = 0.0;
@@ -700,13 +700,12 @@ impl<'input> BattleSession<'input> {
             if cycle_first {
                 continue;
             }
-            let actor = self.state.axes[axis].owner;
             if matches!(self.state.axes[axis].kind, AxisKind::Starskiff) {
-                trace!(self.state, "starskiff_turn", actor, None, None, None, None);
-                self.state.act(actor, 0, true, None)?;
+                self.state.act_starskiff(axis)?;
                 self.state.axes[axis].remaining = DISTANCE;
                 continue;
             }
+            let actor = self.state.axes[axis].unit();
             self.state.turn = Some(axis);
             trace!(
                 self.state,

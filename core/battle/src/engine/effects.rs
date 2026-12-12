@@ -16,7 +16,7 @@ impl<'a> State<'a> {
         } else if self.turn != Some(axis) {
             let bar = &self.axes[axis];
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
-            self.check_enemy_spawn_axis(bar.owner, distance, bar.speed)?;
+            self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
             self.axes[axis].remaining = distance;
         }
         #[cfg(feature = "diagnostics")]
@@ -216,7 +216,7 @@ impl<'a> State<'a> {
                 let result = result.and_then(|()| {
                     for recipient in segment.into_iter().flatten() {
                         if self.units[recipient].alive() {
-                            self.dispatch_received_attack(actor, recipient, action)?;
+                            self.dispatch_received_attack(actor.into(), recipient, action)?;
                         }
                     }
                     Ok(())
@@ -599,7 +599,7 @@ impl<'a> State<'a> {
                     if scope != AxisScope::Primary {
                         for i in 0..self.summons.len() {
                             let axis = self.summons[i].axis;
-                            if self.axes[axis].owner == recipient {
+                            if self.axes[axis].owner == Some(recipient) {
                                 self.shift_axis(actor, action, axis, fraction, false, None)?;
                             }
                         }
@@ -685,6 +685,9 @@ impl<'a> State<'a> {
                         )
                     }
                 };
+                let Source::Unit(attacker) = attacker else {
+                    return Ok(());
+                };
                 let selected = self.units[actor]
                     .spec
                     .actions
@@ -711,7 +714,19 @@ impl<'a> State<'a> {
                 action: ref requested_action,
             } => match self.reaction {
                 Some(Reaction::DeathRattle { recipient, source }) if recipient == actor => {
-                    self.enqueue_death_rattle(actor, source, requested_action)?;
+                    if let Source::Unit(unit) = source {
+                        self.enqueue_death_rattle(actor, unit, requested_action)?;
+                    } else {
+                        #[cfg(feature = "diagnostics")]
+                        self.emit(
+                            "death_rattle_target_invalid",
+                            actor,
+                            Some(source),
+                            Some(requested_action),
+                            None,
+                            None,
+                        );
+                    }
                 }
                 _ => {
                     return Err(
@@ -795,10 +810,17 @@ impl<'a> State<'a> {
                 self.units[recipient].alive()
                     && self.units[recipient].revivals_left == revivals_left
             }) {
-                if self.apply_damage(HitKind::Break, actor, recipient, action, amount, false)? {
+                if self.apply_damage(
+                    HitKind::Break,
+                    actor.into(),
+                    recipient,
+                    action,
+                    amount,
+                    false,
+                )? {
                     // A break triggered by a hit does not inherit that hit's category.
                     let prior_event_attack_type = self.event_attack_type.take();
-                    let result = self.resolve_death(recipient, Some(actor), action);
+                    let result = self.resolve_death(recipient, Some(actor.into()), action);
                     self.event_attack_type = prior_event_attack_type;
                     result?;
                 }
