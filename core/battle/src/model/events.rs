@@ -12,6 +12,8 @@ pub enum BattleEvent {
     WaveStart,
     /// 单位回合开始，选招或执行技能前分派。
     TurnStart,
+    /// End of the natural turn's opening phase, after periodic damage.
+    NormalTurnStartEnd,
     /// 单位回合收尾时分派。
     TurnEnd,
     /// 完整动作付费后开始执行时分派。
@@ -20,6 +22,10 @@ pub enum BattleEvent {
     BeforeSkillUse,
     /// 由显式 AttackFinish 效果分派的攻击段结束。
     AfterAttack,
+    /// A living recipient was hit by a hostile attack completed by AttackFinish.
+    AfterBeingAttacked,
+    /// The target is about to take a scheduled Burn tick, before its defense is read.
+    BeforeBurnDamage,
     /// 完整动作效果及收益结算后分派。
     ActionEnd,
     /// 本击扣盾扣血后分派。
@@ -28,11 +34,17 @@ pub enum BattleEvent {
     Break,
     /// 本次命中造成死亡后分派。
     Death,
+    /// The actual recipient of lethal damage died after resolving revival.
+    DeathRattle,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }
 
 impl BattleEvent {
+    pub(crate) fn is_recipient_reaction(self) -> bool {
+        matches!(self, Self::AfterBeingAttacked | Self::DeathRattle)
+    }
+
     /// Global events have no unit subject and tick every present owner's lifetime.
     pub fn is_global(self) -> bool {
         matches!(self, Self::BattleStart | Self::WaveStart | Self::CycleEnd)
@@ -72,6 +84,7 @@ pub struct Trigger {
     /// Expire before any listeners of this event. Global ticks apply to present
     /// owners; unit ticks apply only when the owner is the event subject.
     pub expires_on: Option<BattleEvent>,
-    /// 剩余或初始寿命事件计数。
+    /// Initial expiry count. Must be positive when `expires_on` is set. Use
+    /// zero with no expiry event for a listener without a time limit.
     pub duration: u32,
 }

@@ -2,6 +2,8 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -93,6 +95,131 @@ class FieldConsumptionTests(unittest.TestCase):
         ]
         self.assertEqual(self.compiler.tasks(nodes, 'probe'), [])
         self.assertTrue(all(row['handling'] in {'presentation_only', 'ordered_marker_zero_av'} for row in self.compiler.evidence))
+
+    def test_full_entry_resolves_its_camera_and_hit_phase(self) -> None:
+        """The recursively validated camera adds no effects to the skill's one hit."""
+        def reference(name: str) -> dict:
+            """Refer to a child ability in the caster context."""
+            return {'$type': 'RPG.GameCore.TriggerAbility', 'TargetType': target('Caster'),
+                    'AbilityName': {'Value': name}, 'IsSkillPerform': True}
+
+        cue_wait = {'$type': 'RPG.GameCore.WaitAnimState', 'AnimStateName': 'Cue',
+                    'TargetType': {'$type': 'RPG.GameCore.TargetFetchCaster'}}
+        cue = {'Name': 'cue', 'OnStart': [cue_wait, {
+            '$type': 'RPG.GameCore.VCameraConfigChange',
+            'CameraConfig': {'NormalConfig': {'CameraState': 'CameraMotion'}},
+        }]}
+        hit = {'Name': 'hit', 'OnStart': [{
+            '$type': 'RPG.GameCore.DamageByAttackProperty',
+            'TargetType': target('AbilityTargetEntity'),
+            'AttackProperty': {'$type': 'RPG.GameCore.AttackData',
+                               'DamageType': {'DamageType': 'Quantum'},
+                               'DamagePercentage': {'Value': 0.4}},
+        }]}
+        entry = {'Name': 'entry', 'OnStart': [
+            {'$type': 'RPG.GameCore.LookAt', 'TargetType': 'AbilityTargetEntity', 'Duration': 0.25},
+            reference('cue'), reference('hit'),
+            {'$type': 'RPG.GameCore.TriggerEffect', 'TargetType': target('SkillPointEntity'),
+             'EffectPath': 'Effects/Synthetic.prefab', 'ForceSimulateImmediately': False},
+        ]}
+        self.compiler.abilities.update(
+            {item['Name']: (item, item['Name'] + '#/AbilityList/0') for item in [entry, cue, hit]})
+        expected = self.compiler.ability('hit')
+        self.assertEqual(expected[0]['ratio'], 0.4)
+        self.compiler.evidence.clear()
+        self.assertEqual(self.compiler.ability('entry'), expected)
+        self.assertEqual(
+            [row['handling'] for row in self.compiler.evidence
+             if row['pointer'].startswith('cue#/AbilityList/0/OnStart/')],
+            ['ordered_marker_zero_av', 'presentation_only'],
+        )
+
+        cue_wait['TargetType']['TaskList'] = []
+        with self.assertRaisesRegex(Unsupported, r'cue#/AbilityList/0/OnStart/0/TargetType/TaskList'):
+            self.compiler.ability('entry')
+
+        del self.compiler.abilities['cue']
+        with self.assertRaisesRegex(Unsupported, 'missing ability cue'):
+            self.compiler.ability('entry')
+
+    def test_trigger_effect_requires_the_inspected_visual_shape(self) -> None:
+        """Reject immediate simulation, missing flags, and a different target alias."""
+        effect = {'$type': 'RPG.GameCore.TriggerEffect', 'TargetType': target('SkillPointEntity'),
+                  'EffectPath': 'Effects/Synthetic.prefab', 'ForceSimulateImmediately': False}
+        self.reject(dict(effect, ForceSimulateImmediately=True), 'probe/0/ForceSimulateImmediately')
+        self.reject(dict(effect, ForceSimulateImmediately=0), 'probe/0/ForceSimulateImmediately')
+        self.reject(dict(effect, TargetType=target('Caster')), 'probe/0/TargetType/Alias')
+        del effect['ForceSimulateImmediately']
+        self.reject(effect, 'probe/0/ForceSimulateImmediately')
+
+    def test_look_at_duration_rejects_invalid_scalars(self) -> None:
+        """Reject negative durations, invalid scalar types, and object payloads."""
+        for value in (-1, 10**309, True, float('inf'), {'Value': 1}):
+            with self.subTest(value=value):
+                self.reject({'$type': 'RPG.GameCore.LookAt', 'Duration': value}, 'probe/0/Duration')
+
+    def test_duplicate_json_fields_reject_before_compilation(self) -> None:
+        """Neither a request nor a raw task can overwrite an earlier field."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            ability = root / 'ability.json'
+            request = root / 'request.json'
+            output = root / 'output.json'
+            ability.write_text(
+                '{"AbilityList":[{"Name":"probe","OnStart":[{'
+                '"$type":"RPG.GameCore.TriggerEffect","ForceSimulateImmediately":true,'
+                '"ForceSimulateImmediately":false}]}]}',
+                encoding='utf-8',
+            )
+            request.write_text(json.dumps({
+                'ability_files': [str(ability)], 'bindings': {}, 'active_points': [],
+                'hit_energy': 0.0, 'entry': 'probe',
+            }), encoding='utf-8')
+            command = [sys.executable, '-B', '-m', 'tools.raw_config', str(request), str(output)]
+            cwd = Path(__file__).resolve().parents[2]
+            response = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+            self.assertEqual(response.returncode, 2, response.stderr)
+            self.assertIn("duplicate JSON field 'ForceSimulateImmediately'", response.stderr)
+            self.assertFalse(output.exists())
+            request.write_text('{"hit_energy":0,"hit_energy":null}', encoding='utf-8')
+            response = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+            self.assertEqual(response.returncode, 2, response.stderr)
+            self.assertIn("duplicate JSON field 'hit_energy'", response.stderr)
+            self.assertFalse(output.exists())
+
+    def test_numeric_literals_are_checked_before_float_conversion(self) -> None:
+        """Keep a nonzero input from becoming zero during JSON decoding."""
+        from tools.raw_config.schema import read_json
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'source.json'
+            for literal in ('1e-400', '-1e-400', '1e400'):
+                with self.subTest(literal=literal):
+                    source.write_text('{"value":' + literal + '}', encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, r'#/value: number outside supported'):
+                        read_json(source)
+            source.write_text('{"value":0e-400}', encoding='utf-8')
+            self.assertEqual(read_json(source), {'value': 0.0})
+
+    def test_animation_wait_reports_invalid_target_type(self) -> None:
+        """Counting typed nodes leaves malformed values to positioned validation."""
+        node = {
+            '$type': 'RPG.GameCore.WaitAnimState',
+            'TargetType': {'$type': []},
+            'AnimStateName': 'Skill01',
+        }
+        self.compiler.scan(node)
+        self.reject(node, 'probe/0/TargetType/$type')
+
+    def test_negating_non_numeric_binding_cannot_convert_it_to_zero(self) -> None:
+        """Reject a boolean binding before a numeric opcode can coerce it."""
+        compiler = Compiler([], {'123': False}, [], None)
+        value = {
+            'IsDynamic': True,
+            'PostfixExpr': {'OpCodes': 'AQAOEQ==', 'FixedValues': [], 'DynamicHashes': [123]},
+        }
+        with self.assertRaisesRegex(Unsupported, r'probe/SPHitRatio: expected finite numeric scalar'):
+            compiler.number(value, 'probe/SPHitRatio')
 
     def test_numeric_wrappers_and_unused_operands_are_closed(self) -> None:
         """Legacy scalar and shared runtime expression compilers reject the same payloads."""

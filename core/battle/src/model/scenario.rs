@@ -68,6 +68,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub opening_ally_shield_percent: Vec<u16>,
+    /// 新敌人初始行动距离的可选延迟比例，等概率抽取。空表沿用默认距离。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub enemy_spawn_delay_ratios: Vec<f64>,
     /// Traditional summons configured for the starting allied roster.
     #[cfg_attr(
         feature = "diagnostics",
@@ -80,6 +86,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub opening_battle_event: Option<OpeningBattleEvent>,
+    /// A fleet assist event with its own action distance and damage ledger.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub starskiff: Option<Starskiff>,
+    /// Reporter IDs mapped to their resource-free photo action IDs.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub reporter_photos: std::collections::BTreeMap<String, String>,
     /// Explicit immutable natural weaknesses. Missing units remain unknown.
     #[cfg_attr(
         feature = "diagnostics",
@@ -99,6 +117,12 @@ pub struct Mechanics {
     /// 本场共用的属性状态规则，按状态 ID 关联。
     pub modifier_definitions:
         std::collections::BTreeMap<String, crate::modifiers::ModifierDefinition>,
+    /// Unmodified base defense by unit ID for in-battle defense ratio changes.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub base_defense: std::collections::BTreeMap<String, f64>,
     /// Explicit initial actor variables; missing runtime reads are errors.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub dynamic_values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
@@ -126,6 +150,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub max_toughness: std::collections::BTreeMap<String, f64>,
+    /// Enemies that restore their main gauge during a natural turn opening.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub toughness_recovery: std::collections::BTreeSet<String>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的终结技优先级。
     pub ultimate_priority: std::collections::BTreeMap<String, i32>,
@@ -150,12 +180,16 @@ impl Default for Mechanics {
             queue_capacity: None,
             opening_enemy_hp_loss_percent: 0,
             opening_ally_shield_percent: Vec::new(),
+            enemy_spawn_delay_ratios: Vec::new(),
             traditional_summons: vec![],
             opening_battle_event: None,
+            starskiff: None,
+            reporter_photos: Default::default(),
             natural_weaknesses: Default::default(),
             modifier_weaknesses: Default::default(),
             element_profiles: Default::default(),
             modifier_definitions: Default::default(),
+            base_defense: Default::default(),
             dynamic_values: Default::default(),
             cycles: vec![],
             ally_damage_factor: 1.0,
@@ -163,6 +197,7 @@ impl Default for Mechanics {
             triggers: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),
+            toughness_recovery: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,
             unit_before_cycle: false,
@@ -181,4 +216,23 @@ pub struct OpeningBattleEvent {
     pub stats: Stats,
     /// 以资源费用与收益均为零的 follow_up 动作承载顺序效果。
     pub action: Action,
+}
+
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+/// Assembled S2 fleet event inputs for the battle.
+pub struct Starskiff {
+    /// Unique event identity, normally the source-config ID.
+    pub id: String,
+    /// Effective panel, including the event's final speed.
+    pub stats: Stats,
+    /// IDs of eligible starting allies. Their traditional summons also contribute.
+    pub members: Vec<String>,
+    /// Assembled base damage per opponent for the Fire portion.
+    pub fire_base_damage: f64,
+    /// Raw fleet trait level. The extra split is enabled from level two.
+    pub trait_level: u8,
+    /// Fraction of the recorded damage used as the total of the extra split.
+    pub true_damage_ratio: f64,
 }

@@ -385,6 +385,187 @@ fn retarget_draw_requires_an_enemy_that_this_action_has_already_hit() {
 }
 
 #[test]
+fn nested_random_target_scopes_draw_once_and_restore_the_outer_target() {
+    let battle = input(vec![Effect::WithEnemyTargets {
+        selection: EnemyTargetSelection::RandomUniform,
+        effects: vec![
+            strike(100.0, Target::ContextTarget, false),
+            Effect::WithEnemyTargets {
+                selection: EnemyTargetSelection::RandomUniform,
+                effects: vec![strike(50.0, Target::ContextTarget, false)],
+            },
+            strike(25.0, Target::ContextTarget, false),
+        ],
+    }]);
+    let script = normal_script(
+        None,
+        vec![
+            target("uniform_enemy", "left"),
+            target("uniform_enemy", "right"),
+        ],
+    );
+    let report = run(&battle, script, 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [
+            ("left", 100.0, false),
+            ("right", 50.0, false),
+            ("left", 25.0, false)
+        ]
+    );
+}
+
+#[test]
+fn random_target_scope_skips_its_effects_when_no_enemy_remains() {
+    let battle = input(vec![
+        strike(2_000.0, Target::AllEnemies, false),
+        Effect::WithEnemyTargets {
+            selection: EnemyTargetSelection::RandomUniform,
+            effects: vec![Effect::Energy {
+                amount: 25.0,
+                target: Target::SelfUnit,
+            }],
+        },
+    ]);
+    let report = run(&battle, normal_script(None, vec![]), 42).unwrap();
+    assert_eq!(report["outcome"], "victory");
+    assert_eq!(report["units"][0]["energy"], 0.0);
+    assert_eq!(damage_events(&report).len(), 2);
+}
+
+#[test]
+fn nested_attack_scope_does_not_replace_or_expand_the_outside_hits() {
+    let battle = input(vec![Effect::WithAttackScope {
+        effects: vec![
+            strike(100.0, Target::AbilityTarget, false),
+            Effect::WithAttackScope {
+                effects: vec![
+                    Effect::WithEnemyTargets {
+                        selection: EnemyTargetSelection::RandomUniform,
+                        effects: vec![strike(50.0, Target::ContextTarget, false)],
+                    },
+                    Effect::ForEachAttackTarget {
+                        effects: vec![Effect::Energy {
+                            amount: 5.0,
+                            target: Target::ContextTarget,
+                        }],
+                    },
+                ],
+            },
+            Effect::ForEachAttackTarget {
+                effects: vec![
+                    strike(20.0, Target::AllEnemies, false),
+                    Effect::Energy {
+                        amount: 7.0,
+                        target: Target::ContextTarget,
+                    },
+                ],
+            },
+        ],
+    }]);
+    let script = normal_script(Some("left"), vec![target("uniform_enemy", "right")]);
+    let report = run(&battle, script, 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [
+            ("left", 100.0, false),
+            ("right", 50.0, false),
+            ("left", 20.0, false),
+            ("right", 20.0, false),
+        ]
+    );
+    assert_eq!(report["units"][1]["id"], "left");
+    assert_eq!(report["units"][1]["energy"], 7.0);
+    assert_eq!(report["units"][2]["id"], "right");
+    assert_eq!(report["units"][2]["energy"], 5.0);
+}
+
+#[test]
+fn attack_finish_listeners_see_the_same_recipients_after_additional_hits() {
+    let mut battle = input(vec![
+        strike(100.0, Target::AbilityTarget, false),
+        Effect::AttackFinish,
+    ]);
+    battle.mechanics.triggers = vec![
+        trigger(
+            BattleEvent::AfterAttack,
+            vec![strike(20.0, Target::AllEnemies, false)],
+        ),
+        trigger(
+            BattleEvent::AfterAttack,
+            vec![Effect::ForEachAttackTarget {
+                effects: vec![Effect::Energy {
+                    amount: 7.0,
+                    target: Target::ContextTarget,
+                }],
+            }],
+        ),
+        trigger(
+            BattleEvent::AfterAttack,
+            vec![Effect::RetargetAttackRandom {
+                effects: vec![strike(40.0, Target::ContextTarget, false)],
+                empty_effects: vec![],
+            }],
+        ),
+    ];
+    let script = normal_script(Some("left"), vec![target("hit_retarget", "right")]);
+    let report = run(&battle, script, 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [
+            ("left", 100.0, false),
+            ("left", 20.0, false),
+            ("right", 20.0, false),
+            ("right", 40.0, false),
+        ]
+    );
+    assert_eq!(report["units"][1]["id"], "left");
+    assert_eq!(report["units"][1]["energy"], 7.0);
+    assert_eq!(report["units"][2]["id"], "right");
+    assert_eq!(report["units"][2]["energy"], 0.0);
+}
+
+#[test]
+fn a_foreign_finish_preserves_the_active_attackers_recipient_snapshot() {
+    let mut battle = input(vec![
+        strike(100.0, Target::AbilityTarget, false),
+        Effect::AttackFinish,
+    ]);
+    battle.allies.push(unit("helper", 1.0));
+    battle.mechanics.triggers = vec![
+        Trigger {
+            subject: Some("hero".into()),
+            ..trigger(
+                BattleEvent::AfterAttack,
+                vec![strike(20.0, Target::AllEnemies, false)],
+            )
+        },
+        Trigger {
+            owner: "helper".into(),
+            subject: Some("hero".into()),
+            ..trigger(BattleEvent::AfterAttack, vec![Effect::AttackFinish])
+        },
+        Trigger {
+            subject: Some("helper".into()),
+            ..trigger(
+                BattleEvent::AfterAttack,
+                vec![Effect::ForEachAttackTarget {
+                    effects: vec![Effect::Energy {
+                        amount: 3.0,
+                        target: Target::ContextTarget,
+                    }],
+                }],
+            )
+        },
+    ];
+    let report = run(&battle, normal_script(Some("left"), vec![]), 42).unwrap();
+    assert_eq!(report["units"][2]["id"], "left");
+    assert_eq!(report["units"][2]["energy"], 3.0);
+    assert_eq!(report["units"][3]["id"], "right");
+    assert_eq!(report["units"][3]["energy"], 0.0);
+}
+
+#[test]
 fn deterministic_branches_are_inferred_and_unsupported_randomness_is_visible() {
     let mut battle = input(vec![strike(100.0, Target::EnemyRandomUniform, true)]);
     battle.waves[0].truncate(1);

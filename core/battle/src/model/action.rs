@@ -19,7 +19,7 @@ pub enum Scale {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 效果取得存活目标的规则及绑定时机。
 pub enum Target {
-    /// One target explicitly bound by a Retarget effect; nested scopes restore it.
+    /// The current target of a scoped effect sequence.
     ContextTarget,
     /// Bind the selected primary enemy once at action entry. When no target was
     /// supplied, bind the living enemy with the lowest HP fraction.
@@ -38,6 +38,17 @@ pub enum Target {
     AllAllies,
     /// 选择当前效果执行者自身。
     SelfUnit,
+}
+
+/// Select regular living opponents for a scoped effect sequence.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum EnemyTargetSelection {
+    /// Visit every current opponent in battle order.
+    All,
+    /// Choose one current opponent with the existing uniform selector.
+    RandomUniform,
 }
 
 #[derive(Clone, Debug)]
@@ -66,7 +77,7 @@ pub enum Effect {
     },
     /// One sourced hit with explicit element panels; no implicit toughness effect.
     ElementalDamage {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: crate::expression::Expression,
@@ -83,6 +94,32 @@ pub enum Effect {
     },
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
+    /// Track this unit's hit recipients within a group outside or inside an action.
+    WithAttackScope {
+        /// Ordered effects executed with a fresh attack target list.
+        effects: Vec<Effect>,
+    },
+    /// Count this source's matching hits as an additional type within the effects.
+    WithAttackTypeAlias {
+        /// Actual hit classification in the original skill definition.
+        original: AttackType,
+        /// Additional classification available to hit conditions.
+        regarded_as: AttackType,
+        /// Effects executed while the classification is active.
+        effects: Vec<Effect>,
+    },
+    /// Visit each distinct living recipient hit in the current attack scope.
+    ForEachAttackTarget {
+        /// Effects that read the current recipient through `ContextTarget`.
+        effects: Vec<Effect>,
+    },
+    /// Execute one effect sequence per selected opponent with the same context target.
+    WithEnemyTargets {
+        /// Select the current opponent or opponents once before running effects.
+        selection: EnemyTargetSelection,
+        /// Run in order for each selected opponent still alive when visited.
+        effects: Vec<Effect>,
+    },
     /// 在本动作已命中且仍存活的目标中随机绑定一个。
     RetargetAttackRandom {
         /// 依次执行的子效果。
@@ -142,7 +179,7 @@ pub enum Effect {
     },
     /// 使用固定基础量和命中次数执行直接伤害。
     Damage {
-        /// 基础量采用的静态属性。
+        /// Source attribute read once for the base amount shared by all hits.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -157,7 +194,7 @@ pub enum Effect {
     },
     /// 计算治疗并限制到接受者生命上限。
     Heal {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -168,7 +205,7 @@ pub enum Effect {
     },
     /// 计算护盾并按容量和持续时间叠加。
     Shield {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -227,6 +264,16 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// During AfterBeingAttacked, queue a follow-up targeting the actual attacker.
+    RequestCounter {
+        /// ID of the recipient's follow-up action with a bound primary hit.
+        action: String,
+    },
+    /// Queue a free action from this unit's permanent-death reaction.
+    RequestDeathRattle {
+        /// ID of the deceased unit's free follow-up.
+        action: String,
+    },
     /// 立即调整当前剩余行动距离。
     Advance {
         /// 以标准行动距离为基数的提前比例，负值表示延后。
@@ -263,7 +310,17 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
-    /// Only self, bound ability target or any living enemy; never consumes RNG.
+    /// Check the current natural and attached weaknesses of the bound primary target.
+    AbilityTargetHasWeakness {
+        /// Element that must be present on the target when the condition executes.
+        element: crate::elements::Element,
+    },
+    /// Check the active weaknesses of the current scoped target.
+    ContextTargetHasWeakness {
+        /// Element that must be present when the condition executes.
+        element: crate::elements::Element,
+    },
+    /// Check one modifier ID on self, the primary or scoped target, or any enemy.
     HasModifier {
         /// 所属对象的稳定标识。
         id: String,
@@ -332,6 +389,14 @@ pub enum AttackType {
     Pursued,
     /// 由战斗事件插入的命中。
     Insert,
+    /// A hit classified by the source as a Technique (`Maze`).
+    Maze,
+    /// Periodic damage. A tick does not register an attack recipient.
+    Dot,
+    /// A hit with the Ultimate classification (`Ultra` in raw configuration).
+    Ultimate,
+    /// A resolved amount that bypasses the normal damage multipliers.
+    TrueDamage,
 }
 
 /// 由场景组装方提供的普通虚数击破伤害参数。

@@ -3,7 +3,9 @@ mod common;
 use battle_core::{
     batch::{run_batch, BatchRequest},
     engine::{simulate, simulate_cancellable, BattleSession, BattleStep},
+    expression::Expression,
     model::*,
+    modifiers::{Lifetime, ModifierDefinition, StackMode, TickUnit},
 };
 use common::*;
 
@@ -53,4 +55,89 @@ fn cancellation_and_batch_frequencies_keep_their_runtime_meaning() {
         (batch.completed, batch.wins, batch.win_rate),
         (3, 3, Some(1.0))
     );
+}
+
+#[test]
+fn timed_trigger_requires_positive_duration_and_unlimited_trigger_still_runs() {
+    let mut input = scenario(vec![unit("hero", 1.0)], vec![vec![unit("enemy", 200.0)]]);
+    input.max_av = 125.0;
+    input.mechanics.triggers.push(Trigger {
+        owner: "enemy".into(),
+        event: BattleEvent::TurnEnd,
+        subject: Some("enemy".into()),
+        action: None,
+        uses: 0,
+        effects: vec![Effect::Energy {
+            amount: 7.0,
+            target: Target::SelfUnit,
+        }],
+        expires_on: Some(BattleEvent::NormalTurnStartEnd),
+        duration: 0,
+    });
+    assert_eq!(
+        BattleSession::new(&input, 7).err().as_deref(),
+        Some("mechanics.triggers[0].duration must be positive when expires_on is set (owner \"enemy\")"),
+    );
+
+    input.mechanics.triggers[0].duration = 2;
+    let timed = simulate(&input, 7).unwrap();
+    close(state(&timed, "enemy").energy, 7.0);
+
+    input.mechanics.triggers[0].expires_on = None;
+    input.mechanics.triggers[0].duration = 0;
+    let unlimited = simulate(&input, 7).unwrap();
+    close(state(&unlimited, "enemy").energy, 14.0);
+}
+
+#[test]
+fn ordinary_timed_modifier_requires_positive_ticks() {
+    let mut input = scenario(vec![unit("hero", 1.0)], vec![vec![unit("enemy", 200.0)]]);
+    input.max_actions = 1;
+    input.mechanics.modifier_definitions.insert(
+        "opening_buff".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: Some(Lifetime {
+                event: BattleEvent::NormalTurnStartEnd,
+                unit: TickUnit::Owner,
+                ticks: 0,
+            }),
+            properties: vec![],
+            burn_ratio: None,
+        },
+    );
+    input.mechanics.triggers.push(Trigger {
+        owner: "enemy".into(),
+        event: BattleEvent::BattleStart,
+        subject: None,
+        action: None,
+        uses: 1,
+        effects: vec![Effect::AddModifier {
+            id: "opening_buff".into(),
+            target: Target::SelfUnit,
+            stacks: Expression::Constant { value: 1.0 },
+        }],
+        expires_on: None,
+        duration: 0,
+    });
+    assert_eq!(
+        BattleSession::new(&input, 7).err().as_deref(),
+        Some("mechanics.modifier_definitions[\"opening_buff\"].lifetime.ticks must be positive"),
+    );
+
+    input
+        .mechanics
+        .modifier_definitions
+        .get_mut("opening_buff")
+        .unwrap()
+        .lifetime
+        .as_mut()
+        .unwrap()
+        .ticks = 2;
+    let result = simulate(&input, 7).unwrap();
+    let modifiers = &state(&result, "enemy").modifiers;
+    assert_eq!(modifiers.len(), 1);
+    assert_eq!(modifiers[0].id, "opening_buff");
+    assert_eq!(modifiers[0].remaining_ticks, Some(1));
 }

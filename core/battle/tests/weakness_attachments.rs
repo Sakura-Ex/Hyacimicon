@@ -41,6 +41,7 @@ fn install(s: &mut Scenario, id: &str, elements: Vec<Element>, lifetime: Option<
     s.mechanics.modifier_definitions.insert(
         id.into(),
         ModifierDefinition {
+            burn_ratio: None,
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
             lifetime,

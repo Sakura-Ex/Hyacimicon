@@ -119,7 +119,11 @@ fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
                 target: Target::AbilityTarget,
                 ..
             } => true,
-            Effect::WithDynamicScope { effects, .. } => has_bound_enemy_hit(effects, depth + 1),
+            Effect::WithDynamicScope { effects, .. }
+            | Effect::WithAttackScope { effects }
+            | Effect::WithAttackTypeAlias { effects, .. } => {
+                has_bound_enemy_hit(effects, depth + 1)
+            }
             _ => false,
         })
 }

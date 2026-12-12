@@ -465,6 +465,7 @@ fn zero_budget_preserves_insert_priority_and_turn_owned_modifiers_until_followup
         s.mechanics.modifier_definitions.insert(
             "buff".into(),
             ModifierDefinition {
+                burn_ratio: None,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
                 lifetime: Some(Lifetime {

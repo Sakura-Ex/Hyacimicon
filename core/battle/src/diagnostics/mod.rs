@@ -24,6 +24,9 @@ pub struct Event {
     pub critical: Option<bool>,
     /// 本次命中类别。
     pub attack_type: Option<AttackType>,
+    /// Additional classification enabled for this hit by the source's scoped rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regarded_attack_type: Option<AttackType>,
 }
 
 /// 开发场景的资料来源，独立于正式战斗输入。

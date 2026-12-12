@@ -4,9 +4,11 @@ mod common;
 use battle_core::{
     elements::{Element, ElementProfile},
     engine::simulate,
+    expression::Expression,
     model::*,
+    modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
-use common::{action, close, scenario, state, unit};
+use common::{action, close, damage, scenario, state, unit};
 
 const LEVEL_80: f64 = 3767.5533;
 const REFERENCE_DAMAGE: f64 = 6593.218275;
@@ -57,6 +59,90 @@ fn one_break_uses_full_toughness_after_partial_reduction() {
     let enemy = state(&result, "enemy");
     close(enemy.toughness, 0.0);
     close(enemy.hp, 10_000.0 - REFERENCE_DAMAGE);
+}
+
+#[test]
+fn imaginary_break_uses_the_active_defense_ratio() {
+    let target = Target::EnemyLowestHp;
+    let mut input = battle(
+        vec![
+            Effect::AddModifier {
+                id: "defense_down".into(),
+                stacks: Expression::Constant { value: 1.0 },
+                target,
+            },
+            imaginary(10.0, 10.0, target),
+        ],
+        10.0,
+    );
+    input.mechanics.base_defense.insert("enemy".into(), 400.0);
+    input.mechanics.modifier_definitions.insert(
+        "defense_down".into(),
+        ModifierDefinition {
+            burn_ratio: None,
+            stack_mode: StackMode::ReplaceGlobal,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![PropertyChange {
+                property: Property::DefenseAddedRatio,
+                value: Expression::Constant { value: -0.5 },
+            }],
+        },
+    );
+    let result = simulate(&input, 42).unwrap();
+    let reduced_damage = REFERENCE_DAMAGE * 2000.0 / 1800.0;
+    close(state(&result, "enemy").hp, 10_000.0 - reduced_damage);
+}
+
+#[test]
+fn scoped_hits_use_each_targets_weakness_and_restore_nested_binding() {
+    let target = Target::ContextTarget;
+    let mut input = battle(
+        vec![Effect::WithEnemyTargets {
+            selection: EnemyTargetSelection::All,
+            effects: vec![
+                damage(100.0, target),
+                Effect::WithEnemyTargets {
+                    selection: EnemyTargetSelection::All,
+                    effects: vec![Effect::Energy {
+                        amount: 1.0,
+                        target,
+                    }],
+                },
+                Effect::Conditional {
+                    condition: Condition::ContextTargetHasWeakness {
+                        element: Element::Imaginary,
+                    },
+                    then_effects: vec![imaginary(15.0, 10.0, target)],
+                    else_effects: vec![],
+                },
+            ],
+        }],
+        40.0,
+    );
+    let mut other = input.waves[0][0].clone();
+    other.id = "other".into();
+    input.waves[0].push(other);
+    input.mechanics.toughness.insert("other".into(), 40.0);
+    input.mechanics.natural_weaknesses = [
+        ("enemy".into(), vec![Element::Imaginary]),
+        ("other".into(), vec![]),
+    ]
+    .into();
+
+    let result = simulate(&input, 42).unwrap();
+    close(state(&result, "enemy").hp, 9955.0);
+    close(state(&result, "other").hp, 9955.0);
+    close(state(&result, "enemy").energy, 2.0);
+    close(state(&result, "other").energy, 2.0);
+    close(state(&result, "enemy").toughness, 25.0);
+    close(state(&result, "other").toughness, 40.0);
+
+    input.mechanics.natural_weaknesses.remove("other");
+    assert_eq!(
+        simulate(&input, 42).unwrap_err(),
+        "missing natural weaknesses for context target \"other\""
+    );
 }
 
 #[test]

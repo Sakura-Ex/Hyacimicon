@@ -50,11 +50,78 @@ impl State<'_> {
         subject: Option<usize>,
         action: Option<&str>,
     ) -> Result<(), String> {
+        self.dispatch_event(event, subject, action, None)
+    }
+
+    /// Enter the receiver's own listener context with the actual attack source.
+    pub(super) fn dispatch_received_attack(
+        &mut self,
+        attacker: usize,
+        recipient: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        trace!(
+            self,
+            "after_being_attacked",
+            attacker,
+            Some(recipient),
+            Some(action),
+            None,
+            None,
+        );
+        self.dispatch_reaction(
+            BattleEvent::AfterBeingAttacked,
+            recipient,
+            action,
+            Reaction::Received {
+                recipient,
+                source: attacker,
+            },
+        )
+    }
+
+    fn dispatch_reaction(
+        &mut self,
+        event: BattleEvent,
+        recipient: usize,
+        action: &str,
+        reaction: Reaction,
+    ) -> Result<(), String> {
+        let previous_bound = self.bound_target.take();
+        let previous_target = self.context_target.take();
+        let result = self.dispatch_event(event, Some(recipient), Some(action), Some(reaction));
+        self.bound_target = previous_bound;
+        self.context_target = previous_target;
+        result
+    }
+
+    fn dispatch_event(
+        &mut self,
+        event: BattleEvent,
+        subject: Option<usize>,
+        action: Option<&str>,
+        reaction: Option<Reaction>,
+    ) -> Result<(), String> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
         self.event_depth += 1;
+        let previous = std::mem::replace(&mut self.reaction, reaction);
+        let result = self.run_listeners(event, subject, action);
+        self.reaction = previous;
+        self.event_depth -= 1;
+        result
+    }
+
+    fn run_listeners(
+        &mut self,
+        event: BattleEvent,
+        subject: Option<usize>,
+        action: Option<&str>,
+    ) -> Result<(), String> {
         let subject_id = subject.map(|i| self.units[i].spec.id.clone());
+        let recipient_event = event.is_recipient_reaction();
+        let global = event.is_global();
         #[cfg(feature = "diagnostics")]
         let weakness_before: Vec<_> = if self.input.mechanics.modifier_weaknesses.is_empty() {
             Vec::new()
@@ -66,20 +133,20 @@ impl State<'_> {
         // Settle all expiry before callbacks. Future-wave units are absent here.
         #[cfg(feature = "diagnostics")]
         let mut expired = vec![];
-        let units = self.units.iter_mut();
-        #[cfg(feature = "diagnostics")]
-        let units = units.enumerate();
-        #[cfg(not(feature = "diagnostics"))]
-        let units = units.map(|unit| ((), unit));
-        for (_owner, unit) in units {
+        for (owner, unit) in self.units.iter_mut().enumerate() {
             if !unit.present() {
                 continue;
             }
-            let _expired = unit
-                .modifiers
-                .tick(event, subject_id.as_deref(), &unit.spec.id);
+            let owner_is_subject = if recipient_event || event == BattleEvent::NormalTurnStartEnd {
+                subject == Some(owner)
+            } else {
+                subject_id.as_deref() == Some(&unit.spec.id)
+            };
+            let _expired =
+                unit.modifiers
+                    .tick(event, subject.zip(subject_id.as_deref()), owner_is_subject);
             #[cfg(feature = "diagnostics")]
-            expired.extend(_expired.into_iter().map(|modifier| (_owner, modifier.id)));
+            expired.extend(_expired.into_iter().map(|modifier| (owner, modifier.id)));
         }
         #[cfg(feature = "diagnostics")]
         for (_owner, _id) in expired {
@@ -101,25 +168,27 @@ impl State<'_> {
         // events. Global events have no unit subject; absent future-wave owners
         // have not entered the battle and their lifetimes have not started.
         for t in &mut self.hooks {
-            if t.remaining == Some(0) {
+            if t.clock.remaining == Some(0) || t.spec.expires_on != Some(event) {
                 continue;
             }
-            let Some(owner) = self.units.iter().position(|u| u.spec.id == t.spec.owner) else {
-                continue;
-            };
-            if self.units[owner].present()
-                && t.spec.expires_on == Some(event)
-                && (event.is_global() || subject == Some(owner))
-            {
-                t.duration -= 1;
-                if t.duration == 0 {
-                    t.remaining = Some(0);
+            if t.instance_clocks.is_some() {
+                for (owner, unit) in self.units.iter().enumerate() {
+                    if (global || subject == Some(owner))
+                        && unit.spec.id == t.spec.owner
+                        && unit.present()
+                    {
+                        t.clock_for(owner).tick();
+                    }
+                }
+            } else if let Some(owner) = self.units.iter().position(|u| u.spec.id == t.spec.owner) {
+                if self.units[owner].present() && (global || subject == Some(owner)) {
+                    t.clock.tick();
                 }
             }
         }
         for index in 0..self.hooks.len() {
-            let t = &mut self.hooks[index];
-            if t.remaining == Some(0)
+            let t = &self.hooks[index];
+            if t.clock.remaining == Some(0)
                 || t.spec.event != event
                 || t.spec
                     .subject
@@ -129,24 +198,46 @@ impl State<'_> {
             {
                 continue;
             }
-            let Some(owner) = self.units.iter().position(|u| u.spec.id == t.spec.owner) else {
-                continue;
+            let owners: Vec<usize> = if recipient_event {
+                // A duplicate ID in another slot or wave cannot take this callback.
+                subject
+                    .filter(|_| subject_id.as_deref() == Some(&t.spec.owner))
+                    .into_iter()
+                    .collect()
+            } else {
+                let limit = if t.instance_clocks.is_some() {
+                    usize::MAX
+                } else {
+                    1
+                };
+                self.units
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(owner, unit)| (unit.spec.id == t.spec.owner).then_some(owner))
+                    .take(limit)
+                    .collect()
             };
-            // The owner's own death is the one event it receives while dead.
-            // Other dead-owner listeners remain inactive, including nested deaths.
-            if !self.units[owner].alive()
-                && !(event == BattleEvent::Death && subject == Some(owner))
-            {
-                continue;
+            for owner in owners {
+                // The owner's own death can invoke its listener while dead.
+                if !self.units[owner].alive()
+                    && !(matches!(event, BattleEvent::Death | BattleEvent::DeathRattle)
+                        && subject == Some(owner))
+                {
+                    continue;
+                }
+                let t = &mut self.hooks[index];
+                let clock = t.clock_for(owner);
+                if clock.remaining == Some(0) {
+                    continue;
+                }
+                if let Some(left) = &mut clock.remaining {
+                    *left -= 1;
+                }
+                let effects = t.spec.effects.clone();
+                trace!(self, "trigger", owner, subject, action, None, None);
+                self.apply_effects(owner, action.unwrap_or("event"), &effects)?;
             }
-            if let Some(left) = &mut t.remaining {
-                *left -= 1;
-            }
-            let effects = t.spec.effects.clone();
-            trace!(self, "trigger", owner, subject, action, None, None);
-            self.apply_effects(owner, action.unwrap_or("event"), &effects)?;
         }
-        self.event_depth -= 1;
         Ok(())
     }
 
@@ -168,6 +259,7 @@ impl State<'_> {
             self.trace_truncated = true;
             return;
         }
+        let attack_type = (kind == "damage").then(|| self.hit_attack_type(actor));
         self.events.push(crate::diagnostics::Event {
             index: self.events.len() as u32,
             av: self.timeline.now(),
@@ -177,12 +269,19 @@ impl State<'_> {
             action: action.map(str::to_owned),
             amount,
             critical,
-            attack_type: (kind == "damage").then(|| self.hit_attack_type(actor)),
+            attack_type,
+            regarded_attack_type: attack_type
+                .and_then(|original| self.regarded_hit_attack_type(actor, original)),
         });
     }
 
     /// 分派死亡事件并处理护盾清除、即时复活和当前轮罚时。
-    pub(super) fn resolve_death(&mut self, target: usize, action: &str) -> Result<(), String> {
+    pub(super) fn resolve_death(
+        &mut self,
+        target: usize,
+        source: Option<usize>,
+        action: &str,
+    ) -> Result<(), String> {
         trace!(
             self,
             "death",
@@ -231,6 +330,28 @@ impl State<'_> {
         }
         if self.units[target].ally && !self.units[target].alive() {
             self.dismiss_summons(target);
+        }
+        if !self.units[target].alive() {
+            self.queue_reporter_photo(target)?;
+        }
+        // 开场直接扣血没有攻击者，照常结算死亡和拍照，跳过指向攻击者的反应。
+        let Some(source) = source else {
+            return Ok(());
+        };
+        if self.has_death_rattle
+            && !self.units[target].alive()
+            && self.units[target].summon.is_none()
+            && !self.is_opening_event(target)
+        {
+            self.dispatch_reaction(
+                BattleEvent::DeathRattle,
+                target,
+                action,
+                Reaction::DeathRattle {
+                    recipient: target,
+                    source,
+                },
+            )?;
         }
         Ok(())
     }

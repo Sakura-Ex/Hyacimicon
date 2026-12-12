@@ -11,15 +11,23 @@ pub(super) enum TargetDraw {
     UniformEnemy,
     TauntEnemy,
     HitRetarget,
+    ReporterMark,
+    ReporterDeathTarget,
 }
 
-#[cfg(feature = "diagnostics")]
 impl TargetDraw {
+    fn is_reporter(self) -> bool {
+        matches!(self, Self::ReporterMark | Self::ReporterDeathTarget)
+    }
+
+    #[cfg(feature = "diagnostics")]
     fn kind(self) -> &'static str {
         match self {
             Self::UniformEnemy => "uniform_enemy",
             Self::TauntEnemy => "taunt_enemy",
             Self::HitRetarget => "hit_retarget",
+            Self::ReporterMark => "reporter_mark",
+            Self::ReporterDeathTarget => "reporter_death_target",
         }
     }
 }
@@ -57,6 +65,41 @@ fn recorded_unit_id<'a>(
 }
 
 impl State<'_> {
+    /// Select one configured birth delay, or consume its exact recorded option.
+    pub(super) fn draw_enemy_spawn_delay(
+        &mut self,
+        _actor: usize,
+        options: usize,
+    ) -> Result<usize, String> {
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = &mut self.recorded_random {
+            let id = &self.units[_actor].spec.id;
+            let result = recorded.take("enemy_spawn_delay", id, "enemy_spawn", None)?;
+            let super::recorded_rng::RecordedResult::EnemySpawnDelay { option } = result else {
+                return Err("expected recorded enemy spawn delay".into());
+            };
+            if option >= options {
+                return Err(format!(
+                    "illegal enemy spawn delay option {option} for {id:?}: expected 0..{options}"
+                ));
+            }
+            return Ok(option);
+        }
+        let rng = self
+            .enemy_spawn_delays
+            .as_mut()
+            .ok_or("enemy spawn delay stream is missing")?;
+        let modulus = options as u64;
+        // Reject the incomplete residue class so each option has equal probability.
+        let threshold = modulus.wrapping_neg() % modulus;
+        loop {
+            let sample = rng.next_u64();
+            if sample >= threshold {
+                return Ok((sample % modulus) as usize);
+            }
+        }
+    }
+
     pub(super) fn roll_critical(
         &mut self,
         _actor: usize,
@@ -138,6 +181,16 @@ impl State<'_> {
         if self.recorded_random.is_some() {
             return self.recorded_target(_actor, _action, candidates, draw);
         }
+        if draw.is_reporter() {
+            if let [only] = candidates {
+                return Ok(*only);
+            }
+            let rng = self
+                .reporter_targets
+                .as_mut()
+                .ok_or("reporter random stream is missing")?;
+            return Ok(candidates[(uniform(rng) * candidates.len() as f64) as usize]);
+        }
         Ok(candidates[(uniform(&mut self.targets) * candidates.len() as f64) as usize])
     }
 
@@ -152,13 +205,19 @@ impl State<'_> {
         if let [only] = candidates {
             return Ok(*only);
         }
-        let source = recorded_unit_id(&self.units, actor, "actor")?;
+        // Reporter owners are determined by each resolved hit or death.
+        // Same-ID instances consume their records in that runtime order.
+        let source = if draw.is_reporter() {
+            self.units[actor].spec.id.as_str()
+        } else {
+            recorded_unit_id(&self.units, actor, "actor")?
+        };
         let result = self
             .recorded_random
             .as_mut()
             .ok_or("recorded random source is missing")?
             .take(draw.kind(), source, action, None)?;
-        let target = result.target();
+        let target = result.target().ok_or("expected a recorded target result")?;
         let mut eligible = candidates
             .iter()
             .copied()

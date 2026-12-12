@@ -23,19 +23,22 @@ mod events;
 mod operations;
 #[cfg(feature = "diagnostics")]
 mod recorded_rng;
+mod reporter;
 mod result;
 mod rng;
 mod session;
+mod starskiff;
 mod state;
 mod targets;
 mod timeline;
+mod toughness;
 mod values;
 
 use effects::finite;
 #[cfg(feature = "diagnostics")]
 pub(crate) use recorded_rng::RecordedDraw;
 use rng::{stream, uniform};
-use state::{CombatUnit, Pending, State};
+use state::{Pending, PendingDeathRattle, Reaction, State};
 
 pub use session::{BattleSession, BattleStep};
 
@@ -49,7 +52,7 @@ const TRACE_LIMIT: usize = 100_000;
 
 /// 使用默认策略完成一场战斗，输入配置保持只读。
 ///
-/// seed 初始化本场目标、暴击和元素随机流；运行错误返回具体原因。
+/// seed initializes independent target, critical, element, and optional birth-delay streams.
 pub fn simulate(input: &Scenario, seed: u64) -> Result<BattleResult, String> {
     simulate_cancellable(input, seed, &mut || false)
 }

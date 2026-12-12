@@ -18,20 +18,22 @@ impl State<'_> {
         );
     }
 
-    /// 登记后续动作，去重同单位终结技并限制排队工作量。
+    /// Queue an insertion, deduplicating ultimates and like-for-like counters.
     pub(super) fn enqueue(&mut self, request: Pending) -> Result<(), String> {
         if self.units[request.actor].summon.is_some() && request.kind != RequestKind::FollowUp {
             return Err("traditional summons cannot request selectable turns".into());
         }
-        if request.kind == RequestKind::Ultimate
-            && self
-                .pending
-                .iter()
-                .any(|p| p.actor == request.actor && p.kind == RequestKind::Ultimate)
+        if (request.kind == RequestKind::Ultimate || request.is_counter)
+            && self.pending.iter().any(|pending| {
+                pending.actor == request.actor
+                    && pending.kind == request.kind
+                    && pending.is_counter == request.is_counter
+                    && (!request.is_counter || pending.action == request.action)
+            })
         {
             return Ok(());
         }
-        if self.pending.len() >= 10000 {
+        if self.pending.len() + self.death_rattles.len() >= 10000 {
             return Err("pending action limit exceeded".into());
         }
         trace!(
@@ -44,6 +46,84 @@ impl State<'_> {
             None,
         );
         self.pending.push_back(request);
+        Ok(())
+    }
+
+    /// Resolve a unique resource-free follow-up.
+    pub(super) fn death_rattle_action_index(
+        unit: &Unit,
+        requested_action: &str,
+    ) -> Result<usize, String> {
+        let mut matches = unit
+            .actions
+            .iter()
+            .enumerate()
+            .filter(|(_, action)| action.id == requested_action);
+        let (action, skill) = matches
+            .next()
+            .ok_or_else(|| format!("unknown death rattle follow-up {requested_action:?}"))?;
+        if matches.next().is_some() {
+            return Err(format!(
+                "ambiguous death rattle action {requested_action:?}"
+            ));
+        }
+        if skill.kind != ActionKind::FollowUp
+            || skill.sp_cost != 0
+            || skill.sp_gain != 0
+            || skill.energy_cost != 0.0
+            || skill.energy_gain != 0.0
+        {
+            return Err(format!(
+                "death rattle action {requested_action:?} must be a resource-free follow-up"
+            ));
+        }
+        Ok(action)
+    }
+
+    /// Register a resource-free reaction for a permanently defeated unit.
+    pub(super) fn enqueue_death_rattle(
+        &mut self,
+        owner: usize,
+        source: usize,
+        requested_action: &str,
+    ) -> Result<(), String> {
+        let action = Self::death_rattle_action_index(&self.units[owner].spec, requested_action)?;
+        if !self.is_primary_enemy(owner, source) {
+            trace!(
+                self,
+                "death_rattle_target_invalid",
+                owner,
+                Some(source),
+                Some(requested_action),
+                None,
+                None
+            );
+            return Ok(());
+        }
+        if self
+            .death_rattles
+            .iter()
+            .any(|pending| pending.owner == owner && pending.action == action)
+        {
+            return Ok(());
+        }
+        if self.pending.len() + self.death_rattles.len() >= 10000 {
+            return Err("pending action limit exceeded".into());
+        }
+        trace!(
+            self,
+            "death_rattle_queued",
+            owner,
+            Some(source),
+            Some(requested_action),
+            None,
+            None
+        );
+        self.death_rattles.push_back(PendingDeathRattle {
+            owner,
+            action,
+            source,
+        });
         Ok(())
     }
 
@@ -111,8 +191,9 @@ impl State<'_> {
         let mut axis: Vec<_> = self
             .units
             .iter()
-            .filter(|u| u.alive())
-            .map(|u| AxisPosition {
+            .enumerate()
+            .filter(|(actor, _)| self.on_axis(*actor))
+            .map(|(_, u)| AxisPosition {
                 id: u.spec.id.clone(),
                 remaining_distance: u.remaining,
                 speed: u.spec.stats.speed,
@@ -147,19 +228,25 @@ impl State<'_> {
         primary_enemy: Option<usize>,
     ) -> Result<(), String> {
         let action = self.units[actor].spec.actions[action_index].clone();
+        let starskiff = self.starskiff_actor() == Some(actor);
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // Bind once even when a nested conditional/loop is the first target use.
         self.bound_target = match primary_enemy {
             Some(target) => Some(target),
+            None if starskiff => None,
             None => self
                 .targets(actor, &action.id, Target::EnemyLowestHp)?
                 .first()
                 .copied(),
         };
         // The event uses the follow-up queue without becoming a character follow-up.
-        self.current_action_kind = (!self.is_opening_event(actor)).then_some(action.kind);
+        self.current_action_kind =
+            (!self.is_opening_event(actor) && !starskiff).then_some(action.kind);
         self.attack_owner = Some(actor);
         self.attack_targets.clear();
+        if let Some(segment) = &mut self.attack_segment_targets {
+            segment.clear();
+        }
         let side = self.side(actor);
         if !prepaid {
             self.pay(actor, &action);
@@ -176,7 +263,11 @@ impl State<'_> {
             None,
             None
         );
-        self.apply_effects(actor, &action.id, &action.effects)?;
+        if starskiff {
+            self.starskiff_effects(actor, &action)?;
+        } else {
+            self.apply_effects(actor, &action.id, &action.effects)?;
+        }
         if self.units[actor].alive() {
             self.sp[side] = self.sp[side]
                 .saturating_add(action.sp_gain)
@@ -198,6 +289,9 @@ impl State<'_> {
         self.current_action_kind = None;
         self.attack_owner = None;
         self.attack_targets.clear();
+        if let Some(segment) = &mut self.attack_segment_targets {
+            segment.clear();
+        }
         Ok(())
     }
 }

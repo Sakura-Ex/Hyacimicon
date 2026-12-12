@@ -16,6 +16,8 @@ enum Phase {
     Boundary,
     /// 插入选择提交后恢复排队请求或普通行动。
     AfterInsert,
+    /// A completed inserted action queued death rattles before its turn can end.
+    EndInsertedTurn(usize),
     /// 等待外部策略提交的决策。
     Awaiting(Decision),
     /// 已经完成的战斗结果。
@@ -132,8 +134,12 @@ impl<'input> BattleSession<'input> {
         {
             state.recorded_random = draws.map(super::recorded_rng::RecordedRandom::new);
         }
+        for enemy in input.allies.len()..state.units.len() {
+            state.initialize_enemy_distance(enemy)?;
+        }
         state.apply_opening_effects()?;
         state.spawn_opening_summons()?;
+        state.spawn_starskiff()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
         state.queue_opening_battle_event()?;
@@ -186,7 +192,7 @@ impl<'input> BattleSession<'input> {
             Phase::Awaiting(decision) => Ok(BattleStep::Decision(decision)),
             Phase::Finished(result) => Ok(BattleStep::Finished(result)),
             Phase::Failed(error) => Err(error.clone()),
-            Phase::Boundary | Phase::AfterInsert => {
+            Phase::Boundary | Phase::AfterInsert | Phase::EndInsertedTurn(_) => {
                 unreachable!("advance_inner returns only at a decision or result")
             }
         }
@@ -315,26 +321,36 @@ impl<'input> BattleSession<'input> {
                     kind: RequestKind::Ultimate,
                     action: Some(op.action),
                     primary_enemy,
+                    is_counter: false,
                 })?;
             }
             self.phase = Phase::AfterInsert;
         } else if let Some(op) = choice {
             self.state.act(op.actor, op.action, false, primary_enemy)?;
             if point == DecisionPoint::ExtraTurn {
-                self.state
-                    .dispatch(BattleEvent::TurnEnd, Some(op.actor), None)?;
-                trace!(
-                    self.state,
-                    "extra_turn_end",
-                    op.actor,
-                    None,
-                    None,
-                    None,
-                    None
-                );
+                self.finish_or_defer_inserted_turn(op.actor)?;
+            } else {
+                self.phase = Phase::Boundary;
             }
-            self.phase = Phase::Boundary;
         }
+        Ok(())
+    }
+
+    /// Finish an inserted turn immediately unless its action queued death rattles.
+    fn finish_or_defer_inserted_turn(&mut self, actor: usize) -> Result<(), String> {
+        if self.state.death_rattles.is_empty() {
+            self.end_inserted_turn(actor)?;
+        } else {
+            self.phase = Phase::EndInsertedTurn(actor);
+        }
+        Ok(())
+    }
+
+    fn end_inserted_turn(&mut self, actor: usize) -> Result<(), String> {
+        self.state
+            .dispatch(BattleEvent::TurnEnd, Some(actor), None)?;
+        trace!(self.state, "extra_turn_end", actor, None, None, None, None);
+        self.phase = Phase::Boundary;
         Ok(())
     }
 
@@ -389,13 +405,88 @@ impl<'input> BattleSession<'input> {
         }
     }
 
+    /// Complete queued death reactions before other actions, refill or elimination.
+    fn drain_death_rattles(&mut self, cancel: &mut impl FnMut() -> bool) -> Result<bool, String> {
+        while let Some(request) = self.state.death_rattles.pop_front() {
+            let PendingDeathRattle {
+                owner,
+                action,
+                source,
+            } = request;
+            #[cfg(feature = "diagnostics")]
+            let action_id = self.state.units[owner].spec.actions[action].id.clone();
+            if !self.state.is_primary_enemy(owner, source) {
+                trace!(
+                    self.state,
+                    "death_rattle_target_invalid",
+                    owner,
+                    Some(source),
+                    Some(&action_id),
+                    None,
+                    None
+                );
+                continue;
+            }
+            if self.stop_before_action(cancel) {
+                return Ok(true);
+            }
+            trace!(
+                self.state,
+                "death_rattle_start",
+                owner,
+                Some(source),
+                Some(&action_id),
+                None,
+                None
+            );
+            // Registration verifies that this action has no costs or gains.
+            self.state.act(owner, action, true, Some(source))?;
+        }
+        Ok(false)
+    }
+
+    /// Check the shared safety stops before entering another complete action.
+    fn stop_before_action(&mut self, cancel: &mut impl FnMut() -> bool) -> bool {
+        if cancel() {
+            self.conclude(Outcome::Incomplete, Termination::Cancelled);
+        } else if self.state.actions >= self.state.input.max_actions {
+            self.conclude(Outcome::Incomplete, Termination::ActionLimit);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Finish the actions and refill before an already-entered turn proceeds.
+    fn settle_turn_opening_death_rattles(
+        &mut self,
+        actor: usize,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<bool, String> {
+        if self.drain_death_rattles(cancel)? || self.settle_elimination() {
+            return Ok(true);
+        }
+        // A defeated turn owner cannot take another action. Leave its ordinary
+        // turn and cycle bookkeeping to the usual boundary, even at zero AV.
+        if self.state.units[actor].alive() && self.state.enemies_present() {
+            if self.stop_before_action(cancel) {
+                return Ok(true);
+            }
+            self.state.refill_queue()?;
+        }
+        Ok(false)
+    }
+
     /// 分派普通回合结束事件并重置距离、应用下次提前。
     fn end_normal_turn(&mut self, actor: usize) -> Result<(), String> {
         self.state
             .dispatch(BattleEvent::TurnEnd, Some(actor), None)?;
         if self.state.units[actor].summon.is_none() || self.state.units[actor].alive() {
-            self.state.units[actor].remaining =
-                (DISTANCE - self.state.units[actor].next_shift).max(0.0);
+            let unit = &self.state.units[actor];
+            let distance = (DISTANCE - unit.next_shift).max(0.0);
+            self.state
+                .check_enemy_spawn_axis(actor, distance, unit.spec.stats.speed)?;
+            self.state.units[actor].remaining = distance;
         }
         self.state.units[actor].next_shift = 0.0;
         self.state.turn = None;
@@ -415,8 +506,14 @@ impl<'input> BattleSession<'input> {
     fn advance_inner(&mut self, cancel: &mut impl FnMut() -> bool) -> Result<(), String> {
         let input = self.state.input;
         loop {
+            if let Phase::EndInsertedTurn(actor) = self.phase {
+                if self.drain_death_rattles(cancel)? || self.settle_elimination() {
+                    return Ok(());
+                }
+                self.end_inserted_turn(actor)?;
+            }
             if matches!(self.phase, Phase::Boundary) {
-                if self.settle_elimination() {
+                if self.drain_death_rattles(cancel)? || self.settle_elimination() {
                     return Ok(());
                 }
                 if !self.state.enemies_present() {
@@ -425,9 +522,7 @@ impl<'input> BattleSession<'input> {
                     }
                     self.state.wave += 1;
                     for u in &input.waves[self.state.wave] {
-                        self.state
-                            .units
-                            .push(CombatUnit::new(u, false, &input.mechanics));
+                        self.state.spawn_enemy(u)?;
                     }
                     self.state.dispatch(BattleEvent::WaveStart, None, None)?;
                     continue;
@@ -437,7 +532,7 @@ impl<'input> BattleSession<'input> {
                 if self.state.timeline.remaining == 0.0 {
                     if let Some(actor) = self.state.turn {
                         // 完整Action后的补位先于TurnEnd，也先于新入场单位的插入检查。
-                        self.state.refill_queue();
+                        self.state.refill_queue()?;
                         let insert_first = input.mechanics.unit_before_cycle
                             && (!self.state.pending.is_empty()
                                 || !self
@@ -461,7 +556,8 @@ impl<'input> BattleSession<'input> {
                             .state
                             .units
                             .iter()
-                            .any(|u| u.alive() && u.remaining == 0.0));
+                            .enumerate()
+                            .any(|(actor, u)| self.state.on_axis(actor) && u.remaining == 0.0));
                 if self.state.timeline.remaining == 0.0 && !zero_time_due {
                     trace!(
                         self.state,
@@ -473,20 +569,20 @@ impl<'input> BattleSession<'input> {
                         None,
                     );
                     self.state.dispatch(BattleEvent::CycleEnd, None, None)?;
+                    if !self.state.death_rattles.is_empty()
+                        && (self.drain_death_rattles(cancel)? || self.settle_elimination())
+                    {
+                        return Ok(());
+                    }
                     if !self.state.timeline.next_cycle()? {
                         self.state.exhausted = true;
                     }
                     continue;
                 }
-                if cancel() {
-                    self.conclude(Outcome::Incomplete, Termination::Cancelled);
+                if self.stop_before_action(cancel) {
                     return Ok(());
                 }
-                if self.state.actions >= input.max_actions {
-                    self.conclude(Outcome::Incomplete, Termination::ActionLimit);
-                    return Ok(());
-                }
-                self.state.refill_queue();
+                self.state.refill_queue()?;
                 self.pause(DecisionPoint::Insert, None)?;
                 return Ok(());
             }
@@ -510,8 +606,18 @@ impl<'input> BattleSession<'input> {
                         None,
                         None
                     );
+                    self.state.opening_turn = Some(actor);
                     self.state
                         .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
+                    self.state.opening_turn = None;
+                    if !self.state.death_rattles.is_empty() {
+                        if self.settle_turn_opening_death_rattles(actor, cancel)? {
+                            return Ok(());
+                        }
+                        if !self.state.enemies_present() {
+                            continue;
+                        }
+                    }
                     if !self.state.units[actor].alive() {
                         continue;
                     }
@@ -553,8 +659,18 @@ impl<'input> BattleSession<'input> {
                         Some(self.state.units[actor].energy),
                         None,
                     );
+                    self.state.opening_turn = Some(actor);
                     self.state
                         .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
+                    self.state.opening_turn = None;
+                    if !self.state.death_rattles.is_empty() {
+                        if self.settle_turn_opening_death_rattles(actor, cancel)? {
+                            return Ok(());
+                        }
+                        if !self.state.enemies_present() {
+                            continue;
+                        }
+                    }
                     if !self.state.units[actor].alive() {
                         continue;
                     }
@@ -582,9 +698,7 @@ impl<'input> BattleSession<'input> {
                     )?;
                 }
                 if request.kind != RequestKind::FollowUp {
-                    self.state
-                        .dispatch(BattleEvent::TurnEnd, Some(actor), None)?;
-                    trace!(self.state, "extra_turn_end", actor, None, None, None, None);
+                    self.finish_or_defer_inserted_turn(actor)?;
                 }
                 continue;
             }
@@ -597,7 +711,7 @@ impl<'input> BattleSession<'input> {
                     .units
                     .iter()
                     .enumerate()
-                    .filter(|(_, u)| u.alive())
+                    .filter(|(actor, _)| self.state.on_axis(*actor))
                     .map(|(i, u)| (i, u.remaining, u.spec.stats.speed)),
             )
             .ok_or("empty axis")?;
@@ -605,12 +719,27 @@ impl<'input> BattleSession<'input> {
                 || (self.state.timeline.remaining == wait && !input.mechanics.unit_before_cycle);
             let delta = wait.min(self.state.timeline.remaining);
             self.state.timeline.advance(delta)?;
-            for u in &mut self.state.units {
-                if u.alive() {
-                    u.remaining = (u.remaining - delta * u.spec.stats.speed).max(0.0);
+            let starskiff = self.state.starskiff_actor();
+            let deadline_ties =
+                input.mechanics.unit_before_cycle && self.state.timeline.remaining == 0.0;
+            for (index, u) in self.state.units.iter_mut().enumerate() {
+                if u.alive() || starskiff == Some(index) {
+                    // Match the scheduler's due comparison when the next boundary
+                    // uses exact zero distance to detect units tied with CycleEnd.
+                    u.remaining = if deadline_ties && u.remaining / u.spec.stats.speed <= delta {
+                        0.0
+                    } else {
+                        (u.remaining - delta * u.spec.stats.speed).max(0.0)
+                    };
                 }
             }
             if cycle_first {
+                continue;
+            }
+            if starskiff == Some(actor) {
+                trace!(self.state, "starskiff_turn", actor, None, None, None, None);
+                self.state.act(actor, 0, true, None)?;
+                self.state.units[actor].remaining = DISTANCE;
                 continue;
             }
             self.state.turn = Some(actor);
@@ -641,16 +770,32 @@ impl<'input> BattleSession<'input> {
                     );
                 }
             }
+            self.state.opening_turn = Some(actor);
             self.state
                 .dispatch(BattleEvent::TurnStart, Some(actor), None)?;
-            if self.state.units[actor].summon.is_some() {
-                if self.state.units[actor].alive() {
-                    self.state.act(actor, 0, false, None)?;
+            if self.state.has_normal_turn_start_end {
+                self.state.tick_burns(actor)?;
+            }
+            self.state.opening_turn = None;
+            if self.state.has_normal_turn_start_end {
+                self.state
+                    .dispatch(BattleEvent::NormalTurnStartEnd, Some(actor), None)?;
+            }
+            let has_death_rattles = !self.state.death_rattles.is_empty();
+            if has_death_rattles {
+                if self.settle_turn_opening_death_rattles(actor, cancel)? {
+                    return Ok(());
                 }
-                // Resume the same refill/insert/pending/TurnEnd path as a chosen action.
+            } else if self.settle_elimination() {
+                return Ok(());
+            }
+            if !self.state.enemies_present() || !self.state.units[actor].alive() {
                 continue;
             }
-            if !self.state.units[actor].alive() {
+            self.state.recover_toughness(actor)?;
+            if self.state.units[actor].summon.is_some() {
+                self.state.act(actor, 0, false, None)?;
+                // Resume the same refill/insert/pending/TurnEnd path as a chosen action.
                 continue;
             }
             self.pause(DecisionPoint::NormalTurn, Some(actor))?;

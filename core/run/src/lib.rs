@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 mod board;
 mod items;
+pub mod progress;
 pub mod route;
 mod sampling;
 mod shop;

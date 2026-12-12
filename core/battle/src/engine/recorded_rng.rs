@@ -20,6 +20,9 @@ pub(super) enum RecordedResult {
     UniformEnemy { target: String },
     TauntEnemy { target: String },
     HitRetarget { target: String },
+    ReporterMark { target: String },
+    ReporterDeathTarget { target: String },
+    EnemySpawnDelay { option: usize },
 }
 
 impl RecordedResult {
@@ -29,15 +32,21 @@ impl RecordedResult {
             Self::UniformEnemy { .. } => "uniform_enemy",
             Self::TauntEnemy { .. } => "taunt_enemy",
             Self::HitRetarget { .. } => "hit_retarget",
+            Self::ReporterMark { .. } => "reporter_mark",
+            Self::ReporterDeathTarget { .. } => "reporter_death_target",
+            Self::EnemySpawnDelay { .. } => "enemy_spawn_delay",
         }
     }
 
-    pub(super) fn target(&self) -> &str {
+    pub(super) fn target(&self) -> Option<&str> {
         match self {
             Self::Critical { target, .. }
             | Self::UniformEnemy { target }
             | Self::TauntEnemy { target }
-            | Self::HitRetarget { target } => target,
+            | Self::HitRetarget { target }
+            | Self::ReporterMark { target }
+            | Self::ReporterDeathTarget { target } => Some(target),
+            Self::EnemySpawnDelay { .. } => None,
         }
     }
 }
@@ -84,7 +93,7 @@ impl RecordedRandom {
             || draw.result.kind() != kind
             || draw.actor != actor
             || draw.action != action
-            || hit_target.is_some_and(|target| draw.result.target() != target)
+            || hit_target.is_some_and(|target| draw.result.target() != Some(target))
         {
             return Err(format!(
                 "random outcome {index} mismatch: expected {expected}, got {draw:?}"

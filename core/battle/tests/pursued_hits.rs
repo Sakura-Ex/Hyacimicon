@@ -1,4 +1,5 @@
 mod common;
+use battle_core::modifiers::{ModifierDefinition, StackMode};
 use battle_core::{diagnostics::simulate, elements::*, expression::Expression, model::*};
 use common::*;
 
@@ -50,6 +51,260 @@ fn when_pursued(effects: Vec<Effect>) -> Effect {
         then_effects: effects,
         else_effects: vec![],
     }
+}
+
+fn insert_hit() -> Effect {
+    Effect::ElementalDamage {
+        scale: Scale::Attack,
+        ratio: num(0.0),
+        flat: num(10.0),
+        element: DamageElement::Fixed {
+            element: Element::Physical,
+        },
+        attack_type: AttackType::Insert,
+        can_crit: false,
+        target: Target::AbilityTarget,
+    }
+}
+
+fn on_match(condition: Condition, key: &str) -> Effect {
+    Effect::Conditional {
+        condition,
+        then_effects: vec![mark(key)],
+        else_effects: vec![],
+    }
+}
+
+#[test]
+fn opening_follow_up_aliases_only_matching_hits_in_the_source_scope() {
+    use battle_core::engine::{BattleSession, BattleStep};
+
+    let mut hero = unit("hero", 100.0);
+    hero.initial_energy = 23.0;
+    hero.actions = vec![Action {
+        kind: ActionKind::FollowUp,
+        ..action(
+            "technique",
+            vec![
+                Effect::WithAttackTypeAlias {
+                    original: AttackType::Insert,
+                    regarded_as: AttackType::Ultimate,
+                    effects: vec![
+                        insert_hit(),
+                        Effect::WithAttackTypeAlias {
+                            original: AttackType::Insert,
+                            regarded_as: AttackType::Pursued,
+                            effects: vec![insert_hit()],
+                        },
+                        insert_hit(),
+                    ],
+                },
+                insert_hit(),
+                Effect::AttackFinish,
+            ],
+        )
+    }];
+    let mut input = scenario(
+        vec![hero, unit("other", 90.0)],
+        vec![vec![unit("enemy", 1.0)]],
+    );
+    install_panels(&mut input);
+    input.max_actions = 1;
+    let hit_kind = |attack_type| Condition::HitAttackType { attack_type };
+    let listener = |owner: &str, event, uses, effects| Trigger {
+        owner: owner.into(),
+        event,
+        subject: (event != BattleEvent::WaveStart).then(|| "hero".into()),
+        action: None,
+        uses,
+        effects,
+        expires_on: None,
+        duration: 0,
+    };
+    input.mechanics.triggers = vec![
+        listener(
+            "hero",
+            BattleEvent::WaveStart,
+            1,
+            vec![Effect::Request {
+                kind: RequestKind::FollowUp,
+                action: Some("technique".into()),
+                target: Target::SelfUnit,
+            }],
+        ),
+        listener("other", BattleEvent::Hit, 1, vec![insert_hit()]),
+        listener(
+            "hero",
+            BattleEvent::Hit,
+            0,
+            vec![
+                on_match(hit_kind(AttackType::Insert), "is_insert"),
+                on_match(hit_kind(AttackType::Ultimate), "is_ultimate_hit"),
+                on_match(hit_kind(AttackType::Pursued), "is_pursued_hit"),
+            ],
+        ),
+        listener(
+            "hero",
+            BattleEvent::AfterAttack,
+            0,
+            vec![on_match(
+                hit_kind(AttackType::Ultimate),
+                "after_attack_ultimate",
+            )],
+        ),
+        listener(
+            "hero",
+            BattleEvent::ActionEnd,
+            0,
+            vec![on_match(
+                Condition::ActionKind {
+                    kind: ActionKind::Ultimate,
+                },
+                "ultimate_action",
+            )],
+        ),
+        listener("hero", BattleEvent::TurnStart, 0, vec![mark("new_turn")]),
+    ];
+
+    let mut session = BattleSession::new(&input, 41).unwrap();
+    let BattleStep::Decision(opening) = session.advance().unwrap() else {
+        panic!("expected opening decision");
+    };
+    assert!(opening.legal.is_empty());
+
+    let result = simulate(&input, 41, true).unwrap();
+    let hits: Vec<_> = result
+        .events
+        .iter()
+        .filter(|event| event.kind == "damage")
+        .map(|event| {
+            (
+                event.actor.as_str(),
+                event.attack_type.unwrap(),
+                event.regarded_attack_type,
+            )
+        })
+        .collect();
+    assert_eq!(
+        hits,
+        [
+            ("hero", AttackType::Insert, Some(AttackType::Ultimate)),
+            ("other", AttackType::Insert, None),
+            ("hero", AttackType::Insert, Some(AttackType::Pursued)),
+            ("hero", AttackType::Insert, Some(AttackType::Ultimate)),
+            ("hero", AttackType::Insert, None),
+        ]
+    );
+    let count = |key| {
+        result
+            .events
+            .iter()
+            .filter(|event| event.kind == "dynamic_value" && event.action.as_deref() == Some(key))
+            .count()
+    };
+    assert_eq!(count("is_insert"), 4);
+    assert_eq!(count("is_ultimate_hit"), 2);
+    assert_eq!(count("is_pursued_hit"), 1);
+    for key in ["after_attack_ultimate", "ultimate_action", "new_turn"] {
+        assert_eq!(count(key), 0);
+    }
+    assert_eq!(result.remaining_av, 1000.0);
+    assert_eq!(state(&result, "hero").energy, 23.0);
+}
+
+#[test]
+fn hit_listener_checks_the_bound_defender_and_pursued_damage_does_not_recurse() {
+    let scoped_status = Condition::HasModifier {
+        id: "slow".into(),
+        target: Target::ContextTarget,
+    };
+    let mut hero = unit("hero", 100.0);
+    hero.actions = vec![action(
+        "strike",
+        vec![Effect::WithEnemyTargets {
+            selection: EnemyTargetSelection::All,
+            effects: vec![damage(10.0, Target::ContextTarget)],
+        }],
+    )];
+    let mut slow = unit("slow_enemy", 1.0);
+    slow.initial_hp = 900.0;
+    let mut input = scenario(vec![hero], vec![vec![slow, unit("other", 1.0)]]);
+    input.max_actions = 1;
+    install_panels(&mut input);
+    input.mechanics.modifier_definitions.insert(
+        "slow".into(),
+        ModifierDefinition {
+            burn_ratio: None,
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![],
+        },
+    );
+    input.mechanics.triggers = vec![
+        Trigger {
+            owner: "hero".into(),
+            event: BattleEvent::BattleStart,
+            subject: None,
+            action: None,
+            uses: 1,
+            effects: vec![Effect::AddModifier {
+                id: "slow".into(),
+                stacks: num(1.0),
+                target: Target::EnemyLowestHp,
+            }],
+            expires_on: None,
+            duration: 0,
+        },
+        Trigger {
+            owner: "hero".into(),
+            event: BattleEvent::Hit,
+            subject: Some("hero".into()),
+            action: None,
+            uses: 0,
+            effects: vec![Effect::Conditional {
+                condition: Condition::All {
+                    conditions: vec![
+                        Condition::HitAttackType {
+                            attack_type: AttackType::Direct,
+                        },
+                        scoped_status.clone(),
+                    ],
+                },
+                then_effects: vec![Effect::WithEnemyTargets {
+                    selection: EnemyTargetSelection::All,
+                    effects: vec![Effect::Conditional {
+                        condition: scoped_status.clone(),
+                        then_effects: vec![elemental(
+                            DamageElement::Fixed {
+                                element: Element::Imaginary,
+                            },
+                            Target::ContextTarget,
+                        )],
+                        else_effects: vec![],
+                    }],
+                }],
+                else_effects: vec![],
+            }],
+            expires_on: None,
+            duration: 0,
+        },
+    ];
+    let result = simulate(&input, 42, true).unwrap();
+    close(state(&result, "slow_enemy").hp, 790.0);
+    close(state(&result, "other").hp, 990.0);
+
+    input.allies[0].actions[0]
+        .effects
+        .push(Effect::Conditional {
+            condition: scoped_status,
+            then_effects: vec![],
+            else_effects: vec![],
+        });
+    assert_eq!(
+        simulate(&input, 42, false).unwrap_err(),
+        "context target modifier check used outside a target scope"
+    );
 }
 
 #[test]

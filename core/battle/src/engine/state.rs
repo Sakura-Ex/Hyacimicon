@@ -1,6 +1,10 @@
 //! 战斗拥有的可变状态、单位入场与有限队列。
 use super::*;
 
+fn has_finite_wait(distance: f64, speed: f64) -> bool {
+    speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
+}
+
 /// 单位的本场可变状态，初始定义在每场开始时复制。
 pub(super) struct CombatUnit {
     /// 原始定义的本场副本。
@@ -31,6 +35,8 @@ pub(super) struct CombatUnit {
     pub(super) modifiers: ModifierBook,
     /// 本场剩余即时复活次数。
     pub(super) revivals_left: u8,
+    /// Most recent photo mark, stored by runtime instance.
+    pub(super) reporter_killer: Option<usize>,
 }
 /// Lifecycle of an opening traditional summon.
 pub(super) struct SummonPresence {
@@ -62,6 +68,7 @@ impl CombatUnit {
                 .unwrap_or_default(),
             modifiers: ModifierBook::default(),
             revivals_left: spec.revival.as_ref().map_or(0, |r| r.charges),
+            reporter_killer: None,
         }
     }
     /// Departed summons remain in the unit vector only for observations and results.
@@ -75,14 +82,6 @@ impl CombatUnit {
     /// Regular living units can be selected by generic side-based selectors.
     pub(super) fn regular_alive(&self) -> bool {
         self.summon.is_none() && self.alive()
-    }
-    /// 按 scale 取得攻击、防御或生命上限，供效果合成基础量。
-    pub(super) fn scale(&self, scale: Scale) -> f64 {
-        match scale {
-            Scale::Attack => self.spec.stats.attack,
-            Scale::Defense => self.spec.stats.defense,
-            Scale::MaxHp => self.spec.stats.max_hp,
-        }
     }
     /// 导出当前单位快照；观测和最终结果共用相同字段。
     fn snapshot(
@@ -119,15 +118,58 @@ pub(super) struct Pending {
     pub(super) action: Option<usize>,
     /// Validated runtime instance selected when the request was registered.
     pub(super) primary_enemy: Option<usize>,
+    /// A recipient reaction dedupes its own action while still queued.
+    pub(super) is_counter: bool,
+}
+
+/// A free action that retains the defeated runtime owner and lethal source.
+pub(super) struct PendingDeathRattle {
+    pub(super) owner: usize,
+    pub(super) action: usize,
+    pub(super) source: usize,
+}
+
+/// Runtime participants of the current instance-owned reaction.
+pub(super) enum Reaction {
+    Received { recipient: usize, source: usize },
+    DeathRattle { recipient: usize, source: usize },
 }
 /// 一条监听规则在本场的剩余次数与寿命。
 pub(super) struct Hook {
     /// 原始定义的本场副本。
     pub(super) spec: Trigger,
+    /// Shared clock for legacy listeners and initial clock for each recipient.
+    pub(super) clock: HookClock,
+    /// Instance-owned reactions have separate lifetimes and uses for each owner.
+    pub(super) instance_clocks: Option<std::collections::BTreeMap<usize, HookClock>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct HookClock {
     /// 剩余触发次数，None 表示无限，Some(0) 表示停用。
     pub(super) remaining: Option<u32>,
     /// 剩余或初始寿命事件计数。
     pub(super) duration: u32,
+}
+
+impl HookClock {
+    pub(super) fn tick(&mut self) {
+        if self.remaining != Some(0) {
+            self.duration -= 1;
+            if self.duration == 0 {
+                self.remaining = Some(0);
+            }
+        }
+    }
+}
+
+impl Hook {
+    pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
+        match &mut self.instance_clocks {
+            Some(clocks) => clocks.entry(owner).or_insert(self.clock),
+            None => &mut self.clock,
+        }
+    }
 }
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 pub(super) struct State<'a> {
@@ -141,10 +183,16 @@ pub(super) struct State<'a> {
     pub(super) timeline: Timeline,
     /// 按登记顺序排队的后续动作。
     pub(super) pending: std::collections::VecDeque<Pending>,
+    /// Permanent-death actions settle before refill and terminal checks.
+    pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
     /// 独立开场事件在执行者表中的索引。
     opening_event_actor: Option<usize>,
+    /// The fleet assist keeps an independent axis slot and cumulative damage.
+    pub(super) starskiff: Option<super::starskiff::StarskiffState>,
     /// 正在进行的普通 Turn 执行者。
     pub(super) turn: Option<usize>,
+    /// Turn owner during its opening effects, before selection or action.
+    pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
     pub(super) hooks: Vec<Hook>,
     /// 嵌套事件的当前深度。
@@ -165,6 +213,12 @@ pub(super) struct State<'a> {
     pub(super) attack_owner: Option<usize>,
     /// 当前动作实际命中过的不同单位。
     pub(super) attack_targets: Vec<usize>,
+    /// Distinct hostile hits since the last finish in this scope, when observed.
+    pub(super) attack_segment_targets: Option<Vec<usize>>,
+    /// Original recipients of the attack whose finish listeners are running.
+    pub(super) finished_attack_targets: Option<Vec<usize>>,
+    /// Runtime participants for the current reaction event only.
+    pub(super) reaction: Option<Reaction>,
     /// 已执行的完整 Action 数。
     pub(super) actions: u32,
     /// 当前敌方波次的内部索引。
@@ -186,21 +240,70 @@ pub(super) struct State<'a> {
     pub(super) trace_truncated: bool,
     /// 目标选择专用的独立随机流。
     pub(super) targets: ChaCha8Rng,
+    /// Reporter retarget draws leave ordinary targets' seed sequence intact.
+    pub(super) reporter_targets: Option<ChaCha8Rng>,
     /// 暴击专用随机流。
     pub(super) criticals: ChaCha8Rng,
     /// 元素选择专用随机流。
     pub(super) elements: ChaCha8Rng,
+    /// Seeded birth-delay draws are separate from action-time random streams.
+    pub(super) enemy_spawn_delays: Option<ChaCha8Rng>,
     /// 当前伤害的显式元素上下文。
     pub(super) damage_element: Option<Element>,
     /// 正在计算的伤害类别。
     pub(super) damage_attack_type: Option<AttackType>,
-    /// 当前事件关联的命中类别。
-    pub(super) event_attack_type: Option<AttackType>,
+    /// The current hit event's original category and optional additional category.
+    pub(super) event_attack_type: Option<(AttackType, Option<AttackType>)>,
+    /// Active aliases scoped to a runtime source, in order of entry.
+    pub(super) attack_type_aliases: Vec<(usize, AttackType, AttackType)>,
+    /// Whether the assembled rules use the natural turn's opening-phase end.
+    pub(super) has_normal_turn_start_end: bool,
+    /// Whether assembled rules subscribe to the permanent-death event.
+    pub(super) has_death_rattle: bool,
     /// 能力与任务模板临时变量帧栈。
     pub(super) dynamic_scopes: crate::dynamic_scope::ScopeFrames,
 }
 
 impl<'a> State<'a> {
+    /// Read the actor's current stat for a damage, heal, or shield effect.
+    pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
+        let stats = &self.units[actor].spec.stats;
+        match scale {
+            Scale::Attack => Ok(stats.attack),
+            Scale::Defense => self.effective_defense(actor),
+            Scale::MaxHp => Ok(stats.max_hp),
+        }
+    }
+
+    /// Add active base-defense contributions to the assembled defense panel.
+    pub(super) fn effective_defense(&self, actor: usize) -> Result<f64, String> {
+        let unit = &self.units[actor];
+        let defense = unit.spec.stats.defense;
+        let ratio = unit.modifiers.delta(Property::DefenseAddedRatio)?;
+        if ratio == 0.0 {
+            return Ok(defense);
+        }
+        let id = &unit.spec.id;
+        let base = self
+            .input
+            .mechanics
+            .base_defense
+            .get(id)
+            .ok_or_else(|| format!("missing base defense for unit {id}"))?;
+        if !base.is_finite() || *base < 0.0 {
+            return Err(format!(
+                "base defense for unit {id} must be finite and non-negative"
+            ));
+        }
+        let defense = finite(defense + base * ratio, "modified defense")?;
+        if defense < 0.0 {
+            return Err(format!(
+                "modified defense for unit {id} must be non-negative"
+            ));
+        }
+        Ok(defense)
+    }
+
     /// 按所属类型的初始配置建立独立运行状态。
     pub(super) fn new(
         input: &'a Scenario,
@@ -213,6 +316,48 @@ impl<'a> State<'a> {
             return Err("ally_damage_percent must be empty or match allies".into());
         }
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
+        for (index, trigger) in s.mechanics.triggers.iter().enumerate() {
+            if trigger.expires_on.is_some() && trigger.duration == 0 {
+                return Err(format!(
+                    "mechanics.triggers[{index}].duration must be positive when expires_on is set (owner {:?})",
+                    trigger.owner
+                ));
+            }
+        }
+        for (id, definition) in &s.mechanics.modifier_definitions {
+            if definition
+                .lifetime
+                .as_ref()
+                .is_some_and(|life| life.ticks == 0)
+            {
+                return Err(format!(
+                    "mechanics.modifier_definitions[{id:?}].lifetime.ticks must be positive"
+                ));
+            }
+        }
+        Self::validate_reporter_photos(s)?;
+        Self::validate_toughness_recovery(s)?;
+        let spawn_delays = &s.mechanics.enemy_spawn_delay_ratios;
+        let mut max_spawn_distance = DISTANCE;
+        for &ratio in spawn_delays {
+            let distance = DISTANCE * (1.0 + ratio);
+            if ratio < 0.0 || !distance.is_finite() {
+                return Err(
+                    "enemy spawn delay ratios must be nonnegative and give finite distances".into(),
+                );
+            }
+            max_spawn_distance = max_spawn_distance.max(distance);
+        }
+        if !spawn_delays.is_empty() {
+            for enemy in s.waves.iter().flatten() {
+                if !has_finite_wait(max_spawn_distance, enemy.stats.speed) {
+                    return Err(format!(
+                        "enemy spawn delay requires positive speed and finite waiting AV for {:?}",
+                        enemy.id
+                    ));
+                }
+            }
+        }
         let mut units: Vec<_> = s
             .allies
             .iter()
@@ -229,6 +374,18 @@ impl<'a> State<'a> {
                 .take(initial_count)
                 .map(|u| CombatUnit::new(u, false, &s.mechanics)),
         );
+        let observes = |event| {
+            s.mechanics
+                .triggers
+                .iter()
+                .any(|trigger| trigger.event == event || trigger.expires_on == Some(event))
+                || s.mechanics.modifier_definitions.values().any(|definition| {
+                    definition
+                        .lifetime
+                        .as_ref()
+                        .is_some_and(|life| life.event == event)
+                })
+        };
         Ok(Self {
             input,
             #[cfg(feature = "diagnostics")]
@@ -236,19 +393,27 @@ impl<'a> State<'a> {
             units,
             timeline,
             pending: Default::default(),
+            death_rattles: Default::default(),
             turn: None,
+            opening_turn: None,
             hooks: s
                 .mechanics
                 .triggers
                 .iter()
                 .map(|t| Hook {
                     spec: t.clone(),
-                    remaining: if t.uses == 0 { None } else { Some(t.uses) },
-                    duration: t.duration,
+                    clock: HookClock {
+                        remaining: (t.uses != 0).then_some(t.uses),
+                        duration: t.duration,
+                    },
+                    instance_clocks: (t.event.is_recipient_reaction()
+                        || t.expires_on.is_some_and(BattleEvent::is_recipient_reaction))
+                    .then(std::collections::BTreeMap::new),
                 })
                 .collect(),
             event_depth: 0,
             opening_event_actor: None,
+            starskiff: None,
             effect_depth: 0,
             effect_steps: 0,
             current_action_kind: None,
@@ -257,6 +422,9 @@ impl<'a> State<'a> {
             context_target: None,
             attack_owner: None,
             attack_targets: vec![],
+            attack_segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),
+            finished_attack_targets: None,
+            reaction: None,
             actions: 0,
             wave: 0,
             queue_next: initial_count,
@@ -271,11 +439,18 @@ impl<'a> State<'a> {
             #[cfg(feature = "diagnostics")]
             trace_truncated: false,
             targets: stream(seed, b"targets"),
+            reporter_targets: (!s.mechanics.reporter_photos.is_empty())
+                .then(|| stream(seed, b"reporter-photo-targets")),
             criticals: stream(seed, b"criticals"),
             elements: stream(seed, b"elements"),
+            enemy_spawn_delays: (spawn_delays.len() > 1)
+                .then(|| stream(seed, b"enemy-spawn-delay")),
             damage_element: None,
             damage_attack_type: None,
             event_attack_type: None,
+            attack_type_aliases: Vec::new(),
+            has_normal_turn_start_end: observes(BattleEvent::NormalTurnStartEnd),
+            has_death_rattle: observes(BattleEvent::DeathRattle),
             dynamic_scopes: Default::default(),
         })
     }
@@ -332,7 +507,7 @@ impl<'a> State<'a> {
                 None
             );
             if died {
-                self.resolve_death(index, "opening_hp_loss")?;
+                self.resolve_death(index, None, "opening_hp_loss")?;
             }
         }
         Ok(())
@@ -481,6 +656,7 @@ impl<'a> State<'a> {
             kind: RequestKind::FollowUp,
             action: Some(0),
             primary_enemy: None,
+            is_counter: false,
         })
     }
 
@@ -491,11 +667,15 @@ impl<'a> State<'a> {
 
     /// 将执行者索引转换为公开单位列表中的位置。
     pub(super) fn observed_actor_index(&self, actor: usize) -> usize {
-        actor - usize::from(self.opening_event_actor.is_some_and(|event| event < actor))
+        actor
+            - usize::from(self.opening_event_actor.is_some_and(|event| event < actor))
+            - usize::from(self.starskiff_actor().is_some_and(|event| event < actor))
     }
 
     /// 将已核对的公开操作索引还原为内部执行者位置。
     pub(super) fn runtime_actor_index(&self, actor: usize) -> usize {
+        // The fleet event enters before the one-time opening event.
+        let actor = actor + usize::from(self.starskiff_actor().is_some_and(|event| event <= actor));
         actor + usize::from(self.opening_event_actor.is_some_and(|event| event <= actor))
     }
 
@@ -539,6 +719,18 @@ impl<'a> State<'a> {
             })
     }
 
+    /// Use the innermost alias for this source and original hit category.
+    pub(super) fn regarded_hit_attack_type(
+        &self,
+        actor: usize,
+        original: AttackType,
+    ) -> Option<AttackType> {
+        self.attack_type_aliases
+            .iter()
+            .rev()
+            .find_map(|&(source, from, to)| (source == actor && from == original).then_some(to))
+    }
+
     /// Retain departed instances for snapshots and invalidate their pending requests.
     pub(super) fn dismiss_summons(&mut self, owner: usize) {
         if self.input.mechanics.traditional_summons.is_empty() {
@@ -574,15 +766,69 @@ impl<'a> State<'a> {
     /// 公开的单位列表只包含参战单位和已入场召唤物。
     pub(super) fn unit_snapshots(&self) -> Vec<UnitResult> {
         (0..self.units.len())
-            .filter(|&index| !self.is_opening_event(index))
+            .filter(|&index| !self.is_opening_event(index) && self.starskiff_actor() != Some(index))
             .map(|index| self.unit_snapshot(index))
             .collect()
     }
 
+    /// Set the enemy's birth distance before subsequent entry effects can read it.
+    pub(super) fn initialize_enemy_distance(&mut self, actor: usize) -> Result<(), String> {
+        let ratios = &self.input.mechanics.enemy_spawn_delay_ratios;
+        if ratios.is_empty() {
+            return Ok(());
+        }
+        let choice = if ratios.len() == 1 {
+            0
+        } else {
+            self.draw_enemy_spawn_delay(actor, ratios.len())?
+        };
+        let distance = DISTANCE * (1.0 + ratios[choice]);
+        self.units[actor].remaining = distance;
+        trace!(
+            self,
+            "enemy_spawn_delay",
+            actor,
+            None,
+            None,
+            Some(distance),
+            None
+        );
+        Ok(())
+    }
+
+    /// Keep the opted-in enemy axis representable after runtime speed or distance changes.
+    pub(super) fn check_enemy_spawn_axis(
+        &self,
+        actor: usize,
+        distance: f64,
+        speed: f64,
+    ) -> Result<(), String> {
+        let unit = &self.units[actor];
+        if !unit.ally
+            && !self.input.mechanics.enemy_spawn_delay_ratios.is_empty()
+            && !has_finite_wait(distance, speed)
+        {
+            return Err(format!(
+                "enemy spawn delay requires positive speed and finite waiting AV for {:?}",
+                unit.spec.id
+            ));
+        }
+        Ok(())
+    }
+
+    /// Append a new enemy instance with its own distance, regardless of its unit ID.
+    pub(super) fn spawn_enemy(&mut self, spec: &Unit) -> Result<usize, String> {
+        let index = self.units.len();
+        self.units
+            .push(CombatUnit::new(spec, false, &self.input.mechanics));
+        self.initialize_enemy_distance(index)?;
+        Ok(index)
+    }
+
     /// Reuse slots only after the previous complete Action. Revival has already resolved.
-    pub(super) fn refill_queue(&mut self) {
+    pub(super) fn refill_queue(&mut self) -> Result<(), String> {
         if self.input.mechanics.queue_capacity.is_none() {
-            return;
+            return Ok(());
         }
         let queue = &self.input.waves[0];
         for slot in 0..self.queue_slots.len() {
@@ -594,9 +840,7 @@ impl<'a> State<'a> {
                 continue;
             }
             let spec = &queue[self.queue_next];
-            let unit = CombatUnit::new(spec, false, &self.input.mechanics);
-            let index = self.units.len();
-            self.units.push(unit);
+            let index = self.spawn_enemy(spec)?;
             self.queue_slots[slot] = Some(index);
             self.queue_next += 1;
             trace!(
@@ -609,6 +853,7 @@ impl<'a> State<'a> {
                 None
             );
         }
+        Ok(())
     }
 
     /// 返回执行者所属资源侧的索引，零为我方。
