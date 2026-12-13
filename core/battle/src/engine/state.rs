@@ -288,6 +288,12 @@ pub(super) struct EventHooks {
     pub(super) ticks_modifiers: bool,
 }
 
+impl EventHooks {
+    pub(super) fn active(self, end: usize) -> bool {
+        self.first < end || self.expiry < end || self.ticks_modifiers
+    }
+}
+
 /// 一条监听规则在本场的剩余次数与寿命。
 pub(super) struct Hook<'a> {
     /// 场景中的只读触发条件与效果。
@@ -700,10 +706,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         ultimates.sort_unstable();
         let end = hooks.len();
-        let observes = |event: BattleEvent| {
-            let entry = by_event[event as usize];
-            entry.first != end || entry.expiry != end || entry.ticks_modifiers
-        };
+        let observes = |event: BattleEvent| by_event[event as usize].active(end);
         Ok(Self {
             input,
             #[cfg(feature = "diagnostics")]

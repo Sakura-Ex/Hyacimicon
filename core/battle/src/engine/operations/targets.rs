@@ -1,18 +1,60 @@
 //! 按声明的选择器查找当前存活目标。
 use crate::engine::*;
 
-/// 选人结束后再执行效果。零个和单个目标直接保存在迭代器中。
+// 常见小队直接存下标，超出后再分配完整名单。
+const INLINE: usize = 6;
+
+/// 效果执行前固定目标与次序，回调期间无需持有对战场的借用。
 pub(in crate::engine) enum Targets {
     One(Option<usize>),
+    Small {
+        indices: [usize; INLINE],
+        remaining: std::ops::Range<usize>,
+    },
     Many(std::vec::IntoIter<usize>),
+}
+
+impl FromIterator<usize> for Targets {
+    fn from_iter<I: IntoIterator<Item = usize>>(values: I) -> Self {
+        let mut values = values.into_iter();
+        let mut indices = [0; INLINE];
+        let mut len = 0;
+        while let Some(i) = values.next() {
+            if len == INLINE {
+                let mut all = Vec::with_capacity(INLINE * 2);
+                all.extend(indices);
+                all.push(i);
+                all.extend(values);
+                return Self::Many(all.into_iter());
+            }
+            indices[len] = i;
+            len += 1;
+        }
+        Self::Small {
+            indices,
+            remaining: 0..len,
+        }
+    }
+}
+
+impl Targets {
+    fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::One(index) => index.as_slice(),
+            Self::Small { indices, remaining } => &indices[remaining.clone()],
+            Self::Many(indices) => indices.as_slice(),
+        }
+    }
 }
 
 impl Iterator for Targets {
     type Item = usize;
 
+    #[inline]
     fn next(&mut self) -> Option<usize> {
         match self {
             Self::One(index) => index.take(),
+            Self::Small { indices, remaining } => remaining.next().map(|i| indices[i]),
             Self::Many(indices) => indices.next(),
         }
     }
@@ -55,6 +97,8 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
+    // 将单目标分支内联到效果循环，避免反复搬运短名单。多目标和抽取分别处理。
+    #[inline(always)]
     pub(in crate::engine) fn targets(
         &mut self,
         actor: usize,
@@ -80,28 +124,38 @@ impl<F: DamageFormula> State<'_, F> {
             Target::AllyLowestHp => self.lowest_hp_target(actor, side),
             Target::EnemyLowestHp => self.lowest_hp_target(actor, !side),
             Target::AllAllies | Target::AllEnemies => {
-                let side = if target == Target::AllAllies {
-                    side
-                } else {
-                    !side
-                };
-                let indices: Vec<_> = self.candidates(actor, side).collect();
-                return Ok(Targets::Many(indices.into_iter()));
+                return Ok(self.all_targets(actor, target));
             }
             Target::EnemyRandomUniform | Target::EnemyRandomTaunt => {
-                let candidates: Vec<_> = self.candidates(actor, !side).collect();
-                if candidates.is_empty() {
-                    return Ok(Targets::One(None));
-                }
-                let draw = if target == Target::EnemyRandomUniform {
-                    rng::TargetDraw::UniformEnemy
-                } else {
-                    rng::TargetDraw::TauntEnemy
-                };
-                Some(self.draw_target(actor, action, &candidates, draw)?)
+                self.random_enemy(actor, action, target)?
             }
         };
         Ok(Targets::One(selected))
+    }
+
+    fn all_targets(&self, actor: usize, target: Target) -> Targets {
+        let ally = self.units[actor].ally == (target == Target::AllAllies);
+        self.candidates(actor, ally).collect()
+    }
+
+    fn random_enemy(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: Target,
+    ) -> Result<Option<usize>, String> {
+        let side = self.units[actor].ally;
+        let candidates: Targets = self.candidates(actor, !side).collect();
+        let candidates = candidates.as_slice();
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let draw = if target == Target::EnemyRandomUniform {
+            rng::TargetDraw::UniformEnemy
+        } else {
+            rng::TargetDraw::TauntEnemy
+        };
+        self.draw_target(actor, action, candidates, draw).map(Some)
     }
 }
 

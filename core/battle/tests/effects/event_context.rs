@@ -189,6 +189,24 @@ fn limited(scope: LimitScope, effect: Effect) -> Effect {
 }
 
 #[test]
+fn empty_boundary_events_still_reset_action_and_turn_limits() {
+    let mut hero = unit("hero", 100.0);
+    hero.actions = vec![action(
+        "twice",
+        vec![
+            limited(LimitScope::Action, reward(1.0)),
+            limited(LimitScope::Action, reward(2.0)),
+            limited(LimitScope::NaturalTurn, reward(10.0)),
+            limited(LimitScope::NaturalTurn, reward(20.0)),
+        ],
+    )];
+    let mut s = scenario(vec![hero], vec![vec![unit("foe", 1.0)]]);
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "hero").energy, 22.0);
+}
+
+#[test]
 fn limits_share_keys_across_hooks_and_reset_for_each_owner_and_scope() {
     let mut hero = unit("hero", 100.0);
     hero.actions = vec![action("hit", vec![damage(10.0, Target::AllEnemies); 3])];

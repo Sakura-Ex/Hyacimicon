@@ -134,6 +134,44 @@ fn refill_gets_own_turn_listener() {
     }
 }
 #[test]
+fn short_and_long_target_lists_keep_every_instance_and_the_last_taunt_candidate() {
+    for count in [1, 5, 6, 7, 15] {
+        let mut enemies = vec![unit("copy", 1.); count];
+        for enemy in &mut enemies[..count - 1] {
+            enemy.stats.taunt = 0.;
+        }
+        let mut s = scenario(vec![unit("hero", 100.)], vec![enemies]);
+        s.max_actions = 1;
+        s.mechanics.triggers.push(Trigger {
+            owner: "copy".into(),
+            subject: None,
+            event: BattleEvent::BattleStart,
+            action: None,
+            uses: 0,
+            duration: 0,
+            expires_on: None,
+            effects: vec![Effect::Energy {
+                amount: 7.,
+                target: Target::SelfUnit,
+            }],
+        });
+        s.allies[0].actions = vec![action(
+            "hit",
+            vec![
+                damage(10., Target::AllEnemies),
+                damage(20., Target::EnemyRandomTaunt),
+            ],
+        )];
+        let r = simulate(&s, 5).unwrap();
+        assert_eq!(r.units.len(), count + 1);
+        for (i, enemy) in r.units.iter().enumerate().skip(1) {
+            close(enemy.energy, 7.);
+            close(enemy.hp, if i == count { 970. } else { 990. });
+        }
+    }
+}
+
+#[test]
 fn same_id_self_other_and_global_listeners_have_independent_uses() {
     for (event, subject) in [
         (BattleEvent::TurnStart, Some("e")),

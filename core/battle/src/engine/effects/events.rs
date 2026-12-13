@@ -1,4 +1,5 @@
 //! 监听器到期、事件分派、复活与回放记录。
+use crate::engine::operations::Targets;
 use crate::engine::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -215,6 +216,11 @@ impl<F: DamageFormula> State<'_, F> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
+        if !self.by_event[event as usize].active(self.hooks.len()) {
+            // 没有回调和计时任务时省去上下文切换，动作与回合的计数边界仍生效。
+            self.limits.boundary(event);
+            return Ok(());
+        }
         self.event_depth += 1;
         let previous = std::mem::replace(&mut self.reaction, reaction);
         let previous_event = std::mem::replace(&mut self.event, context);
@@ -342,20 +348,17 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 continue;
             }
-            let owners: Vec<usize> = if recipient_event
+            let owners: Targets = if recipient_event
                 || (t.summon.is_none() && t.spec.subject.as_ref() == Some(&t.spec.owner))
             {
                 // A duplicate ID in another slot or wave cannot take this callback.
-                subject
-                    .filter(|_| subject_id == Some(&t.spec.owner))
-                    .into_iter()
-                    .collect()
+                Targets::One(subject.filter(|_| subject_id == Some(&t.spec.owner)))
             } else if let Some(i) = t.summon {
                 let axis = &self.axes[self.summons[i.0].axis];
                 if !axis.active(&self.units) {
                     continue;
                 }
-                vec![axis.unit()]
+                Targets::One(Some(axis.unit()))
             } else {
                 self.field_units
                     .iter()
@@ -490,11 +493,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.units[target].pending_zero = true;
         }
         let hooks = self.by_event[BattleEvent::HpLost as usize];
-        if loss > 0.0
-            && (hooks.first < self.hooks.len()
-                || hooks.expiry < self.hooks.len()
-                || hooks.ticks_modifiers)
-        {
+        if loss > 0.0 && hooks.active(self.hooks.len()) {
             self.dispatch_event(
                 BattleEvent::HpLost,
                 Some(target.into()),
