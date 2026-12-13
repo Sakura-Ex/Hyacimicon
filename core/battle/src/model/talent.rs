@@ -7,10 +7,13 @@ use std::collections::BTreeMap;
 impl Scenario {
     /// 注册独立状态并返回施加效果。多个动作可复用同一效果。
     pub fn register_status(&mut self, source: &str, target: Target) -> Result<Effect, String> {
-        let (id, definition) = compiler::compile_status(source)?;
-        if self.mechanics.modifier_definitions.contains_key(&id) {
+        let (id, definition, rule) = compiler::compile_status(source)?;
+        if self.mechanics.modifier_definitions.contains_key(&id)
+            || self.mechanics.status_rules.contains_key(&id)
+        {
             return Err(format!("duplicate status {id}"));
         }
+        self.mechanics.status_rules.insert(id.clone(), rule);
         self.mechanics
             .modifier_definitions
             .insert(id.clone(), definition);

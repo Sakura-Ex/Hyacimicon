@@ -1,4 +1,5 @@
 mod blade;
+mod control;
 mod damage;
 mod formation;
 #[cfg(feature = "diagnostics")]

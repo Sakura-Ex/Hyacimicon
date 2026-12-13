@@ -28,6 +28,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn selectable(&self, actor: usize, i: usize) -> bool {
         let u = &self.units[i];
         u.alive()
+            && !u.modifiers.restricted(Permission::Target)
             && match self.input.mechanics.ally_positions.get(i) {
                 Some(BattlePosition::Beyond) => false,
                 Some(BattlePosition::Support) => u.ally == self.units[actor].ally,

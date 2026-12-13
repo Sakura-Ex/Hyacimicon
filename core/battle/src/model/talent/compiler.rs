@@ -28,41 +28,104 @@ pub(super) fn compile(source: &str, stars: u8) -> Result<TalentTemplate, String>
         .map_err(|e| format!("talent line {}: {e}", parser.line))
 }
 
-/// 编译已命中的独立状态，施加时机由动作决定。
-pub(super) fn compile_status(source: &str) -> Result<(String, ModifierDefinition), String> {
+/// 编译独立状态，施加时机由动作决定。
+pub(super) fn compile_status(
+    source: &str,
+) -> Result<(String, ModifierDefinition, StatusRule), String> {
+    use crate::modifiers::{Lifetime, TickUnit};
     let mut lines = source
         .lines()
         .enumerate()
-        .filter_map(|(index, line)| tokens(line).map(|words| (index + 1, words)));
-    let (line, tokens) = lines.next().ok_or("empty status")?;
-    let ["status", "1", id, "4.7"] = tokens.as_slice() else {
+        .filter_map(|(i, line)| tokens(line).map(|t| (i + 1, t)));
+    let (line, header) = lines.next().ok_or("empty status")?;
+    let ["status", "1", id, "4.7"] = header.as_slice() else {
         return Err(format!("status line {line}: expected status 1 NAME 4.7"));
     };
-    let id = name(id).map_err(|e| format!("status line {line}: {e}"))?;
-    let (line, parts) = lines.next().ok_or("missing status property")?;
-    let ["replace_global", "recoverable_hp_reduction", value] = parts.as_slice() else {
-        return Err(format!("status line {line}: invalid property"));
+    let id = name(id)?;
+    let (line, body) = lines.next().ok_or("missing status property")?;
+    let mut rule = StatusRule {
+        kind: StatusKind::Debuff,
+        dispellable: false,
+        chance: None,
     };
-    let ratio = literal(value).map_err(|e| format!("status line {line}: {e}"))?;
-    if !(0.0..=1.0).contains(&ratio) {
-        return Err(format!("status line {line}: reduction outside [0,1]"));
-    }
-    if let Some((line, _)) = lines.next() {
-        return Err(format!("status line {line}: unexpected declaration"));
-    }
-    Ok((
-        format!("cw/status/{id}"),
-        ModifierDefinition {
-            stack_mode: StackMode::ReplaceGlobal,
-            max_stacks: 1,
-            lifetime: None,
-            burn_ratio: None,
-            properties: vec![PropertyChange {
+    let mut def = ModifierDefinition {
+        stack_mode: StackMode::ReplaceBySource,
+        max_stacks: 1,
+        lifetime: None,
+        burn_ratio: None,
+        properties: vec![],
+    };
+    match body.as_slice() {
+        ["replace_global", "recoverable_hp_reduction", value] => {
+            let ratio = literal(value)?;
+            if !(0.0..=1.0).contains(&ratio) {
+                return Err(format!("status line {line}: reduction outside [0,1]"));
+            }
+            def.stack_mode = StackMode::ReplaceGlobal;
+            def.properties.push(PropertyChange {
                 property: Property::RecoverableHpReduction,
                 value: constant(ratio),
-            }],
-        },
-    ))
+            });
+        }
+        [kind @ ("control" | "immunity"), duration, props @ ..] if !props.is_empty() => {
+            rule.kind = if *kind == "control" {
+                StatusKind::Control
+            } else {
+                StatusKind::Buff
+            };
+            def.lifetime = Some(
+                if *duration == "source_break" && rule.kind == StatusKind::Control {
+                    Lifetime {
+                        event: BattleEvent::Break,
+                        unit: TickUnit::Source,
+                        ticks: 1,
+                    }
+                } else {
+                    let ticks = duration
+                        .strip_prefix("turns=")
+                        .and_then(|v| v.parse().ok())
+                        .filter(|&v| v > 0)
+                        .ok_or("expected positive turns")?;
+                    rule.dispellable = true;
+                    Lifetime {
+                        event: BattleEvent::TurnEnd,
+                        unit: TickUnit::Owner,
+                        ticks,
+                    }
+                },
+            );
+            for prop in props {
+                let property = match (*kind, *prop) {
+                    ("immunity", "control") => Property::Immunity(StatusKind::Control),
+                    ("immunity", "debuff") => Property::Immunity(StatusKind::Debuff),
+                    ("control", "action") => Property::Restrict(Permission::Action),
+                    ("control", "skill") => Property::Restrict(Permission::Skill),
+                    ("control", "ultimate") => Property::Restrict(Permission::Ultimate),
+                    ("control", "follow_up") => Property::Restrict(Permission::FollowUp),
+                    ("control", "target") => Property::Restrict(Permission::Target),
+                    _ => return Err(format!("status line {line}: invalid property {prop}")),
+                };
+                def.properties.push(PropertyChange {
+                    property,
+                    value: constant(1.0),
+                });
+            }
+        }
+        _ => return Err(format!("status line {line}: invalid property")),
+    }
+    if let Some((line, parts)) = lines.next() {
+        let chance = match parts.as_slice() {
+            ["base_chance", p] => Chance::Base(literal(p)?),
+            ["fixed_chance", p] => Chance::Fixed(literal(p)?),
+            _ => return Err(format!("status line {line}: unexpected declaration")),
+        };
+        chance.validate()?;
+        rule.chance = Some(chance);
+    }
+    if lines.next().is_some() {
+        return Err("unexpected status declaration".into());
+    }
+    Ok((format!("cw/status/{id}"), def, rule))
 }
 
 fn selection(side: &str, area: &str, options: &[&str]) -> Result<TargetSelection, String> {

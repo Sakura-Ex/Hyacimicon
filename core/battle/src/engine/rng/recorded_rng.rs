@@ -17,6 +17,7 @@ pub(crate) struct RecordedDraw {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::engine) enum RecordedResult {
     Critical { target: String, critical: bool },
+    EffectChance { target: String, success: bool },
     LuckyHit { target: String, lucky: bool },
     UniformEnemy { target: String },
     Formation { target: String },
@@ -31,6 +32,7 @@ impl RecordedResult {
     fn kind(&self) -> &'static str {
         match self {
             Self::Critical { .. } => "critical",
+            Self::EffectChance { .. } => "effect_chance",
             Self::LuckyHit { .. } => "lucky_hit",
             Self::UniformEnemy { .. } => "uniform_enemy",
             Self::Formation { .. } => "formation",
@@ -44,7 +46,8 @@ impl RecordedResult {
 
     pub(in crate::engine) fn target(&self) -> Option<&str> {
         match self {
-            Self::Critical { target, .. }
+            Self::EffectChance { target, .. }
+            | Self::Critical { target, .. }
             | Self::LuckyHit { target, .. }
             | Self::UniformEnemy { target }
             | Self::Formation { target }

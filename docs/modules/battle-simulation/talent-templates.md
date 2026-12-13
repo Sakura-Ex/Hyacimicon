@@ -32,6 +32,10 @@ fn run(mut scene: Scenario, source: &str, owner: &str) -> Result<(), String> {
 
 ### 独立状态与敌方动作
 
+[拘束文件](../../../core/battle/rules/restraint.status)用 `control source_break action target` 声明两项限制。将 `scene.register_restraint()?` 返回的效果放入辅助机械臂的动作，主目标用 `AbilityTarget`。普通限时控制写作 `control turns=2 skill ultimate`，可组合 `action`、`skill`、`ultimate`、`follow_up`、`target`。用 `immunity turns=1 control` 免疫控制，或用 `debuff` 免疫含控制在内的负面效果。回合数为正整数，按持有者回合结束计时。
+
+状态末尾可追加一行 `base_chance 0.8` 或 `fixed_chance 0.5`。基础概率允许超过 1，固定概率范围为 0 到 1。省略时通过免疫检查即施加。限时状态默认允许驱散，拘束和噬命默认保留。场景可调整 `mechanics.status_rules` 中的同名规则。
+
 [噬命文件](../../../core/battle/rules/life_drain.status)用 `status 1 life_drain 4.7` 声明格式、名称和适用版本。当前支持 `replace_global recoverable_hp_reduction 0.30`，比例范围为 0 到 1。同一目标上的同名状态跨来源覆盖。
 
 组装时调用一次 `let drain = scene.register_life_drain()?;`，把返回的效果放进敌方「玄气噬身」命中后的动作效果列表。选择器 `AllEnemies` 以施法者为参照。多个动作可克隆返回值。调用方也能用 `scene.register_status(source, target)?` 指定文本和目标。显式移除时用 `RemoveModifier` 指定 `cw/status/life_drain`，解除上限限制后保留当前血量。详见[组合测试与假设](design.md#噬命与连续追击)。

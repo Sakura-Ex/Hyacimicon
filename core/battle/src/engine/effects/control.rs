@@ -1,0 +1,88 @@
+//! 状态判定、免疫与可驱散状态选择。
+use super::*;
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn check_chance(
+        &mut self,
+        actor: usize,
+        action: &str,
+        recipient: usize,
+        chance: Chance,
+        control: bool,
+    ) -> Result<bool, String> {
+        let rate = match chance {
+            Chance::Fixed(rate) => rate,
+            Chance::Base(base) => {
+                let hit = self.units[actor].modifiers.delta(Property::EffectHit)?;
+                let book = &self.units[recipient].modifiers;
+                let resistance = book.delta(Property::EffectRes)?;
+                let special = if control {
+                    book.delta(Property::ControlRes)?
+                } else {
+                    0.0
+                };
+                finite(
+                    base * (1.0 + hit).max(0.0)
+                        * (1.0 - resistance).max(0.0)
+                        * (1.0 - special).max(0.0),
+                    "effect chance",
+                )?
+                .clamp(0.0, 1.0)
+            }
+        };
+        let success = self.roll_effect(actor, action, recipient, rate)?;
+        trace!(
+            self,
+            if success {
+                "effect_success"
+            } else {
+                "effect_failed"
+            },
+            actor,
+            Some(recipient),
+            Some(action),
+            Some(rate),
+            None
+        );
+        Ok(success)
+    }
+
+    pub(super) fn dispel(
+        &mut self,
+        actor: usize,
+        action: &str,
+        recipient: usize,
+        target: Target,
+        kind: StatusKind,
+        count: Option<u16>,
+    ) -> Result<(), String> {
+        let rules = &self.input.mechanics.status_rules;
+        let mut ids = Vec::new();
+        for m in &self.effect_modifiers(recipient, target).instances {
+            let id = &m.state.id;
+            if rules
+                .get(id)
+                .is_some_and(|r| r.dispellable && kind.includes(r.kind))
+                && !ids.contains(id)
+            {
+                ids.push(id.clone());
+                if count.is_some_and(|n| ids.len() == usize::from(n)) {
+                    break;
+                }
+            }
+        }
+        for id in ids {
+            let effect = Effect::RemoveModifier {
+                id,
+                from_any_source: true,
+                target: if target == Target::SelfUnit {
+                    target
+                } else {
+                    Target::ContextTarget
+                },
+            };
+            self.apply_to_context_target(actor, action, recipient, &[effect])?;
+        }
+        Ok(())
+    }
+}

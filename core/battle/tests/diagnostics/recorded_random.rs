@@ -44,6 +44,85 @@ fn input(effects: Vec<Effect>) -> Scenario {
     input
 }
 
+#[test]
+fn control_chance_replay_checks_target_and_skips_certain_rolls() {
+    let gate = |rate| Effect::Chance {
+        chance: Chance::Fixed(rate),
+        target: Target::EnemyLowestHp,
+        effects: vec![damage(10., Target::ContextTarget)],
+    };
+    let s = input(vec![gate(0.), gate(1.), gate(0.5)]);
+    let script = |target, success| {
+        normal_script(
+            None,
+            vec![draw(
+                Some(1),
+                "strike",
+                json!({"kind":"effect_chance","target":target,"success":success}),
+            )],
+        )
+    };
+    for success in [false, true] {
+        let report = run(&s, script("left", success), 42).unwrap();
+        assert_eq!(damage_events(&report).len(), 1 + usize::from(success));
+    }
+    assert!(run(&s, script("right", true), 42).is_err());
+}
+
+#[test]
+fn control_replay_reports_adjusted_probability() {
+    use battle_core::modifiers::{Property, PropertyChange};
+    let mut s = input(vec![]);
+    let mut effects = vec![];
+    for (name, target, properties) in [
+        ("hit", Target::SelfUnit, vec![(Property::EffectHit, 0.5)]),
+        (
+            "res",
+            Target::EnemyLowestHp,
+            vec![(Property::EffectRes, 0.25), (Property::ControlRes, 0.5)],
+        ),
+    ] {
+        let buff = common::war_buff(&mut s, name, &[]);
+        s.mechanics
+            .modifier_definitions
+            .get_mut(name)
+            .unwrap()
+            .properties = properties
+            .into_iter()
+            .map(|(property, value)| PropertyChange {
+                property,
+                value: Expression::Constant { value },
+            })
+            .collect();
+        if let Effect::AddModifier { id, stacks, .. } = buff {
+            effects.push(Effect::AddModifier { id, stacks, target });
+        }
+    }
+    effects.push(
+        s.register_status(
+            "status 1 lock 4.7\ncontrol turns=1 skill\nbase_chance 0.8",
+            Target::EnemyLowestHp,
+        )
+        .unwrap(),
+    );
+    s.allies[0].actions[0].effects = effects;
+    let script = normal_script(
+        None,
+        vec![draw(
+            Some(1),
+            "strike",
+            json!({"kind":"effect_chance","target":"left","success":false}),
+        )],
+    );
+    let report = run(&s, script, 5).unwrap();
+    let event = report["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "effect_failed")
+        .unwrap();
+    common::close(event["amount"].as_f64().unwrap(), 0.45);
+}
 fn skip() -> Value {
     json!({"point":"insert", "choice":{"kind":"skip"}})
 }

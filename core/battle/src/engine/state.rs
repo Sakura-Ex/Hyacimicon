@@ -430,6 +430,7 @@ pub(super) struct State<'a, F> {
     pub(super) reporter_targets: Option<ChaCha8Rng>,
     /// 暴击专用随机流。
     pub(super) criticals: ChaCha8Rng,
+    pub(super) effect_chances: ChaCha8Rng,
     pub(super) lucky_hits: Option<ChaCha8Rng>,
     pub(super) formula: F,
     /// 元素选择专用随机流。
@@ -454,7 +455,9 @@ pub(super) struct State<'a, F> {
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn can_act(&self, actor: usize) -> bool {
         let unit = &self.units[actor];
-        unit.alive() && (unit.ally || !self.shackle_coffin.active())
+        unit.alive()
+            && !unit.modifiers.restricted(Permission::Action)
+            && (unit.ally || !self.shackle_coffin.active())
     }
 
     /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
@@ -533,6 +536,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<Self, String> {
         let s = input;
         s.mechanics.validate_positions(s.allies.len())?;
+        for (id, rule) in &s.mechanics.status_rules {
+            if !s.mechanics.modifier_definitions.contains_key(id) {
+                return Err(format!("unknown status rule {id}"));
+            }
+            if let Some(chance) = rule.chance {
+                chance.validate()?;
+            }
+        }
         for (id, speed) in &s.mechanics.base_speed {
             if !speed.is_finite() || *speed <= 0.0 {
                 return Err(format!("base_speed for {id:?} must be positive and finite"));
@@ -658,6 +669,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             reporter_targets: (!s.mechanics.reporter_photos.is_empty())
                 .then(|| stream(seed, b"reporter-photo-targets")),
             criticals: stream(seed, b"criticals"),
+            effect_chances: stream(seed, b"effect-chances"),
             lucky_hits: (!s.mechanics.currency_wars.is_empty())
                 .then(|| stream(seed, b"lucky-hits")),
             formula,
@@ -1107,7 +1119,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 根据当前战技点与执行者能量判断费用是否可支付。
     pub(super) fn affordable(&self, actor: usize, action: &Action) -> bool {
-        action.sp_cost <= self.sp[self.side(actor)]
+        let book = &self.units[actor].modifiers;
+        let enabled = match action.kind {
+            ActionKind::Basic => true,
+            ActionKind::Skill => !book.restricted(Permission::Skill),
+            ActionKind::Ultimate => !book.restricted(Permission::Ultimate),
+            ActionKind::FollowUp => !book.restricted(Permission::FollowUp),
+        };
+        enabled
+            && action.sp_cost <= self.sp[self.side(actor)]
             && action.energy_cost <= self.units[actor].energy
     }
 }

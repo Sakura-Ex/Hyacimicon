@@ -132,6 +132,30 @@ impl HitRng<'_> {
     }
 }
 impl<F: DamageFormula> State<'_, F> {
+    /// 概率为零或一时保留随机流位置。
+    pub(super) fn roll_effect(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+        _target: usize,
+        rate: f64,
+    ) -> Result<bool, String> {
+        if rate <= 0.0 || rate >= 1.0 {
+            return Ok(rate >= 1.0);
+        }
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = self.recorded_random.as_mut() {
+            let actor = recorded_unit_id(&self.units, _actor, "actor")?;
+            let target = recorded_unit_id(&self.units, _target, "effect target")?;
+            let result = recorded.take("effect_chance", actor, _action, Some(target))?;
+            return Ok(matches!(
+                result,
+                super::recorded_rng::RecordedResult::EffectChance { success: true, .. }
+            ));
+        }
+        Ok(uniform(&mut self.effect_chances) < rate)
+    }
+
     /// Select one configured birth delay, or consume its exact recorded option.
     pub(super) fn draw_enemy_spawn_delay(
         &mut self,

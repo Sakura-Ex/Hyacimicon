@@ -1,5 +1,6 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
 mod context;
+mod control;
 mod health;
 pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
@@ -140,6 +141,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effect: &Effect,
     ) -> Result<(), String> {
         match *effect {
+            Effect::Chance {
+                chance,
+                target,
+                ref effects,
+            } => {
+                chance.validate()?;
+                for recipient in self.targets(actor, action, target)? {
+                    if self.units[recipient].alive()
+                        && self.check_chance(actor, action, recipient, chance, false)?
+                    {
+                        self.apply_to_context_target(actor, action, recipient, effects)?;
+                    }
+                }
+            }
+            Effect::Dispel {
+                kind,
+                count,
+                target,
+            } => {
+                if count == Some(0) {
+                    return Err("dispel requires a positive count".into());
+                }
+                for recipient in self.targets(actor, action, target)? {
+                    self.dispel(actor, action, recipient, target, kind, count)?;
+                }
+            }
             Effect::ShackleCoffin { stars } => {
                 let (duration, limit) = match stars {
                     1 => (25.0, 2),
@@ -397,6 +424,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .filter(|p| !matches!(p.property, Property::Conversion { .. }))
                     .map(|property| {
                         let value = self.evaluate(actor, &property.value)?;
+                        if matches!(
+                            property.property,
+                            Property::Restrict(_) | Property::Immunity(_)
+                        ) && value != 1.0
+                        {
+                            return Err(format!(
+                                "permission and immunity markers require 1 in {id}"
+                            ));
+                        }
                         if property.property == Property::RecoverableHpReduction
                             && !(0.0..=1.0).contains(&value)
                         {
@@ -430,6 +466,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
                 for recipient in self.state_targets(actor, action, target)? {
+                    if let Some(&rule) = self.input.mechanics.status_rules.get(id) {
+                        if self.effect_modifiers(recipient, target).immune(rule.kind) {
+                            trace!(
+                                self,
+                                "effect_immune",
+                                actor,
+                                Some(recipient),
+                                Some(id),
+                                None,
+                                None
+                            );
+                            continue;
+                        }
+                        if let Some(chance) = rule.chance {
+                            if !self.check_chance(
+                                actor,
+                                action,
+                                recipient,
+                                chance,
+                                rule.kind == StatusKind::Control,
+                            )? {
+                                continue;
+                            }
+                        }
+                    }
                     let mut contributions = values.clone();
                     if tracks_speed {
                         if self.event_depth > 0 && self.self_summon(target).is_some() {

@@ -104,6 +104,18 @@ pub enum EnemyTargetSelection {
 )]
 /// 按声明顺序执行的效果树，分支只携带各自所需参数。
 pub enum Effect {
+    /// 对每个目标独立判定，成功时绑定 ContextTarget。
+    Chance {
+        chance: Chance,
+        target: Target,
+        effects: Vec<Effect>,
+    },
+    /// 按状态顺序解除指定类别，数量按不同 ID 计算。
+    Dispel {
+        kind: StatusKind,
+        count: Option<u16>,
+        target: Target,
+    },
     /// 同一持有者、同一范围的相同 key 共享次数，执行前扣次。
     Limited {
         scope: LimitScope,

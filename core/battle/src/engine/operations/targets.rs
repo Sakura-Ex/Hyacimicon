@@ -60,7 +60,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(self
                 .bound_target
                 .into_iter()
-                .filter(|&i| self.units[i].alive())
+                .filter(|&i| self.selectable(actor, i))
                 .collect());
         }
         if target == Target::SelfUnit {
@@ -119,7 +119,7 @@ impl<F: DamageFormula> State<'_, F> {
     // Do not infer a new death from HP observed after a nested listener returns.
 }
 
-/// A direct hit with a bound target opts in. Effects exclusively behind a
+/// A direct hit, status or chance gate with a bound target opts in. Effects exclusively behind a
 /// condition or retarget scope do not advertise a selectable primary enemy.
 fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
     depth < 64
@@ -130,6 +130,14 @@ fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
                         area: TargetArea::Blast | TargetArea::Splash,
                         ..
                     },
+                ..
+            }
+            | Effect::AddModifier {
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::Chance {
+                target: Target::AbilityTarget,
                 ..
             }
             | Effect::Damage {

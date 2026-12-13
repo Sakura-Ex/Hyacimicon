@@ -62,6 +62,11 @@ observed result.
 {"step":2,"actor":"fighter","action":"skill","result":{"kind":"critical","target":"enemy_2","critical":true}}
 ```
 
+For each nontrivial status or `Effect::Chance` roll, record a result such as
+`{"kind":"effect_chance","target":"left","success":true}`.
+Immunity and rates of 0 or 1 consume no draw. Nested effects use
+`ContextTarget` for the recipient that passed the check.
+
 Target draws include `uniform_enemy`, `taunt_enemy`, `formation`, and
 `hit_retarget`. Use `formation` for random `WithTargets` draws with more than one eligible candidate. For example, use
 `{"kind":"uniform_enemy","target":"enemy_2"}`. All target results must match

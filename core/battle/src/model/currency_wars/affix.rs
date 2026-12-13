@@ -3,6 +3,13 @@ use crate::model::{Effect, Scenario, TalentTemplate, Target};
 use std::sync::OnceLock;
 
 impl Scenario {
+    /// 辅助机械臂单元对主目标施加拘束。
+    pub fn register_restraint(&mut self) -> Result<Effect, String> {
+        self.register_status(
+            include_str!("../../../rules/restraint.status"),
+            Target::AbilityTarget,
+        )
+    }
     /// 返回敌方「玄气噬身」全体命中时的噬命效果。由敌方动作决定施放时机。
     pub fn register_life_drain(&mut self) -> Result<Effect, String> {
         self.register_status(

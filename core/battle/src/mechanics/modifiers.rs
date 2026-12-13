@@ -10,6 +10,11 @@ use crate::{
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 当前状态系统支持贡献的属性。
 pub enum Property {
+    Restrict(crate::model::Permission),
+    Immunity(crate::model::StatusKind),
+    EffectHit,
+    EffectRes,
+    ControlRes,
     /// 对入场生命上限的加算比例，负值表示降低。
     MaxHpRatio,
     /// 生命上限的固定增减量。
@@ -186,9 +191,9 @@ impl ModifierDefinition {
     }
 
     pub(crate) fn has_recipient_lifetime(&self) -> bool {
-        self.lifetime
-            .as_ref()
-            .is_some_and(|life| life.event.is_recipient_reaction())
+        self.lifetime.as_ref().is_some_and(|life| {
+            life.event.is_recipient_reaction() || life.event == BattleEvent::Break
+        })
     }
 }
 
@@ -417,7 +422,9 @@ impl<'a> ModifierBook<'a> {
             if let Some(lifetime) = &m.definition.lifetime {
                 let matches_unit = match lifetime.unit {
                     TickUnit::Owner => owner_is_subject,
-                    TickUnit::Source if event.is_recipient_reaction() => {
+                    TickUnit::Source
+                        if event.is_recipient_reaction() || event == BattleEvent::Break =>
+                    {
                         subject.is_some_and(|(source, _)| source == m.source_index)
                     }
                     TickUnit::Source => subject.is_some_and(|(_, id)| id == m.state.source),
@@ -447,6 +454,23 @@ impl<'a> ModifierBook<'a> {
             }
             true
         });
+    }
+
+    /// 任一有效来源均可限制权限。
+    pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {
+        self.instances.iter().any(|m| {
+            m.values
+                .iter()
+                .any(|&(p, v)| p == Property::Restrict(permission) && v > 0.0)
+        })
+    }
+
+    pub(crate) fn immune(&self, kind: crate::model::StatusKind) -> bool {
+        self.instances.iter().any(|m| {
+            m.values
+                .iter()
+                .any(|&(p, v)| matches!(p,Property::Immunity(k) if k.includes(kind)) && v > 0.0)
+        })
     }
 
     /// 合计指定属性的每层贡献乘层数，非有限合计返回错误。

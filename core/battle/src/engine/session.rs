@@ -514,6 +514,20 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         actor: Option<usize>,
         automatic: bool,
     ) -> Result<(), String> {
+        if let Some(i) = actor {
+            if !self.state.can_act(i)
+                || (self.state.units[i].modifiers.restricted(Permission::Skill)
+                    && self.state.turn_actions(i).next().is_none())
+            {
+                if point == DecisionPoint::ExtraTurn {
+                    self.end_inserted_turn(i);
+                } else {
+                    self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
+                    self.phase = Phase::Boundary;
+                }
+                return Ok(());
+            }
+        }
         if automatic {
             // 默认策略取首项，已有常规招式时无需为选招窗口再扫描全场终结技。
             let choice = actor

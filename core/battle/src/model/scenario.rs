@@ -123,6 +123,12 @@ pub struct Mechanics {
     /// 本场共用的属性状态规则，按状态 ID 关联。
     pub modifier_definitions:
         std::collections::BTreeMap<String, crate::modifiers::ModifierDefinition>,
+    /// 按状态 ID 选择免疫、命中与驱散规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub status_rules: std::collections::BTreeMap<String, StatusRule>,
     /// 速度增幅的计算基数。入场速度仍使用 Stats.speed。
     #[cfg_attr(
         feature = "diagnostics",
@@ -261,6 +267,7 @@ impl Default for Mechanics {
             modifier_weaknesses: Default::default(),
             element_profiles: Default::default(),
             modifier_definitions: Default::default(),
+            status_rules: Default::default(),
             base_speed: Default::default(),
             base_defense: Default::default(),
             dynamic_values: Default::default(),
