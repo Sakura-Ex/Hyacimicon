@@ -53,6 +53,74 @@ fn party(effects: Vec<Effect>) -> Scenario {
 }
 
 #[test]
+fn implicit_front_and_back_slots_keep_independent_counts() {
+    let mut s = party(vec![
+        group(
+            Friendly,
+            A::Slot {
+                row: Front,
+                slot: 1,
+            },
+            pay(),
+        ),
+        group(Friendly, A::Slot { row: Back, slot: 2 }, pay()),
+        group(Friendly, A::Neighbors, pay()),
+    ]);
+    s.mechanics.ally_positions.clear();
+    s.mechanics.currency_wars = [Back, Front, Back, Front, Back, Front]
+        .map(|row| CurrencyWarsPanel {
+            row,
+            ..Default::default()
+        })
+        .to_vec();
+    let r = simulate(&s, 5).unwrap();
+    // 后台首格的邻位是第三位队员，前台第二格、后台第三格是第四、五位队员。
+    for (unit, loss) in r.units.iter().zip([0., 0., 10., 10., 10., 0.]) {
+        close(unit.accumulated_hp_loss, loss);
+    }
+}
+
+#[test]
+fn first_slot_follows_replacement_and_wave_entry() {
+    for queue in [true, false] {
+        let mut hero = unit("hero", 200.);
+        let mut first = unit("first", 1.);
+        first.initial_hp = 200.;
+        let other = unit("other", 1.);
+        let next = unit("next", 1.);
+        let mut kill = action("kill", vec![damage(1500., Target::EnemyLowestHp)]);
+        kill.sp_cost = 1;
+        hero.actions = vec![
+            kill,
+            action(
+                "slot",
+                vec![group(
+                    Opposing,
+                    A::Slot {
+                        row: Front,
+                        slot: 0,
+                    },
+                    damage(10., Target::ContextTarget),
+                )],
+            ),
+        ];
+        let waves = if queue {
+            vec![vec![first, other, next]]
+        } else {
+            vec![vec![first], vec![next, other]]
+        };
+        let mut s = scenario(vec![hero], waves);
+        s.max_actions = 2;
+        s.ally_skill_points.initial = 1;
+        s.mechanics.queue_capacity = queue.then_some(2);
+        let r = simulate(&s, 5).unwrap();
+        close(state(&r, "first").hp, 0.);
+        close(state(&r, "other").hp, 1000.);
+        close(state(&r, "next").hp, 990.);
+    }
+}
+
+#[test]
 fn restraint_keeps_the_middle_slot_empty_for_blast() {
     let mut s = scenario(
         vec![unit("left", 100.), unit("middle", 10.), unit("right", 10.)],

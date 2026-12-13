@@ -2,34 +2,11 @@
 use super::*;
 
 impl<F: DamageFormula> State<'_, F> {
-    fn position(&self, i: usize) -> Option<BattlePosition> {
-        let m = &self.input.mechanics;
-        if self.units[i].ally {
-            if let Some(&pos) = m.ally_positions.get(i) {
-                return Some(pos);
-            }
-            let row = m.ally_row(i);
-            let slot = (0..i).filter(|&j| m.ally_row(j) == row).count();
-            return Some(BattlePosition::Line { row, slot });
-        }
-        let slot = if m.queue_capacity.is_some() {
-            self.queue_slots.iter().position(|&idx| idx == Some(i))?
-        } else {
-            let previous: usize = self.input.waves[..self.wave].iter().map(Vec::len).sum();
-            self.observed_actor_index(i)
-                .checked_sub(self.input.allies.len() + previous)?
-        };
-        Some(BattlePosition::Line {
-            row: BattleRow::Front,
-            slot,
-        })
-    }
-
     pub(in crate::engine) fn selectable(&self, actor: usize, i: usize) -> bool {
         let u = &self.units[i];
         u.alive()
             && !u.modifiers.restricted(Permission::Target)
-            && match self.input.mechanics.ally_positions.get(i) {
+            && match u.position {
                 Some(BattlePosition::Beyond) => false,
                 Some(BattlePosition::Support) => u.ally == self.units[actor].ally,
                 _ => true,
@@ -62,7 +39,7 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(vec![]);
             }
         }
-        let anchor = center.and_then(|i| self.position(i));
+        let anchor = center.and_then(|i| self.units[i].position);
         let mut pool = Vec::new();
         for &i in &self.field_units {
             let u = &self.units[i];
@@ -75,7 +52,7 @@ impl<F: DamageFormula> State<'_, F> {
             if q.area != A::Beyond && !self.selectable(actor, i) {
                 continue;
             }
-            let Some(pos) = self.position(i) else {
+            let Some(pos) = u.position else {
                 continue;
             };
             let selected = match q.area {

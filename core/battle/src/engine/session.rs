@@ -708,8 +708,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     }
                     self.state.retire_enemies();
                     self.state.wave += 1;
-                    for u in &input.waves[self.state.wave] {
-                        self.state.spawn_enemy(u)?;
+                    for (slot, u) in input.waves[self.state.wave].iter().enumerate() {
+                        self.state.spawn_enemy(u, slot)?;
                     }
                     self.state.dispatch(BattleEvent::WaveStart, None, None)?;
                     continue;

@@ -20,6 +20,8 @@ pub(super) struct CombatUnit<'a> {
     /// 入场或直接设定的速度，不含活动状态。
     pub(super) unmodified_speed: f64,
     pub(super) axis: Option<usize>,
+    /// 入场时确定格号，敌人补位或换波退场后清空。
+    pub(super) position: Option<BattlePosition>,
     pub(super) toughness_broken: bool,
     /// 是否属于我方。
     pub(super) ally: bool,
@@ -45,7 +47,7 @@ pub(super) struct CombatUnit<'a> {
 
 impl<'a> CombatUnit<'a> {
     /// 按所属类型的初始配置建立独立运行状态。
-    pub(super) fn new(unit: &'a Unit, ally: bool, mechanics: &Mechanics) -> Self {
+    fn new(unit: &'a Unit, ally: bool, position: BattlePosition, mechanics: &Mechanics) -> Self {
         let spec = UnitSpec {
             id: &unit.id,
             stats: &unit.stats,
@@ -53,7 +55,26 @@ impl<'a> CombatUnit<'a> {
             max_energy: unit.max_energy,
             revival: unit.revival.as_ref(),
         };
-        Self::from_spec(spec, ally, unit.initial_hp, unit.initial_energy, mechanics)
+        Self::from_spec(
+            spec,
+            ally,
+            position,
+            unit.initial_hp,
+            unit.initial_energy,
+            mechanics,
+        )
+    }
+
+    fn enemy(unit: &'a Unit, slot: usize, mechanics: &Mechanics) -> Self {
+        Self::new(
+            unit,
+            false,
+            BattlePosition::Line {
+                row: BattleRow::Front,
+                slot,
+            },
+            mechanics,
+        )
     }
 
     /// 独立事件使用一个无资源消耗的追加动作。
@@ -61,7 +82,7 @@ impl<'a> CombatUnit<'a> {
         id: &'a str,
         stats: &'a Stats,
         action: &'a Action,
-        hp: f64,
+        index: usize,
         mechanics: &Mechanics,
     ) -> Self {
         let spec = UnitSpec {
@@ -71,12 +92,23 @@ impl<'a> CombatUnit<'a> {
             max_energy: 0.0,
             revival: None,
         };
-        Self::from_spec(spec, true, hp, 0.0, mechanics)
+        // 保留独立事件作为邻位选择中心时的原有行内序号。
+        let row = mechanics.ally_row(index);
+        let slot = (0..index).filter(|&i| mechanics.ally_row(i) == row).count();
+        Self::from_spec(
+            spec,
+            true,
+            BattlePosition::Line { row, slot },
+            0.0,
+            0.0,
+            mechanics,
+        )
     }
 
     fn from_spec(
         spec: UnitSpec<'a>,
         ally: bool,
+        position: BattlePosition,
         hp: f64,
         energy: f64,
         mechanics: &Mechanics,
@@ -90,6 +122,7 @@ impl<'a> CombatUnit<'a> {
             },
             unmodified_speed: spec.stats.speed,
             axis: None,
+            position: Some(position),
             toughness_broken: spec.stats.toughness_broken,
             ally,
             hp,
@@ -585,22 +618,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
-        let mut units: Vec<_> = s
-            .allies
-            .iter()
-            .map(|u| CombatUnit::new(u, true, &s.mechanics))
-            .collect();
         let initial_count = s
             .mechanics
             .queue_capacity
             .unwrap_or(s.waves[0].len())
             .min(s.waves[0].len());
-        units.extend(
-            s.waves[0]
-                .iter()
-                .take(initial_count)
-                .map(|u| CombatUnit::new(u, false, &s.mechanics)),
-        );
+        let mut units = Vec::with_capacity(s.allies.len() + initial_count);
+        let mut next_slot = [0; 2];
+        for (i, ally) in s.allies.iter().enumerate() {
+            let pos = s
+                .mechanics
+                .ally_positions
+                .get(i)
+                .copied()
+                .unwrap_or_else(|| {
+                    let row = s.mechanics.ally_row(i);
+                    let next = &mut next_slot[usize::from(row == BattleRow::Back)];
+                    let slot = *next;
+                    *next += 1;
+                    BattlePosition::Line { row, slot }
+                });
+            units.push(CombatUnit::new(ally, true, pos, &s.mechanics));
+        }
+        for (slot, enemy) in s.waves[0].iter().take(initial_count).enumerate() {
+            units.push(CombatUnit::enemy(enemy, slot, &s.mechanics));
+        }
         let mut axes = Vec::with_capacity(
             1 + units.len() + s.mechanics.traditional_summons.len() + Independents::capacity_for(s),
         );
@@ -888,7 +930,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             id,
             &event.stats,
             action,
-            0.0,
+            actor,
             &self.input.mechanics,
         ));
         self.opening_event_actor = Some(actor);
@@ -1074,9 +1116,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// Append a new enemy instance with its own distance, regardless of its unit ID.
-    pub(super) fn spawn_enemy(&mut self, spec: &'a Unit) -> Result<usize, String> {
+    pub(super) fn spawn_enemy(&mut self, spec: &'a Unit, slot: usize) -> Result<usize, String> {
         let index = self.units.len();
-        let mut unit = CombatUnit::new(spec, false, &self.input.mechanics);
+        let mut unit = CombatUnit::enemy(spec, slot, &self.input.mechanics);
         self.field_units.push(index);
         unit.axis = Some(self.append_axis(Axis::new(
             &spec.id,
@@ -1090,8 +1132,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。
     pub(super) fn retire_enemies(&mut self) {
-        self.field_units
-            .retain(|&i| self.units[i].ally || self.units[i].alive());
+        self.field_units.retain(|&i| {
+            let unit = &mut self.units[i];
+            if unit.ally || unit.alive() {
+                return true;
+            }
+            unit.position = None;
+            false
+        });
         self.field_axes.retain(|&i| {
             let axis = &self.axes[i];
             !axis.is_enemy(&self.units) || axis.active(&self.units)
@@ -1118,7 +1166,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             let spec = &queue[self.queue_next];
-            let index = self.spawn_enemy(spec)?;
+            let index = self.spawn_enemy(spec, slot)?;
             self.queue_slots[slot] = Some(index);
             self.queue_next += 1;
             trace!(
