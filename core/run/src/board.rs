@@ -13,6 +13,7 @@ pub enum PositionError {
     InvalidSlot,
     CharacterAlreadyFielded,
     PopulationFull,
+    WaitingForDebut,
     LockedFieldSlot,
     BoxOnField,
     BoxIntoOverflow,
@@ -198,6 +199,12 @@ impl RunState {
 
     fn check_field_entry(&self, field_slot: usize, incoming: UnitId) -> Result<(), PositionError> {
         debug_assert!(field_slot < self.board.available_slots);
+        if self
+            .hero_wait()
+            .is_some_and(|(id, remaining)| id == incoming && remaining > 0)
+        {
+            return Err(PositionError::WaitingForDebut);
+        }
         let character = self.unit(incoming).character;
         let mut others = 0;
         for (slot, occupant) in self.field().iter().enumerate() {

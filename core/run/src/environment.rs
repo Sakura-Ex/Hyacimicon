@@ -11,6 +11,7 @@ use std::sync::Arc;
 mod concept;
 pub use concept::{ConceptBalance, ConceptPack};
 
+mod countdown;
 mod investment;
 pub(crate) use investment::QualityRule;
 pub use investment::{InvestmentChoiceError, InvestmentQuality, InvestmentRequirements};
@@ -88,6 +89,8 @@ pub enum EnvironmentError {
         actual: u32,
     },
     InvalidConceptDraw(CharacterId),
+    MissingHero,
+    InvalidHero(CharacterId),
     MissingRecruit,
     InvalidRecruit(CharacterId),
     MissingBoxOffers(EquipmentBoxKind),
@@ -116,6 +119,8 @@ pub struct EnvironmentInputs {
     pub crystal_qualities: Option<[CrystalQuality; 3]>,
     /// 2201–2214 仅回放已揭晓的开局礼包，须说明初始余额口径。
     pub concept_balance: Option<ConceptBalance>,
+    /// 133 已抽出的五费角色。
+    pub hero: Option<CharacterId>,
     /// 109 已经抽到的四费角色。编号由本局角色目录签发。
     pub recruit: Option<CharacterId>,
 }
@@ -197,7 +202,7 @@ impl EnvironmentSelection {
         below: impl FnMut(usize) -> usize,
     ) -> Result<(RunState, RouteProgress), EnvironmentError> {
         let id = self.option(action)?.environment;
-        let active = ActiveEnvironment::resolve(id, opening, inputs)?;
+        let mut active = ActiveEnvironment::resolve(id, opening, inputs)?;
         let expected = if matches!(active.effect, Effect::TalentReserve) {
             3
         } else {
@@ -233,6 +238,21 @@ impl EnvironmentSelection {
             if !matches!(costs, [1, 1, 2, 2] | [1, 1, 1, 3]) {
                 return Err(EnvironmentError::Opening(OpeningError::InvalidCosts(costs)));
             }
+        }
+        if let Effect::Hero { unit, .. } = &mut active.effect {
+            let character = inputs.hero.ok_or(EnvironmentError::MissingHero)?;
+            if !opening.catalog.tier_range(4).contains(&character.index())
+                || opening.catalog.get(character).max_stars < 2
+            {
+                return Err(EnvironmentError::InvalidHero(character));
+            }
+            let pos = run.board.reward_position();
+            let holder = run.insert_unit(crate::Unit {
+                character,
+                stars: 2,
+            });
+            run.write_position(pos, Some(holder));
+            *unit = Some(holder);
         }
         // 先按目标环境设置余额，蓝海的额外金币只在确认时结算一次。
         if active.selected != active.id {
@@ -277,6 +297,10 @@ enum Effect {
         perfect_granted: bool,
     },
     Recruit(CharacterId),
+    Hero {
+        unit: Option<UnitId>,
+        remaining: u8,
+    },
     TalentReserve,
     Diamond(u32),
     Emblem(u32),
@@ -357,6 +381,10 @@ impl ActiveEnvironment {
             (2, 124) => Effect::Route(EnvironmentRoute::Quality(QualityRule::PrismaticAt("3-2"))),
             (2, 131) => Effect::Diamond(350601),
             (2, 132) => Effect::Diamond(350602),
+            (2, 133) => Effect::Hero {
+                unit: None,
+                remaining: 19,
+            },
             (2, 135) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Mixed)),
             (2, 138) => Effect::Experience { entries_left: 3 },
             (2, 144) => Effect::TalentReserve,
@@ -484,7 +512,8 @@ impl RunState {
                 let quality = qualities[plane];
                 self.add_crystal(quality, [CrystalReward::Coins([6, 8, 12][plane])]);
             }
-            Effect::TalentReserve
+            Effect::Hero { .. }
+            | Effect::TalentReserve
             | Effect::Arena { .. }
             | Effect::Route(_)
             | Effect::Experience { .. }

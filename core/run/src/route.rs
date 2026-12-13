@@ -399,7 +399,7 @@ impl RouteProgress {
         for drop in drops.drain(..) {
             run.add_crystal(drop.quality, drop.contents);
         }
-        match outcome {
+        let perfect_battle = match outcome {
             NodeOutcome::Combat {
                 result,
                 progress_percent,
@@ -408,10 +408,13 @@ impl RouteProgress {
                 result,
                 progress_percent,
                 ..
-            } => run.settle_wish(result == NodeResult::Win && progress_percent == 100.0),
-            NodeOutcome::RewardClaimed { .. } => run.settle_wish(true),
-            NodeOutcome::TeaBreakClaimed => {}
+            } => result == NodeResult::Win && progress_percent == 100.0,
+            NodeOutcome::RewardClaimed { .. } | NodeOutcome::TeaBreakClaimed => false,
+        };
+        if outcome != NodeOutcome::TeaBreakClaimed {
+            run.settle_wish(perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. }));
         }
+        run.settle_environment_countdown(perfect_battle);
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
         }
@@ -621,7 +624,7 @@ impl RouteProgress {
         Ok(self.advance(run, below))
     }
 
-    /// Called after the currently entered node has settled.
+    /// 仅推进已由外层结算的节点，不含胜负和进度。环境倒计时须使用 finish_node。
     pub fn complete_node(
         &mut self,
         run: &mut RunState,

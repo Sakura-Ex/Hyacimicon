@@ -45,6 +45,14 @@
 
 [人身意外险](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49746)和[战争边疆](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49776)分别指定首领前追加补给和第三位面替换战斗。[节点名称](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L473796-L473800)区分奖励、战斗、遭遇和首领。[路线测试](../../../core/run/tests/environment/routes.rs)按当前[第三位面模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNodeTemplate.json#L1294-L1362)核对节点、待选通知和结算。额外补给的实际编号、候选生成和刷新时机待实测。
 
+## 英雄登场
+
+[133「英雄登场」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49793)用 `hero` 指定已抽出的五费角色。按[配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L1969-L1991)给一名二星角色，等待 19 个节点。用 `hero_wait()` 读取实例和剩余步数。等待期间尝试把该实例放上场或与场上角色交换会返回 `WaitingForDebut`。归零后可自行上场。
+
+用 `MatchSession::finish_battle` 或 `RouteProgress::finish_node` 结算。每次有效结束一个正式节点减 1，战斗胜利且进度为 100% 时再减 1。直接领取奖励和茶歇只计基础步数。补给、投资、预览、重开和过期回执均不计。`complete_node` 只推进外部已结算的进度，缺少战斗结果，不能更新倒计时。
+
+[试算](../../../core/run/tests/environment/countdown.rs)从 1-1 结束开始计数。按三张库存入席，仅限制原实例，该实例离局后不限制同名副本。奖励战能否加速、能否卖出和合成后的限制是否转移仍待实测。
+
 ## 人才储备
 
 [144「人才储备」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49803)用 `StandardOpening<3>` 传入已经抽到的三名三费角色及位置，替换普通的四人阵容。按一星入场，先占牌库再首刷。其他开局仍用默认的 `StandardOpening`。人数错误或含非三费角色时返回 `WrongLineupSize` 或 `InvalidReserveMember`，修正后可重试。
