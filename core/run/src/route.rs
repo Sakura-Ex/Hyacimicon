@@ -2,6 +2,7 @@
 
 use crate::environment::{
     InvestmentChoiceError, InvestmentQuality, InvestmentRequirements, QualityRule,
+    TrotterEncounter, TrotterTheme,
 };
 use crate::{CompletedNode, NodeResult, NodeSettlement, OrdinaryTimedNodeHpRule, RunState};
 use serde::Serialize;
@@ -170,6 +171,7 @@ pub enum StartBattleError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EnvironmentRoute {
     Standard,
+    Trotters(TrotterTheme),
     SupplyBeforeBoss,
     ThirdPlaneEncounters,
     TwoSupplyItems,
@@ -245,6 +247,24 @@ impl RouteProgress {
             _ => {}
         }
         node
+    }
+
+    /// 105、119 替换当前奖励战的主题，保留奖励节点结算。重开和暂离再入沿用本关主题。
+    pub fn trotter_encounter(&self) -> Option<TrotterEncounter> {
+        let EnvironmentRoute::Trotters(theme) = self.environment else {
+            return None;
+        };
+        let node = self.current();
+        // 4.7 S2 固定路线中 GridFightNodeTemplate 的 ParamList 首项。
+        let parameter = match (node.kind, node.id) {
+            (NodeKind::Reward, "1-1") => 900,
+            (NodeKind::Reward, "1-2") => 901,
+            (NodeKind::Reward, "1-8") => 902,
+            (NodeKind::Reward, "2-6") => 903,
+            (NodeKind::Reward, "3-6") => 904,
+            _ => return None,
+        };
+        Some(TrotterEncounter { theme, parameter })
     }
 
     /// 有指定件数时，补给候选生成方与领取入口使用同一约束。

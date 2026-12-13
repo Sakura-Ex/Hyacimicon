@@ -667,6 +667,9 @@ mod promotions;
 #[path = "environment/routes.rs"]
 mod routes;
 
+#[path = "environment/trotter.rs"]
+mod trotter;
+
 #[path = "environment/concept.rs"]
 mod concept;
 

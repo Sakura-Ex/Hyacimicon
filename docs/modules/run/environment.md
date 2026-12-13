@@ -31,6 +31,16 @@
 - 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。跨位面余额和多重优惠顺序待实测。试算须通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
 - 152「青梅牛马」在 1-1 给两个实习生投影仪。首次同时持有两个三星一费角色时，给一个完美投影仪。卖掉的角色不累计，奖励用完后再次达标也不补发。用 `projector_uses` 查看次数，用 `use_projector` 传入 `ProjectorKind::Intern` 或 `ProjectorKind::Perfect` 和目标实例。
 
+## 扑满奖励战
+
+[105「经济过热」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49744)把全部奖励战换成次元扑满主题（`Normal`），掉落更多战利品。[119「经济严重过热」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49778)换成超级次元扑满（`Super`），文案提示掉落更多、逃离更快。
+
+1. 组装本场战斗时，调用 `game.route().trotter_encounter()` 读取 `theme` 和 `parameter`。当前固定路线的 1-1、1-2、1-8、2-6、3-6 分别对应[原节点模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNodeTemplate.json#L2-L218)参数 900–904。五处都保留 `Reward` 节点结算。其他节点或其他生效环境返回 `None`。
+2. 直接重开和暂离再入沿用本关主题，尝试编号会变。只把最终一次尝试的实际胜负、进度和完整晶矿掉落列表交给 `MatchSession::finish_battle`。已知零掉落传空列表，缺少记录时等外层补齐。成功后列表清空，用 `open_crystal` 逐枚领取。迟到或重复的战果保留原列表。
+3. 若以茶歇替代奖励战，在备战时将茶歇的实际掉落交给 `claim_tea_break`。1-8、2-6、3-6 每局合计最多一次，经验为零。
+
+扑满逃离也可判胜。同为 60% 进度的胜局可以收到不同的晶矿。[回放测试](../../../core/run/tests/environment/trotter.rs)用显式掉落核对领取、愿力与过期回执。战斗端负责敌人和逃离行为，掉落来源负责确定本场实得内容。运营模块不按主题、胜负或进度生成掉落，也不追加普通奖励矿。扑满数量、逃离时点与掉落规则仍待实测。
+
 ## 轮岗费用回放
 
 [114「轮岗」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L299-L317)在[每个备战阶段开始时重新选定一个费用档并将其刷新概率翻倍](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49773)。直选或 113 转入时，回放方用 `EnvironmentInputs.rotation_trial_costs` 按 1-1 至 3-7 的 20 次正式入场传入费用档，每项为 1 至 5，可重复。缺失返回 `MissingRotationCosts`，超出范围返回 `InvalidRotationCost`，其中 `entry` 从 1 起算。确认前检查全部记录，出错后可更正重试。

@@ -123,6 +123,21 @@ pub enum UnusedRefreshes {
     Expire,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrotterTheme {
+    /// 105「经济过热」的次元扑满。
+    Normal,
+    /// 119「经济严重过热」的超级次元扑满，文案提示掉落更多、逃离更快。
+    Super,
+}
+
+/// 奖励战的主题与原节点模板参数。掉落由本次战斗的实际结果提供。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrotterEncounter {
+    pub theme: TrotterTheme,
+    pub parameter: u32,
+}
+
 #[derive(Debug, Default)]
 pub struct EnvironmentInputs {
     /// 仅供 113 回放或试算，传入已揭晓的目标 PortalID，不从已支持集合抽样。
@@ -415,6 +430,7 @@ impl ActiveEnvironment {
                     .ok_or(EnvironmentError::MissingCrystalQualities)?,
             ),
             (2, 104) => Effect::Arena { granted: false },
+            (2, 105) => Effect::Route(EnvironmentRoute::Trotters(TrotterTheme::Normal)),
             (2, 106) => Effect::SecondHand {
                 left: 20,
                 scope: inputs
@@ -458,6 +474,7 @@ impl ActiveEnvironment {
                 draws.check_members(&opening.catalog)?;
                 Effect::Contract(draws)
             }
+            (2, 119) => Effect::Route(EnvironmentRoute::Trotters(TrotterTheme::Super)),
             (2, 120) => Effect::LongTerm { left: 30 },
             (2, 122) => Effect::Route(EnvironmentRoute::ExtraInvestment("2-6")),
             (2, 123) => Effect::Route(EnvironmentRoute::Quality(QualityRule::PrismaticAt("1-3"))),
