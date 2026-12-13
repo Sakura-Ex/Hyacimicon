@@ -20,6 +20,7 @@
 - 106「二手市场」手动刷新 20 次发 30 金币和一个可用的员工投影仪。用 `counted_refreshes` 指定仅付费手刷 `PaidOnly` 或包括零价在内的全部手刷 `AllManual`。缺少口径时返回 `MissingRefreshScope`。
 - 107「人身意外险」在 1-9、2-7、3-7 首领前各增加一次补给。试算沿用首领编号，待选时阶段为 `SupplyChoice`、节点为 `Supply`。领取后同编号变为 `Boss`，此时才发牌并计正式入场。全程共六次补给、二十次正式入场，最后一次领取后仍须完成首领战。
 - 108「过剩经费」要求每组补给中的角色携带两件装备。装备件数与候选组数相互独立，候选由外层提供。
+- 109「人才引进」通过 `recruit` 传入已经抽到的四费角色。试算把一张一星角色牌追加到标准四人阵容，按补给规则放入备战席并扣库，出售时归还。缺少角色或编号不属于本局四费区间时返回 `MissingRecruit` 或 `InvalidRecruit`，补齐后可重试。
 - 117「战争边疆」只把第三位面的普通战斗换成遭遇。当前路线改动 3-1、3-2、3-4，保留 3-2 的入场前投资和原有的 3-5 遭遇。沿用遭遇扣血规则，进度低于 25% 时扣血翻倍。难度、敌人和额外战利品由外层决定。
 - 120「长线利好」第 30 次付费手刷按原价或已有优惠价扣款，再发 20 金币。第 31 次起手刷最多 1 金币，零价仍免费。
 - 122「联席决策」在 2-6 增加一次投资策略三选一。外层处理策略后调用 `complete_investment`，正式进入 2-6 奖励关，此时仍可选择茶歇。原有三次投资不变。
@@ -58,5 +59,7 @@
 [二手市场](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L126-L153)和[长线利好](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L427-L452)分别写作[商店刷新](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49745)和[花费金币刷新](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49779)。两者均先按手刷试算，106 是否包括自动发牌、零价手刷仍待实测。[手刷测试](../../../core/run/tests/environment/refresh.rs)核对计次、扣费、发奖和失败后重试。
 
 [青梅牛马的参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2409-L2441)和[文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49811)给出数量和同时持有条件。试算按场上、备战席和溢出格的实例计数，同名也可成对。每获得一张角色牌，等该牌引发的连升结束后再判断，直接连升到四星不计。这些细节待实测。[升星测试](../../../core/run/tests/environment/promotions.rs)覆盖买牌、补给、开矿、使用投影仪和重开。
+
+[人才引进](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L196-L218)的[开局说明](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49748)明确获得一名随机四费角色，未明确是否替换初始成员。随机池、位置、星级和扣库仍待核对。调用方须使用同一份角色目录，局内编号本身无法区分下标相同的不同目录。
 
 在仓库根目录运行 `cargo test --locked -p run-core --test environment`。[公开用例](../../../core/run/tests/environment.rs)使用合成目录和显式候选，验证选择、正式入场与资源变化。[三位面回放](../../../core/run/tests/environment/replay.rs)固定传入每场胜利，比较种子 42 的两次回放和种子 41 的首刷。验证范围限于运营流程，未接入桌面服务或实战结算。

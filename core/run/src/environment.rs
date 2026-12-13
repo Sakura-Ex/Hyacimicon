@@ -2,8 +2,8 @@
 //! 环境选择在路线开始前结束，和后续节点的投资策略待选分开。
 
 use crate::{
-    Consumable, CrystalQuality, CrystalReward, EquipmentBoxKind, EquipmentCatalog, EquipmentKind,
-    OpeningError, RunState, StandardOpening, Unit, UnitId,
+    CharacterId, Consumable, CrystalQuality, CrystalReward, EquipmentBoxKind, EquipmentCatalog,
+    EquipmentKind, OpeningError, RunState, StandardOpening, Unit, UnitId,
     route::{EnvironmentRoute, RouteProgress},
 };
 use std::sync::Arc;
@@ -72,6 +72,8 @@ pub enum EnvironmentError {
     MissingRefreshPolicy,
     MissingRefreshScope,
     MissingCrystalQualities,
+    MissingRecruit,
+    InvalidRecruit(CharacterId),
     MissingBoxOffers(EquipmentBoxKind),
     MissingEquipment {
         definition: u32,
@@ -94,6 +96,8 @@ pub struct EnvironmentInputs {
     pub equipment: Arc<EquipmentCatalog>,
     /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
     pub crystal_qualities: Option<[CrystalQuality; 3]>,
+    /// 109 已经抽到的四费角色。编号由本局角色目录签发。
+    pub recruit: Option<CharacterId>,
 }
 
 impl EnvironmentSelection {
@@ -173,7 +177,7 @@ impl EnvironmentSelection {
         below: impl FnMut(usize) -> usize,
     ) -> Result<(RunState, RouteProgress), EnvironmentError> {
         let id = self.option(action)?.environment;
-        let active = ActiveEnvironment::resolve(id, inputs)?;
+        let active = ActiveEnvironment::resolve(id, opening, inputs)?;
         let mut run = opening
             .prepare()
             .map_err(EnvironmentError::Opening)?
@@ -219,6 +223,7 @@ enum Effect {
     RookieVeterans {
         perfect_granted: bool,
     },
+    Recruit(CharacterId),
     Diamond(u32),
     Emblem(u32),
     FreeRefreshes {
@@ -233,7 +238,11 @@ enum Effect {
 }
 
 impl ActiveEnvironment {
-    fn resolve(id: EnvironmentId, inputs: &EnvironmentInputs) -> Result<Self, EnvironmentError> {
+    fn resolve(
+        id: EnvironmentId,
+        opening: &StandardOpening,
+        inputs: &EnvironmentInputs,
+    ) -> Result<Self, EnvironmentError> {
         let effect = match (id.season, id.portal_id) {
             (2, 101) => Effect::Boxes {
                 plane: 0,
@@ -258,6 +267,13 @@ impl ActiveEnvironment {
             },
             (2, 107) => Effect::Route(EnvironmentRoute::SupplyBeforeBoss),
             (2, 108) => Effect::Route(EnvironmentRoute::TwoSupplyItems),
+            (2, 109) => {
+                let character = inputs.recruit.ok_or(EnvironmentError::MissingRecruit)?;
+                if !opening.catalog.tier_range(3).contains(&character.index()) {
+                    return Err(EnvironmentError::InvalidRecruit(character));
+                }
+                Effect::Recruit(character)
+            }
             (2, 117) => Effect::Route(EnvironmentRoute::ThirdPlaneEncounters),
             (2, 120) => Effect::LongTerm { left: 30 },
             (2, 122) => Effect::Route(EnvironmentRoute::ExtraInvestment("2-6")),
@@ -355,6 +371,12 @@ impl RunState {
                     for _ in 0..2 {
                         self.grant_consumable(Consumable::InternProjector);
                     }
+                }
+            }
+            Effect::Recruit(character) => {
+                if plane == 0 {
+                    let character = *character;
+                    self.grant_reward_character(character);
                 }
             }
             Effect::Diamond(definition) | Effect::Emblem(definition) => {

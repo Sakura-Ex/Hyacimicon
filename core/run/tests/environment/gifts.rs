@@ -182,3 +182,56 @@ fn refreshed_gifts_preserve_the_blessing_and_opening_shop() {
         assert_eq!(run.free_shop_refreshes(), 0);
     }
 }
+
+#[test]
+fn extra_four_cost_recruit_reserves_a_copy_before_play_and_can_be_sold() {
+    let mut selection = EnvironmentSelection::new(91, 2, [109, 150, 102]).unwrap();
+    let mut start = opening();
+    start.catalog =
+        CharacterCatalog::new([3, 2, 1, 2, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]))
+            .into();
+    let mut input = EnvironmentInputs::default();
+    assert_eq!(
+        selection
+            .choose(action(0, 0), &start, &input, |_| unreachable!())
+            .unwrap_err(),
+        EnvironmentError::MissingRecruit
+    );
+    let wrong = start.catalog.character_id(3, 0);
+    input.recruit = Some(wrong);
+    assert_eq!(
+        selection
+            .choose(action(0, 0), &start, &input, |_| unreachable!())
+            .unwrap_err(),
+        EnvironmentError::InvalidRecruit(wrong)
+    );
+    let foreign =
+        CharacterCatalog::new([8, 2, 1, 1, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]))
+            .character_id(4, 0);
+    input.recruit = Some(foreign);
+    assert_eq!(
+        selection
+            .choose(action(0, 0), &start, &input, |_| unreachable!())
+            .unwrap_err(),
+        EnvironmentError::InvalidRecruit(foreign)
+    );
+    assert_eq!(selection.revision(), 0);
+    let recruit = start.catalog.character_id(4, 1);
+    input.recruit = Some(recruit);
+    let (mut run, route) = selection
+        .choose(action(0, 0), &start, &input, |_| 0)
+        .unwrap();
+    assert_eq!(run.units().count(), 5);
+    let unit = run.bench()[1].unwrap().unit().unwrap();
+    assert_eq!(run.unit(unit).character, recruit);
+    assert_eq!(run.unit(unit).stars, 1);
+    assert_eq!(run.card_pool().unwrap().remaining(recruit), 9);
+    assert_eq!(run.sell_unit(unit), 4);
+    assert_eq!(run.card_pool().unwrap().remaining(recruit), 10);
+    let mut game = MatchSession::new(run, route).unwrap();
+    while game.route().current().id != "3-1" {
+        advance(&mut game);
+    }
+    assert_eq!(game.run().card_pool().unwrap().remaining(recruit), 10);
+    assert!(!game.run().units().any(|(_, u)| u.character == recruit));
+}
