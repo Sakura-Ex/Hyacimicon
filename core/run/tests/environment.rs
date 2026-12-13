@@ -660,3 +660,6 @@ mod refresh;
 
 #[path = "environment/promotions.rs"]
 mod promotions;
+
+#[path = "environment/routes.rs"]
+mod routes;

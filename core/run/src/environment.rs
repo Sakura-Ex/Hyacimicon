@@ -3,7 +3,8 @@
 
 use crate::{
     Consumable, CrystalQuality, CrystalReward, EquipmentBoxKind, EquipmentCatalog, EquipmentKind,
-    OpeningError, RunState, StandardOpening, Unit, UnitId, route::RouteProgress,
+    OpeningError, RunState, StandardOpening, Unit, UnitId,
+    route::{EnvironmentRoute, RouteProgress},
 };
 use std::sync::Arc;
 
@@ -203,6 +204,7 @@ pub(crate) struct ActiveEnvironment {
 
 #[derive(Clone, Copy, Debug)]
 enum Effect {
+    Route(EnvironmentRoute),
     SecondHand {
         left: u8,
         scope: CountedRefreshes,
@@ -254,7 +256,11 @@ impl ActiveEnvironment {
                     .counted_refreshes
                     .ok_or(EnvironmentError::MissingRefreshScope)?,
             },
+            (2, 107) => Effect::Route(EnvironmentRoute::SupplyBeforeBoss),
+            (2, 108) => Effect::Route(EnvironmentRoute::TwoSupplyItems),
+            (2, 117) => Effect::Route(EnvironmentRoute::ThirdPlaneEncounters),
             (2, 120) => Effect::LongTerm { left: 30 },
+            (2, 122) => Effect::Route(EnvironmentRoute::ExtraInvestment("2-6")),
             (2, 131) => Effect::Diamond(350601),
             (2, 132) => Effect::Diamond(350602),
             (2, 138) => Effect::Experience { entries_left: 3 },
@@ -324,6 +330,13 @@ impl RunState {
         self.environment.as_ref().map(|active| active.id)
     }
 
+    pub(crate) fn environment_route(&self) -> EnvironmentRoute {
+        match self.environment.as_ref().map(|active| active.effect) {
+            Some(Effect::Route(route)) => route,
+            _ => EnvironmentRoute::Standard,
+        }
+    }
+
     pub(crate) fn enter_environment_plane(&mut self, plane: usize) {
         let Some(active) = &mut self.environment else {
             return;
@@ -333,7 +346,10 @@ impl RunState {
                 let quality = qualities[plane];
                 self.add_crystal(quality, [CrystalReward::Coins([6, 8, 12][plane])]);
             }
-            Effect::Experience { .. } | Effect::SecondHand { .. } | Effect::LongTerm { .. } => {}
+            Effect::Route(_)
+            | Effect::Experience { .. }
+            | Effect::SecondHand { .. }
+            | Effect::LongTerm { .. } => {}
             Effect::RookieVeterans { .. } => {
                 if plane == 0 {
                     for _ in 0..2 {

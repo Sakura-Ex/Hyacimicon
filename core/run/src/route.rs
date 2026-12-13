@@ -153,6 +153,15 @@ pub enum StartBattleError {
     OverflowOccupied,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EnvironmentRoute {
+    Standard,
+    SupplyBeforeBoss,
+    ThirdPlaneEncounters,
+    TwoSupplyItems,
+    ExtraInvestment(&'static str),
+}
+
 /// Route position after the opening environment has been selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteProgress {
@@ -161,6 +170,7 @@ pub struct RouteProgress {
     entered_nodes: usize,
     tea_break_claimed: bool,
     coin_blessing: bool,
+    environment: EnvironmentRoute,
     // 三个位面的路线固定。每次推进或完成投资都改变步数，重开则改变尝试编号。
     version: Option<(crate::session::AttemptId, u8)>,
     battle_opening_coins: u32,
@@ -174,6 +184,7 @@ impl Default for RouteProgress {
             entered_nodes: 1,
             tea_break_claimed: false,
             coin_blessing: false,
+            environment: EnvironmentRoute::Standard,
             version: None,
             battle_opening_coins: 0,
         }
@@ -187,6 +198,7 @@ impl RouteProgress {
         below: impl FnMut(usize) -> usize,
     ) -> Self {
         let mut route = Self {
+            environment: run.environment_route(),
             coin_blessing: bonuses.coin_blessing_unlocked && bonuses.cleared_first_plane_last_run,
             ..Self::default()
         };
@@ -196,7 +208,29 @@ impl RouteProgress {
     }
 
     pub fn current(&self) -> RouteNode {
-        ROUTE[self.index]
+        let mut node = ROUTE[self.index];
+        match self.environment {
+            EnvironmentRoute::SupplyBeforeBoss
+                if node.kind == NodeKind::Boss && self.stage == RouteStage::SupplyChoice =>
+            {
+                node.kind = NodeKind::Supply;
+            }
+            EnvironmentRoute::ExtraInvestment(id) if node.id == id => {
+                node.investment_before_entry = true;
+            }
+            EnvironmentRoute::ThirdPlaneEncounters
+                if node.kind == NodeKind::Battle && node.id.starts_with("3-") =>
+            {
+                node.kind = NodeKind::Encounter;
+            }
+            _ => {}
+        }
+        node
+    }
+
+    /// 有指定件数时，补给候选生成方与领取入口使用同一约束。
+    pub fn required_supply_equipment(&self) -> Option<usize> {
+        (self.environment == EnvironmentRoute::TwoSupplyItems).then_some(2)
     }
 
     pub fn stage(&self) -> RouteStage {
@@ -458,7 +492,7 @@ impl RouteProgress {
         Ok(self.enter(run, below))
     }
 
-    /// 选择可见候选中的一组，发放后直接进入下一位置。
+    /// 选择可见候选中的一组，发放后进入正式节点。
     pub fn take_supply(
         &mut self,
         run: &mut RunState,
@@ -472,11 +506,25 @@ impl RouteProgress {
         self.require_current(run)
             .map_err(TakeSupplyError::WrongStage)?;
         let option = options.get(choice).ok_or(TakeSupplyError::InvalidChoice)?;
+        if option.character.index() >= run.catalog().tier_range(4).end {
+            return Err(TakeSupplyError::UnknownCharacter(option.character));
+        }
+        if let Some(expected) = self.required_supply_equipment()
+            && let Some(index) = options
+                .iter()
+                .position(|group| group.equipment.len() != expected)
+        {
+            return Err(TakeSupplyError::InvalidEquipmentCount {
+                index,
+                expected,
+                actual: options[index].equipment.len(),
+            });
+        }
         option.grant(run);
         Ok(self.advance(run, below))
     }
 
-    /// Called after one supply option has been granted.
+    /// 外部已校验补给候选并发放一组奖励后，只推进路线。由本模块发放时使用 take_supply。
     pub fn complete_supply(
         &mut self,
         run: &mut RunState,
@@ -537,6 +585,10 @@ impl RouteProgress {
 
     fn advance(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
         self.record_step(run);
+        // 额外补给和首领共用一个位置。末关也要先进入首领战，再判断路线结束。
+        if self.stage == RouteStage::SupplyChoice && ROUTE[self.index].kind == NodeKind::Boss {
+            return self.enter(run, below);
+        }
         if self.index + 1 == ROUTE.len() {
             self.stage = RouteStage::Finished;
             return RouteChange::Finished;
@@ -544,19 +596,16 @@ impl RouteProgress {
 
         self.index += 1;
         let node = self.current();
-        self.stage = match node {
-            RouteNode {
-                kind: NodeKind::Supply,
-                ..
-            } => RouteStage::SupplyChoice,
-            RouteNode {
-                investment_before_entry: true,
-                ..
-            } => RouteStage::InvestmentChoice,
+        self.stage = match node.kind {
+            NodeKind::Boss if self.environment == EnvironmentRoute::SupplyBeforeBoss => {
+                RouteStage::SupplyChoice
+            }
+            NodeKind::Supply => RouteStage::SupplyChoice,
+            _ if node.investment_before_entry => RouteStage::InvestmentChoice,
             _ => return self.enter(run, below),
         };
         RouteChange::ChoiceRequired {
-            node,
+            node: self.current(),
             stage: self.stage,
         }
     }

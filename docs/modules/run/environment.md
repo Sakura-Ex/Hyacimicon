@@ -18,7 +18,11 @@
 - 101「火药味」开局发两个简易武装箱，102「特权阶级」在 2-1 发一个特权武装箱。将对应类型至少含四件装备的目录传给 `equipment`，缺少候选时返回 `MissingBoxOffers`。武装箱先占备战格，满席时进入溢出格。首次查看才抽取四项，确认后获得所选装备。
 - 103「增发货币」在 1-1、2-1 和 3-1 各发一枚晶矿，分别含 6、8、12 金币。通过 `EnvironmentInputs.crystal_qualities` 按位面给出三项品质，缺少时返回 `MissingCrystalQualities`。用 `pending_crystals()` 查看，调用 `MatchSession::open_crystal` 开矿后才入账。金币赐福的白矿仍单独发放。若整枚矿中的直接金币超出余额范围，返回 `None`，保留原矿及全部奖励。消费后可重试。子矿单独开启时再核对余额。
 - 106「二手市场」手动刷新 20 次发 30 金币和一个可用的员工投影仪。用 `counted_refreshes` 指定仅付费手刷 `PaidOnly` 或包括零价在内的全部手刷 `AllManual`。缺少口径时返回 `MissingRefreshScope`。
+- 107「人身意外险」在 1-9、2-7、3-7 首领前各增加一次补给。试算沿用首领编号，待选时阶段为 `SupplyChoice`、节点为 `Supply`。领取后同编号变为 `Boss`，此时才发牌并计正式入场。全程共六次补给、二十次正式入场，最后一次领取后仍须完成首领战。
+- 108「过剩经费」要求每组补给中的角色携带两件装备。装备件数与候选组数相互独立，候选由外层提供。
+- 117「战争边疆」只把第三位面的普通战斗换成遭遇。当前路线改动 3-1、3-2、3-4，保留 3-2 的入场前投资和原有的 3-5 遭遇。沿用遭遇扣血规则，进度低于 25% 时扣血翻倍。难度、敌人和额外战利品由外层决定。
 - 120「长线利好」第 30 次付费手刷按原价或已有优惠价扣款，再发 20 金币。第 31 次起手刷最多 1 金币，零价仍免费。
+- 122「联席决策」在 2-6 增加一次投资策略三选一。外层处理策略后调用 `complete_investment`，正式进入 2-6 奖励关，此时仍可选择茶歇。原有三次投资不变。
 - 131「红钻贵族」和 132「蓝钻贵族」在开局分别给一枚红钻（350601）或蓝钻（350602），另给一个简易武装箱。钻石直接进入部品栏，箱子保留到玩家开箱。两者可按传入的合成配方使用。
 - 2101–2105、2107–2119 的 18 种邀请各给一枚对应星徽。当前按进入 1-1 时发一次处理，可从部品栏穿戴。星徽对应的羁绊人数和战斗加成仍待接入。
 - 138「成功经验」在商店升至 8 级后的三次正式入场各给 12 经验。例，1-1 结算升到 8 级后，奖励依次在 1-2、1-3 和 1-4 入账。1-3 的投资待选不计次，确认后进入节点才计一次。补给待选和重开战斗均不消耗次数。
@@ -30,6 +34,14 @@
 用 `shop_refresh_price()` 查询普通手刷价格，`refreshes_until_reward()` 查询 106 或 120 距离领奖的次数。手刷调用 `buy_shop_refresh`，另有优惠时把优惠价传给 `buy_shop_refresh_at`。自动发牌和只换货架的 `refresh_shop` 不计次。
 
 奖励只发一次。例，120 剩 1 次，余额 2 金币，按普通价格刷新后余额为 20。再次刷新后余额为 19。付款不足或奖励超出可存范围时，货架、锁店、计次、余额和道具均保留。穷举匹配 `PurchaseError` 的调用方需处理新增的 `RewardOverflow`。
+
+## 补给与路线
+
+用 `MatchSession::take_supply` 传入可见补给组和所选下标。选项下标越界返回 `InvalidChoice`，所选角色编号超出本局目录返回 `UnknownCharacter`。两者均保留待选，修正后可以重试。调用方要保证角色目录的排列一致。108 用 `required_supply_equipment()` 查询每组装备件数。任一组不符合时返回 `InvalidEquipmentCount`，指出该组下标，整次领取无效。若已在外层校验整组候选并发放一组补给，改用 `RouteProgress::complete_supply` 仅推进路线。补给待选期间不能开战。
+
+[过剩经费](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49747)只限定装备件数，[联席决策](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49783)限定额外投资的时点和选项数量。外层负责实际候选、装备资格及策略效果。[路线测试](../../../core/run/tests/environment/routes.rs)覆盖错误候选重试、待选暂停及额外投资后领取茶歇。
+
+[人身意外险](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49746)和[战争边疆](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49776)分别指定首领前追加补给和第三位面替换战斗。[节点名称](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L473796-L473800)区分奖励、战斗、遭遇和首领。[路线测试](../../../core/run/tests/environment/routes.rs)按当前[第三位面模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNodeTemplate.json#L1294-L1362)核对节点、待选通知和结算。额外补给的实际编号、候选生成和刷新时机待实测。
 
 ## 传入装备目录
 
