@@ -31,6 +31,14 @@
 - 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。跨位面余额和多重优惠顺序待实测。试算须通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
 - 152「青梅牛马」在 1-1 给两个实习生投影仪。首次同时持有两个三星一费角色时，给一个完美投影仪。卖掉的角色不累计，奖励用完后再次达标也不补发。用 `projector_uses` 查看次数，用 `use_projector` 传入 `ProjectorKind::Intern` 或 `ProjectorKind::Perfect` 和目标实例。
 
+## 轮岗费用回放
+
+[114「轮岗」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L299-L317)在[每个备战阶段开始时重新选定一个费用档并将其刷新概率翻倍](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49773)。直选或 113 转入时，回放方用 `EnvironmentInputs.rotation_trial_costs` 按 1-1 至 3-7 的 20 次正式入场传入费用档，每项为 1 至 5，可重复。缺失返回 `MissingRotationCosts`，超出范围返回 `InvalidRotationCost`，其中 `entry` 从 1 起算。确认前检查全部记录，出错后可更正重试。
+
+只向策略提供 `rotation_cost()` 的当前目标和 `shop_cost_odds()` 的当前分布。自动发牌前更新目标，锁店保留货架。投资或补给待选、重开和手刷都不消耗下一项。升级后按新等级和原目标计算后续发牌，已上架的角色不变。
+
+本次[试算](../../../core/run/tests/environment/rotation.rs)沿用[基础概率表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightRarityWeight.json#L2-L73)。目标翻倍封顶 100%，其余档按原权重分配余量，累计到每档向下取整再作差。五级二费的示例从 45/33/20/2/0 变为 22/66/10/2/0。目标原权重为零时表不变，所有有权重的费用档均无可抽库存时发空格。程序不代抽目标。实际选档范围、概率、取整、封顶和缺货处理仍待实测。
+
 ## 刷新与计次
 
 用 `shop_refresh_price()` 查询普通手刷价格，`refreshes_until_reward()` 查询 106 或 120 距离领奖的次数。手刷调用 `buy_shop_refresh`，另有优惠时把优惠价传给 `buy_shop_refresh_at`。自动发牌和只换货架的 `refresh_shop` 不计次。

@@ -658,6 +658,9 @@ mod entry;
 #[path = "environment/refresh.rs"]
 mod refresh;
 
+#[path = "environment/rotation.rs"]
+mod rotation;
+
 #[path = "environment/promotions.rs"]
 mod promotions;
 

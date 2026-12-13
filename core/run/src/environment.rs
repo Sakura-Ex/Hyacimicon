@@ -82,6 +82,11 @@ pub enum EnvironmentError {
     Opening(OpeningError),
     MissingRefreshPolicy,
     MissingRefreshScope,
+    MissingRotationCosts,
+    InvalidRotationCost {
+        entry: usize,
+        cost: u8,
+    },
     MissingBlueOceanResult,
     RecursiveBlueOcean,
     MissingCrystalQualities,
@@ -124,6 +129,8 @@ pub struct EnvironmentInputs {
     pub blue_ocean_result: Option<u32>,
     /// 106 的刷新计数范围。零价手刷是否计次仍待实测。
     pub counted_refreshes: Option<CountedRefreshes>,
+    /// 114 按正式入场顺序给出本局 20 次选中的费用档，每项为 1 至 5。
+    pub rotation_trial_costs: Option<[u8; 20]>,
     pub unused_refreshes: Option<UnusedRefreshes>,
     pub equipment: Arc<EquipmentCatalog>,
     /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
@@ -306,6 +313,21 @@ impl std::fmt::Debug for ActiveEnvironment {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Rotation {
+    costs: [u8; 20],
+    current: u8,
+}
+
+// 局面和对局的调试输出也只显示当前费用。
+impl std::fmt::Debug for Rotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rotation")
+            .field("current", &self.current)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Effect {
     Gift {
@@ -315,6 +337,7 @@ enum Effect {
     Concept(ConceptPack, ConceptBalance),
     Contract(ContractDraws),
     Route(EnvironmentRoute),
+    Rotation(Rotation),
     SecondHand {
         left: u8,
         scope: CountedRefreshes,
@@ -410,6 +433,23 @@ impl ActiveEnvironment {
             (2, 110) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Always(Prismatic))),
             (2, 111) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Always(Gold))),
             (2, 112) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Always(Silver))),
+            (2, 114) => {
+                let costs = inputs
+                    .rotation_trial_costs
+                    .ok_or(EnvironmentError::MissingRotationCosts)?;
+                for (index, &cost) in costs.iter().enumerate() {
+                    if !(1..=5).contains(&cost) {
+                        return Err(EnvironmentError::InvalidRotationCost {
+                            entry: index + 1,
+                            cost,
+                        });
+                    }
+                }
+                Effect::Rotation(Rotation {
+                    current: costs[0],
+                    costs,
+                })
+            }
             (2, 117) => Effect::Route(EnvironmentRoute::ThirdPlaneEncounters),
             (2, 118) => {
                 let draws = inputs
@@ -576,6 +616,7 @@ impl RunState {
             | Effect::TalentReserve
             | Effect::Arena { .. }
             | Effect::Route(_)
+            | Effect::Rotation(_)
             | Effect::Experience { .. }
             | Effect::SecondHand { .. }
             | Effect::LongTerm { .. } => {}
@@ -674,14 +715,26 @@ impl RunState {
         }
     }
 
-    pub(crate) fn grant_entry_experience(&mut self) {
-        if self.shop_level() >= 8
-            && let Some(active) = &mut self.environment
-            && let Effect::Experience { entries_left } = &mut active.effect
-            && *entries_left > 0
-        {
-            *entries_left -= 1;
-            self.add_shop_xp(12);
+    /// 114 本次备战阶段选中的费用，手刷或升级时保持不变。
+    pub fn rotation_cost(&self) -> Option<u8> {
+        match &self.environment.as_ref()?.effect {
+            Effect::Rotation(rotation) => Some(rotation.current),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn apply_environment_entry(&mut self, entry: usize) {
+        let level = self.shop_level();
+        let Some(active) = &mut self.environment else {
+            return;
+        };
+        match &mut active.effect {
+            Effect::Rotation(rotation) => rotation.current = rotation.costs[entry - 1],
+            Effect::Experience { entries_left } if level >= 8 && *entries_left > 0 => {
+                *entries_left -= 1;
+                self.add_shop_xp(12);
+            }
+            _ => {}
         }
     }
 }

@@ -15,6 +15,31 @@ const COST_ODDS: [[u8; 5]; 11] = [
     [3, 7, 15, 45, 30],
 ];
 
+// 114 试算。目标翻倍后至多占 100%，其余费用按累计比例向下取整再作差。
+static ROTATION_ODDS: std::sync::LazyLock<[[[u8; 5]; 11]; 5]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|target| {
+        COST_ODDS.map(|base| {
+            let selected = base[target];
+            if selected == 0 || selected == 100 {
+                return base;
+            }
+            let doubled = (selected * 2).min(100);
+            let mut seen = 0_u16;
+            let mut assigned = 0_u16;
+            std::array::from_fn(|tier| {
+                if tier == target {
+                    return doubled;
+                }
+                seen += u16::from(base[tier]);
+                let share = seen * u16::from(100 - doubled) / u16::from(100 - selected);
+                let points = share - assigned;
+                assigned = share;
+                points as u8
+            })
+        })
+    })
+});
+
 // 下标为当前等级减一。十级为普通经验升级的终点。
 const XP_TO_NEXT: [u32; 9] = [0, 0, 4, 6, 20, 40, 52, 72, 84];
 const NORMAL_LEVEL_CAP: u8 = 10;
@@ -263,7 +288,11 @@ impl RunState {
 
     /// 当前等级的一至五费百分比。
     pub fn shop_cost_odds(&self) -> &[u8; 5] {
-        &COST_ODDS[usize::from(self.shop.level - 1)]
+        let level = usize::from(self.shop.level - 1);
+        match self.rotation_cost() {
+            Some(cost) => &ROTATION_ODDS[usize::from(cost - 1)][level],
+            None => &COST_ODDS[level],
+        }
     }
 
     /// 根据 0..100 的均匀抽样返回费用 1..=5，可独立用于仅模拟费用的场景。

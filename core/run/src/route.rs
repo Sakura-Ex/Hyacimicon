@@ -742,8 +742,8 @@ impl RouteProgress {
         if node.kind == NodeKind::Boss {
             run.enter_environment_boss(usize::from(node.id.as_bytes()[0] - b'1'));
         }
-        // 结算或待选完成后的等级决定入场经验，发牌使用入场后的等级。
-        run.grant_entry_experience();
+        // 先结算入场经验或更新轮岗费用，锁店只跳过发牌。
+        run.apply_environment_entry(self.entered_nodes);
         run.auto_refresh_shop(below);
     }
 }
