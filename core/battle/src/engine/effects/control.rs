@@ -60,11 +60,13 @@ impl<F: DamageFormula> State<'_, F> {
         let mut ids = Vec::new();
         for m in &self.effect_modifiers(recipient, target).instances {
             let id = &m.state.id;
-            if rules
-                .get(id)
-                .is_some_and(|r| r.dispellable && kind.includes(r.kind))
-                && !ids.contains(id)
-            {
+            let removable = match &m.break_tick {
+                Some(tick) => kind.includes(super::breaks::status_kind(tick.element)),
+                None => rules
+                    .get(id)
+                    .is_some_and(|r| r.dispellable && kind.includes(r.kind)),
+            };
+            if removable && !ids.contains(id) {
                 ids.push(id.clone());
                 if count.is_some_and(|n| ids.len() == usize::from(n)) {
                     break;

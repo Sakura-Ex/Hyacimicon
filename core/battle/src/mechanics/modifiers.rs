@@ -15,6 +15,8 @@ pub enum Property {
     EffectHit,
     EffectRes,
     ControlRes,
+    /// 主动削韧时的弱点击破效率加成，0.5 表示提高 50%。
+    BreakEfficiency,
     /// 对入场生命上限的加算比例，负值表示降低。
     MaxHpRatio,
     /// 生命上限的固定增减量。
@@ -224,6 +226,8 @@ pub(crate) struct ModifierInstance<'a> {
     pub values: Vec<(Property, f64)>,
     /// Frozen outgoing damage inputs for a scheduled Burn.
     pub burn: Option<Box<ActiveBurn>>,
+    /// 击破附带状态的元素和每层基础伤害快照。
+    pub(crate) break_tick: Option<Box<BreakTick>>,
 }
 
 impl ModifierInstance<'_> {
@@ -232,6 +236,15 @@ impl ModifierInstance<'_> {
             .iter()
             .any(|(property, _)| matches!(property, Property::CurrencyWars(_)))
     }
+}
+
+/// 记录本次击破的来源动作，结算过的状态才会扣除寿命。
+pub(crate) struct BreakTick {
+    pub element: crate::elements::Element,
+    pub per_stack: f64,
+    pub action: u32,
+    pub ticked: bool,
+    pub serial: u64,
 }
 
 /// The snapshot and timer state of an applied Burn.
@@ -260,7 +273,7 @@ pub(crate) struct BurnSnapshot {
 pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。
     pub instances: Vec<ModifierInstance<'a>>,
-    next_burn_serial: u64,
+    next_periodic_serial: u64,
     // 仅用于跳过从未修改过的属性。移除后保留位，实际数值始终取自活动状态。
     touched: u16,
     pub(crate) speed_dirty: bool,
@@ -333,8 +346,8 @@ impl<'a> ModifierBook<'a> {
             let serial = match prior {
                 Some(burn) => burn.serial,
                 None => {
-                    self.next_burn_serial += 1;
-                    self.next_burn_serial
+                    self.next_periodic_serial += 1;
+                    self.next_periodic_serial
                 }
             };
             Box::new(ActiveBurn {
@@ -354,6 +367,7 @@ impl<'a> ModifierBook<'a> {
             definition,
             values,
             burn,
+            break_tick: None,
         };
         if instance.has_currency_wars() {
             self.currency_wars_revision += 1;
@@ -364,6 +378,30 @@ impl<'a> ModifierBook<'a> {
             self.instances.push(instance);
         }
         stacks
+    }
+
+    pub(crate) fn attach_break_tick(
+        &mut self,
+        id: &str,
+        source: usize,
+        element: crate::elements::Element,
+        per_stack: f64,
+        action: u32,
+    ) -> Result<(), String> {
+        let instance = self
+            .instances
+            .iter_mut()
+            .find(|m| m.state.id == id && m.source_index == source)
+            .ok_or("missing break status")?;
+        self.next_periodic_serial += 1;
+        instance.break_tick = Some(Box::new(BreakTick {
+            element,
+            per_stack,
+            action,
+            ticked: false,
+            serial: self.next_periodic_serial,
+        }));
+        Ok(())
     }
 
     /// Look up the active burn by status ID and source instance.
@@ -433,6 +471,9 @@ impl<'a> ModifierBook<'a> {
                     if m.burn
                         .as_mut()
                         .is_some_and(|burn| !std::mem::take(&mut burn.ticked))
+                        || m.break_tick
+                            .as_mut()
+                            .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
                     {
                         return true;
                     }

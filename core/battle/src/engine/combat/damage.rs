@@ -80,6 +80,14 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if !self.attack_targets.contains(&victim) {
             self.attack_targets.push(victim);
+            for status in &mut self.units[victim].modifiers.instances {
+                if status.break_tick.as_ref().is_some_and(|tick| {
+                    tick.element == Element::Quantum && tick.action != self.actions
+                }) {
+                    status.state.stacks =
+                        (status.state.stacks + 1).min(status.definition.max_stacks);
+                }
+            }
         }
         if let Some(segment) = &mut self.attack_segment_targets {
             if self.units[actor].ally != self.units[victim].ally && !segment.contains(&victim) {
@@ -288,46 +296,26 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
-    /// 计算没有暴击的普通虚数击破，沿用已组装面板的防御、抗性和易伤项。
-    pub(in crate::engine) fn imaginary_break_amount(
+    /// 击破和后续状态共用防御、抗性、易伤与货币战争击破增幅。
+    pub(in crate::engine) fn break_amount(
         &mut self,
         actor: usize,
         victim: usize,
         action: &str,
-        max_toughness: f64,
-        profile: ImaginaryBreakDamage,
+        element: Element,
+        base: f64,
+        broken: bool,
     ) -> Result<f64, String> {
         let defense = self.effective_defense(victim)?;
         let vulnerability = self.target_vulnerability(victim)?;
         let target = &self.units[victim].spec;
-        for (name, value) in [
-            ("level_multiplier", profile.level_multiplier),
-            ("stance_unit", profile.stance_unit),
-        ] {
-            if !value.is_finite() || value <= 0.0 {
-                return Err(format!(
-                    "imaginary break {name} must be finite and positive"
-                ));
-            }
-        }
-        let break_effect = profile.break_effect + self.total(actor, Attribute::BreakEffect)?;
-        if !break_effect.is_finite() || break_effect < 0.0 || profile.break_effect < 0.0 {
-            return Err("imaginary break break_effect must be finite and non-negative".into());
-        }
-
-        let base = finite(
-            profile.level_multiplier
-                * (0.5 * (2.0 + max_toughness / profile.stance_unit) / 4.0)
-                * (1.0 + break_effect),
-            "imaginary break base damage",
-        )?;
         let attacker = self.units[actor].spec.stats;
         let defender = target.stats;
         let resistance = match self.input.mechanics.element_profiles.get(target.id) {
             Some(panel) => *panel
                 .resistance
-                .get(&Element::Imaginary)
-                .ok_or("missing imaginary resistance for break target")?,
+                .get(&element)
+                .ok_or_else(|| format!("missing {} resistance for break target", element.name()))?,
             None => defender.resistance,
         };
         let input = math::DamageInput {
@@ -340,7 +328,7 @@ impl<F: DamageFormula> State<'_, F> {
             resistance_penetration: attacker.resistance_penetration,
             damage_bonus: 0.0,
             vulnerability,
-            toughness_broken: true,
+            toughness_broken: broken,
             damage_reduction: 0.0,
             independent_multiplier: 1.0,
             crit_damage: 0.0,
@@ -359,7 +347,7 @@ impl<F: DamageFormula> State<'_, F> {
             })?
             .amount;
         if amount < 0.0 {
-            return Err("imaginary break damage must be non-negative".into());
+            return Err("break damage must be non-negative".into());
         }
         Ok(amount)
     }

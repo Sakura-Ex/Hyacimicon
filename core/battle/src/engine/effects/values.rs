@@ -104,7 +104,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// Read current weaknesses for a target that can still receive effects.
-    fn target_has_weakness(
+    pub(super) fn target_has_weakness(
         &self,
         target: Option<usize>,
         element: Element,

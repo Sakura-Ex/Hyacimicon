@@ -153,7 +153,7 @@ Scenario JSON objects must use unique keys, including inside `mechanics` and uni
 
 - `cycles` lists the AV allowance for each cycle. The battle session requires finite, non-negative allowances whose sum equals `max_av` within floating-point rounding. An empty list uses `max_av` as the only allowance.
 - `ally_damage_factor` 是我方直接伤害的可选乘数。Rust `Mechanics::default()` 与省略此字段的开发 JSON 均取 `1.0`。填入有限非负数，`0.0` 表示该次直接伤害量为零。我方直接伤害命中存活目标时，在护盾和生命结算前乘算一次。敌方伤害使用 `1.0`。用于命中的值为负数或非有限值时返回 `ally_damage_factor must be finite and non-negative`。
-- `ally_damage_percent` 按 `allies` 顺序给每名角色指定 `dealt`（造成伤害）和 `taken`（承受伤害）的整数百分比。省略或传空表时全员取 100，非空表的长度必须与我方角色数量相同。直接伤害和虚数击破伤害在扣盾前依次乘以来源和目标的对应倍率。传统召唤物的攻击使用主人的倍率，开场事件使用 100%。
+- `ally_damage_percent` 按 `allies` 顺序给每名角色指定 `dealt`（造成伤害）和 `taken`（承受伤害）的整数百分比。省略或传空表时全员取 100，非空表的长度必须与我方角色数量相同。直接伤害和击破伤害在扣盾前依次乘以来源和目标的对应倍率。传统召唤物的攻击使用主人的倍率，开场事件使用 100%。
 - `opening_ally_shield_percent` 按 `allies` 的顺序给出开场护盾占各自生命上限的百分比。空表表示无开场盾。非空表长度与我方角色数相同。
 - `opening_enemy_hp_loss_percent` 是首批敌人开场时失去的生命占各自生命上限的百分比，默认值为 0。两个开场参数均使用整数百分比，填 25 表示 25%。
 - `queue_capacity`：有限敌人队列的在场槽位数。启用时，组装方将所有敌人按入场顺序放入唯一一波 `waves[0]`。敌人阵亡并结束当前 Action 后，引擎依序补足空槽。
@@ -183,6 +183,26 @@ The `enemy_spawn_delay` event records the distance at birth before
 other effects modify it.
 All configured options must produce finite waiting AV at each enemy's
 assembled positive speed.
+
+#### 七属性击破与削韧
+
+给目标配置 `mechanics.toughness`、`max_toughness` 和 `natural_weaknesses`。已知没有弱点时填空数组。将精英与首领 ID 列入 `elite_enemies`，需要自然回合回韧的敌人列入 `toughness_recovery`。以下效果在命中火弱点时削韧 15，其他目标削韧 7.5。
+
+```json
+{
+  "type": "elemental_toughness",
+  "element": "fire",
+  "amount": 10,
+  "efficiency": 0.5,
+  "ignore_weakness": 0.5,
+  "target": "all_enemies",
+  "break_damage": {"level_multiplier": 3767.5533, "break_effect": 0, "stance_unit": 10}
+}
+```
+
+`element` 可取 `physical`、`fire`、`ice`、`thunder`、`wind`、`quantum`、`imaginary`。动作的 `efficiency` 和 `ignore_weakness` 默认均为 0。后者范围为 0 到 1，填 1 时全额削韧，可省略弱点资料。来源的动态效率加成使用 `Property::BreakEfficiency`。目标有元素面板时提供相应抗性。配合直接伤害时，两项效果使用同一 `ability_target` 或 `context_target`。
+
+[结算规则](design.md#七属性击破与削韧)和[回归测试](validation.md#七属性击破与削韧)涵盖首次击破和附带状态。已算好削韧量的旧场景可以继续使用 `toughness` 或下节的 `imaginary_toughness`，两者保留原有行为。
 
 #### 普通虚数击破伤害
 

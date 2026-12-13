@@ -903,6 +903,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if self.state.has_normal_turn_start_end && summon.is_none() {
                 self.state.tick_burns(actor)?;
             }
+            let frozen = summon.is_none()
+                && self.state.has_normal_turn_start_end
+                && self.state.tick_breaks(actor)?;
             self.state.opening_turn = None;
             if self.state.has_normal_turn_start_end {
                 self.state
@@ -916,7 +919,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             } else if self.settle_elimination() {
                 return Ok(());
             }
-            if !self.state.enemies_present() || !self.state.can_act(actor) {
+            if frozen || !self.state.enemies_present() || !self.state.can_act(actor) {
                 continue;
             }
             if let Some(i) = summon {

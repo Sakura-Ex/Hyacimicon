@@ -198,6 +198,12 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --lo
 
 样例验收事件身份、动作时序和配置接口。列车的绝对伤害仍需同场 `LevelBaseAttack`、原生 `ByBaseDamage` 乘区和有效目标面板。
 
+### 七属性击破与削韧
+
+运行 `cargo test --locked -p battle-core --features diagnostics elemental_break`。[合成场景](../../../core/battle/tests/combat/elemental_break.rs)取等级倍率 100、韧性上限 20、单位 10，首次击破基数为 100。角色在 50 AV 行动，敌人原定在 100 AV 行动。冻结使敌人在 125 AV 解冻，下一次行动在 175 AV。虚数击破特攻 100% 时，剩余距离由 5000 增至 13500，速度由 100 降至 90。
+
+其余用例检查群体逐目标削韧、实时植入与移除、无视弱点保留抗性、动作和状态效率加算、普通与精英的附带伤害、第二次伤害读取已恢复的韧性、纠缠叠层、控制免疫和驱散。旧虚数接口继续运行下节回归。
+
 ### 普通虚数击破
 
 赛季 2 所用的 4.7 公共解包配置在普通虚数击破模板中读取目标最大韧性。解码后的韧性与元素项为 `0.5 × (2 + 最大韧性 / StanceUnit) / 4`。本模块以 HSR_Nous 的击破公式为数值参考，应用击破来源的等级倍率和击破特攻，以及防御、抗性、穿透和易伤乘区。普通增伤、暴击、独立增伤、通用减伤及货币战争我方直接伤害系数在这条计算中均取中性值。 [4.7 普通虚数击破模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigGlobalTaskListTemplate/GlobalTaskListTemplate.json#L1350-L1431) · [HSR_Nous 固定版本规则](https://github.com/pzc2004/HSR_Nous/blob/00185ddc4d57039894caf19467f602e716329e40/src/hsr_nous/sim_schema/rulebook.yaml#L389-L395)

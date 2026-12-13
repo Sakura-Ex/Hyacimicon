@@ -180,6 +180,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub max_toughness: std::collections::BTreeMap<String, f64>,
+    /// 精英及首领使用对应的裂伤比例和风化层数。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub elite_enemies: std::collections::BTreeSet<String>,
     /// Enemies that restore their main gauge during a natural turn opening.
     #[cfg_attr(
         feature = "diagnostics",
@@ -279,6 +285,7 @@ impl Default for Mechanics {
             triggers: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),
+            elite_enemies: Default::default(),
             toughness_recovery: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,

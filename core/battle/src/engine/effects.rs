@@ -1,4 +1,6 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
+mod breaks;
+use breaks::Reduction;
 mod context;
 mod control;
 mod health;
@@ -868,7 +870,35 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::Toughness { amount, target } => {
-                self.reduce_toughness(actor, action, amount, target, None)?;
+                self.reduce_toughness(actor, action, amount, target, Reduction::Raw)?;
+            }
+            Effect::ElementalToughness {
+                amount,
+                element,
+                ignore_weakness,
+                efficiency,
+                break_damage,
+                target,
+            } => {
+                if !amount.is_finite()
+                    || amount < 0.
+                    || !(0.0..=1.0).contains(&ignore_weakness)
+                    || !efficiency.is_finite()
+                {
+                    return Err("invalid elemental toughness parameters".into());
+                }
+                self.reduce_toughness(
+                    actor,
+                    action,
+                    amount,
+                    target,
+                    Reduction::Elemental {
+                        element,
+                        efficiency,
+                        ignore_weakness,
+                        profile: break_damage,
+                    },
+                )?;
             }
             Effect::ImaginaryToughness {
                 amount,
@@ -878,7 +908,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !amount.is_finite() || amount < 0.0 {
                     return Err("imaginary toughness damage must be finite and non-negative".into());
                 }
-                self.reduce_toughness(actor, action, amount, target, Some(break_damage))?;
+                self.reduce_toughness(
+                    actor,
+                    action,
+                    amount,
+                    target,
+                    Reduction::Imaginary(break_damage),
+                )?;
             }
             Effect::Request {
                 kind,
@@ -971,102 +1007,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )
                 }
             },
-        }
-        Ok(())
-    }
-
-    /// 扣除韧性，只有当活着的目标韧性从正数降到零时产生击破。
-    fn reduce_toughness(
-        &mut self,
-        actor: usize,
-        action: &str,
-        amount: f64,
-        target: Target,
-        imaginary: Option<ImaginaryBreakDamage>,
-    ) -> Result<(), String> {
-        for recipient in self.targets(actor, action, target)? {
-            if !self.units[recipient].alive() {
-                continue;
-            }
-            let before = self.units[recipient].toughness;
-            let break_input = if let Some(profile) = imaginary {
-                let id = self.units[recipient].spec.id;
-                let max = self.input.mechanics.max_toughness.get(id).copied();
-                if !before.is_finite() || before < 0.0 {
-                    return Err(format!(
-                        "imaginary break target {id} current toughness must be finite and non-negative"
-                    ));
-                }
-                if let Some(max) = max {
-                    if !max.is_finite() || max <= 0.0 {
-                        return Err(format!(
-                            "imaginary break target {id} max_toughness must be finite and positive"
-                        ));
-                    }
-                    if before > max {
-                        return Err(format!(
-                            "imaginary break target {id} current toughness {before} exceeds max_toughness {max}"
-                        ));
-                    }
-                }
-                Some((profile, max))
-            } else {
-                None
-            };
-            let after = (before - amount).max(0.0);
-            if !(before > 0.0 && after == 0.0) {
-                self.units[recipient].toughness = after;
-                continue;
-            }
-
-            let damage = break_input
-                .map(|(profile, max)| {
-                    let id = self.units[recipient].spec.id;
-                    let max = max.ok_or_else(|| {
-                        format!("missing max_toughness for imaginary break target {id}")
-                    })?;
-                    self.imaginary_break_amount(actor, recipient, action, max, profile)
-                })
-                .transpose()?;
-            let revivals_left = self.units[recipient].revivals_left;
-            self.units[recipient].toughness = after;
-            self.units[recipient].toughness_broken = true;
-            trace!(
-                self,
-                "break",
-                actor,
-                Some(recipient),
-                Some(action),
-                None,
-                None
-            );
-            let mut context = EventContext {
-                source: Some(actor.into()),
-                target: Some(recipient),
-                change: EventResult::None,
-            };
-            self.dispatch_event(
-                BattleEvent::Break,
-                Some(recipient.into()),
-                Some(action),
-                None,
-                context,
-            )?;
-            // Break listeners can kill the target or end its current life by reviving it.
-            if let Some(amount) = damage.filter(|_| {
-                self.units[recipient].alive()
-                    && self.units[recipient].revivals_left == revivals_left
-            }) {
-                let (report, broken) = self.apply_damage(
-                    HitKind::Break,
-                    actor.into(),
-                    recipient,
-                    action,
-                    DamageResult::plain(amount),
-                )?;
-                context.change = EventResult::Damage(report);
-                self.settle_hp_loss(recipient, context, action, &broken)?;
-            }
         }
         Ok(())
     }

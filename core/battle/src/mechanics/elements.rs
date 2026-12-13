@@ -34,7 +34,6 @@ impl Element {
         Self::Imaginary,
     ];
     /// 返回规则标识对应的稳定字符串，供诊断记录使用。
-    #[cfg(feature = "diagnostics")]
     pub fn name(self) -> &'static str {
         match self {
             Self::Physical => "physical",

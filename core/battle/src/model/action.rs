@@ -353,6 +353,19 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 逐目标检查弱点，按基础削韧量和当前效率结算。
+    ElementalToughness {
+        amount: f64,
+        element: crate::elements::Element,
+        /// 仅在弱点不匹配时使用，0 表示要求匹配，1 表示全额。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        ignore_weakness: f64,
+        /// 此次动作额外的弱点击破效率，和来源状态加算。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        efficiency: f64,
+        break_damage: BreakDamage,
+        target: Target,
+    },
     /// 已组装的虚数削韧。目标韧性归零时结算一次虚数弱点击破伤害。
     ImaginaryToughness {
         /// 本次削韧量。
@@ -526,11 +539,14 @@ pub enum AttackType {
     TrueDamage,
 }
 
-/// 由场景组装方提供的普通虚数击破伤害参数。
+/// 保留已组装虚数削韧的输入名称。
+pub type ImaginaryBreakDamage = BreakDamage;
+
+/// 场景提供的七属性击破基础参数。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-pub struct ImaginaryBreakDamage {
+pub struct BreakDamage {
     /// 来源单位等级对应的正数击破系数。
     pub level_multiplier: f64,
     /// 组装后的非负击破特攻，`1.0` 表示 100%。
