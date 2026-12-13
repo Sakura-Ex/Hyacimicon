@@ -5,6 +5,24 @@ pub(super) use targets::Targets;
 
 use super::*;
 
+/// 提交成功后保留容器，下一次暂停时按当前状态完整重写。
+#[derive(Default)]
+pub(super) struct DecisionBuffers {
+    legal: Vec<Operation>,
+    axis: Vec<AxisPosition>,
+    pub(super) units: Vec<UnitResult>,
+}
+
+impl DecisionBuffers {
+    pub(super) fn take(decision: &mut Decision) -> Self {
+        Self {
+            legal: std::mem::take(&mut decision.legal),
+            axis: std::mem::take(&mut decision.observation.axis),
+            units: std::mem::take(&mut decision.observation.units),
+        }
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 从当前资源中扣除该动作费用，调用前已确认可支付。
     pub(super) fn pay(&mut self, actor: usize, action: &Action) {
@@ -169,12 +187,31 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 生成决策数据；该步骤只读当前状态，选招由调用方单独完成。
-    pub(super) fn decision(&self, point: DecisionPoint, actor: Option<usize>, id: u64) -> Decision {
-        let legal = self.legal_operations(point, actor).collect();
-        let mut axis: Vec<_> = self
-            .active_axes()
-            .map(|(_, u)| AxisPosition {
-                id: u.id.to_owned(),
+    pub(super) fn decision(
+        &self,
+        point: DecisionPoint,
+        actor: Option<usize>,
+        id: u64,
+        buffers: DecisionBuffers,
+    ) -> Decision {
+        let DecisionBuffers {
+            mut legal,
+            mut axis,
+            units,
+        } = buffers;
+        legal.clear();
+        legal.extend(self.legal_operations(point, actor));
+        // 上次的排列仅用于复用字符串容量，先按本次入场顺序写入，再稳定排序。
+        let mut count = 0;
+        for (_, u) in self.active_axes() {
+            let mut slot = axis.get_mut(count);
+            let mut name = slot
+                .as_deref_mut()
+                .map(|p| std::mem::take(&mut p.id))
+                .unwrap_or_default();
+            u.id.clone_into(&mut name);
+            let position = AxisPosition {
+                id: name,
                 summon_owner: match u.kind {
                     AxisKind::Summon { owner, .. } => Some(self.units[owner.0].spec.id.to_owned()),
                     _ => None,
@@ -187,8 +224,14 @@ impl<F: DamageFormula> State<'_, F> {
                     } else {
                         0.0
                     },
-            })
-            .collect();
+            };
+            match slot {
+                Some(row) => *row = position,
+                None => axis.push(position),
+            }
+            count += 1;
+        }
+        axis.truncate(count);
         axis.sort_by(|a, b| a.waiting_av.total_cmp(&b.waiting_av));
         let observation = Observation {
             now: self.timeline.now,
@@ -199,7 +242,7 @@ impl<F: DamageFormula> State<'_, F> {
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],
             axis,
-            units: self.unit_snapshots(),
+            units: self.unit_snapshots(units),
         };
         Decision {
             id,

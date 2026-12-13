@@ -439,6 +439,50 @@ fn shared_scenario_keeps_speed_and_break_local_to_each_session() {
 }
 
 #[test]
+fn refreshed_observation_keeps_history_and_replaces_inactive_axes() {
+    let mut hero = unit("hero", 200.);
+    hero.actions = vec![action("clear", vec![damage(2000., Target::AllEnemies)])];
+    let s = scenario(
+        vec![hero],
+        vec![
+            vec![unit("slow", 10.), unit("fast", 100.), unit("middle", 50.)],
+            vec![unit("z-first", 10.), unit("a-second", 10.)],
+        ],
+    );
+    let mut session = BattleSession::new(&s, 7).unwrap();
+    let first = turn(&mut session);
+    session
+        .submit(first.id, first.legal.first().cloned())
+        .unwrap();
+    let second = turn(&mut session);
+    let axis_ids = |d: &Decision| {
+        d.observation
+            .axis
+            .iter()
+            .map(|a| a.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(axis_ids(&first), ["hero", "fast", "middle", "slow"]);
+    assert_eq!(axis_ids(&second), ["hero", "z-first", "a-second"]);
+    let units = &second.observation.units;
+    assert_eq!(units.len(), 6);
+    assert!(units[1..4].iter().all(|u| !u.alive));
+    assert!(units[4..].iter().all(|u| u.alive));
+    assert_eq!(units[4].id, "z-first");
+    assert_eq!(units[5].id, "a-second");
+    assert!(session
+        .submit(first.id, first.legal.first().cloned())
+        .is_err());
+    assert_eq!(
+        serde_json::to_vec(&second).unwrap(),
+        serde_json::to_vec(&decision(&mut session)).unwrap()
+    );
+    let result = finish(session);
+    assert_eq!(result.waves_cleared, 2);
+    assert!(result.units.iter().skip(1).all(|u| !u.alive));
+}
+
+#[test]
 fn automatic_matches_observed_choices_and_trace_for_fixed_seeds() {
     use battle_core::{decision::Observation, diagnostics, engine};
 

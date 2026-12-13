@@ -1,5 +1,6 @@
 //! 可暂停的战斗推进：引擎产生决策，调用方选招，再单独提交执行。
 use super::*;
+use operations::DecisionBuffers;
 use state::NaturalTurn;
 
 /// 推进到的外部可见边界。借用结束后可以向同一会话提交选择。
@@ -222,6 +223,7 @@ struct SessionCore<'input, F> {
     next_decision_id: u64,
     /// 当前互斥推进阶段。
     phase: Phase,
+    buffers: DecisionBuffers,
 }
 
 impl<'input, F: DamageFormula> SessionCore<'input, F> {
@@ -304,6 +306,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             state,
             next_decision_id: 0,
             phase: Phase::Boundary,
+            buffers: DecisionBuffers::default(),
         })
     }
 
@@ -432,6 +435,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         } else {
             None
         };
+        // 在选择和主目标都通过校验后回收，失败重试仍能读取原决策。
+        if let Phase::Awaiting(decision) = &mut self.phase {
+            self.buffers = DecisionBuffers::take(decision);
+        }
         let result = self.execute_choice(point, choice, primary_enemy);
         if let Err(error) = result {
             self.phase = Phase::Failed(error.clone());
@@ -537,7 +544,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let id = self.next_decision_id;
         self.next_decision_id = id.checked_add(1).ok_or("decision sequence exhausted")?;
-        self.phase = Phase::Awaiting(self.state.decision(point, actor, id));
+        self.phase = Phase::Awaiting(self.state.decision(
+            point,
+            actor,
+            id,
+            std::mem::take(&mut self.buffers),
+        ));
         Ok(())
     }
 
@@ -562,7 +574,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             );
         }
         let cleared = self.state.wave + usize::from(!self.state.enemies_present());
-        self.phase = Phase::Finished(Box::new(self.state.finish(outcome, termination, cleared)));
+        let units = std::mem::take(&mut self.buffers).units;
+        self.phase = Phase::Finished(Box::new(self.state.finish(
+            outcome,
+            termination,
+            cleared,
+            units,
+        )));
     }
 
     /// 清场/全灭独立触发结算；未来波次或尚未入场的队列仍参与敌方存在判断。

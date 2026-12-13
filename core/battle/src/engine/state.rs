@@ -169,13 +169,14 @@ impl<'a> CombatUnit<'a> {
     /// 导出当前单位快照；观测和最终结果共用相同字段。
     fn snapshot(
         &self,
+        id: String,
         weaknesses: Option<crate::weakness::WeaknessState>,
         axis: &Axis<'_>,
         mode_retention: f64,
     ) -> UnitResult {
         UnitResult {
             weaknesses,
-            id: self.spec.id.to_owned(),
+            id,
             ally: self.ally,
             hp: self.hp,
             max_hp: self.health.max_hp,
@@ -1097,8 +1098,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .retain(|p| p.actor != owner || p.summon.is_none());
     }
 
-    fn unit_snapshot(&self, index: usize) -> UnitResult {
-        self.units[index].snapshot(
+    fn unit_snapshot(&self, index: usize, old: Option<&mut UnitResult>) -> UnitResult {
+        let unit = &self.units[index];
+        let id = match old {
+            Some(previous) => {
+                debug_assert_eq!(previous.id, unit.spec.id);
+                std::mem::take(&mut previous.id)
+            }
+            None => unit.spec.id.to_owned(),
+        };
+        unit.snapshot(
+            id,
             self.weakness_state(index),
             &self.axes[self.primary(index)],
             self.input
@@ -1109,12 +1119,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
-    /// 公开单位仅包含参战实体。
-    pub(super) fn unit_snapshots(&self) -> Vec<UnitResult> {
-        (0..self.units.len())
-            .filter(|&index| !self.is_opening_event(index))
-            .map(|index| self.unit_snapshot(index))
-            .collect()
+    /// 公开单位按入场顺序追加，隐藏的开场事件沿用提交操作时的索引映射。
+    pub(super) fn unit_snapshots(&self, mut units: Vec<UnitResult>) -> Vec<UnitResult> {
+        let count = self.observed_actor_index(self.units.len());
+        debug_assert!(units.len() <= count);
+        for (i, old) in units.iter_mut().enumerate() {
+            *old = self.unit_snapshot(self.runtime_actor_index(i), Some(old));
+        }
+        units.extend(
+            (units.len()..count).map(|i| self.unit_snapshot(self.runtime_actor_index(i), None)),
+        );
+        units
     }
 
     /// Set the enemy's birth distance before subsequent entry effects can read it.

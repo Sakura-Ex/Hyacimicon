@@ -8,6 +8,7 @@ impl<F: DamageFormula> State<'_, F> {
         outcome: Outcome,
         termination: Termination,
         waves_cleared: usize,
+        units: Vec<UnitResult>,
     ) -> BattleResult {
         let queue = self
             .input
@@ -42,7 +43,7 @@ impl<F: DamageFormula> State<'_, F> {
             waves_cleared,
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],
-            units: self.unit_snapshots(),
+            units: self.unit_snapshots(units),
             summon_axes: self.summon_snapshots(),
             #[cfg(feature = "diagnostics")]
             events: std::mem::take(&mut self.events),
