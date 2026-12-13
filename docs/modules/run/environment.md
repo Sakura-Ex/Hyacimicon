@@ -95,6 +95,15 @@
 
 按[环境参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2215-L2246)用 `reserve_boost(unit)` 查询当前持有的三费角色。二星返回速度和伤害增幅 11% 与 22%，三星返回 33% 与 66%。[开局测试](../../../core/run/tests/environment/reserve.rs)按三星覆盖二星试算。抽取范围、能否同名、后续获得的三费角色和叠加方式待实测，尚未用于战斗。
 
+## 战力提升与战力飙升
+
+[136 和 137](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2038-L2083)开局分别获得[二星一费输出角色和二星二费角色](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49796-L49797)。用 `growth_replay` 传入实际角色、首次触发口径和每次入场的永久属性增量。两者均按额外发放一名二星角色、扣三张库存试算。136 需要 `bind_s2_roles`，试算只接受一费角色中[前后台技能展示](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightRoleSkillDisplay.json)均带 `DPS` 的十名。137 不限输出标签。
+
+- `GrowthStart::Opening` 从 1-1 开始传 20 条，`AfterOpening` 从 1-2 开始传 19 条。每条 `GrowthGain` 填[属性类型](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightRolePropertyConfig.json)和增量。`micros` 是正数，按原始量的百万分之一记录，例如 1% 填 10000。目录列出 57 种属性，实际抽取范围和分布待实测。
+- `growth_triggers()` 给出持有者和生效次数，`growth_gains(unit)` 只返回已生效部分，`growth_bonus_micros(unit, property)` 汇总同一属性。完整输入仅用于回放，不能交给策略提前试探。补给、策略待选和重开不会重复触发。原实例被卖出或消耗后，同名角色不继承。
+
+[回放用例](../../../core/run/tests/environment/growth.rs)覆盖蓝海转入、错误重试、跨位面和同名替换。输出资格、首次触发、合并继承与战斗属性换算尚未实测。
+
 ## 进化算法
 
 [145](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2247-L2272) 在进入新节点时给场上角色[叠加前后台强度和伤害减免](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49804)。`run.evolution_boost(unit)` 按当前实例给出层数和整数百分点。例如同一名角色在前台、后台各经历一次入场，累计 2 层，强度提高 8 个百分点，伤害减免提高 4 个百分点。战斗模块另行结算。

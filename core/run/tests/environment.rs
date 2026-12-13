@@ -693,3 +693,6 @@ mod countdown;
 
 #[path = "environment/evolution.rs"]
 mod evolution;
+
+#[path = "environment/growth.rs"]
+mod growth;

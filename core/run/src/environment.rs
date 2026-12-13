@@ -15,6 +15,8 @@ mod contract;
 pub use contract::ContractDraws;
 
 mod countdown;
+mod growth;
+pub use growth::{GrowthGain, GrowthProperty, GrowthReplay, GrowthStart};
 mod investment;
 pub(crate) use investment::QualityRule;
 pub use investment::{InvestmentChoiceError, InvestmentQuality, InvestmentRequirements};
@@ -110,6 +112,15 @@ pub enum EnvironmentError {
     },
     MissingGift,
     InvalidGift,
+    MissingGrowthReplay,
+    InvalidGrowthRecruit(CharacterId),
+    InvalidGrowthLength {
+        expected: usize,
+        actual: usize,
+    },
+    EmptyGrowthGain {
+        entry: usize,
+    },
     MissingHero,
     InvalidHero(CharacterId),
     MissingRecruit,
@@ -168,6 +179,8 @@ pub struct EnvironmentInputs {
     pub contract: Option<ContractDraws>,
     /// 134 的预置礼物内容，归零时发放。
     pub gift_contents: Option<Box<[CrystalReward]>>,
+    /// 136 和 137 已抽取的角色及逐次属性增量，仅供完整记录回放。
+    pub growth_replay: Option<GrowthReplay>,
     /// 133 已抽出的五费角色。
     pub hero: Option<CharacterId>,
     /// 109 已经抽到的四费角色。编号由本局角色目录签发。
@@ -326,13 +339,20 @@ impl EnvironmentSelection {
                 return Err(EnvironmentError::Opening(OpeningError::InvalidCosts(costs)));
             }
         }
-        if let Effect::Hero { unit, .. } = &mut active.effect {
-            let character = inputs.hero.ok_or(EnvironmentError::MissingHero)?;
-            if !opening.catalog.tier_range(4).contains(&character.index())
-                || opening.catalog.get(character).max_stars < 2
-            {
-                return Err(EnvironmentError::InvalidHero(character));
+        let recruit = match &mut active.effect {
+            Effect::Hero { unit, .. } => {
+                let character = inputs.hero.ok_or(EnvironmentError::MissingHero)?;
+                if !opening.catalog.tier_range(4).contains(&character.index())
+                    || opening.catalog.get(character).max_stars < 2
+                {
+                    return Err(EnvironmentError::InvalidHero(character));
+                }
+                Some((unit, character))
             }
+            Effect::Growth { unit, replay, .. } => Some((unit, replay.recruit)),
+            _ => None,
+        };
+        if let Some((unit, character)) = recruit {
             let pos = run.board.reward_position();
             let holder = run.insert_unit(crate::Unit {
                 character,
@@ -428,6 +448,11 @@ enum Effect {
         remaining: u8,
     },
     TalentReserve,
+    Growth {
+        unit: Option<UnitId>,
+        replay: Arc<GrowthReplay>,
+        count: usize,
+    },
     Evolution(std::collections::HashMap<UnitId, u8>),
     Diamond(u32),
     Emblem(u32),
@@ -553,6 +578,11 @@ impl ActiveEnvironment {
                 }
             }
             (2, 135) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Mixed)),
+            (2, 136 | 137) => Effect::Growth {
+                unit: None,
+                replay: GrowthReplay::resolve(id.portal_id, &opening.catalog, inputs)?,
+                count: 0,
+            },
             (2, 138) => Effect::Experience { entries_left: 3 },
             (2, 144) => Effect::TalentReserve,
             (2, 145) => Effect::Evolution(Default::default()),
@@ -738,6 +768,7 @@ impl RunState {
             Effect::Gift { .. }
             | Effect::Hero { .. }
             | Effect::TalentReserve
+            | Effect::Growth { .. }
             | Effect::Evolution(_)
             | Effect::Arena { .. }
             | Effect::Route(_)
@@ -855,6 +886,10 @@ impl RunState {
             return;
         };
         match &mut active.effect {
+            Effect::Growth { replay, count, .. } => {
+                // 以正式入场序号露出已发生的增量。策略待选、补给和重开不推进。
+                *count = entry.saturating_sub(replay.start.skipped_entries());
+            }
             Effect::Evolution(stacks) => {
                 for unit in self.board.fielded_units() {
                     *stacks.entry(unit).or_default() += 1;
