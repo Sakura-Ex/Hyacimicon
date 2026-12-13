@@ -1,6 +1,11 @@
 //! 单线程自动战斗基准，解析与预热在计时区间外完成。
-use battle_core::model::{BattleEvent, Trigger};
-use battle_core::{diagnostics::ScenarioFile, engine::simulate};
+use battle_core::{
+    batch::{run_batch, BatchRequest},
+    decision::Automatic,
+    diagnostics::{self, ScenarioFile},
+    engine::{simulate, simulate_with_policy},
+    model::{BattleEvent, BattleResult, Trigger},
+};
 use std::{hint::black_box, time::Instant};
 
 fn main() {
@@ -39,16 +44,43 @@ fn main() {
                 128
             ];
         }
-        black_box(simulate(&input, 0).unwrap());
-        let mut samples = [0.0; 7];
-        for sample in &mut samples {
-            let start = Instant::now();
-            for seed in 0..trials {
-                black_box(simulate(&input, seed).unwrap());
-            }
-            *sample = start.elapsed().as_secs_f64() * 1e6 / trials as f64;
+        measure_single(name, trials, |seed| simulate(&input, seed).unwrap());
+        if matches!(name, "team-waves" | "anaxa") {
+            measure_single(&format!("{name}-policy"), trials, |seed| {
+                simulate_with_policy(&input, seed, &mut || false, &mut Automatic).unwrap()
+            });
+            measure_single(&format!("{name}-trace"), trials, |seed| {
+                diagnostics::simulate(&input, seed, true).unwrap()
+            });
         }
-        samples.sort_by(f64::total_cmp);
-        println!("{name}: {:.2} us/battle", samples[3]);
+        if name != "team-waves-128-idle" {
+            measure(&format!("{name}-batch"), trials, |count| {
+                let request = BatchRequest {
+                    trials: count,
+                    seed: 0,
+                };
+                black_box(run_batch(&input, &request, &mut || false).unwrap());
+            });
+        }
     }
+}
+
+fn measure_single(name: &str, trials: u32, mut run: impl FnMut(u64) -> BattleResult) {
+    measure(name, trials, |count| {
+        for seed in 0..u64::from(count) {
+            black_box(run(seed));
+        }
+    });
+}
+
+fn measure(name: &str, trials: u32, mut run: impl FnMut(u32)) {
+    run(1);
+    let mut samples = [0.0; 7];
+    for sample in &mut samples {
+        let start = Instant::now();
+        run(trials);
+        *sample = start.elapsed().as_secs_f64() * 1e6 / f64::from(trials);
+    }
+    samples.sort_by(f64::total_cmp);
+    println!("{name}: {:.2} us/battle", samples[3]);
 }

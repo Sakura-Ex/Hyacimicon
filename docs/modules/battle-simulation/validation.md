@@ -16,7 +16,7 @@
 
 ## 自动战斗性能基准
 
-`audit_interactions` 的 `select` 组每场执行 100 次单目标选择，分别给出隐式格号与显式格号。单位入场时缓存站位，前后台各自计数。补位直接使用腾出的格号，换波重新从零编号。[站位用例](../../../core/battle/tests/currency_wars/formation.rs)核对交错行、空格、补位和换波。
+`audit_interactions` 的 `select` 组每场执行 100 次单目标选择，分别给出隐式格号与显式格号。`select-pair` 在隐式站位下按当前生命值选前两人，生命值与格号交错，每场同样选 100 次。两组都用种子 5，每轮 30 场。单位入场时缓存站位，前后台各自计数。补位直接使用腾出的格号，换波重新从零编号。[站位用例](../../../core/battle/tests/currency_wars/formation.rs)核对交错行、空格、补位和换波。
 
 直接指定目标与非随机单选省去临时名单。普通最低生命比例按运行下标打破平局，编队单选与多选共用比较顺序，依次比较属性值、扩散中心、站位和运行下标。随机编队选择先排好候选，再按原顺序抽取。用 `single_target_ties_keep_runtime_slot_and_center_order` 核对三种平局与属性优先的结果。
 
@@ -32,7 +32,16 @@
 
 分步观测按单位复用未变的自然、附加与合并弱点集合。回放用七位掩码比较附加弱点，状态到期时按实例合并同批记录。先输出该批全部到期记录，再按单位顺序输出附加集合有变化的弱点数。[弱点回归](../../../core/battle/tests/combat/weakness_attachments.rs)覆盖多来源重合、自然与附加重合、同一回合换成等量的其他元素，以及自然弱点未知和已知为空。
 
-在仓库根目录运行 `cargo run -p battle-core --features diagnostics --example benchmark_auto`。基准使用单线程 Debug 构建，关闭回放。单挑、多波次、那刻夏每轮分别运行 600、120、20 场，种子从 0 开始递增。额外的 `team-waves-128-idle` 对照组在多波次场景加入 128 条灼烧前监听器，每轮同样运行 120 场。场景中没有灼烧，可用两组的耗时差评估未触发监听器带来的开销。每个场景报告七轮单场平均耗时的中位数，单位为微秒。计时包含初始化和结算，排除场景解析和预热。
+在仓库根目录运行下列命令。两项基准分别预热，单线程计时，每项取七轮单场平均耗时的中位数，单位为微秒。计时包含初始化和结算，排除场景构造、解析和预热。
+
+```powershell
+cargo run --locked --release -p battle-core --features diagnostics --example audit_interactions
+cargo run --locked --release -p battle-core --features diagnostics --example benchmark_auto
+```
+
+`benchmark_auto` 的单挑、多波次、那刻夏每轮分别运行 600、120、20 场。默认自动战斗关闭回放，种子从 0 开始递增。`team-waves-128-idle` 在多波次场景加入 128 条灼烧前监听器，场景中没有灼烧，便于测量未触发监听器的开销。
+
+多波次、那刻夏的 `-policy` 组用外部策略接口读取完整观测并选择首个合法操作，`-trace` 组记录自动战斗的逐事件回放。`-batch` 组以主种子 0 调用批量评估，按场数折算平均耗时。各组使用相同的每轮场数。批量评估独立派生每场种子，比较版本时应使用同名组。
 
 `automatic_matches_observed_choices_and_trace_for_fixed_seeds` 用这三个场景的种子 0 到 31 核对自动选招和外部策略的完整回放，并比较关闭回放后的结算结果。
 

@@ -270,24 +270,35 @@ fn measure_selection() {
                     .collect();
             }
             s.max_actions = 1;
-            s.allies[0].actions = vec![action(
-                "group",
-                vec![
-                    Effect::WithTargets {
-                        selection: TargetSelection {
-                            order: TargetOrder::LowestHp,
-                            count: Some(1),
-                            ..TargetSelection::new(TargetSide::Friendly)
-                        },
-                        effects: vec![Effect::Energy {
-                            target: Target::ContextTarget,
-                            amount: 0.
-                        }]
-                    };
-                    100
-                ],
-            )];
+            let query = |count| {
+                action(
+                    "group",
+                    vec![
+                        Effect::WithTargets {
+                            selection: TargetSelection {
+                                order: TargetOrder::LowestHp,
+                                count: Some(count),
+                                ..TargetSelection::new(TargetSide::Friendly)
+                            },
+                            effects: vec![Effect::Energy {
+                                target: Target::ContextTarget,
+                                amount: 0.
+                            }]
+                        };
+                        100
+                    ],
+                )
+            };
+            s.allies[0].actions = vec![query(1)];
             bench(&format!("select {n} explicit {explicit}"), &s, 30);
+            if !explicit {
+                // 让血量顺序与格号交错，大队伍还包含同血量的候选。
+                for (i, ally) in s.allies.iter_mut().enumerate() {
+                    ally.initial_hp = 200. + ((i * 317 + 7) % 83) as f64;
+                }
+                s.allies[0].actions = vec![query(2)];
+                bench(&format!("select-pair {n}"), &s, 30);
+            }
         }
     }
 }
