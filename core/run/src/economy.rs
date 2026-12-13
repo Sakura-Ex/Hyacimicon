@@ -115,10 +115,18 @@ impl RunState {
     /// 正式完成节点时调用一次，以开战余额算利息并入账金币与商店经验。
     pub fn settle_node(&mut self, node: CompletedNode, opening_coins: u32) -> NodeSettlement {
         let payout = self.preview_node(node, opening_coins);
+        self.apply_settlement(node, payout);
+        payout
+    }
+
+    /// 路线先核对本次节点收入和同时到期的奖励，再提交同一次预览。
+    pub(crate) fn apply_settlement(&mut self, node: CompletedNode, payout: NodeSettlement) {
         self.coins += payout.gold.total();
         self.win_streak = payout.gold.streak_after;
+        if matches!(node, CompletedNode::Battle(NodeResult::Win)) {
+            self.grant_arena_reward();
+        }
         self.add_shop_xp(payout.shop_xp);
-        payout
     }
 }
 

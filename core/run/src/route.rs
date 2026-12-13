@@ -1,5 +1,9 @@
 //! 4.7 S2 route positions and mandatory entry choices.
 
+use crate::environment::{
+    InvestmentChoiceError, InvestmentQuality, InvestmentRequirements, QualityRule,
+    TrotterEncounter, TrotterTheme,
+};
 use crate::{CompletedNode, NodeResult, NodeSettlement, OrdinaryTimedNodeHpRule, RunState};
 use serde::Serialize;
 
@@ -98,8 +102,14 @@ pub enum RouteStage {
     BattleStarted,
     BattlePaused,
     InvestmentChoice,
+    /// 本轮由投资环境指定候选品质，确认前须核对三格。
+    QualityInvestmentChoice,
+    /// 等待策略服务提供 147 本次发放的计奖持有数。
+    InvestmentGrant,
     SupplyChoice,
     Finished,
+    /// 只在 WrongRouteStage.actual 中出现，表示局面和路线不配对。
+    Stale,
 }
 
 /// Notifications for applying node-entry effects and updating the visible route.
@@ -114,6 +124,12 @@ pub enum RouteChange {
 pub struct WrongRouteStage {
     pub expected: RouteStage,
     pub actual: RouteStage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountedInvestmentError {
+    WrongStage(WrongRouteStage),
+    BalanceOverflow,
 }
 
 /// 调用方提供当前节点的结束方式；路线负责确定节点类型。
@@ -136,6 +152,7 @@ pub enum NodeOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinishNodeError {
+    GiftBalanceOverflow,
     WrongStage(WrongRouteStage),
     InvalidOutcome,
     InvalidProgress,
@@ -151,6 +168,18 @@ pub enum StartBattleError {
     OverflowOccupied,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EnvironmentRoute {
+    Standard,
+    Trotters(TrotterTheme),
+    SupplyBeforeBoss,
+    ThirdPlaneEncounters,
+    TwoSupplyItems,
+    ExtraInvestment(&'static str),
+    Quality(QualityRule),
+    StrategyMaster,
+}
+
 /// Route position after the opening environment has been selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteProgress {
@@ -159,6 +188,9 @@ pub struct RouteProgress {
     entered_nodes: usize,
     tea_break_claimed: bool,
     coin_blessing: bool,
+    environment: EnvironmentRoute,
+    // 三个位面的路线固定。每次推进或完成投资都改变步数，重开则改变尝试编号。
+    version: Option<(crate::session::AttemptId, u8)>,
     battle_opening_coins: u32,
 }
 
@@ -170,6 +202,8 @@ impl Default for RouteProgress {
             entered_nodes: 1,
             tea_break_claimed: false,
             coin_blessing: false,
+            environment: EnvironmentRoute::Standard,
+            version: None,
             battle_opening_coins: 0,
         }
     }
@@ -181,16 +215,61 @@ impl RouteProgress {
         bonuses: crate::OpeningBonuses,
         below: impl FnMut(usize) -> usize,
     ) -> Self {
-        let route = Self {
+        let mut route = Self {
+            environment: run.environment_route(),
             coin_blessing: bonuses.coin_blessing_unlocked && bonuses.cleared_first_plane_last_run,
             ..Self::default()
         };
+        route.sync_version(run);
         route.apply_entry(run, below);
         route
     }
 
     pub fn current(&self) -> RouteNode {
-        ROUTE[self.index]
+        let mut node = ROUTE[self.index];
+        match self.environment {
+            EnvironmentRoute::SupplyBeforeBoss
+                if node.kind == NodeKind::Boss && self.stage == RouteStage::SupplyChoice =>
+            {
+                node.kind = NodeKind::Supply;
+            }
+            EnvironmentRoute::ExtraInvestment(id) if node.id == id => {
+                node.investment_before_entry = true;
+            }
+            EnvironmentRoute::StrategyMaster if node.id == "3-5" => {
+                node.investment_before_entry = true;
+            }
+            EnvironmentRoute::ThirdPlaneEncounters
+                if node.kind == NodeKind::Battle && node.id.starts_with("3-") =>
+            {
+                node.kind = NodeKind::Encounter;
+            }
+            _ => {}
+        }
+        node
+    }
+
+    /// 105、119 替换当前奖励战的主题，保留奖励节点结算。重开和暂离再入沿用本关主题。
+    pub fn trotter_encounter(&self) -> Option<TrotterEncounter> {
+        let EnvironmentRoute::Trotters(theme) = self.environment else {
+            return None;
+        };
+        let node = self.current();
+        // 4.7 S2 固定路线中 GridFightNodeTemplate 的 ParamList 首项。
+        let parameter = match (node.kind, node.id) {
+            (NodeKind::Reward, "1-1") => 900,
+            (NodeKind::Reward, "1-2") => 901,
+            (NodeKind::Reward, "1-8") => 902,
+            (NodeKind::Reward, "2-6") => 903,
+            (NodeKind::Reward, "3-6") => 904,
+            _ => return None,
+        };
+        Some(TrotterEncounter { theme, parameter })
+    }
+
+    /// 有指定件数时，补给候选生成方与领取入口使用同一约束。
+    pub fn required_supply_equipment(&self) -> Option<usize> {
+        (self.environment == EnvironmentRoute::TwoSupplyItems).then_some(2)
     }
 
     pub fn stage(&self) -> RouteStage {
@@ -208,6 +287,8 @@ impl RouteProgress {
     }
 
     pub(crate) fn begin_attempt(&mut self, run: &RunState) -> Result<(), StartBattleError> {
+        self.require_current(run)
+            .map_err(StartBattleError::WrongStage)?;
         if run.has_overflow_occupants() {
             return Err(StartBattleError::OverflowOccupied);
         }
@@ -287,6 +368,8 @@ impl RouteProgress {
         drops: &mut Vec<crate::CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        self.require_current(run)
+            .map_err(FinishNodeError::WrongStage)?;
         let node = self.current();
         if matches!(
             outcome,
@@ -295,7 +378,7 @@ impl RouteProgress {
         {
             return Err(FinishNodeError::OverflowOccupied);
         }
-        let (event, opening_coins) = match (node.kind, outcome) {
+        let (event, opening_coins, health_loss) = match (node.kind, outcome) {
             (
                 NodeKind::Battle | NodeKind::Encounter | NodeKind::Boss,
                 NodeOutcome::Combat {
@@ -306,9 +389,11 @@ impl RouteProgress {
                 if !(0.0..=100.0).contains(&progress_percent) {
                     return Err(FinishNodeError::InvalidProgress);
                 }
-                let loss = node.hp_loss(progress_percent);
-                run.settle_combat_health(loss);
-                (CompletedNode::Battle(result), self.battle_opening_coins)
+                (
+                    CompletedNode::Battle(result),
+                    self.battle_opening_coins,
+                    Some(node.hp_loss(progress_percent)),
+                )
             }
             (
                 NodeKind::Reward,
@@ -322,22 +407,15 @@ impl RouteProgress {
                 NodeKind::Reward,
                 NodeOutcome::RewardClaimed { opening_coins }
                 | NodeOutcome::RewardBattle { opening_coins, .. },
-            ) => {
-                run.settle_combat_health(0);
-                (CompletedNode::Reward(node), opening_coins)
-            }
+            ) => (CompletedNode::Reward(node), opening_coins, Some(0)),
             (NodeKind::Reward, NodeOutcome::TeaBreakClaimed)
                 if !self.tea_break_claimed && matches!(node.id, "1-8" | "2-6" | "3-6") =>
             {
-                (CompletedNode::TeaBreak, run.coins())
+                (CompletedNode::TeaBreak, run.coins(), None)
             }
             _ => return Err(FinishNodeError::InvalidOutcome),
         };
-        let settlement = run.settle_node(event, opening_coins);
-        for drop in drops.drain(..) {
-            run.add_crystal(drop.quality, drop.contents);
-        }
-        match outcome {
+        let perfect_battle = match outcome {
             NodeOutcome::Combat {
                 result,
                 progress_percent,
@@ -346,14 +424,30 @@ impl RouteProgress {
                 result,
                 progress_percent,
                 ..
-            } => run.settle_wish(result == NodeResult::Win && progress_percent == 100.0),
-            NodeOutcome::RewardClaimed { .. } => run.settle_wish(true),
-            NodeOutcome::TeaBreakClaimed => {}
+            } => result == NodeResult::Win && progress_percent == 100.0,
+            NodeOutcome::RewardClaimed { .. } | NodeOutcome::TeaBreakClaimed => false,
+        };
+        let steps = 1 + u8::from(perfect_battle);
+        let settlement = run.preview_node(event, opening_coins);
+        let gift = run.advance_environment_countdown(steps, settlement.gold.total())?;
+        if let Some(loss) = health_loss {
+            run.settle_combat_health(loss);
+        }
+        run.apply_settlement(event, settlement);
+        for drop in drops.drain(..) {
+            run.add_crystal(drop.quality, drop.contents);
+        }
+        if outcome != NodeOutcome::TeaBreakClaimed {
+            run.settle_wish(perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. }));
+        }
+        if let Some(gift) = gift {
+            run.grant_checked_rewards(gift.contents, gift.balance);
         }
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
         }
         let next = if matches!(outcome, NodeOutcome::Combat { .. }) && run.health.current == 0 {
+            self.record_step(run);
             self.stage = RouteStage::Finished;
             RouteChange::Finished
         } else {
@@ -435,6 +529,54 @@ impl RouteProgress {
         self.entered_nodes
     }
 
+    /// 仅在当前投资待选有固定品质要求时返回三格的要求。
+    pub fn investment_requirements(&self) -> Option<InvestmentRequirements> {
+        if self.stage != RouteStage::QualityInvestmentChoice {
+            return None;
+        }
+        self.fixed_qualities(self.current().id)
+    }
+
+    fn fixed_qualities(&self, node: &str) -> Option<InvestmentRequirements> {
+        match self.environment {
+            EnvironmentRoute::Quality(rule) => rule.for_node(node),
+            _ => None,
+        }
+    }
+
+    /// 由策略服务传入本次已核对的三个可见选项的实际品质和所选格位。
+    pub fn complete_quality_investment(
+        &mut self,
+        run: &mut RunState,
+        qualities: [InvestmentQuality; 3],
+        choice: usize,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, InvestmentChoiceError> {
+        use InvestmentChoiceError::*;
+        let Some(required) = self.investment_requirements() else {
+            return Err(WrongStage(WrongRouteStage {
+                expected: RouteStage::QualityInvestmentChoice,
+                actual: self.stage,
+            }));
+        };
+        self.require_current(run).map_err(WrongStage)?;
+        if choice >= qualities.len() {
+            return Err(InvalidChoice);
+        }
+        for (index, (expected, actual)) in required.qualities.into_iter().zip(qualities).enumerate()
+        {
+            if actual != expected {
+                return Err(WrongQuality {
+                    index,
+                    expected,
+                    actual,
+                });
+            }
+        }
+        self.record_step(run);
+        Ok(self.enter(run, below))
+    }
+
     /// Called after the selected strategy is applied. The result signals node entry.
     pub fn complete_investment(
         &mut self,
@@ -442,10 +584,32 @@ impl RouteProgress {
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::InvestmentChoice)?;
+        self.require_current(run)?;
+        self.record_step(run);
         Ok(self.enter(run, below))
     }
 
-    /// 选择可见候选中的一组，发放后直接进入下一位置。
+    /// 147 的计奖策略数由策略服务按实际获得结果提供。不能按第几次选择推算。
+    pub fn complete_counted_investment(
+        &mut self,
+        run: &mut RunState,
+        owned_count: u32,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, CountedInvestmentError> {
+        use CountedInvestmentError::*;
+        self.require_stage(RouteStage::InvestmentGrant)
+            .map_err(WrongStage)?;
+        self.require_current(run).map_err(WrongStage)?;
+        let balance = owned_count
+            .checked_mul(2)
+            .and_then(|reward| run.coins().checked_add(reward))
+            .ok_or(BalanceOverflow)?;
+        run.set_coins(balance);
+        self.record_step(run);
+        Ok(self.enter(run, below))
+    }
+
+    /// 选择可见候选中的一组，发放后进入正式节点。
     pub fn take_supply(
         &mut self,
         run: &mut RunState,
@@ -456,28 +620,46 @@ impl RouteProgress {
         use crate::TakeSupplyError;
         self.require_stage(RouteStage::SupplyChoice)
             .map_err(TakeSupplyError::WrongStage)?;
+        self.require_current(run)
+            .map_err(TakeSupplyError::WrongStage)?;
         let option = options.get(choice).ok_or(TakeSupplyError::InvalidChoice)?;
+        if option.character.index() >= run.catalog().tier_range(4).end {
+            return Err(TakeSupplyError::UnknownCharacter(option.character));
+        }
+        if let Some(expected) = self.required_supply_equipment()
+            && let Some(index) = options
+                .iter()
+                .position(|group| group.equipment.len() != expected)
+        {
+            return Err(TakeSupplyError::InvalidEquipmentCount {
+                index,
+                expected,
+                actual: options[index].equipment.len(),
+            });
+        }
         option.grant(run);
         Ok(self.advance(run, below))
     }
 
-    /// Called after one supply option has been granted.
+    /// 外部已校验补给候选并发放一组奖励后，只推进路线。由本模块发放时使用 take_supply。
     pub fn complete_supply(
         &mut self,
         run: &mut RunState,
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::SupplyChoice)?;
+        self.require_current(run)?;
         Ok(self.advance(run, below))
     }
 
-    /// Called after the currently entered node has settled.
+    /// 仅推进已由外层结算的节点，不含胜负和进度。环境倒计时须使用 finish_node。
     pub fn complete_node(
         &mut self,
         run: &mut RunState,
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_settlement_stage()?;
+        self.require_current(run)?;
         Ok(self.advance(run, below))
     }
 
@@ -491,7 +673,39 @@ impl RouteProgress {
         })
     }
 
+    pub(crate) fn require_current(&self, run: &RunState) -> Result<(), WrongRouteStage> {
+        if self.version == Self::version_for(run) {
+            return Ok(());
+        }
+        Err(WrongRouteStage {
+            expected: self.stage,
+            actual: RouteStage::Stale,
+        })
+    }
+
+    pub(crate) fn sync_version(&mut self, run: &RunState) {
+        self.version = Self::version_for(run);
+    }
+
+    fn version_for(run: &RunState) -> Option<(crate::session::AttemptId, u8)> {
+        run.environment
+            .as_ref()
+            .map(|env| (run.last_attempt, env.route_step))
+    }
+
+    fn record_step(&mut self, run: &mut RunState) {
+        if let Some(env) = &mut run.environment {
+            env.route_step += 1;
+            self.sync_version(run);
+        }
+    }
+
     fn advance(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
+        self.record_step(run);
+        // 额外补给和首领共用一个位置。末关也要先进入首领战，再判断路线结束。
+        if self.stage == RouteStage::SupplyChoice && ROUTE[self.index].kind == NodeKind::Boss {
+            return self.enter(run, below);
+        }
         if self.index + 1 == ROUTE.len() {
             self.stage = RouteStage::Finished;
             return RouteChange::Finished;
@@ -499,19 +713,24 @@ impl RouteProgress {
 
         self.index += 1;
         let node = self.current();
-        self.stage = match node {
-            RouteNode {
-                kind: NodeKind::Supply,
-                ..
-            } => RouteStage::SupplyChoice,
-            RouteNode {
-                investment_before_entry: true,
-                ..
-            } => RouteStage::InvestmentChoice,
+        self.stage = match node.kind {
+            NodeKind::Boss if self.environment == EnvironmentRoute::SupplyBeforeBoss => {
+                RouteStage::SupplyChoice
+            }
+            NodeKind::Supply => RouteStage::SupplyChoice,
+            _ if node.investment_before_entry
+                && self.environment == EnvironmentRoute::StrategyMaster =>
+            {
+                RouteStage::InvestmentGrant
+            }
+            _ if node.investment_before_entry && self.fixed_qualities(node.id).is_some() => {
+                RouteStage::QualityInvestmentChoice
+            }
+            _ if node.investment_before_entry => RouteStage::InvestmentChoice,
             _ => return self.enter(run, below),
         };
         RouteChange::ChoiceRequired {
-            node,
+            node: self.current(),
             stage: self.stage,
         }
     }
@@ -524,12 +743,27 @@ impl RouteProgress {
     }
 
     fn apply_entry(&self, run: &mut RunState, below: impl FnMut(usize) -> usize) {
-        if self.coin_blessing && matches!(self.current().id, "1-1" | "2-1" | "3-1") {
-            run.add_crystal(
-                crate::CrystalQuality::White,
-                [crate::CrystalReward::Coins(2)],
-            );
+        let node = self.current();
+        let plane = match node.id {
+            "1-1" => Some(0),
+            "2-1" => Some(1),
+            "3-1" => Some(2),
+            _ => None,
+        };
+        if let Some(plane) = plane {
+            if self.coin_blessing {
+                run.add_crystal(
+                    crate::CrystalQuality::White,
+                    [crate::CrystalReward::Coins(2)],
+                );
+            }
+            run.enter_environment_plane(plane);
         }
+        if node.kind == NodeKind::Boss {
+            run.enter_environment_boss(usize::from(node.id.as_bytes()[0] - b'1'));
+        }
+        // 先结算入场经验或更新轮岗费用，锁店只跳过发牌。
+        run.apply_environment_entry(self.entered_nodes);
         run.auto_refresh_shop(below);
     }
 }
