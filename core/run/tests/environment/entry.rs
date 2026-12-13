@@ -160,3 +160,34 @@ fn reaching_level_eight_before_supply_waits_until_the_next_formal_entry() {
     assert_eq!(game.route().current().id, "1-6");
     assert_eq!(game.run().shop_experience(), 12);
 }
+
+#[test]
+fn overflowing_plane_crystal_waits_for_room_and_pays_only_once() {
+    use run_core::{CrystalDrop, CrystalReward};
+    let input = EnvironmentInputs {
+        crystal_qualities: Some([CrystalQuality::White; 3]),
+        ..Default::default()
+    };
+    let mut game = start(103, &input);
+    let plane = game.run().pending_crystals().next().unwrap();
+    let first = game.start_battle(|| 42).unwrap();
+    let mut drops = vec![CrystalDrop {
+        quality: CrystalQuality::Blue,
+        contents: [CrystalReward::Coins(u32::MAX - 11)].into(),
+    }];
+    game.finish_battle(first.id, NodeResult::Win, 100.0, &mut drops, |_| 0)
+        .unwrap();
+    let loot = game.run().pending_crystals().last().unwrap().0;
+    game.open_crystal(loot).unwrap();
+    assert_eq!(game.run().coins(), u32::MAX - 5);
+    assert!(game.open_crystal(plane.0).is_none());
+    assert_eq!(game.run().coins(), u32::MAX - 5);
+    assert_eq!(game.run().pending_crystals().collect::<Vec<_>>(), [plane]);
+    game.preparation()
+        .unwrap()
+        .buy_shop_refresh_at(1, |_| 0)
+        .unwrap();
+    game.open_crystal(plane.0).unwrap();
+    assert_eq!(game.run().coins(), u32::MAX);
+    assert!(game.open_crystal(plane.0).is_none());
+}

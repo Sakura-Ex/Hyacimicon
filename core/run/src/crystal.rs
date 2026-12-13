@@ -78,13 +78,22 @@ impl RunState {
         self.crystals.pending.iter().map(|c| (c.id, c.quality))
     }
 
-    /// 备战席有空位时发放整枚矿，返回已发奖励。满席或编号不在待开列表时返回 None。
+    /// 备战席有空位时发放整枚矿，返回已发奖励。满席、编号无效或金币溢出时返回 None。
     pub fn open_crystal(&mut self, id: CrystalId) -> Option<Box<[GrantedCrystalReward]>> {
         if !self.bench().contains(&None) {
             return None;
         }
         let pending = &mut self.crystals.pending;
         let index = pending.iter().position(|crystal| crystal.id == id)?;
+        // 先核对整枚矿的直接金币奖励，子矿要到下次开启时才检查。
+        let balance =
+            pending[index]
+                .contents
+                .iter()
+                .try_fold(self.coins, |coins, item| match item {
+                    CrystalReward::Coins(amount) => coins.checked_add(*amount),
+                    _ => Some(coins),
+                })?;
         let contents = pending.remove(index).contents;
         let granted = contents
             .into_vec()
@@ -93,10 +102,7 @@ impl RunState {
                 CrystalReward::Crystal(drop) => {
                     GrantedCrystalReward::Crystal(self.add_crystal(drop.quality, drop.contents))
                 }
-                CrystalReward::Coins(amount) => {
-                    self.coins += amount;
-                    GrantedCrystalReward::Coins(amount)
-                }
+                CrystalReward::Coins(amount) => GrantedCrystalReward::Coins(amount),
                 CrystalReward::Character(character) => {
                     self.grant_reward_character(character);
                     GrantedCrystalReward::Character(character)
@@ -115,6 +121,7 @@ impl RunState {
                 }
             })
             .collect();
+        self.coins = balance;
         Some(granted)
     }
 }
@@ -306,5 +313,41 @@ mod tests {
             branch.open_crystal(second).as_deref(),
             Some(rewards().as_slice())
         );
+    }
+
+    #[test]
+    fn coin_limit_is_checked_before_any_reward_and_only_for_the_current_crystal() {
+        let mut run = crate::tests::state();
+        run.set_coins(u32::MAX - 8);
+        let mixed = run.add_crystal(
+            CrystalQuality::Gold,
+            [
+                CrystalReward::Equipment(88),
+                CrystalReward::Coins(4),
+                CrystalReward::Crystal(CrystalDrop {
+                    quality: CrystalQuality::Blue,
+                    contents: [CrystalReward::Coins(1)].into(),
+                }),
+                CrystalReward::Coins(5),
+            ],
+        );
+        assert!(run.open_crystal(mixed).is_none());
+        assert_eq!(run.coins(), u32::MAX - 8);
+        assert!(run.equipment().is_empty());
+        assert_eq!(
+            run.pending_crystals().collect::<Vec<_>>(),
+            [(mixed, CrystalQuality::Gold)]
+        );
+        run.set_coins(u32::MAX - 9);
+        let granted = run.open_crystal(mixed).unwrap();
+        assert_eq!(run.coins(), u32::MAX);
+        assert_eq!(run.equipment().len(), 1);
+        let CrystalReward::Crystal(child) = granted[2] else {
+            panic!("missing child crystal")
+        };
+        assert!(run.open_crystal(child).is_none());
+        run.set_coins(0);
+        run.open_crystal(child).unwrap();
+        assert_eq!(run.coins(), 1);
     }
 }
