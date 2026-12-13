@@ -1100,16 +1100,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn unit_snapshot(&self, index: usize, old: Option<&mut UnitResult>) -> UnitResult {
         let unit = &self.units[index];
-        let id = match old {
+        let (id, weaknesses) = match old {
             Some(previous) => {
                 debug_assert_eq!(previous.id, unit.spec.id);
-                std::mem::take(&mut previous.id)
+                (std::mem::take(&mut previous.id), previous.weaknesses.take())
             }
-            None => unit.spec.id.to_owned(),
+            None => (unit.spec.id.to_owned(), None),
         };
         unit.snapshot(
             id,
-            self.weakness_state(index),
+            self.weakness_state(index, weaknesses),
             &self.axes[self.primary(index)],
             self.input
                 .mechanics

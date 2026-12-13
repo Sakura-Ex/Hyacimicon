@@ -69,60 +69,6 @@ impl<F: DamageFormula> State<'_, F> {
             AxisKind::Independent(_) | AxisKind::Countdown => unreachable!("natural turn"),
         }
     }
-    /// 从自然弱点与当前活动状态合成单位弱点。
-    pub(in crate::engine) fn weakness_state(
-        &self,
-        owner: usize,
-    ) -> Option<crate::weakness::WeaknessState> {
-        let mechanics = &self.input.mechanics;
-        let unit = &self.units[owner];
-        let natural = mechanics.natural_weaknesses.get(unit.spec.id)?;
-        Some(crate::weakness::WeaknessState::compose(
-            natural,
-            self.attached_weaknesses(owner),
-        ))
-    }
-
-    pub(super) fn attached_weaknesses(&self, owner: usize) -> impl Iterator<Item = Element> + '_ {
-        let mechanics = &self.input.mechanics;
-        self.units[owner]
-            .modifiers
-            .instances
-            .iter()
-            .flat_map(move |instance| {
-                mechanics
-                    .modifier_weaknesses
-                    .get(&instance.state.id)
-                    .into_iter()
-                    .flatten()
-                    .copied()
-            })
-    }
-
-    #[cfg(feature = "diagnostics")]
-    /// 合成弱点变化时输出诊断记录。
-    pub(in crate::engine) fn record_weakness_change(
-        &mut self,
-        owner: usize,
-        before: Option<crate::weakness::WeaknessState>,
-        action: Option<&str>,
-    ) {
-        let after = self.weakness_state(owner);
-        if before != after {
-            if let Some(after) = after {
-                // Observation only; this is not a native OnBeingStackWeakness callback.
-                trace!(
-                    self,
-                    "weakness_count",
-                    owner,
-                    Some(owner),
-                    action,
-                    Some(after.all.len() as f64),
-                    None,
-                );
-            }
-        }
-    }
 
     /// 先处理适用状态到期，再按声明顺序运行事件监听器。
     pub(in crate::engine) fn dispatch(
@@ -256,15 +202,6 @@ impl<F: DamageFormula> State<'_, F> {
         let recipient_event = event.is_recipient_reaction();
         let global = event.is_global();
         if entry.ticks_modifiers {
-            #[cfg(feature = "diagnostics")]
-            let weakness_before: Vec<_> =
-                if !self.trace || self.input.mechanics.modifier_weaknesses.is_empty() {
-                    Vec::new()
-                } else {
-                    (0..self.units.len())
-                        .map(|i| self.weakness_state(i))
-                        .collect()
-                };
             // Settle all expiry before callbacks. Future-wave units are absent here.
             #[cfg(feature = "diagnostics")]
             let mut expired = vec![];
@@ -295,19 +232,18 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             #[cfg(feature = "diagnostics")]
-            for (_owner, _id) in expired {
-                self.emit(
-                    "modifier_expired",
-                    _owner,
-                    Some(_owner),
-                    Some(&_id),
-                    None,
-                    None,
-                );
-            }
-            #[cfg(feature = "diagnostics")]
-            for (owner, before) in weakness_before.into_iter().enumerate() {
-                self.record_weakness_change(owner, before, action);
+            {
+                for (owner, id) in &expired {
+                    self.emit(
+                        "modifier_expired",
+                        *owner,
+                        Some(*owner),
+                        Some(id),
+                        None,
+                        None,
+                    );
+                }
+                self.record_expired_weaknesses(&expired, action);
             }
         }
         // Expire every applicable status before any listener can dispatch nested

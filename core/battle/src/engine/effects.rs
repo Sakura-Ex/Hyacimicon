@@ -7,6 +7,7 @@ mod health;
 pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
 mod values;
+mod weakness;
 pub(super) use events::Source;
 
 use super::operations::Targets;
@@ -533,7 +534,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         None => None,
                     };
                     #[cfg(feature = "diagnostics")]
-                    let weakness_before = self.trace.then(|| self.weakness_state(recipient));
+                    let weakness_before = self.trace_weakness_before(recipient, id);
                     let _count = self.effect_modifiers(recipient, target).apply(
                         id,
                         (actor, source),
@@ -573,7 +574,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 for recipient in self.targets(actor, action, target)? {
                     #[cfg(feature = "diagnostics")]
-                    let weakness_before = self.trace.then(|| self.weakness_state(recipient));
+                    let weakness_before = self.trace_weakness_before(recipient, id);
                     let _removed = self
                         .effect_modifiers(recipient, target)
                         .remove(id, (!from_any_source).then_some(actor));

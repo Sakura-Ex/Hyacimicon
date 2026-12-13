@@ -141,7 +141,22 @@ fn owner_expiry_is_observed_before_same_event_listener_attaches_another_element(
         },
     ];
     s.max_actions = 2;
-    let r = simulate(&s, 0, true).unwrap();
+    use battle_core::decision::{DecisionPoint, Observation, Operation};
+    let mut seen = Vec::new();
+    let mut first = |point: DecisionPoint, o: &Observation, legal: &[Operation]| {
+        if point == DecisionPoint::NormalTurn {
+            seen.push(o.units[1].weaknesses.as_ref().unwrap().attached.clone());
+        }
+        legal.first().cloned()
+    };
+    let r = battle_core::diagnostics::simulate_with_policy(&s, 0, true, &mut || false, &mut first)
+        .unwrap();
+    assert_eq!(seen, [[Element::Wind].into(), [Element::Ice].into()]);
+    let automatic = simulate(&s, 0, true).unwrap();
+    assert_eq!(
+        serde_json::to_value(&r).unwrap(),
+        serde_json::to_value(&automatic).unwrap()
+    );
     let w = state(&r, "e").weaknesses.as_ref().unwrap();
     assert_eq!(w.all, [Element::Physical, Element::Ice].into());
     let counts: Vec<_> = r
@@ -151,6 +166,68 @@ fn owner_expiry_is_observed_before_same_event_listener_attaches_another_element(
         .map(|e| e.amount.unwrap())
         .collect();
     assert_eq!(counts, vec![2.0, 1.0, 2.0]);
+}
+
+#[test]
+fn simultaneous_expiry_records_one_change_per_unit_after_all_expirations() {
+    let mut s = scenario(
+        vec![unit("a", 200.)],
+        vec![["covered", "natural", "empty", "unknown"]
+            .map(|id| unit(id, 1.))
+            .to_vec()],
+    );
+    s.max_actions = 2;
+    install(&mut s, "permanent", Element::ALL.to_vec(), None);
+    for (id, element) in [("ice", Element::Ice), ("wind", Element::Wind)] {
+        install(
+            &mut s,
+            id,
+            vec![element, element],
+            Some(Lifetime {
+                event: BattleEvent::TurnEnd,
+                unit: TickUnit::Source,
+                ticks: 1,
+            }),
+        );
+    }
+    s.mechanics
+        .natural_weaknesses
+        .insert("natural".into(), vec![Element::Wind, Element::Ice]);
+    s.mechanics.natural_weaknesses.remove("unknown");
+    let all = |id: &str| Effect::AddModifier {
+        id: id.into(),
+        stacks: Expression::Constant { value: 1. },
+        target: Target::AllEnemies,
+    };
+    s.mechanics.triggers = vec![mount("a", vec![add("permanent"), all("ice"), all("wind")])];
+    let r = simulate(&s, 0, true).unwrap();
+    let expired: Vec<_> = r
+        .events
+        .iter()
+        .filter(|e| e.kind == "modifier_expired")
+        .collect();
+    assert_eq!(expired.len(), 8);
+    let counts: Vec<_> = r
+        .events
+        .iter()
+        .filter(|e| e.kind == "weakness_count" && e.index > expired[0].index)
+        .map(|e| {
+            assert!(e.index > expired[7].index);
+            (e.actor.as_str(), e.amount.unwrap())
+        })
+        .collect();
+    // 第一名仍持有全部附加弱点。第二名失去的附加弱点和自然弱点重合。
+    assert_eq!(counts, [("natural", 2.), ("empty", 0.)]);
+    assert_eq!(
+        state(&r, "covered")
+            .weaknesses
+            .as_ref()
+            .unwrap()
+            .attached
+            .len(),
+        7
+    );
+    assert!(state(&r, "unknown").weaknesses.is_none());
 }
 
 #[test]
