@@ -44,6 +44,7 @@ fn support_replacement_uses_raw_amount_and_preserves_other_recipients() {
     s.mechanics.support_costs.insert(
         "ally".into(),
         SupportCost {
+            hp_steps: None,
             ratio: 0.5,
             max_hp_fraction: 0.25,
         },

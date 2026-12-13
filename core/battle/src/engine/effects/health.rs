@@ -30,7 +30,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let basis = match cost {
                 HpCost::Current { .. } => unit.hp,
-                HpCost::Max { .. } => unit.spec.stats.max_hp,
+                HpCost::Max { .. } => unit.health.max_hp,
                 HpCost::Amount { .. } => 1.0,
             };
             let requested = finite(basis * factor, "HP cost")?;
@@ -49,8 +49,9 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(cost) = self.input.mechanics.support_costs.get(spec.id) else {
             return Ok(false);
         };
-        let requested = finite(amount * cost.ratio, "converted HP cost")?
-            .min(spec.stats.max_hp * cost.max_hp_fraction);
+        let ratio = cost.ratio + cost.extra(self.units[recipient].health.max_hp);
+        let requested = finite(amount * ratio, "converted HP cost")?
+            .min(self.units[recipient].health.max_hp * cost.max_hp_fraction);
         self.pay_hp(recipient, action, recipient, requested, 0.0)?;
         Ok(true)
     }
@@ -106,7 +107,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let unit = &mut self.units[recipient];
-            let actual = raw.min((unit.spec.stats.max_hp - unit.hp).max(0.0));
+            let actual = raw.min((unit.health.recoverable_hp_cap - unit.hp).max(0.0));
             unit.hp += actual;
             trace!(
                 self,

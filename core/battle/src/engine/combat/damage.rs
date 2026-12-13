@@ -5,8 +5,15 @@ impl<F: DamageFormula> State<'_, F> {
     /// 将目标面板与当前状态合成同一个易伤乘区。
     fn target_vulnerability(&self, victim: usize) -> Result<f64, String> {
         let defender = &self.units[victim];
+        let extra = self
+            .input
+            .mechanics
+            .support_costs
+            .get(defender.spec.id)
+            .map_or(0.0, |cost| cost.extra(defender.health.max_hp));
         let vulnerability = finite(
             defender.spec.stats.vulnerability
+                + extra
                 + defender.modifiers.delta(Property::Vulnerability)?,
             "combined vulnerability",
         )?;

@@ -25,6 +25,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) ally: bool,
     /// 当前生命值。
     pub(super) hp: f64,
+    pub(super) health: crate::expression::HealthValues,
     pub(super) shields: shield::ShieldBook,
     /// 当前能量。
     pub(super) energy: f64,
@@ -81,6 +82,11 @@ impl<'a> CombatUnit<'a> {
         mechanics: &Mechanics,
     ) -> Self {
         Self {
+            health: crate::expression::HealthValues {
+                max_hp: spec.stats.max_hp,
+                recoverable_hp_cap: spec.stats.max_hp,
+                accumulated_hp_loss: 0.0,
+            },
             unmodified_speed: spec.stats.speed,
             axis: None,
             toughness_broken: spec.stats.toughness_broken,
@@ -101,6 +107,28 @@ impl<'a> CombatUnit<'a> {
             reporter_killer: None,
         }
     }
+    /// 上限变化只截断超出部分，不产生耗血、治疗或死亡事件。
+    pub(super) fn refresh_hp_limits(&mut self) -> Result<(), String> {
+        let initial = self.spec.stats.max_hp;
+        let ratio = self.modifiers.delta(Property::MaxHpRatio)?;
+        let flat = self.modifiers.delta(Property::MaxHpFlat)?;
+        let reduction = self.modifiers.delta(Property::RecoverableHpReduction)?;
+        let maximum = finite(initial * (1.0 + ratio) + flat, "modified max HP")?;
+        if maximum <= 0.0 {
+            return Err(format!(
+                "nonpositive modified max HP for {:?}",
+                self.spec.id
+            ));
+        }
+        let cap = finite(maximum - initial * reduction, "recoverable HP cap")?
+            .max(1.0)
+            .min(maximum);
+        self.health.max_hp = maximum;
+        self.health.recoverable_hp_cap = cap;
+        self.hp = self.hp.min(cap);
+        Ok(())
+    }
+
     pub(super) fn alive(&self) -> bool {
         self.hp > 0.0
     }
@@ -116,6 +144,9 @@ impl<'a> CombatUnit<'a> {
             id: self.spec.id.to_owned(),
             ally: self.ally,
             hp: self.hp,
+            max_hp: self.health.max_hp,
+            recoverable_hp_cap: self.health.recoverable_hp_cap,
+            accumulated_hp_loss: self.health.accumulated_hp_loss,
             shield: self.shields.total(),
             energy: self.energy,
             damage_reduction: 1.0
@@ -456,11 +487,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// Read the actor's current stat for a damage, heal, or shield effect.
     pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
-        let stats = self.units[actor].spec.stats;
         match scale {
             Scale::Attack => self.total(actor, Attribute::Attack),
             Scale::Defense => self.effective_defense(actor),
-            Scale::MaxHp => Ok(stats.max_hp),
+            Scale::MaxHp => Ok(self.units[actor].health.max_hp),
         }
     }
 
@@ -515,6 +545,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Self::validate_reporter_photos(s)?;
         for (id, cost) in &s.mechanics.support_costs {
             if !s.allies.iter().any(|unit| unit.id == *id)
+                || cost.hp_steps.is_some_and(|s| {
+                    !s.threshold.is_finite()
+                        || s.threshold < 0.0
+                        || !s.step.is_finite()
+                        || s.step <= 0.0
+                        || !s.bonus.is_finite()
+                        || s.bonus < 0.0
+                })
                 || !cost.ratio.is_finite()
                 || cost.ratio <= 0.0
                 || !(cost.max_hp_fraction > 0.0 && cost.max_hp_fraction <= 1.0)
@@ -660,7 +698,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             let shield = finite(
-                unit.spec.stats.max_hp * (f64::from(percent) / 100.0),
+                unit.health.max_hp * (f64::from(percent) / 100.0),
                 "opening shield",
             )?;
             if self.convert_support(index, "opening_shield", shield)? {
@@ -687,7 +725,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !unit.alive() {
                 continue;
             }
-            let amount = (unit.spec.stats.max_hp * loss).min(unit.hp);
+            let amount = (unit.health.max_hp * loss).min(unit.hp);
             unit.hp -= amount;
             trace!(
                 self,

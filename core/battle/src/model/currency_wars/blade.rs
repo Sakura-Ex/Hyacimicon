@@ -168,12 +168,15 @@ impl Scenario {
                 "incompatible Blade front talent configuration for {owner:?}"
             ));
         }
-        let extra = ((unit.stats.max_hp - 12000.0).max(0.0) / 1000.0).floor() * 0.01;
-        unit.stats.vulnerability += extra;
         mechanics.support_costs.insert(
             owner.into(),
             SupportCost {
-                ratio: 0.5 + extra,
+                ratio: 0.5,
+                hp_steps: Some(HpStepBonus {
+                    threshold: 12000.0,
+                    step: 1000.0,
+                    bonus: 0.01,
+                }),
                 max_hp_fraction: 0.25,
             },
         );

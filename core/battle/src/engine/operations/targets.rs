@@ -88,8 +88,8 @@ impl<F: DamageFormula> State<'_, F> {
                 let selected = candidates
                     .into_iter()
                     .min_by(|&a, &b| {
-                        let left = self.units[a].hp / self.units[a].spec.stats.max_hp;
-                        let right = self.units[b].hp / self.units[b].spec.stats.max_hp;
+                        let left = self.units[a].hp / self.units[a].health.max_hp;
+                        let right = self.units[b].hp / self.units[b].health.max_hp;
                         left.total_cmp(&right).then(a.cmp(&b))
                     })
                     .ok_or("target selection unexpectedly empty")?;

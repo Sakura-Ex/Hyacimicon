@@ -103,6 +103,7 @@ fn overkill_reports_final_damage_shield_and_actual_loss() {
     let r = simulate(&s, 42).unwrap();
     let hero = state(&r, "hero");
     close(hero.energy, 7.0);
+    close(state(&r, "foe").accumulated_hp_loss, 100.0);
     for (key, expected) in [
         ("amount", 600.0),
         ("shield", 50.0),
@@ -400,6 +401,7 @@ fn opening_loss_allows_threshold_response_without_hit_or_kill() {
     }
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "foe").hp, 1000.0);
+    close(state(&r, "foe").accumulated_hp_loss, 5.0);
     close(state(&r, "hero").energy, 0.0);
 }
 

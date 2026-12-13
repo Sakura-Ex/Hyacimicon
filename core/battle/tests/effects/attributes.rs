@@ -1,4 +1,5 @@
 //! 用可手算的效果组合验证属性读写，不依赖具体角色配置。
+mod health;
 use crate::common::*;
 use battle_core::{
     engine::simulate,

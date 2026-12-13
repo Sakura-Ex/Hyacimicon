@@ -260,6 +260,8 @@ pub enum Effect {
     },
     /// 在扣血或保命回调内将受影响者的生命提高至指定比例，不套用治疗加成。
     RestoreEventHp { fraction: f64 },
+    /// 清空目标在本场战斗中累计的实际损血。
+    ResetHpLoss { target: Target },
     /// 绕过护盾和伤害倍率，最低保留 minimum_hp 点。设为零时允许归零。
     ConsumeHp {
         cost: HpCost,

@@ -258,6 +258,7 @@ impl<F: DamageFormula> State<'_, F> {
                     } else {
                         subject_id == Some(unit.spec.id)
                     };
+                let before = unit.modifiers.instances.len();
                 unit.modifiers
                     .tick(event, subject.zip(subject_id), owner_is_subject, |_id| {
                         #[cfg(feature = "diagnostics")]
@@ -265,6 +266,9 @@ impl<F: DamageFormula> State<'_, F> {
                             expired.push((Source::Unit(owner), _id.to_owned()));
                         }
                     });
+                if unit.modifiers.instances.len() != before {
+                    unit.refresh_hp_limits()?;
+                }
             }
             self.sync_speeds()?;
             for s in &mut self.summons {
@@ -475,6 +479,16 @@ impl<F: DamageFormula> State<'_, F> {
         broken: &[shield::Layer],
     ) -> Result<(), String> {
         let loss = context.value(EventValue::HpLoss)?;
+        if loss > 0.0 {
+            let unit = &mut self.units[target];
+            unit.health.accumulated_hp_loss = finite(
+                unit.health.accumulated_hp_loss + loss,
+                "accumulated HP loss",
+            )?;
+            if !self.speed_targets.is_empty() {
+                self.sync_speeds()?;
+            }
+        }
         let zero = loss > 0.0 && self.units[target].hp == 0.0;
         if zero {
             self.units[target].pending_zero = true;
@@ -566,9 +580,10 @@ impl<F: DamageFormula> State<'_, F> {
             }
             self.units[target].revivals_left -= 1;
             self.units[target].hp = finite(
-                self.units[target].spec.stats.max_hp * r.hp_fraction,
+                self.units[target].health.max_hp * r.hp_fraction,
                 "revival hp",
-            )?;
+            )?
+            .min(self.units[target].health.recoverable_hp_cap);
             // Revival preserves distance and clock; only current-cycle AV is charged.
             let _applied = self
                 .timeline

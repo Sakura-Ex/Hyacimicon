@@ -69,7 +69,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .target
                     .ok_or("HP threshold requires event target")?;
                 let unit = &self.units[i];
-                unit.hp < unit.spec.stats.max_hp * fraction
+                unit.hp < unit.health.max_hp * fraction
             }
             Condition::EventFlag { flag } => self.event.matches(actor, *flag),
             Condition::HitAttackType { attack_type } => {

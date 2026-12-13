@@ -200,10 +200,26 @@ flowchart LR
 | 事件数值 | 计算方式 |
 | --- | --- |
 | `Healing` | 基础治疗量 ×（1 + 治疗量加成 + 受治疗加成） |
-| `EffectiveHealing` | 理论治疗量与缺失生命值中的较小值 |
+| `EffectiveHealing` | 理论治疗量与可回复上限减去当前生命值中的较小值 |
 | `Overhealing` | 理论治疗量减去实际回复量 |
 
 货币战争 4.7 耗血规则参考数据仓库 `data/encyclopedia/character_details.json` 中翡翠和遐蝶的技能描述。治疗沿用已有公式。零消耗跳过触发、满血治疗派发事件及监听顺序为模拟约定，已用合成用例核对，待游戏内复测。
+
+### 动态生命上限、可回复上限与累计损血
+
+入场生命上限来自 `Stats.max_hp`。每个单位实例维护以下数值，观测、结算结果和回放断言共用对应字段。
+
+| 结果字段 | 表达式 | 结算约定 |
+| --- | --- | --- |
+| `max_hp` | `MaxHp` | 入场上限 × (1 + 所有 `MaxHpRatio` 之和) + 所有 `MaxHpFlat` 之和，结果必须大于零 |
+| `recoverable_hp_cap` | `RecoverableHpCap` | 当前上限减去入场上限 × 所有 `RecoverableHpReduction` 之和，最低保留 1 点且不超过当前上限 |
+| `accumulated_hp_loss` | `AccumulatedHpLoss` | 从入场或上次 `ResetHpLoss` 开始，逐次累计实际扣血 |
+
+状态施加、叠层、替换、移除和到期时重算上限。当前生命超过可回复上限时截到上限，解除限制时维持当前血量。这类调整跳过损血与治疗事件。伤害、按上限耗血、血量比例选人和低血判定使用当前上限。普通治疗、直接恢复和复活均受可回复上限限制，治疗溢出按实际可回复的空间计算。
+
+伤害扣血、主动耗血、开场扣血在派发 `HpLost` 前累计。护盾吸收、过量伤害和保底免付部分排除。恢复与复活保留累计值。技能可以用 `Minimum(AccumulatedHpLoss, MaxHp × 比例)` 限制本次读取值，结算完用 `ResetHpLoss` 清空指定目标的记录。不同实例独立记录。
+
+依据为货币战争 4.7 图鉴 `character_details.json` 中刃「大辟万死」和 `affixes-036`。[录像 00:13](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=13) 面板显示 25299，[00:42](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=42) 显示永久创伤降低 60%、噬命降低可回复上限 30%。[合成测试](../../../core/battle/tests/effects/attributes/health.rs) 直接施加这两个比例，得到当前上限 10119.6 和可回复上限 2529.9，后者与血条显示 2529 相符。比例基数、最低保留值、上限变化时的血量调整、复活限制和累计清零时机待实测。具体词缀的自动叠加与终结技动作由后续组装配置。
 
 ### 生命归零与无法战斗
 
@@ -218,7 +234,7 @@ flowchart LR
 
 ### 刃的前台天赋
 
-通过 [`Scenario::add_blade_front_talents(owner, stars)`](../../../core/battle/src/model/currency_wars/blade.rs) 为前台队员组装「此身未尽」和「倏忽恩赐」。先提供最终开战生命上限、普通动作、刃的风属性增伤和敌人的风抗。组装时按生命上限整千档计算转化率与易伤。常规技能、后台天赋和自动配队接入另行处理。
+通过 [`Scenario::add_blade_front_talents(owner, stars)`](../../../core/battle/src/model/currency_wars/blade.rs) 为前台队员组装「此身未尽」和「倏忽恩赐」。先提供最终开战生命上限、普通动作、刃的风属性增伤和敌人的风抗。每次转化与受击时按当前生命上限整千档计算转化率与易伤。常规技能、后台天赋和自动配队接入另行处理。
 
 - 生命损失后严格低于 1% 时直接恢复并叠加增伤，归零也先尝试恢复。只有额外追击消耗 `blade.extra_remaining`，入队前扣次，开场和本人自然回合开始时设为 2。
 - `blade.charge` 记录充能。行动内首次损血加一层，达到五层排队一次。两种追击同时满足时，额外追击先入队。两种追击结束均消耗生命，普通追击随后清空充能。两次追击自身的收尾耗血均保留低血判定，暂按不再充能处理。行动外损血沿用 `Limited(Action)` 的限制，跳过充能。

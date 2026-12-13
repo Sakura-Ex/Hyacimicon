@@ -104,6 +104,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 effect,
                 Effect::AddModifier { .. }
                     | Effect::RemoveModifier { .. }
+                    | Effect::ResetHpLoss { .. }
                     | Effect::Speed { .. }
                     | Effect::SetDynamicValue { .. }
                     | Effect::SetScopedDynamicValue { .. }
@@ -360,12 +361,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err("modifier stacks must be an integer in 1..10000".into());
                 }
                 let tracks_speed = definition.tracks_speed();
+                let tracks_hp = definition.tracks_hp();
+                if tracks_hp && self.event_depth > 0 && self.self_summon(target).is_some() {
+                    return Err("summon axis cannot own HP limits".into());
+                }
                 let values = definition
                     .properties
                     .iter()
                     .filter(|p| !matches!(p.property, Property::Conversion { .. }))
                     .map(|property| {
                         let value = self.evaluate(actor, &property.value)?;
+                        if property.property == Property::RecoverableHpReduction
+                            && !(0.0..=1.0).contains(&value)
+                        {
+                            return Err(format!(
+                                "recoverable HP reduction in modifier {id:?} must be in [0, 1]"
+                            ));
+                        }
                         if property.property == Property::DamageReduction
                             && !(0.0..=1.0).contains(&value)
                         {
@@ -421,6 +433,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         contributions,
                         burn,
                     );
+                    if tracks_hp {
+                        self.units[recipient].refresh_hp_limits()?;
+                    }
                     #[cfg(feature = "diagnostics")]
                     self.emit(
                         "modifier_applied",
@@ -459,6 +474,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             Some((actor, source))
                         },
                     );
+                    if _removed > 0
+                        && self
+                            .input
+                            .mechanics
+                            .modifier_definitions
+                            .get(id)
+                            .is_some_and(|d| d.tracks_hp())
+                    {
+                        self.units[recipient].refresh_hp_limits()?;
+                    }
                     #[cfg(feature = "diagnostics")]
                     if self.trace {
                         for _ in 0.._removed {
@@ -566,6 +591,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
                 self.damage_hits(actor, action, base, hits, can_crit, target)?;
             }
+            Effect::ResetHpLoss { target } => {
+                for recipient in self.targets(actor, action, target)? {
+                    self.units[recipient].health.accumulated_hp_loss = 0.0;
+                }
+            }
             Effect::RestoreEventHp { fraction } => {
                 let Some(Reaction::HpLoss { recipient }) = self.reaction else {
                     return Err("restore_event_hp requires HP loss or prevention event".into());
@@ -577,7 +607,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !unit.alive() && !unit.pending_zero {
                     return Ok(());
                 }
-                let hp = (unit.spec.stats.max_hp * fraction).max(unit.hp);
+                let hp = (unit.health.max_hp * fraction)
+                    .min(unit.health.recoverable_hp_cap)
+                    .max(unit.hp);
                 let _restored = hp - unit.hp;
                 unit.hp = hp;
                 unit.pending_zero = false;

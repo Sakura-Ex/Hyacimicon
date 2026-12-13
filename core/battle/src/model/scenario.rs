@@ -198,6 +198,29 @@ fn one() -> f64 {
 pub struct SupportCost {
     pub ratio: f64,
     pub max_hp_fraction: f64,
+    /// 以当前生命上限为准，同时增加转化率和易伤。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub hp_steps: Option<HpStepBonus>,
+}
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct HpStepBonus {
+    pub threshold: f64,
+    pub step: f64,
+    pub bonus: f64,
+}
+
+impl SupportCost {
+    pub(crate) fn extra(&self, max_hp: f64) -> f64 {
+        self.hp_steps.map_or(0.0, |s| {
+            ((max_hp - s.threshold).max(0.0) / s.step).floor() * s.bonus
+        })
+    }
 }
 
 impl Default for Mechanics {

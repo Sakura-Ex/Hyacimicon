@@ -10,6 +10,12 @@ use crate::{
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 当前状态系统支持贡献的属性。
 pub enum Property {
+    /// 对入场生命上限的加算比例，负值表示降低。
+    MaxHpRatio,
+    /// 生命上限的固定增减量。
+    MaxHpFlat,
+    /// 按入场生命上限计算的可回复上限扣减比例。
+    RecoverableHpReduction,
     /// 普通加成在施加时读取来源，写入基本区。
     Bonus(Attribute),
     /// 每层按持有者基础速度增加，0.12 表示 12%。
@@ -157,6 +163,15 @@ impl Property {
 }
 
 impl ModifierDefinition {
+    pub(crate) fn tracks_hp(&self) -> bool {
+        self.properties.iter().any(|p| {
+            matches!(
+                p.property,
+                Property::MaxHpRatio | Property::MaxHpFlat | Property::RecoverableHpReduction
+            )
+        })
+    }
+
     pub(crate) fn tracks_speed(&self) -> bool {
         self.properties.iter().any(|p| {
             p.property.attribute() == Some(Attribute::Speed)

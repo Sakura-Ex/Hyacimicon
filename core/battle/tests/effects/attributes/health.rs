@@ -1,0 +1,238 @@
+//! 动态上限、可回复上限和损血记录共用同一个单位实例。
+use super::*;
+
+fn save(key: &str, value: E) -> Effect {
+    Effect::SetDynamicValue {
+        key: key.into(),
+        value,
+        target: Target::SelfUnit,
+    }
+}
+fn pay(ratio: f64) -> Effect {
+    Effect::ConsumeHp {
+        cost: HpCost::Max { ratio },
+        minimum_hp: 0.0,
+        target: Target::SelfUnit,
+    }
+}
+fn fill() -> Effect {
+    Effect::DynamicHeal {
+        amount: E::MaxHp,
+        target: Target::SelfUnit,
+    }
+}
+
+#[test]
+fn stacked_limits_refresh_on_removal_and_expiry_without_fabricating_loss() {
+    let mut s = setup();
+    let bonus = apply(&mut s, "flat", Property::MaxHpFlat, num(100.0));
+    let ratio = apply(&mut s, "ratio", Property::MaxHpRatio, num(0.5));
+    let cap = apply(&mut s, "cap", Property::RecoverableHpReduction, num(0.3));
+    s.mechanics
+        .modifier_definitions
+        .get_mut("ratio")
+        .unwrap()
+        .lifetime = Some(Lifetime {
+        event: BattleEvent::ActionEnd,
+        unit: TickUnit::Owner,
+        ticks: 1,
+    });
+    s.allies[0].actions = vec![action(
+        "change",
+        vec![
+            bonus.clone(),
+            bonus,
+            ratio,
+            cap,
+            fill(),
+            save("max", E::MaxHp),
+            save("cap", E::RecoverableHpCap),
+            pay(0.1),
+            save("paid", E::AccumulatedHpLoss),
+            Effect::RemoveModifier {
+                id: "flat".into(),
+                from_any_source: true,
+                target: Target::SelfUnit,
+            },
+            save("removed", E::MaxHp),
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "hero");
+    close(b.dynamic_values["max"], 1700.0);
+    close(b.dynamic_values["cap"], 1400.0);
+    close(b.dynamic_values["paid"], 170.0);
+    close(b.dynamic_values["removed"], 1500.0);
+    close(b.max_hp, 1000.0);
+    close(b.recoverable_hp_cap, 700.0);
+    close(b.hp, 700.0);
+    close(b.accumulated_hp_loss, 170.0);
+}
+
+#[test]
+fn recovery_and_revival_respect_cap_while_costs_use_maximum() {
+    for revive in [true, false] {
+        let mut s = setup();
+        s.allies[0].initial_hp = 1000.0;
+        let wound = apply(&mut s, "wound", Property::MaxHpRatio, num(-0.6));
+        let cap = apply(&mut s, "cap", Property::RecoverableHpReduction, num(0.3));
+        s.allies[0].actions = vec![action(
+            "change",
+            vec![wound, cap, pay(0.1), fill(), pay(1.0)],
+        )];
+        if revive {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 1.0,
+                av_penalty: 0.0,
+            });
+        } else {
+            s.add_blade_front_talents("hero", 1).unwrap();
+            // 转化队员跳过中途治疗，改用直接恢复验证阈值。
+            s.allies[0].actions[0].effects.remove(3);
+        }
+        let r = simulate(&s, 42).unwrap();
+        let b = state(&r, "hero");
+        close(b.max_hp, 400.0);
+        close(b.recoverable_hp_cap, 100.0);
+        close(b.hp, 100.0);
+        close(b.accumulated_hp_loss, if revive { 140.0 } else { 100.0 });
+    }
+}
+
+#[test]
+fn cumulative_loss_is_available_before_rescue_and_resets_explicitly() {
+    let mut s = setup();
+    s.mechanics.triggers.push(Trigger {
+        owner: "hero".into(),
+        subject: Some("hero".into()),
+        action: None,
+        event: BattleEvent::HpLost,
+        effects: vec![Effect::Conditional {
+            condition: Condition::Compare {
+                left: E::AccumulatedHpLoss,
+                comparison: Comparison::Equal,
+                right: num(100.0),
+            },
+            then_effects: vec![
+                Effect::RestoreEventHp { fraction: 1.0 },
+                save("during", E::AccumulatedHpLoss),
+            ],
+            else_effects: vec![],
+        }],
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+    });
+    s.allies[0].actions = vec![action(
+        "cost",
+        vec![
+            pay(1.0),
+            pay(0.8),
+            fill(),
+            pay(0.6),
+            save("sum", E::AccumulatedHpLoss),
+            save(
+                "limited",
+                E::Minimum {
+                    left: Box::new(E::AccumulatedHpLoss),
+                    right: Box::new(times(E::MaxHp, 0.9)),
+                },
+            ),
+            Effect::ResetHpLoss {
+                target: Target::SelfUnit,
+            },
+            pay(0.1),
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "hero");
+    close(b.dynamic_values["during"], 100.0);
+    close(b.dynamic_values["sum"], 1500.0);
+    close(b.dynamic_values["limited"], 900.0);
+    close(b.accumulated_hp_loss, 100.0);
+    close(b.hp, 300.0);
+}
+
+#[test]
+fn blade_recalculates_support_and_incoming_damage_at_a_new_hp_step() {
+    let mut s = setup();
+    s.allies[0].stats.max_hp = 12000.0;
+    s.allies[0].initial_hp = 12000.0;
+    let bonus = apply(&mut s, "flat", Property::MaxHpFlat, num(2000.0));
+    s.allies[0].actions = vec![action("change", vec![bonus, heal()])];
+    s.add_blade_front_talents("hero", 1).unwrap();
+    s.waves[0][0].stats.speed = 80.0;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(100.0, Target::AllEnemies)])];
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "hero");
+    close(b.accumulated_hp_loss, 52.0 + 102.0);
+    close(b.hp, 12000.0 - 154.0);
+}
+
+#[test]
+fn recorded_limits_leave_ten_percent_recoverable_and_scale_hits_from_forty_percent() {
+    let mut s = setup();
+    s.allies[0].stats.max_hp = 25299.0;
+    s.allies[0].initial_hp = 25299.0;
+    let wound = apply(&mut s, "wound", Property::MaxHpRatio, num(-0.6));
+    let lock = apply(&mut s, "lock", Property::RecoverableHpReduction, num(0.3));
+    s.allies[0].actions = vec![action(
+        "hit",
+        vec![
+            wound,
+            lock,
+            fill(),
+            Effect::Damage {
+                scale: Scale::MaxHp,
+                ratio: 0.05,
+                flat: 0.0,
+                hits: 1,
+                can_crit: false,
+                target: Target::AllEnemies,
+            },
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "hero");
+    close(b.max_hp, 10119.6);
+    close(b.recoverable_hp_cap, 2529.9);
+    close(b.hp, 2529.9);
+    close(b.accumulated_hp_loss, 0.0);
+    close(state(&r, "enemy").accumulated_hp_loss, 505.98);
+}
+
+#[test]
+fn expiring_lock_lifts_the_ceiling_without_healing() {
+    let mut s = setup();
+    let lock = apply(&mut s, "lock", Property::RecoverableHpReduction, num(1.0));
+    s.mechanics
+        .modifier_definitions
+        .get_mut("lock")
+        .unwrap()
+        .lifetime = Some(Lifetime {
+        event: BattleEvent::ActionEnd,
+        unit: TickUnit::Owner,
+        ticks: 1,
+    });
+    s.allies[0].actions = vec![action("lock", vec![lock, fill()])];
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "hero");
+    close(b.recoverable_hp_cap, 1000.0);
+    close(b.hp, 1.0);
+    close(b.accumulated_hp_loss, 0.0);
+}
+
+#[test]
+fn invalid_maximum_and_negative_lock_are_rejected() {
+    for (property, value) in [
+        (Property::MaxHpRatio, -1.0),
+        (Property::RecoverableHpReduction, -0.2),
+    ] {
+        let mut s = setup();
+        let effect = apply(&mut s, "invalid", property, num(value));
+        s.allies[0].actions = vec![action("change", vec![effect])];
+        assert!(simulate(&s, 42).is_err());
+    }
+}

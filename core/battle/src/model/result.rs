@@ -72,6 +72,12 @@ pub struct UnitResult {
     pub ally: bool,
     /// 当前生命值。
     pub hp: f64,
+    /// 当前参与倍率和阈值计算的生命上限。
+    pub max_hp: f64,
+    /// 当前生命可回复到的最高值。
+    pub recoverable_hp_cap: f64,
+    /// 自上次清零后实际损失的生命值。
+    pub accumulated_hp_loss: f64,
     /// 当前护盾容量。
     pub shield: f64,
     /// 当前能量。
