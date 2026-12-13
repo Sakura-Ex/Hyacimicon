@@ -140,7 +140,7 @@ pub(super) struct Pending {
     pub(super) actor: usize,
     /// 本次请求的调度方式。
     pub(super) kind: RequestKind,
-    pub(super) summon: Option<usize>,
+    pub(super) summon: Option<SummonId>,
     /// 可选动作标识或该执行者动作列表中的索引。
     pub(super) action: Option<usize>,
     /// Validated runtime instance selected when the request was registered.
@@ -227,7 +227,7 @@ pub(super) struct EventHooks {
 pub(super) struct Hook<'a> {
     /// 场景中的只读触发条件与效果。
     pub(super) spec: &'a Trigger,
-    pub(super) summon: Option<usize>,
+    pub(super) summon: Option<SummonId>,
     pub(super) next: usize,
     pub(super) next_expiry: usize,
     /// Shared clock for legacy listeners and initial clock for each recipient.
@@ -360,8 +360,8 @@ pub(super) struct State<'a, F> {
     pub(super) context_target: Option<usize>,
     /// 已命中目标列表所属的动作执行者。
     pub(super) attack_owner: Option<usize>,
-    /// 传统召唤物的轴位仅用于自身调速、拉条及再次排队。
-    pub(super) summon_axis: Option<usize>,
+    /// 当前召唤物的身份用于自身调速、拉条及再次排队。
+    pub(super) current_summon: Option<SummonId>,
     /// 当前动作实际命中过的不同单位。
     pub(super) attack_targets: Vec<usize>,
     /// Distinct hostile hits since the last finish in this scope, when observed.
@@ -549,15 +549,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         );
         axes.push(Axis {
             remaining: timeline.budget(),
-            ..Axis::independent("$countdown", 1.0, AxisKind::Countdown)
+            ..Axis::new("$countdown", 1.0, AxisKind::Countdown)
         });
         for (owner, unit) in units.iter_mut().enumerate() {
             unit.axis = Some(axes.len());
             axes.push(Axis::new(
                 unit.spec.id,
-                owner,
                 unit.spec.stats.speed,
-                AxisKind::Normal,
+                AxisKind::Normal(UnitId(owner)),
             ));
         }
         let end = hooks.len();
@@ -590,7 +589,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             bound_target: None,
             context_target: None,
             attack_owner: None,
-            summon_axis: None,
+            current_summon: None,
             attack_targets: vec![],
             attack_segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),
             finished_attack_targets: None,
@@ -745,14 +744,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             let axis = self.axes.len();
-            let index = self.summons.len();
+            let index = SummonId(self.summons.len());
             for hook in &mut self.hooks {
                 if hook.spec.owner == *id {
                     hook.summon = Some(index);
                 }
             }
-            self.axes
-                .push(Axis::new(id, owner, stats.speed, AxisKind::Summon(index)));
+            self.axes.push(Axis::new(
+                id,
+                stats.speed,
+                AxisKind::Summon {
+                    owner: UnitId(owner),
+                    summon: index,
+                },
+            ));
             self.summons.push(SummonAxis {
                 axis,
                 action,
@@ -906,7 +911,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         for i in 0..self.summons.len() {
             let axis = self.summons[i].axis;
-            if self.axes[axis].owner == Some(owner) {
+            if self.axes[axis].unit() == owner {
                 trace!(
                     self,
                     "summon_despawn",
@@ -996,9 +1001,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         unit.axis = Some(self.axes.len());
         self.axes.push(Axis::new(
             &spec.id,
-            index,
             spec.stats.speed,
-            AxisKind::Normal,
+            AxisKind::Normal(UnitId(index)),
         ));
         self.units.push(unit);
         self.initialize_enemy_distance(index)?;

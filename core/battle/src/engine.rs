@@ -38,7 +38,7 @@ pub(crate) use recorded_rng::RecordedDraw;
 use rng::recorded_rng;
 use rng::{stream, uniform};
 use state::{Pending, PendingDeathRattle, Reaction, State};
-use timeline::axis::{self, Axis, AxisKind, SummonAxis, COUNTDOWN};
+use timeline::axis::{self, Axis, AxisKind, SummonAxis, SummonId, UnitId, COUNTDOWN};
 #[cfg(feature = "diagnostics")]
 use Source::Axis as TraceAxis;
 

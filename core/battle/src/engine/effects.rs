@@ -13,7 +13,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         axis: usize,
         fraction: f64,
         next: bool,
-        _summon: Option<usize>,
+        _summon: Option<SummonId>,
     ) -> Result<(), String> {
         if next {
             self.axes[axis].next_shift += DISTANCE * fraction;
@@ -35,19 +35,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    fn self_summon(&self, target: Target) -> Option<usize> {
-        self.summon_axis.filter(|_| target == Target::SelfUnit)
+    fn self_summon(&self, target: Target) -> Option<SummonId> {
+        self.current_summon.filter(|_| target == Target::SelfUnit)
     }
     fn effect_axis(&self, recipient: usize, target: Target) -> Option<usize> {
         self.self_summon(target)
-            .map(|i| self.summons[i].axis)
+            .map(|i| self.summons[i.0].axis)
             .or(self.units[recipient].axis)
     }
     fn effect_modifiers(&mut self, recipient: usize, target: Target) -> &mut ModifierBook<'a> {
         // 轴位监听器拥有自己的标记。固定动作产生的战斗效果归主人。
         if self.event_depth > 0 {
             if let Some(i) = self.self_summon(target) {
-                return &mut self.summons[i].modifiers;
+                return &mut self.summons[i.0].modifiers;
             }
         }
         &mut self.units[recipient].modifiers
@@ -398,7 +398,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     #[cfg(feature = "diagnostics")]
                     self.emit(
                         "modifier_applied",
-                        self.trace_actor(actor, self.summon_axis.filter(|_| self.event_depth > 0)),
+                        self.trace_actor(
+                            actor,
+                            self.current_summon.filter(|_| self.event_depth > 0),
+                        ),
                         Some(self.trace_actor(
                             recipient,
                             self.self_summon(target).filter(|_| self.event_depth > 0),
@@ -438,7 +441,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                                 "modifier_removed",
                                 self.trace_actor(
                                     actor,
-                                    self.summon_axis.filter(|_| self.event_depth > 0),
+                                    self.current_summon.filter(|_| self.event_depth > 0),
                                 ),
                                 Some(self.trace_actor(
                                     recipient,
@@ -624,7 +627,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if scope != AxisScope::Primary {
                         for i in 0..self.summons.len() {
                             let axis = self.summons[i].axis;
-                            if self.axes[axis].owner == Some(recipient) {
+                            if self.axes[axis].unit() == recipient {
                                 self.shift_axis(actor, action, axis, fraction, false, None)?;
                             }
                         }
@@ -680,7 +683,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .as_ref()
                         .map(|id| {
                             match summon {
-                                Some(i) => std::slice::from_ref(self.summons[i].action),
+                                Some(i) => std::slice::from_ref(self.summons[i.0].action),
                                 None => self.units[recipient].spec.actions,
                             }
                             .iter()

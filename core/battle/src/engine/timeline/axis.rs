@@ -8,17 +8,26 @@ pub(in crate::engine) enum Next {
     Act(usize),
 }
 
+/// 本场战斗的单位表下标。
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub(in crate::engine) struct UnitId(pub(in crate::engine) usize);
+
+/// 本场战斗的传统召唤物表下标。
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub(in crate::engine) struct SummonId(pub(in crate::engine) usize);
+
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum AxisKind {
-    Normal,
-    Summon(usize),
+    Normal(UnitId),
+    Summon { owner: UnitId, summon: SummonId },
     Independent(IndependentId),
     Countdown,
 }
 
 pub(in crate::engine) struct Axis<'a> {
     pub id: &'a str,
-    pub owner: Option<usize>,
     pub kind: AxisKind,
     pub speed: f64,
     pub remaining: f64,
@@ -26,17 +35,9 @@ pub(in crate::engine) struct Axis<'a> {
 }
 
 impl<'a> Axis<'a> {
-    pub fn new(id: &'a str, owner: usize, speed: f64, kind: AxisKind) -> Self {
-        Self {
-            owner: Some(owner),
-            ..Self::independent(id, speed, kind)
-        }
-    }
-
-    pub fn independent(id: &'a str, speed: f64, kind: AxisKind) -> Self {
+    pub fn new(id: &'a str, speed: f64, kind: AxisKind) -> Self {
         Self {
             id,
-            owner: None,
             kind,
             speed,
             remaining: DISTANCE,
@@ -44,18 +45,27 @@ impl<'a> Axis<'a> {
         }
     }
     pub fn unit(&self) -> usize {
-        self.owner.expect("unit-owned axis")
+        match self.kind {
+            AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit.0,
+            AxisKind::Independent(_) | AxisKind::Countdown => unreachable!("unit-owned axis"),
+        }
     }
     pub fn is_enemy(&self, units: &[state::CombatUnit<'_>]) -> bool {
-        self.owner.is_some_and(|i| !units[i].ally)
+        match self.kind {
+            AxisKind::Normal(id) | AxisKind::Summon { owner: id, .. } => !units[id.0].ally,
+            AxisKind::Independent(_) | AxisKind::Countdown => false,
+        }
     }
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {
-        self.owner.is_none_or(|i| units[i].alive())
+        match self.kind {
+            AxisKind::Normal(id) | AxisKind::Summon { owner: id, .. } => units[id.0].alive(),
+            AxisKind::Independent(_) | AxisKind::Countdown => true,
+        }
     }
 
-    pub fn summon(&self) -> Option<usize> {
+    pub fn summon(&self) -> Option<SummonId> {
         match self.kind {
-            AxisKind::Summon(i) => Some(i),
+            AxisKind::Summon { summon, .. } => Some(summon),
             _ => None,
         }
     }

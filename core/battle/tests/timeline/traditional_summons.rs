@@ -175,16 +175,25 @@ fn ally_advance_selects_the_owner_and_only_its_own_summons() {
         let mut other = second.clone();
         other.id = "other".into();
         other.owner = "support".into();
-        input.mechanics.traditional_summons.extend([second, other]);
+        // 第一个召唤物属于第二名角色，确保两个表的编号不能互换。
+        input.mechanics.traditional_summons.insert(0, other);
+        input.mechanics.traditional_summons.push(second);
         let result = simulate(&input, 42).unwrap();
         close(
             state(&result, "owner").remaining_distance,
             if owner_moves { 9900.0 } else { 4900.0 },
         );
+        assert_eq!(result.summon_axes.len(), 3);
         for bar in &result.summon_axes {
+            let owner = if bar.id == "other" {
+                "support"
+            } else {
+                "owner"
+            };
+            assert_eq!(bar.owner, owner);
             close(
                 bar.remaining_distance,
-                if summons_move && bar.owner == "owner" {
+                if summons_move && owner == "owner" {
                     9920.0
                 } else {
                     5920.0

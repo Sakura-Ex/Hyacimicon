@@ -40,7 +40,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.independents.entries.push(action);
         let axis = self.axes.len();
         self.axes
-            .push(Axis::independent(name, speed, AxisKind::Independent(id)));
+            .push(Axis::new(name, speed, AxisKind::Independent(id)));
         axis
     }
 

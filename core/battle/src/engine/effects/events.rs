@@ -38,19 +38,18 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
     #[cfg(feature = "diagnostics")]
-    pub(in crate::engine) fn trace_actor(&self, actor: usize, summon: Option<usize>) -> Source {
-        summon.map_or(Source::Unit(actor), |i| TraceAxis(self.summons[i].axis))
+    pub(in crate::engine) fn trace_actor(&self, actor: usize, summon: Option<SummonId>) -> Source {
+        summon.map_or(Source::Unit(actor), |i| TraceAxis(self.summons[i.0].axis))
     }
     pub(in crate::engine) fn dispatch_turn(
         &mut self,
         event: BattleEvent,
         axis: usize,
     ) -> Result<(), String> {
-        let a = &self.axes[axis];
-        if a.summon().is_some() {
-            self.dispatch_event(event, None, None, None, Some(axis))
-        } else {
-            self.dispatch(event, a.owner, None)
+        match self.axes[axis].kind {
+            AxisKind::Normal(id) => self.dispatch(event, Some(id.0), None),
+            AxisKind::Summon { .. } => self.dispatch_event(event, None, None, None, Some(axis)),
+            AxisKind::Independent(_) | AxisKind::Countdown => unreachable!("natural turn"),
         }
     }
     /// 从自然弱点与当前活动状态合成单位弱点。
@@ -251,9 +250,8 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             if let Some(i) = t.summon {
-                if (global || subject_axis == Some(self.summons[i].axis))
-                    && self.axes[self.summons[i].axis].active(&self.units)
-                {
+                let axis = self.summons[i.0].axis;
+                if (global || subject_axis == Some(axis)) && self.axes[axis].active(&self.units) {
                     t.clock.tick();
                 }
             } else if t.instance_clocks.is_some() {
@@ -289,7 +287,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .into_iter()
                     .collect()
             } else if let Some(i) = t.summon {
-                let axis = &self.axes[self.summons[i].axis];
+                let axis = &self.axes[self.summons[i.0].axis];
                 if !axis.active(&self.units) {
                     continue;
                 }
@@ -336,10 +334,10 @@ impl<F: DamageFormula> State<'_, F> {
                     None,
                     None,
                 );
-                let previous = self.summon_axis;
-                self.summon_axis = summon;
+                let previous = self.current_summon;
+                self.current_summon = summon;
                 let result = self.apply_effects(owner, action.unwrap_or("event"), effects);
-                self.summon_axis = previous;
+                self.current_summon = previous;
                 result?;
             }
         }

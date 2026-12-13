@@ -861,12 +861,16 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             let axis::Next::Act(axis) = self.state.advance_to_next_axis()? else {
                 continue;
             };
-            if let AxisKind::Independent(id) = self.state.axes[axis].kind {
-                self.state.act_independent(id, axis)?;
-                self.state.axes[axis].remaining = DISTANCE;
-                continue;
-            }
-            let actor = self.state.axes[axis].unit();
+            let (actor, summon) = match self.state.axes[axis].kind {
+                AxisKind::Normal(unit) => (unit.0, None),
+                AxisKind::Summon { owner, summon } => (owner.0, Some(summon)),
+                AxisKind::Independent(id) => {
+                    self.state.act_independent(id, axis)?;
+                    self.state.axes[axis].remaining = DISTANCE;
+                    continue;
+                }
+                AxisKind::Countdown => unreachable!("countdown returns Next::Boundary"),
+            };
             self.state.turn = Some(NaturalTurn::Resolving(axis));
             trace!(
                 self.state,
@@ -877,7 +881,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 Some(self.state.axes[axis].remaining),
                 None,
             );
-            let summon = self.state.axes[axis].summon();
             if summon.is_none() {
                 if self.state.units[actor].shield_turns > 0 {
                     self.state.units[actor].shield_turns -= 1;

@@ -195,7 +195,10 @@ impl<F: DamageFormula> State<'_, F> {
             .active_axes()
             .map(|(_, u)| AxisPosition {
                 id: u.id.to_owned(),
-                summon_owner: u.summon().map(|_| self.units[u.unit()].spec.id.to_owned()),
+                summon_owner: match u.kind {
+                    AxisKind::Summon { owner, .. } => Some(self.units[owner.0].spec.id.to_owned()),
+                    _ => None,
+                },
                 remaining_distance: u.remaining,
                 speed: u.speed,
                 waiting_av: u.remaining / u.speed
@@ -242,15 +245,15 @@ impl<F: DamageFormula> State<'_, F> {
             primary_enemy,
         )
     }
-    pub(super) fn act_summon(&mut self, i: usize) -> Result<(), String> {
-        let s = &self.summons[i];
+    pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
+        let s = &self.summons[i.0];
         self.execute_action(self.axes[s.axis].unit(), s.action, Some(i), false, None)
     }
     fn execute_action(
         &mut self,
         actor: usize,
         action: &Action,
-        summon: Option<usize>,
+        summon: Option<SummonId>,
         prepaid: bool,
         primary_enemy: Option<usize>,
     ) -> Result<(), String> {
@@ -287,9 +290,9 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None
         );
-        self.summon_axis = summon;
+        self.current_summon = summon;
         self.apply_effects(actor, &action.id, &action.effects)?;
-        self.summon_axis = None;
+        self.current_summon = None;
         if self.units[actor].alive() {
             self.sp[side] = self.sp[side]
                 .saturating_add(action.sp_gain)
