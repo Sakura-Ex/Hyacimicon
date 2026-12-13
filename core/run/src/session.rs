@@ -5,7 +5,7 @@ use crate::route::{
 use crate::{
     CrystalDrop, CrystalId, GrantedCrystalReward, NodeResult, NodeSettlement, Position,
     PositionError, RunState, SupplyOption, TakeSupplyError,
-    environment::{EnvironmentAction, EnvironmentId},
+    environment::{EnvironmentAction, EnvironmentId, InvestmentChoiceError, InvestmentQuality},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,9 +62,10 @@ impl MatchSession {
 
     pub fn open_crystal(&mut self, id: CrystalId) -> Option<Box<[GrantedCrystalReward]>> {
         match self.route.stage() {
-            RouteStage::NodeEntered | RouteStage::InvestmentChoice | RouteStage::SupplyChoice => {
-                self.run.open_crystal(id)
-            }
+            RouteStage::NodeEntered
+            | RouteStage::InvestmentChoice
+            | RouteStage::QualityInvestmentChoice
+            | RouteStage::SupplyChoice => self.run.open_crystal(id),
             _ => None,
         }
     }
@@ -83,6 +84,17 @@ impl MatchSession {
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
         self.route.complete_investment(&mut self.run, below)
+    }
+
+    /// 确认有固定品质要求的投资。候选身份、刷新与策略生效由调用方处理。
+    pub fn complete_quality_investment(
+        &mut self,
+        qualities: [InvestmentQuality; 3],
+        choice: usize,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, InvestmentChoiceError> {
+        self.route
+            .complete_quality_investment(&mut self.run, qualities, choice, below)
     }
 
     pub fn take_supply(

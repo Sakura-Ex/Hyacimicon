@@ -44,6 +44,20 @@
 
 [人身意外险](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49746)和[战争边疆](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49776)分别指定首领前追加补给和第三位面替换战斗。[节点名称](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L473796-L473800)区分奖励、战斗、遭遇和首领。[路线测试](../../../core/run/tests/environment/routes.rs)按当前[第三位面模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNodeTemplate.json#L1294-L1362)核对节点、待选通知和结算。额外补给的实际编号、候选生成和刷新时机待实测。
 
+## 投资策略品质
+
+当前固定路线在 1-3、2-2、3-2 进入投资待选。按三次常规投资试算，其他途径获取策略是否影响次序仍待核实。
+
+| 环境 | 对三格的要求 |
+| --- | --- |
+| [110 彩虹时代、111 黄金时代、112 白银时代](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L219-L275) | 三轮都固定为同一品质，依次对应棱彩、黄金、白银 |
+| [123 头彩、124 尾彩](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L497-L534) | 头彩固定第一轮三格为棱彩，尾彩固定第三轮三格为棱彩。其他轮沿用原流程 |
+| [135 银·金·彩](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2015-L2037) | 三轮均按从左到右白银、黄金、棱彩排列。`extra_refreshes` 返回文案中的增量 2，按格还是共享待实测 |
+
+遇到 `QualityInvestmentChoice`，策略服务用 `route().investment_requirements()` 读取三格品质，按要求给出真实候选。刷新仍须保留该格品质。服务核对选择编号和版本、处理策略生效后，将当前三格实际品质和所选下标交给 `complete_quality_investment`。运营模块只核对格位和品质。错位、越界或误用普通 `complete_investment` 均保留待选，成功后才进入原节点。
+
+候选资格、抽取、刷新次数分配与扣减、策略本身和敌人难度由外层处理。[品质测试](../../../core/run/tests/environment/quality.rs)覆盖指定和普通轮次、刷新后品质不符、开矿、重试与旧进度。
+
 ## 蓝海转入
 
 选择 113「蓝海」时，用 `blue_ocean_result` 给出已揭晓的同赛季目标编号。目标所需的阵容和参数沿用直接选择的规则。`selected_environment()` 保留 113，`environment()` 返回实际生效的环境。缺少结果、转入自身、目标不属于本赛季或尚未接入时，原选择仍可重试。

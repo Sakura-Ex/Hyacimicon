@@ -11,6 +11,10 @@ use std::sync::Arc;
 mod concept;
 pub use concept::{ConceptBalance, ConceptPack};
 
+mod investment;
+pub(crate) use investment::QualityRule;
+pub use investment::{InvestmentChoiceError, InvestmentQuality, InvestmentRequirements};
+
 mod refresh;
 pub use refresh::CountedRefreshes;
 
@@ -288,6 +292,7 @@ impl ActiveEnvironment {
             }
             _ => selected,
         };
+        use InvestmentQuality::{Gold, Prismatic, Silver};
         let effect = match (id.season, id.portal_id) {
             (2, 101) => Effect::Boxes {
                 plane: 0,
@@ -319,11 +324,17 @@ impl ActiveEnvironment {
                 }
                 Effect::Recruit(character)
             }
+            (2, 110) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Always(Prismatic))),
+            (2, 111) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Always(Gold))),
+            (2, 112) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Always(Silver))),
             (2, 117) => Effect::Route(EnvironmentRoute::ThirdPlaneEncounters),
             (2, 120) => Effect::LongTerm { left: 30 },
             (2, 122) => Effect::Route(EnvironmentRoute::ExtraInvestment("2-6")),
+            (2, 123) => Effect::Route(EnvironmentRoute::Quality(QualityRule::PrismaticAt("1-3"))),
+            (2, 124) => Effect::Route(EnvironmentRoute::Quality(QualityRule::PrismaticAt("3-2"))),
             (2, 131) => Effect::Diamond(350601),
             (2, 132) => Effect::Diamond(350602),
+            (2, 135) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Mixed)),
             (2, 138) => Effect::Experience { entries_left: 3 },
             (2, 150) => Effect::FreeRefreshes {
                 policy: inputs

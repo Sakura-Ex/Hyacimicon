@@ -1,5 +1,8 @@
 //! 4.7 S2 route positions and mandatory entry choices.
 
+use crate::environment::{
+    InvestmentChoiceError, InvestmentQuality, InvestmentRequirements, QualityRule,
+};
 use crate::{CompletedNode, NodeResult, NodeSettlement, OrdinaryTimedNodeHpRule, RunState};
 use serde::Serialize;
 
@@ -98,6 +101,8 @@ pub enum RouteStage {
     BattleStarted,
     BattlePaused,
     InvestmentChoice,
+    /// 本轮由投资环境指定候选品质，确认前须核对三格。
+    QualityInvestmentChoice,
     SupplyChoice,
     Finished,
     /// 只在 WrongRouteStage.actual 中出现，表示局面和路线不配对。
@@ -160,6 +165,7 @@ pub(crate) enum EnvironmentRoute {
     ThirdPlaneEncounters,
     TwoSupplyItems,
     ExtraInvestment(&'static str),
+    Quality(QualityRule),
 }
 
 /// Route position after the opening environment has been selected.
@@ -480,6 +486,54 @@ impl RouteProgress {
         self.entered_nodes
     }
 
+    /// 仅在当前投资待选有固定品质要求时返回三格的要求。
+    pub fn investment_requirements(&self) -> Option<InvestmentRequirements> {
+        if self.stage != RouteStage::QualityInvestmentChoice {
+            return None;
+        }
+        self.fixed_qualities(self.current().id)
+    }
+
+    fn fixed_qualities(&self, node: &str) -> Option<InvestmentRequirements> {
+        match self.environment {
+            EnvironmentRoute::Quality(rule) => rule.for_node(node),
+            _ => None,
+        }
+    }
+
+    /// 由策略服务传入本次已核对的三个可见选项的实际品质和所选格位。
+    pub fn complete_quality_investment(
+        &mut self,
+        run: &mut RunState,
+        qualities: [InvestmentQuality; 3],
+        choice: usize,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, InvestmentChoiceError> {
+        use InvestmentChoiceError::*;
+        let Some(required) = self.investment_requirements() else {
+            return Err(WrongStage(WrongRouteStage {
+                expected: RouteStage::QualityInvestmentChoice,
+                actual: self.stage,
+            }));
+        };
+        self.require_current(run).map_err(WrongStage)?;
+        if choice >= qualities.len() {
+            return Err(InvalidChoice);
+        }
+        for (index, (expected, actual)) in required.qualities.into_iter().zip(qualities).enumerate()
+        {
+            if actual != expected {
+                return Err(WrongQuality {
+                    index,
+                    expected,
+                    actual,
+                });
+            }
+        }
+        self.record_step(run);
+        Ok(self.enter(run, below))
+    }
+
     /// Called after the selected strategy is applied. The result signals node entry.
     pub fn complete_investment(
         &mut self,
@@ -601,6 +655,9 @@ impl RouteProgress {
                 RouteStage::SupplyChoice
             }
             NodeKind::Supply => RouteStage::SupplyChoice,
+            _ if node.investment_before_entry && self.fixed_qualities(node.id).is_some() => {
+                RouteStage::QualityInvestmentChoice
+            }
             _ if node.investment_before_entry => RouteStage::InvestmentChoice,
             _ => return self.enter(run, below),
         };

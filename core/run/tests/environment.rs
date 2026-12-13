@@ -669,3 +669,6 @@ mod concept;
 
 #[path = "environment/blue.rs"]
 mod blue;
+
+#[path = "environment/quality.rs"]
+mod quality;
