@@ -76,15 +76,26 @@ impl<F: DamageFormula> State<'_, F> {
         let mechanics = &self.input.mechanics;
         let unit = &self.units[owner];
         let natural = mechanics.natural_weaknesses.get(unit.spec.id)?;
-        let attached = unit.modifiers.instances.iter().flat_map(|instance| {
-            mechanics
-                .modifier_weaknesses
-                .get(&instance.state.id)
-                .into_iter()
-                .flatten()
-                .copied()
-        });
-        Some(crate::weakness::WeaknessState::compose(natural, attached))
+        Some(crate::weakness::WeaknessState::compose(
+            natural,
+            self.attached_weaknesses(owner),
+        ))
+    }
+
+    pub(super) fn attached_weaknesses(&self, owner: usize) -> impl Iterator<Item = Element> + '_ {
+        let mechanics = &self.input.mechanics;
+        self.units[owner]
+            .modifiers
+            .instances
+            .iter()
+            .flat_map(move |instance| {
+                mechanics
+                    .modifier_weaknesses
+                    .get(&instance.state.id)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+            })
     }
 
     #[cfg(feature = "diagnostics")]

@@ -113,12 +113,17 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(target) = target.filter(|&index| self.units[index].alive()) else {
             return Ok(false);
         };
-        let weaknesses = self.weakness_state(target).ok_or_else(|| {
-            format!(
-                "missing natural weaknesses for {scope} target {:?}",
-                self.units[target].spec.id
-            )
-        })?;
-        Ok(weaknesses.all.contains(&element))
+        let natural = self
+            .input
+            .mechanics
+            .natural_weaknesses
+            .get(self.units[target].spec.id)
+            .ok_or_else(|| {
+                format!(
+                    "missing natural weaknesses for {scope} target {:?}",
+                    self.units[target].spec.id
+                )
+            })?;
+        Ok(natural.contains(&element) || self.attached_weaknesses(target).any(|e| e == element))
     }
 }

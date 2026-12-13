@@ -213,6 +213,36 @@ fn implanted_weakness_is_active_immediately_and_removed_before_next_reduction() 
 }
 
 #[test]
+fn overlapping_implants_keep_remaining_and_natural_weaknesses() {
+    let mut s = scene(Ice);
+    s.mechanics.toughness.insert("enemy".into(), 40.);
+    s.mechanics.max_toughness.insert("enemy".into(), 40.);
+    s.mechanics.natural_weaknesses.insert("hero".into(), vec![]);
+    let mut effects = vec![];
+    for id in ["first", "second"] {
+        s.mechanics
+            .modifier_weaknesses
+            .insert(id.into(), vec![Ice, Fire]);
+        let mut implant = war_buff(&mut s, id, &[]);
+        if let Effect::AddModifier { target, .. } = &mut implant {
+            *target = Target::AbilityTarget;
+        }
+        effects.push(implant);
+    }
+    for id in ["first", "second"] {
+        effects.push(Effect::RemoveModifier {
+            id: id.into(),
+            target: Target::AbilityTarget,
+            from_any_source: true,
+        });
+        effects.push(hit(Fire, 0., 0.));
+    }
+    effects.push(hit(Ice, 0., 0.));
+    s.allies[0].actions[0].effects = effects;
+    close(state(&simulate(&s, 0).unwrap(), "enemy").toughness, 20.);
+}
+
+#[test]
 fn same_attack_cannot_stack_its_own_entanglement() {
     let mut s = scene(Quantum);
     s.allies[0].actions[0]
