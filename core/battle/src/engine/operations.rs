@@ -120,6 +120,23 @@ impl State<'_> {
         Ok(())
     }
 
+    pub(super) fn turn_actions(&self, actor: usize) -> impl Iterator<Item = Operation> + '_ {
+        let visible = self.observed_actor_index(actor);
+        self.units[actor]
+            .spec
+            .actions
+            .iter()
+            .enumerate()
+            .filter_map(move |(action, a)| {
+                (matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+                    && self.affordable(actor, a))
+                .then_some(Operation {
+                    actor: visible,
+                    action,
+                })
+            })
+    }
+
     /// 只生成当前合法操作；决策快照与倒计时收尾共用同一规则。
     pub(super) fn legal_operations(
         &self,
@@ -127,33 +144,26 @@ impl State<'_> {
         actor: Option<usize>,
     ) -> Vec<Operation> {
         let mut legal = Vec::new();
-        for (i, u) in self.units.iter().enumerate() {
-            if !u.alive()
-                || (self.shackle_coffin.active() && !u.ally && point == DecisionPoint::Insert)
-                || actor.is_some_and(|a| a != i)
-            {
-                continue;
-            }
-            if point == DecisionPoint::Insert && self.pending.has_ultimate(i) {
-                continue;
-            }
-            for (j, a) in u.spec.actions.iter().enumerate() {
-                let correct = if point == DecisionPoint::Insert {
-                    a.kind == ActionKind::Ultimate
-                } else {
-                    matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
-                };
-                if correct && self.affordable(i, a) {
-                    legal.push(Operation {
-                        actor: i,
-                        action: j,
-                    });
+        if let Some(i) = actor {
+            legal.extend(self.turn_actions(i));
+        }
+        let start = legal.len();
+        if point != DecisionPoint::ExtraTurn {
+            for (i, u) in self.units.iter().enumerate() {
+                if !self.can_act(i) || self.pending.has_ultimate(i) {
+                    continue;
+                }
+                for (j, a) in u.spec.actions.iter().enumerate() {
+                    if a.kind == ActionKind::Ultimate && self.affordable(i, a) {
+                        legal.push(Operation {
+                            actor: i,
+                            action: j,
+                        });
+                    }
                 }
             }
-        }
-        if point == DecisionPoint::Insert {
             let rules = &self.input.mechanics;
-            legal.sort_by(|a, b| {
+            legal[start..].sort_by(|a, b| {
                 let priority = |op: &Operation| {
                     *rules
                         .ultimate_priority
@@ -170,7 +180,7 @@ impl State<'_> {
                 .then(a.action.cmp(&b.action))
             });
         }
-        for operation in &mut legal {
+        for operation in &mut legal[start..] {
             operation.actor = self.observed_actor_index(operation.actor);
         }
         legal

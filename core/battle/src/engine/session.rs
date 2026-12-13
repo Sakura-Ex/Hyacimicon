@@ -1,5 +1,6 @@
 //! 可暂停的战斗推进：引擎产生决策，调用方选招，再单独提交执行。
 use super::*;
+use state::NaturalTurn;
 
 /// 推进到的外部可见边界。借用结束后可以向同一会话提交选择。
 #[derive(Debug)]
@@ -168,7 +169,7 @@ impl<'input> BattleSession<'input> {
         // 其他恢复点仍在推进时间或执行新Action前观察暂停期间的取消。
         let finishing_turn = matches!(self.phase, Phase::AfterInsert)
             && self.state.cycle_av() == 0.0
-            && self.state.turn.is_some()
+            && matches!(self.state.turn, Some(NaturalTurn::Resolving(_)))
             && !self.state.has_ready_request();
         if !finishing_turn
             && matches!(self.phase, Phase::Awaiting(_) | Phase::AfterInsert)
@@ -210,7 +211,7 @@ impl<'input> BattleSession<'input> {
 
     /// 提交当前决策的选择。非法、过期和重复提交在修改状态前返回错误。
     ///
-    /// 普通/额外Turn的选择执行一个完整Action；插入选择登记终结技请求，
+    /// 普攻或战技执行一个完整动作。选招期间或插入窗口选择终结技时先排队，
     /// 下一次推进在其实际入Turn时支付能量。`None`仅用于放弃插入机会。
     /// 执行中的错误使会话进入失败状态，调用方应重新建立会话。
     pub fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
@@ -313,7 +314,7 @@ impl<'input> BattleSession<'input> {
         }
     }
 
-    /// 执行普通或额外回合选择，插入窗口只登记终结技。
+    /// 自然回合选招时登记终结技会保留原选招进度。
     fn execute_choice(
         &mut self,
         point: DecisionPoint,
@@ -324,7 +325,11 @@ impl<'input> BattleSession<'input> {
             actor: self.state.runtime_actor_index(op.actor),
             ..op
         });
-        if point == DecisionPoint::Insert {
+        let interrupt = point == DecisionPoint::NormalTurn
+            && choice.as_ref().is_some_and(|op| {
+                self.state.units[op.actor].spec.actions[op.action].kind == ActionKind::Ultimate
+            });
+        if point == DecisionPoint::Insert || interrupt {
             if let Some(op) = choice {
                 self.state.enqueue(Pending {
                     summon: None,
@@ -337,6 +342,13 @@ impl<'input> BattleSession<'input> {
             }
             self.phase = Phase::AfterInsert;
         } else if let Some(op) = choice {
+            if point == DecisionPoint::NormalTurn {
+                let axis = self.state.primary(op.actor);
+                debug_assert!(
+                    matches!(self.state.turn, Some(NaturalTurn::Selecting(i)) if i == axis)
+                );
+                self.state.turn = Some(NaturalTurn::Resolving(axis));
+            }
             self.state.act(op.actor, op.action, false, primary_enemy)?;
             if point == DecisionPoint::ExtraTurn {
                 self.finish_or_defer_inserted_turn(op.actor);
@@ -369,7 +381,10 @@ impl<'input> BattleSession<'input> {
         automatic: bool,
     ) -> Result<(), String> {
         if automatic {
-            let choice = Automatic::choose(&self.state.legal_operations(point, actor));
+            // 默认策略取首项，已有常规招式时无需为选招窗口再扫描全场终结技。
+            let choice = actor
+                .and_then(|i| self.state.turn_actions(i).next())
+                .or_else(|| Automatic::choose(&self.state.legal_operations(point, actor)));
             if choice.is_none() && point != DecisionPoint::Insert {
                 return Err("turn policy declined all legal actions".into());
             }
@@ -388,6 +403,7 @@ impl<'input> BattleSession<'input> {
         if let Some(actor) = self
             .state
             .turn
+            .map(NaturalTurn::axis)
             .filter(|&actor| self.state.axes[actor].summon().is_some())
         {
             trace!(
@@ -549,10 +565,22 @@ impl<'input> BattleSession<'input> {
                     self.state.dispatch(BattleEvent::WaveStart, None, None)?;
                     continue;
                 }
+                // 插入动作可以改变资源、存活单位与敌方槽位。恢复时重新选招，保持自然回合的开始阶段已完成。
+                if let Some(NaturalTurn::Selecting(axis)) = self.state.turn {
+                    if self.state.can_act(self.state.axes[axis].unit()) {
+                        if self.stop_before_action(cancel) {
+                            return Ok(());
+                        }
+                        self.state.refill_queue()?;
+                        self.phase = Phase::AfterInsert;
+                        continue;
+                    }
+                    self.state.turn = Some(NaturalTurn::Resolving(axis));
+                }
                 // 负责人确认（2026-11-17）：清场/全灭与倒计时回合结束是独立
                 // 结算触发。额度归零时，已进入的单位Turn先完成收尾。
                 if self.state.cycle_av() == 0.0 {
-                    if let Some(actor) = self.state.turn {
+                    if let Some(NaturalTurn::Resolving(actor)) = self.state.turn {
                         // 完整Action后的补位先于TurnEnd，也先于新入场单位的插入检查。
                         self.state.refill_queue()?;
                         let insert_first = input.mechanics.unit_before_cycle
@@ -685,8 +713,15 @@ impl<'input> BattleSession<'input> {
                 }
                 continue;
             }
-            if let Some(actor) = self.state.turn {
-                self.end_normal_turn(actor)?;
+            if let Some(turn) = self.state.turn {
+                match turn {
+                    NaturalTurn::Selecting(axis) => self.decide_or_pause(
+                        DecisionPoint::NormalTurn,
+                        Some(self.state.axes[axis].unit()),
+                        automatic,
+                    )?,
+                    NaturalTurn::Resolving(axis) => self.end_normal_turn(axis)?,
+                }
                 continue;
             }
             let axis::Next::Act(axis) = self.state.advance_to_next_axis()? else {
@@ -698,7 +733,7 @@ impl<'input> BattleSession<'input> {
                 continue;
             }
             let actor = self.state.axes[axis].unit();
-            self.state.turn = Some(axis);
+            self.state.turn = Some(NaturalTurn::Resolving(axis));
             trace!(
                 self.state,
                 "normal_turn_start",
@@ -748,7 +783,7 @@ impl<'input> BattleSession<'input> {
             } else if self.settle_elimination() {
                 return Ok(());
             }
-            if !self.state.enemies_present() || !self.state.units[actor].alive() {
+            if !self.state.enemies_present() || !self.state.can_act(actor) {
                 continue;
             }
             if let Some(i) = summon {
@@ -756,7 +791,8 @@ impl<'input> BattleSession<'input> {
                 continue;
             }
             self.state.recover_toughness(actor)?;
-            self.decide_or_pause(DecisionPoint::NormalTurn, Some(actor), automatic)?;
+            self.state.turn = Some(NaturalTurn::Selecting(axis));
+            self.phase = Phase::AfterInsert;
         }
     }
 }

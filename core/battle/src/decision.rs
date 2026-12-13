@@ -18,7 +18,7 @@ pub struct Operation {
 pub enum DecisionPoint {
     /// 当前可登记终结技或放弃插入的窗口。
     Insert,
-    /// 普通单位回合的选招窗口。
+    /// 自然回合选招。普攻、战技之后列出可插入的终结技。
     NormalTurn,
     /// 未指定动作的额外回合取得执行权后选招。
     ExtraTurn,

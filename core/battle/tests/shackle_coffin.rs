@@ -97,7 +97,7 @@ fn penalty_spends_only_the_current_budget_and_preserves_the_lock() {
 }
 
 #[test]
-fn queued_enemy_turn_waits_but_a_follow_up_can_react() {
+fn queued_enemy_turn_waits_but_a_locked_follow_up_is_lost() {
     let mut s = locked(1);
     let enemy = &mut s.waves[0][0];
     enemy.actions = vec![
@@ -122,14 +122,12 @@ fn queued_enemy_turn_waits_but_a_follow_up_can_react() {
             },
         ],
     ));
+    let result = simulate(&s, 42).unwrap();
+    assert_eq!(result.actions, 1);
+    close(result.elapsed_av, 85.0);
+    close(state(&result, "hero").hp, 950.0);
     s.max_actions = 1;
-    let first = simulate(&s, 42).unwrap();
-    close(first.elapsed_av, 0.0);
-    close(state(&first, "hero").hp, 990.0);
-    s.max_actions = 2;
-    let second = simulate(&s, 42).unwrap();
-    close(second.elapsed_av, 25.0);
-    close(state(&second, "hero").hp, 940.0);
+    close(simulate(&s, 42).unwrap().elapsed_av, 25.0);
 }
 
 #[test]

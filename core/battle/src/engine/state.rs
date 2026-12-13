@@ -149,6 +149,25 @@ pub(super) struct Pending {
     pub(super) is_counter: bool,
 }
 
+/// 自然回合在插入期间保留当前轴位和选招进度。
+#[derive(Clone, Copy)]
+pub(super) enum NaturalTurn {
+    Selecting(usize),
+    Resolving(usize),
+}
+impl NaturalTurn {
+    pub(super) fn axis(self) -> usize {
+        match self {
+            Self::Selecting(axis) | Self::Resolving(axis) => axis,
+        }
+    }
+}
+
+enum ReadyRequest {
+    Turn(usize),
+    FollowUp,
+}
+
 /// 额外回合按入队顺序执行，追加攻击在所有待执行回合之后。
 #[derive(Default)]
 pub(super) struct PendingQueue {
@@ -319,8 +338,8 @@ pub(super) struct State<'a> {
     opening_event_actor: Option<usize>,
     /// The fleet assist keeps an independent axis slot and cumulative damage.
     pub(super) starskiff: Option<super::starskiff::StarskiffState>,
-    /// 正在进行的自然回合的行动条索引。
-    pub(super) turn: Option<usize>,
+    /// 当前自然回合。
+    pub(super) turn: Option<NaturalTurn>,
     /// Turn owner during its opening effects, before selection or action.
     pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
@@ -400,25 +419,37 @@ pub(super) struct State<'a> {
 }
 
 impl<'a> State<'a> {
-    // 锁定期间保留敌方主动请求的队列顺序，追击和反击仍可执行。
-    fn ready_turn(&self) -> Option<usize> {
-        if self.shackle_coffin.active() {
-            self.pending
-                .turns
+    pub(super) fn can_act(&self, actor: usize) -> bool {
+        let unit = &self.units[actor];
+        unit.alive() && (unit.ally || !self.shackle_coffin.active())
+    }
+
+    /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
+    fn ready_request(&self) -> Option<ReadyRequest> {
+        let turns = &self.pending.turns;
+        let index = if self.shackle_coffin.active() {
+            turns
                 .iter()
-                .position(|p| self.units[p.actor].ally)
+                .position(|p| self.units[p.actor].ally || !self.units[p.actor].alive())
         } else {
-            (!self.pending.turns.is_empty()).then_some(0)
+            (!turns.is_empty()).then_some(0)
+        };
+        if let Some(i) = index {
+            return (self.turn.is_none() || turns[i].kind == RequestKind::Ultimate)
+                .then_some(ReadyRequest::Turn(i));
         }
+        if matches!(self.turn, Some(NaturalTurn::Selecting(_))) {
+            return None;
+        }
+        (!self.pending.follow_ups.is_empty()).then_some(ReadyRequest::FollowUp)
     }
     pub(super) fn has_ready_request(&self) -> bool {
-        !self.pending.follow_ups.is_empty() || self.ready_turn().is_some()
+        self.ready_request().is_some()
     }
     pub(super) fn pop_ready_request(&mut self) -> Option<Pending> {
-        if let Some(i) = self.ready_turn() {
-            self.pending.turns.remove(i)
-        } else {
-            self.pending.follow_ups.pop_front()
+        match self.ready_request()? {
+            ReadyRequest::Turn(i) => self.pending.turns.remove(i),
+            ReadyRequest::FollowUp => self.pending.follow_ups.pop_front(),
         }
     }
 
@@ -838,7 +869,7 @@ impl<'a> State<'a> {
         if self.is_opening_event(actor) {
             self.wave == 0
         } else {
-            self.units[actor].alive()
+            self.can_act(actor)
         }
     }
 

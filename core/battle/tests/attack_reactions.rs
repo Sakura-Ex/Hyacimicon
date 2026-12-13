@@ -224,6 +224,30 @@ fn a_later_ultimate_precedes_the_counter_without_changing_its_attacker() {
 }
 
 #[test]
+fn a_counter_queued_before_the_lock_is_discarded_at_execution() {
+    for locked in [false, true] {
+        let mut effects = vec![damage(10.0, Target::AbilityTarget), Effect::AttackFinish];
+        if locked {
+            effects.push(Effect::ShackleCoffin { stars: 1 });
+        }
+        let mut input = scenario(vec![enemy_with_attack(effects)], vec![vec![defender()]]);
+        input.max_av = 60.0;
+        input.mechanics.triggers.push(hook(
+            "defender",
+            BattleEvent::AfterBeingAttacked,
+            vec![counter_request()],
+        ));
+        let result = simulate(&input, 7).unwrap();
+        assert_eq!(
+            state(&result, "attacker").hp,
+            if locked { 1000.0 } else { 900.0 }
+        );
+        assert_eq!(result.actions, if locked { 1 } else { 2 });
+        assert_eq!(result.elapsed_av, if locked { 85.0 } else { 60.0 });
+    }
+}
+
+#[test]
 fn a_counter_does_not_follow_an_id_to_a_replacement() {
     let first = enemy_with_attack(vec![
         damage(10.0, Target::AbilityTarget),

@@ -13,7 +13,7 @@ impl<'a> State<'a> {
     ) -> Result<(), String> {
         if next {
             self.axes[axis].next_shift += DISTANCE * fraction;
-        } else if self.turn != Some(axis) {
+        } else if self.turn.map(state::NaturalTurn::axis) != Some(axis) {
             let bar = &self.axes[axis];
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
             self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;

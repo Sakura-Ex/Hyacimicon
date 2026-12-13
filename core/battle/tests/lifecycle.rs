@@ -141,7 +141,7 @@ fn complete_action_then_followup_without_turn_events_or_av() {
     close(state(&quiet, "e").hp, 985.0);
 }
 #[test]
-fn extra_turn_selects_after_entry_and_keeps_normal_actor_at_axis_top() {
+fn extra_turn_selects_after_natural_turn_end_and_distance_reset() {
     let mut a = unit("a", 100.0);
     a.actions = vec![
         idle(),
@@ -164,7 +164,7 @@ fn extra_turn_selects_after_entry_and_keeps_normal_actor_at_axis_top() {
                     .find(|x| x.id == "a")
                     .unwrap()
                     .remaining_distance,
-                0.0,
+                10000.0,
             );
             legal.last().cloned()
         } else {

@@ -38,6 +38,199 @@ fn turn(session: &mut BattleSession<'_>) -> Decision {
     }
 }
 
+fn interrupt_case() -> Scenario {
+    let mut hero = unit("hero", 100.0);
+    hero.actions.push(Action {
+        kind: ActionKind::Skill,
+        sp_cost: 1,
+        ..action("skill", vec![damage(20.0, Target::AllEnemies)])
+    });
+    let mut support = unit("support", 1.0);
+    support.actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 20.0,
+        sp_gain: 1,
+        ..action("ult", vec![damage(10.0, Target::AbilityTarget)])
+    });
+    let mut input = scenario(vec![hero, support], vec![vec![unit("enemy", 1.0)]]);
+    input.max_av = 101.0;
+    input.mechanics.triggers.push(hook(
+        "support",
+        BattleEvent::TurnStart,
+        vec![Effect::Energy {
+            amount: 20.0,
+            target: Target::SelfUnit,
+        }],
+    ));
+    input
+}
+
+#[test]
+fn targeted_ultimate_during_selection_restores_the_same_turn_and_refreshes_legality() {
+    let input = interrupt_case();
+    let mut session = BattleSession::with_trace(&input, 7, true).unwrap();
+    let first = turn(&mut session);
+    assert_eq!(first.point, DecisionPoint::NormalTurn);
+    assert_eq!(first.legal.len(), 2);
+    let ult = first.legal.iter().find(|op| op.actor == 1).unwrap().clone();
+    assert!(session
+        .submit_targeted(first.id, ult.clone(), "missing")
+        .is_err());
+    session.submit_targeted(first.id, ult, "enemy").unwrap();
+    let resumed = decision(&mut session);
+    assert_eq!(resumed.point, DecisionPoint::NormalTurn);
+    assert_ne!(first.id, resumed.id);
+    assert!(session
+        .submit(first.id, Some(first.legal[0].clone()))
+        .is_err());
+    close(resumed.observation.now, 100.0);
+    close(resumed.observation.units[1].energy, 0.0);
+    assert_eq!(resumed.observation.ally_skill_points, 1);
+    assert!(resumed.legal.iter().all(|op| op.actor == 0));
+    let skill = resumed
+        .legal
+        .iter()
+        .find(|op| op.action == 1)
+        .unwrap()
+        .clone();
+    session.submit(resumed.id, Some(skill)).unwrap();
+    let result = finish(session);
+    close(state(&result, "enemy").hp, 970.0);
+    let costs: Vec<_> = result
+        .events
+        .iter()
+        .filter(|e| e.kind == "energy_cost" && e.action.as_deref() == Some("ult"))
+        .map(|e| e.amount)
+        .collect();
+    assert_eq!(costs, [Some(20.0)]);
+    for kind in ["normal_turn_start", "normal_turn_end"] {
+        assert_eq!(
+            result.events.iter().filter(|e| e.kind == kind).count(),
+            1,
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn queued_extra_turn_blocks_a_later_ultimate_until_the_natural_turn_ends() {
+    let mut input = interrupt_case();
+    input.mechanics.triggers.push(hook(
+        "hero",
+        BattleEvent::TurnStart,
+        vec![Effect::Request {
+            kind: RequestKind::ExtraTurn,
+            action: None,
+            target: Target::SelfUnit,
+        }],
+    ));
+    let mut session = BattleSession::with_trace(&input, 7, true).unwrap();
+    let first = turn(&mut session);
+    let ult = first.legal.iter().find(|op| op.actor == 1).unwrap().clone();
+    session.submit(first.id, Some(ult.clone())).unwrap();
+    let still = decision(&mut session);
+    assert_eq!(still.point, DecisionPoint::NormalTurn);
+    close(still.observation.units[1].energy, 20.0);
+    assert!(!still.legal.contains(&ult));
+    session
+        .submit(still.id, Some(still.legal[0].clone()))
+        .unwrap();
+    let extra = turn(&mut session);
+    assert_eq!(extra.point, DecisionPoint::ExtraTurn);
+    close(extra.observation.units[0].remaining_distance, 10000.0);
+    close(extra.observation.units[1].energy, 20.0);
+    session
+        .submit(extra.id, Some(extra.legal[0].clone()))
+        .unwrap();
+    let result = finish(session);
+    let events: Vec<_> = result
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind.as_str(),
+                "normal_turn_end" | "extra_turn_start" | "ultimate_turn_start" | "action"
+            )
+        })
+        .map(|e| e.action.as_deref().unwrap_or(&e.kind))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            "wait",
+            "normal_turn_end",
+            "extra_turn_start",
+            "wait",
+            "ultimate_turn_start",
+            "ult"
+        ]
+    );
+}
+
+#[test]
+fn a_lethal_interrupt_does_not_restore_a_dead_actors_choice() {
+    let mut input = interrupt_case();
+    input.allies[0].initial_hp = 1.0;
+    input.allies[1].actions[1].effects = vec![damage(1.0, Target::AllyLowestHp)];
+    let mut session = BattleSession::with_trace(&input, 7, true).unwrap();
+    let first = turn(&mut session);
+    let ult = first.legal.iter().find(|op| op.actor == 1).unwrap().clone();
+    session.submit(first.id, Some(ult)).unwrap();
+    let result = finish(session);
+    assert!(!state(&result, "hero").alive);
+    assert_eq!(result.actions, 1);
+    assert_eq!(
+        result
+            .events
+            .iter()
+            .filter(|e| e.kind == "normal_turn_end")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_ultimate_queued_first_at_turn_start_runs_before_the_normal_and_extra_actions() {
+    let mut input = interrupt_case();
+    input.mechanics.triggers[0].effects.extend([
+        Effect::Request {
+            kind: RequestKind::Ultimate,
+            action: Some("ult".into()),
+            target: Target::SelfUnit,
+        },
+        Effect::Request {
+            kind: RequestKind::ExtraTurn,
+            action: Some("wait".into()),
+            target: Target::SelfUnit,
+        },
+    ]);
+    let report = simulate(&input, 7, true).unwrap();
+    let events: Vec<_> = report
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind.as_str(),
+                "normal_turn_start" | "normal_turn_end" | "action"
+            )
+        })
+        .map(|e| (e.actor.as_str(), e.action.as_deref().unwrap_or(&e.kind)))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("hero", "normal_turn_start"),
+            ("support", "ult"),
+            ("hero", "wait"),
+            ("hero", "normal_turn_end"),
+            ("support", "wait")
+        ]
+    );
+    let automatic = battle_core::engine::simulate(&input, 7).unwrap();
+    assert_eq!(automatic.actions, 3);
+    close(state(&automatic, "enemy").hp, 990.0);
+}
+
 #[test]
 fn battle_clock_validates_explicit_cycle_allowances() {
     let mut input = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 1.0)]]);
