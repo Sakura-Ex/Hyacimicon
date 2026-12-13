@@ -318,7 +318,7 @@ impl<'a> Hook<'a> {
     }
 }
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
-pub(super) struct State<'a> {
+pub(super) struct State<'a, F> {
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
     #[cfg(feature = "diagnostics")]
@@ -396,8 +396,8 @@ pub(super) struct State<'a> {
     pub(super) reporter_targets: Option<ChaCha8Rng>,
     /// 暴击专用随机流。
     pub(super) criticals: ChaCha8Rng,
-    pub(super) factors: Vec<Factors>,
     pub(super) lucky_hits: Option<ChaCha8Rng>,
+    pub(super) formula: F,
     /// 元素选择专用随机流。
     pub(super) elements: ChaCha8Rng,
     /// Seeded birth-delay draws are separate from action-time random streams.
@@ -418,7 +418,7 @@ pub(super) struct State<'a> {
     pub(super) dynamic_scopes: crate::dynamic_scope::ScopeFrames,
 }
 
-impl<'a> State<'a> {
+impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn can_act(&self, actor: usize) -> bool {
         let unit = &self.units[actor];
         unit.alive() && (unit.ally || !self.shackle_coffin.active())
@@ -496,6 +496,7 @@ impl<'a> State<'a> {
     pub(super) fn new(
         input: &'a Scenario,
         seed: u64,
+        formula: F,
         #[cfg(feature = "diagnostics")] trace: bool,
     ) -> Result<Self, String> {
         let s = input;
@@ -503,14 +504,6 @@ impl<'a> State<'a> {
         if !percentages.is_empty() && percentages.len() != s.allies.len() {
             return Err("ally_damage_percent must be empty or match allies".into());
         }
-        let panels = &s.mechanics.currency_wars;
-        if !panels.is_empty() && panels.len() != s.allies.len() {
-            return Err("currency_wars must be empty or match allies".into());
-        }
-        let factors = panels
-            .iter()
-            .map(Factors::new)
-            .collect::<Result<Vec<_>, _>>()?;
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
         let (hooks, by_event) = Hook::index(&s.mechanics)?;
         Self::validate_reporter_photos(s)?;
@@ -622,8 +615,9 @@ impl<'a> State<'a> {
             reporter_targets: (!s.mechanics.reporter_photos.is_empty())
                 .then(|| stream(seed, b"reporter-photo-targets")),
             criticals: stream(seed, b"criticals"),
-            factors,
-            lucky_hits: (!panels.is_empty()).then(|| stream(seed, b"lucky-hits")),
+            lucky_hits: (!s.mechanics.currency_wars.is_empty())
+                .then(|| stream(seed, b"lucky-hits")),
+            formula,
             elements: stream(seed, b"elements"),
             enemy_spawn_delays: (spawn_delays.len() > 1)
                 .then(|| stream(seed, b"enemy-spawn-delay")),
@@ -936,7 +930,11 @@ impl<'a> State<'a> {
         self.units[index].snapshot(
             self.weakness_state(index),
             &self.axes[self.primary(index)],
-            self.factors.get(index).map_or(1.0, |p| p.retention),
+            self.input
+                .mechanics
+                .currency_wars
+                .get(index)
+                .map_or(1.0, CurrencyWarsPanel::retention),
         )
     }
 

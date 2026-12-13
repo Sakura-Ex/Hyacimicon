@@ -8,7 +8,7 @@ pub(super) struct StarskiffState {
     damage_total: f64,
 }
 
-impl State<'_> {
+impl<F: DamageFormula> State<'_, F> {
     /// Place the event on the axis before any battle-start damage can accrue.
     pub(super) fn spawn_starskiff(&mut self) -> Result<(), String> {
         let Some(config) = &self.input.mechanics.starskiff else {

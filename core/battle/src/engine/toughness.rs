@@ -1,7 +1,7 @@
 //! Natural-turn recovery of an assembled enemy's main toughness gauge.
 use super::*;
 
-impl State<'_> {
+impl<F: DamageFormula> State<'_, F> {
     pub(super) fn validate_toughness_recovery(input: &Scenario) -> Result<(), String> {
         let mechanics = &input.mechanics;
         for id in &mechanics.toughness_recovery {

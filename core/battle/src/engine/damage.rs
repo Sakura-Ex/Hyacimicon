@@ -1,7 +1,7 @@
 //! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
 use super::*;
 
-impl State<'_> {
+impl<F: DamageFormula> State<'_, F> {
     /// 将目标面板与当前状态合成同一个易伤乘区。
     fn target_vulnerability(&self, victim: usize) -> Result<f64, String> {
         let defender = &self.units[victim];
@@ -49,20 +49,20 @@ impl State<'_> {
                 )?;
                 let (input, retention) =
                     self.hit_input(victim, base, &attacker, self.damage_element)?;
-                // 两次判定共用伤害资格，各自使用独立概率和随机流。
-                let (critical, lucky) = if can_crit {
-                    (
-                        self.roll_critical(actor, action, victim, attacker.crit_rate)?,
-                        self.lucky_multiplier(actor, action, victim)?,
-                    )
-                } else {
-                    (false, 1.0)
-                };
-                let amount = finite(
-                    math::damage_with_retention(&input, critical, retention)? * factor * lucky,
-                    "mode damage",
-                )?;
-                self.resolve_hit(actor.into(), victim, action, amount, critical)?;
+                let result = self.calculate_damage(HitContext {
+                    actor,
+                    victim,
+                    action,
+                    kind: HitKind::Attack(self.hit_attack_type(actor)),
+                    basic: self.event_depth == 0
+                        && self.attack_owner == Some(actor)
+                        && self.current_action_kind == Some(ActionKind::Basic),
+                    input,
+                    retention,
+                    factor,
+                    crit_rate: can_crit.then_some(attacker.crit_rate),
+                })?;
+                self.resolve_hit(actor.into(), victim, action, result.amount, result.critical)?;
             }
         }
         Ok(())
@@ -220,8 +220,20 @@ impl State<'_> {
             )?;
             let (input, retention) =
                 self.hit_input(victim, base, &burn.attacker, Some(Element::Fire))?;
-            let amount = math::damage_with_retention(&input, false, retention)?;
             let source = burn.source;
+            let amount = self
+                .calculate_damage(HitContext {
+                    actor: source,
+                    victim,
+                    action: &id,
+                    kind: HitKind::Attack(AttackType::Dot),
+                    basic: false,
+                    input,
+                    retention,
+                    factor: 1.0,
+                    crit_rate: None,
+                })?
+                .amount;
             if let Some(burn) = &mut self.units[victim].modifiers.instances[position].burn {
                 burn.ticked = true;
             }
@@ -275,15 +287,16 @@ impl State<'_> {
 
     /// 计算没有暴击的普通虚数击破，沿用已组装面板的防御、抗性和易伤项。
     pub(super) fn imaginary_break_amount(
-        &self,
+        &mut self,
         actor: usize,
         victim: usize,
+        action: &str,
         max_toughness: f64,
         profile: ImaginaryBreakDamage,
     ) -> Result<f64, String> {
         let defense = self.effective_defense(victim)?;
         let vulnerability = self.target_vulnerability(victim)?;
-        let victim = &self.units[victim].spec;
+        let target = &self.units[victim].spec;
         for (name, value) in [
             ("level_multiplier", profile.level_multiplier),
             ("stance_unit", profile.stance_unit),
@@ -305,32 +318,42 @@ impl State<'_> {
             "imaginary break base damage",
         )?;
         let attacker = self.units[actor].spec.stats;
-        let defender = victim.stats;
-        let resistance = match self.input.mechanics.element_profiles.get(victim.id) {
+        let defender = target.stats;
+        let resistance = match self.input.mechanics.element_profiles.get(target.id) {
             Some(panel) => *panel
                 .resistance
                 .get(&Element::Imaginary)
                 .ok_or("missing imaginary resistance for break target")?,
             None => defender.resistance,
         };
-        let amount = math::damage(
-            &math::DamageInput {
-                base_damage: base,
-                attacker_level: attacker.level,
-                defense,
-                defense_reduction: attacker.defense_reduction,
-                defense_ignore: attacker.defense_ignore,
-                resistance,
-                resistance_penetration: attacker.resistance_penetration,
-                damage_bonus: 0.0,
-                vulnerability,
-                toughness_broken: true,
-                damage_reduction: 0.0,
-                independent_multiplier: 1.0,
-                crit_damage: 0.0,
-            },
-            false,
-        )?;
+        let input = math::DamageInput {
+            base_damage: base,
+            attacker_level: attacker.level,
+            defense,
+            defense_reduction: attacker.defense_reduction,
+            defense_ignore: attacker.defense_ignore,
+            resistance,
+            resistance_penetration: attacker.resistance_penetration,
+            damage_bonus: 0.0,
+            vulnerability,
+            toughness_broken: true,
+            damage_reduction: 0.0,
+            independent_multiplier: 1.0,
+            crit_damage: 0.0,
+        };
+        let amount = self
+            .calculate_damage(HitContext {
+                actor,
+                victim,
+                action,
+                kind: HitKind::Break,
+                basic: false,
+                input,
+                retention: 1.0,
+                factor: 1.0,
+                crit_rate: None,
+            })?
+            .amount;
         if amount < 0.0 {
             return Err("imaginary break damage must be non-negative".into());
         }
@@ -340,7 +363,7 @@ impl State<'_> {
     /// 使用已计算的伤害扣盾和生命，返回目标是否因本次伤害倒下。
     pub(super) fn apply_damage(
         &mut self,
-        kind: HitKind,
+        _kind: HitKind,
         actor: Source,
         victim: usize,
         action: &str,
@@ -351,11 +374,7 @@ impl State<'_> {
         if let Source::Unit(actor) = actor {
             // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
             let percentages = &self.input.mechanics.ally_damage_percent;
-            amount = if self.factors.is_empty() {
-                amount
-            } else {
-                self.mode_damage(kind, actor, victim, amount)?
-            };
+
             if !percentages.is_empty() {
                 if let Some(source) = percentages.get(actor) {
                     amount *= f64::from(source.dealt) / 100.0;
@@ -377,7 +396,7 @@ impl State<'_> {
         let died = target.hp == 0.0;
         trace!(
             self,
-            match kind {
+            match _kind {
                 HitKind::Attack(_) => "damage",
                 HitKind::Break => "break_damage",
             },

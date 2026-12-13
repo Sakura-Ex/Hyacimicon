@@ -1,7 +1,7 @@
 //! 导出单场执行结果，整局入账由局面运营层处理。
 use super::*;
 
-impl State<'_> {
+impl<F: DamageFormula> State<'_, F> {
     /// 取出本场单位和资源结果，交由局面运营层处理整局入账。
     pub(super) fn finish(
         &mut self,

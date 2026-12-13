@@ -1,7 +1,7 @@
 //! 合法操作、策略选择与动作入口的资源结算。
 use super::*;
 
-impl State<'_> {
+impl<F: DamageFormula> State<'_, F> {
     /// 从当前资源中扣除该动作费用，调用前已确认可支付。
     pub(super) fn pay(&mut self, actor: usize, action: &Action) {
         let side = self.side(actor);

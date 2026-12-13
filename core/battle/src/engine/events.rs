@@ -19,7 +19,7 @@ impl From<usize> for Source {
         Self::Unit(i)
     }
 }
-impl State<'_> {
+impl<F: DamageFormula> State<'_, F> {
     pub(super) fn source_attack_type(&self, source: Source) -> AttackType {
         match source {
             Source::Unit(i) => self.hit_attack_type(i),

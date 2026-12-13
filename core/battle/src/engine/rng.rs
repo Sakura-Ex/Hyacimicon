@@ -1,7 +1,7 @@
 //! Fixed seed streams and replay-time selection against the current legal pool.
 #[cfg(feature = "diagnostics")]
 use super::state::CombatUnit;
-use super::{finite, State};
+use super::{finite, DamageFormula, State};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 use sha2::{Digest, Sha256};
@@ -64,7 +64,69 @@ fn recorded_unit_id<'a>(
     Ok(id)
 }
 
-impl State<'_> {
+/// 单次计算仅借用所需的随机源与严格回放游标。
+pub(super) struct HitRng<'r> {
+    pub(super) criticals: &'r mut ChaCha8Rng,
+    pub(super) lucky_hits: &'r mut Option<ChaCha8Rng>,
+    #[cfg(feature = "diagnostics")]
+    pub(super) recorded_random: &'r mut Option<super::recorded_rng::RecordedRandom>,
+    #[cfg(feature = "diagnostics")]
+    pub(super) units: &'r [CombatUnit<'r>],
+}
+impl HitRng<'_> {
+    pub(super) fn roll_lucky_hit(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+        _victim: usize,
+        rate: f64,
+    ) -> Result<bool, String> {
+        if rate <= 0.0 || rate >= 1.0 {
+            return Ok(rate >= 1.0);
+        }
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = self.recorded_random.as_mut() {
+            let actor = recorded_unit_id(self.units, _actor, "actor")?;
+            let victim = recorded_unit_id(self.units, _victim, "lucky hit target")?;
+            let result = recorded.take("lucky_hit", actor, _action, Some(victim))?;
+            return Ok(matches!(
+                result,
+                super::recorded_rng::RecordedResult::LuckyHit { lucky: true, .. }
+            ));
+        }
+
+        let rng = self
+            .lucky_hits
+            .as_mut()
+            .expect("currency wars initializes its lucky stream");
+        Ok(uniform(rng) < rate)
+    }
+
+    pub(super) fn roll_critical(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+        _victim: usize,
+        rate: f64,
+    ) -> Result<bool, String> {
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = self.recorded_random.as_mut() {
+            let rate = finite(rate, "recorded critical rate")?;
+            if rate <= 0.0 || rate >= 1.0 {
+                return Ok(rate >= 1.0);
+            }
+            let actor = recorded_unit_id(self.units, _actor, "actor")?;
+            let victim = recorded_unit_id(self.units, _victim, "critical target")?;
+            let result = recorded.take("critical", actor, _action, Some(victim))?;
+            return Ok(matches!(
+                result,
+                super::recorded_rng::RecordedResult::Critical { critical: true, .. }
+            ));
+        }
+        Ok(uniform(self.criticals) < rate)
+    }
+}
+impl<F: DamageFormula> State<'_, F> {
     /// Select one configured birth delay, or consume its exact recorded option.
     pub(super) fn draw_enemy_spawn_delay(
         &mut self,
@@ -98,57 +160,6 @@ impl State<'_> {
                 return Ok((sample % modulus) as usize);
             }
         }
-    }
-
-    pub(super) fn roll_lucky_hit(
-        &mut self,
-        _actor: usize,
-        _action: &str,
-        _victim: usize,
-        rate: f64,
-    ) -> Result<bool, String> {
-        if rate <= 0.0 || rate >= 1.0 {
-            return Ok(rate >= 1.0);
-        }
-        #[cfg(feature = "diagnostics")]
-        if let Some(recorded) = &mut self.recorded_random {
-            let actor = recorded_unit_id(&self.units, _actor, "actor")?;
-            let victim = recorded_unit_id(&self.units, _victim, "lucky hit target")?;
-            let result = recorded.take("lucky_hit", actor, _action, Some(victim))?;
-            return Ok(matches!(
-                result,
-                super::recorded_rng::RecordedResult::LuckyHit { lucky: true, .. }
-            ));
-        }
-        let rng = self
-            .lucky_hits
-            .as_mut()
-            .expect("currency wars panel initializes lucky hits");
-        Ok(uniform(rng) < rate)
-    }
-
-    pub(super) fn roll_critical(
-        &mut self,
-        _actor: usize,
-        _action: &str,
-        _victim: usize,
-        rate: f64,
-    ) -> Result<bool, String> {
-        #[cfg(feature = "diagnostics")]
-        if let Some(recorded) = &mut self.recorded_random {
-            let rate = finite(rate, "recorded critical rate")?;
-            if rate <= 0.0 || rate >= 1.0 {
-                return Ok(rate >= 1.0);
-            }
-            let actor = recorded_unit_id(&self.units, _actor, "actor")?;
-            let victim = recorded_unit_id(&self.units, _victim, "critical target")?;
-            let result = recorded.take("critical", actor, _action, Some(victim))?;
-            return Ok(matches!(
-                result,
-                super::recorded_rng::RecordedResult::Critical { critical: true, .. }
-            ));
-        }
-        Ok(uniform(&mut self.criticals) < rate)
     }
 
     /// Select from the current pool using either the recorded result or the seeded draw.

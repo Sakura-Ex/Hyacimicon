@@ -1,7 +1,7 @@
 //! 按声明的选择器查找当前存活目标。
 use super::*;
 
-impl State<'_> {
+impl<F: DamageFormula> State<'_, F> {
     /// Only living regular opponents may be selected as primary enemies.
     pub(super) fn is_primary_enemy(&self, actor: usize, index: usize) -> bool {
         let unit = &self.units[index];

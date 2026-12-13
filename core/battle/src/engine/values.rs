@@ -1,7 +1,7 @@
 //! 读取动态表达式与运行时条件。
 use super::*;
 
-impl State<'_> {
+impl<F: DamageFormula> State<'_, F> {
     /// 使用调用方提供的变量读取函数求值，算术失败返回原因。
     pub(super) fn evaluate(
         &self,

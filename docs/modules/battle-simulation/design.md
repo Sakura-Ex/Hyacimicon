@@ -188,6 +188,8 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 | 类型增幅 | 1 + 当前类型增幅，支持普攻本体、灼烧、普通虚数击破 |
 | 独立倍率 | 各项预先相乘后填入 `independent_multiplier` |
 
+创建战斗会话时，`mechanics.currency_wars` 为空就使用 `StandardDamage`，提供面板时使用 `CurrencyWarsDamage` 并预计算专属倍率。两者实现引擎内部的 `DamageFormula`。直伤、灼烧和虚数击破共用命中入口，货币战争公式复用普通公式，再按命中资格判定幸运一击并应用对应乘区。引擎管理随机流和回放，统一处理护盾、生命及后续事件。星槎按自身规则结算，派生真实伤害直接使用已算出的数值。
+
 项目负责人确认，只有允许暴击的伤害才能触发幸运一击。引擎按 `can_crit` 对每次命中、每个目标分别判定两者，实际暴击率为零时仍可幸运一击。幸运一击生效时乘以 1 + 幸运一击伤害。灼烧、普通虚数击破和派生真实伤害均跳过两次判定。幸运一击与暴击使用不同随机流。回放在成功时记录 `lucky_hit` 事件，严格回放在非必然的幸运判定处按目标读取 `{"kind":"lucky_hit","target":"enemy","lucky":true}`，同一次命中先判暴击。
 
 每个独立减免来源在 `reductions` 中占一项。实际承伤倍率为各项 `1 - 减免` 的乘积。两项 20% 得到 64% 承伤，面板显示 36% 减免。`CurrencyWarsPanel.damage_reduction()` 统计开战面板来源，`UnitResult.damage_reduction` 还包含原始面板和当前活动状态对直接伤害的减免。取值为零时诊断输出省略该字段。既有个人造成和承受倍率单独结算。

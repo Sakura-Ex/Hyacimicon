@@ -1,7 +1,7 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
 use super::*;
 
-impl<'a> State<'a> {
+impl<'a, F: DamageFormula> State<'a, F> {
     fn shift_axis(
         &mut self,
         _actor: usize,
@@ -810,7 +810,7 @@ impl<'a> State<'a> {
                     let max = max.ok_or_else(|| {
                         format!("missing max_toughness for imaginary break target {id}")
                     })?;
-                    self.imaginary_break_amount(actor, recipient, max, profile)
+                    self.imaginary_break_amount(actor, recipient, action, max, profile)
                 })
                 .transpose()?;
             let revivals_left = self.units[recipient].revivals_left;

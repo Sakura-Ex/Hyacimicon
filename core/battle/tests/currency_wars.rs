@@ -13,6 +13,23 @@ fn duel(panel: CurrencyWarsPanel) -> Scenario {
 }
 
 #[test]
+fn zero_crit_rate_keeps_lucky_eligibility_per_hit() {
+    let mut s = duel(CurrencyWarsPanel {
+        lucky_hit_rate: 1.0,
+        ..Default::default()
+    });
+    s.allies[0].stats.crit_rate = 0.0;
+    let effects = &mut s.allies[0].actions[0].effects;
+    if let Effect::Damage { can_crit, .. } = &mut effects[0] {
+        *can_crit = true;
+    }
+    effects.push(damage(50.0, Target::AllEnemies));
+    close(state(&simulate(&s, 9).unwrap(), "enemy").hp, 750.0);
+    s.mechanics.currency_wars.clear();
+    close(state(&simulate(&s, 9).unwrap(), "enemy").hp, 850.0);
+}
+
+#[test]
 fn row_strength_and_eidolon_correction_use_separate_multipliers() {
     let mut s = duel(CurrencyWarsPanel {
         row: BattleRow::Back,

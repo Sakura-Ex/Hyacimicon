@@ -23,7 +23,9 @@ use events::Source;
 #[cfg(feature = "diagnostics")]
 use Source::Axis as TraceAxis;
 mod currency_wars;
-use currency_wars::{Factors, HitKind};
+use currency_wars::CurrencyWarsDamage;
+mod formula;
+use formula::{DamageFormula, DamageResult, HitContext, HitKind, StandardDamage};
 mod damage;
 mod effects;
 mod events;

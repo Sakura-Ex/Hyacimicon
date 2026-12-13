@@ -68,7 +68,7 @@ pub(super) struct SummonAxis<'a> {
     pub modifiers: ModifierBook<'a>,
 }
 
-impl<'a> State<'a> {
+impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn primary(&self, actor: usize) -> usize {
         self.units[actor]
             .axis

@@ -1,18 +1,18 @@
 //! 开战时合并静态乘区，命中时只选取伤害类别和判定幸运一击。
 use super::*;
 
-pub(super) struct Factors {
+struct Factors {
     direct: f64,
     basic: f64,
     dot: f64,
     break_damage: f64,
-    pub(super) retention: f64,
+    retention: f64,
     lucky_rate: f64,
     lucky_multiplier: f64,
 }
 
 impl Factors {
-    pub(super) fn new(panel: &CurrencyWarsPanel) -> Result<Self, String> {
+    fn new(panel: &CurrencyWarsPanel) -> Result<Self, String> {
         let correction =
             1.0 + panel.base_correction + f64::from(panel.eidolons) * panel.correction_per_eidolon;
         let strength = panel.strength() / 100.0;
@@ -55,72 +55,57 @@ impl Factors {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum HitKind {
-    Attack(AttackType),
-    Break,
+/// 按我方初始槽位缓存专属乘区。传统召唤物的来源已归到主人。
+pub(super) struct CurrencyWarsDamage {
+    factors: Vec<Factors>,
 }
 
-impl State<'_> {
-    /// 轴位快照和由传统召唤物发起的效果共用主人的专属倍率。
-    pub(super) fn mode_factors(&self, unit: usize) -> Option<&Factors> {
-        self.factors.get(unit)
-    }
-
-    pub(super) fn lucky_multiplier(
-        &mut self,
-        actor: usize,
-        action: &str,
-        victim: usize,
-    ) -> Result<f64, String> {
-        let Some(source) = self.mode_factors(actor) else {
-            return Ok(1.0);
-        };
-        let rate = source.lucky_rate;
-        let multiplier = source.lucky_multiplier;
-        if self.roll_lucky_hit(actor, action, victim, rate)? {
-            trace!(
-                self,
-                "lucky_hit",
-                actor,
-                Some(victim),
-                Some(action),
-                Some(multiplier),
-                None
-            );
-            Ok(multiplier)
-        } else {
-            Ok(1.0)
+impl CurrencyWarsDamage {
+    pub(super) fn new(input: &Scenario) -> Result<Self, String> {
+        let panels = &input.mechanics.currency_wars;
+        if panels.len() != input.allies.len() {
+            return Err("currency_wars must be empty or match allies".into());
         }
+        let factors = panels.iter().map(Factors::new).collect::<Result<_, _>>()?;
+        Ok(Self { factors })
     }
+}
 
-    pub(super) fn mode_damage(
+impl DamageFormula for CurrencyWarsDamage {
+    fn calculate(
         &self,
-        kind: HitKind,
-        actor: usize,
-        victim: usize,
-        mut amount: f64,
-    ) -> Result<f64, String> {
-        if matches!(kind, HitKind::Attack(AttackType::TrueDamage)) {
-            return Ok(amount);
-        }
-        if let Some(source) = self.mode_factors(actor) {
-            amount *= match kind {
-                HitKind::Break => source.break_damage,
-                HitKind::Attack(AttackType::Dot) => source.dot,
-                HitKind::Attack(AttackType::Direct)
-                    if self.event_depth == 0
-                        && self.attack_owner == Some(actor)
-                        && self.current_action_kind == Some(ActionKind::Basic) =>
+        hit: &HitContext<'_>,
+        rng: &mut rng::HitRng<'_>,
+    ) -> Result<DamageResult, String> {
+        // 严格回放依次消费暴击和幸运判定，两条随机流相互独立。
+        let mut result = StandardDamage.calculate(hit, rng)?;
+        let source = self.factors.get(hit.actor);
+        if let Some(panel) = source {
+            if hit.crit_rate.is_some()
+                && rng.roll_lucky_hit(hit.actor, hit.action, hit.victim, panel.lucky_rate)?
+            {
+                result.amount = finite(result.amount * panel.lucky_multiplier, "mode damage")?;
+                #[cfg(feature = "diagnostics")]
                 {
-                    source.basic
+                    result.lucky_multiplier = Some(panel.lucky_multiplier);
                 }
-                _ => source.direct,
+            }
+        }
+        if matches!(hit.kind, HitKind::Attack(AttackType::TrueDamage)) {
+            return Ok(result);
+        }
+        if let Some(panel) = source {
+            result.amount *= match hit.kind {
+                HitKind::Break => panel.break_damage,
+                HitKind::Attack(AttackType::Dot) => panel.dot,
+                HitKind::Attack(AttackType::Direct) if hit.basic => panel.basic,
+                _ => panel.direct,
             };
         }
-        if let Some(target) = self.mode_factors(victim) {
-            amount *= target.retention;
+        if let Some(target) = self.factors.get(hit.victim) {
+            result.amount *= target.retention;
         }
-        finite(amount, "currency wars damage")
+        finite(result.amount, "currency wars damage")?;
+        Ok(result)
     }
 }

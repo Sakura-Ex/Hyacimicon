@@ -32,12 +32,22 @@ enum Phase {
 /// `advance`推进到下一个决策或结果；`submit`验证并执行选择。
 /// 等待外部推理期间，读取同一决策保持AV、资源和随机流不变。
 pub struct BattleSession<'input> {
-    /// 所属对象的当前运行状态。
-    state: State<'input>,
-    /// 下一个会话内递增决策编号。
-    next_decision_id: u64,
-    /// 当前互斥推进阶段。
-    phase: Phase,
+    inner: Mode<'input>,
+}
+
+enum Mode<'a> {
+    Standard(SessionCore<'a, StandardDamage>),
+    CurrencyWars(SessionCore<'a, CurrencyWarsDamage>),
+}
+
+// 只在会话入口选择具体实现，自动战斗在一次分派中完成整场。
+macro_rules! dispatch {
+    ($inner:expr, $method:ident($($arg:expr),*)) => {
+        match $inner {
+            Mode::Standard(core) => core.$method($($arg),*),
+            Mode::CurrencyWars(core) => core.$method($($arg),*),
+        }
+    };
 }
 
 impl<'input> BattleSession<'input> {
@@ -68,46 +78,189 @@ impl<'input> BattleSession<'input> {
         Self::create(input, seed, true, draws)
     }
 
+    fn create(
+        input: &'input Scenario,
+        seed: u64,
+        #[cfg(feature = "diagnostics")] trace: bool,
+        #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
+    ) -> Result<Self, String> {
+        let inner = if input.mechanics.currency_wars.is_empty() {
+            Mode::Standard(SessionCore::create(
+                input,
+                seed,
+                StandardDamage,
+                #[cfg(feature = "diagnostics")]
+                trace,
+                #[cfg(feature = "diagnostics")]
+                draws,
+            )?)
+        } else {
+            let formula = CurrencyWarsDamage::new(input)?;
+            Mode::CurrencyWars(SessionCore::create(
+                input,
+                seed,
+                formula,
+                #[cfg(feature = "diagnostics")]
+                trace,
+                #[cfg(feature = "diagnostics")]
+                draws,
+            )?)
+        };
+        Ok(Self { inner })
+    }
+
     #[cfg(feature = "diagnostics")]
     pub(crate) fn set_random_step(&mut self, step: usize) {
+        dispatch!(&mut self.inner, set_random_step(step))
+    }
+
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn check_random_interval(&self, terminal: bool) -> Result<(), String> {
+        dispatch!(&self.inner, check_random_interval(terminal))
+    }
+
+    /// 从当前合法操作读取单位和动作标识，供诊断脚本比对。
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn operation_names(&self, op: &Operation) -> (&str, &str) {
+        dispatch!(&self.inner, operation_names(op))
+    }
+
+    /// 读取当前波次编号，首波为 1。
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn replay_wave(&self) -> usize {
+        dispatch!(&self.inner, replay_wave())
+    }
+
+    /// Read the finished snapshot without advancing or copying the event trace.
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn replay_result(&self) -> Option<&BattleResult> {
+        dispatch!(&self.inner, replay_result())
+    }
+
+    /// 读取已记录的诊断事件。终局时事件已经移入结果。
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn replay_trace(&self) -> Result<&[crate::diagnostics::Event], String> {
+        dispatch!(&self.inner, replay_trace())
+    }
+
+    /// 推进到决策或结果。等待中的决策重复读取时保持状态不变。
+    pub fn advance(&mut self) -> Result<BattleStep<'_>, String> {
+        dispatch!(&mut self.inner, advance())
+    }
+
+    /// 在动作边界检查取消；等待决策及提交插入后恢复推进时也检查取消。
+    ///
+    /// 已完成的结果优先返回。取消产生`Incomplete/Cancelled`快照，
+    /// 完整Action执行期间保持原子性。运行错误结束会话并保留错误原因。
+    pub fn advance_cancellable(
+        &mut self,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<BattleStep<'_>, String> {
+        dispatch!(&mut self.inner, advance_cancellable(cancel))
+    }
+
+    /// 默认策略持续推进到结算或取消，沿用分步执行的调度与动作结算。
+    pub(crate) fn run_automatic(
+        self,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<BattleResult, String> {
+        dispatch!(self.inner, run_automatic(cancel))
+    }
+
+    /// 同步适配器连续选招后恢复原调度，沿用连续运行的边界取消轮询。
+    /// 公开分步入口在调用本函数前另检查外部暂停期间的取消信号。
+    pub(super) fn advance_continuous(
+        &mut self,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<BattleStep<'_>, String> {
+        dispatch!(&mut self.inner, advance_continuous(cancel))
+    }
+
+    /// 提交当前决策的选择。非法、过期和重复提交在修改状态前返回错误。
+    ///
+    /// 普攻或战技执行一个完整动作。选招期间或插入窗口选择终结技时先排队，
+    /// 下一次推进在其实际入Turn时支付能量。`None`仅用于放弃插入机会。
+    /// 执行中的错误使会话进入失败状态，调用方应重新建立会话。
+    pub fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
+        dispatch!(&mut self.inner, submit(decision_id, choice))
+    }
+
+    /// List unambiguous living enemy IDs for a legal action that binds a primary target.
+    pub fn legal_primary_targets(
+        &self,
+        decision_id: u64,
+        choice: &Operation,
+    ) -> Result<Vec<&str>, String> {
+        dispatch!(&self.inner, legal_primary_targets(decision_id, choice))
+    }
+
+    /// Submit a legal operation with a primary enemy identified by its unit ID.
+    /// Validation leaves the current decision intact on error. An inserted
+    /// ultimate retains the selected instance until it reaches the queue head.
+    pub fn submit_targeted(
+        &mut self,
+        decision_id: u64,
+        choice: Operation,
+        target: &str,
+    ) -> Result<(), String> {
+        dispatch!(
+            &mut self.inner,
+            submit_targeted(decision_id, choice, target)
+        )
+    }
+
+    /// 取出完成结果。尚在运行或等待决策时返回错误；失败返回原始原因。
+    pub fn into_result(self) -> Result<BattleResult, String> {
+        dispatch!(self.inner, into_result())
+    }
+}
+
+struct SessionCore<'input, F> {
+    /// 所属对象的当前运行状态。
+    state: State<'input, F>,
+    /// 下一个会话内递增决策编号。
+    next_decision_id: u64,
+    /// 当前互斥推进阶段。
+    phase: Phase,
+}
+
+impl<'input, F: DamageFormula> SessionCore<'input, F> {
+    #[cfg(feature = "diagnostics")]
+    fn set_random_step(&mut self, step: usize) {
         if let Some(recorded) = &mut self.state.recorded_random {
             recorded.set_step(step);
         }
     }
 
     #[cfg(feature = "diagnostics")]
-    pub(crate) fn check_random_interval(&self, terminal: bool) -> Result<(), String> {
+    fn check_random_interval(&self, terminal: bool) -> Result<(), String> {
         self.state
             .recorded_random
             .as_ref()
             .map_or(Ok(()), |recorded| recorded.check_remaining(terminal))
     }
 
-    /// 从当前合法操作读取单位和动作标识，供诊断脚本比对。
     #[cfg(feature = "diagnostics")]
-    pub(crate) fn operation_names(&self, op: &Operation) -> (&str, &str) {
+    fn operation_names(&self, op: &Operation) -> (&str, &str) {
         let unit = &self.state.units[self.state.runtime_actor_index(op.actor)].spec;
         (unit.id, &unit.actions[op.action].id)
     }
 
-    /// 读取当前波次编号，首波为 1。
     #[cfg(feature = "diagnostics")]
-    pub(crate) fn replay_wave(&self) -> usize {
+    fn replay_wave(&self) -> usize {
         self.state.wave + 1
     }
 
-    /// Read the finished snapshot without advancing or copying the event trace.
     #[cfg(feature = "diagnostics")]
-    pub(crate) fn replay_result(&self) -> Option<&BattleResult> {
+    fn replay_result(&self) -> Option<&BattleResult> {
         match &self.phase {
             Phase::Finished(result) => Some(result),
             _ => None,
         }
     }
 
-    /// 读取已记录的诊断事件。终局时事件已经移入结果。
     #[cfg(feature = "diagnostics")]
-    pub(crate) fn replay_trace(&self) -> Result<&[crate::diagnostics::Event], String> {
+    fn replay_trace(&self) -> Result<&[crate::diagnostics::Event], String> {
         let (events, truncated) = match &self.phase {
             Phase::Finished(result) => (&result.events, result.trace_truncated),
             _ => (&self.state.events, self.state.trace_truncated),
@@ -122,12 +275,14 @@ impl<'input> BattleSession<'input> {
     fn create(
         input: &'input Scenario,
         seed: u64,
+        formula: F,
         #[cfg(feature = "diagnostics")] trace: bool,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
         let mut state = State::new(
             input,
             seed,
+            formula,
             #[cfg(feature = "diagnostics")]
             trace,
         )?;
@@ -152,16 +307,11 @@ impl<'input> BattleSession<'input> {
         })
     }
 
-    /// 推进到决策或结果。等待中的决策重复读取时保持状态不变。
-    pub fn advance(&mut self) -> Result<BattleStep<'_>, String> {
+    fn advance(&mut self) -> Result<BattleStep<'_>, String> {
         self.advance_cancellable(&mut || false)
     }
 
-    /// 在动作边界检查取消；等待决策及提交插入后恢复推进时也检查取消。
-    ///
-    /// 已完成的结果优先返回。取消产生`Incomplete/Cancelled`快照，
-    /// 完整Action执行期间保持原子性。运行错误结束会话并保留错误原因。
-    pub fn advance_cancellable(
+    fn advance_cancellable(
         &mut self,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<BattleStep<'_>, String> {
@@ -180,18 +330,12 @@ impl<'input> BattleSession<'input> {
         self.advance_continuous(cancel)
     }
 
-    /// 默认策略持续推进到结算或取消，沿用分步执行的调度与动作结算。
-    pub(crate) fn run_automatic(
-        mut self,
-        cancel: &mut impl FnMut() -> bool,
-    ) -> Result<BattleResult, String> {
+    fn run_automatic(mut self, cancel: &mut impl FnMut() -> bool) -> Result<BattleResult, String> {
         self.advance_inner(cancel, true)?;
         self.into_result()
     }
 
-    /// 同步适配器连续选招后恢复原调度，沿用连续运行的边界取消轮询。
-    /// 公开分步入口在调用本函数前另检查外部暂停期间的取消信号。
-    pub(super) fn advance_continuous(
+    fn advance_continuous(
         &mut self,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<BattleStep<'_>, String> {
@@ -209,17 +353,11 @@ impl<'input> BattleSession<'input> {
         }
     }
 
-    /// 提交当前决策的选择。非法、过期和重复提交在修改状态前返回错误。
-    ///
-    /// 普攻或战技执行一个完整动作。选招期间或插入窗口选择终结技时先排队，
-    /// 下一次推进在其实际入Turn时支付能量。`None`仅用于放弃插入机会。
-    /// 执行中的错误使会话进入失败状态，调用方应重新建立会话。
-    pub fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
+    fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
         self.submit_choice(decision_id, choice, None)
     }
 
-    /// List unambiguous living enemy IDs for a legal action that binds a primary target.
-    pub fn legal_primary_targets(
+    fn legal_primary_targets(
         &self,
         decision_id: u64,
         choice: &Operation,
@@ -242,10 +380,7 @@ impl<'input> BattleSession<'input> {
             .collect())
     }
 
-    /// Submit a legal operation with a primary enemy identified by its unit ID.
-    /// Validation leaves the current decision intact on error. An inserted
-    /// ultimate retains the selected instance until it reaches the queue head.
-    pub fn submit_targeted(
+    fn submit_targeted(
         &mut self,
         decision_id: u64,
         choice: Operation,
@@ -305,8 +440,7 @@ impl<'input> BattleSession<'input> {
         Ok(())
     }
 
-    /// 取出完成结果。尚在运行或等待决策时返回错误；失败返回原始原因。
-    pub fn into_result(self) -> Result<BattleResult, String> {
+    fn into_result(self) -> Result<BattleResult, String> {
         match self.phase {
             Phase::Finished(result) => Ok(*result),
             Phase::Failed(error) => Err(error),

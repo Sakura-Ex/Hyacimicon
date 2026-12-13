@@ -2,7 +2,7 @@
 use super::*;
 use rng::TargetDraw;
 
-impl State<'_> {
+impl<F: DamageFormula> State<'_, F> {
     pub(super) fn validate_reporter_photos(input: &Scenario) -> Result<(), String> {
         for (id, photo) in &input.mechanics.reporter_photos {
             let mut reporters = input.waves.iter().flatten().filter(|unit| unit.id == *id);
