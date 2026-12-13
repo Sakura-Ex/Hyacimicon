@@ -42,7 +42,7 @@ flowchart TD
 
     subgraph Determinism["确定性与精度保障"]
         FloatRoundtrip["浮点序列化往返精度 (float_roundtrip)"]
-        SeedIsolation["三流随机数隔离 (Target / Crit / Element)"]
+        SeedIsolation["按用途隔离随机流"]
         ReplayBit["固定种子的结果与事件顺序"]
     end
 
@@ -81,8 +81,8 @@ flowchart TD
 
 固定场景、种子与操作序列后，可按以下规则核对模拟结果：
 
-1. **三流随机数隔离 (Three Independent RNG Streams)**：
-   - 每场战斗基于单一输入种子，通过 `rand_chacha` 派生三条完全独立的伪随机数流：**目标选择流**、**暴击判定流**、**元素选择流**。
+1. **按用途隔离随机流**
+   - 每场从同一种子派生目标、暴击、效果概率和元素随机流。记者拍照、幸运一击和敌人入场延迟按配置启用各自的随机流，见[初始化代码](../../../core/battle/src/engine/state.rs)。
    - 各类抽样各自推进随机流。同一流上的抽样次数仍取决于实际执行路径。
 2. **64 位种子无损传输**：
    - 随机种子在 Rust 内部为 `u64`。
