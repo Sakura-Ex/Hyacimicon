@@ -1,7 +1,165 @@
 //! 货币战争面板与基础伤害、暴击、护盾和随机流的组合。
 use crate::common;
+use battle_core::modifiers::CurrencyWarsProperty as CW;
 use battle_core::{engine::simulate, model::*};
 use common::*;
+
+#[test]
+fn cycle_boundary_can_change_the_next_round_without_touching_the_clock() {
+    let mut s = duel(CurrencyWarsPanel {
+        reductions: vec![0.2],
+        ..Default::default()
+    });
+    s.max_av = 150.0;
+    s.mechanics.cycles = vec![75.0, 75.0];
+    s.max_actions = 2;
+    s.waves[0][0].stats.speed = 1.0;
+    let buff = war_buff(&mut s, "last_round", &[(CW::IndependentBonus, 0.5)]);
+    s.mechanics.triggers.push(Trigger {
+        owner: "hero".into(),
+        event: BattleEvent::CycleEnd,
+        uses: 1,
+        effects: vec![buff],
+        action: None,
+        subject: None,
+        expires_on: None,
+        duration: 0,
+    });
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, "enemy").hp, 750.0);
+    close(result.elapsed_av, 100.0);
+    close(state(&result, "hero").damage_reduction, 0.2);
+}
+
+#[test]
+fn two_negative_independent_factors_cannot_cancel_each_other() {
+    let mut s = duel(CurrencyWarsPanel::default());
+    let a = war_buff(&mut s, "a", &[(CW::IndependentBonus, -1.5)]);
+    let b = war_buff(&mut s, "b", &[(CW::IndependentBonus, -1.5)]);
+    s.allies[0].actions[0].effects = vec![a, b, damage(100.0, Target::AllEnemies)];
+    assert!(simulate(&s, 1)
+        .unwrap_err()
+        .contains("negative currency_wars independent multiplier"));
+}
+
+#[test]
+fn current_stacks_replace_cached_factors_and_removal_restores_the_opening_panel() {
+    let mut s = duel(CurrencyWarsPanel {
+        damage_bonus: 0.2,
+        basic_bonus: 0.1,
+        ..Default::default()
+    });
+    let buff = war_buff(
+        &mut s,
+        "stack",
+        &[(CW::DamageBonus, 0.1), (CW::BasicBonus, 0.1)],
+    );
+    let hit = damage(100.0, Target::AllEnemies);
+    s.allies[0].actions[0].effects = vec![
+        hit.clone(),
+        buff.clone(),
+        hit.clone(),
+        buff,
+        hit.clone(),
+        Effect::RemoveModifier {
+            id: "stack".into(),
+            target: Target::SelfUnit,
+            from_any_source: false,
+        },
+        hit,
+    ];
+    close(
+        state(&simulate(&s, 1).unwrap(), "enemy").hp,
+        1000.0 - 132.0 - 156.0 - 182.0 - 132.0,
+    );
+    s.mechanics.currency_wars.clear();
+    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 600.0);
+}
+
+#[test]
+fn independent_sources_multiply_and_only_active_row_gains_strength() {
+    let mut s = duel(CurrencyWarsPanel {
+        independent_multiplier: 1.5,
+        row: BattleRow::Back,
+        ..Default::default()
+    });
+    let a = war_buff(
+        &mut s,
+        "a",
+        &[
+            (CW::IndependentBonus, 0.1),
+            (CW::FrontStrengthBonus, 1.0),
+            (CW::BackStrengthBonus, 0.25),
+        ],
+    );
+    let b = war_buff(&mut s, "b", &[(CW::IndependentBonus, 0.5)]);
+    s.allies[0].actions[0].effects = vec![a.clone(), a, b, damage(100.0, Target::AllEnemies)];
+    close(
+        state(&simulate(&s, 1).unwrap(), "enemy").hp,
+        1000.0 - 100.0 * 1.5 * 1.2 * 1.5 * 1.5,
+    );
+}
+
+#[test]
+fn hit_listener_changes_the_next_hit_and_expiration_restores_lucky_rate() {
+    use battle_core::modifiers::{Lifetime, TickUnit};
+    let mut s = duel(CurrencyWarsPanel {
+        lucky_hit_rate: 0.0,
+        ..Default::default()
+    });
+    s.max_actions = 2;
+    s.waves[0][0].stats.speed = 1.0;
+    let buff = war_buff(
+        &mut s,
+        "luck",
+        &[(CW::LuckyHitRate, 1.0), (CW::LuckyHitDamage, 0.5)],
+    );
+    s.mechanics
+        .modifier_definitions
+        .get_mut("luck")
+        .unwrap()
+        .lifetime = Some(Lifetime {
+        event: BattleEvent::TurnEnd,
+        unit: TickUnit::Owner,
+        ticks: 1,
+    });
+    s.allies[0].stats.crit_rate = 0.0;
+    if let Effect::Damage { hits, can_crit, .. } = &mut s.allies[0].actions[0].effects[0] {
+        *hits = 2;
+        *can_crit = true;
+    }
+    s.mechanics.triggers.push(Trigger {
+        owner: "hero".into(),
+        event: BattleEvent::Hit,
+        uses: 1,
+        effects: vec![buff],
+        action: None,
+        subject: None,
+        expires_on: None,
+        duration: 0,
+    });
+    close(
+        state(&simulate(&s, 1).unwrap(), "enemy").hp,
+        1000.0 - 100.0 - 250.0 - 200.0,
+    );
+}
+
+#[test]
+fn traditional_summon_reads_owners_current_bonuses() {
+    let mut s = duel(CurrencyWarsPanel::default());
+    let buff = war_buff(&mut s, "buff", &[(CW::DamageBonus, 0.5)]);
+    s.allies[0].actions[0].effects = vec![buff];
+    s.max_actions = 2;
+    let mut strike = action("assist", vec![damage(100.0, Target::AllEnemies)]);
+    strike.kind = ActionKind::FollowUp;
+    s.mechanics.traditional_summons.push(TraditionalSummon {
+        id: "helper".into(),
+        owner: "hero".into(),
+        stats: unit("helper", 150.0).stats,
+        action: strike,
+    });
+    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 850.0);
+}
 
 fn duel(panel: CurrencyWarsPanel) -> Scenario {
     let mut hero = unit("hero", 200.0);

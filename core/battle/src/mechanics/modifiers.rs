@@ -19,6 +19,25 @@ pub enum Property {
     Vulnerability,
     /// Independently reduce incoming damage by this fraction per stack.
     DamageReduction,
+    /// 货币战争专属乘区，按当前层数贡献。
+    CurrencyWars(CurrencyWarsProperty),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+/// 每层增幅用小数表示，0.2 表示增加 20%。
+pub enum CurrencyWarsProperty {
+    FrontStrengthBonus,
+    BackStrengthBonus,
+    DamageBonus,
+    BasicBonus,
+    DotBonus,
+    BreakBonus,
+    LuckyHitRate,
+    LuckyHitDamage,
+    /// 同一状态内各层相加，不同状态独立相乘。
+    IndependentBonus,
 }
 
 #[derive(Clone, Debug)]
@@ -127,6 +146,14 @@ pub(crate) struct ModifierInstance<'a> {
     pub burn: Option<Box<ActiveBurn>>,
 }
 
+impl ModifierInstance<'_> {
+    fn has_currency_wars(&self) -> bool {
+        self.values
+            .iter()
+            .any(|(property, _)| matches!(property, Property::CurrencyWars(_)))
+    }
+}
+
 /// The snapshot and timer state of an applied Burn.
 pub(crate) struct ActiveBurn {
     /// Identity per owner that survives refresh but changes after removal.
@@ -154,6 +181,8 @@ pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。
     pub instances: Vec<ModifierInstance<'a>>,
     next_burn_serial: u64,
+    /// 只有专属增幅变化时才需要重新计算该角色的倍率。
+    pub(crate) currency_wars_revision: u64,
 }
 
 impl<'a> ModifierBook<'a> {
@@ -214,6 +243,9 @@ impl<'a> ModifierBook<'a> {
             values,
             burn,
         };
+        if instance.has_currency_wars() {
+            self.currency_wars_revision += 1;
+        }
         if let Some(i) = position {
             self.instances[i] = instance;
         } else {
@@ -255,6 +287,9 @@ impl<'a> ModifierBook<'a> {
                     None if m.definition.has_recipient_lifetime() => m.source_index == index,
                     None => m.state.source == name,
                 });
+            if matches && m.has_currency_wars() {
+                self.currency_wars_revision += 1;
+            }
             !matches
         });
         before - self.instances.len()
@@ -291,6 +326,9 @@ impl<'a> ModifierBook<'a> {
                         .expect("有限寿命在状态施加时初始化");
                     *left -= 1;
                     if *left == 0 {
+                        if m.has_currency_wars() {
+                            self.currency_wars_revision += 1;
+                        }
                         on_expire(&m.state.id);
                         return false;
                     }

@@ -37,7 +37,7 @@ pub struct BattleSession<'input> {
 
 enum Mode<'a> {
     Standard(SessionCore<'a, StandardDamage>),
-    CurrencyWars(SessionCore<'a, CurrencyWarsDamage>),
+    CurrencyWars(SessionCore<'a, CurrencyWarsDamage<'a>>),
 }
 
 // 只在会话入口选择具体实现，自动战斗在一次分派中完成整场。

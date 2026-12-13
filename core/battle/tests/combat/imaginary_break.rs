@@ -82,6 +82,28 @@ fn one_break_uses_full_toughness_after_partial_reduction() {
 }
 
 #[test]
+fn current_break_bonus_combines_with_the_opening_panel() {
+    let mut s = battle(vec![], 10.0);
+    s.mechanics.currency_wars.push(CurrencyWarsPanel {
+        break_bonus: 0.1,
+        ..Default::default()
+    });
+    let buff = common::war_buff(
+        &mut s,
+        "break",
+        &[(
+            battle_core::modifiers::CurrencyWarsProperty::BreakBonus,
+            0.2,
+        )],
+    );
+    s.allies[0].actions[0].effects = vec![buff, imaginary(10.0, 10.0, Target::EnemyLowestHp)];
+    close(
+        state(&simulate(&s, 1).unwrap(), "enemy").hp,
+        10_000.0 - REFERENCE_DAMAGE * 1.3,
+    );
+}
+
+#[test]
 fn imaginary_break_uses_the_active_defense_ratio() {
     let target = Target::EnemyLowestHp;
     let mut input = battle(

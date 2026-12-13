@@ -29,17 +29,22 @@ pub(in crate::engine) struct DamageResult {
 }
 
 pub(in crate::engine) trait DamageFormula {
-    fn calculate(&self, hit: &HitContext<'_>, rng: &mut HitRng<'_>)
-        -> Result<DamageResult, String>;
+    fn calculate(
+        &mut self,
+        hit: &HitContext<'_>,
+        rng: &mut HitRng<'_>,
+        source: &ModifierBook<'_>,
+    ) -> Result<DamageResult, String>;
 }
 
 pub(in crate::engine) struct StandardDamage;
 
 impl DamageFormula for StandardDamage {
     fn calculate(
-        &self,
+        &mut self,
         hit: &HitContext<'_>,
         rng: &mut HitRng<'_>,
+        _source: &ModifierBook<'_>,
     ) -> Result<DamageResult, String> {
         let critical = match hit.crit_rate {
             Some(rate) => rng.roll_critical(hit.actor, hit.action, hit.victim, rate)?,
@@ -71,7 +76,9 @@ impl<F: DamageFormula> State<'_, F> {
             #[cfg(feature = "diagnostics")]
             units: &self.units,
         };
-        let result = self.formula.calculate(&hit, &mut rng)?;
+        let result = self
+            .formula
+            .calculate(&hit, &mut rng, &self.units[hit.actor].modifiers)?;
         #[cfg(feature = "diagnostics")]
         if let Some(multiplier) = result.lucky_multiplier {
             trace!(

@@ -96,6 +96,22 @@ fn burn_case() -> Scenario {
 }
 
 #[test]
+fn active_dot_bonus_applies_after_burn_was_attached() {
+    let mut s = burn_case();
+    s.mechanics.currency_wars.push(CurrencyWarsPanel::default());
+    let buff = war_buff(
+        &mut s,
+        "dot",
+        &[(battle_core::modifiers::CurrencyWarsProperty::DotBonus, 0.5)],
+    );
+    s.mechanics.triggers[0].effects.push(buff);
+    close(
+        state(&battle_core::engine::simulate(&s, 1).unwrap(), "enemy").hp,
+        100_000.0 - 3.0 * 2880.0 * 1.5,
+    );
+}
+
+#[test]
 fn non_critical_burn_keeps_dot_bonus_without_lucky_hits() {
     let mut input = burn_case();
     input.mechanics.currency_wars.push(CurrencyWarsPanel {

@@ -1,7 +1,8 @@
-//! 开战时合并静态乘区，命中时只选取伤害类别和判定幸运一击。
+//! 开战时计算专属倍率，增幅变动后在下一次命中前重算来源角色。
 use crate::engine::*;
 
 struct Factors {
+    revision: u64,
     direct: f64,
     basic: f64,
     dot: f64,
@@ -12,6 +13,45 @@ struct Factors {
 }
 
 impl Factors {
+    fn refresh(&mut self, base: &CurrencyWarsPanel, book: &ModifierBook<'_>) -> Result<(), String> {
+        use crate::modifiers::CurrencyWarsProperty as CW;
+        // 减伤独立结算，保留开战时的乘积，避免复制减伤列表。
+        let mut panel = CurrencyWarsPanel {
+            reductions: Vec::new(),
+            ..*base
+        };
+        for instance in &book.instances {
+            for &(property, value) in &instance.values {
+                let Property::CurrencyWars(kind) = property else {
+                    continue;
+                };
+                let bonus = value * f64::from(instance.state.stacks);
+                match kind {
+                    CW::FrontStrengthBonus => panel.front.bonus += bonus,
+                    CW::BackStrengthBonus => panel.back.bonus += bonus,
+                    CW::DamageBonus => panel.damage_bonus += bonus,
+                    CW::BasicBonus => panel.basic_bonus += bonus,
+                    CW::DotBonus => panel.dot_bonus += bonus,
+                    CW::BreakBonus => panel.break_bonus += bonus,
+                    CW::LuckyHitRate => panel.lucky_hit_rate += bonus,
+                    CW::LuckyHitDamage => panel.lucky_hit_damage += bonus,
+                    CW::IndependentBonus => {
+                        if bonus < -1.0 {
+                            return Err("negative currency_wars independent multiplier".into());
+                        }
+                        panel.independent_multiplier *= 1.0 + bonus;
+                    }
+                }
+            }
+        }
+        *self = Self {
+            revision: book.currency_wars_revision,
+            retention: self.retention,
+            ..Self::new(&panel)?
+        };
+        Ok(())
+    }
+
     fn new(panel: &CurrencyWarsPanel) -> Result<Self, String> {
         let correction =
             1.0 + panel.base_correction + f64::from(panel.eidolons) * panel.correction_per_eidolon;
@@ -44,6 +84,7 @@ impl Factors {
             return Err("invalid currency_wars multiplier, lucky hit or reduction".into());
         }
         Ok(Self {
+            revision: 0,
             direct,
             basic,
             dot,
@@ -56,31 +97,36 @@ impl Factors {
 }
 
 /// 按我方初始槽位缓存专属乘区。传统召唤物的来源已归到主人。
-pub(in crate::engine) struct CurrencyWarsDamage {
+pub(in crate::engine) struct CurrencyWarsDamage<'a> {
+    panels: &'a [CurrencyWarsPanel],
     factors: Vec<Factors>,
 }
 
-impl CurrencyWarsDamage {
-    pub(in crate::engine) fn new(input: &Scenario) -> Result<Self, String> {
+impl<'a> CurrencyWarsDamage<'a> {
+    pub(in crate::engine) fn new(input: &'a Scenario) -> Result<Self, String> {
         let panels = &input.mechanics.currency_wars;
         if panels.len() != input.allies.len() {
             return Err("currency_wars must be empty or match allies".into());
         }
         let factors = panels.iter().map(Factors::new).collect::<Result<_, _>>()?;
-        Ok(Self { factors })
+        Ok(Self { factors, panels })
     }
 }
 
-impl DamageFormula for CurrencyWarsDamage {
+impl DamageFormula for CurrencyWarsDamage<'_> {
     fn calculate(
-        &self,
+        &mut self,
         hit: &HitContext<'_>,
         rng: &mut rng::HitRng<'_>,
+        modifiers: &ModifierBook<'_>,
     ) -> Result<DamageResult, String> {
         // 严格回放依次消费暴击和幸运判定，两条随机流相互独立。
-        let mut result = StandardDamage.calculate(hit, rng)?;
-        let source = self.factors.get(hit.actor);
-        if let Some(panel) = source {
+        let mut result = StandardDamage.calculate(hit, rng, modifiers)?;
+        let mut source = self.factors.get_mut(hit.actor);
+        if let Some(panel) = source.as_deref_mut() {
+            if panel.revision != modifiers.currency_wars_revision {
+                panel.refresh(&self.panels[hit.actor], modifiers)?;
+            }
             if hit.crit_rate.is_some()
                 && rng.roll_lucky_hit(hit.actor, hit.action, hit.victim, panel.lucky_rate)?
             {

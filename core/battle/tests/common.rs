@@ -1,6 +1,38 @@
 //! Artificial fixtures. Values are chosen for hand calculation, not game kits.
 use battle_core::model::*;
 
+pub fn war_buff(
+    s: &mut Scenario,
+    id: &str,
+    bonuses: &[(battle_core::modifiers::CurrencyWarsProperty, f64)],
+) -> Effect {
+    use battle_core::{
+        expression::Expression,
+        modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+    };
+    s.mechanics.modifier_definitions.insert(
+        id.into(),
+        ModifierDefinition {
+            stack_mode: StackMode::AddBySource,
+            max_stacks: 10,
+            lifetime: None,
+            burn_ratio: None,
+            properties: bonuses
+                .iter()
+                .map(|&(kind, value)| PropertyChange {
+                    property: Property::CurrencyWars(kind),
+                    value: Expression::Constant { value },
+                })
+                .collect(),
+        },
+    );
+    Effect::AddModifier {
+        id: id.into(),
+        target: Target::SelfUnit,
+        stacks: Expression::Constant { value: 1.0 },
+    }
+}
+
 /// 构造无需暴击、可手算的固定伤害效果。
 pub fn damage(amount: f64, target: Target) -> Effect {
     Effect::Damage {
