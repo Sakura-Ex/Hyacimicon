@@ -56,6 +56,16 @@ pub enum AxisScope {
     All,
 }
 
+/// 同一来源同一编号的护盾再次施加时如何合并。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum ShieldMode {
+    Stack,
+    Replace,
+    KeepStronger,
+}
+
 /// 主动耗血按受影响者自身的当前生命或生命上限计算，也可直接指定点数。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -278,6 +288,15 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 按施加者与编号独立计时和封顶，表达式给出加成前的盾量。
+    LayeredShield {
+        key: u32,
+        mode: ShieldMode,
+        amount: crate::expression::Expression,
+        max_total: f64,
+        duration_turns: u16,
+        target: Target,
+    },
     /// 增减目标能量并限制到合法资源范围。
     Energy {
         /// 按所属效果解释的数值或变化量。
@@ -379,6 +398,10 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    /// 当前护盾事件的来源内编号。
+    ShieldKey {
+        key: u32,
+    },
     /// 严格比较事件目标当前生命与生命上限的比例。
     EventHpBelow {
         fraction: f64,

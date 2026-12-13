@@ -882,25 +882,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 None,
             );
             if summon.is_none() {
-                if self.state.units[actor].shield_turns > 0 {
-                    self.state.units[actor].shield_turns -= 1;
-                    if self.state.units[actor].shield_turns == 0 {
-                        #[cfg(feature = "diagnostics")]
-                        let expired =
-                            self.state.units[actor].shield - self.state.units[actor].opening_shield;
-                        self.state.units[actor].shield = self.state.units[actor].opening_shield;
-                        trace!(
-                            self.state,
-                            "shield_expired",
-                            actor,
-                            Some(actor),
-                            None,
-                            Some(expired),
-                            None,
-                        );
-                    }
-                }
-
+                self.state.tick_shields(actor)?;
                 self.state.opening_turn = Some(actor);
             }
             self.state.dispatch_turn(BattleEvent::TurnStart, axis)?;

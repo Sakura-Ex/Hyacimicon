@@ -34,6 +34,10 @@ pub enum BattleEvent {
     Break,
     /// 实际扣血后由本人响应，此时生命可以暂时为零。
     HpLost,
+    /// 以下护盾事件以持盾者为主体，来源为施加者。
+    ShieldGained,
+    ShieldBroken,
+    ShieldExpired,
     /// 实际主动耗血后，事件主体为付出生命的单位。
     HpConsumed,
     /// 逐目标结算治疗，事件主体为治疗者，满血也分派。
@@ -62,6 +66,8 @@ pub enum EventValue {
     /// 经过所有倍率的扣盾前伤害，含溢出。
     Damage,
     ShieldAbsorbed,
+    /// 本层增加、击破时吸收或到期时移除的盾量。
+    ShieldAmount,
     /// 实际扣血，含伤害、耗血和开场直接扣血。
     HpLoss,
     /// 保底限制前的主动耗血量。

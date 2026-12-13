@@ -209,7 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
                 EventContext {
                     source: Some(source.into()),
                     target: Some(victim),
-                    change: HpChange::None,
+                    change: EventResult::None,
                 },
             );
             self.context_target = previous_target;
@@ -260,7 +260,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         hit: DamageResult,
     ) -> Result<(), String> {
-        let report = self.apply_damage(
+        let (report, broken) = self.apply_damage(
             HitKind::Attack(self.source_attack_type(actor)),
             actor,
             victim,
@@ -270,11 +270,11 @@ impl<F: DamageFormula> State<'_, F> {
         let context = EventContext {
             source: Some(actor),
             target: Some(victim),
-            change: HpChange::Damage(report),
+            change: EventResult::Damage(report),
         };
         let active_element = self.damage_element.take();
         let active_attack_type = self.damage_attack_type.take();
-        let result = self.settle_hp_loss(victim, context, action);
+        let result = self.settle_hp_loss(victim, context, action, &broken);
         self.damage_element = active_element;
         self.damage_attack_type = active_attack_type;
 
@@ -365,7 +365,7 @@ impl<F: DamageFormula> State<'_, F> {
         victim: usize,
         action: &str,
         hit: DamageResult,
-    ) -> Result<DamageReport, String> {
+    ) -> Result<(DamageReport, Vec<shield::Layer>), String> {
         let mut amount = hit.amount;
         if let Source::Unit(actor) = actor {
             // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
@@ -383,10 +383,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.record_independent_damage(actor, action, amount)?;
         }
         let target = &mut self.units[victim];
-        let absorbed = amount.min(target.shield);
-        target.shield -= absorbed;
-        // 优先消耗限时护盾，剩余总盾量限制仍可保留的开场盾。
-        target.opening_shield = target.opening_shield.min(target.shield);
+        let (absorbed, broken) = target.shields.absorb(amount);
         let hp_loss = (amount - absorbed).min(target.hp);
         target.hp -= hp_loss;
         let died = target.hp == 0.0;
@@ -430,14 +427,17 @@ impl<F: DamageFormula> State<'_, F> {
             )),
             HitKind::Break => None,
         };
-        Ok(DamageReport {
-            amount,
-            absorbed,
-            hp_loss,
-            lethal: died,
-            critical: hit.critical,
-            lucky: hit.lucky_multiplier.is_some(),
-            attack_type,
-        })
+        Ok((
+            DamageReport {
+                amount,
+                absorbed,
+                hp_loss,
+                lethal: died,
+                critical: hit.critical,
+                lucky: hit.lucky_multiplier.is_some(),
+                attack_type,
+            },
+            broken,
+        ))
     }
 }

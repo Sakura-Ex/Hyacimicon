@@ -12,12 +12,16 @@ pub(in crate::engine) struct DamageReport {
     pub attack_type: Option<(AttackType, Option<AttackType>)>,
 }
 
-/// 单次事件只有一种生命结算来源，防止把耗血当作伤害。
+/// 同一事件只携带本次结算对应的结果。
 #[derive(Clone, Copy, Default)]
-pub(in crate::engine) enum HpChange {
+pub(in crate::engine) enum EventResult {
     #[default]
     None,
     Damage(DamageReport),
+    Shield {
+        amount: f64,
+        key: Option<u32>,
+    },
     DirectLoss(f64),
     Consumption {
         requested: f64,
@@ -33,13 +37,13 @@ pub(in crate::engine) enum HpChange {
 pub(in crate::engine) struct EventContext {
     pub source: Option<Source>,
     pub target: Option<usize>,
-    pub change: HpChange,
+    pub change: EventResult,
 }
 
 impl EventContext {
     pub(in crate::engine) fn damage(&self) -> Option<DamageReport> {
         match self.change {
-            HpChange::Damage(d) => Some(d),
+            EventResult::Damage(d) => Some(d),
             _ => None,
         }
     }
@@ -47,16 +51,18 @@ impl EventContext {
     pub(in crate::engine) fn value(&self, field: EventValue) -> Result<f64, String> {
         use EventValue::*;
         match (field, self.change) {
-            (HpLoss, HpChange::DirectLoss(loss)) => Ok(loss),
-            (HpLoss | HpConsumed, HpChange::Consumption { actual, .. }) => Ok(actual),
-            (RequestedHpCost, HpChange::Consumption { requested, .. }) => Ok(requested),
-            (Healing, HpChange::Healing { raw, .. }) => Ok(raw),
-            (EffectiveHealing, HpChange::Healing { actual, .. }) => Ok(actual),
-            (Overhealing, HpChange::Healing { raw, actual }) => Ok(raw - actual),
-            (Damage, HpChange::Damage(d)) => Ok(d.amount),
-            (ShieldAbsorbed, HpChange::Damage(d)) => Ok(d.absorbed),
-            (HpLoss, HpChange::Damage(d)) => Ok(d.hp_loss),
-            (EffectiveDamage, HpChange::Damage(d)) => Ok(d.absorbed + d.hp_loss),
+            (ShieldAmount, EventResult::Shield { amount, .. }) => Ok(amount),
+            (ShieldAmount, _) => Err("event value requires shield".into()),
+            (HpLoss, EventResult::DirectLoss(loss)) => Ok(loss),
+            (HpLoss | HpConsumed, EventResult::Consumption { actual, .. }) => Ok(actual),
+            (RequestedHpCost, EventResult::Consumption { requested, .. }) => Ok(requested),
+            (Healing, EventResult::Healing { raw, .. }) => Ok(raw),
+            (EffectiveHealing, EventResult::Healing { actual, .. }) => Ok(actual),
+            (Overhealing, EventResult::Healing { raw, actual }) => Ok(raw - actual),
+            (Damage, EventResult::Damage(d)) => Ok(d.amount),
+            (ShieldAbsorbed, EventResult::Damage(d)) => Ok(d.absorbed),
+            (HpLoss, EventResult::Damage(d)) => Ok(d.hp_loss),
+            (EffectiveDamage, EventResult::Damage(d)) => Ok(d.absorbed + d.hp_loss),
             (Damage | ShieldAbsorbed | EffectiveDamage, _) => {
                 Err("event value requires damage context".into())
             }
@@ -72,7 +78,7 @@ impl EventContext {
         match flag {
             EventFlag::SourceIsSelf => self.source.and_then(Source::unit) == Some(actor),
             EventFlag::TargetIsSelf => self.target == Some(actor),
-            EventFlag::HpConsumption => matches!(self.change, HpChange::Consumption { .. }),
+            EventFlag::HpConsumption => matches!(self.change, EventResult::Consumption { .. }),
             EventFlag::Critical => self.damage().is_some_and(|d| d.critical),
             EventFlag::LuckyHit => self.damage().is_some_and(|d| d.lucky),
             EventFlag::Lethal => self.damage().is_some_and(|d| d.lethal),

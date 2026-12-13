@@ -1,7 +1,7 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
 mod context;
 mod health;
-pub(super) use context::{DamageReport, EventContext, EventLimits, HpChange};
+pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
 mod values;
 pub(super) use events::Source;
@@ -620,24 +620,40 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base shield")?;
-                let raw = math::shield(base, self.units[actor].spec.stats.shield_bonus)?;
-                for recipient in self.targets(actor, action, target)? {
-                    let before = self.units[recipient].shield;
-                    // A lower cap never removes a pre-existing stronger shield.
-                    let actual = raw.min((max_total - before).max(0.0));
-                    self.units[recipient].shield += actual;
-                    self.units[recipient].shield_turns =
-                        self.units[recipient].shield_turns.max(duration_turns);
-                    trace!(
-                        self,
-                        "shield",
-                        actor,
-                        Some(recipient),
-                        Some(action),
-                        Some(actual),
-                        None,
-                    );
-                }
+                self.grant_shield(
+                    action,
+                    target,
+                    shield::Layer {
+                        source: Some(actor),
+                        key: None,
+                        amount: base,
+                        turns: duration_turns,
+                    },
+                    max_total,
+                    ShieldMode::Stack,
+                )?;
+            }
+            Effect::LayeredShield {
+                key,
+                mode,
+                ref amount,
+                max_total,
+                duration_turns,
+                target,
+            } => {
+                let amount = self.evaluate(actor, amount)?;
+                self.grant_shield(
+                    action,
+                    target,
+                    shield::Layer {
+                        source: Some(actor),
+                        key: Some(key),
+                        amount,
+                        turns: duration_turns,
+                    },
+                    max_total,
+                    mode,
+                )?;
             }
             Effect::Energy { amount, target } => {
                 for recipient in self.targets(actor, action, target)? {
@@ -896,7 +912,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let mut context = EventContext {
                 source: Some(actor.into()),
                 target: Some(recipient),
-                change: HpChange::None,
+                change: EventResult::None,
             };
             self.dispatch_event(
                 BattleEvent::Break,
@@ -910,15 +926,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.units[recipient].alive()
                     && self.units[recipient].revivals_left == revivals_left
             }) {
-                let report = self.apply_damage(
+                let (report, broken) = self.apply_damage(
                     HitKind::Break,
                     actor.into(),
                     recipient,
                     action,
                     DamageResult::plain(amount),
                 )?;
-                context.change = HpChange::Damage(report);
-                self.settle_hp_loss(recipient, context, action)?;
+                context.change = EventResult::Damage(report);
+                self.settle_hp_loss(recipient, context, action, &broken)?;
             }
         }
         Ok(())

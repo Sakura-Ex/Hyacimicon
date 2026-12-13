@@ -1,5 +1,6 @@
 //! 合成用例验证监听器读到的事件参数与次数限制。
 mod health;
+mod shields;
 use crate::common::*;
 use battle_core::{engine::simulate, expression::Expression, model::*};
 

@@ -57,6 +57,9 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             Condition::ActionKind { kind } => self.current_action_kind == Some(*kind),
+            Condition::ShieldKey { key } => {
+                matches!(self.event.change, EventResult::Shield {key: Some(k),..} if k==*key)
+            }
             Condition::EventHpBelow { fraction } => {
                 if !(0.0..=1.0).contains(fraction) {
                     return Err("event HP threshold must be in [0, 1]".into());

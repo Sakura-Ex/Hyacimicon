@@ -25,12 +25,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) ally: bool,
     /// 当前生命值。
     pub(super) hp: f64,
-    /// 当前护盾容量。
-    pub(super) shield: f64,
-    /// 总盾量中不随普通回合过期的部分。
-    pub(super) opening_shield: f64,
-    /// 护盾剩余普通回合计数。
-    pub(super) shield_turns: u16,
+    pub(super) shields: shield::ShieldBook,
     /// 当前能量。
     pub(super) energy: f64,
     /// 单位当前韧性或按单位关联的初始韧性。
@@ -91,9 +86,7 @@ impl<'a> CombatUnit<'a> {
             toughness_broken: spec.stats.toughness_broken,
             ally,
             hp,
-            shield: 0.0,
-            opening_shield: 0.0,
-            shield_turns: 0,
+            shields: Default::default(),
             energy,
             toughness: mechanics.toughness.get(spec.id).copied().unwrap_or(0.0),
             dynamic_values: mechanics
@@ -123,7 +116,7 @@ impl<'a> CombatUnit<'a> {
             id: self.spec.id.to_owned(),
             ally: self.ally,
             hp: self.hp,
-            shield: self.shield,
+            shield: self.shields.total(),
             energy: self.energy,
             damage_reduction: 1.0
                 - (1.0 - self.spec.stats.damage_reduction)
@@ -661,8 +654,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 unit.spec.stats.max_hp * (f64::from(percent) / 100.0),
                 "opening shield",
             )?;
-            unit.opening_shield = shield;
-            unit.shield = shield;
+            unit.shields.opening = shield;
             trace!(
                 self,
                 "opening_shield",
@@ -696,10 +688,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
             let context = EventContext {
                 target: Some(index),
-                change: HpChange::DirectLoss(amount),
+                change: EventResult::DirectLoss(amount),
                 ..Default::default()
             };
-            self.settle_hp_loss(index, context, "opening_hp_loss")?;
+            self.settle_hp_loss(index, context, "opening_hp_loss", &[])?;
         }
         Ok(())
     }

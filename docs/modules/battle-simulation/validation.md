@@ -56,6 +56,7 @@ flowchart TD
 | `tests/timeline/enemy_spawn_delay.rs` | Covers assembly, delay before wave effects, strict birth-order replay for waves and queue refill, revival, and independent seeded streams. |
 | `tests/session/runtime_control.rs`、`tests/effects/dynamic_scopes.rs` | 核对条件分支、循环次数上限、动作内目标绑定和调用帧变量隔离。 |
 | `tests/currency_wars/speed.rs` | 皮靴与螺旋桨前后台联动、同动作跨档与退档、跨来源移除、保留行动距离、到期、快照与实时转化、插入动作及召唤物隔离。 |
+| `tests/effects/event_context/shields.rs` | 同编号跨来源计时、单层上限和覆盖策略、破盾顺序、开场盾、到期与破盾事件。 |
 | `tests/effects/event_context/health.rs` | 按目标当前生命和上限耗血、保底与归零、护盾和减伤、按实付量治疗、满血与部分溢出、嵌套事件、与受击共享限次、非法负值。 |
 | `tests/effects/event_context.rs` | 暴击与幸运一击、过量伤害与盾、群攻嵌套命中、复活与击杀归属、多段受击、动作和自然回合限次、缺失伤害上下文。另测低血量阈值、归零回满、队友保命、复活罚时、嵌套扣血、全额吸收和开场扣血。 |
 | `tests/effects/attributes.rs` | 同源击破特攻分别计入增伤和治疗、基本区与额外区、跨单位实时与快照、叠层、移除、到期和循环依赖。 |

@@ -52,9 +52,9 @@ impl<F: DamageFormula> State<'_, F> {
             let context = EventContext {
                 source: Some(actor.into()),
                 target: Some(recipient),
-                change: HpChange::Consumption { requested, actual },
+                change: EventResult::Consumption { requested, actual },
             };
-            self.settle_hp_loss(recipient, context, action)?;
+            self.settle_hp_loss(recipient, context, action, &[])?;
         }
         Ok(())
     }
@@ -88,7 +88,7 @@ impl<F: DamageFormula> State<'_, F> {
             let context = EventContext {
                 source: Some(actor.into()),
                 target: Some(recipient),
-                change: HpChange::Healing { raw, actual },
+                change: EventResult::Healing { raw, actual },
             };
             self.dispatch_event(
                 BattleEvent::Heal,

@@ -28,12 +28,13 @@ mod operations;
 mod result;
 mod rng;
 mod session;
+mod shield;
 mod state;
 mod timeline;
 
 use combat::{DamageFormula, DamageResult, HitContext, HitKind, StandardDamage};
 use currency_wars::{starskiff, CurrencyWarsDamage};
-use effects::{finite, DamageReport, EventContext, EventLimits, HpChange, Source};
+use effects::{finite, DamageReport, EventContext, EventLimits, EventResult, Source};
 #[cfg(feature = "diagnostics")]
 pub(crate) use recorded_rng::RecordedDraw;
 #[cfg(feature = "diagnostics")]

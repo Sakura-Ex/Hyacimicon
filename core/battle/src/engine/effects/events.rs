@@ -40,7 +40,7 @@ impl<F: DamageFormula> State<'_, F> {
             EventContext {
                 source: Some(source),
                 target: self.bound_target,
-                change: HpChange::None,
+                change: EventResult::None,
             },
         )
     }
@@ -134,7 +134,7 @@ impl<F: DamageFormula> State<'_, F> {
             EventContext {
                 source,
                 target,
-                change: HpChange::None,
+                change: EventResult::None,
             },
         )
     }
@@ -166,7 +166,7 @@ impl<F: DamageFormula> State<'_, F> {
             EventContext {
                 source: Some(attacker),
                 target: Some(recipient),
-                change: HpChange::None,
+                change: EventResult::None,
             },
         )
     }
@@ -472,6 +472,7 @@ impl<F: DamageFormula> State<'_, F> {
         target: usize,
         context: EventContext,
         action: &str,
+        broken: &[shield::Layer],
     ) -> Result<(), String> {
         let loss = context.value(EventValue::HpLoss)?;
         let zero = loss > 0.0 && self.units[target].hp == 0.0;
@@ -492,7 +493,7 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
         }
-        if matches!(context.change, HpChange::Consumption { .. }) && loss > 0.0 {
+        if matches!(context.change, EventResult::Consumption { .. }) && loss > 0.0 {
             self.dispatch_event(
                 BattleEvent::HpConsumed,
                 Some(target.into()),
@@ -512,6 +513,9 @@ impl<F: DamageFormula> State<'_, F> {
                 None,
                 context,
             )?;
+        }
+        for &layer in broken {
+            self.shield_event(BattleEvent::ShieldBroken, target, layer, Some(action))?;
         }
         if zero && self.units[target].pending_zero {
             self.dispatch_event(
@@ -551,9 +555,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             context,
         )?;
-        self.units[target].shield = 0.0;
-        self.units[target].opening_shield = 0.0;
-        self.units[target].shield_turns = 0;
+        self.units[target].shields = Default::default();
         if self.units[target].revivals_left > 0 {
             let r = self.units[target]
                 .spec
