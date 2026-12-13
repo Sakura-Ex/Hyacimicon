@@ -116,6 +116,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    /// 损血归零到判定无法战斗之间，本人仍可记录本次损失和状态。
+    fn state_targets(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: Target,
+    ) -> Result<Vec<usize>, String> {
+        if target == Target::SelfUnit
+            && self.units[actor].pending_zero
+            && self.event.target == Some(actor)
+        {
+            return Ok(vec![actor]);
+        }
+        self.targets(actor, action, target)
+    }
+
     /// 按效果分支修改资源、属性、变量或排队请求。
     pub(super) fn apply_effect_inner(
         &mut self,
@@ -403,7 +419,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         return Err("Burn requires a positive stack cap".into());
                     }
                 }
-                for recipient in self.targets(actor, action, target)? {
+                for recipient in self.state_targets(actor, action, target)? {
                     let mut contributions = values.clone();
                     if tracks_speed {
                         if self.event_depth > 0 && self.self_summon(target).is_some() {
@@ -553,7 +569,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref value,
                 target,
             } => {
-                for recipient in self.targets(actor, action, target)? {
+                for recipient in self.state_targets(actor, action, target)? {
                     let amount = self.evaluate(recipient, value)?;
                     self.units[recipient]
                         .dynamic_values

@@ -21,6 +21,8 @@ pub enum Expression {
         #[cfg_attr(feature = "diagnostics", serde(default))]
         read: Read,
     },
+    /// 入场生命上限，独立于战斗中的上限修正。
+    InitialMaxHp,
     MaxHp,
     RecoverableHpCap,
     AccumulatedHpLoss,
@@ -95,6 +97,7 @@ pub enum Expression {
 
 #[derive(Clone, Copy)]
 pub(crate) struct HealthValues {
+    pub initial_max_hp: f64,
     pub max_hp: f64,
     pub recoverable_hp_cap: f64,
     pub accumulated_hp_loss: f64,
@@ -139,6 +142,7 @@ impl Expression {
         let value = match self {
             Self::Constant { value } => *value,
             Self::Attribute { stat, read } => attribute(*stat, *read)?,
+            Self::InitialMaxHp => hp()?.initial_max_hp,
             Self::MaxHp => hp()?.max_hp,
             Self::RecoverableHpCap => hp()?.recoverable_hp_cap,
             Self::AccumulatedHpLoss => hp()?.accumulated_hp_loss,

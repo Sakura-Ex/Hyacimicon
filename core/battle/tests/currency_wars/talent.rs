@@ -18,6 +18,15 @@ fn rejects_invalid_instructions_references_and_contexts_at_compile_time() {
         ("var a 1\nvar a 2", "duplicate variable"),
         ("support_cost 0.5 0.2 0 0 0.1", "invalid support cost"),
         ("on bogus", "unknown event"),
+        ("replace wound max_hp_flat -@missing", "unknown variable"),
+        (
+            "var n 0\non hp_lost\naccumulate_hp_loss n 0.2 1\nend",
+            "loss cap",
+        ),
+        (
+            "var n 0\non turn_start\naccumulate_hp_loss n 0.2 0.6\nend",
+            "invalid instruction",
+        ),
     ] {
         let source = format!("talent 1 test front 4.7\n{body}");
         let error = TalentTemplate::compile(&source, 1).unwrap_err();
@@ -87,6 +96,45 @@ fn rejects_conflicts_before_mutating_the_scene() {
     assert!(s.mechanics.dynamic_values.is_empty());
     assert!(s.mechanics.support_costs.is_empty());
     assert_eq!(s.allies[0].actions.len(), 2);
+}
+
+#[test]
+fn team_wound_is_local_to_each_owner_and_installation_is_atomic() {
+    let mut s = scenario(
+        vec![unit("a", 100.0), unit("b", 90.0)],
+        vec![vec![unit("enemy", 1.0)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action(
+        "pay",
+        vec![Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 0.5 },
+            minimum_hp: 0.0,
+            target: Target::SelfUnit,
+        }],
+    )];
+    let mut conflict = s.clone();
+    TalentTemplate::compile(include_str!("../../rules/permanent-wound.talent"), 1)
+        .unwrap()
+        .install(&mut conflict, "b")
+        .unwrap();
+    assert!(conflict.add_permanent_wound().is_err());
+    assert_eq!(conflict.mechanics.triggers.len(), 1);
+    assert!(!conflict.mechanics.dynamic_values.contains_key("a"));
+    s.add_permanent_wound().unwrap();
+    assert!(s.add_permanent_wound().is_err());
+    for _ in 0..2 {
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, "a").max_hp, 900.0);
+        close(state(&result, "b").max_hp, 1000.0);
+        close(
+            state(&result, "b").dynamic_values["permanent_wound.reduction"],
+            0.0,
+        );
+        assert!(!state(&result, "enemy")
+            .dynamic_values
+            .contains_key("permanent_wound.reduction"));
+    }
 }
 
 #[test]

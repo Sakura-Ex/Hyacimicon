@@ -83,6 +83,7 @@ impl<'a> CombatUnit<'a> {
     ) -> Self {
         Self {
             health: crate::expression::HealthValues {
+                initial_max_hp: spec.stats.max_hp,
                 max_hp: spec.stats.max_hp,
                 recoverable_hp_cap: spec.stats.max_hp,
                 accumulated_hp_loss: 0.0,
@@ -109,7 +110,7 @@ impl<'a> CombatUnit<'a> {
     }
     /// 上限变化只截断超出部分，不产生耗血、治疗或死亡事件。
     pub(super) fn refresh_hp_limits(&mut self) -> Result<(), String> {
-        let initial = self.spec.stats.max_hp;
+        let initial = self.health.initial_max_hp;
         let ratio = self.modifiers.delta(Property::MaxHpRatio)?;
         let flat = self.modifiers.delta(Property::MaxHpFlat)?;
         let reduction = self.modifiers.delta(Property::RecoverableHpReduction)?;

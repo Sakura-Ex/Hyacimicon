@@ -172,6 +172,74 @@ fn blade_recalculates_support_and_incoming_damage_at_a_new_hp_step() {
 }
 
 #[test]
+fn permanent_wound_uses_only_damage_that_passes_the_shield() {
+    let mut s = setup();
+    s.max_actions = 2;
+    s.add_permanent_wound().unwrap();
+    s.allies[0].actions = vec![action(
+        "shield",
+        vec![Effect::Shield {
+            scale: Scale::Attack,
+            ratio: 0.0,
+            flat: 60.0,
+            max_total: 60.0,
+            duration_turns: 2,
+            target: Target::SelfUnit,
+        }],
+    )];
+    let enemy = &mut s.waves[0][0];
+    enemy.stats.speed = 80.0;
+    enemy.actions = vec![action(
+        "hit",
+        vec![Effect::Damage {
+            scale: Scale::Attack,
+            ratio: 0.0,
+            flat: 100.0,
+            hits: 1,
+            can_crit: false,
+            target: Target::AllEnemies,
+        }],
+    )];
+    let result = simulate(&s, 42).unwrap();
+    let hero = state(&result, "hero");
+    close(hero.hp, 60.0);
+    close(hero.accumulated_hp_loss, 40.0);
+    close(hero.max_hp, 992.0);
+}
+
+#[test]
+fn permanent_wound_counts_actual_loss_independently_of_reset_and_reaches_recorded_cap() {
+    let mut s = setup();
+    s.allies[0].stats.max_hp = 25299.0;
+    s.allies[0].initial_hp = 25299.0;
+    s.add_permanent_wound().unwrap();
+    let lock = apply(&mut s, "lock", Property::RecoverableHpReduction, num(0.3));
+    let mut effects = vec![
+        pay(0.5),
+        fill(),
+        save("first", E::MaxHp),
+        Effect::ResetHpLoss {
+            target: Target::SelfUnit,
+        },
+        pay(0.5),
+        fill(),
+        save("second", E::MaxHp),
+    ];
+    for _ in 0..14 {
+        effects.extend([pay(0.5), fill()]);
+    }
+    effects.extend([lock, fill()]);
+    s.allies[0].actions = vec![action("lose", effects)];
+    let result = simulate(&s, 42).unwrap();
+    let b = state(&result, "hero");
+    close(b.dynamic_values["first"], 25299.0 * 0.9);
+    close(b.dynamic_values["second"], 25299.0 * 0.81);
+    close(b.max_hp, 10119.6);
+    close(b.hp, 2529.9);
+    close(b.recoverable_hp_cap, 2529.9);
+}
+
+#[test]
 fn recorded_limits_leave_ten_percent_recoverable_and_scale_hits_from_forty_percent() {
     let mut s = setup();
     s.allies[0].stats.max_hp = 25299.0;

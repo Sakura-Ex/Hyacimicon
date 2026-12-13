@@ -42,6 +42,23 @@ fn with_hp(effects: Vec<Effect>, stars: u8, hp: f64) -> Scenario {
 }
 
 #[test]
+fn lethal_loss_counts_with_either_wound_and_recovery_listener_order() {
+    for wound_first in [true, false] {
+        let mut s = scene(vec![cost(1.0)], 1);
+        s.add_permanent_wound().unwrap();
+        if wound_first {
+            s.mechanics.triggers.rotate_right(1);
+        }
+        let r = simulate(&s, 42).unwrap();
+        let blade = state(&r, "blade");
+        close(blade.max_hp, 800.0);
+        close(blade.hp, 800.0);
+        close(blade.accumulated_hp_loss, 1000.0);
+        close(blade.dynamic_values["blade.charge"], 1.0);
+    }
+}
+
+#[test]
 fn threshold_is_strict_and_zero_recovers_before_incapacitation() {
     let mut s = scene(vec![cost(0.99)], 1);
     let r = simulate(&s, 42).unwrap();

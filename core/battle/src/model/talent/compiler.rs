@@ -91,17 +91,16 @@ impl<'a> Parser<'a> {
 
     fn parse(&mut self) -> Result<TalentTemplate, String> {
         let head = self.next().ok_or("empty file")?;
-        let ["talent", "1", id, row, version] = head.as_slice() else {
-            return Err("expected talent 1 NAME ROW VERSION".into());
+        let (id, row, version) = match head.as_slice() {
+            ["talent", "1", id, "front", version] => (*id, Some(BattleRow::Front), *version),
+            ["talent", "1", id, "back", version] => (*id, Some(BattleRow::Back), *version),
+            ["affix", "1", id, version] => (*id, None, *version),
+            _ => return Err("expected talent 1 NAME ROW VERSION or affix 1 NAME VERSION".into()),
         };
         let mut t = TalentTemplate {
             name: name(id)?.into(),
-            version: (*version).into(),
-            row: match *row {
-                "front" => BattleRow::Front,
-                "back" => BattleRow::Back,
-                _ => return Err("unknown row".into()),
-            },
+            version: version.into(),
+            row,
             variables: BTreeMap::new(),
             modifiers: BTreeMap::new(),
             support: None,
@@ -125,16 +124,35 @@ impl<'a> Parser<'a> {
                         return Err(format!("duplicate variable {key}"));
                     }
                 }
-                ["buff", key, "damage_bonus", value] => {
+                ["buff", key, "damage_bonus", value] | ["replace", key, "max_hp_flat", value] => {
+                    let (property, value, stack_mode, max_stacks) = if line[0] == "replace" {
+                        let var = value.strip_prefix("-@").ok_or("expected -@variable")?;
+                        let key = format!("{id}.{var}");
+                        if !t.variables.contains_key(&key) {
+                            return Err(format!("unknown variable {var}"));
+                        }
+                        (
+                            Property::MaxHpFlat,
+                            Expr::Negate {
+                                value: Box::new(Expr::Variable { key }),
+                            },
+                            StackMode::ReplaceBySource,
+                            1,
+                        )
+                    } else {
+                        (
+                            Property::DamageBonus,
+                            constant(self.value(value)?),
+                            StackMode::AddBySource,
+                            u32::MAX,
+                        )
+                    };
                     let def = ModifierDefinition {
-                        stack_mode: StackMode::AddBySource,
-                        max_stacks: u32::MAX,
+                        stack_mode,
+                        max_stacks,
                         lifetime: None,
                         burn_ratio: None,
-                        properties: vec![PropertyChange {
-                            property: Property::DamageBonus,
-                            value: constant(self.value(value)?),
-                        }],
+                        properties: vec![PropertyChange { property, value }],
                     };
                     if t.modifiers.insert(name(key)?.into(), def).is_some() {
                         return Err(format!("duplicate buff {key}"));
@@ -247,6 +265,35 @@ impl<'a> Parser<'a> {
                     target: Target::SelfUnit,
                     stacks: constant(1.0),
                 },
+                ["accumulate_hp_loss", key, rate, limit] if hp_event => {
+                    let key = variable(key)?;
+                    let limit = self.fraction(limit)?;
+                    if limit >= 1.0 {
+                        return Err("loss cap must be below 1".into());
+                    }
+                    let increment = Expr::Multiply {
+                        left: Box::new(Expr::Event {
+                            field: EventValue::HpLoss,
+                        }),
+                        right: Box::new(constant(self.fraction(rate)?)),
+                    };
+                    let total = Expr::Add {
+                        left: Box::new(Expr::Variable { key: key.clone() }),
+                        right: Box::new(increment),
+                    };
+                    let cap = Expr::Multiply {
+                        left: Box::new(Expr::InitialMaxHp),
+                        right: Box::new(constant(limit)),
+                    };
+                    Effect::SetDynamicValue {
+                        key,
+                        value: Expr::Minimum {
+                            left: Box::new(total),
+                            right: Box::new(cap),
+                        },
+                        target: Target::SelfUnit,
+                    }
+                }
                 ["set" | "add", key, value] => {
                     let key = variable(key)?;
                     let mut value = constant(self.value(value)?);

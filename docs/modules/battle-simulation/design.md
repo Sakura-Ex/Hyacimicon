@@ -219,7 +219,9 @@ flowchart LR
 
 伤害扣血、主动耗血、开场扣血在派发 `HpLost` 前累计。护盾吸收、过量伤害和保底免付部分排除。恢复与复活保留累计值。技能可以用 `Minimum(AccumulatedHpLoss, MaxHp × 比例)` 限制本次读取值，结算完用 `ResetHpLoss` 清空指定目标的记录。不同实例独立记录。
 
-依据为货币战争 4.7 图鉴 `character_details.json` 中刃「大辟万死」和 `affixes-036`。[录像 00:13](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=13) 面板显示 25299，[00:42](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=42) 显示永久创伤降低 60%、噬命降低可回复上限 30%。[合成测试](../../../core/battle/tests/effects/attributes/health.rs) 直接施加这两个比例，得到当前上限 10119.6 和可回复上限 2529.9，后者与血条显示 2529 相符。比例基数、最低保留值、上限变化时的血量调整、复活限制和累计清零时机待实测。具体词缀的自动叠加与终结技动作由后续组装配置。
+依据为货币战争 4.7 图鉴 `character_details.json` 中刃「大辟万死」和 `affixes-036`。[录像 00:13](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=13) 面板显示 25299，[00:42](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=42) 显示永久创伤降低 60%、噬命降低可回复上限 30%。[合成测试](../../../core/battle/tests/effects/attributes/health.rs) 直接施加这两个比例，得到当前上限 10119.6 和可回复上限 2529.9，后者与血条显示 2529 相符。比例基数、最低保留值、上限变化时的血量调整、复活限制和累计清零时机待实测。[永久创伤](../../../core/battle/rules/permanent-wound.talent)已支持通过 `Scenario::add_permanent_wound()` 给全队安装。每次 `HpLost` 累加实际损失的 20%，最多累加到入场上限的 60%。护盾吸收和上限截断的部分不计入。逐次损血达到封顶后，合成测试再施加 30% 的可回复上限削减，复现上述两个上限。噬命的自动施加和刃的终结技仍待配置。
+
+生命暂时归零时，事件目标本人可通过 `SetDynamicValue` 和 `AddModifier` 对自身记录变量和状态。刃单次损失全部生命时，两种监听顺序均能记录创伤并恢复至降低后的上限。实际游戏的监听顺序待复测。
 
 ### 生命归零与无法战斗
 

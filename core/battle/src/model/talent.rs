@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 pub struct TalentTemplate {
     name: String,
     version: String,
-    row: BattleRow,
+    row: Option<BattleRow>,
     variables: BTreeMap<String, f64>,
     modifiers: BTreeMap<String, ModifierDefinition>,
     support: Option<SupportCost>,
@@ -34,14 +34,39 @@ impl TalentTemplate {
             .iter()
             .position(|u| u.id == owner)
             .ok_or_else(|| format!("missing talent owner {owner:?}"))?;
-        let unit = &mut scene.allies[index];
-        let m = &mut scene.mechanics;
+        self.validate_owner(scene, index)?;
+        self.bind(scene, index);
+        Ok(())
+    }
+
+    /// 全队词缀先检查全部队员，避免部分安装。
+    pub fn install_team(&self, scene: &mut Scenario) -> Result<(), String> {
+        if self.row.is_some() || scene.allies.is_empty() {
+            return Err("team installation requires an affix and at least one ally".into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for (index, unit) in scene.allies.iter().enumerate() {
+            if !ids.insert(&unit.id) {
+                return Err(format!("duplicate ally {:?}", unit.id));
+            }
+            self.validate_owner(scene, index)?;
+        }
+        for index in 0..scene.allies.len() {
+            self.bind(scene, index);
+        }
+        Ok(())
+    }
+
+    fn validate_owner(&self, scene: &Scenario, index: usize) -> Result<(), String> {
+        let unit = &scene.allies[index];
+        let owner = unit.id.as_str();
+        let m = &scene.mechanics;
         let prefix = format!("cw/{}/{owner}/", self.name);
         let row = m
             .currency_wars
             .get(index)
             .map_or(BattleRow::Front, |p| p.row);
-        if row != self.row
+        if self.row.is_some_and(|required| required != row)
             || (self.support.is_some() && m.support_costs.contains_key(owner))
             || self.modifiers.keys().any(|key| {
                 m.modifier_definitions
@@ -61,6 +86,14 @@ impl TalentTemplate {
             ));
         }
 
+        Ok(())
+    }
+
+    fn bind(&self, scene: &mut Scenario, index: usize) {
+        let unit = &mut scene.allies[index];
+        let owner = unit.id.as_str();
+        let m = &mut scene.mechanics;
+        let prefix = format!("cw/{}/{owner}/", self.name);
         if let Some(cost) = self.support {
             m.support_costs.insert(owner.into(), cost);
         }
@@ -92,7 +125,6 @@ impl TalentTemplate {
                 effects,
             });
         }
-        Ok(())
     }
 }
 
