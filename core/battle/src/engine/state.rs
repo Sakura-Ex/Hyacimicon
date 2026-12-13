@@ -166,14 +166,62 @@ impl<'a> CombatUnit<'a> {
     pub(super) fn alive(&self) -> bool {
         self.hp > 0.0
     }
-    /// 导出当前单位快照；观测和最终结果共用相同字段。
+
+    // 复用上一轮的键和字符串，数值、层数和剩余时间始终按当前实例重写。
+    fn refresh_snapshot_lists(&self, previous: &mut UnitResult) {
+        let values = &mut previous.dynamic_values;
+        if !values.is_empty() || !self.dynamic_values.is_empty() {
+            if values.len() == self.dynamic_values.len()
+                && values.keys().eq(self.dynamic_values.keys())
+            {
+                for (old, current) in values.values_mut().zip(self.dynamic_values.values()) {
+                    *old = *current;
+                }
+            } else {
+                values.clone_from(&self.dynamic_values);
+            }
+        }
+        let active = &self.modifiers.instances;
+        let states = &mut previous.modifiers;
+        states.truncate(active.len());
+        for (old, current) in states.iter_mut().zip(active) {
+            let crate::modifiers::ModifierState {
+                id,
+                source,
+                stacks,
+                remaining_ticks,
+            } = &current.state;
+            old.id.clone_from(id);
+            old.source.clone_from(source);
+            old.stacks = *stacks;
+            old.remaining_ticks = *remaining_ticks;
+        }
+        states.extend(active[states.len()..].iter().map(|m| m.state.clone()));
+    }
+
+    /// 导出当前单位快照，观测和最终结果共用相同字段。
     fn snapshot(
         &self,
-        id: String,
+        previous: Option<&mut UnitResult>,
         weaknesses: Option<crate::weakness::WeaknessState>,
         axis: &Axis<'_>,
         mode_retention: f64,
     ) -> UnitResult {
+        let (id, dynamic_values, modifiers) = if let Some(old) = previous {
+            debug_assert_eq!(old.id, self.spec.id);
+            self.refresh_snapshot_lists(old);
+            (
+                std::mem::take(&mut old.id),
+                std::mem::take(&mut old.dynamic_values),
+                std::mem::take(&mut old.modifiers),
+            )
+        } else {
+            (
+                self.spec.id.to_owned(),
+                self.dynamic_values.clone(),
+                self.modifiers.states(),
+            )
+        };
         UnitResult {
             weaknesses,
             id,
@@ -193,8 +241,8 @@ impl<'a> CombatUnit<'a> {
             remaining_distance: axis.remaining,
             speed: axis.speed,
             toughness: self.toughness,
-            dynamic_values: self.dynamic_values.clone(),
-            modifiers: self.modifiers.states(),
+            dynamic_values,
+            modifiers,
         }
     }
 }
@@ -1098,17 +1146,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .retain(|p| p.actor != owner || p.summon.is_none());
     }
 
-    fn unit_snapshot(&self, index: usize, old: Option<&mut UnitResult>) -> UnitResult {
+    fn unit_snapshot(&self, index: usize, mut old: Option<&mut UnitResult>) -> UnitResult {
         let unit = &self.units[index];
-        let (id, weaknesses) = match old {
-            Some(previous) => {
-                debug_assert_eq!(previous.id, unit.spec.id);
-                (std::mem::take(&mut previous.id), previous.weaknesses.take())
-            }
-            None => (unit.spec.id.to_owned(), None),
-        };
+        let weaknesses = old.as_deref_mut().and_then(|u| u.weaknesses.take());
         unit.snapshot(
-            id,
+            old,
             self.weakness_state(index, weaknesses),
             &self.axes[self.primary(index)],
             self.input

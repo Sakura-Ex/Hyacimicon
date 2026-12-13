@@ -439,6 +439,90 @@ fn shared_scenario_keeps_speed_and_break_local_to_each_session() {
 }
 
 #[test]
+fn observations_refresh_variables_and_statuses_when_slots_are_reused() {
+    let mut s = scenario(
+        vec![unit("a", 150.), unit("second", 140.), unit("c", 130.)],
+        vec![vec![unit("e", 1.)]],
+    );
+    s.max_actions = 3;
+    s.mechanics
+        .dynamic_values
+        .insert("a".into(), [("z".into(), 0.)].into());
+    for id in ["x", "replacement"] {
+        s.mechanics.modifier_definitions.insert(
+            id.into(),
+            ModifierDefinition {
+                burn_ratio: None,
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 3,
+                lifetime: Some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks: 3,
+                }),
+                properties: vec![],
+            },
+        );
+    }
+    let set = |key: &str, value| Effect::SetDynamicValue {
+        key: key.into(),
+        value: Expression::Constant { value },
+        target: Target::AllAllies,
+    };
+    let add = |id: &str, value| Effect::AddModifier {
+        id: id.into(),
+        stacks: Expression::Constant { value },
+        target: Target::AllAllies,
+    };
+    let remove = |id: &str| Effect::RemoveModifier {
+        id: id.into(),
+        from_any_source: true,
+        target: Target::AllAllies,
+    };
+    s.allies[0].actions = vec![action("one", vec![set("z", -0.), add("x", 1.)])];
+    s.allies[1].actions = vec![action(
+        "two",
+        vec![set("z", 4.), remove("x"), add("replacement", 3.)],
+    )];
+    s.allies[2].actions = vec![action("three", vec![set("a", 7.), remove("replacement")])];
+    let mut session = BattleSession::new(&s, 7).unwrap();
+    let first = turn(&mut session);
+    session
+        .submit(first.id, first.legal.first().cloned())
+        .unwrap();
+    for (value, id, source, stacks, ticks) in [
+        (-0.0_f64, "x", "a", 1, 2),
+        (4., "replacement", "second", 3, 3),
+    ] {
+        let d = turn(&mut session);
+        let u = &d.observation.units[0];
+        assert_eq!(u.dynamic_values["z"].to_bits(), value.to_bits());
+        assert_eq!(u.modifiers.len(), 1);
+        let m = &u.modifiers[0];
+        assert_eq!(
+            (
+                m.id.as_str(),
+                m.source.as_str(),
+                m.stacks,
+                m.remaining_ticks
+            ),
+            (id, source, stacks, Some(ticks))
+        );
+        session.submit(d.id, d.legal.first().cloned()).unwrap();
+    }
+    let r = finish(session);
+    assert!(r.units[0].modifiers.is_empty());
+    assert_eq!(
+        r.units[0].dynamic_values,
+        [("a".into(), 7.), ("z".into(), 4.)].into()
+    );
+    assert_eq!(
+        serde_json::to_value(&r).unwrap(),
+        serde_json::to_value(simulate(&s, 7, false).unwrap()).unwrap()
+    );
+}
+
+#[test]
 fn refreshed_observation_keeps_history_and_replaces_inactive_axes() {
     let mut hero = unit("hero", 200.);
     hero.actions = vec![action("clear", vec![damage(2000., Target::AllEnemies)])];
