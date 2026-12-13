@@ -28,6 +28,51 @@ pub(super) fn compile(source: &str, stars: u8) -> Result<TalentTemplate, String>
         .map_err(|e| format!("talent line {}: {e}", parser.line))
 }
 
+/// 编译已命中的独立状态，施加时机由动作决定。
+pub(super) fn compile_status(source: &str) -> Result<(String, ModifierDefinition), String> {
+    let mut lines = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| tokens(line).map(|words| (index + 1, words)));
+    let (line, tokens) = lines.next().ok_or("empty status")?;
+    let ["status", "1", id, "4.7"] = tokens.as_slice() else {
+        return Err(format!("status line {line}: expected status 1 NAME 4.7"));
+    };
+    let id = name(id).map_err(|e| format!("status line {line}: {e}"))?;
+    let (line, parts) = lines.next().ok_or("missing status property")?;
+    let ["replace_global", "recoverable_hp_reduction", value] = parts.as_slice() else {
+        return Err(format!("status line {line}: invalid property"));
+    };
+    let ratio = literal(value).map_err(|e| format!("status line {line}: {e}"))?;
+    if !(0.0..=1.0).contains(&ratio) {
+        return Err(format!("status line {line}: reduction outside [0,1]"));
+    }
+    if let Some((line, _)) = lines.next() {
+        return Err(format!("status line {line}: unexpected declaration"));
+    }
+    Ok((
+        format!("cw/status/{id}"),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceGlobal,
+            max_stacks: 1,
+            lifetime: None,
+            burn_ratio: None,
+            properties: vec![PropertyChange {
+                property: Property::RecoverableHpReduction,
+                value: constant(ratio),
+            }],
+        },
+    ))
+}
+
+fn tokens(line: &str) -> Option<Vec<&str>> {
+    let body = line
+        .split_once('#')
+        .map_or(line, |(before, _)| before)
+        .trim();
+    (!body.is_empty()).then(|| body.split_whitespace().collect())
+}
+
 fn name(s: &str) -> Result<&str, String> {
     if s.is_empty() || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
         return Err(format!("invalid name {s:?}"));
@@ -58,12 +103,8 @@ impl<'a> Parser<'a> {
     fn next(&mut self) -> Option<Vec<&'a str>> {
         for (index, line) in self.lines.by_ref() {
             self.line = index + 1;
-            let body = line
-                .split_once('#')
-                .map_or(line, |(before, _)| before)
-                .trim();
-            if !body.is_empty() {
-                return Some(body.split_whitespace().collect());
+            if let Some(words) = tokens(line) {
+                return Some(words);
             }
         }
         None

@@ -138,6 +138,43 @@ fn team_wound_is_local_to_each_owner_and_installation_is_atomic() {
 }
 
 #[test]
+fn life_drain_refreshes_all_living_opponents_and_can_be_removed() {
+    let mut s = scenario(
+        vec![unit("a", 90.0), unit("b", 80.0)],
+        vec![vec![unit("caster", 100.0)]],
+    );
+    let effect = s.register_life_drain().unwrap();
+    assert!(s.register_life_drain().is_err());
+    s.waves[0][0].actions = vec![action("202303005", vec![effect.clone(), effect])];
+    s.allies[0].actions = vec![action(
+        "cleanse",
+        vec![Effect::RemoveModifier {
+            id: "cw/status/life_drain".into(),
+            from_any_source: true,
+            target: Target::SelfUnit,
+        }],
+    )];
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "caster").recoverable_hp_cap, 1000.0);
+    close(state(&r, "a").recoverable_hp_cap, 1000.0);
+    close(state(&r, "a").hp, 700.0);
+    close(state(&r, "b").recoverable_hp_cap, 700.0);
+    close(state(&r, "b").max_hp, 1000.0);
+    close(state(&r, "b").accumulated_hp_loss, 0.0);
+}
+
+#[test]
+fn invalid_status_files_leave_scene_unchanged() {
+    let mut s = scenario(vec![unit("a", 90.0)], vec![vec![unit("caster", 100.0)]]);
+    for body in ["NaN", "-0.1", "1.2", "0.3\nextra"] {
+        let source = format!("status 1 drain 4.7\nreplace_global recoverable_hp_reduction {body}");
+        assert!(s.register_status(&source, Target::SelfUnit).is_err());
+    }
+    assert!(s.mechanics.modifier_definitions.is_empty());
+}
+
+#[test]
 fn independent_text_controls_star_values_without_a_character_adapter() {
     let source = "talent 1 probe front synthetic
         rank start 3 5 7

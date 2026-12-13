@@ -30,6 +30,12 @@ fn run(mut scene: Scenario, source: &str, owner: &str) -> Result<(), String> {
 
 4.7 图鉴 `affixes.json` 中的 `affixes-036` 规定每次按损血量的 20% 降低生命上限，累计最多降低 60%。模拟采用入场生命上限作为封顶基数。状态按来源替换，每次写入新的累计削减值。重置技能用的损血记录时保留创伤。具体假设和录像对照见[战斗设计](design.md)。
 
+### 独立状态与敌方动作
+
+[噬命文件](../../../core/battle/rules/life_drain.status)用 `status 1 life_drain 4.7` 声明格式、名称和适用版本。当前支持 `replace_global recoverable_hp_reduction 0.30`，比例范围为 0 到 1。同一目标上的同名状态跨来源覆盖。
+
+组装时调用一次 `let drain = scene.register_life_drain()?;`，把返回的效果放进敌方「玄气噬身」命中后的动作效果列表。选择器 `AllEnemies` 以施法者为参照。多个动作可克隆返回值。调用方也能用 `scene.register_status(source, target)?` 指定文本和目标。显式移除时用 `RemoveModifier` 指定 `cw/status/life_drain`，解除上限限制后保留当前血量。详见[组合测试与假设](design.md#噬命与连续追击)。
+
 ## 格式 1
 
 UTF-8 输入，每行一条指令，空白分词，`#` 后为注释。缩进仅方便阅读，块用单独一行 `end` 结束，最多嵌套 24 层。名称由英文字母、数字和下划线组成。先声明再引用。数值为有限小数或已声明的 `$参数名`，百分比用小数表示。

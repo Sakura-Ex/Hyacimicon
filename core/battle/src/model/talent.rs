@@ -4,6 +4,24 @@ use super::*;
 use crate::modifiers::ModifierDefinition;
 use std::collections::BTreeMap;
 
+impl Scenario {
+    /// 注册独立状态并返回施加效果。多个动作可复用同一效果。
+    pub fn register_status(&mut self, source: &str, target: Target) -> Result<Effect, String> {
+        let (id, definition) = compiler::compile_status(source)?;
+        if self.mechanics.modifier_definitions.contains_key(&id) {
+            return Err(format!("duplicate status {id}"));
+        }
+        self.mechanics
+            .modifier_definitions
+            .insert(id.clone(), definition);
+        Ok(Effect::AddModifier {
+            id,
+            target,
+            stacks: crate::expression::Expression::Constant { value: 1.0 },
+        })
+    }
+}
+
 /// 编译后的动作与事件定义。各次安装均从相同初值开始。
 #[derive(Debug)]
 pub struct TalentTemplate {

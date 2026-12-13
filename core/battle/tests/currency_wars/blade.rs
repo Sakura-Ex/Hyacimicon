@@ -1,10 +1,152 @@
 //! 前台刃的低血、追击和充能时序。
 use crate::common::*;
+use battle_core::expression::Expression;
 use battle_core::{
     elements::{Element, ElementProfile},
     engine::simulate,
     model::*,
 };
+
+fn encounter(initial_basis: bool) -> Scenario {
+    let mut s = with_hp(vec![cost(1.0)], 1, 25299.0);
+    s.add_permanent_wound().unwrap();
+    // 合成首个动作共耗血五次，靠刃自身恢复把创伤叠满。
+    s.mechanics.triggers.push(Trigger {
+        owner: "blade".into(),
+        subject: Some("blade".into()),
+        action: Some("pay".into()),
+        event: BattleEvent::ActionStart,
+        effects: vec![cost(1.0); 4],
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+    });
+    let drain = s.register_life_drain().unwrap();
+    let foe = &mut s.waves[0][0];
+    foe.stats.max_hp = 1e8;
+    foe.initial_hp = 1e8;
+    foe.stats.speed = 80.0;
+    foe.actions = vec![action("202303005", vec![drain])];
+    if initial_basis {
+        // 对照组只替换追击耗血基数。
+        for action in &mut s.allies[0].actions {
+            if action.kind != ActionKind::FollowUp {
+                continue;
+            }
+            for effect in &mut action.effects {
+                if let Effect::ConsumeHp { cost: basis, .. } = effect {
+                    *basis = HpCost::Amount {
+                        value: Expression::Multiply {
+                            left: Box::new(Expression::InitialMaxHp),
+                            right: Box::new(Expression::Constant { value: 0.1 }),
+                        },
+                    };
+                }
+            }
+        }
+    }
+    s
+}
+
+#[test]
+fn current_max_cost_stops_after_one_extra_but_initial_cost_chains_twice() {
+    for (initial, steps) in [
+        (
+            false,
+            [
+                (4, 2529.9, 5),
+                (5, 2529.9, 6),
+                (6, 1517.94, 6),
+                (7, 1517.94, 6),
+            ],
+        ),
+        (
+            true,
+            [
+                (4, 2529.9, 5),
+                (5, 2529.9, 6),
+                (6, 2529.9, 7),
+                (7, 2529.9, 8),
+            ],
+        ),
+    ] {
+        let mut s = encounter(initial);
+        for (limit, hp, stacks) in steps {
+            s.max_actions = limit;
+            let r = simulate(&s, 42).unwrap();
+            let b = state(&r, "blade");
+            let damage = b
+                .modifiers
+                .iter()
+                .find(|m| m.id == "cw/blade/blade/damage")
+                .unwrap();
+            println!(
+                "initial={initial} actions={limit} hp={} maximum={} cap={} stacks={} extra={} av={}",
+                b.hp, b.max_hp, b.recoverable_hp_cap, damage.stacks,
+                b.dynamic_values["blade.extra_remaining"], r.elapsed_av
+            );
+            close(b.max_hp, 10119.6);
+            close(b.recoverable_hp_cap, 2529.9);
+            close(b.hp, hp);
+            assert_eq!(damage.stacks, stacks);
+            if limit == 7 {
+                close(
+                    b.dynamic_values["blade.extra_remaining"],
+                    if initial { 0.0 } else { 1.0 },
+                );
+                close(r.elapsed_av, if initial { 200.0 } else { 250.0 });
+            }
+        }
+        if initial {
+            s.max_actions = 8;
+            let next = simulate(&s, 42).unwrap();
+            close(next.elapsed_av, 250.0);
+            close(state(&next, "blade").hp, 2529.9);
+        }
+    }
+}
+
+#[test]
+fn initial_basis_keeps_chaining_with_a_relaxed_limit() {
+    let mut s = encounter(true);
+    // 仅在噬命生效后放宽追击次数，用行动预算截断对照实验。
+    s.mechanics.triggers.push(Trigger {
+        owner: "blade".into(),
+        subject: Some("blade".into()),
+        action: None,
+        event: BattleEvent::TurnStart,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Conditional {
+            condition: Condition::HasModifier {
+                id: "cw/status/life_drain".into(),
+                target: Target::SelfUnit,
+            },
+            then_effects: vec![Effect::SetDynamicValue {
+                key: "blade.extra_remaining".into(),
+                value: Expression::Constant { value: 100.0 },
+                target: Target::SelfUnit,
+            }],
+            else_effects: vec![],
+        }],
+    });
+    s.max_actions = 37;
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "blade");
+    close(r.elapsed_av, 200.0);
+    assert_eq!(r.actions, 37);
+    close(b.hp, 2529.9);
+    close(b.dynamic_values["blade.extra_remaining"], 67.0);
+    assert_eq!(
+        b.modifiers
+            .iter()
+            .find(|m| m.id == "cw/blade/blade/damage")
+            .unwrap()
+            .stacks,
+        38
+    );
+}
 
 fn cost(ratio: f64) -> Effect {
     Effect::ConsumeHp {
