@@ -722,16 +722,25 @@ fn cancellation_while_waiting_returns_an_incomplete_snapshot_without_an_action()
     let mut session = BattleSession::with_trace(&input, 7, true).unwrap();
     let d = turn(&mut session);
     close(d.observation.now, 100.0);
-    match session.advance_cancellable(&mut || true).unwrap() {
+    let first = match session.advance_cancellable(&mut || true).unwrap() {
         BattleStep::Finished(result) => {
             assert_eq!(result.termination, Termination::Cancelled);
             assert_eq!(result.outcome, Outcome::Incomplete);
             assert_eq!(result.actions, 0);
             close(result.elapsed_av, 100.0);
+            assert!(!result.events.is_empty());
+            serde_json::to_vec(result).unwrap()
         }
         BattleStep::Decision(_) => panic!("cancellation must end this session"),
-    }
-    assert_eq!(session.into_result().unwrap().actions, 0);
+    };
+    let BattleStep::Finished(repeated) = session.advance().unwrap() else {
+        panic!("finished session requested another decision")
+    };
+    assert_eq!(serde_json::to_vec(repeated).unwrap(), first);
+    assert_eq!(
+        serde_json::to_vec(&session.into_result().unwrap()).unwrap(),
+        first
+    );
 }
 
 #[test]

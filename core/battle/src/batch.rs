@@ -1,5 +1,5 @@
 //! Reproducible serial trials, with incomplete trials kept out of probabilities.
-use crate::engine::simulate_cancellable;
+use crate::engine::BattleSession;
 use crate::model::{Outcome, Scenario, Termination};
 #[cfg(feature = "diagnostics")]
 use serde::{Deserialize, Serialize};
@@ -194,7 +194,8 @@ pub fn run_batch(
             }
             observed_cancel
         };
-        let result = simulate_cancellable(input, seed, &mut sticky_cancel)
+        let result = BattleSession::new(input, seed)
+            .and_then(|session| session.run_trial(&mut sticky_cancel))
             .map_err(|error| format!("trial {index}, seed {seed}: {error}"))?;
         // These checks protect the statistical denominator against engine/API
         // drift, especially an action limit or cancellation reported as a loss.

@@ -1,6 +1,7 @@
 //! 可暂停的战斗推进：引擎产生决策，调用方选招，再单独提交执行。
 use super::*;
 use operations::DecisionBuffers;
+use result::BattleSummary;
 use state::NaturalTurn;
 
 /// 推进到的外部可见边界。借用结束后可以向同一会话提交选择。
@@ -22,8 +23,8 @@ enum Phase {
     EndInsertedTurn(usize),
     /// 等待外部策略提交的决策。
     Awaiting(Decision),
-    /// 已经完成的战斗结果。
-    Finished(Box<BattleResult>),
+    /// 统计只取摘要。分步调用首次取得完整结果后，重复读取共用同一份快照。
+    Finished(BattleSummary, Option<Box<BattleResult>>),
     /// 执行失败的原始原因，后续调用继续返回错误。
     Failed(String),
 }
@@ -168,6 +169,14 @@ impl<'input> BattleSession<'input> {
         dispatch!(self.inner, run_automatic(cancel))
     }
 
+    /// 批量评估使用相同的自动战斗，省去逐场结果快照。
+    pub(crate) fn run_trial(
+        self,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<BattleSummary, String> {
+        dispatch!(self.inner, run_trial(cancel))
+    }
+
     /// 同步适配器连续选招后恢复原调度，沿用连续运行的边界取消轮询。
     /// 公开分步入口在调用本函数前另检查外部暂停期间的取消信号。
     pub(super) fn advance_continuous(
@@ -256,7 +265,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     #[cfg(feature = "diagnostics")]
     fn replay_result(&self) -> Option<&BattleResult> {
         match &self.phase {
-            Phase::Finished(result) => Some(result),
+            Phase::Finished(_, Some(result)) => Some(result),
             _ => None,
         }
     }
@@ -264,7 +273,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     #[cfg(feature = "diagnostics")]
     fn replay_trace(&self) -> Result<&[crate::diagnostics::Event], String> {
         let (events, truncated) = match &self.phase {
-            Phase::Finished(result) => (&result.events, result.trace_truncated),
+            Phase::Finished(_, Some(result)) => (&result.events, result.trace_truncated),
             _ => (&self.state.events, self.state.trace_truncated),
         };
         if truncated {
@@ -333,6 +342,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.advance_continuous(cancel)
     }
 
+    fn run_trial(mut self, cancel: &mut impl FnMut() -> bool) -> Result<BattleSummary, String> {
+        self.advance_inner(cancel, true)?;
+        match self.phase {
+            Phase::Finished(summary, _) => Ok(summary),
+            Phase::Failed(error) => Err(error),
+            _ => Err("battle has not finished".into()),
+        }
+    }
+
     fn run_automatic(mut self, cancel: &mut impl FnMut() -> bool) -> Result<BattleResult, String> {
         self.advance_inner(cancel, true)?;
         self.into_result()
@@ -346,9 +364,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Failed(error.clone());
             return Err(error);
         }
-        match &self.phase {
+        match &mut self.phase {
             Phase::Awaiting(decision) => Ok(BattleStep::Decision(decision)),
-            Phase::Finished(result) => Ok(BattleStep::Finished(result)),
+            Phase::Finished(summary, result) => {
+                let result = result.get_or_insert_with(|| {
+                    let units = std::mem::take(&mut self.buffers).units;
+                    Box::new(self.state.finish(*summary, units))
+                });
+                Ok(BattleStep::Finished(result))
+            }
             Phase::Failed(error) => Err(error.clone()),
             Phase::Boundary | Phase::AfterInsert | Phase::EndInsertedTurn(_) => {
                 unreachable!("advance_inner returns only at a decision or result")
@@ -447,9 +471,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(())
     }
 
-    fn into_result(self) -> Result<BattleResult, String> {
+    fn into_result(mut self) -> Result<BattleResult, String> {
         match self.phase {
-            Phase::Finished(result) => Ok(*result),
+            Phase::Finished(_, Some(result)) => Ok(*result),
+            Phase::Finished(summary, None) => Ok(self.state.finish(summary, self.buffers.units)),
             Phase::Failed(error) => Err(error),
             _ => Err("battle has not finished".into()),
         }
@@ -574,13 +599,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             );
         }
         let cleared = self.state.wave + usize::from(!self.state.enemies_present());
-        let units = std::mem::take(&mut self.buffers).units;
-        self.phase = Phase::Finished(Box::new(self.state.finish(
-            outcome,
-            termination,
-            cleared,
-            units,
-        )));
+        self.phase = Phase::Finished(self.state.summary(outcome, termination, cleared), None);
     }
 
     /// 清场/全灭独立触发结算；未来波次或尚未入场的队列仍参与敌方存在判断。

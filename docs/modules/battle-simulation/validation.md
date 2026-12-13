@@ -43,6 +43,8 @@ cargo run --locked --release -p battle-core --features diagnostics --example ben
 
 多波次、那刻夏的 `-policy` 组用外部策略接口读取完整观测并选择首个合法操作，`-trace` 组记录自动战斗的逐事件回放。`-batch` 组以主种子 0 调用批量评估，按场数折算平均耗时。各组使用相同的每轮场数。批量评估独立派生每场种子，比较版本时应使用同名组。
 
+批量评估在每场结束时直接读胜负、终止条件、行动数、波次和 AV 摘要。单场自动战斗按同一份摘要生成完整结果。分步会话首次返回结束结果时生成快照并保留，重复读取沿用这份结果和回放。用 [批量测试](../../../core/battle/tests/diagnostics/batch.rs) 核对复活罚时、补位、换波和行动上限下的每一项摘要，用 [分步测试](../../../core/battle/tests/session/stepping.rs) 核对取消后重复读取的完整记录。
+
 `automatic_matches_observed_choices_and_trace_for_fixed_seeds` 用这三个场景的种子 0 到 31 核对自动选招和外部策略的完整回放，并比较关闭回放后的结算结果。
 
 ## 1. 验证体系架构

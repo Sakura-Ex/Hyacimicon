@@ -1,4 +1,6 @@
-use battle_core::batch::{derive_trial_seed, run_batch, wilson_interval, BatchRequest};
+use battle_core::batch::{
+    derive_trial_seed, run_batch, wilson_interval, BatchRequest, TrialSummary,
+};
 use battle_core::diagnostics::simulate;
 use battle_core::model::*;
 
@@ -70,6 +72,16 @@ fn scenario(ally_attack: f64, enemy_attack: f64) -> Scenario {
         allies: vec![unit("ally", ally_attack, 200.0)],
         waves: vec![vec![unit("enemy", enemy_attack, 100.0)]],
     }
+}
+
+fn assert_summary(trial: &TrialSummary, full: &BattleResult) {
+    assert_eq!(trial.outcome, full.outcome);
+    assert_eq!(trial.termination, full.termination);
+    assert_eq!(trial.actions, full.actions);
+    assert_eq!(trial.elapsed_av, full.elapsed_av);
+    assert_eq!(trial.remaining_av, full.remaining_av);
+    assert_eq!(trial.penalty_av, full.penalty_av);
+    assert_eq!(trial.waves_cleared, full.waves_cleared);
 }
 
 fn close(a: f64, b: f64) {
@@ -266,10 +278,7 @@ fn trials_replay_by_index_and_interleaved_runs_do_not_leak_state() {
     assert!(first.wins > 0 && first.losses > 0);
     for trial in &first.ledger {
         let single = simulate(&input, trial.seed, false).unwrap();
-        assert_eq!(single.outcome, trial.outcome);
-        assert_eq!(single.termination, trial.termination);
-        assert_eq!(single.actions, trial.actions);
-        assert_eq!(single.elapsed_av, trial.elapsed_av);
+        assert_summary(trial, &single);
         assert_eq!(
             trial.seed,
             derive_trial_seed(request.seed, u64::from(trial.index))
@@ -290,6 +299,49 @@ fn trials_replay_by_index_and_interleaved_runs_do_not_leak_state() {
         serde_json::to_value(first).unwrap(),
         serde_json::to_value(second).unwrap()
     );
+}
+
+#[test]
+fn batch_summaries_match_full_results_through_revival_and_refills() {
+    for queued in [false, true] {
+        let mut input = scenario(1000., 0.);
+        input.waves[0][0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 7.,
+        });
+        let next = unit("next", 0., 80.);
+        if queued {
+            input.waves[0].push(next);
+            input.mechanics.queue_capacity = Some(1);
+        } else {
+            input.waves.push(vec![next]);
+        }
+        for limit in [1, 100] {
+            input.max_actions = limit;
+            let batch = run_batch(
+                &input,
+                &BatchRequest {
+                    trials: 2,
+                    seed: 42,
+                },
+                &mut || false,
+            )
+            .unwrap();
+            assert_eq!(batch.ledger.len(), 2);
+            for trial in batch.ledger {
+                let full = simulate(&input, trial.seed, true).unwrap();
+                assert_summary(&trial, &full);
+                assert_eq!(full.penalty_av, 7.);
+                assert_eq!(full.queue.is_some(), queued);
+                if limit == 1 {
+                    assert_eq!(full.termination, Termination::ActionLimit);
+                } else {
+                    assert_eq!(full.waves_cleared, input.waves.len());
+                }
+            }
+        }
+    }
 }
 
 #[test]
