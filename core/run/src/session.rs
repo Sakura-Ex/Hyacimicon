@@ -5,10 +5,20 @@ use crate::route::{
 use crate::{
     CrystalDrop, CrystalId, GrantedCrystalReward, NodeResult, NodeSettlement, Position,
     PositionError, RunState, SupplyOption, TakeSupplyError,
+    environment::{EnvironmentAction, EnvironmentId},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AttemptId(u64);
+pub struct AttemptId {
+    opening: Option<(EnvironmentAction, EnvironmentId)>,
+    number: u64,
+}
+
+impl AttemptId {
+    pub(crate) fn initial(opening: Option<(EnvironmentAction, EnvironmentId)>) -> Self {
+        Self { opening, number: 0 }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BattleStart {
@@ -20,20 +30,18 @@ pub struct BattleStart {
 pub struct MatchSession {
     run: RunState,
     route: RouteProgress,
-    last: BattleStart,
+    last_seed: u64,
 }
 
 impl MatchSession {
     /// 接管标准开局或已进入备战的局面。
     pub fn new(run: RunState, route: RouteProgress) -> Result<Self, WrongRouteStage> {
         route.require_stage(RouteStage::NodeEntered)?;
+        route.require_current(&run)?;
         Ok(Self {
             run,
             route,
-            last: BattleStart {
-                id: AttemptId(0),
-                seed: 0,
-            },
+            last_seed: 0,
         })
     }
 
@@ -85,9 +93,13 @@ impl MatchSession {
     }
 
     fn issue(&mut self, seed: u64) -> BattleStart {
-        self.last.id.0 += 1;
-        self.last.seed = seed;
-        self.last
+        // 尝试序号随局面保存，重新接管备战时不能再次签发旧编号。
+        let id = &mut self.run.last_attempt;
+        id.number = id.number.checked_add(1).expect("attempt IDs exhausted");
+        let id = *id;
+        self.route.sync_version(&self.run);
+        self.last_seed = seed;
+        BattleStart { id, seed }
     }
 
     /// 奖励战、普通战、遭遇与首领战共用开战入口。校验通过后才取种子。
@@ -104,7 +116,7 @@ impl MatchSession {
 
     pub fn restart_battle(&mut self) -> Result<BattleStart, WrongRouteStage> {
         self.route.require_stage(RouteStage::BattleStarted)?;
-        Ok(self.issue(self.last.seed))
+        Ok(self.issue(self.last_seed))
     }
 
     pub fn leave_battle(&mut self) -> Result<(), WrongRouteStage> {
@@ -141,7 +153,7 @@ impl MatchSession {
         drops: &mut Vec<CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        if self.route.stage() != RouteStage::BattleStarted || id != self.last.id {
+        if self.route.stage() != RouteStage::BattleStarted || id != self.run.last_attempt {
             return Err(FinishNodeError::StaleAttempt);
         }
         self.route

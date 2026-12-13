@@ -41,6 +41,8 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 整局路线
 
+4.7 S2 需要玩家或策略选择开局环境时，先使用[投资环境](environment.md)。已知无环境的对照局仍可直接使用标准开局。
+
 标准开局调用 `RunState::start_standard(layout, catalog, starting_hp, lineup, below)`，返回局面和已进入 `1-1` 的路线。初始满血值必须大于零，传零会触发断言。调用方同时传入四个一星角色的定义 ID、站位，每个角色占一个不同的场格或备战格，上阵角色的定义 ID 必须互异。先从本局牌库扣除初始阵容，再按 3 级商店概率免费发一次货架。此时余额为 3 金币，商店经验为 0，可直接买牌。
 
 标准开局可通过 `start_standard_with_bonuses` 传入金币赐福解锁状态和上一局第一位面通关记录。两项成立时，1-1、2-1、3-1 各追加一枚含 2 金币的白矿，开矿后到账。前一关的掉落排在入场白矿之前。
@@ -156,7 +158,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 - `shop_cost_odds()` 返回当前等级的一至五费概率。仅模拟费用时，将 0～99 的均匀随机数传给 `roll_shop_cost(roll)` 即可得到费用。
 - `CardPool::new(catalog)` 从各费用组的角色数量初始化库存。每种角色的初始张数依次为 30、25、18、10、9（同上规则快照）。`pool.character_id(cost, ordinal)` 根据费用与从零开始的档内序号取得角色定义 ID；角色定义 ID 由定义表发放，货位与局内实例共用该 ID。调用方用 `id.index()` 读取对应角色资料。购买同一角色两次时，两个实例共享 `CharacterId`，各自持有独立的 `UnitId`。角色定义 ID 从零开始跨费用档连续分配。同一份配置下角色列表顺序应固定，调整前面费用档的种类数会改变后面角色的 ID。`capacity(id)` 和 `remaining(id)` 分别读取该 ID 的初始总张数和当前库存。`RunState::with_card_pool(layout, pool)` 建立带牌库的局面，`run.card_pool().unwrap().remaining(id)` 查询剩余库存，负数显示为零。`drawable(id)` 查询可新抽取的张数，持有九张或更多时为零，已有货位仍可购买。`RunState::empty` 用于手动构造无牌库局面。
 - `set_shop_locked(true)` 保留货架到下一次回合自动刷新，传 `false` 可提前解锁。锁定期间照常买牌。路线每次进入下一个正式节点时调用 `auto_refresh_shop(below)`（使用调用方传入的随机源），若已锁定就解锁并保留全部货位及库存，跳过随机抽取；否则免费刷新。补给待选、投资待选和路线结束均跳过刷新。手动构造的无牌库局面保留货架。手动刷新成功后解锁。
-- 手动刷新调用 `buy_shop_refresh(below)`，普通价格为 2 金币（2026-12-10 玩家确认，游戏版本待补）。优惠时调用 `buy_shop_refresh_at(price, below)`，免费传 0。余额不足时返回 `PurchaseError::InsufficientCoins`，保留货架、库存、金币及随机源状态。
+- 手动刷新调用 `buy_shop_refresh(below)`，普通价格为 2 金币（2026-12-10 玩家确认，游戏版本待补）。其他优惠用 `buy_shop_refresh_at(price, below)` 传入优惠价，免费传 0。环境免费次数由局内自动抵扣。余额不足时返回 `PurchaseError::InsufficientCoins`，保留货架、库存、金币及随机源状态。
 - `refresh_shop(below)` 先退回所有未买的旧货位，再逐格调用牌库的 `deal`。先按剩余档位的原权重选费用，再按该档各角色的库存张数抽一张。随机函数返回 `0..n` 的均匀整数。七级只剩三费和四费时，两档概率为 80% 和 20%；所有正权重档抽空后剩余货位为空。
 - 按本局实际持有的同名一星等价张数判断禁刷，二、三、四星分别计 3、9、27 张。达到 9 张后从新发货位中排除该角色，卖至 9 张以下恢复。已有货位保留。刷新产生的货位只预留库存，刷新前持有 8 张且库存充足时，同次仍可发多张。[经济规则](../../game-data/economy-rules.md)记录三星禁刷，张数与货架边界由玩家于 2026-12-11 确认。
 - 发牌时预留一张。买入和升星转移已预留的牌；出售按一、二、三、四星分别退回 1、3、9、27 张，与售价分别计算。手动写入货位或插入角色也占用对应份数，清空货位或移除角色会归还。每个角色的内部有符号库存、货位张数和持有张数之和保持初始总量。例如五费角色持有十张、货架零张时，内部库存为 −1，初始总量为 9。

@@ -1,0 +1,286 @@
+//! 4.7 S2 开局投资环境。调用方提供本局实际出现的三个候选与单格刷新结果。
+//! 环境选择在路线开始前结束，和后续节点的投资策略待选分开。
+
+use crate::{
+    EquipmentBoxKind, EquipmentCatalog, OpeningError, RunState, StandardOpening,
+    route::RouteProgress,
+};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvironmentId {
+    pub season: u32,
+    pub portal_id: u32,
+}
+
+impl EnvironmentId {
+    // GridFightSeasonPortal 的关联范围。关联不代表指定玩法下一定可以抽到。
+    fn check_season(self) -> Result<(), EnvironmentError> {
+        match (self.season, self.portal_id) {
+            (
+                2,
+                101..=124
+                | 131..=138
+                | 144..=147
+                | 149..=152
+                | 1015
+                | 2101..=2105
+                | 2107..=2119
+                | 2201..=2214,
+            ) => Ok(()),
+            _ => Err(EnvironmentError::OutsideSeason(self)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvironmentOption {
+    pub option_id: u8,
+    pub environment: EnvironmentId,
+    pub refresh_available: bool,
+}
+
+/// selection_id 由调用方为每次开局唯一分配。revision 只在本次待选中计数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvironmentAction {
+    pub selection_id: u64,
+    pub revision: u8,
+    pub option_id: u8,
+}
+
+#[derive(Debug)]
+pub struct EnvironmentSelection {
+    id: u64,
+    revision: u8,
+    options: Option<[EnvironmentOption; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvironmentError {
+    OutsideSeason(EnvironmentId),
+    Unsupported(EnvironmentId),
+    AlreadyConfirmed,
+    WrongSelection,
+    StaleRevision,
+    UnknownOption,
+    RefreshSpent,
+    Opening(OpeningError),
+    MissingRefreshPolicy,
+    MissingBoxOffers(EquipmentBoxKind),
+}
+
+/// 150 的剩余次数能否跨位面沿用仍待实测，试算须明确选择一种口径。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnusedRefreshes {
+    Carry,
+    Expire,
+}
+
+#[derive(Debug, Default)]
+pub struct EnvironmentInputs {
+    pub unused_refreshes: Option<UnusedRefreshes>,
+    pub equipment: Arc<EquipmentCatalog>,
+}
+
+impl EnvironmentSelection {
+    /// 保持输入顺序，不根据名称、书册标志或已实现范围重抽。
+    pub fn new(id: u64, season: u32, portals: [u32; 3]) -> Result<Self, EnvironmentError> {
+        let environments = portals.map(|portal_id| EnvironmentId { season, portal_id });
+        for environment in environments {
+            environment.check_season()?;
+        }
+        Ok(Self {
+            id,
+            revision: 0,
+            options: Some(std::array::from_fn(|slot| EnvironmentOption {
+                option_id: slot as u8,
+                environment: environments[slot],
+                refresh_available: true,
+            })),
+        })
+    }
+
+    pub fn options(&self) -> Option<&[EnvironmentOption; 3]> {
+        self.options.as_ref()
+    }
+
+    pub fn revision(&self) -> u8 {
+        self.revision
+    }
+
+    fn option(
+        &mut self,
+        action: EnvironmentAction,
+    ) -> Result<&mut EnvironmentOption, EnvironmentError> {
+        let options = self
+            .options
+            .as_mut()
+            .ok_or(EnvironmentError::AlreadyConfirmed)?;
+        if action.selection_id != self.id {
+            return Err(EnvironmentError::WrongSelection);
+        }
+        if action.revision != self.revision {
+            return Err(EnvironmentError::StaleRevision);
+        }
+        options
+            .iter_mut()
+            .find(|opt| opt.option_id == action.option_id)
+            .ok_or(EnvironmentError::UnknownOption)
+    }
+
+    /// 只替换选中的一格。即使刷新到相同环境，新选项也有独立身份。
+    pub fn refresh(
+        &mut self,
+        action: EnvironmentAction,
+        replacement: u32,
+    ) -> Result<(), EnvironmentError> {
+        let option = self.option(action)?;
+        if !option.refresh_available {
+            return Err(EnvironmentError::RefreshSpent);
+        }
+        let environment = EnvironmentId {
+            portal_id: replacement,
+            ..option.environment
+        };
+        environment.check_season()?;
+        option.environment = environment;
+        option.option_id += 3;
+        option.refresh_available = false;
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// 成功后关闭选择，返回可交给 MatchSession::new 的 1-1 局面。
+    pub fn choose(
+        &mut self,
+        action: EnvironmentAction,
+        opening: &StandardOpening,
+        inputs: &EnvironmentInputs,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(RunState, RouteProgress), EnvironmentError> {
+        let id = self.option(action)?.environment;
+        let active = ActiveEnvironment::resolve(id, inputs)?;
+        let mut run = opening
+            .prepare()
+            .map_err(EnvironmentError::Opening)?
+            .with_equipment_catalog(Arc::clone(&inputs.equipment));
+        // 只校验本次标准开局。原有无环境入口仍可构造自定义测试阵容。
+        let mut costs = opening
+            .lineup
+            .map(|(character, _)| opening.catalog.get(character).base_cost);
+        costs.sort_unstable();
+        if !matches!(costs, [1, 1, 2, 2] | [1, 1, 1, 3]) {
+            return Err(EnvironmentError::Opening(OpeningError::InvalidCosts(costs)));
+        }
+        run.last_attempt = crate::session::AttemptId::initial(Some((action, id)));
+        run.environment = Some(active);
+        let route = RouteProgress::opening(&mut run, opening.bonuses, below);
+        self.options = None;
+        self.revision += 1;
+        Ok((run, route))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ActiveEnvironment {
+    id: EnvironmentId,
+    effect: Effect,
+    pub(crate) route_step: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Effect {
+    FreeRefreshes {
+        policy: UnusedRefreshes,
+        remaining: u8,
+    },
+    Boxes {
+        plane: usize,
+        kind: EquipmentBoxKind,
+        count: u8,
+    },
+}
+
+impl ActiveEnvironment {
+    fn resolve(id: EnvironmentId, inputs: &EnvironmentInputs) -> Result<Self, EnvironmentError> {
+        let effect = match (id.season, id.portal_id) {
+            (2, 101) => Effect::Boxes {
+                plane: 0,
+                kind: EquipmentBoxKind::Basic,
+                count: 2,
+            },
+            (2, 102) => Effect::Boxes {
+                plane: 1,
+                kind: EquipmentBoxKind::Privilege,
+                count: 1,
+            },
+            (2, 150) => Effect::FreeRefreshes {
+                policy: inputs
+                    .unused_refreshes
+                    .ok_or(EnvironmentError::MissingRefreshPolicy)?,
+                remaining: 0,
+            },
+            _ => return Err(EnvironmentError::Unsupported(id)),
+        };
+        if let Effect::Boxes { kind, .. } = effect
+            && !inputs.equipment.can_offer_box(kind)
+        {
+            return Err(EnvironmentError::MissingBoxOffers(kind));
+        }
+        Ok(Self {
+            id,
+            effect,
+            route_step: 0,
+        })
+    }
+}
+
+impl RunState {
+    pub fn environment(&self) -> Option<EnvironmentId> {
+        self.environment.as_ref().map(|active| active.id)
+    }
+
+    pub(crate) fn enter_environment_plane(&mut self, plane: usize) {
+        let Some(active) = &mut self.environment else {
+            return;
+        };
+        match &mut active.effect {
+            Effect::FreeRefreshes { policy, remaining } => {
+                let grant = [2, 3, 4][plane];
+                *remaining = match policy {
+                    UnusedRefreshes::Carry => *remaining + grant,
+                    UnusedRefreshes::Expire => grant,
+                };
+            }
+            Effect::Boxes {
+                plane: target,
+                kind,
+                count,
+            } => {
+                if *target == plane {
+                    let kind = *kind;
+                    for _ in 0..*count {
+                        self.grant_equipment_box(kind);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn free_shop_refreshes(&self) -> u8 {
+        match self.environment.as_ref().map(|active| active.effect) {
+            Some(Effect::FreeRefreshes { remaining, .. }) => remaining,
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn spend_free_shop_refresh(&mut self) {
+        if let Some(ActiveEnvironment {
+            effect: Effect::FreeRefreshes { remaining, .. },
+            ..
+        }) = &mut self.environment
+        {
+            *remaining -= 1;
+        }
+    }
+}

@@ -100,6 +100,8 @@ pub enum RouteStage {
     InvestmentChoice,
     SupplyChoice,
     Finished,
+    /// 只在 WrongRouteStage.actual 中出现，表示局面和路线不配对。
+    Stale,
 }
 
 /// Notifications for applying node-entry effects and updating the visible route.
@@ -159,6 +161,8 @@ pub struct RouteProgress {
     entered_nodes: usize,
     tea_break_claimed: bool,
     coin_blessing: bool,
+    // 三个位面的路线固定。每次推进或完成投资都改变步数，重开则改变尝试编号。
+    version: Option<(crate::session::AttemptId, u8)>,
     battle_opening_coins: u32,
 }
 
@@ -170,6 +174,7 @@ impl Default for RouteProgress {
             entered_nodes: 1,
             tea_break_claimed: false,
             coin_blessing: false,
+            version: None,
             battle_opening_coins: 0,
         }
     }
@@ -181,10 +186,11 @@ impl RouteProgress {
         bonuses: crate::OpeningBonuses,
         below: impl FnMut(usize) -> usize,
     ) -> Self {
-        let route = Self {
+        let mut route = Self {
             coin_blessing: bonuses.coin_blessing_unlocked && bonuses.cleared_first_plane_last_run,
             ..Self::default()
         };
+        route.sync_version(run);
         route.apply_entry(run, below);
         route
     }
@@ -208,6 +214,8 @@ impl RouteProgress {
     }
 
     pub(crate) fn begin_attempt(&mut self, run: &RunState) -> Result<(), StartBattleError> {
+        self.require_current(run)
+            .map_err(StartBattleError::WrongStage)?;
         if run.has_overflow_occupants() {
             return Err(StartBattleError::OverflowOccupied);
         }
@@ -287,6 +295,8 @@ impl RouteProgress {
         drops: &mut Vec<crate::CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        self.require_current(run)
+            .map_err(FinishNodeError::WrongStage)?;
         let node = self.current();
         if matches!(
             outcome,
@@ -354,6 +364,7 @@ impl RouteProgress {
             self.tea_break_claimed = true;
         }
         let next = if matches!(outcome, NodeOutcome::Combat { .. }) && run.health.current == 0 {
+            self.record_step(run);
             self.stage = RouteStage::Finished;
             RouteChange::Finished
         } else {
@@ -442,6 +453,8 @@ impl RouteProgress {
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::InvestmentChoice)?;
+        self.require_current(run)?;
+        self.record_step(run);
         Ok(self.enter(run, below))
     }
 
@@ -456,6 +469,8 @@ impl RouteProgress {
         use crate::TakeSupplyError;
         self.require_stage(RouteStage::SupplyChoice)
             .map_err(TakeSupplyError::WrongStage)?;
+        self.require_current(run)
+            .map_err(TakeSupplyError::WrongStage)?;
         let option = options.get(choice).ok_or(TakeSupplyError::InvalidChoice)?;
         option.grant(run);
         Ok(self.advance(run, below))
@@ -468,6 +483,7 @@ impl RouteProgress {
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::SupplyChoice)?;
+        self.require_current(run)?;
         Ok(self.advance(run, below))
     }
 
@@ -478,6 +494,7 @@ impl RouteProgress {
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_settlement_stage()?;
+        self.require_current(run)?;
         Ok(self.advance(run, below))
     }
 
@@ -491,7 +508,35 @@ impl RouteProgress {
         })
     }
 
+    pub(crate) fn require_current(&self, run: &RunState) -> Result<(), WrongRouteStage> {
+        if self.version == Self::version_for(run) {
+            return Ok(());
+        }
+        Err(WrongRouteStage {
+            expected: self.stage,
+            actual: RouteStage::Stale,
+        })
+    }
+
+    pub(crate) fn sync_version(&mut self, run: &RunState) {
+        self.version = Self::version_for(run);
+    }
+
+    fn version_for(run: &RunState) -> Option<(crate::session::AttemptId, u8)> {
+        run.environment
+            .as_ref()
+            .map(|env| (run.last_attempt, env.route_step))
+    }
+
+    fn record_step(&mut self, run: &mut RunState) {
+        if let Some(env) = &mut run.environment {
+            env.route_step += 1;
+            self.sync_version(run);
+        }
+    }
+
     fn advance(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
+        self.record_step(run);
         if self.index + 1 == ROUTE.len() {
             self.stage = RouteStage::Finished;
             return RouteChange::Finished;
@@ -524,11 +569,20 @@ impl RouteProgress {
     }
 
     fn apply_entry(&self, run: &mut RunState, below: impl FnMut(usize) -> usize) {
-        if self.coin_blessing && matches!(self.current().id, "1-1" | "2-1" | "3-1") {
-            run.add_crystal(
-                crate::CrystalQuality::White,
-                [crate::CrystalReward::Coins(2)],
-            );
+        let plane = match self.current().id {
+            "1-1" => Some(0),
+            "2-1" => Some(1),
+            "3-1" => Some(2),
+            _ => None,
+        };
+        if let Some(plane) = plane {
+            if self.coin_blessing {
+                run.add_crystal(
+                    crate::CrystalQuality::White,
+                    [crate::CrystalReward::Coins(2)],
+                );
+            }
+            run.enter_environment_plane(plane);
         }
         run.auto_refresh_shop(below);
     }

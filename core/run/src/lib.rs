@@ -26,9 +26,10 @@ mod crystal;
 pub use crystal::{CrystalDrop, CrystalId, CrystalQuality, CrystalReward, GrantedCrystalReward};
 mod economy;
 pub use economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
+pub mod environment;
 mod items;
 mod opening;
-pub use opening::OpeningBonuses;
+pub use opening::{OpeningBonuses, OpeningError, StandardOpening};
 mod pool;
 pub use pool::CardPool;
 mod shop;
@@ -68,6 +69,8 @@ pub struct RunState {
     long_campaign: bool,
     insurance_available: bool,
     investment_loss_multiplier: u8,
+    environment: Option<environment::ActiveEnvironment>,
+    last_attempt: session::AttemptId,
     wish: Option<Box<wish::Wish>>,
     traits: traits::Traits,
     units: unit::Units,
@@ -91,6 +94,8 @@ impl RunState {
             long_campaign: false,
             insurance_available: false,
             investment_loss_multiplier: 1,
+            environment: None,
+            last_attempt: session::AttemptId::initial(None),
             units: unit::Units::default(),
             shop: shop::Shop::empty(layout.offers),
             board: board::Board::empty(layout.field, layout.bench),

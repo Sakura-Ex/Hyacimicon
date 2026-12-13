@@ -1,0 +1,24 @@
+# 4.7 S2 开局投资环境
+
+在 `run_core::environment` 中创建 `EnvironmentSelection::new(selection_id, 2, [150, 101, 102])`。调用方为每次开局分配唯一的选择编号，并按显示顺序传入三个真实候选或试算样例。季表只限定关联 ID。候选资格、权重和去重规则待核实，当前接口不生成分布。
+
+1. 从 `options()` 读取候选。每格分别提供 `option_id`、环境身份和 `refresh_available`。此时还没有备战局面。
+2. 调用方核对对局和会话版本，用选择编号、当前 `revision()` 及选项编号构造 `EnvironmentAction`。用 `refresh(action, replacement)` 传入单格替换结果，每格限一次。其他两格保留原编号，下一次操作使用更新后的版本。
+3. 用 `choose(action, &opening, &inputs, below)` 确认。传入 `StandardOpening`、该环境需要的 `EnvironmentInputs` 和显式随机源。成功后选择关闭，返回已进入 1-1 的局面和路线，可交给 `MatchSession::new`。用 `run.environment()` 读取本局环境。后续节点的投资策略不改变开局环境。
+4. 季表范围外的 ID 返回 `OutsideSeason`。季表内尚未实现的选项可展示，确认时返回 `Unsupported`。过期操作、缺少必要输入及无效阵容不会关闭选择或发牌。重复确认返回 `AlreadyConfirmed`。
+
+标准阵容的四张牌按费用排序后应为 1、1、2、2 或 1、1、1、3。输入有误时可用同一待选重试。无环境的对照局沿用 `RunState::start_standard`，仍可使用自定义费用组合。
+
+同一检查点的 `RunState` 和 `RouteProgress` 应成对保存。环境局在路线推进和对局接管时核对确认动作、环境、路线步数与最近一次战斗编号。误用旧路线时，`WrongRouteStage.actual` 返回 `RouteStage::Stale`。战斗结果通过 `MatchSession::finish_battle` 提交，沿用开战时签发的尝试编号。接管备战后继续编号，过期回执返回 `StaleAttempt`。不同开局须使用不同的 `selection_id`。同一局面分叉试算时，调用方仍须隔离各分支的回执。
+
+## 已接入效果
+
+- 101「火药味」开局发两个简易武装箱，102「特权阶级」在 2-1 发一个特权武装箱。将对应类型至少含四件装备的目录传给 `equipment`，缺少候选时返回 `MissingBoxOffers`。武装箱先占备战格，满席时进入溢出格。首次查看才抽取四项，确认后获得所选装备。
+
+- 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。跨位面余额和多重优惠顺序待实测。试算须通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
+
+## 依据与验证
+
+4.7 S2 的[赛季关联表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonPortal.json)关联 73 个环境。[环境效果表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json)提供环境定义，本入口只执行上面三项。逐格刷新次数、奖励与首刷的先后顺序、优惠叠加及余额处理是当前试算口径，尚待同版本实战核对。
+
+在仓库根目录运行 `cargo test --locked -p run-core --test environment`。[公开用例](../../../core/run/tests/environment.rs)使用合成目录和显式候选，验证选择、正式入场与资源变化。[三位面回放](../../../core/run/tests/environment/replay.rs)固定传入每场胜利，比较种子 42 的两次回放和种子 41 的首刷。验证范围限于运营流程，未接入桌面服务或实战结算。

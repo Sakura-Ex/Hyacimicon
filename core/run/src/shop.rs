@@ -296,18 +296,23 @@ impl RunState {
         self.buy_shop_refresh_at(SHOP_REFRESH_PRICE, below)
     }
 
-    /// 按本次成交价刷新，零表示免费。余额不足时不会消耗随机数。
+    /// 传入其他折扣后的价格。原本免费的手刷不消耗环境次数。
     pub fn buy_shop_refresh_at(
         &mut self,
         price: u32,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(), PurchaseError> {
+        let use_credit = price > 0 && self.free_shop_refreshes() > 0;
+        let charge = if use_credit { 0 } else { price };
         let balance = self
             .coins
-            .checked_sub(price)
+            .checked_sub(charge)
             .ok_or(PurchaseError::InsufficientCoins)?;
         self.refresh_shop(below);
         self.coins = balance;
+        if use_credit {
+            self.spend_free_shop_refresh();
+        }
         Ok(())
     }
 
