@@ -12,6 +12,9 @@ use crate::{
 )]
 /// 由常量、变量和算术运算构成的动态数值树。
 pub enum Expression {
+    Event {
+        field: crate::model::EventValue,
+    },
     /// 读取施加者的属性，默认排除额外区。
     Attribute {
         stat: Attribute,
@@ -105,6 +108,7 @@ impl Expression {
             scoped,
             &|_, _| Err("attribute requires combat context".into()),
             &|| Err("max hp requires combat context".into()),
+            &|_| Err("event value requires damage context".into()),
         )
     }
 
@@ -114,12 +118,14 @@ impl Expression {
         scoped: &impl Fn(DynamicScope, &str) -> Option<f64>,
         attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
         max_hp: &impl Fn() -> Result<f64, String>,
+        event: &impl Fn(crate::model::EventValue) -> Result<f64, String>,
     ) -> Result<f64, String> {
-        let eval = |child: &Self| child.evaluate_in(lookup, scoped, attribute, max_hp);
+        let eval = |child: &Self| child.evaluate_in(lookup, scoped, attribute, max_hp, event);
         let value = match self {
             Self::Constant { value } => *value,
             Self::Attribute { stat, read } => attribute(*stat, *read)?,
             Self::MaxHp => max_hp()?,
+            Self::Event { field } => event(*field)?,
             Self::Variable { key } => {
                 lookup(key).ok_or_else(|| format!("unresolved dynamic key {key}"))?
             }

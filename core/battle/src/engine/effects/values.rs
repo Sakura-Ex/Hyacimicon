@@ -30,6 +30,8 @@ impl<F: DamageFormula> State<'_, F> {
                 self.units.iter().enumerate().any(|(i, u)| {
                     let selected = match target {
                         Target::SelfUnit => i == actor,
+                        Target::EventSource => Some(i) == self.event.source.and_then(Source::unit),
+                        Target::EventTarget => Some(i) == self.event.target,
                         Target::AbilityTarget => Some(i) == self.bound_target,
                         Target::ContextTarget => Some(i) == context,
                         Target::AllEnemies => u.alive() && u.ally != self.units[actor].ally,
@@ -55,11 +57,13 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             Condition::ActionKind { kind } => self.current_action_kind == Some(*kind),
+            Condition::EventFlag { flag } => self.event.matches(actor, *flag),
             Condition::HitAttackType { attack_type } => {
-                self.event_attack_type
-                    .is_some_and(|(original, regarded_as)| {
+                self.event.damage.and_then(|d| d.attack_type).is_some_and(
+                    |(original, regarded_as)| {
                         original == *attack_type || regarded_as == Some(*attack_type)
-                    })
+                    },
+                )
             }
             Condition::Not { condition } => !self.condition(actor, condition)?,
             Condition::All { conditions } => {

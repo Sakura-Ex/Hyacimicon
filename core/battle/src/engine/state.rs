@@ -374,6 +374,8 @@ pub(super) struct State<'a, F> {
     pub(super) finished_attack_targets: Option<Vec<usize>>,
     /// Runtime participants for the current reaction event only.
     pub(super) reaction: Option<Reaction>,
+    pub(super) event: EventContext,
+    pub(super) limits: EventLimits,
     /// 已执行的完整 Action 数。
     pub(super) actions: u32,
     /// 当前敌方波次的内部索引。
@@ -409,8 +411,7 @@ pub(super) struct State<'a, F> {
     pub(super) damage_element: Option<Element>,
     /// 正在计算的伤害类别。
     pub(super) damage_attack_type: Option<AttackType>,
-    /// The current hit event's original category and optional additional category.
-    pub(super) event_attack_type: Option<(AttackType, Option<AttackType>)>,
+
     /// Active aliases scoped to a runtime source, in order of entry.
     pub(super) attack_type_aliases: Vec<(usize, AttackType, AttackType)>,
     /// Whether the assembled rules use the natural turn's opening-phase end.
@@ -604,6 +605,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             attack_segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),
             finished_attack_targets: None,
             reaction: None,
+            event: EventContext::default(),
+            limits: EventLimits::default(),
             actions: 0,
             wave: 0,
             queue_next: initial_count,
@@ -629,7 +632,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .then(|| stream(seed, b"enemy-spawn-delay")),
             damage_element: None,
             damage_attack_type: None,
-            event_attack_type: None,
+
             attack_type_aliases: Vec::new(),
             has_normal_turn_start_end: observes(BattleEvent::NormalTurnStartEnd),
             has_death_rattle: observes(BattleEvent::DeathRattle),
@@ -689,7 +692,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 None
             );
             if died {
-                self.resolve_death(index, None, "opening_hp_loss")?;
+                self.resolve_death(
+                    index,
+                    EventContext {
+                        target: Some(index),
+                        ..Default::default()
+                    },
+                    "opening_hp_loss",
+                )?;
             }
         }
         Ok(())

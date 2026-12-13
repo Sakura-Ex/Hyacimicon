@@ -24,8 +24,17 @@ pub(in crate::engine) struct HitContext<'a> {
 pub(in crate::engine) struct DamageResult {
     pub amount: f64,
     pub critical: bool,
-    #[cfg(feature = "diagnostics")]
     pub lucky_multiplier: Option<f64>,
+}
+
+impl DamageResult {
+    pub(in crate::engine) fn plain(amount: f64) -> Self {
+        Self {
+            amount,
+            critical: false,
+            lucky_multiplier: None,
+        }
+    }
 }
 
 pub(in crate::engine) trait DamageFormula {
@@ -57,7 +66,6 @@ impl DamageFormula for StandardDamage {
         Ok(DamageResult {
             amount,
             critical,
-            #[cfg(feature = "diagnostics")]
             lucky_multiplier: None,
         })
     }

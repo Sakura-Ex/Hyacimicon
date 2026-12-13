@@ -19,6 +19,9 @@ pub enum Scale {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 效果取得存活目标的规则及绑定时机。
 pub enum Target {
+    /// 事件的实际来源或受影响单位。无对应存活单位时选中集合为空。
+    EventSource,
+    EventTarget,
     /// The current target of a scoped effect sequence.
     ContextTarget,
     /// Bind the selected primary enemy once at action entry. When no target was
@@ -72,6 +75,13 @@ pub enum EnemyTargetSelection {
 )]
 /// 按声明顺序执行的效果树，分支只携带各自所需参数。
 pub enum Effect {
+    /// 同一持有者、同一范围的相同 key 共享次数，执行前扣次。
+    Limited {
+        scope: LimitScope,
+        key: u32,
+        max_uses: u32,
+        effects: Vec<Effect>,
+    },
     /// 雪衣终结技生成枷锁灵柩。持续时间与生效上限取决于星级。
     ShackleCoffin {
         /// 一至三星。
@@ -337,6 +347,9 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    EventFlag {
+        flag: EventFlag,
+    },
     /// Check the current natural and attached weaknesses of the bound primary target.
     AbilityTargetHasWeakness {
         /// Element that must be present on the target when the condition executes.

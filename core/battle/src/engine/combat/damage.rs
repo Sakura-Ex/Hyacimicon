@@ -61,7 +61,7 @@ impl<F: DamageFormula> State<'_, F> {
                     factor,
                     crit_rate: can_crit.then_some(attacker.crit_rate),
                 })?;
-                self.resolve_hit(actor.into(), victim, action, result.amount, result.critical)?;
+                self.resolve_hit(actor.into(), victim, action, result)?;
             }
         }
         Ok(())
@@ -196,11 +196,22 @@ impl<F: DamageFormula> State<'_, F> {
             if !self.units[victim].alive() {
                 break;
             }
-            if self.units[victim].modifiers.active_burn(serial).is_none() {
+            let Some((_, _, burn)) = self.units[victim].modifiers.active_burn(serial) else {
                 continue;
-            }
+            };
+            let source = burn.source;
             let previous_target = self.context_target.replace(victim);
-            let before = self.dispatch(BattleEvent::BeforeBurnDamage, Some(victim), Some(&id));
+            let before = self.dispatch_event(
+                BattleEvent::BeforeBurnDamage,
+                Some(victim.into()),
+                Some(&id),
+                None,
+                EventContext {
+                    source: Some(source.into()),
+                    target: Some(victim),
+                    damage: None,
+                },
+            );
             self.context_target = previous_target;
             before?;
             if !self.units[victim].alive() {
@@ -234,7 +245,7 @@ impl<F: DamageFormula> State<'_, F> {
                 burn.ticked = true;
             }
             let previous_type = self.damage_attack_type.replace(AttackType::Dot);
-            let result = self.resolve_hit(source.into(), victim, &id, amount, false);
+            let result = self.resolve_hit(source.into(), victim, &id, DamageResult::plain(amount));
             self.damage_attack_type = previous_type;
             result?;
         }
@@ -247,37 +258,33 @@ impl<F: DamageFormula> State<'_, F> {
         actor: Source,
         victim: usize,
         action: &str,
-        amount: f64,
-        critical: bool,
+        hit: DamageResult,
     ) -> Result<(), String> {
-        let hit_attack_type = self.source_attack_type(actor);
-        let died = self.apply_damage(
-            HitKind::Attack(hit_attack_type),
+        let report = self.apply_damage(
+            HitKind::Attack(self.source_attack_type(actor)),
             actor,
             victim,
             action,
-            amount,
-            critical,
+            hit,
         )?;
-        let regarded_as = actor
-            .unit()
-            .and_then(|i| self.regarded_hit_attack_type(i, hit_attack_type));
+        let context = EventContext {
+            source: Some(actor),
+            target: Some(victim),
+            damage: Some(report),
+        };
         let active_element = self.damage_element.take();
         let active_attack_type = self.damage_attack_type.take();
-        let prior_event_attack_type = self
-            .event_attack_type
-            .replace((hit_attack_type, regarded_as));
         let result = self
-            .dispatch_source(BattleEvent::Hit, actor, action)
+            .dispatch_event(BattleEvent::Hit, Some(actor), Some(action), None, context)
             .and_then(|()| {
-                if died {
-                    self.resolve_death(victim, Some(actor), action)?;
+                if report.lethal {
+                    self.resolve_death(victim, context, action)?;
                 }
                 Ok(())
             });
         self.damage_element = active_element;
         self.damage_attack_type = active_attack_type;
-        self.event_attack_type = prior_event_attack_type;
+
         result
     }
 
@@ -357,17 +364,16 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(amount)
     }
 
-    /// 使用已计算的伤害扣盾和生命，返回目标是否因本次伤害倒下。
+    /// 使用已计算的伤害扣盾和生命，返回同一次结算的数值与判定。
     pub(in crate::engine) fn apply_damage(
         &mut self,
-        _kind: HitKind,
+        kind: HitKind,
         actor: Source,
         victim: usize,
         action: &str,
-        amount: f64,
-        _critical: bool,
-    ) -> Result<bool, String> {
-        let mut amount = amount;
+        hit: DamageResult,
+    ) -> Result<DamageReport, String> {
+        let mut amount = hit.amount;
         if let Source::Unit(actor) = actor {
             // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
             let percentages = &self.input.mechanics.ally_damage_percent;
@@ -393,7 +399,7 @@ impl<F: DamageFormula> State<'_, F> {
         let died = target.hp == 0.0;
         trace!(
             self,
-            match _kind {
+            match kind {
                 HitKind::Attack(_) => "damage",
                 HitKind::Break => "break_damage",
             },
@@ -401,7 +407,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(victim),
             Some(action),
             Some(amount),
-            Some(_critical)
+            Some(hit.critical)
         );
         trace!(
             self,
@@ -422,6 +428,23 @@ impl<F: DamageFormula> State<'_, F> {
             None
         );
         self.mark_reporter_hit(actor, victim, action)?;
-        Ok(died)
+        let attack_type = match kind {
+            HitKind::Attack(kind) => Some((
+                kind,
+                actor
+                    .unit()
+                    .and_then(|i| self.regarded_hit_attack_type(i, kind)),
+            )),
+            HitKind::Break => None,
+        };
+        Ok(DamageReport {
+            amount,
+            absorbed,
+            hp_loss,
+            lethal: died,
+            critical: hit.critical,
+            lucky: hit.lucky_multiplier.is_some(),
+            attack_type,
+        })
     }
 }

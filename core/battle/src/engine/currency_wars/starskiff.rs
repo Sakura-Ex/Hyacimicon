@@ -179,7 +179,7 @@ impl<F: DamageFormula> State<'_, F> {
             let (input, retention) =
                 self.hit_input(victim, config.fire_base_damage, &attacker, fire)?;
             let amount = math::damage_with_retention(&input, false, retention)?;
-            self.resolve_hit(source, victim, ACTION, amount, false)?;
+            self.resolve_hit(source, victim, ACTION, DamageResult::plain(amount))?;
         }
         targets.retain(|&i| self.units[i].alive());
         if split > 0.0 && !targets.is_empty() {
@@ -187,7 +187,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.damage_attack_type = Some(AttackType::TrueDamage);
             for &victim in &targets {
                 if self.units[victim].alive() {
-                    self.resolve_hit(source, victim, ACTION, amount, false)?;
+                    self.resolve_hit(source, victim, ACTION, DamageResult::plain(amount))?;
                 }
             }
             self.damage_attack_type = None;

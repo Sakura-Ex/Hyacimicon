@@ -1,4 +1,6 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
+mod context;
+pub(super) use context::{DamageReport, EventContext, EventLimits};
 mod events;
 mod values;
 pub(super) use events::Source;
@@ -482,6 +484,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
             }
+            Effect::Limited {
+                scope,
+                key,
+                max_uses,
+                ref effects,
+            } => {
+                let owner = self.current_summon.map_or(Source::Unit(actor), |s| {
+                    Source::Axis(self.summons[s.0].axis)
+                });
+                if self.limits.consume(scope, owner, key, max_uses)? {
+                    self.apply_effects(actor, action, effects)?;
+                }
+            }
             Effect::Conditional {
                 ref condition,
                 ref then_effects,
@@ -860,25 +875,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 None,
                 None
             );
-            self.dispatch(BattleEvent::Break, Some(recipient), Some(action))?;
+            let mut context = EventContext {
+                source: Some(actor.into()),
+                target: Some(recipient),
+                damage: None,
+            };
+            self.dispatch_event(
+                BattleEvent::Break,
+                Some(recipient.into()),
+                Some(action),
+                None,
+                context,
+            )?;
             // Break listeners can kill the target or end its current life by reviving it.
             if let Some(amount) = damage.filter(|_| {
                 self.units[recipient].alive()
                     && self.units[recipient].revivals_left == revivals_left
             }) {
-                if self.apply_damage(
+                let report = self.apply_damage(
                     HitKind::Break,
                     actor.into(),
                     recipient,
                     action,
-                    amount,
-                    false,
-                )? {
-                    // A break triggered by a hit does not inherit that hit's category.
-                    let prior_event_attack_type = self.event_attack_type.take();
-                    let result = self.resolve_death(recipient, Some(actor.into()), action);
-                    self.event_attack_type = prior_event_attack_type;
-                    result?;
+                    DamageResult::plain(amount),
+                )?;
+                if report.lethal {
+                    context.damage = Some(report);
+                    self.resolve_death(recipient, context, action)?;
                 }
             }
         }

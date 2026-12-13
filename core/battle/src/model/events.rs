@@ -34,12 +34,48 @@ pub enum BattleEvent {
     Break,
     /// 本次命中造成死亡后分派。
     Death,
+    /// 敌方目标死亡且未即时复活，事件主体为击杀来源。
+    Kill,
     /// The actual recipient of lethal damage died after resolving revival.
     DeathRattle,
     /// 首轮或后续轮次装载完额度后分派。
     CycleStart,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
+}
+
+/// 本次结算的伤害数值。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum EventValue {
+    /// 经过所有倍率的扣盾前伤害，含溢出。
+    Damage,
+    ShieldAbsorbed,
+    HpLoss,
+    /// 扣盾与扣血之和，排除溢出。
+    EffectiveDamage,
+}
+
+/// 以当前监听器持有者为参照。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum EventFlag {
+    SourceIsSelf,
+    TargetIsSelf,
+    Critical,
+    LuckyHit,
+    /// 本次伤害令生命归零，早于即时复活。
+    Lethal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum LimitScope {
+    Action,
+    NaturalTurn,
 }
 
 impl BattleEvent {

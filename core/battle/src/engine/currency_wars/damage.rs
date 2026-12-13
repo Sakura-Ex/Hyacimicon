@@ -133,10 +133,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
                 && rng.roll_lucky_hit(hit.actor, hit.action, hit.victim, panel.lucky_rate)?
             {
                 result.amount = finite(result.amount * panel.lucky_multiplier, "mode damage")?;
-                #[cfg(feature = "diagnostics")]
-                {
-                    result.lucky_multiplier = Some(panel.lucky_multiplier);
-                }
+                result.lucky_multiplier = Some(panel.lucky_multiplier);
             }
         }
         if matches!(hit.kind, HitKind::Attack(AttackType::TrueDamage)) {

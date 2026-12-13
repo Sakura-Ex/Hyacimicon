@@ -5,6 +5,7 @@ mod death_rattle;
 mod dynamic_scopes;
 #[cfg(feature = "diagnostics")]
 mod dynamic_values;
+mod event_context;
 #[cfg(feature = "diagnostics")]
 mod event_regressions;
 #[cfg(feature = "diagnostics")]

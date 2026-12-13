@@ -1,7 +1,7 @@
 //! 监听器到期、事件分派、复活与回放记录。
 use crate::engine::*;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) enum Source {
     Unit(usize),
     Axis(usize),
@@ -32,10 +32,17 @@ impl<F: DamageFormula> State<'_, F> {
         source: Source,
         action: &str,
     ) -> Result<(), String> {
-        match source {
-            Source::Unit(i) => self.dispatch(event, Some(i), Some(action)),
-            Source::Axis(i) => self.dispatch_event(event, None, Some(action), None, Some(i)),
-        }
+        self.dispatch_event(
+            event,
+            Some(source),
+            Some(action),
+            None,
+            EventContext {
+                source: Some(source),
+                target: self.bound_target,
+                damage: None,
+            },
+        )
     }
     #[cfg(feature = "diagnostics")]
     pub(in crate::engine) fn trace_actor(&self, actor: usize, summon: Option<SummonId>) -> Source {
@@ -48,7 +55,16 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         match self.axes[axis].kind {
             AxisKind::Normal(id) => self.dispatch(event, Some(id.0), None),
-            AxisKind::Summon { .. } => self.dispatch_event(event, None, None, None, Some(axis)),
+            AxisKind::Summon { .. } => self.dispatch_event(
+                event,
+                Some(Source::Axis(axis)),
+                None,
+                None,
+                EventContext {
+                    source: Some(Source::Axis(axis)),
+                    ..Default::default()
+                },
+            ),
             AxisKind::Independent(_) | AxisKind::Countdown => unreachable!("natural turn"),
         }
     }
@@ -103,7 +119,24 @@ impl<F: DamageFormula> State<'_, F> {
         subject: Option<usize>,
         action: Option<&str>,
     ) -> Result<(), String> {
-        self.dispatch_event(event, subject, action, None, None)
+        let source = subject.map(Source::Unit);
+        let target = match event {
+            BattleEvent::ActionStart | BattleEvent::BeforeSkillUse | BattleEvent::ActionEnd => {
+                self.bound_target
+            }
+            _ => None,
+        };
+        self.dispatch_event(
+            event,
+            source,
+            action,
+            None,
+            EventContext {
+                source,
+                target,
+                damage: None,
+            },
+        )
     }
 
     /// Enter the receiver's own listener context with the actual attack source.
@@ -130,6 +163,11 @@ impl<F: DamageFormula> State<'_, F> {
                 recipient,
                 source: attacker,
             },
+            EventContext {
+                source: Some(attacker),
+                target: Some(recipient),
+                damage: None,
+            },
         )
     }
 
@@ -139,30 +177,49 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: usize,
         action: &str,
         reaction: Reaction,
+        context: EventContext,
     ) -> Result<(), String> {
         let previous_bound = self.bound_target.take();
         let previous_target = self.context_target.take();
-        let result =
-            self.dispatch_event(event, Some(recipient), Some(action), Some(reaction), None);
+        let result = self.dispatch_event(
+            event,
+            Some(recipient.into()),
+            Some(action),
+            Some(reaction),
+            context,
+        );
         self.bound_target = previous_bound;
         self.context_target = previous_target;
         result
     }
 
-    fn dispatch_event(
+    pub(in crate::engine) fn dispatch_event(
         &mut self,
         event: BattleEvent,
-        subject: Option<usize>,
+        subject: Option<Source>,
         action: Option<&str>,
         reaction: Option<Reaction>,
-        subject_axis: Option<usize>,
+        context: EventContext,
     ) -> Result<(), String> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
         self.event_depth += 1;
         let previous = std::mem::replace(&mut self.reaction, reaction);
-        let result = self.run_listeners(event, subject, action, subject_axis);
+        let previous_event = std::mem::replace(&mut self.event, context);
+        let subject_axis = match subject {
+            Some(Source::Axis(i)) => Some(i),
+            _ => None,
+        };
+        if matches!(event, BattleEvent::ActionStart | BattleEvent::TurnStart) {
+            self.limits.boundary(event);
+        }
+        let result =
+            self.run_listeners(event, subject.and_then(Source::unit), action, subject_axis);
+        if matches!(event, BattleEvent::ActionEnd | BattleEvent::TurnEnd) {
+            self.limits.boundary(event);
+        }
+        self.event = previous_event;
         self.reaction = previous;
         self.event_depth -= 1;
         result
@@ -397,7 +454,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn resolve_death(
         &mut self,
         target: usize,
-        source: Option<Source>,
+        context: EventContext,
         action: &str,
     ) -> Result<(), String> {
         trace!(
@@ -409,7 +466,13 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None
         );
-        self.dispatch(BattleEvent::Death, Some(target), Some(action))?;
+        self.dispatch_event(
+            BattleEvent::Death,
+            Some(target.into()),
+            Some(action),
+            None,
+            context,
+        )?;
         self.units[target].shield = 0.0;
         self.units[target].opening_shield = 0.0;
         self.units[target].shield_turns = 0;
@@ -453,10 +516,20 @@ impl<F: DamageFormula> State<'_, F> {
             self.queue_reporter_photo(target)?;
         }
         // 开场直接扣血没有攻击者，照常结算死亡和拍照，跳过指向攻击者的反应。
-        let Some(source) = source else {
+        let Some(source) = context.source else {
             return Ok(());
         };
-        if self.has_death_rattle && !self.units[target].alive() && !self.is_opening_event(target) {
+        if self.units[target].alive() || self.is_opening_event(target) {
+            return Ok(());
+        }
+        let hostile = match source {
+            Source::Unit(actor) => self.units[actor].ally != self.units[target].ally,
+            Source::Axis(axis) => self.axes[axis].is_enemy(&self.units) == self.units[target].ally,
+        };
+        if hostile {
+            self.dispatch_event(BattleEvent::Kill, Some(source), Some(action), None, context)?;
+        }
+        if self.has_death_rattle {
             self.dispatch_reaction(
                 BattleEvent::DeathRattle,
                 target,
@@ -465,6 +538,7 @@ impl<F: DamageFormula> State<'_, F> {
                     recipient: target,
                     source,
                 },
+                context,
             )?;
         }
         Ok(())

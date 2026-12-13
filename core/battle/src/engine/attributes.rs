@@ -81,6 +81,7 @@ impl<F: DamageFormula> State<'_, F> {
             &|scope, key| self.dynamic_scopes.get(owner, scope, key),
             &|stat, read| self.attribute(owner, stat, read, path),
             &|| Ok(self.units[owner].spec.stats.max_hp),
+            &|field| self.event.value(field),
         )
     }
 

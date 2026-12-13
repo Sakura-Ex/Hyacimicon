@@ -35,6 +35,17 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         target: Target,
     ) -> Result<Vec<usize>, String> {
+        if matches!(target, Target::EventSource | Target::EventTarget) {
+            let index = if target == Target::EventSource {
+                self.event.source.and_then(Source::unit)
+            } else {
+                self.event.target
+            };
+            return Ok(index
+                .into_iter()
+                .filter(|&i| self.units[i].alive())
+                .collect());
+        }
         if target == Target::ContextTarget {
             let index = self
                 .context_target
@@ -97,6 +108,9 @@ impl<F: DamageFormula> State<'_, F> {
                 rng::TargetDraw::TauntEnemy,
             )?]),
             Target::AbilityTarget => unreachable!("bound target handled above"),
+            Target::EventSource | Target::EventTarget => {
+                unreachable!("event participants handled above")
+            }
             Target::ContextTarget => unreachable!("context target handled above"),
             Target::SelfUnit => unreachable!("self target handled before candidate selection"),
         }
@@ -119,7 +133,8 @@ fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
                 target: Target::AbilityTarget,
                 ..
             } => true,
-            Effect::WithDynamicScope { effects, .. }
+            Effect::Limited { effects, .. }
+            | Effect::WithDynamicScope { effects, .. }
             | Effect::WithAttackScope { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => {
                 has_bound_enemy_hit(effects, depth + 1)
