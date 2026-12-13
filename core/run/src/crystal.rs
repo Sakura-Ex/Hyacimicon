@@ -86,15 +86,17 @@ impl RunState {
         let pending = &mut self.crystals.pending;
         let index = pending.iter().position(|crystal| crystal.id == id)?;
         // 先核对整枚矿的直接金币奖励，子矿要到下次开启时才检查。
-        let balance =
-            pending[index]
-                .contents
-                .iter()
-                .try_fold(self.coins, |coins, item| match item {
-                    CrystalReward::Coins(amount) => coins.checked_add(*amount),
-                    _ => Some(coins),
-                })?;
+        let balance = reward_balance(self.coins, &pending[index].contents)?;
         let contents = pending.remove(index).contents;
+        Some(self.grant_checked_rewards(contents, balance))
+    }
+
+    /// 调用方已用 reward_balance 核对直接金币合计。子矿在开启时另行核对。
+    pub(crate) fn grant_checked_rewards(
+        &mut self,
+        contents: Box<[CrystalReward]>,
+        balance: u32,
+    ) -> Box<[GrantedCrystalReward]> {
         let granted = contents
             .into_vec()
             .into_iter()
@@ -122,8 +124,15 @@ impl RunState {
             })
             .collect();
         self.coins = balance;
-        Some(granted)
+        granted
     }
+}
+
+pub(crate) fn reward_balance(coins: u32, rewards: &[CrystalReward]) -> Option<u32> {
+    rewards.iter().try_fold(coins, |coins, item| match item {
+        CrystalReward::Coins(amount) => coins.checked_add(*amount),
+        _ => Some(coins),
+    })
 }
 
 #[cfg(test)]

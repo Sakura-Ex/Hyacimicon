@@ -28,8 +28,8 @@ impl RefreshPurchase {
 
 impl RunState {
     pub fn free_shop_refreshes(&self) -> u8 {
-        match self.environment.as_ref().map(|active| active.effect) {
-            Some(Effect::FreeRefreshes { remaining, .. }) => remaining,
+        match self.environment.as_ref().map(|active| &active.effect) {
+            Some(Effect::FreeRefreshes { remaining, .. }) => *remaining,
             _ => 0,
         }
     }
@@ -48,7 +48,7 @@ impl RunState {
     }
 
     fn refresh_charge(&self, price: u32) -> u32 {
-        match self.environment.as_ref().map(|active| active.effect) {
+        match self.environment.as_ref().map(|active| &active.effect) {
             Some(Effect::FreeRefreshes { remaining: 1.., .. }) => 0,
             Some(Effect::LongTerm { left: 0 }) => price.min(1),
             _ => price,
@@ -65,7 +65,15 @@ impl RunState {
             .coins
             .checked_sub(charge)
             .ok_or(PurchaseError::InsufficientCoins)?;
-        let mut next = self.environment.as_ref().map(|active| active.effect);
+        let mut next = self
+            .environment
+            .as_ref()
+            .and_then(|active| match &active.effect {
+                effect @ (Effect::FreeRefreshes { .. }
+                | Effect::SecondHand { .. }
+                | Effect::LongTerm { .. }) => Some(effect.clone()),
+                _ => None,
+            });
         let mut projector = false;
         let mut bonus = 0;
         match &mut next {

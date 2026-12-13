@@ -1,5 +1,29 @@
 use super::{Effect, RunState, UnitId};
 
+use crate::{CharacterCatalog, CrystalReward, EquipmentCatalog, route::FinishNodeError};
+
+pub(super) fn valid_gift(
+    contents: &[CrystalReward],
+    characters: &CharacterCatalog,
+    equipment: &EquipmentCatalog,
+) -> bool {
+    !contents.is_empty()
+        && crate::crystal::reward_balance(0, contents).is_some()
+        && contents.iter().all(|reward| match reward {
+            CrystalReward::Character(id) => id.index() < characters.tier_range(4).end,
+            CrystalReward::Equipment(id) => equipment.kind(*id).is_some(),
+            CrystalReward::Box(kind) => equipment.can_offer_box(*kind),
+            CrystalReward::Coins(amount) => *amount > 0,
+            CrystalReward::Item(_) => true,
+            CrystalReward::Crystal(drop) => valid_gift(&drop.contents, characters, equipment),
+        })
+}
+
+pub(crate) struct GiftPayout {
+    pub contents: Box<[CrystalReward]>,
+    pub balance: u32,
+}
+
 impl RunState {
     /// 返回英雄登场的原始持有者及剩余等待节点数，已离局的实例不再限制其他角色。
     pub fn hero_wait(&self) -> Option<(UnitId, u8)> {
@@ -12,11 +36,41 @@ impl RunState {
         }
     }
 
-    pub(crate) fn settle_environment_countdown(&mut self, perfect_battle: bool) {
-        if let Some(active) = &mut self.environment
-            && let Effect::Hero { remaining, .. } = &mut active.effect
-        {
-            *remaining = remaining.saturating_sub(1 + u8::from(perfect_battle));
+    /// 命运礼物的剩余节点数，0 表示已发放。
+    pub fn gift_wait(&self) -> Option<u8> {
+        match self.environment.as_ref()?.effect {
+            Effect::Gift { remaining, .. } => Some(remaining),
+            _ => None,
+        }
+    }
+
+    /// 普通节点沿用已有收入口径。仅在礼物到期时核对本次合计，失败前不改动局面。
+    pub(crate) fn advance_environment_countdown(
+        &mut self,
+        steps: u8,
+        income: u32,
+    ) -> Result<Option<GiftPayout>, FinishNodeError> {
+        match self.environment.as_mut().map(|active| &mut active.effect) {
+            Some(Effect::Gift {
+                remaining,
+                contents,
+            }) if *remaining > 0 && *remaining <= steps => {
+                let balance = self
+                    .coins
+                    .checked_add(income)
+                    .and_then(|coins| crate::crystal::reward_balance(coins, contents))
+                    .ok_or(FinishNodeError::GiftBalanceOverflow)?;
+                *remaining = 0;
+                Ok(Some(GiftPayout {
+                    contents: std::mem::take(contents),
+                    balance,
+                }))
+            }
+            Some(Effect::Hero { remaining, .. } | Effect::Gift { remaining, .. }) => {
+                *remaining = remaining.saturating_sub(steps);
+                Ok(None)
+            }
+            _ => Ok(None),
         }
     }
 }

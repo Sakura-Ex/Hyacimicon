@@ -1,4 +1,5 @@
 use super::*;
+use run_core::{CrystalQuality, EquipmentBoxKind};
 
 fn hero_game() -> MatchSession {
     let start = StandardOpening {
@@ -118,4 +119,187 @@ fn a_sold_hero_does_not_lock_another_copy_of_the_same_character() {
     });
     run.set_position(Position::Field(0), Some(other)).unwrap();
     assert_eq!(run.hero_wait(), None);
+}
+
+#[test]
+fn gift_rejects_unresolved_or_invalid_contents_without_closing_selection() {
+    use run_core::{CrystalDrop, CrystalReward::*};
+    let mut choice = EnvironmentSelection::new(91, 2, [134, 150, 101]).unwrap();
+    let mut inputs = box_inputs();
+    let start = opening();
+    let other =
+        CharacterCatalog::new([5, 2, 1, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]))
+            .character_id(5, 0);
+    assert_eq!(
+        choice
+            .choose(action(0, 0), &start, &inputs, |_| unreachable!())
+            .unwrap_err(),
+        EnvironmentError::MissingGift
+    );
+    for invalid in [
+        vec![],
+        vec![Coins(0)],
+        vec![Coins(1), Coins(u32::MAX)],
+        vec![Character(other)],
+        vec![Equipment(9001)],
+        vec![Box(EquipmentBoxKind::Advanced)],
+        vec![Crystal(CrystalDrop {
+            quality: CrystalQuality::Blue,
+            contents: [Character(other)].into(),
+        })],
+    ] {
+        inputs.gift_contents = Some(invalid.into());
+        assert_eq!(
+            choice
+                .choose(action(0, 0), &start, &inputs, |_| unreachable!())
+                .unwrap_err(),
+            EnvironmentError::InvalidGift
+        );
+        assert_eq!(choice.revision(), 0);
+    }
+}
+
+#[test]
+fn gift_opens_once_on_valid_settlement_with_or_without_perfect_acceleration() {
+    use run_core::{CrystalDrop, CrystalReward::*};
+    let mut inputs = box_inputs();
+    inputs.gift_contents = Some(
+        [
+            Equipment(12),
+            Coins(21),
+            Crystal(CrystalDrop {
+                quality: CrystalQuality::Gold,
+                contents: [Coins(7)].into(),
+            }),
+        ]
+        .into(),
+    );
+    let mut game = start(134, &inputs);
+    assert_eq!(game.run().gift_wait(), Some(12));
+    while game.route().current().id != "1-7" {
+        advance(&mut game);
+        assert!(game.run().equipment().is_empty());
+    }
+    assert_eq!(game.run().gift_wait(), Some(2));
+    let mut branch = game.clone();
+    let first = game.start_battle(|| 21).unwrap();
+    let last = game.restart_battle().unwrap();
+    for (attempt, progress, error) in [
+        (first, 100., FinishNodeError::StaleAttempt),
+        (last, f64::NAN, FinishNodeError::InvalidProgress),
+    ] {
+        assert_eq!(
+            game.finish_battle(
+                attempt.id,
+                NodeResult::Win,
+                progress,
+                &mut vec![],
+                |_| unreachable!()
+            ),
+            Err(error)
+        );
+        assert_eq!(game.run().gift_wait(), Some(2));
+    }
+    let before = game.run().coins();
+    let (settlement, _) = game
+        .finish_battle(last.id, NodeResult::Win, 100., &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(game.run().gift_wait(), Some(0));
+    assert_eq!(game.run().coins(), before + settlement.gold.total() + 21);
+    assert_eq!(game.run().equipment()[0].definition_id, 12);
+    let (child, quality) = game.run().pending_crystals().next().unwrap();
+    assert_eq!(quality, CrystalQuality::Gold);
+    assert_eq!(&*game.open_crystal(child).unwrap(), &[Coins(7)]);
+    advance(&mut game);
+    assert_eq!(game.run().equipment().len(), 1);
+    assert_eq!(game.run().pending_crystals().len(), 0);
+    let fight = branch.start_battle(|| 21).unwrap();
+    branch
+        .finish_battle(fight.id, NodeResult::Win, 99., &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(branch.run().gift_wait(), Some(1));
+    assert!(branch.run().equipment().is_empty());
+    branch.claim_tea_break(&mut vec![], |_| 0).unwrap();
+    assert_eq!(branch.run().gift_wait(), Some(0));
+    assert_eq!(branch.run().equipment().len(), 1);
+}
+
+#[test]
+fn gift_overflow_leaves_health_drops_and_the_final_attempt_untouched() {
+    use run_core::{CrystalDrop, CrystalReward::*};
+    let mut inputs = box_inputs();
+    inputs.gift_contents = Some([Equipment(12), Coins(50)].into());
+    let mut game = start(134, &inputs);
+    while game.route().current().id != "1-7" {
+        advance(&mut game);
+    }
+    let balance = u32::MAX - 40;
+    game.preparation().unwrap().set_coins(balance);
+    let fight = game.start_battle(|| 57).unwrap();
+    let mut drops = vec![CrystalDrop {
+        quality: CrystalQuality::Blue,
+        contents: [Coins(1)].into(),
+    }];
+    let route = game.route().clone();
+    let health = game.run().health();
+    assert_eq!(
+        game.finish_battle(
+            fight.id,
+            NodeResult::Win,
+            100.,
+            &mut drops,
+            |_| unreachable!()
+        ),
+        Err(FinishNodeError::GiftBalanceOverflow)
+    );
+    assert_eq!(*game.route(), route);
+    assert_eq!(game.run().health(), health);
+    assert_eq!(game.run().coins(), balance);
+    assert!(game.run().equipment().is_empty());
+    assert_eq!(game.run().gift_wait(), Some(2));
+    assert_eq!(drops.len(), 1);
+    game.finish_battle(fight.id, NodeResult::Win, 99., &mut drops, |_| 0)
+        .unwrap();
+    assert!(drops.is_empty());
+    assert_eq!(game.run().gift_wait(), Some(1));
+}
+
+#[test]
+fn a_full_bench_does_not_block_the_automatic_gift() {
+    use run_core::CrystalReward::{Box, Coins};
+    let mut input = box_inputs();
+    input.gift_contents = Some([Box(EquipmentBoxKind::Basic), Coins(7)].into());
+    input.blue_ocean_result = Some(134);
+    let mut game = start(113, &input);
+    while game.route().current().id != "1-7" {
+        advance(&mut game);
+    }
+    let run = game.preparation().unwrap();
+    let capacity = run.bench().iter().filter(|entry| entry.is_none()).count();
+    let crystal = run.add_crystal(
+        CrystalQuality::Blue,
+        vec![Box(EquipmentBoxKind::Basic); capacity],
+    );
+    run.open_crystal(crystal).unwrap();
+    assert!(!run.bench().contains(&None));
+    let coins = run.coins();
+    let fight = game.start_battle(|| 8).unwrap();
+    let (paid, _) = game
+        .finish_battle(fight.id, NodeResult::Win, 100.0, &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(game.run().coins(), coins + paid.gold.total() + 7);
+    assert!(game.run().overflow().iter().any(Option::is_some));
+    assert_eq!(game.run().gift_wait(), Some(0));
+}
+
+#[test]
+fn pending_gift_contents_are_not_visible_in_the_session_diagnostics() {
+    let mut input = EnvironmentInputs {
+        gift_contents: Some([run_core::CrystalReward::Coins(47)].into()),
+        ..Default::default()
+    };
+    let a = start(134, &input);
+    input.gift_contents = Some([run_core::CrystalReward::Coins(59)].into());
+    let b = start(134, &input);
+    assert_eq!(format!("{a:?}"), format!("{b:?}"));
 }

@@ -89,6 +89,8 @@ pub enum EnvironmentError {
         actual: u32,
     },
     InvalidConceptDraw(CharacterId),
+    MissingGift,
+    InvalidGift,
     MissingHero,
     InvalidHero(CharacterId),
     MissingRecruit,
@@ -119,6 +121,8 @@ pub struct EnvironmentInputs {
     pub crystal_qualities: Option<[CrystalQuality; 3]>,
     /// 2201–2214 仅回放已揭晓的开局礼包，须说明初始余额口径。
     pub concept_balance: Option<ConceptBalance>,
+    /// 134 的预置礼物内容，归零时发放。
+    pub gift_contents: Option<Box<[CrystalReward]>>,
     /// 133 已抽出的五费角色。
     pub hero: Option<CharacterId>,
     /// 109 已经抽到的四费角色。编号由本局角色目录签发。
@@ -267,7 +271,7 @@ impl EnvironmentSelection {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct ActiveEnvironment {
     selected: EnvironmentId,
     id: EnvironmentId,
@@ -275,8 +279,28 @@ pub(crate) struct ActiveEnvironment {
     pub(crate) route_step: u8,
 }
 
-#[derive(Clone, Copy, Debug)]
+// 回放输入预先带有礼物内容。待开盒时，局面诊断只显示剩余步数。
+impl std::fmt::Debug for ActiveEnvironment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut state = f.debug_struct("ActiveEnvironment");
+        state
+            .field("selected", &self.selected)
+            .field("id", &self.id);
+        if let Effect::Gift { remaining, .. } = &self.effect {
+            state.field("gift_wait", remaining);
+        } else {
+            state.field("effect", &self.effect);
+        }
+        state.field("route_step", &self.route_step).finish()
+    }
+}
+
+#[derive(Clone, Debug)]
 enum Effect {
+    Gift {
+        remaining: u8,
+        contents: Box<[CrystalReward]>,
+    },
     Concept(ConceptPack, ConceptBalance),
     Route(EnvironmentRoute),
     SecondHand {
@@ -385,6 +409,19 @@ impl ActiveEnvironment {
                 unit: None,
                 remaining: 19,
             },
+            (2, 134) => {
+                let contents = inputs
+                    .gift_contents
+                    .as_deref()
+                    .ok_or(EnvironmentError::MissingGift)?;
+                if !countdown::valid_gift(contents, &opening.catalog, &inputs.equipment) {
+                    return Err(EnvironmentError::InvalidGift);
+                }
+                Effect::Gift {
+                    remaining: 12,
+                    contents: contents.into(),
+                }
+            }
             (2, 135) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Mixed)),
             (2, 138) => Effect::Experience { entries_left: 3 },
             (2, 144) => Effect::TalentReserve,
@@ -497,8 +534,8 @@ impl RunState {
     }
 
     pub(crate) fn environment_route(&self) -> EnvironmentRoute {
-        match self.environment.as_ref().map(|active| active.effect) {
-            Some(Effect::Route(route)) => route,
+        match self.environment.as_ref().map(|active| &active.effect) {
+            Some(Effect::Route(route)) => *route,
             _ => EnvironmentRoute::Standard,
         }
     }
@@ -512,7 +549,8 @@ impl RunState {
                 let quality = qualities[plane];
                 self.add_crystal(quality, [CrystalReward::Coins([6, 8, 12][plane])]);
             }
-            Effect::Hero { .. }
+            Effect::Gift { .. }
+            | Effect::Hero { .. }
             | Effect::TalentReserve
             | Effect::Arena { .. }
             | Effect::Route(_)

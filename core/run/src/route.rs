@@ -151,6 +151,7 @@ pub enum NodeOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinishNodeError {
+    GiftBalanceOverflow,
     WrongStage(WrongRouteStage),
     InvalidOutcome,
     InvalidProgress,
@@ -357,7 +358,7 @@ impl RouteProgress {
         {
             return Err(FinishNodeError::OverflowOccupied);
         }
-        let (event, opening_coins) = match (node.kind, outcome) {
+        let (event, opening_coins, health_loss) = match (node.kind, outcome) {
             (
                 NodeKind::Battle | NodeKind::Encounter | NodeKind::Boss,
                 NodeOutcome::Combat {
@@ -368,9 +369,11 @@ impl RouteProgress {
                 if !(0.0..=100.0).contains(&progress_percent) {
                     return Err(FinishNodeError::InvalidProgress);
                 }
-                let loss = node.hp_loss(progress_percent);
-                run.settle_combat_health(loss);
-                (CompletedNode::Battle(result), self.battle_opening_coins)
+                (
+                    CompletedNode::Battle(result),
+                    self.battle_opening_coins,
+                    Some(node.hp_loss(progress_percent)),
+                )
             }
             (
                 NodeKind::Reward,
@@ -384,21 +387,14 @@ impl RouteProgress {
                 NodeKind::Reward,
                 NodeOutcome::RewardClaimed { opening_coins }
                 | NodeOutcome::RewardBattle { opening_coins, .. },
-            ) => {
-                run.settle_combat_health(0);
-                (CompletedNode::Reward(node), opening_coins)
-            }
+            ) => (CompletedNode::Reward(node), opening_coins, Some(0)),
             (NodeKind::Reward, NodeOutcome::TeaBreakClaimed)
                 if !self.tea_break_claimed && matches!(node.id, "1-8" | "2-6" | "3-6") =>
             {
-                (CompletedNode::TeaBreak, run.coins())
+                (CompletedNode::TeaBreak, run.coins(), None)
             }
             _ => return Err(FinishNodeError::InvalidOutcome),
         };
-        let settlement = run.settle_node(event, opening_coins);
-        for drop in drops.drain(..) {
-            run.add_crystal(drop.quality, drop.contents);
-        }
         let perfect_battle = match outcome {
             NodeOutcome::Combat {
                 result,
@@ -411,10 +407,22 @@ impl RouteProgress {
             } => result == NodeResult::Win && progress_percent == 100.0,
             NodeOutcome::RewardClaimed { .. } | NodeOutcome::TeaBreakClaimed => false,
         };
+        let steps = 1 + u8::from(perfect_battle);
+        let settlement = run.preview_node(event, opening_coins);
+        let gift = run.advance_environment_countdown(steps, settlement.gold.total())?;
+        if let Some(loss) = health_loss {
+            run.settle_combat_health(loss);
+        }
+        run.apply_settlement(event, settlement);
+        for drop in drops.drain(..) {
+            run.add_crystal(drop.quality, drop.contents);
+        }
         if outcome != NodeOutcome::TeaBreakClaimed {
             run.settle_wish(perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. }));
         }
-        run.settle_environment_countdown(perfect_battle);
+        if let Some(gift) = gift {
+            run.grant_checked_rewards(gift.contents, gift.balance);
+        }
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
         }

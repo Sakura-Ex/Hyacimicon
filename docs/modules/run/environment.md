@@ -53,6 +53,14 @@
 
 [试算](../../../core/run/tests/environment/countdown.rs)从 1-1 结束开始计数。按三张库存入席，仅限制原实例，该实例离局后不限制同名副本。奖励战能否加速、能否卖出和合成后的限制是否转移仍待实测。
 
+## 命运礼物
+
+[134「命运礼物」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49794)在开局获得一个惊喜盒。按[环境配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L1992-L2014)从 12 步开始，沿用英雄登场的有效节点和完胜计数。`gift_wait()` 返回剩余步数，归零后自动发放一次。即使备战席已满也会开盒，子矿仍需另行开启。
+
+复盘时由调用方用 `gift_contents` 提供已核实的非空内容。该输入仅供模拟器结算，策略不得提前读取。每层须有可用的角色、装备或装备箱目录，直接金币必须为正且合计不超过余额上限。没有证据能从同名礼盒确定本环境的奖池，当前不代抽。
+
+仅在礼物到期时合计节点收入与礼物中的直接金币。超过余额上限会返回 `FinishNodeError::GiftBalanceOverflow`，保留原血量、进度、战斗尝试和待发掉落。其他节点沿用原有结算，手动设置余额时需给本次收入留出空间。[测试](../../../core/run/tests/environment/countdown.rs)核对嵌套奖励、完胜和茶歇、满席及溢出失败。
+
 ## 人才储备
 
 [144「人才储备」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49803)用 `StandardOpening<3>` 传入已经抽到的三名三费角色及位置，替换普通的四人阵容。按一星入场，先占牌库再首刷。其他开局仍用默认的 `StandardOpening`。人数错误或含非三费角色时返回 `WrongLineupSize` 或 `InvalidReserveMember`，修正后可重试。
