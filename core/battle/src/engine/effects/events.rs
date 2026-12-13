@@ -364,10 +364,26 @@ impl<F: DamageFormula> State<'_, F> {
                     .collect()
             };
             for owner in owners {
-                // The owner's own death can invoke its listener while dead.
+                if event == BattleEvent::BeforeIncapacitation
+                    && subject.is_some_and(|i| !self.units[i].pending_zero)
+                {
+                    return Ok(());
+                }
+                if event == BattleEvent::HpLost
+                    && !self.units[owner].alive()
+                    && !self.units[owner].pending_zero
+                {
+                    continue;
+                }
+                // 生命暂时归零时，允许本人执行保命监听器。
                 if !self.units[owner].alive()
-                    && !(matches!(event, BattleEvent::Death | BattleEvent::DeathRattle)
-                        && subject == Some(owner))
+                    && !(matches!(
+                        event,
+                        BattleEvent::Death
+                            | BattleEvent::DeathRattle
+                            | BattleEvent::HpLost
+                            | BattleEvent::BeforeIncapacitation
+                    ) && subject == Some(owner))
                 {
                     continue;
                 }
@@ -450,8 +466,59 @@ impl<F: DamageFormula> State<'_, F> {
         });
     }
 
+    /// 扣血先触发本人阈值效果，命中监听结束后再判定是否进入无法战斗。
+    pub(in crate::engine) fn settle_hp_loss(
+        &mut self,
+        target: usize,
+        loss: f64,
+        context: EventContext,
+        action: &str,
+        hit: bool,
+    ) -> Result<(), String> {
+        let zero = loss > 0.0 && self.units[target].hp == 0.0;
+        if zero {
+            self.units[target].pending_zero = true;
+        }
+        let hooks = self.by_event[BattleEvent::HpLost as usize];
+        if loss > 0.0
+            && (hooks.first < self.hooks.len()
+                || hooks.expiry < self.hooks.len()
+                || hooks.ticks_modifiers)
+        {
+            self.dispatch_event(
+                BattleEvent::HpLost,
+                Some(target.into()),
+                Some(action),
+                Some(Reaction::HpLoss { recipient: target }),
+                context,
+            )?;
+        }
+        if hit {
+            self.dispatch_event(
+                BattleEvent::Hit,
+                context.source,
+                Some(action),
+                None,
+                context,
+            )?;
+        }
+        if zero && self.units[target].pending_zero {
+            self.dispatch_event(
+                BattleEvent::BeforeIncapacitation,
+                Some(target.into()),
+                Some(action),
+                Some(Reaction::HpLoss { recipient: target }),
+                context,
+            )?;
+            if std::mem::take(&mut self.units[target].pending_zero) && !self.units[target].alive() {
+                self.resolve_death(target, context, action)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 分派死亡事件并处理护盾清除、即时复活和当前轮罚时。
-    pub(in crate::engine) fn resolve_death(
+    fn resolve_death(
         &mut self,
         target: usize,
         context: EventContext,
@@ -481,6 +548,9 @@ impl<F: DamageFormula> State<'_, F> {
                 .spec
                 .revival
                 .ok_or("revival state missing policy")?;
+            if !(r.hp_fraction > 0.0 && r.hp_fraction <= 1.0) {
+                return Err("revival HP fraction must be in (0, 1]".into());
+            }
             self.units[target].revivals_left -= 1;
             self.units[target].hp = finite(
                 self.units[target].spec.stats.max_hp * r.hp_fraction,
@@ -507,6 +577,13 @@ impl<F: DamageFormula> State<'_, F> {
                 Some(action),
                 Some(_applied),
                 None,
+            );
+            return self.dispatch_event(
+                BattleEvent::Revive,
+                Some(target.into()),
+                Some(action),
+                None,
+                context,
             );
         }
         if self.units[target].ally && !self.units[target].alive() {

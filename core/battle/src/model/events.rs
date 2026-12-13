@@ -32,8 +32,14 @@ pub enum BattleEvent {
     Hit,
     /// 韧性从正值扣至零时分派。
     Break,
-    /// 本次命中造成死亡后分派。
+    /// 实际扣血后由本人响应，此时生命可以暂时为零。
+    HpLost,
+    /// 生命仍为零，允许保命效果在进入无法战斗前响应。
+    BeforeIncapacitation,
+    /// 进入无法战斗，早于系统复活。
     Death,
+    /// 系统复活完成，已经扣除本轮罚时。
+    Revive,
     /// 敌方目标死亡且未即时复活，事件主体为击杀来源。
     Kill,
     /// The actual recipient of lethal damage died after resolving revival.
@@ -83,7 +89,10 @@ impl BattleEvent {
     pub(crate) const COUNT: usize = Self::CycleEnd as usize + 1;
 
     pub(crate) fn is_recipient_reaction(self) -> bool {
-        matches!(self, Self::AfterBeingAttacked | Self::DeathRattle)
+        matches!(
+            self,
+            Self::AfterBeingAttacked | Self::DeathRattle | Self::HpLost
+        )
     }
 
     /// Global events have no unit subject and tick every present owner's lifetime.

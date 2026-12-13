@@ -220,6 +220,8 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 在扣血或保命回调内将受影响者的生命提高至指定比例，不套用治疗加成。
+    RestoreEventHp { fraction: f64 },
     /// 计算治疗并限制到接受者生命上限。
     Heal {
         /// Source attribute read when this effect calculates its base amount.
@@ -347,6 +349,10 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    /// 严格比较事件目标当前生命与生命上限的比例。
+    EventHpBelow {
+        fraction: f64,
+    },
     EventFlag {
         flag: EventFlag,
     },

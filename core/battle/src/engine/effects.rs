@@ -565,6 +565,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
                 self.damage_hits(actor, action, base, hits, can_crit, target)?;
             }
+            Effect::RestoreEventHp { fraction } => {
+                let Some(Reaction::HpLoss { recipient }) = self.reaction else {
+                    return Err("restore_event_hp requires HP loss or prevention event".into());
+                };
+                if !(fraction > 0.0 && fraction <= 1.0) {
+                    return Err("restored HP fraction must be in (0, 1]".into());
+                }
+                let unit = &mut self.units[recipient];
+                if !unit.alive() && !unit.pending_zero {
+                    return Ok(());
+                }
+                let hp = (unit.spec.stats.max_hp * fraction).max(unit.hp);
+                let _restored = hp - unit.hp;
+                unit.hp = hp;
+                unit.pending_zero = false;
+                trace!(
+                    self,
+                    "restore_hp",
+                    actor,
+                    Some(recipient),
+                    Some(action),
+                    Some(_restored),
+                    None
+                );
+            }
             Effect::Heal {
                 scale,
                 ratio,
@@ -899,10 +924,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     action,
                     DamageResult::plain(amount),
                 )?;
-                if report.lethal {
-                    context.damage = Some(report);
-                    self.resolve_death(recipient, context, action)?;
-                }
+                context.damage = Some(report);
+                self.settle_hp_loss(recipient, report.hp_loss, context, action, false)?;
             }
         }
         Ok(())

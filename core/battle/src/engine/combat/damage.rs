@@ -274,14 +274,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let active_element = self.damage_element.take();
         let active_attack_type = self.damage_attack_type.take();
-        let result = self
-            .dispatch_event(BattleEvent::Hit, Some(actor), Some(action), None, context)
-            .and_then(|()| {
-                if report.lethal {
-                    self.resolve_death(victim, context, action)?;
-                }
-                Ok(())
-            });
+        let result = self.settle_hp_loss(victim, report.hp_loss, context, action, true);
         self.damage_element = active_element;
         self.damage_attack_type = active_attack_type;
 

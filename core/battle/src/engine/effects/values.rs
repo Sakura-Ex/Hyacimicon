@@ -57,6 +57,17 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             Condition::ActionKind { kind } => self.current_action_kind == Some(*kind),
+            Condition::EventHpBelow { fraction } => {
+                if !(0.0..=1.0).contains(fraction) {
+                    return Err("event HP threshold must be in [0, 1]".into());
+                }
+                let i = self
+                    .event
+                    .target
+                    .ok_or("HP threshold requires event target")?;
+                let unit = &self.units[i];
+                unit.hp < unit.spec.stats.max_hp * fraction
+            }
             Condition::EventFlag { flag } => self.event.matches(actor, *flag),
             Condition::HitAttackType { attack_type } => {
                 self.event.damage.and_then(|d| d.attack_type).is_some_and(

@@ -250,6 +250,156 @@ fn two_attack_segments_share_one_recipient_reward_per_action() {
     close(state(&r, "enemy").energy, 4.0);
 }
 
+fn hp_response() -> Effect {
+    Effect::Conditional {
+        condition: Condition::EventHpBelow { fraction: 0.01 },
+        then_effects: vec![Effect::RestoreEventHp { fraction: 1.0 }, reward(1.0)],
+        else_effects: vec![],
+    }
+}
+
+fn lethal_case(amount: f64) -> Scenario {
+    let mut hero = unit("hero", 1.0);
+    hero.revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 5.0,
+    });
+    let mut enemy = unit("enemy", 100.0);
+    enemy.actions = vec![action("strike", vec![damage(amount, Target::AllEnemies)])];
+    let mut s = scenario(vec![hero, unit("helper", 2.0)], vec![vec![enemy]]);
+    s.max_actions = 1;
+    s.mechanics.triggers = vec![
+        hook("helper", BattleEvent::Death, vec![reward(1.0)]),
+        hook("helper", BattleEvent::Revive, vec![reward(10.0)]),
+        hook("enemy", BattleEvent::Kill, vec![reward(20.0)]),
+        hook(
+            "enemy",
+            BattleEvent::Hit,
+            vec![when(EventFlag::Lethal, reward(1.0))],
+        ),
+    ];
+    s.allies[1].stats.max_hp = 5000.0;
+    s.allies[1].initial_hp = 5000.0;
+    s
+}
+
+#[test]
+fn threshold_includes_zero_but_excludes_exactly_one_percent() {
+    for (amount, hp, energy) in [
+        (990.0, 10.0, 0.0),
+        (991.0, 1000.0, 1.0),
+        (1200.0, 1000.0, 1.0),
+    ] {
+        let mut s = lethal_case(amount);
+        s.mechanics
+            .triggers
+            .push(hook("hero", BattleEvent::HpLost, vec![hp_response()]));
+        let r = simulate(&s, 42).unwrap();
+        let hero = state(&r, "hero");
+        close(hero.hp, hp);
+        close(hero.energy, energy);
+        assert_eq!(hero.revivals_left, 1);
+        close(state(&r, "helper").energy, 0.0);
+        close(
+            state(&r, "enemy").energy,
+            if amount >= 1000.0 { 1.0 } else { 0.0 },
+        );
+    }
+}
+
+#[test]
+fn ally_prevention_runs_only_after_self_response_and_before_system_revival() {
+    for (own, ally, hp, events, charges) in [
+        (true, true, 1000.0, 0.0, 1),
+        (false, true, 250.0, 5.0, 1),
+        (false, false, 500.0, 11.0, 0),
+    ] {
+        let mut s = lethal_case(1000.0);
+        if own {
+            s.mechanics
+                .triggers
+                .push(hook("hero", BattleEvent::HpLost, vec![hp_response()]));
+        }
+        if ally {
+            for _ in 0..2 {
+                s.mechanics.triggers.push(hook(
+                    "helper",
+                    BattleEvent::BeforeIncapacitation,
+                    vec![Effect::RestoreEventHp { fraction: 0.25 }, reward(5.0)],
+                ));
+            }
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "hero").hp, hp);
+        assert_eq!(state(&r, "hero").revivals_left, charges);
+        close(state(&r, "helper").energy, events);
+        close(r.penalty_av, if charges == 0 { 5.0 } else { 0.0 });
+        close(state(&r, "enemy").energy, 1.0);
+    }
+}
+
+#[test]
+fn restored_target_can_be_defeated_again_inside_same_callback() {
+    let mut s = lethal_case(1000.0);
+    s.mechanics.triggers.push(Trigger {
+        uses: 1,
+        ..hook(
+            "hero",
+            BattleEvent::HpLost,
+            vec![
+                Effect::RestoreEventHp { fraction: 0.25 },
+                damage(260.0, Target::SelfUnit),
+            ],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "hero").hp, 500.0);
+    close(state(&r, "helper").energy, 11.0);
+}
+
+#[test]
+fn shield_only_hit_does_not_fire_hp_loss() {
+    let mut s = lethal_case(50.0);
+    s.mechanics.triggers.push(hook(
+        "hero",
+        BattleEvent::BattleStart,
+        vec![Effect::Shield {
+            scale: Scale::Attack,
+            ratio: 0.0,
+            flat: 50.0,
+            max_total: 50.0,
+            duration_turns: 2,
+            target: Target::SelfUnit,
+        }],
+    ));
+    s.mechanics
+        .triggers
+        .push(hook("hero", BattleEvent::HpLost, vec![reward(1.0)]));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "hero").energy, 0.0);
+    close(state(&r, "hero").hp, 1000.0);
+}
+
+#[test]
+fn opening_loss_allows_threshold_response_without_hit_or_kill() {
+    let mut s = scenario(vec![unit("hero", 100.0)], vec![vec![unit("foe", 1.0)]]);
+    s.max_actions = 1;
+    s.waves[0][0].initial_hp = 5.0;
+    s.mechanics.opening_enemy_hp_loss_percent = 1;
+    s.mechanics
+        .triggers
+        .push(hook("foe", BattleEvent::HpLost, vec![hp_response()]));
+    for event in [BattleEvent::Hit, BattleEvent::Kill, BattleEvent::Death] {
+        s.mechanics
+            .triggers
+            .push(hook("hero", event, vec![reward(1.0)]));
+    }
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "foe").hp, 1000.0);
+    close(state(&r, "hero").energy, 0.0);
+}
+
 #[test]
 fn global_event_has_no_damage_amount() {
     let mut s = scenario(vec![unit("hero", 100.0)], vec![vec![unit("foe", 1.0)]]);

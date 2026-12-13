@@ -41,6 +41,8 @@ pub(super) struct CombatUnit<'a> {
     pub(super) modifiers: ModifierBook<'a>,
     /// 本场剩余即时复活次数。
     pub(super) revivals_left: u8,
+    /// 归零后等待保命结算。恢复或进入无法战斗即清除，避免嵌套伤害重复结算。
+    pub(super) pending_zero: bool,
     /// Most recent photo mark, stored by runtime instance.
     pub(super) reporter_killer: Option<usize>,
 }
@@ -102,6 +104,7 @@ impl<'a> CombatUnit<'a> {
             modifiers: ModifierBook::default(),
             revivals_left: spec.revival.map_or(0, |r| r.charges),
             spec,
+            pending_zero: false,
             reporter_killer: None,
         }
     }
@@ -215,6 +218,7 @@ pub(super) struct PendingDeathRattle {
 
 /// Runtime participants of the current instance-owned reaction.
 pub(super) enum Reaction {
+    HpLoss { recipient: usize },
     Received { recipient: usize, source: Source },
     DeathRattle { recipient: usize, source: Source },
 }
@@ -681,7 +685,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let amount = (unit.spec.stats.max_hp * loss).min(unit.hp);
             unit.hp -= amount;
-            let died = unit.hp == 0.0;
             trace!(
                 self,
                 "opening_hp_loss",
@@ -691,16 +694,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some(amount),
                 None
             );
-            if died {
-                self.resolve_death(
-                    index,
-                    EventContext {
-                        target: Some(index),
-                        ..Default::default()
-                    },
-                    "opening_hp_loss",
-                )?;
-            }
+            let context = EventContext {
+                target: Some(index),
+                ..Default::default()
+            };
+            self.settle_hp_loss(index, amount, context, "opening_hp_loss", false)?;
         }
         Ok(())
     }
