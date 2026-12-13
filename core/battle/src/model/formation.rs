@@ -5,10 +5,8 @@ use super::*;
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum BattlePosition {
-    Line {
-        row: BattleRow,
-        slot: usize,
-    },
+    /// 己方按阵容编辑从左到右编号，拘束期间保留原格。
+    Line { row: BattleRow, slot: usize },
     /// 后援可接受友方主动选择，不参与横排扩散。
     Support,
     /// 界外排除双方主动选择。

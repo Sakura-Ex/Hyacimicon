@@ -53,7 +53,12 @@ fn definition(element: Element) -> &'static ModifierDefinition {
     static RULES: LazyLock<[ModifierDefinition; 7]> = LazyLock::new(|| {
         Element::ALL.map(|e| {
             let mut properties = vec![];
-            if e == Element::Imaginary {
+            if e == Element::Ice {
+                properties.push(PropertyChange {
+                    property: Property::Restrict(Permission::Action),
+                    value: crate::expression::Expression::Constant { value: 1. },
+                });
+            } else if e == Element::Imaginary {
                 properties.push(PropertyChange {
                     property: Property::SpeedAddedRatio,
                     value: crate::expression::Expression::Constant { value: -0.1 },
@@ -341,7 +346,9 @@ impl<F: DamageFormula> State<'_, F> {
             self.shift_axis(actor, action, i, -s.extra_delay, false, None)?;
         }
         let mut values = vec![];
-        if element == Element::Imaginary {
+        if element == Element::Ice {
+            values.push((Property::Restrict(Permission::Action), 1.));
+        } else if element == Element::Imaginary {
             let u = &self.units[victim];
             let base = self
                 .input

@@ -43,6 +43,29 @@ fn scene(element: Element) -> Scenario {
     s
 }
 #[test]
+fn freeze_blocks_followups_requested_before_and_after_break() {
+    for element in [Ice, Fire] {
+        let mut s = scene(element);
+        let mut counter = action("counter", vec![damage(100., Target::AllEnemies)]);
+        counter.kind = ActionKind::FollowUp;
+        s.waves[0][0].actions.push(counter);
+        let request = Effect::Request {
+            kind: RequestKind::FollowUp,
+            action: Some("counter".into()),
+            target: Target::AllEnemies,
+        };
+        let effects = &mut s.allies[0].actions[0].effects;
+        effects.insert(0, request.clone());
+        effects.push(request);
+        let r = simulate(&s, 5).unwrap();
+        close(
+            state(&r, "hero").hp,
+            if element == Ice { 1000. } else { 800. },
+        );
+    }
+}
+
+#[test]
 fn seven_elements_use_distinct_coefficients_and_delay_once() {
     for (e, initial, distance, speed) in [
         (Physical, 200., 7500., 100.),

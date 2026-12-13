@@ -6,7 +6,7 @@
 - 查现成的角色、装备或敌方效果，看[可直接配置的具体机制](#可直接配置的具体机制)。
 - 判断结果能否用于核对实机，看[已有观察与待复测项](#已有观察与待复测项)。测试通过表示模拟结果符合用例预期。
 
-当前已复现的交互差异见[机制交互审查与性能基准](interaction-review.md)，涉及同名单位的控制、补位监听、零血保命和冻结期间的追击。
+已修复的四处交互差异见[机制交互审查与性能基准](interaction-review.md)，涉及同名单位的控制、补位监听、零血保命和冻结期间的追击。
 
 ## 通用机制
 
@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | 前台刃 | 低血回复、增伤叠层、额外追击与充能追击。每个自身自然回合刷新两次额外追击额度，后续损血仍可回复并叠增伤 | `add_blade_front_talents` · [组合测试](../../../core/battle/tests/currency_wars/blade.rs) |
 | 永久创伤、噬命 | 累计实际损血降低可回复上限，噬命可与之组合，保留面板上限 | `add_permanent_wound`、`register_life_drain` · [连续追击案例](design.md#噬命与连续追击) |
-| 辅助机械臂 | 拘束同时封锁行动和选中，施加者被击破时解除 | `register_restraint` · [状态文件](../../../core/battle/rules/restraint.status) |
+| 辅助机械臂 | 拘束封锁行动和选中，保留原格，施加者被击破时解除 | `register_restraint` · [状态文件](../../../core/battle/rules/restraint.status) |
 | 雪衣的枷锁灵柩 | 暂停敌方自然行动条，处理锁定期间的追击、反击和倒计时缓冲 | [场景参数](usage.md#雪衣的枷锁灵柩) · [锁定测试](../../../core/battle/tests/effects/shackle_coffin.rs) |
 | 反重力皮靴、光速螺旋桨 | 自然回合叠加速度，按总速度和站位计算强度增幅 | `add_anti_gravity_boots`、`add_light_speed_propeller` · [速度测试](../../../core/battle/tests/currency_wars/speed.rs) |
 | 星槎、记者拍照 | 星槎累计成员伤害并分摊，记者按实例记录标记及替补目标 | [星槎验证](validation.md#starskiff-action-and-damage-split) · [拍照验证](validation.md#reporter-mark-and-alternate-target) |

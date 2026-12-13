@@ -53,6 +53,30 @@ fn party(effects: Vec<Effect>) -> Scenario {
 }
 
 #[test]
+fn restraint_keeps_the_middle_slot_empty_for_blast() {
+    let mut s = scenario(
+        vec![unit("left", 100.), unit("middle", 10.), unit("right", 10.)],
+        vec![vec![unit("arm", 120.)]],
+    );
+    s.allies[1].initial_hp = 900.;
+    let bind = s.register_restraint().unwrap();
+    s.waves[0][0].actions = vec![action("grip", vec![bind])];
+    s.allies[0].actions = vec![action(
+        "blast",
+        vec![
+            group(Friendly, A::AllyBlast(0), pay()),
+            group(Friendly, A::AllyBlast(1), pay()),
+        ],
+    )];
+    s.max_actions = 2;
+    let r = simulate(&s, 5).unwrap();
+    assert_eq!(state(&r, "middle").modifiers.len(), 1);
+    close(state(&r, "left").hp, 990.);
+    close(state(&r, "middle").hp, 900.);
+    close(state(&r, "right").hp, 1000.);
+}
+
+#[test]
 fn friendly_targets_respect_gaps_rows_support_and_beyond() {
     for (area, expected) in [
         (A::Neighbors, vec!["left"]),
