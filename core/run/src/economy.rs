@@ -117,6 +117,9 @@ impl RunState {
         let payout = self.preview_node(node, opening_coins);
         self.coins += payout.gold.total();
         self.win_streak = payout.gold.streak_after;
+        if matches!(node, CompletedNode::Battle(NodeResult::Win)) {
+            self.grant_arena_reward();
+        }
         self.add_shop_xp(payout.shop_xp);
         payout
     }

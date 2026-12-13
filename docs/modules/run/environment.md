@@ -17,6 +17,7 @@
 
 - 101「火药味」开局发两个简易武装箱，102「特权阶级」在 2-1 发一个特权武装箱。将对应类型至少含四件装备的目录传给 `equipment`，缺少候选时返回 `MissingBoxOffers`。武装箱先占备战格，满席时进入溢出格。首次查看才抽取四项，确认后获得所选装备。
 - 103「增发货币」在 1-1、2-1 和 3-1 各发一枚晶矿，分别含 6、8、12 金币。通过 `EnvironmentInputs.crystal_qualities` 按位面给出三项品质，缺少时返回 `MissingCrystalQualities`。用 `pending_crystals()` 查看，调用 `MatchSession::open_crystal` 开矿后才入账。金币赐福的白矿仍单独发放。若整枚矿中的直接金币超出余额范围，返回 `None`，保留原矿及全部奖励。消费后可重试。子矿单独开启时再核对余额。
+- [104「深井角斗场」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49743)首次达成五连胜时给一件财富宝钻。奖励关不增加连胜，重开只认最后的有效战果。即使已持有同号装备仍会发放，移除后再达标不补发。按[延迟奖励](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L82-L106)和[物品定义](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightBasicBonusPoolV2.json#L3983-L3990)发放 350701。当前可穿戴，[人口和周期收入](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightEquipment.json#L674-L707)尚未接入。
 - 106「二手市场」手动刷新 20 次发 30 金币和一个可用的员工投影仪。用 `counted_refreshes` 指定仅付费手刷 `PaidOnly` 或包括零价在内的全部手刷 `AllManual`。缺少口径时返回 `MissingRefreshScope`。
 - 107「人身意外险」在 1-9、2-7、3-7 首领前各增加一次补给。试算沿用首领编号，待选时阶段为 `SupplyChoice`、节点为 `Supply`。领取后同编号变为 `Boss`，此时才发牌并计正式入场。全程共六次补给、二十次正式入场，最后一次领取后仍须完成首领战。
 - 108「过剩经费」要求每组补给中的角色携带两件装备。装备件数与候选组数相互独立，候选由外层提供。

@@ -235,3 +235,74 @@ fn extra_four_cost_recruit_reserves_a_copy_before_play_and_can_be_sold() {
     assert_eq!(game.run().card_pool().unwrap().remaining(recruit), 10);
     assert!(!game.run().units().any(|(_, u)| u.character == recruit));
 }
+
+#[test]
+fn reward_nodes_do_not_increment_streak_and_only_first_five_wins_grant_a_crown() {
+    use run_core::CompletedNode;
+    let mut game = start(104, &Default::default());
+    for _ in 0..2 {
+        advance(&mut game);
+    }
+    assert_eq!(game.run().win_streak(), 0);
+    while game.route().current().id != "1-9" {
+        advance(&mut game);
+    }
+    assert_eq!(game.run().win_streak(), 4);
+    let preview = game
+        .run()
+        .preview_node(CompletedNode::Battle(NodeResult::Win), 0);
+    assert_eq!(preview.gold.streak_after, 5);
+    assert!(game.run().equipment().is_empty());
+    let old = game.start_battle(|| 4).unwrap();
+    let retry = game.restart_battle().unwrap();
+    assert_eq!(
+        game.finish_battle(
+            old.id,
+            NodeResult::Win,
+            100.0,
+            &mut vec![],
+            |_| unreachable!()
+        ),
+        Err(FinishNodeError::StaleAttempt)
+    );
+    assert!(game.run().equipment().is_empty());
+    game.finish_battle(retry.id, NodeResult::Win, 100.0, &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(game.run().equipment().len(), 1);
+    assert_eq!(game.run().equipment()[0].definition_id, 350701);
+    let loss = game.start_battle(|| 5).unwrap();
+    game.finish_battle(loss.id, NodeResult::Loss, 90.0, &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(game.run().win_streak(), 0);
+    while game.route().stage() != RouteStage::Finished {
+        advance(&mut game);
+    }
+    assert!(game.run().win_streak() > 5);
+    assert_eq!(game.run().equipment().len(), 1);
+}
+
+#[test]
+fn arena_reward_can_be_equipped_and_removal_does_not_reset_the_milestone() {
+    use run_core::CompletedNode::Battle;
+    for portal in [104, 138] {
+        let mut game = start(portal, &Default::default());
+        let run = game.preparation().unwrap();
+        // 预先持有一件同号装备不应吞掉首次五连胜的奖励。
+        run.add_equipment(350701);
+        for _ in 0..6 {
+            run.settle_node(Battle(NodeResult::Win), run.coins());
+        }
+        assert_eq!(run.equipment().len(), if portal == 104 { 2 } else { 1 });
+        let item = run.equipment().last().unwrap().instance_id;
+        let first = run.field()[0].unwrap();
+        assert!(run.equip_from_bag(item, first));
+        while !run.equipment().is_empty() {
+            run.remove_equipment(0);
+        }
+        run.settle_node(Battle(NodeResult::Loss), run.coins());
+        for _ in 0..5 {
+            run.settle_node(Battle(NodeResult::Win), run.coins());
+        }
+        assert!(run.equipment().is_empty());
+    }
+}

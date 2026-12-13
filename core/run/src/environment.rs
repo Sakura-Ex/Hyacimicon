@@ -249,6 +249,9 @@ enum Effect {
         left: u8,
     },
     CoinCrystals([CrystalQuality; 3]),
+    Arena {
+        granted: bool,
+    },
     Experience {
         entries_left: u8,
     },
@@ -309,6 +312,7 @@ impl ActiveEnvironment {
                     .crystal_qualities
                     .ok_or(EnvironmentError::MissingCrystalQualities)?,
             ),
+            (2, 104) => Effect::Arena { granted: false },
             (2, 106) => Effect::SecondHand {
                 left: 20,
                 scope: inputs
@@ -432,7 +436,8 @@ impl RunState {
                 let quality = qualities[plane];
                 self.add_crystal(quality, [CrystalReward::Coins([6, 8, 12][plane])]);
             }
-            Effect::Route(_)
+            Effect::Arena { .. }
+            | Effect::Route(_)
             | Effect::Experience { .. }
             | Effect::SecondHand { .. }
             | Effect::LongTerm { .. } => {}
@@ -484,6 +489,19 @@ impl RunState {
                     }
                 }
             }
+        }
+    }
+
+    pub(crate) fn grant_arena_reward(&mut self) {
+        if self.win_streak() == 5
+            && let Some(ActiveEnvironment {
+                effect: Effect::Arena { granted },
+                ..
+            }) = &mut self.environment
+            && !*granted
+        {
+            *granted = true;
+            self.add_equipment(350701);
         }
     }
 
