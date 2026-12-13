@@ -513,6 +513,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
         let (hooks, by_event) = Hook::index(&s.mechanics)?;
         Self::validate_reporter_photos(s)?;
+        for (id, cost) in &s.mechanics.support_costs {
+            if !s.allies.iter().any(|unit| unit.id == *id)
+                || !cost.ratio.is_finite()
+                || cost.ratio <= 0.0
+                || !(cost.max_hp_fraction > 0.0 && cost.max_hp_fraction <= 1.0)
+            {
+                return Err(format!("invalid support cost for {id:?}"));
+            }
+        }
         Self::validate_toughness_recovery(s)?;
         let spawn_delays = &s.mechanics.enemy_spawn_delay_ratios;
         let mut max_spawn_distance = DISTANCE;
@@ -654,7 +663,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 unit.spec.stats.max_hp * (f64::from(percent) / 100.0),
                 "opening shield",
             )?;
-            unit.shields.opening = shield;
+            if self.convert_support(index, "opening_shield", shield)? {
+                continue;
+            }
+            self.units[index].shields.opening = shield;
             trace!(
                 self,
                 "opening_shield",

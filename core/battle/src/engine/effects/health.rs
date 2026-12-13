@@ -34,29 +34,57 @@ impl<F: DamageFormula> State<'_, F> {
                 HpCost::Amount { .. } => 1.0,
             };
             let requested = finite(basis * factor, "HP cost")?;
-            let remaining = (unit.hp - requested).max(minimum_hp).min(unit.hp);
-            let actual = unit.hp - remaining;
-            if actual == 0.0 {
-                continue;
-            }
-            unit.hp = remaining;
-            trace!(
-                self,
-                "hp_consumed",
-                actor,
-                Some(recipient),
-                Some(action),
-                Some(actual),
-                None
-            );
-            let context = EventContext {
-                source: Some(actor.into()),
-                target: Some(recipient),
-                change: EventResult::Consumption { requested, actual },
-            };
-            self.settle_hp_loss(recipient, context, action, &[])?;
+            self.pay_hp(actor, action, recipient, requested, minimum_hp)?;
         }
         Ok(())
+    }
+
+    pub(in crate::engine) fn convert_support(
+        &mut self,
+        recipient: usize,
+        action: &str,
+        amount: f64,
+    ) -> Result<bool, String> {
+        let spec = &self.units[recipient].spec;
+        let Some(cost) = self.input.mechanics.support_costs.get(spec.id) else {
+            return Ok(false);
+        };
+        let requested = finite(amount * cost.ratio, "converted HP cost")?
+            .min(spec.stats.max_hp * cost.max_hp_fraction);
+        self.pay_hp(recipient, action, recipient, requested, 0.0)?;
+        Ok(true)
+    }
+
+    fn pay_hp(
+        &mut self,
+        actor: usize,
+        action: &str,
+        recipient: usize,
+        requested: f64,
+        minimum_hp: f64,
+    ) -> Result<(), String> {
+        let unit = &mut self.units[recipient];
+        let remaining = (unit.hp - requested).max(minimum_hp).min(unit.hp);
+        let actual = unit.hp - remaining;
+        if actual == 0.0 {
+            return Ok(());
+        }
+        unit.hp = remaining;
+        trace!(
+            self,
+            "hp_consumed",
+            actor,
+            Some(recipient),
+            Some(action),
+            Some(actual),
+            None
+        );
+        let context = EventContext {
+            source: Some(actor.into()),
+            target: Some(recipient),
+            change: EventResult::Consumption { requested, actual },
+        };
+        self.settle_hp_loss(recipient, context, action, &[])
     }
 
     pub(super) fn heal_targets(
@@ -74,6 +102,10 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let raw = math::heal(base, outgoing, unit.spec.stats.incoming_healing_bonus)?;
+            if self.convert_support(recipient, action, raw)? {
+                continue;
+            }
+            let unit = &mut self.units[recipient];
             let actual = raw.min((unit.spec.stats.max_hp - unit.hp).max(0.0));
             unit.hp += actual;
             trace!(

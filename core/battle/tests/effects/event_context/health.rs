@@ -29,6 +29,41 @@ fn heal(flat: f64, target: Target) -> Effect {
 }
 
 #[test]
+fn support_replacement_uses_raw_amount_and_preserves_other_recipients() {
+    let mut s = scene(vec![
+        heal(100.0, Target::AllAllies),
+        Effect::Shield {
+            scale: Scale::Attack,
+            ratio: 0.0,
+            flat: 600.0,
+            max_total: 1000.0,
+            duration_turns: 2,
+            target: Target::AllAllies,
+        },
+    ]);
+    s.mechanics.support_costs.insert(
+        "ally".into(),
+        SupportCost {
+            ratio: 0.5,
+            max_hp_fraction: 0.25,
+        },
+    );
+    s.mechanics.opening_ally_shield_percent = vec![0, 10];
+    s.allies[0].stats.healing_bonus = 0.2;
+    s.allies[1].stats.incoming_healing_bonus = 0.5;
+    s.mechanics.triggers = vec![Trigger {
+        subject: Some("ally".into()),
+        ..hook("ally", BattleEvent::HpConsumed, vec![reward(1.0)])
+    }];
+    let result = simulate(&s, 42).unwrap();
+    let ally = state(&result, "ally");
+    close(ally.hp, 1000.0 - 50.0 - 85.0 - 250.0);
+    close(ally.energy, 3.0);
+    close(ally.shield, 0.0);
+    close(state(&result, "hero").shield, 600.0);
+}
+
+#[test]
 fn consumption_uses_payers_hp_skips_shield_and_stops_at_floor() {
     let mut s = scene(vec![
         Effect::Shield {

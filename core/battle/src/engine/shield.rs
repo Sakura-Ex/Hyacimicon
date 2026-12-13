@@ -144,6 +144,9 @@ impl<F: DamageFormula> State<'_, F> {
             if !self.units[recipient].alive() {
                 continue;
             }
+            if self.convert_support(recipient, action, layer.amount)? {
+                continue;
+            }
             let actual = self.units[recipient].shields.grant(layer, cap, mode)?;
             trace!(
                 self,

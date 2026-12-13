@@ -59,6 +59,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub queue_capacity: Option<usize>,
+    /// 我方单位收到治疗或护盾时，按给定倍率和单次上限改为自身耗血。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub support_costs: std::collections::BTreeMap<String, SupportCost>,
     /// 首批在场敌人直接失去的生命，以各自生命上限的百分比给出。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub opening_enemy_hp_loss_percent: u16,
@@ -185,11 +191,21 @@ fn one() -> f64 {
     1.0
 }
 
+/// 替换常规治疗与护盾发放，倍率按加成后的理论量计算。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct SupportCost {
+    pub ratio: f64,
+    pub max_hp_fraction: f64,
+}
+
 impl Default for Mechanics {
     /// 创建所属类型的默认配置或空运行集合。
     fn default() -> Self {
         Self {
             queue_capacity: None,
+            support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,
             opening_ally_shield_percent: Vec::new(),
             enemy_spawn_delay_ratios: Vec::new(),
