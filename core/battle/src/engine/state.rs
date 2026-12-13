@@ -17,6 +17,8 @@ pub(super) struct UnitSpec<'a> {
 /// 每个入场实例独立维护击破与资源，主行动条可为空。
 pub(super) struct CombatUnit<'a> {
     pub(super) spec: UnitSpec<'a>,
+    /// 入场或直接设定的速度，不含活动状态。
+    pub(super) unmodified_speed: f64,
     pub(super) axis: Option<usize>,
     pub(super) toughness_broken: bool,
     /// 是否属于我方。
@@ -82,6 +84,7 @@ impl<'a> CombatUnit<'a> {
         mechanics: &Mechanics,
     ) -> Self {
         Self {
+            unmodified_speed: spec.stats.speed,
             axis: None,
             toughness_broken: spec.stats.toughness_broken,
             ally,
@@ -350,6 +353,7 @@ pub(super) struct State<'a, F> {
     pub(super) effect_depth: u32,
     /// 当前顶层效果调用链已执行的节点数。
     pub(super) effect_steps: u32,
+    pub(super) speed_targets: Vec<usize>,
     /// 当前完整动作的类别。
     pub(super) current_action_kind: Option<ActionKind>,
     /// 最终 Cycle 已结束且额度耗尽的标记。
@@ -499,6 +503,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")] trace: bool,
     ) -> Result<Self, String> {
         let s = input;
+        for (id, speed) in &s.mechanics.base_speed {
+            if !speed.is_finite() || *speed <= 0.0 {
+                return Err(format!("base_speed for {id:?} must be positive and finite"));
+            }
+        }
         let percentages = &s.mechanics.ally_damage_percent;
         if !percentages.is_empty() && percentages.len() != s.allies.len() {
             return Err("ally_damage_percent must be empty or match allies".into());
@@ -583,6 +592,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             opening_event_actor: None,
             independents: Independents::default(),
             effect_depth: 0,
+            speed_targets: Vec::new(),
             effect_steps: 0,
             current_action_kind: None,
             exhausted: false,

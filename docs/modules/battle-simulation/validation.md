@@ -55,6 +55,7 @@ flowchart TD
 | `tests/timeline/queue_deadline.rs` | 覆盖有限敌人队列与轮次耗尽边界：动作彻底完成后补位、超时快照保全、同刻 Cycle 结算次序。 |
 | `tests/timeline/enemy_spawn_delay.rs` | Covers assembly, delay before wave effects, strict birth-order replay for waves and queue refill, revival, and independent seeded streams. |
 | `tests/session/runtime_control.rs`、`tests/effects/dynamic_scopes.rs` | 核对条件分支、循环次数上限、动作内目标绑定和调用帧变量隔离。 |
+| `tests/currency_wars/speed.rs` | 皮靴与螺旋桨前后台联动、同动作跨档与退档、跨来源移除、保留行动距离、到期、快照与实时转化、插入动作及召唤物隔离。 |
 | `tests/effects/attributes.rs` | 同源击破特攻分别计入增伤和治疗、基本区与额外区、跨单位实时与快照、叠层、移除、到期和循环依赖。 |
 | `tests/effects/property_modifiers.rs` | 覆盖状态（Modifier）生命周期：叠层上限、按来源独立叠加、回合到期扣减、即时监听修改后续同 Action 命中数值。 |
 | `tests/diagnostics/batch.rs` | 核对种子派生参考值、逐场复现、已完成场次的胜负统计、取消与 95% Wilson 区间。 |

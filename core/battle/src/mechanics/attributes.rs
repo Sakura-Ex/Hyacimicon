@@ -3,6 +3,7 @@
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum Attribute {
+    Speed,
     Attack,
     CritRate,
     CritDamage,

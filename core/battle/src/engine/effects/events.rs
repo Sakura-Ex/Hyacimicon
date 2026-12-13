@@ -209,6 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
                         }
                     });
             }
+            self.sync_speeds()?;
             for s in &mut self.summons {
                 if self.axes[s.axis].active(&self.units) {
                     s.modifiers.tick(

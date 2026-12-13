@@ -12,6 +12,8 @@ use crate::{
 pub enum Property {
     /// 普通加成在施加时读取来源，写入基本区。
     Bonus(Attribute),
+    /// 每层按持有者基础速度增加，0.12 表示 12%。
+    SpeedAddedRatio,
     /// 转化在读取属性时求值，默认写入额外区。
     Conversion {
         target: Attribute,
@@ -43,6 +45,8 @@ pub enum Property {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 每层增幅用小数表示，0.2 表示增加 20%。
 pub enum CurrencyWarsProperty {
+    FrontStrengthPerTenSpeed,
+    BackStrengthPerTenSpeed,
     FrontStrengthBonus,
     BackStrengthBonus,
     DamageBonus,
@@ -130,6 +134,7 @@ impl Property {
             Self::Bonus(target)
             | Self::Conversion { target, .. }
             | Self::Snapshot { target, .. } => Some(target),
+            Self::SpeedAddedRatio => Some(Attribute::Speed),
             Self::DamageBonus => Some(Attribute::DamageBonus),
             Self::CritDamage => Some(Attribute::CritDamage),
             _ => None,
@@ -152,6 +157,19 @@ impl Property {
 }
 
 impl ModifierDefinition {
+    pub(crate) fn tracks_speed(&self) -> bool {
+        self.properties.iter().any(|p| {
+            p.property.attribute() == Some(Attribute::Speed)
+                || matches!(
+                    p.property,
+                    Property::CurrencyWars(
+                        CurrencyWarsProperty::FrontStrengthPerTenSpeed
+                            | CurrencyWarsProperty::BackStrengthPerTenSpeed
+                    )
+                )
+        })
+    }
+
     pub(crate) fn has_recipient_lifetime(&self) -> bool {
         self.lifetime
             .as_ref()
@@ -225,11 +243,27 @@ pub(crate) struct ModifierBook<'a> {
     next_burn_serial: u64,
     // 仅用于跳过从未修改过的属性。移除后保留位，实际数值始终取自活动状态。
     touched: u16,
+    pub(crate) speed_dirty: bool,
+    live_speed: bool,
+    pub(crate) speed_steps: f64,
     /// 只有专属增幅变化时才需要重新计算该角色的倍率。
     pub(crate) currency_wars_revision: u64,
 }
 
 impl<'a> ModifierBook<'a> {
+    pub(crate) fn needs_speed_update(&self) -> bool {
+        self.speed_dirty || self.live_speed
+    }
+
+    pub(crate) fn update_speed_steps(&mut self, speed: f64) {
+        self.speed_dirty = false;
+        let steps = (speed / 10.0).floor();
+        if self.speed_steps != steps {
+            self.speed_steps = steps;
+            self.currency_wars_revision += 1;
+        }
+    }
+
     pub(crate) fn touches(&self, stat: Attribute) -> bool {
         self.touched & (1 << stat as u8) != 0 && !self.instances.is_empty()
     }
@@ -247,6 +281,11 @@ impl<'a> ModifierBook<'a> {
         for change in &definition.properties {
             if let Some(stat) = change.property.attribute() {
                 self.touched |= 1 << stat as u8;
+                if stat == Attribute::Speed
+                    && matches!(change.property, Property::Conversion { .. })
+                {
+                    self.live_speed = true;
+                }
             }
         }
         let (source_index, source) = source;
@@ -340,6 +379,9 @@ impl<'a> ModifierBook<'a> {
                     None if m.definition.has_recipient_lifetime() => m.source_index == index,
                     None => m.state.source == name,
                 });
+            if matches {
+                self.speed_dirty |= m.definition.tracks_speed();
+            }
             if matches && m.has_currency_wars() {
                 self.currency_wars_revision += 1;
             }
@@ -379,6 +421,7 @@ impl<'a> ModifierBook<'a> {
                         .expect("有限寿命在状态施加时初始化");
                     *left -= 1;
                     if *left == 0 {
+                        self.speed_dirty |= m.definition.tracks_speed();
                         if m.has_currency_wars() {
                             self.currency_wars_revision += 1;
                         }

@@ -8,6 +8,60 @@ struct Path<'a> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 施加时把增幅换算成持有者的每层速度，后续读取不再查找基础速度。
+    pub(super) fn prepare_speed(
+        &mut self,
+        recipient: usize,
+        contributions: &mut [(Property, f64)],
+    ) -> Result<(), String> {
+        let unit = &mut self.units[recipient];
+        for (property, value) in contributions {
+            if *property == Property::SpeedAddedRatio {
+                let base = self
+                    .input
+                    .mechanics
+                    .base_speed
+                    .get(unit.spec.id)
+                    .ok_or_else(|| format!("missing base_speed for {:?}", unit.spec.id))?;
+                *value = finite(*value * base, "speed bonus")?;
+                *property = Property::Bonus(Attribute::Speed);
+            }
+        }
+        unit.modifiers.speed_dirty = true;
+        if !self.speed_targets.contains(&recipient) {
+            self.speed_targets.push(recipient);
+        }
+        Ok(())
+    }
+
+    /// 保留已走距离。跨单位实时转化可能依赖另一名角色的状态。
+    pub(super) fn sync_speeds(&mut self) -> Result<(), String> {
+        for i in (0..self.speed_targets.len()).rev() {
+            let actor = self.speed_targets[i];
+            let book = &self.units[actor].modifiers;
+            if !book.needs_speed_update() {
+                continue;
+            }
+            if book.speed_dirty && !book.instances.iter().any(|m| m.definition.tracks_speed()) {
+                self.speed_targets.swap_remove(i);
+            }
+            let speed = self.total(actor, Attribute::Speed)?;
+            let Some(axis) = self.units[actor].axis else {
+                continue;
+            };
+            self.check_enemy_spawn_axis(actor, self.axes[axis].remaining, speed)?;
+            if !speed.is_finite() || speed <= 0.0 || !(DISTANCE / speed).is_finite() {
+                return Err(format!(
+                    "invalid modified speed for {:?}",
+                    self.units[actor].spec.id
+                ));
+            }
+            self.axes[axis].speed = speed;
+            self.units[actor].modifiers.update_speed_steps(speed);
+        }
+        Ok(())
+    }
+
     pub(super) fn total(&self, actor: usize, stat: Attribute) -> Result<f64, String> {
         self.attribute(actor, stat, Read::Total, None)
     }
@@ -40,6 +94,7 @@ impl<F: DamageFormula> State<'_, F> {
         let unit = &self.units[actor];
         let stats = unit.spec.stats;
         let base = match stat {
+            Attribute::Speed => unit.unmodified_speed,
             Attribute::Attack => stats.attack,
             Attribute::CritRate => stats.crit_rate,
             Attribute::CritDamage => stats.crit_damage,

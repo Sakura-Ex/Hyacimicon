@@ -95,7 +95,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.effect_steps += 1;
         let result = self.apply_effect_inner(actor, action, effect);
         self.effect_depth -= 1;
-        result
+        result?;
+        if !self.speed_targets.is_empty()
+            && matches!(
+                effect,
+                Effect::AddModifier { .. }
+                    | Effect::RemoveModifier { .. }
+                    | Effect::Speed { .. }
+                    | Effect::SetDynamicValue { .. }
+                    | Effect::SetScopedDynamicValue { .. }
+                    | Effect::WithDynamicScope { .. }
+            )
+        {
+            self.sync_speeds()?;
+        }
+        Ok(())
     }
 
     /// 按效果分支修改资源、属性、变量或排队请求。
@@ -342,6 +356,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if count < 1.0 || count > 10_000.0 || count.fract() != 0.0 {
                     return Err("modifier stacks must be an integer in 1..10000".into());
                 }
+                let tracks_speed = definition.tracks_speed();
                 let values = definition
                     .properties
                     .iter()
@@ -374,6 +389,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
                 for recipient in self.targets(actor, action, target)? {
+                    let mut contributions = values.clone();
+                    if tracks_speed {
+                        if self.event_depth > 0 && self.self_summon(target).is_some() {
+                            return Err("summon axis speed must use a direct speed effect".into());
+                        }
+                        self.prepare_speed(recipient, &mut contributions)?;
+                    }
                     let burn = match &definition.burn_ratio {
                         Some(ratio) => {
                             match self
@@ -393,7 +415,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         (actor, source),
                         count as u32,
                         definition,
-                        values.clone(),
+                        contributions,
                         burn,
                     );
                     #[cfg(feature = "diagnostics")]
@@ -648,6 +670,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             "traditional summon {} needs finite positive speed",
                             unit.id
                         ));
+                    }
+                    if unit.summon().is_none() {
+                        self.units[recipient].unmodified_speed = value;
+                        self.units[recipient].modifiers.speed_dirty = true;
                     }
                     unit.speed = value;
                     #[cfg(feature = "diagnostics")]

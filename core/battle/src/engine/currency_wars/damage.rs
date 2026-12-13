@@ -27,6 +27,8 @@ impl Factors {
                 };
                 let bonus = value * f64::from(instance.state.stacks);
                 match kind {
+                    CW::FrontStrengthPerTenSpeed => panel.front.bonus += bonus * book.speed_steps,
+                    CW::BackStrengthPerTenSpeed => panel.back.bonus += bonus * book.speed_steps,
                     CW::FrontStrengthBonus => panel.front.bonus += bonus,
                     CW::BackStrengthBonus => panel.back.bonus += bonus,
                     CW::DamageBonus => panel.damage_bonus += bonus,
