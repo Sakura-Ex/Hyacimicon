@@ -21,7 +21,8 @@ impl FromIterator<usize> for Targets {
         let mut len = 0;
         while let Some(i) = values.next() {
             if len == INLINE {
-                let mut all = Vec::with_capacity(INLINE * 2);
+                let mut all =
+                    Vec::with_capacity((INLINE * 2).max(INLINE + 1 + values.size_hint().0));
                 all.extend(indices);
                 all.push(i);
                 all.extend(values);
@@ -38,11 +39,11 @@ impl FromIterator<usize> for Targets {
 }
 
 impl Targets {
-    fn as_slice(&self) -> &[usize] {
+    pub(super) fn as_mut_slice(&mut self) -> &mut [usize] {
         match self {
-            Self::One(index) => index.as_slice(),
-            Self::Small { indices, remaining } => &indices[remaining.clone()],
-            Self::Many(indices) => indices.as_slice(),
+            Self::One(index) => index.as_mut_slice(),
+            Self::Small { indices, remaining } => &mut indices[remaining.clone()],
+            Self::Many(indices) => indices.as_mut_slice(),
         }
     }
 }
@@ -145,8 +146,8 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
     ) -> Result<Option<usize>, String> {
         let side = self.units[actor].ally;
-        let candidates: Targets = self.candidates(actor, !side).collect();
-        let candidates = candidates.as_slice();
+        let mut candidates: Targets = self.candidates(actor, !side).collect();
+        let candidates = candidates.as_mut_slice();
         if candidates.is_empty() {
             return Ok(None);
         }

@@ -349,6 +349,123 @@ fn random_selection_freezes_distinct_targets_or_draws_with_replacement() {
 }
 
 #[test]
+fn direct_selection_checks_exclusions_and_repeat_count() {
+    let pick = |area, repeat| Effect::WithTargets {
+        selection: TargetSelection {
+            area,
+            order: TargetOrder::Random,
+            count: Some(3),
+            repeat,
+            exclude_self: true,
+            ..TargetSelection::new(Friendly)
+        },
+        effects: vec![pay()],
+    };
+    let s = party(vec![
+        pick(A::Ally(0), true),
+        pick(A::Ally(4), true),
+        pick(
+            A::Slot {
+                row: Front,
+                slot: 0,
+            },
+            false,
+        ),
+        pick(
+            A::Slot {
+                row: Front,
+                slot: 2,
+            },
+            true,
+        ),
+    ]);
+    let r = simulate(&s, 42).unwrap();
+    for (u, loss) in s.allies.iter().zip([0., 0., 10., 0., 30., 0.]) {
+        close(state(&r, &u.id).accumulated_hp_loss, loss);
+    }
+}
+
+#[test]
+fn equal_hp_at_the_cutoff_uses_formation_order() {
+    for n in [6, 7, 8, 9, 35] {
+        let mut s = scenario(
+            (0..n).map(|i| unit(&format!("a{i}"), 10.)).collect(),
+            vec![vec![unit("enemy", 1.)]],
+        );
+        s.max_actions = 1;
+        s.mechanics.ally_positions = (0..n).rev().map(|slot| Line { row: Front, slot }).collect();
+        s.allies[1].initial_hp = 100.;
+        s.allies[0].stats.speed = 100.;
+        s.allies[0].actions = vec![action(
+            "three",
+            vec![Effect::WithTargets {
+                selection: TargetSelection {
+                    order: TargetOrder::LowestHp,
+                    count: Some(3),
+                    ..TargetSelection::new(Friendly)
+                },
+                effects: vec![pay()],
+            }],
+        )];
+        let r = simulate(&s, 42).unwrap();
+        let expected = [1, n - 1, n - 2];
+        for (i, u) in s.allies.iter().enumerate() {
+            close(
+                state(&r, &u.id).accumulated_hp_loss,
+                if expected.contains(&i) { 10. } else { 0. },
+            );
+        }
+        #[cfg(feature = "diagnostics")]
+        {
+            let run = battle_core::diagnostics::simulate(&s, 42, true).unwrap();
+            let targets: Vec<_> = run
+                .events
+                .iter()
+                .filter(|e| e.kind == "hp_consumed")
+                .map(|e| e.target.as_deref())
+                .collect();
+            assert_eq!(targets, expected.map(|i| Some(s.allies[i].id.as_str())));
+        }
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn random_group_preserves_the_order_of_the_remaining_pool() {
+    let draw = |count| Effect::WithTargets {
+        selection: TargetSelection {
+            order: TargetOrder::Random,
+            count: Some(count),
+            ..TargetSelection::new(Opposing)
+        },
+        effects: vec![damage(1500., Target::ContextTarget)],
+    };
+    for n in [5, 9] {
+        let mut s = scenario(
+            vec![unit("hero", 100.)],
+            vec![(0..n).map(|i| unit(&format!("e{i}"), 1.)).collect()],
+        );
+        s.max_actions = 1;
+        let mut run = |effects, seed| {
+            s.allies[0].actions = vec![action("draw", effects)];
+            battle_core::diagnostics::simulate(&s, seed, true)
+                .unwrap()
+                .events
+                .into_iter()
+                .filter(|e| e.kind == "damage")
+                .map(|e| e.target)
+                .collect::<Vec<_>>()
+        };
+        for seed in 0..8 {
+            // 每次击倒一人后重新选，剩余单位仍按原格号排列。
+            let successive = run(vec![draw(1); n], seed);
+            assert_eq!(successive.len(), n);
+            assert_eq!(run(vec![draw(12)], seed), successive);
+        }
+    }
+}
+
+#[test]
 fn invalid_positions_and_selection_commands_fail_early() {
     let mut s = party(vec![pay_self()]);
     s.mechanics.ally_positions[1] = s.mechanics.ally_positions[0];
