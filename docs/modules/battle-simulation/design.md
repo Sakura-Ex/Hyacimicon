@@ -234,6 +234,8 @@ flowchart LR
 
 ### 刃的前台天赋
 
+[前台天赋文件](../../../core/battle/rules/blade-front.talent) 定义星级参数、变量、追击和监听器，加载与测试见[天赋机制文件与预编译](talent-templates.md)。
+
 通过 [`Scenario::add_blade_front_talents(owner, stars)`](../../../core/battle/src/model/currency_wars/blade.rs) 为前台队员组装「此身未尽」和「倏忽恩赐」。先提供最终开战生命上限、普通动作、刃的风属性增伤和敌人的风抗。每次转化与受击时按当前生命上限整千档计算转化率与易伤。常规技能、后台天赋和自动配队接入另行处理。
 
 - 生命损失后严格低于 1% 时直接恢复并叠加增伤，归零也先尝试恢复。只有额外追击消耗 `blade.extra_remaining`，入队前扣次，开场和本人自然回合开始时设为 2。

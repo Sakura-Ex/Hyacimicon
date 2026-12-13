@@ -5,7 +5,9 @@ pub use currency_wars::*;
 mod events;
 mod result;
 mod scenario;
+mod talent;
 mod unit;
+pub use talent::TalentTemplate;
 
 pub use action::*;
 pub use events::*;

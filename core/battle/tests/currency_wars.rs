@@ -4,3 +4,4 @@ mod damage;
 mod reporter_photos;
 mod speed;
 mod starskiff;
+mod talent;

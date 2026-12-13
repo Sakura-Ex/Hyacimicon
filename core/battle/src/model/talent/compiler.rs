@@ -1,0 +1,320 @@
+//! 逐行编译声明和有界嵌套块。所有引用先声明后使用。
+use super::*;
+use crate::{
+    elements::{DamageElement, Element},
+    expression::Expression as Expr,
+    modifiers::{Property, PropertyChange, StackMode},
+};
+
+struct Parser<'a> {
+    lines: std::iter::Enumerate<std::str::Lines<'a>>,
+    line: usize,
+    rank: usize,
+    params: BTreeMap<&'a str, f64>,
+}
+
+pub(super) fn compile(source: &str, stars: u8) -> Result<TalentTemplate, String> {
+    if !(1..=3).contains(&stars) {
+        return Err("talent requires 1 to 3 stars".into());
+    }
+    let mut parser = Parser {
+        lines: source.lines().enumerate(),
+        line: 1,
+        rank: usize::from(stars - 1),
+        params: BTreeMap::new(),
+    };
+    parser
+        .parse()
+        .map_err(|e| format!("talent line {}: {e}", parser.line))
+}
+
+fn name(s: &str) -> Result<&str, String> {
+    if s.is_empty() || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        return Err(format!("invalid name {s:?}"));
+    }
+    Ok(s)
+}
+fn literal(s: &str) -> Result<f64, String> {
+    s.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| format!("invalid number {s:?}"))
+}
+fn constant(value: f64) -> Expr {
+    Expr::Constant { value }
+}
+fn once(key: &str, effects: Vec<Effect>) -> Result<Effect, String> {
+    Ok(Effect::Limited {
+        scope: LimitScope::Action,
+        key: key
+            .parse()
+            .map_err(|_| format!("invalid limit key {key:?}"))?,
+        max_uses: 1,
+        effects,
+    })
+}
+
+impl<'a> Parser<'a> {
+    fn next(&mut self) -> Option<Vec<&'a str>> {
+        for (index, line) in self.lines.by_ref() {
+            self.line = index + 1;
+            let body = line
+                .split_once('#')
+                .map_or(line, |(before, _)| before)
+                .trim();
+            if !body.is_empty() {
+                return Some(body.split_whitespace().collect());
+            }
+        }
+        None
+    }
+
+    fn value(&self, token: &str) -> Result<f64, String> {
+        match token.strip_prefix('$') {
+            Some(key) => self
+                .params
+                .get(key)
+                .copied()
+                .ok_or_else(|| format!("unknown parameter {token}")),
+            None => literal(token),
+        }
+    }
+
+    fn fraction(&self, token: &str) -> Result<f64, String> {
+        let v = self.value(token)?;
+        if v > 0.0 && v <= 1.0 {
+            Ok(v)
+        } else {
+            Err(format!("fraction outside (0,1]: {token}"))
+        }
+    }
+
+    fn parse(&mut self) -> Result<TalentTemplate, String> {
+        let head = self.next().ok_or("empty file")?;
+        let ["talent", "1", id, row, version] = head.as_slice() else {
+            return Err("expected talent 1 NAME ROW VERSION".into());
+        };
+        let mut t = TalentTemplate {
+            name: name(id)?.into(),
+            version: (*version).into(),
+            row: match *row {
+                "front" => BattleRow::Front,
+                "back" => BattleRow::Back,
+                _ => return Err("unknown row".into()),
+            },
+            variables: BTreeMap::new(),
+            modifiers: BTreeMap::new(),
+            support: None,
+            actions: vec![],
+            listeners: vec![],
+        };
+        while let Some(line) = self.next() {
+            match line.as_slice() {
+                ["rank", key, a, b, c] => {
+                    let values = [literal(a)?, literal(b)?, literal(c)?];
+                    if self.params.insert(name(key)?, values[self.rank]).is_some() {
+                        return Err(format!("duplicate parameter {key}"));
+                    }
+                }
+                ["var", key, initial] => {
+                    let key = format!("{id}.{}", name(key)?);
+                    if t.variables
+                        .insert(key.clone(), self.value(initial)?)
+                        .is_some()
+                    {
+                        return Err(format!("duplicate variable {key}"));
+                    }
+                }
+                ["buff", key, "damage_bonus", value] => {
+                    let def = ModifierDefinition {
+                        stack_mode: StackMode::AddBySource,
+                        max_stacks: u32::MAX,
+                        lifetime: None,
+                        burn_ratio: None,
+                        properties: vec![PropertyChange {
+                            property: Property::DamageBonus,
+                            value: constant(self.value(value)?),
+                        }],
+                    };
+                    if t.modifiers.insert(name(key)?.into(), def).is_some() {
+                        return Err(format!("duplicate buff {key}"));
+                    }
+                }
+                ["support_cost", ratio, cap, threshold, step, bonus] => {
+                    let steps = HpStepBonus {
+                        threshold: self.value(threshold)?,
+                        step: self.value(step)?,
+                        bonus: self.value(bonus)?,
+                    };
+                    let cost = SupportCost {
+                        ratio: self.value(ratio)?,
+                        max_hp_fraction: self.fraction(cap)?,
+                        hp_steps: Some(steps),
+                    };
+                    if t.support.is_some() || !cost.is_valid() {
+                        return Err("duplicate or invalid support cost".into());
+                    }
+                    t.support = Some(cost);
+                }
+                ["follow_up", key] => {
+                    let action_id = format!("{id}.{}", name(key)?);
+                    if t.actions.iter().any(|a| a.id == action_id) {
+                        return Err(format!("duplicate action {key}"));
+                    }
+                    let effects = self.block(&t, None, 0)?;
+                    t.actions.push(Action {
+                        id: action_id,
+                        kind: ActionKind::FollowUp,
+                        sp_cost: 0,
+                        sp_gain: 0,
+                        energy_cost: 0.0,
+                        energy_gain: 0.0,
+                        effects,
+                    });
+                }
+                ["on", event] => {
+                    let event = match *event {
+                        "turn_start" => BattleEvent::TurnStart,
+                        "hp_lost" => BattleEvent::HpLost,
+                        _ => return Err(format!("unknown event {event}")),
+                    };
+                    let effects = self.block(&t, Some(event), 0)?;
+                    t.listeners.push((event, effects));
+                }
+                _ => return Err(format!("invalid declaration {}", line.join(" "))),
+            }
+        }
+        if t.listeners.is_empty() {
+            return Err("missing event listener".into());
+        }
+        Ok(t)
+    }
+
+    fn block(
+        &mut self,
+        t: &TalentTemplate,
+        event: Option<BattleEvent>,
+        depth: usize,
+    ) -> Result<Vec<Effect>, String> {
+        if depth >= 24 {
+            return Err("effect nesting exceeds 24 levels".into());
+        }
+        let mut effects = vec![];
+        let variable = |key: &str| {
+            let key = format!("{}.{key}", t.name);
+            if t.variables.contains_key(&key) {
+                Ok(key)
+            } else {
+                Err(format!("unknown variable {key}"))
+            }
+        };
+        let hp_event = event == Some(BattleEvent::HpLost);
+        while let Some(line) = self.next() {
+            let effect = match line.as_slice() {
+                ["end"] if !effects.is_empty() => return Ok(effects),
+                ["if", ..] => {
+                    let condition = match line.as_slice() {
+                        ["if", "hp_below", threshold] if hp_event => Condition::EventHpBelow {
+                            fraction: self.fraction(threshold)?,
+                        },
+                        ["if", key, op, value] => Condition::Compare {
+                            left: Expr::Variable {
+                                key: variable(key)?,
+                            },
+                            comparison: match *op {
+                                "<" => Comparison::Less,
+                                ">" => Comparison::Greater,
+                                "==" => Comparison::Equal,
+                                _ => return Err(format!("unknown comparison {op}")),
+                            },
+                            right: constant(self.value(value)?),
+                        },
+                        _ => return Err("invalid condition or event".into()),
+                    };
+                    Effect::Conditional {
+                        condition,
+                        then_effects: self.block(t, event, depth + 1)?,
+                        else_effects: vec![],
+                    }
+                }
+                ["once_per_action", key] => once(key, self.block(t, event, depth + 1)?)?,
+                ["reserve", key] => once(key, vec![])?,
+                ["restore", value] if hp_event => Effect::RestoreEventHp {
+                    fraction: self.fraction(value)?,
+                },
+                ["stack", id] if t.modifiers.contains_key(*id) => Effect::AddModifier {
+                    id: (*id).into(),
+                    target: Target::SelfUnit,
+                    stacks: constant(1.0),
+                },
+                ["set" | "add", key, value] => {
+                    let key = variable(key)?;
+                    let mut value = constant(self.value(value)?);
+                    if line[0] == "add" {
+                        value = Expr::Add {
+                            left: Box::new(Expr::Variable { key: key.clone() }),
+                            right: Box::new(value),
+                        };
+                    }
+                    Effect::SetDynamicValue {
+                        key,
+                        value,
+                        target: Target::SelfUnit,
+                    }
+                }
+                ["request", key] if event.is_some() => {
+                    let id = format!("{}.{key}", t.name);
+                    if !t.actions.iter().any(|a| a.id == id) {
+                        return Err(format!("unknown follow-up {key}"));
+                    }
+                    Effect::Request {
+                        kind: RequestKind::FollowUp,
+                        action: Some(id),
+                        target: Target::SelfUnit,
+                    }
+                }
+                ["hit_all", element, "max_hp", ratio] if event.is_none() => {
+                    let element = match *element {
+                        "wind" => Element::Wind,
+                        "fire" => Element::Fire,
+                        "physical" => Element::Physical,
+                        "ice" => Element::Ice,
+                        "thunder" => Element::Thunder,
+                        "quantum" => Element::Quantum,
+                        "imaginary" => Element::Imaginary,
+                        _ => return Err(format!("unknown element {element}")),
+                    };
+                    let ratio = self.value(ratio)?;
+                    if ratio < 0.0 {
+                        return Err("negative damage ratio".into());
+                    }
+                    Effect::ElementalDamage {
+                        scale: Scale::MaxHp,
+                        ratio: constant(ratio),
+                        flat: constant(0.0),
+                        element: DamageElement::Fixed { element },
+                        attack_type: AttackType::Pursued,
+                        can_crit: true,
+                        target: Target::AllEnemies,
+                    }
+                }
+                ["attack_finish"] if event.is_none() => Effect::AttackFinish,
+                ["consume_max_hp", fraction] => Effect::ConsumeHp {
+                    cost: HpCost::Max {
+                        ratio: self.fraction(fraction)?,
+                    },
+                    minimum_hp: 0.0,
+                    target: Target::SelfUnit,
+                },
+                _ => {
+                    return Err(format!(
+                        "invalid instruction or context: {}",
+                        line.join(" ")
+                    ))
+                }
+            };
+            effects.push(effect);
+        }
+        Err("missing end".into())
+    }
+}

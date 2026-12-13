@@ -1,0 +1,111 @@
+//! 机制文本的编译错误、绑定隔离和复用。
+use crate::common::*;
+use battle_core::{engine::simulate, model::*};
+
+const RULES: &str = include_str!("../../rules/blade-front.talent");
+
+#[test]
+fn rejects_invalid_instructions_references_and_contexts_at_compile_time() {
+    for (body, expected) in [
+        ("on hp_lost\nrequest missing\nend", "unknown follow-up"),
+        ("on hp_lost\nadd missing 1\nend", "unknown variable"),
+        ("on turn_start\nrestore 1\nend", "invalid instruction"),
+        ("on hp_lost\nrestore NaN\nend", "invalid number"),
+        ("on hp_lost\nrestore 2\nend", "fraction"),
+        ("on hp_lost\nrestore $bad\nend", "unknown parameter"),
+        ("on hp_lost\nrestore 1", "missing end"),
+        ("on hp_lost\nstack missing\nend", "invalid instruction"),
+        ("var a 1\nvar a 2", "duplicate variable"),
+        ("support_cost 0.5 0.2 0 0 0.1", "invalid support cost"),
+        ("on bogus", "unknown event"),
+    ] {
+        let source = format!("talent 1 test front 4.7\n{body}");
+        let error = TalentTemplate::compile(&source, 1).unwrap_err();
+        assert!(
+            error.contains("line ") && error.contains(expected),
+            "{error}"
+        );
+    }
+    let nested = format!(
+        "talent 1 test front 4.7\non hp_lost\n{}",
+        "if hp_below 0.1\n".repeat(50)
+    );
+    assert!(TalentTemplate::compile(&nested, 1)
+        .unwrap_err()
+        .contains("nesting"));
+    for stars in [0, 4] {
+        assert!(TalentTemplate::compile(RULES, stars).is_err());
+    }
+}
+
+#[test]
+fn one_template_binds_two_owners_and_resets_each_simulation() {
+    let template = TalentTemplate::compile(RULES, 3).unwrap();
+    assert_eq!(template.game_version(), "4.7");
+    let mut s = scenario(
+        vec![unit("first", 100.0), unit("second", 90.0)],
+        vec![vec![unit("enemy", 1.0)]],
+    );
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action(
+        "pay",
+        vec![Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 1.0 },
+            minimum_hp: 0.0,
+            target: Target::AllAllies,
+        }],
+    )];
+    template.install(&mut s, "first").unwrap();
+    template.install(&mut s, "second").unwrap();
+    for _ in 0..2 {
+        let r = simulate(&s, 42).unwrap();
+        for owner in ["first", "second"] {
+            let u = state(&r, owner);
+            close(u.hp, 1000.0);
+            assert_eq!(u.modifiers[0].id, format!("cw/blade/{owner}/damage"));
+            assert_eq!(u.modifiers[0].source, owner);
+            close(u.dynamic_values["blade.extra_remaining"], 1.0);
+        }
+    }
+}
+
+#[test]
+fn rejects_conflicts_before_mutating_the_scene() {
+    let template = TalentTemplate::compile(RULES, 2).unwrap();
+    let mut s = scenario(vec![unit("a", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+    assert!(template.install(&mut s, "unknown").is_err());
+    s.mechanics.currency_wars.push(CurrencyWarsPanel {
+        row: BattleRow::Back,
+        ..Default::default()
+    });
+    assert!(template.install(&mut s, "a").is_err());
+    s.mechanics.currency_wars.clear();
+    s.allies[0].actions.push(action("blade.charged", vec![]));
+    assert!(template.install(&mut s, "a").is_err());
+    assert!(s.mechanics.triggers.is_empty());
+    assert!(s.mechanics.modifier_definitions.is_empty());
+    assert!(s.mechanics.dynamic_values.is_empty());
+    assert!(s.mechanics.support_costs.is_empty());
+    assert_eq!(s.allies[0].actions.len(), 2);
+}
+
+#[test]
+fn independent_text_controls_star_values_without_a_character_adapter() {
+    let source = "talent 1 probe front synthetic
+        rank start 3 5 7
+        var count 0
+        on turn_start
+            set count $start
+            add count 1
+        end";
+    for (stars, expected) in [(1, 4.0), (2, 6.0), (3, 8.0)] {
+        let mut s = scenario(vec![unit("hero", 100.0)], vec![vec![unit("enemy", 1.0)]]);
+        s.max_actions = 1;
+        TalentTemplate::compile(source, stars)
+            .unwrap()
+            .install(&mut s, "hero")
+            .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "hero").dynamic_values["probe.count"], expected);
+    }
+}

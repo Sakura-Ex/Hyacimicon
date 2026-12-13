@@ -544,19 +544,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let (hooks, by_event) = Hook::index(&s.mechanics)?;
         Self::validate_reporter_photos(s)?;
         for (id, cost) in &s.mechanics.support_costs {
-            if !s.allies.iter().any(|unit| unit.id == *id)
-                || cost.hp_steps.is_some_and(|s| {
-                    !s.threshold.is_finite()
-                        || s.threshold < 0.0
-                        || !s.step.is_finite()
-                        || s.step <= 0.0
-                        || !s.bonus.is_finite()
-                        || s.bonus < 0.0
-                })
-                || !cost.ratio.is_finite()
-                || cost.ratio <= 0.0
-                || !(cost.max_hp_fraction > 0.0 && cost.max_hp_fraction <= 1.0)
-            {
+            if !s.allies.iter().any(|unit| unit.id == *id) || !cost.is_valid() {
                 return Err(format!("invalid support cost for {id:?}"));
             }
         }

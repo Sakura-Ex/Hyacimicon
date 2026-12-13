@@ -216,6 +216,21 @@ pub struct HpStepBonus {
 }
 
 impl SupportCost {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.ratio.is_finite()
+            && self.ratio > 0.0
+            && self.max_hp_fraction > 0.0
+            && self.max_hp_fraction <= 1.0
+            && self.hp_steps.is_none_or(|s| {
+                s.threshold.is_finite()
+                    && s.threshold >= 0.0
+                    && s.step.is_finite()
+                    && s.step > 0.0
+                    && s.bonus.is_finite()
+                    && s.bonus >= 0.0
+            })
+    }
+
     pub(crate) fn extra(&self, max_hp: f64) -> f64 {
         self.hp_steps.map_or(0.0, |s| {
             ((max_hp - s.threshold).max(0.0) / s.step).floor() * s.bonus
