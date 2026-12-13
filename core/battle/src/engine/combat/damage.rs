@@ -384,7 +384,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 finite(amount, "unit damage")?;
             }
-            self.record_starskiff_damage(actor, action, amount)?;
+            self.record_independent_damage(actor, action, amount)?;
         }
         let target = &mut self.units[victim];
         let absorbed = amount.min(target.shield);

@@ -336,8 +336,7 @@ pub(super) struct State<'a, F> {
     pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
     /// 独立开场事件在执行者表中的索引。
     opening_event_actor: Option<usize>,
-    /// The fleet assist keeps an independent axis slot and cumulative damage.
-    pub(super) starskiff: Option<super::starskiff::StarskiffState>,
+    pub(super) independents: Independents,
     /// 当前自然回合。
     pub(super) turn: Option<NaturalTurn>,
     /// Turn owner during its opening effects, before selection or action.
@@ -546,9 +545,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|u| CombatUnit::new(u, false, &s.mechanics)),
         );
         let mut axes = Vec::with_capacity(
-            1 + units.len()
-                + s.mechanics.traditional_summons.len()
-                + usize::from(s.mechanics.starskiff.is_some()),
+            1 + units.len() + s.mechanics.traditional_summons.len() + Independents::capacity_for(s),
         );
         axes.push(Axis {
             remaining: timeline.budget(),
@@ -585,7 +582,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             by_event,
             event_depth: 0,
             opening_event_actor: None,
-            starskiff: None,
+            independents: Independents::default(),
             effect_depth: 0,
             effect_steps: 0,
             current_action_kind: None,

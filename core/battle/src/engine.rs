@@ -20,6 +20,8 @@ macro_rules! trace {
 mod combat;
 mod currency_wars;
 mod effects;
+mod independent;
+use independent::{IndependentAction, IndependentId, Independents};
 mod operations;
 mod result;
 mod rng;

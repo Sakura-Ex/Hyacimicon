@@ -12,7 +12,7 @@ pub(in crate::engine) enum Next {
 pub(in crate::engine) enum AxisKind {
     Normal,
     Summon(usize),
-    Starskiff,
+    Independent(IndependentId),
     Countdown,
 }
 

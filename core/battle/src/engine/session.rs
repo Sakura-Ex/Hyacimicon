@@ -295,7 +295,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         state.apply_opening_effects()?;
         state.spawn_opening_summons()?;
-        state.spawn_starskiff()?;
+        state.spawn_independents()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.dispatch(BattleEvent::CycleStart, None, None)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
@@ -861,8 +861,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             let axis::Next::Act(axis) = self.state.advance_to_next_axis()? else {
                 continue;
             };
-            if matches!(self.state.axes[axis].kind, AxisKind::Starskiff) {
-                self.state.act_starskiff(axis)?;
+            if let AxisKind::Independent(id) = self.state.axes[axis].kind {
+                self.state.act_independent(id, axis)?;
                 self.state.axes[axis].remaining = DISTANCE;
                 continue;
             }
