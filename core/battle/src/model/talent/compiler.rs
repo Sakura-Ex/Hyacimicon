@@ -165,21 +165,32 @@ impl<'a> Parser<'a> {
                         return Err(format!("duplicate variable {key}"));
                     }
                 }
-                ["buff", key, "damage_bonus", value] | ["replace", key, "max_hp_flat", value] => {
+                ["buff", key, "damage_bonus", value]
+                | ["replace", key, "max_hp_flat" | "recoverable_hp_reduction", value] => {
                     let (property, value, stack_mode, max_stacks) = if line[0] == "replace" {
-                        let var = value.strip_prefix("-@").ok_or("expected -@variable")?;
+                        let reduction = line[2] == "recoverable_hp_reduction";
+                        let prefix = if reduction { "@" } else { "-@" };
+                        let var = value
+                            .strip_prefix(prefix)
+                            .ok_or_else(|| format!("expected {prefix}variable"))?;
                         let key = format!("{id}.{var}");
                         if !t.variables.contains_key(&key) {
                             return Err(format!("unknown variable {var}"));
                         }
-                        (
-                            Property::MaxHpFlat,
-                            Expr::Negate {
-                                value: Box::new(Expr::Variable { key }),
-                            },
-                            StackMode::ReplaceBySource,
-                            1,
-                        )
+                        let amount = Box::new(Expr::Variable { key });
+                        let (property, value) = if reduction {
+                            // 损血累计以点数保存，状态按入场上限的比例结算。
+                            (
+                                Property::RecoverableHpReduction,
+                                Expr::Divide {
+                                    left: amount,
+                                    right: Box::new(Expr::InitialMaxHp),
+                                },
+                            )
+                        } else {
+                            (Property::MaxHpFlat, Expr::Negate { value: amount })
+                        };
+                        (property, value, StackMode::ReplaceBySource, 1)
                     } else {
                         (
                             Property::DamageBonus,

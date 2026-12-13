@@ -204,7 +204,8 @@ fn permanent_wound_uses_only_damage_that_passes_the_shield() {
     let hero = state(&result, "hero");
     close(hero.hp, 60.0);
     close(hero.accumulated_hp_loss, 40.0);
-    close(hero.max_hp, 992.0);
+    close(hero.max_hp, 1000.0);
+    close(hero.recoverable_hp_cap, 992.0);
 }
 
 #[test]
@@ -217,34 +218,35 @@ fn permanent_wound_counts_actual_loss_independently_of_reset_and_reaches_recorde
     let mut effects = vec![
         pay(0.5),
         fill(),
-        save("first", E::MaxHp),
+        save("first", E::RecoverableHpCap),
         Effect::ResetHpLoss {
             target: Target::SelfUnit,
         },
         pay(0.5),
         fill(),
-        save("second", E::MaxHp),
+        save("second", E::RecoverableHpCap),
     ];
     for _ in 0..14 {
-        effects.extend([pay(0.5), fill()]);
+        effects.extend([pay(0.25), fill()]);
     }
-    effects.extend([lock, fill()]);
+    effects.extend([save("capped", E::RecoverableHpCap), lock, fill()]);
     s.allies[0].actions = vec![action("lose", effects)];
     let result = simulate(&s, 42).unwrap();
     let b = state(&result, "hero");
     close(b.dynamic_values["first"], 25299.0 * 0.9);
-    close(b.dynamic_values["second"], 25299.0 * 0.81);
-    close(b.max_hp, 10119.6);
+    close(b.dynamic_values["second"], 25299.0 * 0.8);
+    close(b.dynamic_values["capped"], 10119.6);
+    close(b.max_hp, 25299.0);
     close(b.hp, 2529.9);
     close(b.recoverable_hp_cap, 2529.9);
 }
 
 #[test]
-fn recorded_limits_leave_ten_percent_recoverable_and_scale_hits_from_forty_percent() {
+fn recorded_limits_leave_ten_percent_recoverable_and_scale_hits_from_panel_hp() {
     let mut s = setup();
     s.allies[0].stats.max_hp = 25299.0;
     s.allies[0].initial_hp = 25299.0;
-    let wound = apply(&mut s, "wound", Property::MaxHpRatio, num(-0.6));
+    let wound = apply(&mut s, "wound", Property::RecoverableHpReduction, num(0.6));
     let lock = apply(&mut s, "lock", Property::RecoverableHpReduction, num(0.3));
     s.allies[0].actions = vec![action(
         "hit",
@@ -254,7 +256,7 @@ fn recorded_limits_leave_ten_percent_recoverable_and_scale_hits_from_forty_perce
             fill(),
             Effect::Damage {
                 scale: Scale::MaxHp,
-                ratio: 0.05,
+                ratio: 0.02,
                 flat: 0.0,
                 hits: 1,
                 can_crit: false,
@@ -264,7 +266,7 @@ fn recorded_limits_leave_ten_percent_recoverable_and_scale_hits_from_forty_perce
     )];
     let r = simulate(&s, 42).unwrap();
     let b = state(&r, "hero");
-    close(b.max_hp, 10119.6);
+    close(b.max_hp, 25299.0);
     close(b.recoverable_hp_cap, 2529.9);
     close(b.hp, 2529.9);
     close(b.accumulated_hp_loss, 0.0);

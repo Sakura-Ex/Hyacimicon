@@ -28,7 +28,7 @@ fn run(mut scene: Scenario, source: &str, owner: &str) -> Result<(), String> {
 
 组队完成后调用 `scene.add_permanent_wound()?`。调用方按关卡词缀选择是否安装。自定义词缀可通过 `TalentTemplate::compile(source, 1)?.install_team(&mut scene)?` 安装。模板先检查当前队员的 ID 和配置冲突，通过后再逐个绑定。每名队员单独记录削减值，前后台均可安装。
 
-4.7 图鉴 `affixes.json` 中的 `affixes-036` 规定每次按损血量的 20% 降低生命上限，累计最多降低 60%。模拟采用入场生命上限作为封顶基数。状态按来源替换，每次写入新的累计削减值。重置技能用的损血记录时保留创伤。具体假设和录像对照见[战斗设计](design.md)。
+4.7 图鉴 `affixes.json` 中的 `affixes-036` 规定每次按损血量的 20% 降低生命上限，累计最多降低 60%。按玩家反馈，削减作用于可回复上限，面板生命上限保持不变。模拟采用入场生命上限作为封顶基数。状态按来源替换，每次写入新的累计削减值。重置技能用的损血记录时保留创伤。具体假设和录像对照见[战斗设计](design.md)。
 
 ### 独立状态与敌方动作
 
@@ -44,7 +44,8 @@ UTF-8 输入，每行一条指令，空白分词，`#` 后为注释。缩进仅�
 | --- | --- |
 | `talent 1 blade front 4.7` | 首行指定格式版本、名称、站位和游戏版本。站位支持 `front` 和 `back` |
 | `affix 1 permanent_wound 4.7` | 声明不限定站位的词缀，指定格式版本、名称和游戏版本 |
-| `replace wound max_hp_flat -@reduction` | 施加时读取本人变量的相反数作为生命上限固定修正，替换同来源旧值 |
+| `replace wound recoverable_hp_reduction @reduction` | 将累计点数除以入场生命上限，按所得比例削减可回复上限，替换同来源旧值 |
+| `replace penalty max_hp_flat -@reduction` | 施加时读取本人变量的相反数作为生命上限固定修正，替换同来源旧值 |
 | `rank ratio 1.30 1.625 2.34` | 按一至三星选出一个数值 |
 | `var charge 0` | 单位变量初值，运行时键为 `blade.charge` |
 | `buff damage damage_bonus $bonus` | 可按来源持续叠加的增伤状态，运行时键为 `cw/blade/持有者/damage` |

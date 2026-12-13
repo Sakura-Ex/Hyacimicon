@@ -18,6 +18,10 @@ fn rejects_invalid_instructions_references_and_contexts_at_compile_time() {
         ("var a 1\nvar a 2", "duplicate variable"),
         ("support_cost 0.5 0.2 0 0 0.1", "invalid support cost"),
         ("on bogus", "unknown event"),
+        (
+            "replace wound recoverable_hp_reduction @missing",
+            "unknown variable",
+        ),
         ("replace wound max_hp_flat -@missing", "unknown variable"),
         (
             "var n 0\non hp_lost\naccumulate_hp_loss n 0.2 1\nend",
@@ -125,7 +129,8 @@ fn team_wound_is_local_to_each_owner_and_installation_is_atomic() {
     assert!(s.add_permanent_wound().is_err());
     for _ in 0..2 {
         let result = simulate(&s, 42).unwrap();
-        close(state(&result, "a").max_hp, 900.0);
+        close(state(&result, "a").max_hp, 1000.0);
+        close(state(&result, "a").recoverable_hp_cap, 900.0);
         close(state(&result, "b").max_hp, 1000.0);
         close(
             state(&result, "b").dynamic_values["permanent_wound.reduction"],
