@@ -503,6 +503,64 @@ fn an_external_policy_can_choose_a_different_action_without_changing_the_engine(
 }
 
 #[test]
+fn replacement_ultimates_keep_priority_and_visible_indices_after_opening_event() {
+    let ready = |id: &str| {
+        let mut u = unit(id, 50.);
+        u.initial_energy = 100.;
+        for name in ["first", "second"] {
+            u.actions.push(Action {
+                kind: ActionKind::Ultimate,
+                energy_cost: 100.,
+                ..action(name, vec![damage(1., Target::AbilityTarget)])
+            });
+        }
+        u
+    };
+    for queue in [false, true] {
+        let old = vec![unit("old-a", 50.), unit("old-b", 50.), unit("old-c", 50.)];
+        let new = vec![ready("low"), ready("high"), ready("tie")];
+        let waves = if queue {
+            vec![old.into_iter().chain(new).collect()]
+        } else {
+            vec![old, new]
+        };
+        let mut s = scenario(vec![unit("hero", 100.)], waves);
+        s.mechanics.queue_capacity = queue.then_some(3);
+        s.mechanics.opening_battle_event = Some(OpeningBattleEvent {
+            id: "opening".into(),
+            stats: unit("unused", 100.).stats,
+            action: Action {
+                kind: ActionKind::FollowUp,
+                ..action("clear", vec![damage(2000., Target::AllEnemies)])
+            },
+        });
+        s.mechanics.ultimate_priority = [
+            ("low".into(), i32::MIN),
+            ("high".into(), i32::MAX),
+            ("tie".into(), i32::MAX),
+        ]
+        .into();
+        for (larger, order) in [(true, [5, 6, 4]), (false, [4, 5, 6])] {
+            s.mechanics.larger_priority_first = larger;
+            let mut session = BattleSession::new(&s, 7).unwrap();
+            let initial = decision(&mut session);
+            assert!(initial.legal.is_empty());
+            session.submit(initial.id, None).unwrap();
+            let after = decision(&mut session);
+            assert_eq!(after.point, DecisionPoint::Insert);
+            let expected: Vec<_> = order
+                .into_iter()
+                .flat_map(|actor| [1, 2].map(|action| Operation { actor, action }))
+                .collect();
+            assert_eq!(after.legal, expected);
+            session.submit(after.id, Some(expected[0].clone())).unwrap();
+            let next = decision(&mut session);
+            assert_eq!(next.legal, expected[2..]);
+        }
+    }
+}
+
+#[test]
 fn selecting_an_ultimate_queues_it_and_payment_happens_on_actual_turn_entry() {
     let mut hero = unit("hero", 100.0);
     hero.initial_energy = 100.0;

@@ -529,10 +529,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
         }
         if automatic {
-            // 默认策略取首项，已有常规招式时无需为选招窗口再扫描全场终结技。
-            let choice = actor
-                .and_then(|i| self.state.turn_actions(i).next())
-                .or_else(|| Automatic::choose(&self.state.legal_operations(point, actor)));
+            let choice = self.state.legal_operations(point, actor).next();
             if choice.is_none() && point != DecisionPoint::Insert {
                 return Err("turn policy declined all legal actions".into());
             }
@@ -734,10 +731,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                         self.state.refill_queue()?;
                         let insert_first = input.mechanics.unit_before_cycle
                             && (self.state.has_ready_request()
-                                || !self
+                                || self
                                     .state
                                     .legal_operations(DecisionPoint::Insert, None)
-                                    .is_empty());
+                                    .next()
+                                    .is_some());
                         if !insert_first {
                             self.end_normal_turn(actor)?;
                             continue;

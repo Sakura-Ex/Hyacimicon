@@ -380,6 +380,43 @@ impl<'a> Hook<'a> {
         self.instance_clocks.entry(owner).or_insert(self.clock)
     }
 }
+
+/// 排序键依次为优先级、入场下标、技能下标。可用性在每个决策点重新检查。
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Ultimate {
+    priority: i64,
+    pub(super) actor: usize,
+    pub(super) action: usize,
+}
+
+impl Ultimate {
+    fn for_unit<'a>(
+        actor: usize,
+        unit: &'a UnitSpec<'_>,
+        rules: &'a Mechanics,
+    ) -> impl Iterator<Item = Self> + 'a {
+        unit.actions
+            .iter()
+            .enumerate()
+            .filter_map(move |(action, a)| {
+                if a.kind != ActionKind::Ultimate {
+                    return None;
+                }
+                // 先扩宽到 i64，反向排列时也能容纳 i32::MIN 的相反数。
+                let priority = i64::from(*rules.ultimate_priority.get(unit.id).unwrap_or(&0));
+                Some(Self {
+                    priority: if rules.larger_priority_first {
+                        -priority
+                    } else {
+                        priority
+                    },
+                    actor,
+                    action,
+                })
+            })
+    }
+}
+
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 pub(super) struct State<'a, F> {
     /// 借用的组装后配置。
@@ -391,6 +428,7 @@ pub(super) struct State<'a, F> {
     /// 参战单位与行动轴按入场顺序排列。补位和换波时剔除退场敌人。
     /// 动作内仍需检查存活，原始数组保留完整历史与稳定下标。
     pub(super) field_units: Vec<usize>,
+    pub(super) ultimates: Vec<Ultimate>,
     pub(super) field_axes: Vec<usize>,
     pub(super) axes: Vec<Axis<'a>>,
     pub(super) summons: Vec<SummonAxis<'a>>,
@@ -650,7 +688,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             remaining: timeline.budget(),
             ..Axis::new("$countdown", 1.0, AxisKind::Countdown)
         });
+        let mut ultimates = Vec::new();
         for (owner, unit) in units.iter_mut().enumerate() {
+            ultimates.extend(Ultimate::for_unit(owner, &unit.spec, &s.mechanics));
             unit.axis = Some(axes.len());
             axes.push(Axis::new(
                 unit.spec.id,
@@ -658,6 +698,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 AxisKind::Normal(UnitId(owner)),
             ));
         }
+        ultimates.sort_unstable();
         let end = hooks.len();
         let observes = |event: BattleEvent| {
             let entry = by_event[event as usize];
@@ -668,6 +709,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             recorded_random: None,
             field_units: (0..units.len()).collect(),
+            ultimates,
             field_axes: (0..axes.len()).collect(),
             units,
             axes,
@@ -1131,6 +1173,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let index = self.units.len();
         let mut unit = CombatUnit::enemy(spec, slot, &self.input.mechanics);
         self.field_units.push(index);
+        for ult in Ultimate::for_unit(index, &unit.spec, &self.input.mechanics) {
+            let at = self.ultimates.partition_point(|other| other < &ult);
+            self.ultimates.insert(at, ult);
+        }
         unit.axis = Some(self.append_axis(Axis::new(
             &spec.id,
             spec.stats.speed,
@@ -1151,6 +1197,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.position = None;
             false
         });
+        self.ultimates
+            .retain(|op| self.units[op.actor].position.is_some());
         self.field_axes.retain(|&i| {
             let axis = &self.axes[i];
             !axis.is_enemy(&self.units) || axis.active(&self.units)
@@ -1209,15 +1257,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 根据当前战技点与执行者能量判断费用是否可支付。
     pub(super) fn affordable(&self, actor: usize, action: &Action) -> bool {
-        let book = &self.units[actor].modifiers;
-        let enabled = match action.kind {
-            ActionKind::Basic => true,
-            ActionKind::Skill => !book.restricted(Permission::Skill),
-            ActionKind::Ultimate => !book.restricted(Permission::Ultimate),
-            ActionKind::FollowUp => !book.restricted(Permission::FollowUp),
-        };
-        enabled
-            && action.sp_cost <= self.sp[self.side(actor)]
-            && action.energy_cost <= self.units[actor].energy
+        let unit = &self.units[actor];
+        let can_pay =
+            action.energy_cost <= unit.energy && action.sp_cost <= self.sp[self.side(actor)];
+        can_pay
+            && match action.kind {
+                ActionKind::Basic => true,
+                ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),
+                ActionKind::Ultimate => !unit.modifiers.restricted(Permission::Ultimate),
+                ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
+            }
     }
 }

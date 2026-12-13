@@ -141,59 +141,36 @@ impl<F: DamageFormula> State<'_, F> {
             })
     }
 
-    /// 只生成当前合法操作；决策快照与倒计时收尾共用同一规则。
+    /// 自动选择和倒计时检查只取首项，外部决策收集同一顺序的完整列表。
     pub(super) fn legal_operations(
         &self,
         point: DecisionPoint,
         actor: Option<usize>,
-    ) -> Vec<Operation> {
-        let mut legal = Vec::new();
-        if let Some(i) = actor {
-            legal.extend(self.turn_actions(i));
-        }
-        let start = legal.len();
-        if point != DecisionPoint::ExtraTurn {
-            for &i in &self.field_units {
-                let u = &self.units[i];
-                if !self.can_act(i) || self.pending.has_ultimate(i) {
-                    continue;
-                }
-                for (j, a) in u.spec.actions.iter().enumerate() {
-                    if a.kind == ActionKind::Ultimate && self.affordable(i, a) {
-                        legal.push(Operation {
-                            actor: i,
-                            action: j,
-                        });
-                    }
-                }
+    ) -> impl Iterator<Item = Operation> + '_ {
+        let turns = actor.into_iter().flat_map(move |i| self.turn_actions(i));
+        let ultimates = if point == DecisionPoint::ExtraTurn {
+            &[][..]
+        } else {
+            self.ultimates.as_slice()
+        };
+        turns.chain(ultimates.iter().filter_map(move |op| {
+            let i = op.actor;
+            if !self.affordable(i, &self.units[i].spec.actions[op.action])
+                || !self.can_act(i)
+                || self.pending.has_ultimate(i)
+            {
+                return None;
             }
-            let rules = &self.input.mechanics;
-            legal[start..].sort_by(|a, b| {
-                let priority = |op: &Operation| {
-                    *rules
-                        .ultimate_priority
-                        .get(self.units[op.actor].spec.id)
-                        .unwrap_or(&0)
-                };
-                let order = priority(a).cmp(&priority(b));
-                (if rules.larger_priority_first {
-                    order.reverse()
-                } else {
-                    order
-                })
-                .then(a.actor.cmp(&b.actor))
-                .then(a.action.cmp(&b.action))
-            });
-        }
-        for operation in &mut legal[start..] {
-            operation.actor = self.observed_actor_index(operation.actor);
-        }
-        legal
+            Some(Operation {
+                actor: self.observed_actor_index(i),
+                action: op.action,
+            })
+        }))
     }
 
     /// 生成决策数据；该步骤只读当前状态，选招由调用方单独完成。
     pub(super) fn decision(&self, point: DecisionPoint, actor: Option<usize>, id: u64) -> Decision {
-        let legal = self.legal_operations(point, actor);
+        let legal = self.legal_operations(point, actor).collect();
         let mut axis: Vec<_> = self
             .active_axes()
             .map(|(_, u)| AxisPosition {
