@@ -2,6 +2,52 @@ use crate::common::*;
 use battle_core::{engine::simulate, model::*};
 
 #[test]
+fn pending_zero_target_survives_successful_chance_only() {
+    for event in [BattleEvent::HpLost, BattleEvent::BeforeIncapacitation] {
+        for (gate, rate, saved) in [
+            (None, 1., true),
+            (Some(Target::EventTarget), 1., true),
+            (Some(Target::SelfUnit), 1., true),
+            (Some(Target::EventTarget), 0., false),
+            (Some(Target::AllAllies), 1., false),
+        ] {
+            let mut hero = unit("h", 1.);
+            hero.revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 5.,
+            });
+            let mut s = scenario(vec![hero], vec![vec![unit("e", 100.)]]);
+            s.max_actions = 1;
+            s.waves[0][0].actions = vec![action("kill", vec![damage(1200., Target::AllEnemies)])];
+            let restore = Effect::RestoreEventHp { fraction: 0.3 };
+            let effects = match gate {
+                None => vec![restore],
+                Some(target) => vec![Effect::Chance {
+                    chance: Chance::Fixed(rate),
+                    target,
+                    effects: vec![restore],
+                }],
+            };
+            s.mechanics.triggers.push(Trigger {
+                owner: "h".into(),
+                subject: Some("h".into()),
+                event,
+                action: None,
+                uses: 1,
+                duration: 0,
+                expires_on: None,
+                effects,
+            });
+            let r = simulate(&s, 5).unwrap();
+            let u = state(&r, "h");
+            close(u.hp, if !saved { 500. } else { 300. });
+            assert_eq!(u.revivals_left, u8::from(saved));
+        }
+    }
+}
+
+#[test]
 fn control_ticks_on_each_holders_turn() {
     for speeds in [[100., 80.], [80., 100.]] {
         let mut s = scenario(

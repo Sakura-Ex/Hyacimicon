@@ -135,6 +135,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.targets(actor, action, target)
     }
 
+    /// 损血和保命回调可直接对本次待结算的零血单位做概率判定。
+    fn pending_chance_target(&self, actor: usize, target: Target) -> Option<usize> {
+        let Some(Reaction::HpLoss { recipient }) = self.reaction else {
+            return None;
+        };
+        let selected = match target {
+            Target::SelfUnit => actor,
+            Target::EventTarget => self.event.target?,
+            Target::ContextTarget => self.context_target?,
+            _ => return None,
+        };
+        (selected == recipient && self.units[recipient].pending_zero).then_some(recipient)
+    }
+
     /// 按效果分支修改资源、属性、变量或排队请求。
     pub(super) fn apply_effect_inner(
         &mut self,
@@ -149,8 +163,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref effects,
             } => {
                 chance.validate()?;
-                for recipient in self.targets(actor, action, target)? {
-                    if self.units[recipient].alive()
+                let pending = self.pending_chance_target(actor, target);
+                let recipients = match pending {
+                    Some(i) => vec![i],
+                    None => self.targets(actor, action, target)?,
+                };
+                for recipient in recipients {
+                    if (self.units[recipient].alive() || pending == Some(recipient))
                         && self.check_chance(actor, action, recipient, chance, false)?
                     {
                         self.apply_to_context_target(actor, action, recipient, effects)?;
