@@ -31,6 +31,14 @@
 - 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。跨位面余额和多重优惠顺序待实测。试算须通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
 - 152「青梅牛马」在 1-1 给两个实习生投影仪。首次同时持有两个三星一费角色时，给一个完美投影仪。卖掉的角色不累计，奖励用完后再次达标也不补发。用 `projector_uses` 查看次数，用 `use_projector` 传入 `ProjectorKind::Intern` 或 `ProjectorKind::Perfect` 和目标实例。
 
+## 佩佩与星徽回放
+
+[115「三星佩佩」和 116「粗星佩佩」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L318-L359)分别对应[后台 NPC 4 和 7](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNpcConfig.json#L41-L92)。通过 `EnvironmentInputs.peppy` 传入已揭晓的三枚星徽装备编号，逐槽核对 S2 目录及 `StarEmblem` 类别。用 `RunState::peppy()` 查看各槽当前穿戴或已转移的记录。NPC 独立于玩家阵容，试算不占普通格或人口，也不计星徽羁绊和战斗加成。
+
+[116 的星徽有时落入物品栏](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49775)。用 `transfer_on_entry` 按原槽位预置转移到部品栏的正式入场序号，1 至 20 对应 1-1 至 3-7，`None` 表示保留。115 要求三项均为 `None`。例如 `[Some(3), None, Some(3)]` 在确认投资并进入 1-3 时，依次移走第一个和第三个槽位的星徽，各签发一件可穿戴的装备。补给待选、锁店跳过发牌和重开战斗都不额外计次。只给策略提供当前局面，转移后可用实例编号在 `equipment()` 查找装备。
+
+试算允许重复编号和同次多槽转移，保留移空后的 NPC 记录。真实抽取范围、去重、普通格和人口占用、羁绊计数、掉落概率与时点、是否保留原件及空槽后的去留均待实测。
+
 ## 敌人词缀与敌后破坏
 
 对局服务将开局已显示的负面词条按原顺序传给 `EnvironmentInputs.enemy_affixes`。各环境共用这个可选清单，编号使用 [4.7 词缀表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightAffixConfig.json)的 `ID`。未知或重复编号会在发牌前被拒绝，修正后可重试。1001 和 1006 等词缀共用同一个规则参数，4013 等词缀的参数列表为空，均需按各自 ID 区分。

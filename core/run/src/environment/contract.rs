@@ -51,7 +51,7 @@ impl RunState {
 
 // 4.7 S2 赛季物品经装备的 EquipFuncParamList 对应角色的固有 TraitList。
 // 这里只核对固有成员关系，不能据此确定实际抽取池。
-fn emblem_members(definition: u32) -> Option<&'static [u32]> {
+pub(super) fn emblem_members(definition: u32) -> Option<&'static [u32]> {
     Some(match definition {
         355100102 => &[121002, 121402, 121502, 121802, 122002, 122102, 122202],
         355100202 => &[140202, 140402, 140502, 140602, 140902, 141002, 141302],

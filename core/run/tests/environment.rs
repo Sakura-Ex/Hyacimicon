@@ -676,6 +676,9 @@ mod concept;
 #[path = "environment/contract.rs"]
 mod contract;
 
+#[path = "environment/peppy.rs"]
+mod peppy;
+
 #[path = "environment/blue.rs"]
 mod blue;
 

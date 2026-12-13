@@ -21,6 +21,9 @@ mod investment;
 pub(crate) use investment::QualityRule;
 pub use investment::{InvestmentChoiceError, InvestmentQuality, InvestmentRequirements};
 
+mod peppy;
+pub use peppy::{Peppy, PeppyEmblem, PeppyReplay};
+
 mod refresh;
 pub use refresh::CountedRefreshes;
 
@@ -110,6 +113,9 @@ pub enum EnvironmentError {
         plane: u8,
         character: CharacterId,
     },
+    MissingPeppyReplay,
+    InvalidPeppyEmblem(u32),
+    InvalidPeppyTransfer(usize),
     MissingGift,
     InvalidGift,
     MissingGrowthReplay,
@@ -169,6 +175,8 @@ pub struct EnvironmentInputs {
     pub counted_refreshes: Option<CountedRefreshes>,
     /// 114 按正式入场顺序给出本局 20 次选中的费用档，每项为 1 至 5。
     pub rotation_trial_costs: Option<[u8; 20]>,
+    /// 115、116 已揭晓的三枚星徽和按槽位预置的转移记录。
+    pub peppy: Option<PeppyReplay>,
     pub unused_refreshes: Option<UnusedRefreshes>,
     pub equipment: Arc<EquipmentCatalog>,
     /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
@@ -422,6 +430,7 @@ enum Effect {
     },
     Concept(ConceptPack, ConceptBalance),
     Contract(ContractDraws),
+    Peppy(Box<peppy::Companion>),
     Route(EnvironmentRoute),
     Rotation(Rotation),
     DisableAffix(DisabledAffix),
@@ -545,6 +554,8 @@ impl ActiveEnvironment {
                     costs,
                 })
             }
+            (2, 115) => Effect::Peppy(peppy::Companion::resolve(4, inputs)?),
+            (2, 116) => Effect::Peppy(peppy::Companion::resolve(7, inputs)?),
             (2, 117) => Effect::Route(EnvironmentRoute::ThirdPlaneEncounters),
             (2, 118) => {
                 let draws = inputs
@@ -772,6 +783,7 @@ impl RunState {
             | Effect::Evolution(_)
             | Effect::Arena { .. }
             | Effect::Route(_)
+            | Effect::Peppy(_)
             | Effect::Rotation(_)
             | Effect::DisableAffix(_)
             | Effect::Experience { .. }
@@ -895,6 +907,7 @@ impl RunState {
                     *stacks.entry(unit).or_default() += 1;
                 }
             }
+            Effect::Peppy(companion) => companion.enter(entry, &mut self.items),
             Effect::Rotation(rotation) => rotation.current = rotation.costs[entry - 1],
             Effect::Experience { entries_left } if level >= 8 && *entries_left > 0 => {
                 *entries_left -= 1;
