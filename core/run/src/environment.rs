@@ -2,8 +2,8 @@
 //! 环境选择在路线开始前结束，和后续节点的投资策略待选分开。
 
 use crate::{
-    CrystalQuality, CrystalReward, EquipmentBoxKind, EquipmentCatalog, EquipmentKind, OpeningError,
-    RunState, StandardOpening, route::RouteProgress,
+    Consumable, CrystalQuality, CrystalReward, EquipmentBoxKind, EquipmentCatalog, EquipmentKind,
+    OpeningError, RunState, StandardOpening, Unit, UnitId, route::RouteProgress,
 };
 use std::sync::Arc;
 
@@ -214,6 +214,9 @@ enum Effect {
     Experience {
         entries_left: u8,
     },
+    RookieVeterans {
+        perfect_granted: bool,
+    },
     Diamond(u32),
     Emblem(u32),
     FreeRefreshes {
@@ -260,6 +263,9 @@ impl ActiveEnvironment {
                     .unused_refreshes
                     .ok_or(EnvironmentError::MissingRefreshPolicy)?,
                 remaining: 0,
+            },
+            (2, 152) => Effect::RookieVeterans {
+                perfect_granted: false,
             },
             // 4.7 S2 使用 ShowBonusIDList 对应的物品编号，不能从效果参数推算星徽。
             (2, 2101) => Effect::Emblem(355100102),
@@ -328,6 +334,13 @@ impl RunState {
                 self.add_crystal(quality, [CrystalReward::Coins([6, 8, 12][plane])]);
             }
             Effect::Experience { .. } | Effect::SecondHand { .. } | Effect::LongTerm { .. } => {}
+            Effect::RookieVeterans { .. } => {
+                if plane == 0 {
+                    for _ in 0..2 {
+                        self.grant_consumable(Consumable::InternProjector);
+                    }
+                }
+            }
             Effect::Diamond(definition) | Effect::Emblem(definition) => {
                 if plane == 0 {
                     let definition = *definition;
@@ -357,6 +370,33 @@ impl RunState {
                     }
                 }
             }
+        }
+    }
+
+    pub(crate) fn check_environment_promotion(&mut self, survivor: UnitId) {
+        let Some(ActiveEnvironment {
+            effect: Effect::RookieVeterans {
+                perfect_granted: false,
+            },
+            ..
+        }) = &self.environment
+        else {
+            return;
+        };
+        let eligible =
+            |unit: &Unit| unit.stars == 3 && self.catalog.get(unit.character).base_cost == 1;
+        if !eligible(self.unit(survivor)) {
+            return;
+        }
+        // 未放置的实例也在 units() 中，仅统计场上、备战席和溢出格的角色。
+        let has_partner = self.units().any(|(id, unit)| {
+            id != survivor && eligible(unit) && self.board.position_of(id).is_some()
+        });
+        if has_partner && let Some(active) = &mut self.environment {
+            active.effect = Effect::RookieVeterans {
+                perfect_granted: true,
+            };
+            self.grant_consumable(Consumable::PerfectProjector);
         }
     }
 

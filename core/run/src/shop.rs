@@ -197,6 +197,8 @@ impl RunState {
             let Some((a, b)) = pair else { break };
             promoted = self.merge_three([promoted, a, b]);
         }
+        // 一次连升可能经过三星直达四星，只检查最后保留的实例。
+        self.check_environment_promotion(promoted.1);
         promoted.1
     }
 

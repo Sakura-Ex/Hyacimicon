@@ -657,3 +657,6 @@ mod entry;
 
 #[path = "environment/refresh.rs"]
 mod refresh;
+
+#[path = "environment/promotions.rs"]
+mod promotions;
