@@ -95,6 +95,12 @@
 
 按[环境参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2215-L2246)用 `reserve_boost(unit)` 查询当前持有的三费角色。二星返回速度和伤害增幅 11% 与 22%，三星返回 33% 与 66%。[开局测试](../../../core/run/tests/environment/reserve.rs)按三星覆盖二星试算。抽取范围、能否同名、后续获得的三费角色和叠加方式待实测，尚未用于战斗。
 
+## 进化算法
+
+[145](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2247-L2272) 在进入新节点时给场上角色[叠加前后台强度和伤害减免](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49804)。`run.evolution_boost(unit)` 按当前实例给出层数和整数百分点。例如同一名角色在前台、后台各经历一次入场，累计 2 层，强度提高 8 个百分点，伤害减免提高 4 个百分点。战斗模块另行结算。
+
+[回放试算](../../../core/run/tests/environment/evolution.rs)将 1-1 记为第一次入场。备战席和溢出格不加层，离场保留层数，卖出后同名重购从零开始。合并时保留者只延续自身层数。首次计层、离场和合并时的继承、叠加上限均待实测。
+
 ## 投资策略品质
 
 当前固定路线在 1-3、2-2、3-2 进入投资待选。按三次常规投资试算，其他途径获取策略是否影响次序仍待核实。

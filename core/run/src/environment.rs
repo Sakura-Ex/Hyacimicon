@@ -428,6 +428,7 @@ enum Effect {
         remaining: u8,
     },
     TalentReserve,
+    Evolution(std::collections::HashMap<UnitId, u8>),
     Diamond(u32),
     Emblem(u32),
     FreeRefreshes {
@@ -554,6 +555,7 @@ impl ActiveEnvironment {
             (2, 135) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Mixed)),
             (2, 138) => Effect::Experience { entries_left: 3 },
             (2, 144) => Effect::TalentReserve,
+            (2, 145) => Effect::Evolution(Default::default()),
             (2, 146) => {
                 let id = inputs
                     .disabled_affix
@@ -642,6 +644,14 @@ impl ActiveEnvironment {
     }
 }
 
+/// 145 按单个在场实例累计的环境修正。百分数以整数百分点表示，尚未计入战斗面板。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EvolutionBoost {
+    pub stacks: u8,
+    pub front_and_back_percent: u16,
+    pub damage_reduction_percent: u16,
+}
+
 /// 144 的三费角色升星修正。读取当前星级，升到三星时替换二星的数值。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReserveBoost {
@@ -650,6 +660,22 @@ pub struct ReserveBoost {
 }
 
 impl RunState {
+    /// 返回当前持有的实例自入场以来累计的层数。离场停加，重新上场后延续。
+    pub fn evolution_boost(&self, unit: UnitId) -> Option<EvolutionBoost> {
+        let Effect::Evolution(stacks) = &self.environment.as_ref()?.effect else {
+            return None;
+        };
+        if !self.has_unit(unit) {
+            return None;
+        }
+        let stacks = stacks.get(&unit).copied().unwrap_or(0);
+        Some(EvolutionBoost {
+            stacks,
+            front_and_back_percent: 4 * u16::from(stacks),
+            damage_reduction_percent: 2 * u16::from(stacks),
+        })
+    }
+
     pub fn reserve_boost(&self, unit: UnitId) -> Option<ReserveBoost> {
         if !matches!(self.environment.as_ref()?.effect, Effect::TalentReserve)
             || !self.has_unit(unit)
@@ -712,6 +738,7 @@ impl RunState {
             Effect::Gift { .. }
             | Effect::Hero { .. }
             | Effect::TalentReserve
+            | Effect::Evolution(_)
             | Effect::Arena { .. }
             | Effect::Route(_)
             | Effect::Rotation(_)
@@ -828,6 +855,11 @@ impl RunState {
             return;
         };
         match &mut active.effect {
+            Effect::Evolution(stacks) => {
+                for unit in self.board.fielded_units() {
+                    *stacks.entry(unit).or_default() += 1;
+                }
+            }
             Effect::Rotation(rotation) => rotation.current = rotation.costs[entry - 1],
             Effect::Experience { entries_left } if level >= 8 && *entries_left > 0 => {
                 *entries_left -= 1;

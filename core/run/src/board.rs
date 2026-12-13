@@ -46,6 +46,10 @@ pub(crate) struct Board {
 }
 
 impl Board {
+    pub(crate) fn fielded_units(&self) -> impl Iterator<Item = UnitId> + '_ {
+        self.field.iter().flatten().copied()
+    }
+
     pub(crate) fn empty(field: usize, bench: usize) -> Self {
         Self {
             overflow: Vec::new(),
