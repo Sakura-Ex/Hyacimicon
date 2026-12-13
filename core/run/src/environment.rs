@@ -8,6 +8,9 @@ use crate::{
 };
 use std::sync::Arc;
 
+mod concept;
+pub use concept::{ConceptBalance, ConceptPack};
+
 mod refresh;
 pub use refresh::CountedRefreshes;
 
@@ -72,6 +75,13 @@ pub enum EnvironmentError {
     MissingRefreshPolicy,
     MissingRefreshScope,
     MissingCrystalQualities,
+    MissingConceptBalance,
+    MissingS2Roles,
+    WrongConceptRole {
+        expected: u32,
+        actual: u32,
+    },
+    InvalidConceptDraw(CharacterId),
     MissingRecruit,
     InvalidRecruit(CharacterId),
     MissingBoxOffers(EquipmentBoxKind),
@@ -96,6 +106,8 @@ pub struct EnvironmentInputs {
     pub equipment: Arc<EquipmentCatalog>,
     /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
     pub crystal_qualities: Option<[CrystalQuality; 3]>,
+    /// 2201–2214 仅回放已揭晓的开局礼包，须说明初始余额口径。
+    pub concept_balance: Option<ConceptBalance>,
     /// 109 已经抽到的四费角色。编号由本局角色目录签发。
     pub recruit: Option<CharacterId>,
 }
@@ -182,13 +194,19 @@ impl EnvironmentSelection {
             .prepare()
             .map_err(EnvironmentError::Opening)?
             .with_equipment_catalog(Arc::clone(&inputs.equipment));
-        // 只校验本次标准开局。原有无环境入口仍可构造自定义测试阵容。
-        let mut costs = opening
-            .lineup
-            .map(|(character, _)| opening.catalog.get(character).base_cost);
-        costs.sort_unstable();
-        if !matches!(costs, [1, 1, 2, 2] | [1, 1, 1, 3]) {
-            return Err(EnvironmentError::Opening(OpeningError::InvalidCosts(costs)));
+        if let Effect::Concept(pack, balance) = active.effect {
+            pack.check_lineup(opening)?;
+            if balance == ConceptBalance::FromPack {
+                run.set_coins(pack.pack_coins);
+            }
+        } else {
+            let mut costs = opening
+                .lineup
+                .map(|(character, _)| opening.catalog.get(character).base_cost);
+            costs.sort_unstable();
+            if !matches!(costs, [1, 1, 2, 2] | [1, 1, 1, 3]) {
+                return Err(EnvironmentError::Opening(OpeningError::InvalidCosts(costs)));
+            }
         }
         run.last_attempt = crate::session::AttemptId::initial(Some((action, id)));
         run.environment = Some(active);
@@ -208,6 +226,7 @@ pub(crate) struct ActiveEnvironment {
 
 #[derive(Clone, Copy, Debug)]
 enum Effect {
+    Concept(ConceptPack, ConceptBalance),
     Route(EnvironmentRoute),
     SecondHand {
         left: u8,
@@ -308,9 +327,15 @@ impl ActiveEnvironment {
             (2, 2117) => Effect::Emblem(355200702),
             (2, 2118) => Effect::Emblem(355200802),
             (2, 2119) => Effect::Emblem(355200902),
-            _ => return Err(EnvironmentError::Unsupported(id)),
+            _ => Effect::Concept(
+                id.concept_pack().ok_or(EnvironmentError::Unsupported(id))?,
+                inputs
+                    .concept_balance
+                    .ok_or(EnvironmentError::MissingConceptBalance)?,
+            ),
         };
         let required_equipment = match effect {
+            Effect::Concept(pack, _) => Some((pack.equipment, EquipmentKind::Basic)),
             Effect::Diamond(definition) => Some((definition, EquipmentKind::Diamond)),
             Effect::Emblem(definition) => Some((definition, EquipmentKind::StarEmblem)),
             _ => None,
@@ -377,6 +402,12 @@ impl RunState {
                 if plane == 0 {
                     let character = *character;
                     self.grant_reward_character(character);
+                }
+            }
+            Effect::Concept(pack, _) => {
+                if plane == 0 {
+                    let equipment = pack.equipment;
+                    self.add_equipment(equipment);
                 }
             }
             Effect::Diamond(definition) | Effect::Emblem(definition) => {

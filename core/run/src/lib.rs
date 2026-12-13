@@ -19,7 +19,9 @@ pub use traits::{
 };
 pub use wish::WishProgress;
 mod character;
-pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
+pub use character::{
+    CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec, S2RoleError,
+};
 use std::sync::Arc;
 mod board;
 mod crystal;

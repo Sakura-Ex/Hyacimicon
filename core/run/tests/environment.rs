@@ -136,12 +136,12 @@ fn unsupported_or_invalid_inputs_keep_the_same_choice_and_do_not_draw() {
     let mut selection = EnvironmentSelection::new(91, 2, [150, 1015, 2208]).unwrap();
     let before = *selection.options().unwrap();
     let input = inputs(UnusedRefreshes::Carry);
-    for (slot, portal) in [(1, 1015), (2, 2208)] {
+    for (slot, expected) in [(1, Unsupported(id(1015))), (2, MissingConceptBalance)] {
         assert_eq!(
             selection
                 .choose(action(0, slot), &opening(), &input, |_| unreachable!())
                 .unwrap_err(),
-            Unsupported(id(portal))
+            expected
         );
     }
     assert_eq!(
@@ -663,3 +663,6 @@ mod promotions;
 
 #[path = "environment/routes.rs"]
 mod routes;
+
+#[path = "environment/concept.rs"]
+mod concept;

@@ -44,6 +44,16 @@
 
 [人身意外险](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49746)和[战争边疆](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49776)分别指定首领前追加补给和第三位面替换战斗。[节点名称](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L473796-L473800)区分奖励、战斗、遭遇和首领。[路线测试](../../../core/run/tests/environment/routes.rs)按当前[第三位面模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNodeTemplate.json#L1294-L1362)核对节点、待选通知和结算。额外补给的实际编号、候选生成和刷新时机待实测。
 
+## 概念股开局礼包
+
+2201–2214 可回放已揭晓的四名一星角色和一件初始简易装备。1015 与 2208 同名，但奖励组合不同。1015 和 113 仍返回 `Unsupported`。
+
+1. 由目录提供方在共享 `CharacterCatalog` 前调用 `bind_s2_roles(&roles)`。按本地角色下标顺序给每一行绑定一个 4.7 S2 入池角色定义编号。允许使用部分角色。数量、唯一性、赛季入池范围或费用不符时可更正后重试，成功后不能改绑。目录提供方须保证同费角色的排列正确。
+2. 用 `EnvironmentId::concept_pack()` 查询指定的两名角色、装备和礼包余额。将 `roles` 依次通过 `s2_character` 转为局内 ID，放在 `StandardOpening.lineup` 前两项。后两项填已抽到的两名一费角色。站位分别用 `Position` 指定。四名角色沿用标准入场和首刷扣库流程。标准阵容的费用组合限制只对其他环境生效。
+3. 在 `EnvironmentInputs.equipment` 中把礼包装备登记为 `Basic`。进入 1-1 时直接获得这一件装备。`concept_balance` 必填，`ConceptBalance::Standard` 沿用 3 金币，`ConceptBalance::FromPack` 用组合首项数量除以 10000 作为开局余额。例如 2201 的两名指定角色为云璃（122102）和灵砂（122202），获得折叠小刀（350202），按礼包口径开局有 5 金币。
+
+[组合奖励](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightCombinationBonus.json#L4076-L4313)中的指定角色按[基础奖励表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightBasicBonusPoolV2.json)的 `BonusTypeParamList` 和[赛季角色表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightRoleBasicInfo.json)核对。末项按两份一费角色处理。[礼包测试](../../../core/run/tests/environment/concept.rs)覆盖两种目录排列和余额。四人替代普通阵容、库存扣除和余额结算仍待实测。[文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49830-L49843)提到的羁绊角色刷新概率提升尚未接入。
+
 ## 传入装备目录
 
 用 `EnvironmentInputs.equipment` 传入本局的 `EquipmentCatalog`。例如选择 2110「黄金大饭店邀请」时，目录应把 355101202 登记为 `StarEmblem`。钻石须登记为 `Diamond`，配套简易武装箱还需四件不同的简易装备。物品缺失或种类不符返回 `MissingEquipment`，箱子候选不足返回 `MissingBoxOffers`。两种情况都可补齐目录后沿用原选择重试。
