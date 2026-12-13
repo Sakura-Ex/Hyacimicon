@@ -189,28 +189,46 @@ impl EnvironmentSelection {
     }
 
     /// 成功后关闭选择，返回可交给 MatchSession::new 的 1-1 局面。
-    pub fn choose(
+    pub fn choose<const N: usize>(
         &mut self,
         action: EnvironmentAction,
-        opening: &StandardOpening,
+        opening: &StandardOpening<N>,
         inputs: &EnvironmentInputs,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(RunState, RouteProgress), EnvironmentError> {
         let id = self.option(action)?.environment;
         let active = ActiveEnvironment::resolve(id, opening, inputs)?;
+        let expected = if matches!(active.effect, Effect::TalentReserve) {
+            3
+        } else {
+            4
+        };
+        if N != expected {
+            return Err(EnvironmentError::Opening(OpeningError::WrongLineupSize {
+                expected,
+                actual: N,
+            }));
+        }
         let mut run = opening
             .prepare()
             .map_err(EnvironmentError::Opening)?
             .with_equipment_catalog(Arc::clone(&inputs.equipment));
-        if let Effect::Concept(pack, balance) = active.effect {
+        if matches!(active.effect, Effect::TalentReserve) {
+            for (character, _) in opening.lineup {
+                if opening.catalog.get(character).base_cost != 3 {
+                    return Err(EnvironmentError::Opening(
+                        OpeningError::InvalidReserveMember(character),
+                    ));
+                }
+            }
+        } else if let Effect::Concept(pack, balance) = active.effect {
             pack.check_lineup(opening)?;
             if balance == ConceptBalance::FromPack {
                 run.set_coins(pack.pack_coins);
             }
         } else {
-            let mut costs = opening
-                .lineup
-                .map(|(character, _)| opening.catalog.get(character).base_cost);
+            let mut costs =
+                std::array::from_fn(|i| opening.catalog.get(opening.lineup[i].0).base_cost);
             costs.sort_unstable();
             if !matches!(costs, [1, 1, 2, 2] | [1, 1, 1, 3]) {
                 return Err(EnvironmentError::Opening(OpeningError::InvalidCosts(costs)));
@@ -259,6 +277,7 @@ enum Effect {
         perfect_granted: bool,
     },
     Recruit(CharacterId),
+    TalentReserve,
     Diamond(u32),
     Emblem(u32),
     FreeRefreshes {
@@ -273,9 +292,9 @@ enum Effect {
 }
 
 impl ActiveEnvironment {
-    fn resolve(
+    fn resolve<const N: usize>(
         selected: EnvironmentId,
-        opening: &StandardOpening,
+        opening: &StandardOpening<N>,
         inputs: &EnvironmentInputs,
     ) -> Result<Self, EnvironmentError> {
         let id = match (selected.season, selected.portal_id) {
@@ -340,6 +359,7 @@ impl ActiveEnvironment {
             (2, 132) => Effect::Diamond(350602),
             (2, 135) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Mixed)),
             (2, 138) => Effect::Experience { entries_left: 3 },
+            (2, 144) => Effect::TalentReserve,
             (2, 147) => Effect::Route(EnvironmentRoute::StrategyMaster),
             (2, 150) => Effect::FreeRefreshes {
                 policy: inputs
@@ -409,7 +429,35 @@ impl ActiveEnvironment {
     }
 }
 
+/// 144 的三费角色升星修正。读取当前星级，升到三星时替换二星的数值。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReserveBoost {
+    pub speed_percent: u8,
+    pub damage_percent: u8,
+}
+
 impl RunState {
+    pub fn reserve_boost(&self, unit: UnitId) -> Option<ReserveBoost> {
+        if !matches!(self.environment.as_ref()?.effect, Effect::TalentReserve)
+            || !self.has_unit(unit)
+        {
+            return None;
+        }
+        let unit = self.unit(unit);
+        if self.catalog.get(unit.character).base_cost != 3 {
+            return None;
+        }
+        let (speed_percent, damage_percent) = match unit.stars {
+            2 => (11, 22),
+            3 => (33, 66),
+            _ => return None,
+        };
+        Some(ReserveBoost {
+            speed_percent,
+            damage_percent,
+        })
+    }
+
     /// 玩家实际确认的环境。113 转入其他环境后仍返回 113。
     pub fn selected_environment(&self) -> Option<EnvironmentId> {
         self.environment.as_ref().map(|active| active.selected)
@@ -436,7 +484,8 @@ impl RunState {
                 let quality = qualities[plane];
                 self.add_crystal(quality, [CrystalReward::Coins([6, 8, 12][plane])]);
             }
-            Effect::Arena { .. }
+            Effect::TalentReserve
+            | Effect::Arena { .. }
             | Effect::Route(_)
             | Effect::Experience { .. }
             | Effect::SecondHand { .. }

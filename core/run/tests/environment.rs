@@ -672,3 +672,6 @@ mod blue;
 
 #[path = "environment/quality.rs"]
 mod quality;
+
+#[path = "environment/reserve.rs"]
+mod reserve;

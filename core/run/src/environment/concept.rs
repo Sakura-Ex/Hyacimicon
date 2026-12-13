@@ -45,7 +45,10 @@ impl EnvironmentId {
 
 impl ConceptPack {
     /// prepare 已检查四个角色下标和位置。前两项按包内顺序核对，后两项由调用方揭晓。
-    pub(super) fn check_lineup(self, opening: &StandardOpening) -> Result<(), EnvironmentError> {
+    pub(super) fn check_lineup<const N: usize>(
+        self,
+        opening: &StandardOpening<N>,
+    ) -> Result<(), EnvironmentError> {
         use EnvironmentError::*;
         for (expected, (character, _)) in self.roles.into_iter().zip(opening.lineup) {
             let actual = opening.catalog.s2_role(character).ok_or(MissingS2Roles)?;

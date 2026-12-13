@@ -45,6 +45,12 @@
 
 [人身意外险](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49746)和[战争边疆](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49776)分别指定首领前追加补给和第三位面替换战斗。[节点名称](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L473796-L473800)区分奖励、战斗、遭遇和首领。[路线测试](../../../core/run/tests/environment/routes.rs)按当前[第三位面模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNodeTemplate.json#L1294-L1362)核对节点、待选通知和结算。额外补给的实际编号、候选生成和刷新时机待实测。
 
+## 人才储备
+
+[144「人才储备」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49803)用 `StandardOpening<3>` 传入已经抽到的三名三费角色及位置，替换普通的四人阵容。按一星入场，先占牌库再首刷。其他开局仍用默认的 `StandardOpening`。人数错误或含非三费角色时返回 `WrongLineupSize` 或 `InvalidReserveMember`，修正后可重试。
+
+按[环境参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2215-L2246)用 `reserve_boost(unit)` 查询当前持有的三费角色。二星返回速度和伤害增幅 11% 与 22%，三星返回 33% 与 66%。[开局测试](../../../core/run/tests/environment/reserve.rs)按三星覆盖二星试算。抽取范围、能否同名、后续获得的三费角色和叠加方式待实测，尚未用于战斗。
+
 ## 投资策略品质
 
 当前固定路线在 1-3、2-2、3-2 进入投资待选。按三次常规投资试算，其他途径获取策略是否影响次序仍待核实。

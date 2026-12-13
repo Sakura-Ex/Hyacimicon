@@ -13,24 +13,26 @@ pub struct OpeningBonuses {
 
 /// 开局输入。角色与位置在确认后才写入本局牌库和阵容。
 #[derive(Clone, Debug)]
-pub struct StandardOpening {
+pub struct StandardOpening<const N: usize = 4> {
     pub layout: Layout,
     pub catalog: Arc<CharacterCatalog>,
     pub starting_hp: u32,
-    pub lineup: [(CharacterId, Position); 4],
+    pub lineup: [(CharacterId, Position); N],
     pub bonuses: OpeningBonuses,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpeningError {
     ZeroHealth,
+    WrongLineupSize { expected: usize, actual: usize },
+    InvalidReserveMember(CharacterId),
     InvalidCosts([u8; 4]),
     UnknownCharacter(CharacterId),
     DuplicatePosition(Position),
     Position(crate::PositionError),
 }
 
-impl StandardOpening {
+impl<const N: usize> StandardOpening<N> {
     pub(crate) fn prepare(&self) -> Result<RunState, OpeningError> {
         if self.starting_hp == 0 {
             return Err(OpeningError::ZeroHealth);
