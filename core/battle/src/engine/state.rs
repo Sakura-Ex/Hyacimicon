@@ -984,12 +984,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .any(CombatUnit::alive)
     }
 
+    /// 己方下标固定在前，敌人按入场顺序追加，退场时仅移除敌方下标。
+    pub(super) fn field_side(&self, ally: bool) -> &[usize] {
+        let (allies, enemies) = self.field_units.split_at(self.input.allies.len());
+        if ally {
+            allies
+        } else {
+            enemies
+        }
+    }
+
     /// 当前仍有敌方单位或本波有限队列中的替补。
     pub(super) fn enemies_present(&self) -> bool {
         let queued = self.input.mechanics.queue_capacity.is_some()
             && self.queue_next < self.input.waves[0].len();
         queued
-            || self.field_units[self.input.allies.len()..]
+            || self
+                .field_side(false)
                 .iter()
                 .any(|&i| self.units[i].alive())
     }

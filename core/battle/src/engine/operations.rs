@@ -1,6 +1,7 @@
 //! 合法操作、策略选择与动作入口的资源结算。
 mod formation;
 mod targets;
+pub(super) use targets::Targets;
 
 use super::*;
 
@@ -263,11 +264,7 @@ impl<F: DamageFormula> State<'_, F> {
         // Bind once even when a nested conditional/loop is the first target use.
         self.bound_target = match primary_enemy {
             Some(target) => Some(target),
-
-            None => self
-                .targets(actor, &action.id, Target::EnemyLowestHp)?
-                .first()
-                .copied(),
+            None => self.lowest_hp_target(actor, !self.units[actor].ally),
         };
         // The event uses the follow-up queue without becoming a character follow-up.
         self.current_action_kind = (!self.is_opening_event(actor)).then_some(action.kind);

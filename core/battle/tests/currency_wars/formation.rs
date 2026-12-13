@@ -253,6 +253,40 @@ fn pay_self() -> Effect {
 }
 
 #[test]
+fn single_target_ties_keep_runtime_slot_and_center_order() {
+    let single = |area| Effect::WithTargets {
+        selection: TargetSelection {
+            area,
+            order: TargetOrder::LowestHpRatio,
+            count: Some(1),
+            ..TargetSelection::new(Friendly)
+        },
+        effects: vec![pay()],
+    };
+    let direct = Effect::ConsumeHp {
+        cost: HpCost::Max { ratio: 0.01 },
+        minimum_hp: 0.0,
+        target: Target::AllyLowestHp,
+    };
+    for (effect, left_hp, expected) in [
+        (direct, 1000.0, "owner"),
+        (single(A::All), 1000.0, "left"),
+        (single(A::AllyBlast(0)), 1000.0, "owner"),
+        (single(A::AllyBlast(0)), 900.0, "left"),
+    ] {
+        let mut s = party(vec![effect]);
+        s.allies[2].initial_hp = left_hp;
+        let r = simulate(&s, 5).unwrap();
+        for u in &s.allies {
+            close(
+                state(&r, &u.id).accumulated_hp_loss,
+                if u.id == expected { 10.0 } else { 0.0 },
+            );
+        }
+    }
+}
+
+#[test]
 fn orders_use_current_values_and_skip_defeated_units() {
     for (order, expected) in [
         (TargetOrder::Fastest, "owner"),

@@ -9,6 +9,7 @@ mod events;
 mod values;
 pub(super) use events::Source;
 
+use super::operations::Targets;
 use super::*;
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -125,12 +126,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: usize,
         action: &str,
         target: Target,
-    ) -> Result<Vec<usize>, String> {
+    ) -> Result<Targets, String> {
         if target == Target::SelfUnit
             && self.units[actor].pending_zero
             && self.event.target == Some(actor)
         {
-            return Ok(vec![actor]);
+            return Ok(Targets::One(Some(actor)));
         }
         self.targets(actor, action, target)
     }
@@ -165,7 +166,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 chance.validate()?;
                 let pending = self.pending_chance_target(actor, target);
                 let recipients = match pending {
-                    Some(i) => vec![i],
+                    Some(i) => Targets::One(Some(i)),
                     None => self.targets(actor, action, target)?,
                 };
                 for recipient in recipients {
