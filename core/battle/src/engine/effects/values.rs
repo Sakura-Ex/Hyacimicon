@@ -2,18 +2,6 @@
 use crate::engine::*;
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 使用调用方提供的变量读取函数求值，算术失败返回原因。
-    pub(in crate::engine) fn evaluate(
-        &self,
-        owner: usize,
-        value: &crate::expression::Expression,
-    ) -> Result<f64, String> {
-        value.evaluate_with_scopes(
-            &|key| self.units[owner].dynamic_values.get(key).copied(),
-            &|scope, key| self.dynamic_scopes.get(owner, scope, key),
-        )
-    }
-
     /// 读取当前动作和命中上下文，短路计算条件树。
     pub(in crate::engine) fn condition(
         &self,

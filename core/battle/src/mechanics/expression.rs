@@ -1,5 +1,8 @@
 //! Runtime numeric expressions. Variable lookup is supplied by the owning state.
-use crate::dynamic_scope::DynamicScope;
+use crate::{
+    dynamic_scope::DynamicScope,
+    mechanics::attributes::{Attribute, Read},
+};
 
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -9,6 +12,13 @@ use crate::dynamic_scope::DynamicScope;
 )]
 /// 由常量、变量和算术运算构成的动态数值树。
 pub enum Expression {
+    /// 读取施加者的属性，默认排除额外区。
+    Attribute {
+        stat: Attribute,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        read: Read,
+    },
+    MaxHp,
     /// 直接返回有限常量。
     Constant {
         /// 要写入、计算或应用的数值。
@@ -74,6 +84,12 @@ pub enum Expression {
 }
 
 impl Expression {
+    pub fn attribute(stat: Attribute) -> Self {
+        Self::Attribute {
+            stat,
+            read: Read::default(),
+        }
+    }
     /// Missing bindings and invalid arithmetic fail; neither becomes a zero value.
     pub fn evaluate(&self, lookup: &impl Fn(&str) -> Option<f64>) -> Result<f64, String> {
         self.evaluate_with_scopes(lookup, &|_, _| None)
@@ -84,9 +100,26 @@ impl Expression {
         lookup: &impl Fn(&str) -> Option<f64>,
         scoped: &impl Fn(DynamicScope, &str) -> Option<f64>,
     ) -> Result<f64, String> {
-        let eval = |child: &Self| child.evaluate_with_scopes(lookup, scoped);
+        self.evaluate_in(
+            lookup,
+            scoped,
+            &|_, _| Err("attribute requires combat context".into()),
+            &|| Err("max hp requires combat context".into()),
+        )
+    }
+
+    pub(crate) fn evaluate_in(
+        &self,
+        lookup: &impl Fn(&str) -> Option<f64>,
+        scoped: &impl Fn(DynamicScope, &str) -> Option<f64>,
+        attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
+        max_hp: &impl Fn() -> Result<f64, String>,
+    ) -> Result<f64, String> {
+        let eval = |child: &Self| child.evaluate_in(lookup, scoped, attribute, max_hp);
         let value = match self {
             Self::Constant { value } => *value,
+            Self::Attribute { stat, read } => attribute(*stat, *read)?,
+            Self::MaxHp => max_hp()?,
             Self::Variable { key } => {
                 lookup(key).ok_or_else(|| format!("unresolved dynamic key {key}"))?
             }

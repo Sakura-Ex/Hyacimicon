@@ -1,0 +1,37 @@
+//! 属性读写约定。基本区含开战面板和普通增益，与角色白值分开。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum Attribute {
+    Attack,
+    CritRate,
+    CritDamage,
+    DamageBonus,
+    HealingBonus,
+    /// 由状态提供的击破特攻，含开战状态。比例用小数表示。
+    BreakEffect,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum Read {
+    #[default]
+    Basic,
+    Total,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum Layer {
+    Basic,
+    #[default]
+    Extra,
+}
+
+impl Layer {
+    pub(crate) fn included(self, read: Read) -> bool {
+        self == Self::Basic || read == Read::Total
+    }
+}

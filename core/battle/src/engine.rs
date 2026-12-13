@@ -17,6 +17,8 @@ macro_rules! trace {
     };
 }
 
+use crate::mechanics::attributes::{Attribute, Read};
+mod attributes;
 mod combat;
 mod currency_wars;
 mod effects;

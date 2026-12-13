@@ -345,6 +345,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let values = definition
                     .properties
                     .iter()
+                    .filter(|p| !matches!(p.property, Property::Conversion { .. }))
                     .map(|property| {
                         let value = self.evaluate(actor, &property.value)?;
                         if property.property == Property::DamageReduction
@@ -534,10 +535,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base healing")?;
+                let outgoing = self.total(actor, Attribute::HealingBonus)?;
                 for recipient in self.targets(actor, action, target)? {
                     let raw = math::heal(
                         base,
-                        self.units[actor].spec.stats.healing_bonus,
+                        outgoing,
                         self.units[recipient].spec.stats.incoming_healing_bonus,
                     )?;
                     let actual =

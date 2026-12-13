@@ -42,11 +42,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 self.record_attack_recipient(actor, victim);
                 let mut attacker = self.attack_stats(actor, self.damage_element)?;
-                attacker.crit_damage = finite(
-                    attacker.crit_damage
-                        + self.units[actor].modifiers.delta(Property::CritDamage)?,
-                    "modified crit damage",
-                )?;
+                if can_crit {
+                    attacker.crit_rate = self.total(actor, Attribute::CritRate)?;
+                }
+                attacker.crit_damage = self.total(actor, Attribute::CritDamage)?;
                 let (input, retention) =
                     self.hit_input(victim, base, &attacker, self.damage_element)?;
                 let result = self.calculate_damage(HitContext {
@@ -85,10 +84,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// Compose the source panel for the specified element with active outgoing bonuses.
     fn attack_stats(&self, actor: usize, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.units[actor].spec.stats.clone();
-        stats.damage_bonus = finite(
-            stats.damage_bonus + self.units[actor].modifiers.delta(Property::DamageBonus)?,
-            "modified damage bonus",
-        )?;
+        stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;
         self.element_stats(stats, self.units[actor].spec.id, element)
     }
     pub(in crate::engine) fn element_stats(
@@ -307,14 +303,15 @@ impl<F: DamageFormula> State<'_, F> {
                 ));
             }
         }
-        if !profile.break_effect.is_finite() || profile.break_effect < 0.0 {
+        let break_effect = profile.break_effect + self.total(actor, Attribute::BreakEffect)?;
+        if !break_effect.is_finite() || break_effect < 0.0 || profile.break_effect < 0.0 {
             return Err("imaginary break break_effect must be finite and non-negative".into());
         }
 
         let base = finite(
             profile.level_multiplier
                 * (0.5 * (2.0 + max_toughness / profile.stance_unit) / 4.0)
-                * (1.0 + profile.break_effect),
+                * (1.0 + break_effect),
             "imaginary break base damage",
         )?;
         let attacker = self.units[actor].spec.stats;

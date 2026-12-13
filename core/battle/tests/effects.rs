@@ -1,4 +1,5 @@
 mod attack_reactions;
+mod attributes;
 mod death_rattle;
 #[cfg(feature = "diagnostics")]
 mod dynamic_scopes;

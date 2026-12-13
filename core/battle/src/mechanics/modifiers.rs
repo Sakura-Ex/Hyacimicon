@@ -1,4 +1,5 @@
 //! Explicit property-modifier storage. No raw Config defaults are inferred.
+use crate::mechanics::attributes::{Attribute, Layer};
 use crate::{
     expression::Expression,
     model::{BattleEvent, Stats},
@@ -9,6 +10,20 @@ use crate::{
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 当前状态系统支持贡献的属性。
 pub enum Property {
+    /// 普通加成在施加时读取来源，写入基本区。
+    Bonus(Attribute),
+    /// 转化在读取属性时求值，默认写入额外区。
+    Conversion {
+        target: Attribute,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        layer: Layer,
+    },
+    /// 按施加时的来源属性计算一次，默认写入额外区。
+    Snapshot {
+        target: Attribute,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        layer: Layer,
+    },
     /// 对暴击伤害加成作加法贡献。
     CritDamage,
     /// 对伤害提高池作加法贡献。
@@ -47,7 +62,7 @@ pub enum CurrencyWarsProperty {
 pub struct PropertyChange {
     /// 当前贡献修改的属性。
     pub property: Property,
-    /// 施加或刷新状态时求值的每层贡献表达式。
+    /// 每层贡献。Conversion 随来源属性变化，其余在施加或刷新时求值。
     pub value: Expression,
 }
 
@@ -109,6 +124,33 @@ pub struct ModifierDefinition {
     pub burn_ratio: Option<Expression>,
 }
 
+impl Property {
+    pub(crate) fn attribute(self) -> Option<Attribute> {
+        match self {
+            Self::Bonus(target)
+            | Self::Conversion { target, .. }
+            | Self::Snapshot { target, .. } => Some(target),
+            Self::DamageBonus => Some(Attribute::DamageBonus),
+            Self::CritDamage => Some(Attribute::CritDamage),
+            _ => None,
+        }
+    }
+
+    pub fn conversion(target: Attribute) -> Self {
+        Self::Conversion {
+            target,
+            layer: Layer::default(),
+        }
+    }
+
+    pub fn snapshot(target: Attribute) -> Self {
+        Self::Snapshot {
+            target,
+            layer: Layer::default(),
+        }
+    }
+}
+
 impl ModifierDefinition {
     pub(crate) fn has_recipient_lifetime(&self) -> bool {
         self.lifetime
@@ -136,7 +178,7 @@ pub(crate) struct ModifierInstance<'a> {
     /// 所属对象的当前运行状态。
     pub state: ModifierState,
     /// Exact applying instance for recipient event lifetimes.
-    source_index: usize,
+    pub(crate) source_index: usize,
     /// 施加时使用的状态规则副本。
     pub definition: &'a ModifierDefinition,
     // Values are evaluated at application/stack time and replaced on refresh.
@@ -181,11 +223,17 @@ pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。
     pub instances: Vec<ModifierInstance<'a>>,
     next_burn_serial: u64,
+    // 仅用于跳过从未修改过的属性。移除后保留位，实际数值始终取自活动状态。
+    touched: u16,
     /// 只有专属增幅变化时才需要重新计算该角色的倍率。
     pub(crate) currency_wars_revision: u64,
 }
 
 impl<'a> ModifierBook<'a> {
+    pub(crate) fn touches(&self, stat: Attribute) -> bool {
+        self.touched & (1 << stat as u8) != 0 && !self.instances.is_empty()
+    }
+
     /// 按 ID、来源和叠层规则施加状态，返回最终层数。
     pub fn apply(
         &mut self,
@@ -196,6 +244,11 @@ impl<'a> ModifierBook<'a> {
         values: Vec<(Property, f64)>,
         burn: Option<BurnSnapshot>,
     ) -> u32 {
+        for change in &definition.properties {
+            if let Some(stat) = change.property.attribute() {
+                self.touched |= 1 << stat as u8;
+            }
+        }
         let (source_index, source) = source;
         let position = self.instances.iter().position(|m| {
             let same_source = match &burn {

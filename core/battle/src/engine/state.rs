@@ -456,7 +456,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
         let stats = self.units[actor].spec.stats;
         match scale {
-            Scale::Attack => Ok(stats.attack),
+            Scale::Attack => self.total(actor, Attribute::Attack),
             Scale::Defense => self.effective_defense(actor),
             Scale::MaxHp => Ok(stats.max_hp),
         }
