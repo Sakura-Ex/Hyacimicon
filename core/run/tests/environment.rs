@@ -666,3 +666,6 @@ mod routes;
 
 #[path = "environment/concept.rs"]
 mod concept;
+
+#[path = "environment/blue.rs"]
+mod blue;

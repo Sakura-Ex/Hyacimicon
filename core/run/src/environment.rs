@@ -74,6 +74,8 @@ pub enum EnvironmentError {
     Opening(OpeningError),
     MissingRefreshPolicy,
     MissingRefreshScope,
+    MissingBlueOceanResult,
+    RecursiveBlueOcean,
     MissingCrystalQualities,
     MissingConceptBalance,
     MissingS2Roles,
@@ -100,6 +102,8 @@ pub enum UnusedRefreshes {
 
 #[derive(Debug, Default)]
 pub struct EnvironmentInputs {
+    /// 仅供 113 回放或试算，传入已揭晓的目标 PortalID，不从已支持集合抽样。
+    pub blue_ocean_result: Option<u32>,
     /// 106 的刷新计数范围。零价手刷是否计次仍待实测。
     pub counted_refreshes: Option<CountedRefreshes>,
     pub unused_refreshes: Option<UnusedRefreshes>,
@@ -208,7 +212,11 @@ impl EnvironmentSelection {
                 return Err(EnvironmentError::Opening(OpeningError::InvalidCosts(costs)));
             }
         }
-        run.last_attempt = crate::session::AttemptId::initial(Some((action, id)));
+        // 先按目标环境设置余额，蓝海的额外金币只在确认时结算一次。
+        if active.selected != active.id {
+            run.coins += 6;
+        }
+        run.last_attempt = crate::session::AttemptId::initial(Some((action, id, active.id)));
         run.environment = Some(active);
         let route = RouteProgress::opening(&mut run, opening.bonuses, below);
         self.options = None;
@@ -219,6 +227,7 @@ impl EnvironmentSelection {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveEnvironment {
+    selected: EnvironmentId,
     id: EnvironmentId,
     effect: Effect,
     pub(crate) route_step: u8,
@@ -258,10 +267,27 @@ enum Effect {
 
 impl ActiveEnvironment {
     fn resolve(
-        id: EnvironmentId,
+        selected: EnvironmentId,
         opening: &StandardOpening,
         inputs: &EnvironmentInputs,
     ) -> Result<Self, EnvironmentError> {
+        let id = match (selected.season, selected.portal_id) {
+            (2, 113) => {
+                let portal_id = inputs
+                    .blue_ocean_result
+                    .ok_or(EnvironmentError::MissingBlueOceanResult)?;
+                let target = EnvironmentId {
+                    portal_id,
+                    ..selected
+                };
+                if target == selected {
+                    return Err(EnvironmentError::RecursiveBlueOcean);
+                }
+                target.check_season()?;
+                target
+            }
+            _ => selected,
+        };
         let effect = match (id.season, id.portal_id) {
             (2, 101) => Effect::Boxes {
                 plane: 0,
@@ -359,6 +385,7 @@ impl ActiveEnvironment {
             return Err(EnvironmentError::MissingBoxOffers(kind));
         }
         Ok(Self {
+            selected,
             id,
             effect,
             route_step: 0,
@@ -367,6 +394,12 @@ impl ActiveEnvironment {
 }
 
 impl RunState {
+    /// 玩家实际确认的环境。113 转入其他环境后仍返回 113。
+    pub fn selected_environment(&self) -> Option<EnvironmentId> {
+        self.environment.as_ref().map(|active| active.selected)
+    }
+
+    /// 本局实际生效的环境。
     pub fn environment(&self) -> Option<EnvironmentId> {
         self.environment.as_ref().map(|active| active.id)
     }

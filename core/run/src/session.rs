@@ -10,12 +10,15 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttemptId {
-    opening: Option<(EnvironmentAction, EnvironmentId)>,
+    // 确认动作、所选环境和实际生效环境共同标识开局。
+    opening: Option<(EnvironmentAction, EnvironmentId, EnvironmentId)>,
     number: u64,
 }
 
 impl AttemptId {
-    pub(crate) fn initial(opening: Option<(EnvironmentAction, EnvironmentId)>) -> Self {
+    pub(crate) fn initial(
+        opening: Option<(EnvironmentAction, EnvironmentId, EnvironmentId)>,
+    ) -> Self {
         Self { opening, number: 0 }
     }
 }

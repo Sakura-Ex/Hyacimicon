@@ -11,7 +11,7 @@
 
 标准阵容的四张牌按费用排序后应为 1、1、2、2 或 1、1、1、3。输入有误时可用同一待选重试。无环境的对照局沿用 `RunState::start_standard`，仍可使用自定义费用组合。
 
-同一检查点的 `RunState` 和 `RouteProgress` 应成对保存。环境局在路线推进和对局接管时核对确认动作、环境、路线步数与最近一次战斗编号。误用旧路线时，`WrongRouteStage.actual` 返回 `RouteStage::Stale`。战斗结果通过 `MatchSession::finish_battle` 提交，沿用开战时签发的尝试编号。接管备战后继续编号，过期回执返回 `StaleAttempt`。不同开局须使用不同的 `selection_id`。同一局面分叉试算时，调用方仍须隔离各分支的回执。
+同一检查点的 `RunState` 和 `RouteProgress` 应成对保存。环境局在路线推进和对局接管时核对确认动作、所选环境、生效环境、路线步数与最近一次战斗编号。误用旧路线时，`WrongRouteStage.actual` 返回 `RouteStage::Stale`。战斗结果通过 `MatchSession::finish_battle` 提交，沿用开战时签发的尝试编号。接管备战后继续编号，过期回执返回 `StaleAttempt`。不同开局须使用不同的 `selection_id`。同一局面分叉试算时，调用方仍须隔离各分支的回执。
 
 ## 已接入效果
 
@@ -44,9 +44,15 @@
 
 [人身意外险](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49746)和[战争边疆](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49776)分别指定首领前追加补给和第三位面替换战斗。[节点名称](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L473796-L473800)区分奖励、战斗、遭遇和首领。[路线测试](../../../core/run/tests/environment/routes.rs)按当前[第三位面模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNodeTemplate.json#L1294-L1362)核对节点、待选通知和结算。额外补给的实际编号、候选生成和刷新时机待实测。
 
+## 蓝海转入
+
+选择 113「蓝海」时，用 `blue_ocean_result` 给出已揭晓的同赛季目标编号。目标所需的阵容和参数沿用直接选择的规则。`selected_environment()` 保留 113，`environment()` 返回实际生效的环境。缺少结果、转入自身、目标不属于本赛季或尚未接入时，原选择仍可重试。
+
+[参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L276-L298)和[文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49772)给出一次随机环境和额外 6 金币。当前先设目标开局余额，再加 6，目标效果只执行一次。例，转入 2201 并选择礼包余额时，开局有 11 金币。实际目标池、概率与结算顺序待核实，程序不代抽。[转入测试](../../../core/run/tests/environment/blue.rs)核对奖励和回执隔离。
+
 ## 概念股开局礼包
 
-2201–2214 可回放已揭晓的四名一星角色和一件初始简易装备。1015 与 2208 同名，但奖励组合不同。1015 和 113 仍返回 `Unsupported`。
+2201–2214 可回放已揭晓的四名一星角色和一件初始简易装备。1015 与 2208 同名，但奖励组合不同。1015 仍返回 `Unsupported`。
 
 1. 由目录提供方在共享 `CharacterCatalog` 前调用 `bind_s2_roles(&roles)`。按本地角色下标顺序给每一行绑定一个 4.7 S2 入池角色定义编号。允许使用部分角色。数量、唯一性、赛季入池范围或费用不符时可更正后重试，成功后不能改绑。目录提供方须保证同费角色的排列正确。
 2. 用 `EnvironmentId::concept_pack()` 查询指定的两名角色、装备和礼包余额。将 `roles` 依次通过 `s2_character` 转为局内 ID，放在 `StandardOpening.lineup` 前两项。后两项填已抽到的两名一费角色。站位分别用 `Position` 指定。四名角色沿用标准入场和首刷扣库流程。标准阵容的费用组合限制只对其他环境生效。

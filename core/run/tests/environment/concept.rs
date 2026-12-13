@@ -196,7 +196,7 @@ fn wrong_identity_even_with_identical_cost_and_traits_is_retryable() {
             assert_eq!(selection.options(), Some(&options));
             assert_eq!(selection.revision(), 0);
         };
-        reject(1, &op, &input, Unsupported(id(113)));
+        reject(1, &op, &input, MissingBlueOceanResult);
         reject(
             2,
             &op,
@@ -235,5 +235,24 @@ fn wrong_identity_even_with_identical_cost_and_traits_is_retryable() {
         assert_eq!(run.catalog().s2_role(held), Some(122502));
         assert_eq!(run.equipment().len(), 1);
         assert!(selection.options().is_none());
+    }
+}
+
+#[test]
+fn blue_ocean_adds_coins_after_the_pack_balance_is_set() {
+    let op = lineup([122102, 122202], false);
+    for (balance, expected) in [
+        (ConceptBalance::FromPack, 11),
+        (ConceptBalance::Standard, 9),
+    ] {
+        let mut selection = EnvironmentSelection::new(91, 2, [113, 101, 102]).unwrap();
+        let mut input = pack_input(vec![350202], vec![]);
+        input.blue_ocean_result = Some(2201);
+        input.concept_balance = Some(balance);
+        let (run, _) = selection.choose(action(0, 0), &op, &input, |_| 0).unwrap();
+        assert_eq!(run.selected_environment(), Some(id(113)));
+        assert_eq!(run.environment(), Some(id(2201)));
+        assert_eq!(run.coins(), expected);
+        assert_eq!(run.equipment().len(), 1);
     }
 }
