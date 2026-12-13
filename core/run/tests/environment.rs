@@ -679,6 +679,9 @@ mod contract;
 #[path = "environment/blue.rs"]
 mod blue;
 
+#[path = "environment/affix.rs"]
+mod affix;
+
 #[path = "environment/quality.rs"]
 mod quality;
 

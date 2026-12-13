@@ -89,6 +89,11 @@ pub enum EnvironmentError {
     },
     MissingBlueOceanResult,
     RecursiveBlueOcean,
+    MissingEnemyAffixes,
+    MissingDisabledAffix,
+    UnknownEnemyAffix(u32),
+    DuplicateEnemyAffix(u32),
+    AffixNotGenerated(u32),
     MissingCrystalQualities,
     MissingConceptBalance,
     MissingS2Roles,
@@ -138,6 +143,13 @@ pub struct TrotterEncounter {
     pub parameter: u32,
 }
 
+/// 146 已失效的词缀及其在原展示列表中的位置，slot 从 0 起算。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisabledAffix {
+    pub id: u32,
+    pub slot: usize,
+}
+
 #[derive(Debug, Default)]
 pub struct EnvironmentInputs {
     /// 仅供 113 回放或试算，传入已揭晓的目标 PortalID，不从已支持集合抽样。
@@ -160,6 +172,44 @@ pub struct EnvironmentInputs {
     pub hero: Option<CharacterId>,
     /// 109 已经抽到的四费角色。编号由本局角色目录签发。
     pub recruit: Option<CharacterId>,
+    /// 各环境共用的已生成敌人词缀 ID，按开局展示顺序传入。
+    pub enemy_affixes: Option<Box<[u32]>>,
+    /// 仅当 146 生效时读取，指定本局实际失效的词缀 ID。
+    pub disabled_affix: Option<u32>,
+}
+
+// 4.7 GridFightAffixConfig.ID。不同 ID 可以共用规则参数，也可以没有参数。
+fn check_enemy_affix(id: u32) -> Result<(), EnvironmentError> {
+    match id {
+        1001..=1009
+        | 2002..=2006
+        | 3001..=3008
+        | 4001..=4003
+        | 4005
+        | 4006
+        | 4008..=4013
+        | 4015..=4020
+        | 4024
+        | 4026
+        | 4029..=4037
+        | 4039..=4041 => Ok(()),
+        _ => Err(EnvironmentError::UnknownEnemyAffix(id)),
+    }
+}
+
+impl EnvironmentInputs {
+    fn checked_enemy_affixes(&self) -> Result<Option<Vec<u32>>, EnvironmentError> {
+        let Some(ids) = &self.enemy_affixes else {
+            return Ok(None);
+        };
+        for (i, &id) in ids.iter().enumerate() {
+            check_enemy_affix(id)?;
+            if ids[..i].contains(&id) {
+                return Err(EnvironmentError::DuplicateEnemyAffix(id));
+            }
+        }
+        Ok(Some(ids.to_vec()))
+    }
 }
 
 impl EnvironmentSelection {
@@ -309,6 +359,7 @@ pub(crate) struct ActiveEnvironment {
     selected: EnvironmentId,
     id: EnvironmentId,
     effect: Effect,
+    affixes: Option<Arc<[u32]>>,
     pub(crate) route_step: u8,
 }
 
@@ -353,6 +404,7 @@ enum Effect {
     Contract(ContractDraws),
     Route(EnvironmentRoute),
     Rotation(Rotation),
+    DisableAffix(DisabledAffix),
     SecondHand {
         left: u8,
         scope: CountedRefreshes,
@@ -413,6 +465,7 @@ impl ActiveEnvironment {
             _ => selected,
         };
         use InvestmentQuality::{Gold, Prismatic, Silver};
+        let mut affixes = inputs.checked_enemy_affixes()?;
         let effect = match (id.season, id.portal_id) {
             (2, 101) => Effect::Boxes {
                 plane: 0,
@@ -501,6 +554,21 @@ impl ActiveEnvironment {
             (2, 135) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Mixed)),
             (2, 138) => Effect::Experience { entries_left: 3 },
             (2, 144) => Effect::TalentReserve,
+            (2, 146) => {
+                let id = inputs
+                    .disabled_affix
+                    .ok_or(EnvironmentError::MissingDisabledAffix)?;
+                check_enemy_affix(id)?;
+                let ids = affixes
+                    .as_mut()
+                    .ok_or(EnvironmentError::MissingEnemyAffixes)?;
+                let slot = ids
+                    .iter()
+                    .position(|&item| item == id)
+                    .ok_or(EnvironmentError::AffixNotGenerated(id))?;
+                ids.remove(slot);
+                Effect::DisableAffix(DisabledAffix { id, slot })
+            }
             (2, 147) => Effect::Route(EnvironmentRoute::StrategyMaster),
             (2, 150) => Effect::FreeRefreshes {
                 policy: inputs
@@ -568,6 +636,7 @@ impl ActiveEnvironment {
             selected,
             id,
             effect,
+            affixes: affixes.map(Arc::from),
             route_step: 0,
         })
     }
@@ -612,6 +681,18 @@ impl RunState {
         self.environment.as_ref().map(|active| active.id)
     }
 
+    /// 仍生效的敌人词缀，保持原顺序。未提供返回 None，已知无生效项返回空切片。
+    pub fn enemy_affixes(&self) -> Option<&[u32]> {
+        self.environment.as_ref()?.affixes.as_deref()
+    }
+
+    pub fn disabled_enemy_affix(&self) -> Option<DisabledAffix> {
+        match self.environment.as_ref()?.effect {
+            Effect::DisableAffix(affix) => Some(affix),
+            _ => None,
+        }
+    }
+
     pub(crate) fn environment_route(&self) -> EnvironmentRoute {
         match self.environment.as_ref().map(|active| &active.effect) {
             Some(Effect::Route(route)) => *route,
@@ -634,6 +715,7 @@ impl RunState {
             | Effect::Arena { .. }
             | Effect::Route(_)
             | Effect::Rotation(_)
+            | Effect::DisableAffix(_)
             | Effect::Experience { .. }
             | Effect::SecondHand { .. }
             | Effect::LongTerm { .. } => {}

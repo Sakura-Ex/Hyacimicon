@@ -171,6 +171,19 @@ impl MatchSession {
         Ok(self.issue(seed()))
     }
 
+    fn require_attempt(&self, id: AttemptId) -> Result<(), FinishNodeError> {
+        if self.route.stage() != RouteStage::BattleStarted || id != self.run.last_attempt {
+            return Err(FinishNodeError::StaleAttempt);
+        }
+        Ok(())
+    }
+
+    /// 只为当前尝试返回仍生效的敌人词缀 ID。
+    pub fn battle_affixes(&self, id: AttemptId) -> Result<Option<&[u32]>, FinishNodeError> {
+        self.require_attempt(id)?;
+        Ok(self.run.enemy_affixes())
+    }
+
     /// 回执编号只在本局有效。掉落由最终尝试提供，失败或过期时保留原列表。
     pub fn finish_battle(
         &mut self,
@@ -180,9 +193,7 @@ impl MatchSession {
         drops: &mut Vec<CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        if self.route.stage() != RouteStage::BattleStarted || id != self.run.last_attempt {
-            return Err(FinishNodeError::StaleAttempt);
-        }
+        self.require_attempt(id)?;
         self.route
             .finish_attempt(&mut self.run, result, progress, drops, below)
     }

@@ -31,6 +31,16 @@
 - 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。跨位面余额和多重优惠顺序待实测。试算须通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
 - 152「青梅牛马」在 1-1 给两个实习生投影仪。首次同时持有两个三星一费角色时，给一个完美投影仪。卖掉的角色不累计，奖励用完后再次达标也不补发。用 `projector_uses` 查看次数，用 `use_projector` 传入 `ProjectorKind::Intern` 或 `ProjectorKind::Perfect` 和目标实例。
 
+## 敌人词缀与敌后破坏
+
+对局服务将开局已显示的负面词条按原顺序传给 `EnvironmentInputs.enemy_affixes`。各环境共用这个可选清单，编号使用 [4.7 词缀表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightAffixConfig.json)的 `ID`。未知或重复编号会在发牌前被拒绝，修正后可重试。1001 和 1006 等词缀共用同一个规则参数，4013 等词缀的参数列表为空，均需按各自 ID 区分。
+
+直选或经 113 转入 [146「敌后破坏」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2273-L2291)时，按[失效一项的文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49805)另传 `disabled_affix`，给出本局已揭晓的失效 ID。缺清单、缺结果、目标不在清单内均保留待选。其他环境忽略这个失效字段。
+
+`run.enemy_affixes()` 按原顺序返回仍生效的 ID。未提供清单返回 `None`，已知没有生效项返回空切片。`run.disabled_enemy_affix()` 返回失效 ID 和从 0 起算的原始格位。例，清单为 3007、2002、1006，失效 2002 后保留 3007、1006，原格位为 1。
+
+当前尝试可调用 `game.battle_affixes(attempt.id)` 读取生效列表。重开、暂离和结算后旧编号失效。[测试](../../../core/run/tests/environment/affix.rs)覆盖输入重试、展示顺序及三个位面的尝试隔离。运营模块不生成词缀或选择失效对象，实际抽取资格、数量限制、敌人难度及战斗效果由外层处理。
+
 ## 扑满奖励战
 
 [105「经济过热」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49744)把全部奖励战换成次元扑满主题（`Normal`），掉落更多战利品。[119「经济严重过热」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49778)换成超级次元扑满（`Super`），文案提示掉落更多、逃离更快。
