@@ -58,6 +58,14 @@
 
 候选资格、抽取、刷新次数分配与扣减、策略本身和敌人难度由外层处理。[品质测试](../../../core/run/tests/environment/quality.rs)覆盖指定和普通轮次、刷新后品质不符、开矿、重试与旧进度。
 
+## 策略大师计奖
+
+[147「策略大师」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2292-L2314)在[获得策略时给出持有数两倍的金币，3-5 额外获得一项策略](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49806)。当前回放覆盖三次常规投资和 3-5 额外发放。四个节点入场前都等待 `InvestmentGrant`，3-5 仍为遭遇，不预设额外策略来自三选一。
+
+策略服务完成本次发放后，用 `complete_counted_investment(owned_count, below)` 传入实际计奖的持有数。计奖持有数为 3 时获得 6 金币。持有数不能按路线轮次推算。乘法或入账超过余额上限时返回 `BalanceOverflow`，保留待确认状态和原余额。普通的 `complete_investment` 不能跳过这次计奖。
+
+[路线测试](../../../core/run/tests/environment/routes.rs)检查非递增的持有数、重试和旧进度。计奖是否含本次新增、3-5 发放时点仍待实测，其他来源的策略获取尚未接入。
+
 ## 蓝海转入
 
 选择 113「蓝海」时，用 `blue_ocean_result` 给出已揭晓的同赛季目标编号。目标所需的阵容和参数沿用直接选择的规则。`selected_environment()` 保留 113，`environment()` 返回实际生效的环境。缺少结果、转入自身、目标不属于本赛季或尚未接入时，原选择仍可重试。

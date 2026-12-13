@@ -366,3 +366,65 @@ fn extra_strategy_delays_reward_entry_and_does_not_reopen_the_environment() {
     assert_eq!(choices, ["1-3", "2-2", "2-6", "3-2"]);
     assert_eq!(game.route().entered_nodes(), 20);
 }
+
+#[test]
+fn strategy_master_uses_supplied_holdings_and_requires_an_extra_grant_at_three_five() {
+    use run_core::route::CountedInvestmentError::*;
+    let mut ordinary = start(122, &Default::default());
+    advance(&mut ordinary);
+    advance(&mut ordinary);
+    assert!(matches!(
+        ordinary.complete_counted_investment(1, |_| unreachable!()),
+        Err(WrongStage(_))
+    ));
+
+    let mut game = start(147, &Default::default());
+    let mut counts = [0, 3, 2, 5].into_iter();
+    let mut nodes = vec![];
+    while game.route().stage() != RouteStage::Finished {
+        if game.route().stage() != RouteStage::InvestmentGrant {
+            advance(&mut game);
+            continue;
+        }
+        let current = game.route().current();
+        nodes.push(current.id);
+        assert!(current.investment_before_entry);
+        let before = game.route().clone();
+        let coins = game.run().coins();
+        assert_eq!(game.route().investment_requirements(), None);
+        if current.id == "3-5" {
+            assert_eq!(current.kind, NodeKind::Encounter);
+        }
+        assert!(game.complete_investment(|_| unreachable!()).is_err());
+        assert!(game.start_battle(|| unreachable!()).is_err());
+        for invalid in [u32::MAX, u32::MAX / 2] {
+            assert_eq!(
+                game.complete_counted_investment(invalid, |_| unreachable!()),
+                Err(BalanceOverflow)
+            );
+            assert_eq!(*game.route(), before);
+            assert_eq!(game.run().coins(), coins);
+        }
+        let count = counts.next().unwrap();
+        game.complete_counted_investment(count, |_| 0).unwrap();
+        assert_eq!(game.run().coins(), coins + 2 * count);
+        assert_eq!(game.route().current(), current);
+        assert_eq!(game.route().entered_nodes(), before.entered_nodes() + 1);
+        assert!(matches!(
+            game.complete_counted_investment(count, |_| unreachable!()),
+            Err(WrongStage(_))
+        ));
+        let mut stale = before;
+        let mut run = game.run().clone();
+        assert!(matches!(
+            stale.complete_counted_investment(&mut run, count, |_| unreachable!()),
+            Err(WrongStage(run_core::route::WrongRouteStage {
+                actual: RouteStage::Stale,
+                ..
+            }))
+        ));
+        assert_eq!(run.coins(), coins + 2 * count);
+    }
+    assert_eq!(nodes, ["1-3", "2-2", "3-2", "3-5"]);
+    assert_eq!(game.route().entered_nodes(), 20);
+}

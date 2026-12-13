@@ -336,6 +336,7 @@ impl ActiveEnvironment {
             (2, 132) => Effect::Diamond(350602),
             (2, 135) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Mixed)),
             (2, 138) => Effect::Experience { entries_left: 3 },
+            (2, 147) => Effect::Route(EnvironmentRoute::StrategyMaster),
             (2, 150) => Effect::FreeRefreshes {
                 policy: inputs
                     .unused_refreshes

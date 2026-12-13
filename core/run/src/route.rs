@@ -103,6 +103,8 @@ pub enum RouteStage {
     InvestmentChoice,
     /// 本轮由投资环境指定候选品质，确认前须核对三格。
     QualityInvestmentChoice,
+    /// 等待策略服务提供 147 本次发放的计奖持有数。
+    InvestmentGrant,
     SupplyChoice,
     Finished,
     /// 只在 WrongRouteStage.actual 中出现，表示局面和路线不配对。
@@ -121,6 +123,12 @@ pub enum RouteChange {
 pub struct WrongRouteStage {
     pub expected: RouteStage,
     pub actual: RouteStage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountedInvestmentError {
+    WrongStage(WrongRouteStage),
+    BalanceOverflow,
 }
 
 /// 调用方提供当前节点的结束方式；路线负责确定节点类型。
@@ -166,6 +174,7 @@ pub(crate) enum EnvironmentRoute {
     TwoSupplyItems,
     ExtraInvestment(&'static str),
     Quality(QualityRule),
+    StrategyMaster,
 }
 
 /// Route position after the opening environment has been selected.
@@ -222,6 +231,9 @@ impl RouteProgress {
                 node.kind = NodeKind::Supply;
             }
             EnvironmentRoute::ExtraInvestment(id) if node.id == id => {
+                node.investment_before_entry = true;
+            }
+            EnvironmentRoute::StrategyMaster if node.id == "3-5" => {
                 node.investment_before_entry = true;
             }
             EnvironmentRoute::ThirdPlaneEncounters
@@ -546,6 +558,26 @@ impl RouteProgress {
         Ok(self.enter(run, below))
     }
 
+    /// 147 的计奖策略数由策略服务按实际获得结果提供。不能按第几次选择推算。
+    pub fn complete_counted_investment(
+        &mut self,
+        run: &mut RunState,
+        owned_count: u32,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, CountedInvestmentError> {
+        use CountedInvestmentError::*;
+        self.require_stage(RouteStage::InvestmentGrant)
+            .map_err(WrongStage)?;
+        self.require_current(run).map_err(WrongStage)?;
+        let balance = owned_count
+            .checked_mul(2)
+            .and_then(|reward| run.coins().checked_add(reward))
+            .ok_or(BalanceOverflow)?;
+        run.set_coins(balance);
+        self.record_step(run);
+        Ok(self.enter(run, below))
+    }
+
     /// 选择可见候选中的一组，发放后进入正式节点。
     pub fn take_supply(
         &mut self,
@@ -655,6 +687,11 @@ impl RouteProgress {
                 RouteStage::SupplyChoice
             }
             NodeKind::Supply => RouteStage::SupplyChoice,
+            _ if node.investment_before_entry
+                && self.environment == EnvironmentRoute::StrategyMaster =>
+            {
+                RouteStage::InvestmentGrant
+            }
             _ if node.investment_before_entry && self.fixed_qualities(node.id).is_some() => {
                 RouteStage::QualityInvestmentChoice
             }

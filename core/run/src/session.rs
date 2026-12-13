@@ -1,6 +1,7 @@
 //! 对局持有运营状态。每次尝试只将只读局面与战斗种子交给战斗端。
 use crate::route::{
-    FinishNodeError, RouteChange, RouteProgress, RouteStage, StartBattleError, WrongRouteStage,
+    CountedInvestmentError, FinishNodeError, RouteChange, RouteProgress, RouteStage,
+    StartBattleError, WrongRouteStage,
 };
 use crate::{
     CrystalDrop, CrystalId, GrantedCrystalReward, NodeResult, NodeSettlement, Position,
@@ -64,6 +65,7 @@ impl MatchSession {
         match self.route.stage() {
             RouteStage::NodeEntered
             | RouteStage::InvestmentChoice
+            | RouteStage::InvestmentGrant
             | RouteStage::QualityInvestmentChoice
             | RouteStage::SupplyChoice => self.run.open_crystal(id),
             _ => None,
@@ -95,6 +97,16 @@ impl MatchSession {
     ) -> Result<RouteChange, InvestmentChoiceError> {
         self.route
             .complete_quality_investment(&mut self.run, qualities, choice, below)
+    }
+
+    /// 由策略服务确认 147 本轮实际计奖的持有数，发放金币并正式入场。
+    pub fn complete_counted_investment(
+        &mut self,
+        owned_count: u32,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, CountedInvestmentError> {
+        self.route
+            .complete_counted_investment(&mut self.run, owned_count, below)
     }
 
     pub fn take_supply(
