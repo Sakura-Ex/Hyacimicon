@@ -648,3 +648,6 @@ fn route_and_run_must_match_before_starting_or_resuming() {
 
 #[path = "environment/replay.rs"]
 mod replay;
+
+#[path = "environment/gifts.rs"]
+mod gifts;

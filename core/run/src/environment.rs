@@ -2,7 +2,7 @@
 //! 环境选择在路线开始前结束，和后续节点的投资策略待选分开。
 
 use crate::{
-    EquipmentBoxKind, EquipmentCatalog, OpeningError, RunState, StandardOpening,
+    EquipmentBoxKind, EquipmentCatalog, EquipmentKind, OpeningError, RunState, StandardOpening,
     route::RouteProgress,
 };
 use std::sync::Arc;
@@ -67,6 +67,10 @@ pub enum EnvironmentError {
     Opening(OpeningError),
     MissingRefreshPolicy,
     MissingBoxOffers(EquipmentBoxKind),
+    MissingEquipment {
+        definition: u32,
+        expected: EquipmentKind,
+    },
 }
 
 /// 150 的剩余次数能否跨位面沿用仍待实测，试算须明确选择一种口径。
@@ -190,6 +194,8 @@ pub(crate) struct ActiveEnvironment {
 
 #[derive(Clone, Copy, Debug)]
 enum Effect {
+    Diamond(u32),
+    Emblem(u32),
     FreeRefreshes {
         policy: UnusedRefreshes,
         remaining: u8,
@@ -214,15 +220,54 @@ impl ActiveEnvironment {
                 kind: EquipmentBoxKind::Privilege,
                 count: 1,
             },
+            (2, 131) => Effect::Diamond(350601),
+            (2, 132) => Effect::Diamond(350602),
             (2, 150) => Effect::FreeRefreshes {
                 policy: inputs
                     .unused_refreshes
                     .ok_or(EnvironmentError::MissingRefreshPolicy)?,
                 remaining: 0,
             },
+            // 4.7 S2 使用 ShowBonusIDList 对应的物品编号，不能从效果参数推算星徽。
+            (2, 2101) => Effect::Emblem(355100102),
+            (2, 2102) => Effect::Emblem(355100202),
+            (2, 2103) => Effect::Emblem(355100302),
+            (2, 2104) => Effect::Emblem(355100402),
+            (2, 2105) => Effect::Emblem(355100502),
+            (2, 2107) => Effect::Emblem(355100802),
+            (2, 2108) => Effect::Emblem(355100902),
+            (2, 2109) => Effect::Emblem(355101002),
+            (2, 2110) => Effect::Emblem(355101202),
+            (2, 2111) => Effect::Emblem(355200102),
+            (2, 2112) => Effect::Emblem(355200202),
+            (2, 2113) => Effect::Emblem(355200302),
+            (2, 2114) => Effect::Emblem(355200402),
+            (2, 2115) => Effect::Emblem(355200502),
+            (2, 2116) => Effect::Emblem(355200602),
+            (2, 2117) => Effect::Emblem(355200702),
+            (2, 2118) => Effect::Emblem(355200802),
+            (2, 2119) => Effect::Emblem(355200902),
             _ => return Err(EnvironmentError::Unsupported(id)),
         };
-        if let Effect::Boxes { kind, .. } = effect
+        let required_equipment = match effect {
+            Effect::Diamond(definition) => Some((definition, EquipmentKind::Diamond)),
+            Effect::Emblem(definition) => Some((definition, EquipmentKind::StarEmblem)),
+            _ => None,
+        };
+        if let Some((definition, expected)) = required_equipment
+            && inputs.equipment.kind(definition) != Some(expected)
+        {
+            return Err(EnvironmentError::MissingEquipment {
+                definition,
+                expected,
+            });
+        }
+        let box_kind = match effect {
+            Effect::Boxes { kind, .. } => Some(kind),
+            Effect::Diamond(_) => Some(EquipmentBoxKind::Basic),
+            _ => None,
+        };
+        if let Some(kind) = box_kind
             && !inputs.equipment.can_offer_box(kind)
         {
             return Err(EnvironmentError::MissingBoxOffers(kind));
@@ -245,6 +290,16 @@ impl RunState {
             return;
         };
         match &mut active.effect {
+            Effect::Diamond(definition) | Effect::Emblem(definition) => {
+                if plane == 0 {
+                    let definition = *definition;
+                    let with_box = matches!(active.effect, Effect::Diamond(_));
+                    self.add_equipment(definition);
+                    if with_box {
+                        self.grant_equipment_box(EquipmentBoxKind::Basic);
+                    }
+                }
+            }
             Effect::FreeRefreshes { policy, remaining } => {
                 let grant = [2, 3, 4][plane];
                 *remaining = match policy {

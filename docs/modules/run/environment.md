@@ -14,11 +14,18 @@
 ## 已接入效果
 
 - 101「火药味」开局发两个简易武装箱，102「特权阶级」在 2-1 发一个特权武装箱。将对应类型至少含四件装备的目录传给 `equipment`，缺少候选时返回 `MissingBoxOffers`。武装箱先占备战格，满席时进入溢出格。首次查看才抽取四项，确认后获得所选装备。
-
+- 131「红钻贵族」和 132「蓝钻贵族」在开局分别给一枚红钻（350601）或蓝钻（350602），另给一个简易武装箱。钻石直接进入部品栏，箱子保留到玩家开箱。两者可按传入的合成配方使用。
+- 2101–2105、2107–2119 的 18 种邀请各给一枚对应星徽。当前按进入 1-1 时发一次处理，可从部品栏穿戴。星徽对应的羁绊人数和战斗加成仍待接入。
 - 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。跨位面余额和多重优惠顺序待实测。试算须通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
+
+## 传入装备目录
+
+用 `EnvironmentInputs.equipment` 传入本局的 `EquipmentCatalog`。例如选择 2110「黄金大饭店邀请」时，目录应把 355101202 登记为 `StarEmblem`。钻石须登记为 `Diamond`，配套简易武装箱还需四件不同的简易装备。物品缺失或种类不符返回 `MissingEquipment`，箱子候选不足返回 `MissingBoxOffers`。两种情况都可补齐目录后沿用原选择重试。
 
 ## 依据与验证
 
-4.7 S2 的[赛季关联表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonPortal.json)关联 73 个环境。[环境效果表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json)提供环境定义，本入口只执行上面三项。逐格刷新次数、奖励与首刷的先后顺序、优惠叠加及余额处理是当前试算口径，尚待同版本实战核对。
+4.7 S2 的[赛季关联表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonPortal.json)关联 73 个环境。[环境效果表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json)提供环境定义，本入口执行上面列出的效果。逐格刷新次数、奖励与首刷的先后顺序、优惠叠加及余额处理是当前试算口径，尚待同版本实战核对。
+
+开局赠品按 [ShowBonusIDList](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2442-L2981) 逐项核对[奖励表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightBasicBonusPoolV2.json#L621-L629)和[赛季物品表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonItem.json)。邀请的效果参数与物品编号不同。两种贵族的奖励 207 对应物品 99999，按简易武装箱发放。[4.7 文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49791-L49829)明确了钻石和箱子的开局发放时点，邀请的准确发放时点待实测。[赠品测试](../../../core/run/tests/environment/gifts.rs)使用合成装备目录验证发放、开箱、穿戴和合成。
 
 在仓库根目录运行 `cargo test --locked -p run-core --test environment`。[公开用例](../../../core/run/tests/environment.rs)使用合成目录和显式候选，验证选择、正式入场与资源变化。[三位面回放](../../../core/run/tests/environment/replay.rs)固定传入每场胜利，比较种子 42 的两次回放和种子 41 的首刷。验证范围限于运营流程，未接入桌面服务或实战结算。
