@@ -5,5 +5,6 @@ mod currency_wars;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
 mod effects;
+mod interactions;
 mod session;
 mod timeline;

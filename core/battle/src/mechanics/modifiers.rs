@@ -191,12 +191,6 @@ impl ModifierDefinition {
                 )
         })
     }
-
-    pub(crate) fn has_recipient_lifetime(&self) -> bool {
-        self.lifetime.as_ref().is_some_and(|life| {
-            life.event.is_recipient_reaction() || life.event == BattleEvent::Break
-        })
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -323,15 +317,9 @@ impl<'a> ModifierBook<'a> {
         }
         let (source_index, source) = source;
         let position = self.instances.iter().position(|m| {
-            let same_source = match &burn {
-                Some(burn) => m
-                    .burn
-                    .as_ref()
-                    .is_some_and(|prior| prior.snapshot.source == burn.source),
-                None if definition.has_recipient_lifetime() => m.source_index == source_index,
-                None => m.state.source == source,
-            };
-            m.state.id == id && (definition.stack_mode == StackMode::ReplaceGlobal || same_source)
+            m.state.id == id
+                && (definition.stack_mode == StackMode::ReplaceGlobal
+                    || m.source_index == source_index)
         });
         let stacks = position
             .filter(|_| definition.stack_mode == StackMode::AddBySource)
@@ -428,15 +416,10 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 按 ID 和可选来源移除状态，返回移除数量。
-    pub fn remove(&mut self, id: &str, source: Option<(usize, &str)>) -> usize {
+    pub fn remove(&mut self, id: &str, source: Option<usize>) -> usize {
         let before = self.instances.len();
         self.instances.retain(|m| {
-            let matches = m.state.id == id
-                && source.is_none_or(|(index, name)| match &m.burn {
-                    Some(burn) => burn.snapshot.source == index,
-                    None if m.definition.has_recipient_lifetime() => m.source_index == index,
-                    None => m.state.source == name,
-                });
+            let matches = m.state.id == id && source.is_none_or(|index| m.source_index == index);
             if matches {
                 self.speed_dirty |= m.definition.tracks_speed();
             }
@@ -452,7 +435,7 @@ impl<'a> ModifierBook<'a> {
     pub fn tick(
         &mut self,
         event: BattleEvent,
-        subject: Option<(usize, &str)>,
+        subject: Option<usize>,
         owner_is_subject: bool,
         mut on_expire: impl FnMut(&str),
     ) {
@@ -460,12 +443,7 @@ impl<'a> ModifierBook<'a> {
             if let Some(lifetime) = &m.definition.lifetime {
                 let matches_unit = match lifetime.unit {
                     TickUnit::Owner => owner_is_subject,
-                    TickUnit::Source
-                        if event.is_recipient_reaction() || event == BattleEvent::Break =>
-                    {
-                        subject.is_some_and(|(source, _)| source == m.source_index)
-                    }
-                    TickUnit::Source => subject.is_some_and(|(_, id)| id == m.state.source),
+                    TickUnit::Source => subject == Some(m.source_index),
                 };
                 if lifetime.event == event && (event.is_global() || matches_unit) {
                     if m.burn

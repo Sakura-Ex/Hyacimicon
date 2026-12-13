@@ -1,0 +1,116 @@
+use crate::common::*;
+use battle_core::{engine::simulate, model::*};
+
+#[test]
+fn control_ticks_on_each_holders_turn() {
+    for speeds in [[100., 80.], [80., 100.]] {
+        let mut s = scenario(
+            vec![unit("h", 200.)],
+            vec![vec![unit("fast", speeds[0]), unit("fast", speeds[1])]],
+        );
+        s.mechanics.queue_capacity = Some(2);
+        s.max_av = 140.;
+        let lock = s
+            .register_status(
+                "status 1 lock 4.7\ncontrol turns=1 action",
+                Target::AllEnemies,
+            )
+            .unwrap();
+        let mut skill = action("lock", vec![lock]);
+        skill.sp_cost = 1;
+        s.ally_skill_points.initial = 1;
+        s.allies[0].actions = vec![skill, idle()];
+        for u in &mut s.waves[0] {
+            u.actions = vec![action("reply", vec![damage(100., Target::AllEnemies)])];
+        }
+        let r = simulate(&s, 5).unwrap();
+        close(state(&r, "h").hp, 1000.);
+    }
+}
+#[test]
+fn same_id_listeners_expire_on_their_own_turn_and_refresh_next_wave() {
+    for across_waves in [false, true] {
+        let e = unit("e", 100.);
+        let mut s = scenario(
+            vec![unit("h", 80.)],
+            if across_waves {
+                vec![vec![e.clone()], vec![e]]
+            } else {
+                vec![vec![e.clone(), e]]
+            },
+        );
+        if !across_waves {
+            s.mechanics.queue_capacity = Some(1);
+        }
+        s.allies[0].actions = vec![action("kill", vec![damage(1200., Target::AllEnemies)])];
+        s.max_av = 260.;
+        s.mechanics.triggers.push(Trigger {
+            owner: "e".into(),
+            subject: Some("e".into()),
+            event: BattleEvent::TurnStart,
+            action: None,
+            uses: 0,
+            duration: 1,
+            expires_on: Some(BattleEvent::TurnEnd),
+            effects: vec![damage(100., Target::AllEnemies)],
+        });
+        let r = simulate(&s, 5).unwrap();
+        close(state(&r, "h").hp, 800.);
+    }
+}
+
+#[test]
+fn refill_gets_own_turn_listener() {
+    for same in [false, true] {
+        let id = if same { "a" } else { "b" };
+        let mut s = scenario(
+            vec![unit("h", 200.)],
+            vec![vec![unit("a", 100.), unit(id, 100.)]],
+        );
+        s.mechanics.queue_capacity = Some(1);
+        s.max_av = 160.;
+        let mut skill = action("kill", vec![damage(1200., Target::AllEnemies)]);
+        skill.sp_cost = 1;
+        s.ally_skill_points.initial = 1;
+        s.allies[0].actions = vec![skill, idle()];
+        s.mechanics.triggers.push(Trigger {
+            owner: id.into(),
+            subject: Some(id.into()),
+            event: BattleEvent::TurnStart,
+            action: None,
+            uses: 0,
+            duration: 0,
+            expires_on: None,
+            effects: vec![damage(100., Target::AllEnemies)],
+        });
+        let r = simulate(&s, 5).unwrap();
+        close(state(&r, "h").hp, 900.);
+    }
+}
+#[test]
+fn same_id_self_other_and_global_listeners_have_independent_uses() {
+    for (event, subject) in [
+        (BattleEvent::TurnStart, Some("e")),
+        (BattleEvent::TurnStart, Some("h")),
+        (BattleEvent::BattleStart, None),
+    ] {
+        let mut s = scenario(
+            vec![unit("h", 90.)],
+            vec![vec![unit("e", 100.), unit("e", 80.)]],
+        );
+        s.mechanics.queue_capacity = Some(2);
+        s.max_av = 260.;
+        s.mechanics.triggers.push(Trigger {
+            owner: "e".into(),
+            subject: subject.map(str::to_owned),
+            event,
+            action: None,
+            uses: 1,
+            duration: 0,
+            expires_on: None,
+            effects: vec![damage(100., Target::AllEnemies)],
+        });
+        let r = simulate(&s, 5).unwrap();
+        close(state(&r, "h").hp, 800.);
+    }
+}

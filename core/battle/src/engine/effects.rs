@@ -551,18 +551,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 from_any_source,
                 target,
             } => {
-                let source = self.units[actor].spec.id;
                 for recipient in self.targets(actor, action, target)? {
                     #[cfg(feature = "diagnostics")]
                     let weakness_before = self.trace.then(|| self.weakness_state(recipient));
-                    let _removed = self.effect_modifiers(recipient, target).remove(
-                        id,
-                        if from_any_source {
-                            None
-                        } else {
-                            Some((actor, source))
-                        },
-                    );
+                    let _removed = self
+                        .effect_modifiers(recipient, target)
+                        .remove(id, (!from_any_source).then_some(actor));
                     if _removed > 0
                         && self
                             .input

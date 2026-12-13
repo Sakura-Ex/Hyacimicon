@@ -252,15 +252,10 @@ impl<F: DamageFormula> State<'_, F> {
             #[cfg(feature = "diagnostics")]
             let mut expired = vec![];
             for (owner, unit) in self.units.iter_mut().enumerate() {
-                let owner_is_subject =
-                    if recipient_event || event == BattleEvent::NormalTurnStartEnd {
-                        subject == Some(owner)
-                    } else {
-                        subject_id == Some(unit.spec.id)
-                    };
+                let owner_is_subject = subject == Some(owner);
                 let before = unit.modifiers.instances.len();
                 unit.modifiers
-                    .tick(event, subject.zip(subject_id), owner_is_subject, |_id| {
+                    .tick(event, subject, owner_is_subject, |_id| {
                         #[cfg(feature = "diagnostics")]
                         if self.trace {
                             expired.push((Source::Unit(owner), _id.to_owned()));
@@ -273,17 +268,13 @@ impl<F: DamageFormula> State<'_, F> {
             self.sync_speeds()?;
             for s in &mut self.summons {
                 if self.axes[s.axis].active(&self.units) {
-                    s.modifiers.tick(
-                        event,
-                        subject.zip(subject_id),
-                        subject_axis == Some(s.axis),
-                        |_id| {
+                    s.modifiers
+                        .tick(event, subject, subject_axis == Some(s.axis), |_id| {
                             #[cfg(feature = "diagnostics")]
                             if self.trace {
                                 expired.push((TraceAxis(s.axis), _id.to_owned()));
                             }
-                        },
-                    );
+                        });
                 }
             }
             #[cfg(feature = "diagnostics")]
@@ -316,16 +307,14 @@ impl<F: DamageFormula> State<'_, F> {
                 if (global || subject_axis == Some(axis)) && self.axes[axis].active(&self.units) {
                     t.clock.tick();
                 }
-            } else if t.instance_clocks.is_some() {
+            } else if global {
                 for (owner, unit) in self.units.iter().enumerate() {
-                    if (global || subject == Some(owner)) && unit.spec.id == t.spec.owner {
+                    if unit.spec.id == t.spec.owner {
                         t.clock_for(owner).tick();
                     }
                 }
-            } else if let Some(owner) = self.units.iter().position(|u| u.spec.id == t.spec.owner) {
-                if global || subject == Some(owner) {
-                    t.clock.tick();
-                }
+            } else if let Some(owner) = subject.filter(|&i| self.units[i].spec.id == t.spec.owner) {
+                t.clock_for(owner).tick();
             }
         }
         // 游标保存在当前调用栈，嵌套事件可以独立遍历同一条链。
@@ -342,7 +331,9 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 continue;
             }
-            let owners: Vec<usize> = if recipient_event {
+            let owners: Vec<usize> = if recipient_event
+                || (t.summon.is_none() && t.spec.subject.as_ref() == Some(&t.spec.owner))
+            {
                 // A duplicate ID in another slot or wave cannot take this callback.
                 subject
                     .filter(|_| subject_id == Some(&t.spec.owner))
@@ -355,16 +346,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 vec![axis.unit()]
             } else {
-                let limit = if t.instance_clocks.is_some() {
-                    usize::MAX
-                } else {
-                    1
-                };
                 self.units
                     .iter()
                     .enumerate()
                     .filter_map(|(owner, unit)| (unit.spec.id == t.spec.owner).then_some(owner))
-                    .take(limit)
                     .collect()
             };
             for owner in owners {

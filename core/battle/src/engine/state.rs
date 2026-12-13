@@ -262,10 +262,10 @@ pub(super) struct Hook<'a> {
     pub(super) summon: Option<SummonId>,
     pub(super) next: usize,
     pub(super) next_expiry: usize,
-    /// Shared clock for legacy listeners and initial clock for each recipient.
+    /// 召唤轴的时钟，或每个单位实例入场时使用的初值。
     pub(super) clock: HookClock,
-    /// Instance-owned reactions have separate lifetimes and uses for each owner.
-    pub(super) instance_clocks: Option<std::collections::BTreeMap<usize, HookClock>>,
+    /// 按运行时下标独立计时，补位和跨波次均使用新下标。
+    pub(super) instance_clocks: std::collections::BTreeMap<usize, HookClock>,
 }
 
 #[derive(Clone, Copy)]
@@ -333,9 +333,7 @@ impl<'a> Hook<'a> {
                     remaining: (t.uses != 0).then_some(t.uses),
                     duration: t.duration,
                 },
-                instance_clocks: (t.event.is_recipient_reaction()
-                    || t.expires_on.is_some_and(BattleEvent::is_recipient_reaction))
-                .then(std::collections::BTreeMap::new),
+                instance_clocks: std::collections::BTreeMap::new(),
             });
         }
 
@@ -343,10 +341,10 @@ impl<'a> Hook<'a> {
     }
 
     pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
-        match &mut self.instance_clocks {
-            Some(clocks) => clocks.entry(owner).or_insert(self.clock),
-            None => &mut self.clock,
+        if self.summon.is_some() || (self.spec.uses == 0 && self.spec.expires_on.is_none()) {
+            return &mut self.clock;
         }
+        self.instance_clocks.entry(owner).or_insert(self.clock)
     }
 }
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。

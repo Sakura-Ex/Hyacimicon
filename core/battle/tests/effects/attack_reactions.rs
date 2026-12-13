@@ -118,7 +118,7 @@ fn same_id_recipient_listeners_keep_separate_use_and_expiry_counts() {
 #[test]
 fn source_timed_receiver_modifier_uses_the_applying_instance() {
     for hit_applier in [false, true] {
-        let mut applier = unit("duplicate", 1.0);
+        let mut applier = unit("duplicate", 300.0);
         let mut other = unit("duplicate", 2.0);
         if hit_applier {
             applier.initial_hp = 950.0;
@@ -130,7 +130,7 @@ fn source_timed_receiver_modifier_uses_the_applying_instance() {
             Effect::AttackFinish,
         ]);
         let mut input = scenario(vec![applier, other], vec![vec![enemy]]);
-        input.max_actions = 1;
+        input.max_actions = 2;
         input.mechanics.modifier_definitions.insert(
             "source_timed".into(),
             ModifierDefinition {
@@ -145,15 +145,15 @@ fn source_timed_receiver_modifier_uses_the_applying_instance() {
                 burn_ratio: None,
             },
         );
-        input.mechanics.triggers.push(hook(
-            "duplicate",
-            BattleEvent::BattleStart,
+        // 仅先行动的实例施加状态，两个同名单位都能收到全局事件。
+        input.allies[0].actions = vec![action(
+            "apply",
             vec![Effect::AddModifier {
                 id: "source_timed".into(),
                 stacks: Expression::Constant { value: 1.0 },
                 target: Target::EnemyLowestHp,
             }],
-        ));
+        )];
         let result = simulate(&input, 7).unwrap();
         let modifiers = &state(&result, "attacker").modifiers;
         if hit_applier {
