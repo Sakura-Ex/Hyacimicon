@@ -7,6 +7,8 @@
 3. 用 `choose(action, &opening, &inputs, below)` 确认。传入 `StandardOpening`、该环境需要的 `EnvironmentInputs` 和显式随机源。成功后选择关闭，返回已进入 1-1 的局面和路线，可交给 `MatchSession::new`。用 `run.environment()` 读取本局环境。后续节点的投资策略不改变开局环境。
 4. 季表范围外的 ID 返回 `OutsideSeason`。季表内尚未实现的选项可展示，确认时返回 `Unsupported`。过期操作、缺少必要输入及无效阵容不会关闭选择或发牌。重复确认返回 `AlreadyConfirmed`。
 
+构造 `EnvironmentInputs` 时，按所选环境填写必要字段，其余用 `..Default::default()` 补齐。使用完整结构体字面量的调用方需补上新增字段。
+
 标准阵容的四张牌按费用排序后应为 1、1、2、2 或 1、1、1、3。输入有误时可用同一待选重试。无环境的对照局沿用 `RunState::start_standard`，仍可使用自定义费用组合。
 
 同一检查点的 `RunState` 和 `RouteProgress` 应成对保存。环境局在路线推进和对局接管时核对确认动作、环境、路线步数与最近一次战斗编号。误用旧路线时，`WrongRouteStage.actual` 返回 `RouteStage::Stale`。战斗结果通过 `MatchSession::finish_battle` 提交，沿用开战时签发的尝试编号。接管备战后继续编号，过期回执返回 `StaleAttempt`。不同开局须使用不同的 `selection_id`。同一局面分叉试算时，调用方仍须隔离各分支的回执。
@@ -14,8 +16,10 @@
 ## 已接入效果
 
 - 101「火药味」开局发两个简易武装箱，102「特权阶级」在 2-1 发一个特权武装箱。将对应类型至少含四件装备的目录传给 `equipment`，缺少候选时返回 `MissingBoxOffers`。武装箱先占备战格，满席时进入溢出格。首次查看才抽取四项，确认后获得所选装备。
+- 103「增发货币」在 1-1、2-1 和 3-1 各发一枚晶矿，分别含 6、8、12 金币。通过 `EnvironmentInputs.crystal_qualities` 按位面给出三项品质，缺少时返回 `MissingCrystalQualities`。用 `pending_crystals()` 查看，调用 `MatchSession::open_crystal` 开矿后才入账。金币赐福的白矿仍单独发放。手动设置极端余额时，调用方须为开矿收入预留空间。
 - 131「红钻贵族」和 132「蓝钻贵族」在开局分别给一枚红钻（350601）或蓝钻（350602），另给一个简易武装箱。钻石直接进入部品栏，箱子保留到玩家开箱。两者可按传入的合成配方使用。
 - 2101–2105、2107–2119 的 18 种邀请各给一枚对应星徽。当前按进入 1-1 时发一次处理，可从部品栏穿戴。星徽对应的羁绊人数和战斗加成仍待接入。
+- 138「成功经验」在商店升至 8 级后的三次正式入场各给 12 经验。例，1-1 结算升到 8 级后，奖励依次在 1-2、1-3 和 1-4 入账。1-3 的投资待选不计次，确认后进入节点才计一次。补给待选和重开战斗均不消耗次数。
 - 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。跨位面余额和多重优惠顺序待实测。试算须通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
 
 ## 传入装备目录
@@ -27,5 +31,7 @@
 4.7 S2 的[赛季关联表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonPortal.json)关联 73 个环境。[环境效果表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json)提供环境定义，本入口执行上面列出的效果。逐格刷新次数、奖励与首刷的先后顺序、优惠叠加及余额处理是当前试算口径，尚待同版本实战核对。
 
 开局赠品按 [ShowBonusIDList](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2442-L2981) 逐项核对[奖励表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightBasicBonusPoolV2.json#L621-L629)和[赛季物品表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonItem.json)。邀请的效果参数与物品编号不同。两种贵族的奖励 207 对应物品 99999，按简易武装箱发放。[4.7 文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49791-L49829)明确了钻石和箱子的开局发放时点，邀请的准确发放时点待实测。[赠品测试](../../../core/run/tests/environment/gifts.rs)使用合成装备目录验证发放、开箱、穿戴和合成。
+
+[增发货币](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L53-L81)和[成功经验](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2084-L2112)的发放条件见[晶矿文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49742)和[经验文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49798)。试算先列赐福矿再列环境矿，先结算入场经验再自动发牌。晶矿品质、同阶段先后和补给是否计次待实测。[入场测试](../../../core/run/tests/environment/entry.rs)覆盖跨位面、重开、接管和待选。
 
 在仓库根目录运行 `cargo test --locked -p run-core --test environment`。[公开用例](../../../core/run/tests/environment.rs)使用合成目录和显式候选，验证选择、正式入场与资源变化。[三位面回放](../../../core/run/tests/environment/replay.rs)固定传入每场胜利，比较种子 42 的两次回放和种子 41 的首刷。验证范围限于运营流程，未接入桌面服务或实战结算。

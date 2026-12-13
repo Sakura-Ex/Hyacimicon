@@ -651,3 +651,6 @@ mod replay;
 
 #[path = "environment/gifts.rs"]
 mod gifts;
+
+#[path = "environment/entry.rs"]
+mod entry;

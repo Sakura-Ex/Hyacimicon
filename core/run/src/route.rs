@@ -584,6 +584,8 @@ impl RouteProgress {
             }
             run.enter_environment_plane(plane);
         }
+        // 结算或待选完成后的等级决定入场经验，发牌使用入场后的等级。
+        run.grant_entry_experience();
         run.auto_refresh_shop(below);
     }
 }

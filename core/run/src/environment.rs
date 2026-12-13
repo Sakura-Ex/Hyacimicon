@@ -2,8 +2,8 @@
 //! 环境选择在路线开始前结束，和后续节点的投资策略待选分开。
 
 use crate::{
-    EquipmentBoxKind, EquipmentCatalog, EquipmentKind, OpeningError, RunState, StandardOpening,
-    route::RouteProgress,
+    CrystalQuality, CrystalReward, EquipmentBoxKind, EquipmentCatalog, EquipmentKind, OpeningError,
+    RunState, StandardOpening, route::RouteProgress,
 };
 use std::sync::Arc;
 
@@ -66,6 +66,7 @@ pub enum EnvironmentError {
     RefreshSpent,
     Opening(OpeningError),
     MissingRefreshPolicy,
+    MissingCrystalQualities,
     MissingBoxOffers(EquipmentBoxKind),
     MissingEquipment {
         definition: u32,
@@ -84,6 +85,8 @@ pub enum UnusedRefreshes {
 pub struct EnvironmentInputs {
     pub unused_refreshes: Option<UnusedRefreshes>,
     pub equipment: Arc<EquipmentCatalog>,
+    /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
+    pub crystal_qualities: Option<[CrystalQuality; 3]>,
 }
 
 impl EnvironmentSelection {
@@ -194,6 +197,10 @@ pub(crate) struct ActiveEnvironment {
 
 #[derive(Clone, Copy, Debug)]
 enum Effect {
+    CoinCrystals([CrystalQuality; 3]),
+    Experience {
+        entries_left: u8,
+    },
     Diamond(u32),
     Emblem(u32),
     FreeRefreshes {
@@ -220,8 +227,14 @@ impl ActiveEnvironment {
                 kind: EquipmentBoxKind::Privilege,
                 count: 1,
             },
+            (2, 103) => Effect::CoinCrystals(
+                inputs
+                    .crystal_qualities
+                    .ok_or(EnvironmentError::MissingCrystalQualities)?,
+            ),
             (2, 131) => Effect::Diamond(350601),
             (2, 132) => Effect::Diamond(350602),
+            (2, 138) => Effect::Experience { entries_left: 3 },
             (2, 150) => Effect::FreeRefreshes {
                 policy: inputs
                     .unused_refreshes
@@ -290,6 +303,11 @@ impl RunState {
             return;
         };
         match &mut active.effect {
+            Effect::CoinCrystals(qualities) => {
+                let quality = qualities[plane];
+                self.add_crystal(quality, [CrystalReward::Coins([6, 8, 12][plane])]);
+            }
+            Effect::Experience { .. } => {}
             Effect::Diamond(definition) | Effect::Emblem(definition) => {
                 if plane == 0 {
                     let definition = *definition;
@@ -319,6 +337,17 @@ impl RunState {
                     }
                 }
             }
+        }
+    }
+
+    pub(crate) fn grant_entry_experience(&mut self) {
+        if self.shop_level() >= 8
+            && let Some(active) = &mut self.environment
+            && let Effect::Experience { entries_left } = &mut active.effect
+            && *entries_left > 0
+        {
+            *entries_left -= 1;
+            self.add_shop_xp(12);
         }
     }
 
