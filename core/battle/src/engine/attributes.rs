@@ -101,6 +101,7 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::CritDamage => stats.crit_damage,
             Attribute::DamageBonus => stats.damage_bonus,
             Attribute::HealingBonus => stats.healing_bonus,
+            Attribute::EnergyRegenRate => 1.0,
             Attribute::BreakEffect => 0.0,
         };
         if !unit.modifiers.touches(stat) {

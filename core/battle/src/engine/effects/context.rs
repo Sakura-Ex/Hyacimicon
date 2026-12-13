@@ -18,6 +18,8 @@ pub(in crate::engine) enum EventResult {
     #[default]
     None,
     Damage(DamageReport),
+    Resource(f64),
+    Elapsed(f64),
     Shield {
         amount: f64,
         key: Option<u32>,
@@ -51,6 +53,10 @@ impl EventContext {
     pub(in crate::engine) fn value(&self, field: EventValue) -> Result<f64, String> {
         use EventValue::*;
         match (field, self.change) {
+            (ResourceAmount, EventResult::Resource(amount)) => Ok(amount),
+            (ResourceAmount, _) => Err("event value requires resource change".into()),
+            (ElapsedAv, EventResult::Elapsed(delta)) => Ok(delta),
+            (ElapsedAv, _) => Err("event value requires time advance".into()),
             (ShieldAmount, EventResult::Shield { amount, .. }) => Ok(amount),
             (ShieldAmount, _) => Err("event value requires shield".into()),
             (HpLoss, EventResult::DirectLoss(loss)) => Ok(loss),

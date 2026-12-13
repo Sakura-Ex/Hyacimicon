@@ -656,20 +656,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             Effect::Energy { amount, target } => {
-                for recipient in self.targets(actor, action, target)? {
-                    let before = self.units[recipient].energy;
-                    self.units[recipient].energy =
-                        (before + amount).clamp(0.0, self.units[recipient].spec.max_energy);
-                    trace!(
-                        self,
-                        "energy",
-                        actor,
-                        Some(recipient),
-                        Some(action),
-                        Some(self.units[recipient].energy - before),
-                        None,
-                    );
-                }
+                self.energy_targets(
+                    actor,
+                    action,
+                    target,
+                    amount,
+                    resources::ResourceOrigin::FixedEffect,
+                )?;
+            }
+            Effect::RegenerateEnergy { ref amount, target } => {
+                let base = self.evaluate(actor, amount)?;
+                self.energy_targets(
+                    actor,
+                    action,
+                    target,
+                    base,
+                    resources::ResourceOrigin::RegularEffect,
+                )?;
+            }
+            Effect::SkillPoints { ref amount } => {
+                let points = self.evaluate(actor, amount)?;
+                self.change_points(
+                    actor,
+                    action,
+                    points,
+                    resources::ResourceOrigin::FixedEffect,
+                )?;
             }
             Effect::Advance { fraction, target } | Effect::AdvanceNext { fraction, target } => {
                 for recipient in self.targets(actor, action, target)? {

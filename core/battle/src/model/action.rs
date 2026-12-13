@@ -227,7 +227,16 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
-    /// 按执行者表达式计算能量变化。
+    /// 常规回能，基础量乘目标当前能量恢复效率。
+    RegenerateEnergy {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
+    SkillPoints {
+        amount: crate::expression::Expression,
+    },
+    /// 按执行者表达式计算固定能量变化。
     DynamicEnergy {
         /// 按所属效果解释的数值或变化量。
         amount: crate::expression::Expression,
@@ -526,7 +535,7 @@ pub struct Action {
     pub sp_gain: u8,
     /// 动作开始前扣除的能量。
     pub energy_cost: f64,
-    /// 动作完成且执行者存活时获得的能量。
+    /// 动作完成且执行者存活时的常规回能基础量。
     pub energy_gain: f64,
     /// 依次执行的子效果。
     pub effects: Vec<Effect>,

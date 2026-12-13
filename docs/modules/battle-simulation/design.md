@@ -179,6 +179,16 @@ flowchart LR
 
 货币战争 4.7 的需求依据为数据仓库 `data/encyclopedia/items.json` 中的幻造巨铠和杀红眼。合成用例覆盖多段受击与击杀归属。即时复活的击杀判定和插入动作的限次范围采用模拟器约定，待游戏内复测。
 
+### 能量与战技点
+
+动作的 `energy_gain` 与显式 `RegenerateEnergy` 按接受者的 `EnergyRegenRate` 结算。倍率默认为 1，常规加成通过状态写入，例如加 20% 写入 0.2。`Energy` 和 `DynamicEnergy` 直接增减固定点数。每个目标独立限制到零和能量上限。
+
+动作入场前检查并支付费用。插入终结技和额外回合沿用预扣，两类动作统一在 `ActionStart` 后、`BeforeSkillUse` 前通知支付结果。`SkillPoints` 效果按带符号的整数增减执行者阵营的共享战技点，余额和容量限制实际变化。需要付足费用才允许选招时使用动作的 `sp_cost`。
+
+- `EnergyGained` 和 `EnergySpent` 以能量变化者为主体。`SkillPointsGained` 和 `SkillPointsSpent` 以执行者为主体。`ResourceAmount` 为实际收支的绝对值。变化为零时跳过。每笔收支各派发一次，多点消耗按数量计算收益。
+- `TimeAdvanced` 在行动条实际推进后派发，`ElapsedAv` 给出本次经过的行动值。可将该值乘固定系数后交给 `DynamicEnergy`。复活罚时和零时间插入不计入。回调可能改变行动顺序，结束后重新调度。
+- 货币战争 4.7 需求参考数据仓库 `data/encyclopedia/items.json` 中蓄能帆、动能激发剑等装备。合成用例验证了倍率、限额与收支通知。按行动条推进分段回能、保留小数和通知顺序均为模拟约定，待实测。
+
 ### 主动耗血和治疗
 
 `ConsumeHp` 按目标当前生命（`HpCost::Current`）、目标生命上限（`Max`）或执行者表达式给出的点数（`Amount`）计算消耗。比例用小数表示。每个目标单独扣血，`minimum_hp` 指定最低保留点数。目标生命已低于保底时保持原值，设为 0 时允许耗尽生命。耗血绕过护盾、减伤和攻击判定。

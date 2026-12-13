@@ -122,7 +122,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
             }
         }
-        Ok(if next == COUNTDOWN {
+        Ok(if self.notify_elapsed(delta)? || next == COUNTDOWN {
             Next::Boundary
         } else {
             Next::Act(next)
@@ -164,7 +164,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 None
             );
         }
-        Ok(next)
+        Ok(if self.notify_elapsed(delta)? {
+            Next::Boundary
+        } else {
+            next
+        })
     }
 
     pub(in crate::engine) fn summon_snapshots(&self) -> Vec<SummonAxisResult> {

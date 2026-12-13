@@ -274,12 +274,26 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(segment) = &mut self.attack_segment_targets {
             segment.clear();
         }
-        let side = self.side(actor);
         if !prepaid {
             self.pay(actor, action);
         }
         self.actions += 1;
         self.dispatch(BattleEvent::ActionStart, Some(actor), Some(&action.id))?;
+        // 普通动作和插入动作在同一个动作边界通知已支付的费用。
+        self.resource_event(
+            BattleEvent::SkillPointsSpent,
+            actor,
+            actor,
+            &action.id,
+            f64::from(action.sp_cost),
+        )?;
+        self.resource_event(
+            BattleEvent::EnergySpent,
+            actor,
+            actor,
+            &action.id,
+            action.energy_cost,
+        )?;
         self.dispatch(BattleEvent::BeforeSkillUse, Some(actor), Some(&action.id))?;
         trace!(
             self,
@@ -294,11 +308,21 @@ impl<F: DamageFormula> State<'_, F> {
         self.apply_effects(actor, &action.id, &action.effects)?;
         self.current_summon = None;
         if self.units[actor].alive() {
-            self.sp[side] = self.sp[side]
-                .saturating_add(action.sp_gain)
-                .min(self.sp_max(side));
-            self.units[actor].energy = (self.units[actor].energy + action.energy_gain)
-                .min(self.units[actor].spec.max_energy);
+            self.change_points(
+                actor,
+                &action.id,
+                f64::from(action.sp_gain),
+                resources::ResourceOrigin::Action,
+            )?;
+            if action.energy_gain != 0.0 && self.units[actor].alive() {
+                self.change_energy(
+                    actor,
+                    actor,
+                    &action.id,
+                    action.energy_gain,
+                    resources::ResourceOrigin::Action,
+                )?;
+            }
         }
         self.dispatch(BattleEvent::ActionEnd, Some(actor), Some(&action.id))?;
         trace!(

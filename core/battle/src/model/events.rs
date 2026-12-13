@@ -38,6 +38,13 @@ pub enum BattleEvent {
     ShieldGained,
     ShieldBroken,
     ShieldExpired,
+    /// 能量变化以实际收支单位为主体，战技点变化以执行者为主体。
+    EnergyGained,
+    EnergySpent,
+    SkillPointsGained,
+    SkillPointsSpent,
+    /// 全局时钟实际推进一次，复活罚时不计入。
+    TimeAdvanced,
     /// 实际主动耗血后，事件主体为付出生命的单位。
     HpConsumed,
     /// 逐目标结算治疗，事件主体为治疗者，满血也分派。
@@ -68,6 +75,10 @@ pub enum EventValue {
     ShieldAbsorbed,
     /// 本层增加、击破时吸收或到期时移除的盾量。
     ShieldAmount,
+    /// 本次能量或战技点实际收支的绝对值。
+    ResourceAmount,
+    /// 本次经过的行动值。
+    ElapsedAv,
     /// 实际扣血，含伤害、耗血和开场直接扣血。
     HpLoss,
     /// 保底限制前的主动耗血量。
@@ -122,7 +133,11 @@ impl BattleEvent {
     pub fn is_global(self) -> bool {
         matches!(
             self,
-            Self::BattleStart | Self::WaveStart | Self::CycleStart | Self::CycleEnd
+            Self::TimeAdvanced
+                | Self::BattleStart
+                | Self::WaveStart
+                | Self::CycleStart
+                | Self::CycleEnd
         )
     }
 }

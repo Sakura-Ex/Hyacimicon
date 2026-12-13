@@ -25,6 +25,7 @@ mod effects;
 mod independent;
 use independent::{IndependentAction, IndependentId, Independents};
 mod operations;
+mod resources;
 mod result;
 mod rng;
 mod session;

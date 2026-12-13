@@ -9,6 +9,8 @@ pub enum Attribute {
     CritDamage,
     DamageBonus,
     HealingBonus,
+    /// 常规回能倍率，默认 1.0。额外 20% 配置为加成 0.2。
+    EnergyRegenRate,
     /// 由状态提供的击破特攻，含开战状态。比例用小数表示。
     BreakEffect,
 }
