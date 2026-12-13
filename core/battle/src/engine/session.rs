@@ -706,6 +706,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     if self.state.wave == 0 {
                         self.state.expire_opening_battle_event();
                     }
+                    self.state.retire_enemies();
                     self.state.wave += 1;
                     for u in &input.waves[self.state.wave] {
                         self.state.spawn_enemy(u)?;

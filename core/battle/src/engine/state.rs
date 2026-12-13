@@ -355,6 +355,10 @@ pub(super) struct State<'a, F> {
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
     /// 已经入场的单位，死亡记录保留。
     pub(super) units: Vec<CombatUnit<'a>>,
+    /// 参战单位与行动轴按入场顺序排列。补位和换波时剔除退场敌人。
+    /// 动作内仍需检查存活，原始数组保留完整历史与稳定下标。
+    pub(super) field_units: Vec<usize>,
+    pub(super) field_axes: Vec<usize>,
     pub(super) axes: Vec<Axis<'a>>,
     pub(super) summons: Vec<SummonAxis<'a>>,
     /// 本场时钟及各轮剩余额度。
@@ -621,6 +625,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             input,
             #[cfg(feature = "diagnostics")]
             recorded_random: None,
+            field_units: (0..units.len()).collect(),
+            field_axes: (0..axes.len()).collect(),
             units,
             axes,
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
@@ -804,14 +810,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !self.units[owner].alive() {
                 continue;
             }
-            let axis = self.axes.len();
             let index = SummonId(self.summons.len());
             for hook in &mut self.hooks {
                 if hook.spec.owner == *id {
                     hook.summon = Some(index);
                 }
             }
-            self.axes.push(Axis::new(
+            let axis = self.append_axis(Axis::new(
                 id,
                 stats.speed,
                 AxisKind::Summon {
@@ -932,14 +937,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 当前仍有参战队员。
     pub(super) fn allies_present(&self) -> bool {
-        self.units.iter().any(|unit| unit.ally && unit.alive())
+        self.units[..self.input.allies.len()]
+            .iter()
+            .any(CombatUnit::alive)
     }
 
     /// 当前仍有敌方单位或本波有限队列中的替补。
     pub(super) fn enemies_present(&self) -> bool {
         let queued = self.input.mechanics.queue_capacity.is_some()
             && self.queue_next < self.input.waves[0].len();
-        queued || self.units.iter().any(|unit| !unit.ally && unit.alive())
+        queued
+            || self.field_units[self.input.allies.len()..]
+                .iter()
+                .any(|&i| self.units[i].alive())
     }
 
     /// 返回显式命中类别或来源的默认类别。
@@ -1055,19 +1065,37 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    /// 新轴追加到调度顺序末尾，历史轴下标始终有效。
+    pub(super) fn append_axis(&mut self, axis: Axis<'a>) -> usize {
+        let index = self.axes.len();
+        self.field_axes.push(index);
+        self.axes.push(axis);
+        index
+    }
+
     /// Append a new enemy instance with its own distance, regardless of its unit ID.
     pub(super) fn spawn_enemy(&mut self, spec: &'a Unit) -> Result<usize, String> {
         let index = self.units.len();
         let mut unit = CombatUnit::new(spec, false, &self.input.mechanics);
-        unit.axis = Some(self.axes.len());
-        self.axes.push(Axis::new(
+        self.field_units.push(index);
+        unit.axis = Some(self.append_axis(Axis::new(
             &spec.id,
             spec.stats.speed,
             AxisKind::Normal(UnitId(index)),
-        ));
+        )));
         self.units.push(unit);
         self.initialize_enemy_distance(index)?;
         Ok(index)
+    }
+
+    /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。
+    pub(super) fn retire_enemies(&mut self) {
+        self.field_units
+            .retain(|&i| self.units[i].ally || self.units[i].alive());
+        self.field_axes.retain(|&i| {
+            let axis = &self.axes[i];
+            !axis.is_enemy(&self.units) || axis.active(&self.units)
+        });
     }
 
     /// Reuse slots only after the previous complete Action. Revival has already resolved.
@@ -1075,10 +1103,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.input.mechanics.queue_capacity.is_none() {
             return Ok(());
         }
+        let mut retired = false;
         let queue = &self.input.waves[0];
         for slot in 0..self.queue_slots.len() {
             if self.queue_slots[slot].is_some_and(|i| self.units[i].alive()) {
                 continue;
+            }
+            if !retired && self.queue_slots[slot].is_some() {
+                self.retire_enemies();
+                retired = true;
             }
             self.queue_slots[slot] = None;
             if self.queue_next == queue.len() {

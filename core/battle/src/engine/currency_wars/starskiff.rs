@@ -167,10 +167,10 @@ impl<F: DamageFormula> State<'_, F> {
         let fire = Some(Element::Fire);
         let attacker = self.element_stats(config.stats.clone(), &config.id, fire)?;
         let mut targets: Vec<_> = self
-            .units
+            .field_units
             .iter()
-            .enumerate()
-            .filter_map(|(i, u)| (!u.ally && u.alive()).then_some(i))
+            .copied()
+            .filter(|&i| !self.units[i].ally && self.units[i].alive())
             .collect();
         for &victim in &targets {
             if !self.units[victim].alive() {

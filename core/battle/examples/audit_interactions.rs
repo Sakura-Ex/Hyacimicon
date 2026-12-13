@@ -14,7 +14,47 @@ fn group(side: TargetSide, area: TargetArea, e: Effect) -> Effect {
         effects: vec![e],
     }
 }
+/// 固定种子下完整诊断结果的摘要，用于跨版本比较。
+#[cfg(feature = "diagnostics")]
+fn trace_digest() {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    let mut queue = scenario(
+        vec![unit("h", 200.)],
+        vec![(0..40).map(|i| unit(&format!("e{i}"), 100.)).collect()],
+    );
+    queue.mechanics.queue_capacity = Some(4);
+    queue.max_av = 10000.;
+    queue.allies[0].actions = vec![action(
+        "sweep",
+        vec![damage(2000., Target::EnemyRandomUniform)],
+    )];
+    queue.waves[0][2].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 5.,
+    });
+    for s in [
+        queue,
+        battle_core::diagnostics::ScenarioFile::from_slice(include_bytes!("team-waves.json"))
+            .unwrap()
+            .battle,
+        battle_core::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "anaxa-s2-full-battle.json"
+        ))
+        .unwrap()
+        .battle,
+    ] {
+        for seed in 0..16 {
+            let r = battle_core::diagnostics::simulate(&s, seed, true).unwrap();
+            hash.update(serde_json::to_vec(&r).unwrap());
+        }
+    }
+    println!("48 runs {:x}", hash.finalize());
+}
 fn main() {
+    #[cfg(feature = "diagnostics")]
+    trace_digest();
     check_break_bonus();
     compare_lifetimes();
     compare_refills();

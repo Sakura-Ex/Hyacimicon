@@ -9,6 +9,44 @@ use battle_core::{
 };
 use common::*;
 
+#[test]
+fn refill_preserves_runtime_order_for_tied_targets_and_axes() {
+    // 50 AV 时首格补位，100 AV 时英雄、旧敌、新敌同刻行动。
+    let mut hero = unit("hero", 200.);
+    let mut kill = action("kill", vec![damage(1000., Target::EnemyLowestHp)]);
+    kill.sp_cost = 1;
+    hero.actions = vec![
+        kill,
+        action("mark", vec![damage(10., Target::EnemyLowestHp)]),
+    ];
+    let mut s = scenario(
+        vec![hero],
+        vec![vec![
+            unit("first", 100.),
+            unit("old", 100.),
+            unit("new", 200.),
+        ]],
+    );
+    s.ally_skill_points.initial = 1;
+    s.mechanics.queue_capacity = Some(2);
+    s.max_av = 101.;
+    let r = simulate(&s, 7, true).unwrap();
+    close(state(&r, "first").hp, 0.);
+    close(state(&r, "old").hp, 990.);
+    close(state(&r, "new").hp, 1000.);
+    let order: Vec<_> = r
+        .events
+        .iter()
+        .filter(|e| e.kind == "normal_turn_end")
+        .map(|e| e.actor.as_str())
+        .collect();
+    assert_eq!(order, ["hero", "hero", "old", "new"]);
+    assert_eq!(
+        r.queue.unwrap().active_slots,
+        [Some("new".into()), Some("old".into())]
+    );
+}
+
 fn queued_at_deadline(before_cycle: bool, revival: bool, turn_end: Effect) -> Scenario {
     let mut hero = unit("hero", 100.0);
     let mut effects = vec![damage(1000.0, Target::AllEnemies)];

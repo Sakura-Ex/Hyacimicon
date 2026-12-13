@@ -38,10 +38,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> usize {
         let id = IndependentId(self.independents.entries.len());
         self.independents.entries.push(action);
-        let axis = self.axes.len();
-        self.axes
-            .push(Axis::new(name, speed, AxisKind::Independent(id)));
-        axis
+        self.append_axis(Axis::new(name, speed, AxisKind::Independent(id)))
     }
 
     pub(super) fn act_independent(&mut self, id: IndependentId, axis: usize) -> Result<(), String> {

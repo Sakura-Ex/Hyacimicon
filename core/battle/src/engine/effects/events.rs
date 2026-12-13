@@ -357,10 +357,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 vec![axis.unit()]
             } else {
-                self.units
+                self.field_units
                     .iter()
-                    .enumerate()
-                    .filter_map(|(owner, unit)| (unit.spec.id == t.spec.owner).then_some(owner))
+                    .copied()
+                    .filter(|&owner| self.units[owner].spec.id == t.spec.owner)
                     .collect()
             };
             for owner in owners {

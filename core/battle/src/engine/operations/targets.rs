@@ -18,14 +18,10 @@ impl<F: DamageFormula> State<'_, F> {
         if !has_bound_enemy_hit(&action.effects, 0) {
             return Err("action does not accept a primary enemy target".into());
         }
-        Ok(self
-            .units
-            .iter()
-            .enumerate()
-            .filter_map(move |(index, unit)| {
-                self.is_primary_enemy(actor, index)
-                    .then_some((index, unit.spec.id))
-            }))
+        Ok(self.field_units.iter().filter_map(move |&index| {
+            self.is_primary_enemy(actor, index)
+                .then_some((index, self.units[index].spec.id))
+        }))
     }
 
     /// 按 target 取得当前存活目标，随机选择消耗目标随机流。
@@ -73,11 +69,10 @@ impl<F: DamageFormula> State<'_, F> {
         let allies = matches!(target, Target::AllyLowestHp | Target::AllAllies);
         let side = self.units[actor].ally;
         let candidates: Vec<_> = self
-            .units
+            .field_units
             .iter()
-            .enumerate()
-            .filter(|(i, u)| self.selectable(actor, *i) && (u.ally == side) == allies)
-            .map(|(i, _)| i)
+            .copied()
+            .filter(|&i| (self.units[i].ally == side) == allies && self.selectable(actor, i))
             .collect();
         if candidates.is_empty() {
             return Ok(Vec::new());

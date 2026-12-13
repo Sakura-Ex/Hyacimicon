@@ -86,10 +86,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn active_axes(&self) -> impl Iterator<Item = (usize, &Axis<'a>)> {
-        self.axes
+        self.field_axes[1..]
             .iter()
-            .enumerate()
-            .skip(1)
+            .map(|&i| (i, &self.axes[i]))
             .filter(|(_, axis)| axis.active(&self.units))
     }
 
@@ -113,7 +112,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.timeline.advance(delta)?;
         let deadline_ties = unit_first && delta == self.cycle_av();
-        for axis in &mut self.axes {
+        for &i in &self.field_axes {
+            let axis = &mut self.axes[i];
             if axis.active(&self.units) {
                 axis.remaining = if deadline_ties && axis.remaining / axis.speed <= delta {
                     0.0
@@ -144,7 +144,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.timeline.advance(delta)?;
         self.shackle_coffin.remaining_av -= delta;
-        for axis in self.axes.iter_mut().skip(1) {
+        for &i in &self.field_axes[1..] {
+            let axis = &mut self.axes[i];
             if axis.active(&self.units) && !axis.is_enemy(&self.units) {
                 axis.remaining = if axis.remaining / axis.speed <= delta {
                     0.0

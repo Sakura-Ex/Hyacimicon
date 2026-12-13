@@ -64,7 +64,8 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let anchor = center.and_then(|i| self.position(i));
         let mut pool = Vec::new();
-        for (i, u) in self.units.iter().enumerate() {
+        for &i in &self.field_units {
+            let u = &self.units[i];
             if !u.alive()
                 || (q.exclude_self && i == actor)
                 || (u.ally == self.units[actor].ally) != (q.side == TargetSide::Friendly)

@@ -152,7 +152,8 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let start = legal.len();
         if point != DecisionPoint::ExtraTurn {
-            for (i, u) in self.units.iter().enumerate() {
+            for &i in &self.field_units {
+                let u = &self.units[i];
                 if !self.can_act(i) || self.pending.has_ultimate(i) {
                     continue;
                 }

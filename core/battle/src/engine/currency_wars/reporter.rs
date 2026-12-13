@@ -104,10 +104,10 @@ impl<F: DamageFormula> State<'_, F> {
         draw: TargetDraw,
     ) -> Result<Option<usize>, String> {
         let candidates: Vec<_> = self
-            .units
+            .field_units
             .iter()
-            .enumerate()
-            .filter_map(|(index, _)| self.is_primary_enemy(reporter, index).then_some(index))
+            .copied()
+            .filter(|&index| self.is_primary_enemy(reporter, index))
             .collect();
         if candidates.is_empty() {
             return Ok(None);
