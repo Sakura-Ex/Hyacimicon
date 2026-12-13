@@ -696,9 +696,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
             let context = EventContext {
                 target: Some(index),
+                change: HpChange::DirectLoss(amount),
                 ..Default::default()
             };
-            self.settle_hp_loss(index, amount, context, "opening_hp_loss", false)?;
+            self.settle_hp_loss(index, context, "opening_hp_loss")?;
         }
         Ok(())
     }

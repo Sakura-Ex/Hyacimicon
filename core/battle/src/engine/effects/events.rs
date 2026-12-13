@@ -40,7 +40,7 @@ impl<F: DamageFormula> State<'_, F> {
             EventContext {
                 source: Some(source),
                 target: self.bound_target,
-                damage: None,
+                change: HpChange::None,
             },
         )
     }
@@ -134,7 +134,7 @@ impl<F: DamageFormula> State<'_, F> {
             EventContext {
                 source,
                 target,
-                damage: None,
+                change: HpChange::None,
             },
         )
     }
@@ -166,7 +166,7 @@ impl<F: DamageFormula> State<'_, F> {
             EventContext {
                 source: Some(attacker),
                 target: Some(recipient),
-                damage: None,
+                change: HpChange::None,
             },
         )
     }
@@ -466,15 +466,14 @@ impl<F: DamageFormula> State<'_, F> {
         });
     }
 
-    /// 扣血先触发本人阈值效果，命中监听结束后再判定是否进入无法战斗。
+    /// 扣血先触发本人阈值效果，耗血或命中监听结束后再判定是否进入无法战斗。
     pub(in crate::engine) fn settle_hp_loss(
         &mut self,
         target: usize,
-        loss: f64,
         context: EventContext,
         action: &str,
-        hit: bool,
     ) -> Result<(), String> {
+        let loss = context.value(EventValue::HpLoss)?;
         let zero = loss > 0.0 && self.units[target].hp == 0.0;
         if zero {
             self.units[target].pending_zero = true;
@@ -493,7 +492,19 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
         }
-        if hit {
+        if matches!(context.change, HpChange::Consumption { .. }) && loss > 0.0 {
+            self.dispatch_event(
+                BattleEvent::HpConsumed,
+                Some(target.into()),
+                Some(action),
+                None,
+                context,
+            )?;
+        }
+        if context
+            .damage()
+            .is_some_and(|report| report.attack_type.is_some())
+        {
             self.dispatch_event(
                 BattleEvent::Hit,
                 context.source,
@@ -592,7 +603,10 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.units[target].alive() {
             self.queue_reporter_photo(target)?;
         }
-        // 开场直接扣血没有攻击者，照常结算死亡和拍照，跳过指向攻击者的反应。
+        // 主动耗血和开场直接扣血均没有击杀者或可反击的攻击者。
+        if context.damage().is_none() {
+            return Ok(());
+        }
         let Some(source) = context.source else {
             return Ok(());
         };

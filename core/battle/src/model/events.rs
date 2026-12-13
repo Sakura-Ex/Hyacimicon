@@ -34,6 +34,10 @@ pub enum BattleEvent {
     Break,
     /// 实际扣血后由本人响应，此时生命可以暂时为零。
     HpLost,
+    /// 实际主动耗血后，事件主体为付出生命的单位。
+    HpConsumed,
+    /// 逐目标结算治疗，事件主体为治疗者，满血也分派。
+    Heal,
     /// 生命仍为零，允许保命效果在进入无法战斗前响应。
     BeforeIncapacitation,
     /// 进入无法战斗，早于系统复活。
@@ -50,7 +54,7 @@ pub enum BattleEvent {
     CycleEnd,
 }
 
-/// 本次结算的伤害数值。
+/// 本次伤害、耗血或治疗结算的数值。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -58,7 +62,18 @@ pub enum EventValue {
     /// 经过所有倍率的扣盾前伤害，含溢出。
     Damage,
     ShieldAbsorbed,
+    /// 实际扣血，含伤害、耗血和开场直接扣血。
     HpLoss,
+    /// 保底限制前的主动耗血量。
+    RequestedHpCost,
+    /// 实际支付的生命值。
+    HpConsumed,
+    /// 应用治疗加成后、按缺血量截断前的理论治疗量。
+    Healing,
+    /// 目标实际恢复的生命值。
+    EffectiveHealing,
+    /// 超出目标缺血量的部分。
+    Overhealing,
     /// 扣盾与扣血之和，排除溢出。
     EffectiveDamage,
 }
@@ -72,6 +87,8 @@ pub enum EventFlag {
     TargetIsSelf,
     Critical,
     LuckyHit,
+    /// 当前扣血来自主动消耗。
+    HpConsumption,
     /// 本次伤害令生命归零，早于即时复活。
     Lethal,
 }

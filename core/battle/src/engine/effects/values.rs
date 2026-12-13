@@ -70,7 +70,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Condition::EventFlag { flag } => self.event.matches(actor, *flag),
             Condition::HitAttackType { attack_type } => {
-                self.event.damage.and_then(|d| d.attack_type).is_some_and(
+                self.event.damage().and_then(|d| d.attack_type).is_some_and(
                     |(original, regarded_as)| {
                         original == *attack_type || regarded_as == Some(*attack_type)
                     },

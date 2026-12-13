@@ -1,6 +1,7 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
 mod context;
-pub(super) use context::{DamageReport, EventContext, EventLimits};
+mod health;
+pub(super) use context::{DamageReport, EventContext, EventLimits, HpChange};
 mod events;
 mod values;
 pub(super) use events::Source;
@@ -597,26 +598,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base healing")?;
-                let outgoing = self.total(actor, Attribute::HealingBonus)?;
-                for recipient in self.targets(actor, action, target)? {
-                    let raw = math::heal(
-                        base,
-                        outgoing,
-                        self.units[recipient].spec.stats.incoming_healing_bonus,
-                    )?;
-                    let actual =
-                        raw.min(self.units[recipient].spec.stats.max_hp - self.units[recipient].hp);
-                    self.units[recipient].hp += actual;
-                    trace!(
-                        self,
-                        "heal",
-                        actor,
-                        Some(recipient),
-                        Some(action),
-                        Some(actual),
-                        None,
-                    );
-                }
+                self.heal_targets(actor, action, target, base)?;
+            }
+            Effect::DynamicHeal { ref amount, target } => {
+                let base = self.evaluate(actor, amount)?;
+                self.heal_targets(actor, action, target, base)?;
+            }
+            Effect::ConsumeHp {
+                ref cost,
+                minimum_hp,
+                target,
+            } => {
+                self.consume_hp(actor, action, target, cost, minimum_hp)?;
             }
             Effect::Shield {
                 scale,
@@ -903,7 +896,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let mut context = EventContext {
                 source: Some(actor.into()),
                 target: Some(recipient),
-                damage: None,
+                change: HpChange::None,
             };
             self.dispatch_event(
                 BattleEvent::Break,
@@ -924,8 +917,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     action,
                     DamageResult::plain(amount),
                 )?;
-                context.damage = Some(report);
-                self.settle_hp_loss(recipient, report.hp_loss, context, action, false)?;
+                context.change = HpChange::Damage(report);
+                self.settle_hp_loss(recipient, context, action)?;
             }
         }
         Ok(())

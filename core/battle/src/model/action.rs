@@ -56,6 +56,25 @@ pub enum AxisScope {
     All,
 }
 
+/// 主动耗血按受影响者自身的当前生命或生命上限计算，也可直接指定点数。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(
+    feature = "diagnostics",
+    serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum HpCost {
+    Current {
+        ratio: f64,
+    },
+    Max {
+        ratio: f64,
+    },
+    Amount {
+        value: crate::expression::Expression,
+    },
+}
+
 /// Select regular living opponents for a scoped effect sequence.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -222,6 +241,17 @@ pub enum Effect {
     },
     /// 在扣血或保命回调内将受影响者的生命提高至指定比例，不套用治疗加成。
     RestoreEventHp { fraction: f64 },
+    /// 绕过护盾和伤害倍率，最低保留 minimum_hp 点。设为零时允许归零。
+    ConsumeHp {
+        cost: HpCost,
+        minimum_hp: f64,
+        target: Target,
+    },
+    /// 以表达式计算基础治疗量，沿用常规治疗加成与溢出结算。
+    DynamicHeal {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
     /// 计算治疗并限制到接受者生命上限。
     Heal {
         /// Source attribute read when this effect calculates its base amount.

@@ -33,7 +33,7 @@ mod timeline;
 
 use combat::{DamageFormula, DamageResult, HitContext, HitKind, StandardDamage};
 use currency_wars::{starskiff, CurrencyWarsDamage};
-use effects::{finite, DamageReport, EventContext, EventLimits, Source};
+use effects::{finite, DamageReport, EventContext, EventLimits, HpChange, Source};
 #[cfg(feature = "diagnostics")]
 pub(crate) use recorded_rng::RecordedDraw;
 #[cfg(feature = "diagnostics")]

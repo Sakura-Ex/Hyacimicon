@@ -209,7 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
                 EventContext {
                     source: Some(source.into()),
                     target: Some(victim),
-                    damage: None,
+                    change: HpChange::None,
                 },
             );
             self.context_target = previous_target;
@@ -270,11 +270,11 @@ impl<F: DamageFormula> State<'_, F> {
         let context = EventContext {
             source: Some(actor),
             target: Some(victim),
-            damage: Some(report),
+            change: HpChange::Damage(report),
         };
         let active_element = self.damage_element.take();
         let active_attack_type = self.damage_attack_type.take();
-        let result = self.settle_hp_loss(victim, report.hp_loss, context, action, true);
+        let result = self.settle_hp_loss(victim, context, action);
         self.damage_element = active_element;
         self.damage_attack_type = active_attack_type;
 
