@@ -7,6 +7,9 @@ use crate::{
 };
 use std::sync::Arc;
 
+mod refresh;
+pub use refresh::CountedRefreshes;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnvironmentId {
     pub season: u32,
@@ -66,6 +69,7 @@ pub enum EnvironmentError {
     RefreshSpent,
     Opening(OpeningError),
     MissingRefreshPolicy,
+    MissingRefreshScope,
     MissingCrystalQualities,
     MissingBoxOffers(EquipmentBoxKind),
     MissingEquipment {
@@ -83,6 +87,8 @@ pub enum UnusedRefreshes {
 
 #[derive(Debug, Default)]
 pub struct EnvironmentInputs {
+    /// 106 的刷新计数范围。零价手刷是否计次仍待实测。
+    pub counted_refreshes: Option<CountedRefreshes>,
     pub unused_refreshes: Option<UnusedRefreshes>,
     pub equipment: Arc<EquipmentCatalog>,
     /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
@@ -197,6 +203,13 @@ pub(crate) struct ActiveEnvironment {
 
 #[derive(Clone, Copy, Debug)]
 enum Effect {
+    SecondHand {
+        left: u8,
+        scope: CountedRefreshes,
+    },
+    LongTerm {
+        left: u8,
+    },
     CoinCrystals([CrystalQuality; 3]),
     Experience {
         entries_left: u8,
@@ -232,6 +245,13 @@ impl ActiveEnvironment {
                     .crystal_qualities
                     .ok_or(EnvironmentError::MissingCrystalQualities)?,
             ),
+            (2, 106) => Effect::SecondHand {
+                left: 20,
+                scope: inputs
+                    .counted_refreshes
+                    .ok_or(EnvironmentError::MissingRefreshScope)?,
+            },
+            (2, 120) => Effect::LongTerm { left: 30 },
             (2, 131) => Effect::Diamond(350601),
             (2, 132) => Effect::Diamond(350602),
             (2, 138) => Effect::Experience { entries_left: 3 },
@@ -307,7 +327,7 @@ impl RunState {
                 let quality = qualities[plane];
                 self.add_crystal(quality, [CrystalReward::Coins([6, 8, 12][plane])]);
             }
-            Effect::Experience { .. } => {}
+            Effect::Experience { .. } | Effect::SecondHand { .. } | Effect::LongTerm { .. } => {}
             Effect::Diamond(definition) | Effect::Emblem(definition) => {
                 if plane == 0 {
                     let definition = *definition;
@@ -348,23 +368,6 @@ impl RunState {
         {
             *entries_left -= 1;
             self.add_shop_xp(12);
-        }
-    }
-
-    pub fn free_shop_refreshes(&self) -> u8 {
-        match self.environment.as_ref().map(|active| active.effect) {
-            Some(Effect::FreeRefreshes { remaining, .. }) => remaining,
-            _ => 0,
-        }
-    }
-
-    pub(crate) fn spend_free_shop_refresh(&mut self) {
-        if let Some(ActiveEnvironment {
-            effect: Effect::FreeRefreshes { remaining, .. },
-            ..
-        }) = &mut self.environment
-        {
-            *remaining -= 1;
         }
     }
 }

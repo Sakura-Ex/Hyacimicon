@@ -33,6 +33,7 @@ pub enum PurchaseError {
     EmptyOffer,
     InsufficientCoins,
     BenchFull,
+    RewardOverflow,
 }
 
 #[derive(Clone, Debug)]
@@ -296,23 +297,15 @@ impl RunState {
         self.buy_shop_refresh_at(SHOP_REFRESH_PRICE, below)
     }
 
-    /// 传入其他折扣后的价格。原本免费的手刷不消耗环境次数。
+    /// 传入其他折扣后的价格。零价手刷保留免费余额，106 由所选口径决定是否计次。
     pub fn buy_shop_refresh_at(
         &mut self,
         price: u32,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(), PurchaseError> {
-        let use_credit = price > 0 && self.free_shop_refreshes() > 0;
-        let charge = if use_credit { 0 } else { price };
-        let balance = self
-            .coins
-            .checked_sub(charge)
-            .ok_or(PurchaseError::InsufficientCoins)?;
+        let purchase = self.manual_refresh_purchase(price)?;
         self.refresh_shop(below);
-        self.coins = balance;
-        if use_credit {
-            self.spend_free_shop_refresh();
-        }
+        purchase.apply(self);
         Ok(())
     }
 
