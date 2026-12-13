@@ -62,8 +62,8 @@ observed result.
 {"step":2,"actor":"fighter","action":"skill","result":{"kind":"critical","target":"enemy_2","critical":true}}
 ```
 
-The target-only result kinds are `uniform_enemy`, `taunt_enemy`, and
-`hit_retarget`. For example, use
+Target draws include `uniform_enemy`, `taunt_enemy`, `formation`, and
+`hit_retarget`. Use `formation` for random `WithTargets` draws with more than one eligible candidate. For example, use
 `{"kind":"uniform_enemy","target":"enemy_2"}`. All target results must match
 one eligible instance at the draw. A recorded actor or critical target must
 also have a name that identifies its instance among units in play. Strict taunt draws require nonnegative

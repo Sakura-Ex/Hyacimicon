@@ -156,6 +156,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub currency_wars: Vec<CurrencyWarsPanel>,
+    /// 与 allies 对齐，省略时按面板行内的出场顺序连续排列。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub ally_positions: Vec<BattlePosition>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按声明顺序执行的规则监听器。
     pub triggers: Vec<Trigger>,
@@ -262,6 +268,7 @@ impl Default for Mechanics {
             ally_damage_factor: 1.0,
             ally_damage_percent: Vec::new(),
             currency_wars: Vec::new(),
+            ally_positions: Vec::new(),
             triggers: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),

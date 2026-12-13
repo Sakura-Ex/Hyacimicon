@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TargetDraw {
     UniformEnemy,
+    Formation,
     TauntEnemy,
     HitRetarget,
     ReporterMark,
@@ -27,6 +28,7 @@ impl TargetDraw {
     fn kind(self) -> &'static str {
         match self {
             Self::UniformEnemy => "uniform_enemy",
+            Self::Formation => "formation",
             Self::TauntEnemy => "taunt_enemy",
             Self::HitRetarget => "hit_retarget",
             Self::ReporterMark => "reporter_mark",

@@ -80,7 +80,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ### 重开与暂离
 
-使用 `session::MatchSession::new(run, route)` 接管备战中的局面。普通备战通过 `preparation()` 操作，投资和补给待选时可用 `open_crystal` 开矿。战斗中只读局面。奖励战和其他战斗均可通过 `start_battle` 开始，取得本局尝试编号、战斗种子和敌人难度修正 `BattleStart.enemy_difficulty_delta`。组装战斗时将修正值加到敌人基础难度上。按 `Scenario.allies` 的顺序把实际场格下标传给 `start.apply_to(&mut scenario.mechanics, &fields)`，写入个人伤害倍率和开场效果。每次尝试都要组装，重用场景会覆盖上次的这些数值。直接重开 `restart_battle` 沿用种子并换编号。暂离 `leave_battle` 后可用 `reposition` 换位，重进 `reenter_battle` 在确认前台和溢出格合法后向调用方取得新种子。
+使用 `session::MatchSession::new(run, route)` 接管备战中的局面。普通备战通过 `preparation()` 操作，投资和补给待选时可用 `open_crystal` 开矿。战斗中只读局面。奖励战和其他战斗均可通过 `start_battle` 开始，取得本局尝试编号、战斗种子和敌人难度修正 `BattleStart.enemy_difficulty_delta`。组装战斗时将修正值加到敌人基础难度上。按 `Scenario.allies` 的顺序把实际场格下标传给 `start.apply_to(&mut scenario.mechanics, &fields)`，写入个人伤害倍率、开场效果和队员站位。场格 0 至 3 对应前台，4 起对应后台，各行格号从 0 开始。已提供的货币战争面板同步更新前后台。每次尝试都要组装，重用场景会覆盖上次的这些数值。直接重开 `restart_battle` 沿用种子并换编号。暂离 `leave_battle` 后可用 `reposition` 换位，重进 `reenter_battle` 在确认前台和溢出格合法后向调用方取得新种子。
 
 `finish_battle` 只接收当前尝试的战果、实际进度和最终掉落。迟到或重复的回执保留输入和局面。按 2026-12-12 玩家说明，矿内内容由掉落来源决定。待开列表展示编号和品质，开启才发放内容。[战斗规则](../../game-data/match.md#战斗与结算)
 

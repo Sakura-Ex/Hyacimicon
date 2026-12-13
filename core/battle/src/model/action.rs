@@ -170,6 +170,11 @@ pub enum Effect {
         /// Effects that read the current recipient through `ContextTarget`.
         effects: Vec<Effect>,
     },
+    /// 固定候选列表，按顺序绑定 ContextTarget 并逐个执行。
+    WithTargets {
+        selection: TargetSelection,
+        effects: Vec<Effect>,
+    },
     /// Execute one effect sequence per selected opponent with the same context target.
     WithEnemyTargets {
         /// Select the current opponent or opponents once before running effects.

@@ -4,6 +4,10 @@
 
 ---
 
+## 站位与目标选择
+
+[站位测试](../../../core/battle/tests/currency_wars/formation.rs)用打乱的编队顺序、空格、后援和界外验证指定目标、扩散、前台发盾、属性排序及随机抽取。[会话测试](../../../core/battle/tests/session/manual_primary_target.rs)手选主目标并检查补位后的相邻关系。[回放测试](../../../core/battle/tests/diagnostics/recorded_random.rs)拒绝候选范围外的随机结果。运行 `cargo test --locked -p battle-core --features diagnostics` 覆盖上述场景，运行 `cargo test --locked -p run-core reentry_rebinds` 验证暂离换位。
+
 ## 自动战斗性能基准
 
 默认自动战斗在每个决策点选择合法列表首项，省去单位快照和行动轴排序。分步会话和外部策略继续接收完整观测。关闭回放时，引擎跳过用于记录弱点变化的全场比较，技能判定与结算仍按当前弱点计算。

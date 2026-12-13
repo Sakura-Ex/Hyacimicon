@@ -85,6 +85,20 @@ fn reentry_rebinds_shield_and_damage_to_actual_field_slots() {
     game.reenter_battle(|| 8)
         .unwrap()
         .apply_to(&mut mechanics, &[4, 0]);
+    use battle_core::model::{BattlePosition::Line, BattleRow};
+    assert_eq!(
+        mechanics.ally_positions,
+        [
+            Line {
+                row: BattleRow::Back,
+                slot: 0
+            },
+            Line {
+                row: BattleRow::Front,
+                slot: 0
+            }
+        ]
+    );
     assert_eq!(mechanics.opening_ally_shield_percent, [0, 50]);
     assert_eq!(mechanics.ally_damage_percent[0].dealt, 100);
     assert_eq!(mechanics.ally_damage_percent[1].dealt, 200);

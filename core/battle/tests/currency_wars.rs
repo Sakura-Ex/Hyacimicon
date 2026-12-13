@@ -1,5 +1,6 @@
 mod blade;
 mod damage;
+mod formation;
 #[cfg(feature = "diagnostics")]
 mod reporter_photos;
 mod speed;

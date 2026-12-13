@@ -34,7 +34,7 @@ impl<F: DamageFormula> State<'_, F> {
                         Target::EventTarget => Some(i) == self.event.target,
                         Target::AbilityTarget => Some(i) == self.bound_target,
                         Target::ContextTarget => Some(i) == context,
-                        Target::AllEnemies => u.alive() && u.ally != self.units[actor].ally,
+                        Target::AllEnemies => self.is_primary_enemy(actor, i),
                         _ => false,
                     };
                     selected && u.alive() && u.modifiers.instances.iter().any(|m| m.state.id == *id)

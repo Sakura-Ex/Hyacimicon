@@ -65,6 +65,63 @@ pub(super) fn compile_status(source: &str) -> Result<(String, ModifierDefinition
     ))
 }
 
+fn selection(side: &str, area: &str, options: &[&str]) -> Result<TargetSelection, String> {
+    use TargetArea as A;
+    use TargetOrder as O;
+    let mut q = TargetSelection::new(match side {
+        "friendly" => TargetSide::Friendly,
+        "opposing" => TargetSide::Opposing,
+        _ => return Err("unknown target side".into()),
+    });
+    let index = |s: &str| s.parse::<usize>().map_err(|_| "invalid target index");
+    q.area = match area {
+        "all" => A::All,
+        "front" => A::Row(BattleRow::Front),
+        "back" => A::Row(BattleRow::Back),
+        "support" => A::Support,
+        "beyond" => A::Beyond,
+        "neighbors" => A::Neighbors,
+        "blast" => A::Blast,
+        "splash" => A::Splash,
+        _ => match area.split_once('=') {
+            Some(("front", i)) => A::Slot {
+                row: BattleRow::Front,
+                slot: index(i)?,
+            },
+            Some(("back", i)) => A::Slot {
+                row: BattleRow::Back,
+                slot: index(i)?,
+            },
+            Some(("ally", i)) => A::Ally(index(i)?),
+            Some(("ally_blast", i)) => A::AllyBlast(index(i)?),
+            _ => return Err("unknown target area".into()),
+        },
+    };
+    for &option in options {
+        match option {
+            "exclude_self" if !q.exclude_self => q.exclude_self = true,
+            "repeat" if !q.repeat => q.repeat = true,
+            s if s.starts_with("count=") && q.count.is_none() => {
+                q.count = Some(s[6..].parse().map_err(|_| "invalid target count")?)
+            }
+            s if q.order == O::Formation => {
+                q.order = match s {
+                    "lowest_hp" => O::LowestHp,
+                    "lowest_hp_ratio" => O::LowestHpRatio,
+                    "highest_max_hp" => O::HighestMaxHp,
+                    "highest_attack" => O::HighestAttack,
+                    "fastest" => O::Fastest,
+                    "random" => O::Random,
+                    _ => return Err(format!("invalid target option {option}")),
+                }
+            }
+            _ => return Err(format!("duplicate or invalid target option {option}")),
+        }
+    }
+    q.validate()?;
+    Ok(q)
+}
+
 fn tokens(line: &str) -> Option<Vec<&str>> {
     let body = line
         .split_once('#')
@@ -231,7 +288,7 @@ impl<'a> Parser<'a> {
                     if t.actions.iter().any(|a| a.id == action_id) {
                         return Err(format!("duplicate action {key}"));
                     }
-                    let effects = self.block(&t, None, 0)?;
+                    let effects = self.block(&t, None, 0, false)?;
                     t.actions.push(Action {
                         id: action_id,
                         kind: ActionKind::FollowUp,
@@ -248,7 +305,7 @@ impl<'a> Parser<'a> {
                         "hp_lost" => BattleEvent::HpLost,
                         _ => return Err(format!("unknown event {event}")),
                     };
-                    let effects = self.block(&t, Some(event), 0)?;
+                    let effects = self.block(&t, Some(event), 0, false)?;
                     t.listeners.push((event, effects));
                 }
                 _ => return Err(format!("invalid declaration {}", line.join(" "))),
@@ -265,6 +322,7 @@ impl<'a> Parser<'a> {
         t: &TalentTemplate,
         event: Option<BattleEvent>,
         depth: usize,
+        selected: bool,
     ) -> Result<Vec<Effect>, String> {
         if depth >= 24 {
             return Err("effect nesting exceeds 24 levels".into());
@@ -282,6 +340,32 @@ impl<'a> Parser<'a> {
         while let Some(line) = self.next() {
             let effect = match line.as_slice() {
                 ["end"] if !effects.is_empty() => return Ok(effects),
+                ["targets", side, area, options @ ..] => Effect::WithTargets {
+                    selection: selection(side, area, options)?,
+                    effects: self.block(t, event, depth + 1, true)?,
+                },
+                ["shield_selected", amount, turns] if selected => {
+                    let flat = self.value(amount)?;
+                    let duration_turns = turns.parse().map_err(|_| "invalid shield duration")?;
+                    if flat <= 0.0 || duration_turns == 0 {
+                        return Err("shield requires positive amount and duration".into());
+                    }
+                    Effect::Shield {
+                        scale: Scale::MaxHp,
+                        ratio: 0.0,
+                        flat,
+                        max_total: flat,
+                        duration_turns,
+                        target: Target::ContextTarget,
+                    }
+                }
+                ["stack_selected", id] if selected && t.modifiers.contains_key(*id) => {
+                    Effect::AddModifier {
+                        id: (*id).into(),
+                        target: Target::ContextTarget,
+                        stacks: constant(1.0),
+                    }
+                }
                 ["if", ..] => {
                     let condition = match line.as_slice() {
                         ["if", "hp_below", threshold] if hp_event => Condition::EventHpBelow {
@@ -303,11 +387,11 @@ impl<'a> Parser<'a> {
                     };
                     Effect::Conditional {
                         condition,
-                        then_effects: self.block(t, event, depth + 1)?,
+                        then_effects: self.block(t, event, depth + 1, selected)?,
                         else_effects: vec![],
                     }
                 }
-                ["once_per_action", key] => once(key, self.block(t, event, depth + 1)?)?,
+                ["once_per_action", key] => once(key, self.block(t, event, depth + 1, selected)?)?,
                 ["reserve", key] => once(key, vec![])?,
                 ["restore", value] if hp_event => Effect::RestoreEventHp {
                     fraction: self.fraction(value)?,
@@ -372,7 +456,9 @@ impl<'a> Parser<'a> {
                         target: Target::SelfUnit,
                     }
                 }
-                ["hit_all", element, "max_hp", ratio] if event.is_none() => {
+                ["hit_all" | "hit_selected", element, "max_hp", ratio]
+                    if event.is_none() && (line[0] == "hit_all" || selected) =>
+                {
                     let element = match *element {
                         "wind" => Element::Wind,
                         "fire" => Element::Fire,
@@ -394,7 +480,11 @@ impl<'a> Parser<'a> {
                         element: DamageElement::Fixed { element },
                         attack_type: AttackType::Pursued,
                         can_crit: true,
-                        target: Target::AllEnemies,
+                        target: if line[0] == "hit_all" {
+                            Target::AllEnemies
+                        } else {
+                            Target::ContextTarget
+                        },
                     }
                 }
                 ["attack_finish"] if event.is_none() => Effect::AttackFinish,

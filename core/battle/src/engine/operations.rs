@@ -1,4 +1,5 @@
 //! 合法操作、策略选择与动作入口的资源结算。
+mod formation;
 mod targets;
 
 use super::*;

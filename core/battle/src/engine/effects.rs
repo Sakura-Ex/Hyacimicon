@@ -326,6 +326,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
             }
+            Effect::WithTargets {
+                selection,
+                ref effects,
+            } => {
+                for target in self.select_group(actor, action, selection)? {
+                    if self.units[target].alive() {
+                        self.apply_to_context_target(actor, action, target, effects)?;
+                    }
+                }
+            }
             Effect::WithEnemyTargets {
                 selection,
                 ref effects,

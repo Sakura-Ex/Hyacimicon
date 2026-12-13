@@ -24,6 +24,21 @@ pub struct BattleStart {
 impl BattleStart {
     /// 按 allies 顺序传入场格下标。重用场景时覆盖上次的倍率与开场效果。
     pub fn apply_to(&self, mechanics: &mut battle_core::model::Mechanics, fields: &[usize]) {
+        use battle_core::model::{BattlePosition, BattleRow};
+        mechanics.ally_positions.clear();
+        for (index, &field) in fields.iter().enumerate() {
+            let (row, slot) = if field < crate::board::FRONT_SLOTS {
+                (BattleRow::Front, field)
+            } else {
+                (BattleRow::Back, field - crate::board::FRONT_SLOTS)
+            };
+            mechanics
+                .ally_positions
+                .push(BattlePosition::Line { row, slot });
+            if let Some(panel) = mechanics.currency_wars.get_mut(index) {
+                panel.row = row;
+            }
+        }
         self.front_damage
             .apply_to(mechanics, fields.iter().copied());
         mechanics.opening_enemy_hp_loss_percent = self.opening_enemy_loss;

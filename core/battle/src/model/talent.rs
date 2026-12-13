@@ -80,10 +80,7 @@ impl TalentTemplate {
         let owner = unit.id.as_str();
         let m = &scene.mechanics;
         let prefix = format!("cw/{}/{owner}/", self.name);
-        let row = m
-            .currency_wars
-            .get(index)
-            .map_or(BattleRow::Front, |p| p.row);
+        let row = m.ally_row(index);
         if self.row.is_some_and(|required| required != row)
             || (self.support.is_some() && m.support_costs.contains_key(owner))
             || self.modifiers.keys().any(|key| {
@@ -152,7 +149,9 @@ fn bind_modifiers(effects: &mut [Effect], prefix: &str) {
         match effect {
             Effect::AddModifier { id, .. } => id.insert_str(0, prefix),
             Effect::Conditional { then_effects, .. } => bind_modifiers(then_effects, prefix),
-            Effect::Limited { effects, .. } => bind_modifiers(effects, prefix),
+            Effect::WithTargets { effects, .. } | Effect::Limited { effects, .. } => {
+                bind_modifiers(effects, prefix)
+            }
             _ => {}
         }
     }

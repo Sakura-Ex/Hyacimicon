@@ -36,6 +36,29 @@ fn run(mut scene: Scenario, source: &str, owner: &str) -> Result<(), String> {
 
 组装时调用一次 `let drain = scene.register_life_drain()?;`，把返回的效果放进敌方「玄气噬身」命中后的动作效果列表。选择器 `AllEnemies` 以施法者为参照。多个动作可克隆返回值。调用方也能用 `scene.register_status(source, target)?` 指定文本和目标。显式移除时用 `RemoveModifier` 指定 `cw/status/life_drain`，解除上限限制后保留当前血量。详见[组合测试与假设](design.md#噬命与连续追击)。
 
+### 目标块
+
+下例在本人自然回合开始时给前台发盾，并给除本人外攻击力最高的一名前台队员叠加增伤。数值为合成测试输入。
+
+```text
+talent 1 cover front 4.7
+buff bonus damage_bonus 0.2
+on turn_start
+    targets friendly front
+        shield_selected 120 2
+    end
+    targets friendly front exclude_self highest_attack count=1
+        stack_selected bonus
+    end
+end
+```
+
+- `friendly` 和 `opposing` 相对于执行者。范围可选 `all`、`front`、`back`、`front=0` 或 `back=0`。格号从 0 开始。
+- 友方支持 `neighbors`（自身左右）、`support`（后援）、`beyond`（明确作用于界外）、`ally=0` 和 `ally_blast=0`（按己方队员下标指定单体和扩散中心）。可加 `exclude_self`。
+- 敌方 `blast` 选择主目标和相邻目标，`splash` 仅选两侧。主目标在动作开始时绑定。
+- 可选一种顺序 `lowest_hp`、`lowest_hp_ratio`、`highest_max_hp`、`highest_attack`、`fastest` 或 `random`。默认全选，`count=2` 最多选两名。随机且指定次数时加 `repeat` 表示放回抽取。
+- `shield_selected 120 2` 发放固定基础量 120、叠加上限 120、持续 2 回合的盾。`stack_selected` 使用已声明的状态。追击内可用 `hit_selected wind max_hp 1.3` 对选中对象造成伤害。
+
 ## 格式 1
 
 UTF-8 输入，每行一条指令，空白分词，`#` 后为注释。缩进仅方便阅读，块用单独一行 `end` 结束，最多嵌套 24 层。名称由英文字母、数字和下划线组成。先声明再引用。数值为有限小数或已声明的 `$参数名`，百分比用小数表示。

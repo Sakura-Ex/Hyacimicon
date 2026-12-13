@@ -19,6 +19,7 @@ pub(in crate::engine) enum RecordedResult {
     Critical { target: String, critical: bool },
     LuckyHit { target: String, lucky: bool },
     UniformEnemy { target: String },
+    Formation { target: String },
     TauntEnemy { target: String },
     HitRetarget { target: String },
     ReporterMark { target: String },
@@ -32,6 +33,7 @@ impl RecordedResult {
             Self::Critical { .. } => "critical",
             Self::LuckyHit { .. } => "lucky_hit",
             Self::UniformEnemy { .. } => "uniform_enemy",
+            Self::Formation { .. } => "formation",
             Self::TauntEnemy { .. } => "taunt_enemy",
             Self::HitRetarget { .. } => "hit_retarget",
             Self::ReporterMark { .. } => "reporter_mark",
@@ -45,6 +47,7 @@ impl RecordedResult {
             Self::Critical { target, .. }
             | Self::LuckyHit { target, .. }
             | Self::UniformEnemy { target }
+            | Self::Formation { target }
             | Self::TauntEnemy { target }
             | Self::HitRetarget { target }
             | Self::ReporterMark { target }

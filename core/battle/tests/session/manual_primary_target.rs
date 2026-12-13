@@ -47,6 +47,39 @@ fn finish_without_inserts(mut session: BattleSession<'_>) -> BattleResult {
     session.into_result().unwrap()
 }
 
+#[test]
+fn blast_binds_selected_enemy_and_preserves_slots_after_queue_replacement() {
+    let mut hero = unit("hero", 100.0);
+    hero.actions = vec![action(
+        "blast",
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Blast,
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![damage(100.0, Target::ContextTarget)],
+        }],
+    )];
+    let mut s = two_enemies(hero);
+    s.waves[0].extend([unit("edge", 1.0), unit("reserve", 1.0)]);
+    s.mechanics.queue_capacity = Some(3);
+    s.max_actions = 2;
+    let mut battle = BattleSession::with_trace(&s, 42, true).unwrap();
+    for target in ["low", "reserve"] {
+        let turn = next_turn(&mut battle);
+        let op = turn.legal[0].clone();
+        assert!(battle
+            .legal_primary_targets(turn.id, &op)
+            .unwrap()
+            .contains(&target));
+        battle.submit_targeted(turn.id, op, target).unwrap();
+    }
+    let result = finish_without_inserts(battle);
+    assert_eq!(state(&result, "high").hp, 800.0);
+    assert_eq!(state(&result, "edge").hp, 1000.0);
+    assert_eq!(state(&result, "reserve").hp, 900.0);
+}
+
 fn two_enemies(hero: Unit) -> Scenario {
     let mut low = unit("low", 1.0);
     low.initial_hp = 50.0;

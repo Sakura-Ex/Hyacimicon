@@ -532,6 +532,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")] trace: bool,
     ) -> Result<Self, String> {
         let s = input;
+        s.mechanics.validate_positions(s.allies.len())?;
         for (id, speed) in &s.mechanics.base_speed {
             if !speed.is_finite() || *speed <= 0.0 {
                 return Err(format!("base_speed for {id:?} must be positive and finite"));

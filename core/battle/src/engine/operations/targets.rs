@@ -5,7 +5,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// Only living regular opponents may be selected as primary enemies.
     pub(in crate::engine) fn is_primary_enemy(&self, actor: usize, index: usize) -> bool {
         let unit = &self.units[index];
-        unit.alive() && unit.ally != self.units[actor].ally
+        self.selectable(actor, index) && unit.ally != self.units[actor].ally
     }
 
     /// Return selectable runtime instances for an already validated operation.
@@ -76,7 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
             .units
             .iter()
             .enumerate()
-            .filter(|(_, u)| u.alive() && (u.ally == side) == allies)
+            .filter(|(i, u)| self.selectable(actor, *i) && (u.ally == side) == allies)
             .map(|(i, _)| i)
             .collect();
         if candidates.is_empty() {
@@ -124,7 +124,15 @@ impl<F: DamageFormula> State<'_, F> {
 fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
     depth < 64
         && effects.iter().any(|effect| match effect {
-            Effect::Damage {
+            Effect::WithTargets {
+                selection:
+                    TargetSelection {
+                        area: TargetArea::Blast | TargetArea::Splash,
+                        ..
+                    },
+                ..
+            }
+            | Effect::Damage {
                 hits: 1..,
                 target: Target::AbilityTarget,
                 ..

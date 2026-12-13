@@ -1,0 +1,245 @@
+//! 角色队列顺序故意与行内格号不同。
+use crate::common::*;
+use battle_core::{engine::simulate, model::*};
+use BattlePosition::*;
+use BattleRow::*;
+use TargetArea as A;
+use TargetSide::*;
+
+fn group(side: TargetSide, area: A, effect: Effect) -> Effect {
+    Effect::WithTargets {
+        selection: TargetSelection {
+            area,
+            ..TargetSelection::new(side)
+        },
+        effects: vec![effect],
+    }
+}
+fn pay() -> Effect {
+    Effect::ConsumeHp {
+        cost: HpCost::Max { ratio: 0.01 },
+        minimum_hp: 0.0,
+        target: Target::ContextTarget,
+    }
+}
+fn party(effects: Vec<Effect>) -> Scenario {
+    let mut s = scenario(
+        ["owner", "rear", "left", "gap", "dragon", "outside"]
+            .map(|id| unit(id, 10.0))
+            .to_vec(),
+        vec![vec![unit("enemy", 1.0)]],
+    );
+    s.mechanics.ally_positions = vec![
+        Line {
+            row: Front,
+            slot: 1,
+        },
+        Line { row: Back, slot: 1 },
+        Line {
+            row: Front,
+            slot: 0,
+        },
+        Line {
+            row: Front,
+            slot: 3,
+        },
+        Support,
+        Beyond,
+    ];
+    s.max_actions = 1;
+    s.allies[0].stats.speed = 100.0;
+    s.allies[0].actions = vec![action("test", effects)];
+    s
+}
+
+#[test]
+fn friendly_targets_respect_gaps_rows_support_and_beyond() {
+    for (area, expected) in [
+        (A::Neighbors, vec!["left"]),
+        (A::AllyBlast(0), vec!["owner", "left"]),
+        (A::AllyBlast(4), vec!["dragon"]),
+        (A::Ally(4), vec!["dragon"]),
+        (A::Ally(5), vec![]),
+        (A::Support, vec!["dragon"]),
+        (A::Beyond, vec!["outside"]),
+        (A::Row(Back), vec!["rear"]),
+        (
+            A::Slot {
+                row: Front,
+                slot: 3,
+            },
+            vec!["gap"],
+        ),
+        (A::All, vec!["owner", "rear", "left", "gap", "dragon"]),
+    ] {
+        let s = party(vec![group(Friendly, area, pay())]);
+        let r = simulate(&s, 5).unwrap();
+        for u in &s.allies {
+            close(
+                state(&r, &u.id).hp,
+                if expected.contains(&u.id.as_str()) {
+                    990.0
+                } else {
+                    1000.0
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_enemy_selection_and_blast_cannot_reach_support_or_beyond() {
+    let mut s = party(vec![]);
+    s.allies[0].initial_hp = 800.0;
+    for i in [4, 5] {
+        s.allies[i].initial_hp = 100.0;
+    }
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 200.0;
+    foe.actions = vec![action(
+        "sweep",
+        vec![
+            damage(10.0, Target::AllEnemies),
+            damage(20.0, Target::EnemyLowestHp),
+            group(Opposing, A::Blast, damage(30.0, Target::ContextTarget)),
+            group(Opposing, A::Splash, damage(40.0, Target::ContextTarget)),
+        ],
+    )];
+    let r = simulate(&s, 5).unwrap();
+    for (id, hp) in [
+        ("owner", 740.0),
+        ("left", 920.0),
+        ("gap", 990.0),
+        ("rear", 990.0),
+        ("dragon", 100.0),
+        ("outside", 100.0),
+    ] {
+        close(state(&r, id).hp, hp);
+    }
+}
+
+#[test]
+fn talent_shields_front_only_and_breaks_attack_ties_by_slot() {
+    let mut s = party(vec![pay_self()]);
+    let source = "talent 1 cover front 4.7
+        buff bonus damage_bonus 0.2
+        on turn_start
+            targets friendly front
+                shield_selected 120 2
+            end
+            targets friendly front exclude_self highest_attack count=1
+                stack_selected bonus
+            end
+        end";
+    TalentTemplate::compile(source, 1)
+        .unwrap()
+        .install(&mut s, "owner")
+        .unwrap();
+    for (gap_attack, chosen) in [(10.0, "left"), (20.0, "gap")] {
+        s.allies[3].stats.attack = gap_attack;
+        let r = simulate(&s, 6).unwrap();
+        for (u, p) in s.allies.iter().zip(&s.mechanics.ally_positions) {
+            let b = state(&r, &u.id);
+            close(
+                b.shield,
+                if matches!(p, Line { row: Front, .. }) {
+                    120.0
+                } else {
+                    0.0
+                },
+            );
+            assert_eq!(!b.modifiers.is_empty(), u.id == chosen);
+        }
+    }
+}
+fn pay_self() -> Effect {
+    Effect::ConsumeHp {
+        cost: HpCost::Max { ratio: 0.01 },
+        minimum_hp: 0.0,
+        target: Target::SelfUnit,
+    }
+}
+
+#[test]
+fn orders_use_current_values_and_skip_defeated_units() {
+    for (order, expected) in [
+        (TargetOrder::Fastest, "owner"),
+        (TargetOrder::HighestMaxHp, "left"),
+        (TargetOrder::LowestHp, "rear"),
+        (TargetOrder::LowestHpRatio, "left"),
+    ] {
+        let mut s = party(vec![
+            group(
+                Friendly,
+                A::Ally(3),
+                Effect::ConsumeHp {
+                    cost: HpCost::Max { ratio: 1.0 },
+                    minimum_hp: 0.0,
+                    target: Target::ContextTarget,
+                },
+            ),
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    order,
+                    count: Some(1),
+                    ..TargetSelection::new(Friendly)
+                },
+                effects: vec![pay()],
+            },
+        ]);
+        s.allies[1].initial_hp = 500.0;
+        s.allies[2].stats.max_hp = 2000.0;
+        s.allies[2].initial_hp = 600.0;
+        s.allies[3].stats.max_hp = 3000.0;
+        let r = simulate(&s, 5).unwrap();
+        assert!(!state(&r, "gap").alive);
+        let b = state(&r, expected);
+        close(b.accumulated_hp_loss, b.max_hp * 0.01);
+    }
+}
+
+#[test]
+fn random_selection_freezes_distinct_targets_or_draws_with_replacement() {
+    for repeat in [true, false] {
+        let s = party(vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: A::Row(Front),
+                order: TargetOrder::Random,
+                exclude_self: true,
+                count: Some(5),
+                repeat,
+                ..TargetSelection::new(Friendly)
+            },
+            effects: vec![pay()],
+        }]);
+        let run = || {
+            let r = simulate(&s, 42).unwrap();
+            ["left", "gap"].map(|id| state(&r, id).accumulated_hp_loss)
+        };
+        let a = run();
+        assert_eq!(a, run());
+        close(a.iter().sum(), if repeat { 50.0 } else { 20.0 });
+    }
+}
+
+#[test]
+fn invalid_positions_and_selection_commands_fail_early() {
+    let mut s = party(vec![pay_self()]);
+    s.mechanics.ally_positions[1] = s.mechanics.ally_positions[0];
+    assert!(simulate(&s, 0).is_err());
+    s.mechanics.ally_positions.pop();
+    assert!(simulate(&s, 0).is_err());
+    for opt in [
+        "opposing support",
+        "friendly blast",
+        "friendly all count=0",
+        "friendly all random repeat",
+        "friendly front fastest random",
+        "friendly all repeat count=1",
+    ] {
+        let src = format!(
+            "talent 1 bad front 4.7\non turn_start\ntargets {opt}\nshield_selected 30 1\nend\nend"
+        );
+        assert!(TalentTemplate::compile(&src, 1).is_err(), "{opt}");
+    }
+}

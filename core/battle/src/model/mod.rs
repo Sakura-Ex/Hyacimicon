@@ -3,6 +3,8 @@ mod action;
 mod currency_wars;
 pub use currency_wars::*;
 mod events;
+mod formation;
+pub use formation::*;
 mod result;
 mod scenario;
 mod talent;

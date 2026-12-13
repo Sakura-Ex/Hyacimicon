@@ -249,6 +249,42 @@ fn variable_critical_outcomes_require_unique_living_instance_ids() {
 }
 
 #[test]
+fn formation_draw_replays_only_from_the_filtered_pool() {
+    let mut battle = input(vec![Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Row(BattleRow::Front),
+            order: TargetOrder::Random,
+            count: Some(1),
+            ..TargetSelection::new(TargetSide::Friendly)
+        },
+        effects: vec![Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 0.1 },
+            minimum_hp: 0.0,
+            target: Target::ContextTarget,
+        }],
+    }]);
+    battle
+        .allies
+        .extend([unit("friend", 1.0), unit("support", 1.0)]);
+    battle.mechanics.ally_positions = vec![
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        },
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 1,
+        },
+        BattlePosition::Support,
+    ];
+    let script = |id| normal_script(None, vec![target("formation", id)]);
+    run(&battle, script("friend"), 42).unwrap();
+    assert!(run(&battle, script("support"), 42)
+        .unwrap_err()
+        .contains("outside the current pool"));
+}
+
+#[test]
 fn variable_target_draws_require_a_unique_living_actor_id() {
     let mut battle = input(vec![strike(100.0, Target::EnemyRandomUniform, false)]);
     battle.allies.push(unit("hero", 1.0));

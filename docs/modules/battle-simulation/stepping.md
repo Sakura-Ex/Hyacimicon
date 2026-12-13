@@ -57,8 +57,7 @@ flowchart TD
 `legal` 中的 `Operation` 由单位索引和动作索引组成。
 
 Use `legal_primary_targets(decision_id, &operation)` to list selectable enemy
-unit IDs for a legal action with an unconditional damage effect bound to
-`AbilityTarget`.
+unit IDs for an action with a direct `AbilityTarget` hit or a `WithTargets` block using `Blast` or `Splash`.
 Use `submit_targeted(decision_id, operation, target_id)` to submit the choice
 in a normal, extra or insert decision. Target selection applies to bound effects.
 All other selectors follow their configured behavior, including random or
