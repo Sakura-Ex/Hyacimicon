@@ -1,4 +1,5 @@
 //! 货币战争 S2 角色面板。强度用点数，修正、增幅与概率用小数。
+mod blade;
 mod speed_equipment;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
