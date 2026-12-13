@@ -206,7 +206,7 @@ pub struct EnvironmentInputs {
     pub disabled_affix: Option<u32>,
 }
 
-// 4.7 GridFightAffixConfig.ID。不同 ID 可以共用规则参数，也可以没有参数。
+// 4.7 GridFightAffixConfig.ID。不同词缀的 RuleParamList 可能相同或为空，按 ID 识别。
 fn check_enemy_affix(id: u32) -> Result<(), EnvironmentError> {
     match id {
         1001..=1009

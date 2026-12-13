@@ -41,7 +41,7 @@
 
 ## 敌人词缀与敌后破坏
 
-对局服务将开局已显示的负面词条按原顺序传给 `EnvironmentInputs.enemy_affixes`。各环境共用这个可选清单，编号使用 [4.7 词缀表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightAffixConfig.json)的 `ID`。未知或重复编号会在发牌前被拒绝，修正后可重试。1001 和 1006 等词缀共用同一个规则参数，4013 等词缀的参数列表为空，均需按各自 ID 区分。
+对局服务将开局已显示的负面词条按原顺序传给 `EnvironmentInputs.enemy_affixes`。各环境共用这个可选清单，编号使用 [4.7 词缀表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightAffixConfig.json)的 `ID`。未知或重复编号会在发牌前被拒绝，修正后可重试。不同词缀不能按规则参数去重。1001 和 1006 的 `RuleParamList` 相同。[4013](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightAffixConfig.json#L679-L698) 的 `RuleParamList` 为空，`EffectParamList` 仍有两个值 7 和 1。
 
 直选或经 113 转入 [146「敌后破坏」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2273-L2291)时，按[失效一项的文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49805)另传 `disabled_affix`，给出本局已揭晓的失效 ID。缺清单、缺结果、目标不在清单内均保留待选。其他环境忽略这个失效字段。
 
