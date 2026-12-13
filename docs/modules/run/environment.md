@@ -33,11 +33,13 @@
 
 ## 佩佩与星徽回放
 
-[115「三星佩佩」和 116「粗星佩佩」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L318-L359)分别对应[后台 NPC 4 和 7](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNpcConfig.json#L41-L92)。通过 `EnvironmentInputs.peppy` 传入已揭晓的三枚星徽装备编号，逐槽核对 S2 目录及 `StarEmblem` 类别。用 `RunState::peppy()` 查看各槽当前穿戴或已转移的记录。NPC 独立于玩家阵容，试算不占普通格或人口，也不计星徽羁绊和战斗加成。
+[115「三星佩佩」和 116「粗星佩佩」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L318-L359)分别对应[后台 NPC 4 和 7](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNpcConfig.json#L41-L92)。通过 `EnvironmentInputs.peppy` 传入已揭晓的三枚星徽装备编号，逐槽核对 S2 目录及 `StarEmblem` 类别。用 `RunState::peppy()` 查看各槽当前穿戴或已转移的记录。缺少记录时返回 `MissingPeppyReplay`。星徽编号不在赛季表中时返回 `InvalidPeppyEmblem`，装备目录缺项或类别不符时返回 `MissingEquipment`，转移时点不合法时返回 `InvalidPeppyTransfer`。
 
-[116 的星徽有时落入物品栏](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49775)。用 `transfer_on_entry` 按原槽位预置转移到部品栏的正式入场序号，1 至 20 对应 1-1 至 3-7，`None` 表示保留。115 要求三项均为 `None`。例如 `[Some(3), None, Some(3)]` 在确认投资并进入 1-3 时，依次移走第一个和第三个槽位的星徽，各签发一件可穿戴的装备。补给待选、锁店跳过发牌和重开战斗都不额外计次。只给策略提供当前局面，转移后可用实例编号在 `equipment()` 查找装备。
+NPC 独立于玩家阵容，试算不占普通格或人口，也不计星徽羁绊和战斗加成。
 
-试算允许重复编号和同次多槽转移，保留移空后的 NPC 记录。真实抽取范围、去重、普通格和人口占用、羁绊计数、掉落概率与时点、是否保留原件及空槽后的去留均待实测。
+[116 的星徽有时落入物品栏](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49775)。用 `transfer_on_entry` 按原槽位预置转移到部品栏的正式入场序号，1 至 20 对应 1-1 至 3-7，`None` 表示保留。115 要求三项均为 `None`。例如 `[Some(3), None, Some(3)]` 在确认投资并进入 1-3 时，依次移走第一个和第三个槽位的星徽，各在部品栏生成一个独立的装备实例。补给待选、锁店跳过发牌和重开战斗都不额外计次。只给策略提供当前局面，转移后可用实例编号在 `equipment()` 查找装备。
+
+转入部品栏后沿用通用装备穿戴流程。当前未检查星徽的专属穿戴限制，例如[星徽 355201102](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightEquipment.json#L9074-L9111) 的 `DressRuleUniqueAndExclusiveTrait`。试算允许重复编号和同次多槽转移，保留移空后的 NPC 记录。真实抽取范围、去重、普通格和人口占用、羁绊计数、掉落概率与时点、是否保留原件及空槽后的去留均待实测。
 
 ## 敌人词缀与敌后破坏
 
@@ -71,7 +73,7 @@
 
 121「人才下沉」的[说明](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49782)确认商店可能出现二星角色。[效果参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L453-L478)中的 0.08 和 0.01 如何参与抽取仍待核实。当前只回放外层指定的二星机会。
 
-1. 在 `EnvironmentInputs.two_star_trials` 传入 `Some(TwoStarTrials::new([TwoStarTrial { deal: 1, slot: 0 }]))`，表示开局首格有一次二星机会。实际发牌从 1 计，货位从 0 计。多条记录按发牌号、货位严格递增。未列出的货位按一星发牌，显式空表表示全程一星。缺少输入、零号发牌、越界、重复或乱序时，保留开局待选。
+1. 在 `EnvironmentInputs.two_star_trials` 传入 `Some(TwoStarTrials::new([TwoStarTrial { deal: 1, slot: 0 }]))`，表示开局首格有一次二星机会。实际发牌从 1 计，货位从 0 计。多条记录按发牌号、货位严格递增。未列出的货位按一星发牌，显式空表表示全程一星。缺少输入时返回 `MissingTwoStarTrials`。发牌号为零、货位越界、重复或乱序时返回 `InvalidTwoStarTrial`。两种情况均保留开局待选。
 2. 试算先预留一份，再于下一格抽牌前补扣同名两份。若余量不足或星级上限为一星，本格保留一星。空格不顺延机会。锁店跳过的自动刷新和付款失败不计次。用 `two_star_deals()` 读取已发牌次数。
 3. 用 `shop_offer(i)` 读取本格角色与星级，`shop_offer_price(i)` 读取单格价格，原 `offers()` 只列角色编号。[通用价格表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightShopPrice.json#L2-L56)中一至五费的二星买价依次为 3、6、9、12、15，售价为 3、5、8、11、14。试算按同名同星升星，满席需补购时先核对两格总价。刷新或清空未买的二星货位退回三份，`set_offer` 写回同一角色保留原星级，换人按一星预留。
 
