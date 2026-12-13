@@ -67,6 +67,16 @@
 
 本次[试算](../../../core/run/tests/environment/rotation.rs)沿用[基础概率表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightRarityWeight.json#L2-L73)。目标翻倍封顶 100%，其余档按原权重分配余量，累计到每档向下取整再作差。五级二费的示例从 45/33/20/2/0 变为 22/66/10/2/0。目标原权重为零时表不变，所有有权重的费用档均无可抽库存时发空格。程序不代抽目标。实际选档范围、概率、取整、封顶和缺货处理仍待实测。
 
+## 人才下沉的二星货架
+
+121「人才下沉」的[说明](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49782)确认商店可能出现二星角色。[效果参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L453-L478)中的 0.08 和 0.01 如何参与抽取仍待核实。当前只回放外层指定的二星机会。
+
+1. 在 `EnvironmentInputs.two_star_trials` 传入 `Some(TwoStarTrials::new([TwoStarTrial { deal: 1, slot: 0 }]))`，表示开局首格有一次二星机会。实际发牌从 1 计，货位从 0 计。多条记录按发牌号、货位严格递增。未列出的货位按一星发牌，显式空表表示全程一星。缺少输入、零号发牌、越界、重复或乱序时，保留开局待选。
+2. 试算先预留一份，再于下一格抽牌前补扣同名两份。若余量不足或星级上限为一星，本格保留一星。空格不顺延机会。锁店跳过的自动刷新和付款失败不计次。用 `two_star_deals()` 读取已发牌次数。
+3. 用 `shop_offer(i)` 读取本格角色与星级，`shop_offer_price(i)` 读取单格价格，原 `offers()` 只列角色编号。[通用价格表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightShopPrice.json#L2-L56)中一至五费的二星买价依次为 3、6、9、12、15，售价为 3、5、8、11、14。试算按同名同星升星，满席需补购时先核对两格总价。刷新或清空未买的二星货位退回三份，`set_offer` 写回同一角色保留原星级，换人按一星预留。
+
+回放输入只交给模拟器。决策模型只接收当前可见货架，不能取得预置记录或可自行推进的完整局面副本。诊断输出不展开未来记录。[货架测试](../../../core/run/tests/environment/two_star.rs)覆盖锁店、接管、失败重试、库存不足、升星与退库。实际预留时点、缺货处理和满席补购规则仍待实测。
+
 ## 刷新与计次
 
 用 `shop_refresh_price()` 查询普通手刷价格，`refreshes_until_reward()` 查询 106 或 120 距离领奖的次数。手刷调用 `buy_shop_refresh`，另有优惠时把优惠价传给 `buy_shop_refresh_at`。自动发牌和只换货架的 `refresh_shop` 不计次。

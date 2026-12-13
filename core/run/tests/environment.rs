@@ -661,6 +661,9 @@ mod refresh;
 #[path = "environment/rotation.rs"]
 mod rotation;
 
+#[path = "environment/two_star.rs"]
+mod two_star;
+
 #[path = "environment/promotions.rs"]
 mod promotions;
 

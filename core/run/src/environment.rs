@@ -27,6 +27,9 @@ pub use peppy::{Peppy, PeppyEmblem, PeppyReplay};
 mod refresh;
 pub use refresh::CountedRefreshes;
 
+mod two_star;
+pub use two_star::{TwoStarTrial, TwoStarTrials};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnvironmentId {
     pub season: u32,
@@ -88,6 +91,8 @@ pub enum EnvironmentError {
     MissingRefreshPolicy,
     MissingRefreshScope,
     MissingRotationCosts,
+    MissingTwoStarTrials,
+    InvalidTwoStarTrial(TwoStarTrial),
     InvalidRotationCost {
         entry: usize,
         cost: u8,
@@ -175,6 +180,8 @@ pub struct EnvironmentInputs {
     pub counted_refreshes: Option<CountedRefreshes>,
     /// 114 按正式入场顺序给出本局 20 次选中的费用档，每项为 1 至 5。
     pub rotation_trial_costs: Option<[u8; 20]>,
+    /// 121 按实际发牌号和货位给出二星机会。显式空表表示全部按一星发牌。
+    pub two_star_trials: Option<TwoStarTrials>,
     /// 115、116 已揭晓的三枚星徽和按槽位预置的转移记录。
     pub peppy: Option<PeppyReplay>,
     pub unused_refreshes: Option<UnusedRefreshes>,
@@ -433,6 +440,7 @@ enum Effect {
     Peppy(Box<peppy::Companion>),
     Route(EnvironmentRoute),
     Rotation(Rotation),
+    TwoStar(Box<two_star::TwoStarShelf>),
     DisableAffix(DisabledAffix),
     SecondHand {
         left: u8,
@@ -566,6 +574,16 @@ impl ActiveEnvironment {
             }
             (2, 119) => Effect::Route(EnvironmentRoute::Trotters(TrotterTheme::Super)),
             (2, 120) => Effect::LongTerm { left: 30 },
+            (2, 121) => {
+                let trials = inputs
+                    .two_star_trials
+                    .as_ref()
+                    .ok_or(EnvironmentError::MissingTwoStarTrials)?;
+                Effect::TwoStar(Box::new(two_star::TwoStarShelf::new(
+                    trials,
+                    opening.layout.offers,
+                )?))
+            }
             (2, 122) => Effect::Route(EnvironmentRoute::ExtraInvestment("2-6")),
             (2, 123) => Effect::Route(EnvironmentRoute::Quality(QualityRule::PrismaticAt("1-3"))),
             (2, 124) => Effect::Route(EnvironmentRoute::Quality(QualityRule::PrismaticAt("3-2"))),
@@ -786,6 +804,7 @@ impl RunState {
             | Effect::Peppy(_)
             | Effect::Rotation(_)
             | Effect::DisableAffix(_)
+            | Effect::TwoStar(_)
             | Effect::Experience { .. }
             | Effect::SecondHand { .. }
             | Effect::LongTerm { .. } => {}

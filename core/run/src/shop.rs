@@ -81,42 +81,54 @@ impl Shop {
 }
 
 impl RunState {
-    /// 购买指定货位的一星角色。按角色定义的基础费用成交。
+    /// 当前货位的角色和实际星级。空格或越界返回 None。
+    pub fn shop_offer(&self, index: usize) -> Option<Unit> {
+        let character = self.offers().get(index).copied().flatten()?;
+        let two_star = self
+            .two_star_shelf()
+            .is_some_and(|shelf| shelf.slots[index]);
+        Some(Unit {
+            character,
+            stars: if two_star { 2 } else { 1 },
+        })
+    }
+
+    /// 单个货位的价格。满席时若需补购另一格，须同时支付两格。
+    pub fn shop_offer_price(&self, index: usize) -> Option<u32> {
+        self.shop_offer(index).map(|offer| self.offer_price(offer))
+    }
+
+    fn offer_price(&self, offer: Unit) -> u32 {
+        u32::from(self.catalog.get(offer.character).base_cost) * offer.copies()
+    }
+
+    /// 按货位星级购买，只有同名同星的材料才能一起升星。
     /// field 按前台从左到右、后台从左到右排列。
     pub fn buy_shop_offer(&mut self, index: usize) -> Result<UnitId, PurchaseError> {
-        let character = self
-            .shop
-            .offers
-            .get(index)
-            .copied()
-            .flatten()
-            .ok_or(PurchaseError::EmptyOffer)?;
-        let definition = self.catalog.get(character);
-        let price = u32::from(definition.base_cost);
-        let max_stars = definition.max_stars;
+        let offer = self.shop_offer(index).ok_or(PurchaseError::EmptyOffer)?;
+        let Unit { character, stars } = offer;
+        let price = self.offer_price(offer);
+        let max_stars = self.catalog.get(character).max_stars;
         let mut balance = self
             .coins
             .checked_sub(price)
             .ok_or(PurchaseError::InsufficientCoins)?;
         let empty = self.bench().iter().position(Option::is_none);
-        let (first, second) = if max_stars == 1 {
+        let (first, second) = if max_stars <= stars {
             (None, None)
         } else {
-            let mut copies = self.positioned_copies(character, 1);
+            let mut copies = self.positioned_copies(character, stars);
             (copies.next(), copies.next())
         };
         if let Some(slot) = empty {
-            let bought = self.insert_reserved_unit(Unit {
-                character,
-                stars: 1,
-            });
+            let bought = self.insert_reserved_unit(offer);
             self.write_position(Position::Bench(slot), Some(bought));
             self.coins = balance;
-            self.shop.offers[index] = None;
+            self.write_offer(index, None);
             let (Some(first), Some(second)) = (first, second) else {
                 return Ok(bought);
             };
-            // 新买的一星进入备战席后，三个位置共同决定保留实例。
+            // 新买的角色进入备战席后，三个位置共同决定保留实例。
             let promoted = self.merge_three([first, second, (Position::Bench(slot), bought)]);
             return Ok(self.finish_promotion(promoted, character));
         }
@@ -127,24 +139,21 @@ impl RunState {
         if let Some((position, consumed)) = second {
             self.consume_promotion_material(keep, position, consumed);
         } else {
-            let other = self
-                .offers()
-                .iter()
-                .enumerate()
-                .find(|(i, offer)| *i != index && **offer == Some(character))
-                .map(|(i, _)| i)
+            let other = (0..self.offers().len())
+                .find(|&i| i != index && self.shop_offer(i) == Some(offer))
                 .ok_or(PurchaseError::BenchFull)?;
             balance = balance
                 .checked_sub(price)
                 .ok_or(PurchaseError::InsufficientCoins)?;
-            self.shop.offers[other] = None;
+            self.write_offer(other, None);
         }
         self.coins = balance;
-        self.shop.offers[index] = None;
+        self.write_offer(index, None);
         if let Some(pool) = &mut self.pool {
-            pool.acquire_reserved(character, if second.is_some() { 1 } else { 2 });
+            let bought = if second.is_some() { 1 } else { 2 };
+            pool.acquire_reserved(character, bought * offer.copies());
         }
-        self.unit_mut(keep).stars = 2;
+        self.promote_survivor(promoted);
         Ok(self.finish_promotion(promoted, character))
     }
 
@@ -196,11 +205,15 @@ impl RunState {
             self.write_position(position, None);
             self.remove_reserved_unit(id);
         }
+        self.promote_survivor(survivor);
+        survivor
+    }
+
+    fn promote_survivor(&mut self, (position, keep): (Position, UnitId)) {
         self.unit_mut(keep).stars += 1;
-        if self.unit(keep).stars == 3 && matches!(survivor.0, Position::Field(_)) {
+        if self.unit(keep).stars == 3 && matches!(position, Position::Field(_)) {
             self.update_imbibitor(None, Some(keep));
         }
-        survivor
     }
 
     pub(crate) fn finish_promotion(
@@ -344,32 +357,53 @@ impl RunState {
     pub fn refresh_shop(&mut self, mut below: impl FnMut(usize) -> usize) {
         let odds = *self.shop_cost_odds();
         let pool = self.pool.as_mut().expect("refresh requires a card pool");
-        for id in self.shop.offers.iter().flatten() {
-            pool.return_copies(*id, 1);
-        }
-        for offer in &mut self.shop.offers {
-            *offer = pool.deal(&odds, &mut below);
+        if let Some(shelf) = self
+            .environment
+            .as_mut()
+            .and_then(|active| active.two_star_shelf_mut())
+        {
+            shelf.refresh(pool, &mut self.shop.offers, &odds, below);
+        } else {
+            for id in self.shop.offers.iter().flatten() {
+                pool.return_copies(*id, 1);
+            }
+            for offer in &mut self.shop.offers {
+                *offer = pool.deal(&odds, &mut below);
+            }
         }
         self.shop.locked = false;
     }
 
+    /// 只读角色编号。需要星级或单格价格时用 shop_offer 或 shop_offer_price。
     pub fn offers(&self) -> &[Option<CharacterId>] {
         &self.shop.offers
     }
+    /// 替换为一星角色或清空货位。写入相同编号时保留原星级。
     pub fn set_offer(&mut self, index: usize, offer: Option<CharacterId>) {
-        let old = self.shop.offers[index];
-        if old == offer {
+        if self.shop.offers[index] == offer {
             return;
         }
+        let old = self.shop_offer(index);
         if let Some(pool) = &mut self.pool {
             if let Some(id) = offer {
                 pool.reserve(id, 1);
             }
-            if let Some(id) = old {
-                pool.return_copies(id, 1);
+            if let Some(unit) = old {
+                pool.return_copies(unit.character, unit.copies());
             }
         }
+        self.write_offer(index, offer);
+    }
+
+    fn write_offer(&mut self, index: usize, offer: Option<CharacterId>) {
         self.shop.offers[index] = offer;
+        if let Some(shelf) = self
+            .environment
+            .as_mut()
+            .and_then(|active| active.two_star_shelf_mut())
+        {
+            shelf.slots[index] = false;
+        }
     }
 }
 
