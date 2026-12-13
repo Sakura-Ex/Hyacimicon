@@ -1,0 +1,430 @@
+//! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
+use crate::engine::*;
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 将目标面板与当前状态合成同一个易伤乘区。
+    fn target_vulnerability(&self, victim: usize) -> Result<f64, String> {
+        let defender = &self.units[victim];
+        let vulnerability = finite(
+            defender.spec.stats.vulnerability
+                + defender.modifiers.delta(Property::Vulnerability)?,
+            "combined vulnerability",
+        )?;
+        if vulnerability < -1.0 {
+            return Err("combined vulnerability must be >= -1".into());
+        }
+        Ok(vulnerability)
+    }
+
+    /// 逐命中读取当前属性并结算伤害、护盾、生命和监听事件。
+    pub(in crate::engine) fn damage_hits(
+        &mut self,
+        actor: usize,
+        action: &str,
+        base: f64,
+        hits: u8,
+        can_crit: bool,
+        target: Target,
+    ) -> Result<(), String> {
+        let factor = if self.units[actor].ally && !self.is_opening_event(actor) {
+            self.input.mechanics.ally_damage_factor
+        } else {
+            1.0
+        };
+        for _ in 0..hits {
+            for victim in self.targets(actor, action, target)? {
+                // An earlier recipient's callbacks can remove a later AoE target.
+                if !self.units[victim].alive() {
+                    continue;
+                }
+                if !factor.is_finite() || factor < 0.0 {
+                    return Err("ally_damage_factor must be finite and non-negative".into());
+                }
+                self.record_attack_recipient(actor, victim);
+                let mut attacker = self.attack_stats(actor, self.damage_element)?;
+                attacker.crit_damage = finite(
+                    attacker.crit_damage
+                        + self.units[actor].modifiers.delta(Property::CritDamage)?,
+                    "modified crit damage",
+                )?;
+                let (input, retention) =
+                    self.hit_input(victim, base, &attacker, self.damage_element)?;
+                let result = self.calculate_damage(HitContext {
+                    actor,
+                    victim,
+                    action,
+                    kind: HitKind::Attack(self.hit_attack_type(actor)),
+                    basic: self.event_depth == 0
+                        && self.attack_owner == Some(actor)
+                        && self.current_action_kind == Some(ActionKind::Basic),
+                    input,
+                    retention,
+                    factor,
+                    crit_rate: can_crit.then_some(attacker.crit_rate),
+                })?;
+                self.resolve_hit(actor.into(), victim, action, result.amount, result.critical)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn record_attack_recipient(&mut self, actor: usize, victim: usize) {
+        if self.attack_owner != Some(actor) {
+            return;
+        }
+        if !self.attack_targets.contains(&victim) {
+            self.attack_targets.push(victim);
+        }
+        if let Some(segment) = &mut self.attack_segment_targets {
+            if self.units[actor].ally != self.units[victim].ally && !segment.contains(&victim) {
+                segment.push(victim);
+            }
+        }
+    }
+
+    /// Compose the source panel for the specified element with active outgoing bonuses.
+    fn attack_stats(&self, actor: usize, element: Option<Element>) -> Result<Stats, String> {
+        let mut stats = self.units[actor].spec.stats.clone();
+        stats.damage_bonus = finite(
+            stats.damage_bonus + self.units[actor].modifiers.delta(Property::DamageBonus)?,
+            "modified damage bonus",
+        )?;
+        self.element_stats(stats, self.units[actor].spec.id, element)
+    }
+    pub(in crate::engine) fn element_stats(
+        &self,
+        mut stats: Stats,
+        id: &str,
+        element: Option<Element>,
+    ) -> Result<Stats, String> {
+        if let Some(element) = element {
+            let source = self
+                .input
+                .mechanics
+                .element_profiles
+                .get(id)
+                .ok_or("missing attack element panel")?;
+            stats.damage_bonus = finite(
+                stats.damage_bonus
+                    + source
+                        .damage_bonus
+                        .get(&element)
+                        .ok_or("missing element damage bonus")?,
+                "element damage bonus",
+            )?;
+        }
+        Ok(stats)
+    }
+
+    /// Combine source inputs with the target's state and retained damage factor.
+    pub(in crate::engine) fn hit_input(
+        &self,
+        victim: usize,
+        base: f64,
+        attacker: &Stats,
+        element: Option<Element>,
+    ) -> Result<(math::DamageInput, f64), String> {
+        let unit = &self.units[victim];
+        let defender = &unit.spec;
+        let resistance = match element {
+            Some(element) => *self
+                .input
+                .mechanics
+                .element_profiles
+                .get(defender.id)
+                .ok_or("missing defense element panel")?
+                .resistance
+                .get(&element)
+                .ok_or("missing element resistance")?,
+            None => defender.stats.resistance,
+        };
+        let input = math::DamageInput {
+            base_damage: base,
+            attacker_level: attacker.level,
+            defense: self.effective_defense(victim)?,
+            defense_reduction: attacker.defense_reduction,
+            defense_ignore: attacker.defense_ignore,
+            resistance,
+            resistance_penetration: attacker.resistance_penetration,
+            damage_bonus: attacker.damage_bonus,
+            vulnerability: self.target_vulnerability(victim)?,
+            toughness_broken: unit.toughness_broken,
+            damage_reduction: defender.stats.damage_reduction,
+            independent_multiplier: attacker.independent_multiplier,
+            crit_damage: attacker.crit_damage,
+        };
+        let retention = unit.modifiers.damage_retention(input.damage_reduction)?;
+        Ok((input, retention))
+    }
+
+    /// Capture the source's base and outgoing damage panel on first application.
+    pub(in crate::engine) fn capture_burn(
+        &self,
+        actor: usize,
+        ratio: &crate::expression::Expression,
+    ) -> Result<crate::modifiers::BurnSnapshot, String> {
+        let ratio = self.evaluate(actor, ratio)?;
+        if ratio < 0.0 {
+            return Err("Burn ratio must be non-negative".into());
+        }
+        let base_per_stack = finite(
+            self.scale(actor, Scale::Attack)? * ratio,
+            "base Burn damage per stack",
+        )?;
+        if base_per_stack < 0.0 {
+            return Err("base Burn damage per stack must be non-negative".into());
+        }
+        let mut attacker = self.attack_stats(actor, Some(Element::Fire))?;
+        attacker.crit_damage = 0.0;
+        Ok(crate::modifiers::BurnSnapshot {
+            source: actor,
+            base_per_stack,
+            attacker,
+        })
+    }
+
+    /// Tick Burns present on the unit at natural turn entry, before lifetime expiry.
+    pub(in crate::engine) fn tick_burns(&mut self, victim: usize) -> Result<(), String> {
+        let scheduled: Vec<_> = self.units[victim]
+            .modifiers
+            .instances
+            .iter()
+            .filter_map(|instance| {
+                instance
+                    .burn
+                    .as_ref()
+                    .map(|burn| (instance.state.id.clone(), burn.serial))
+            })
+            .collect();
+        for (id, serial) in scheduled {
+            if !self.units[victim].alive() {
+                break;
+            }
+            if self.units[victim].modifiers.active_burn(serial).is_none() {
+                continue;
+            }
+            let previous_target = self.context_target.replace(victim);
+            let before = self.dispatch(BattleEvent::BeforeBurnDamage, Some(victim), Some(&id));
+            self.context_target = previous_target;
+            before?;
+            if !self.units[victim].alive() {
+                break;
+            }
+            let Some((position, stacks, burn)) = self.units[victim].modifiers.active_burn(serial)
+            else {
+                continue;
+            };
+            let base = finite(
+                burn.base_per_stack * f64::from(stacks),
+                "stacked Burn damage",
+            )?;
+            let (input, retention) =
+                self.hit_input(victim, base, &burn.attacker, Some(Element::Fire))?;
+            let source = burn.source;
+            let amount = self
+                .calculate_damage(HitContext {
+                    actor: source,
+                    victim,
+                    action: &id,
+                    kind: HitKind::Attack(AttackType::Dot),
+                    basic: false,
+                    input,
+                    retention,
+                    factor: 1.0,
+                    crit_rate: None,
+                })?
+                .amount;
+            if let Some(burn) = &mut self.units[victim].modifiers.instances[position].burn {
+                burn.ticked = true;
+            }
+            let previous_type = self.damage_attack_type.replace(AttackType::Dot);
+            let result = self.resolve_hit(source.into(), victim, &id, amount, false);
+            self.damage_attack_type = previous_type;
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Apply damage and route hit and death callbacks using the current hit classification.
+    pub(in crate::engine) fn resolve_hit(
+        &mut self,
+        actor: Source,
+        victim: usize,
+        action: &str,
+        amount: f64,
+        critical: bool,
+    ) -> Result<(), String> {
+        let hit_attack_type = self.source_attack_type(actor);
+        let died = self.apply_damage(
+            HitKind::Attack(hit_attack_type),
+            actor,
+            victim,
+            action,
+            amount,
+            critical,
+        )?;
+        let regarded_as = actor
+            .unit()
+            .and_then(|i| self.regarded_hit_attack_type(i, hit_attack_type));
+        let active_element = self.damage_element.take();
+        let active_attack_type = self.damage_attack_type.take();
+        let prior_event_attack_type = self
+            .event_attack_type
+            .replace((hit_attack_type, regarded_as));
+        let result = self
+            .dispatch_source(BattleEvent::Hit, actor, action)
+            .and_then(|()| {
+                if died {
+                    self.resolve_death(victim, Some(actor), action)?;
+                }
+                Ok(())
+            });
+        self.damage_element = active_element;
+        self.damage_attack_type = active_attack_type;
+        self.event_attack_type = prior_event_attack_type;
+        result
+    }
+
+    /// 计算没有暴击的普通虚数击破，沿用已组装面板的防御、抗性和易伤项。
+    pub(in crate::engine) fn imaginary_break_amount(
+        &mut self,
+        actor: usize,
+        victim: usize,
+        action: &str,
+        max_toughness: f64,
+        profile: ImaginaryBreakDamage,
+    ) -> Result<f64, String> {
+        let defense = self.effective_defense(victim)?;
+        let vulnerability = self.target_vulnerability(victim)?;
+        let target = &self.units[victim].spec;
+        for (name, value) in [
+            ("level_multiplier", profile.level_multiplier),
+            ("stance_unit", profile.stance_unit),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(format!(
+                    "imaginary break {name} must be finite and positive"
+                ));
+            }
+        }
+        if !profile.break_effect.is_finite() || profile.break_effect < 0.0 {
+            return Err("imaginary break break_effect must be finite and non-negative".into());
+        }
+
+        let base = finite(
+            profile.level_multiplier
+                * (0.5 * (2.0 + max_toughness / profile.stance_unit) / 4.0)
+                * (1.0 + profile.break_effect),
+            "imaginary break base damage",
+        )?;
+        let attacker = self.units[actor].spec.stats;
+        let defender = target.stats;
+        let resistance = match self.input.mechanics.element_profiles.get(target.id) {
+            Some(panel) => *panel
+                .resistance
+                .get(&Element::Imaginary)
+                .ok_or("missing imaginary resistance for break target")?,
+            None => defender.resistance,
+        };
+        let input = math::DamageInput {
+            base_damage: base,
+            attacker_level: attacker.level,
+            defense,
+            defense_reduction: attacker.defense_reduction,
+            defense_ignore: attacker.defense_ignore,
+            resistance,
+            resistance_penetration: attacker.resistance_penetration,
+            damage_bonus: 0.0,
+            vulnerability,
+            toughness_broken: true,
+            damage_reduction: 0.0,
+            independent_multiplier: 1.0,
+            crit_damage: 0.0,
+        };
+        let amount = self
+            .calculate_damage(HitContext {
+                actor,
+                victim,
+                action,
+                kind: HitKind::Break,
+                basic: false,
+                input,
+                retention: 1.0,
+                factor: 1.0,
+                crit_rate: None,
+            })?
+            .amount;
+        if amount < 0.0 {
+            return Err("imaginary break damage must be non-negative".into());
+        }
+        Ok(amount)
+    }
+
+    /// 使用已计算的伤害扣盾和生命，返回目标是否因本次伤害倒下。
+    pub(in crate::engine) fn apply_damage(
+        &mut self,
+        _kind: HitKind,
+        actor: Source,
+        victim: usize,
+        action: &str,
+        amount: f64,
+        _critical: bool,
+    ) -> Result<bool, String> {
+        let mut amount = amount;
+        if let Source::Unit(actor) = actor {
+            // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
+            let percentages = &self.input.mechanics.ally_damage_percent;
+
+            if !percentages.is_empty() {
+                if let Some(source) = percentages.get(actor) {
+                    amount *= f64::from(source.dealt) / 100.0;
+                }
+                if let Some(target) = percentages.get(victim) {
+                    amount *= f64::from(target.taken) / 100.0;
+                }
+                finite(amount, "unit damage")?;
+            }
+            self.record_starskiff_damage(actor, action, amount)?;
+        }
+        let target = &mut self.units[victim];
+        let absorbed = amount.min(target.shield);
+        target.shield -= absorbed;
+        // 优先消耗限时护盾，剩余总盾量限制仍可保留的开场盾。
+        target.opening_shield = target.opening_shield.min(target.shield);
+        let hp_loss = (amount - absorbed).min(target.hp);
+        target.hp -= hp_loss;
+        let died = target.hp == 0.0;
+        trace!(
+            self,
+            match _kind {
+                HitKind::Attack(_) => "damage",
+                HitKind::Break => "break_damage",
+            },
+            actor,
+            Some(victim),
+            Some(action),
+            Some(amount),
+            Some(_critical)
+        );
+        trace!(
+            self,
+            "shield_absorbed",
+            actor,
+            Some(victim),
+            Some(action),
+            Some(absorbed),
+            None
+        );
+        trace!(
+            self,
+            "hp_loss",
+            actor,
+            Some(victim),
+            Some(action),
+            Some(hp_loss),
+            None
+        );
+        self.mark_reporter_hit(actor, victim, action)?;
+        Ok(died)
+    }
+}

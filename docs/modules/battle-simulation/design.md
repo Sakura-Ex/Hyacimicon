@@ -68,7 +68,7 @@ flowchart TD
 | 模块目录 | 相对路径 / 命名空间 | 核心职责 |
 | --- | --- | --- |
 | `src/model/` | [`battle_core::model`](../../../core/battle/src/model/mod.rs) | 纯数据结构定义。包含对局场景配置、单位、动作定义、事件类型及原生结果模型。在 `diagnostics` 特性下提供 Serde 序列化标注。 |
-| `src/engine/` | [`battle_core::engine`](../../../core/battle/src/engine/mod.rs) | 战斗执行主循环与状态维护。包含会话状态机、单位队列管理、行动时序推进、动作派发与目标选择。 |
+| `src/engine/` | [`battle_core::engine`](../../../core/battle/src/engine.rs) | 战斗执行主循环与状态维护。包含会话状态机、单位队列管理、行动时序推进、动作派发与目标选择。 |
 | `src/mechanics/` | [`battle_core::mechanics`](../../../core/battle/src/mechanics/mod.rs) | 无状态或局部状态的通用数学计算与规则子系统。包含多乘区伤害算式、属性状态叠层、七元素属性与表达式求值。 |
 | `src/decision.rs` | [`battle_core::decision`](../../../core/battle/src/decision.rs) | 外部决策与策略抽象。提供局面观测快照、合法动作空间定义及策略 Trait。 |
 | `src/batch.rs` | [`battle_core::batch`](../../../core/battle/src/batch.rs) | 蒙特卡洛多局批次运行器，管理独立随机种子派生与胜率统计评估。 |
@@ -77,6 +77,17 @@ flowchart TD
 ---
 
 ## 2. 核心执行流程与时序调度
+
+引擎从 [`src/engine.rs`](../../../core/battle/src/engine.rs) 进入。`session.rs` 驱动会话，`state.rs` 保存战斗状态，`result.rs` 生成快照与结果。同名文件声明子模块，目录存放具体实现。
+
+| 引擎模块 | 职责 |
+| --- | --- |
+| [`timeline`](../../../core/battle/src/engine/timeline.rs) | 时钟、轮次预算和行动条实体 |
+| [`operations`](../../../core/battle/src/engine/operations.rs) | 合法操作、资源支付和目标选择 |
+| [`combat`](../../../core/battle/src/engine/combat.rs) | 伤害公式接口、普通公式、命中结算和韧性 |
+| [`effects`](../../../core/battle/src/engine/effects.rs) | 效果执行、事件响应和动态数值 |
+| [`currency_wars`](../../../core/battle/src/engine/currency_wars.rs) | 货币战争伤害公式、拍照和星槎 |
+| [`rng`](../../../core/battle/src/engine/rng.rs) | 随机流与严格回放抽取 |
 
 单场战斗由 [`BattleSession`](../../../core/battle/src/engine/session.rs) 驱动。引擎主循环执行以下关键阶段：
 

@@ -1,5 +1,8 @@
 //! Fixed seed streams and replay-time selection against the current legal pool.
 #[cfg(feature = "diagnostics")]
+pub(super) mod recorded_rng;
+
+#[cfg(feature = "diagnostics")]
 use super::state::CombatUnit;
 use super::{finite, DamageFormula, State};
 use rand_chacha::ChaCha8Rng;

@@ -44,15 +44,19 @@ flowchart TD
 
 ### 测试用例分布
 
+集成测试共用 [`tests/battle.rs`](../../../core/battle/tests/battle.rs) 入口和 `tests/common.rs` 构造方法。按伤害与韧性（`combat`）、行动时序（`timeline`）、效果与事件（`effects`）、货币战争（`currency_wars`）、会话与决策（`session`）、诊断与回放（`diagnostics`）分组。新增文件时，在对应的组入口声明模块。依赖诊断的模块在声明处标记 `#[cfg(feature = "diagnostics")]`。
+
+从仓库根目录运行 `cargo test --locked -p battle-core --features diagnostics --test battle currency_wars::` 可验证货币战争组。去掉末尾的筛选条件可运行所有集成测试。
+
 | 测试目录 / 文件 | 覆盖范围与验证要点 |
 | --- | --- |
-| `tests/reference_math.rs` | 用 18 组参考值核对直接伤害乘区。 |
-| `tests/session.rs` | 核对暂停期间重复读取、拒绝过期 ID 和非法操作、终结技扣能、取消及回合收尾顺序。 |
-| `tests/queue_deadline.rs` | 覆盖有限敌人队列与轮次耗尽边界：动作彻底完成后补位、超时快照保全、同刻 Cycle 结算次序。 |
-| `tests/enemy_spawn_delay.rs` | Covers assembly, delay before wave effects, strict birth-order replay for waves and queue refill, revival, and independent seeded streams. |
-| `tests/runtime_control.rs`、`tests/dynamic_scopes.rs` | 核对条件分支、循环次数上限、动作内目标绑定和调用帧变量隔离。 |
-| `tests/property_modifiers.rs` | 覆盖状态（Modifier）生命周期：叠层上限、按来源独立叠加、回合到期扣减、即时监听修改后续同 Action 命中数值。 |
-| `tests/batch.rs` | 核对种子派生参考值、逐场复现、已完成场次的胜负统计、取消与 95% Wilson 区间。 |
+| `tests/combat/reference_math.rs` | 用 18 组参考值核对直接伤害乘区。 |
+| `tests/session/stepping.rs` | 核对暂停期间重复读取、拒绝过期 ID 和非法操作、终结技扣能、取消及回合收尾顺序。 |
+| `tests/timeline/queue_deadline.rs` | 覆盖有限敌人队列与轮次耗尽边界：动作彻底完成后补位、超时快照保全、同刻 Cycle 结算次序。 |
+| `tests/timeline/enemy_spawn_delay.rs` | Covers assembly, delay before wave effects, strict birth-order replay for waves and queue refill, revival, and independent seeded streams. |
+| `tests/session/runtime_control.rs`、`tests/effects/dynamic_scopes.rs` | 核对条件分支、循环次数上限、动作内目标绑定和调用帧变量隔离。 |
+| `tests/effects/property_modifiers.rs` | 覆盖状态（Modifier）生命周期：叠层上限、按来源独立叠加、回合到期扣减、即时监听修改后续同 Action 命中数值。 |
+| `tests/diagnostics/batch.rs` | 核对种子派生参考值、逐场复现、已完成场次的胜负统计、取消与 95% Wilson 区间。 |
 | `tools/tests/` | 核对开发用原始配置转换、表达式解析、效果和弱点转换及那刻夏场景构建。 |
 
 ---
@@ -174,7 +178,7 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --lo
 
 4.7 赛季 2 配置为中立战斗事件 `62603`，伤害计入我方，初始列车在首波向全体敌人登记插入。基础列车为五段 15% 和末段 25%，模板的命中类别为 `Insert`。 [首波配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/GridFight_Origin_100502_StageAbility.json#L193-L274) · [六段效果与结束事件](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/BattleEvent_GridFight_Origin_100502_01_Ability.json#L1131-L1245)
 
-运行 `cargo test -p battle-core --features diagnostics --test opening_battle_event --locked`。合成三目标样例把 18 笔命中结算为 AV 0 的一个动作，事件来源均为 `62603`。开场清空首波时在换波前清理待执行的开场请求，第二波顺序保持一次插入选择后进入正常回合。换波和补位后的合法操作均使用公开单位列表的执行者索引。回归还覆盖来源 ID 冲突、全灭判定以及普通直伤系数的对照。
+运行 `cargo test -p battle-core --features diagnostics --locked --test battle timeline::opening_battle_event::`。合成三目标样例把 18 笔命中结算为 AV 0 的一个动作，事件来源均为 `62603`。开场清空首波时在换波前清理待执行的开场请求，第二波顺序保持一次插入选择后进入正常回合。换波和补位后的合法操作均使用公开单位列表的执行者索引。回归还覆盖来源 ID 冲突、全灭判定以及普通直伤系数的对照。
 
 样例验收事件身份、动作时序和配置接口。列车的绝对伤害仍需同场 `LevelBaseAttack`、原生 `ByBaseDamage` 乘区和有效目标面板。
 
@@ -182,7 +186,7 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --lo
 
 赛季 2 所用的 4.7 公共解包配置在普通虚数击破模板中读取目标最大韧性。解码后的韧性与元素项为 `0.5 × (2 + 最大韧性 / StanceUnit) / 4`。本模块以 HSR_Nous 的击破公式为数值参考，应用击破来源的等级倍率和击破特攻，以及防御、抗性、穿透和易伤乘区。普通增伤、暴击、独立增伤、通用减伤及货币战争我方直接伤害系数在这条计算中均取中性值。 [4.7 普通虚数击破模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigGlobalTaskListTemplate/GlobalTaskListTemplate.json#L1350-L1431) · [HSR_Nous 固定版本规则](https://github.com/pzc2004/HSR_Nous/blob/00185ddc4d57039894caf19467f602e716329e40/src/hsr_nous/sim_schema/rulebook.yaml#L389-L395)
 
-从仓库根目录运行 `cargo test -p battle-core --features diagnostics --test imaginary_break --locked`。基准用 80 级来源、100% 击破特攻、1000 目标防御、120 最大韧性和 10 韧性单位，击破伤害为 `6593.218275`。回归核对单次归零、多目标、护盾吸收、监听器导致的复活、缺少最大韧性和直接伤害乘区隔离。
+从仓库根目录运行 `cargo test -p battle-core --features diagnostics --locked --test battle combat::imaginary_break::`。基准用 80 级来源、100% 击破特攻、1000 目标防御、120 最大韧性和 10 韧性单位，击破伤害为 `6593.218275`。回归核对单次归零、多目标、护盾吸收、监听器导致的复活、缺少最大韧性和直接伤害乘区隔离。
 
 护盾优先吸收沿用本引擎的结算约定。游戏中普通虚数击破与护盾、通用减伤及货币战争难度系数的关系待实机确认。虚数禁锢单独核对。4.7 货币战争 1-1 开战录像出现的三次 `231` 仍需确认伤害来源、目标有效面板和削韧时序。
 
@@ -199,7 +203,7 @@ specifies a snapshot source, a Fire damage-over-time hit on the holder in
 [Oil callback](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Avatar_Guinaifen_00_Ability.json#L1722-L1845)
 attempts Firekiss before incoming Burn damage.
 
-`cargo test -p battle-core --features diagnostics --locked --test burn_ticks`
+`cargo test -p battle-core --features diagnostics --locked --test battle combat::burn_ticks::`
 checks three recipient starts, the last tick before expiry, extra and
 ultimate turns, pre-tick vulnerability from a separate source, and
 elimination before action selection. It also checks independent same-ID

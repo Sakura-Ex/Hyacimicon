@@ -1,4 +1,6 @@
 //! 合法操作、策略选择与动作入口的资源结算。
+mod targets;
+
 use super::*;
 
 impl<F: DamageFormula> State<'_, F> {

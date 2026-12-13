@@ -1,0 +1,9 @@
+mod burn_ticks;
+mod imaginary_break;
+#[cfg(feature = "diagnostics")]
+mod math;
+#[cfg(feature = "diagnostics")]
+mod reference_math;
+mod toughness_recovery;
+#[cfg(feature = "diagnostics")]
+mod weakness_attachments;

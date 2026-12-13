@@ -1,4 +1,8 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
+mod events;
+mod values;
+pub(super) use events::Source;
+
 use super::*;
 
 impl<'a, F: DamageFormula> State<'a, F> {

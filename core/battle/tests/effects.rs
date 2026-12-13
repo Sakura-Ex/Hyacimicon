@@ -1,0 +1,17 @@
+mod attack_reactions;
+mod death_rattle;
+#[cfg(feature = "diagnostics")]
+mod dynamic_scopes;
+#[cfg(feature = "diagnostics")]
+mod dynamic_values;
+#[cfg(feature = "diagnostics")]
+mod event_regressions;
+#[cfg(feature = "diagnostics")]
+mod feedback_regressions;
+#[cfg(feature = "diagnostics")]
+mod lifecycle;
+#[cfg(feature = "diagnostics")]
+mod property_modifiers;
+#[cfg(feature = "diagnostics")]
+mod pursued_hits;
+mod shackle_coffin;
