@@ -105,6 +105,16 @@
 
 [组合奖励](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightCombinationBonus.json#L4076-L4313)中的指定角色按[基础奖励表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightBasicBonusPoolV2.json)的 `BonusTypeParamList` 和[赛季角色表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightRoleBasicInfo.json)核对。末项按两份一费角色处理。[礼包测试](../../../core/run/tests/environment/concept.rs)覆盖两种目录排列和余额。四人替代普通阵容、库存扣除和余额结算仍待实测。[文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49830-L49843)提到的羁绊角色刷新概率提升尚未接入。
 
+## 劳务派遣合同
+
+118 按[文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49777)回放一枚星徽和每次进入首领节点获得的一名同羁绊角色。先用 `bind_s2_roles` 绑定本局目录，将星徽在装备目录中登记为 `StarEmblem`。把已揭晓的物品编号 `emblem` 和三个局内角色编号 `boss_recruits` 填入 `EnvironmentInputs.contract` 的 `ContractDraws`。角色按位面顺序通过 `s2_character` 查询。
+
+例如，[星徽 355201102](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightEquipment.json#L9074-L9111)对应羁绊 201102，可依次传入角色定义 120802、130402、150302 对应的局内编号。三人都在开局发牌前核对。未绑定、越界、星徽未收录、装备类别不符或角色不属于该羁绊时保留待选。即使本地羁绊相同，也不能用一费的 100402 替代一费的 150302。
+
+试算在 1-1 把星徽放入部品栏，在 1-9、2-7、3-7 正式进入首领节点时各给一张一星角色牌，先按奖励流程扣库、放置与升星，再自动发牌。满席时允许溢出。重开和离场再入不重发。[合同测试](../../../core/run/tests/environment/contract.rs)覆盖直接选择、蓝海转入、错误重试和连升。
+
+按[赛季物品](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonItem.json)对应的装备参数与[角色固有羁绊](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightRoleBasicInfo.json)核对 21 枚星徽的成员。实际抽取范围、概率、重复限制、星级、扣库和发牌顺序仍待实测。[效果参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L379-L407)中的 6、8、25 含义未明。程序不代抽，也不计算星徽的羁绊人数和战斗加成。
+
 ## 传入装备目录
 
 用 `EnvironmentInputs.equipment` 传入本局的 `EquipmentCatalog`。例如选择 2110「黄金大饭店邀请」时，目录应把 355101202 登记为 `StarEmblem`。钻石须登记为 `Diamond`，配套简易武装箱还需四件不同的简易装备。物品缺失或种类不符返回 `MissingEquipment`，箱子候选不足返回 `MissingBoxOffers`。两种情况都可补齐目录后沿用原选择重试。

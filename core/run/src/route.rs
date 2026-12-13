@@ -723,7 +723,8 @@ impl RouteProgress {
     }
 
     fn apply_entry(&self, run: &mut RunState, below: impl FnMut(usize) -> usize) {
-        let plane = match self.current().id {
+        let node = self.current();
+        let plane = match node.id {
             "1-1" => Some(0),
             "2-1" => Some(1),
             "3-1" => Some(2),
@@ -737,6 +738,9 @@ impl RouteProgress {
                 );
             }
             run.enter_environment_plane(plane);
+        }
+        if node.kind == NodeKind::Boss {
+            run.enter_environment_boss(usize::from(node.id.as_bytes()[0] - b'1'));
         }
         // 结算或待选完成后的等级决定入场经验，发牌使用入场后的等级。
         run.grant_entry_experience();

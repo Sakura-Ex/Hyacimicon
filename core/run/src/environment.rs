@@ -11,6 +11,9 @@ use std::sync::Arc;
 mod concept;
 pub use concept::{ConceptBalance, ConceptPack};
 
+mod contract;
+pub use contract::ContractDraws;
+
 mod countdown;
 mod investment;
 pub(crate) use investment::QualityRule;
@@ -89,6 +92,12 @@ pub enum EnvironmentError {
         actual: u32,
     },
     InvalidConceptDraw(CharacterId),
+    MissingContractDraws,
+    InvalidContractEmblem(u32),
+    InvalidContractMember {
+        plane: u8,
+        character: CharacterId,
+    },
     MissingGift,
     InvalidGift,
     MissingHero,
@@ -121,6 +130,8 @@ pub struct EnvironmentInputs {
     pub crystal_qualities: Option<[CrystalQuality; 3]>,
     /// 2201–2214 仅回放已揭晓的开局礼包，须说明初始余额口径。
     pub concept_balance: Option<ConceptBalance>,
+    /// 118 开局星徽与三次进入首领节点的角色奖励。
+    pub contract: Option<ContractDraws>,
     /// 134 的预置礼物内容，归零时发放。
     pub gift_contents: Option<Box<[CrystalReward]>>,
     /// 133 已抽出的五费角色。
@@ -302,6 +313,7 @@ enum Effect {
         contents: Box<[CrystalReward]>,
     },
     Concept(ConceptPack, ConceptBalance),
+    Contract(ContractDraws),
     Route(EnvironmentRoute),
     SecondHand {
         left: u8,
@@ -399,6 +411,13 @@ impl ActiveEnvironment {
             (2, 111) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Always(Gold))),
             (2, 112) => Effect::Route(EnvironmentRoute::Quality(QualityRule::Always(Silver))),
             (2, 117) => Effect::Route(EnvironmentRoute::ThirdPlaneEncounters),
+            (2, 118) => {
+                let draws = inputs
+                    .contract
+                    .ok_or(EnvironmentError::MissingContractDraws)?;
+                draws.check_members(&opening.catalog)?;
+                Effect::Contract(draws)
+            }
             (2, 120) => Effect::LongTerm { left: 30 },
             (2, 122) => Effect::Route(EnvironmentRoute::ExtraInvestment("2-6")),
             (2, 123) => Effect::Route(EnvironmentRoute::Quality(QualityRule::PrismaticAt("1-3"))),
@@ -464,7 +483,10 @@ impl ActiveEnvironment {
         let required_equipment = match effect {
             Effect::Concept(pack, _) => Some((pack.equipment, EquipmentKind::Basic)),
             Effect::Diamond(definition) => Some((definition, EquipmentKind::Diamond)),
-            Effect::Emblem(definition) => Some((definition, EquipmentKind::StarEmblem)),
+            Effect::Contract(ContractDraws {
+                emblem: definition, ..
+            })
+            | Effect::Emblem(definition) => Some((definition, EquipmentKind::StarEmblem)),
             _ => None,
         };
         if let Some((definition, expected)) = required_equipment
@@ -576,7 +598,11 @@ impl RunState {
                     self.add_equipment(equipment);
                 }
             }
-            Effect::Diamond(definition) | Effect::Emblem(definition) => {
+            Effect::Contract(ContractDraws {
+                emblem: definition, ..
+            })
+            | Effect::Diamond(definition)
+            | Effect::Emblem(definition) => {
                 if plane == 0 {
                     let definition = *definition;
                     let with_box = matches!(active.effect, Effect::Diamond(_));
