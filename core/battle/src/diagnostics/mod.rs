@@ -24,6 +24,9 @@ pub struct Event {
     pub critical: Option<bool>,
     /// 本次命中类别。
     pub attack_type: Option<AttackType>,
+    /// Additional classification enabled for this hit by the source's scoped rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regarded_attack_type: Option<AttackType>,
 }
 
 /// 开发场景的资料来源，独立于正式战斗输入。
@@ -159,7 +162,7 @@ pub fn simulate_cancellable(
     trace: bool,
     cancel: &mut impl FnMut() -> bool,
 ) -> Result<BattleResult, String> {
-    simulate_with_policy(input, seed, trace, cancel, &mut crate::decision::Automatic)
+    crate::engine::BattleSession::with_trace(input, seed, trace)?.run_automatic(cancel)
 }
 
 /// 使用外部策略运行开发场景，并按 trace 选项收集回放。

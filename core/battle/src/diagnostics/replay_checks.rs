@@ -237,6 +237,9 @@ struct UnitExpectation {
     id: String,
     #[serde(default, deserialize_with = "provided")]
     hp: Option<NumberExpectation>,
+    max_hp: Option<NumberExpectation>,
+    recoverable_hp_cap: Option<NumberExpectation>,
+    accumulated_hp_loss: Option<NumberExpectation>,
     #[serde(default, deserialize_with = "provided")]
     shield: Option<NumberExpectation>,
     #[serde(default, deserialize_with = "provided")]
@@ -252,6 +255,17 @@ struct UnitExpectation {
 impl UnitExpectation {
     fn verify(&self, actual: &UnitResult) -> Result<(), String> {
         check_number(&self.hp, actual.hp, "hp")?;
+        check_number(&self.max_hp, actual.max_hp, "max_hp")?;
+        check_number(
+            &self.recoverable_hp_cap,
+            actual.recoverable_hp_cap,
+            "recoverable_hp_cap",
+        )?;
+        check_number(
+            &self.accumulated_hp_loss,
+            actual.accumulated_hp_loss,
+            "accumulated_hp_loss",
+        )?;
         check_number(&self.shield, actual.shield, "shield")?;
         check_number(&self.energy, actual.energy, "energy")?;
         check_number(&self.toughness, actual.toughness, "toughness")?;

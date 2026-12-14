@@ -1,0 +1,170 @@
+//! 编队格与战斗中的选中规则。格号从零开始，前后台各自编号。
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum BattlePosition {
+    /// 己方按阵容编辑从左到右编号，拘束期间保留原格。
+    Line { row: BattleRow, slot: usize },
+    /// 后援可接受友方主动选择，不参与横排扩散。
+    Support,
+    /// 界外排除双方主动选择。
+    Beyond,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum TargetSide {
+    Friendly,
+    Opposing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+#[derive(Default)]
+pub enum TargetArea {
+    #[default]
+    All,
+    Row(BattleRow),
+    Slot {
+        row: BattleRow,
+        slot: usize,
+    },
+    /// 按 Scenario.allies 的稳定下标指定友方，包括后援。
+    Ally(usize),
+    /// 指定队员及其同排左右各一格。选中后援时只作用于本人。
+    AllyBlast(usize),
+    Support,
+    /// 明确指定界外单位的间接效果。
+    Beyond,
+    /// 自身左右各一格。
+    Neighbors,
+    /// 敌方主目标及左右各一格。
+    Blast,
+    /// 仅敌方主目标左右各一格。
+    Splash,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+#[derive(Default)]
+pub enum TargetOrder {
+    #[default]
+    Formation,
+    LowestHp,
+    LowestHpRatio,
+    HighestMaxHp,
+    HighestAttack,
+    Fastest,
+    Random,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct TargetSelection {
+    pub side: TargetSide,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub area: TargetArea,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub exclude_self: bool,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub order: TargetOrder,
+    pub count: Option<u16>,
+    /// 随机抽取后放回，必须指定次数。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub repeat: bool,
+}
+
+impl TargetSelection {
+    pub fn new(side: TargetSide) -> Self {
+        Self {
+            side,
+            area: TargetArea::All,
+            exclude_self: false,
+            order: TargetOrder::Formation,
+            count: None,
+            repeat: false,
+        }
+    }
+
+    pub(crate) fn validate(self) -> Result<(), String> {
+        let friendly = self.side == TargetSide::Friendly;
+        if self.count == Some(0)
+            || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
+            || (friendly && matches!(self.area, TargetArea::Blast | TargetArea::Splash))
+            || (!friendly
+                && (self.exclude_self
+                    || matches!(
+                        self.area,
+                        TargetArea::Ally(_)
+                            | TargetArea::AllyBlast(_)
+                            | TargetArea::Neighbors
+                            | TargetArea::Support
+                            | TargetArea::Beyond
+                    )))
+        {
+            return Err(format!("invalid target selection {self:?}"));
+        }
+        Ok(())
+    }
+}
+
+impl Mechanics {
+    pub(crate) fn ally_row(&self, index: usize) -> BattleRow {
+        if let Some(BattlePosition::Line { row, .. }) = self.ally_positions.get(index) {
+            *row
+        } else {
+            self.currency_wars
+                .get(index)
+                .map_or(BattleRow::Front, |p| p.row)
+        }
+    }
+    pub(crate) fn validate_ally_targets(&self, allies: &[Unit]) -> Result<(), String> {
+        for (owner, ids) in &self.ally_target_actions {
+            let mut matches = allies.iter().filter(|u| u.id == *owner);
+            let unit = matches
+                .next()
+                .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
+            if matches.next().is_some() {
+                return Err(format!("ambiguous ally target owner {owner:?}"));
+            }
+            for id in ids {
+                let mut actions = unit.actions.iter().filter(|a| a.id == *id);
+                let action = actions
+                    .next()
+                    .ok_or_else(|| format!("unknown ally target action {owner:?}/{id:?}"))?;
+                if actions.next().is_some() || action.kind == ActionKind::FollowUp {
+                    return Err(format!(
+                        "expected a unique selectable ally target action {owner:?}/{id:?}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_positions(&self, allies: usize) -> Result<(), String> {
+        if self.ally_positions.is_empty() {
+            return Ok(());
+        }
+        if self.ally_positions.len() != allies {
+            return Err("ally_positions must match allies".into());
+        }
+        for (i, pos) in self.ally_positions.iter().enumerate() {
+            if let BattlePosition::Line { row, .. } = pos {
+                if self.ally_positions[..i].contains(pos)
+                    || self.currency_wars.get(i).is_some_and(|p| p.row != *row)
+                {
+                    return Err(format!("duplicate or conflicting ally position at {i}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}

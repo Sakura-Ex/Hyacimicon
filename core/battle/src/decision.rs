@@ -18,22 +18,28 @@ pub struct Operation {
 pub enum DecisionPoint {
     /// 当前可登记终结技或放弃插入的窗口。
     Insert,
-    /// 普通单位回合的选招窗口。
+    /// 自然回合选招。普攻、战技之后列出可插入的终结技。
     NormalTurn,
-    /// 进入额外回合并在回合开始事件后选招。
+    /// 未指定动作的额外回合取得执行权后选招。
     ExtraTurn,
 }
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 一名存活单位当前普通行动的位置。
 pub struct AxisPosition {
+    /// 传统召唤物所属角色的 ID。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub summon_owner: Option<String>,
     /// 所属对象的稳定标识。
     pub id: String,
     /// 距下次普通行动的剩余距离。
     pub remaining_distance: f64,
-    /// 当前或入场速度，等待 AV 等于剩余距离除以速度。
+    /// 行动条速度。自然推进期间每 AV 扣除对应距离。
     pub speed: f64,
-    /// 按剩余距离除以当前速度计算的等待 AV。
+    /// 预计等待 AV，敌方自然行动包含枷锁灵柩剩余时间。
     pub waiting_av: f64,
 }
 #[derive(Clone, Debug)]
@@ -46,6 +52,12 @@ pub struct Observation {
     pub cycle: usize,
     /// 当前轮剩余 AV。
     pub cycle_remaining_av: f64,
+    /// 枷锁灵柩剩余的自然时间缓冲，以及本场已生效次数。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "ShackleCoffinState::unused")
+    )]
+    pub shackle_coffin: ShackleCoffinState,
     /// 当前Cycle及后续Cycle的剩余总AV，供外部策略分配预算。
     pub remaining_av: f64,
     /// 我方当前共享战技点。
@@ -86,6 +98,11 @@ pub trait Policy {
 }
 /// 选择合法列表首项的默认策略。
 pub struct Automatic;
+impl Automatic {
+    pub(crate) fn choose(legal: &[Operation]) -> Option<Operation> {
+        legal.first().cloned()
+    }
+}
 impl Policy for Automatic {
     /// 从 legal 中选择操作；插入窗口可返回 None 表示放弃。
     fn decide(
@@ -94,7 +111,7 @@ impl Policy for Automatic {
         _: &Observation,
         legal: &[Operation],
     ) -> Option<Operation> {
-        legal.first().cloned()
+        Self::choose(legal)
     }
 }
 /// Script closure receives the same observation and legal list as Automatic.

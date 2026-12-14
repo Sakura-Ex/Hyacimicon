@@ -1,0 +1,271 @@
+//! 选择时冻结名单，效果执行前再次检查存活。
+use super::*;
+
+#[derive(Clone, Copy, Default)]
+struct Candidate {
+    key: f64,
+    secondary: bool,
+    row: u8,
+    slot: usize,
+    index: usize,
+}
+
+impl Candidate {
+    fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        self.key
+            .total_cmp(&other.key)
+            .then_with(|| self.secondary.cmp(&other.secondary))
+            .then_with(|| self.row.cmp(&other.row))
+            .then_with(|| self.slot.cmp(&other.slot))
+            .then_with(|| self.index.cmp(&other.index))
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn selectable(&self, actor: usize, i: usize) -> bool {
+        let u = &self.units[i];
+        u.alive()
+            && !u.modifiers.restricted(Permission::Target)
+            && match u.position {
+                Some(BattlePosition::Beyond) => false,
+                Some(BattlePosition::Support) => u.ally == self.units[actor].ally,
+                _ => true,
+            }
+    }
+
+    pub(in crate::engine) fn select_group(
+        &mut self,
+        actor: usize,
+        action: &str,
+        q: TargetSelection,
+    ) -> Result<Targets, String> {
+        use TargetArea as A;
+        use TargetOrder as O;
+        q.validate()?;
+        if let A::Ally(i) | A::AllyBlast(i) = q.area {
+            if !self.units[actor].ally || i >= self.input.allies.len() {
+                return Err("selected ally index outside roster".into());
+            }
+        }
+        let ally = self.units[actor].ally == (q.side == TargetSide::Friendly);
+        let indices = match &q.area {
+            A::Ally(i) => std::slice::from_ref(i),
+            _ => self.field_side(ally),
+        };
+        if q.order != O::Random
+            && (q.count == Some(1) || matches!(q.area, A::Ally(_) | A::Slot { .. }))
+        {
+            let mut best = None;
+            self.visit_candidates(actor, q, indices, |candidate| {
+                if best
+                    .as_ref()
+                    .is_none_or(|current| candidate.compare(current).is_lt())
+                {
+                    best = Some(candidate);
+                }
+            })?;
+            return Ok(Targets::One(best.map(|c| c.index)));
+        }
+        let mut targets = self.ordered_group(actor, q, indices)?;
+        if q.order == O::Random {
+            self.draw_group(actor, action, q, targets.as_mut_slice())
+        } else {
+            Ok(targets)
+        }
+    }
+
+    fn ordered_group(
+        &self,
+        actor: usize,
+        q: TargetSelection,
+        indices: &[usize],
+    ) -> Result<Targets, String> {
+        // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
+        let mut small = [Candidate::default(); 8];
+        let mut used = 0;
+        let mut large = Vec::new();
+        self.visit_candidates(actor, q, indices, |candidate| {
+            if used < small.len() {
+                small[used] = candidate;
+                used += 1;
+            } else {
+                if large.is_empty() {
+                    if q.area == TargetArea::All {
+                        large.reserve_exact(indices.len());
+                    } else {
+                        large.reserve(small.len() * 2);
+                    }
+                    large.extend(small);
+                }
+                large.push(candidate);
+            }
+        })?;
+        if large.is_empty() && used <= 1 {
+            return Ok(Targets::One((used == 1).then_some(small[0].index)));
+        }
+        let pool = if large.is_empty() {
+            &mut small[..used]
+        } else {
+            large.as_mut_slice()
+        };
+        // 随机抽取要保留完整候选顺序。按属性取少数目标时只排序入选的前缀。
+        let n = if q.order == TargetOrder::Random {
+            pool.len()
+        } else {
+            q.count.map_or(pool.len(), usize::from).min(pool.len())
+        };
+        if n >= pool.len() / 2 {
+            pool.sort_unstable_by(Candidate::compare);
+        } else if !pool.is_sorted_by(|a, b| a.compare(b).is_le()) {
+            pool.select_nth_unstable_by(n, Candidate::compare);
+            pool[..n].sort_unstable_by(Candidate::compare);
+        }
+        Ok(pool[..n].iter().map(|c| c.index).collect())
+    }
+
+    // 内联两种收集方式，单选只更新最优值，多选写入候选数组。
+    #[inline(always)]
+    fn visit_candidates(
+        &self,
+        actor: usize,
+        q: TargetSelection,
+        indices: &[usize],
+        mut visit: impl FnMut(Candidate),
+    ) -> Result<(), String> {
+        use BattlePosition as P;
+        use TargetArea as A;
+        // 无附加筛选时，循环里只检查可选性。
+        if q.area == A::All && !q.exclude_self {
+            for &i in indices {
+                if self.selectable(actor, i) {
+                    if let Some(pos) = self.units[i].position {
+                        visit(self.rank_candidate(q.order, i, pos, false)?);
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let center = match q.area {
+            A::Neighbors => Some(actor),
+            A::AllyBlast(index) => Some(index),
+            A::Blast | A::Splash => self
+                .bound_target
+                .filter(|&i| self.units[i].ally != self.units[actor].ally),
+            _ => None,
+        };
+        if let A::AllyBlast(index) = q.area {
+            if !self.selectable(actor, index) {
+                return Ok(());
+            }
+        }
+        let anchor = center.and_then(|i| self.units[i].position);
+        let direct = matches!(q.area, A::Slot { .. } | A::Ally(_));
+        let centered = matches!(q.area, A::Blast | A::AllyBlast(_));
+        for &i in indices {
+            let u = &self.units[i];
+            if (q.exclude_self && i == actor) || !u.alive() {
+                continue;
+            }
+            let Some(pos) = u.position else {
+                continue;
+            };
+            let selected = match q.area {
+                A::All => true,
+                A::Ally(index) => u.ally && i == index,
+                A::Support => pos == P::Support,
+                A::Beyond => pos == P::Beyond,
+                A::Row(row) => matches!(pos, P::Line { row: r, .. } if r == row),
+                A::Slot { row, slot } => pos == P::Line { row, slot },
+                A::AllyBlast(index) if i == index => true,
+                A::Blast if center == Some(i) => true,
+                A::Blast | A::Splash | A::Neighbors | A::AllyBlast(_) => match (pos, anchor) {
+                    (
+                        P::Line { row, slot },
+                        Some(P::Line {
+                            row: other,
+                            slot: origin,
+                        }),
+                    ) => row == other && slot.abs_diff(origin) == 1,
+                    _ => false,
+                },
+            };
+            if !selected || (q.area != A::Beyond && !self.selectable(actor, i)) {
+                continue;
+            }
+            let candidate = self.rank_candidate(q.order, i, pos, centered && center != Some(i))?;
+            visit(candidate);
+            if direct {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn rank_candidate(
+        &self,
+        order: TargetOrder,
+        i: usize,
+        pos: BattlePosition,
+        secondary: bool,
+    ) -> Result<Candidate, String> {
+        use BattlePosition as P;
+        use TargetOrder as O;
+        let u = &self.units[i];
+        let key = match order {
+            O::LowestHp => u.hp,
+            O::LowestHpRatio => u.hp / u.health.max_hp,
+            O::HighestMaxHp => -u.health.max_hp,
+            O::HighestAttack => -self.total(i, Attribute::Attack)?,
+            O::Fastest => -u
+                .axis
+                .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
+            O::Formation | O::Random => 0.0,
+        };
+        let (row, slot) = match pos {
+            P::Line { row, slot } => (u8::from(row == BattleRow::Back), slot),
+            P::Support => (2, i),
+            P::Beyond => (3, i),
+        };
+        Ok(Candidate {
+            key,
+            secondary,
+            row,
+            slot,
+            index: i,
+        })
+    }
+
+    fn draw_group(
+        &mut self,
+        actor: usize,
+        action: &str,
+        q: TargetSelection,
+        ids: &mut [usize],
+    ) -> Result<Targets, String> {
+        let mut len = ids.len();
+        if len == 0 {
+            return Ok(Targets::One(None));
+        }
+        let count = q.count.map_or(len, usize::from);
+        let draws = if q.repeat { count } else { count.min(len) };
+        (0..draws)
+            .map(|draw| {
+                if len == 1 {
+                    return Ok(ids[0]);
+                }
+                let i = self.draw_target(actor, action, &ids[..len], rng::TargetDraw::Formation)?;
+                if !q.repeat && draw + 1 < draws {
+                    // 稳定删除，使后续随机数仍映射到相同的目标。
+                    let at = ids[..len]
+                        .iter()
+                        .position(|&v| v == i)
+                        .ok_or("chosen target missing from pool")?;
+                    ids.copy_within(at + 1..len, at);
+                    len -= 1;
+                }
+                Ok(i)
+            })
+            .collect()
+    }
+}

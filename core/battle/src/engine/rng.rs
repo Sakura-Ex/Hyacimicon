@@ -1,7 +1,10 @@
 //! Fixed seed streams and replay-time selection against the current legal pool.
 #[cfg(feature = "diagnostics")]
+pub(super) mod recorded_rng;
+
+#[cfg(feature = "diagnostics")]
 use super::state::CombatUnit;
-use super::{finite, State};
+use super::{finite, DamageFormula, State};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 use sha2::{Digest, Sha256};
@@ -9,17 +12,27 @@ use sha2::{Digest, Sha256};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TargetDraw {
     UniformEnemy,
+    Formation,
     TauntEnemy,
     HitRetarget,
+    ReporterMark,
+    ReporterDeathTarget,
 }
 
-#[cfg(feature = "diagnostics")]
 impl TargetDraw {
+    fn is_reporter(self) -> bool {
+        matches!(self, Self::ReporterMark | Self::ReporterDeathTarget)
+    }
+
+    #[cfg(feature = "diagnostics")]
     fn kind(self) -> &'static str {
         match self {
             Self::UniformEnemy => "uniform_enemy",
+            Self::Formation => "formation",
             Self::TauntEnemy => "taunt_enemy",
             Self::HitRetarget => "hit_retarget",
+            Self::ReporterMark => "reporter_mark",
+            Self::ReporterDeathTarget => "reporter_death_target",
         }
     }
 }
@@ -45,7 +58,7 @@ fn recorded_unit_id<'a>(
     index: usize,
     role: &str,
 ) -> Result<&'a str, String> {
-    let id = units[index].spec.id.as_str();
+    let id = units[index].spec.id;
     if units
         .iter()
         .enumerate()
@@ -56,33 +69,126 @@ fn recorded_unit_id<'a>(
     Ok(id)
 }
 
-impl State<'_> {
+/// 单次计算仅借用所需的随机源与严格回放游标。
+pub(super) struct HitRng<'r> {
+    pub(super) criticals: &'r mut ChaCha8Rng,
+    pub(super) lucky_hits: &'r mut Option<ChaCha8Rng>,
+    #[cfg(feature = "diagnostics")]
+    pub(super) recorded_random: &'r mut Option<super::recorded_rng::RecordedRandom>,
+    #[cfg(feature = "diagnostics")]
+    pub(super) units: &'r [CombatUnit<'r>],
+}
+impl HitRng<'_> {
+    pub(super) fn roll_lucky_hit(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+        _victim: usize,
+        rate: f64,
+    ) -> Result<bool, String> {
+        if rate <= 0.0 || rate >= 1.0 {
+            return Ok(rate >= 1.0);
+        }
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = self.recorded_random.as_mut() {
+            let actor = recorded_unit_id(self.units, _actor, "actor")?;
+            let victim = recorded_unit_id(self.units, _victim, "lucky hit target")?;
+            let result = recorded.take("lucky_hit", actor, _action, Some(victim))?;
+            return Ok(matches!(
+                result,
+                super::recorded_rng::RecordedResult::LuckyHit { lucky: true, .. }
+            ));
+        }
+
+        let rng = self
+            .lucky_hits
+            .as_mut()
+            .expect("currency wars initializes its lucky stream");
+        Ok(uniform(rng) < rate)
+    }
+
     pub(super) fn roll_critical(
         &mut self,
         _actor: usize,
         _action: &str,
         _victim: usize,
-        can_crit: bool,
         rate: f64,
     ) -> Result<bool, String> {
-        if !can_crit {
-            return Ok(false);
-        }
         #[cfg(feature = "diagnostics")]
-        if let Some(recorded) = &mut self.recorded_random {
+        if let Some(recorded) = self.recorded_random.as_mut() {
             let rate = finite(rate, "recorded critical rate")?;
             if rate <= 0.0 || rate >= 1.0 {
                 return Ok(rate >= 1.0);
             }
-            let actor = recorded_unit_id(&self.units, _actor, "actor")?;
-            let victim = recorded_unit_id(&self.units, _victim, "critical target")?;
+            let actor = recorded_unit_id(self.units, _actor, "actor")?;
+            let victim = recorded_unit_id(self.units, _victim, "critical target")?;
             let result = recorded.take("critical", actor, _action, Some(victim))?;
             return Ok(matches!(
                 result,
                 super::recorded_rng::RecordedResult::Critical { critical: true, .. }
             ));
         }
-        Ok(uniform(&mut self.criticals) < rate)
+        Ok(uniform(self.criticals) < rate)
+    }
+}
+impl<F: DamageFormula> State<'_, F> {
+    /// 概率为零或一时保留随机流位置。
+    pub(super) fn roll_effect(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+        _target: usize,
+        rate: f64,
+    ) -> Result<bool, String> {
+        if rate <= 0.0 || rate >= 1.0 {
+            return Ok(rate >= 1.0);
+        }
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = self.recorded_random.as_mut() {
+            let actor = recorded_unit_id(&self.units, _actor, "actor")?;
+            let target = recorded_unit_id(&self.units, _target, "effect target")?;
+            let result = recorded.take("effect_chance", actor, _action, Some(target))?;
+            return Ok(matches!(
+                result,
+                super::recorded_rng::RecordedResult::EffectChance { success: true, .. }
+            ));
+        }
+        Ok(uniform(&mut self.effect_chances) < rate)
+    }
+
+    /// Select one configured birth delay, or consume its exact recorded option.
+    pub(super) fn draw_enemy_spawn_delay(
+        &mut self,
+        _actor: usize,
+        options: usize,
+    ) -> Result<usize, String> {
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = &mut self.recorded_random {
+            let id = self.units[_actor].spec.id;
+            let result = recorded.take("enemy_spawn_delay", id, "enemy_spawn", None)?;
+            let super::recorded_rng::RecordedResult::EnemySpawnDelay { option } = result else {
+                return Err("expected recorded enemy spawn delay".into());
+            };
+            if option >= options {
+                return Err(format!(
+                    "illegal enemy spawn delay option {option} for {id:?}: expected 0..{options}"
+                ));
+            }
+            return Ok(option);
+        }
+        let rng = self
+            .enemy_spawn_delays
+            .as_mut()
+            .ok_or("enemy spawn delay stream is missing")?;
+        let modulus = options as u64;
+        // Reject the incomplete residue class so each option has equal probability.
+        let threshold = modulus.wrapping_neg() % modulus;
+        loop {
+            let sample = rng.next_u64();
+            if sample >= threshold {
+                return Ok((sample % modulus) as usize);
+            }
+        }
     }
 
     /// Select from the current pool using either the recorded result or the seeded draw.
@@ -138,6 +244,16 @@ impl State<'_> {
         if self.recorded_random.is_some() {
             return self.recorded_target(_actor, _action, candidates, draw);
         }
+        if draw.is_reporter() {
+            if let [only] = candidates {
+                return Ok(*only);
+            }
+            let rng = self
+                .reporter_targets
+                .as_mut()
+                .ok_or("reporter random stream is missing")?;
+            return Ok(candidates[(uniform(rng) * candidates.len() as f64) as usize]);
+        }
         Ok(candidates[(uniform(&mut self.targets) * candidates.len() as f64) as usize])
     }
 
@@ -152,13 +268,19 @@ impl State<'_> {
         if let [only] = candidates {
             return Ok(*only);
         }
-        let source = recorded_unit_id(&self.units, actor, "actor")?;
+        // Reporter owners are determined by each resolved hit or death.
+        // Same-ID instances consume their records in that runtime order.
+        let source = if draw.is_reporter() {
+            self.units[actor].spec.id
+        } else {
+            recorded_unit_id(&self.units, actor, "actor")?
+        };
         let result = self
             .recorded_random
             .as_mut()
             .ok_or("recorded random source is missing")?
             .take(draw.kind(), source, action, None)?;
-        let target = result.target();
+        let target = result.target().ok_or("expected a recorded target result")?;
         let mut eligible = candidates
             .iter()
             .copied()

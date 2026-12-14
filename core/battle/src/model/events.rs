@@ -10,9 +10,11 @@ pub enum BattleEvent {
     BattleStart,
     /// 每次装载新波次后分派的全局事件。
     WaveStart,
-    /// 单位回合开始，选招或执行技能前分派。
+    /// 自然回合开始，选招或执行技能前分派。
     TurnStart,
-    /// 单位回合收尾时分派。
+    /// End of the natural turn's opening phase, after periodic damage.
+    NormalTurnStartEnd,
+    /// 自然回合收尾时分派。
     TurnEnd,
     /// 完整动作付费后开始执行时分派。
     ActionStart,
@@ -20,22 +22,125 @@ pub enum BattleEvent {
     BeforeSkillUse,
     /// 由显式 AttackFinish 效果分派的攻击段结束。
     AfterAttack,
+    /// A living recipient was hit by a hostile attack completed by AttackFinish.
+    AfterBeingAttacked,
+    /// The target is about to take a scheduled Burn tick, before its defense is read.
+    BeforeBurnDamage,
+    /// 技能持续伤害自然跳伤前，含灼烧。
+    BeforeDotDamage,
     /// 完整动作效果及收益结算后分派。
     ActionEnd,
     /// 本击扣盾扣血后分派。
     Hit,
     /// 韧性从正值扣至零时分派。
     Break,
-    /// 本次命中造成死亡后分派。
+    /// 实际扣血后由本人响应，此时生命可以暂时为零。
+    HpLost,
+    /// 以下护盾事件以持盾者为主体，来源为施加者。
+    ShieldGained,
+    ShieldBroken,
+    ShieldExpired,
+    /// 能量变化以实际收支单位为主体，战技点变化以执行者为主体。
+    EnergyGained,
+    EnergySpent,
+    SkillPointsGained,
+    SkillPointsSpent,
+    /// 全局时钟实际推进一次，复活罚时不计入。
+    TimeAdvanced,
+    /// 实际主动耗血后，事件主体为付出生命的单位。
+    HpConsumed,
+    /// 逐目标结算治疗，事件主体为治疗者，满血也分派。
+    Heal,
+    /// 生命仍为零，允许保命效果在进入无法战斗前响应。
+    BeforeIncapacitation,
+    /// 进入无法战斗，早于系统复活。
     Death,
+    /// 系统复活完成，已经扣除本轮罚时。
+    Revive,
+    /// 敌方目标死亡且未即时复活，事件主体为击杀来源。
+    Kill,
+    /// The actual recipient of lethal damage died after resolving revival.
+    DeathRattle,
+    /// 首轮或后续轮次装载完额度后分派。
+    CycleStart,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }
 
+/// 本次伤害、耗血或治疗结算的数值。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum EventValue {
+    /// 经过所有倍率的扣盾前伤害，含溢出。
+    Damage,
+    ShieldAbsorbed,
+    /// 本层增加、击破时吸收或到期时移除的盾量。
+    ShieldAmount,
+    /// 本次能量或战技点实际收支的绝对值。
+    ResourceAmount,
+    /// 本次经过的行动值。
+    ElapsedAv,
+    /// 实际扣血，含伤害、耗血和开场直接扣血。
+    HpLoss,
+    /// 保底限制前的主动耗血量。
+    RequestedHpCost,
+    /// 实际支付的生命值。
+    HpConsumed,
+    /// 应用治疗加成后、按缺血量截断前的理论治疗量。
+    Healing,
+    /// 目标实际恢复的生命值。
+    EffectiveHealing,
+    /// 超出目标缺血量的部分。
+    Overhealing,
+    /// 扣盾与扣血之和，排除溢出。
+    EffectiveDamage,
+}
+
+/// 以当前监听器持有者为参照。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum EventFlag {
+    SourceIsSelf,
+    TargetIsSelf,
+    Critical,
+    LuckyHit,
+    /// 当前扣血来自主动消耗。
+    HpConsumption,
+    /// 本次伤害令生命归零，早于即时复活。
+    Lethal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum LimitScope {
+    Action,
+    NaturalTurn,
+}
+
 impl BattleEvent {
+    /// 事件按声明顺序连续编号，新增事件放在 CycleEnd 之前。
+    pub(crate) const COUNT: usize = Self::CycleEnd as usize + 1;
+
+    pub(crate) fn is_recipient_reaction(self) -> bool {
+        matches!(
+            self,
+            Self::AfterBeingAttacked | Self::DeathRattle | Self::HpLost
+        )
+    }
+
     /// Global events have no unit subject and tick every present owner's lifetime.
     pub fn is_global(self) -> bool {
-        matches!(self, Self::BattleStart | Self::WaveStart | Self::CycleEnd)
+        matches!(
+            self,
+            Self::TimeAdvanced
+                | Self::BattleStart
+                | Self::WaveStart
+                | Self::CycleStart
+                | Self::CycleEnd
+        )
     }
 }
 
@@ -44,9 +149,9 @@ impl BattleEvent {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 后续动作采用的付费、选招及回合调度方式。
 pub enum RequestKind {
-    /// 入插入 Turn 时先付费的终结技。
+    /// 固定释放终结技的额外回合，取得执行权后付费。
     Ultimate,
-    /// 进入额外回合并在回合开始事件后选招。
+    /// 额外回合，可预选动作或在取得执行权后选招。
     ExtraTurn,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,
@@ -72,6 +177,7 @@ pub struct Trigger {
     /// Expire before any listeners of this event. Global ticks apply to present
     /// owners; unit ticks apply only when the owner is the event subject.
     pub expires_on: Option<BattleEvent>,
-    /// 剩余或初始寿命事件计数。
+    /// Initial expiry count. Must be positive when `expires_on` is set. Use
+    /// zero with no expiry event for a listener without a time limit.
     pub duration: u32,
 }

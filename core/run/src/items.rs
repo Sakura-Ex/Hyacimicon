@@ -1,3 +1,8 @@
+mod aha;
+pub use aha::{AhaEquipment, AhaEquipmentId};
+pub(crate) use crystal::Crystals;
+mod crystal;
+pub use crystal::{CrystalDrop, CrystalId, CrystalQuality, CrystalReward, GrantedCrystalReward};
 mod equipment_box;
 pub use equipment_box::{EquipmentBox, EquipmentBoxKind};
 mod catalog;
@@ -15,12 +20,17 @@ const EQUIPMENT_SLOTS: usize = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consumable {
     RemovalWrench,
+    AhaRemovalWrench,
+    AhaFurnace,
+    AhaPrivilegeCard,
     PrecisionWrench,
     EmployeeProjector,
     InternProjector,
     PerfectProjector,
     Furnace,
     PrivilegeCard,
+    ChimeraProjector,
+    ChimeraSnack,
     Other(u32),
 }
 
@@ -54,12 +64,28 @@ pub(crate) struct Items {
     projector_uses: [u32; 3],
     last_instance_id: u32,
     equipment: Vec<Equipment>,
+    aha_bag: Vec<AhaEquipment>,
+    aha_reforges: Vec<aha::Reforge>,
     removal_wrench_uses: u32,
     last_consumable_id: u32,
     consumables: Vec<ConsumableInstance>,
 }
 
 impl Items {
+    fn consumable_index(&self, id: ConsumableId, kind: Consumable) -> Option<usize> {
+        self.consumables
+            .iter()
+            .position(|item| item.id == id && item.kind == kind)
+    }
+
+    fn next_equipment_id(&mut self) -> u32 {
+        self.last_instance_id = self
+            .last_instance_id
+            .checked_add(1)
+            .expect("equipment instance IDs exhausted");
+        self.last_instance_id
+    }
+
     fn bag_index(&self, instance_id: u32) -> Option<usize> {
         self.equipment.iter().position(|item| {
             item.instance_id == instance_id && item.location == EquipmentLocation::Bag
@@ -113,6 +139,23 @@ impl RunState {
     /// 按领取顺序读取独立道具实例。普通扳手的叠数由 removal_wrench_uses 提供。
     pub fn consumables(&self) -> &[ConsumableInstance] {
         &self.items.consumables
+    }
+
+    /// 在花园中选中指定种类和星级的奇美拉，成功后消耗这件道具。
+    pub fn use_garden_item(&mut self, item: ConsumableId, target: crate::Chimera) -> bool {
+        let Some(index) = self
+            .items
+            .consumables
+            .iter()
+            .position(|entry| entry.id == item)
+        else {
+            return false;
+        };
+        if !self.apply_garden_item(self.items.consumables[index].kind, target) {
+            return false;
+        }
+        self.items.consumables.remove(index);
+        true
     }
 
     pub(crate) fn grant_consumable(&mut self, item: Consumable) {
@@ -169,17 +212,12 @@ impl RunState {
 
     /// 在部品栏创建装备，返回本局签发的稳定实例 ID。
     pub fn add_equipment(&mut self, definition_id: u32) -> u32 {
-        let instance_id = self
-            .items
-            .last_instance_id
-            .checked_add(1)
-            .expect("equipment instance IDs exhausted");
+        let instance_id = self.items.next_equipment_id();
         self.items.equipment.push(Equipment {
             instance_id,
             definition_id,
             location: EquipmentLocation::Bag,
         });
-        self.items.last_instance_id = instance_id;
         instance_id
     }
 

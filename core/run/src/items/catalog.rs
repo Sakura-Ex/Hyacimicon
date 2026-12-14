@@ -4,6 +4,7 @@ use std::collections::HashMap;
 /// 所有局面共用的只读装备规则，局内实例与次数由各个局面持有。
 #[derive(Debug, Default)]
 pub struct EquipmentCatalog {
+    completions: HashMap<u32, Vec<u32>>,
     recipes: Box<[(u32, u32, u32)]>,
     pub(super) reforge_pool: ReforgePool,
     pub(super) privilege_upgrades: HashMap<u32, u32>,
@@ -26,7 +27,22 @@ impl EquipmentCatalog {
                 .all(|pair| (pair[0].0, pair[0].1) != (pair[1].0, pair[1].1)),
             "duplicate equipment recipe"
         );
+        let mut completions = HashMap::<u32, Vec<u32>>::new();
+        for &(a, b, product) in &recipes {
+            if reforge_pool.kind(a) == Some(EquipmentKind::Basic)
+                && reforge_pool.kind(b) == Some(EquipmentKind::Basic)
+                && reforge_pool.kind(product) == Some(EquipmentKind::Advanced)
+            {
+                for ingredient in [a, b] {
+                    let choices = completions.entry(ingredient).or_default();
+                    if !choices.contains(&product) {
+                        choices.push(product);
+                    }
+                }
+            }
+        }
         Self {
+            completions,
             recipes: recipes.into(),
             reforge_pool,
             privilege_upgrades,
@@ -43,6 +59,67 @@ impl EquipmentCatalog {
             .binary_search_by_key(&(a.min(b), a.max(b)), |&(left, right, _)| (left, right))
             .ok()
             .map(|index| self.recipes[index].2)
+    }
+}
+
+impl super::Items {
+    pub(crate) fn complete_equipment(
+        &mut self,
+        ascended: bool,
+        mut below: impl FnMut(usize) -> usize,
+    ) -> bool {
+        use super::EquipmentLocation;
+        fn pick<T>(
+            mut choices: impl Iterator<Item = T> + Clone,
+            below: &mut impl FnMut(usize) -> usize,
+        ) -> Option<T> {
+            match choices.clone().count() {
+                0 => None,
+                1 => choices.next(),
+                n => choices.nth(below(n)),
+            }
+        }
+
+        let catalog = &self.catalog;
+        let materials = |start| {
+            self.equipment
+                .iter()
+                .enumerate()
+                .skip(start)
+                .filter_map(|(i, item)| {
+                    if item.location != EquipmentLocation::Bag {
+                        return None;
+                    }
+                    let products = catalog.completions.get(&item.definition_id)?;
+                    Some((i, item.definition_id, products))
+                })
+        };
+        if ascended {
+            // 每对实例只计一次，保留靠前的物品栏位置。
+            let pairs = materials(0).flat_map(|(i, a, _)| {
+                materials(i + 1).filter_map(move |(j, b, _)| {
+                    let product = catalog.product(a, b)?;
+                    (catalog.kind(product) == Some(EquipmentKind::Advanced))
+                        .then_some((i, j, product))
+                })
+            });
+            let Some((i, j, product)) = pick(pairs, &mut below) else {
+                return false;
+            };
+            self.equipment[i].definition_id = product;
+            self.equipment.remove(j);
+        } else {
+            let Some((i, _, products)) = pick(materials(0), &mut below) else {
+                return false;
+            };
+            let index = if products.len() == 1 {
+                0
+            } else {
+                below(products.len())
+            };
+            self.equipment[i].definition_id = products[index];
+        }
+        true
     }
 }
 

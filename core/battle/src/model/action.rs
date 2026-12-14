@@ -19,10 +19,12 @@ pub enum Scale {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 效果取得存活目标的规则及绑定时机。
 pub enum Target {
-    /// One target explicitly bound by a Retarget effect; nested scopes restore it.
+    /// 事件的实际来源或受影响单位。无对应存活单位时选中集合为空。
+    EventSource,
+    EventTarget,
+    /// The current target of a scoped effect sequence.
     ContextTarget,
-    /// Bind the selected primary enemy once at action entry. When no target was
-    /// supplied, bind the living enemy with the lowest HP fraction.
+    /// 动作开始时绑定主目标。未指定时在技能对应阵营中选生命比例最低者。
     AbilityTarget,
     /// 选择当前生命比例最低的存活敌人。
     EnemyLowestHp,
@@ -40,6 +42,59 @@ pub enum Target {
     SelfUnit,
 }
 
+/// 指定目标角色需要调整的行动条。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum AxisScope {
+    /// 角色本体。
+    Primary,
+    /// 该角色的全部传统召唤物。
+    Summons,
+    /// 本体和全部传统召唤物。
+    All,
+}
+
+/// 同一来源同一编号的护盾再次施加时如何合并。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum ShieldMode {
+    Stack,
+    Replace,
+    KeepStronger,
+}
+
+/// 主动耗血按受影响者自身的当前生命或生命上限计算，也可直接指定点数。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(
+    feature = "diagnostics",
+    serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum HpCost {
+    Current {
+        ratio: f64,
+    },
+    Max {
+        ratio: f64,
+    },
+    Amount {
+        value: crate::expression::Expression,
+    },
+}
+
+/// Select regular living opponents for a scoped effect sequence.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum EnemyTargetSelection {
+    /// Visit every current opponent in battle order.
+    All,
+    /// Choose one current opponent with the existing uniform selector.
+    RandomUniform,
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(
@@ -48,6 +103,30 @@ pub enum Target {
 )]
 /// 按声明顺序执行的效果树，分支只携带各自所需参数。
 pub enum Effect {
+    /// 对每个目标独立判定，成功时绑定 ContextTarget。
+    Chance {
+        chance: Chance,
+        target: Target,
+        effects: Vec<Effect>,
+    },
+    /// 按状态顺序解除指定类别，数量按不同 ID 计算。
+    Dispel {
+        kind: StatusKind,
+        count: Option<u16>,
+        target: Target,
+    },
+    /// 同一持有者、同一范围的相同 key 共享次数，执行前扣次。
+    Limited {
+        scope: LimitScope,
+        key: u32,
+        max_uses: u32,
+        effects: Vec<Effect>,
+    },
+    /// 雪衣终结技生成枷锁灵柩。持续时间与生效上限取决于星级。
+    ShackleCoffin {
+        /// 一至三星。
+        stars: u8,
+    },
     /// A fresh invocation frame, removed on return even after a runtime error.
     WithDynamicScope {
         /// 临时变量所属调用范围。
@@ -66,7 +145,7 @@ pub enum Effect {
     },
     /// One sourced hit with explicit element panels; no implicit toughness effect.
     ElementalDamage {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: crate::expression::Expression,
@@ -83,6 +162,37 @@ pub enum Effect {
     },
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
+    /// Track this unit's hit recipients within a group outside or inside an action.
+    WithAttackScope {
+        /// Ordered effects executed with a fresh attack target list.
+        effects: Vec<Effect>,
+    },
+    /// Count this source's matching hits as an additional type within the effects.
+    WithAttackTypeAlias {
+        /// Actual hit classification in the original skill definition.
+        original: AttackType,
+        /// Additional classification available to hit conditions.
+        regarded_as: AttackType,
+        /// Effects executed while the classification is active.
+        effects: Vec<Effect>,
+    },
+    /// Visit each distinct living recipient hit in the current attack scope.
+    ForEachAttackTarget {
+        /// Effects that read the current recipient through `ContextTarget`.
+        effects: Vec<Effect>,
+    },
+    /// 固定候选列表，按顺序绑定 ContextTarget 并逐个执行。
+    WithTargets {
+        selection: TargetSelection,
+        effects: Vec<Effect>,
+    },
+    /// Execute one effect sequence per selected opponent with the same context target.
+    WithEnemyTargets {
+        /// Select the current opponent or opponents once before running effects.
+        selection: EnemyTargetSelection,
+        /// Run in order for each selected opponent still alive when visited.
+        effects: Vec<Effect>,
+    },
     /// 在本动作已命中且仍存活的目标中随机绑定一个。
     RetargetAttackRandom {
         /// 依次执行的子效果。
@@ -133,7 +243,16 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
-    /// 按执行者表达式计算能量变化。
+    /// 常规回能，基础量乘目标当前能量恢复效率。
+    RegenerateEnergy {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
+    SkillPoints {
+        amount: crate::expression::Expression,
+    },
+    /// 按执行者表达式计算固定能量变化。
     DynamicEnergy {
         /// 按所属效果解释的数值或变化量。
         amount: crate::expression::Expression,
@@ -142,7 +261,7 @@ pub enum Effect {
     },
     /// 使用固定基础量和命中次数执行直接伤害。
     Damage {
-        /// 基础量采用的静态属性。
+        /// Source attribute read once for the base amount shared by all hits.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -155,9 +274,24 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 在扣血或保命回调内将受影响者的生命提高至指定比例，不套用治疗加成。
+    RestoreEventHp { fraction: f64 },
+    /// 清空目标在本场战斗中累计的实际损血。
+    ResetHpLoss { target: Target },
+    /// 绕过护盾和伤害倍率，最低保留 minimum_hp 点。设为零时允许归零。
+    ConsumeHp {
+        cost: HpCost,
+        minimum_hp: f64,
+        target: Target,
+    },
+    /// 以表达式计算基础治疗量，沿用常规治疗加成与溢出结算。
+    DynamicHeal {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
     /// 计算治疗并限制到接受者生命上限。
     Heal {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -168,7 +302,7 @@ pub enum Effect {
     },
     /// 计算护盾并按容量和持续时间叠加。
     Shield {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -179,6 +313,15 @@ pub enum Effect {
         /// 护盾经历持有者普通回合开始的计时次数。
         duration_turns: u16,
         /// 效果目标选择器或记录中的目标 ID。
+        target: Target,
+    },
+    /// 按施加者与编号独立计时和封顶，表达式给出加成前的盾量。
+    LayeredShield {
+        key: u32,
+        mode: ShieldMode,
+        amount: crate::expression::Expression,
+        max_total: f64,
+        duration_turns: u16,
         target: Target,
     },
     /// 增减目标能量并限制到合法资源范围。
@@ -202,11 +345,42 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 立即结算一次攻击力倍率的持续伤害。
+    InstantDot {
+        element: crate::elements::Element,
+        ratio: f64,
+        target: Target,
+    },
+    /// 按倍率提前结算已有持续伤害，可限定属性。
+    Detonate {
+        ratio: f64,
+        element: Option<crate::elements::Element>,
+        target: Target,
+    },
     /// 扣除韧性，降至零时触发击破事件。
     Toughness {
         /// 按所属效果解释的数值或变化量。
         amount: f64,
         /// 效果目标选择器或记录中的目标 ID。
+        target: Target,
+    },
+    /// 逐目标检查弱点，按基础削韧量和当前效率结算。
+    ElementalToughness {
+        amount: f64,
+        element: crate::elements::Element,
+        /// 仅在弱点不匹配时使用，0 表示要求匹配，1 表示全额。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        ignore_weakness: f64,
+        /// 此次动作额外的弱点击破效率，和来源状态加算。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        efficiency: f64,
+        /// 本段命中已击破目标时的独立转化倍率。0.5 表示 50%。
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        super_break: Option<f64>,
+        break_damage: BreakDamage,
         target: Target,
     },
     /// 已组装的虚数削韧。目标韧性归零时结算一次虚数弱点击破伤害。
@@ -226,6 +400,25 @@ pub enum Effect {
         action: Option<String>,
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
+    },
+    /// During AfterBeingAttacked, queue a follow-up targeting the actual attacker.
+    RequestCounter {
+        /// ID of the recipient's follow-up action with a bound primary hit.
+        action: String,
+    },
+    /// Queue a free action from this unit's permanent-death reaction.
+    RequestDeathRattle {
+        /// ID of the deceased unit's free follow-up.
+        action: String,
+    },
+    /// 按角色选择一组行动条，立即调整剩余距离。
+    AdvanceAxes {
+        /// 标准距离的比例，负数表示延后。
+        fraction: f64,
+        /// 选择行动条所属角色。
+        target: Target,
+        /// 调整范围。
+        scope: AxisScope,
     },
     /// 立即调整当前剩余行动距离。
     Advance {
@@ -263,7 +456,28 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
-    /// Only self, bound ability target or any living enemy; never consumes RNG.
+    /// 当前护盾事件的来源内编号。
+    ShieldKey {
+        key: u32,
+    },
+    /// 严格比较事件目标当前生命与生命上限的比例。
+    EventHpBelow {
+        fraction: f64,
+    },
+    EventFlag {
+        flag: EventFlag,
+    },
+    /// Check the current natural and attached weaknesses of the bound primary target.
+    AbilityTargetHasWeakness {
+        /// Element that must be present on the target when the condition executes.
+        element: crate::elements::Element,
+    },
+    /// Check the active weaknesses of the current scoped target.
+    ContextTargetHasWeakness {
+        /// Element that must be present when the condition executes.
+        element: crate::elements::Element,
+    },
+    /// Check one modifier ID on self, the primary or scoped target, or any enemy.
     HasModifier {
         /// 所属对象的稳定标识。
         id: String,
@@ -332,13 +546,24 @@ pub enum AttackType {
     Pursued,
     /// 由战斗事件插入的命中。
     Insert,
+    /// A hit classified by the source as a Technique (`Maze`).
+    Maze,
+    /// Periodic damage. A tick does not register an attack recipient.
+    Dot,
+    /// A hit with the Ultimate classification (`Ultra` in raw configuration).
+    Ultimate,
+    /// A resolved amount that bypasses the normal damage multipliers.
+    TrueDamage,
 }
 
-/// 由场景组装方提供的普通虚数击破伤害参数。
+/// 保留已组装虚数削韧的输入名称。
+pub type ImaginaryBreakDamage = BreakDamage;
+
+/// 场景提供的七属性击破基础参数。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-pub struct ImaginaryBreakDamage {
+pub struct BreakDamage {
     /// 来源单位等级对应的正数击破系数。
     pub level_multiplier: f64,
     /// 组装后的非负击破特攻，`1.0` 表示 100%。
@@ -362,7 +587,7 @@ pub struct Action {
     pub sp_gain: u8,
     /// 动作开始前扣除的能量。
     pub energy_cost: f64,
-    /// 动作完成且执行者存活时获得的能量。
+    /// 动作完成且执行者存活时的常规回能基础量。
     pub energy_gain: f64,
     /// 依次执行的子效果。
     pub effects: Vec<Effect>,

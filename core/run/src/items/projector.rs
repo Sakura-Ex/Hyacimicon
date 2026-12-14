@@ -18,6 +18,7 @@ impl ProjectorKind {
 }
 
 enum ProjectorPlacement {
+    MoonLord,
     Bench(usize),
     Promote {
         survivor: (Position, UnitId),
@@ -48,8 +49,11 @@ impl RunState {
         }
         let character = self.unit(target).character;
         let definition = self.catalog.get(character);
-        if !kind.accepts(definition.base_cost) {
+        if !kind.accepts(self.character_cost(character)) {
             return None;
+        }
+        if self.moon_lord_body(character).is_some() {
+            return Some((character, ProjectorPlacement::MoonLord));
         }
         let placement = if let Some(slot) = self.bench().iter().position(Option::is_none) {
             ProjectorPlacement::Bench(slot)
@@ -77,6 +81,11 @@ impl RunState {
             return false;
         };
         let promoted = match placement {
+            ProjectorPlacement::MoonLord => {
+                self.absorb_moon_lord();
+                self.items.projector_uses[kind as usize] -= 1;
+                return true;
+            }
             ProjectorPlacement::Bench(slot) => {
                 let copy = self.insert_reserved_unit(Unit {
                     character,
@@ -91,7 +100,7 @@ impl RunState {
                 material: (position, consumed),
             } => {
                 self.consume_promotion_material(survivor.1, position, consumed);
-                self.unit_mut(survivor.1).stars = 2;
+                self.promote_unit(survivor);
                 if let Some(pool) = &mut self.pool {
                     pool.acquire_reserved(character, 1);
                 }
@@ -99,7 +108,7 @@ impl RunState {
             }
         };
         if let Some(pool) = &mut self.pool {
-            pool.claim_reward_copy(character);
+            pool.claim_reward_copies(character, 1);
         }
         self.items.projector_uses[kind as usize] -= 1;
         self.finish_promotion(promoted, character);

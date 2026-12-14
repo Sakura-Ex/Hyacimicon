@@ -1,12 +1,30 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
 
+/// 单名角色造成、承受的最终伤害百分比。100 表示原伤害。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct DamagePercent {
+    pub dealt: u16,
+    pub taken: u16,
+}
+
+impl Default for DamagePercent {
+    fn default() -> Self {
+        Self {
+            dealt: 100,
+            taken: 100,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 局面运营层组装完成的单场配置，调用方保证静态数据与引用完整。
 ///
-/// 账号面板经局面运营和战斗准备后传入；额外局内乘区留待中间层接入。
+/// 账号面板经局面运营和战斗准备后传入；货币战争乘区按我方阵容顺序传入。
 pub struct Scenario {
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 本场选用的机制配置。
@@ -41,6 +59,27 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub queue_capacity: Option<usize>,
+    /// 我方单位收到治疗或护盾时，按给定倍率和单次上限改为自身耗血。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub support_costs: std::collections::BTreeMap<String, SupportCost>,
+    /// 首批在场敌人直接失去的生命，以各自生命上限的百分比给出。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub opening_enemy_hp_loss_percent: u16,
+    /// 按 allies 顺序给出的开场护盾，取各自生命上限的百分比。空表表示无盾。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub opening_ally_shield_percent: Vec<u16>,
+    /// 新敌人初始行动距离的可选延迟比例，等概率抽取。空表沿用默认距离。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub enemy_spawn_delay_ratios: Vec<f64>,
     /// Traditional summons configured for the starting allied roster.
     #[cfg_attr(
         feature = "diagnostics",
@@ -53,6 +92,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub opening_battle_event: Option<OpeningBattleEvent>,
+    /// A fleet assist event with its own action distance and damage ledger.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub starskiff: Option<Starskiff>,
+    /// Reporter IDs mapped to their resource-free photo action IDs.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub reporter_photos: std::collections::BTreeMap<String, String>,
     /// Explicit immutable natural weaknesses. Missing units remain unknown.
     #[cfg_attr(
         feature = "diagnostics",
@@ -72,6 +123,24 @@ pub struct Mechanics {
     /// 本场共用的属性状态规则，按状态 ID 关联。
     pub modifier_definitions:
         std::collections::BTreeMap<String, crate::modifiers::ModifierDefinition>,
+    /// 按状态 ID 选择免疫、命中与驱散规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub status_rules: std::collections::BTreeMap<String, StatusRule>,
+    /// 速度增幅的计算基数。入场速度仍使用 Stats.speed。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub base_speed: std::collections::BTreeMap<String, f64>,
+    /// Unmodified base defense by unit ID for in-battle defense ratio changes.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub base_defense: std::collections::BTreeMap<String, f64>,
     /// Explicit initial actor variables; missing runtime reads are errors.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub dynamic_values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
@@ -81,6 +150,30 @@ pub struct Mechanics {
     #[cfg_attr(feature = "diagnostics", serde(default = "one"))]
     /// 我方直接伤害的可选乘数，默认 1，取有限非负值。每次命中结算一次。
     pub ally_damage_factor: f64,
+    /// 按 allies 顺序给出各角色的伤害百分比。空表表示全员使用原伤害。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub ally_damage_percent: Vec<DamagePercent>,
+    /// 按 allies 顺序传入开战面板。空表关闭货币战争专属乘区。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub currency_wars: Vec<CurrencyWarsPanel>,
+    /// 与 allies 对齐，省略时按面板行内的出场顺序连续排列。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub ally_positions: Vec<BattlePosition>,
+    /// 按我方单位 ID 列出以友方为主目标的招式 ID。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub ally_target_actions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按声明顺序执行的规则监听器。
     pub triggers: Vec<Trigger>,
@@ -93,6 +186,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub max_toughness: std::collections::BTreeMap<String, f64>,
+    /// 精英及首领使用对应的裂伤比例和风化层数。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub elite_enemies: std::collections::BTreeSet<String>,
+    /// Enemies that restore their main gauge during a natural turn opening.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub toughness_recovery: std::collections::BTreeSet<String>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的终结技优先级。
     pub ultimate_priority: std::collections::BTreeMap<String, i32>,
@@ -110,23 +215,85 @@ fn one() -> f64 {
     1.0
 }
 
+/// 替换常规治疗与护盾发放，倍率按加成后的理论量计算。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct SupportCost {
+    pub ratio: f64,
+    pub max_hp_fraction: f64,
+    /// 以当前生命上限为准，同时增加转化率和易伤。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub hp_steps: Option<HpStepBonus>,
+}
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct HpStepBonus {
+    pub threshold: f64,
+    pub step: f64,
+    pub bonus: f64,
+}
+
+impl SupportCost {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.ratio.is_finite()
+            && self.ratio > 0.0
+            && self.max_hp_fraction > 0.0
+            && self.max_hp_fraction <= 1.0
+            && self.hp_steps.is_none_or(|s| {
+                s.threshold.is_finite()
+                    && s.threshold >= 0.0
+                    && s.step.is_finite()
+                    && s.step > 0.0
+                    && s.bonus.is_finite()
+                    && s.bonus >= 0.0
+            })
+    }
+
+    pub(crate) fn extra(&self, max_hp: f64) -> f64 {
+        self.hp_steps.map_or(0.0, |s| {
+            ((max_hp - s.threshold).max(0.0) / s.step).floor() * s.bonus
+        })
+    }
+}
+
 impl Default for Mechanics {
     /// 创建所属类型的默认配置或空运行集合。
     fn default() -> Self {
         Self {
             queue_capacity: None,
+            support_costs: Default::default(),
+            opening_enemy_hp_loss_percent: 0,
+            opening_ally_shield_percent: Vec::new(),
+            enemy_spawn_delay_ratios: Vec::new(),
             traditional_summons: vec![],
             opening_battle_event: None,
+            starskiff: None,
+            reporter_photos: Default::default(),
             natural_weaknesses: Default::default(),
             modifier_weaknesses: Default::default(),
             element_profiles: Default::default(),
             modifier_definitions: Default::default(),
+            status_rules: Default::default(),
+            base_speed: Default::default(),
+            base_defense: Default::default(),
             dynamic_values: Default::default(),
             cycles: vec![],
             ally_damage_factor: 1.0,
+            ally_damage_percent: Vec::new(),
+            currency_wars: Vec::new(),
+            ally_positions: Vec::new(),
+            ally_target_actions: Default::default(),
             triggers: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),
+            elite_enemies: Default::default(),
+            toughness_recovery: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,
             unit_before_cycle: false,
@@ -145,4 +312,23 @@ pub struct OpeningBattleEvent {
     pub stats: Stats,
     /// 以资源费用与收益均为零的 follow_up 动作承载顺序效果。
     pub action: Action,
+}
+
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+/// Assembled S2 fleet event inputs for the battle.
+pub struct Starskiff {
+    /// Unique event identity, normally the source-config ID.
+    pub id: String,
+    /// Effective panel, including the event's final speed.
+    pub stats: Stats,
+    /// IDs of eligible starting allies. Their traditional summons also contribute.
+    pub members: Vec<String>,
+    /// Assembled base damage per opponent for the Fire portion.
+    pub fire_base_damage: f64,
+    /// Raw fleet trait level. The extra split is enabled from level two.
+    pub trait_level: u8,
+    /// Fraction of the recorded damage used as the total of the extra split.
+    pub true_damage_ratio: f64,
 }

@@ -23,6 +23,20 @@ pub enum Element {
 }
 
 impl Element {
+    pub(crate) fn supports_dot(self) -> bool {
+        matches!(
+            self,
+            Self::Physical | Self::Fire | Self::Thunder | Self::Wind
+        )
+    }
+    pub(crate) fn validate_dot(self) -> Result<(), String> {
+        if self.supports_dot() {
+            Ok(())
+        } else {
+            Err(format!("unsupported periodic damage element: {self:?}"))
+        }
+    }
+
     /// 七种元素的固定遍历和随机抽样顺序。
     pub const ALL: [Self; 7] = [
         Self::Physical,
@@ -34,7 +48,6 @@ impl Element {
         Self::Imaginary,
     ];
     /// 返回规则标识对应的稳定字符串，供诊断记录使用。
-    #[cfg(feature = "diagnostics")]
     pub fn name(self) -> &'static str {
         match self {
             Self::Physical => "physical",

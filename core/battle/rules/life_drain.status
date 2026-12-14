@@ -1,0 +1,3 @@
+# 货币战争 4.7 玄气噬身 202303005，命中后的噬命。30% 来自录像，重复施加按刷新处理。
+status 1 life_drain 4.7
+replace_global recoverable_hp_reduction 0.30

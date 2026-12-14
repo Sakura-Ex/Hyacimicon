@@ -91,7 +91,7 @@ pub struct TraditionalSummon {
     pub id: String,
     /// Stable ID of a regular ally in the starting roster.
     pub owner: String,
-    /// Effective panel for the summon, including its strictly positive axis speed.
+    /// 轴位使用自身的正速度，攻击结算读取主人的战斗属性。
     pub stats: Stats,
     /// Resource-free follow-up executed automatically on the summon's natural turn.
     pub action: Action,

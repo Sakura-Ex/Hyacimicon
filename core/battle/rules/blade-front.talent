@@ -1,0 +1,48 @@
+# 4.7 图鉴 character_details.json，前台「此身未尽」「倏忽恩赐」。
+# 追击耗血、充能顺序按录像推断，见战斗模拟设计文档。
+talent 1 blade front 4.7
+rank bonus 0.10 0.15 0.20
+rank ratio 1.30 1.625 2.34
+var charge 0
+var extra_remaining 2
+buff damage damage_bonus $bonus
+support_cost 0.5 0.25 12000 1000 0.01
+
+follow_up extra
+    hit_all wind max_hp $ratio
+    attack_finish
+    # 预占本行动充能次数，收尾耗血仍可触发低血恢复。
+    reserve 12050204
+    consume_max_hp 0.10
+end
+
+follow_up charged
+    hit_all wind max_hp $ratio
+    attack_finish
+    reserve 12050204
+    consume_max_hp 0.10
+    set charge 0
+end
+
+on turn_start
+    set extra_remaining 2
+end
+
+on hp_lost
+    if hp_below 0.01
+        restore 1
+        stack damage
+        if extra_remaining > 0
+            add extra_remaining -1
+            request extra
+        end
+    end
+    once_per_action 12050204
+        if charge < 5
+            add charge 1
+            if charge == 5
+                request charged
+            end
+        end
+    end
+end

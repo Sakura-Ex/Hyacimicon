@@ -1,5 +1,8 @@
 //! Runtime numeric expressions. Variable lookup is supplied by the owning state.
-use crate::dynamic_scope::DynamicScope;
+use crate::{
+    dynamic_scope::DynamicScope,
+    mechanics::attributes::{Attribute, Read},
+};
 
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -9,6 +12,20 @@ use crate::dynamic_scope::DynamicScope;
 )]
 /// 由常量、变量和算术运算构成的动态数值树。
 pub enum Expression {
+    Event {
+        field: crate::model::EventValue,
+    },
+    /// 读取施加者的属性，默认排除额外区。
+    Attribute {
+        stat: Attribute,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        read: Read,
+    },
+    /// 入场生命上限，独立于战斗中的上限修正。
+    InitialMaxHp,
+    MaxHp,
+    RecoverableHpCap,
+    AccumulatedHpLoss,
     /// 直接返回有限常量。
     Constant {
         /// 要写入、计算或应用的数值。
@@ -54,6 +71,11 @@ pub enum Expression {
         /// 右侧表达式。
         right: Box<Self>,
     },
+    /// 取两侧数值的较小值。
+    Minimum {
+        left: Box<Self>,
+        right: Box<Self>,
+    },
     /// 取两侧数值的较大值。
     Maximum {
         /// 左侧表达式。
@@ -73,7 +95,21 @@ pub enum Expression {
     },
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct HealthValues {
+    pub initial_max_hp: f64,
+    pub max_hp: f64,
+    pub recoverable_hp_cap: f64,
+    pub accumulated_hp_loss: f64,
+}
+
 impl Expression {
+    pub fn attribute(stat: Attribute) -> Self {
+        Self::Attribute {
+            stat,
+            read: Read::default(),
+        }
+    }
     /// Missing bindings and invalid arithmetic fail; neither becomes a zero value.
     pub fn evaluate(&self, lookup: &impl Fn(&str) -> Option<f64>) -> Result<f64, String> {
         self.evaluate_with_scopes(lookup, &|_, _| None)
@@ -84,9 +120,33 @@ impl Expression {
         lookup: &impl Fn(&str) -> Option<f64>,
         scoped: &impl Fn(DynamicScope, &str) -> Option<f64>,
     ) -> Result<f64, String> {
-        let eval = |child: &Self| child.evaluate_with_scopes(lookup, scoped);
+        self.evaluate_in(
+            lookup,
+            scoped,
+            &|_, _| Err("attribute requires combat context".into()),
+            None,
+            &|_| Err("event value requires damage context".into()),
+        )
+    }
+
+    pub(crate) fn evaluate_in(
+        &self,
+        lookup: &impl Fn(&str) -> Option<f64>,
+        scoped: &impl Fn(DynamicScope, &str) -> Option<f64>,
+        attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
+        health: Option<HealthValues>,
+        event: &impl Fn(crate::model::EventValue) -> Result<f64, String>,
+    ) -> Result<f64, String> {
+        let eval = |child: &Self| child.evaluate_in(lookup, scoped, attribute, health, event);
+        let hp = || health.ok_or("health value requires combat context");
         let value = match self {
             Self::Constant { value } => *value,
+            Self::Attribute { stat, read } => attribute(*stat, *read)?,
+            Self::InitialMaxHp => hp()?.initial_max_hp,
+            Self::MaxHp => hp()?.max_hp,
+            Self::RecoverableHpCap => hp()?.recoverable_hp_cap,
+            Self::AccumulatedHpLoss => hp()?.accumulated_hp_loss,
+            Self::Event { field } => event(*field)?,
             Self::Variable { key } => {
                 lookup(key).ok_or_else(|| format!("unresolved dynamic key {key}"))?
             }
@@ -104,6 +164,7 @@ impl Expression {
             }
             Self::Negate { value } => -eval(value)?,
             Self::Floor { value } => eval(value)?.floor(),
+            Self::Minimum { left, right } => eval(left)?.min(eval(right)?),
             Self::Maximum { left, right } => eval(left)?.max(eval(right)?),
         };
         if !value.is_finite() {

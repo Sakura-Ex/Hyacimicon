@@ -6,12 +6,13 @@ pub enum EquipmentBoxKind {
     Advanced,
     Privilege,
     StarEmblem,
+    AhaBasic,
 }
 
 impl EquipmentBoxKind {
     fn equipment_kind(self) -> EquipmentKind {
         match self {
-            Self::Basic => EquipmentKind::Basic,
+            Self::Basic | Self::AhaBasic => EquipmentKind::Basic,
             Self::Advanced => EquipmentKind::Advanced,
             Self::Privilege => EquipmentKind::Privilege,
             Self::StarEmblem => EquipmentKind::StarEmblem,
@@ -31,31 +32,20 @@ impl EquipmentBox {
     }
 }
 
-fn draw_offers(pool: &[u32], mut below: impl FnMut(usize) -> usize) -> Option<[u32; 4]> {
-    let mut offers = [0; 4];
-    if pool.len() < offers.len() {
+fn draw_offers(pool: &[u32], below: impl FnMut(usize) -> usize) -> Option<[u32; 4]> {
+    if pool.len() < 4 {
         return None;
     }
-    let mut used = [0; 4];
-    for (i, offer) in offers.iter_mut().enumerate() {
-        let remaining = pool.len() - i;
-        let mut index = if remaining == 1 { 0 } else { below(remaining) };
-        debug_assert!(index < remaining);
-        // 将剩余候选中的下标映射回原表，跳过之前抽中的位置。
-        for &skip in &used[..i] {
-            if index < skip {
-                break;
-            }
-            index += 1;
-        }
-        *offer = pool[index];
-        used[i] = index;
-        used[..=i].sort_unstable();
-    }
-    Some(offers)
+    Some(crate::sampling::distinct_indices(pool.len(), below).map(|i| pool[i]))
 }
 
 impl RunState {
+    pub(crate) fn grant_reward_box(&mut self, kind: EquipmentBoxKind) {
+        let pos = self.board.reward_position();
+        self.board
+            .put(pos, Some(BenchOccupant::Box(EquipmentBox::new(kind))));
+    }
+
     fn equipment_box_at(&self, pos: Position) -> Option<EquipmentBox> {
         let slot = match pos {
             Position::Bench(i) => self.bench().get(i),
@@ -89,10 +79,30 @@ impl RunState {
         Some(offers)
     }
 
-    /// 从已查看的箱典中确认一项，创建装备并腾出格位。
+    fn box_choice(&self, pos: Position, choice: usize, aha: bool) -> Option<u32> {
+        let selected = self.equipment_box_at(pos)?;
+        if (selected.kind == EquipmentBoxKind::AhaBasic) != aha {
+            return None;
+        }
+        selected.offers?.get(choice).copied()
+    }
+
+    /// 从已查看的普通箱典中确认一项，创建装备并腾出格位。
     pub fn open_equipment_box(&mut self, pos: Position, choice: usize) -> Option<u32> {
-        let offers = self.equipment_box_at(pos)?.offers?;
-        let id = self.add_equipment(*offers.get(choice)?);
+        let definition = self.box_choice(pos, choice, false)?;
+        let id = self.add_equipment(definition);
+        self.board.put(pos, None);
+        Some(id)
+    }
+
+    /// 阿哈简易武装箱与普通箱典共用查看流程，领取时签发专属实例。
+    pub fn open_aha_equipment_box(
+        &mut self,
+        pos: Position,
+        choice: usize,
+    ) -> Option<crate::AhaEquipmentId> {
+        let definition = self.box_choice(pos, choice, true)?;
+        let id = self.add_aha_equipment(definition)?;
         self.board.put(pos, None);
         Some(id)
     }
@@ -181,6 +191,47 @@ mod tests {
             assert_eq!(run.bench()[0], None);
             assert_eq!(run.open_equipment_box(pos, 0), None);
         }
+    }
+
+    #[test]
+    fn aha_box_keeps_choices_after_moving_and_only_grants_special_gear() {
+        let mut run = state();
+        let crystal = run.add_crystal(
+            CrystalQuality::Blue,
+            [
+                EquipmentBoxKind::Basic,
+                EquipmentBoxKind::Basic,
+                EquipmentBoxKind::AhaBasic,
+            ]
+            .map(CrystalReward::Box),
+        );
+        run.open_crystal(crystal).unwrap();
+        let pos = Position::Overflow(0);
+        assert_eq!(run.open_aha_equipment_box(pos, 0), None);
+        assert_eq!(run.view_equipment_box(pos, |_| 0), Some([1, 2, 3, 4]));
+        assert_eq!(run.open_equipment_box(pos, 0), None);
+        let bench = Position::Bench(0);
+        run.view_equipment_box(bench, |_| 0).unwrap();
+        assert_eq!(run.open_aha_equipment_box(bench, 1), None);
+        run.open_equipment_box(bench, 1).unwrap();
+        run.swap_positions(pos, bench).unwrap();
+        assert_eq!(
+            run.view_equipment_box(bench, |_| unreachable!()),
+            Some([1, 2, 3, 4])
+        );
+        assert_eq!(run.open_aha_equipment_box(bench, 4), None);
+        assert!(run.aha_bag().is_empty());
+        let id = run.open_aha_equipment_box(bench, 1).unwrap();
+        assert_eq!(
+            run.aha_bag(),
+            [crate::AhaEquipment {
+                instance_id: id,
+                definition_id: 2
+            }]
+        );
+        assert_eq!(run.equipment().len(), 1);
+        assert_eq!(run.bench()[0], None);
+        assert_eq!(run.open_aha_equipment_box(bench, 1), None);
     }
 
     #[test]

@@ -1,4 +1,10 @@
-use crate::{EquipmentBox, RunState, UnitId};
+pub(crate) use unit::Units;
+pub(crate) const FRONT_SLOTS: usize = 4;
+mod character;
+pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
+mod unit;
+use crate::{EquipmentBox, RunState};
+pub use unit::{Unit, UnitId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Position {
@@ -49,7 +55,7 @@ impl Board {
         Self {
             overflow: Vec::new(),
             available_slots: field.min(10),
-            initial_back: field.saturating_sub(4).min(6) as u8,
+            initial_back: field.saturating_sub(FRONT_SLOTS).min(6) as u8,
             extra_population: 0,
             field: vec![None; field].into(),
             bench: vec![None; bench].into(),
@@ -86,6 +92,16 @@ impl Board {
         Position::Overflow(self.overflow.len() - 1)
     }
 
+    pub(crate) fn reserve_positions(&self) -> impl Iterator<Item = Position> + Clone + use<> {
+        (0..self.bench.len())
+            .map(Position::Bench)
+            .chain((0..self.overflow.len()).map(Position::Overflow))
+    }
+
+    pub(crate) fn unit_at(&self, pos: Position) -> Option<UnitId> {
+        self.occupant(pos)?.unit()
+    }
+
     pub(crate) fn occupant(&self, pos: Position) -> Option<BenchOccupant> {
         match pos {
             Position::Field(i) => self.field[i].map(BenchOccupant::Unit),
@@ -113,7 +129,7 @@ impl RunState {
         &self.board.field
     }
     pub fn front(&self) -> &[Option<UnitId>] {
-        &self.field()[..self.field().len().min(4)]
+        &self.field()[..self.field().len().min(FRONT_SLOTS)]
     }
 
     pub fn back(&self) -> &[Option<UnitId>] {
