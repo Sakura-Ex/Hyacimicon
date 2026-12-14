@@ -50,7 +50,7 @@ impl<F: DamageFormula> State<'_, F> {
         let ally = self.units[actor].ally == (q.side == TargetSide::Friendly);
         let indices = match &q.area {
             A::Ally(i) => std::slice::from_ref(i),
-            _ => self.field_side(ally),
+            _ => self.field.side(ally),
         };
         if q.order != O::Random
             && (q.count == Some(1) || matches!(q.area, A::Ally(_) | A::Slot { .. }))

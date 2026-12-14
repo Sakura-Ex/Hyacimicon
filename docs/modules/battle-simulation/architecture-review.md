@@ -12,7 +12,7 @@
 | 调整引爆或自然跳伤 | [dots.rs](../../../core/battle/src/engine/combat/damage/dots.rs) 的 `resolve_dots` | [breaks.rs](../../../core/battle/src/engine/effects/breaks.rs) 的 `resolve_break_ticks` 负责击破附带状态。新挂、驱散、复活会改变剩余待结算项 | [引爆和寿命](../../../core/battle/tests/combat/dots.rs) |
 | 调整耗血、治疗或保命 | [health.rs](../../../core/battle/src/engine/effects/health.rs) 的 `consume_hp`、`heal_targets` 与 `pay_hp` | [events.rs](../../../core/battle/src/engine/effects/events.rs) 的 `settle_hp_loss` 和 `resolve_death`。主动耗血与伤害分别产生损失，检查累计、零血回调和复活次数 | [生命属性](../../../core/battle/tests/effects/attributes/health.rs) |
 | 调整行动优先级 | [session.rs](../../../core/battle/src/engine/session.rs) 的 `advance_inner` 和 `execute_choice` | [state.rs](../../../core/battle/src/engine/state.rs) 的 `ready_request` 选插入请求，[axis.rs](../../../core/battle/src/engine/timeline/axis.rs) 的 `advance_to_next_axis` 推进时间 | [暂停、取消和同刻顺序](../../../core/battle/tests/session/stepping.rs) |
-| 新增场上单位或行动轴 | [state.rs](../../../core/battle/src/engine/state.rs) 的 `spawn_enemy`、`retire_enemies` 和 `append_axis` | 分别核对场上索引、观察索引、队伍存活判定和[独立行动](../../../core/battle/src/engine/independent.rs)。传统召唤物用主人的单位和自己的轴 | [开场与补位](../../../core/battle/tests/timeline/opening_battle_event.rs)、[召唤物归属](../../../core/battle/tests/timeline/traditional_summons.rs) |
+| 新增场上单位或行动轴 | [field.rs](../../../core/battle/src/engine/state/field.rs) 的 `enter_unit`、`retire_enemies` 和 `append_axis` | 分别核对场上索引、观察索引、队伍存活判定和[独立行动](../../../core/battle/src/engine/independent.rs)。传统召唤物用主人的单位和自己的轴 | [开场与补位](../../../core/battle/tests/timeline/opening_battle_event.rs)、[召唤物归属](../../../core/battle/tests/timeline/traditional_summons.rs) |
 
 新增机制时先查[天赋模板](talent-templates.md)。已有效果可以组合时，在模板层表达触发条件和参数。确需新效果时，从 [Effect 枚举](../../../core/battle/src/model/action.rs) 和 [apply_effect_inner](../../../core/battle/src/engine/effects.rs) 开始。若效果接受手动选敌，同步检查 `has_bound_enemy_hit`。用一组固定输入比较自动选择、手动提交和回放结果。
 
@@ -50,9 +50,9 @@ flowchart LR
 
 ## 为什么要跨文件确认
 
-当前 64 个 Rust 源文件中，25 个文件给 `State` 实现方法。`apply_effect_inner` 约 900 行，包含 42 个顶层效果分支。修改一个效果时，需要区分它自己的逻辑、分派器负责的执行约束和事件回调对共享状态的修改。
+审查基线的 64 个 Rust 源文件中，25 个文件给 `State` 实现方法。`apply_effect_inner` 约 900 行，包含 42 个顶层效果分支。修改一个效果时，需要区分它自己的逻辑、分派器负责的执行约束和事件回调对共享状态的修改。
 
-下面按文件统计直接出现的字段访问，包含读和写。统计范围是 `core/battle/src/engine/`，匹配 `self.字段` 和 `self.state.字段`，不追踪别名和间接调用。各行有重叠。
+下表按重构前的文件统计直接出现的字段访问，包含读和写。统计范围是 `core/battle/src/engine/`，匹配 `self.字段` 和 `self.state.字段`，不追踪别名和间接调用。各行有重叠。
 
 | 字段 | 文件数 | 重构时优先核对 |
 | --- | ---: | --- |
@@ -60,25 +60,25 @@ flowchart LR
 | `axes` | 9 | 区分单位身份、行动轴和轴是否活跃 |
 | `damage_attack_type` | 6 | 嵌套伤害返回后恢复外层类型 |
 | `context_target`、`bound_target` | 各 4 | 区分监听器临时目标与技能绑定目标 |
-| `field_units` | 3 | 维护出入场顺序，保证选人、到期与监听器遍历一致 |
+| `field_units` | 3 | 另有记者和星槎两处换行访问。出入场和双方查询现已集中在 `FieldIndex` |
 
-### 忆灵入场前先处理阵营索引
+### 场上名单与历史下标
 
-目前 `units` 保存运行时实例，`field_units` 保存场上索引。开场事件可占运行时位置，`observed_actor_index` 和 `runtime_actor_index` 在公开操作与内部下标之间转换。另有 `field_axes` 管理行动轴。三份列表有不同用途。
+[FieldIndex](../../../core/battle/src/engine/state/field.rs) 管理场上名单、调度轴下标、终结技候选和队列槽位。按阵营选人用 `field.side(ally)`，按实例遍历双方用 `field.members()`。名单在亡语和复活结算后更新，动作中仍需按规则检查存活和指定权限。策略操作的公开下标由 `observed_actor_index` 与 `runtime_actor_index` 转换，开场事件执行者保持隐藏。
 
-假设我方 A、B 和敌人 X 的场上索引为 `[0, 1, 2]`。如果将新友方 M 直接追加，得到 `[0, 1, 2, 3]`。`field_side` 仍在初始人数 2 处分割，敌方切片变成 `[2, 3]`。普通站位下，`primary_candidates` 依赖切片完成阵营筛选，M 可能成为 A 的敌方目标。这是对拟新增入场方式的反例。当前[传统召唤物测试](../../../core/battle/tests/timeline/traditional_summons.rs)把名为 memosprite 的单位预先放进初始阵容，未覆盖动态入场。
+例如初始友方 A、B 和敌人 X 的运行时下标为 0、1、2。内部测试再登记友方 M，历史存储顺序是 A、B、X、M，场上名单为 `[0, 1, 3, 2]`，友方边界从 2 变为 3。X 退场后同名敌人补位，场上名单变为 `[0, 1, 3, 4]`。A、B 和 M 的行动轴下标保持原值。
 
-## 建议的重构顺序
+`allies_present`、`targets_allies` 和货币战争面板继续按初始阵容处理。动态忆灵的存活判定、指定权限和属性继承留待规则确认。当前只在内部测试中登记后入场的友方，场景接口保持原样。
 
-以下步骤均为计划。每步独立提交，保留现有场景、随机抽取顺序、回放和策略接口。
+## 重构进度
 
-1. **先集中管理场上索引。** 在 `state` 下收拢场上索引的登记、退场和分队查询。让 `field_side` 使用运行时友方边界，保持友方在前、各方按入场顺序排列。运行时单位仍按追加顺序存储，保留公开索引转换。先用上述 A、B、X、M 的索引级测试验证分队，再测同名补位、换波和开场隐藏执行者。单独保留 `allies_present`、`targets_allies` 和货币战争面板的初始阵容语义。忆灵能否维持战斗、能否被指定和从谁继承属性，等规则确认后分别实现。
+1. **场上索引已集中管理。** 入场与退场维护同一份名单，查询方只读。验证覆盖同名补位、换波和开场隐藏执行者。
 2. **把状态施加和移除从效果分派中提取出来。** 先迁移 `AddModifier` 和 `RemoveModifier`，保留 `apply_effect` 的预算检查和同步时点。用同名异源状态、驱散重挂、引爆中复活、动态速度和下一段超击破检查行为。其余分支按实际修改需要迁移。
 3. **最后提取自然回合开始阶段。** 保持护盾计时、回合开始监听、技能跳伤、击破跳伤、寿命结算、亡语与全灭检查的顺序。冻结和行动权限检查通过后，普通单位才进入回韧和选择。保留会话层的暂停与取消处理。验收时对比自动与分步运行的动作、目标、事件顺序和终局结果。
 
 ### 复核入口
 
-从仓库根目录运行本次审查的定向测试。基线通过 88 项，覆盖现有机制。新增动态入场仍需另加反例测试。
+从仓库根目录运行本次审查的定向测试。基线通过 88 项，覆盖现有机制。运行 `cargo test --offline --locked -p battle-core --all-features --lib later_ally_joins` 可单独验证后入场友方的阵营、选人和行动轴。
 
 ```powershell
 cargo test --offline --locked -p battle-core --all-features --test battle -- session::manual_primary_target timeline::opening_battle_event interactions:: combat::dots combat::super_break timeline::traditional_summons session::stepping

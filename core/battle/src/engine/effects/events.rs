@@ -296,7 +296,8 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 Targets::One(Some(axis.unit()))
             } else {
-                self.field_units
+                self.field
+                    .members()
                     .iter()
                     .copied()
                     .filter(|&owner| self.units[owner].spec.id == t.spec.owner)

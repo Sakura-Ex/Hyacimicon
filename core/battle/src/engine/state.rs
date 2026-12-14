@@ -1,5 +1,7 @@
-//! 战斗拥有的可变状态、单位入场与有限队列。
+//! 战斗拥有的可变状态、运行时实例和开场初始化。
+mod field;
 use super::*;
+use field::FieldIndex;
 
 fn has_finite_wait(distance: f64, speed: f64) -> bool {
     speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
@@ -444,42 +446,6 @@ impl<'a> Hook<'a> {
     }
 }
 
-/// 排序键依次为优先级、入场下标、技能下标。可用性在每个决策点重新检查。
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Ultimate {
-    priority: i64,
-    pub(super) actor: usize,
-    pub(super) action: usize,
-}
-
-impl Ultimate {
-    fn for_unit<'a>(
-        actor: usize,
-        unit: &'a UnitSpec<'_>,
-        rules: &'a Mechanics,
-    ) -> impl Iterator<Item = Self> + 'a {
-        unit.actions
-            .iter()
-            .enumerate()
-            .filter_map(move |(action, a)| {
-                if a.kind != ActionKind::Ultimate {
-                    return None;
-                }
-                // 先扩宽到 i64，反向排列时也能容纳 i32::MIN 的相反数。
-                let priority = i64::from(*rules.ultimate_priority.get(unit.id).unwrap_or(&0));
-                Some(Self {
-                    priority: if rules.larger_priority_first {
-                        -priority
-                    } else {
-                        priority
-                    },
-                    actor,
-                    action,
-                })
-            })
-    }
-}
-
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 pub(super) struct State<'a, F> {
     /// 借用的组装后配置。
@@ -488,11 +454,8 @@ pub(super) struct State<'a, F> {
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
     /// 已经入场的单位，死亡记录保留。
     pub(super) units: Vec<CombatUnit<'a>>,
-    /// 参战单位与行动轴按入场顺序排列。补位和换波时剔除退场敌人。
-    /// 动作内仍需检查存活，原始数组保留完整历史与稳定下标。
-    pub(super) field_units: Vec<usize>,
-    pub(super) ultimates: Vec<Ultimate>,
-    pub(super) field_axes: Vec<usize>,
+    /// 场上单位、行动轴和候选操作，与稳定的历史下标分开管理。
+    pub(super) field: FieldIndex,
     pub(super) axes: Vec<Axis<'a>>,
     pub(super) summons: Vec<SummonAxis<'a>>,
     /// 本场时钟及各轮剩余额度。
@@ -545,10 +508,6 @@ pub(super) struct State<'a, F> {
     pub(super) actions: u32,
     /// 当前敌方波次的内部索引。
     pub(super) wave: usize,
-    /// 有限队列下一位待入场敌人的位置。
-    pub(super) queue_next: usize,
-    /// 当前队列槽位到单位索引的映射。
-    pub(super) queue_slots: Vec<Option<usize>>,
     /// 双方当前战技点，零索引为我方。
     pub(super) sp: [u8; 2],
     #[cfg(feature = "diagnostics")]
@@ -750,33 +709,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for (slot, enemy) in s.waves[0].iter().take(initial_count).enumerate() {
             units.push(CombatUnit::enemy(enemy, slot, &s.mechanics));
         }
-        let mut axes = Vec::with_capacity(
-            1 + units.len() + s.mechanics.traditional_summons.len() + Independents::capacity_for(s),
-        );
-        axes.push(Axis {
-            remaining: timeline.budget(),
-            ..Axis::new("$countdown", 1.0, AxisKind::Countdown)
-        });
-        let mut ultimates = Vec::new();
-        for (owner, unit) in units.iter_mut().enumerate() {
-            ultimates.extend(Ultimate::for_unit(owner, &unit.spec, &s.mechanics));
-            unit.axis = Some(axes.len());
-            axes.push(Axis::new(
-                unit.spec.id,
-                unit.spec.stats.speed,
-                AxisKind::Normal(UnitId(owner)),
-            ));
-        }
-        ultimates.sort_unstable();
+        let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget());
         let end = hooks.len();
         let observes = |event: BattleEvent| by_event[event as usize].active(end);
         Ok(Self {
             input,
             #[cfg(feature = "diagnostics")]
             recorded_random: None,
-            field_units: (0..units.len()).collect(),
-            ultimates,
-            field_axes: (0..axes.len()).collect(),
+            field,
             units,
             axes,
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
@@ -808,10 +748,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             limits: EventLimits::default(),
             actions: 0,
             wave: 0,
-            queue_next: initial_count,
-            queue_slots: (0..s.mechanics.queue_capacity.unwrap_or(0))
-                .map(|i| (i < initial_count).then_some(s.allies.len() + i))
-                .collect(),
             sp: [s.ally_skill_points.initial, s.enemy_skill_points.initial],
             #[cfg(feature = "diagnostics")]
             trace,
@@ -1092,27 +1028,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .any(CombatUnit::alive)
     }
 
-    /// 己方下标固定在前，敌人按入场顺序追加，退场时仅移除敌方下标。
-    pub(super) fn field_side(&self, ally: bool) -> &[usize] {
-        let (allies, enemies) = self.field_units.split_at(self.input.allies.len());
-        if ally {
-            allies
-        } else {
-            enemies
-        }
-    }
-
-    /// 当前仍有敌方单位或本波有限队列中的替补。
-    pub(super) fn enemies_present(&self) -> bool {
-        let queued = self.input.mechanics.queue_capacity.is_some()
-            && self.queue_next < self.input.waves[0].len();
-        queued
-            || self
-                .field_side(false)
-                .iter()
-                .any(|&i| self.units[i].alive())
-    }
-
     /// 返回显式命中类别或来源的默认类别。
     pub(super) fn hit_attack_type(&self, actor: usize) -> AttackType {
         self.damage_attack_type
@@ -1213,133 +1128,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 snapshot
             })
             .collect()
-    }
-
-    /// Set the enemy's birth distance before subsequent entry effects can read it.
-    pub(super) fn initialize_enemy_distance(&mut self, actor: usize) -> Result<(), String> {
-        let ratios = &self.input.mechanics.enemy_spawn_delay_ratios;
-        if ratios.is_empty() {
-            return Ok(());
-        }
-        let choice = if ratios.len() == 1 {
-            0
-        } else {
-            self.draw_enemy_spawn_delay(actor, ratios.len())?
-        };
-        let distance = DISTANCE * (1.0 + ratios[choice]);
-        let axis = self.primary(actor);
-        self.axes[axis].remaining = distance;
-        trace!(
-            self,
-            "enemy_spawn_delay",
-            actor,
-            None,
-            None,
-            Some(distance),
-            None
-        );
-        Ok(())
-    }
-
-    /// Keep the opted-in enemy axis representable after runtime speed or distance changes.
-    pub(super) fn check_enemy_spawn_axis(
-        &self,
-        actor: usize,
-        distance: f64,
-        speed: f64,
-    ) -> Result<(), String> {
-        let unit = &self.units[actor];
-        if !unit.ally
-            && !self.input.mechanics.enemy_spawn_delay_ratios.is_empty()
-            && !has_finite_wait(distance, speed)
-        {
-            return Err(format!(
-                "enemy spawn delay requires positive speed and finite waiting AV for {:?}",
-                unit.spec.id
-            ));
-        }
-        Ok(())
-    }
-
-    /// 新轴追加到调度顺序末尾，历史轴下标始终有效。
-    pub(super) fn append_axis(&mut self, axis: Axis<'a>) -> usize {
-        let index = self.axes.len();
-        self.field_axes.push(index);
-        self.axes.push(axis);
-        index
-    }
-
-    /// Append a new enemy instance with its own distance, regardless of its unit ID.
-    pub(super) fn spawn_enemy(&mut self, spec: &'a Unit, slot: usize) -> Result<usize, String> {
-        let index = self.units.len();
-        let mut unit = CombatUnit::enemy(spec, slot, &self.input.mechanics);
-        self.field_units.push(index);
-        for ult in Ultimate::for_unit(index, &unit.spec, &self.input.mechanics) {
-            let at = self.ultimates.partition_point(|other| other < &ult);
-            self.ultimates.insert(at, ult);
-        }
-        unit.axis = Some(self.append_axis(Axis::new(
-            &spec.id,
-            spec.stats.speed,
-            AxisKind::Normal(UnitId(index)),
-        )));
-        self.units.push(unit);
-        self.initialize_enemy_distance(index)?;
-        Ok(index)
-    }
-
-    /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。
-    pub(super) fn retire_enemies(&mut self) {
-        self.field_units.retain(|&i| {
-            let unit = &mut self.units[i];
-            if unit.ally || unit.alive() {
-                return true;
-            }
-            unit.position = None;
-            false
-        });
-        self.ultimates
-            .retain(|op| self.units[op.actor].position.is_some());
-        self.field_axes.retain(|&i| {
-            let axis = &self.axes[i];
-            !axis.is_enemy(&self.units) || axis.active(&self.units)
-        });
-    }
-
-    /// Reuse slots only after the previous complete Action. Revival has already resolved.
-    pub(super) fn refill_queue(&mut self) -> Result<(), String> {
-        if self.input.mechanics.queue_capacity.is_none() {
-            return Ok(());
-        }
-        let mut retired = false;
-        let queue = &self.input.waves[0];
-        for slot in 0..self.queue_slots.len() {
-            if self.queue_slots[slot].is_some_and(|i| self.units[i].alive()) {
-                continue;
-            }
-            if !retired && self.queue_slots[slot].is_some() {
-                self.retire_enemies();
-                retired = true;
-            }
-            self.queue_slots[slot] = None;
-            if self.queue_next == queue.len() {
-                continue;
-            }
-            let spec = &queue[self.queue_next];
-            let index = self.spawn_enemy(spec, slot)?;
-            self.queue_slots[slot] = Some(index);
-            self.queue_next += 1;
-            trace!(
-                self,
-                "queue_spawn",
-                index,
-                None,
-                None,
-                Some(slot as f64),
-                None
-            );
-        }
-        Ok(())
     }
 
     /// 返回执行者所属资源侧的索引，零为我方。

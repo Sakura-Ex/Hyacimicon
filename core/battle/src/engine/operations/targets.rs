@@ -94,7 +94,8 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn candidates(&self, actor: usize, ally: bool) -> impl Iterator<Item = usize> + '_ {
-        self.field_side(ally)
+        self.field
+            .side(ally)
             .iter()
             .copied()
             .filter(move |&i| self.selectable(actor, i))

@@ -37,25 +37,7 @@ impl<F: DamageFormula> State<'_, F> {
         summary: BattleSummary,
         units: Vec<UnitResult>,
     ) -> BattleResult {
-        let queue = self
-            .input
-            .mechanics
-            .queue_capacity
-            .map(|capacity| QueueResult {
-                capacity,
-                active_slots: self
-                    .queue_slots
-                    .iter()
-                    .map(|i| {
-                        i.filter(|&i| self.units[i].alive())
-                            .map(|i| self.units[i].spec.id.to_owned())
-                    })
-                    .collect(),
-                remaining_ids: self.input.waves[0][self.queue_next..]
-                    .iter()
-                    .map(|u| u.id.clone())
-                    .collect(),
-            });
+        let queue = self.queue_result();
         let summon_axes = self.summon_snapshots();
         BattleResult {
             queue,

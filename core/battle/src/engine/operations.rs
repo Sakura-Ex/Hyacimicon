@@ -169,7 +169,7 @@ impl<F: DamageFormula> State<'_, F> {
         let ultimates = if point == DecisionPoint::ExtraTurn {
             &[][..]
         } else {
-            self.ultimates.as_slice()
+            self.field.ultimates()
         };
         turns.chain(ultimates.iter().filter_map(move |op| {
             let i = op.actor;

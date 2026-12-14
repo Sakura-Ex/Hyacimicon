@@ -439,7 +439,8 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 
 ### 4.2 运行时状态模型 ([`engine::state`](../../../core/battle/src/engine/state.rs))
 
-- [`State`](../../../core/battle/src/engine/state.rs)：单场战斗的活跃状态机。维护存活单位表、行动队列、共享战技点、时钟、监听器及分离的随机数生成流（RNG）。
+- [`State`](../../../core/battle/src/engine/state.rs) 保存本场所有已入场实例、行动队列、共享战技点、时钟、监听器和各条随机流。退场实例保留下标，供回放及后续事件引用。
+- [`FieldIndex`](../../../core/battle/src/engine/state/field.rs) 维护场上单位、行动轴、终结技候选和有限队列。友方和敌方各自按入场顺序排列，行动轴保持调度顺序。见[场上名单与历史下标](architecture-review.md#场上名单与历史下标)。
 - [`CombatUnit`](../../../core/battle/src/engine/state.rs)：单位在局内的活跃实例。维护动态生命值、护盾、能量、韧性、实时速度、剩余行动距离及持有的 Modifier 状态集合。
 - [`Timeline`](../../../core/battle/src/engine/timeline.rs)：负责时间步计算、Cycle 额度管理及复活罚时结算。
 

@@ -104,7 +104,8 @@ impl<F: DamageFormula> State<'_, F> {
         draw: TargetDraw,
     ) -> Result<Option<usize>, String> {
         let candidates: Vec<_> = self
-            .field_units
+            .field
+            .side(!self.units[reporter].ally)
             .iter()
             .copied()
             .filter(|&index| self.is_primary_enemy(reporter, index))

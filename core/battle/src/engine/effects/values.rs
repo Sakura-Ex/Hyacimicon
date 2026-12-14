@@ -27,7 +27,7 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     None
                 };
-                self.field_units.iter().any(|&i| {
+                self.field.members().iter().any(|&i| {
                     let u = &self.units[i];
                     let selected = match target {
                         Target::SelfUnit => i == actor,
