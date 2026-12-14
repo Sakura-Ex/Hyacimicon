@@ -1,5 +1,6 @@
 //! 战斗拥有的可变状态、运行时实例和开场初始化。
 mod field;
+mod memosprites;
 use super::*;
 use field::FieldIndex;
 
@@ -706,6 +707,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 });
             units.push(CombatUnit::new(ally, true, pos, &s.mechanics));
         }
+        Self::validate_memosprites(s, &units)?;
         for (slot, enemy) in s.waves[0].iter().take(initial_count).enumerate() {
             units.push(CombatUnit::enemy(enemy, slot, &s.mechanics));
         }
@@ -779,6 +781,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 仅初始化首批单位。后续补位、换波和复活沿用常规入场流程。
     pub(super) fn apply_opening_effects(&mut self) -> Result<(), String> {
         let mechanics = &self.input.mechanics;
+        let first_wave_end = self.units.len();
         let shields = &mechanics.opening_ally_shield_percent;
         let allies = self.input.allies.len();
         if !shields.is_empty() && shields.len() != allies {
@@ -811,7 +814,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if loss == 0.0 {
             return Ok(());
         }
-        let first_wave_end = self.units.len();
         for index in allies..first_wave_end {
             let unit = &mut self.units[index];
             if !unit.alive() {
@@ -1087,11 +1089,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             old,
             self.weakness_state(index, weaknesses),
             &self.axes[self.primary(index)],
-            self.input
-                .mechanics
-                .currency_wars
-                .get(index)
-                .map_or(1.0, CurrencyWarsPanel::retention),
+            self.formula.retention(index),
         )
     }
 

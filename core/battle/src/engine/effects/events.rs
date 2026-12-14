@@ -473,6 +473,9 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
             if std::mem::take(&mut self.units[target].pending_zero) && !self.units[target].alive() {
                 self.resolve_death(target, context, action)?;
+                if self.units[target].ally && !self.units[target].alive() {
+                    self.retire_after_death(target);
+                }
             }
         }
         Ok(())

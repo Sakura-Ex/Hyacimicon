@@ -1,6 +1,7 @@
 //! 开战时计算专属倍率，增幅变动后在下一次命中前重算来源角色。
 use crate::engine::*;
 
+#[derive(Clone)]
 struct Factors {
     revision: u64,
     direct: f64,
@@ -98,10 +99,10 @@ impl Factors {
     }
 }
 
-/// 按我方初始槽位缓存专属乘区。传统召唤物的来源已归到主人。
+/// 按运行时下标缓存专属乘区。模板基准值在入场时复制，活动状态各自更新。
 pub(in crate::engine) struct CurrencyWarsDamage<'a> {
-    panels: &'a [CurrencyWarsPanel],
-    factors: Vec<Factors>,
+    factors: Vec<Option<(&'a CurrencyWarsPanel, Factors)>>,
+    sprites: Vec<(&'a CurrencyWarsPanel, Factors)>,
 }
 
 impl<'a> CurrencyWarsDamage<'a> {
@@ -110,8 +111,23 @@ impl<'a> CurrencyWarsDamage<'a> {
         if panels.len() != input.allies.len() {
             return Err("currency_wars must be empty or match allies".into());
         }
-        let factors = panels.iter().map(Factors::new).collect::<Result<_, _>>()?;
-        Ok(Self { factors, panels })
+        let factors = panels
+            .iter()
+            .map(|p| Factors::new(p).map(|f| Some((p, f))))
+            .collect::<Result<_, _>>()?;
+        let sprites = input
+            .mechanics
+            .memosprites
+            .iter()
+            .map(|s| {
+                let p = s
+                    .currency_wars
+                    .as_ref()
+                    .ok_or("missing memosprite currency_wars panel")?;
+                Ok::<_, String>((p, Factors::new(p)?))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { factors, sprites })
     }
 }
 
@@ -121,17 +137,29 @@ impl CurrencyWarsDamage<'_> {
         actor: usize,
         modifiers: &ModifierBook<'_>,
     ) -> Result<Option<&Factors>, String> {
-        let Some(panel) = self.factors.get_mut(actor) else {
+        let Some(Some((base, panel))) = self.factors.get_mut(actor) else {
             return Ok(None);
         };
         if panel.revision != modifiers.currency_wars_revision {
-            panel.refresh(&self.panels[actor], modifiers)?;
+            panel.refresh(base, modifiers)?;
         }
         Ok(Some(panel))
     }
 }
 
 impl DamageFormula for CurrencyWarsDamage<'_> {
+    fn register_memosprite(&mut self, actor: usize, template: usize) {
+        self.factors.resize_with(actor, || None);
+        self.factors.push(Some(self.sprites[template].clone()));
+    }
+
+    fn retention(&self, actor: usize) -> f64 {
+        match self.factors.get(actor) {
+            Some(Some((_, f))) => f.retention,
+            _ => 1.0,
+        }
+    }
+
     fn snapshot_break_factor(
         &mut self,
         actor: usize,
@@ -174,9 +202,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
                 _ => panel.direct,
             };
         }
-        if let Some(target) = self.factors.get(hit.victim) {
-            result.amount *= target.retention;
-        }
+        result.amount *= self.retention(hit.victim);
         finite(result.amount, "currency wars damage")?;
         Ok(result)
     }

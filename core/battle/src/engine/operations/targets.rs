@@ -71,7 +71,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn targets_allies(&self, actor: usize, action: &Action) -> bool {
         let bindings = &self.input.mechanics.ally_target_actions;
         !bindings.is_empty()
-            && actor < self.input.allies.len()
+            && self.units[actor].ally
             && bindings
                 .get(self.units[actor].spec.id)
                 .is_some_and(|ids| ids.contains(&action.id))

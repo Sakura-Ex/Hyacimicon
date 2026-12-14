@@ -39,6 +39,12 @@ impl DamageResult {
 }
 
 pub(in crate::engine) trait DamageFormula {
+    fn register_memosprite(&mut self, _actor: usize, _template: usize) {}
+
+    fn retention(&self, _actor: usize) -> f64 {
+        1.0
+    }
+
     fn snapshot_break_factor(
         &mut self,
         _actor: usize,

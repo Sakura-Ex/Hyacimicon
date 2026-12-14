@@ -152,6 +152,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effect: &Effect,
     ) -> Result<(), String> {
         match *effect {
+            Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,
+            Effect::DismissMemosprite { ref id } => self.dismiss_memosprite(actor, id)?,
             Effect::Chance {
                 chance,
                 target,

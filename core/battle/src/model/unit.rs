@@ -82,6 +82,19 @@ pub struct Unit {
     pub actions: Vec<Action>,
 }
 
+/// 动态忆灵模板。组装方提供继承后的独立面板和站位。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct Memosprite {
+    pub owner: String,
+    pub unit: Unit,
+    pub position: BattlePosition,
+    /// 主人未能即时复活时是否同时撤下忆灵。
+    pub dismiss_on_owner_death: bool,
+    pub currency_wars: Option<CurrencyWarsPanel>,
+}
+
 /// An allied traditional summon created at battle start for a living owner.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]

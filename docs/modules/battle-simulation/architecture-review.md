@@ -75,11 +75,11 @@ flowchart LR
 
 ### 场上名单与历史下标
 
-[FieldIndex](../../../core/battle/src/engine/state/field.rs) 管理场上名单、调度轴下标、终结技候选和队列槽位。按阵营选人用 `field.side(ally)`，按实例遍历双方用 `field.members()`。名单在亡语和复活结算后更新，动作中仍需按规则检查存活和指定权限。策略操作的公开下标由 `observed_actor_index` 与 `runtime_actor_index` 转换，开场事件执行者保持隐藏。
+[FieldIndex](../../../core/battle/src/engine/state/field.rs) 管理场上名单、调度轴下标、终结技候选和队列槽位。按阵营选人用 `field.side(ally)`，按实例遍历双方用 `field.members()`。敌人名单在亡语和复活结算后更新，动作中仍需按规则检查存活和指定权限。策略操作的公开下标由 `observed_actor_index` 与 `runtime_actor_index` 转换，开场事件执行者保持隐藏。
 
 例如初始友方 A、B 和敌人 X 的运行时下标为 0、1、2。内部测试再登记友方 M，历史存储顺序是 A、B、X、M，场上名单为 `[0, 1, 3, 2]`，友方边界从 2 变为 3。X 退场后同名敌人补位，场上名单变为 `[0, 1, 3, 4]`。A、B 和 M 的行动轴下标保持原值。
 
-`allies_present`、`targets_allies` 和货币战争面板继续按初始阵容处理。动态忆灵的存活判定、指定权限和属性继承留待规则确认。当前只在内部测试中登记后入场的友方，场景接口保持原样。
+[动态忆灵](design.md#动态忆灵)通过 `enter_unit` 登记实例，按实例下标缓存货币战争倍率。`targets_allies` 按阵营与动作配置确定主目标，`allies_present` 仍按初始队员判断。收回时同步清理在场索引与待执行请求，亡语保留原实例下标。
 
 ## 重构进度
 

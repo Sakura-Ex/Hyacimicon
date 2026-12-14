@@ -103,6 +103,10 @@ pub enum EnemyTargetSelection {
 )]
 /// 按声明顺序执行的效果树，分支只携带各自所需参数。
 pub enum Effect {
+    /// 主人召唤指定忆灵。同名实例在场时保留其状态。
+    SummonMemosprite { id: String },
+    /// 主人收回忆灵，或忆灵自行离场。
+    DismissMemosprite { id: String },
     /// 对每个目标独立判定，成功时绑定 ContextTarget。
     Chance {
         chance: Chance,

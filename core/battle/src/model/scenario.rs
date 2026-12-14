@@ -80,6 +80,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub enemy_spawn_delay_ratios: Vec<f64>,
+    /// 按效果入场的友方忆灵。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub memosprites: Vec<Memosprite>,
     /// Traditional summons configured for the starting allied roster.
     #[cfg_attr(
         feature = "diagnostics",
@@ -271,6 +277,7 @@ impl Default for Mechanics {
             opening_enemy_hp_loss_percent: 0,
             opening_ally_shield_percent: Vec::new(),
             enemy_spawn_delay_ratios: Vec::new(),
+            memosprites: vec![],
             traditional_summons: vec![],
             opening_battle_event: None,
             starskiff: None,

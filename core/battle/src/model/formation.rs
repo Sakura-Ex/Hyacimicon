@@ -127,7 +127,10 @@ impl Mechanics {
     }
     pub(crate) fn validate_ally_targets(&self, allies: &[Unit]) -> Result<(), String> {
         for (owner, ids) in &self.ally_target_actions {
-            let mut matches = allies.iter().filter(|u| u.id == *owner);
+            let mut matches = allies
+                .iter()
+                .chain(self.memosprites.iter().map(|s| &s.unit))
+                .filter(|u| u.id == *owner);
             let unit = matches
                 .next()
                 .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
