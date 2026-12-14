@@ -204,6 +204,33 @@ assembled positive speed.
 
 [结算规则](design.md#七属性击破与削韧)和[回归测试](validation.md#七属性击破与削韧)涵盖首次击破和附带状态。已算好削韧量的旧场景可以继续使用 `toughness` 或下节的 `imaginary_toughness`，两者保留原有行为。
 
+#### 超击破
+
+把一次多段攻击拆成逐段效果，每段的直伤和属性削韧指向同一个已绑定目标。下例命中已击破目标时，在来源无额外加成、目标各乘区为 1 时造成 `100 × 10 / 10 × 1.5 × 2 × 0.5 = 150` 点超击破伤害。
+
+```json
+{
+  "type": "elemental_toughness",
+  "target": "ability_target",
+  "element": "imaginary",
+  "amount": 10,
+  "efficiency": 0.5,
+  "ignore_weakness": 0.5,
+  "super_break": 0.5,
+  "break_damage": { "level_multiplier": 100, "stance_unit": 10, "break_effect": 1 }
+}
+```
+
+省略 `super_break` 或填 0 可关闭技能自带的转化。旧 JSON 可直接使用，Rust 构造 `Effect::ElementalToughness` 时对应填写 `super_break: None`。状态可以提供以下属性，数值均按小数填写。
+
+| 属性 | 持有者 | 效果 |
+| --- | --- | --- |
+| `super_break` | 攻击方 | 独立提供一次转化，倍率须为非负有限数，0 跳过 |
+| `super_break_bonus` | 攻击方 | 提高各份超击破伤害 |
+| `break_vulnerability` | 目标 | 与通用易伤相加，适用于首次击破、击破附带状态的跳伤和超击破 |
+
+用回放的 `super_break_damage` 核对各份伤害，用 `hp_loss` 核对实际扣血。见[结算顺序](design.md#超击破)。
+
 #### 普通虚数击破伤害
 
 在动作或事件监听器中加入 `imaginary_toughness`，并给可能被击破的单位提供 `mechanics.max_toughness`。该表以单位 ID 为键，`mechanics.toughness` 仍填写当前韧性。削韧量、当前韧性、最大韧性和 `stance_unit` 使用同一单位。例如目标最大韧性为 120 时，`stance_unit` 为 10 的计算与最大韧性 360、`stance_unit` 为 30 相同。施加虚数削韧时，当前韧性须为有限非负数，并且小于或等于已配置的最大韧性。

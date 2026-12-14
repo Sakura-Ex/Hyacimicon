@@ -895,6 +895,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 element,
                 ignore_weakness,
                 efficiency,
+                super_break,
                 break_damage,
                 target,
             } => {
@@ -902,6 +903,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     || amount < 0.
                     || !(0.0..=1.0).contains(&ignore_weakness)
                     || !efficiency.is_finite()
+                    || super_break.is_some_and(|v| !v.is_finite() || v < 0.)
                 {
                     return Err("invalid elemental toughness parameters".into());
                 }
@@ -914,6 +916,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         element,
                         efficiency,
                         ignore_weakness,
+                        super_break,
                         profile: break_damage,
                     },
                 )?;

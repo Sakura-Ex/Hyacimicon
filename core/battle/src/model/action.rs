@@ -362,6 +362,12 @@ pub enum Effect {
         /// 此次动作额外的弱点击破效率，和来源状态加算。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         efficiency: f64,
+        /// 本段命中已击破目标时的独立转化倍率。0.5 表示 50%。
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        super_break: Option<f64>,
         break_damage: BreakDamage,
         target: Target,
     },

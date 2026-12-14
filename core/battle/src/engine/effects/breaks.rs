@@ -1,5 +1,7 @@
 //! 按目标实时弱点削韧。击破伤害和附带状态共享施加时的击破特攻。
 use super::*;
+use crate::engine::combat::BreakPhase;
+mod super_break;
 use crate::modifiers::{Lifetime, ModifierDefinition, PropertyChange, StackMode, TickUnit};
 use std::sync::LazyLock;
 
@@ -11,6 +13,7 @@ pub(super) enum Reduction {
         element: Element,
         efficiency: f64,
         ignore_weakness: f64,
+        super_break: Option<f64>,
         profile: BreakDamage,
     },
 }
@@ -116,13 +119,20 @@ impl<F: DamageFormula> State<'_, F> {
             if !self.units[recipient].alive() {
                 continue;
             }
-            let amount = self.effective_reduction(actor, recipient, amount, mode)?;
             let before = self.units[recipient].toughness;
             let maximum = if let Some((element, _)) = profile {
                 self.checked_gauge(recipient, before, element.name())?
             } else {
                 None
             };
+            // 打空韧性的这一段不重复转化，后续段各自检查破韧状态。
+            if before == 0.
+                && self.units[recipient].toughness_broken
+                && self.try_super_break(actor, recipient, action, amount, mode)?
+            {
+                continue;
+            }
+            let amount = self.effective_reduction(actor, recipient, amount, mode)?;
             let after = (before - amount).max(0.0);
             if !(before > 0.0 && after == 0.0) {
                 self.units[recipient].toughness = after;
@@ -138,8 +148,14 @@ impl<F: DamageFormula> State<'_, F> {
                     )
                 })?;
                 let snapshot = self.break_snapshot(actor, recipient, element, max, p)?;
-                let amount =
-                    self.break_amount(actor, recipient, action, element, snapshot.immediate, true)?;
+                let amount = self.break_amount(
+                    actor,
+                    recipient,
+                    action,
+                    element,
+                    snapshot.immediate,
+                    BreakPhase::Initial,
+                )?;
                 Some((amount, snapshot))
             } else {
                 None
@@ -214,16 +230,36 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 ignore_weakness
             };
-            let bonus = self.units[actor]
-                .modifiers
-                .delta(Property::BreakEfficiency)?;
-            finite(
-                amount * ratio * finite(1. + efficiency + bonus, "break efficiency")?.max(0.),
-                "effective toughness reduction",
-            )
+            self.adjusted_reduction(actor, amount * ratio, efficiency)
         } else {
             Ok(amount)
         }
+    }
+
+    fn adjusted_reduction(
+        &self,
+        actor: usize,
+        amount: f64,
+        efficiency: f64,
+    ) -> Result<f64, String> {
+        let bonus = self.units[actor]
+            .modifiers
+            .delta(Property::BreakEfficiency)?;
+        finite(
+            amount * finite(1. + efficiency + bonus, "break efficiency")?.max(0.),
+            "effective toughness reduction",
+        )
+    }
+
+    fn break_effect(&self, actor: usize, p: BreakDamage) -> Result<f64, String> {
+        let effect = finite(
+            p.break_effect + self.total(actor, Attribute::BreakEffect)?,
+            "break effect",
+        )?;
+        if effect < 0. {
+            return Err("negative break effect".into());
+        }
+        Ok(effect)
     }
 
     fn checked_gauge(
@@ -264,13 +300,7 @@ impl<F: DamageFormula> State<'_, F> {
         p: BreakDamage,
     ) -> Result<Snapshot, String> {
         use Element::*;
-        let effect = finite(
-            p.break_effect + self.total(actor, Attribute::BreakEffect)?,
-            "break effect",
-        )?;
-        if effect < 0. {
-            return Err("negative break effect".into());
-        }
+        let effect = self.break_effect(actor, p)?;
         let multiplier = 1. + effect;
         let level = p.level_multiplier;
         let base = level * (2. + max / p.stance_unit) / 4.;
@@ -423,8 +453,8 @@ impl<F: DamageFormula> State<'_, F> {
             if element == Element::Imaginary {
                 continue;
             }
-            let broken_now = unit.toughness_broken;
-            let amount = self.break_amount(actor, victim, &id, element, base, broken_now)?;
+            let amount =
+                self.break_amount(actor, victim, &id, element, base, BreakPhase::Periodic)?;
             let (report, broken) = self.apply_damage(
                 HitKind::Break,
                 actor.into(),

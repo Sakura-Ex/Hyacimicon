@@ -3,7 +3,7 @@ use crate::engine::*;
 
 impl<F: DamageFormula> State<'_, F> {
     /// 将目标面板与当前状态合成同一个易伤乘区。
-    fn target_vulnerability(&self, victim: usize) -> Result<f64, String> {
+    fn target_vulnerability(&self, victim: usize, is_break: bool) -> Result<f64, String> {
         let defender = &self.units[victim];
         let extra = self
             .input
@@ -11,10 +11,16 @@ impl<F: DamageFormula> State<'_, F> {
             .support_costs
             .get(defender.spec.id)
             .map_or(0.0, |cost| cost.extra(defender.health.max_hp));
+        let break_bonus = if is_break {
+            defender.modifiers.delta(Property::BreakVulnerability)?
+        } else {
+            0.
+        };
         let vulnerability = finite(
             defender.spec.stats.vulnerability
                 + extra
-                + defender.modifiers.delta(Property::Vulnerability)?,
+                + defender.modifiers.delta(Property::Vulnerability)?
+                + break_bonus,
             "combined vulnerability",
         )?;
         if vulnerability < -1.0 {
@@ -158,7 +164,7 @@ impl<F: DamageFormula> State<'_, F> {
             resistance,
             resistance_penetration: attacker.resistance_penetration,
             damage_bonus: attacker.damage_bonus,
-            vulnerability: self.target_vulnerability(victim)?,
+            vulnerability: self.target_vulnerability(victim, false)?,
             toughness_broken: unit.toughness_broken,
             damage_reduction: defender.stats.damage_reduction,
             independent_multiplier: attacker.independent_multiplier,
@@ -304,10 +310,22 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         element: Element,
         base: f64,
-        broken: bool,
+        phase: super::BreakPhase,
     ) -> Result<f64, String> {
+        use super::BreakPhase;
+        let unit = &self.units[victim];
+        let (kind, broken, retention) = match phase {
+            BreakPhase::Initial => (HitKind::Break, true, 1.),
+            BreakPhase::Periodic => (HitKind::Break, unit.toughness_broken, 1.),
+            BreakPhase::Super => (
+                HitKind::SuperBreak,
+                true,
+                unit.modifiers
+                    .damage_retention(unit.spec.stats.damage_reduction)?,
+            ),
+        };
         let defense = self.effective_defense(victim)?;
-        let vulnerability = self.target_vulnerability(victim)?;
+        let vulnerability = self.target_vulnerability(victim, true)?;
         let target = &self.units[victim].spec;
         let attacker = self.units[actor].spec.stats;
         let defender = target.stats;
@@ -338,10 +356,10 @@ impl<F: DamageFormula> State<'_, F> {
                 actor,
                 victim,
                 action,
-                kind: HitKind::Break,
+                kind,
                 basic: false,
                 input,
-                retention: 1.0,
+                retention,
                 factor: 1.0,
                 crit_rate: None,
             })?
@@ -387,6 +405,7 @@ impl<F: DamageFormula> State<'_, F> {
             match kind {
                 HitKind::Attack(_) => "damage",
                 HitKind::Break => "break_damage",
+                HitKind::SuperBreak => "super_break_damage",
             },
             actor,
             Some(victim),
@@ -420,7 +439,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .unit()
                     .and_then(|i| self.regarded_hit_attack_type(i, kind)),
             )),
-            HitKind::Break => None,
+            HitKind::Break | HitKind::SuperBreak => None,
         };
         Ok((
             DamageReport {

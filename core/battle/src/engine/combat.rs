@@ -3,4 +3,11 @@ mod damage;
 mod formula;
 mod toughness;
 
+/// 首次伤害在写入破韧标记前计算，后续跳伤读取当前韧性状态。
+pub(super) enum BreakPhase {
+    Initial,
+    Periodic,
+    Super,
+}
+
 pub(super) use formula::{DamageFormula, DamageResult, HitContext, HitKind, StandardDamage};

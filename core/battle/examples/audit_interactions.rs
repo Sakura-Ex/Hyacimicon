@@ -92,6 +92,7 @@ fn elemental_break(element: Element) -> Effect {
         amount: 10.,
         ignore_weakness: 1.,
         efficiency: 0.,
+        super_break: None,
         break_damage: BreakDamage {
             level_multiplier: 10.,
             stance_unit: 10.,

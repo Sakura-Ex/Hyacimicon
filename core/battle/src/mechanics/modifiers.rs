@@ -17,6 +17,10 @@ pub enum Property {
     ControlRes,
     /// 主动削韧时的弱点击破效率加成，0.5 表示提高 50%。
     BreakEfficiency,
+    /// 为持有者的属性削韧段提供额外的超击破转化倍率。
+    SuperBreak,
+    /// 持有者造成的超击破伤害提高，同类加算。
+    SuperBreakBonus,
     /// 对入场生命上限的加算比例，负值表示降低。
     MaxHpRatio,
     /// 生命上限的固定增减量。
@@ -47,6 +51,8 @@ pub enum Property {
     DefenseAddedRatio,
     /// Add to the holder's assembled damage taken ratio.
     Vulnerability,
+    /// 持有者受到的击破易伤，与通用易伤加算。
+    BreakVulnerability,
     /// Independently reduce incoming damage by this fraction per stack.
     DamageReduction,
     /// 货币战争专属乘区，按当前层数贡献。
@@ -507,6 +513,24 @@ impl<'a> ModifierBook<'a> {
             return Err("nonfinite modifier property sum".into());
         }
         Ok(value)
+    }
+
+    pub(crate) fn super_break_grants(&self) -> Result<Vec<f64>, String> {
+        let mut grants = Vec::new();
+        for instance in &self.instances {
+            for &(property, value) in &instance.values {
+                if property == Property::SuperBreak {
+                    let ratio = value * f64::from(instance.state.stacks);
+                    if !ratio.is_finite() || ratio < 0. {
+                        return Err("invalid super break multiplier".into());
+                    }
+                    if ratio > 0. {
+                        grants.push(ratio);
+                    }
+                }
+            }
+        }
+        Ok(grants)
     }
 
     pub(crate) fn stack_retention(&self) -> f64 {

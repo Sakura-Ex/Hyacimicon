@@ -6,6 +6,7 @@ use rng::HitRng;
 pub(in crate::engine) enum HitKind {
     Attack(AttackType),
     Break,
+    SuperBreak,
 }
 
 pub(in crate::engine) struct HitContext<'a> {

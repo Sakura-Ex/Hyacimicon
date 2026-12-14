@@ -13,6 +13,7 @@ fn hit(element: Element, ignore_weakness: f64, efficiency: f64) -> Effect {
         element,
         ignore_weakness,
         efficiency,
+        super_break: None,
         break_damage: BreakDamage {
             level_multiplier: 100.,
             stance_unit: 10.,
