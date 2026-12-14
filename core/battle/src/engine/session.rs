@@ -1,4 +1,7 @@
 //! 可暂停的战斗推进：引擎产生决策，调用方选招，再单独提交执行。
+mod natural;
+mod requests;
+
 use super::*;
 use operations::DecisionBuffers;
 use result::BattleSummary;
@@ -13,13 +16,21 @@ pub enum BattleStep<'session> {
     Finished(&'session BattleResult),
 }
 
-/// 本场推进阶段；决策、完成结果与失败互斥。
+/// 本次全灭检查的结果。下一次行动或监听器执行后重新判定。
+#[derive(PartialEq, Eq)]
+enum FieldStatus {
+    Active,
+    WaveCleared,
+    Finished,
+}
+
+/// 本场推进阶段。决策、完成结果与失败互斥。
 enum Phase {
     /// 公共调度边界。
     Boundary,
     /// 插入选择提交后恢复排队请求或普通行动。
     AfterInsert,
-    /// A completed inserted action queued death rattles before its turn can end.
+    /// 插入动作触发了亡语，结算后再结束这个回合。
     EndInsertedTurn(usize),
     /// 等待外部策略提交的决策。
     Awaiting(Decision),
@@ -337,7 +348,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             && matches!(self.phase, Phase::Awaiting(_) | Phase::AfterInsert)
             && cancel()
         {
-            self.conclude(Outcome::Incomplete, Termination::Cancelled);
+            self.interrupt(Termination::Cancelled);
         }
         self.advance_continuous(cancel)
     }
@@ -531,20 +542,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(())
     }
 
-    /// Finish an inserted turn immediately unless its action queued death rattles.
-    fn finish_or_defer_inserted_turn(&mut self, actor: usize) {
-        if self.state.death_rattles.is_empty() {
-            self.end_inserted_turn(actor);
-        } else {
-            self.phase = Phase::EndInsertedTurn(actor);
-        }
-    }
-
-    fn end_inserted_turn(&mut self, _actor: usize) {
-        trace!(self.state, "extra_turn_end", _actor, None, None, None, None);
-        self.phase = Phase::Boundary;
-    }
-
     /// 自动选招只读取合法操作。外部调用者在同一位置取得完整观测。
     fn decide_or_pause(
         &mut self,
@@ -553,9 +550,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         automatic: bool,
     ) -> Result<(), String> {
         if let Some(i) = actor {
-            if !self.state.can_act(i)
-                || (self.state.units[i].modifiers.restricted(Permission::Skill)
-                    && self.state.turn_actions(i).next().is_none())
+            // 自然回合开始、插入后恢复和额外回合出队时都已检查行动权限。
+            debug_assert!(self.state.can_act(i));
+            if self.state.units[i].modifiers.restricted(Permission::Skill)
+                && self.state.turn_actions(i).next().is_none()
             {
                 if point == DecisionPoint::ExtraTurn {
                     self.end_inserted_turn(i);
@@ -584,9 +582,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(())
     }
 
-    /// 保存完成结果并结束本场推进。
-    fn conclude(&mut self, outcome: Outcome, termination: Termination) {
-        // A terminal or safety stop can interrupt a natural turn without running TurnEnd rules.
+    /// 取消与动作上限可在全灭检查之前触发，现场统计已清波数。
+    fn interrupt(&mut self, termination: Termination) {
+        let cleared = self.state.wave + usize::from(!self.state.enemies_present());
+        self.conclude(Outcome::Incomplete, termination, cleared);
+    }
+
+    /// 保存本次结算的结果。终局可能打断尚未触发 TurnEnd 的自然回合。
+    fn conclude(&mut self, outcome: Outcome, termination: Termination, cleared: usize) {
         #[cfg(feature = "diagnostics")]
         if let Some(actor) = self
             .state
@@ -604,373 +607,183 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 None
             );
         }
-        let cleared = self.state.wave + usize::from(!self.state.enemies_present());
         self.phase = Phase::Finished(self.state.summary(outcome, termination, cleared), None);
     }
 
-    /// 清场/全灭独立触发结算；未来波次或尚未入场的队列仍参与敌方存在判断。
-    fn settle_elimination(&mut self) -> bool {
-        let allies = self.state.allies_present();
+    /// 同一结算点只遍历一次双方名单。队列中的后备敌人也参与本波判定。
+    fn settle_elimination(&mut self) -> FieldStatus {
         let enemies = self.state.enemies_present();
-        let end = match (allies, enemies) {
-            (false, false) => Some((Outcome::Draw, Termination::BothDefeated)),
-            (false, true) => Some((Outcome::Defeat, Termination::AlliesDefeated)),
-            (true, false) if self.state.wave + 1 == self.state.input.waves.len() => {
-                Some((Outcome::Victory, Termination::EnemiesDefeated))
+        let (outcome, termination) = match (self.state.allies_present(), enemies) {
+            (true, true) => return FieldStatus::Active,
+            (true, false) if self.state.wave + 1 < self.state.input.waves.len() => {
+                return FieldStatus::WaveCleared;
             }
-            _ => None,
+            (true, false) => (Outcome::Victory, Termination::EnemiesDefeated),
+            (false, true) => (Outcome::Defeat, Termination::AlliesDefeated),
+            (false, false) => (Outcome::Draw, Termination::BothDefeated),
         };
-        if let Some((outcome, termination)) = end {
-            self.conclude(outcome, termination);
-            true
-        } else {
-            false
-        }
+        self.conclude(
+            outcome,
+            termination,
+            self.state.wave + usize::from(!enemies),
+        );
+        FieldStatus::Finished
     }
 
-    /// Complete queued death reactions before other actions, refill or elimination.
-    fn drain_death_rattles(&mut self, cancel: &mut impl FnMut() -> bool) -> Result<bool, String> {
-        while let Some(request) = self.state.death_rattles.pop_front() {
-            let PendingDeathRattle {
-                owner,
-                action,
-                source,
-            } = request;
-            #[cfg(feature = "diagnostics")]
-            let action_id = &self.state.units[owner].spec.actions[action].id;
-            if !self.state.is_primary_enemy(owner, source) {
-                trace!(
-                    self.state,
-                    "death_rattle_target_invalid",
-                    owner,
-                    Some(source),
-                    Some(action_id),
-                    None,
-                    None
-                );
-                continue;
-            }
-            if self.stop_before_action(cancel) {
-                return Ok(true);
-            }
-            trace!(
-                self.state,
-                "death_rattle_start",
-                owner,
-                Some(source),
-                Some(action_id),
-                None,
-                None
-            );
-            // Registration verifies that this action has no costs or gains.
-            self.state.act(owner, action, true, Some(source))?;
-        }
-        Ok(false)
-    }
-
-    /// Check the shared safety stops before entering another complete action.
+    /// 进入下一个完整动作前检查取消与动作上限。
     fn stop_before_action(&mut self, cancel: &mut impl FnMut() -> bool) -> bool {
         if cancel() {
-            self.conclude(Outcome::Incomplete, Termination::Cancelled);
+            self.interrupt(Termination::Cancelled);
         } else if self.state.actions >= self.state.input.max_actions {
-            self.conclude(Outcome::Incomplete, Termination::ActionLimit);
+            self.interrupt(Termination::ActionLimit);
         } else {
             return false;
         }
         true
     }
 
-    /// Finish the actions and refill before an already-entered turn proceeds.
-    fn settle_turn_opening_death_rattles(
-        &mut self,
-        actor: usize,
-        cancel: &mut impl FnMut() -> bool,
-    ) -> Result<bool, String> {
-        if self.drain_death_rattles(cancel)? || self.settle_elimination() {
-            return Ok(true);
-        }
-        // A defeated turn owner cannot take another action. Leave its ordinary
-        // turn and cycle bookkeeping to the usual boundary, even at zero AV.
-        if self.state.units[actor].alive() && self.state.enemies_present() {
-            if self.stop_before_action(cancel) {
-                return Ok(true);
-            }
-            self.state.refill_queue()?;
-        }
-        Ok(false)
-    }
-
-    /// 分派普通回合结束事件并重置距离、应用下次提前。
-    fn end_normal_turn(&mut self, axis: usize) -> Result<(), String> {
-        self.state.dispatch_turn(BattleEvent::TurnEnd, axis)?;
-        let unit = &self.state.axes[axis];
-        if unit.summon().is_none() || unit.active(&self.state.units) {
-            let distance = (DISTANCE - unit.next_shift).max(0.0);
-            self.state
-                .check_enemy_spawn_axis(unit.unit(), distance, unit.speed)?;
-            self.state.axes[axis].remaining = distance;
-        }
-        self.state.axes[axis].next_shift = 0.0;
-        self.state.turn = None;
+    fn end_cycle(&mut self, cancel: &mut impl FnMut() -> bool) -> Result<(), String> {
         trace!(
             self.state,
-            "normal_turn_end",
-            TraceAxis(axis),
+            "cycle_end",
+            TraceAxis(COUNTDOWN),
             None,
             None,
-            Some(self.state.axes[axis].remaining),
+            Some((self.state.timeline.cycle + 1) as f64),
             None,
         );
+        self.state.dispatch(BattleEvent::CycleEnd, None, None)?;
+        if self.drain_death_rattles(cancel)? || self.settle_elimination() == FieldStatus::Finished {
+            return Ok(());
+        }
+        if self.state.timeline.next_cycle()? {
+            self.state.axes[COUNTDOWN].remaining = self.state.timeline.budget();
+            self.state.dispatch(BattleEvent::CycleStart, None, None)?;
+        } else {
+            self.state.exhausted = true;
+        }
         Ok(())
     }
 
-    /// 按战斗边界推进换波、倒计时、插入及普通行动，直到暂停或结束。
+    /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
+    fn zero_time_due(&self) -> bool {
+        self.state.input.mechanics.unit_before_cycle
+            && (self.state.turn.is_some()
+                || self.state.has_ready_request()
+                || self.state.active_axes().any(|(_, u)| {
+                    u.remaining == 0.0
+                        && !(self.state.shackle_coffin.active() && u.is_enemy(&self.state.units))
+                }))
+    }
+
+    /// 行动后的公共边界。亡语、全灭检查、换波、回合收尾和插入按此顺序衔接。
+    fn advance_boundary(
+        &mut self,
+        cancel: &mut impl FnMut() -> bool,
+        automatic: bool,
+    ) -> Result<(), String> {
+        if self.drain_death_rattles(cancel)? {
+            return Ok(());
+        }
+        let status = self.settle_elimination();
+        if status == FieldStatus::Finished {
+            return Ok(());
+        }
+        if let Phase::EndInsertedTurn(actor) = self.phase {
+            self.end_inserted_turn(actor);
+        }
+        let input = self.state.input;
+        if status == FieldStatus::WaveCleared {
+            if self.state.wave == 0 {
+                self.state.expire_opening_battle_event();
+            }
+            self.state.retire_enemies();
+            self.state.wave += 1;
+            for (slot, u) in input.waves[self.state.wave].iter().enumerate() {
+                self.state.spawn_enemy(u, slot)?;
+            }
+            return self.state.dispatch(BattleEvent::WaveStart, None, None);
+        }
+        // 插入动作可能改变存活单位、资源和队列。恢复选招时保留已完成的开始阶段。
+        if let Some(NaturalTurn::Selecting(axis)) = self.state.turn {
+            if self.state.can_act(self.state.axes[axis].unit()) {
+                if self.stop_before_action(cancel) {
+                    return Ok(());
+                }
+                self.state.refill_queue()?;
+                self.phase = Phase::AfterInsert;
+                return Ok(());
+            }
+            self.state.turn = Some(NaturalTurn::Resolving(axis));
+        }
+
+        let expired = self.state.cycle_av() == 0.0;
+        if expired {
+            if let Some(NaturalTurn::Resolving(axis)) = self.state.turn {
+                // 先补位，新入场单位的终结技可以排在回合结束之前。
+                self.state.refill_queue()?;
+                let insert_first = input.mechanics.unit_before_cycle
+                    && (self.state.has_ready_request()
+                        || self
+                            .state
+                            .legal_operations(DecisionPoint::Insert, None)
+                            .next()
+                            .is_some());
+                if !insert_first {
+                    return self.end_normal_turn(axis);
+                }
+            }
+        }
+        if self.state.exhausted {
+            self.conclude(
+                Outcome::Defeat,
+                Termination::AvBudgetExhausted,
+                self.state.wave,
+            );
+            return Ok(());
+        }
+        if expired && !self.zero_time_due() {
+            return self.end_cycle(cancel);
+        }
+        if self.stop_before_action(cancel) {
+            return Ok(());
+        }
+        if !expired || self.state.turn.is_none() {
+            self.state.refill_queue()?;
+        }
+        self.decide_or_pause(DecisionPoint::Insert, None, automatic)
+    }
+
+    /// 会话在外部决策或终局处暂停。已提交插入后，先处理就绪请求，再恢复或开启自然回合。
     fn advance_inner(
         &mut self,
         cancel: &mut impl FnMut() -> bool,
         automatic: bool,
     ) -> Result<(), String> {
-        let input = self.state.input;
         loop {
-            if let Phase::EndInsertedTurn(actor) = self.phase {
-                if self.drain_death_rattles(cancel)? || self.settle_elimination() {
-                    return Ok(());
+            match self.phase {
+                Phase::Boundary | Phase::EndInsertedTurn(_) => {
+                    self.advance_boundary(cancel, automatic)?;
                 }
-                self.end_inserted_turn(actor);
-            }
-            if matches!(self.phase, Phase::Boundary) {
-                if self.drain_death_rattles(cancel)? || self.settle_elimination() {
-                    return Ok(());
-                }
-                if !self.state.enemies_present() {
-                    if self.state.wave == 0 {
-                        self.state.expire_opening_battle_event();
-                    }
-                    self.state.retire_enemies();
-                    self.state.wave += 1;
-                    for (slot, u) in input.waves[self.state.wave].iter().enumerate() {
-                        self.state.spawn_enemy(u, slot)?;
-                    }
-                    self.state.dispatch(BattleEvent::WaveStart, None, None)?;
-                    continue;
-                }
-                // 插入动作可以改变资源、存活单位与敌方槽位。恢复时重新选招，保持自然回合的开始阶段已完成。
-                if let Some(NaturalTurn::Selecting(axis)) = self.state.turn {
-                    if self.state.can_act(self.state.axes[axis].unit()) {
-                        if self.stop_before_action(cancel) {
-                            return Ok(());
+                Phase::AfterInsert => {
+                    self.phase = Phase::Boundary;
+                    if let Some(request) = self.state.pop_ready_request() {
+                        self.execute_request(request, automatic)?;
+                    } else if let Some(turn) = self.state.turn {
+                        match turn {
+                            NaturalTurn::Selecting(axis) => self.decide_or_pause(
+                                DecisionPoint::NormalTurn,
+                                Some(self.state.axes[axis].unit()),
+                                automatic,
+                            )?,
+                            NaturalTurn::Resolving(axis) => self.end_normal_turn(axis)?,
                         }
-                        self.state.refill_queue()?;
-                        self.phase = Phase::AfterInsert;
-                        continue;
-                    }
-                    self.state.turn = Some(NaturalTurn::Resolving(axis));
-                }
-                // 负责人确认（2026-11-17）：清场/全灭与倒计时回合结束是独立
-                // 结算触发。额度归零时，已进入的单位Turn先完成收尾。
-                if self.state.cycle_av() == 0.0 {
-                    if let Some(NaturalTurn::Resolving(actor)) = self.state.turn {
-                        // 完整Action后的补位先于TurnEnd，也先于新入场单位的插入检查。
-                        self.state.refill_queue()?;
-                        let insert_first = input.mechanics.unit_before_cycle
-                            && (self.state.has_ready_request()
-                                || self
-                                    .state
-                                    .legal_operations(DecisionPoint::Insert, None)
-                                    .next()
-                                    .is_some());
-                        if !insert_first {
-                            self.end_normal_turn(actor)?;
-                            continue;
-                        }
+                    } else if let axis::Next::Act(axis) = self.state.advance_to_next_axis()? {
+                        self.start_axis(axis, cancel)?;
                     }
                 }
-                if self.state.exhausted {
-                    self.conclude(Outcome::Defeat, Termination::AvBudgetExhausted);
-                    return Ok(());
-                }
-                let zero_time_due = input.mechanics.unit_before_cycle
-                    && (self.state.turn.is_some()
-                        || self.state.has_ready_request()
-                        || self.state.active_axes().any(|(_, u)| {
-                            u.remaining == 0.0
-                                && !(self.state.shackle_coffin.active()
-                                    && u.is_enemy(&self.state.units))
-                        }));
-                if self.state.cycle_av() == 0.0 && !zero_time_due {
-                    trace!(
-                        self.state,
-                        "cycle_end",
-                        TraceAxis(COUNTDOWN),
-                        None,
-                        None,
-                        Some((self.state.timeline.cycle + 1) as f64),
-                        None,
-                    );
-                    self.state.dispatch(BattleEvent::CycleEnd, None, None)?;
-                    if self.drain_death_rattles(cancel)? || self.settle_elimination() {
-                        return Ok(());
-                    }
-                    if self.state.timeline.next_cycle()? {
-                        self.state.axes[COUNTDOWN].remaining = self.state.timeline.budget();
-                        self.state.dispatch(BattleEvent::CycleStart, None, None)?;
-                    } else {
-                        self.state.exhausted = true;
-                    }
-                    continue;
-                }
-                if self.stop_before_action(cancel) {
-                    return Ok(());
-                }
-                self.state.refill_queue()?;
-                self.decide_or_pause(DecisionPoint::Insert, None, automatic)?;
-                continue;
+                Phase::Awaiting(_) | Phase::Finished(..) | Phase::Failed(_) => return Ok(()),
             }
-            if !matches!(self.phase, Phase::AfterInsert) {
-                return Ok(());
-            }
-            self.phase = Phase::Boundary;
-            if let Some(request) = self.state.pop_ready_request() {
-                let actor = request.actor;
-                if !self.state.can_execute_request(actor) {
-                    trace!(self.state, "request_invalid", actor, None, None, None, None);
-                    continue;
-                }
-
-                if request.kind == RequestKind::ExtraTurn && request.action.is_none() {
-                    trace!(
-                        self.state,
-                        "extra_turn_start",
-                        actor,
-                        None,
-                        None,
-                        None,
-                        None
-                    );
-                    self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic)?;
-                    continue;
-                }
-                let action = request.action.ok_or("request has no preselected action")?;
-                if let Some(i) = request.summon {
-                    debug_assert_eq!(action, 0);
-                    self.state.act_summon(i)?;
-                    continue;
-                }
-                if let Some(_target) = request
-                    .primary_target
-                    .filter(|&target| !self.state.selectable(actor, target))
-                {
-                    trace!(
-                        self.state,
-                        "request_target_invalid",
-                        actor,
-                        Some(_target),
-                        None,
-                        None,
-                        None
-                    );
-                    continue;
-                }
-                if !self
-                    .state
-                    .affordable(actor, &self.state.units[actor].spec.actions[action])
-                {
-                    trace!(self.state, "request_invalid", actor, None, None, None, None);
-                    continue;
-                }
-                let inserted = request.kind != RequestKind::FollowUp;
-                if inserted {
-                    self.state
-                        .pay(actor, &self.state.units[actor].spec.actions[action]);
-                    trace!(
-                        self.state,
-                        if request.kind == RequestKind::Ultimate {
-                            "ultimate_turn_start"
-                        } else {
-                            "extra_turn_start"
-                        },
-                        actor,
-                        None,
-                        None,
-                        Some(self.state.units[actor].energy),
-                        None
-                    );
-                }
-                self.state
-                    .act(actor, action, inserted, request.primary_target)?;
-                if inserted {
-                    self.finish_or_defer_inserted_turn(actor);
-                }
-                continue;
-            }
-            if let Some(turn) = self.state.turn {
-                match turn {
-                    NaturalTurn::Selecting(axis) => self.decide_or_pause(
-                        DecisionPoint::NormalTurn,
-                        Some(self.state.axes[axis].unit()),
-                        automatic,
-                    )?,
-                    NaturalTurn::Resolving(axis) => self.end_normal_turn(axis)?,
-                }
-                continue;
-            }
-            let axis::Next::Act(axis) = self.state.advance_to_next_axis()? else {
-                continue;
-            };
-            let (actor, summon) = match self.state.axes[axis].kind {
-                AxisKind::Normal(unit) => (unit.0, None),
-                AxisKind::Summon { owner, summon } => (owner.0, Some(summon)),
-                AxisKind::Independent(id) => {
-                    self.state.act_independent(id, axis)?;
-                    self.state.axes[axis].remaining = DISTANCE;
-                    continue;
-                }
-                AxisKind::Countdown => unreachable!("countdown returns Next::Boundary"),
-            };
-            self.state.turn = Some(NaturalTurn::Resolving(axis));
-            trace!(
-                self.state,
-                "normal_turn_start",
-                TraceAxis(axis),
-                None,
-                None,
-                Some(self.state.axes[axis].remaining),
-                None,
-            );
-            if summon.is_none() {
-                self.state.tick_shields(actor)?;
-                self.state.opening_turn = Some(actor);
-            }
-            self.state.dispatch_turn(BattleEvent::TurnStart, axis)?;
-            if self.state.has_normal_turn_start_end && summon.is_none() {
-                self.state.resolve_dots(actor, None)?;
-            }
-            let frozen = summon.is_none()
-                && self.state.has_normal_turn_start_end
-                && self.state.tick_breaks(actor)?;
-            self.state.opening_turn = None;
-            if self.state.has_normal_turn_start_end {
-                self.state
-                    .dispatch_turn(BattleEvent::NormalTurnStartEnd, axis)?;
-            }
-            let has_death_rattles = !self.state.death_rattles.is_empty();
-            if has_death_rattles {
-                if self.settle_turn_opening_death_rattles(actor, cancel)? {
-                    return Ok(());
-                }
-            } else if self.settle_elimination() {
-                return Ok(());
-            }
-            if frozen || !self.state.enemies_present() || !self.state.can_act(actor) {
-                continue;
-            }
-            if let Some(i) = summon {
-                self.state.act_summon(i)?;
-                continue;
-            }
-            self.state.recover_toughness(actor)?;
-            self.state.turn = Some(NaturalTurn::Selecting(axis));
-            self.phase = Phase::AfterInsert;
         }
     }
 }

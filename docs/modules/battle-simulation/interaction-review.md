@@ -32,7 +32,7 @@
 
 `compare_freeze` 中，冰击破后的敌人在 50 和 100 AV 各执行一次 100 点追击，在 125 AV 跳过自然行动。我方剩 800 生命。火击破对照组多受 10 点普通攻击，剩 790。
 
-玩家确认冻结期间无法行动，[控制分类](https://honkai-star-rail.fandom.com/wiki/Status_Effect)和[追击规则](https://honkai-star-rail.fandom.com/wiki/Follow-Up_Attack)也支持这一判定。[冰击破](../../../core/battle/src/engine/effects/breaks.rs#L47)已归入控制类，但跳过自然行动的处理未覆盖[排队动作](../../../core/battle/src/engine/session.rs#L793)。建议给冻结加上行动限制，保留被选资格。验收时分别在冻结前后请求追击，检查冻结生效期间的事件记录，追击执行次数应为零。解冻后是否补发需按具体技能核对。
+玩家确认冻结期间无法行动，[控制分类](https://honkai-star-rail.fandom.com/wiki/Status_Effect)和[追击规则](https://honkai-star-rail.fandom.com/wiki/Follow-Up_Attack)也支持这一判定。[冰击破](../../../core/battle/src/engine/effects/breaks.rs#L47)已归入控制类，但跳过自然行动的处理未覆盖[排队动作](../../../core/battle/src/engine/session/requests.rs)。建议给冻结加上行动限制，保留被选资格。验收时分别在冻结前后请求追击，检查冻结生效期间的事件记录，追击执行次数应为零。解冻后是否补发需按具体技能核对。
 
 ## 扩散中心的选取与结算
 

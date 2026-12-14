@@ -417,6 +417,51 @@ fn only_a_natural_turn_can_trigger_the_opening_photo_before_its_action() {
 }
 
 #[test]
+#[cfg(feature = "diagnostics")]
+fn last_enemy_photo_finishes_before_turn_end_and_the_next_waves_action() {
+    for entry in [
+        DecisionPoint::NormalTurn,
+        DecisionPoint::ExtraTurn,
+        DecisionPoint::Insert,
+    ] {
+        let mut input = opening_rattle_case(entry);
+        let reserve = input.waves[0].pop().unwrap();
+        input.waves.push(vec![reserve]);
+        let auto = diagnostics::simulate(&input, 7, true).unwrap();
+        let mut session = BattleSession::with_trace(&input, 7, true).unwrap();
+        while let BattleStep::Decision(d) = session.advance().unwrap() {
+            let (id, choice) = (d.id, d.legal.first().cloned());
+            session.submit(id, choice).unwrap();
+        }
+        let stepped = session.into_result().unwrap();
+        assert_eq!(
+            serde_json::to_vec(&auto).unwrap(),
+            serde_json::to_vec(&stepped).unwrap(),
+            "{entry:?}"
+        );
+        assert_eq!(auto.outcome, Outcome::Victory);
+        close(state(&auto, "hero").hp, 900.0);
+        let end = if entry == DecisionPoint::NormalTurn {
+            "normal_turn_end"
+        } else {
+            "extra_turn_end"
+        };
+        let photo = auto
+            .events
+            .iter()
+            .position(|e| e.kind == "action_end" && e.action.as_deref() == Some("photo"))
+            .unwrap();
+        let finish = auto.events.iter().position(|e| e.kind == end).unwrap();
+        let next = auto
+            .events
+            .iter()
+            .rposition(|e| e.kind == "normal_turn_start")
+            .unwrap();
+        assert!(photo < finish && finish < next, "{entry:?}");
+    }
+}
+
+#[test]
 fn immediate_revival_suppresses_only_that_deaths_photo() {
     let mut input = duel(100.0);
     input.waves[0][0].revival = Some(Revival {

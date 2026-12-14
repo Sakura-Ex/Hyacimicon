@@ -1,0 +1,137 @@
+//! 处理已经出队的插入请求、额外回合收尾和亡语。请求的优先级由 State::ready_request 决定。
+use super::*;
+
+impl<F: DamageFormula> SessionCore<'_, F> {
+    /// 入队后战场可能改变，按执行时的权限、目标和可用资源结算。
+    pub(super) fn execute_request(
+        &mut self,
+        request: Pending,
+        automatic: bool,
+    ) -> Result<(), String> {
+        let actor = request.actor;
+        if !self.state.can_execute_request(actor) {
+            trace!(self.state, "request_invalid", actor, None, None, None, None);
+            return Ok(());
+        }
+
+        let Some(action) = request.action else {
+            if request.kind != RequestKind::ExtraTurn {
+                return Err("request has no preselected action".into());
+            }
+            trace!(
+                self.state,
+                "extra_turn_start",
+                actor,
+                None,
+                None,
+                None,
+                None
+            );
+            return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
+        };
+        if let Some(i) = request.summon {
+            debug_assert_eq!(action, 0);
+            return self.state.act_summon(i);
+        }
+        if let Some(_target) = request
+            .primary_target
+            .filter(|&target| !self.state.selectable(actor, target))
+        {
+            trace!(
+                self.state,
+                "request_target_invalid",
+                actor,
+                Some(_target),
+                None,
+                None,
+                None
+            );
+            return Ok(());
+        }
+        let skill = &self.state.units[actor].spec.actions[action];
+        if !self.state.affordable(actor, skill) {
+            trace!(self.state, "request_invalid", actor, None, None, None, None);
+            return Ok(());
+        }
+        let inserted = request.kind != RequestKind::FollowUp;
+        if inserted {
+            self.state.pay(actor, skill);
+            trace!(
+                self.state,
+                if request.kind == RequestKind::Ultimate {
+                    "ultimate_turn_start"
+                } else {
+                    "extra_turn_start"
+                },
+                actor,
+                None,
+                None,
+                Some(self.state.units[actor].energy),
+                None
+            );
+        }
+        self.state
+            .act(actor, action, inserted, request.primary_target)?;
+        if inserted {
+            self.finish_or_defer_inserted_turn(actor);
+        }
+        Ok(())
+    }
+
+    /// 若本次行动触发亡语，等亡语结算后再结束插入回合。
+    pub(super) fn finish_or_defer_inserted_turn(&mut self, actor: usize) {
+        if self.state.death_rattles.is_empty() {
+            self.end_inserted_turn(actor);
+        } else {
+            self.phase = Phase::EndInsertedTurn(actor);
+        }
+    }
+
+    pub(super) fn end_inserted_turn(&mut self, _actor: usize) {
+        trace!(self.state, "extra_turn_end", _actor, None, None, None, None);
+        self.phase = Phase::Boundary;
+    }
+
+    /// 按入队顺序处理亡语，再检查全灭、补位和后续行动。
+    pub(super) fn drain_death_rattles(
+        &mut self,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<bool, String> {
+        while let Some(request) = self.state.death_rattles.pop_front() {
+            let PendingDeathRattle {
+                owner,
+                action,
+                source,
+            } = request;
+            #[cfg(feature = "diagnostics")]
+            let action_id = &self.state.units[owner].spec.actions[action].id;
+            if !self.state.is_primary_enemy(owner, source) {
+                trace!(
+                    self.state,
+                    "death_rattle_target_invalid",
+                    owner,
+                    Some(source),
+                    Some(action_id),
+                    None,
+                    None
+                );
+                continue;
+            }
+            if self.stop_before_action(cancel) {
+                return Ok(true);
+            }
+            trace!(
+                self.state,
+                "death_rattle_start",
+                owner,
+                Some(source),
+                Some(action_id),
+                None,
+                None
+            );
+            // 登记时已确认该动作没有资源消耗或收益。
+            self.state.act(owner, action, true, Some(source))?;
+        }
+        Ok(false)
+    }
+}

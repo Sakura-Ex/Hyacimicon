@@ -1,6 +1,6 @@
 # 战斗代码导航与架构审查
 
-2026-12-14 在 `5085ae57` 核对。修改战斗机制时，先按下表找入口，再沿图检查会触发的回调。具体数值和时序见[战斗设计](design.md)，实现进度见[机制清单](mechanics-audit.md)。
+2026-12-14 以 `5085ae57` 为基线核对，以下入口已随重构更新。修改战斗机制时，先按下表找入口，再沿图检查会触发的回调。具体数值和时序见[战斗设计](design.md)，实现进度见[机制清单](mechanics-audit.md)。
 
 ## 改一项机制先看哪里
 
@@ -11,7 +11,8 @@
 | 增加伤害乘区 | [damage.rs](../../../core/battle/src/engine/combat/damage.rs) 组装面板，[formula.rs](../../../core/battle/src/engine/combat/formula.rs) 计算单次伤害 | [货币战争倍率](../../../core/battle/src/engine/currency_wars/damage.rs) 按类型选择加成。区分施加时、每段开始和每次扣盾前读取的值 | [超击破快照](../../../core/battle/tests/combat/super_break.rs) |
 | 调整引爆或自然跳伤 | [dots.rs](../../../core/battle/src/engine/combat/damage/dots.rs) 的 `resolve_dots` | [breaks.rs](../../../core/battle/src/engine/effects/breaks.rs) 的 `resolve_break_ticks` 负责击破附带状态。新挂、驱散、复活会改变剩余待结算项 | [引爆和寿命](../../../core/battle/tests/combat/dots.rs) |
 | 调整耗血、治疗或保命 | [health.rs](../../../core/battle/src/engine/effects/health.rs) 的 `consume_hp`、`heal_targets` 与 `pay_hp` | [events.rs](../../../core/battle/src/engine/effects/events.rs) 的 `settle_hp_loss` 和 `resolve_death`。主动耗血与伤害分别产生损失，检查累计、零血回调和复活次数 | [生命属性](../../../core/battle/tests/effects/attributes/health.rs) |
-| 调整行动优先级 | [session.rs](../../../core/battle/src/engine/session.rs) 的 `advance_inner` 和 `execute_choice` | [state.rs](../../../core/battle/src/engine/state.rs) 的 `ready_request` 选插入请求，[axis.rs](../../../core/battle/src/engine/timeline/axis.rs) 的 `advance_to_next_axis` 推进时间 | [暂停、取消和同刻顺序](../../../core/battle/tests/session/stepping.rs) |
+| 调整行动优先级 | [session.rs](../../../core/battle/src/engine/session.rs) 的 `advance_inner` 和 `advance_boundary` | [state.rs](../../../core/battle/src/engine/state.rs) 的 `ready_request` 选插入请求，[requests.rs](../../../core/battle/src/engine/session/requests.rs) 处理出队、亡语和插入回合收尾 | [暂停、取消和同刻顺序](../../../core/battle/tests/session/stepping.rs) |
+| 调整自然回合 | [natural.rs](../../../core/battle/src/engine/session/natural.rs) 的 `start_axis` 与 `end_normal_turn` | [axis.rs](../../../core/battle/src/engine/timeline/axis.rs) 选出行动轴。回合开始事件和持续伤害可能触发亡语或换波 | [亡语与换波](../../../core/battle/tests/effects/death_rattle.rs)、[倒计时补位](../../../core/battle/tests/timeline/queue_deadline.rs) |
 | 新增场上单位或行动轴 | [field.rs](../../../core/battle/src/engine/state/field.rs) 的 `enter_unit`、`retire_enemies` 和 `append_axis` | 分别核对场上索引、观察索引、队伍存活判定和[独立行动](../../../core/battle/src/engine/independent.rs)。传统召唤物用主人的单位和自己的轴 | [开场与补位](../../../core/battle/tests/timeline/opening_battle_event.rs)、[召唤物归属](../../../core/battle/tests/timeline/traditional_summons.rs) |
 
 新增机制时先查[天赋模板](talent-templates.md)。已有效果可以组合时，在模板层表达触发条件和参数。确需新效果时，从 [Effect 枚举](../../../core/battle/src/model/action.rs) 和 [apply_effect_inner](../../../core/battle/src/engine/effects.rs) 开始。若效果接受手动选敌，同步检查 `has_bound_enemy_hit`。用一组固定输入比较自动选择、手动提交和回放结果。
@@ -22,15 +23,23 @@
 
 ```mermaid
 flowchart LR
-    S["会话 advance_inner / execute_choice"] --> A["行动 act → execute_action"]
+    S["会话 advance_inner"] --> G["advance_boundary"]
+    S --> I["execute_request"]
+    S --> O["start_axis"]
+    S --> C["选招 execute_choice"]
+    G --> Q["drain_death_rattles"]
+    O --> Q
+    Q --> A["行动 act → execute_action"]
+    C --> A
+    I --> A
     A --> E["apply_effects → apply_effect → apply_effect_inner"]
     E --> M["add_modifier / remove_modifier"]
     M --> N["ModifierBook::apply / remove"]
     E --> H["直伤 damage_hits"]
     E --> B["削韧 reduce_toughness"]
     E -->|引爆| D["resolve_dots"]
-    S -->|自然回合| D
-    S -->|自然回合| T["tick_breaks"]
+    O -->|自然回合| D
+    O -->|自然回合| T["tick_breaks"]
     T --> K["resolve_break_ticks"]
     D -->|引爆击破状态| K
     D -->|技能持续伤害| R["resolve_hit"]
@@ -76,14 +85,20 @@ flowchart LR
 
 1. **场上索引已集中管理。** 入场与退场维护同一份名单，查询方只读。验证覆盖同名补位、换波和开场隐藏执行者。
 2. **状态施加和移除已拆分。** `apply_effect` 负责预算检查和速度同步。`add_modifier` 每次施加只查一次状态规则，逐目标判定免疫与命中。最后一个目标接收原属性数组。`remove_modifier` 根据已移除实例刷新生命上限。[双来源用例](../../../core/battle/tests/effects/attributes/health.rs)逐步核对生命上限、速度和行动时间。
-3. **最后提取自然回合开始阶段。** 保持护盾计时、回合开始监听、技能跳伤、击破跳伤、寿命结算、亡语与全灭检查的顺序。冻结和行动权限检查通过后，普通单位才进入回韧和选择。保留会话层的暂停与取消处理。验收时对比自动与分步运行的动作、目标、事件顺序和终局结果。
+3. **自然回合和插入请求已分开。** `start_axis` 依次处理护盾计时、回合开始监听、技能跳伤、击破跳伤、寿命结算、亡语和全灭检查。冻结和行动权限检查通过后，普通单位才回韧和选招。插入期间保留行动轴和选招进度。`advance_boundary` 处理换波、同刻行动和插入窗口。
+
+### 外部校验与内部执行
+
+[会话提交](../../../core/battle/src/engine/session.rs)校验决策编号、合法操作和主目标。校验通过后按运行时下标直接执行，自动策略从同一份合法操作中取首项。行动轴由时间线选出，选招时复用刚检查过的行动权限。只有倒计时归零才扫描同刻到达的行动轴。
+
+排队期间可能发生击杀、控制、换波或资源消耗。[插入请求](../../../core/battle/src/engine/session/requests.rs)出队时重新确认行动权限、绑定目标与费用。插入完成后重新生成自然回合选项，已结算的回合开始事件保持原记录。
 
 ### 复核入口
 
-从仓库根目录运行本次审查的定向测试。基线通过 88 项，覆盖现有机制。运行 `cargo test --offline --locked -p battle-core --all-features --lib later_ally_joins` 可单独验证后入场友方的阵营、选人和行动轴。
+在仓库根目录运行以下定向测试。后入场友方的阵营、选人和行动轴另用 `cargo test --offline --locked -p battle-core --all-features --lib later_ally_joins` 验证。
 
 ```powershell
-cargo test --offline --locked -p battle-core --all-features --test battle -- session::manual_primary_target timeline::opening_battle_event interactions:: combat::dots combat::super_break timeline::traditional_summons session::stepping
+cargo test --offline --locked -p battle-core --all-features --test battle -- session::manual_primary_target timeline::opening_battle_event interactions:: combat::dots combat::super_break timeline::traditional_summons session::stepping effects::death_rattle effects::attributes::health currency_wars::speed timeline::queue_deadline
 ```
 
 跨文件移动前后用同一场景与种子对照，计时条件见[性能基准](interaction-review.md)。新功能的实机验收见[机制清单](mechanics-audit.md)。

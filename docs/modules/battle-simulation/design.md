@@ -89,7 +89,7 @@ flowchart TD
 | [`currency_wars`](../../../core/battle/src/engine/currency_wars.rs) | 货币战争伤害公式、拍照和星槎 |
 | [`rng`](../../../core/battle/src/engine/rng.rs) | 随机流与严格回放抽取 |
 
-单场战斗由 [`BattleSession`](../../../core/battle/src/engine/session.rs) 驱动。引擎主循环执行以下关键阶段：
+[`BattleSession`](../../../core/battle/src/engine/session.rs) 管理暂停、提交与取消。`advance_inner` 先处理[就绪请求](../../../core/battle/src/engine/session/requests.rs)，再恢复已有的自然回合。没有待恢复的回合时，时间线选出下一根[行动轴](../../../core/battle/src/engine/session/natural.rs)。
 
 ```mermaid
 stateDiagram-v2
@@ -98,8 +98,12 @@ stateDiagram-v2
     CheckTerminal --> Boundary: 根据时序处理回合收尾、轮次和安全停止
     Boundary --> Insert: 补足敌人空槽，提供插入窗口
     Insert --> Pending: 提交插入选择后处理已排队动作
-    Pending --> ApplyEffects: 执行终结技、排队追加攻击或召唤物的自然回合动作
-    Pending --> TurnChoice: 进入普通回合或额外回合，提供合法选项
+    Pending --> ApplyEffects: 执行预选动作或追击
+    Pending --> TurnChoice: 恢复自然回合选招或开始额外回合
+    Pending --> Opening: 推进时间并开始自然回合
+    Opening --> TurnChoice: 普通单位通过行动权限检查
+    Opening --> ApplyEffects: 召唤物执行固定动作
+    Opening --> CheckTerminal: 回合开始结算导致清场、全灭或跳过行动
     TurnChoice --> Pending: 自然回合选招时登记终结技
     TurnChoice --> ApplyEffects: 执行所选普攻或战技
     ApplyEffects --> CheckTerminal: 分派动作及效果事件后回到调度边界
