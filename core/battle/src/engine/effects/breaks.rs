@@ -45,6 +45,18 @@ struct Snapshot {
     extra_delay: f64,
 }
 
+pub(in crate::engine) fn status_id(element: Element) -> &'static str {
+    match element {
+        Element::Physical => "break/bleed",
+        Element::Fire => "break/burn",
+        Element::Ice => "break/freeze",
+        Element::Thunder => "break/shock",
+        Element::Wind => "break/wind_shear",
+        Element::Quantum => "break/entanglement",
+        Element::Imaginary => "break/imprisonment",
+    }
+}
+
 pub(super) fn status_kind(element: Element) -> StatusKind {
     match element {
         Element::Imaginary | Element::Quantum | Element::Ice => StatusKind::Control,
@@ -105,6 +117,9 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
         mode: Reduction,
     ) -> Result<(), String> {
+        if !amount.is_finite() || amount < 0. {
+            return Err("toughness reduction must be finite and non-negative".into());
+        }
         let profile = match mode {
             Reduction::Raw => None,
             Reduction::Imaginary(p) => Some((Element::Imaginary, p)),
@@ -338,15 +353,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let element = s.element;
         let kind = status_kind(element);
-        let id = match element {
-            Element::Physical => "break/bleed",
-            Element::Fire => "break/burn",
-            Element::Ice => "break/freeze",
-            Element::Thunder => "break/shock",
-            Element::Wind => "break/wind_shear",
-            Element::Quantum => "break/entanglement",
-            Element::Imaginary => "break/imprisonment",
-        };
+        let id = status_id(element);
         let axis = self.units[victim].axis;
         if let Some(i) = axis {
             self.shift_axis(actor, action, i, -0.25, false, None)?;

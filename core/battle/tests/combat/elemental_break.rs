@@ -44,6 +44,34 @@ fn scene(element: Element) -> Scenario {
     s
 }
 #[test]
+fn reserved_break_ids_cannot_replace_builtin_statuses() {
+    for id in [
+        "break/freeze",
+        "break/entanglement",
+        "break/imprisonment",
+        "break/shock",
+        "break/burn",
+        "break/bleed",
+        "break/wind_shear",
+    ] {
+        let mut s = scene(Ice);
+        let _ = war_buff(&mut s, id, &[]);
+        assert!(simulate(&s, 1).unwrap_err().contains(id));
+    }
+}
+#[test]
+fn invalid_raw_toughness_is_rejected() {
+    for amount in [-30., f64::NAN, f64::INFINITY] {
+        let mut s = scene(Fire);
+        s.allies[0].actions[0].effects = vec![Effect::Toughness {
+            amount,
+            target: Target::AllEnemies,
+        }];
+        assert!(simulate(&s, 1).is_err());
+    }
+}
+
+#[test]
 fn freeze_blocks_followups_requested_before_and_after_break() {
     for element in [Ice, Fire] {
         let mut s = scene(element);

@@ -1,5 +1,6 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
 mod breaks;
+pub(super) use breaks::status_id as break_status_id;
 use breaks::Reduction;
 mod context;
 mod control;

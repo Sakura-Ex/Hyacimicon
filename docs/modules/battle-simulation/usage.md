@@ -186,6 +186,8 @@ assembled positive speed.
 
 #### 七属性击破与削韧
 
+所有削韧量均须为非负有限数。自定义状态请避开引擎保留的七个 ID，包括 `break/bleed`、`break/burn`、`break/freeze`、`break/shock`、`break/wind_shear`、`break/entanglement` 和 `break/imprisonment`。重名定义会在场景初始化时返回错误。
+
 给目标配置 `mechanics.toughness`、`max_toughness` 和 `natural_weaknesses`。已知没有弱点时填空数组。将精英与首领 ID 列入 `elite_enemies`，需要自然回合回韧的敌人列入 `toughness_recovery`。以下效果在命中火弱点时削韧 15，其他目标削韧 7.5。
 
 ```json

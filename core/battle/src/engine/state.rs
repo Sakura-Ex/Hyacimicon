@@ -673,6 +673,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let s = input;
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_ally_targets(&s.allies)?;
+        for id in Element::ALL.map(super::effects::break_status_id) {
+            if s.mechanics.modifier_definitions.contains_key(id) {
+                return Err(format!("reserved break status ID: {id}"));
+            }
+        }
         for (id, rule) in &s.mechanics.status_rules {
             if !s.mechanics.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown status rule {id}"));
