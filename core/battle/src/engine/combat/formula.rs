@@ -39,6 +39,14 @@ impl DamageResult {
 }
 
 pub(in crate::engine) trait DamageFormula {
+    fn snapshot_break_factor(
+        &mut self,
+        _actor: usize,
+        _source: &ModifierBook<'_>,
+    ) -> Result<f64, String> {
+        Ok(1.)
+    }
+
     fn calculate(
         &mut self,
         hit: &HitContext<'_>,

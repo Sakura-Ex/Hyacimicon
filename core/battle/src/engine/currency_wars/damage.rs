@@ -115,7 +115,33 @@ impl<'a> CurrencyWarsDamage<'a> {
     }
 }
 
+impl CurrencyWarsDamage<'_> {
+    fn source_factors(
+        &mut self,
+        actor: usize,
+        modifiers: &ModifierBook<'_>,
+    ) -> Result<Option<&Factors>, String> {
+        let Some(panel) = self.factors.get_mut(actor) else {
+            return Ok(None);
+        };
+        if panel.revision != modifiers.currency_wars_revision {
+            panel.refresh(&self.panels[actor], modifiers)?;
+        }
+        Ok(Some(panel))
+    }
+}
+
 impl DamageFormula for CurrencyWarsDamage<'_> {
+    fn snapshot_break_factor(
+        &mut self,
+        actor: usize,
+        source: &ModifierBook<'_>,
+    ) -> Result<f64, String> {
+        Ok(self
+            .source_factors(actor, source)?
+            .map_or(1., |p| p.break_damage))
+    }
+
     fn calculate(
         &mut self,
         hit: &HitContext<'_>,
@@ -124,11 +150,12 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
     ) -> Result<DamageResult, String> {
         // 严格回放依次消费暴击和幸运判定，两条随机流相互独立。
         let mut result = StandardDamage.calculate(hit, rng, modifiers)?;
-        let mut source = self.factors.get_mut(hit.actor);
-        if let Some(panel) = source.as_deref_mut() {
-            if panel.revision != modifiers.currency_wars_revision {
-                panel.refresh(&self.panels[hit.actor], modifiers)?;
-            }
+        // 超击破的来源倍率已在本段开始时写入 hit.factor，目标减伤仍逐次计算。
+        let source = match hit.kind {
+            HitKind::SuperBreak => None,
+            _ => self.source_factors(hit.actor, modifiers)?,
+        };
+        if let Some(panel) = source {
             if hit.crit_rate.is_some()
                 && rng.roll_lucky_hit(hit.actor, hit.action, hit.victim, panel.lucky_rate)?
             {
@@ -141,7 +168,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
         }
         if let Some(panel) = source {
             result.amount *= match hit.kind {
-                HitKind::Break | HitKind::SuperBreak => panel.break_damage,
+                HitKind::Break => panel.break_damage,
                 HitKind::Attack(AttackType::Dot) => panel.dot,
                 HitKind::Attack(AttackType::Direct) if hit.basic => panel.basic,
                 _ => panel.direct,

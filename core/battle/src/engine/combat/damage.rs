@@ -219,7 +219,7 @@ impl<F: DamageFormula> State<'_, F> {
         let (kind, broken, retention) = match phase {
             BreakPhase::Initial => (HitKind::Break, true, 1.),
             BreakPhase::Periodic => (HitKind::Break, unit.toughness_broken, 1.),
-            BreakPhase::Super => (
+            BreakPhase::Super(_) => (
                 HitKind::SuperBreak,
                 true,
                 unit.modifiers
@@ -262,7 +262,10 @@ impl<F: DamageFormula> State<'_, F> {
                 basic: false,
                 input,
                 retention,
-                factor: 1.0,
+                factor: match phase {
+                    BreakPhase::Super(factor) => factor,
+                    _ => 1.,
+                },
                 crit_rate: None,
             })?
             .amount;

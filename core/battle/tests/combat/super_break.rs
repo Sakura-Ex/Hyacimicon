@@ -52,6 +52,38 @@ fn buff(s: &mut Scenario, id: &str, changes: &[(Property, f64)]) -> Effect {
 }
 
 #[test]
+fn super_break_snapshots_mode_bonus_until_next_segment() {
+    let mut s = scene();
+    s.mechanics.currency_wars.push(CurrencyWarsPanel::default());
+    let grant = buff(&mut s, "grant", &[(Property::SuperBreak, 0.5)]);
+    let mut increase = war_buff(
+        &mut s,
+        "bonus",
+        &[(battle_core::modifiers::CurrencyWarsProperty::BreakBonus, 1.)],
+    );
+    if let Effect::AddModifier { target, .. } = &mut increase {
+        *target = Target::AllEnemies;
+    }
+    s.mechanics.triggers.push(Trigger {
+        owner: "enemy".into(),
+        event: BattleEvent::HpLost,
+        subject: Some("enemy".into()),
+        action: None,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![increase],
+    });
+    s.allies[0].actions[0].effects = vec![
+        grant,
+        hit(Element::Imaginary, Some(0.5)),
+        hit(Element::Imaginary, Some(0.5)),
+    ];
+    // 第一段 50 + 50，第二段 100 + 100。
+    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 700.);
+}
+
+#[test]
 fn each_segment_checks_its_own_target_before_reduction() {
     let mut s = scene();
     for (id, current) in [("short", 5.), ("exact", 10.), ("long", 20.)] {

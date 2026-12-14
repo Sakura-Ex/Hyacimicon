@@ -7,7 +7,7 @@ mod toughness;
 pub(super) enum BreakPhase {
     Initial,
     Periodic,
-    Super,
+    Super(f64),
 }
 
 pub(super) use formula::{DamageFormula, DamageResult, HitContext, HitKind, StandardDamage};

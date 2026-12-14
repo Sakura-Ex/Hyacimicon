@@ -42,6 +42,9 @@ impl<F: DamageFormula> State<'_, F> {
                 * (1. + bonus).max(0.),
             "super break base",
         )?;
+        let factor = self
+            .formula
+            .snapshot_break_factor(actor, &self.units[actor].modifiers)?;
         let lives = self.units[victim].revivals_left;
         for ratio in super_break.into_iter().chain(grants) {
             let unit = &self.units[victim];
@@ -54,7 +57,7 @@ impl<F: DamageFormula> State<'_, F> {
                 action,
                 element,
                 finite(base * ratio, "super break damage")?,
-                BreakPhase::Super,
+                BreakPhase::Super(factor),
             )?;
             let (report, broken) = self.apply_damage(
                 HitKind::SuperBreak,
