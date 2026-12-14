@@ -7,7 +7,7 @@
 | 任务 | 从这里读起 | 需要一起检查的地方 | 定向测试 |
 | --- | --- | --- | --- |
 | 新增可选主目标 | [targets.rs](../../../core/battle/src/engine/operations/targets.rs) 的 `primary_candidates` 和 `has_bound_enemy_hit` | [formation.rs](../../../core/battle/src/engine/operations/formation.rs) 的 `selectable` 决定能否指定，`select_group` 处理范围与顺序。检查自动选择与手动绑定是否一致 | [手动主目标与回放](../../../core/battle/tests/session/manual_primary_target.rs) |
-| 新增状态、叠层或刷新 | [modifiers.rs](../../../core/battle/src/mechanics/modifiers.rs) 的 `ModifierBook::apply` 与 `tick` | [effects.rs](../../../core/battle/src/engine/effects.rs) 施加与移除，[control.rs](../../../core/battle/src/engine/effects/control.rs) 驱散，[events.rs](../../../core/battle/src/engine/effects/events.rs) 到期。变速还要检查 [sync_speeds](../../../core/battle/src/engine/attributes.rs) | [同名实例与补位](../../../core/battle/tests/interactions.rs) |
+| 新增状态、叠层或刷新 | [modifiers.rs](../../../core/battle/src/mechanics/modifiers.rs) 的 `ModifierBook::apply` 与 `tick` | [status.rs](../../../core/battle/src/engine/effects/status.rs) 施加与移除，[control.rs](../../../core/battle/src/engine/effects/control.rs) 驱散，[events.rs](../../../core/battle/src/engine/effects/events.rs) 到期。变速还要检查 [sync_speeds](../../../core/battle/src/engine/attributes.rs) | [同名实例与补位](../../../core/battle/tests/interactions.rs) |
 | 增加伤害乘区 | [damage.rs](../../../core/battle/src/engine/combat/damage.rs) 组装面板，[formula.rs](../../../core/battle/src/engine/combat/formula.rs) 计算单次伤害 | [货币战争倍率](../../../core/battle/src/engine/currency_wars/damage.rs) 按类型选择加成。区分施加时、每段开始和每次扣盾前读取的值 | [超击破快照](../../../core/battle/tests/combat/super_break.rs) |
 | 调整引爆或自然跳伤 | [dots.rs](../../../core/battle/src/engine/combat/damage/dots.rs) 的 `resolve_dots` | [breaks.rs](../../../core/battle/src/engine/effects/breaks.rs) 的 `resolve_break_ticks` 负责击破附带状态。新挂、驱散、复活会改变剩余待结算项 | [引爆和寿命](../../../core/battle/tests/combat/dots.rs) |
 | 调整耗血、治疗或保命 | [health.rs](../../../core/battle/src/engine/effects/health.rs) 的 `consume_hp`、`heal_targets` 与 `pay_hp` | [events.rs](../../../core/battle/src/engine/effects/events.rs) 的 `settle_hp_loss` 和 `resolve_death`。主动耗血与伤害分别产生损失，检查累计、零血回调和复活次数 | [生命属性](../../../core/battle/tests/effects/attributes/health.rs) |
@@ -24,6 +24,8 @@
 flowchart LR
     S["会话 advance_inner / execute_choice"] --> A["行动 act → execute_action"]
     A --> E["apply_effects → apply_effect → apply_effect_inner"]
+    E --> M["add_modifier / remove_modifier"]
+    M --> N["ModifierBook::apply / remove"]
     E --> H["直伤 damage_hits"]
     E --> B["削韧 reduce_toughness"]
     E -->|引爆| D["resolve_dots"]
@@ -73,7 +75,7 @@ flowchart LR
 ## 重构进度
 
 1. **场上索引已集中管理。** 入场与退场维护同一份名单，查询方只读。验证覆盖同名补位、换波和开场隐藏执行者。
-2. **把状态施加和移除从效果分派中提取出来。** 先迁移 `AddModifier` 和 `RemoveModifier`，保留 `apply_effect` 的预算检查和同步时点。用同名异源状态、驱散重挂、引爆中复活、动态速度和下一段超击破检查行为。其余分支按实际修改需要迁移。
+2. **状态施加和移除已拆分。** `apply_effect` 负责预算检查和速度同步。`add_modifier` 每次施加只查一次状态规则，逐目标判定免疫与命中。最后一个目标接收原属性数组。`remove_modifier` 根据已移除实例刷新生命上限。[双来源用例](../../../core/battle/tests/effects/attributes/health.rs)逐步核对生命上限、速度和行动时间。
 3. **最后提取自然回合开始阶段。** 保持护盾计时、回合开始监听、技能跳伤、击破跳伤、寿命结算、亡语与全灭检查的顺序。冻结和行动权限检查通过后，普通单位才进入回韧和选择。保留会话层的暂停与取消处理。验收时对比自动与分步运行的动作、目标、事件顺序和终局结果。
 
 ### 复核入口

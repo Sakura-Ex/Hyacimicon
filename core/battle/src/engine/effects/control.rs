@@ -58,7 +58,8 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let rules = &self.input.mechanics.status_rules;
         let mut ids = Vec::new();
-        for m in &self.effect_modifiers(recipient, target).instances {
+        let summon = self.modifier_summon(target);
+        for m in &self.effect_modifiers(recipient, summon).instances {
             let id = &m.state.id;
             let removable = match &m.break_tick {
                 Some(tick) => kind.includes(super::breaks::status_kind(tick.element)),

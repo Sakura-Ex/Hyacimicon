@@ -459,20 +459,22 @@ impl<'a> ModifierBook<'a> {
             })
     }
 
-    /// 按 ID 和可选来源移除状态，返回移除数量。
-    pub fn remove(&mut self, id: &str, source: Option<usize>) -> usize {
+    /// 按 ID 和可选来源移除状态，返回移除数量和是否需要刷新生命上限。
+    pub fn remove(&mut self, id: &str, source: Option<usize>) -> (usize, bool) {
         let before = self.instances.len();
+        let mut tracks_hp = false;
         self.instances.retain(|m| {
-            let matches = m.state.id == id && source.is_none_or(|index| m.source_index == index);
-            if matches {
-                self.speed_dirty |= m.definition.tracks_speed();
+            if m.state.id != id || source.is_some_and(|index| m.source_index != index) {
+                return true;
             }
-            if matches && m.has_currency_wars() {
+            self.speed_dirty |= m.definition.tracks_speed();
+            tracks_hp |= m.definition.tracks_hp();
+            if m.has_currency_wars() {
                 self.currency_wars_revision += 1;
             }
-            !matches
+            false
         });
-        before - self.instances.len()
+        (before - self.instances.len(), tracks_hp)
     }
 
     /// 按事件和主体扣减寿命，移除到期状态并按顺序报告其 ID。

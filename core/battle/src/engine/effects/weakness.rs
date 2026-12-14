@@ -31,7 +31,7 @@ impl<F: DamageFormula> State<'_, F> {
         ))
     }
 
-    fn attached_mask(&self, owner: usize) -> u8 {
+    pub(super) fn attached_mask(&self, owner: usize) -> u8 {
         element_mask(self.attached_weaknesses(owner))
     }
 
@@ -54,11 +54,6 @@ impl<F: DamageFormula> State<'_, F> {
 
 #[cfg(feature = "diagnostics")]
 impl<F: DamageFormula> State<'_, F> {
-    pub(super) fn trace_weakness_before(&self, owner: usize, id: &str) -> Option<u8> {
-        (self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id))
-            .then(|| self.attached_mask(owner))
-    }
-
     pub(super) fn record_weakness_change(
         &mut self,
         owner: usize,

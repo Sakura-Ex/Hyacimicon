@@ -5,6 +5,7 @@ use breaks::Reduction;
 mod context;
 mod control;
 mod health;
+mod status;
 pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
 mod values;
@@ -51,15 +52,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.self_summon(target)
             .map(|i| self.summons[i.0].axis)
             .or(self.units[recipient].axis)
-    }
-    fn effect_modifiers(&mut self, recipient: usize, target: Target) -> &mut ModifierBook<'a> {
-        // 轴位监听器拥有自己的标记。固定动作产生的战斗效果归主人。
-        if self.event_depth > 0 {
-            if let Some(i) = self.self_summon(target) {
-                return &mut self.summons[i.0].modifiers;
-            }
-        }
-        &mut self.units[recipient].modifiers
     }
     /// 顺序执行每个子效果，保留单效果入口的计数和递归限制。
     pub(super) fn apply_effects(
@@ -426,186 +418,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref id,
                 ref stacks,
                 target,
-            } => {
-                let definition = self
-                    .input
-                    .mechanics
-                    .modifier_definitions
-                    .get(id)
-                    .ok_or_else(|| format!("unknown modifier definition {id}"))?;
-                let count = self.evaluate(actor, stacks)?;
-                if count < 1.0 || count > 10_000.0 || count.fract() != 0.0 {
-                    return Err("modifier stacks must be an integer in 1..10000".into());
-                }
-                let tracks_speed = definition.tracks_speed();
-                let tracks_hp = definition.tracks_hp();
-                if tracks_hp && self.event_depth > 0 && self.self_summon(target).is_some() {
-                    return Err("summon axis cannot own HP limits".into());
-                }
-                let values = definition
-                    .properties
-                    .iter()
-                    .filter(|p| {
-                        !matches!(p.property, Property::Conversion { .. } | Property::Dot(_))
-                    })
-                    .map(|property| {
-                        let value = self.evaluate(actor, &property.value)?;
-                        if matches!(
-                            property.property,
-                            Property::Restrict(_) | Property::Immunity(_)
-                        ) && value != 1.0
-                        {
-                            return Err(format!(
-                                "permission and immunity markers require 1 in {id}"
-                            ));
-                        }
-                        if property.property == Property::RecoverableHpReduction
-                            && !(0.0..=1.0).contains(&value)
-                        {
-                            return Err(format!(
-                                "recoverable HP reduction in modifier {id:?} must be in [0, 1]"
-                            ));
-                        }
-                        if property.property == Property::DamageReduction
-                            && !(0.0..=1.0).contains(&value)
-                        {
-                            return Err(format!(
-                                "damage reduction per stack in modifier {id:?} must be in [0, 1]"
-                            ));
-                        }
-                        Ok((property.property, value))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let source = self.units[actor].spec.id;
-                let dot = definition.dot_spec(id)?;
-                for recipient in self.state_targets(actor, action, target)? {
-                    if let Some(&rule) = self.input.mechanics.status_rules.get(id) {
-                        if self.effect_modifiers(recipient, target).immune(rule.kind) {
-                            trace!(
-                                self,
-                                "effect_immune",
-                                actor,
-                                Some(recipient),
-                                Some(id),
-                                None,
-                                None
-                            );
-                            continue;
-                        }
-                        if let Some(chance) = rule.chance {
-                            if !self.check_chance(
-                                actor,
-                                action,
-                                recipient,
-                                chance,
-                                rule.kind == StatusKind::Control,
-                            )? {
-                                continue;
-                            }
-                        }
-                    }
-                    let mut contributions = values.clone();
-                    if tracks_speed {
-                        if self.event_depth > 0 && self.self_summon(target).is_some() {
-                            return Err("summon axis speed must use a direct speed effect".into());
-                        }
-                        self.prepare_speed(recipient, &mut contributions)?;
-                    }
-                    let snapshot = match dot {
-                        Some((element, ratio)) => Some(
-                            match self
-                                .effect_modifiers(recipient, target)
-                                .dot_snapshot(id, actor)
-                            {
-                                Some(snapshot) => snapshot.clone(),
-                                None => {
-                                    self.capture_dot(actor, element, self.evaluate(actor, ratio)?)?
-                                }
-                            },
-                        ),
-                        None => None,
-                    };
-                    #[cfg(feature = "diagnostics")]
-                    let weakness_before = self.trace_weakness_before(recipient, id);
-                    let _count = self.effect_modifiers(recipient, target).apply(
-                        id,
-                        (actor, source),
-                        count as u32,
-                        definition,
-                        contributions,
-                        snapshot,
-                    );
-                    if tracks_hp {
-                        self.units[recipient].refresh_hp_limits()?;
-                    }
-                    #[cfg(feature = "diagnostics")]
-                    self.emit(
-                        "modifier_applied",
-                        self.trace_actor(
-                            actor,
-                            self.current_summon.filter(|_| self.event_depth > 0),
-                        ),
-                        Some(self.trace_actor(
-                            recipient,
-                            self.self_summon(target).filter(|_| self.event_depth > 0),
-                        )),
-                        Some(id),
-                        Some(f64::from(_count)),
-                        None,
-                    );
-                    #[cfg(feature = "diagnostics")]
-                    if let Some(before) = weakness_before {
-                        self.record_weakness_change(recipient, before, Some(id));
-                    }
-                }
-            }
+            } => self.add_modifier(actor, action, id, stacks, target)?,
             Effect::RemoveModifier {
                 ref id,
                 from_any_source,
                 target,
-            } => {
-                for recipient in self.targets(actor, action, target)? {
-                    #[cfg(feature = "diagnostics")]
-                    let weakness_before = self.trace_weakness_before(recipient, id);
-                    let _removed = self
-                        .effect_modifiers(recipient, target)
-                        .remove(id, (!from_any_source).then_some(actor));
-                    if _removed > 0
-                        && self
-                            .input
-                            .mechanics
-                            .modifier_definitions
-                            .get(id)
-                            .is_some_and(|d| d.tracks_hp())
-                    {
-                        self.units[recipient].refresh_hp_limits()?;
-                    }
-                    #[cfg(feature = "diagnostics")]
-                    if self.trace {
-                        for _ in 0.._removed {
-                            #[cfg(feature = "diagnostics")]
-                            self.emit(
-                                "modifier_removed",
-                                self.trace_actor(
-                                    actor,
-                                    self.current_summon.filter(|_| self.event_depth > 0),
-                                ),
-                                Some(self.trace_actor(
-                                    recipient,
-                                    self.self_summon(target).filter(|_| self.event_depth > 0),
-                                )),
-                                Some(id),
-                                None,
-                                None,
-                            );
-                        }
-                    }
-                    #[cfg(feature = "diagnostics")]
-                    if let Some(before) = weakness_before {
-                        self.record_weakness_change(recipient, before, Some(id));
-                    }
-                }
-            }
+            } => self.remove_modifier(actor, action, id, from_any_source, target)?,
             Effect::Limited {
                 scope,
                 key,

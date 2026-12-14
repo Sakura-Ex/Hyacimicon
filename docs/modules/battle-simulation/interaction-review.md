@@ -26,7 +26,7 @@
 
 `compare_prevention` 在 `BeforeIncapacitation` 中回复 30% 生命。直接执行时剩 300 生命，保留一次复活。加上 `Chance::Fixed(1.0)` 后，指定 `EventTarget` 或 `SelfUnit` 均变成 500 生命，复活次数归零。500 来自系统复活。
 
-[概率入口](../../../core/battle/src/engine/effects.rs#L145)先取存活目标，再检查存活。[事件选人](../../../core/battle/src/engine/operations/targets.rs#L38)已排除待保命的零血单位，故判定根本没有执行。建议仅在损血和保命回调中允许概率效果引用本次待结算的受影响者，同时保留普通选人的存活限制。验收需比较直接执行、100%、0% 和已离场目标，检查生命、复活次数、AV 罚时与随机记录消耗。
+[概率入口](../../../core/battle/src/engine/effects.rs)先取存活目标，再检查存活。[事件选人](../../../core/battle/src/engine/operations/targets.rs#L38)已排除待保命的零血单位，故判定根本没有执行。建议仅在损血和保命回调中允许概率效果引用本次待结算的受影响者，同时保留普通选人的存活限制。验收需比较直接执行、100%、0% 和已离场目标，检查生命、复活次数、AV 罚时与随机记录消耗。
 
 ### 4. 冻结期间仍能执行追击
 

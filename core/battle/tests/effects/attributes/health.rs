@@ -23,6 +23,62 @@ fn fill() -> Effect {
 }
 
 #[test]
+fn removing_one_source_refreshes_health_and_speed_before_the_next_effect() {
+    let mut s = setup();
+    s.max_actions = 2;
+    let own = apply(&mut s, "boost", Property::MaxHpFlat, num(100.0));
+    s.mechanics
+        .modifier_definitions
+        .get_mut("boost")
+        .unwrap()
+        .properties
+        .push(PropertyChange {
+            property: Property::Bonus(Speed),
+            value: num(25.0),
+        });
+    let mut support = unit("support", 200.0);
+    support.actions = vec![action(
+        "share",
+        vec![Effect::AddModifier {
+            id: "boost".into(),
+            stacks: num(1.0),
+            target: Target::AllAllies,
+        }],
+    )];
+    s.allies.push(support);
+    let remove = |from_any_source| Effect::RemoveModifier {
+        id: "boost".into(),
+        from_any_source,
+        target: Target::SelfUnit,
+    };
+    s.allies[0].actions = vec![action(
+        "measure",
+        vec![
+            own,
+            save("both_hp", E::MaxHp),
+            save("both_speed", E::attribute(Speed)),
+            remove(false),
+            save("shared_hp", E::MaxHp),
+            save("shared_speed", E::attribute(Speed)),
+            remove(true),
+            save("base_hp", E::MaxHp),
+            save("base_speed", E::attribute(Speed)),
+        ],
+    )];
+    let result = simulate(&s, 42).unwrap();
+    // 先以 100 速度走 50 AV，剩余 5000 距离以 125 速度走完。
+    close(result.elapsed_av, 90.0);
+    let values = &state(&result, "hero").dynamic_values;
+    close(values["both_hp"], 1200.0);
+    close(values["both_speed"], 150.0);
+    close(values["shared_hp"], 1100.0);
+    close(values["shared_speed"], 125.0);
+    close(values["base_hp"], 1000.0);
+    close(values["base_speed"], 100.0);
+    close(state(&result, "support").max_hp, 1100.0);
+}
+
+#[test]
 fn stacked_limits_refresh_on_removal_and_expiry_without_fabricating_loss() {
     let mut s = setup();
     let bonus = apply(&mut s, "flat", Property::MaxHpFlat, num(100.0));

@@ -85,7 +85,7 @@ flowchart TD
 | [`timeline`](../../../core/battle/src/engine/timeline.rs) | 时钟、轮次预算和行动条实体 |
 | [`operations`](../../../core/battle/src/engine/operations.rs) | 合法操作、资源支付和目标选择 |
 | [`combat`](../../../core/battle/src/engine/combat.rs) | 伤害公式接口、普通公式、命中结算和韧性 |
-| [`effects`](../../../core/battle/src/engine/effects.rs) | 效果执行、事件响应和动态数值 |
+| [`effects`](../../../core/battle/src/engine/effects.rs) | 效果分派、递归与步数限制、速度同步。子模块处理[状态施加与移除](../../../core/battle/src/engine/effects/status.rs)、[事件响应](../../../core/battle/src/engine/effects/events.rs)和[动态数值](../../../core/battle/src/engine/effects/values.rs) |
 | [`currency_wars`](../../../core/battle/src/engine/currency_wars.rs) | 货币战争伤害公式、拍照和星槎 |
 | [`rng`](../../../core/battle/src/engine/rng.rs) | 随机流与严格回放抽取 |
 

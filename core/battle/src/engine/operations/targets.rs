@@ -39,7 +39,7 @@ impl FromIterator<usize> for Targets {
 }
 
 impl Targets {
-    pub(super) fn as_mut_slice(&mut self) -> &mut [usize] {
+    pub(in crate::engine) fn as_mut_slice(&mut self) -> &mut [usize] {
         match self {
             Self::One(index) => index.as_mut_slice(),
             Self::Small { indices, remaining } => &mut indices[remaining.clone()],
