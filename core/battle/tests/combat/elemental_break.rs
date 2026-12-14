@@ -67,6 +67,29 @@ fn freeze_blocks_followups_requested_before_and_after_break() {
 }
 
 #[test]
+fn detonation_selects_four_break_dots_and_leaves_control_alone() {
+    for (element, initial, tick) in [
+        (Physical, 200., 160.),
+        (Thunder, 100., 200.),
+        (Fire, 200., 100.),
+        (Wind, 150., 100.),
+        (Quantum, 50., 0.),
+        (Ice, 100., 0.),
+        (Imaginary, 50., 0.),
+    ] {
+        let mut s = scene(element);
+        s.allies[0].actions[0].effects.push(Effect::Detonate {
+            element: None,
+            ratio: 1.5,
+            target: Target::AllEnemies,
+        });
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, "enemy").hp, 1000. - initial - 1.5 * tick);
+        assert_eq!(state(&r, "enemy").modifiers.len(), 1);
+    }
+}
+
+#[test]
 fn seven_elements_use_distinct_coefficients_and_delay_once() {
     for (e, initial, distance, speed) in [
         (Physical, 200., 7500., 100.),

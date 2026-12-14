@@ -262,7 +262,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 if attack_type == AttackType::Dot {
-                    return Err("DOT damage must be scheduled by a Burn modifier".into());
+                    return Err("use instant_dot or a periodic modifier for DOT damage".into());
                 }
                 if attack_type == AttackType::TrueDamage {
                     return Err(
@@ -444,7 +444,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let values = definition
                     .properties
                     .iter()
-                    .filter(|p| !matches!(p.property, Property::Conversion { .. }))
+                    .filter(|p| {
+                        !matches!(p.property, Property::Conversion { .. } | Property::Dot(_))
+                    })
                     .map(|property| {
                         let value = self.evaluate(actor, &property.value)?;
                         if matches!(
@@ -474,20 +476,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let source = self.units[actor].spec.id;
-                if definition.burn_ratio.is_some() {
-                    if !definition.lifetime.as_ref().is_some_and(|life| {
-                        life.event == BattleEvent::NormalTurnStartEnd
-                            && life.unit == crate::modifiers::TickUnit::Owner
-                            && life.ticks > 0
-                    }) {
-                        return Err(
-                            "Burn requires a positive owner normal_turn_start_end lifetime".into(),
-                        );
-                    }
-                    if definition.max_stacks == 0 {
-                        return Err("Burn requires a positive stack cap".into());
-                    }
-                }
+                let dot = definition.dot_spec(id)?;
                 for recipient in self.state_targets(actor, action, target)? {
                     if let Some(&rule) = self.input.mechanics.status_rules.get(id) {
                         if self.effect_modifiers(recipient, target).immune(rule.kind) {
@@ -521,16 +510,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         }
                         self.prepare_speed(recipient, &mut contributions)?;
                     }
-                    let burn = match &definition.burn_ratio {
-                        Some(ratio) => {
+                    let snapshot = match dot {
+                        Some((element, ratio)) => Some(
                             match self
                                 .effect_modifiers(recipient, target)
-                                .burn_snapshot(id, actor)
+                                .dot_snapshot(id, actor)
                             {
-                                Some(snapshot) => Some(snapshot.clone()),
-                                None => Some(self.capture_burn(actor, ratio)?),
-                            }
-                        }
+                                Some(snapshot) => snapshot.clone(),
+                                None => {
+                                    self.capture_dot(actor, element, self.evaluate(actor, ratio)?)?
+                                }
+                            },
+                        ),
                         None => None,
                     };
                     #[cfg(feature = "diagnostics")]
@@ -541,7 +532,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         count as u32,
                         definition,
                         contributions,
-                        burn,
+                        snapshot,
                     );
                     if tracks_hp {
                         self.units[recipient].refresh_hp_limits()?;
@@ -885,6 +876,37 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         Some(value),
                         None,
                     );
+                }
+            }
+            Effect::InstantDot {
+                element,
+                ratio,
+                target,
+            } => {
+                let snapshot = self.capture_dot(actor, element, ratio)?;
+                for victim in self.targets(actor, action, target)? {
+                    if self.units[victim].alive() {
+                        self.instant_dot(victim, action, &snapshot)?;
+                    }
+                }
+            }
+            Effect::Detonate {
+                ratio,
+                element,
+                target,
+            } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid detonation ratio".into());
+                }
+                if let Some(element) = element {
+                    element.validate_dot()?;
+                }
+                if ratio > 0. {
+                    for victim in self.targets(actor, action, target)? {
+                        if self.units[victim].alive() {
+                            self.resolve_dots(victim, Some((ratio, element)))?;
+                        }
+                    }
                 }
             }
             Effect::Toughness { amount, target } => {

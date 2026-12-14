@@ -345,6 +345,18 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 立即结算一次攻击力倍率的持续伤害。
+    InstantDot {
+        element: crate::elements::Element,
+        ratio: f64,
+        target: Target,
+    },
+    /// 按倍率提前结算已有持续伤害，可限定属性。
+    Detonate {
+        ratio: f64,
+        element: Option<crate::elements::Element>,
+        target: Target,
+    },
     /// 扣除韧性，降至零时触发击破事件。
     Toughness {
         /// 按所属效果解释的数值或变化量。

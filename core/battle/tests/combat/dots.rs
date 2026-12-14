@@ -1,0 +1,264 @@
+use crate::common::*;
+use battle_core::{
+    elements::{
+        Element::{self, *},
+        ElementProfile,
+    },
+    engine::simulate,
+    expression::Expression,
+    model::*,
+    modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
+};
+
+fn apply(id: &str) -> Effect {
+    Effect::AddModifier {
+        id: id.into(),
+        stacks: Expression::Constant { value: 1. },
+        target: Target::AllEnemies,
+    }
+}
+fn detonate(ratio: f64, element: Option<Element>) -> Effect {
+    Effect::Detonate {
+        ratio,
+        element,
+        target: Target::AllEnemies,
+    }
+}
+fn scene() -> Scenario {
+    let mut s = scenario(
+        vec![unit("a", 200.), unit("b", 180.), unit("trigger", 150.)],
+        vec![vec![unit("enemy", 100.)]],
+    );
+    s.max_av = 75.;
+    s.allies[1].stats.attack = 20.;
+    s.allies[2].stats.attack = 99.;
+    for id in ["a", "b", "trigger", "enemy"] {
+        s.mechanics.element_profiles.insert(
+            id.into(),
+            ElementProfile {
+                damage_bonus: Element::ALL.map(|e| (e, 0.)).into(),
+                resistance: Element::ALL.map(|e| (e, 0.)).into(),
+            },
+        );
+    }
+    for (id, element) in [
+        ("shock", Thunder),
+        ("bleed", Physical),
+        ("wind", Wind),
+        ("fire", Fire),
+    ] {
+        s.mechanics.modifier_definitions.insert(
+            id.into(),
+            ModifierDefinition {
+                stack_mode: StackMode::AddBySource,
+                max_stacks: 3,
+                lifetime: Some(Lifetime {
+                    event: BattleEvent::NormalTurnStartEnd,
+                    unit: TickUnit::Owner,
+                    ticks: 2,
+                }),
+                properties: vec![PropertyChange {
+                    property: Property::Dot(element),
+                    value: Expression::Constant { value: 1. },
+                }],
+                burn_ratio: None,
+            },
+        );
+    }
+    s.allies[0].actions = vec![action(
+        "first",
+        vec![apply("shock"), apply("wind"), apply("wind")],
+    )];
+    s.allies[1].actions = vec![action(
+        "second",
+        vec![apply("shock"), apply("bleed"), apply("fire")],
+    )];
+    s.allies[2].actions = vec![action(
+        "detonate",
+        vec![detonate(0.5, Some(Thunder)), detonate(2., None)],
+    )];
+    s
+}
+#[test]
+fn stacked_and_independent_dots_use_original_sources_and_live_resistance() {
+    let mut s = scene();
+    s.mechanics
+        .element_profiles
+        .get_mut("enemy")
+        .unwrap()
+        .resistance
+        .insert(Thunder, 0.2);
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, "enemy").hp, 1000. - 30. * 0.8 * 2.5 - 60. * 2.);
+    assert_eq!(state(&r, "enemy").modifiers.len(), 5);
+}
+#[cfg(feature = "diagnostics")]
+#[test]
+fn detonation_keeps_actor_and_does_not_roll_crit() {
+    let mut s = scene();
+    s.allies[0].stats.crit_rate = 1.;
+    let r = battle_core::diagnostics::simulate(&s, 1, true).unwrap();
+    let hits: Vec<_> = r.events.iter().filter(|e| e.kind == "damage").collect();
+    assert_eq!(hits.len(), 7);
+    for (hit, owner) in hits.iter().zip(["a", "b", "a", "a", "b", "b", "b"]) {
+        assert_eq!(hit.actor, owner);
+        assert_eq!(hit.critical, Some(false));
+        assert_eq!(hit.attack_type, Some(AttackType::Dot));
+    }
+}
+#[test]
+fn instant_dot_has_no_timer_and_detonations_preserve_both_ticks() {
+    let mut s = scene();
+    s.max_av = 310.;
+    s.ally_skill_points.initial = 3;
+    for ally in &mut s.allies {
+        ally.actions[0].kind = ActionKind::Skill;
+        ally.actions[0].sp_cost = 1;
+        ally.actions.push(idle());
+    }
+    s.allies[2].actions[0].effects.insert(
+        0,
+        Effect::InstantDot {
+            element: Thunder,
+            ratio: 2.,
+            target: Target::AllEnemies,
+        },
+    );
+    let r = simulate(&s, 1).unwrap();
+    close(state(&r, "enemy").hp, 1000. - 198. - 15. - 180. - 180.);
+    assert!(state(&r, "enemy").modifiers.is_empty());
+}
+#[test]
+fn reviving_cancels_remaining_sources() {
+    let mut s = scene();
+    s.waves[0][0].initial_hp = 5.;
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.allies[2].actions[0].effects = vec![detonate(1., None)];
+    close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 500.);
+}
+#[test]
+fn legacy_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
+    let mut s = scene();
+    let fire = s.mechanics.modifier_definitions.get_mut("fire").unwrap();
+    fire.properties.clear();
+    fire.burn_ratio = Some(Expression::Constant { value: 1. });
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert("enemy".into(), 10.);
+    s.mechanics.max_toughness.insert("enemy".into(), 20.);
+    s.mechanics
+        .natural_weaknesses
+        .insert("enemy".into(), vec![Fire]);
+    s.max_av = 235.;
+    s.ally_skill_points.initial = 1;
+    let mut skill = action(
+        "ignite",
+        vec![
+            apply("fire"),
+            Effect::ElementalToughness {
+                amount: 10.,
+                element: Fire,
+                ignore_weakness: 0.,
+                efficiency: 0.,
+                super_break: None,
+                break_damage: BreakDamage {
+                    level_multiplier: 100.,
+                    stance_unit: 10.,
+                    break_effect: 0.,
+                },
+                target: Target::AllEnemies,
+            },
+            detonate(2., None),
+        ],
+    );
+    skill.kind = ActionKind::Skill;
+    skill.sp_cost = 1;
+    s.allies[0].actions = vec![skill, idle()];
+    s.allies.truncate(1);
+    let r = simulate(&s, 1).unwrap();
+    // 首次击破 200，立即两倍，之后自然跳两次。
+    close(state(&r, "enemy").hp, 1000. - 200. - 4. * 110.);
+    assert!(state(&r, "enemy").modifiers.is_empty());
+}
+
+#[test]
+fn detonating_inside_opening_listener_does_not_expire_unprocessed_dots() {
+    let mut s = scene();
+    s.max_av = 101.;
+    // 将施加者第二次行动排在敌方首次自然回合之后。
+    s.allies[0].stats.speed = 190.;
+    s.allies[2].actions = vec![idle()];
+    s.mechanics.triggers.push(Trigger {
+        owner: "trigger".into(),
+        event: BattleEvent::BeforeDotDamage,
+        subject: Some("enemy".into()),
+        action: None,
+        uses: 1,
+        effects: vec![apply("fire"), detonate(2., None)],
+        expires_on: None,
+        duration: 0,
+    });
+    let r = simulate(&s, 1).unwrap();
+    let target = state(&r, "enemy");
+    // 新挂的火伤参加本次引爆，首次自然跳伤留给下回合。
+    close(target.hp, 1000. - 3. * 90. - 2. * 99.);
+    assert_eq!(target.modifiers.len(), 6);
+    assert_eq!(
+        target
+            .modifiers
+            .iter()
+            .filter(|m| m.remaining_ticks == Some(1))
+            .count(),
+        5
+    );
+    assert_eq!(target.modifiers.last().unwrap().remaining_ticks, Some(2));
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn dot_json_supports_all_elements_by_default_for_detonation() {
+    let change: PropertyChange = serde_json::from_str(
+        r#"{"property":{"dot":"thunder"},"value":{"op":"constant","value":1.0}}"#,
+    )
+    .unwrap();
+    assert_eq!(change.property, Property::Dot(Thunder));
+    let effect: Effect =
+        serde_json::from_str(r#"{"type":"detonate","target":"ability_target","ratio":4.0}"#)
+            .unwrap();
+    assert!(matches!(
+        effect,
+        Effect::Detonate {
+            element: None,
+            ratio: 4.,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn invalid_dot_configuration_fails() {
+    for invalid in [
+        detonate(-1., None),
+        detonate(f64::NAN, None),
+        detonate(1., Some(Quantum)),
+        Effect::InstantDot {
+            element: Ice,
+            ratio: 1.,
+            target: Target::AllEnemies,
+        },
+    ] {
+        let mut s = scene();
+        s.allies[2].actions[0].effects = vec![invalid];
+        assert!(simulate(&s, 1).is_err());
+    }
+    let mut s = scene();
+    s.mechanics
+        .modifier_definitions
+        .get_mut("wind")
+        .unwrap()
+        .burn_ratio = Some(Expression::Constant { value: 1. });
+    assert!(simulate(&s, 1).is_err());
+}

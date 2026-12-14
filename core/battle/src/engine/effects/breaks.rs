@@ -426,6 +426,15 @@ impl<F: DamageFormula> State<'_, F> {
             .iter()
             .filter_map(|m| m.break_tick.as_ref().map(|tick| tick.serial))
             .collect();
+        self.resolve_break_ticks(victim, scheduled, None)
+    }
+
+    pub(in crate::engine) fn resolve_break_ticks(
+        &mut self,
+        victim: usize,
+        scheduled: Vec<u64>,
+        detonation: Option<f64>,
+    ) -> Result<bool, String> {
         let mut frozen = false;
         let lives = self.units[victim].revivals_left;
         for serial in scheduled {
@@ -439,12 +448,14 @@ impl<F: DamageFormula> State<'_, F> {
                     if tick.serial != serial {
                         return None;
                     }
-                    tick.ticked = true;
+                    if detonation.is_none() {
+                        tick.ticked = true;
+                    }
                     Some((
                         m.source_index,
                         tick.element,
                         m.state.id.clone(),
-                        tick.per_stack * f64::from(m.state.stacks),
+                        tick.per_stack * f64::from(m.state.stacks) * detonation.unwrap_or(1.),
                     ))
                 })
             else {

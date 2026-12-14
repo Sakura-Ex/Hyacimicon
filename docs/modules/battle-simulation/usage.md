@@ -430,6 +430,34 @@ Use the scenario's effective values for Fire base damage, speed, and
 ratio. Comparing them with native equipment, damage accounting and
 Fire resolution still requires same-battle observations.
 
+#### 持续伤害与引爆
+
+在 `mechanics.modifier_definitions` 中定义状态，用 `add_modifier` 施加。下面的触电每层按来源攻击力的 100% 结算，两次自然跳伤后到期。来源和目标在 `element_profiles` 中提供对应属性的增伤和抗性。
+
+```json
+{
+  "shock": {
+    "stack_mode": "add_by_source",
+    "max_stacks": 3,
+    "lifetime": {"event": "normal_turn_start_end", "unit": "owner", "ticks": 2},
+    "properties": [{"property":{"dot":"thunder"},"value":{"op":"constant","value":1.0}}]
+  }
+}
+```
+
+`dot` 可选 `physical`、`fire`、`thunder`、`wind`。每个状态最多配置一项持续伤害。旧配置的 `burn_ratio` 等效于火属性技能持续伤害。
+
+下面的效果先立即造成一段雷属性持续伤害，再按四倍引爆目标身上已有的持续伤害。第一段不挂状态。给 `detonate` 增加 `"element":"thunder"` 可仅引爆触电。倍率使用非负有限数，0 倍引爆跳过结算。
+
+```json
+[
+  {"type":"instant_dot","target":"ability_target","element":"thunder","ratio":1.0},
+  {"type":"detonate","target":"ability_target","ratio":4.0}
+]
+```
+
+多来源的伤害归属、快照和引爆顺序见[结算设计](design.md#持续伤害与引爆)。
+
 #### Fire Burn on a natural turn
 
 Set `burn_ratio` on a modifier definition to an expression for Fire damage

@@ -26,6 +26,8 @@ pub enum BattleEvent {
     AfterBeingAttacked,
     /// The target is about to take a scheduled Burn tick, before its defense is read.
     BeforeBurnDamage,
+    /// 技能持续伤害自然跳伤前，含灼烧。
+    BeforeDotDamage,
     /// 完整动作效果及收益结算后分派。
     ActionEnd,
     /// 本击扣盾扣血后分派。

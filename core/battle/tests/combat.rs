@@ -1,4 +1,5 @@
 mod burn_ticks;
+mod dots;
 mod elemental_break;
 mod imaginary_break;
 #[cfg(feature = "diagnostics")]

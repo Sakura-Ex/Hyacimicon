@@ -17,6 +17,8 @@ pub enum Property {
     ControlRes,
     /// 主动削韧时的弱点击破效率加成，0.5 表示提高 50%。
     BreakEfficiency,
+    /// 每层按来源攻击力结算的技能持续伤害，支持物理、火、雷、风。
+    Dot(crate::elements::Element),
     /// 为持有者的属性削韧段提供额外的超击破转化倍率。
     SuperBreak,
     /// 持有者造成的超击破伤害提高，同类加算。
@@ -176,6 +178,44 @@ impl Property {
 }
 
 impl ModifierDefinition {
+    pub(crate) fn dot_spec(
+        &self,
+        id: &str,
+    ) -> Result<Option<(crate::elements::Element, &Expression)>, String> {
+        let mut dot = self
+            .burn_ratio
+            .as_ref()
+            .map(|ratio| (crate::elements::Element::Fire, ratio));
+        for change in &self.properties {
+            if let Property::Dot(element) = change.property {
+                element.validate_dot()?;
+                if dot.replace((element, &change.value)).is_some() {
+                    return Err(format!("multiple periodic damage definitions in {id}"));
+                }
+            }
+        }
+        if dot.is_some() {
+            let kind = if self.burn_ratio.is_some() {
+                "Burn"
+            } else {
+                "DOT"
+            };
+            if !self.lifetime.as_ref().is_some_and(|life| {
+                life.event == BattleEvent::NormalTurnStartEnd
+                    && life.unit == crate::modifiers::TickUnit::Owner
+                    && life.ticks > 0
+            }) {
+                return Err(format!(
+                    "{kind} requires a positive owner normal_turn_start_end lifetime"
+                ));
+            }
+            if self.max_stacks == 0 {
+                return Err(format!("{kind} requires a positive stack cap"));
+            }
+        }
+        Ok(dot)
+    }
+
     pub(crate) fn tracks_hp(&self) -> bool {
         self.properties.iter().any(|p| {
             matches!(
@@ -224,8 +264,8 @@ pub(crate) struct ModifierInstance<'a> {
     // Values are evaluated at application/stack time and replaced on refresh.
     /// 施加或刷新时求值的每层属性贡献快照。
     pub values: Vec<(Property, f64)>,
-    /// Frozen outgoing damage inputs for a scheduled Burn.
-    pub burn: Option<Box<ActiveBurn>>,
+    /// Frozen outgoing damage inputs for a scheduled Dot.
+    pub dot: Option<Box<ActiveDot>>,
     /// 击破附带状态的元素和每层基础伤害快照。
     pub(crate) break_tick: Option<Box<BreakTick>>,
 }
@@ -247,23 +287,24 @@ pub(crate) struct BreakTick {
     pub serial: u64,
 }
 
-/// The snapshot and timer state of an applied Burn.
-pub(crate) struct ActiveBurn {
+/// The snapshot and timer state of an applied Dot.
+pub(crate) struct ActiveDot {
     /// Identity per owner that survives refresh but changes after removal.
     pub serial: u64,
     /// A resolved tick can spend its current lifetime at the end of the phase.
     pub ticked: bool,
     /// Frozen damage inputs supplied by the first application.
-    pub snapshot: BurnSnapshot,
+    pub snapshot: DotSnapshot,
 }
 
 #[derive(Clone)]
-/// Source inputs captured by the runtime instance that first applies a Burn.
-pub(crate) struct BurnSnapshot {
+/// Source inputs captured by the runtime instance that first applies a Dot.
+pub(crate) struct DotSnapshot {
     /// Runtime index, retained even if the applying unit later dies.
     pub source: usize,
-    /// Base fire damage before the current stack count and live target multipliers.
+    /// Base damage before the current stack count and live target multipliers.
     pub base_per_stack: f64,
+    pub element: crate::elements::Element,
     /// Effective source damage panel as of application.
     pub attacker: Stats,
 }
@@ -309,7 +350,7 @@ impl<'a> ModifierBook<'a> {
         stacks: u32,
         definition: &'a ModifierDefinition,
         values: Vec<(Property, f64)>,
-        burn: Option<BurnSnapshot>,
+        dot: Option<DotSnapshot>,
     ) -> u32 {
         for change in &definition.properties {
             if let Some(stat) = change.property.attribute() {
@@ -333,18 +374,18 @@ impl<'a> ModifierBook<'a> {
                 self.instances[i].state.stacks.saturating_add(stacks)
             })
             .min(definition.max_stacks);
-        let burn = burn.map(|snapshot| {
+        let dot = dot.map(|snapshot| {
             let prior = position
-                .and_then(|index| self.instances[index].burn.as_deref())
-                .filter(|burn| burn.snapshot.source == snapshot.source);
+                .and_then(|index| self.instances[index].dot.as_deref())
+                .filter(|dot| dot.snapshot.source == snapshot.source);
             let serial = match prior {
-                Some(burn) => burn.serial,
+                Some(dot) => dot.serial,
                 None => {
                     self.next_periodic_serial += 1;
                     self.next_periodic_serial
                 }
             };
-            Box::new(ActiveBurn {
+            Box::new(ActiveDot {
                 serial,
                 ticked: false,
                 snapshot,
@@ -360,7 +401,7 @@ impl<'a> ModifierBook<'a> {
             source_index,
             definition,
             values,
-            burn,
+            dot,
             break_tick: None,
         };
         if instance.has_currency_wars() {
@@ -398,26 +439,23 @@ impl<'a> ModifierBook<'a> {
         Ok(())
     }
 
-    /// Look up the active burn by status ID and source instance.
-    pub fn burn_snapshot(&self, id: &str, source: usize) -> Option<&BurnSnapshot> {
+    /// Look up the active dot by status ID and source instance.
+    pub fn dot_snapshot(&self, id: &str, source: usize) -> Option<&DotSnapshot> {
         self.instances
             .iter()
             .filter(|instance| instance.state.id == id)
-            .filter_map(|instance| instance.burn.as_deref().map(|burn| &burn.snapshot))
+            .filter_map(|instance| instance.dot.as_deref().map(|dot| &dot.snapshot))
             .find(|snapshot| snapshot.source == source)
     }
 
     /// Resolve an opening-phase entry if the same application is still active.
-    pub fn active_burn(&self, serial: u64) -> Option<(usize, u32, &BurnSnapshot)> {
+    pub fn active_dot(&self, serial: u64) -> Option<(usize, u32, &DotSnapshot)> {
         self.instances
             .iter()
             .enumerate()
             .find_map(|(index, instance)| {
-                let burn = instance
-                    .burn
-                    .as_deref()
-                    .filter(|burn| burn.serial == serial)?;
-                Some((index, instance.state.stacks, &burn.snapshot))
+                let dot = instance.dot.as_deref().filter(|dot| dot.serial == serial)?;
+                Some((index, instance.state.stacks, &dot.snapshot))
             })
     }
 
@@ -452,9 +490,9 @@ impl<'a> ModifierBook<'a> {
                     TickUnit::Source => subject == Some(m.source_index),
                 };
                 if lifetime.event == event && (event.is_global() || matches_unit) {
-                    if m.burn
+                    if m.dot
                         .as_mut()
-                        .is_some_and(|burn| !std::mem::take(&mut burn.ticked))
+                        .is_some_and(|dot| !std::mem::take(&mut dot.ticked))
                         || m.break_tick
                             .as_mut()
                             .is_some_and(|tick| !std::mem::take(&mut tick.ticked))

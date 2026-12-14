@@ -252,6 +252,12 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --lo
 当前验证覆盖人工场景和参考公式。那刻夏样例的资料版本、近似规则和覆盖范围见场景的 `provenance` 与 `mechanics.assumptions`，技能链、队列补位和轮次同刻顺序待按实机样本核对。
 
 以一场连续录像为单位，记录游戏版本、赛季、关卡和难度。保留实际阵容、装备、战前有效面板、初始能量和战技点、各轮 AV、敌人入场顺序及操作序列。将击中、回能、追击、补位、复活罚时和终止时点与模拟事件逐项对照。节点结算按[项目验证计划](../../project/roadmap.md#战斗与节点结算核对)采样。
+### 持续伤害与引爆
+
+2026-12-14 核对图鉴快照 `encyclopedia-4.6.54-679438c4be1c` 的 `character_details` 条目 `characters-005`，卡芙卡后台技能 `1005029901` 描述了立即造成雷属性持续伤害、随后按倍率结算已有持续伤害两个步骤。该条目用于确定效果拆分。4.7 实机仍需核对原施加者归属、快照、引爆顺序、计时和击破类增幅。心控及其目标选择另行实现。
+
+运行 `cargo test --offline --locked -p battle-core --all-features --test battle -- combat::`。多来源测试比较同名触电、叠层风化、不同属性抗性和连续引爆。混合灼烧用例中首次击破造成 200 点，技能与击破灼烧每次合计 110 点，两倍引爆后仍自然跳两次，总计 640 点。另测回调中新挂状态的寿命、复活中断、三种控制状态排除、无效参数及 JSON 读取。
+
 ### Fire Burn validation
 
 The [4.7 S2 Guinaifen state definition](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/GridFight/4.7/Avatar_GridFight_S2_Guinaifen_00_Ability.json#L900-L1064)

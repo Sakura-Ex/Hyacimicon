@@ -943,7 +943,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.state.dispatch_turn(BattleEvent::TurnStart, axis)?;
             if self.state.has_normal_turn_start_end && summon.is_none() {
-                self.state.tick_burns(actor)?;
+                self.state.resolve_dots(actor, None)?;
             }
             let frozen = summon.is_none()
                 && self.state.has_normal_turn_start_end

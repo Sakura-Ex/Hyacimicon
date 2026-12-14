@@ -1,5 +1,6 @@
 //! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
 use crate::engine::*;
+mod dots;
 
 impl<F: DamageFormula> State<'_, F> {
     /// 将目标面板与当前状态合成同一个易伤乘区。
@@ -172,105 +173,6 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let retention = unit.modifiers.damage_retention(input.damage_reduction)?;
         Ok((input, retention))
-    }
-
-    /// Capture the source's base and outgoing damage panel on first application.
-    pub(in crate::engine) fn capture_burn(
-        &self,
-        actor: usize,
-        ratio: &crate::expression::Expression,
-    ) -> Result<crate::modifiers::BurnSnapshot, String> {
-        let ratio = self.evaluate(actor, ratio)?;
-        if ratio < 0.0 {
-            return Err("Burn ratio must be non-negative".into());
-        }
-        let base_per_stack = finite(
-            self.scale(actor, Scale::Attack)? * ratio,
-            "base Burn damage per stack",
-        )?;
-        if base_per_stack < 0.0 {
-            return Err("base Burn damage per stack must be non-negative".into());
-        }
-        let mut attacker = self.attack_stats(actor, Some(Element::Fire))?;
-        attacker.crit_damage = 0.0;
-        Ok(crate::modifiers::BurnSnapshot {
-            source: actor,
-            base_per_stack,
-            attacker,
-        })
-    }
-
-    /// Tick Burns present on the unit at natural turn entry, before lifetime expiry.
-    pub(in crate::engine) fn tick_burns(&mut self, victim: usize) -> Result<(), String> {
-        let scheduled: Vec<_> = self.units[victim]
-            .modifiers
-            .instances
-            .iter()
-            .filter_map(|instance| {
-                instance
-                    .burn
-                    .as_ref()
-                    .map(|burn| (instance.state.id.clone(), burn.serial))
-            })
-            .collect();
-        for (id, serial) in scheduled {
-            if !self.units[victim].alive() {
-                break;
-            }
-            let Some((_, _, burn)) = self.units[victim].modifiers.active_burn(serial) else {
-                continue;
-            };
-            let source = burn.source;
-            let previous_target = self.context_target.replace(victim);
-            let before = self.dispatch_event(
-                BattleEvent::BeforeBurnDamage,
-                Some(victim.into()),
-                Some(&id),
-                None,
-                EventContext {
-                    source: Some(source.into()),
-                    target: Some(victim),
-                    change: EventResult::None,
-                },
-            );
-            self.context_target = previous_target;
-            before?;
-            if !self.units[victim].alive() {
-                break;
-            }
-            let Some((position, stacks, burn)) = self.units[victim].modifiers.active_burn(serial)
-            else {
-                continue;
-            };
-            let base = finite(
-                burn.base_per_stack * f64::from(stacks),
-                "stacked Burn damage",
-            )?;
-            let (input, retention) =
-                self.hit_input(victim, base, &burn.attacker, Some(Element::Fire))?;
-            let source = burn.source;
-            let amount = self
-                .calculate_damage(HitContext {
-                    actor: source,
-                    victim,
-                    action: &id,
-                    kind: HitKind::Attack(AttackType::Dot),
-                    basic: false,
-                    input,
-                    retention,
-                    factor: 1.0,
-                    crit_rate: None,
-                })?
-                .amount;
-            if let Some(burn) = &mut self.units[victim].modifiers.instances[position].burn {
-                burn.ticked = true;
-            }
-            let previous_type = self.damage_attack_type.replace(AttackType::Dot);
-            let result = self.resolve_hit(source.into(), victim, &id, DamageResult::plain(amount));
-            self.damage_attack_type = previous_type;
-            result?;
-        }
-        Ok(())
     }
 
     /// Apply damage and route hit and death callbacks using the current hit classification.

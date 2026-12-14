@@ -1,0 +1,161 @@
+//! 技能持续伤害和提前结算共用来源快照及目标实时面板。
+use crate::engine::*;
+use crate::modifiers::DotSnapshot;
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn capture_dot(
+        &self,
+        actor: usize,
+        element: Element,
+        ratio: f64,
+    ) -> Result<DotSnapshot, String> {
+        element.validate_dot()?;
+        if !ratio.is_finite() || ratio < 0. {
+            return Err(if element == Element::Fire {
+                "Burn ratio must be non-negative"
+            } else {
+                "invalid DOT ratio"
+            }
+            .into());
+        }
+        let base_per_stack = finite(
+            self.scale(actor, Scale::Attack)? * ratio,
+            "base DOT damage per stack",
+        )?;
+        if base_per_stack < 0. {
+            return Err("base DOT damage per stack must be non-negative".into());
+        }
+        let mut attacker = self.attack_stats(actor, Some(element))?;
+        attacker.crit_damage = 0.;
+        Ok(DotSnapshot {
+            source: actor,
+            element,
+            base_per_stack,
+            attacker,
+        })
+    }
+
+    fn dot_input(
+        &self,
+        victim: usize,
+        dot: &DotSnapshot,
+        multiplier: f64,
+    ) -> Result<(math::DamageInput, f64), String> {
+        let base = finite(dot.base_per_stack * multiplier, "stacked DOT damage")?;
+        self.hit_input(victim, base, &dot.attacker, Some(dot.element))
+    }
+
+    pub(in crate::engine) fn instant_dot(
+        &mut self,
+        victim: usize,
+        action: &str,
+        dot: &DotSnapshot,
+    ) -> Result<(), String> {
+        let input = self.dot_input(victim, dot, 1.)?;
+        self.deal_dot(dot.source, victim, action, input)
+    }
+
+    fn deal_dot(
+        &mut self,
+        source: usize,
+        victim: usize,
+        id: &str,
+        (input, retention): (math::DamageInput, f64),
+    ) -> Result<(), String> {
+        let amount = self
+            .calculate_damage(HitContext {
+                actor: source,
+                victim,
+                action: id,
+                kind: HitKind::Attack(AttackType::Dot),
+                basic: false,
+                input,
+                retention,
+                factor: 1.,
+                crit_rate: None,
+            })?
+            .amount;
+        let previous_type = self.damage_attack_type.replace(AttackType::Dot);
+        let result = self.resolve_hit(source.into(), victim, id, DamageResult::plain(amount));
+        self.damage_attack_type = previous_type;
+        result
+    }
+
+    /// 引爆在第一次回调前固定两类状态的实例，按序列号复查驱散和重挂。
+    pub(in crate::engine) fn resolve_dots(
+        &mut self,
+        victim: usize,
+        detonation: Option<(f64, Option<Element>)>,
+    ) -> Result<(), String> {
+        let lives = self.units[victim].revivals_left;
+        let (ratio, filter) = detonation.unwrap_or((1., None));
+        let mut scheduled = Vec::new();
+        let mut breaks = Vec::new();
+        for m in &self.units[victim].modifiers.instances {
+            if let Some(dot) = &m.dot {
+                if filter.is_none_or(|e| e == dot.snapshot.element) {
+                    scheduled.push((m.state.id.clone(), dot.serial));
+                }
+            }
+            if detonation.is_some() {
+                if let Some(tick) = &m.break_tick {
+                    if tick.element.supports_dot() && filter.is_none_or(|e| e == tick.element) {
+                        breaks.push(tick.serial);
+                    }
+                }
+            }
+        }
+        for (id, serial) in scheduled {
+            if !self.units[victim].alive() || self.units[victim].revivals_left != lives {
+                return Ok(());
+            }
+            if detonation.is_none() {
+                for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
+                    let Some((_, _, dot)) = self.units[victim].modifiers.active_dot(serial) else {
+                        break;
+                    };
+                    if event == BattleEvent::BeforeBurnDamage && dot.element != Element::Fire {
+                        break;
+                    }
+                    let source = dot.source;
+                    let previous_target = self.context_target.replace(victim);
+                    let before = self.dispatch_event(
+                        event,
+                        Some(victim.into()),
+                        Some(&id),
+                        None,
+                        EventContext {
+                            source: Some(source.into()),
+                            target: Some(victim),
+                            change: EventResult::None,
+                        },
+                    );
+                    self.context_target = previous_target;
+                    before?;
+                    if !self.units[victim].alive() || self.units[victim].revivals_left != lives {
+                        return Ok(());
+                    }
+                }
+            }
+            let Some((position, stacks, dot)) = self.units[victim].modifiers.active_dot(serial)
+            else {
+                continue;
+            };
+            let source = dot.source;
+            let input = self.dot_input(victim, dot, ratio * f64::from(stacks))?;
+            if detonation.is_none() {
+                if let Some(dot) = &mut self.units[victim].modifiers.instances[position].dot {
+                    dot.ticked = true;
+                }
+            }
+            self.deal_dot(source, victim, &id, input)?;
+        }
+        if !breaks.is_empty()
+            && self.units[victim].alive()
+            && self.units[victim].revivals_left == lives
+        {
+            self.resolve_break_ticks(victim, breaks, Some(ratio))?;
+        }
+        Ok(())
+    }
+}
