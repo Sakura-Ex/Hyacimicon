@@ -12,7 +12,7 @@
 
 ## 站位与目标选择
 
-[站位测试](../../../core/battle/tests/currency_wars/formation.rs)用打乱的编队顺序、空格、后援和界外验证指定目标、扩散、前台发盾、属性排序及随机抽取。[会话测试](../../../core/battle/tests/session/manual_primary_target.rs)手选主目标并检查补位后的相邻关系。[回放测试](../../../core/battle/tests/diagnostics/recorded_random.rs)拒绝候选范围外的随机结果。运行 `cargo test --locked -p battle-core --features diagnostics` 覆盖上述场景，运行 `cargo test --locked -p run-core reentry_rebinds` 验证暂离换位。
+[站位测试](../../../core/battle/tests/currency_wars/formation.rs)用打乱的编队顺序、空格、后援和界外验证指定目标、扩散、前台发盾、属性排序及随机抽取。[会话测试](../../../core/battle/tests/session/manual_primary_target.rs)手选敌方主目标并检查补位后的相邻关系。`friendly_choice_binds_once_and_replays_the_same_recipient` 用同一招切换后台与后援，逐项核对治疗、回能和回放。`queued_friendly_ultimate_keeps_energy_when_target_becomes_unselectable` 在排队后禁止指定目标，核对取消事件和保留能量。[回放测试](../../../core/battle/tests/diagnostics/recorded_random.rs)拒绝候选范围外的随机结果。运行 `cargo test --locked -p battle-core --features diagnostics` 覆盖上述场景，运行 `cargo test --locked -p run-core reentry_rebinds` 验证暂离换位。
 
 ## 自动战斗性能基准
 

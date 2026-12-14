@@ -195,7 +195,7 @@ impl<'input> BattleSession<'input> {
         dispatch!(&mut self.inner, submit(decision_id, choice))
     }
 
-    /// List unambiguous living enemy IDs for a legal action that binds a primary target.
+    /// List unambiguous selectable IDs on the action’s target side for a legal action that binds a primary target.
     pub fn legal_primary_targets(
         &self,
         decision_id: u64,
@@ -204,7 +204,7 @@ impl<'input> BattleSession<'input> {
         dispatch!(&self.inner, legal_primary_targets(decision_id, choice))
     }
 
-    /// Submit a legal operation with a primary enemy identified by its unit ID.
+    /// Submit a legal operation with a primary target identified by its unit ID.
     /// Validation leaves the current decision intact on error. An inserted
     /// ultimate retains the selected instance until it reaches the queue head.
     pub fn submit_targeted(
@@ -395,7 +395,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let actor = self.state.runtime_actor_index(choice.actor);
         let mut names = std::collections::BTreeMap::new();
-        for (_, name) in self.state.primary_enemy_candidates(actor, choice.action)? {
+        for (_, name) in self.state.primary_candidates(actor, choice.action)? {
             names
                 .entry(name)
                 .and_modify(|unique| *unique = false)
@@ -443,14 +443,20 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Err("turn policy declined all legal actions".into());
         }
         let point = decision.point;
-        let primary_enemy = if let (Some(op), Some(target)) = (&choice, target) {
+        let primary_target = if let (Some(op), Some(target)) = (&choice, target) {
             let actor = self.state.runtime_actor_index(op.actor);
             let mut matches = self
                 .state
-                .primary_enemy_candidates(actor, op.action)?
+                .primary_candidates(actor, op.action)?
                 .filter(|(_, name)| *name == target);
             let (index, _) = matches.next().ok_or_else(|| {
-                format!("primary target {target:?} is not an active living enemy")
+                let action = &self.state.units[actor].spec.actions[op.action];
+                let side = if self.state.targets_allies(actor, action) {
+                    "ally"
+                } else {
+                    "enemy"
+                };
+                format!("primary target {target:?} is not an active living {side}")
             })?;
             if matches.next().is_some() {
                 return Err(format!("ambiguous primary target {target:?}"));
@@ -463,7 +469,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if let Phase::Awaiting(decision) = &mut self.phase {
             self.buffers = DecisionBuffers::take(decision);
         }
-        let result = self.execute_choice(point, choice, primary_enemy);
+        let result = self.execute_choice(point, choice, primary_target);
         if let Err(error) = result {
             self.phase = Phase::Failed(error.clone());
             return Err(error);
@@ -485,7 +491,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &mut self,
         point: DecisionPoint,
         choice: Option<Operation>,
-        primary_enemy: Option<usize>,
+        primary_target: Option<usize>,
     ) -> Result<(), String> {
         let choice = choice.map(|op| Operation {
             actor: self.state.runtime_actor_index(op.actor),
@@ -502,7 +508,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     actor: op.actor,
                     kind: RequestKind::Ultimate,
                     action: Some(op.action),
-                    primary_enemy,
+                    primary_target,
                     is_counter: false,
                 })?;
             }
@@ -515,7 +521,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 );
                 self.state.turn = Some(NaturalTurn::Resolving(axis));
             }
-            self.state.act(op.actor, op.action, false, primary_enemy)?;
+            self.state.act(op.actor, op.action, false, primary_target)?;
             if point == DecisionPoint::ExtraTurn {
                 self.finish_or_defer_inserted_turn(op.actor);
             } else {
@@ -851,8 +857,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     continue;
                 }
                 if let Some(_target) = request
-                    .primary_enemy
-                    .filter(|&target| !self.state.is_primary_enemy(actor, target))
+                    .primary_target
+                    .filter(|&target| !self.state.selectable(actor, target))
                 {
                     trace!(
                         self.state,
@@ -891,7 +897,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     );
                 }
                 self.state
-                    .act(actor, action, inserted, request.primary_enemy)?;
+                    .act(actor, action, inserted, request.primary_target)?;
                 if inserted {
                     self.finish_or_defer_inserted_turn(actor);
                 }

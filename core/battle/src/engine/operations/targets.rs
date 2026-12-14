@@ -68,18 +68,28 @@ impl<F: DamageFormula> State<'_, F> {
         self.selectable(actor, index) && unit.ally != self.units[actor].ally
     }
 
+    pub(in crate::engine) fn targets_allies(&self, actor: usize, action: &Action) -> bool {
+        let bindings = &self.input.mechanics.ally_target_actions;
+        !bindings.is_empty()
+            && actor < self.input.allies.len()
+            && bindings
+                .get(self.units[actor].spec.id)
+                .is_some_and(|ids| ids.contains(&action.id))
+    }
+
     /// Return selectable runtime instances for an already validated operation.
-    pub(in crate::engine) fn primary_enemy_candidates(
+    pub(in crate::engine) fn primary_candidates(
         &self,
         actor: usize,
         action: usize,
     ) -> Result<impl Iterator<Item = (usize, &str)> + '_, String> {
         let action = &self.units[actor].spec.actions[action];
-        if !has_bound_enemy_hit(&action.effects, 0) {
+        let friendly = self.targets_allies(actor, action);
+        if !friendly && !has_bound_enemy_hit(&action.effects, 0) {
             return Err("action does not accept a primary enemy target".into());
         }
         Ok(self
-            .candidates(actor, !self.units[actor].ally)
+            .candidates(actor, friendly == self.units[actor].ally)
             .map(|index| (index, self.units[index].spec.id)))
     }
 

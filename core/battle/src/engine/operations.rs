@@ -258,14 +258,14 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action_index: usize,
         prepaid: bool,
-        primary_enemy: Option<usize>,
+        primary_target: Option<usize>,
     ) -> Result<(), String> {
         self.execute_action(
             actor,
             &self.units[actor].spec.actions[action_index],
             None,
             prepaid,
-            primary_enemy,
+            primary_target,
         )
     }
     pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
@@ -278,13 +278,16 @@ impl<F: DamageFormula> State<'_, F> {
         action: &Action,
         summon: Option<SummonId>,
         prepaid: bool,
-        primary_enemy: Option<usize>,
+        primary_target: Option<usize>,
     ) -> Result<(), String> {
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // Bind once even when a nested conditional/loop is the first target use.
-        self.bound_target = match primary_enemy {
+        self.bound_target = match primary_target {
             Some(target) => Some(target),
-            None => self.lowest_hp_target(actor, !self.units[actor].ally),
+            None => {
+                let friendly = summon.is_none() && self.targets_allies(actor, action);
+                self.lowest_hp_target(actor, friendly == self.units[actor].ally)
+            }
         };
         // The event uses the follow-up queue without becoming a character follow-up.
         self.current_action_kind = (!self.is_opening_event(actor)).then_some(action.kind);
@@ -318,7 +321,7 @@ impl<F: DamageFormula> State<'_, F> {
             self,
             "action",
             self.trace_actor(actor, summon),
-            primary_enemy,
+            primary_target,
             Some(&action.id),
             None,
             None

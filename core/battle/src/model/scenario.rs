@@ -168,6 +168,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub ally_positions: Vec<BattlePosition>,
+    /// 按我方单位 ID 列出以友方为主目标的招式 ID。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub ally_target_actions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按声明顺序执行的规则监听器。
     pub triggers: Vec<Trigger>,
@@ -282,6 +288,7 @@ impl Default for Mechanics {
             ally_damage_percent: Vec::new(),
             currency_wars: Vec::new(),
             ally_positions: Vec::new(),
+            ally_target_actions: Default::default(),
             triggers: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),

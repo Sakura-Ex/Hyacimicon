@@ -148,7 +148,9 @@ impl<F: DamageFormula> State<'_, F> {
         let center = match q.area {
             A::Neighbors => Some(actor),
             A::AllyBlast(index) => Some(index),
-            A::Blast | A::Splash => self.bound_target,
+            A::Blast | A::Splash => self
+                .bound_target
+                .filter(|&i| self.units[i].ally != self.units[actor].ally),
             _ => None,
         };
         if let A::AllyBlast(index) = q.area {

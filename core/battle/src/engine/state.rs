@@ -265,7 +265,7 @@ pub(super) struct Pending {
     /// 可选动作标识或该执行者动作列表中的索引。
     pub(super) action: Option<usize>,
     /// Validated runtime instance selected when the request was registered.
-    pub(super) primary_enemy: Option<usize>,
+    pub(super) primary_target: Option<usize>,
     /// A recipient reaction dedupes its own action while still queued.
     pub(super) is_counter: bool,
 }
@@ -672,6 +672,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<Self, String> {
         let s = input;
         s.mechanics.validate_positions(s.allies.len())?;
+        s.mechanics.validate_ally_targets(&s.allies)?;
         for (id, rule) in &s.mechanics.status_rules {
             if !s.mechanics.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown status rule {id}"));
@@ -1041,7 +1042,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actor,
             kind: RequestKind::FollowUp,
             action: Some(0),
-            primary_enemy: None,
+            primary_target: None,
             is_counter: false,
         })
     }

@@ -62,7 +62,7 @@ enum Choice {
         actor: String,
         /// 该单位的技能 ID。
         action: String,
-        /// Optional stable ID of the selected primary enemy.
+        /// Optional stable ID of the selected primary enemy or ally.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
     },

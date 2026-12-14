@@ -125,6 +125,30 @@ impl Mechanics {
                 .map_or(BattleRow::Front, |p| p.row)
         }
     }
+    pub(crate) fn validate_ally_targets(&self, allies: &[Unit]) -> Result<(), String> {
+        for (owner, ids) in &self.ally_target_actions {
+            let mut matches = allies.iter().filter(|u| u.id == *owner);
+            let unit = matches
+                .next()
+                .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
+            if matches.next().is_some() {
+                return Err(format!("ambiguous ally target owner {owner:?}"));
+            }
+            for id in ids {
+                let mut actions = unit.actions.iter().filter(|a| a.id == *id);
+                let action = actions
+                    .next()
+                    .ok_or_else(|| format!("unknown ally target action {owner:?}/{id:?}"))?;
+                if actions.next().is_some() || action.kind == ActionKind::FollowUp {
+                    return Err(format!(
+                        "expected a unique selectable ally target action {owner:?}/{id:?}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_positions(&self, allies: usize) -> Result<(), String> {
         if self.ally_positions.is_empty() {
             return Ok(());

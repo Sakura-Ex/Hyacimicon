@@ -958,7 +958,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         actor: recipient,
                         kind,
                         action: selected,
-                        primary_enemy: None,
+                        primary_target: None,
                         is_counter: false,
                     })?;
                 }
@@ -987,7 +987,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })
                     .ok_or_else(|| format!("unknown counter follow-up {requested_action:?}"))?;
                 if self
-                    .primary_enemy_candidates(actor, selected)?
+                    .primary_candidates(actor, selected)?
                     .any(|(candidate, _)| candidate == attacker)
                 {
                     self.enqueue(Pending {
@@ -995,7 +995,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         actor,
                         kind: RequestKind::FollowUp,
                         action: Some(selected),
-                        primary_enemy: Some(attacker),
+                        primary_target: Some(attacker),
                         is_counter: true,
                     })?;
                 }

@@ -1,4 +1,4 @@
-//! Exercise explicit enemy instances at the live session and replay entry points.
+//! Exercise explicit targets at the live session and replay entry points.
 
 use crate::common;
 
@@ -78,6 +78,229 @@ fn blast_binds_selected_enemy_and_preserves_slots_after_queue_replacement() {
     assert_eq!(state(&result, "high").hp, 800.0);
     assert_eq!(state(&result, "edge").hp, 1000.0);
     assert_eq!(state(&result, "reserve").hp, 900.0);
+}
+
+fn friendly_scene() -> Scenario {
+    let mut caster = unit("caster", 100.);
+    caster.actions = vec![Action {
+        kind: ActionKind::Skill,
+        ..action(
+            "aid",
+            vec![
+                Effect::Heal {
+                    scale: Scale::Attack,
+                    ratio: 0.,
+                    flat: 300.,
+                    target: Target::AbilityTarget,
+                },
+                Effect::Energy {
+                    amount: 10.,
+                    target: Target::AbilityTarget,
+                },
+            ],
+        )
+    }];
+    let mut left = unit("left", 1.);
+    left.initial_hp = 400.;
+    let mut support = unit("support", 1.);
+    support.initial_hp = 500.;
+    let mut beyond = unit("beyond", 1.);
+    beyond.initial_hp = 1.;
+    let mut s = scenario(
+        vec![caster, left, support, beyond],
+        vec![vec![unit("enemy", 1.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.ally_positions = vec![
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        },
+        BattlePosition::Line {
+            row: BattleRow::Back,
+            slot: 0,
+        },
+        BattlePosition::Support,
+        BattlePosition::Beyond,
+    ];
+    s.mechanics
+        .ally_target_actions
+        .insert("caster".into(), ["aid".into()].into());
+    s
+}
+
+#[test]
+fn friendly_choice_binds_once_and_replays_the_same_recipient() {
+    let s = friendly_scene();
+    let auto = battle_core::engine::simulate(&s, 42).unwrap();
+    assert_eq!(state(&auto, "left").hp, 700.);
+    assert_eq!(state(&auto, "left").energy, 10.);
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    for target in ["left", "support"] {
+        let mut battle = BattleSession::with_trace(&s, 42, true).unwrap();
+        let turn = next_turn(&mut battle);
+        let op = turn.legal[0].clone();
+        assert_eq!(
+            battle.legal_primary_targets(turn.id, &op).unwrap(),
+            ["caster", "left", "support"]
+        );
+        for invalid in ["enemy", "beyond", "missing"] {
+            assert!(battle
+                .submit_targeted(turn.id, op.clone(), invalid)
+                .is_err());
+            assert_eq!(next(&mut battle).id, turn.id);
+        }
+        battle.submit_targeted(turn.id, op, target).unwrap();
+        let live = finish_without_inserts(battle);
+        for (id, hp) in [("left", 400.), ("support", 500.)] {
+            assert_eq!(
+                state(&live, id).hp,
+                hp + if target == id { 300. } else { 0. }
+            );
+            assert_eq!(state(&live, id).energy, if target == id { 10. } else { 0. });
+        }
+        let script: ReplayScript = serde_json::from_value(json!({
+            "schema_version":1, "steps":[
+                {"point":"insert","choice":{"kind":"skip"}},
+                {"point":"normal_turn","choice":{"kind":"action","actor":"caster","action":"aid","target":target}}
+            ]
+        })).unwrap();
+        let report = to_value(replay(&file, 42, &script).unwrap()).unwrap();
+        for (key, value) in to_value(live).unwrap().as_object().unwrap() {
+            assert_eq!(&report[key], value, "{key}");
+        }
+    }
+}
+
+#[test]
+fn friendly_ultimate_pays_once_for_the_selected_support() {
+    let mut s = friendly_scene();
+    let hero = &mut s.allies[0];
+    hero.initial_energy = 20.;
+    hero.actions[0].kind = ActionKind::Ultimate;
+    hero.actions[0].energy_cost = 20.;
+    hero.actions.push(common::idle());
+    let mut battle = BattleSession::new(&s, 42).unwrap();
+    let insert = next(&mut battle);
+    battle
+        .submit_targeted(insert.id, insert.legal[0].clone(), "support")
+        .unwrap();
+    let result = finish_without_inserts(battle);
+    assert_eq!(state(&result, "caster").energy, 0.);
+    assert_eq!(state(&result, "support").hp, 800.);
+    assert_eq!(state(&result, "left").hp, 400.);
+}
+
+#[test]
+fn friendly_binding_requires_a_unique_caster_and_selectable_action() {
+    for case in 0..5 {
+        let mut s = friendly_scene();
+        match case {
+            0 => s.allies[0].id = "other".into(),
+            1 => s.allies[1].id = "caster".into(),
+            2 => s.allies[0].actions[0].id = "other".into(),
+            3 => {
+                let duplicate = s.allies[0].actions[0].clone();
+                s.allies[0].actions.push(duplicate);
+            }
+            _ => s.allies[0].actions[0].kind = ActionKind::FollowUp,
+        }
+        assert!(BattleSession::new(&s, 42).is_err());
+    }
+}
+
+#[test]
+fn queued_friendly_ultimate_keeps_energy_when_target_becomes_unselectable() {
+    let mut s = friendly_scene();
+    s.max_actions = 5;
+    s.max_av = 101.;
+    let lock = s
+        .register_status(
+            "status 1 lock 4.7\ncontrol turns=1 target",
+            Target::AllyLowestHp,
+        )
+        .unwrap();
+    let caster = &mut s.allies[0];
+    caster.actions[0].kind = ActionKind::Ultimate;
+    caster.actions[0].energy_cost = 20.;
+    caster.actions.push(action(
+        "prepare",
+        vec![
+            Effect::Energy {
+                amount: 20.,
+                target: Target::SelfUnit,
+            },
+            Effect::Request {
+                kind: RequestKind::ExtraTurn,
+                action: None,
+                target: Target::SelfUnit,
+            },
+        ],
+    ));
+    caster.actions.push(action("lock", vec![lock]));
+    let mut battle = BattleSession::with_trace(&s, 42, true).unwrap();
+    let turn = next_turn(&mut battle);
+    battle.submit(turn.id, Some(turn.legal[0].clone())).unwrap();
+    let insert = next(&mut battle);
+    battle
+        .submit_targeted(insert.id, insert.legal[0].clone(), "left")
+        .unwrap();
+    let extra = next_turn(&mut battle);
+    assert_eq!(extra.point, DecisionPoint::ExtraTurn);
+    battle
+        .submit(extra.id, Some(extra.legal[1].clone()))
+        .unwrap();
+    let result = finish_without_inserts(battle);
+    assert_eq!(state(&result, "caster").energy, 20.);
+    assert_eq!(state(&result, "left").hp, 400.);
+    assert_eq!(state(&result, "support").hp, 500.);
+    assert!(result
+        .events
+        .iter()
+        .any(|e| e.kind == "request_target_invalid" && e.target.as_deref() == Some("left")));
+}
+
+#[test]
+fn friendly_default_uses_hp_fraction_and_preserves_the_bound_event_target() {
+    let mut s = friendly_scene();
+    s.allies[2].stats.max_hp = 2000.;
+    s.mechanics.triggers.push(Trigger {
+        owner: "caster".into(),
+        subject: Some("caster".into()),
+        event: BattleEvent::BeforeSkillUse,
+        action: Some("aid".into()),
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Energy {
+            target: Target::EventTarget,
+            amount: 5.,
+        }],
+    });
+    // 500/2000 低于 400/1000。治疗后两者比例相同，后续回能仍给后援。
+    let result = battle_core::engine::simulate(&s, 42).unwrap();
+    assert_eq!(state(&result, "support").hp, 800.);
+    assert_eq!(state(&result, "support").energy, 15.);
+    assert_eq!(state(&result, "left").energy, 0.);
+    s.allies[2].initial_hp = 800.;
+    let tied = battle_core::engine::simulate(&s, 42).unwrap();
+    assert_eq!(state(&tied, "left").energy, 15.);
+}
+
+#[test]
+fn friendly_center_never_splashes_onto_opposing_slots() {
+    let mut s = friendly_scene();
+    s.waves[0].push(unit("adjacent", 1.));
+    s.allies[0].actions[0].effects.push(Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Blast,
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![damage(100., Target::ContextTarget)],
+    });
+    let result = battle_core::engine::simulate(&s, 42).unwrap();
+    assert_eq!(state(&result, "left").hp, 700.);
+    assert_eq!(state(&result, "adjacent").hp, 1000.);
 }
 
 fn two_enemies(hero: Unit) -> Scenario {

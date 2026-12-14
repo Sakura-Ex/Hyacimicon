@@ -24,8 +24,7 @@ pub enum Target {
     EventTarget,
     /// The current target of a scoped effect sequence.
     ContextTarget,
-    /// Bind the selected primary enemy once at action entry. When no target was
-    /// supplied, bind the living enemy with the lowest HP fraction.
+    /// 动作开始时绑定主目标。未指定时在技能对应阵营中选生命比例最低者。
     AbilityTarget,
     /// 选择当前生命比例最低的存活敌人。
     EnemyLowestHp,

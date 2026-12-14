@@ -56,13 +56,21 @@ flowchart TD
 
 `legal` 中的 `Operation` 由单位索引和动作索引组成。
 
-Use `legal_primary_targets(decision_id, &operation)` to list selectable enemy
-unit IDs for an action with a direct `AbilityTarget` hit or a `WithTargets` block using `Blast` or `Splash`.
-Use `submit_targeted(decision_id, operation, target_id)` to submit the choice
-in a normal, extra or insert decision. Target selection applies to bound effects.
-All other selectors follow their configured behavior, including random or
-secondary effects in the same action. `submit` uses the existing default binding.
-Ambiguous IDs and illegal targets leave the current decision open.
+用 `legal_primary_targets(decision_id, &operation)` 查询当前操作可选的唯一单位 ID。使用 `submit_targeted(decision_id, operation, target_id)` 在普通回合、额外回合或插入窗口提交。传入重名或不可选的目标后，可以在原决策上重试。
+
+### 手选友方
+
+在场景 `mechanics` 中按我方单位 ID 列出需要选择队友的技能。例如施法者 `caster` 的 `aid` 可以配置成下列形式。
+
+```json
+{"ally_target_actions":{"caster":["aid"]}}
+```
+
+施法者和该单位的技能 ID 都要能唯一定位，技能可用普攻、战技或终结技。把治疗、护盾或回能的 `target` 写成 `"ability_target"`。选择 `support` 后，同一动作中的这些效果都会读取 `support`。回放脚本使用已有的 `{"kind":"action","actor":"caster","action":"aid","target":"support"}`。
+
+候选包括符合[站位规则](design.md#站位与目标选择)的自身、队友和后援。界外、已阵亡和被禁止指定的单位从候选中排除。自动战斗和省略目标的 `submit` 在动作开始时绑定当前生命比例最低的可选友方，比例相同时按队伍顺序。这个默认值是模拟策略。
+
+其他技能沿用敌方主目标规则。直接对 `AbilityTarget` 命中，或使用敌方 `Blast`、`Splash` 的技能可以手选敌人。独立的随机、群体和固定下标选人继续按各自配置执行。
 
 ---
 
@@ -72,7 +80,7 @@ Ambiguous IDs and illegal targets leave the current decision open.
 
 - 在 `Insert` 或 `NormalTurn` 提交终结技时登记请求。恢复自然回合选招时，使用最新的 `legal` 列表和 `legal_primary_targets` 查询结果。
 - 终结技与其他额外回合按提交顺序执行，均优先于待执行的追加攻击。若普通额外回合先入队，须先结束当前自然回合，再执行普通额外回合，最后执行终结技。
-- 终结技取得执行权时，引擎核对执行者、资源与原先选定的敌人实例。校验通过后扣费一次并执行动作。执行者阵亡、资源不足或目标失效会取消请求并保留能量。目标失效时记录 `request_target_invalid`，补位的同名敌人也需要重新选定。
+- 终结技取得执行权时，引擎核对执行者、资源与原先选定的单位实例。校验通过后扣费一次并执行动作。执行者阵亡、资源不足或目标失效会取消请求并保留能量。目标失效时记录 `request_target_invalid`，补位的同名敌人也需要重新选定。
 - 额外回合期间保留按自然回合开始和结束计时的状态，详见[插入动作与回合优先级](design.md#22-插入动作与回合优先级)。
 
 ### 3.2 轮次耗尽与回合收尾次序
