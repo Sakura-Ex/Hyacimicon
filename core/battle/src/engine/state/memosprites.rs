@@ -7,6 +7,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         allies: &[CombatUnit<'_>],
     ) -> Result<(), String> {
         let m = &input.mechanics;
+        for (id, rules) in &m.memosprite_inheritance {
+            if !m.memosprites.iter().any(|s| s.unit.id == *id) {
+                return Err(format!("unknown memosprite {id:?} in inheritance"));
+            }
+            for (i, rule) in rules.iter().enumerate() {
+                if !rule.ratio.is_finite() || rule.ratio < 0.0 {
+                    return Err(format!("invalid inheritance ratio for memosprite {id}"));
+                }
+                if rules[..i].iter().any(|r| r.stat == rule.stat) {
+                    return Err(format!(
+                        "duplicate inheritance for memosprite {id} {:?}",
+                        rule.stat
+                    ));
+                }
+            }
+        }
         if m.memosprites.is_empty() {
             return Ok(());
         }
@@ -79,7 +95,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.units[owner].alive() || self.sprite_on_field(id).is_some() {
             return Ok(());
         }
-        let actor = self.enter_unit(CombatUnit::new(&sprite.unit, true, sprite.position, m));
+        let mut unit = CombatUnit::new(&sprite.unit, true, sprite.position, m);
+        if let Some(rules) = m.memosprite_inheritance.get(id) {
+            let mut values = Vec::with_capacity(rules.len());
+            for rule in rules.iter().filter(|rule| rule.ratio > 0.0) {
+                let stat = match rule.stat {
+                    InheritedStat::Attack => Attribute::Attack,
+                    InheritedStat::Defense => Attribute::Defense,
+                };
+                let value = match rule.mode {
+                    InheritanceMode::Snapshot => InheritedValue::Snapshot(finite(
+                        self.total(owner, stat)? * rule.ratio,
+                        "memosprite inheritance",
+                    )?),
+                    InheritanceMode::Dynamic => InheritedValue::Dynamic {
+                        owner,
+                        ratio: rule.ratio,
+                    },
+                };
+                values.push((stat, value));
+            }
+            unit.modifiers.set_inheritance(values);
+        }
+        let actor = self.enter_unit(unit);
         self.formula.register_memosprite(actor, template);
         trace!(
             self,

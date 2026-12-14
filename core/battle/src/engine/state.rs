@@ -594,27 +594,35 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    /// Add active base-defense contributions to the assembled defense panel.
     pub(super) fn effective_defense(&self, actor: usize) -> Result<f64, String> {
-        let unit = &self.units[actor];
-        let defense = unit.spec.stats.defense;
-        let ratio = unit.modifiers.delta(Property::DefenseAddedRatio)?;
-        if ratio == 0.0 {
-            return Ok(defense);
-        }
-        let id = unit.spec.id;
-        let base = self
-            .input
-            .mechanics
-            .base_defense
-            .get(id)
-            .ok_or_else(|| format!("missing base defense for unit {id}"))?;
-        if !base.is_finite() || *base < 0.0 {
-            return Err(format!(
-                "base defense for unit {id} must be finite and non-negative"
-            ));
-        }
-        let defense = finite(defense + base * ratio, "modified defense")?;
+        self.total(actor, Attribute::Defense)
+    }
+
+    /// 防御力百分比按单位自己的白值计算。
+    pub(super) fn modified_defense(
+        &self,
+        actor: usize,
+        defense: f64,
+        ratio: f64,
+    ) -> Result<f64, String> {
+        let id = self.units[actor].spec.id;
+        let defense = if ratio == 0.0 {
+            defense
+        } else {
+            let base = self
+                .input
+                .mechanics
+                .base_defense
+                .get(id)
+                .ok_or_else(|| format!("missing base defense for unit {id}"))?;
+            if !base.is_finite() || *base < 0.0 {
+                return Err(format!(
+                    "base defense for unit {id} must be finite and non-negative"
+                ));
+            }
+            defense + base * ratio
+        };
+        let defense = finite(defense, "modified defense")?;
         if defense < 0.0 {
             return Err(format!(
                 "modified defense for unit {id} must be non-negative"

@@ -82,7 +82,37 @@ pub struct Unit {
     pub actions: Vec<Action>,
 }
 
-/// 动态忆灵模板。组装方提供继承后的独立面板和站位。
+/// 忆灵从主人处继承的属性。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum InheritedStat {
+    Attack,
+    Defense,
+}
+
+/// 主人属性的读取时机。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum InheritanceMode {
+    /// 每次新实例入场时固定。
+    Snapshot,
+    /// 随主人当前有效属性变化。
+    Dynamic,
+}
+
+/// 在忆灵自己的面板上加上主人对应有效属性乘以非负有限比例。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct MemospriteInheritance {
+    pub stat: InheritedStat,
+    pub mode: InheritanceMode,
+    pub ratio: f64,
+}
+
+/// 动态忆灵模板。组装方提供自身面板和站位。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

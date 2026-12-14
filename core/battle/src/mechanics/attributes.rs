@@ -5,6 +5,7 @@
 pub enum Attribute {
     Speed,
     Attack,
+    Defense,
     CritRate,
     CritDamage,
     DamageBonus,

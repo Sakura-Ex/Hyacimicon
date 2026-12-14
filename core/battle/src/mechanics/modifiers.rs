@@ -156,6 +156,7 @@ impl Property {
             | Self::Conversion { target, .. }
             | Self::Snapshot { target, .. } => Some(target),
             Self::SpeedAddedRatio => Some(Attribute::Speed),
+            Self::DefenseAddedRatio => Some(Attribute::Defense),
             Self::DamageBonus => Some(Attribute::DamageBonus),
             Self::CritDamage => Some(Attribute::CritDamage),
             _ => None,
@@ -309,14 +310,21 @@ pub(crate) struct DotSnapshot {
     pub attacker: Stats,
 }
 
+/// 继承跟随入场实例，独立于可移除的属性状态。
+pub(crate) enum InheritedValue {
+    Snapshot(f64),
+    Dynamic { owner: usize, ratio: f64 },
+}
+
 #[derive(Default)]
 /// 单个单位拥有的全部活动属性状态。
 pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。
     pub instances: Vec<ModifierInstance<'a>>,
     next_periodic_serial: u64,
-    // 仅用于跳过从未修改过的属性。移除后保留位，实际数值始终取自活动状态。
+    // 状态移除后保留位，读取时只计入本实例的继承值与活动状态。
     touched: u16,
+    inherited: Option<Box<[(Attribute, InheritedValue)]>>,
     pub(crate) speed_dirty: bool,
     live_speed: bool,
     pub(crate) speed_steps: f64,
@@ -339,7 +347,23 @@ impl<'a> ModifierBook<'a> {
     }
 
     pub(crate) fn touches(&self, stat: Attribute) -> bool {
-        self.touched & (1 << stat as u8) != 0 && !self.instances.is_empty()
+        self.touched & (1 << stat as u8) != 0
+            && (!self.instances.is_empty() || self.inherited.is_some())
+    }
+
+    pub(crate) fn set_inheritance(&mut self, values: Vec<(Attribute, InheritedValue)>) {
+        for (stat, _) in &values {
+            self.touched |= 1 << *stat as u8;
+        }
+        self.inherited = Some(values.into_boxed_slice());
+    }
+
+    pub(crate) fn inherited(&self, stat: Attribute) -> Option<&InheritedValue> {
+        self.inherited
+            .as_deref()?
+            .iter()
+            .find(|(s, _)| *s == stat)
+            .map(|(_, v)| v)
     }
 
     /// 按 ID、来源和叠层规则施加状态，返回最终层数。

@@ -5,7 +5,7 @@ use crate::{
     engine::timeline::{Timeline, DISTANCE},
     math,
     model::*,
-    modifiers::{ModifierBook, Property},
+    modifiers::{InheritedValue, ModifierBook, Property},
 };
 use rand_chacha::ChaCha8Rng;
 

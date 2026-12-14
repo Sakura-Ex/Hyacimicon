@@ -1,5 +1,11 @@
 use crate::common::*;
-use battle_core::{engine::simulate, model::*};
+use battle_core::{
+    engine::simulate,
+    expression::Expression,
+    mechanics::attributes::{Attribute, Read},
+    model::*,
+    modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+};
 
 fn summon() -> Effect {
     Effect::SummonMemosprite {
@@ -223,4 +229,227 @@ fn reject_conflicting_slot_future_enemy_id_and_wrong_caster() {
     s.waves[0][0].stats.speed = 110.;
     s.waves[0][0].actions = vec![action("wrong", vec![summon()])];
     assert!(simulate(&s, 42).unwrap_err().contains("invalid owner"));
+}
+
+// 以下比例和面板均为手算测试值。
+fn inheritance(stat: InheritedStat, mode: InheritanceMode) -> MemospriteInheritance {
+    MemospriteInheritance {
+        stat,
+        mode,
+        ratio: 0.5,
+    }
+}
+
+fn stat_bonus(s: &mut Scenario, id: &str, property: Property, value: f64) -> Effect {
+    stat_modifier(
+        s,
+        id,
+        property,
+        Expression::Constant { value },
+        Target::SelfUnit,
+    )
+}
+
+fn stat_modifier(
+    s: &mut Scenario,
+    id: &str,
+    property: Property,
+    value: Expression,
+    target: Target,
+) -> Effect {
+    s.mechanics.modifier_definitions.insert(
+        id.into(),
+        ModifierDefinition {
+            stack_mode: StackMode::AddBySource,
+            max_stacks: 2,
+            lifetime: None,
+            burn_ratio: None,
+            properties: vec![PropertyChange { property, value }],
+        },
+    );
+    Effect::AddModifier {
+        id: id.into(),
+        target,
+        stacks: Expression::Constant { value: 1. },
+    }
+}
+
+fn strike(scale: Scale) -> Effect {
+    Effect::Damage {
+        scale,
+        ratio: 1.,
+        flat: 0.,
+        hits: 1,
+        can_crit: false,
+        target: Target::AllEnemies,
+    }
+}
+
+#[test]
+fn dynamic_attack_matches_damage_expression_and_target_order() {
+    let mut s = scene();
+    s.mechanics.memosprite_inheritance.insert(
+        "sprite".into(),
+        vec![inheritance(InheritedStat::Attack, InheritanceMode::Dynamic)],
+    );
+    s.allies[0].stats.attack = 30.;
+    let attack = Property::Bonus(Attribute::Attack);
+    let owner_bonus = stat_bonus(&mut s, "owner_buff", attack, 20.);
+    let sprite_bonus = stat_bonus(&mut s, "sprite_buff", attack, 8.);
+    s.mechanics.memosprites[0].unit.actions[0].effects = vec![
+        sprite_bonus,
+        strike(Scale::Attack),
+        Effect::SetDynamicValue {
+            key: "attack".into(),
+            target: Target::SelfUnit,
+            value: Expression::Attribute {
+                stat: Attribute::Attack,
+                read: Read::Total,
+            },
+        },
+        Effect::WithTargets {
+            selection: TargetSelection {
+                order: TargetOrder::HighestAttack,
+                count: Some(1),
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: vec![Effect::Energy {
+                amount: 1.,
+                target: Target::ContextTarget,
+            }],
+        },
+    ];
+
+    // 主人攻击 50 或 30，忆灵攻击为 10 + 8 + 主人攻击的一半。
+    for (remove, expected, strongest) in [(false, 43., "owner"), (true, 33., "sprite")] {
+        let effects = &mut s.allies[0].actions[0].effects;
+        *effects = if remove {
+            vec![
+                owner_bonus.clone(),
+                summon(),
+                Effect::RemoveModifier {
+                    id: "owner_buff".into(),
+                    target: Target::SelfUnit,
+                    from_any_source: true,
+                },
+            ]
+        } else {
+            vec![summon(), owner_bonus.clone()]
+        };
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "enemy").hp, 1000. - expected);
+        close(state(&r, "sprite").dynamic_values["attack"], expected);
+        close(state(&r, strongest).energy, 1.);
+    }
+}
+
+#[test]
+fn defense_snapshot_refreshes_only_on_new_entry_while_attack_tracks_owner() {
+    let mut s = scene();
+    s.mechanics.memosprite_inheritance.insert(
+        "sprite".into(),
+        vec![
+            inheritance(InheritedStat::Defense, InheritanceMode::Snapshot),
+            inheritance(InheritedStat::Attack, InheritanceMode::Dynamic),
+        ],
+    );
+    s.allies[0].stats.defense = 40.;
+    s.mechanics.base_defense.insert("owner".into(), 20.);
+    let defense = stat_bonus(&mut s, "guard", Property::DefenseAddedRatio, 0.5);
+    let attack = stat_bonus(&mut s, "power", Property::Bonus(Attribute::Attack), 6.);
+    s.allies[0].actions[0].effects = vec![summon(), defense, attack, summon()];
+    let sprite = &mut s.mechanics.memosprites[0].unit;
+    sprite.stats.defense = 5.;
+    sprite.actions[0].effects = vec![
+        strike(Scale::Defense),
+        strike(Scale::Attack),
+        Effect::DismissMemosprite {
+            id: "sprite".into(),
+        },
+    ];
+    // 先取防御快照，再叠加主人增益。在场时重复召唤保留本次快照。
+    let first = simulate(&s, 42).unwrap();
+    close(state(&first, "enemy").hp, 1000. - 25. - 18.);
+    s.max_av = 275.;
+    let both = simulate(&s, 42).unwrap();
+    close(state(&both, "enemy").hp, 1000. - 25. - 18. - 30. - 21.);
+}
+
+#[test]
+fn reject_invalid_inheritance_recipient_duplicate_stat_and_bad_ratios() {
+    let rule = || inheritance(InheritedStat::Attack, InheritanceMode::Dynamic);
+    let mut negative = rule();
+    negative.ratio = -0.5;
+    let mut nonfinite = rule();
+    nonfinite.ratio = f64::NAN;
+    for (id, rules, reason) in [
+        ("owner", vec![rule()], "unknown memosprite"),
+        (
+            "sprite",
+            vec![
+                rule(),
+                inheritance(InheritedStat::Attack, InheritanceMode::Snapshot),
+            ],
+            "duplicate inheritance",
+        ),
+        ("sprite", vec![negative], "invalid inheritance ratio"),
+        ("sprite", vec![nonfinite], "invalid inheritance ratio"),
+    ] {
+        let mut s = scene();
+        s.mechanics.memosprite_inheritance.insert(id.into(), rules);
+        let error = simulate(&s, 42).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn dynamic_defense_uses_each_units_own_base_defense() {
+    let mut s = scene();
+    s.mechanics.memosprite_inheritance.insert(
+        "sprite".into(),
+        vec![inheritance(
+            InheritedStat::Defense,
+            InheritanceMode::Dynamic,
+        )],
+    );
+    s.allies[0].stats.defense = 40.;
+    s.mechanics.base_defense.insert("owner".into(), 20.);
+    s.mechanics.base_defense.insert("sprite".into(), 8.);
+    let guard = stat_bonus(&mut s, "guard", Property::DefenseAddedRatio, 0.5);
+    s.allies[0].actions[0].effects = vec![summon(), guard.clone()];
+    let sprite = &mut s.mechanics.memosprites[0].unit;
+    sprite.stats.defense = 12.;
+    sprite.actions[0].effects = vec![
+        guard,
+        Effect::SetDynamicValue {
+            key: "defense".into(),
+            target: Target::SelfUnit,
+            value: Expression::attribute(Attribute::Defense),
+        },
+        strike(Scale::Defense),
+    ];
+    // 主人防御 40 + 20 × 0.5，忆灵防御 12 + 8 × 0.5 + 50 × 0.5。
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "sprite").dynamic_values["defense"], 41.);
+    close(state(&r, "enemy").hp, 959.);
+}
+
+#[test]
+fn dynamic_attack_rejects_conversion_from_sprite_back_to_owner() {
+    let mut s = scene();
+    s.mechanics.memosprite_inheritance.insert(
+        "sprite".into(),
+        vec![inheritance(InheritedStat::Attack, InheritanceMode::Dynamic)],
+    );
+    s.allies[0].initial_hp = 500.;
+    let transfer = stat_modifier(
+        &mut s,
+        "transfer",
+        Property::conversion(Attribute::Attack),
+        Expression::attribute(Attribute::Attack),
+        Target::AllyLowestHp,
+    );
+    s.mechanics.memosprites[0].unit.actions[0].effects = vec![transfer, strike(Scale::Attack)];
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(error.contains("cyclic attribute conversion"), "{error}");
 }

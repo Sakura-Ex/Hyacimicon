@@ -97,6 +97,7 @@ impl<F: DamageFormula> State<'_, F> {
         let base = match stat {
             Attribute::Speed => unit.unmodified_speed,
             Attribute::Attack => stats.attack,
+            Attribute::Defense => stats.defense,
             Attribute::CritRate => stats.crit_rate,
             Attribute::CritDamage => stats.crit_damage,
             Attribute::DamageBonus => stats.damage_bonus,
@@ -124,14 +125,26 @@ impl<F: DamageFormula> State<'_, F> {
             ancestor = step.parent;
         }
         let path = Path { key, parent };
-        let mut delta = 0.0;
+        // 继承计入忆灵基本区。主人按总值读取，共用转化路径以检测反向依赖。
+        let mut delta = match unit.modifiers.inherited(stat) {
+            Some(InheritedValue::Snapshot(value)) => *value,
+            Some(InheritedValue::Dynamic { owner, ratio }) => {
+                self.attribute(*owner, stat, Read::Total, Some(&path))? * ratio
+            }
+            None => 0.0,
+        };
+        let mut defense_ratio = 0.0;
         for instance in &unit.modifiers.instances {
             let stacks = f64::from(instance.state.stacks);
             for &(property, value) in &instance.values {
                 if property.attribute() == Some(stat)
                     && !matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
                 {
-                    delta += value * stacks;
+                    if property == Property::DefenseAddedRatio {
+                        defense_ratio += value * stacks;
+                    } else {
+                        delta += value * stacks;
+                    }
                 }
             }
             // 只有实时转化不进入施加时的快照列表。
@@ -146,6 +159,9 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                 }
             }
+        }
+        if stat == Attribute::Defense {
+            return self.modified_defense(actor, base + delta, defense_ratio);
         }
         finite(base + delta, "modified attribute")
     }
