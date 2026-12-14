@@ -98,11 +98,11 @@ impl<F: DamageFormula> State<'_, F> {
         nonnegative(base, "base healing")?;
         let outgoing = self.total(actor, Attribute::HealingBonus)?;
         for recipient in self.targets(actor, action, target)? {
-            let unit = &mut self.units[recipient];
-            if !unit.alive() {
+            if !self.units[recipient].alive() {
                 continue;
             }
-            let raw = math::heal(base, outgoing, unit.spec.stats.incoming_healing_bonus)?;
+            let incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
+            let raw = math::heal(base, outgoing, incoming)?;
             if self.convert_support(recipient, action, raw)? {
                 continue;
             }

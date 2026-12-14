@@ -13,15 +13,12 @@ impl<F: DamageFormula> State<'_, F> {
             .get(defender.spec.id)
             .map_or(0.0, |cost| cost.extra(defender.health.max_hp));
         let break_bonus = if is_break {
-            defender.modifiers.delta(Property::BreakVulnerability)?
+            self.total(victim, Attribute::BreakVulnerability)?
         } else {
             0.
         };
         let vulnerability = finite(
-            defender.spec.stats.vulnerability
-                + extra
-                + defender.modifiers.delta(Property::Vulnerability)?
-                + break_bonus,
+            self.total(victim, Attribute::Vulnerability)? + extra + break_bonus,
             "combined vulnerability",
         )?;
         if vulnerability < -1.0 {
@@ -107,6 +104,10 @@ impl<F: DamageFormula> State<'_, F> {
     fn attack_stats(&self, actor: usize, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.units[actor].spec.stats.clone();
         stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;
+        stats.defense_reduction = self.total(actor, Attribute::DefenseReduction)?;
+        stats.defense_ignore = self.total(actor, Attribute::DefenseIgnore)?;
+        stats.resistance_penetration = self.total(actor, Attribute::ResistancePenetration)?;
+        stats.independent_multiplier = self.total(actor, Attribute::IndependentMultiplier)?;
         self.element_stats(stats, self.units[actor].spec.id, element)
     }
     pub(in crate::engine) fn element_stats(
@@ -117,8 +118,6 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<Stats, String> {
         if let Some(element) = element {
             let source = self
-                .input
-                .mechanics
                 .element_profiles
                 .get(id)
                 .ok_or("missing attack element panel")?;
@@ -146,8 +145,6 @@ impl<F: DamageFormula> State<'_, F> {
         let defender = &unit.spec;
         let resistance = match element {
             Some(element) => *self
-                .input
-                .mechanics
                 .element_profiles
                 .get(defender.id)
                 .ok_or("missing defense element panel")?
@@ -156,22 +153,22 @@ impl<F: DamageFormula> State<'_, F> {
                 .ok_or("missing element resistance")?,
             None => defender.stats.resistance,
         };
+        let retention = self.damage_retention(victim)?;
         let input = math::DamageInput {
             base_damage: base,
             attacker_level: attacker.level,
             defense: self.effective_defense(victim)?,
             defense_reduction: attacker.defense_reduction,
             defense_ignore: attacker.defense_ignore,
-            resistance,
+            resistance: self.resistance(victim, resistance)?,
             resistance_penetration: attacker.resistance_penetration,
             damage_bonus: attacker.damage_bonus,
             vulnerability: self.target_vulnerability(victim, false)?,
             toughness_broken: unit.toughness_broken,
-            damage_reduction: defender.stats.damage_reduction,
+            damage_reduction: 1.0 - retention,
             independent_multiplier: attacker.independent_multiplier,
             crit_damage: attacker.crit_damage,
         };
-        let retention = unit.modifiers.damage_retention(input.damage_reduction)?;
         Ok((input, retention))
     }
 
@@ -219,19 +216,14 @@ impl<F: DamageFormula> State<'_, F> {
         let (kind, broken, retention) = match phase {
             BreakPhase::Initial => (HitKind::Break, true, 1.),
             BreakPhase::Periodic => (HitKind::Break, unit.toughness_broken, 1.),
-            BreakPhase::Super(_) => (
-                HitKind::SuperBreak,
-                true,
-                unit.modifiers
-                    .damage_retention(unit.spec.stats.damage_reduction)?,
-            ),
+            BreakPhase::Super(_) => (HitKind::SuperBreak, true, self.damage_retention(victim)?),
         };
         let defense = self.effective_defense(victim)?;
         let vulnerability = self.target_vulnerability(victim, true)?;
         let target = &self.units[victim].spec;
         let attacker = self.units[actor].spec.stats;
         let defender = target.stats;
-        let resistance = match self.input.mechanics.element_profiles.get(target.id) {
+        let resistance = match self.element_profiles.get(target.id) {
             Some(panel) => *panel
                 .resistance
                 .get(&element)
@@ -242,10 +234,10 @@ impl<F: DamageFormula> State<'_, F> {
             base_damage: base,
             attacker_level: attacker.level,
             defense,
-            defense_reduction: attacker.defense_reduction,
-            defense_ignore: attacker.defense_ignore,
-            resistance,
-            resistance_penetration: attacker.resistance_penetration,
+            defense_reduction: self.total(actor, Attribute::DefenseReduction)?,
+            defense_ignore: self.total(actor, Attribute::DefenseIgnore)?,
+            resistance: self.resistance(victim, resistance)?,
+            resistance_penetration: self.total(actor, Attribute::ResistancePenetration)?,
             damage_bonus: 0.0,
             vulnerability,
             toughness_broken: broken,

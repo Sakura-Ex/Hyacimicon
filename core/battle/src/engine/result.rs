@@ -36,10 +36,10 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         summary: BattleSummary,
         units: Vec<UnitResult>,
-    ) -> BattleResult {
+    ) -> Result<BattleResult, String> {
         let queue = self.queue_result();
         let summon_axes = self.summon_snapshots();
-        BattleResult {
+        Ok(BattleResult {
             queue,
             cycle: self.timeline.cycle + 1,
             cycle_remaining_av: self.cycle_av(),
@@ -53,12 +53,12 @@ impl<F: DamageFormula> State<'_, F> {
             waves_cleared: summary.waves_cleared,
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],
-            units: self.take_unit_snapshots(units),
+            units: self.take_unit_snapshots(units)?,
             summon_axes,
             #[cfg(feature = "diagnostics")]
             events: std::mem::take(&mut self.events),
             #[cfg(feature = "diagnostics")]
             trace_truncated: self.trace_truncated,
-        }
+        })
     }
 }

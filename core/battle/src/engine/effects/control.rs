@@ -13,11 +13,10 @@ impl<F: DamageFormula> State<'_, F> {
         let rate = match chance {
             Chance::Fixed(rate) => rate,
             Chance::Base(base) => {
-                let hit = self.units[actor].modifiers.delta(Property::EffectHit)?;
-                let book = &self.units[recipient].modifiers;
-                let resistance = book.delta(Property::EffectRes)?;
+                let hit = self.total(actor, Attribute::EffectHit)?;
+                let resistance = self.total(recipient, Attribute::EffectRes)?;
                 let special = if control {
-                    book.delta(Property::ControlRes)?
+                    self.total(recipient, Attribute::ControlRes)?
                 } else {
                     0.0
                 };

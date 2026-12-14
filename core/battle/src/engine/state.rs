@@ -3,6 +3,9 @@ mod field;
 mod memosprites;
 use super::*;
 use field::FieldIndex;
+use memosprites::HpInheritance;
+
+type ElementProfiles = std::collections::BTreeMap<String, crate::elements::ElementProfile>;
 
 fn has_finite_wait(distance: f64, speed: f64) -> bool {
     speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
@@ -31,6 +34,8 @@ pub(super) struct CombatUnit<'a> {
     /// 当前生命值。
     pub(super) hp: f64,
     pub(super) health: crate::expression::HealthValues,
+    /// 含最新继承值的生命上限，退场后保留最后一次同步的数值。
+    hp_basis: f64,
     pub(super) shields: shield::ShieldBook,
     /// 当前能量。
     pub(super) energy: f64,
@@ -117,6 +122,7 @@ impl<'a> CombatUnit<'a> {
         mechanics: &Mechanics,
     ) -> Self {
         Self {
+            hp_basis: spec.stats.max_hp,
             health: crate::expression::HealthValues {
                 initial_max_hp: spec.stats.max_hp,
                 max_hp: spec.stats.max_hp,
@@ -145,12 +151,19 @@ impl<'a> CombatUnit<'a> {
         }
     }
     /// 上限变化只截断超出部分，不产生耗血、治疗或死亡事件。
-    pub(super) fn refresh_hp_limits(&mut self) -> Result<(), String> {
+    fn refresh_hp_limits(&mut self) -> Result<(), String> {
+        let base = self.hp_basis;
         let initial = self.health.initial_max_hp;
         let ratio = self.modifiers.delta(Property::MaxHpRatio)?;
         let flat = self.modifiers.delta(Property::MaxHpFlat)?;
         let reduction = self.modifiers.delta(Property::RecoverableHpReduction)?;
-        let maximum = finite(initial * (1.0 + ratio) + flat, "modified max HP")?;
+        // 自身百分比和可回复上限扣减始终以入场上限为基数。
+        let maximum = if base == initial {
+            initial * (1.0 + ratio) + flat
+        } else {
+            base + initial * ratio + flat
+        };
+        let maximum = finite(maximum, "modified max HP")?;
         if maximum <= 0.0 {
             return Err(format!(
                 "nonpositive modified max HP for {:?}",
@@ -213,7 +226,7 @@ impl<'a> CombatUnit<'a> {
         previous: Option<&mut UnitResult>,
         weaknesses: Option<crate::weakness::WeaknessState>,
         axis: &Axis<'_>,
-        mode_retention: f64,
+        retention: f64,
     ) -> UnitResult {
         // 先用当前状态算出减伤和弱点。直接结算时由调用方移入两份列表。
         let (id, dynamic_values, modifiers) = if let Some(old) = previous {
@@ -243,10 +256,7 @@ impl<'a> CombatUnit<'a> {
             accumulated_hp_loss: self.health.accumulated_hp_loss,
             shield: self.shields.total(),
             energy: self.energy,
-            damage_reduction: 1.0
-                - (1.0 - self.spec.stats.damage_reduction)
-                    * self.modifiers.stack_retention()
-                    * mode_retention,
+            damage_reduction: 1.0 - retention,
             alive: self.alive(),
             revivals_left: self.revivals_left,
             remaining_distance: axis.remaining,
@@ -451,6 +461,7 @@ impl<'a> Hook<'a> {
 pub(super) struct State<'a, F> {
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
+    pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
     #[cfg(feature = "diagnostics")]
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
     /// 已经入场的单位，死亡记录保留。
@@ -483,6 +494,8 @@ pub(super) struct State<'a, F> {
     /// 当前顶层效果调用链已执行的节点数。
     pub(super) effect_steps: u32,
     pub(super) speed_targets: Vec<usize>,
+    /// 场上动态继承主人生命上限的忆灵。
+    hp_inheritance: Vec<HpInheritance>,
     /// 当前完整动作的类别。
     pub(super) current_action_kind: Option<ActionKind>,
     /// 最终 Cycle 已结束且额度耗尽的标记。
@@ -715,7 +728,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 });
             units.push(CombatUnit::new(ally, true, pos, &s.mechanics));
         }
-        Self::validate_memosprites(s, &units)?;
+        let element_profiles = Self::prepare_memosprites(s, &units)?;
         for (slot, enemy) in s.waves[0].iter().take(initial_count).enumerate() {
             units.push(CombatUnit::enemy(enemy, slot, &s.mechanics));
         }
@@ -724,6 +737,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let observes = |event: BattleEvent| by_event[event as usize].active(end);
         Ok(Self {
             input,
+            element_profiles,
             #[cfg(feature = "diagnostics")]
             recorded_random: None,
             field,
@@ -743,6 +757,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             independents: Independents::default(),
             effect_depth: 0,
             speed_targets: Vec::new(),
+            hp_inheritance: Vec::new(),
             effect_steps: 0,
             current_action_kind: None,
             exhausted: false,
@@ -1090,50 +1105,58 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         index: usize,
         mut old: Option<&mut UnitResult>,
-    ) -> UnitResult {
+    ) -> Result<UnitResult, String> {
         let unit = &self.units[index];
         let weaknesses = old.as_deref_mut().and_then(|u| u.weaknesses.take());
-        unit.snapshot::<FINAL>(
+        Ok(unit.snapshot::<FINAL>(
             old,
             self.weakness_state(index, weaknesses),
             &self.axes[self.primary(index)],
-            self.formula.retention(index),
-        )
+            self.damage_retention(index)? * self.formula.retention(index),
+        ))
     }
 
     /// 公开单位按入场顺序追加，隐藏的开场事件沿用提交操作时的索引映射。
-    pub(super) fn unit_snapshots(&self, mut units: Vec<UnitResult>) -> Vec<UnitResult> {
+    pub(super) fn unit_snapshots(
+        &self,
+        mut units: Vec<UnitResult>,
+    ) -> Result<Vec<UnitResult>, String> {
         let count = self.observed_actor_index(self.units.len());
         debug_assert!(units.len() <= count);
         for (i, old) in units.iter_mut().enumerate() {
-            *old = self.unit_snapshot::<false>(self.runtime_actor_index(i), Some(old));
+            *old = self.unit_snapshot::<false>(self.runtime_actor_index(i), Some(old))?;
         }
-        units.extend(
-            (units.len()..count)
-                .map(|i| self.unit_snapshot::<false>(self.runtime_actor_index(i), None)),
-        );
-        units
+        units.reserve(count - units.len());
+        for i in units.len()..count {
+            units.push(self.unit_snapshot::<false>(self.runtime_actor_index(i), None)?);
+        }
+        Ok(units)
     }
 
     /// 分步会话继续复用已有观测。直接结算时，把实例的变量和状态文本移入结果。
-    pub(super) fn take_unit_snapshots(&mut self, units: Vec<UnitResult>) -> Vec<UnitResult> {
+    pub(super) fn take_unit_snapshots(
+        &mut self,
+        units: Vec<UnitResult>,
+    ) -> Result<Vec<UnitResult>, String> {
         if !units.is_empty() {
             return self.unit_snapshots(units);
         }
         let count = self.observed_actor_index(self.units.len());
-        (0..count)
-            .map(|i| {
-                let index = self.runtime_actor_index(i);
-                let mut snapshot = self.unit_snapshot::<true>(index, None);
-                let unit = &mut self.units[index];
-                snapshot.dynamic_values = std::mem::take(&mut unit.dynamic_values);
-                snapshot.modifiers = std::mem::take(&mut unit.modifiers.instances)
-                    .into_iter()
-                    .map(|modifier| modifier.state)
-                    .collect();
-                snapshot
-            })
-            .collect()
+        // 动态继承和跨单位转化依赖其他单位的状态，全部读完后再移走。
+        let mut snapshots = Vec::with_capacity(count);
+        for i in 0..count {
+            snapshots.push(self.unit_snapshot::<true>(self.runtime_actor_index(i), None)?);
+        }
+        for (i, snapshot) in snapshots.iter_mut().enumerate() {
+            let index = self.runtime_actor_index(i);
+            let unit = &mut self.units[index];
+            snapshot.dynamic_values = std::mem::take(&mut unit.dynamic_values);
+            snapshot.modifiers = std::mem::take(&mut unit.modifiers.instances)
+                .into_iter()
+                .map(|modifier| modifier.state)
+                .collect();
+        }
+        Ok(snapshots)
     }
 
     /// 返回执行者所属资源侧的索引，零为我方。

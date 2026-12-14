@@ -1,6 +1,7 @@
-//! 公式只读取本次命中和随机流，返回扣盾前的伤害。
+//! 公式读取本次命中、相关单位的状态和随机流，返回扣盾前的伤害。
 use crate::engine::*;
 use rng::HitRng;
+use state::CombatUnit;
 
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum HitKind {
@@ -39,7 +40,16 @@ impl DamageResult {
 }
 
 pub(in crate::engine) trait DamageFormula {
-    fn register_memosprite(&mut self, _actor: usize, _template: usize) {}
+    fn register_memosprite(
+        &mut self,
+        _actor: usize,
+        _template: usize,
+        _owner: usize,
+        _units: &[CombatUnit<'_>],
+        _rules: &[MemospriteInheritance],
+    ) -> Result<(), String> {
+        Ok(())
+    }
 
     fn retention(&self, _actor: usize) -> f64 {
         1.0
@@ -48,7 +58,7 @@ pub(in crate::engine) trait DamageFormula {
     fn snapshot_break_factor(
         &mut self,
         _actor: usize,
-        _source: &ModifierBook<'_>,
+        _units: &[CombatUnit<'_>],
     ) -> Result<f64, String> {
         Ok(1.)
     }
@@ -57,7 +67,7 @@ pub(in crate::engine) trait DamageFormula {
         &mut self,
         hit: &HitContext<'_>,
         rng: &mut HitRng<'_>,
-        source: &ModifierBook<'_>,
+        units: &[CombatUnit<'_>],
     ) -> Result<DamageResult, String>;
 }
 
@@ -68,7 +78,7 @@ impl DamageFormula for StandardDamage {
         &mut self,
         hit: &HitContext<'_>,
         rng: &mut HitRng<'_>,
-        _source: &ModifierBook<'_>,
+        _units: &[CombatUnit<'_>],
     ) -> Result<DamageResult, String> {
         let critical = match hit.crit_rate {
             Some(rate) => rng.roll_critical(hit.actor, hit.action, hit.victim, rate)?,
@@ -99,9 +109,7 @@ impl<F: DamageFormula> State<'_, F> {
             #[cfg(feature = "diagnostics")]
             units: &self.units,
         };
-        let result = self
-            .formula
-            .calculate(&hit, &mut rng, &self.units[hit.actor].modifiers)?;
+        let result = self.formula.calculate(&hit, &mut rng, &self.units)?;
         #[cfg(feature = "diagnostics")]
         if let Some(multiplier) = result.lucky_multiplier {
             trace!(

@@ -44,12 +44,20 @@ fn finite(name: &str, value: f64) -> Result<f64, String> {
     }
 }
 
+/// 减伤超过 100% 会产生负伤害，在应用其他独立减伤前拒绝。
+pub(crate) fn damage_retention(reduction: f64) -> Result<f64, String> {
+    if !reduction.is_finite() || reduction > 1.0 {
+        return Err("assembled damage reduction must be finite and at most 1".into());
+    }
+    Ok(1.0 - reduction)
+}
+
 /// 按约定顺序应用已组装的直接伤害乘区，返回有限的伤害量。
 ///
 /// 参数的静态范围由组装方保证，运行时检查合计增伤和暴伤的下界。
 /// 暴击结果由调用方采样；沿用参考实现的相乘顺序，保留浮点精度。
 pub fn damage(input: &DamageInput, critical: bool) -> Result<f64, String> {
-    damage_with_retention(input, critical, 1.0 - input.damage_reduction)
+    damage_with_retention(input, critical, damage_retention(input.damage_reduction)?)
 }
 
 /// Apply a resolved retention factor without rounding through a reduction ratio.

@@ -4,7 +4,7 @@ pub(super) mod recorded_rng;
 
 #[cfg(feature = "diagnostics")]
 use super::state::CombatUnit;
-use super::{finite, DamageFormula, State};
+use super::{finite, Attribute, DamageFormula, State};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 use sha2::{Digest, Sha256};
@@ -200,35 +200,29 @@ impl<F: DamageFormula> State<'_, F> {
         draw: TargetDraw,
     ) -> Result<usize, String> {
         if draw == TargetDraw::TauntEnemy {
-            let total = finite(
-                candidates
-                    .iter()
-                    .map(|&i| self.units[i].spec.stats.taunt)
-                    .sum(),
-                "taunt sum",
-            )?;
+            let total = candidates.iter().try_fold(0.0, |sum, &i| {
+                finite(sum + self.total(i, Attribute::Taunt)?, "taunt sum")
+            })?;
             #[cfg(feature = "diagnostics")]
             if self.recorded_random.is_some() {
-                if total <= 0.0
-                    || candidates
-                        .iter()
-                        .any(|&i| self.units[i].spec.stats.taunt < 0.0)
-                {
-                    return Err(
-                        "recorded taunt draw requires nonnegative weights and a positive total"
-                            .into(),
-                    );
+                let mut eligible = Vec::new();
+                for &i in candidates {
+                    let weight = self.total(i, Attribute::Taunt)?;
+                    if weight < 0.0 || total <= 0.0 {
+                        return Err(
+                            "recorded taunt draw requires nonnegative weights and a positive total"
+                                .into(),
+                        );
+                    }
+                    if weight > 0.0 {
+                        eligible.push(i);
+                    }
                 }
-                let eligible: Vec<_> = candidates
-                    .iter()
-                    .copied()
-                    .filter(|&i| self.units[i].spec.stats.taunt > 0.0)
-                    .collect();
                 return self.recorded_target(_actor, _action, &eligible, draw);
             }
             let mut sample = uniform(&mut self.targets) * total;
             for &i in candidates {
-                let weight = self.units[i].spec.stats.taunt;
+                let weight = self.total(i, Attribute::Taunt)?;
                 if sample < weight {
                     return Ok(i);
                 }

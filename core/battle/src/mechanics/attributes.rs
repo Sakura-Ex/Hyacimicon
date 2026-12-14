@@ -14,6 +14,22 @@ pub enum Attribute {
     EnergyRegenRate,
     /// 由状态提供的击破特攻，含开战状态。比例用小数表示。
     BreakEffect,
+    Taunt,
+    DefenseReduction,
+    DefenseIgnore,
+    Resistance,
+    ResistancePenetration,
+    Vulnerability,
+    DamageReduction,
+    IndependentMultiplier,
+    IncomingHealingBonus,
+    ShieldBonus,
+    EffectHit,
+    EffectRes,
+    ControlRes,
+    BreakEfficiency,
+    SuperBreakBonus,
+    BreakVulnerability,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -205,7 +205,9 @@ impl<F: DamageFormula> State<'_, F> {
             // Settle all expiry before callbacks. Future-wave units are absent here.
             #[cfg(feature = "diagnostics")]
             let mut expired = vec![];
-            for (owner, unit) in self.units.iter_mut().enumerate() {
+            let mut any_expired = false;
+            for owner in 0..self.units.len() {
+                let unit = &mut self.units[owner];
                 let owner_is_subject = subject == Some(owner);
                 let before = unit.modifiers.instances.len();
                 unit.modifiers
@@ -216,8 +218,12 @@ impl<F: DamageFormula> State<'_, F> {
                         }
                     });
                 if unit.modifiers.instances.len() != before {
-                    unit.refresh_hp_limits()?;
+                    any_expired = true;
+                    self.refresh_expired_hp(owner)?;
                 }
+            }
+            if any_expired {
+                self.sync_inherited_hp()?;
             }
             self.sync_speeds()?;
             for s in &mut self.summons {
@@ -474,7 +480,7 @@ impl<F: DamageFormula> State<'_, F> {
             if std::mem::take(&mut self.units[target].pending_zero) && !self.units[target].alive() {
                 self.resolve_death(target, context, action)?;
                 if self.units[target].ally && !self.units[target].alive() {
-                    self.retire_after_death(target);
+                    self.retire_after_death(target)?;
                 }
             }
         }

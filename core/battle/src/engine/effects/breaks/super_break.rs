@@ -32,9 +32,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(true);
         }
         let effect = self.break_effect(actor, profile)?;
-        let bonus = self.units[actor]
-            .modifiers
-            .delta(Property::SuperBreakBonus)?;
+        let bonus = self.total(actor, Attribute::SuperBreakBonus)?;
         let base = finite(
             profile.level_multiplier
                 * (reduction / profile.stance_unit)
@@ -42,9 +40,7 @@ impl<F: DamageFormula> State<'_, F> {
                 * (1. + bonus).max(0.),
             "super break base",
         )?;
-        let factor = self
-            .formula
-            .snapshot_break_factor(actor, &self.units[actor].modifiers)?;
+        let factor = self.formula.snapshot_break_factor(actor, &self.units)?;
         let lives = self.units[victim].revivals_left;
         for ratio in super_break.into_iter().chain(grants) {
             let unit = &self.units[victim];

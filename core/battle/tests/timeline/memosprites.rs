@@ -1,3 +1,8 @@
+mod currency_wars;
+mod elements;
+mod inheritance;
+mod retirement;
+
 use crate::common::*;
 use battle_core::{
     engine::simulate,

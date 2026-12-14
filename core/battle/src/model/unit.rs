@@ -87,8 +87,59 @@ pub struct Unit {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum InheritedStat {
+    CurrencyWars(InheritedCurrencyWarsStat),
+    MaxHp,
+    /// 提高上限，入场能量仍使用模板中的绝对点数。
+    MaxEnergy,
+    Speed,
     Attack,
     Defense,
+    CritRate,
+    CritDamage,
+    DamageBonus,
+    HealingBonus,
+    EnergyRegenRate,
+    BreakEffect,
+    Taunt,
+    DefenseReduction,
+    DefenseIgnore,
+    Resistance,
+    ResistancePenetration,
+    Vulnerability,
+    DamageReduction,
+    IndependentMultiplier,
+    IncomingHealingBonus,
+    ShieldBonus,
+    EffectHit,
+    EffectRes,
+    ControlRes,
+    BreakEfficiency,
+    SuperBreakBonus,
+    BreakVulnerability,
+    /// 指定元素的额外增伤，独立于通用增伤。
+    ElementDamageBonus(crate::elements::Element),
+    /// 指定元素面板中的抗性，独立于通用抗性继承。
+    ElementResistance(crate::elements::Element),
+}
+
+/// 货币战争专属面板中的可继承属性。前后台强度分别读取对应站位。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum InheritedCurrencyWarsStat {
+    FrontStrengthBonus,
+    BackStrengthBonus,
+    DamageBonus,
+    BasicBonus,
+    DotBonus,
+    BreakBonus,
+    LuckyHitRate,
+    LuckyHitDamage,
+    IndependentBonus,
+    DamageReduction,
+    FrontStrengthBase,
+    BackStrengthBase,
+    Correction,
 }
 
 /// 主人属性的读取时机。
@@ -103,6 +154,7 @@ pub enum InheritanceMode {
 }
 
 /// 在忆灵自己的面板上加上主人对应有效属性乘以非负有限比例。
+/// 回能倍率和独立乘区继承相对 1 的增量。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

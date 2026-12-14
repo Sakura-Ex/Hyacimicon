@@ -378,11 +378,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         match &mut self.phase {
             Phase::Awaiting(decision) => Ok(BattleStep::Decision(decision)),
             Phase::Finished(summary, result) => {
-                let result = result.get_or_insert_with(|| {
-                    let units = std::mem::take(&mut self.buffers).units;
-                    Box::new(self.state.finish(*summary, units))
-                });
-                Ok(BattleStep::Finished(result))
+                if let Some(result) = result {
+                    return Ok(BattleStep::Finished(result));
+                }
+                let units = std::mem::take(&mut self.buffers).units;
+                let finished = self.state.finish(*summary, units)?;
+                Ok(BattleStep::Finished(result.insert(Box::new(finished))))
             }
             Phase::Failed(error) => Err(error.clone()),
             Phase::Boundary | Phase::AfterInsert | Phase::EndInsertedTurn(_) => {
@@ -491,7 +492,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn into_result(mut self) -> Result<BattleResult, String> {
         match self.phase {
             Phase::Finished(_, Some(result)) => Ok(*result),
-            Phase::Finished(summary, None) => Ok(self.state.finish(summary, self.buffers.units)),
+            Phase::Finished(summary, None) => self.state.finish(summary, self.buffers.units),
             Phase::Failed(error) => Err(error),
             _ => Err("battle has not finished".into()),
         }
@@ -578,7 +579,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             actor,
             id,
             std::mem::take(&mut self.buffers),
-        ));
+        )?);
         Ok(())
     }
 

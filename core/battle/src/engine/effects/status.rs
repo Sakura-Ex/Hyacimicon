@@ -163,7 +163,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 snapshot,
             );
             if tracks_hp {
-                self.units[recipient].refresh_hp_limits()?;
+                self.refresh_modified_hp(recipient)?;
             }
             #[cfg(feature = "diagnostics")]
             {
@@ -201,7 +201,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
             let (_removed, tracks_hp) = self.effect_modifiers(recipient, summon).remove(id, source);
             if tracks_hp {
-                self.units[recipient].refresh_hp_limits()?;
+                self.refresh_modified_hp(recipient)?;
             }
             #[cfg(feature = "diagnostics")]
             {

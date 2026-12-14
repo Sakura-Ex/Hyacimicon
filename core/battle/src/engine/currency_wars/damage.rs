@@ -1,5 +1,45 @@
 //! 开战时计算专属倍率，增幅变动后在下一次命中前重算来源角色。
 use crate::engine::*;
+use state::CombatUnit;
+use InheritedCurrencyWarsStat as Stat;
+
+fn inherit(
+    panel: &mut CurrencyWarsPanel,
+    source: &CurrencyWarsPanel,
+    stat: Stat,
+    ratio: f64,
+) -> Result<(), String> {
+    let (target, value) = match stat {
+        Stat::FrontStrengthBonus => (&mut panel.front.bonus, source.front.bonus),
+        Stat::BackStrengthBonus => (&mut panel.back.bonus, source.back.bonus),
+        Stat::FrontStrengthBase => (&mut panel.front.base, source.front.base),
+        Stat::BackStrengthBase => (&mut panel.back.base, source.back.base),
+        Stat::DamageBonus => (&mut panel.damage_bonus, source.damage_bonus),
+        Stat::BasicBonus => (&mut panel.basic_bonus, source.basic_bonus),
+        Stat::DotBonus => (&mut panel.dot_bonus, source.dot_bonus),
+        Stat::BreakBonus => (&mut panel.break_bonus, source.break_bonus),
+        Stat::LuckyHitRate => (&mut panel.lucky_hit_rate, source.lucky_hit_rate),
+        Stat::LuckyHitDamage => (&mut panel.lucky_hit_damage, source.lucky_hit_damage),
+        Stat::Correction => (
+            &mut panel.base_correction,
+            source.base_correction + f64::from(source.eidolons) * source.correction_per_eidolon,
+        ),
+        Stat::IndependentBonus => {
+            let multiplier = 1.0 + (source.independent_multiplier - 1.0) * ratio;
+            if multiplier < 0.0 {
+                return Err("negative inherited currency_wars independent multiplier".into());
+            }
+            panel.independent_multiplier *= multiplier;
+            return Ok(());
+        }
+        Stat::DamageReduction => {
+            panel.reductions.push(source.damage_reduction() * ratio);
+            return Ok(());
+        }
+    };
+    *target = finite(*target + value * ratio, "inherited currency_wars attribute")?;
+    Ok(())
+}
 
 #[derive(Clone)]
 struct Factors {
@@ -14,7 +54,10 @@ struct Factors {
 }
 
 impl Factors {
-    fn refresh(&mut self, base: &CurrencyWarsPanel, book: &ModifierBook<'_>) -> Result<(), String> {
+    fn effective(
+        base: &CurrencyWarsPanel,
+        book: &ModifierBook<'_>,
+    ) -> Result<CurrencyWarsPanel, String> {
         use crate::modifiers::CurrencyWarsProperty as CW;
         // 减伤独立结算，保留开战时的乘积，避免复制减伤列表。
         let mut panel = CurrencyWarsPanel {
@@ -47,12 +90,7 @@ impl Factors {
                 }
             }
         }
-        *self = Self {
-            revision: book.currency_wars_revision,
-            retention: self.retention,
-            ..Self::new(&panel)?
-        };
-        Ok(())
+        Ok(panel)
     }
 
     fn new(panel: &CurrencyWarsPanel) -> Result<Self, String> {
@@ -99,9 +137,23 @@ impl Factors {
     }
 }
 
+struct Inheritance<'a> {
+    snapshot: CurrencyWarsPanel,
+    owner: usize,
+    owner_base: &'a CurrencyWarsPanel,
+    revision: u64,
+    dynamic: Vec<(Stat, f64)>,
+}
+
+struct Entry<'a> {
+    base: &'a CurrencyWarsPanel,
+    factors: Factors,
+    inherited: Option<Box<Inheritance<'a>>>,
+}
+
 /// 按运行时下标缓存专属乘区。模板基准值在入场时复制，活动状态各自更新。
 pub(in crate::engine) struct CurrencyWarsDamage<'a> {
-    factors: Vec<Option<(&'a CurrencyWarsPanel, Factors)>>,
+    factors: Vec<Option<Entry<'a>>>,
     sprites: Vec<(&'a CurrencyWarsPanel, Factors)>,
 }
 
@@ -113,7 +165,15 @@ impl<'a> CurrencyWarsDamage<'a> {
         }
         let factors = panels
             .iter()
-            .map(|p| Factors::new(p).map(|f| Some((p, f))))
+            .map(|p| {
+                Factors::new(p).map(|f| {
+                    Some(Entry {
+                        base: p,
+                        factors: f,
+                        inherited: None,
+                    })
+                })
+            })
             .collect::<Result<_, _>>()?;
         let sprites = input
             .mechanics
@@ -135,27 +195,105 @@ impl CurrencyWarsDamage<'_> {
     fn source_factors(
         &mut self,
         actor: usize,
-        modifiers: &ModifierBook<'_>,
+        units: &[CombatUnit<'_>],
     ) -> Result<Option<&Factors>, String> {
-        let Some(Some((base, panel))) = self.factors.get_mut(actor) else {
+        let Some(Some(entry)) = self.factors.get_mut(actor) else {
             return Ok(None);
         };
-        if panel.revision != modifiers.currency_wars_revision {
-            panel.refresh(base, modifiers)?;
-        }
-        Ok(Some(panel))
+        let book = &units[actor].modifiers;
+        let changed = entry.factors.revision != book.currency_wars_revision;
+        let panel = if let Some(link) = &mut entry.inherited {
+            let owner = &units[link.owner].modifiers;
+            let live = !link.dynamic.is_empty();
+            if !changed && (!live || link.revision == owner.currency_wars_revision) {
+                return Ok(Some(&entry.factors));
+            }
+            let mut panel = Factors::effective(&link.snapshot, book)?;
+            if live {
+                let source = Factors::effective(link.owner_base, owner)?;
+                for &(stat, ratio) in &link.dynamic {
+                    inherit(&mut panel, &source, stat, ratio)?;
+                }
+                link.revision = owner.currency_wars_revision;
+            }
+            panel
+        } else {
+            if !changed {
+                return Ok(Some(&entry.factors));
+            }
+            Factors::effective(entry.base, book)?
+        };
+        entry.factors = Factors {
+            revision: book.currency_wars_revision,
+            retention: entry.factors.retention,
+            ..Factors::new(&panel)?
+        };
+        Ok(Some(&entry.factors))
     }
 }
 
 impl DamageFormula for CurrencyWarsDamage<'_> {
-    fn register_memosprite(&mut self, actor: usize, template: usize) {
+    fn register_memosprite(
+        &mut self,
+        actor: usize,
+        template: usize,
+        owner: usize,
+        units: &[CombatUnit<'_>],
+        rules: &[MemospriteInheritance],
+    ) -> Result<(), String> {
+        let (base, factors) = self.sprites[template].clone();
+        let mut entry = Entry {
+            base,
+            factors,
+            inherited: None,
+        };
+        let mut rules = rules
+            .iter()
+            .filter_map(|r| match r.stat {
+                InheritedStat::CurrencyWars(stat) if r.ratio > 0. => Some((stat, r.mode, r.ratio)),
+                _ => None,
+            })
+            .peekable();
+        if rules.peek().is_some() {
+            let owner_base = self.factors[owner]
+                .as_ref()
+                .ok_or("missing owner currency_wars panel")?
+                .base;
+            let book = &units[owner].modifiers;
+            let source = Factors::effective(owner_base, book)?;
+            let mut snapshot = base.clone();
+            let mut dynamic = Vec::new();
+            for (stat, mode, ratio) in rules {
+                // 专属减伤只来自固定面板，战斗中的减伤状态由常规属性计算。
+                if stat == Stat::DamageReduction {
+                    inherit(&mut snapshot, owner_base, stat, ratio)?;
+                } else if mode == InheritanceMode::Snapshot {
+                    inherit(&mut snapshot, &source, stat, ratio)?;
+                } else {
+                    dynamic.push((stat, ratio));
+                }
+            }
+            let mut initial = snapshot.clone();
+            for &(stat, ratio) in &dynamic {
+                inherit(&mut initial, &source, stat, ratio)?;
+            }
+            entry.factors = Factors::new(&initial)?;
+            entry.inherited = Some(Box::new(Inheritance {
+                snapshot,
+                owner,
+                owner_base,
+                revision: book.currency_wars_revision,
+                dynamic,
+            }));
+        }
         self.factors.resize_with(actor, || None);
-        self.factors.push(Some(self.sprites[template].clone()));
+        self.factors.push(Some(entry));
+        Ok(())
     }
 
     fn retention(&self, actor: usize) -> f64 {
         match self.factors.get(actor) {
-            Some(Some((_, f))) => f.retention,
+            Some(Some(entry)) => entry.factors.retention,
             _ => 1.0,
         }
     }
@@ -163,10 +301,10 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
     fn snapshot_break_factor(
         &mut self,
         actor: usize,
-        source: &ModifierBook<'_>,
+        units: &[CombatUnit<'_>],
     ) -> Result<f64, String> {
         Ok(self
-            .source_factors(actor, source)?
+            .source_factors(actor, units)?
             .map_or(1., |p| p.break_damage))
     }
 
@@ -174,14 +312,14 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
         &mut self,
         hit: &HitContext<'_>,
         rng: &mut rng::HitRng<'_>,
-        modifiers: &ModifierBook<'_>,
+        units: &[CombatUnit<'_>],
     ) -> Result<DamageResult, String> {
         // 严格回放依次消费暴击和幸运判定，两条随机流相互独立。
-        let mut result = StandardDamage.calculate(hit, rng, modifiers)?;
+        let mut result = StandardDamage.calculate(hit, rng, units)?;
         // 超击破的来源倍率已在本段开始时写入 hit.factor，目标减伤仍逐次计算。
         let source = match hit.kind {
             HitKind::SuperBreak => None,
-            _ => self.source_factors(hit.actor, modifiers)?,
+            _ => self.source_factors(hit.actor, units)?,
         };
         if let Some(panel) = source {
             if hit.crit_rate.is_some()

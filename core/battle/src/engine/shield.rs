@@ -133,7 +133,7 @@ impl<F: DamageFormula> State<'_, F> {
         mode: ShieldMode,
     ) -> Result<(), String> {
         let actor = layer.source.ok_or("shield grant requires source")?;
-        layer.amount = math::shield(layer.amount, self.units[actor].spec.stats.shield_bonus)?;
+        layer.amount = math::shield(layer.amount, self.total(actor, Attribute::ShieldBonus)?)?;
         if layer.amount < 0.0 || finite(cap, "shield cap")? < 0.0 {
             return Err("negative shield or cap".into());
         }

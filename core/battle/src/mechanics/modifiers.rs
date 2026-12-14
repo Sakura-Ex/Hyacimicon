@@ -157,6 +157,13 @@ impl Property {
             | Self::Snapshot { target, .. } => Some(target),
             Self::SpeedAddedRatio => Some(Attribute::Speed),
             Self::DefenseAddedRatio => Some(Attribute::Defense),
+            Self::EffectHit => Some(Attribute::EffectHit),
+            Self::EffectRes => Some(Attribute::EffectRes),
+            Self::ControlRes => Some(Attribute::ControlRes),
+            Self::BreakEfficiency => Some(Attribute::BreakEfficiency),
+            Self::SuperBreakBonus => Some(Attribute::SuperBreakBonus),
+            Self::Vulnerability => Some(Attribute::Vulnerability),
+            Self::BreakVulnerability => Some(Attribute::BreakVulnerability),
             Self::DamageBonus => Some(Attribute::DamageBonus),
             Self::CritDamage => Some(Attribute::CritDamage),
             _ => None,
@@ -323,8 +330,9 @@ pub(crate) struct ModifierBook<'a> {
     pub instances: Vec<ModifierInstance<'a>>,
     next_periodic_serial: u64,
     // 状态移除后保留位，读取时只计入本实例的继承值与活动状态。
-    touched: u16,
-    inherited: Option<Box<[(Attribute, InheritedValue)]>>,
+    touched: u32,
+    inherited_mask: u32,
+    inherited: Box<[InheritedValue]>,
     pub(crate) speed_dirty: bool,
     live_speed: bool,
     pub(crate) speed_steps: f64,
@@ -348,22 +356,40 @@ impl<'a> ModifierBook<'a> {
 
     pub(crate) fn touches(&self, stat: Attribute) -> bool {
         self.touched & (1 << stat as u8) != 0
-            && (!self.instances.is_empty() || self.inherited.is_some())
+            && (!self.instances.is_empty() || self.inherited_mask != 0)
     }
 
-    pub(crate) fn set_inheritance(&mut self, values: Vec<(Attribute, InheritedValue)>) {
-        for (stat, _) in &values {
-            self.touched |= 1 << *stat as u8;
+    pub(crate) fn set_inheritance(&mut self, mut values: Vec<(Attribute, InheritedValue)>) {
+        values.sort_unstable_by_key(|(stat, _)| *stat as u8);
+        for (stat, value) in &values {
+            self.inherited_mask |= 1 << *stat as u8;
+            if *stat == Attribute::Speed {
+                self.speed_dirty = true;
+                self.live_speed = matches!(value, InheritedValue::Dynamic { .. });
+            }
         }
-        self.inherited = Some(values.into_boxed_slice());
+        self.touched |= self.inherited_mask;
+        self.inherited = values.into_iter().map(|(_, value)| value).collect();
+    }
+
+    fn inherited_index(&self, stat: Attribute) -> Option<usize> {
+        let bit = 1 << stat as u8;
+        if self.inherited_mask & bit == 0 {
+            return None;
+        }
+        // 入场按属性编号排序，低位中置位的个数即该属性在紧凑数组中的位置。
+        let index = (self.inherited_mask & (bit - 1)).count_ones();
+        Some(index as usize)
     }
 
     pub(crate) fn inherited(&self, stat: Attribute) -> Option<&InheritedValue> {
-        self.inherited
-            .as_deref()?
-            .iter()
-            .find(|(s, _)| *s == stat)
-            .map(|(_, v)| v)
+        Some(&self.inherited[self.inherited_index(stat)?])
+    }
+
+    pub(crate) fn freeze_inheritance(&mut self, stat: Attribute, value: f64) {
+        if let Some(index) = self.inherited_index(stat) {
+            self.inherited[index] = InheritedValue::Snapshot(value);
+        }
     }
 
     /// 按 ID、来源和叠层规则施加状态，返回最终层数。
@@ -612,13 +638,7 @@ impl<'a> ModifierBook<'a> {
 
     /// 合并面板和活动状态的承伤倍率。
     pub fn damage_retention(&self, base: f64) -> Result<f64, String> {
-        let retained = self.stack_retention();
-        if retained != 1.0 && (!base.is_finite() || base > 1.0) {
-            return Err(
-                "assembled damage reduction must be finite and at most 1 when modified".into(),
-            );
-        }
-        Ok((1.0 - base) * retained)
+        Ok(crate::math::damage_retention(base)? * self.stack_retention())
     }
 
     /// 导出当前活动状态的来源、层数和余寿命。

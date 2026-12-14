@@ -193,7 +193,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: Option<usize>,
         id: u64,
         buffers: DecisionBuffers,
-    ) -> Decision {
+    ) -> Result<Decision, String> {
         let DecisionBuffers {
             mut legal,
             mut axis,
@@ -242,14 +242,14 @@ impl<F: DamageFormula> State<'_, F> {
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],
             axis,
-            units: self.unit_snapshots(units),
+            units: self.unit_snapshots(units)?,
         };
-        Decision {
+        Ok(Decision {
             id,
             point,
             observation,
             legal,
-        }
+        })
     }
 
     /// 执行一个完整动作，依次处理绑定、付费、效果、收益与结束事件。

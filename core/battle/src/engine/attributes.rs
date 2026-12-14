@@ -42,7 +42,10 @@ impl<F: DamageFormula> State<'_, F> {
             if !book.needs_speed_update() {
                 continue;
             }
-            if book.speed_dirty && !book.instances.iter().any(|m| m.definition.tracks_speed()) {
+            if book.speed_dirty
+                && book.inherited(Attribute::Speed).is_none()
+                && !book.instances.iter().any(|m| m.definition.tracks_speed())
+            {
                 self.speed_targets.swap_remove(i);
             }
             let speed = self.total(actor, Attribute::Speed)?;
@@ -60,6 +63,32 @@ impl<F: DamageFormula> State<'_, F> {
             self.units[actor].modifiers.update_speed_steps(speed);
         }
         Ok(())
+    }
+
+    /// 倍率只传递相对中性值的变化量，避免重复累加 1。
+    fn inheritance_source(
+        &self,
+        owner: usize,
+        stat: Attribute,
+        path: Option<&Path<'_>>,
+    ) -> Result<f64, String> {
+        let value = self.attribute(owner, stat, Read::Total, path)?;
+        Ok(match stat {
+            Attribute::EnergyRegenRate | Attribute::IndependentMultiplier => value - 1.0,
+            _ => value,
+        })
+    }
+
+    pub(super) fn inheritance_snapshot(
+        &self,
+        owner: usize,
+        stat: Attribute,
+        ratio: f64,
+    ) -> Result<f64, String> {
+        finite(
+            self.inheritance_source(owner, stat, None)? * ratio,
+            "memosprite inheritance",
+        )
     }
 
     pub(super) fn total(&self, actor: usize, stat: Attribute) -> Result<f64, String> {
@@ -103,8 +132,61 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::DamageBonus => stats.damage_bonus,
             Attribute::HealingBonus => stats.healing_bonus,
             Attribute::EnergyRegenRate => 1.0,
-            Attribute::BreakEffect => 0.0,
+            Attribute::BreakEffect
+            | Attribute::EffectHit
+            | Attribute::EffectRes
+            | Attribute::ControlRes
+            | Attribute::BreakEfficiency
+            | Attribute::SuperBreakBonus
+            | Attribute::BreakVulnerability => 0.0,
+            Attribute::Taunt => stats.taunt,
+            Attribute::DefenseReduction => stats.defense_reduction,
+            Attribute::DefenseIgnore => stats.defense_ignore,
+            Attribute::Resistance => stats.resistance,
+            Attribute::ResistancePenetration => stats.resistance_penetration,
+            Attribute::Vulnerability => stats.vulnerability,
+            Attribute::DamageReduction => stats.damage_reduction,
+            Attribute::IndependentMultiplier => stats.independent_multiplier,
+            Attribute::IncomingHealingBonus => stats.incoming_healing_bonus,
+            Attribute::ShieldBonus => stats.shield_bonus,
         };
+        let value = self.modified_attribute(actor, stat, read, parent, base)?;
+        if stat == Attribute::DamageReduction {
+            let retained = unit.modifiers.damage_retention(value)?;
+            if retained != 1.0 - value {
+                return Ok(1.0 - retained);
+            }
+        }
+        Ok(value)
+    }
+
+    /// 结算时直接使用承伤倍率，避免很小的倍率经两次相减后丢失。
+    pub(super) fn damage_retention(&self, actor: usize) -> Result<f64, String> {
+        let unit = &self.units[actor];
+        let base = self.modified_attribute(
+            actor,
+            Attribute::DamageReduction,
+            Read::Total,
+            None,
+            unit.spec.stats.damage_reduction,
+        )?;
+        unit.modifiers.damage_retention(base)
+    }
+
+    /// 元素面板替换基础抗性，通用抗性增减和继承仍然生效。
+    pub(super) fn resistance(&self, actor: usize, base: f64) -> Result<f64, String> {
+        self.modified_attribute(actor, Attribute::Resistance, Read::Total, None, base)
+    }
+
+    fn modified_attribute(
+        &self,
+        actor: usize,
+        stat: Attribute,
+        read: Read,
+        parent: Option<&Path<'_>>,
+        base: f64,
+    ) -> Result<f64, String> {
+        let unit = &self.units[actor];
         if !unit.modifiers.touches(stat) {
             return Ok(base);
         }
@@ -129,7 +211,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut delta = match unit.modifiers.inherited(stat) {
             Some(InheritedValue::Snapshot(value)) => *value,
             Some(InheritedValue::Dynamic { owner, ratio }) => {
-                self.attribute(*owner, stat, Read::Total, Some(&path))? * ratio
+                self.inheritance_source(*owner, stat, Some(&path))? * ratio
             }
             None => 0.0,
         };

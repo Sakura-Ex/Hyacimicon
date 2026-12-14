@@ -257,9 +257,7 @@ impl<F: DamageFormula> State<'_, F> {
         amount: f64,
         efficiency: f64,
     ) -> Result<f64, String> {
-        let bonus = self.units[actor]
-            .modifiers
-            .delta(Property::BreakEfficiency)?;
+        let bonus = self.total(actor, Attribute::BreakEfficiency)?;
         finite(
             amount * finite(1. + efficiency + bonus, "break efficiency")?.max(0.),
             "effective toughness reduction",

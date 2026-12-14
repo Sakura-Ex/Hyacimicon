@@ -240,17 +240,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         index
     }
 
-    pub(super) fn retire_memosprite(&mut self, actor: usize) {
+    pub(super) fn retire_memosprite(&mut self, actor: usize) -> Result<(), String> {
+        // 退场实例仍会出现在观测和终局结果中，固定此刻来自主人的减伤。
+        let stat = Attribute::DamageReduction;
+        if let Some(InheritedValue::Dynamic { owner, ratio }) =
+            self.units[actor].modifiers.inherited(stat)
+        {
+            let value = self.inheritance_snapshot(*owner, stat, *ratio)?;
+            self.units[actor].modifiers.freeze_inheritance(stat, value);
+        }
         let unit = &mut self.units[actor];
         unit.position = None;
         unit.hp = 0.0;
         self.field.members.retain(|&i| i != actor);
         self.field.ally_count -= 1;
+        self.speed_targets.retain(|&i| i != actor);
+        self.hp_inheritance.retain(|link| link.sprite != actor);
         self.pending.turns.retain(|p| p.actor != actor);
         self.pending.follow_ups.retain(|p| p.actor != actor);
         self.field.ultimates.retain(|op| op.actor != actor);
         self.field.axes.retain(|&i| Some(i) != unit.axis);
         trace!(self, "memosprite_exit", actor, None, None, None, None);
+        Ok(())
     }
 
     /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。
