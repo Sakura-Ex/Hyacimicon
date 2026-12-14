@@ -466,26 +466,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref key,
                 ref value,
                 target,
-            } => {
-                for recipient in self.state_targets(actor, action, target)? {
-                    let amount = self.evaluate(recipient, value)?;
-                    let values = &mut self.units[recipient].dynamic_values;
-                    if let Some(slot) = values.get_mut(key) {
-                        *slot = amount;
-                    } else {
-                        values.insert(key.clone(), amount);
-                    }
-                    trace!(
-                        self,
-                        "dynamic_value",
-                        actor,
-                        Some(recipient),
-                        Some(key),
-                        Some(amount),
-                        None,
-                    );
-                }
-            }
+            } => self.set_dynamic_value(actor, action, key, value, target)?,
             Effect::DynamicEnergy { ref amount, target } => {
                 let value = self.evaluate(actor, amount)?;
                 self.apply_effect(

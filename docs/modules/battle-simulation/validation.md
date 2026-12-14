@@ -32,7 +32,7 @@
 
 变量键相同时逐项覆盖数值，状态列表按当前位置重写标识、来源、层数和剩余计时。`observations_refresh_variables_and_statuses_when_slots_are_reused` 对照了标识替换、新增变量、负零和清空状态后的分步与自动结果。
 
-重复写入已有变量时原位更新数值，新增变量时分配键名。直接结算先读取减伤和弱点，再把单位的变量表与状态文本移入结果。分步结算沿用已生成的观测存储。`audit_interactions` 的 `variable writes` 让 4 人从空表开始，各写 4 个变量，比较写 1 轮和写 32 轮的耗时，每组用种子 5 运行 100 场。`automatic_and_stepped_results_preserve_statuses_variables_and_derived_stats` 对照两种结算的完整结果和回放。
+[动态变量写入](../../../core/battle/src/engine/effects/values.rs)按目标顺序执行。一次写入的常量或事件字段只求值一次，生命、属性和变量表达式由每个接收者分别求值。没有目标时跳过求值。重复写入已有变量时原位更新数值，新增变量时分配键名。直接结算先读取减伤和弱点，再把单位的变量表与状态文本移入结果。分步结算沿用已生成的观测存储。`audit_interactions` 的 `variable writes` 让 4 人从空表开始，各写 4 个变量，比较写 1 轮和写 32 轮的耗时，每组用种子 5 运行 100 场。`automatic_and_stepped_results_preserve_statuses_variables_and_derived_stats` 对照两种结算的完整结果和回放。
 
 分步观测按单位复用未变的自然、附加与合并弱点集合。回放用七位掩码比较附加弱点，状态到期时按实例合并同批记录。先输出该批全部到期记录，再按单位顺序输出附加集合有变化的弱点数。[弱点回归](../../../core/battle/tests/combat/weakness_attachments.rs)覆盖多来源重合、自然与附加重合、同一回合换成等量的其他元素，以及自然弱点未知和已知为空。
 

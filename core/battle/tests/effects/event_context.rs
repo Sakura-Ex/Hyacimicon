@@ -42,6 +42,64 @@ fn when(flag: EventFlag, effect: Effect) -> Effect {
 }
 
 #[test]
+fn group_writes_share_hit_values_and_read_each_recipients_health() {
+    let write = |key: &str, value| Effect::SetDynamicValue {
+        key: key.into(),
+        value,
+        target: Target::AllAllies,
+    };
+    let mut hero = unit("hero", 100.0);
+    hero.actions = vec![action("hit", vec![damage(100.0, Target::AbilityTarget)])];
+    let mut partner = unit("partner", 10.0);
+    partner.stats.max_hp = 1500.0;
+    let mut s = scenario(vec![hero, partner], vec![vec![unit("foe", 1.0)]]);
+    s.max_actions = 1;
+    s.mechanics.triggers.push(hook(
+        "hero",
+        BattleEvent::Hit,
+        vec![
+            write(
+                "hit",
+                Expression::Event {
+                    field: EventValue::Damage,
+                },
+            ),
+            write("max", Expression::MaxHp),
+            write("zero", Expression::Constant { value: 1.0 }),
+            write("zero", Expression::Constant { value: -0.0 }),
+        ],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    for (id, hp) in [("hero", 1000.0), ("partner", 1500.0)] {
+        let values = &state(&r, id).dynamic_values;
+        close(values["hit"], 100.0);
+        close(values["max"], hp);
+        assert_eq!(values["zero"].to_bits(), (-0.0_f64).to_bits());
+    }
+}
+
+#[test]
+fn constant_writes_validate_finiteness_only_for_selected_targets() {
+    let mut s = scenario(vec![unit("hero", 100.0)], vec![vec![unit("foe", 1.0)]]);
+    let invalid = |target| Effect::SetDynamicValue {
+        key: "x".into(),
+        value: Expression::Constant {
+            value: f64::INFINITY,
+        },
+        target,
+    };
+    s.max_actions = 1;
+    s.allies[0].actions = vec![action("empty", vec![invalid(Target::EventTarget)])];
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, "hero").dynamic_values.contains_key("x"));
+    s.allies[0].actions = vec![action("bad", vec![invalid(Target::AllAllies)])];
+    assert_eq!(
+        simulate(&s, 42).unwrap_err(),
+        "nonfinite dynamic expression result"
+    );
+}
+
+#[test]
 fn overkill_reports_final_damage_shield_and_actual_loss() {
     let mut hero = unit("hero", 100.0);
     hero.stats.crit_rate = 1.0;

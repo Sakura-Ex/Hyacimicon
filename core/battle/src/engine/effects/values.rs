@@ -1,7 +1,56 @@
-//! 读取动态表达式与运行时条件。
+//! 写入动态变量，读取表达式与运行时条件。
 use crate::engine::*;
+use crate::expression::Expression;
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 常量和当前事件参数在本次写入中共用。属性、生命与变量都属于各自的接收者。
+    pub(super) fn set_dynamic_value(
+        &mut self,
+        actor: usize,
+        action: &str,
+        key: &str,
+        value: &Expression,
+        target: Target,
+    ) -> Result<(), String> {
+        let mut targets = self.state_targets(actor, action, target)?;
+        let recipients: &[usize] = targets.as_mut_slice();
+        match value {
+            Expression::Constant { .. } | Expression::Event { .. } => {
+                if let Some(&first) = recipients.first() {
+                    let amount = self.evaluate(first, value)?;
+                    for &recipient in recipients {
+                        self.write_dynamic_value(actor, recipient, key, amount);
+                    }
+                }
+            }
+            _ => {
+                for &recipient in recipients {
+                    let amount = self.evaluate(recipient, value)?;
+                    self.write_dynamic_value(actor, recipient, key, amount);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn write_dynamic_value(&mut self, _actor: usize, recipient: usize, key: &str, amount: f64) {
+        let values = &mut self.units[recipient].dynamic_values;
+        if let Some(slot) = values.get_mut(key) {
+            *slot = amount;
+        } else {
+            values.insert(key.to_owned(), amount);
+        }
+        trace!(
+            self,
+            "dynamic_value",
+            _actor,
+            Some(recipient),
+            Some(key),
+            Some(amount),
+            None,
+        );
+    }
+
     /// 读取当前动作和命中上下文，短路计算条件树。
     pub(in crate::engine) fn condition(
         &self,
