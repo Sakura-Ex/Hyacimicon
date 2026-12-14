@@ -231,6 +231,53 @@ fn simultaneous_expiry_records_one_change_per_unit_after_all_expirations() {
 }
 
 #[test]
+fn automatic_and_stepped_results_preserve_statuses_variables_and_derived_stats() {
+    use battle_core::{decision::Automatic, diagnostics::simulate_with_policy};
+    let mut s = scenario(vec![unit("a", 200.)], vec![vec![unit("e", 1.)]]);
+    install(&mut s, "ice_guard", vec![Element::Ice], None);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("ice_guard")
+        .unwrap()
+        .properties
+        .push(PropertyChange {
+            property: Property::DamageReduction,
+            value: Expression::Constant { value: 0.25 },
+        });
+    let write = |value| Effect::SetDynamicValue {
+        key: "counter".into(),
+        value: Expression::Constant { value },
+        target: Target::EnemyLowestHp,
+    };
+    s.allies[0].actions = vec![action(
+        "setup",
+        vec![write(2.), add("ice_guard"), write(-0.)],
+    )];
+    s.max_actions = 1;
+    let direct = simulate(&s, 7, true).unwrap();
+    let observed = simulate_with_policy(&s, 7, true, &mut || false, &mut Automatic).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&direct).unwrap(),
+        serde_json::to_vec(&observed).unwrap()
+    );
+    let enemy = state(&direct, "e");
+    assert_eq!(
+        enemy.dynamic_values["counter"].to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert_eq!(enemy.modifiers.len(), 1);
+    assert_eq!(enemy.modifiers[0].id, "ice_guard");
+    assert_eq!(enemy.modifiers[0].source, "a");
+    close(enemy.damage_reduction, 0.25);
+    assert!(enemy
+        .weaknesses
+        .as_ref()
+        .unwrap()
+        .attached
+        .contains(&Element::Ice));
+}
+
+#[test]
 fn unknown_natural_input_is_distinct_from_empty() {
     let mut s = scenario(vec![unit("a", 100.0)], vec![vec![unit("e", 1.0)]]);
     s.mechanics.natural_weaknesses.insert("e".into(), vec![]);

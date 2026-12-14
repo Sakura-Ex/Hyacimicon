@@ -56,6 +56,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .map(|u| u.id.clone())
                     .collect(),
             });
+        let summon_axes = self.summon_snapshots();
         BattleResult {
             queue,
             cycle: self.timeline.cycle + 1,
@@ -70,8 +71,8 @@ impl<F: DamageFormula> State<'_, F> {
             waves_cleared: summary.waves_cleared,
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],
-            units: self.unit_snapshots(units),
-            summon_axes: self.summon_snapshots(),
+            units: self.take_unit_snapshots(units),
+            summon_axes,
             #[cfg(feature = "diagnostics")]
             events: std::mem::take(&mut self.events),
             #[cfg(feature = "diagnostics")]

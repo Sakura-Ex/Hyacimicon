@@ -659,9 +659,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 for recipient in self.state_targets(actor, action, target)? {
                     let amount = self.evaluate(recipient, value)?;
-                    self.units[recipient]
-                        .dynamic_values
-                        .insert(key.clone(), amount);
+                    let values = &mut self.units[recipient].dynamic_values;
+                    if let Some(slot) = values.get_mut(key) {
+                        *slot = amount;
+                    } else {
+                        values.insert(key.clone(), amount);
+                    }
                     trace!(
                         self,
                         "dynamic_value",

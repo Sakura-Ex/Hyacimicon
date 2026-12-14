@@ -64,6 +64,7 @@ fn main() {
     measure_queue();
     measure_selection();
     measure_weakness();
+    measure_dynamic_updates();
 }
 // 击破增幅在击破前生效。普通火击破基础量 15，增幅 50% 后为 22.5。
 fn check_break_bonus() {
@@ -328,6 +329,39 @@ fn measure_weakness() {
         bench(&format!("100 reductions, bypass={bypass}"), &s, 500);
     }
 }
+fn measure_dynamic_updates() {
+    use battle_core::expression::Expression;
+    let mut s = scenario(
+        (0..4).map(|i| unit(&format!("ally{i}"), 200.)).collect(),
+        vec![vec![unit("enemy", 1.)]],
+    );
+    s.max_actions = 1;
+    for writes in [1, 32] {
+        let effects = (0..4)
+            .map(|i| Effect::SetDynamicValue {
+                key: format!("dynamic.value.key_{i}"),
+                value: Expression::Constant { value: -(i as f64) },
+                target: Target::AllAllies,
+            })
+            .collect();
+        s.allies[0].actions = vec![action(
+            "write",
+            vec![Effect::Repeat {
+                count: Expression::Constant {
+                    value: f64::from(writes),
+                },
+                effects,
+            }],
+        )];
+        let result = simulate(&s, 5).unwrap();
+        for ally in result.units.iter().filter(|u| u.ally) {
+            assert_eq!(ally.dynamic_values.len(), 4);
+            assert!(ally.dynamic_values["dynamic.value.key_0"].is_sign_negative());
+        }
+        bench(&format!("variable writes {writes}"), &s, 100);
+    }
+}
+
 fn bench(label: &str, s: &Scenario, n: usize) {
     let mut samples = [0.; 7];
     black_box(simulate(s, 0).unwrap());

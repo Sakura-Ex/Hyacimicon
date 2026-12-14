@@ -183,6 +183,10 @@ impl<'a> CombatUnit<'a> {
         }
         let active = &self.modifiers.instances;
         let states = &mut previous.modifiers;
+        if active.is_empty() {
+            states.clear();
+            return;
+        }
         states.truncate(active.len());
         for (old, current) in states.iter_mut().zip(active) {
             let crate::modifiers::ModifierState {
@@ -199,14 +203,16 @@ impl<'a> CombatUnit<'a> {
         states.extend(active[states.len()..].iter().map(|m| m.state.clone()));
     }
 
-    /// 导出当前单位快照，观测和最终结果共用相同字段。
-    fn snapshot(
+    /// 内联两种取数方式，让编译器去掉观测与直接结算之间的分支。
+    #[inline(always)]
+    fn snapshot<const FINAL: bool>(
         &self,
         previous: Option<&mut UnitResult>,
         weaknesses: Option<crate::weakness::WeaknessState>,
         axis: &Axis<'_>,
         mode_retention: f64,
     ) -> UnitResult {
+        // 先用当前状态算出减伤和弱点。直接结算时由调用方移入两份列表。
         let (id, dynamic_values, modifiers) = if let Some(old) = previous {
             debug_assert_eq!(old.id, self.spec.id);
             self.refresh_snapshot_lists(old);
@@ -215,6 +221,8 @@ impl<'a> CombatUnit<'a> {
                 std::mem::take(&mut old.dynamic_values),
                 std::mem::take(&mut old.modifiers),
             )
+        } else if FINAL {
+            (self.spec.id.to_owned(), Default::default(), Vec::new())
         } else {
             (
                 self.spec.id.to_owned(),
@@ -1146,10 +1154,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .retain(|p| p.actor != owner || p.summon.is_none());
     }
 
-    fn unit_snapshot(&self, index: usize, mut old: Option<&mut UnitResult>) -> UnitResult {
+    #[inline(always)]
+    fn unit_snapshot<const FINAL: bool>(
+        &self,
+        index: usize,
+        mut old: Option<&mut UnitResult>,
+    ) -> UnitResult {
         let unit = &self.units[index];
         let weaknesses = old.as_deref_mut().and_then(|u| u.weaknesses.take());
-        unit.snapshot(
+        unit.snapshot::<FINAL>(
             old,
             self.weakness_state(index, weaknesses),
             &self.axes[self.primary(index)],
@@ -1166,12 +1179,34 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let count = self.observed_actor_index(self.units.len());
         debug_assert!(units.len() <= count);
         for (i, old) in units.iter_mut().enumerate() {
-            *old = self.unit_snapshot(self.runtime_actor_index(i), Some(old));
+            *old = self.unit_snapshot::<false>(self.runtime_actor_index(i), Some(old));
         }
         units.extend(
-            (units.len()..count).map(|i| self.unit_snapshot(self.runtime_actor_index(i), None)),
+            (units.len()..count)
+                .map(|i| self.unit_snapshot::<false>(self.runtime_actor_index(i), None)),
         );
         units
+    }
+
+    /// 分步会话继续复用已有观测。直接结算时，把实例的变量和状态文本移入结果。
+    pub(super) fn take_unit_snapshots(&mut self, units: Vec<UnitResult>) -> Vec<UnitResult> {
+        if !units.is_empty() {
+            return self.unit_snapshots(units);
+        }
+        let count = self.observed_actor_index(self.units.len());
+        (0..count)
+            .map(|i| {
+                let index = self.runtime_actor_index(i);
+                let mut snapshot = self.unit_snapshot::<true>(index, None);
+                let unit = &mut self.units[index];
+                snapshot.dynamic_values = std::mem::take(&mut unit.dynamic_values);
+                snapshot.modifiers = std::mem::take(&mut unit.modifiers.instances)
+                    .into_iter()
+                    .map(|modifier| modifier.state)
+                    .collect();
+                snapshot
+            })
+            .collect()
     }
 
     /// Set the enemy's birth distance before subsequent entry effects can read it.
