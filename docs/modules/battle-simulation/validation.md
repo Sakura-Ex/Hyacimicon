@@ -22,7 +22,7 @@
 
 直接指定目标与非随机单选省去临时名单。普通最低生命比例按运行下标打破平局，编队单选与多选共用比较顺序，依次比较属性值、扩散中心、站位和运行下标。随机编队选择先排好候选，再按原顺序抽取。用 `single_target_ties_keep_runtime_slot_and_center_order` 核对三种平局与属性优先的结果。
 
-编队多选先在栈上存放最多 8 个候选的排序键。少量取用时先划分前缀，再把入选者排好序。随机抽取保留完整候选顺序，不放回时按原顺序移除已选目标。用 `equal_hp_at_the_cutoff_uses_formation_order` 核对名次临界处的同血量目标。用 `random_group_preserves_the_order_of_the_remaining_pool` 对照一次抽完和逐个击倒后重选的命中顺序。
+编队多选在栈上存放最多 8 个排序键。名单超过 8 人、按确定顺序选取 2 至 8 人时，[选人逻辑](../../../core/battle/src/engine/operations/formation.rs)边遍历边维护有序的入选名单。名额已满时，落后于末位的候选直接跳过。其余情况收集候选，再按名额完整排序或划分前缀。随机抽取保留完整候选顺序，不放回时按原顺序移除已选目标。用 `equal_hp_at_the_cutoff_uses_formation_order` 核对名次临界处的同血量目标。用 `random_group_preserves_the_order_of_the_remaining_pool` 对照一次抽完和逐个击倒后重选的命中顺序。
 
 终结技按优先级、入场下标和技能下标建立索引，补位与换波时更新。每个决策点重新检查资源、行动权限和已排队的请求。自动战斗取首个合法操作，省去完整列表、单位快照和行动轴排序。分步会话和外部策略继续接收完整观测与列表。[分步用例](../../../core/battle/tests/session/stepping.rs)核对隐藏开场事件之后的公开下标、双向优先级、同优先级的排列和消耗能量后的列表。
 

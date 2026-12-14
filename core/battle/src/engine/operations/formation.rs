@@ -1,6 +1,8 @@
 //! 选择时冻结名单，效果执行前再次检查存活。
 use super::*;
 
+const INLINE_CANDIDATES: usize = 8;
+
 #[derive(Clone, Copy, Default)]
 struct Candidate {
     key: f64,
@@ -66,12 +68,45 @@ impl<F: DamageFormula> State<'_, F> {
             })?;
             return Ok(Targets::One(best.map(|c| c.index)));
         }
-        let mut targets = self.ordered_group(actor, q, indices)?;
         if q.order == O::Random {
-            self.draw_group(actor, action, q, targets.as_mut_slice())
-        } else {
-            Ok(targets)
+            let mut targets = self.ordered_group(actor, q, indices)?;
+            return self.draw_group(actor, action, q, targets.as_mut_slice());
         }
+        if indices.len() > INLINE_CANDIDATES {
+            if let Some(limit) = q.count.map(usize::from).filter(|&n| n <= INLINE_CANDIDATES) {
+                return self.ranked_prefix(actor, q, indices, limit);
+            }
+        }
+        self.ordered_group(actor, q, indices)
+    }
+
+    /// 候选数量可能溢出局部数组时，按名额保留排序最靠前的候选。
+    fn ranked_prefix(
+        &self,
+        actor: usize,
+        q: TargetSelection,
+        indices: &[usize],
+        limit: usize,
+    ) -> Result<Targets, String> {
+        let mut small = [Candidate::default(); INLINE_CANDIDATES];
+        let mut used = 0;
+        self.visit_candidates(actor, q, indices, |candidate| {
+            let mut at = used;
+            if used == limit {
+                at -= 1;
+                if !candidate.compare(&small[at]).is_lt() {
+                    return;
+                }
+            } else {
+                used += 1;
+            }
+            while at > 0 && candidate.compare(&small[at - 1]).is_lt() {
+                small[at] = small[at - 1];
+                at -= 1;
+            }
+            small[at] = candidate;
+        })?;
+        Ok(small[..used].iter().map(|c| c.index).collect())
     }
 
     fn ordered_group(
@@ -81,7 +116,7 @@ impl<F: DamageFormula> State<'_, F> {
         indices: &[usize],
     ) -> Result<Targets, String> {
         // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
-        let mut small = [Candidate::default(); 8];
+        let mut small = [Candidate::default(); INLINE_CANDIDATES];
         let mut used = 0;
         let mut large = Vec::new();
         self.visit_candidates(actor, q, indices, |candidate| {
@@ -123,7 +158,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(pool[..n].iter().map(|c| c.index).collect())
     }
 
-    // 内联两种收集方式，单选只更新最优值，多选写入候选数组。
+    // 遍历顺序和可选条件共用，按所需名额选择收集方式。
     #[inline(always)]
     fn visit_candidates(
         &self,

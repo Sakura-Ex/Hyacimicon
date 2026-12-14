@@ -387,7 +387,20 @@ fn direct_selection_checks_exclusions_and_repeat_count() {
 
 #[test]
 fn equal_hp_at_the_cutoff_uses_formation_order() {
-    for n in [6, 7, 8, 9, 35] {
+    for (n, count) in [
+        (6, 3),
+        (7, 3),
+        (8, 3),
+        (9, 3),
+        (35, 3),
+        (6, 9),
+        (16, 2),
+        (16, 6),
+        (16, 7),
+        (16, 8),
+        (35, 8),
+        (35, 9),
+    ] {
         let mut s = scenario(
             (0..n).map(|i| unit(&format!("a{i}"), 10.)).collect(),
             vec![vec![unit("enemy", 1.)]],
@@ -397,18 +410,22 @@ fn equal_hp_at_the_cutoff_uses_formation_order() {
         s.allies[1].initial_hp = 100.;
         s.allies[0].stats.speed = 100.;
         s.allies[0].actions = vec![action(
-            "three",
+            "lowest",
             vec![Effect::WithTargets {
                 selection: TargetSelection {
                     order: TargetOrder::LowestHp,
-                    count: Some(3),
+                    count: Some(count),
                     ..TargetSelection::new(Friendly)
                 },
                 effects: vec![pay()],
             }],
         )];
         let r = simulate(&s, 42).unwrap();
-        let expected = [1, n - 1, n - 2];
+        // 1 号血量最低，其余按反向站位依次排入，人数可少于请求数。
+        let expected: Vec<_> = std::iter::once(1)
+            .chain((0..n).rev().filter(|&i| i != 1))
+            .take(usize::from(count))
+            .collect();
         for (i, u) in s.allies.iter().enumerate() {
             close(
                 state(&r, &u.id).accumulated_hp_loss,
@@ -424,7 +441,39 @@ fn equal_hp_at_the_cutoff_uses_formation_order() {
                 .filter(|e| e.kind == "hp_consumed")
                 .map(|e| e.target.as_deref())
                 .collect();
-            assert_eq!(targets, expected.map(|i| Some(s.allies[i].id.as_str())));
+            assert_eq!(
+                targets,
+                expected
+                    .iter()
+                    .map(|&i| Some(s.allies[i].id.as_str()))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
+fn ranked_group_returns_only_eligible_units_when_slots_are_unfilled() {
+    for (area, expected) in [(A::Row(Back), "rear"), (A::Neighbors, "left")] {
+        let mut s = party(vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area,
+                order: TargetOrder::LowestHp,
+                count: Some(3),
+                ..TargetSelection::new(Friendly)
+            },
+            effects: vec![pay()],
+        }]);
+        for i in 0..4 {
+            s.allies.push(unit(&format!("outside{i}"), 10.0));
+            s.mechanics.ally_positions.push(Beyond);
+        }
+        let result = simulate(&s, 17).unwrap();
+        for ally in &s.allies {
+            close(
+                state(&result, &ally.id).accumulated_hp_loss,
+                if ally.id == expected { 10.0 } else { 0.0 },
+            );
         }
     }
 }
