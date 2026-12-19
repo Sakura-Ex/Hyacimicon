@@ -59,7 +59,9 @@ impl<F: DamageFormula> State<'_, F> {
                     .ok_or("context blast or splash requires an opposing context target")?;
                 let mut frame = self.target_scope(Some(center), 1);
                 if let Some(outer) = self.target_frame {
-                    if outer.primary == Some(center) {
+                    if let Some(bounce) = outer.bounce.filter(|b| b.landing == center) {
+                        frame.anchor = bounce.anchor;
+                    } else if outer.primary == Some(center) {
                         frame.anchor = outer.anchor;
                     }
                     frame.bounce = outer.bounce;

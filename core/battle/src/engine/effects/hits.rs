@@ -102,6 +102,8 @@ impl<F: DamageFormula> State<'_, F> {
         let mut small = [(0, 0u8); 6];
         let mut used = 0;
         let mut large = Vec::new();
+        // 绑定起手时冻结原主目标与格号，换人后仍供直接表达式计算距离。
+        let mut frame = self.target_scope(self.bound_target, 1);
         for index in 1..=hits {
             let counts = if large.is_empty() {
                 &mut small[..used]
@@ -118,7 +120,11 @@ impl<F: DamageFormula> State<'_, F> {
                     .next()
             };
             let Some(victim) = selected else { break };
-            let mut frame = self.target_scope(Some(victim), 1);
+            let anchor = self.units[victim].position;
+            if selection == BounceSelection::Random {
+                frame.primary = Some(victim);
+                frame.anchor = anchor;
+            }
             let previous_hits = if let Some((_, n)) = counts.iter_mut().find(|(i, _)| *i == victim)
             {
                 *n += 1;
@@ -137,6 +143,8 @@ impl<F: DamageFormula> State<'_, F> {
                 0
             };
             frame.bounce = Some(state::BounceFrame {
+                landing: victim,
+                anchor,
                 index,
                 previous_hits,
                 repeat_factor: repeat_factor.powi(i32::from(previous_hits)),

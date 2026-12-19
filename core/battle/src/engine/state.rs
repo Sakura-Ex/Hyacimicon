@@ -84,6 +84,9 @@ pub(super) struct TargetFrame {
 
 #[derive(Clone, Copy)]
 pub(super) struct BounceFrame {
+    /// 逐段扩散使用落点原格，直接伤害的参照仍由 TargetFrame 保存。
+    pub(super) landing: usize,
+    pub(super) anchor: Option<BattlePosition>,
     pub(super) index: u8,
     pub(super) previous_hits: u8,
     pub(super) repeat_factor: f64,

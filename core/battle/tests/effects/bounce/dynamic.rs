@@ -14,6 +14,46 @@ fn dynamic_scene(hits: f64, selection: BounceSelection, enemies: Vec<Unit>) -> S
 }
 
 #[test]
+fn bound_bounces_keep_the_original_reference_and_spread_at_each_landing() {
+    let hit = Effect::DynamicDamage {
+        scale: Scale::Attack,
+        ratio: field(Field::IsPrimary),
+        flat: field(Field::Distance),
+        hits: 1,
+        can_crit: false,
+        target: Target::ContextTarget,
+    };
+    let effects = vec![hit.clone(), spread(TargetArea::ContextBlast, hit)];
+    let dynamic = |selection| Effect::DynamicBounce {
+        hits: Expression::Constant { value: 2. },
+        selection,
+        repeat_factor: 1.,
+        effects: effects.clone(),
+    };
+    for bounce in [
+        dynamic(BounceSelection::BoundFirst),
+        dynamic(BounceSelection::PreferUnhit),
+        Effect::Bounce {
+            hits: 2,
+            repeat_factor: 1.,
+            effects,
+        },
+    ] {
+        let mut first = unit("first", 1.);
+        first.initial_hp = 9.;
+        let mut s = single_effect(bounce, vec![first, unit("other", 1.)]);
+        s.mechanics
+            .triggers
+            .push(track_target(BattleEvent::AttackSegmentEnd));
+        let r = simulate(&s, 42).unwrap();
+        assert!(!state(&r, "first").alive);
+        // 首段击杀原主目标，邻位受 1 点扩散。次段直击仍按邻位计 1，扩散以新落点为中心计 10。
+        close(state(&r, "other").hp, 988.);
+        close(state(&r, "other").energy, 2.);
+    }
+}
+
+#[test]
 fn dynamic_hits_must_be_finite_positive_integers_within_the_bounce_limit() {
     for hits in [-1., 0., 0.5, 2.25, 256., f64::INFINITY, f64::NAN] {
         let s = dynamic_scene(hits, BounceSelection::Random, vec![unit("foe", 1.)]);

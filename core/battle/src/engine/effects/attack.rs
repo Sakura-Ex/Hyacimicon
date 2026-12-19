@@ -106,7 +106,13 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.attack.is_current(actor, self.event_depth) {
             return self.dispatch_source(BattleEvent::AfterAttack, actor.into(), action);
         }
-        if self.attack.boundary == AttackBoundary::Instance || self.attack.snapshot.is_none() {
+        let Some(attack) = self.attack.snapshot else {
+            return Ok(());
+        };
+        // 弹射先开段再执行子效果，隐式攻击在首次命中前仍由动作负责收尾。
+        if self.attack.boundary == AttackBoundary::Instance
+            || (self.attack.boundary == AttackBoundary::Action && attack.hit_index == 0)
+        {
             return Ok(());
         }
         self.attack.boundary = AttackBoundary::Manual;

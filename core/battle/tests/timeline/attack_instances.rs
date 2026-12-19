@@ -372,6 +372,37 @@ fn early_finish_does_not_hide_the_first_real_attack() {
 }
 
 #[test]
+fn finish_before_the_first_bounce_hit_preserves_automatic_completion() {
+    let effects = vec![Effect::AttackFinish, damage(3., Target::ContextTarget)];
+    for bounce in [
+        Effect::Bounce {
+            hits: 1,
+            repeat_factor: 1.,
+            effects: effects.clone(),
+        },
+        Effect::DynamicBounce {
+            hits: E::Constant { value: 1. },
+            selection: BounceSelection::PreferUnhit,
+            repeat_factor: 1.,
+            effects,
+        },
+    ] {
+        let mut s = scene(vec![bounce]);
+        s.mechanics.triggers.push(receive("a"));
+        let r = check(
+            s,
+            &[
+                (AttackStart, AttackId, &[1]),
+                (AttackSegmentEnd, HitIndex, &[1]),
+                (AfterAttack, HitIndex, &[1]),
+                (AfterAttack, TargetCount, &[1]),
+            ],
+        );
+        close(state(&r, "a").energy, 1.);
+    }
+}
+
+#[test]
 fn empty_owned_finishes_do_not_create_attack_events() {
     let s = scene(vec![
         Effect::AttackFinish,

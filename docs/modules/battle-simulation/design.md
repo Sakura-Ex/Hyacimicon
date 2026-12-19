@@ -207,7 +207,7 @@ flowchart LR
 
 `AttackFrame` 集中保存当前攻击的编号快照、归属、段状态、名单与收尾方式。嵌套攻击切换整帧，返回后恢复。收尾期间，原名单按首次命中顺序保存在列表前缀，回调只向末尾追加，返回后截去临时追加项。普通动作复用名单容量。
 
-所属作用域内在首次攻击前遇到 `AttackFinish` 会跳过该标记，后续攻击仍自动收尾。旧动作在攻击开始后执行过 `AttackFinish` 时沿用手动边界，每次通知该边界前新增的存活受击者，累计统计保留到动作结束。`WithAttackScope` 和监听器里的普通伤害沿用各自的独立名单，需要完整起止事件时使用 `AttackInstance`。外部监听单独发出的旧式 `AttackFinish` 沿用无攻击编号的通知，不读取外层名单。
+隐式攻击在首次命中前遇到 `AttackFinish` 会跳过该标记，即使弹射已经开段也保留自动收尾。旧动作在首次命中后执行过 `AttackFinish` 时沿用手动边界，每次通知该边界前新增的存活受击者，累计统计保留到动作结束。`WithAttackScope` 和监听器里的普通伤害沿用各自的独立名单，需要完整起止事件时使用 `AttackInstance`。外部监听单独发出的旧式 `AttackFinish` 沿用无攻击编号的通知，不读取外层名单。
 
 #### 附加伤害
 
@@ -367,7 +367,7 @@ flowchart LR
 
 第二种选法适合首段也随机的攻击。例如[货币战争景元](https://wiki.biligame.com/sr/货币战争/景元)的神君，图鉴 4.6.54 `characters-050` 描述每段随机选一个敌人并伤及相邻目标。使用 `WithTargets` 的 `ContextBlast` 选本段中心和左右各一格，或用 `ContextSplash` 单独处理邻格。两者都沿用本段落点、段号和重复系数。模拟中若中心在同段内先阵亡，邻格按原格定位，空格不跨越。固定中心用 `Blast`、`Splash`，仍以动作主目标定位。`AttackSegmentEnd` 的事件目标是本段落点，`AttackStart` 和 `AfterAttack` 保留动作主目标。
 
-段内用 `ContextTarget` 让伤害和削韧指向同一实例。表达式 `TargetContext` 提供本次弹射的段号 `bounce_index`（从 1 开始）、本轮此前选中该实例的次数 `previous_hits` 和累计系数 `repeat_factor`。子效果自己的 `hit_index` 仍按子效果计数。
+段内用 `ContextTarget` 让伤害和削韧指向同一实例。直接伤害公式中的 `is_primary` 和 `distance` 在固定弹射、`bound_first`、`prefer_unhit` 中始终以原主目标和原格为参照，`random` 按各段落点计算。进入 `ContextBlast` 或 `ContextSplash` 后，两项都按本段落点的原格计算。表达式 `TargetContext` 提供本次弹射的段号 `bounce_index`（从 1 开始）、本轮此前选中该实例的次数 `previous_hits` 和累计系数 `repeat_factor`。子效果自己的 `hit_index` 仍按子效果计数。
 
 例如，将 `Bounce.repeat_factor` 设为 0.5，给 `DynamicDamage.ratio` 填入 `{"op":"target_context","field":"repeat_factor"}`，同一实例前三次受到的攻击倍率分别为 100%、50%、25%。直接填固定削韧值时，削韧量保持不变。保留比例允许 0 至 1。分段规则是面向 4.7 的模拟器配置，具体技能的选人和倍率待实测。
 

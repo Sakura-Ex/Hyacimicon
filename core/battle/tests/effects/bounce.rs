@@ -148,7 +148,6 @@ fn replay_bounces(
     Ok(replay(&file, 42, &script)?.battle_result().clone())
 }
 
-#[cfg(feature = "diagnostics")]
 fn track_target(event: BattleEvent) -> Trigger {
     Trigger {
         owner: "hero".into(),
@@ -402,6 +401,17 @@ fn same_segment_splash_keeps_the_removed_memosprites_original_slot() {
     // 忆灵阵亡即退场，仍以 1 号格为中心。2 号格留空，3 号格不受影响。
     close(state(&r, "owner").hp, 989.);
     close(state(&r, "far").hp, 1000.);
+
+    // 改为首段击杀 3 号格，次段落到 1 号格的忆灵。扩散按落点原格命中 0 号格。
+    s.allies[1].initial_hp = 5.;
+    let Effect::Bounce { hits, .. } = &mut s.waves[0][0].actions[0].effects[0] else {
+        unreachable!()
+    };
+    *hits = 2;
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, "far").alive);
+    assert!(!state(&r, "sprite").alive);
+    close(state(&r, "owner").hp, 988.);
 }
 
 #[cfg(feature = "diagnostics")]
