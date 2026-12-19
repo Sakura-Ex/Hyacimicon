@@ -477,7 +477,7 @@ impl<F: DamageFormula> State<'_, F> {
             )?;
         }
         if let Some(report) = context.damage() {
-            if report.attack_type.is_some() {
+            if report.counts_as_hit {
                 self.dispatch_event(
                     BattleEvent::Hit,
                     context.source,

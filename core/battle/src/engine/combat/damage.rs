@@ -1,4 +1,5 @@
 //! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
+use super::DamageSequence;
 use crate::engine::*;
 mod dots;
 
@@ -33,7 +34,32 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
         base: f64,
-        hits: u8,
+        sequence: DamageSequence,
+        can_crit: bool,
+        target: Target,
+    ) -> Result<(), String> {
+        match sequence {
+            DamageSequence::Attack(hits) => {
+                self.damage_sequence::<false>(actor, action, base, (hits, false), can_crit, target)
+            }
+            DamageSequence::Additional { counts_as_hit } => self.damage_sequence::<true>(
+                actor,
+                action,
+                base,
+                (1, counts_as_hit),
+                can_crit,
+                target,
+            ),
+        }
+    }
+
+    // 在循环前选定结算路径，普通伤害沿用原有的段和目标记录。
+    fn damage_sequence<const ADDITIONAL: bool>(
+        &mut self,
+        actor: usize,
+        action: &str,
+        base: f64,
+        (hits, counts_as_hit): (u8, bool),
         can_crit: bool,
         target: Target,
     ) -> Result<(), String> {
@@ -43,7 +69,7 @@ impl<F: DamageFormula> State<'_, F> {
             1.0
         };
         for _ in 0..hits {
-            let segment = self.begin_segment(actor, action)?;
+            let segment = !ADDITIONAL && self.begin_segment(actor, action)?;
             for victim in self.targets(actor, action, target)? {
                 // An earlier recipient's callbacks can remove a later AoE target.
                 if !self.units[victim].alive() {
@@ -52,7 +78,9 @@ impl<F: DamageFormula> State<'_, F> {
                 if !factor.is_finite() || factor < 0.0 {
                     return Err("ally_damage_factor must be finite and non-negative".into());
                 }
-                self.record_attack_recipient(actor, victim);
+                if !ADDITIONAL {
+                    self.record_attack_recipient(actor, victim);
+                }
                 let mut attacker = self.attack_stats(actor, self.damage_element)?;
                 if can_crit {
                     attacker.crit_rate = self.total(actor, Attribute::CritRate)?;
@@ -65,7 +93,8 @@ impl<F: DamageFormula> State<'_, F> {
                     victim,
                     action,
                     kind: HitKind::Attack(self.hit_attack_type(actor)),
-                    basic: self.event_depth == 0
+                    basic: !ADDITIONAL
+                        && self.event_depth == 0
                         && self.attack_owner == Some(actor)
                         && self.current_action_kind == Some(ActionKind::Basic),
                     input,
@@ -73,7 +102,13 @@ impl<F: DamageFormula> State<'_, F> {
                     factor,
                     crit_rate: can_crit.then_some(attacker.crit_rate),
                 })?;
-                self.resolve_hit(actor.into(), victim, action, result)?;
+                self.resolve_damage::<ADDITIONAL>(
+                    actor.into(),
+                    victim,
+                    action,
+                    result,
+                    counts_as_hit,
+                )?;
             }
             self.end_segment(actor, action, segment)?;
         }
@@ -186,13 +221,30 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         hit: DamageResult,
     ) -> Result<(), String> {
-        let (report, broken) = self.apply_damage(
+        self.resolve_damage::<false>(actor, victim, action, hit, false)
+    }
+
+    fn resolve_damage<const ADDITIONAL: bool>(
+        &mut self,
+        actor: Source,
+        victim: usize,
+        action: &str,
+        hit: DamageResult,
+        counts_as_hit: bool,
+    ) -> Result<(), String> {
+        let (mut report, broken) = self.apply_damage(
             HitKind::Attack(self.source_attack_type(actor)),
             actor,
             victim,
             action,
             hit,
         )?;
+        if ADDITIONAL {
+            // 收尾等监听器处于更深的事件层，父攻击由触发事件携带。
+            report.attack = report.attack.or_else(|| self.event.attack_snapshot());
+            report.additional = true;
+            report.counts_as_hit = counts_as_hit;
+        }
         let context = EventContext {
             source: Some(actor),
             target: Some(victim),
@@ -347,6 +399,8 @@ impl<F: DamageFormula> State<'_, F> {
         Ok((
             DamageReport {
                 attack: self.attack_snapshot(),
+                additional: false,
+                counts_as_hit: attack_type.is_some(),
                 amount,
                 absorbed,
                 hp_loss,

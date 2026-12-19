@@ -124,6 +124,8 @@ pub enum EventFlag {
     TargetIsSelf,
     Critical,
     LuckyHit,
+    /// 本次伤害由附伤效果产生。
+    AdditionalDamage,
     /// 当前扣血来自主动消耗。
     HpConsumption,
     /// 本次伤害令生命归零，早于即时复活。

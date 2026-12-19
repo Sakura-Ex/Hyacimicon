@@ -14,6 +14,18 @@ class PublicScenarioTests(unittest.TestCase):
         scene = Path(__file__).resolve().parents[2] / "examples" / "anaxa-s2-full-battle.json"
         self.assertEqual(json.loads(scene.read_text(encoding="utf-8")), build())
 
+    def test_pursuits_resolve_as_additional_damage_after_automatic_finish(self) -> None:
+        """Both skill variants add damage without starting another attack."""
+        scene = build()
+        self.assertNotIn('"attack_finish"', json.dumps(scene["allies"]))
+        hooks = [hook for hook in scene["mechanics"]["triggers"] if hook["event"] == "after_attack"]
+        self.assertCountEqual([hook["action"] for hook in hooks], ["140502_skill", "anaxa_bonus_skill_approx"])
+        for hook in hooks:
+            pursuit = hook["effects"][1]["effects"][0]["effects"][0]
+            self.assertEqual(pursuit["type"], "additional_damage")
+            self.assertEqual(pursuit["attack_type"], "pursued")
+            self.assertFalse(pursuit.get("counts_as_hit", False))
+
     def test_initial_state_has_no_precharged_passive_or_energy(self) -> None:
         """Required triggers must arise during runtime, never from primed resources."""
         scene = build()

@@ -91,9 +91,6 @@
               "attack_type": "direct",
               "can_crit": true,
               "target": "all_enemies"
-            },
-            {
-              "type": "attack_finish"
             }
           ]
         },
@@ -181,9 +178,6 @@
                       "target": "enemy_random_uniform"
                     }
                   ]
-                },
-                {
-                  "type": "attack_finish"
                 }
               ]
             }
@@ -215,9 +209,6 @@
               "attack_type": "direct",
               "can_crit": true,
               "target": "ability_target"
-            },
-            {
-              "type": "attack_finish"
             }
           ]
         },
@@ -247,9 +238,6 @@
               "attack_type": "direct",
               "can_crit": true,
               "target": "ability_target"
-            },
-            {
-              "type": "attack_finish"
             }
           ]
         }
@@ -847,7 +835,7 @@
                 "type": "retarget_attack_random",
                 "effects": [
                   {
-                    "type": "elemental_damage",
+                    "type": "additional_damage",
                     "scale": "attack",
                     "ratio": {
                       "op": "constant",
@@ -1003,7 +991,7 @@
                 "type": "retarget_attack_random",
                 "effects": [
                   {
-                    "type": "elemental_damage",
+                    "type": "additional_damage",
                     "scale": "attack",
                     "ratio": {
                       "op": "constant",

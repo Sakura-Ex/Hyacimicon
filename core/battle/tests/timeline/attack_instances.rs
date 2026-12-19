@@ -304,3 +304,73 @@ fn energy_listener_damage_stays_out_of_both_enclosing_attacks() {
     close(state(&r, "b").hp, 995.);
     close(state(&r, "b").energy, 0.);
 }
+
+#[test]
+fn implicit_attack_finishes_once_with_original_target_and_attacker() {
+    let mut s = scene(vec![
+        damage(3., Target::AbilityTarget),
+        damage(2., Target::AllEnemies),
+    ]);
+    s.allies.push(unit("partner", 1.));
+    s.mechanics.triggers.extend([
+        receive("a"),
+        receive("b"),
+        listen(
+            "partner",
+            AfterAttack,
+            vec![
+                Effect::Energy {
+                    amount: 10.,
+                    target: Target::EventTarget,
+                },
+                Effect::Energy {
+                    amount: 5.,
+                    target: Target::EventSource,
+                },
+            ],
+        ),
+    ]);
+    let r = check(
+        s,
+        &[
+            (AttackStart, AttackId, &[1]),
+            (AfterAttack, AttackId, &[1]),
+            (AfterAttack, HitIndex, &[3]),
+            (AfterAttack, TargetCount, &[2]),
+        ],
+    );
+    close(state(&r, "hero").energy, 5.);
+    close(state(&r, "partner").energy, 0.);
+    close(state(&r, "a").energy, 11.);
+    close(state(&r, "b").energy, 1.);
+}
+
+#[test]
+fn support_action_skips_attack_events() {
+    let s = scene(vec![Effect::Energy {
+        amount: 5.,
+        target: Target::SelfUnit,
+    }]);
+    check(
+        s,
+        &[(AttackStart, AttackId, &[]), (AfterAttack, AttackId, &[])],
+    );
+}
+
+#[test]
+fn inner_finish_does_not_suppress_implicit_action_finish() {
+    let s = scene(vec![
+        damage(2., Target::AbilityTarget),
+        Effect::AttackInstance {
+            effects: vec![damage(1., Target::AllEnemies)],
+        },
+    ]);
+    check(
+        s,
+        &[
+            (AttackStart, AttackId, &[1, 2]),
+            (AfterAttack, AttackId, &[2, 1]),
+            (AfterAttack, TargetCount, &[2, 1]),
+        ],
+    );
+}

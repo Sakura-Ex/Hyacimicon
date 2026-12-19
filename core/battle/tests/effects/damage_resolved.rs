@@ -1,6 +1,11 @@
 //! 每次实际伤害结算共享同一份事件读数。
 use crate::common::*;
-use battle_core::{elements::Element, engine::simulate, expression::Expression, model::*};
+use battle_core::{
+    elements::{DamageElement, Element, ElementProfile},
+    engine::simulate,
+    expression::Expression,
+    model::*,
+};
 
 fn scene(effects: Vec<Effect>) -> Scenario {
     let mut hero = unit("hero", 100.);
@@ -220,4 +225,188 @@ fn event_and_value_names_round_trip() {
     ] {
         assert_eq!(serde_json::to_value(field).unwrap(), name);
     }
+}
+
+fn additional(flat: f64, counts_as_hit: bool) -> Effect {
+    Effect::AdditionalDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: flat },
+        element: DamageElement::Fixed {
+            element: Element::Wind,
+        },
+        attack_type: AttackType::Pursued,
+        can_crit: false,
+        target: Target::AllEnemies,
+        counts_as_hit,
+    }
+}
+
+fn install_profiles(s: &mut Scenario) {
+    for u in s.allies.iter().chain(s.waves.iter().flatten()) {
+        s.mechanics.element_profiles.insert(
+            u.id.clone(),
+            ElementProfile {
+                damage_bonus: Element::ALL.into_iter().map(|e| (e, 0.)).collect(),
+                resistance: Element::ALL.into_iter().map(|e| (e, 0.)).collect(),
+            },
+        );
+    }
+}
+
+fn reward(amount: f64) -> Effect {
+    Effect::Energy {
+        amount,
+        target: Target::SelfUnit,
+    }
+}
+
+fn flagged(flag: EventFlag, then_effects: Vec<Effect>) -> Effect {
+    Effect::Conditional {
+        condition: Condition::EventFlag { flag },
+        then_effects,
+        else_effects: vec![],
+    }
+}
+
+#[test]
+fn additional_damage_can_notify_hit_without_extending_the_attack() {
+    use BattleEvent::*;
+    use EventValue::*;
+    for counts_as_hit in [false, true] {
+        let mut s = scene(vec![
+            damage(12., Target::AbilityTarget),
+            additional(3., counts_as_hit),
+        ]);
+        s.waves[0][0].initial_hp = 900.;
+        s.waves[0].push(unit("other", 1.));
+        install_profiles(&mut s);
+        s.mechanics.triggers = vec![
+            listen(AttackStart, vec![reward(10.)]),
+            listen(AttackSegmentEnd, vec![reward(20.)]),
+            listen(
+                Hit,
+                vec![
+                    reward(1.),
+                    flagged(EventFlag::AdditionalDamage, vec![reward(2.)]),
+                ],
+            ),
+            listen(
+                DamageResolved,
+                vec![flagged(
+                    EventFlag::AdditionalDamage,
+                    vec![
+                        record("parent", AttackId),
+                        record("amount", Damage),
+                        reward(5.),
+                    ],
+                )],
+            ),
+            listen(
+                AfterAttack,
+                vec![
+                    record("attack", AttackId),
+                    record("targets", TargetCount),
+                    record("hits", HitIndex),
+                    record("segments", SegmentIndex),
+                ],
+            ),
+        ];
+        for id in ["foe", "other"] {
+            s.mechanics.triggers.push(Trigger {
+                owner: id.into(),
+                subject: None,
+                ..listen(AfterBeingAttacked, vec![reward(1.)])
+            });
+        }
+        let r = simulate(&s, 42).unwrap();
+        let hero = state(&r, "hero");
+        // Start + segment + direct hit + two resolutions, plus two optional flagged hits.
+        close(hero.energy, if counts_as_hit { 47. } else { 41. });
+        let v = &hero.dynamic_values;
+        close(v["parent"], v["attack"]);
+        close(v["amount"], 3.);
+        for key in ["attack", "targets", "hits", "segments"] {
+            close(v[key], 1.);
+        }
+        close(state(&r, "foe").hp, 885.);
+        close(state(&r, "foe").energy, 1.);
+        close(state(&r, "other").hp, 997.);
+        close(state(&r, "other").energy, 0.);
+    }
+}
+
+#[test]
+fn after_attack_additional_damage_keeps_parent_id_and_uses_listener_as_source() {
+    use BattleEvent::*;
+    let mut s = scene(vec![damage(12., Target::AbilityTarget)]);
+    s.allies.push(unit("support", 2.));
+    install_profiles(&mut s);
+    s.mechanics.triggers = vec![
+        Trigger {
+            owner: "support".into(),
+            ..listen(AfterAttack, vec![additional(3., false)])
+        },
+        Trigger {
+            subject: Some("support".into()),
+            ..listen(
+                DamageResolved,
+                vec![flagged(
+                    EventFlag::AdditionalDamage,
+                    vec![
+                        record("parent", EventValue::AttackId),
+                        record("amount", EventValue::Damage),
+                    ],
+                )],
+            )
+        },
+        listen(AfterAttack, vec![record("attack", EventValue::AttackId)]),
+    ];
+    for event in [AttackStart, AttackSegmentEnd, Hit, AfterAttack] {
+        s.mechanics.triggers.push(Trigger {
+            subject: None,
+            ..listen(event, vec![reward(1.)])
+        });
+    }
+    let r = simulate(&s, 42).unwrap();
+    let hero = state(&r, "hero");
+    close(hero.energy, 4.);
+    close(hero.dynamic_values["parent"], hero.dynamic_values["attack"]);
+    close(hero.dynamic_values["amount"], 3.);
+    close(state(&r, "foe").hp, 985.);
+}
+
+#[test]
+fn standalone_additional_damage_can_kill_without_an_attack() {
+    use BattleEvent::*;
+    let mut s = scene(vec![additional(1000., false)]);
+    install_profiles(&mut s);
+    s.mechanics.triggers.push(listen(
+        DamageResolved,
+        vec![flagged(
+            EventFlag::AdditionalDamage,
+            vec![flagged(EventFlag::Lethal, vec![reward(1.)])],
+        )],
+    ));
+    for event in [AttackStart, AttackSegmentEnd, Hit, AfterAttack] {
+        s.mechanics.triggers.push(listen(event, vec![reward(10.)]));
+    }
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.outcome, Outcome::Victory);
+    close(state(&r, "hero").energy, 1.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn additional_damage_defaults_to_no_hit_notification() {
+    let mut value = serde_json::to_value(additional(3., true)).unwrap();
+    assert_eq!(value["type"], "additional_damage");
+    value.as_object_mut().unwrap().remove("counts_as_hit");
+    assert!(matches!(
+        serde_json::from_value::<Effect>(value).unwrap(),
+        Effect::AdditionalDamage {
+            counts_as_hit: false,
+            ..
+        }
+    ));
 }

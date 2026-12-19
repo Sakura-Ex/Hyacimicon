@@ -51,7 +51,8 @@ def modifier(identifier: str, target: str = "self_unit") -> dict:
 
 def hit(ratio: float, target: str, element: str = "wind", pursued: bool = False) -> dict:
     """Describe one ATK-scaled hit using the engine's existing damage formula."""
-    return {"type": "elemental_damage", "scale": "attack", "ratio": constant(ratio),
+    return {"type": "additional_damage" if pursued else "elemental_damage",
+            "scale": "attack", "ratio": constant(ratio),
             "flat": constant(0), "element": {"selection": "random_all"} if pursued else
             {"selection": "fixed", "element": element}, "attack_type": "pursued" if pursued else "direct",
             "can_crit": True, "target": target}
@@ -85,7 +86,6 @@ def build() -> dict:
     Returns:
         JSON-compatible validated-engine input; caller chooses where to save it.
     """
-    finish = {"type": "attack_finish"}
     scoped_count = {"op": "scoped_variable", "scope": "ability", "key": "bounce_count"}
     skill = [{"type": "with_dynamic_scope", "scope": "ability", "effects": [
         {"type": "set_scoped_dynamic_value", "scope": "ability", "key": "bounce_count", "value": constant(0)},
@@ -93,14 +93,14 @@ def build() -> dict:
         {"type": "repeat", "count": constant(4), "effects": [
             {"type": "set_scoped_dynamic_value", "scope": "ability", "key": "bounce_count",
              "value": binary("add", scoped_count, constant(1))},
-            hit(0.7, "enemy_random_uniform")]}, finish]}]
+            hit(0.7, "enemy_random_uniform")]}]}]
     hero = {"id": HERO, "stats": stats(6000, 600, 120), "initial_hp": 6000,
             "initial_energy": 0, "max_energy": 140, "revival": None, "actions": [
                 action("140503_ultimate", "ultimate", [modifier("sublimation_disclosure", "all_enemies"),
-                       modifier("disclosure_damage"), hit(1.6, "all_enemies"), finish], energy_cost=140, energy=5),
+                       modifier("disclosure_damage"), hit(1.6, "all_enemies")], energy_cost=140, energy=5),
                 action("140502_skill", "skill", skill, cost=1, energy=30),
-                action("140501_basic", "basic", [hit(1.0, "ability_target"), finish], gain=1, energy=30),
-                action("anaxa_bonus_skill_approx", "follow_up", [hit(0.7, "ability_target"), finish])
+                action("140501_basic", "basic", [hit(1.0, "ability_target")], gain=1, energy=30),
+                action("anaxa_bonus_skill_approx", "follow_up", [hit(0.7, "ability_target")])
             ]}
     enemies = [{"id": f"enemy_{i}", "stats": stats(2500, 30, 80), "initial_hp": 2500,
                 "initial_energy": 0, "max_energy": 100, "revival": None,

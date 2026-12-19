@@ -359,6 +359,7 @@ impl<F: DamageFormula> State<'_, F> {
         // The event uses the follow-up queue without becoming a character follow-up.
         self.current_action_kind = (!self.is_opening_event(actor)).then_some(action.kind);
         self.attack_owner = Some(actor);
+        self.attack_finished = false;
         self.attack_targets.clear();
         if let Some(segment) = &mut self.attack_segment_targets {
             segment.clear();
@@ -395,6 +396,9 @@ impl<F: DamageFormula> State<'_, F> {
         );
         self.current_summon = summon;
         self.apply_effects(actor, &action.id, &action.effects)?;
+        if self.attack.is_some() && !self.attack_finished {
+            self.finish_attack(actor, &action.id)?;
+        }
         self.current_summon = None;
         if self.units[actor].alive() {
             self.change_points(

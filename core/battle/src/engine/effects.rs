@@ -14,6 +14,7 @@ mod values;
 mod weakness;
 pub(super) use events::Source;
 
+use super::combat::DamageSequence;
 use super::operations::Targets;
 use super::*;
 
@@ -334,6 +335,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     None,
                 );
             }
+            Effect::AdditionalDamage {
+                scale,
+                ref ratio,
+                ref flat,
+                element,
+                attack_type,
+                can_crit,
+                target,
+                counts_as_hit,
+            } => {
+                hits::validate_elemental_attack(attack_type)?;
+                let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
+                self.with_damage_element(actor, action, element, attack_type, |state| {
+                    let base = finite(state.scale(actor, scale)? * ratio + flat, "base damage")?;
+                    state.damage_hits(
+                        actor,
+                        action,
+                        base,
+                        DamageSequence::Additional { counts_as_hit },
+                        can_crit,
+                        target,
+                    )
+                })?;
+            }
             Effect::ElementalDamage {
                 scale,
                 ref ratio,
@@ -402,7 +427,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                                 actor,
                                 action,
                                 base,
-                                1,
+                                DamageSequence::Attack(1),
                                 can_crit,
                                 Target::ContextTarget,
                             )
@@ -583,7 +608,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.start_attack(actor, action)?;
                 }
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
-                self.damage_hits(actor, action, base, hits, can_crit, target)?;
+                self.damage_hits(
+                    actor,
+                    action,
+                    base,
+                    DamageSequence::Attack(hits),
+                    can_crit,
+                    target,
+                )?;
             }
             Effect::ResetHpLoss { target } => {
                 for recipient in self.targets(actor, action, target)? {

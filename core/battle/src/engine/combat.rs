@@ -3,6 +3,12 @@ mod damage;
 mod formula;
 mod toughness;
 
+#[derive(Clone, Copy)]
+pub(super) enum DamageSequence {
+    Attack(u8),
+    Additional { counts_as_hit: bool },
+}
+
 /// 首次伤害在写入破韧标记前计算，后续跳伤读取当前韧性状态。
 pub(super) enum BreakPhase {
     Initial,

@@ -10,6 +10,8 @@ pub(in crate::engine) struct DamageReport {
     pub critical: bool,
     pub lucky: bool,
     pub lethal: bool,
+    pub additional: bool,
+    pub counts_as_hit: bool,
     pub attack_type: Option<(AttackType, Option<AttackType>)>,
 }
 
@@ -52,13 +54,17 @@ impl EventContext {
         }
     }
 
-    fn attack(&self) -> Result<state::AttackSnapshot, String> {
+    pub(in crate::engine) fn attack_snapshot(&self) -> Option<state::AttackSnapshot> {
         match self.change {
             EventResult::Attack(snapshot) => Some(snapshot),
             EventResult::Damage(report) => report.attack,
             _ => None,
         }
-        .ok_or_else(|| "event value requires attack context".into())
+    }
+
+    fn attack(&self) -> Result<state::AttackSnapshot, String> {
+        self.attack_snapshot()
+            .ok_or_else(|| "event value requires attack context".into())
     }
 
     pub(in crate::engine) fn value(&self, field: EventValue) -> Result<f64, String> {
@@ -102,6 +108,7 @@ impl EventContext {
             EventFlag::HpConsumption => matches!(self.change, EventResult::Consumption { .. }),
             EventFlag::Critical => self.damage().is_some_and(|d| d.critical),
             EventFlag::LuckyHit => self.damage().is_some_and(|d| d.lucky),
+            EventFlag::AdditionalDamage => self.damage().is_some_and(|d| d.additional),
             EventFlag::Lethal => self.damage().is_some_and(|d| d.lethal),
         }
     }

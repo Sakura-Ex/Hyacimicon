@@ -31,11 +31,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             EventContext {
                 source,
-                target: if event == BattleEvent::AfterAttack {
-                    None
-                } else {
-                    self.bound_target
-                },
+                target: self.bound_target,
                 change: self
                     .attack_snapshot()
                     .map_or(EventResult::None, EventResult::Attack),
@@ -83,10 +79,15 @@ impl<F: DamageFormula> State<'_, F> {
         self.attack_event(BattleEvent::AttackSegmentEnd, actor, action)
     }
 
-    pub(super) fn finish_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
+    pub(in crate::engine) fn finish_attack(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
         if self.attack_owner != Some(actor) || self.attack_depth != self.event_depth {
-            return self.dispatch(BattleEvent::AfterAttack, Some(actor), Some(action));
+            return self.dispatch_source(BattleEvent::AfterAttack, actor.into(), action);
         }
+        self.attack_finished = true;
         let segment = self.attack_segment_targets.as_mut().map(std::mem::take);
         if self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len()) {
             let saved_recipients = self
@@ -115,6 +116,7 @@ impl<F: DamageFormula> State<'_, F> {
         let explicit = matches!(mode, Scope::Explicit(_));
         let saved_owner = self.attack_owner.replace(actor);
         let saved_attack = self.attack.take();
+        let saved_finished = std::mem::take(&mut self.attack_finished);
         let saved_depth = std::mem::replace(&mut self.attack_depth, self.event_depth);
         let saved_open = std::mem::take(&mut self.in_segment);
         let saved_explicit = std::mem::replace(&mut self.explicit_attack, explicit);
@@ -143,6 +145,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         self.attack_owner = saved_owner;
         self.attack = saved_attack;
+        self.attack_finished = saved_finished;
         self.attack_depth = saved_depth;
         self.in_segment = saved_open;
         self.explicit_attack = saved_explicit;

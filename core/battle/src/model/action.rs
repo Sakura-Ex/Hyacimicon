@@ -164,6 +164,26 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 附加一笔元素伤害，沿用父攻击快照，保持段号和受击名单。
+    AdditionalDamage {
+        /// 伤害基数使用的属性。
+        scale: Scale,
+        /// 基础属性的倍率。
+        ratio: crate::expression::Expression,
+        /// 基础量的固定加值。
+        flat: crate::expression::Expression,
+        /// 本次伤害的固定或随机元素规则。
+        element: crate::elements::DamageElement,
+        /// 用于伤害计算和监听器过滤的类别。
+        attack_type: AttackType,
+        /// 本次伤害是否抽取暴击。
+        can_crit: bool,
+        /// 效果目标选择器。
+        target: Target,
+        /// 是否额外派发 Hit，默认仅派发伤害结算。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        counts_as_hit: bool,
+    },
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
     /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。

@@ -540,6 +540,8 @@ pub(super) struct State<'a, F> {
     pub(super) attack_depth: u32,
     pub(super) in_segment: bool,
     pub(super) explicit_attack: bool,
+    /// A manual boundary takes precedence over automatic action completion.
+    pub(super) attack_finished: bool,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
     pub(super) current_summon: Option<SummonId>,
     /// 当前动作实际命中过的不同单位。
@@ -805,6 +807,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             attack_depth: 0,
             in_segment: false,
             explicit_attack: false,
+            attack_finished: false,
             current_summon: None,
             attack_targets: vec![],
             attack_segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),
