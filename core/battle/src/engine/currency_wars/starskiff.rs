@@ -194,7 +194,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.damage_attack_type = None;
         }
         self.dispatch_source(BattleEvent::AfterAttack, source, ACTION)?;
-        if self.attack_segment_targets.is_some() {
+        if self.attack.segment_targets.is_some() {
             for victim in targets {
                 if self.units[victim].alive() {
                     self.dispatch_received_attack(source, victim, ACTION)?;

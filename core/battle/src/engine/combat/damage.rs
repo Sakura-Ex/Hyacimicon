@@ -95,7 +95,7 @@ impl<F: DamageFormula> State<'_, F> {
                     kind: HitKind::Attack(self.hit_attack_type(actor)),
                     basic: !ADDITIONAL
                         && self.event_depth == 0
-                        && self.attack_owner == Some(actor)
+                        && self.attack.owner == Some(actor)
                         && self
                             .current_action
                             .is_some_and(|a| a.kind == ActionKind::Basic),
@@ -118,11 +118,10 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn record_attack_recipient(&mut self, actor: usize, victim: usize) {
-        if self.attack_owner != Some(actor) {
+        if self.attack.owner != Some(actor) {
             return;
         }
-        if !self.attack_targets.contains(&victim) {
-            self.attack_targets.push(victim);
+        if self.attack.insert_target(victim) {
             for status in &mut self.units[victim].modifiers.instances {
                 if status.break_tick.as_ref().is_some_and(|tick| {
                     tick.element == Element::Quantum && tick.action != self.actions
@@ -132,11 +131,11 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
-        if let Some(attack) = &mut self.attack {
+        if let Some(attack) = &mut self.attack.snapshot {
             attack.hit_index += 1;
-            attack.target_count = self.attack_targets.len();
+            attack.target_count = self.attack.targets.len();
         }
-        if let Some(segment) = &mut self.attack_segment_targets {
+        if let Some(segment) = &mut self.attack.segment_targets {
             if self.units[actor].ally != self.units[victim].ally && !segment.contains(&victim) {
                 segment.push(victim);
             }

@@ -21,6 +21,57 @@ pub(super) struct AttackSnapshot {
     pub(super) target_count: usize,
 }
 
+/// 收尾责任由动作、显式实例或旧式手动标记中的一方承担。
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum AttackBoundary {
+    #[default]
+    Action,
+    Instance,
+    Manual,
+}
+
+/// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。
+#[derive(Default)]
+pub(super) struct AttackFrame {
+    pub(super) owner: Option<usize>,
+    pub(super) depth: u32,
+    pub(super) snapshot: Option<AttackSnapshot>,
+    pub(super) in_segment: bool,
+    pub(super) boundary: AttackBoundary,
+    /// 首次命中顺序。收尾回调仅能在末尾追加，恢复时截去临时追加的部分。
+    pub(super) targets: Vec<usize>,
+    /// 有受击监听时才记录上次收尾后新增的敌对受击者。
+    pub(super) segment_targets: Option<Vec<usize>>,
+    /// AfterAttack 回调期间原始名单占据的前缀长度，含零目标的攻击。
+    pub(super) finished_len: Option<usize>,
+}
+
+impl AttackFrame {
+    pub(super) fn is_current(&self, actor: usize, depth: u32) -> bool {
+        self.depth == depth && self.owner == Some(actor)
+    }
+
+    pub(super) fn insert_target(&mut self, target: usize) -> bool {
+        if self.targets.contains(&target) {
+            return false;
+        }
+        self.targets.push(target);
+        true
+    }
+
+    /// 普通动作复用两份名单的容量，嵌套攻击已经在退出时恢复外层。
+    pub(super) fn clear_action(&mut self) {
+        debug_assert!(self.depth == 0 && !self.in_segment && self.finished_len.is_none());
+        self.owner = None;
+        self.snapshot = None;
+        self.boundary = AttackBoundary::Action;
+        self.targets.clear();
+        if let Some(segment) = &mut self.segment_targets {
+            segment.clear();
+        }
+    }
+}
+
 /// 选人时固定中心和序号。中心退场后，后续目标仍沿用原格。
 #[derive(Clone, Copy)]
 pub(super) struct TargetFrame {
@@ -535,23 +586,10 @@ pub(super) struct State<'a, F> {
     /// 临时重选作用域中的目标。
     pub(super) context_target: Option<usize>,
     pub(super) target_frame: Option<TargetFrame>,
-    /// 已命中目标列表所属的动作执行者。
-    pub(super) attack_owner: Option<usize>,
     pub(super) attack_serial: u64,
-    pub(super) attack: Option<AttackSnapshot>,
-    pub(super) attack_depth: u32,
-    pub(super) in_segment: bool,
-    pub(super) explicit_attack: bool,
-    /// A manual boundary takes precedence over automatic action completion.
-    pub(super) attack_finished: bool,
+    pub(super) attack: AttackFrame,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
     pub(super) current_summon: Option<SummonId>,
-    /// 当前动作实际命中过的不同单位。
-    pub(super) attack_targets: Vec<usize>,
-    /// Distinct hostile hits since the last finish in this scope, when observed.
-    pub(super) attack_segment_targets: Option<Vec<usize>>,
-    /// Original recipients of the attack whose finish listeners are running.
-    pub(super) finished_attack_targets: Option<Vec<usize>>,
     /// Runtime participants for the current reaction event only.
     pub(super) reaction: Option<Reaction>,
     pub(super) event: EventContext,
@@ -803,17 +841,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             bound_target: None,
             context_target: None,
             target_frame: None,
-            attack_owner: None,
             attack_serial: 0,
-            attack: None,
-            attack_depth: 0,
-            in_segment: false,
-            explicit_attack: false,
-            attack_finished: false,
+            attack: AttackFrame {
+                segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),
+                ..Default::default()
+            },
             current_summon: None,
-            attack_targets: vec![],
-            attack_segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),
-            finished_attack_targets: None,
             reaction: None,
             event: EventContext::default(),
             limits: EventLimits::default(),

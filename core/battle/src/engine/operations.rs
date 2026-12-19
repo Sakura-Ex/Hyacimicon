@@ -447,12 +447,7 @@ impl<F: DamageFormula> State<'_, F> {
             kind: action.kind,
             mode,
         });
-        self.attack_owner = Some(actor);
-        self.attack_finished = false;
-        self.attack_targets.clear();
-        if let Some(segment) = &mut self.attack_segment_targets {
-            segment.clear();
-        }
+        self.attack.owner = Some(actor);
         if mode != CastMode::Prepaid {
             self.pay(actor, action, mode);
         }
@@ -485,7 +480,7 @@ impl<F: DamageFormula> State<'_, F> {
         );
         self.current_summon = summon;
         self.apply_effects(actor, &action.id, &action.effects)?;
-        if self.attack.is_some() && !self.attack_finished {
+        if self.attack.snapshot.is_some() && self.attack.boundary == state::AttackBoundary::Action {
             self.finish_attack(actor, &action.id)?;
         }
         self.current_summon = None;
@@ -518,12 +513,7 @@ impl<F: DamageFormula> State<'_, F> {
         );
         self.bound_target = None;
         self.current_action = None;
-        self.attack_owner = None;
-        self.attack = None;
-        self.attack_targets.clear();
-        if let Some(segment) = &mut self.attack_segment_targets {
-            segment.clear();
-        }
+        self.attack.clear_action();
         Ok(())
     }
 }

@@ -113,23 +113,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.with_target_scope(target, frame, run)
     }
 
-    /// 收尾快照只在本次攻击的直接回调中共享。嵌套伤害即使携带相同攻击编号也没有名单。
+    /// 队友仅在本次攻击的直接收尾回调中共享名单。嵌套附伤也可能携带原攻击编号。
     fn attack_recipients(&self, actor: usize, effect: &Effect) -> Result<&[usize], String> {
-        let finished = self.finished_attack_targets.as_deref();
-        if self.attack_owner == Some(actor) {
+        let frame = &self.attack;
+        let finished = frame.finished_len.map(|len| &frame.targets[..len]);
+        if frame.owner == Some(actor) {
             // 旧的随机改选允许攻击者选到自己在收尾回调中追加命中的单位。
             return Ok(match effect {
-                Effect::RetargetAttackRandom { .. } => &self.attack_targets,
-                _ => finished.unwrap_or(&self.attack_targets),
+                Effect::RetargetAttackRandom { .. } => &frame.targets,
+                _ => finished.unwrap_or(&frame.targets),
             });
         }
         if let (Some(targets), Some(Source::Unit(source)), EventResult::Attack(attack)) =
             (finished, self.event.source, self.event.change)
         {
-            if self.attack_owner == Some(source)
+            if frame.owner == Some(source)
                 && self.units[source].ally == self.units[actor].ally
-                && self.event_depth == self.attack_depth + 1
-                && self.attack.is_some_and(|current| current.id == attack.id)
+                && self.event_depth == frame.depth + 1
+                && frame
+                    .snapshot
+                    .is_some_and(|current| current.id == attack.id)
             {
                 return Ok(targets);
             }
@@ -244,7 +247,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         effect: &Effect,
     ) -> Result<(), String> {
-        if (self.event_depth != self.attack_depth || self.attack_owner != Some(actor))
+        if !self.attack.is_current(actor, self.event_depth)
             && matches!(
                 effect,
                 Effect::Damage { .. }
@@ -397,7 +400,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 hits::validate_elemental_attack(attack_type)?;
-                if self.attack.is_none() {
+                if self.attack.snapshot.is_none() {
                     self.start_attack(actor, action)?;
                 }
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
@@ -469,11 +472,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.end_segment(actor, action, segment)?;
                 }
             }
-            Effect::AttackFinish => {
-                if !self.explicit_attack || self.event_depth != self.attack_depth {
-                    self.finish_attack(actor, action)?;
-                }
-            }
+            Effect::AttackFinish => self.finish_attack_marker(actor, action)?,
             Effect::WithAttackScope { ref effects } => {
                 self.attack_scope(actor, action, attack::Scope::Legacy(effects))?;
             }
@@ -633,7 +632,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 can_crit,
                 target,
             } => {
-                if hits != 0 && self.attack.is_none() {
+                if hits != 0 && self.attack.snapshot.is_none() {
                     self.start_attack(actor, action)?;
                 }
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;

@@ -1,5 +1,6 @@
 //! 动作按需建立隐式攻击。显式攻击和监听器产生的伤害分别保存自己的命中名单。
 use super::*;
+use state::{AttackBoundary, AttackFrame};
 
 #[derive(Clone, Copy)]
 pub(super) enum Scope<'a> {
@@ -11,7 +12,8 @@ pub(super) enum Scope<'a> {
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn attack_snapshot(&self) -> Option<state::AttackSnapshot> {
         self.attack
-            .filter(|_| self.attack_depth == self.event_depth)
+            .snapshot
+            .filter(|_| self.attack.depth == self.event_depth)
     }
 
     fn attack_event(
@@ -42,7 +44,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn start_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
         self.attack_serial += 1;
-        self.attack = Some(state::AttackSnapshot {
+        self.attack.snapshot = Some(state::AttackSnapshot {
             id: self.attack_serial,
             ..Default::default()
         });
@@ -55,15 +57,19 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
     ) -> Result<bool, String> {
-        if self.in_segment {
+        if self.attack.in_segment {
             return Ok(false);
         }
-        if self.attack.is_none() {
+        if self.attack.snapshot.is_none() {
             self.start_attack(actor, action)?;
         }
-        let attack = self.attack.as_mut().expect("attack started before segment");
+        let attack = self
+            .attack
+            .snapshot
+            .as_mut()
+            .expect("attack started before segment");
         attack.segment_index += 1;
-        self.in_segment = true;
+        self.attack.in_segment = true;
         Ok(true)
     }
 
@@ -87,8 +93,24 @@ impl<F: DamageFormula> State<'_, F> {
         if !opened {
             return Ok(());
         }
-        self.in_segment = false;
+        self.attack.in_segment = false;
         self.attack_event(BattleEvent::AttackSegmentEnd, actor, action, target)
+    }
+
+    /// 旧回调的外部标记沿用单独通知。所属攻击尚未开始时，保留后续自动收尾。
+    pub(super) fn finish_attack_marker(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        if !self.attack.is_current(actor, self.event_depth) {
+            return self.dispatch_source(BattleEvent::AfterAttack, actor.into(), action);
+        }
+        if self.attack.boundary == AttackBoundary::Instance || self.attack.snapshot.is_none() {
+            return Ok(());
+        }
+        self.attack.boundary = AttackBoundary::Manual;
+        self.finish_attack(actor, action)
     }
 
     pub(in crate::engine) fn finish_attack(
@@ -96,26 +118,25 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
     ) -> Result<(), String> {
-        if self.attack_owner != Some(actor) || self.attack_depth != self.event_depth {
-            return self.dispatch_source(BattleEvent::AfterAttack, actor.into(), action);
-        }
-        self.attack_finished = true;
-        let segment = self.attack_segment_targets.as_mut().map(std::mem::take);
+        debug_assert!(self.attack.is_current(actor, self.event_depth));
+        debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
         if self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len()) {
-            let saved_recipients = self
-                .finished_attack_targets
-                .replace(self.attack_targets.clone());
-            let previous_count = self.attack_targets.len();
+            // 嵌套攻击切换整帧。当前帧仅允许追加，故原始名单始终是这段前缀。
+            let count = self.attack.targets.len();
+            self.attack.finished_len = Some(count);
             let result =
                 self.attack_event(BattleEvent::AfterAttack, actor, action, self.bound_target);
-            self.finished_attack_targets = saved_recipients;
-            self.attack_targets.truncate(previous_count);
+            self.attack.targets.truncate(count);
+            self.attack.finished_len = None;
             result?;
         }
-        for recipient in segment.into_iter().flatten() {
-            if self.units[recipient].alive() {
-                self.dispatch_received_attack(actor.into(), recipient, action)?;
+        if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
+            for recipient in segment.drain(..) {
+                if self.units[recipient].alive() {
+                    self.dispatch_received_attack(actor.into(), recipient, action)?;
+                }
             }
+            self.attack.segment_targets = Some(segment);
         }
         Ok(())
     }
@@ -126,16 +147,17 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         mode: Scope<'_>,
     ) -> Result<(), String> {
-        let explicit = matches!(mode, Scope::Explicit(_));
-        let saved_owner = self.attack_owner.replace(actor);
-        let saved_attack = self.attack.take();
-        let saved_finished = std::mem::take(&mut self.attack_finished);
-        let saved_depth = std::mem::replace(&mut self.attack_depth, self.event_depth);
-        let saved_open = std::mem::take(&mut self.in_segment);
-        let saved_explicit = std::mem::replace(&mut self.explicit_attack, explicit);
-        let mut saved_targets = std::mem::take(&mut self.attack_targets);
-        let saved_segment = self.attack_segment_targets.as_mut().map(std::mem::take);
-        let saved_recipients = self.finished_attack_targets.take();
+        let frame = AttackFrame {
+            owner: Some(actor),
+            depth: self.event_depth,
+            boundary: match mode {
+                Scope::Explicit(_) => AttackBoundary::Instance,
+                Scope::Legacy(_) | Scope::Listener(_) => AttackBoundary::Manual,
+            },
+            segment_targets: self.attack.segment_targets.as_ref().map(|_| Vec::new()),
+            ..Default::default()
+        };
+        let mut parent = std::mem::replace(&mut self.attack, frame);
         let result = match mode {
             Scope::Explicit(effects) => self
                 .start_attack(actor, action)
@@ -145,26 +167,16 @@ impl<F: DamageFormula> State<'_, F> {
             // 当前效果已经过递归和步数检查。
             Scope::Listener(effect) => self.apply_effect_inner(actor, action, effect),
         };
-        // 旧的结束监听允许从本次结束回调追加命中的目标中随机选人。
+        // 旧的结束监听允许攻击者从本次回调追加命中的目标中随机选人。
         if matches!(mode, Scope::Listener(_))
-            && saved_recipients.is_some()
-            && saved_owner == Some(actor)
+            && parent.finished_len.is_some()
+            && parent.owner == Some(actor)
         {
-            for &target in &self.attack_targets {
-                if !saved_targets.contains(&target) {
-                    saved_targets.push(target);
-                }
+            for &target in &self.attack.targets {
+                parent.insert_target(target);
             }
         }
-        self.attack_owner = saved_owner;
-        self.attack = saved_attack;
-        self.attack_finished = saved_finished;
-        self.attack_depth = saved_depth;
-        self.in_segment = saved_open;
-        self.explicit_attack = saved_explicit;
-        self.attack_targets = saved_targets;
-        self.attack_segment_targets = saved_segment;
-        self.finished_attack_targets = saved_recipients;
+        self.attack = parent;
         result
     }
 }

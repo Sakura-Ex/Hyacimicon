@@ -44,7 +44,7 @@ A 表示在队伍已知、数值可配置、引用的其他技能另行提供的
 
 ## 哪些抽象值得收紧
 
-1. **统一攻击结束的责任。** [攻击执行](../../../core/battle/src/engine/effects/attack.rs)同时处理隐式攻击、手动 AttackFinish、AttackInstance 和 WithAttackScope。普通动作有自动收尾，裸监听效果的执行路径不同。先用同一攻击分别从动作和监听触发，核对是否都恰好结束一次。将旧写法在输入阶段归一，减少运行时维护的组合。
+1. **统一攻击结束的责任（已整理）。** [攻击执行](../../../core/battle/src/engine/effects/attack.rs)同时处理隐式攻击、手动 AttackFinish、AttackInstance 和 WithAttackScope。普通动作有自动收尾，裸监听效果的执行路径不同。现由 AttackFrame 整体保存与恢复，AttackBoundary 标识收尾方式。原先提前执行空的 AttackFinish 会漏掉后续真实攻击的收尾，已用回归测试修复。保留刃的耗血前手动收尾，监听中需要独立起止事件时使用 AttackInstance。
 2. **把行动类型与插入时机分开判断。** 基线中额外战技借用 FollowUp 调度，依赖单独动作 ID。现有[那刻夏场景](anaxa-scenario.md)用 ExtraSkill 请求复用战技。一次普通战技加一次额外施放触发两次战技监听、零次追击监听。反击也要区分受击者与反击者，当前 RequestCounter 要求二者相同。
 3. **保持一套效果执行逻辑。** [动作定义](../../../core/battle/src/model/action.rs)已有多种通用效果和角色专用入口。[天赋编译器](../../../core/battle/src/model/talent/compiler.rs)只覆盖部分触发方式。优先让重复出现的写法编译到现有效果。单个角色的特例先保留，等第二个技能需要相同时序再提取共用能力。
 

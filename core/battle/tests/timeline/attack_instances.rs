@@ -306,6 +306,86 @@ fn energy_listener_damage_stays_out_of_both_enclosing_attacks() {
 }
 
 #[test]
+fn nested_attack_restores_the_finished_prefix_and_discards_listener_hits() {
+    let mut s = scene(vec![
+        damage(1., Target::AbilityTarget),
+        Effect::AttackFinish,
+        Effect::AttackFinish,
+    ]);
+    s.allies.push(unit("partner", 1.));
+    s.mechanics.triggers.extend([
+        Trigger {
+            uses: 1,
+            ..listen(
+                "hero",
+                AfterAttack,
+                vec![
+                    damage(2., Target::AllEnemies),
+                    Effect::AttackInstance {
+                        effects: vec![damage(3., Target::AllEnemies)],
+                    },
+                ],
+            )
+        },
+        listen(
+            "partner",
+            AfterAttack,
+            vec![Effect::ForEachAttackTarget {
+                effects: vec![Effect::Energy {
+                    amount: 10.,
+                    target: Target::ContextTarget,
+                }],
+            }],
+        ),
+        receive("a"),
+        receive("b"),
+    ]);
+    let r = check(
+        s,
+        &[
+            (AttackStart, AttackId, &[1, 2, 3]),
+            (AfterAttack, AttackId, &[3, 1, 1]),
+            (AfterAttack, TargetCount, &[2, 1, 1]),
+        ],
+    );
+    // 内层 3 号攻击同时命中 a、b。外层两次收尾都只遍历 a，第二次没有新增受击者。
+    close(state(&r, "a").energy, 34.);
+    close(state(&r, "b").energy, 13.);
+}
+
+#[test]
+fn early_finish_does_not_hide_the_first_real_attack() {
+    let mut s = scene(vec![
+        Effect::AttackFinish,
+        damage(3., Target::AbilityTarget),
+    ]);
+    s.mechanics.triggers.push(receive("a"));
+    let r = check(
+        s,
+        &[
+            (AttackStart, AttackId, &[1]),
+            (AfterAttack, AttackId, &[1]),
+            (AfterAttack, HitIndex, &[1]),
+        ],
+    );
+    close(state(&r, "a").energy, 1.);
+}
+
+#[test]
+fn empty_owned_finishes_do_not_create_attack_events() {
+    let s = scene(vec![
+        Effect::AttackFinish,
+        Effect::WithAttackScope {
+            effects: vec![Effect::AttackFinish],
+        },
+    ]);
+    check(
+        s,
+        &[(AttackStart, AttackId, &[]), (AfterAttack, AttackId, &[])],
+    );
+}
+
+#[test]
 fn implicit_attack_finishes_once_with_original_target_and_attacker() {
     let mut s = scene(vec![
         damage(3., Target::AbilityTarget),
