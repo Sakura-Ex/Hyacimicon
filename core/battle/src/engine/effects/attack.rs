@@ -137,11 +137,15 @@ impl<F: DamageFormula> State<'_, F> {
             result?;
         }
         if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
-            for recipient in segment.drain(..) {
-                if self.units[recipient].alive() {
-                    self.dispatch_received_attack(actor.into(), recipient, action)?;
+            if self.by_event[BattleEvent::AfterBeingAttacked as usize].active(self.hooks.len()) {
+                for &recipient in &segment {
+                    if self.units[recipient].alive() {
+                        self.dispatch_received_attack(actor.into(), recipient, action)?;
+                    }
                 }
             }
+            self.dispatch_front_attacks(actor, action, &segment)?;
+            segment.clear();
             self.attack.segment_targets = Some(segment);
         }
         Ok(())

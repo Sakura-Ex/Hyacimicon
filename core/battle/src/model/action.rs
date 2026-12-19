@@ -97,6 +97,15 @@ pub enum BounceSelection {
     PreferUnhit,
 }
 
+/// 代反击在出队时失去原攻击者后的目标处理方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum CounterFallback {
+    Cancel,
+    RandomEnemy,
+}
+
 /// Select regular living opponents for a scoped effect sequence.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -507,6 +516,17 @@ pub enum Effect {
     RequestLinkedFollowUp { memosprite: String, action: String },
     /// 队友攻击敌人后，本人追击该次攻击的主目标；出队时没有可用主目标则随机选敌。
     RequestFollowUpOnAllyAttack { action: String },
+    /// 前台受击收尾时由后台角色登记对攻击者的反击。
+    RequestCounterOnAllyAttacked {
+        action: String,
+        on_invalid: CounterFallback,
+        /// 仅新请求成功入队后执行，可在下一次独立攻击前扣除充能。
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Vec::is_empty")
+        )]
+        on_queued: Vec<Effect>,
+    },
     /// During AfterBeingAttacked, queue a follow-up targeting the actual attacker.
     RequestCounter {
         /// ID of the recipient's follow-up action with a bound primary hit.

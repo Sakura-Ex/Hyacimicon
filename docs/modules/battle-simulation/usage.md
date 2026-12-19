@@ -330,16 +330,19 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 旧配置用 `with_attack_scope` 隔离名单并手动调用 `attack_finish`。每次手动收尾通知上次收尾以来新增的受击者。普通动作在首次命中前遇到空的收尾标记仍保留自动收尾。
 
-受击事件交给受击者本人的监听器。天赋给自己回能时选择 `self_unit`。每个运行时实例单独记录触发次数与到期时间。按受击计时的状态按运行时实例识别持有者和来源。
+`after_being_attacked` 交给受击者本人的监听器。天赋给自己回能时选择 `self_unit`。每个运行时实例单独记录触发次数与到期时间。按受击计时的状态按运行时实例识别持有者和来源。
 
-按触发条件为 `follow_up` 动作选择请求。下表的两种动作均配置 `ability_target` 作为主目标。
+按触发条件为 `follow_up` 动作选择请求。下表的动作均配置 `ability_target` 作为主目标。
 
 | 时机 | 效果 | 出队时如何选敌 |
 | --- | --- | --- |
 | 队友攻击命中敌人后的 `after_attack` | `{"type":"request_follow_up_on_ally_attack","action":"chase"}` | 保留原主目标。主目标失效或没有主目标时，从可选敌人中随机选一人。 |
 | 本人受击后的 `after_being_attacked` | `{"type":"request_counter","action":"counter"}` | 锁定实际攻击者。攻击者失效时取消。相同执行者、相同动作的反击仍在排队时，保留最早请求。 |
+| 后台响应 `after_front_character_attacked` 或 `after_front_target_attacked` | `{"type":"request_counter_on_ally_attacked","action":"counter","on_invalid":"random_enemy"}` | 反击原攻击者。`on_invalid` 必填，失效重选用 `random_enemy`，失效取消用 `cancel`。 |
 
-两者均使用[直接动作队列](design.md#22-插入动作与回合优先级)。插入窗口新选择的终结技可先于在队反击执行，见[顺序测试](../../../core/battle/tests/effects/attack_reactions.rs)。受击事件绑定局限于本次回调。在嵌套 `hit` 中无法请求外层反击。
+只看前台阵容角色时用前者，包含前台忆灵时用后者。可在请求中加入 `on_queued` 效果数组，成功登记一次就扣一层。用 `conditional` 在请求前检查余量。见[两种受击范围和扣层示例](../../../core/battle/tests/effects/attack_reactions/front.rs)。
+
+上述请求均使用[直接动作队列](design.md#22-插入动作与回合优先级)。插入窗口新选择的终结技可先于在队反击执行，见[顺序测试](../../../core/battle/tests/effects/attack_reactions.rs)。受击事件绑定局限于本次回调。在嵌套 `hit` 中无法请求外层反击。
 
 为飞霄单独设置飞黄时，在 `mechanics` 中加入 `"ultimate_resources":{"hunter":{"initial":3.5,"maximum":12,"cost":6}}`。将 `hunter` 换成唯一的单位 ID。该单位须有终结技，每个终结技的 `energy_cost` 都填 0。初值允许从 0 到上限，费用须大于 0 且不超过上限，三项都须为有限数。
 

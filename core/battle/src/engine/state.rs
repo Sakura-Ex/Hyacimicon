@@ -66,6 +66,9 @@ pub(super) struct AttackFrame {
     pub(super) targets: Vec<usize>,
     /// 有受击监听时才记录上次收尾后新增的敌对受击者。
     pub(super) segment_targets: Option<Vec<usize>>,
+    /// 旧式手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
+    pub(super) front_character_notified: bool,
+    pub(super) front_target_notified: bool,
     /// AfterAttack 回调期间原始名单占据的前缀长度，含零目标的攻击。
     pub(super) finished_len: Option<usize>,
 }
@@ -92,6 +95,8 @@ impl AttackFrame {
         self.targets.clear();
         if let Some(segment) = &mut self.segment_targets {
             segment.clear();
+            self.front_character_notified = false;
+            self.front_target_notified = false;
         }
     }
 }
@@ -314,6 +319,10 @@ impl<'a> CombatUnit<'a> {
         self.hp > 0.0
     }
 
+    pub(super) fn on_row(&self, row: BattleRow) -> bool {
+        matches!(self.position, Some(BattlePosition::Line { row: current, .. }) if current == row)
+    }
+
     // 复用上一轮的键和字符串，数值、层数和剩余时间始终按当前实例重写。
     fn refresh_snapshot_lists(&self, previous: &mut UnitResult) {
         let values = &mut previous.dynamic_values;
@@ -405,6 +414,11 @@ pub(super) enum TargetPolicy {
     Normal,
     /// 同一反击在队列中去重，原攻击者失效时取消。
     Counter,
+    /// 同一代反击按攻击实例去重，保留同一动作内的不同攻击。
+    AllyCounter {
+        attack: u64,
+        on_invalid: CounterFallback,
+    },
     /// 优先使用原主目标，缺失或失效时从当前可选敌人中等概率重选。
     EnemyOrRandom,
 }
@@ -470,14 +484,18 @@ impl PendingQueue {
             .any(|p| p.actor == actor && p.kind == RequestKind::Ultimate)
     }
     pub(super) fn duplicate(&self, request: &Pending) -> bool {
-        if request.target_policy == TargetPolicy::Counter {
-            self.direct_actions.iter().any(|p| {
-                p.target_policy == TargetPolicy::Counter
-                    && p.actor == request.actor
+        use TargetPolicy::{AllyCounter, Counter};
+        match request.target_policy {
+            Counter | AllyCounter { .. } => self.direct_actions.iter().any(|p| {
+                p.actor == request.actor
                     && p.action == request.action
-            })
-        } else {
-            request.kind == RequestKind::Ultimate && self.has_ultimate(request.actor)
+                    && match (p.target_policy, request.target_policy) {
+                        (Counter, Counter) => true,
+                        (AllyCounter { attack: a, .. }, AllyCounter { attack: b, .. }) => a == b,
+                        _ => false,
+                    }
+            }),
+            _ => request.kind == RequestKind::Ultimate && self.has_ultimate(request.actor),
         }
     }
 }
@@ -493,6 +511,7 @@ pub(super) struct PendingDeathRattle {
 pub(super) enum Reaction {
     HpLoss { recipient: usize },
     Received { recipient: usize, source: Source },
+    FrontAttacked,
     DeathRattle { recipient: usize, source: Source },
 }
 /// 同一事件分别索引触发和到期，链尾使用监听器总数。
@@ -918,7 +937,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             target_frame: None,
             attack_serial: 0,
             attack: AttackFrame {
-                segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),
+                segment_targets: (observes(BattleEvent::AfterBeingAttacked)
+                    || observes(BattleEvent::AfterFrontCharacterAttacked)
+                    || observes(BattleEvent::AfterFrontTargetAttacked))
+                .then(Vec::new),
                 ..Default::default()
             },
             current_summon: None,

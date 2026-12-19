@@ -94,11 +94,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// Queue an insertion, deduplicating ultimates and like-for-like counters.
     pub(super) fn enqueue(&mut self, request: Pending) -> Result<(), String> {
+        self.enqueue_if_new(request).map(|_| ())
+    }
+
+    fn enqueue_if_new(&mut self, request: Pending) -> Result<bool, String> {
         if request.summon.is_some() && request.kind != RequestKind::FollowUp {
             return Err("traditional summons cannot request selectable turns".into());
         }
         if self.pending.duplicate(&request) {
-            return Ok(());
+            return Ok(false);
         }
         if self.pending.len() + self.death_rattles.len() >= 10000 {
             return Err("pending action limit exceeded".into());
@@ -113,7 +117,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
         );
         self.pending.push(request);
-        Ok(())
+        Ok(true)
     }
 
     /// 只允许本人在普攻或战技中登记。保留原目标实例，出队时再检查能否选中。
@@ -136,7 +140,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let id = requested
             .filter(|id| !id.is_empty())
             .ok_or("extra_skill requires an action ID")?;
-        let index = self.unique_enemy_action(actor, id, ActionKind::Skill)?;
+        let index = self.unique_enemy_action(actor, id, ActionKind::Skill, "extra_skill")?;
         let Some(primary) = self.bound_target else {
             return Ok(());
         };
@@ -162,7 +166,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.current_summon.is_some() {
             return Err("traditional summons cannot request a unit's follow-up".into());
         }
-        let index = self.unique_enemy_action(actor, id, ActionKind::FollowUp)?;
+        let index = self.unique_enemy_action(
+            actor,
+            id,
+            ActionKind::FollowUp,
+            "request_follow_up_on_ally_attack",
+        )?;
         let primary_target = self.event.target.filter(|&i| {
             self.attack.depth == 0
                 && self.units[i].ally != self.units[actor].ally
@@ -180,16 +189,63 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
+    /// 只认当前前台受击事件的攻击者。攻击者是否仍可选留到出队时判断。
+    pub(super) fn request_counter_on_ally_attacked(
+        &mut self,
+        actor: usize,
+        id: &str,
+        on_invalid: CounterFallback,
+    ) -> Result<bool, String> {
+        let (
+            Some(Reaction::FrontAttacked),
+            Some(Source::Unit(attacker)),
+            EventResult::Attack(attack),
+        ) = (&self.reaction, self.event.source, self.event.change)
+        else {
+            return Ok(false);
+        };
+        // 同一监听器内部开启的独立攻击保留事件上下文，但已切换到自己的攻击帧。
+        if self
+            .attack
+            .snapshot
+            .is_none_or(|current| current.id != attack.id)
+            || self.current_summon.is_some()
+            || actor >= self.input.allies.len()
+            || !self.units[actor].alive()
+            || !self.units[actor].on_row(BattleRow::Back)
+        {
+            return Ok(false);
+        }
+        let index = self.unique_enemy_action(
+            actor,
+            id,
+            ActionKind::FollowUp,
+            "request_counter_on_ally_attacked",
+        )?;
+        self.enqueue_if_new(Pending {
+            actor,
+            kind: RequestKind::FollowUp,
+            summon: None,
+            action: Some(index),
+            primary_target: Some(attacker),
+            target_policy: state::TargetPolicy::AllyCounter {
+                attack: attack.id,
+                on_invalid,
+            },
+        })
+    }
+
     fn unique_enemy_action(
         &self,
         actor: usize,
         id: &str,
         kind: ActionKind,
+        request: &str,
     ) -> Result<usize, String> {
-        let (request, label) = match kind {
-            ActionKind::Skill => ("extra_skill", "skill"),
-            ActionKind::FollowUp => ("request_follow_up_on_ally_attack", "follow-up"),
-            _ => unreachable!("only extra skills and ally-triggered follow-ups reselect targets"),
+        let label = match kind {
+            ActionKind::Skill => "skill",
+            ActionKind::FollowUp => "follow-up",
+            _ => unreachable!("expected a skill or follow-up"),
         };
         let mut matches = self.units[actor]
             .spec

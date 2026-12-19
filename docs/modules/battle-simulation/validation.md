@@ -311,6 +311,10 @@ scheduling. The [HSR_Nous MIT notice](../../../core/battle/HSR_NOUS_LICENSE)
 is included alongside the battle core. Hyacimicon is licensed under
 [GPL-3.0-only](../../../LICENSE).
 
+### 后台反击
+
+[前台受击回归](../../../core/battle/tests/effects/attack_reactions/front.rs)核对群攻、多次独立攻击、重复手动收尾、扣层与出队资格。诊断构建通过固定随机结果核对原攻击者失效后的重选和取消。运行 `cargo test --locked -p battle-core --features diagnostics --test battle attack_reactions::` 可同时核对原有的本人反击。
+
 ## Receiver event and source-bound counter
 
 An owning `attack_finish` has a separate receiver list from the existing

@@ -1023,6 +1023,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.request_follow_up_on_ally_attack(actor, requested_action)?;
                 }
             }
+            Effect::RequestCounterOnAllyAttacked {
+                action: ref requested_action,
+                on_invalid,
+                ref on_queued,
+            } => {
+                if self.request_counter_on_ally_attacked(actor, requested_action, on_invalid)? {
+                    self.apply_effects(actor, action, on_queued)?;
+                }
+            }
             Effect::RequestCounter {
                 action: ref requested_action,
             } => {

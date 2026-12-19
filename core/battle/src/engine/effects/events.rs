@@ -131,10 +131,67 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    /// 本人受击处理完毕后，沿首次命中顺序一次找出两类前台受击者。
+    pub(super) fn dispatch_front_attacks(
+        &mut self,
+        attacker: usize,
+        action: &str,
+        recipients: &[usize],
+    ) -> Result<(), String> {
+        use BattleEvent::{AfterFrontCharacterAttacked, AfterFrontTargetAttacked};
+        if self.units[attacker].ally {
+            return Ok(());
+        }
+        let observes = |event: BattleEvent| self.by_event[event as usize].active(self.hooks.len());
+        let characters =
+            !self.attack.front_character_notified && observes(AfterFrontCharacterAttacked);
+        let targets = !self.attack.front_target_notified && observes(AfterFrontTargetAttacked);
+        if !characters && !targets {
+            return Ok(());
+        }
+        let mut front = recipients
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let u = &self.units[i];
+                u.alive() && u.on_row(BattleRow::Front)
+            })
+            .peekable();
+        let target = if targets { front.peek().copied() } else { None };
+        let character = if characters {
+            front.find(|&i| i < self.input.allies.len())
+        } else {
+            None
+        };
+        self.attack.front_character_notified |= character.is_some();
+        self.attack.front_target_notified |= target.is_some();
+        for (event, receiver) in [
+            (AfterFrontCharacterAttacked, character),
+            (AfterFrontTargetAttacked, target),
+        ] {
+            if let Some(recipient) = receiver {
+                self.dispatch_reaction(
+                    event,
+                    attacker,
+                    action,
+                    Reaction::FrontAttacked,
+                    EventContext {
+                        source: Some(attacker.into()),
+                        target: Some(recipient),
+                        change: EventResult::Attack(
+                            self.attack_snapshot().expect("attack is finishing"),
+                        ),
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn dispatch_reaction(
         &mut self,
         event: BattleEvent,
-        recipient: usize,
+        subject: usize,
         action: &str,
         reaction: Reaction,
         context: EventContext,
@@ -144,7 +201,7 @@ impl<F: DamageFormula> State<'_, F> {
         let previous_frame = self.target_frame.take();
         let result = self.dispatch_event(
             event,
-            Some(recipient.into()),
+            Some(subject.into()),
             Some(action),
             Some(reaction),
             context,

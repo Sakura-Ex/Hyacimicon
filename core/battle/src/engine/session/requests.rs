@@ -40,7 +40,14 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         };
         let skill = &self.state.units[actor].spec.actions[action];
         let mut primary = request.primary_target;
-        let reselect = request.target_policy == state::TargetPolicy::EnemyOrRandom;
+        let reselect = matches!(
+            request.target_policy,
+            state::TargetPolicy::EnemyOrRandom
+                | state::TargetPolicy::AllyCounter {
+                    on_invalid: CounterFallback::RandomEnemy,
+                    ..
+                }
+        );
         if !reselect && primary.is_some_and(|i| !self.state.selectable(actor, i)) {
             trace!(
                 self.state,

@@ -30,6 +30,10 @@ pub enum BattleEvent {
     AfterAttack,
     /// A living recipient was hit by a hostile attack completed by AttackFinish.
     AfterBeingAttacked,
+    /// 敌方一次攻击命中存活前台角色后通知一次，排除忆灵。主体为攻击者。
+    AfterFrontCharacterAttacked,
+    /// 敌方一次攻击命中存活前台目标后通知一次，包含前台忆灵。主体为攻击者。
+    AfterFrontTargetAttacked,
     /// The target is about to take a scheduled Burn tick, before its defense is read.
     BeforeBurnDamage,
     /// 技能持续伤害自然跳伤前，含灼烧。
