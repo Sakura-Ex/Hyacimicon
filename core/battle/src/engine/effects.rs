@@ -718,31 +718,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::RestoreEventHp { fraction } => {
-                let Some(Reaction::HpLoss { recipient }) = self.reaction else {
-                    return Err("restore_event_hp requires HP loss or prevention event".into());
-                };
-                if !(fraction > 0.0 && fraction <= 1.0) {
-                    return Err("restored HP fraction must be in (0, 1]".into());
-                }
-                let unit = &mut self.units[recipient];
-                if !unit.alive() && !unit.pending_zero {
-                    return Ok(());
-                }
-                let hp = (unit.health.max_hp * fraction)
-                    .min(unit.health.recoverable_hp_cap)
-                    .max(unit.hp);
-                let _restored = hp - unit.hp;
-                unit.hp = hp;
-                unit.pending_zero = false;
-                trace!(
-                    self,
-                    "restore_hp",
-                    actor,
-                    Some(recipient),
-                    Some(action),
-                    Some(_restored),
-                    None
-                );
+                self.restore_event_hp(actor, action, |max_hp| {
+                    if !(fraction > 0.0 && fraction <= 1.0) {
+                        return Err("restored HP fraction must be in (0, 1]".into());
+                    }
+                    Ok(max_hp * fraction)
+                })?;
+            }
+            Effect::RestoreEventHpPoints { amount } => {
+                self.restore_event_hp(actor, action, |_| {
+                    if !amount.is_finite() || amount <= 0.0 {
+                        return Err("restored HP amount must be finite and positive".into());
+                    }
+                    Ok(amount)
+                })?;
             }
             Effect::Heal {
                 scale,

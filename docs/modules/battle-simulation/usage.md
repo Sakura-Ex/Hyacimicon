@@ -358,6 +358,16 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 飞霄式追击可在多个队友的监听器里共用一个可用次数变量。初值设为 1，在有效的队友攻击回调中检查并扣减，本人 `turn_start` 时恢复。按角色的触发条件筛选队友，避免无条件互相触发追击。
 
+#### 保留指定生命值
+
+在 `hp_lost` 或 `before_incapacitation` 监听器内，可把事件目标的生命提高至指定点数。以下效果将下限设为 1 点。
+
+```json
+{"type":"restore_event_hp_points","amount":1}
+```
+
+`amount` 取有限正数。当前生命已高于下限时保持原值，可回复上限较低时以该上限为准。需要按比例保命时，使用 `{"type":"restore_event_hp","fraction":0.25}`，表示面板生命上限的 25%。两种配置都产生 `restore_hp` 记录，跳过治疗加成与治疗事件。见[生命归零与无法战斗](design.md#生命归零与无法战斗)。
+
 #### Death rattle actions
 
 Use a `death_rattle` trigger on the defeated unit and add

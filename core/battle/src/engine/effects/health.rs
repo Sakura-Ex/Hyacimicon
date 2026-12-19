@@ -84,6 +84,37 @@ impl<F: DamageFormula> State<'_, F> {
         self.settle_hp_loss(recipient, context, action, &[])
     }
 
+    /// 保命提高事件目标的生命下限，跳过治疗加成和治疗事件。
+    pub(super) fn restore_event_hp(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+        floor: impl FnOnce(f64) -> Result<f64, String>,
+    ) -> Result<(), String> {
+        let Some(Reaction::HpLoss { recipient }) = self.reaction else {
+            return Err("restore_event_hp requires HP loss or prevention event".into());
+        };
+        let unit = &mut self.units[recipient];
+        let requested = floor(unit.health.max_hp)?;
+        if !unit.alive() && !unit.pending_zero {
+            return Ok(());
+        }
+        let hp = requested.min(unit.health.recoverable_hp_cap).max(unit.hp);
+        let _restored = hp - unit.hp;
+        unit.hp = hp;
+        unit.pending_zero = false;
+        trace!(
+            self,
+            "restore_hp",
+            _actor,
+            Some(recipient),
+            Some(_action),
+            Some(_restored),
+            None
+        );
+        Ok(())
+    }
+
     pub(super) fn heal_targets(
         &mut self,
         actor: usize,

@@ -103,6 +103,7 @@ flowchart TD
 | `tests/effects/event_context/shields.rs` | 同编号跨来源计时、单层上限和覆盖策略、破盾顺序、开场盾、到期与破盾事件。 |
 | `tests/effects/event_context/health.rs` | 按目标当前生命和上限耗血、保底与归零、护盾和减伤、按实付量治疗、满血与部分溢出、嵌套事件、与受击共享限次、非法负值。 |
 | `tests/effects/event_context.rs` | 暴击与幸运一击、过量伤害与盾、群攻嵌套命中、复活与击杀归属、多段受击、动作和自然回合限次、缺失伤害上下文。另测低血量阈值、归零回满、队友保命、复活罚时、嵌套扣血、全额吸收和开场扣血。 |
+| [保命下限](../../../core/battle/tests/effects/event_context/prevention.rs) | 对照固定点数、比例、可回复上限、诊断事件和非法输入。用[遐蝶后台天赋](model-evaluation.md#遐蝶的后台保命)核对三档新蕊消耗、群攻保护顺序和复活次数。 |
 | `tests/timeline/memosprites.rs` 和 [忆灵用例](../../../core/battle/tests/timeline/memosprites/) | 用合成数值核对各忆灵的比例、快照与动态读数。覆盖入退场、换波、重召、生命截断、行动进度、常规属性、七元素和货币战争专属倍率。另测入退场事件归属、同名实例隔离、双向追击与非法请求。[状态传递](../../../core/battle/tests/timeline/memosprites/status_links.rs)检查双向隔离、寿命和重召。[弹射联动](../../../core/battle/tests/timeline/memosprites/linked_hits.rs)检查首段击杀收回、致命伤和即时复活对下一段的影响。 |
 | [连携攻击](../../../core/battle/tests/timeline/memosprites/joint_attack.rs)与[中途中断](../../../core/battle/tests/timeline/memosprites/joint_attack/interruptions.rs) | 检查一次付费、两份命中名单、共享施放者的生命上限、双方独立增伤、击杀与反击。严格回放核对控制、退场、重召、失效主目标和嵌套回调后的随机抽取。 |
 | [攻击实例](../../../core/battle/tests/timeline/attack_instances.rs)与[伤害结算](../../../core/battle/tests/effects/damage_resolved.rs) | 核对一次施放多次攻击、群攻与弹射的段号、累计命中数和去重人数，验证嵌套恢复、旧标记收尾、破盾顺序、独立击破与主动耗血的区别。 |
