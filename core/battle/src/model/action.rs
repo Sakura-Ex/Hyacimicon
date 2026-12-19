@@ -475,7 +475,7 @@ pub enum Effect {
         /// 本次削韧的目标选择器。
         target: Target,
     },
-    /// 登记后续终结技、额外回合或追击。
+    /// 登记后续终结技、额外回合、额外战技或追击。
     Request {
         /// 本对象的动作、请求或记录类别。
         kind: RequestKind,
@@ -588,6 +588,8 @@ pub enum Condition {
         /// 本对象的动作、请求或记录类别。
         kind: ActionKind,
     },
+    /// 当前动作由额外战技请求触发，完整动作类别仍为战技。
+    ExtraSkill,
     /// 对单个条件取反。
     Not {
         /// 决定执行分支的条件。

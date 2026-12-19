@@ -173,6 +173,8 @@ pub enum RequestKind {
     Ultimate,
     /// 额外回合，可预选动作或在取得执行权后选招。
     ExtraTurn,
+    /// 复用本人的对敌战技与原主目标，免战技点，在动作边界直接执行。
+    ExtraSkill,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,
 }

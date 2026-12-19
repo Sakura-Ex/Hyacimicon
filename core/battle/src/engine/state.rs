@@ -326,26 +326,28 @@ impl NaturalTurn {
 
 enum ReadyRequest {
     Turn(usize),
-    FollowUp,
+    Action,
 }
 
-/// 额外回合按入队顺序执行，追加攻击在所有待执行回合之后。
+/// 额外回合优先，随后按入队顺序执行追击和额外战技。
 #[derive(Default)]
 pub(super) struct PendingQueue {
     turns: std::collections::VecDeque<Pending>,
-    follow_ups: std::collections::VecDeque<Pending>,
+    direct_actions: std::collections::VecDeque<Pending>,
 }
 
 impl PendingQueue {
     pub(super) fn push(&mut self, request: Pending) {
         match request.kind {
             RequestKind::Ultimate | RequestKind::ExtraTurn => self.turns.push_back(request),
-            RequestKind::FollowUp => self.follow_ups.push_back(request),
+            RequestKind::FollowUp | RequestKind::ExtraSkill => {
+                self.direct_actions.push_back(request)
+            }
         }
     }
 
     pub(super) fn len(&self) -> usize {
-        self.turns.len() + self.follow_ups.len()
+        self.turns.len() + self.direct_actions.len()
     }
 
     pub(super) fn has_ultimate(&self, actor: usize) -> bool {
@@ -355,7 +357,7 @@ impl PendingQueue {
     }
     pub(super) fn duplicate(&self, request: &Pending) -> bool {
         if request.is_counter {
-            self.follow_ups
+            self.direct_actions
                 .iter()
                 .any(|p| p.is_counter && p.actor == request.actor && p.action == request.action)
         } else {
@@ -524,8 +526,8 @@ pub(super) struct State<'a, F> {
     /// 场上动态继承主人生命上限的忆灵。
     hp_inheritance: Vec<HpInheritance>,
     status_links: Vec<status_links::ActiveLink<'a>>,
-    /// 当前完整动作的类别。
-    pub(super) current_action_kind: Option<ActionKind>,
+    /// 从 ActionStart 到 ActionEnd 保留施放者、动作类别和执行方式。
+    pub(super) current_action: Option<operations::ActiveAction>,
     /// 最终 Cycle 已结束且额度耗尽的标记。
     pub(super) exhausted: bool,
     /// Action 入口绑定的技能目标。
@@ -622,7 +624,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if matches!(self.turn, Some(NaturalTurn::Selecting(_))) {
             return None;
         }
-        (!self.pending.follow_ups.is_empty()).then_some(ReadyRequest::FollowUp)
+        (!self.pending.direct_actions.is_empty()).then_some(ReadyRequest::Action)
     }
     pub(super) fn has_ready_request(&self) -> bool {
         self.ready_request().is_some()
@@ -630,7 +632,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn pop_ready_request(&mut self) -> Option<Pending> {
         match self.ready_request()? {
             ReadyRequest::Turn(i) => self.pending.turns.remove(i),
-            ReadyRequest::FollowUp => self.pending.follow_ups.pop_front(),
+            ReadyRequest::Action => self.pending.direct_actions.pop_front(),
         }
     }
 
@@ -796,7 +798,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             hp_inheritance: Vec::new(),
             status_links: Vec::new(),
             effect_steps: 0,
-            current_action_kind: None,
+            current_action: None,
             exhausted: false,
             bound_target: None,
             context_target: None,
@@ -1076,7 +1078,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn expire_opening_battle_event(&mut self) {
         if let Some(actor) = self.opening_event_actor {
             self.pending
-                .follow_ups
+                .direct_actions
                 .retain(|request| request.actor != actor);
         }
     }
@@ -1140,7 +1142,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         self.pending
-            .follow_ups
+            .direct_actions
             .retain(|p| p.actor != owner || p.summon.is_none());
     }
 
@@ -1218,10 +1220,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 根据当前战技点与执行者能量判断费用是否可支付。
-    pub(super) fn affordable(&self, actor: usize, action: &Action) -> bool {
+    pub(super) fn affordable(&self, actor: usize, action: &Action, mode: CastMode) -> bool {
         let unit = &self.units[actor];
         let can_pay =
-            action.energy_cost <= unit.energy && action.sp_cost <= self.sp[self.side(actor)];
+            action.energy_cost <= unit.energy && mode.sp_cost(action) <= self.sp[self.side(actor)];
         can_pay
             && match action.kind {
                 ActionKind::Basic => true,

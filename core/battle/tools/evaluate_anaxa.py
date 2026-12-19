@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 BATTLE = Path(__file__).resolve().parents[1]
 SCENARIO = BATTLE / "examples/anaxa-s2-full-battle.json"
 CLI = BATTLE.parents[1] / "target/debug" / ("hcwa-battle.exe" if os.name == "nt" else "hcwa-battle")
-BONUS = "anaxa_bonus_skill_approx"
+SKILL = "140502_skill"
 
 
 def load_baseline(budget: int | None = None) -> dict:
@@ -65,19 +65,18 @@ def variants(base: dict) -> dict[str, dict]:
         scene["mechanics"]["queue_capacity"] = 1
 
     hooks = pursuit["mechanics"]["triggers"]
-    for action in ("140502_skill", BONUS):
-        hook, = (h for h in hooks if h["owner"] == "anaxa"
-                 and h["event"] == "after_attack" and h["action"] == action)
-        counter, repeat = hook["effects"]
-        retarget, = repeat["effects"]
-        hit, = retarget["effects"]
-        if (counter["key"], repeat["type"], retarget["type"], hit["type"]) != (
-            "Purse_Attack_Count", "repeat", "retarget_attack_random", "additional_damage"
-        ):
-            raise ValueError(f"{action} 附伤监听结构变化")
-        hooks.remove(hook)
+    hook, = (h for h in hooks if h["owner"] == "anaxa"
+             and h["event"] == "after_attack" and h["action"] == SKILL)
+    counter, repeat = hook["effects"]
+    retarget, = repeat["effects"]
+    hit, = retarget["effects"]
+    if (counter["key"], repeat["type"], retarget["type"], hit["type"]) != (
+        "Purse_Attack_Count", "repeat", "retarget_attack_random", "additional_damage"
+    ):
+        raise ValueError(f"{SKILL} 附伤监听结构变化")
+    hooks.remove(hook)
 
-    request = {"type": "request", "kind": "follow_up", "action": BONUS, "target": "self_unit"}
+    request = {"type": "request", "kind": "extra_skill", "action": SKILL, "target": "self_unit"}
     removed = []
     for hook in bonus["mechanics"]["triggers"]:
         if hook["owner"] == "anaxa" and hook["event"] == "before_skill_use":
@@ -87,7 +86,7 @@ def variants(base: dict) -> dict[str, dict]:
                         raise ValueError("同一分支有重复的额外战技请求")
                     effect["then_effects"].remove(request)
                     removed.append(hook["action"])
-    if sorted(removed) != ["140501_basic", "140502_skill"]:
+    if sorted(removed) != ["140501_basic", SKILL]:
         raise ValueError("需要普攻和战技各一条额外战技请求")
     return {
         "attack_660": attack,

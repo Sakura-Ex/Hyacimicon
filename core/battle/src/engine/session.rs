@@ -533,7 +533,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 );
                 self.state.turn = Some(NaturalTurn::Resolving(axis));
             }
-            self.state.act(op.actor, op.action, false, primary_target)?;
+            self.state
+                .act(op.actor, op.action, CastMode::Normal, primary_target)?;
             if point == DecisionPoint::ExtraTurn {
                 self.finish_or_defer_inserted_turn(op.actor);
             } else {

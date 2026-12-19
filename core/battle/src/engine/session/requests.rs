@@ -33,29 +33,54 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             debug_assert_eq!(action, 0);
             return self.state.act_summon(i);
         }
-        if let Some(_target) = request
-            .primary_target
-            .filter(|&target| !self.state.selectable(actor, target))
+        let mode = match request.kind {
+            RequestKind::Ultimate | RequestKind::ExtraTurn => CastMode::Prepaid,
+            RequestKind::FollowUp => CastMode::Normal,
+            RequestKind::ExtraSkill => CastMode::ExtraSkill,
+        };
+        let skill = &self.state.units[actor].spec.actions[action];
+        let mut primary = request.primary_target;
+        if mode != CastMode::ExtraSkill && primary.is_some_and(|i| !self.state.selectable(actor, i))
         {
             trace!(
                 self.state,
                 "request_target_invalid",
                 actor,
-                Some(_target),
+                primary,
                 None,
                 None,
                 None
             );
             return Ok(());
         }
-        let skill = &self.state.units[actor].spec.actions[action];
-        if !self.state.affordable(actor, skill) {
+        if !self.state.affordable(actor, skill, mode) {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
         }
-        let inserted = request.kind != RequestKind::FollowUp;
+        // 先核对执行资格，作废的请求不推进随机流。
+        if mode == CastMode::ExtraSkill
+            && !primary.is_some_and(|i| self.state.is_primary_enemy(actor, i))
+        {
+            primary = self
+                .state
+                .targets(actor, &skill.id, Target::EnemyRandomUniform)?
+                .next();
+            if primary.is_none() {
+                trace!(
+                    self.state,
+                    "request_target_invalid",
+                    actor,
+                    request.primary_target,
+                    Some(&skill.id),
+                    None,
+                    None
+                );
+                return Ok(());
+            }
+        }
+        let inserted = mode == CastMode::Prepaid;
         if inserted {
-            self.state.pay(actor, skill);
+            self.state.pay(actor, skill, mode);
             trace!(
                 self.state,
                 if request.kind == RequestKind::Ultimate {
@@ -70,8 +95,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None
             );
         }
-        self.state
-            .act(actor, action, inserted, request.primary_target)?;
+        self.state.act(actor, action, mode, primary)?;
         if inserted {
             self.finish_or_defer_inserted_turn(actor);
         }
@@ -130,7 +154,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None
             );
             // 登记时已确认该动作没有资源消耗或收益。
-            self.state.act(owner, action, true, Some(source))?;
+            self.state
+                .act(owner, action, CastMode::Prepaid, Some(source))?;
         }
         Ok(false)
     }

@@ -257,7 +257,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.speed_targets.retain(|&i| i != actor);
         self.hp_inheritance.retain(|link| link.sprite != actor);
         self.pending.turns.retain(|p| p.actor != actor);
-        self.pending.follow_ups.retain(|p| p.actor != actor);
+        self.pending.direct_actions.retain(|p| p.actor != actor);
         self.field.ultimates.retain(|op| op.actor != actor);
         self.field.axes.retain(|&i| Some(i) != unit.axis);
         trace!(self, "memosprite_exit", actor, None, None, None, None);

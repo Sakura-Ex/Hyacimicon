@@ -106,7 +106,10 @@ impl<F: DamageFormula> State<'_, F> {
                     Comparison::LessEqual => l <= r,
                 }
             }
-            Condition::ActionKind { kind } => self.current_action_kind == Some(*kind),
+            Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
+            Condition::ExtraSkill => self
+                .current_action
+                .is_some_and(|a| a.mode == CastMode::ExtraSkill),
             Condition::ShieldKey { key } => {
                 matches!(self.event.change, EventResult::Shield {key: Some(k),..} if k==*key)
             }

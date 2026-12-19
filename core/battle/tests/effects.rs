@@ -10,6 +10,7 @@ mod dynamic_values;
 mod event_context;
 #[cfg(feature = "diagnostics")]
 mod event_regressions;
+mod extra_skill;
 #[cfg(feature = "diagnostics")]
 mod feedback_regressions;
 #[cfg(feature = "diagnostics")]

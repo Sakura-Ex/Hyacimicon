@@ -943,6 +943,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             Effect::Request {
+                kind: RequestKind::ExtraSkill,
+                action: ref requested_action,
+                target,
+            } => self.request_extra_skill(actor, requested_action.as_deref(), target)?,
+            Effect::Request {
                 kind,
                 action: ref requested_action,
                 target,

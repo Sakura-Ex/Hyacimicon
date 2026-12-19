@@ -42,6 +42,27 @@ class EvaluationTests(unittest.TestCase):
                 branch[:] = [entry for entry in branch if entry["type"] != "request"]
         self.assertEqual(cases["no_bonus_request"], expected)
 
+    def test_rejects_missing_or_duplicate_extra_skill_requests(self) -> None:
+        """普攻和战技必须各登记一次额外战技，避免把失效的对照当成有效实验。"""
+        for copies in (0, 2):
+            base = load_baseline()
+            hook, = (h for h in base["mechanics"]["triggers"]
+                     if h["event"] == "before_skill_use" and h["action"] == "140501_basic")
+            branch = hook["effects"][0]["then_effects"]
+            request = branch.pop()
+            self.assertEqual(request["kind"], "extra_skill")
+            branch.extend([request] * copies)
+            with self.assertRaisesRegex(ValueError, "额外战技请求"):
+                variants(base)
+
+    def test_rejects_a_changed_after_attack_effect(self) -> None:
+        """收尾监听换成一般伤害时终止附伤对照。"""
+        base = load_baseline()
+        hook, = (h for h in base["mechanics"]["triggers"] if h["event"] == "after_attack")
+        hook["effects"][1]["effects"][0]["effects"][0]["type"] = "elemental_damage"
+        with self.assertRaisesRegex(ValueError, "140502_skill 附伤监听结构变化"):
+            variants(base)
+
     def test_invalid_budget(self) -> None:
         """拒绝零和负预算。"""
         for budget in (0, -1):

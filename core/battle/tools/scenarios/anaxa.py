@@ -12,6 +12,8 @@ from pathlib import Path
 
 ELEMENTS = ("physical", "fire", "ice", "thunder", "wind", "quantum", "imaginary")
 HERO = "anaxa"
+BASIC = "140501_basic"
+SKILL = "140502_skill"
 
 
 def constant(value: float) -> dict:
@@ -86,21 +88,14 @@ def build() -> dict:
     Returns:
         JSON-compatible validated-engine input; caller chooses where to save it.
     """
-    scoped_count = {"op": "scoped_variable", "scope": "ability", "key": "bounce_count"}
-    skill = [{"type": "with_dynamic_scope", "scope": "ability", "effects": [
-        {"type": "set_scoped_dynamic_value", "scope": "ability", "key": "bounce_count", "value": constant(0)},
-        hit(0.7, "ability_target"),
-        {"type": "repeat", "count": constant(4), "effects": [
-            {"type": "set_scoped_dynamic_value", "scope": "ability", "key": "bounce_count",
-             "value": binary("add", scoped_count, constant(1))},
-            hit(0.7, "enemy_random_uniform")]}]}]
+    skill = [{"type": "bounce", "hits": 5, "repeat_factor": 1,
+              "effects": [hit(0.7, "context_target")]}]
     hero = {"id": HERO, "stats": stats(6000, 600, 120), "initial_hp": 6000,
             "initial_energy": 0, "max_energy": 140, "revival": None, "actions": [
                 action("140503_ultimate", "ultimate", [modifier("sublimation_disclosure", "all_enemies"),
                        modifier("disclosure_damage"), hit(1.6, "all_enemies")], energy_cost=140, energy=5),
-                action("140502_skill", "skill", skill, cost=1, energy=30),
-                action("140501_basic", "basic", [hit(1.0, "ability_target")], gain=1, energy=30),
-                action("anaxa_bonus_skill_approx", "follow_up", [hit(0.7, "ability_target")])
+                action(SKILL, "skill", skill, cost=1, energy=30),
+                action(BASIC, "basic", [hit(1.0, "ability_target")], gain=1, energy=30),
             ]}
     enemies = [{"id": f"enemy_{i}", "stats": stats(2500, 30, 80), "initial_hp": 2500,
                 "initial_energy": 0, "max_energy": 100, "revival": None,
@@ -127,17 +122,17 @@ def build() -> dict:
     hooks = [trigger("battle_start", [modifier("s2_crit"), modifier("s2_team_damage")]),
              trigger("turn_start", [conditional({"type": "not", "condition": has_disclosure("all_enemies")},
                                                   [{"type": "energy", "amount": 30, "target": "self_unit"}])])]
-    for identifier in ("140502_skill", "anaxa_bonus_skill_approx"):
-        hooks += [trigger("before_skill_use", increment, identifier), trigger("after_attack", pursuit, identifier)]
-    for identifier in ("140501_basic", "140502_skill"):
+    hooks += [trigger("before_skill_use", increment, SKILL), trigger("after_attack", pursuit, SKILL)]
+    # Both casts evaluate the damage bonus. The engine suppresses a recursive extra_skill request.
+    for identifier in (BASIC, SKILL):
         hooks.append(trigger("before_skill_use", [conditional(has_disclosure("ability_target"), [
-            modifier("disclosure_damage"), {"type": "request", "kind": "follow_up",
-            "action": "anaxa_bonus_skill_approx", "target": "self_unit"}])], identifier))
-    hooks.append(trigger("before_skill_use", [conditional(has_disclosure("ability_target"), [modifier("disclosure_damage")])], "anaxa_bonus_skill_approx"))
+            modifier("disclosure_damage"),
+            {"type": "request", "kind": "extra_skill", "action": SKILL, "target": "self_unit"},
+        ])], identifier))
     return {
         "schema_version": 1, "ruleset": "battle_v2",
         "provenance": {"game_version": "4.7-reference/development-input",
-                       "data_snapshot": "anaxa_s2_explicit_queue_v1",
+                       "data_snapshot": "anaxa_s2_explicit_queue_v2",
                        "description": "Public Anaxa approximate vertical scenario; developer panels, finite queue, no private data"},
         "unsupported_mechanics": [], "max_av": 2400, "max_actions": 10000,
         "ally_skill_points": {"initial": 3, "maximum": 5}, "enemy_skill_points": {"initial": 0, "maximum": 5},
@@ -154,12 +149,13 @@ def build() -> dict:
             "settlement": {"name": "weighted_kills_flat_penalty_v1", "enemy_weights": {u["id"]: 1 for u in enemies},
                            "minimum_progress": 0.5, "hp_before": 60, "hp_cap": 100, "failure_loss": 20, "recovery": 3},
             "assumptions": [
-                "configured: anaxa_s2_explicit_queue_v1; role 140502; basic level 6, skill/ultimate level 10; no equipment, active traits, eidolons or technique; explicit developer effective panels (not catalog/player measurements).",
+                "configured: anaxa_s2_explicit_queue_v2; role 140502; basic level 6, skill/ultimate level 10; no equipment, active traits, eidolons or technique; explicit developer effective panels (not catalog/player measurements).",
                 "provisional: anaxa_nous_approx_v1; HSR_Nous f8935ddb407b297732fbd3c624d55897e3e648b9 MIT template 1405; S2 callbacks from Dimbreath dad9155eb00fdeda31fb8456507c53590d49071f. These references do not establish native accuracy.",
                 "configured: first_affordable_v1; ordered ultimate > skill > basic; primary lowest HP fraction then entry index; seeded uniform living-enemy bounces; ultimate inserts at existing legal action boundaries.",
-                "provisional: skill has one selected and four uniform bounce hits, 30 total energy; basic energy 30; ultimate cost 140/gain 5; no-disclosure TurnStart grants 30, including inserted ultimate TurnStart. No per-hit energy interpretation of unknown raw opcodes.",
-                "provisional: ultimate gives seven weaknesses/disclosure until target TurnStart; basic/skill on disclosed entry target queues one 0.7 ATK bonus segment, no SP/energy, classified FollowUp for scheduling but counted as a skill by the explicit S2 hooks; no recursive bonus.",
-                "provisional: disclosed entry-target damage bonus 0.3 applies to the entire action, including bounces/pursuits; ultimate applies it before AoE. Bonus target is reselected at entry after replacement. Native target-specific semantics not reproduced.",
+                "provisional: skill has one selected and four uniform bounce hits, 30 total energy; basic energy 30; ultimate cost 140/gain 5; no-disclosure natural TurnStart grants 30.",
+                "provisional: ultimate gives seven weaknesses/disclosure until target TurnStart. A basic or skill cast on an already disclosed primary queues one extra 140502_skill with normal energy gain, no SP cost, no extra turn and no recursive request.",
+                "provisional: extra skill retains the original primary, or draws uniformly from selectable enemies after refill if that target is invalid. Sources: https://wiki.biligame.com/sr/那刻夏 and https://www.taptap.cn/moment/666586577652157289 (3.2 guide); pending Currency Wars verification.",
+                "provisional: disclosed entry-target damage bonus 0.3 applies to the entire action, including bounces/pursuits; ultimate applies it before AoE. Each extra skill checks its own primary for this bonus.",
                 "omitted: per-hit random weakness implant, hard control/control resistance, per-weakness defense ignore, enemy-count skill bonus, static trace-2 bonuses, toughness damage/break recovery, other hit-taken energy and native AI; may change damage/order/outcome.",
                 "configured: six development instances use the public Monster_AML_Minion01_00 Skill01 single Quantum hit (2.5 ATK), with explicit target energy 10; other enemy skills/passives are excluded. All panels/HP/queue/capacity are explicit developer inputs; no native encounter generation, summon, escape or phase mechanics.",
                 "provisional: finite_queue_after_action_v1; ascending empty slot refill after complete actions, before next inserts; new enemy begins at full action distance; immediate revival keeps slot; queue exhausted AND board empty required for clear. Progress denominator fixed; same final-dead instance counted once; reaching threshold does not stop battle.",

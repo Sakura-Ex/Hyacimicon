@@ -96,7 +96,9 @@ impl<F: DamageFormula> State<'_, F> {
                     basic: !ADDITIONAL
                         && self.event_depth == 0
                         && self.attack_owner == Some(actor)
-                        && self.current_action_kind == Some(ActionKind::Basic),
+                        && self
+                            .current_action
+                            .is_some_and(|a| a.kind == ActionKind::Basic),
                     input,
                     retention,
                     factor,
