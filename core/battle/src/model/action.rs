@@ -500,6 +500,8 @@ pub enum Effect {
     },
     /// 主人请求指定忆灵追击，或该忆灵请求主人追击。执行者在出队时选择主目标。
     RequestLinkedFollowUp { memosprite: String, action: String },
+    /// 队友攻击敌人后，本人追击该次攻击的主目标；出队时没有可用主目标则随机选敌。
+    RequestFollowUpOnAllyAttack { action: String },
     /// During AfterBeingAttacked, queue a follow-up targeting the actual attacker.
     RequestCounter {
         /// ID of the recipient's follow-up action with a bound primary hit.

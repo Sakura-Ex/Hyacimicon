@@ -372,6 +372,16 @@ impl<'a> CombatUnit<'a> {
         }
     }
 }
+/// 选敌规则与动作的支付方式相互独立。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TargetPolicy {
+    Normal,
+    /// 同一反击在队列中去重，原攻击者失效时取消。
+    Counter,
+    /// 优先使用原主目标，缺失或失效时从当前可选敌人中等概率重选。
+    EnemyOrRandom,
+}
+
 #[derive(Clone)]
 /// 完整动作结束后等待调度的插入请求。
 pub(super) struct Pending {
@@ -382,10 +392,9 @@ pub(super) struct Pending {
     pub(super) summon: Option<SummonId>,
     /// 可选动作标识或该执行者动作列表中的索引。
     pub(super) action: Option<usize>,
-    /// Validated runtime instance selected when the request was registered.
+    /// 登记时的主目标实例，可能已经退场。
     pub(super) primary_target: Option<usize>,
-    /// A recipient reaction dedupes its own action while still queued.
-    pub(super) is_counter: bool,
+    pub(super) target_policy: TargetPolicy,
 }
 
 /// 自然回合在插入期间保留当前轴位和选招进度。
@@ -434,10 +443,12 @@ impl PendingQueue {
             .any(|p| p.actor == actor && p.kind == RequestKind::Ultimate)
     }
     pub(super) fn duplicate(&self, request: &Pending) -> bool {
-        if request.is_counter {
-            self.direct_actions
-                .iter()
-                .any(|p| p.is_counter && p.actor == request.actor && p.action == request.action)
+        if request.target_policy == TargetPolicy::Counter {
+            self.direct_actions.iter().any(|p| {
+                p.target_policy == TargetPolicy::Counter
+                    && p.actor == request.actor
+                    && p.action == request.action
+            })
         } else {
             request.kind == RequestKind::Ultimate && self.has_ultimate(request.actor)
         }
@@ -604,8 +615,8 @@ pub(super) struct State<'a, F> {
     /// 场上动态继承主人生命上限的忆灵。
     hp_inheritance: Vec<HpInheritance>,
     status_links: Vec<status_links::ActiveLink<'a>>,
-    /// 从 ActionStart 到 ActionEnd 保留施放者、动作类别和执行方式。
-    pub(super) current_action: Option<operations::ActiveAction>,
+    /// 从 ActionStart 到 ActionEnd 保留施放者、动作定义和执行方式。
+    pub(super) current_action: Option<operations::ActiveAction<'a>>,
     /// 最终 Cycle 已结束且额度耗尽的标记。
     pub(super) exhausted: bool,
     /// Action 入口绑定的技能目标。
@@ -1124,7 +1135,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: RequestKind::FollowUp,
             action: Some(0),
             primary_target: None,
-            is_counter: false,
+            target_policy: TargetPolicy::Normal,
         })
     }
 

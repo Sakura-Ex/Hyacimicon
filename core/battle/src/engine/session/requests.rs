@@ -40,8 +40,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         };
         let skill = &self.state.units[actor].spec.actions[action];
         let mut primary = request.primary_target;
-        if mode != CastMode::ExtraSkill && primary.is_some_and(|i| !self.state.selectable(actor, i))
-        {
+        let reselect = request.target_policy == state::TargetPolicy::EnemyOrRandom;
+        if !reselect && primary.is_some_and(|i| !self.state.selectable(actor, i)) {
             trace!(
                 self.state,
                 "request_target_invalid",
@@ -58,9 +58,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return Ok(());
         }
         // 先核对执行资格，作废的请求不推进随机流。
-        if mode == CastMode::ExtraSkill
-            && !primary.is_some_and(|i| self.state.is_primary_enemy(actor, i))
-        {
+        if reselect && !primary.is_some_and(|i| self.state.is_primary_enemy(actor, i)) {
             primary = self
                 .state
                 .targets(actor, &skill.id, Target::EnemyRandomUniform)?

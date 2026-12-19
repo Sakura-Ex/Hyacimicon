@@ -521,7 +521,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     kind: RequestKind::Ultimate,
                     action: Some(op.action),
                     primary_target,
-                    is_counter: false,
+                    target_policy: state::TargetPolicy::Normal,
                 })?;
             }
             self.phase = Phase::AfterInsert;

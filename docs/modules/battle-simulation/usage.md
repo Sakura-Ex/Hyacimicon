@@ -324,14 +324,16 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 受击事件交给受击者本人的监听器。天赋给自己回能时选择 `self_unit`。每个运行时实例单独记录触发次数与到期时间。按受击计时的状态按运行时实例识别持有者和来源。
 
-Inside that event, `{"type":"request_counter","action":"counter"}` queues a
-named `follow_up` with an `ability_target` hit bound to the actual attacker.
-While one matching actor and action is still queued, a repeat keeps the
-first request. The queue retains its insertion order. An ultimate chosen at
-the next insert decision follows a counter already queued at attack finish.
-An attacker that ceases to be a selectable living enemy before execution
-causes the counter to be dropped. Receiver bindings are local to the event
-and unavailable inside separately dispatched events such as `hit`.
+按触发条件为 `follow_up` 动作选择请求。下表的两种动作均配置 `ability_target` 作为主目标。
+
+| 时机 | 效果 | 出队时如何选敌 |
+| --- | --- | --- |
+| 队友攻击命中敌人后的 `after_attack` | `{"type":"request_follow_up_on_ally_attack","action":"chase"}` | 保留原主目标。主目标失效或没有主目标时，从可选敌人中随机选一人。 |
+| 本人受击后的 `after_being_attacked` | `{"type":"request_counter","action":"counter"}` | 锁定实际攻击者。攻击者失效时取消。相同执行者、相同动作的反击仍在排队时，保留最早请求。 |
+
+两者均使用[直接动作队列](design.md#22-插入动作与回合优先级)。插入窗口新选择的终结技可先于在队反击执行，见[顺序测试](../../../core/battle/tests/effects/attack_reactions.rs)。受击事件绑定局限于本次回调。在嵌套 `hit` 中无法请求外层反击。
+
+飞霄式追击可在多个队友的监听器里共用一个可用次数变量。初值设为 1，在有效的队友攻击回调中检查并扣减，本人 `turn_start` 时恢复。按角色的触发条件筛选队友，避免无条件互相触发追击。
 
 #### Death rattle actions
 

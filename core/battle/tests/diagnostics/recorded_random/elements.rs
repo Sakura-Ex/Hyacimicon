@@ -231,3 +231,100 @@ fn anaxa_additional_damage_consumes_retarget_then_element_then_critical() {
         );
     }
 }
+
+#[test]
+fn anaxa_replays_both_skills_and_their_additional_hits_before_one_ally_follow_up() {
+    use super::{action, damage, trigger, unit};
+
+    let mut s = ScenarioFile::from_slice(include_bytes!(
+        "../../../examples/anaxa-s2-full-battle.json"
+    ))
+    .unwrap()
+    .battle;
+    s.max_actions = 3;
+    s.allies[0].stats.crit_rate = 0.;
+    // 预置到首次战技升至五层，开场施加揭秘。两次战技均触发一次附伤。
+    let values = s.mechanics.dynamic_values.get_mut("anaxa").unwrap();
+    values.insert("Skill_Count".into(), 1.);
+    values.insert("GridFight_S2_Current_MagicLayer".into(), 4.);
+    let mut ally = unit("hero", 1.);
+    ally.initial_energy = 30.;
+    ally.actions.push(Action {
+        kind: ActionKind::FollowUp,
+        energy_cost: 10.,
+        ..action("chase", vec![damage(10., Target::AbilityTarget)])
+    });
+    s.allies.push(ally);
+    // 两个监听器均只触发一次，首次攻击收尾登记追击，额外战技不再登记。
+    s.mechanics.triggers.extend([
+        trigger(
+            BattleEvent::BattleStart,
+            vec![Effect::AddModifier {
+                id: "sublimation_disclosure".into(),
+                stacks: Expression::Constant { value: 1. },
+                target: Target::AllEnemies,
+            }],
+        ),
+        trigger(
+            BattleEvent::AfterAttack,
+            vec![Effect::RequestFollowUpOnAllyAttack {
+                action: "chase".into(),
+            }],
+        ),
+    ]);
+
+    // 手选 2 号，次段只有 1 号尚未命中。末段和附伤都选 1 号，使其血量更低。
+    let mut draws = Vec::new();
+    for (step, element) in [(1, "quantum"), (2, "ice")] {
+        let record = |result: Value| json!({"step":step,"actor":"anaxa","action":"140502_skill","result":result});
+        for target in ["enemy_1", "enemy_2", "enemy_1"] {
+            draws.push(record(json!({"kind":"uniform_enemy","target":target})));
+        }
+        draws.push(record(json!({"kind":"hit_retarget","target":"enemy_1"})));
+        draws.push(record(json!({"kind":"damage_element","element":element})));
+    }
+    let after = |energy, ally| {
+        json!({"ally_skill_points":2, "units":[
+            {"id":"anaxa","energy":energy}, {"id":"hero","energy":ally}
+        ]})
+    };
+    let script = json!({
+        "schema_version":1, "expect_opening":{"ally_skill_points":3},
+        "steps":[
+            skip(),
+            {"point":"normal_turn","choice":{
+                "kind":"action","actor":"anaxa","action":"140502_skill","target":"enemy_2"
+            }, "expect_after":after(30, 30)},
+            {"point":"insert","choice":{"kind":"skip"},"expect_after":after(60, 30)},
+            skip()
+        ],
+        "random_outcomes":draws,
+        "expect_result":{"actions":3,"state":after(60, 20)}
+    });
+    let report = run(&s, script, 42).unwrap();
+    let events = report["events"].as_array().unwrap();
+    let fields = |kind: &str, field: &str| {
+        events
+            .iter()
+            .filter(|e| e["kind"] == kind)
+            .map(|e| e[field].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fields("request_queued", "actor"), ["anaxa", "hero"]);
+    assert_eq!(fields("action", "actor"), ["anaxa", "anaxa", "hero"]);
+    assert_eq!(
+        fields("action", "action"),
+        ["140502_skill", "140502_skill", "chase"]
+    );
+    assert_eq!(fields("action", "target"), ["enemy_2"; 3]);
+    let mut targets = [
+        "enemy_2", "enemy_1", "enemy_1", "enemy_2", "enemy_1", "enemy_1",
+    ]
+    .repeat(2);
+    targets.push("enemy_2");
+    assert_eq!(fields("damage", "target"), targets);
+    // 战技附伤分类为 pursued，队友的独立追击使用普通直伤。
+    let mut kinds = ["direct", "direct", "direct", "direct", "direct", "pursued"].repeat(2);
+    kinds.push("direct");
+    assert_eq!(fields("damage", "attack_type"), kinds);
+}

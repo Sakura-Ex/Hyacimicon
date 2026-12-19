@@ -124,20 +124,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 _ => finished.unwrap_or(&frame.targets),
             });
         }
-        if let (Some(targets), Some(Source::Unit(source)), EventResult::Attack(attack)) =
-            (finished, self.event.source, self.event.change)
-        {
-            if frame.owner == Some(source)
-                && self.units[source].ally == self.units[actor].ally
-                && self.event_depth == frame.depth + 1
-                && frame
-                    .snapshot
-                    .is_some_and(|current| current.id == attack.id)
-            {
-                return Ok(targets);
-            }
-        }
-        Err("attack target list does not belong to callback owner".into())
+        self.ally_attack_recipients(actor)
+            .ok_or_else(|| "attack target list does not belong to callback owner".into())
+    }
+
+    fn ally_attack_recipients(&self, actor: usize) -> Option<&[usize]> {
+        let frame = &self.attack;
+        let len = frame.finished_len?;
+        let (Some(Source::Unit(source)), EventResult::Attack(attack)) =
+            (self.event.source, self.event.change)
+        else {
+            return None;
+        };
+        (source != actor
+            && frame.owner == Some(source)
+            && self.units[source].ally == self.units[actor].ally
+            && self.event_depth == frame.depth + 1
+            && frame
+                .snapshot
+                .is_some_and(|current| current.id == attack.id))
+        .then_some(&frame.targets[..len])
     }
 
     fn apply_selected_targets(
@@ -994,7 +1000,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         kind,
                         action: selected,
                         primary_target: None,
-                        is_counter: false,
+                        target_policy: state::TargetPolicy::Normal,
                     })?;
                 }
             }
@@ -1002,6 +1008,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref memosprite,
                 action: ref requested_action,
             } => self.request_linked_follow_up(actor, memosprite, requested_action)?,
+            Effect::RequestFollowUpOnAllyAttack {
+                action: ref requested_action,
+            } => {
+                if self.ally_attack_recipients(actor).is_some_and(|targets| {
+                    targets
+                        .iter()
+                        .any(|&i| self.units[i].ally != self.units[actor].ally)
+                }) {
+                    self.request_follow_up_on_ally_attack(actor, requested_action)?;
+                }
+            }
             Effect::RequestCounter {
                 action: ref requested_action,
             } => {
@@ -1035,7 +1052,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         kind: RequestKind::FollowUp,
                         action: Some(selected),
                         primary_target: Some(attacker),
-                        is_counter: true,
+                        target_policy: state::TargetPolicy::Counter,
                     })?;
                 }
             }

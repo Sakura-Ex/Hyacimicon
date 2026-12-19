@@ -143,6 +143,10 @@ stateDiagram-v2
 
 [那刻夏](https://wiki.biligame.com/sr/货币战争/那刻夏)的额外战技复用原战技 ID 和 `ActionKind::Skill`，用 `Condition::ExtraSkill` 识别额外施放。在本人普攻或战技的条件监听中登记 `{"type":"request","kind":"extra_skill","action":"140502_skill","target":"self_unit"}`，指定本人唯一的对敌单体主目标战技。出队检查行动权限、战技权限与能量，原目标无效时从可选敌人中均匀重选，空池取消。额外施放免战技点，保留战技的能量消耗与完成收益。额外施放期间不再登记同类请求。与其他排队动作的相对顺序采用模拟器约定。
 
+[飞霄的雷狩](https://wiki.biligame.com/sr/货币战争/飞霄)可以用 `RequestFollowUpOnAllyAttack` 登记追击。依据为图鉴 4.6.54 的 `characters-031`、`1220020401` 至 `1220020403`。队友实际命中敌方后，在直接 `AfterAttack` 回调里保存动作绑定的主目标。弹射换落点时保留原主目标。纯群攻、全随机攻击和监听器中的独立攻击按无主目标处理。出队时先核对行动权限与费用，再检查主目标。主目标缺失或不可选时，在当前可选的敌方实例中均匀重选。无人可选则取消。
+
+追击沿用 `FollowUp` 身份与常规费用。本人回合限次由技能配置维护。合成用例在登记追击时扣一次额度，本人 `TurnStart` 时恢复。登记后作废时是否应返还额度、同一时刻的排队顺序与重选概率仍待实机核对。见[队友追击回归用例](../../../core/battle/tests/effects/ally_follow_up.rs)。
+
 额外回合和直接动作保留动作事件，跳过自然回合的 `TurnStart`、`NormalTurnStartEnd` 和 `TurnEnd`，因此按这些事件计时的状态保留原时长。插入期间自然行动条的时间保持不变。诊断记录中的 `ultimate_turn_start`、`extra_turn_start` 和 `extra_turn_end` 供回放定位。
 
 - **同刻平局判定**：当单位行动与 Cycle 到期发生同刻时，支持通过显式策略参数 `unit_before_cycle` 控制优先处理单位回合还是优先倒计时。

@@ -24,10 +24,21 @@ impl CastMode {
 
 /// 嵌套攻击和监听器可以改变攻击来源，完整动作仍归原施放者。
 #[derive(Clone, Copy)]
-pub(super) struct ActiveAction {
+pub(super) struct ActiveAction<'a> {
     actor: usize,
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
+    definition: &'a Action,
+    /// 传入的主目标已通过选敌校验。自动选敌仅在首次队友追击时核对动作定义。
+    accepts_primary: Option<bool>,
+}
+
+impl ActiveAction<'_> {
+    fn accepts_primary(&mut self) -> bool {
+        *self
+            .accepts_primary
+            .get_or_insert_with(|| targets::has_bound_enemy_hit(&self.definition.effects, 0))
+    }
 }
 
 /// 提交成功后保留容器，下一次暂停时按当前状态完整重写。
@@ -48,7 +59,7 @@ impl DecisionBuffers {
     }
 }
 
-impl<F: DamageFormula> State<'_, F> {
+impl<'a, F: DamageFormula> State<'a, F> {
     /// 从当前资源中扣除该动作费用，调用前已确认可支付。
     pub(super) fn pay(&mut self, actor: usize, action: &Action, mode: CastMode) {
         let side = self.side(actor);
@@ -109,24 +120,7 @@ impl<F: DamageFormula> State<'_, F> {
         let id = requested
             .filter(|id| !id.is_empty())
             .ok_or("extra_skill requires an action ID")?;
-        let mut matches = self.units[actor]
-            .spec
-            .actions
-            .iter()
-            .enumerate()
-            .filter(|(_, a)| a.id == id);
-        let (index, skill) = matches
-            .next()
-            .ok_or_else(|| format!("unknown extra_skill action {id:?}"))?;
-        if matches.next().is_some()
-            || skill.kind != ActionKind::Skill
-            || self.targets_allies(actor, skill)
-            || !targets::has_bound_enemy_hit(&skill.effects, 0)
-        {
-            return Err(format!(
-                "extra_skill requires a unique enemy-targeted skill {id:?}"
-            ));
-        }
+        let index = self.unique_enemy_action(actor, id, ActionKind::Skill)?;
         let Some(primary) = self.bound_target else {
             return Ok(());
         };
@@ -139,8 +133,68 @@ impl<F: DamageFormula> State<'_, F> {
             summon: None,
             action: Some(index),
             primary_target: Some(primary),
-            is_counter: false,
+            target_policy: state::TargetPolicy::EnemyOrRandom,
         })
+    }
+
+    /// 沿用队友动作的原绑定。群攻、纯随机攻击和监听器内的独立攻击没有可继承的主目标。
+    pub(super) fn request_follow_up_on_ally_attack(
+        &mut self,
+        actor: usize,
+        id: &str,
+    ) -> Result<(), String> {
+        if self.current_summon.is_some() {
+            return Err("traditional summons cannot request a unit's follow-up".into());
+        }
+        let index = self.unique_enemy_action(actor, id, ActionKind::FollowUp)?;
+        let primary_target = self.event.target.filter(|&i| {
+            self.attack.depth == 0
+                && self.units[i].ally != self.units[actor].ally
+                && self.current_action.as_mut().is_some_and(|active| {
+                    self.attack.owner == Some(active.actor) && active.accepts_primary()
+                })
+        });
+        self.enqueue(Pending {
+            actor,
+            kind: RequestKind::FollowUp,
+            summon: None,
+            action: Some(index),
+            primary_target,
+            target_policy: state::TargetPolicy::EnemyOrRandom,
+        })
+    }
+
+    fn unique_enemy_action(
+        &self,
+        actor: usize,
+        id: &str,
+        kind: ActionKind,
+    ) -> Result<usize, String> {
+        let (request, label) = match kind {
+            ActionKind::Skill => ("extra_skill", "skill"),
+            ActionKind::FollowUp => ("request_follow_up_on_ally_attack", "follow-up"),
+            _ => unreachable!("only extra skills and ally-triggered follow-ups reselect targets"),
+        };
+        let mut matches = self.units[actor]
+            .spec
+            .actions
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.id == id);
+        let (index, skill) = matches
+            .next()
+            .ok_or_else(|| format!("unknown {request} action {id:?}"))?;
+        if id.is_empty()
+            || matches.next().is_some()
+            || skill.kind != kind
+            || self.targets_allies(actor, skill)
+            || !targets::has_bound_enemy_hit(&skill.effects, 0)
+        {
+            return Err(format!(
+                "{request} requires a unique enemy-targeted {label} {id:?}"
+            ));
+        }
+        Ok(index)
     }
 
     /// 按模板核对关系和动作，再将请求绑定到当前在场的执行者实例。
@@ -206,7 +260,7 @@ impl<F: DamageFormula> State<'_, F> {
             kind: RequestKind::FollowUp,
             action: Some(index),
             primary_target: None,
-            is_counter: false,
+            target_policy: state::TargetPolicy::Normal,
         })
     }
 
@@ -427,7 +481,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn execute_action(
         &mut self,
         actor: usize,
-        action: &Action,
+        action: &'a Action,
         summon: Option<SummonId>,
         mode: CastMode,
         primary_target: Option<usize>,
@@ -446,6 +500,8 @@ impl<F: DamageFormula> State<'_, F> {
             actor,
             kind: action.kind,
             mode,
+            definition: action,
+            accepts_primary: primary_target.map(|_| true),
         });
         self.attack.owner = Some(actor);
         if mode != CastMode::Prepaid {
