@@ -314,6 +314,12 @@ damage. Enter active reductions from zero to one. When an active reduction
 changes the factor, the assembled ratio must be finite and at most one.
 Direct hits and Burn read the holder's active reductions at damage time.
 
+#### 弹射与额外战技
+
+[那刻夏样例](../../../core/battle/examples/anaxa-s2-full-battle.json)中 `140502_skill` 用 `dynamic_bounce`，将 `hits` 设为常量 5，`selection` 设为 `prefer_unhit`。如果一段内还要削韧，就让直伤与削韧共同使用 `context_target`。首段也随机时改为 `random`，每次落点周围的扩散范围用 `context_blast` 或 `context_splash`。固定首段、后续全体随机且段数固定的动作可以继续用 `bounce`。见[弹射选人规则](design.md#弹射分段)。
+
+需要免费追加同一个战技时，在本人普攻或战技的条件监听中登记 `{"type":"request","kind":"extra_skill","action":"140502_skill","target":"self_unit"}`。用 `{"type":"extra_skill"}` 条件识别本次是否为额外施放。两次施放分别计算攻击和回能，额外施放免战技点。见[严格回放与资源对照](model-evaluation.md#多角色回放)。
+
 #### Attack recipient scopes
 
 普通攻击型动作自动建立命中名单并收尾。在监听器中另发独立攻击，或在同一动作中依次发起多次攻击时，用 `{"type":"attack_instance","effects":[...]}` 包裹每次攻击。每个实例分配新编号、独立记录命中并在结束时恢复外层名单。

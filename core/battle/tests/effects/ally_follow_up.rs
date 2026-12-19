@@ -150,16 +150,8 @@ fn two_teammates_share_one_charge_reset_at_the_hunters_own_turn_start() {
     close(hunter.dynamic_values["targets"], 1.);
 }
 
-#[test]
-fn a_global_listener_ignores_self_opponents_empty_attacks_and_nested_callbacks() {
-    let mut s = scene(vec![
-        Effect::AttackInstance { effects: vec![] },
-        Effect::AttackInstance {
-            effects: vec![damage(10., Target::SelfUnit)],
-        },
-        damage(10., Target::AbilityTarget),
-    ]);
-    use battle_core::elements::{DamageElement, Element, ElementProfile};
+fn install_wind_profiles(s: &mut Scenario) {
+    use battle_core::elements::{Element, ElementProfile};
     for u in s.allies.iter().chain(s.waves.iter().flatten()) {
         s.mechanics.element_profiles.insert(
             u.id.clone(),
@@ -169,6 +161,131 @@ fn a_global_listener_ignores_self_opponents_empty_attacks_and_nested_callbacks()
             },
         );
     }
+}
+
+fn wind_bonus(counts_as_hit: bool) -> Effect {
+    use battle_core::elements::{DamageElement, Element};
+    Effect::AdditionalDamage {
+        scale: Scale::Attack,
+        ratio: E::Constant { value: 0. },
+        flat: E::Constant { value: 1. },
+        element: DamageElement::Fixed {
+            element: Element::Wind,
+        },
+        attack_type: AttackType::Pursued,
+        counts_as_hit,
+        can_crit: false,
+        target: Target::AbilityTarget,
+    }
+}
+
+fn add_wind_damage_after_strike(s: &mut Scenario) {
+    install_wind_profiles(s);
+    s.mechanics.triggers.push(hook(
+        "ally",
+        BattleEvent::AfterAttack,
+        Some("ally"),
+        vec![wind_bonus(false)],
+    ));
+}
+
+#[test]
+fn standalone_dot_and_additional_damage_do_not_request_a_chase() {
+    let dot = Effect::InstantDot {
+        element: battle_core::elements::Element::Wind,
+        ratio: 1.,
+        target: Target::AbilityTarget,
+    };
+    for (effect, hp) in [
+        (dot, 990.),
+        (wind_bonus(false), 999.),
+        (wind_bonus(true), 999.),
+    ] {
+        let mut s = scene(vec![effect]);
+        install_wind_profiles(&mut s);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 1);
+        close(state(&r, "a").hp, hp);
+        close(state(&r, "hunter").energy, 50.);
+    }
+}
+
+#[test]
+fn feixiao_counts_attacks_by_row_and_excludes_her_ultimate() {
+    use BattleEvent::AfterAttack;
+    use BattlePosition::Line;
+    use BattleRow::{Back, Front};
+
+    // S2 4.6.54 雷狩 1220020401。用能量模拟飞黄，半点合并与追击回计均为对照假设。
+    for (count_chase, before, after, actions, hp) in
+        [(false, 5.5, 5.5, 4, 879.), (true, 6., 0., 5, 829.)]
+    {
+        let mut s = scene(vec![
+            damage(10., Target::AbilityTarget),
+            damage(5., Target::AllEnemies),
+        ]);
+        s.max_actions = 4;
+        s.allies[0].stats.speed = 125.;
+        s.mechanics.triggers[0].subject = Some("ally".into());
+        let hunter = &mut s.allies[1];
+        hunter.stats.speed = 100.;
+        hunter.max_energy = 12.;
+        hunter.initial_energy = 11.;
+        hunter.actions[0] = action("slash", vec![damage(2., Target::AbilityTarget)]);
+        hunter.actions[1].energy_cost = 0.;
+        hunter.actions[1].sp_cost = 0;
+        let mut back = unit("back", 95.);
+        back.actions = vec![action("wave", vec![damage(3., Target::AllEnemies)])];
+        s.allies.push(back);
+        add_wind_damage_after_strike(&mut s);
+
+        for (subject, row, slot) in [("ally", Front, 0), ("hunter", Front, 1), ("back", Back, 0)] {
+            s.mechanics.ally_positions.push(Line { row, slot });
+            let gain = Effect::Energy {
+                amount: if row == Front { 0.5 } else { 1. },
+                target: Target::SelfUnit,
+            };
+            let mut count = hook("hunter", AfterAttack, Some(subject), vec![gain]);
+            if subject == "hunter" {
+                if count_chase {
+                    s.mechanics.triggers.push(Trigger {
+                        action: Some("chase".into()),
+                        ..count.clone()
+                    });
+                }
+                count.action = Some("slash".into());
+            }
+            s.mechanics.triggers.push(count);
+        }
+        // 暂不提供终结技，先核对上限。
+        close(state(&simulate(&s, 42).unwrap(), "hunter").energy, 12.);
+        s.allies[1].initial_energy = 3.5;
+        s.allies[1].actions.push(Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 6.,
+            ..action("ultimate", vec![damage(50., Target::AbilityTarget)])
+        });
+        // 前台队友两段命中三人并附伤，本人普攻，后台群攻，共加 2。追击回计才达到 6。
+        close(state(&simulate(&s, 42).unwrap(), "hunter").energy, before);
+        s.max_actions = 8;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, actions);
+        close(state(&r, "hunter").energy, after);
+        close(state(&r, "a").hp, hp);
+        close(state(&r, "b").hp, 992.);
+        close(state(&r, "c").hp, 992.);
+    }
+}
+
+#[test]
+fn a_global_listener_ignores_self_opponents_empty_attacks_and_nested_callbacks() {
+    let mut s = scene(vec![
+        Effect::AttackInstance { effects: vec![] },
+        Effect::AttackInstance {
+            effects: vec![damage(10., Target::SelfUnit)],
+        },
+        damage(10., Target::AbilityTarget),
+    ]);
     s.max_actions = 10;
     s.waves[0][0].stats.speed = 150.;
     s.waves[0][0].actions = vec![action("enemy", vec![damage(5., Target::AbilityTarget)])];
@@ -180,24 +297,8 @@ fn a_global_listener_ignores_self_opponents_empty_attacks_and_nested_callbacks()
             vec![request()],
         ),
         hook("hunter", BattleEvent::DamageResolved, None, vec![request()]),
-        hook(
-            "ally",
-            BattleEvent::AfterAttack,
-            Some("ally"),
-            vec![Effect::AdditionalDamage {
-                scale: Scale::Attack,
-                ratio: E::Constant { value: 0. },
-                flat: E::Constant { value: 1. },
-                element: DamageElement::Fixed {
-                    element: Element::Wind,
-                },
-                attack_type: AttackType::Pursued,
-                counts_as_hit: false,
-                can_crit: false,
-                target: Target::AbilityTarget,
-            }],
-        ),
     ]);
+    add_wind_damage_after_strike(&mut s);
     let r = simulate(&s, 42).unwrap();
     assert_eq!(r.actions, 3);
     close(state(&r, "hunter").energy, 30.);
@@ -387,6 +488,28 @@ mod recorded {
             close(state(&r, "a").hp, 1000.);
             close(state(&r, "b").hp, if lethal { 0. } else { 990. });
             close(state(&r, "c").hp, 900.);
+        }
+    }
+
+    #[test]
+    fn a_single_chase_can_retarget_a_new_wave_or_a_refilled_slot() {
+        for queued in [false, true] {
+            let mut s = scene(vec![damage(1000., Target::AbilityTarget)]);
+            s.max_actions = 4;
+            if queued {
+                s.mechanics.queue_capacity = Some(2);
+            } else {
+                let next = s.waves[0].split_off(1);
+                s.waves.push(next);
+            }
+            // 首波末敌或首格敌人 A 阵亡。严格回放要求追击出队时重选新入场的 C。
+            let r = play(&s, Some("a"), None, Some("c"), 3).unwrap();
+            assert_eq!(r.actions, 2);
+            assert_eq!(r.waves_cleared, usize::from(!queued));
+            close(state(&r, "a").hp, 0.);
+            close(state(&r, "b").hp, 1000.);
+            close(state(&r, "c").hp, 900.);
+            close(state(&r, "hunter").energy, 30.);
         }
     }
 
