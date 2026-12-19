@@ -148,6 +148,15 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(match field {
             TargetContextField::TargetIndex => frame.target_index as f64,
             TargetContextField::HitIndex => frame.hit_index.ok_or("missing hit index")? as f64,
+            TargetContextField::BounceIndex => {
+                f64::from(frame.bounce.ok_or("missing bounce context")?.index)
+            }
+            TargetContextField::PreviousHits => {
+                f64::from(frame.bounce.ok_or("missing bounce context")?.previous_hits)
+            }
+            TargetContextField::RepeatFactor => {
+                frame.bounce.ok_or("missing bounce context")?.repeat_factor
+            }
             TargetContextField::IsPrimary => {
                 if target == frame.primary.ok_or("missing primary target")? {
                     1.0

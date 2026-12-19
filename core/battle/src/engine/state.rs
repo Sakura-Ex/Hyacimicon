@@ -18,6 +18,14 @@ pub(super) struct TargetFrame {
     pub(super) anchor: Option<BattlePosition>,
     pub(super) target_index: usize,
     pub(super) hit_index: Option<usize>,
+    pub(super) bounce: Option<BounceFrame>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BounceFrame {
+    pub(super) index: u8,
+    pub(super) previous_hits: u8,
+    pub(super) repeat_factor: f64,
 }
 
 /// 角色和独立事件共用的只读视图，动作和效果由场景持有。

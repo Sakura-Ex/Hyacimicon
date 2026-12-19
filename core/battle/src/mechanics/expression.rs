@@ -131,6 +131,12 @@ pub enum TargetContextField {
     IsPrimary,
     TargetIndex,
     HitIndex,
+    /// 本轮弹射的段号，从 1 开始。
+    BounceIndex,
+    /// 本轮弹射此前选中当前目标实例的次数。
+    PreviousHits,
+    /// repeat_factor 的 PreviousHits 次方，首次命中为 1。
+    RepeatFactor,
     Distance,
 }
 

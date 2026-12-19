@@ -70,6 +70,57 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    /// 首段沿用动作绑定。后续段先更新可选目标，再抽一次，整段共享结果。
+    pub(super) fn bounce(
+        &mut self,
+        actor: usize,
+        action: &str,
+        hits: u8,
+        repeat_factor: f64,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        if hits == 0 || !(0.0..=1.0).contains(&repeat_factor) {
+            return Err("bounce requires positive hits and repeat_factor in [0, 1]".into());
+        }
+        let Some(primary) = self
+            .bound_target
+            .filter(|&i| self.is_primary_enemy(actor, i))
+        else {
+            return Ok(());
+        };
+        let mut frame = self.target_scope(Some(primary), 1);
+        let mut counts: Vec<(usize, u8)> = Vec::new();
+        for index in 1..=hits {
+            let victim = if index == 1 {
+                primary
+            } else if let Some(i) = self
+                .targets(actor, action, Target::EnemyRandomUniform)?
+                .next()
+            {
+                i
+            } else {
+                break;
+            };
+            let previous_hits = if let Some((_, n)) = counts.iter_mut().find(|(i, _)| *i == victim)
+            {
+                *n += 1;
+                *n - 1
+            } else {
+                counts.push((victim, 1));
+                0
+            };
+            frame.bounce = Some(state::BounceFrame {
+                index,
+                previous_hits,
+                repeat_factor: repeat_factor.powi(i32::from(previous_hits)),
+            });
+            self.with_target_scope(victim, frame, |state| {
+                state.apply_effects(actor, action, effects)
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn hit_targets(
         &mut self,
         actor: usize,

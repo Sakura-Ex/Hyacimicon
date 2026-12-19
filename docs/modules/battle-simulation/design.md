@@ -306,6 +306,14 @@ flowchart LR
 
 [目标选择](../../../core/battle/src/engine/operations/formation.rs)在 `WithTargets` 入口冻结名单，依次绑定 `ContextTarget`，轮到已阵亡的对象时跳过。默认按前台、后台、后援的行内顺序执行，扩散优先中心，属性同值按站位打破平局。随机选择复用目标随机流。自身、事件参与者和已绑定的上下文可用于状态结算，明确指定界外范围供间接效果使用。语法见[目标块](talent-templates.md#目标块)。
 
+#### 弹射分段
+
+`Bounce` 把一次攻击拆成 `hits` 段（1 至 255）。第一段使用动作绑定的敌方主目标。若开始时主目标已不可选，跳过这次弹射。之后每段从当时可选的敌人中等概率抽取一个，允许重复，无人可选时停止。击杀、退场和即时复活在下一次抽取前生效。固定参数的普通攻击仍走原有结算路径。
+
+段内用 `ContextTarget` 让伤害和削韧指向同一实例。表达式 `TargetContext` 提供本次弹射的段号 `bounce_index`（从 1 开始）、本轮此前选中该实例的次数 `previous_hits` 和累计系数 `repeat_factor`。子效果自己的 `hit_index` 仍按子效果计数。
+
+例如，将 `Bounce.repeat_factor` 设为 0.5，给 `DynamicDamage.ratio` 填入 `{"op":"target_context","field":"repeat_factor"}`，同一实例前三次受到的攻击倍率分别为 100%、50%、25%。直接填固定削韧值时，削韧量保持不变。保留比例允许 0 至 1。分段规则是面向 4.7 的模拟器配置，具体技能的选人和倍率待实测。
+
 #### 逐目标技能参数
 
 固定倍率用 `Damage`，进入效果时计算一次基础伤害，后续各段复用。固定削韧量用 `Toughness` 或 `ElementalToughness`。这几条路径直接使用数值。

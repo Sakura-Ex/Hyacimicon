@@ -72,6 +72,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             anchor: primary.and_then(|i| self.units[i].position),
             target_index,
             hit_index: None,
+            bounce: None,
         }
     }
 
@@ -485,6 +486,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 let targets = self.targets(actor, action, selector)?;
                 self.apply_selected_targets(actor, action, targets, self.bound_target, effects)?;
+            }
+            Effect::Bounce {
+                hits,
+                repeat_factor,
+                ref effects,
+            } => {
+                self.bounce(actor, action, hits, repeat_factor, effects)?;
             }
             Effect::RetargetAttackRandom {
                 ref effects,

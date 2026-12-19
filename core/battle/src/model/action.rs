@@ -197,6 +197,14 @@ pub enum Effect {
         /// Run in order for each selected opponent still alive when visited.
         effects: Vec<Effect>,
     },
+    /// 首段命中主目标，其余段逐段从当前可选敌人中均匀抽取。子效果通过 ContextTarget 引用本段目标。
+    Bounce {
+        /// 总段数，含首段。
+        hits: u8,
+        /// 同一实例每次重复命中的保留比例，子效果通过 RepeatFactor 读取累计系数。
+        repeat_factor: f64,
+        effects: Vec<Effect>,
+    },
     /// 在本动作已命中且仍存活的目标中随机绑定一个。
     RetargetAttackRandom {
         /// 依次执行的子效果。
