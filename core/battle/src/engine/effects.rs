@@ -129,6 +129,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn ally_attack_recipients(&self, actor: usize) -> Option<&[usize]> {
+        if self.attack.owner == Some(actor) {
+            return None;
+        }
+        self.finished_attack_recipients(actor)
+    }
+
+    /// 攻击者和同侧监听者共用直接收尾时冻结的前缀，排除回调内临时追加的命中。
+    pub(super) fn finished_attack_recipients(&self, actor: usize) -> Option<&[usize]> {
         let frame = &self.attack;
         let len = frame.finished_len?;
         let (Some(Source::Unit(source)), EventResult::Attack(attack)) =
@@ -136,8 +144,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         else {
             return None;
         };
-        (source != actor
-            && frame.owner == Some(source)
+        (frame.owner == Some(source)
             && self.units[source].ally == self.units[actor].ally
             && self.event_depth == frame.depth + 1
             && frame

@@ -60,7 +60,8 @@ end
 - `friendly` 和 `opposing` 相对于执行者。范围可选 `all`、`front`、`back`、`front=0` 或 `back=0`。格号从 0 开始。
 - 友方支持 `neighbors`（自身左右）、`support`（后援）、`beyond`（明确作用于界外）、`ally=0` 和 `ally_blast=0`（按己方队员下标指定单体和扩散中心）。可加 `exclude_self`。
 - 敌方 `blast` 选择主目标和相邻目标，`splash` 仅选两侧。主目标在动作开始时绑定。
-- 可选一种顺序 `lowest_hp`、`lowest_hp_ratio`、`highest_max_hp`、`highest_attack`、`fastest` 或 `random`。默认全选，`count=2` 最多选两名。随机且指定次数时加 `repeat` 表示放回抽取。
+- 在 `on after_attack` 中可用 `targets opposing attack_targets highest_hp count=1` 选取本人本次命中且当前生命值最高的一个可选敌人。监听队友攻击时通过战斗配置的 `Trigger` 指定队友。见[受击名单选人](design.md#从本次受击者中选人)。
+- 可选一种顺序 `lowest_hp`、`lowest_hp_ratio`、`highest_hp`、`highest_max_hp`、`highest_attack`、`fastest` 或 `random`。默认全选，`count=2` 最多选两名。随机且指定次数时加 `repeat` 表示放回抽取。
 - `shield_selected 120 2` 发放固定基础量 120、叠加上限 120、持续 2 回合的盾。`stack_selected` 使用已声明的状态。追击内可用 `hit_selected wind max_hp 1.3` 对选中对象造成伤害。
 
 ## 格式 1
@@ -78,7 +79,7 @@ UTF-8 输入，每行一条指令，空白分词，`#` 后为注释。缩进仅�
 | `buff damage damage_bonus $bonus` | 可按来源持续叠加的增伤状态，运行时键为 `cw/blade/持有者/damage` |
 | `support_cost 0.5 0.25 12000 1000 0.01` | 治疗和护盾转耗血，依次设置基础比例、单次上限比例、生命阈值、每档生命值、每档转化率与易伤增量 |
 | `follow_up extra` | 定义无资源费用的追击块 |
-| `on hp_lost` 或 `on turn_start` | 定义本人损血或自然回合开始时的监听器，按文件顺序执行 |
+| `on hp_lost`、`on turn_start` 或 `on after_attack` | 定义本人损血、自然回合开始或攻击结束时的监听器，按文件顺序执行 |
 
 | 块内指令示例 | 含义 |
 | --- | --- |

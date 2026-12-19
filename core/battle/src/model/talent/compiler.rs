@@ -146,6 +146,7 @@ fn selection(side: &str, area: &str, options: &[&str]) -> Result<TargetSelection
         "neighbors" => A::Neighbors,
         "blast" => A::Blast,
         "splash" => A::Splash,
+        "attack_targets" => A::AttackTargets,
         _ => match area.split_once('=') {
             Some(("front", i)) => A::Slot {
                 row: BattleRow::Front,
@@ -171,6 +172,7 @@ fn selection(side: &str, area: &str, options: &[&str]) -> Result<TargetSelection
                 q.order = match s {
                     "lowest_hp" => O::LowestHp,
                     "lowest_hp_ratio" => O::LowestHpRatio,
+                    "highest_hp" => O::HighestHp,
                     "highest_max_hp" => O::HighestMaxHp,
                     "highest_attack" => O::HighestAttack,
                     "fastest" => O::Fastest,
@@ -366,6 +368,7 @@ impl<'a> Parser<'a> {
                     let event = match *event {
                         "turn_start" => BattleEvent::TurnStart,
                         "hp_lost" => BattleEvent::HpLost,
+                        "after_attack" => BattleEvent::AfterAttack,
                         _ => return Err(format!("unknown event {event}")),
                     };
                     let effects = self.block(&t, Some(event), 0, false)?;
@@ -403,10 +406,18 @@ impl<'a> Parser<'a> {
         while let Some(line) = self.next() {
             let effect = match line.as_slice() {
                 ["end"] if !effects.is_empty() => return Ok(effects),
-                ["targets", side, area, options @ ..] => Effect::WithTargets {
-                    selection: selection(side, area, options)?,
-                    effects: self.block(t, event, depth + 1, true)?,
-                },
+                ["targets", side, area, options @ ..] => {
+                    let selection = selection(side, area, options)?;
+                    if selection.area == TargetArea::AttackTargets
+                        && event != Some(BattleEvent::AfterAttack)
+                    {
+                        return Err("attack_targets requires on after_attack".into());
+                    }
+                    Effect::WithTargets {
+                        selection,
+                        effects: self.block(t, event, depth + 1, true)?,
+                    }
+                }
                 ["shield_selected", amount, turns] if selected => {
                     let flat = self.value(amount)?;
                     let duration_turns = turns.parse().map_err(|_| "invalid shield duration")?;

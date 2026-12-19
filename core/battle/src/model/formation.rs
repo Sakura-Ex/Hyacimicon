@@ -42,6 +42,8 @@ pub enum TargetArea {
     Beyond,
     /// 自身左右各一格。
     Neighbors,
+    /// 本人或队友的直接 AfterAttack 回调中，本次攻击实际命中的可选敌人。
+    AttackTargets,
     /// 敌方主目标及左右各一格。
     Blast,
     /// 仅敌方主目标左右各一格。
@@ -61,6 +63,8 @@ pub enum TargetOrder {
     Formation,
     LowestHp,
     LowestHpRatio,
+    /// 按当前生命值的绝对点数从高到低排列。
+    HighestHp,
     HighestMaxHp,
     HighestAttack,
     Fastest,
@@ -104,7 +108,8 @@ impl TargetSelection {
             || (friendly
                 && matches!(
                     self.area,
-                    TargetArea::Blast
+                    TargetArea::AttackTargets
+                        | TargetArea::Blast
                         | TargetArea::Splash
                         | TargetArea::ContextBlast
                         | TargetArea::ContextSplash

@@ -76,6 +76,9 @@ impl<F: DamageFormula> State<'_, F> {
         let ally = self.units[actor].ally == (q.side == TargetSide::Friendly);
         let indices = match &q.area {
             A::Ally(i) => std::slice::from_ref(i),
+            A::AttackTargets => self
+                .finished_attack_recipients(actor)
+                .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
             _ => self.field.side(ally),
         };
         let targets = if q.order != O::Random
@@ -228,6 +231,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let selected = match q.area {
                 A::All => true,
+                A::AttackTargets => u.ally != self.units[actor].ally,
                 A::Ally(index) => u.ally && i == index,
                 A::Support => pos == P::Support,
                 A::Beyond => pos == P::Beyond,
@@ -277,6 +281,7 @@ impl<F: DamageFormula> State<'_, F> {
         let key = match order {
             O::LowestHp => u.hp,
             O::LowestHpRatio => u.hp / u.health.max_hp,
+            O::HighestHp => -u.hp,
             O::HighestMaxHp => -u.health.max_hp,
             O::HighestAttack => -self.total(i, Attribute::Attack)?,
             O::Fastest => -u
