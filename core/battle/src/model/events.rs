@@ -20,7 +20,13 @@ pub enum BattleEvent {
     ActionStart,
     /// 开始执行技能效果列表前分派。
     BeforeSkillUse,
-    /// 由显式 AttackFinish 效果分派的攻击段结束。
+    /// 显式攻击实例开始，或动作首次执行攻击段。
+    AttackStart,
+    /// 一段攻击的所有目标完成结算。
+    AttackSegmentEnd,
+    /// 单次伤害完成扣盾扣血。
+    DamageResolved,
+    /// 显式攻击实例收尾或执行 AttackFinish。
     AfterAttack,
     /// A living recipient was hit by a hostile attack completed by AttackFinish.
     AfterBeingAttacked,
@@ -76,6 +82,14 @@ pub enum BattleEvent {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum EventValue {
+    /// 本场战斗内唯一的攻击实例编号。
+    AttackId,
+    /// 攻击实例内的段号，开始事件为零。
+    SegmentIndex,
+    /// 当前攻击实例累计命中次数。
+    HitIndex,
+    /// 当前攻击实例累计命中的不同单位实例数。
+    TargetCount,
     /// 经过所有倍率的扣盾前伤害，含溢出。
     Damage,
     ShieldAbsorbed,

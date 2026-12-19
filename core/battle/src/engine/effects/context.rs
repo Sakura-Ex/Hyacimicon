@@ -3,6 +3,7 @@ use crate::engine::*;
 
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct DamageReport {
+    pub attack: Option<state::AttackSnapshot>,
     pub amount: f64,
     pub absorbed: f64,
     pub hp_loss: f64,
@@ -17,6 +18,7 @@ pub(in crate::engine) struct DamageReport {
 pub(in crate::engine) enum EventResult {
     #[default]
     None,
+    Attack(state::AttackSnapshot),
     Damage(DamageReport),
     Resource(f64),
     Elapsed(f64),
@@ -50,9 +52,22 @@ impl EventContext {
         }
     }
 
+    fn attack(&self) -> Result<state::AttackSnapshot, String> {
+        match self.change {
+            EventResult::Attack(snapshot) => Some(snapshot),
+            EventResult::Damage(report) => report.attack,
+            _ => None,
+        }
+        .ok_or_else(|| "event value requires attack context".into())
+    }
+
     pub(in crate::engine) fn value(&self, field: EventValue) -> Result<f64, String> {
         use EventValue::*;
         match (field, self.change) {
+            (AttackId, _) => Ok(self.attack()?.id as f64),
+            (SegmentIndex, _) => Ok(f64::from(self.attack()?.segment_index)),
+            (HitIndex, _) => Ok(f64::from(self.attack()?.hit_index)),
+            (TargetCount, _) => Ok(self.attack()?.target_count as f64),
             (ResourceAmount, EventResult::Resource(amount)) => Ok(amount),
             (ResourceAmount, _) => Err("event value requires resource change".into()),
             (ElapsedAv, EventResult::Elapsed(delta)) => Ok(delta),

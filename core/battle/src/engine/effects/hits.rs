@@ -114,9 +114,11 @@ impl<F: DamageFormula> State<'_, F> {
                 previous_hits,
                 repeat_factor: repeat_factor.powi(i32::from(previous_hits)),
             });
+            let segment = self.begin_segment(actor, action)?;
             self.with_target_scope(victim, frame, |state| {
                 state.apply_effects(actor, action, effects)
             })?;
+            self.end_segment(actor, action, segment)?;
         }
         Ok(())
     }

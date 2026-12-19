@@ -235,6 +235,7 @@ fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
             } => true,
             Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
+            | Effect::AttackInstance { effects }
             | Effect::WithAttackScope { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => {
                 has_bound_enemy_hit(effects, depth + 1)

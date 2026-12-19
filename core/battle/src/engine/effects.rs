@@ -1,4 +1,5 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
+mod attack;
 mod breaks;
 pub(super) use breaks::status_id as break_status_id;
 use breaks::Reduction;
@@ -215,6 +216,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         effect: &Effect,
     ) -> Result<(), String> {
+        if (self.event_depth != self.attack_depth || self.attack_owner != Some(actor))
+            && matches!(
+                effect,
+                Effect::Damage { .. }
+                    | Effect::DynamicDamage { .. }
+                    | Effect::ElementalDamage { .. }
+                    | Effect::DynamicElementalDamage { .. }
+                    | Effect::Bounce { .. }
+            )
+        {
+            return self.attack_scope(actor, action, attack::Scope::Listener(effect));
+        }
         match *effect {
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,
             Effect::DismissMemosprite { ref id } => self.dismiss_memosprite(actor, id)?,
@@ -331,6 +344,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 hits::validate_elemental_attack(attack_type)?;
+                if self.attack.is_none() {
+                    self.start_attack(actor, action)?;
+                }
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
                 self.with_damage_element(actor, action, element, attack_type, |state| {
                     state.apply_effect(
@@ -376,6 +392,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     None
                 };
                 for hit in 1..=usize::from(hits) {
+                    let segment = self.begin_segment(actor, action)?;
                     let run = |state: &mut Self| {
                         state.hit_targets(actor, action, target, hit, |state| {
                             let (ratio, flat) = state.damage_coefficients(actor, ratio, flat)?;
@@ -396,44 +413,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     } else {
                         run(self)?;
                     }
+                    self.end_segment(actor, action, segment)?;
                 }
             }
             Effect::AttackFinish => {
-                if self.attack_owner != Some(actor) {
-                    return self.dispatch(BattleEvent::AfterAttack, Some(actor), Some(action));
+                if !self.explicit_attack || self.event_depth != self.attack_depth {
+                    self.finish_attack(actor, action)?;
                 }
-                let saved_recipients = self
-                    .finished_attack_targets
-                    .replace(self.attack_targets.clone());
-                let segment = self.attack_segment_targets.as_mut().map(std::mem::take);
-                let result = self.dispatch(BattleEvent::AfterAttack, Some(actor), Some(action));
-                self.finished_attack_targets = saved_recipients;
-                let result = result.and_then(|()| {
-                    for recipient in segment.into_iter().flatten() {
-                        if self.units[recipient].alive() {
-                            self.dispatch_received_attack(actor.into(), recipient, action)?;
-                        }
-                    }
-                    Ok(())
-                });
-                // Any unclosed listener hits belong to the callback, not the
-                // attack segment that starts when the caller resumes.
-                if let Some(segment) = &mut self.attack_segment_targets {
-                    segment.clear();
-                }
-                result?;
             }
             Effect::WithAttackScope { ref effects } => {
-                let saved_owner = self.attack_owner.replace(actor);
-                let saved_targets = std::mem::take(&mut self.attack_targets);
-                let saved_segment = self.attack_segment_targets.as_mut().map(std::mem::take);
-                let saved_recipients = self.finished_attack_targets.take();
-                let result = self.apply_effects(actor, action, effects);
-                self.attack_owner = saved_owner;
-                self.attack_targets = saved_targets;
-                self.attack_segment_targets = saved_segment;
-                self.finished_attack_targets = saved_recipients;
-                result?;
+                self.attack_scope(actor, action, attack::Scope::Legacy(effects))?;
+            }
+            Effect::AttackInstance { ref effects } => {
+                self.attack_scope(actor, action, attack::Scope::Explicit(effects))?;
             }
             Effect::WithAttackTypeAlias {
                 original,
@@ -587,6 +579,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 can_crit,
                 target,
             } => {
+                if hits != 0 && self.attack.is_none() {
+                    self.start_attack(actor, action)?;
+                }
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
                 self.damage_hits(actor, action, base, hits, can_crit, target)?;
             }

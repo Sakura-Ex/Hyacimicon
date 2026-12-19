@@ -1,6 +1,7 @@
 mod attack_reactions;
 mod attributes;
 mod bounce;
+mod damage_resolved;
 mod death_rattle;
 #[cfg(feature = "diagnostics")]
 mod dynamic_scopes;

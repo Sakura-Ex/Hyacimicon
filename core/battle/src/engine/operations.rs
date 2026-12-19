@@ -426,6 +426,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.bound_target = None;
         self.current_action_kind = None;
         self.attack_owner = None;
+        self.attack = None;
         self.attack_targets.clear();
         if let Some(segment) = &mut self.attack_segment_targets {
             segment.clear();

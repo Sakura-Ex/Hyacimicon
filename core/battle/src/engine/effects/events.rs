@@ -124,7 +124,9 @@ impl<F: DamageFormula> State<'_, F> {
             EventContext {
                 source: Some(attacker),
                 target: Some(recipient),
-                change: EventResult::None,
+                change: self
+                    .attack_snapshot()
+                    .map_or(EventResult::None, EventResult::Attack),
             },
         )
     }
@@ -474,17 +476,21 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
         }
-        if context
-            .damage()
-            .is_some_and(|report| report.attack_type.is_some())
-        {
-            self.dispatch_event(
-                BattleEvent::Hit,
-                context.source,
-                Some(action),
-                None,
-                context,
-            )?;
+        if let Some(report) = context.damage() {
+            if report.attack_type.is_some() {
+                self.dispatch_event(
+                    BattleEvent::Hit,
+                    context.source,
+                    Some(action),
+                    None,
+                    context,
+                )?;
+            }
+            // 击破等独立伤害也完成结算。复用扣盾扣血时的快照，避免命中监听器的嵌套攻击改写读数。
+            let resolved = BattleEvent::DamageResolved;
+            if self.by_event[resolved as usize].active(self.hooks.len()) {
+                self.dispatch_event(resolved, context.source, Some(action), None, context)?;
+            }
         }
         for &layer in broken {
             self.shield_event(BattleEvent::ShieldBroken, target, layer, Some(action))?;

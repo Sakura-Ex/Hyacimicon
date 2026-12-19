@@ -12,6 +12,15 @@ fn has_finite_wait(distance: f64, speed: f64) -> bool {
     speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
 }
 
+/// 分派事件前固定攻击统计，嵌套攻击结束后恢复原值。
+#[derive(Clone, Copy, Default)]
+pub(super) struct AttackSnapshot {
+    pub(super) id: u64,
+    pub(super) segment_index: u32,
+    pub(super) hit_index: u32,
+    pub(super) target_count: usize,
+}
+
 /// 选人时固定中心和序号。中心退场后，后续目标仍沿用原格。
 #[derive(Clone, Copy)]
 pub(super) struct TargetFrame {
@@ -526,6 +535,11 @@ pub(super) struct State<'a, F> {
     pub(super) target_frame: Option<TargetFrame>,
     /// 已命中目标列表所属的动作执行者。
     pub(super) attack_owner: Option<usize>,
+    pub(super) attack_serial: u64,
+    pub(super) attack: Option<AttackSnapshot>,
+    pub(super) attack_depth: u32,
+    pub(super) in_segment: bool,
+    pub(super) explicit_attack: bool,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
     pub(super) current_summon: Option<SummonId>,
     /// 当前动作实际命中过的不同单位。
@@ -786,6 +800,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             context_target: None,
             target_frame: None,
             attack_owner: None,
+            attack_serial: 0,
+            attack: None,
+            attack_depth: 0,
+            in_segment: false,
+            explicit_attack: false,
             current_summon: None,
             attack_targets: vec![],
             attack_segment_targets: observes(BattleEvent::AfterBeingAttacked).then(Vec::new),

@@ -43,6 +43,7 @@ impl<F: DamageFormula> State<'_, F> {
             1.0
         };
         for _ in 0..hits {
+            let segment = self.begin_segment(actor, action)?;
             for victim in self.targets(actor, action, target)? {
                 // An earlier recipient's callbacks can remove a later AoE target.
                 if !self.units[victim].alive() {
@@ -74,6 +75,7 @@ impl<F: DamageFormula> State<'_, F> {
                 })?;
                 self.resolve_hit(actor.into(), victim, action, result)?;
             }
+            self.end_segment(actor, action, segment)?;
         }
         Ok(())
     }
@@ -92,6 +94,10 @@ impl<F: DamageFormula> State<'_, F> {
                         (status.state.stacks + 1).min(status.definition.max_stacks);
                 }
             }
+        }
+        if let Some(attack) = &mut self.attack {
+            attack.hit_index += 1;
+            attack.target_count = self.attack_targets.len();
         }
         if let Some(segment) = &mut self.attack_segment_targets {
             if self.units[actor].ally != self.units[victim].ally && !segment.contains(&victim) {
@@ -340,6 +346,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         Ok((
             DamageReport {
+                attack: self.attack_snapshot(),
                 amount,
                 absorbed,
                 hp_loss,

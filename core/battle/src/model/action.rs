@@ -166,6 +166,8 @@ pub enum Effect {
     },
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
+    /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
+    AttackInstance { effects: Vec<Effect> },
     /// Track this unit's hit recipients within a group outside or inside an action.
     WithAttackScope {
         /// Ordered effects executed with a fresh attack target list.
