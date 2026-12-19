@@ -53,7 +53,7 @@ pub enum Termination {
     Cancelled,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 供策略及最终结果共用的当前单位状态。
 pub struct UnitResult {

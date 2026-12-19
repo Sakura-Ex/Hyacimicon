@@ -360,55 +360,6 @@ impl<'a> CombatUnit<'a> {
         }
         states.extend(active[states.len()..].iter().map(|m| m.state.clone()));
     }
-
-    /// 内联两种取数方式，让编译器去掉观测与直接结算之间的分支。
-    #[inline(always)]
-    fn snapshot<const FINAL: bool>(
-        &self,
-        previous: Option<&mut UnitResult>,
-        weaknesses: Option<crate::weakness::WeaknessState>,
-        axis: &Axis<'_>,
-        retention: f64,
-    ) -> UnitResult {
-        // 先用当前状态算出减伤和弱点。直接结算时由调用方移入两份列表。
-        let (id, dynamic_values, modifiers) = if let Some(old) = previous {
-            debug_assert_eq!(old.id, self.spec.id);
-            self.refresh_snapshot_lists(old);
-            (
-                std::mem::take(&mut old.id),
-                std::mem::take(&mut old.dynamic_values),
-                std::mem::take(&mut old.modifiers),
-            )
-        } else if FINAL {
-            (self.spec.id.to_owned(), Default::default(), Vec::new())
-        } else {
-            (
-                self.spec.id.to_owned(),
-                self.dynamic_values.clone(),
-                self.modifiers.states(),
-            )
-        };
-        UnitResult {
-            weaknesses,
-            id,
-            ally: self.ally,
-            hp: self.hp,
-            max_hp: self.health.max_hp,
-            recoverable_hp_cap: self.health.recoverable_hp_cap,
-            accumulated_hp_loss: self.health.accumulated_hp_loss,
-            shield: self.shields.total(),
-            energy: self.energy,
-            ultimate_resource: self.ultimate_resource.map(|balance| balance.amount),
-            damage_reduction: 1.0 - retention,
-            alive: self.alive(),
-            revivals_left: self.revivals_left,
-            remaining_distance: axis.remaining,
-            speed: axis.speed,
-            toughness: self.toughness,
-            dynamic_values,
-            modifiers,
-        }
-    }
 }
 /// 选敌规则与动作的支付方式相互独立。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1278,23 +1229,46 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .retain(|p| p.actor != owner || p.summon.is_none());
     }
 
-    #[inline(always)]
-    fn unit_snapshot<const FINAL: bool>(
-        &self,
-        index: usize,
-        mut old: Option<&mut UnitResult>,
-    ) -> Result<UnitResult, String> {
+    /// 新建条目和会话复用的条目共用一份实时字段更新逻辑。
+    fn refresh_unit_snapshot(&self, index: usize, out: &mut UnitResult) -> Result<(), String> {
         let unit = &self.units[index];
-        let weaknesses = old.as_deref_mut().and_then(|u| u.weaknesses.take());
-        Ok(unit.snapshot::<FINAL>(
-            old,
-            self.weakness_state(index, weaknesses),
-            &self.axes[self.primary(index)],
-            self.damage_retention(index)? * self.formula.retention(index),
-        ))
+        debug_assert_eq!(out.id, unit.spec.id);
+        let axis = &self.axes[self.primary(index)];
+        let retention = self.damage_retention(index)? * self.formula.retention(index);
+        out.ally = unit.ally;
+        out.hp = unit.hp;
+        out.max_hp = unit.health.max_hp;
+        out.recoverable_hp_cap = unit.health.recoverable_hp_cap;
+        out.accumulated_hp_loss = unit.health.accumulated_hp_loss;
+        out.shield = unit.shields.total();
+        out.energy = unit.energy;
+        out.ultimate_resource = unit.ultimate_resource.map(|balance| balance.amount);
+        out.damage_reduction = 1.0 - retention;
+        out.alive = unit.alive();
+        out.revivals_left = unit.revivals_left;
+        out.remaining_distance = axis.remaining;
+        out.speed = axis.speed;
+        out.toughness = unit.toughness;
+        Ok(())
     }
 
-    /// 公开单位按入场顺序追加，隐藏的开场事件沿用提交操作时的索引映射。
+    #[inline(always)]
+    fn unit_snapshot<const FINAL: bool>(&self, index: usize) -> Result<UnitResult, String> {
+        let unit = &self.units[index];
+        let mut out = UnitResult {
+            id: unit.spec.id.to_owned(),
+            weaknesses: self.weakness_state(index),
+            ..Default::default()
+        };
+        self.refresh_unit_snapshot(index, &mut out)?;
+        if !FINAL {
+            out.dynamic_values = unit.dynamic_values.clone();
+            out.modifiers = unit.modifiers.states();
+        }
+        Ok(out)
+    }
+
+    /// 公开单位按入场顺序追加。会话只对外借出决策，回收的每个槽仍对应原实例。
     pub(super) fn unit_snapshots(
         &self,
         mut units: Vec<UnitResult>,
@@ -1302,11 +1276,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let count = self.observed_actor_index(self.units.len());
         debug_assert!(units.len() <= count);
         for (i, old) in units.iter_mut().enumerate() {
-            *old = self.unit_snapshot::<false>(self.runtime_actor_index(i), Some(old))?;
+            let index = self.runtime_actor_index(i);
+            self.refresh_weaknesses(index, &mut old.weaknesses);
+            self.refresh_unit_snapshot(index, old)?;
+            self.units[index].refresh_snapshot_lists(old);
         }
         units.reserve(count - units.len());
         for i in units.len()..count {
-            units.push(self.unit_snapshot::<false>(self.runtime_actor_index(i), None)?);
+            units.push(self.unit_snapshot::<false>(self.runtime_actor_index(i))?);
         }
         Ok(units)
     }
@@ -1323,7 +1300,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 动态继承和跨单位转化依赖其他单位的状态，全部读完后再移走。
         let mut snapshots = Vec::with_capacity(count);
         for i in 0..count {
-            snapshots.push(self.unit_snapshot::<true>(self.runtime_actor_index(i), None)?);
+            snapshots.push(self.unit_snapshot::<true>(self.runtime_actor_index(i))?);
         }
         for (i, snapshot) in snapshots.iter_mut().enumerate() {
             let index = self.runtime_actor_index(i);

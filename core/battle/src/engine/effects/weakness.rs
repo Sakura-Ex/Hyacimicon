@@ -9,17 +9,20 @@ fn element_mask(elements: impl Iterator<Item = Element>) -> u8 {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 同一参战实例的自然弱点固定。附加弱点未变时复用上次观测的三份集合。
-    pub(in crate::engine) fn weakness_state(
+    /// 自然弱点随入场实例固定，仅附加弱点发生变化时重建观测。
+    pub(in crate::engine) fn refresh_weaknesses(
         &self,
         owner: usize,
-        previous: Option<WeaknessState>,
-    ) -> Option<WeaknessState> {
-        if let Some(previous) = previous {
-            if element_mask(previous.attached.iter().copied()) == self.attached_mask(owner) {
-                return Some(previous);
+        out: &mut Option<WeaknessState>,
+    ) {
+        if let Some(previous) = out {
+            if element_mask(previous.attached.iter().copied()) != self.attached_mask(owner) {
+                *out = self.weakness_state(owner);
             }
         }
+    }
+
+    pub(in crate::engine) fn weakness_state(&self, owner: usize) -> Option<WeaknessState> {
         let natural = self
             .input
             .mechanics

@@ -567,6 +567,33 @@ fn refreshed_observation_keeps_history_and_replaces_inactive_axes() {
 }
 
 #[test]
+fn linked_attacks_refresh_the_observers_charge_at_the_next_insert() {
+    let input = battle_core::diagnostics::ScenarioFile::from_slice(include_bytes!(
+        "../../examples/linked-counter.json"
+    ))
+    .unwrap()
+    .battle;
+    let mut session = BattleSession::new(&input, 42).unwrap();
+    let sweep = turn(&mut session);
+    session
+        .submit(sweep.id, sweep.legal.first().cloned())
+        .unwrap();
+
+    // 守卫反击后有 5 点，主人和忆灵的攻击各加 0.5 点。
+    let joint = turn(&mut session);
+    let observer = &joint.observation.units[1];
+    assert_eq!(observer.id, "observer");
+    assert_eq!(observer.ultimate_resource, Some(5.));
+    session
+        .submit(joint.id, joint.legal.first().cloned())
+        .unwrap();
+    let insert = decision(&mut session);
+    assert_eq!(insert.point, DecisionPoint::Insert);
+    assert_eq!(insert.observation.units[1].ultimate_resource, Some(6.));
+    assert!(insert.legal.iter().any(|op| op.actor == 1));
+}
+
+#[test]
 fn automatic_matches_observed_choices_and_trace_for_fixed_seeds() {
     use battle_core::{decision::Observation, diagnostics, engine};
 
@@ -574,6 +601,7 @@ fn automatic_matches_observed_choices_and_trace_for_fixed_seeds() {
         include_str!("../../examples/duel.json"),
         include_str!("../../examples/team-waves.json"),
         include_str!("../../examples/anaxa-s2-full-battle.json"),
+        include_str!("../../examples/linked-counter.json"),
     ] {
         let input = diagnostics::ScenarioFile::from_slice(raw.as_bytes())
             .unwrap()
