@@ -46,6 +46,10 @@ pub enum TargetArea {
     Blast,
     /// 仅敌方主目标左右各一格。
     Splash,
+    /// 当前 ContextTarget 及其左右各一格。弹射内可跟随每段落点。
+    ContextBlast,
+    /// 仅当前 ContextTarget 左右各一格。
+    ContextSplash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +101,14 @@ impl TargetSelection {
         let friendly = self.side == TargetSide::Friendly;
         if self.count == Some(0)
             || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
-            || (friendly && matches!(self.area, TargetArea::Blast | TargetArea::Splash))
+            || (friendly
+                && matches!(
+                    self.area,
+                    TargetArea::Blast
+                        | TargetArea::Splash
+                        | TargetArea::ContextBlast
+                        | TargetArea::ContextSplash
+                ))
             || (!friendly
                 && (self.exclude_self
                     || matches!(

@@ -70,37 +70,30 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
-    /// 首段沿用动作绑定。后续段先更新可选目标，再抽一次，整段共享结果。
+    /// 固定首段检查动作绑定。随机段从当时的可选敌人中抽一次，整段共享落点。
     pub(super) fn bounce(
         &mut self,
         actor: usize,
         action: &str,
         hits: u8,
+        random_first: bool,
         repeat_factor: f64,
         effects: &[Effect],
     ) -> Result<(), String> {
         if hits == 0 || !(0.0..=1.0).contains(&repeat_factor) {
             return Err("bounce requires positive hits and repeat_factor in [0, 1]".into());
         }
-        let Some(primary) = self
-            .bound_target
-            .filter(|&i| self.is_primary_enemy(actor, i))
-        else {
-            return Ok(());
-        };
-        let mut frame = self.target_scope(Some(primary), 1);
         let mut counts: Vec<(usize, u8)> = Vec::new();
         for index in 1..=hits {
-            let victim = if index == 1 {
-                primary
-            } else if let Some(i) = self
-                .targets(actor, action, Target::EnemyRandomUniform)?
-                .next()
-            {
-                i
+            let selected = if index == 1 && !random_first {
+                self.bound_target
+                    .filter(|&i| self.is_primary_enemy(actor, i))
             } else {
-                break;
+                self.targets(actor, action, Target::EnemyRandomUniform)?
+                    .next()
             };
+            let Some(victim) = selected else { break };
+            let mut frame = self.target_scope(Some(victim), 1);
             let previous_hits = if let Some((_, n)) = counts.iter_mut().find(|(i, _)| *i == victim)
             {
                 *n += 1;
@@ -118,7 +111,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.with_target_scope(victim, frame, |state| {
                 state.apply_effects(actor, action, effects)
             })?;
-            self.end_segment(actor, action, segment)?;
+            self.end_segment_at(actor, action, segment, Some(victim))?;
         }
         Ok(())
     }

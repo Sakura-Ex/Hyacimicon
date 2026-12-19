@@ -40,7 +40,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
         q: TargetSelection,
-    ) -> Result<Targets, String> {
+    ) -> Result<(Targets, state::TargetFrame), String> {
         use TargetArea as A;
         use TargetOrder as O;
         q.validate()?;
@@ -49,16 +49,38 @@ impl<F: DamageFormula> State<'_, F> {
                 return Err("selected ally index outside roster".into());
             }
         }
+        // 选人和子效果的 IsPrimary、Distance 共用一次定位。中心退场时仍按落点原格扩散。
+        let opposing = |&i: &usize| self.units[i].ally != self.units[actor].ally;
+        let frame = match q.area {
+            A::ContextBlast | A::ContextSplash => {
+                let center = self
+                    .context_target
+                    .filter(opposing)
+                    .ok_or("context blast or splash requires an opposing context target")?;
+                let mut frame = self.target_scope(Some(center), 1);
+                if let Some(outer) = self.target_frame {
+                    if outer.primary == Some(center) {
+                        frame.anchor = outer.anchor;
+                    }
+                    frame.bounce = outer.bounce;
+                }
+                frame
+            }
+            A::Blast | A::Splash => self.target_scope(self.bound_target.filter(opposing), 1),
+            A::AllyBlast(index) => self.target_scope(Some(index), 1),
+            A::Neighbors => self.target_scope(Some(actor), 1),
+            _ => self.target_scope(self.bound_target, 1),
+        };
         let ally = self.units[actor].ally == (q.side == TargetSide::Friendly);
         let indices = match &q.area {
             A::Ally(i) => std::slice::from_ref(i),
             _ => self.field.side(ally),
         };
-        if q.order != O::Random
+        let targets = if q.order != O::Random
             && (q.count == Some(1) || matches!(q.area, A::Ally(_) | A::Slot { .. }))
         {
             let mut best = None;
-            self.visit_candidates(actor, q, indices, |candidate| {
+            self.visit_candidates(actor, q, indices, &frame, |candidate| {
                 if best
                     .as_ref()
                     .is_none_or(|current| candidate.compare(current).is_lt())
@@ -66,18 +88,20 @@ impl<F: DamageFormula> State<'_, F> {
                     best = Some(candidate);
                 }
             })?;
-            return Ok(Targets::One(best.map(|c| c.index)));
-        }
-        if q.order == O::Random {
-            let mut targets = self.ordered_group(actor, q, indices)?;
-            return self.draw_group(actor, action, q, targets.as_mut_slice());
-        }
-        if indices.len() > INLINE_CANDIDATES {
-            if let Some(limit) = q.count.map(usize::from).filter(|&n| n <= INLINE_CANDIDATES) {
-                return self.ranked_prefix(actor, q, indices, limit);
-            }
-        }
-        self.ordered_group(actor, q, indices)
+            Targets::One(best.map(|c| c.index))
+        } else if q.order == O::Random {
+            let mut targets = self.ordered_group(actor, q, indices, &frame)?;
+            self.draw_group(actor, action, q, targets.as_mut_slice())?
+        } else if let Some(limit) = q
+            .count
+            .map(usize::from)
+            .filter(|&n| indices.len() > INLINE_CANDIDATES && n <= INLINE_CANDIDATES)
+        {
+            self.ranked_prefix(actor, q, indices, &frame, limit)?
+        } else {
+            self.ordered_group(actor, q, indices, &frame)?
+        };
+        Ok((targets, frame))
     }
 
     /// 候选数量可能溢出局部数组时，按名额保留排序最靠前的候选。
@@ -86,11 +110,12 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         q: TargetSelection,
         indices: &[usize],
+        frame: &state::TargetFrame,
         limit: usize,
     ) -> Result<Targets, String> {
         let mut small = [Candidate::default(); INLINE_CANDIDATES];
         let mut used = 0;
-        self.visit_candidates(actor, q, indices, |candidate| {
+        self.visit_candidates(actor, q, indices, frame, |candidate| {
             let mut at = used;
             if used == limit {
                 at -= 1;
@@ -114,12 +139,13 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         q: TargetSelection,
         indices: &[usize],
+        frame: &state::TargetFrame,
     ) -> Result<Targets, String> {
         // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
         let mut small = [Candidate::default(); INLINE_CANDIDATES];
         let mut used = 0;
         let mut large = Vec::new();
-        self.visit_candidates(actor, q, indices, |candidate| {
+        self.visit_candidates(actor, q, indices, frame, |candidate| {
             if used < small.len() {
                 small[used] = candidate;
                 used += 1;
@@ -165,6 +191,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         q: TargetSelection,
         indices: &[usize],
+        frame: &state::TargetFrame,
         mut visit: impl FnMut(Candidate),
     ) -> Result<(), String> {
         use BattlePosition as P;
@@ -180,22 +207,15 @@ impl<F: DamageFormula> State<'_, F> {
             }
             return Ok(());
         }
-        let center = match q.area {
-            A::Neighbors => Some(actor),
-            A::AllyBlast(index) => Some(index),
-            A::Blast | A::Splash => self
-                .bound_target
-                .filter(|&i| self.units[i].ally != self.units[actor].ally),
-            _ => None,
-        };
+        let center = frame.primary;
         if let A::AllyBlast(index) = q.area {
             if !self.selectable(actor, index) {
                 return Ok(());
             }
         }
-        let anchor = center.and_then(|i| self.units[i].position);
+        let anchor = frame.anchor;
         let direct = matches!(q.area, A::Slot { .. } | A::Ally(_));
-        let centered = matches!(q.area, A::Blast | A::AllyBlast(_));
+        let centered = matches!(q.area, A::Blast | A::ContextBlast | A::AllyBlast(_));
         for &i in indices {
             let u = &self.units[i];
             if (q.exclude_self && i == actor) || !u.alive() {
@@ -212,8 +232,13 @@ impl<F: DamageFormula> State<'_, F> {
                 A::Row(row) => matches!(pos, P::Line { row: r, .. } if r == row),
                 A::Slot { row, slot } => pos == P::Line { row, slot },
                 A::AllyBlast(index) if i == index => true,
-                A::Blast if center == Some(i) => true,
-                A::Blast | A::Splash | A::Neighbors | A::AllyBlast(_) => match (pos, anchor) {
+                A::Blast | A::ContextBlast if center == Some(i) => true,
+                A::Blast
+                | A::Splash
+                | A::ContextBlast
+                | A::ContextSplash
+                | A::Neighbors
+                | A::AllyBlast(_) => match (pos, anchor) {
                     (
                         P::Line { row, slot },
                         Some(P::Line {

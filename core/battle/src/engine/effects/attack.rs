@@ -19,6 +19,7 @@ impl<F: DamageFormula> State<'_, F> {
         event: BattleEvent,
         actor: usize,
         action: &str,
+        target: Option<usize>,
     ) -> Result<(), String> {
         if !self.by_event[event as usize].active(self.hooks.len()) {
             return Ok(());
@@ -31,7 +32,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             EventContext {
                 source,
-                target: self.bound_target,
+                target,
                 change: self
                     .attack_snapshot()
                     .map_or(EventResult::None, EventResult::Attack),
@@ -45,7 +46,7 @@ impl<F: DamageFormula> State<'_, F> {
             id: self.attack_serial,
             ..Default::default()
         });
-        self.attack_event(BattleEvent::AttackStart, actor, action)
+        self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)
     }
 
     /// 动态段已包住全部目标，弹射段已包住全部子效果，内部命中沿用该段。
@@ -72,11 +73,22 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         opened: bool,
     ) -> Result<(), String> {
+        self.end_segment_at(actor, action, opened, self.bound_target)
+    }
+
+    /// 弹射上报本段落点，动作与攻击边界仍使用原绑定。
+    pub(super) fn end_segment_at(
+        &mut self,
+        actor: usize,
+        action: &str,
+        opened: bool,
+        target: Option<usize>,
+    ) -> Result<(), String> {
         if !opened {
             return Ok(());
         }
         self.in_segment = false;
-        self.attack_event(BattleEvent::AttackSegmentEnd, actor, action)
+        self.attack_event(BattleEvent::AttackSegmentEnd, actor, action, target)
     }
 
     pub(in crate::engine) fn finish_attack(
@@ -94,7 +106,8 @@ impl<F: DamageFormula> State<'_, F> {
                 .finished_attack_targets
                 .replace(self.attack_targets.clone());
             let previous_count = self.attack_targets.len();
-            let result = self.attack_event(BattleEvent::AfterAttack, actor, action);
+            let result =
+                self.attack_event(BattleEvent::AfterAttack, actor, action, self.bound_target);
             self.finished_attack_targets = saved_recipients;
             self.attack_targets.truncate(previous_count);
             result?;

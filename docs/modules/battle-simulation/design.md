@@ -351,6 +351,8 @@ flowchart LR
 
 `Bounce` 把一次攻击拆成 `hits` 段（1 至 255）。第一段使用动作绑定的敌方主目标。若开始时主目标已不可选，跳过这次弹射。之后每段从当时可选的敌人中等概率抽取一个，允许重复，无人可选时停止。击杀、退场和即时复活在下一次抽取前生效。固定参数的普通攻击仍走原有结算路径。
 
+`RandomBounce` 从第一段开始随机抽取。例如[货币战争景元](https://wiki.biligame.com/sr/货币战争/景元)的神君，图鉴 4.6.54 `characters-050` 描述每段随机选一个敌人并伤及相邻目标。使用 `WithTargets` 的 `ContextBlast` 选本段中心和左右各一格，或用 `ContextSplash` 单独处理邻格。两者都沿用本段落点、段号和重复系数。模拟中若中心在同段内先阵亡，邻格按原格定位，空格不跨越。固定中心用 `Blast`、`Splash`，仍以动作主目标定位。`AttackSegmentEnd` 的事件目标是本段落点，`AttackStart` 和 `AfterAttack` 保留动作主目标。
+
 段内用 `ContextTarget` 让伤害和削韧指向同一实例。表达式 `TargetContext` 提供本次弹射的段号 `bounce_index`（从 1 开始）、本轮此前选中该实例的次数 `previous_hits` 和累计系数 `repeat_factor`。子效果自己的 `hit_index` 仍按子效果计数。
 
 例如，将 `Bounce.repeat_factor` 设为 0.5，给 `DynamicDamage.ratio` 填入 `{"op":"target_context","field":"repeat_factor"}`，同一实例前三次受到的攻击倍率分别为 100%、50%、25%。直接填固定削韧值时，削韧量保持不变。保留比例允许 0 至 1。分段规则是面向 4.7 的模拟器配置，具体技能的选人和倍率待实测。

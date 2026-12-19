@@ -227,6 +227,12 @@ pub enum Effect {
         repeat_factor: f64,
         effects: Vec<Effect>,
     },
+    /// 从首段起逐段均匀抽取可选敌人。段号和重复命中系数与 Bounce 共用。
+    RandomBounce {
+        hits: u8,
+        repeat_factor: f64,
+        effects: Vec<Effect>,
+    },
     /// 从存活的命中目标中随机绑定一个。队友在 AfterAttack 中使用收尾时的名单，
     /// 攻击者还可选取自己在收尾回调中追加命中的目标。
     RetargetAttackRandom {

@@ -660,6 +660,14 @@ fn rejects_ambiguous_ids_and_actions_without_an_explicit_bound_hit() {
         action("strike", vec![damage(10.0, Target::AbilityTarget)]),
         action("aoe", vec![damage(10.0, Target::AllEnemies)]),
         action("random", vec![damage(10.0, Target::EnemyRandomUniform)]),
+        action(
+            "random_bounce",
+            vec![Effect::RandomBounce {
+                hits: 3,
+                repeat_factor: 1.0,
+                effects: vec![damage(10.0, Target::ContextTarget)],
+            }],
+        ),
     ];
     let mut input = two_enemies(hero);
     input.waves[0].push(unit("high", 1.0));

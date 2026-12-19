@@ -68,7 +68,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .try_for_each(|effect| self.apply_effect(actor, action, effect))
     }
 
-    fn target_scope(&self, primary: Option<usize>, target_index: usize) -> state::TargetFrame {
+    pub(in crate::engine) fn target_scope(
+        &self,
+        primary: Option<usize>,
+        target_index: usize,
+    ) -> state::TargetFrame {
         state::TargetFrame {
             primary,
             anchor: primary.and_then(|i| self.units[i].position),
@@ -138,10 +142,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: usize,
         action: &str,
         targets: impl Iterator<Item = usize>,
-        primary: Option<usize>,
+        mut frame: state::TargetFrame,
         effects: &[Effect],
     ) -> Result<(), String> {
-        let mut frame = self.target_scope(primary, 1);
         for (index, target) in targets.enumerate() {
             if self.units[target].alive() {
                 frame.target_index = index + 1;
@@ -249,6 +252,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     | Effect::ElementalDamage { .. }
                     | Effect::DynamicElementalDamage { .. }
                     | Effect::Bounce { .. }
+                    | Effect::RandomBounce { .. }
             )
         {
             return self.attack_scope(actor, action, attack::Scope::Listener(effect));
@@ -493,19 +497,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .iter()
                     .copied()
                     .collect();
-                self.apply_selected_targets(actor, action, recipients, self.bound_target, effects)?;
+                self.apply_selected_targets(
+                    actor,
+                    action,
+                    recipients,
+                    self.target_scope(self.bound_target, 1),
+                    effects,
+                )?;
             }
             Effect::WithTargets {
                 selection,
                 ref effects,
             } => {
-                let targets = self.select_group(actor, action, selection)?;
-                let primary = match selection.area {
-                    TargetArea::AllyBlast(index) => Some(index),
-                    TargetArea::Neighbors => Some(actor),
-                    _ => self.bound_target,
-                };
-                self.apply_selected_targets(actor, action, targets, primary, effects)?;
+                let (targets, frame) = self.select_group(actor, action, selection)?;
+                self.apply_selected_targets(actor, action, targets, frame, effects)?;
             }
             Effect::WithEnemyTargets {
                 selection,
@@ -516,14 +521,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     EnemyTargetSelection::RandomUniform => Target::EnemyRandomUniform,
                 };
                 let targets = self.targets(actor, action, selector)?;
-                self.apply_selected_targets(actor, action, targets, self.bound_target, effects)?;
+                self.apply_selected_targets(
+                    actor,
+                    action,
+                    targets,
+                    self.target_scope(self.bound_target, 1),
+                    effects,
+                )?;
             }
             Effect::Bounce {
                 hits,
                 repeat_factor,
                 ref effects,
+            }
+            | Effect::RandomBounce {
+                hits,
+                repeat_factor,
+                ref effects,
             } => {
-                self.bounce(actor, action, hits, repeat_factor, effects)?;
+                let random_first = matches!(effect, Effect::RandomBounce { .. });
+                self.bounce(actor, action, hits, random_first, repeat_factor, effects)?;
             }
             Effect::RetargetAttackRandom {
                 ref effects,
