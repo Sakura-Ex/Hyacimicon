@@ -11,13 +11,22 @@ fn inherit(s: &mut Scenario, mode: InheritanceMode, stats: &[InheritedStat]) {
 }
 
 #[test]
+fn unused_sprite_actions_must_have_valid_energy_costs() {
+    let mut s = scene();
+    s.allies[0].actions = vec![idle()];
+    s.mechanics.memosprites[0].unit.actions[0].energy_cost = -1.;
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(error.contains("energy_cost") && error.contains("sprite"));
+}
+
+#[test]
 fn energy_inheritance_changes_the_cap_and_preserves_initial_points() {
     for mode in [Snapshot, Dynamic] {
         let mut s = scene();
         inherit(&mut s, mode, &[MaxEnergy]);
-        s.mechanics.memosprites[0].unit.initial_energy = 25.;
+        s.mechanics.memosprites[0].unit.initial_energy = 125.;
         s.max_actions = 1;
-        close(state(&simulate(&s, 42).unwrap(), "sprite").energy, 25.);
+        close(state(&simulate(&s, 42).unwrap(), "sprite").energy, 125.);
         s.allies[0].actions[0].effects.push(Effect::Energy {
             amount: 200.,
             target: Target::AllAllies,

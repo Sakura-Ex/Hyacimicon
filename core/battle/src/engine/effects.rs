@@ -772,6 +772,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::RegenerateEnergy { ref amount, target } => {
                 let base = self.evaluate(actor, amount)?;
+                if base < 0.0 {
+                    return Err("negative regular energy gain".into());
+                }
                 self.energy_targets(
                     actor,
                     action,

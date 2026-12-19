@@ -83,8 +83,8 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let amount = if origin != ResourceOrigin::FixedEffect {
             let rate = self.total(recipient, Attribute::EnergyRegenRate)?;
-            if rate < 0.0 || base < 0.0 {
-                return Err("negative regular energy gain or regeneration rate".into());
+            if rate < 0.0 {
+                return Err("negative regeneration rate".into());
             }
             base * rate
         } else {

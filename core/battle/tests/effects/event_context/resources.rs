@@ -2,7 +2,10 @@
 use super::{hook, record, reward};
 use crate::common::*;
 use battle_core::{
-    engine::simulate, expression::Expression as E, mechanics::attributes::Attribute, model::*,
+    engine::{simulate, BattleSession},
+    expression::Expression as E,
+    mechanics::attributes::Attribute,
+    model::*,
     modifiers::*,
 };
 
@@ -21,6 +24,59 @@ fn scene(effects: Vec<Effect>) -> Scenario {
     );
     s.max_actions = 1;
     s
+}
+
+#[test]
+fn invalid_energy_is_rejected_before_the_first_action_even_for_later_waves() {
+    for invalid in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut s = scene(vec![]);
+        s.waves.push(vec![unit("later", 1.0)]);
+        s.waves[1][0].actions[0].energy_cost = invalid;
+        let error = BattleSession::new(&s, 42).err().unwrap();
+        assert!(error.contains("energy_cost") && error.contains("later"));
+
+        s.waves[1][0].actions[0].energy_cost = 0.0;
+        s.waves[1][0].actions[0].energy_gain = invalid;
+        assert!(BattleSession::new(&s, 42)
+            .err()
+            .unwrap()
+            .contains("energy_gain"));
+
+        let mut s = scene(vec![]);
+        s.allies[0].initial_energy = invalid;
+        assert!(BattleSession::new(&s, 42).is_err());
+        s.allies[0].initial_energy = 0.0;
+        s.allies[0].max_energy = invalid;
+        assert!(BattleSession::new(&s, 42).is_err());
+    }
+}
+
+#[test]
+fn fixed_energy_can_still_be_spent_from_a_fractional_cap() {
+    let mut s = scene(vec![
+        reward(-0.5),
+        Effect::DynamicEnergy {
+            amount: num(-0.5),
+            target: Target::SelfUnit,
+        },
+    ]);
+    s.allies[0].max_energy = 1.5;
+    s.allies[0].initial_energy = 2.0;
+    assert!(BattleSession::new(&s, 42).is_err());
+    s.allies[0].initial_energy = 1.5;
+    s.allies[1].max_energy = 0.0;
+    close(state(&simulate(&s, 42).unwrap(), "hero").energy, 0.5);
+}
+
+#[test]
+fn regular_energy_effect_requires_a_nonnegative_evaluated_amount() {
+    let s = scene(vec![Effect::RegenerateEnergy {
+        amount: num(-0.5),
+        target: Target::SelfUnit,
+    }]);
+    assert!(simulate(&s, 42)
+        .unwrap_err()
+        .contains("negative regular energy gain"));
 }
 
 #[test]

@@ -234,7 +234,9 @@ flowchart LR
 
 ### 能量与战技点
 
-动作的 `energy_gain` 与显式 `RegenerateEnergy` 按接受者的 `EnergyRegenRate` 结算。倍率默认为 1，常规加成通过状态写入，例如加 20% 写入 0.2。`Energy` 和 `DynamicEnergy` 直接增减固定点数。每个目标独立限制到零和能量上限。
+建场时检查我方、各波敌人和忆灵模板的 `energy_cost`、`energy_gain`，两项都须为有限非负数。初始能量允许小数，须在零到有效上限之间。忆灵按继承后的上限判断。动作费用可以高于上限，执行时余额不足就跳过。
+
+动作的 `energy_gain` 与显式 `RegenerateEnergy` 按接受者的 `EnergyRegenRate` 结算。运行时检查显式回能量和各接受者的回能倍率，二者均须非负。倍率默认为 1，常规加成通过状态写入，例如加 20% 写入 0.2。`Energy` 和 `DynamicEnergy` 直接增减固定点数。每个目标独立限制到零和能量上限。
 
 动作入场前检查并支付费用。插入终结技和额外回合沿用预扣，两类动作统一在 `ActionStart` 后、`BeforeSkillUse` 前通知支付结果。`SkillPoints` 效果按带符号的整数增减执行者阵营的共享战技点，余额和容量限制实际变化。需要付足费用才允许选招时使用动作的 `sp_cost`。
 

@@ -12,6 +12,30 @@ fn has_finite_wait(distance: f64, speed: f64) -> bool {
     speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
 }
 
+/// 忆灵的入场能量可以超过基础上限，须按继承后的上限判断。
+fn valid_initial_energy(unit: &Unit, effective_max: f64) -> bool {
+    unit.max_energy >= 0.0
+        && effective_max.is_finite()
+        && (0.0..=effective_max).contains(&unit.initial_energy)
+}
+
+fn validate_action_energy(unit: &Unit) -> Result<(), String> {
+    for action in &unit.actions {
+        for (field, value) in [
+            ("energy_cost", action.energy_cost),
+            ("energy_gain", action.energy_gain),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(format!(
+                    "{field} for unit {:?} action {:?} must be finite and non-negative",
+                    unit.id, action.id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 分派事件前固定攻击统计，嵌套攻击结束后恢复原值。
 #[derive(Clone, Copy, Default)]
 pub(super) struct AttackSnapshot {
@@ -733,6 +757,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let s = input;
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_ally_targets(&s.allies)?;
+        for unit in s.allies.iter().chain(s.waves.iter().flatten()) {
+            if !valid_initial_energy(unit, unit.max_energy) {
+                return Err(format!(
+                    "invalid initial_energy or max_energy for unit {:?}",
+                    unit.id
+                ));
+            }
+            validate_action_energy(unit)?;
+        }
         for id in Element::ALL.map(super::effects::break_status_id) {
             if s.mechanics.modifier_definitions.contains_key(id) {
                 return Err(format!("reserved break status ID: {id}"));

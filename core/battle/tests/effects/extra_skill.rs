@@ -123,6 +123,15 @@ fn regular_and_additional_casts_share_all_segments_and_only_pay_the_regular_cost
 }
 
 #[test]
+fn negative_energy_cost_cannot_refund_an_extra_skill() {
+    let mut s = scene(0);
+    s.allies[0].actions[0].energy_cost = -170.;
+    s.allies[0].actions[0].energy_gain = 0.;
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(error.contains("energy_cost") && error.contains("hero") && error.contains("skill"));
+}
+
+#[test]
 fn rechecks_skill_permission_and_energy_after_the_original_action() {
     for (lock, cost, casts) in [
         ("skill", 20., 1),

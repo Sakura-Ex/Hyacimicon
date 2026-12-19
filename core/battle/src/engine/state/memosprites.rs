@@ -140,12 +140,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 for rule in rules {
                     let element = match rule.stat {
                         InheritedStat::MaxEnergy => {
-                            if !owner.max_energy.is_finite() || owner.max_energy < 0.0 {
-                                return Err(format!(
-                                    "invalid max energy for owner {}",
-                                    sprite.owner
-                                ));
-                            }
                             max_energy += owner.max_energy * rule.ratio;
                             continue;
                         }
@@ -178,12 +172,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !has_finite_wait(DISTANCE, u.stats.speed)
                 || !u.stats.max_hp.is_finite()
                 || !(u.initial_hp > 0.0 && u.initial_hp <= u.stats.max_hp)
-                || u.max_energy < 0.0
-                || !max_energy.is_finite()
-                || !(0.0..=max_energy).contains(&u.initial_energy)
+                || !valid_initial_energy(u, max_energy)
             {
                 return Err(format!("invalid memosprite resources or speed for {id}"));
             }
+            validate_action_energy(u)?;
             if sprite.currency_wars.is_some() && m.currency_wars.is_empty() {
                 return Err(format!("memosprite {id} must match the battle damage mode"));
             }
