@@ -139,6 +139,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let previous_bound = self.bound_target.take();
         let previous_target = self.context_target.take();
+        let previous_frame = self.target_frame.take();
         let result = self.dispatch_event(
             event,
             Some(recipient.into()),
@@ -148,6 +149,7 @@ impl<F: DamageFormula> State<'_, F> {
         );
         self.bound_target = previous_bound;
         self.context_target = previous_target;
+        self.target_frame = previous_frame;
         result
     }
 

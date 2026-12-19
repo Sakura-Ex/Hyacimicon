@@ -192,6 +192,25 @@ fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
                 target: Target::AbilityTarget,
                 ..
             }
+            | Effect::DynamicDamage {
+                hits: 1..,
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::DynamicElementalDamage {
+                hits: 1..,
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::DynamicToughness {
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::DynamicElementalToughness {
+                hits: 1..,
+                target: Target::AbilityTarget,
+                ..
+            }
             | Effect::Damage {
                 hits: 1..,
                 target: Target::AbilityTarget,

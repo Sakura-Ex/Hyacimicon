@@ -119,6 +119,7 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     let source = dot.source;
                     let previous_target = self.context_target.replace(victim);
+                    let previous_frame = self.target_frame.take();
                     let before = self.dispatch_event(
                         event,
                         Some(victim.into()),
@@ -131,6 +132,7 @@ impl<F: DamageFormula> State<'_, F> {
                         },
                     );
                     self.context_target = previous_target;
+                    self.target_frame = previous_frame;
                     before?;
                     if !self.units[victim].alive() || self.units[victim].revivals_left != lives {
                         return Ok(());

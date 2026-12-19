@@ -306,6 +306,44 @@ flowchart LR
 
 [目标选择](../../../core/battle/src/engine/operations/formation.rs)在 `WithTargets` 入口冻结名单，依次绑定 `ContextTarget`，轮到已阵亡的对象时跳过。默认按前台、后台、后援的行内顺序执行，扩散优先中心，属性同值按站位打破平局。随机选择复用目标随机流。自身、事件参与者和已绑定的上下文可用于状态结算，明确指定界外范围供间接效果使用。语法见[目标块](talent-templates.md#目标块)。
 
+#### 逐目标技能参数
+
+固定倍率用 `Damage`，进入效果时计算一次基础伤害，后续各段复用。固定削韧量用 `Toughness` 或 `ElementalToughness`。这几条路径直接使用数值。
+
+需要逐人计算时，在战斗场景里使用以下效果和[目标表达式](../../../core/battle/src/mechanics/expression.rs)。
+
+| 效果 | 取值时机 |
+| --- | --- |
+| `DynamicDamage`、`DynamicElementalDamage` | 每段重新选人，对每个存活目标读取来源属性、倍率和固定加值。随机元素每段抽取一次，该段共用。 |
+| `DynamicToughness`、`DynamicElementalToughness` | 按目标计算基础削韧量 `amount`。普通削韧为一段，元素削韧可用 `hits` 指定段数。弱点、效率和击破沿用原结算。 |
+| `WithTargets` 内的 `DynamicHeal`、`AddModifier` 等 | 把效果目标设为 `ContextTarget`，在每次选中时分别计算治疗量、层数等参数。 |
+
+`TargetAttribute` 按 `Basic` 或 `Total` 读取属性。`TargetHealth` 可读当前生命、生命上限、可回复上限、累计损血。两者的 `target` 支持表达式来源 `SelfUnit`、动作主目标 `AbilityTarget` 和当前对象 `ContextTarget`。
+
+`TargetContext` 的 `target_index` 是本次名单中的序号，重复选中同一单位也分别编号。`hit_index` 是当前动态效果的段序号。两者均从 1 开始。嵌套选人使用自己的序号，返回后恢复外层。显式对 `ContextTarget` 结算时沿用外层目标序号。`is_primary` 对中心返回 1，其余返回 0。`distance` 取同阵营同排的格号差绝对值，空格照计。通常以动作主目标为中心，友方扩散以指定队员为中心，邻格选择以自身为中心。缺少所需上下文或距离无定义时返回错误。
+
+以下诊断场景效果让群攻主目标受到 200% 攻击力伤害，其余目标受到 100%，每人另加自身生命上限的 5%。这些数值用于演示。
+
+```json
+{
+  "type": "dynamic_damage",
+  "scale": "attack",
+  "target": "all_enemies",
+  "hits": 1,
+  "can_crit": true,
+  "ratio": {
+    "op": "add",
+    "left": { "op": "constant", "value": 1 },
+    "right": { "op": "target_context", "field": "is_primary" }
+  },
+  "flat": {
+    "op": "multiply",
+    "left": { "op": "target_health", "target": "context_target", "field": "max_hp" },
+    "right": { "op": "constant", "value": 0.05 }
+  }
+}
+```
+
 ### 刃的前台天赋
 
 [前台天赋文件](../../../core/battle/rules/blade-front.talent) 定义星级参数、变量、追击和监听器，加载与测试见[天赋机制文件与预编译](talent-templates.md)。

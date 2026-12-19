@@ -11,6 +11,15 @@ fn has_finite_wait(distance: f64, speed: f64) -> bool {
     speed.is_finite() && speed > 0.0 && (distance / speed).is_finite()
 }
 
+/// 选人时固定中心和序号。中心退场后，后续目标仍沿用原格。
+#[derive(Clone, Copy)]
+pub(super) struct TargetFrame {
+    pub(super) primary: Option<usize>,
+    pub(super) anchor: Option<BattlePosition>,
+    pub(super) target_index: usize,
+    pub(super) hit_index: Option<usize>,
+}
+
 /// 角色和独立事件共用的只读视图，动作和效果由场景持有。
 pub(super) struct UnitSpec<'a> {
     pub(super) id: &'a str,
@@ -504,6 +513,7 @@ pub(super) struct State<'a, F> {
     pub(super) bound_target: Option<usize>,
     /// 临时重选作用域中的目标。
     pub(super) context_target: Option<usize>,
+    pub(super) target_frame: Option<TargetFrame>,
     /// 已命中目标列表所属的动作执行者。
     pub(super) attack_owner: Option<usize>,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
@@ -763,6 +773,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             exhausted: false,
             bound_target: None,
             context_target: None,
+            target_frame: None,
             attack_owner: None,
             current_summon: None,
             attack_targets: vec![],

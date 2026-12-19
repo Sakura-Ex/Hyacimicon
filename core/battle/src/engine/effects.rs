@@ -5,6 +5,7 @@ use breaks::Reduction;
 mod context;
 mod control;
 mod health;
+mod hits;
 mod status;
 pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
@@ -65,18 +66,80 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .try_for_each(|effect| self.apply_effect(actor, action, effect))
     }
 
-    /// Run the sequence with one target and restore the previous scope on return.
+    fn target_scope(&self, primary: Option<usize>, target_index: usize) -> state::TargetFrame {
+        state::TargetFrame {
+            primary,
+            anchor: primary.and_then(|i| self.units[i].position),
+            target_index,
+            hit_index: None,
+        }
+    }
+
+    fn with_target_scope(
+        &mut self,
+        target: usize,
+        frame: state::TargetFrame,
+        run: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let saved = self.context_target.replace(target);
+        let previous = self.target_frame.replace(frame);
+        let result = run(self);
+        self.target_frame = previous;
+        self.context_target = saved;
+        result
+    }
+
+    /// 显式引用当前目标时沿用选人序号和中心。重新选人时独立编号。
+    pub(super) fn with_hit_context(
+        &mut self,
+        selector: Target,
+        target: usize,
+        target_index: usize,
+        hit_index: usize,
+        run: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut frame = self
+            .target_frame
+            .filter(|_| selector == Target::ContextTarget)
+            .unwrap_or_else(|| self.target_scope(self.bound_target, target_index));
+        frame.hit_index = Some(hit_index);
+        self.with_target_scope(target, frame, run)
+    }
+
+    fn apply_selected_targets(
+        &mut self,
+        actor: usize,
+        action: &str,
+        targets: impl Iterator<Item = usize>,
+        primary: Option<usize>,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        let mut frame = self.target_scope(primary, 1);
+        for (index, target) in targets.enumerate() {
+            if self.units[target].alive() {
+                frame.target_index = index + 1;
+                self.with_target_scope(target, frame, |state| {
+                    state.apply_effects(actor, action, effects)
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 为新选中的目标建立独立序号。
     fn apply_to_context_target(
         &mut self,
         actor: usize,
         action: &str,
         target: usize,
+        target_index: usize,
         effects: &[Effect],
     ) -> Result<(), String> {
-        let saved = self.context_target.replace(target);
-        let result = self.apply_effects(actor, action, effects);
-        self.context_target = saved;
-        result
+        self.with_target_scope(
+            target,
+            self.target_scope(self.bound_target, target_index),
+            |state| state.apply_effects(actor, action, effects),
+        )
     }
 
     /// 执行一个效果节点并维护当前递归深度和执行量。
@@ -165,11 +228,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(i) => Targets::One(Some(i)),
                     None => self.targets(actor, action, target)?,
                 };
-                for recipient in recipients {
+                for (index, recipient) in recipients.enumerate() {
                     if (self.units[recipient].alive() || pending == Some(recipient))
                         && self.check_chance(actor, action, recipient, chance, false)?
                     {
-                        self.apply_to_context_target(actor, action, recipient, effects)?;
+                        if target == Target::ContextTarget {
+                            self.apply_effects(actor, action, effects)?;
+                        } else {
+                            self.apply_to_context_target(
+                                actor,
+                                action,
+                                recipient,
+                                index + 1,
+                                effects,
+                            )?;
+                        }
                     }
                 }
             }
@@ -256,56 +329,73 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 can_crit,
                 target,
             } => {
-                if attack_type == AttackType::Dot {
-                    return Err("use instant_dot or a periodic modifier for DOT damage".into());
-                }
-                if attack_type == AttackType::TrueDamage {
-                    return Err(
-                        "ordinary elemental damage cannot use the true damage classification"
-                            .into(),
-                    );
-                }
-                let ratio = self.evaluate(actor, ratio)?;
-                let flat = self.evaluate(actor, flat)?;
-                if ratio < 0.0 || flat < 0.0 {
-                    return Err("negative dynamic damage coefficient".into());
-                }
-                let element = match element {
-                    DamageElement::Fixed { element } => element,
-                    DamageElement::RandomAll => {
-                        #[cfg(feature = "diagnostics")]
-                        if self.recorded_random.is_some() {
-                            return Err(format!("recorded replay does not yet support random elements in {action:?}"));
-                        }
-                        Element::ALL[(uniform(&mut self.elements) * 7.0) as usize]
-                    }
+                hits::validate_elemental_attack(attack_type)?;
+                let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
+                self.with_damage_element(actor, action, element, attack_type, |state| {
+                    state.apply_effect(
+                        actor,
+                        action,
+                        &Effect::Damage {
+                            scale,
+                            ratio,
+                            flat,
+                            hits: 1,
+                            can_crit,
+                            target,
+                        },
+                    )
+                })?;
+            }
+            Effect::DynamicDamage {
+                scale,
+                ref ratio,
+                ref flat,
+                hits,
+                can_crit,
+                target,
+            }
+            | Effect::DynamicElementalDamage {
+                scale,
+                ref ratio,
+                ref flat,
+                hits,
+                can_crit,
+                target,
+                ..
+            } => {
+                let elemental = if let Effect::DynamicElementalDamage {
+                    element,
+                    attack_type,
+                    ..
+                } = *effect
+                {
+                    hits::validate_elemental_attack(attack_type)?;
+                    Some((element, attack_type))
+                } else {
+                    None
                 };
-                trace!(
-                    self,
-                    &format!("damage_element_{}", element.name()),
-                    actor,
-                    self.context_target,
-                    Some(action),
-                    None,
-                    None,
-                );
-                let saved = self.damage_element.replace(element);
-                let saved_attack_type = self.damage_attack_type.replace(attack_type);
-                let result = self.apply_effect(
-                    actor,
-                    action,
-                    &Effect::Damage {
-                        scale,
-                        ratio,
-                        flat,
-                        hits: 1,
-                        can_crit,
-                        target,
-                    },
-                );
-                self.damage_element = saved;
-                self.damage_attack_type = saved_attack_type;
-                result?;
+                for hit in 1..=usize::from(hits) {
+                    let run = |state: &mut Self| {
+                        state.hit_targets(actor, action, target, hit, |state| {
+                            let (ratio, flat) = state.damage_coefficients(actor, ratio, flat)?;
+                            let base =
+                                finite(state.scale(actor, scale)? * ratio + flat, "base damage")?;
+                            state.damage_hits(
+                                actor,
+                                action,
+                                base,
+                                1,
+                                can_crit,
+                                Target::ContextTarget,
+                            )
+                        })
+                    };
+                    if let Some((element, kind)) = elemental {
+                        self.with_damage_element(actor, action, element, kind, run)?;
+                    } else {
+                        run(self)?;
+                    }
+                }
             }
             Effect::AttackFinish => {
                 if self.attack_owner != Some(actor) {
@@ -365,21 +455,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .finished_attack_targets
                     .as_ref()
                     .unwrap_or(&self.attack_targets);
-                for target in recipients.clone() {
-                    if self.units[target].alive() {
-                        self.apply_to_context_target(actor, action, target, effects)?;
-                    }
-                }
+                self.apply_selected_targets(
+                    actor,
+                    action,
+                    recipients.clone().into_iter(),
+                    self.bound_target,
+                    effects,
+                )?;
             }
             Effect::WithTargets {
                 selection,
                 ref effects,
             } => {
-                for target in self.select_group(actor, action, selection)? {
-                    if self.units[target].alive() {
-                        self.apply_to_context_target(actor, action, target, effects)?;
-                    }
-                }
+                let targets = self.select_group(actor, action, selection)?;
+                let primary = match selection.area {
+                    TargetArea::AllyBlast(index) => Some(index),
+                    TargetArea::Neighbors => Some(actor),
+                    _ => self.bound_target,
+                };
+                self.apply_selected_targets(actor, action, targets, primary, effects)?;
             }
             Effect::WithEnemyTargets {
                 selection,
@@ -389,11 +483,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     EnemyTargetSelection::All => Target::AllEnemies,
                     EnemyTargetSelection::RandomUniform => Target::EnemyRandomUniform,
                 };
-                for target in self.targets(actor, action, selector)? {
-                    if self.units[target].alive() {
-                        self.apply_to_context_target(actor, action, target, effects)?;
-                    }
-                }
+                let targets = self.targets(actor, action, selector)?;
+                self.apply_selected_targets(actor, action, targets, self.bound_target, effects)?;
             }
             Effect::RetargetAttackRandom {
                 ref effects,
@@ -413,7 +504,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } else {
                     let selected =
                         self.draw_target(actor, action, &choices, rng::TargetDraw::HitRetarget)?;
-                    self.apply_to_context_target(actor, action, selected, effects)?;
+                    self.apply_to_context_target(actor, action, selected, 1, effects)?;
                 }
             }
             Effect::AddModifier {
@@ -711,6 +802,42 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
             }
+            Effect::DynamicToughness { ref amount, target } => {
+                self.hit_targets(actor, action, target, 1, |state| {
+                    let amount = state.evaluate(actor, amount)?;
+                    state.reduce_toughness(
+                        actor,
+                        action,
+                        amount,
+                        Target::ContextTarget,
+                        Reduction::Raw,
+                    )
+                })?;
+            }
+            Effect::DynamicElementalToughness {
+                ref amount,
+                hits,
+                element,
+                ignore_weakness,
+                efficiency,
+                super_break,
+                break_damage,
+                target,
+            } => {
+                let mode = Reduction::elemental(
+                    element,
+                    ignore_weakness,
+                    efficiency,
+                    super_break,
+                    break_damage,
+                )?;
+                for hit in 1..=usize::from(hits) {
+                    self.hit_targets(actor, action, target, hit, |state| {
+                        let amount = state.evaluate(actor, amount)?;
+                        state.reduce_toughness(actor, action, amount, Target::ContextTarget, mode)
+                    })?;
+                }
+            }
             Effect::Toughness { amount, target } => {
                 self.reduce_toughness(actor, action, amount, target, Reduction::Raw)?;
             }
@@ -723,27 +850,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 break_damage,
                 target,
             } => {
-                if !amount.is_finite()
-                    || amount < 0.
-                    || !(0.0..=1.0).contains(&ignore_weakness)
-                    || !efficiency.is_finite()
-                    || super_break.is_some_and(|v| !v.is_finite() || v < 0.)
-                {
+                if !amount.is_finite() || amount < 0. {
                     return Err("invalid elemental toughness parameters".into());
                 }
-                self.reduce_toughness(
-                    actor,
-                    action,
-                    amount,
-                    target,
-                    Reduction::Elemental {
-                        element,
-                        efficiency,
-                        ignore_weakness,
-                        super_break,
-                        profile: break_damage,
-                    },
+                let mode = Reduction::elemental(
+                    element,
+                    ignore_weakness,
+                    efficiency,
+                    super_break,
+                    break_damage,
                 )?;
+                self.reduce_toughness(actor, action, amount, target, mode)?;
             }
             Effect::ImaginaryToughness {
                 amount,

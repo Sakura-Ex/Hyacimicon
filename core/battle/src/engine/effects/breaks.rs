@@ -18,6 +18,30 @@ pub(super) enum Reduction {
     },
 }
 
+impl Reduction {
+    pub(super) fn elemental(
+        element: Element,
+        ignore_weakness: f64,
+        efficiency: f64,
+        super_break: Option<f64>,
+        profile: BreakDamage,
+    ) -> Result<Self, String> {
+        if !(0.0..=1.0).contains(&ignore_weakness)
+            || !efficiency.is_finite()
+            || super_break.is_some_and(|v| !v.is_finite() || v < 0.)
+        {
+            return Err("invalid elemental toughness parameters".into());
+        }
+        Ok(Self::Elemental {
+            element,
+            efficiency,
+            ignore_weakness,
+            super_break,
+            profile,
+        })
+    }
+}
+
 impl BreakDamage {
     fn validate(self, label: &str) -> Result<(), String> {
         for (name, value) in [

@@ -83,7 +83,7 @@ impl<F: DamageFormula> State<'_, F> {
                     Target::ContextTarget
                 },
             };
-            self.apply_to_context_target(actor, action, recipient, &[effect])?;
+            self.apply_to_context_target(actor, action, recipient, 1, &[effect])?;
         }
         Ok(())
     }

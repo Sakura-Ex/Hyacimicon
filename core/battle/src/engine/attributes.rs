@@ -1,6 +1,6 @@
 //! 战斗属性沿当前生效的状态读取。只在匹配的动态贡献上追溯来源。
 use super::*;
-use crate::expression::Expression;
+use crate::expression::{Expression, TargetContextField, TargetHealthField, TargetValue};
 
 struct Path<'a> {
     key: (usize, Attribute, Read),
@@ -111,7 +111,66 @@ impl<F: DamageFormula> State<'_, F> {
             &|stat, read| self.attribute(owner, stat, read, path),
             Some(self.units[owner].health),
             &|field| self.event.value(field),
+            &|value| match value {
+                TargetValue::Attribute(target, stat, read) => {
+                    self.attribute(self.expression_target(owner, target)?, stat, read, path)
+                }
+                TargetValue::Health(target, field) => {
+                    let unit = &self.units[self.expression_target(owner, target)?];
+                    Ok(match field {
+                        TargetHealthField::Hp => unit.hp,
+                        TargetHealthField::MaxHp => unit.health.max_hp,
+                        TargetHealthField::RecoverableHpCap => unit.health.recoverable_hp_cap,
+                        TargetHealthField::AccumulatedHpLoss => unit.health.accumulated_hp_loss,
+                    })
+                }
+                TargetValue::Context(field) => self.target_context_value(field),
+            },
         )
+    }
+
+    fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
+        match target {
+            Target::SelfUnit => Ok(owner),
+            Target::AbilityTarget => self
+                .bound_target
+                .ok_or_else(|| "missing ability target".into()),
+            Target::ContextTarget => self
+                .context_target
+                .ok_or_else(|| "missing context target".into()),
+            _ => Err(format!("unsupported expression target {target:?}")),
+        }
+    }
+
+    fn target_context_value(&self, field: TargetContextField) -> Result<f64, String> {
+        let target = self.context_target.ok_or("missing context target")?;
+        let frame = self.target_frame.ok_or("missing target context")?;
+        Ok(match field {
+            TargetContextField::TargetIndex => frame.target_index as f64,
+            TargetContextField::HitIndex => frame.hit_index.ok_or("missing hit index")? as f64,
+            TargetContextField::IsPrimary => {
+                if target == frame.primary.ok_or("missing primary target")? {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            TargetContextField::Distance => {
+                let primary = frame.primary.ok_or("missing primary target for distance")?;
+                match (frame.anchor, self.units[target].position) {
+                    (
+                        Some(BattlePosition::Line { row, slot }),
+                        Some(BattlePosition::Line {
+                            row: other,
+                            slot: dest,
+                        }),
+                    ) if row == other && self.units[primary].ally == self.units[target].ally => {
+                        slot.abs_diff(dest) as f64
+                    }
+                    _ => return Err("target distance requires positions in the same row".into()),
+                }
+            }
+        })
     }
 
     fn attribute(

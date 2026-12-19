@@ -17,3 +17,4 @@ mod property_modifiers;
 #[cfg(feature = "diagnostics")]
 mod pursued_hits;
 mod shackle_coffin;
+mod target_parameters;

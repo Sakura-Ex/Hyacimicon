@@ -263,6 +263,26 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 每段按目标重读来源属性、倍率和固定加值。
+    DynamicDamage {
+        scale: Scale,
+        ratio: crate::expression::Expression,
+        flat: crate::expression::Expression,
+        hits: u8,
+        can_crit: bool,
+        target: Target,
+    },
+    /// 每段确定一次元素，再按各个目标计算该段伤害。
+    DynamicElementalDamage {
+        scale: Scale,
+        ratio: crate::expression::Expression,
+        flat: crate::expression::Expression,
+        hits: u8,
+        element: crate::elements::DamageElement,
+        attack_type: AttackType,
+        can_crit: bool,
+        target: Target,
+    },
     /// 使用固定基础量和命中次数执行直接伤害。
     Damage {
         /// Source attribute read once for the base amount shared by all hits.
@@ -366,6 +386,28 @@ pub enum Effect {
         /// 按所属效果解释的数值或变化量。
         amount: f64,
         /// 效果目标选择器或记录中的目标 ID。
+        target: Target,
+    },
+    /// 按目标计算本段基础削韧量。
+    DynamicToughness {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 每段按目标计算基础削韧量，再结算弱点、效率及击破。
+    DynamicElementalToughness {
+        amount: crate::expression::Expression,
+        hits: u8,
+        element: crate::elements::Element,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        ignore_weakness: f64,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        efficiency: f64,
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        super_break: Option<f64>,
+        break_damage: BreakDamage,
         target: Target,
     },
     /// 逐目标检查弱点，按基础削韧量和当前效率结算。

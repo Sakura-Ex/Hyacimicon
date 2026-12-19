@@ -2,6 +2,7 @@
 use crate::{
     dynamic_scope::DynamicScope,
     mechanics::attributes::{Attribute, Read},
+    model::Target,
 };
 
 #[derive(Clone, Debug)]
@@ -20,6 +21,22 @@ pub enum Expression {
         stat: Attribute,
         #[cfg_attr(feature = "diagnostics", serde(default))]
         read: Read,
+    },
+    /// 读取表达式来源、动作主目标或当前选中目标的属性。
+    TargetAttribute {
+        target: Target,
+        stat: Attribute,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        read: Read,
+    },
+    /// 读取已绑定单位的生命值，无需重新选人。
+    TargetHealth {
+        target: Target,
+        field: TargetHealthField,
+    },
+    /// 读取当前选人或命中的上下文。
+    TargetContext {
+        field: TargetContextField,
     },
     /// 入场生命上限，独立于战斗中的上限修正。
     InitialMaxHp,
@@ -95,6 +112,34 @@ pub enum Expression {
     },
 }
 
+/// 目标当前的生命数据。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum TargetHealthField {
+    Hp,
+    MaxHp,
+    RecoverableHpCap,
+    AccumulatedHpLoss,
+}
+
+/// 目标和命中序号从 1 开始，距离以同排站位格数计。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum TargetContextField {
+    IsPrimary,
+    TargetIndex,
+    HitIndex,
+    Distance,
+}
+
+pub(crate) enum TargetValue {
+    Attribute(Target, Attribute, Read),
+    Health(Target, TargetHealthField),
+    Context(TargetContextField),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct HealthValues {
     pub initial_max_hp: f64,
@@ -126,6 +171,7 @@ impl Expression {
             &|_, _| Err("attribute requires combat context".into()),
             None,
             &|_| Err("event value requires damage context".into()),
+            &|_| Err("target expression requires combat context".into()),
         )
     }
 
@@ -136,12 +182,22 @@ impl Expression {
         attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
         health: Option<HealthValues>,
         event: &impl Fn(crate::model::EventValue) -> Result<f64, String>,
+        target_value: &impl Fn(TargetValue) -> Result<f64, String>,
     ) -> Result<f64, String> {
-        let eval = |child: &Self| child.evaluate_in(lookup, scoped, attribute, health, event);
+        let eval = |child: &Self| {
+            child.evaluate_in(lookup, scoped, attribute, health, event, target_value)
+        };
         let hp = || health.ok_or("health value requires combat context");
         let value = match self {
             Self::Constant { value } => *value,
             Self::Attribute { stat, read } => attribute(*stat, *read)?,
+            Self::TargetAttribute { target, stat, read } => {
+                target_value(TargetValue::Attribute(*target, *stat, *read))?
+            }
+            Self::TargetHealth { target, field } => {
+                target_value(TargetValue::Health(*target, *field))?
+            }
+            Self::TargetContext { field } => target_value(TargetValue::Context(*field))?,
             Self::InitialMaxHp => hp()?.initial_max_hp,
             Self::MaxHp => hp()?.max_hp,
             Self::RecoverableHpCap => hp()?.recoverable_hp_cap,
