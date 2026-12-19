@@ -1,4 +1,5 @@
 //! 队友直接攻击触发独立追击，目标与次数分别由队列和本人监听器维护。
+mod forge;
 use crate::common::*;
 use battle_core::{engine::simulate, expression::Expression as E, model::*};
 
