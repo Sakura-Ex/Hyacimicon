@@ -389,7 +389,7 @@ flowchart LR
 
 ### 动态速度与装备
 
-场景的 `Stats.speed` 是组装完成的入场速度，已经包含装备静态词条。`Mechanics.base_speed` 按持有者 ID 提供速度增幅的基数。施加 `Property::SpeedAddedRatio` 时用该基数换算每层速度。固定加速使用 `Property::Bonus(Attribute::Speed)`。实时转化和快照遵循上面的读写规则。
+场景的 `Stats.speed` 是组装完成的入场速度，已经包含装备静态词条。`Mechanics.base_speed` 按持有者 ID 提供速度增幅的基数。施加 `Property::SpeedAddedRatio` 时缓存持有者的基数，读取时用比例换算每层速度。固定加速使用 `Property::Bonus(Attribute::Speed)`。实时转化和快照遵循上面的读写规则。
 
 速度变化保留剩余距离，下一次等待时间为剩余距离除以总速度。直接设速替换入场速度项，已有增益继续叠加。状态移除或到期时按剩余贡献重算。召唤物单独调速使用 `Effect::Speed`，主人变速保留召唤物的轴速。实时速度转化随来源变化重新求值。
 
@@ -492,6 +492,21 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 - 主人或忆灵执行 `DismissMemosprite { id }` 后，移除该实例的站位、行动轴、终结技候选和排队动作。历史记录以生命 0、存活为假表示收回，生命损失累计保持原值，跳过死亡和击杀事件。
 - 致命伤先结算保命和即时复活。忆灵死亡后退场。主人死亡时按 `dismiss_on_owner_death` 决定是否收回，战败判定沿用初始队员名单。
 - 再次召唤按模板新建实例。历史记录可含多个相同 ID，按入场下标区分。见[回归用例](../../../core/battle/tests/timeline/memosprites.rs)。
+
+#### 忆灵状态共享与复制
+
+在 `Mechanics.memosprite_status_links` 中为指定忆灵、状态和方向选择一种模式。默认列表为空。以下配置把主人持有的 `guard` 共享给 `sprite`。反向传递使用 `sprite_to_owner`。
+
+```json
+{ "memosprite": "sprite", "modifier": "guard", "direction": "owner_to_sprite", "mode": "shared" }
+```
+
+忆灵入场时先接收主人已有的指定状态，再触发入场事件。之后，原持有者成功施加、叠层或刷新本地状态时，接收方同步取得层数、施加来源和剩余寿命。双方各自保留同名本地状态，收到的状态不再转发。百分比速度按各自的基础速度计算。
+
+- `shared` 由原持有者计时和移除。原状态到期、被驱散或忆灵退场时，同步撤销共享效果。接收方无法单独驱散它。即时复活保留连接，重召按新实例重新绑定。
+- `copy` 在接收方独立计时和移除。原状态消失或忆灵退场后，主人已收到的副本可继续生效。
+
+配置时检查忆灵和状态定义。同一方向的同一对忆灵与状态只能配置一次。持续伤害状态暂不支持传递。以上行为依据 4.7 模拟需求，通过合成场景验证，各角色的传递名单和持续时间待实测。
 
 #### 忆灵与主人的事件联动
 

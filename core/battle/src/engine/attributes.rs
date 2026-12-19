@@ -8,24 +8,20 @@ struct Path<'a> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 施加时把增幅换算成持有者的每层速度，后续读取不再查找基础速度。
+    /// 状态保留施加时的比例，缓存各持有者的基础速度，传递后按接收者白值计算。
     pub(super) fn prepare_speed(
         &mut self,
         recipient: usize,
-        contributions: &mut [(Property, f64)],
+        uses_base: bool,
     ) -> Result<(), String> {
         let unit = &mut self.units[recipient];
-        for (property, value) in contributions {
-            if *property == Property::SpeedAddedRatio {
-                let base = self
-                    .input
-                    .mechanics
-                    .base_speed
-                    .get(unit.spec.id)
-                    .ok_or_else(|| format!("missing base_speed for {:?}", unit.spec.id))?;
-                *value = finite(*value * base, "speed bonus")?;
-                *property = Property::Bonus(Attribute::Speed);
-            }
+        if uses_base {
+            unit.modifiers.base_speed = *self
+                .input
+                .mechanics
+                .base_speed
+                .get(unit.spec.id)
+                .ok_or_else(|| format!("missing base_speed for {:?}", unit.spec.id))?;
         }
         unit.modifiers.speed_dirty = true;
         if !self.speed_targets.contains(&recipient) {
@@ -290,10 +286,12 @@ impl<F: DamageFormula> State<'_, F> {
                 if property.attribute() == Some(stat)
                     && !matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
                 {
-                    if property == Property::DefenseAddedRatio {
-                        defense_ratio += value * stacks;
-                    } else {
-                        delta += value * stacks;
+                    match property {
+                        Property::DefenseAddedRatio => defense_ratio += value * stacks,
+                        Property::SpeedAddedRatio => {
+                            delta += value * unit.modifiers.base_speed * stacks
+                        }
+                        _ => delta += value * stacks,
                     }
                 }
             }

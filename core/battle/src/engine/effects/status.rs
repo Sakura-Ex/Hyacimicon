@@ -129,7 +129,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             // 最后一个目标接手原数组，单目标施加只分配一次。
-            let mut contributions = if index + 1 == recipients.len() {
+            let contributions = if index + 1 == recipients.len() {
                 std::mem::take(&mut values)
             } else {
                 values.clone()
@@ -138,7 +138,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if summon.is_some() {
                     return Err("summon axis speed must use a direct speed effect".into());
                 }
-                self.prepare_speed(recipient, &mut contributions)?;
+                self.prepare_speed(recipient, definition.uses_base_speed())?;
             }
             let snapshot = match dot {
                 Some((element, ratio)) => Some(
@@ -162,6 +162,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 contributions,
                 snapshot,
             );
+            if self.has_status_links() && summon.is_none() {
+                self.update_status_links(recipient, id, Some(actor))?;
+            }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
             }
@@ -199,14 +202,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for recipient in self.targets(actor, action, target)? {
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
-            let (_removed, tracks_hp) = self.effect_modifiers(recipient, summon).remove(id, source);
+            let (removed, tracks_hp) = self.effect_modifiers(recipient, summon).remove(id, source);
+            if self.has_status_links() && removed != 0 && summon.is_none() {
+                self.update_status_links(recipient, id, None)?;
+            }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
             }
             #[cfg(feature = "diagnostics")]
             {
                 if self.trace {
-                    for _ in 0.._removed {
+                    for _ in 0..removed {
                         self.trace_modifier_change(
                             "modifier_removed",
                             actor,

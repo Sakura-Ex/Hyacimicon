@@ -417,7 +417,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .copied()
                 .unwrap_or(u.spec.stats.speed);
             values.push((Property::Bonus(Attribute::Speed), -0.1 * base));
-            self.prepare_speed(victim, &mut values)?;
+            self.prepare_speed(victim, false)?;
         }
         let source = self.units[actor].spec.id;
         let book = &mut self.units[victim].modifiers;

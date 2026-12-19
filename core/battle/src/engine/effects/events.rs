@@ -212,6 +212,7 @@ impl<F: DamageFormula> State<'_, F> {
             #[cfg(feature = "diagnostics")]
             let mut expired = vec![];
             let mut any_expired = false;
+            let mut deferred_hp = Vec::new();
             for owner in 0..self.units.len() {
                 let unit = &mut self.units[owner];
                 let owner_is_subject = subject == Some(owner);
@@ -225,6 +226,16 @@ impl<F: DamageFormula> State<'_, F> {
                     });
                 if unit.modifiers.instances.len() != before {
                     any_expired = true;
+                    if self.has_status_links() {
+                        deferred_hp.push(owner);
+                    } else {
+                        self.refresh_expired_hp(owner)?;
+                    }
+                }
+            }
+            if self.has_status_links() {
+                self.sync_status_clocks(event, &mut deferred_hp);
+                for owner in deferred_hp {
                     self.refresh_expired_hp(owner)?;
                 }
             }

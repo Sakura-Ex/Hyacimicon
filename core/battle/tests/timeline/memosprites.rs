@@ -1,8 +1,10 @@
 mod currency_wars;
 mod elements;
 mod inheritance;
+mod linked_hits;
 mod links;
 mod retirement;
+mod status_links;
 
 use crate::common::*;
 use battle_core::{

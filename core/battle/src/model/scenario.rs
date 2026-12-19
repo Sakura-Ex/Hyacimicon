@@ -86,6 +86,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub memosprites: Vec<Memosprite>,
+    /// 按忆灵、状态和方向配置共享或复制规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub memosprite_status_links: Vec<MemospriteStatusLink>,
     /// 按忆灵 ID 指定额外继承的主人属性，每项属性最多配置一次。
     #[cfg_attr(
         feature = "diagnostics",
@@ -284,6 +290,7 @@ impl Default for Mechanics {
             opening_ally_shield_percent: Vec::new(),
             enemy_spawn_delay_ratios: Vec::new(),
             memosprites: vec![],
+            memosprite_status_links: vec![],
             memosprite_inheritance: Default::default(),
             traditional_summons: vec![],
             opening_battle_event: None,

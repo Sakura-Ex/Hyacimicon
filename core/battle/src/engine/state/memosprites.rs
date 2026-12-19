@@ -89,6 +89,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         allies: &[CombatUnit<'_>],
     ) -> Result<std::borrow::Cow<'a, ElementProfiles>, String> {
         let m = &input.mechanics;
+        Self::validate_status_links(m)?;
         let mut profiles = std::borrow::Cow::Borrowed(&m.element_profiles);
         for (id, rules) in &m.memosprite_inheritance {
             if !m.memosprites.iter().any(|s| s.unit.id == *id) {
@@ -273,6 +274,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = self.enter_unit(unit);
         if self.units[actor].modifiers.speed_dirty {
             self.speed_targets.push(actor);
+        }
+        if !m.memosprite_status_links.is_empty() {
+            self.bind_status_links(actor, owner)?;
+        }
+        if self.units[actor].modifiers.speed_dirty {
             self.sync_speeds()?;
         }
         self.formula.register_memosprite(
@@ -319,6 +325,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn retire_memosprite(&mut self, actor: usize, owner_id: &str) -> Result<(), String> {
         self.remove_memosprite(actor)?;
+        if !self.status_links.is_empty() {
+            self.unbind_status_links(actor)?;
+        }
         let event = BattleEvent::MemospriteExit;
         if self.by_event[event as usize].active(self.hooks.len()) {
             let owner = self

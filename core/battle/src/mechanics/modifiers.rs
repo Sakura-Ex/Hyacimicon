@@ -2,7 +2,7 @@
 use crate::mechanics::attributes::{Attribute, Layer};
 use crate::{
     expression::Expression,
-    model::{BattleEvent, Stats},
+    model::{BattleEvent, MemospriteStatusLink, Stats, StatusLinkMode},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,6 +233,12 @@ impl ModifierDefinition {
         })
     }
 
+    pub(crate) fn uses_base_speed(&self) -> bool {
+        self.properties
+            .iter()
+            .any(|change| change.property == Property::SpeedAddedRatio)
+    }
+
     pub(crate) fn tracks_speed(&self) -> bool {
         self.properties.iter().any(|p| {
             p.property.attribute() == Some(Attribute::Speed)
@@ -265,6 +271,8 @@ pub struct ModifierState {
 pub(crate) struct ModifierInstance<'a> {
     /// 所属对象的当前运行状态。
     pub state: ModifierState,
+    /// 独立区分本地状态和不同传递规则的同名状态。
+    pub(crate) link: Option<&'a MemospriteStatusLink>,
     /// Exact applying instance for recipient event lifetimes.
     pub(crate) source_index: usize,
     /// 施加时使用的状态规则副本。
@@ -279,6 +287,11 @@ pub(crate) struct ModifierInstance<'a> {
 }
 
 impl ModifierInstance<'_> {
+    pub(crate) fn shared(&self) -> bool {
+        self.link
+            .is_some_and(|rule| rule.mode == StatusLinkMode::Shared)
+    }
+
     fn has_currency_wars(&self) -> bool {
         self.values
             .iter()
@@ -333,6 +346,7 @@ pub(crate) struct ModifierBook<'a> {
     touched: u32,
     inherited_mask: u32,
     inherited: Box<[InheritedValue]>,
+    pub(crate) base_speed: f64,
     pub(crate) speed_dirty: bool,
     live_speed: bool,
     pub(crate) speed_steps: f64,
@@ -402,19 +416,10 @@ impl<'a> ModifierBook<'a> {
         values: Vec<(Property, f64)>,
         dot: Option<DotSnapshot>,
     ) -> u32 {
-        for change in &definition.properties {
-            if let Some(stat) = change.property.attribute() {
-                self.touched |= 1 << stat as u8;
-                if stat == Attribute::Speed
-                    && matches!(change.property, Property::Conversion { .. })
-                {
-                    self.live_speed = true;
-                }
-            }
-        }
         let (source_index, source) = source;
         let position = self.instances.iter().position(|m| {
             m.state.id == id
+                && m.link.is_none()
                 && (definition.stack_mode == StackMode::ReplaceGlobal
                     || m.source_index == source_index)
         });
@@ -442,6 +447,7 @@ impl<'a> ModifierBook<'a> {
             })
         });
         let instance = ModifierInstance {
+            link: None,
             state: ModifierState {
                 id: id.into(),
                 source: source.into(),
@@ -454,6 +460,21 @@ impl<'a> ModifierBook<'a> {
             dot,
             break_tick: None,
         };
+        self.install(position, instance);
+        stacks
+    }
+
+    fn install(&mut self, position: Option<usize>, instance: ModifierInstance<'a>) {
+        for change in &instance.definition.properties {
+            if let Some(stat) = change.property.attribute() {
+                self.touched |= 1 << stat as u8;
+                if stat == Attribute::Speed
+                    && matches!(change.property, Property::Conversion { .. })
+                {
+                    self.live_speed = true;
+                }
+            }
+        }
         if instance.has_currency_wars() {
             self.currency_wars_revision += 1;
         }
@@ -462,7 +483,61 @@ impl<'a> ModifierBook<'a> {
         } else {
             self.instances.push(instance);
         }
-        stacks
+    }
+
+    /// 直接接收源实例的已结算层数和剩余时间，避免重复叠层或重新求值。
+    pub(crate) fn receive(
+        &mut self,
+        rule: &'a MemospriteStatusLink,
+        source: &ModifierInstance<'a>,
+    ) {
+        let position = self.instances.iter().position(|m| {
+            m.link.is_some_and(|link| std::ptr::eq(link, rule))
+                && (source.definition.stack_mode == StackMode::ReplaceGlobal
+                    || m.source_index == source.source_index)
+        });
+        self.install(
+            position,
+            ModifierInstance {
+                link: Some(rule),
+                state: source.state.clone(),
+                source_index: source.source_index,
+                definition: source.definition,
+                values: source.values.clone(),
+                dot: None,
+                break_tick: None,
+            },
+        );
+    }
+
+    /// 共享状态只在原持有者处扣减寿命。断开链接时清理全部对应实例。
+    pub(crate) fn sync_shared(
+        &mut self,
+        rule: &MemospriteStatusLink,
+        source: Option<&Self>,
+    ) -> bool {
+        let before = self.instances.len();
+        self.instances.retain_mut(|m| {
+            if !m.link.is_some_and(|link| std::ptr::eq(link, rule)) {
+                return true;
+            }
+            if let Some(original) = source.and_then(|book| {
+                book.instances.iter().find(|other| {
+                    other.link.is_none()
+                        && other.state.id == rule.modifier
+                        && other.source_index == m.source_index
+                })
+            }) {
+                m.state.remaining_ticks = original.state.remaining_ticks;
+                return true;
+            }
+            self.speed_dirty |= m.definition.tracks_speed();
+            if m.has_currency_wars() {
+                self.currency_wars_revision += 1;
+            }
+            false
+        });
+        self.instances.len() != before
     }
 
     pub(crate) fn attach_break_tick(
@@ -514,7 +589,8 @@ impl<'a> ModifierBook<'a> {
         let before = self.instances.len();
         let mut tracks_hp = false;
         self.instances.retain(|m| {
-            if m.state.id != id || source.is_some_and(|index| m.source_index != index) {
+            if m.state.id != id || m.shared() || source.is_some_and(|index| m.source_index != index)
+            {
                 return true;
             }
             self.speed_dirty |= m.definition.tracks_speed();
@@ -537,6 +613,9 @@ impl<'a> ModifierBook<'a> {
     ) {
         self.instances.retain_mut(|m| {
             if let Some(lifetime) = &m.definition.lifetime {
+                if m.shared() {
+                    return true;
+                }
                 let matches_unit = match lifetime.unit {
                     TickUnit::Owner => owner_is_subject,
                     TickUnit::Source => subject == Some(m.source_index),

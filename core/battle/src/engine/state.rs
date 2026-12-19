@@ -1,6 +1,7 @@
 //! 战斗拥有的可变状态、运行时实例和开场初始化。
 mod field;
 mod memosprites;
+mod status_links;
 use super::*;
 use field::FieldIndex;
 use memosprites::HpInheritance;
@@ -513,6 +514,7 @@ pub(super) struct State<'a, F> {
     pub(super) speed_targets: Vec<usize>,
     /// 场上动态继承主人生命上限的忆灵。
     hp_inheritance: Vec<HpInheritance>,
+    status_links: Vec<status_links::ActiveLink<'a>>,
     /// 当前完整动作的类别。
     pub(super) current_action_kind: Option<ActionKind>,
     /// 最终 Cycle 已结束且额度耗尽的标记。
@@ -776,6 +778,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             effect_depth: 0,
             speed_targets: Vec::new(),
             hp_inheritance: Vec::new(),
+            status_links: Vec::new(),
             effect_steps: 0,
             current_action_kind: None,
             exhausted: false,

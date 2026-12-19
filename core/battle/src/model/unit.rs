@@ -82,6 +82,36 @@ pub struct Unit {
     pub actions: Vec<Action>,
 }
 
+/// 传递方向以持有状态的单位为起点，保留原施加者。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum StatusLinkDirection {
+    OwnerToSprite,
+    SpriteToOwner,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum StatusLinkMode {
+    /// 跟随原状态计时、移除和忆灵退场。
+    Shared,
+    /// 每次传递后独立计时和移除。
+    Copy,
+}
+
+/// 入场时传递已有状态，后续在原状态施加或刷新成功时传递。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct MemospriteStatusLink {
+    pub memosprite: String,
+    pub modifier: String,
+    pub direction: StatusLinkDirection,
+    pub mode: StatusLinkMode,
+}
+
 /// 忆灵从主人处继承的属性。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
