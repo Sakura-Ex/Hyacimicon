@@ -64,6 +64,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn pay(&mut self, actor: usize, action: &Action, mode: CastMode) {
         let side = self.side(actor);
         self.sp[side] -= mode.sp_cost(action);
+        if action.kind == ActionKind::Ultimate {
+            if let Some(balance) = &mut self.units[actor].ultimate_resource {
+                let cost = balance.rule.cost;
+                balance.amount -= cost;
+                trace!(
+                    self,
+                    "ultimate_resource_cost",
+                    actor,
+                    Some(actor),
+                    Some(&action.id),
+                    Some(cost),
+                    None
+                );
+                return;
+            }
+        }
         self.units[actor].energy -= action.energy_cost;
         trace!(
             self,
@@ -93,7 +109,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.trace_actor(request.actor, request.summon),
             None,
             None,
-            Some(self.units[request.actor].energy),
+            Some(self.units[request.actor].request_balance(request.kind)),
             None,
         );
         self.pending.push(request);

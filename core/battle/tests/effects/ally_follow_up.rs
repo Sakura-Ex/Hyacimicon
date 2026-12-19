@@ -56,8 +56,7 @@ fn write(key: &str, value: E) -> Effect {
     }
 }
 
-#[test]
-fn two_teammates_share_one_charge_reset_at_the_hunters_own_turn_start() {
+fn limited_chase_scene() -> Scenario {
     let strike = Effect::AttackInstance {
         effects: vec![damage(10., Target::AbilityTarget)],
     };
@@ -135,6 +134,12 @@ fn two_teammates_share_one_charge_reset_at_the_hunters_own_turn_start() {
             ),
         ],
     ));
+    s
+}
+
+#[test]
+fn two_teammates_share_one_charge_reset_at_the_hunters_own_turn_start() {
+    let s = limited_chase_scene();
     let r = simulate(&s, 42).unwrap();
     // 队友分别在 50、100、150 和 66.7、133.3 行动，本人仅在 80 开始回合。
     assert_eq!(r.actions, 8);
@@ -159,6 +164,85 @@ fn install_wind_profiles(s: &mut Scenario) {
                 damage_bonus: [(Element::Wind, 0.)].into(),
                 resistance: [(Element::Wind, 0.)].into(),
             },
+        );
+    }
+}
+
+#[test]
+fn feixiao_chase_uses_wind_attack_and_refreshes_a_two_turn_damage_bonus() {
+    use battle_core::{
+        elements::{DamageElement, Element},
+        modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
+    };
+
+    // S2 4.6.54 雷狩 1220020401。假设增伤覆盖当次追击，重复触发刷新，本人回合结束计时。
+    let mut s = limited_chase_scene();
+    install_wind_profiles(&mut s);
+    // 三点战技点只让队友在 AV 50、66.7、100 攻击，此后等待，便于观察增伤失效。
+    for i in [0, 2] {
+        s.allies[i].actions[0].sp_cost = 1;
+        s.allies[i].actions.push(idle());
+    }
+    s.mechanics.modifier_definitions.insert(
+        "hunt".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: Some(Lifetime {
+                event: BattleEvent::TurnEnd,
+                unit: TickUnit::Owner,
+                ticks: 2,
+            }),
+            burn_ratio: None,
+            properties: vec![PropertyChange {
+                property: Property::DamageBonus,
+                value: E::Constant { value: 0.6 },
+            }],
+        },
+    );
+    let hunter = &mut s.allies[1];
+    hunter.stats.attack = 100.;
+    hunter.actions[0] = action("slash", vec![damage(10., Target::AbilityTarget)]);
+    hunter.actions[1] = Action {
+        kind: ActionKind::FollowUp,
+        ..action(
+            "chase",
+            vec![
+                Effect::AddModifier {
+                    id: "hunt".into(),
+                    stacks: E::Constant { value: 1. },
+                    target: Target::SelfUnit,
+                },
+                Effect::ElementalDamage {
+                    scale: Scale::Attack,
+                    ratio: E::Constant { value: 1.1 },
+                    flat: E::Constant { value: 0. },
+                    element: DamageElement::Fixed {
+                        element: Element::Wind,
+                    },
+                    attack_type: AttackType::Pursued,
+                    can_crit: false,
+                    target: Target::AbilityTarget,
+                },
+            ],
+        )
+    };
+    // 两次追击各 100 × 1.1 × 1.6，AV 80 本人回合开始才重置次数。普攻从 16 回落到 10。
+    for (av, hp, ticks) in [
+        (90., 778., Some(1)),
+        (110., 582., Some(2)),
+        (245., 550., None),
+        (325., 540., None),
+    ] {
+        s.max_av = av;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "a").hp, hp);
+        assert_eq!(
+            state(&r, "hunter")
+                .modifiers
+                .first()
+                .and_then(|m| m.remaining_ticks),
+            ticks
         );
     }
 }
@@ -216,7 +300,7 @@ fn feixiao_counts_attacks_by_row_and_excludes_her_ultimate() {
     use BattlePosition::Line;
     use BattleRow::{Back, Front};
 
-    // S2 4.6.54 雷狩 1220020401。用能量模拟飞黄，半点合并与追击回计均为对照假设。
+    // S2 4.6.54 雷狩 1220020401。半点合并与追击回计均为对照假设。
     for (count_chase, before, after, actions, hp) in
         [(false, 5.5, 5.5, 4, 879.), (true, 6., 0., 5, 829.)]
     {
@@ -229,11 +313,22 @@ fn feixiao_counts_attacks_by_row_and_excludes_her_ultimate() {
         s.mechanics.triggers[0].subject = Some("ally".into());
         let hunter = &mut s.allies[1];
         hunter.stats.speed = 100.;
-        hunter.max_energy = 12.;
-        hunter.initial_energy = 11.;
-        hunter.actions[0] = action("slash", vec![damage(2., Target::AbilityTarget)]);
-        hunter.actions[1].energy_cost = 0.;
-        hunter.actions[1].sp_cost = 0;
+        hunter.actions[0] = Action {
+            energy_gain: 10.,
+            ..action("slash", vec![damage(2., Target::AbilityTarget)])
+        };
+        hunter.actions.push(Action {
+            kind: ActionKind::Ultimate,
+            ..action("ultimate", vec![damage(50., Target::AbilityTarget)])
+        });
+        s.mechanics.ultimate_resources.insert(
+            "hunter".into(),
+            UltimateResource {
+                initial: 3.5,
+                maximum: 12.,
+                cost: 6.,
+            },
+        );
         let mut back = unit("back", 95.);
         back.actions = vec![action("wave", vec![damage(3., Target::AllEnemies)])];
         s.allies.push(back);
@@ -241,8 +336,10 @@ fn feixiao_counts_attacks_by_row_and_excludes_her_ultimate() {
 
         for (subject, row, slot) in [("ally", Front, 0), ("hunter", Front, 1), ("back", Back, 0)] {
             s.mechanics.ally_positions.push(Line { row, slot });
-            let gain = Effect::Energy {
-                amount: if row == Front { 0.5 } else { 1. },
+            let gain = Effect::UltimateResource {
+                amount: E::Constant {
+                    value: if row == Front { 0.5 } else { 1. },
+                },
                 target: Target::SelfUnit,
             };
             let mut count = hook("hunter", AfterAttack, Some(subject), vec![gain]);
@@ -257,20 +354,16 @@ fn feixiao_counts_attacks_by_row_and_excludes_her_ultimate() {
             }
             s.mechanics.triggers.push(count);
         }
-        // 暂不提供终结技，先核对上限。
-        close(state(&simulate(&s, 42).unwrap(), "hunter").energy, 12.);
-        s.allies[1].initial_energy = 3.5;
-        s.allies[1].actions.push(Action {
-            kind: ActionKind::Ultimate,
-            energy_cost: 6.,
-            ..action("ultimate", vec![damage(50., Target::AbilityTarget)])
-        });
         // 前台队友两段命中三人并附伤，本人普攻，后台群攻，共加 2。追击回计才达到 6。
-        close(state(&simulate(&s, 42).unwrap(), "hunter").energy, before);
+        let ready = simulate(&s, 42).unwrap();
+        assert_eq!(state(&ready, "hunter").ultimate_resource, Some(before));
         s.max_actions = 8;
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, actions);
-        close(state(&r, "hunter").energy, after);
+        let hunter = state(&r, "hunter");
+        assert_eq!(hunter.ultimate_resource, Some(after));
+        // 普通能量初始 50，追击消耗 20，普攻恢复 10，与飞黄收支分开。
+        close(hunter.energy, 40.);
         close(state(&r, "a").hp, hp);
         close(state(&r, "b").hp, 992.);
         close(state(&r, "c").hp, 992.);

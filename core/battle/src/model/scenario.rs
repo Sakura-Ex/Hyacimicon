@@ -216,6 +216,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub toughness_recovery: std::collections::BTreeSet<String>,
+    /// 按单位 ID 指定终结技专属资源。未配置时沿用动作的普通能量费用。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub ultimate_resources: std::collections::BTreeMap<String, UltimateResource>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的终结技优先级。
     pub ultimate_priority: std::collections::BTreeMap<String, i32>,
@@ -231,6 +237,54 @@ pub struct Mechanics {
 /// 返回诊断文件中伤害系数的默认值一。
 fn one() -> f64 {
     1.0
+}
+
+/// 一个单位的全部终结技共用这一份余额。战技点和普通动作的能量费用独立结算。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct UltimateResource {
+    pub initial: f64,
+    pub maximum: f64,
+    pub cost: f64,
+}
+
+impl Scenario {
+    pub(crate) fn validate_ultimate_resources(&self) -> Result<(), String> {
+        for (id, resource) in &self.mechanics.ultimate_resources {
+            if id.is_empty()
+                || !resource.maximum.is_finite()
+                || !(0.0..=resource.maximum).contains(&resource.initial)
+                || !(resource.cost > 0.0 && resource.cost <= resource.maximum)
+            {
+                return Err(format!("invalid ultimate resource for {id:?}"));
+            }
+            let mut matching = self
+                .allies
+                .iter()
+                .chain(self.waves.iter().flatten())
+                .chain(self.mechanics.memosprites.iter().map(|s| &s.unit))
+                .filter(|u| u.id == *id);
+            let Some(unit) = matching.next().filter(|_| matching.next().is_none()) else {
+                return Err(format!("ultimate resource needs a unique unit {id:?}"));
+            };
+            let mut ultimates = unit
+                .actions
+                .iter()
+                .filter(|a| a.kind == ActionKind::Ultimate)
+                .peekable();
+            if ultimates.peek().is_none() {
+                return Err(format!("ultimate resource for {id:?} requires an ultimate"));
+            }
+            if let Some(action) = ultimates.find(|a| a.energy_cost != 0.0) {
+                return Err(format!(
+                    "ultimate resource for {id:?} requires zero energy_cost on {:?}",
+                    action.id
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// 替换常规治疗与护盾发放，倍率按加成后的理论量计算。
@@ -315,6 +369,7 @@ impl Default for Mechanics {
             max_toughness: Default::default(),
             elite_enemies: Default::default(),
             toughness_recovery: Default::default(),
+            ultimate_resources: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,
             unit_before_cycle: false,

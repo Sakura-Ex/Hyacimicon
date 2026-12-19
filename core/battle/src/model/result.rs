@@ -82,6 +82,12 @@ pub struct UnitResult {
     pub shield: f64,
     /// 当前能量。
     pub energy: f64,
+    /// 专属终结技资源的当前余额。未配置时为 None。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub ultimate_resource: Option<f64>,
     /// Whether the unit is alive and present for battle rules.
     pub alive: bool,
     /// 本场剩余即时复活次数。

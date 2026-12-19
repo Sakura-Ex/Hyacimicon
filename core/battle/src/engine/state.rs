@@ -125,6 +125,13 @@ pub(super) struct UnitSpec<'a> {
     pub(super) revival: Option<&'a Revival>,
 }
 
+/// 只在入场时按 ID 绑定配置；每次入场的余额互相独立。
+#[derive(Clone, Copy)]
+pub(super) struct UltimateBalance<'a> {
+    pub(super) rule: &'a UltimateResource,
+    pub(super) amount: f64,
+}
+
 /// 每个入场实例独立维护击破与资源，主行动条可为空。
 pub(super) struct CombatUnit<'a> {
     pub(super) spec: UnitSpec<'a>,
@@ -144,6 +151,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) shields: shield::ShieldBook,
     /// 当前能量。
     pub(super) energy: f64,
+    pub(super) ultimate_resource: Option<UltimateBalance<'a>>,
     /// 单位当前韧性或按单位关联的初始韧性。
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
@@ -160,7 +168,7 @@ pub(super) struct CombatUnit<'a> {
 
 impl<'a> CombatUnit<'a> {
     /// 按所属类型的初始配置建立独立运行状态。
-    fn new(unit: &'a Unit, ally: bool, position: BattlePosition, mechanics: &Mechanics) -> Self {
+    fn new(unit: &'a Unit, ally: bool, position: BattlePosition, mechanics: &'a Mechanics) -> Self {
         let spec = UnitSpec {
             id: &unit.id,
             stats: &unit.stats,
@@ -168,17 +176,34 @@ impl<'a> CombatUnit<'a> {
             max_energy: unit.max_energy,
             revival: unit.revival.as_ref(),
         };
-        Self::from_spec(
+        let mut instance = Self::from_spec(
             spec,
             ally,
             position,
             unit.initial_hp,
             unit.initial_energy,
             mechanics,
-        )
+        );
+        instance.ultimate_resource =
+            mechanics
+                .ultimate_resources
+                .get(&unit.id)
+                .map(|rule| UltimateBalance {
+                    rule,
+                    amount: rule.initial,
+                });
+        instance
     }
 
-    fn enemy(unit: &'a Unit, slot: usize, mechanics: &Mechanics) -> Self {
+    #[cfg(feature = "diagnostics")]
+    pub(super) fn request_balance(&self, kind: RequestKind) -> f64 {
+        match (kind, self.ultimate_resource) {
+            (RequestKind::Ultimate, Some(balance)) => balance.amount,
+            _ => self.energy,
+        }
+    }
+
+    fn enemy(unit: &'a Unit, slot: usize, mechanics: &'a Mechanics) -> Self {
         Self::new(
             unit,
             false,
@@ -242,6 +267,7 @@ impl<'a> CombatUnit<'a> {
             hp,
             shields: Default::default(),
             energy,
+            ultimate_resource: None,
             toughness: mechanics.toughness.get(spec.id).copied().unwrap_or(0.0),
             dynamic_values: mechanics
                 .dynamic_values
@@ -361,6 +387,7 @@ impl<'a> CombatUnit<'a> {
             accumulated_hp_loss: self.health.accumulated_hp_loss,
             shield: self.shields.total(),
             energy: self.energy,
+            ultimate_resource: self.ultimate_resource.map(|balance| balance.amount),
             damage_reduction: 1.0 - retention,
             alive: self.alive(),
             revivals_left: self.revivals_left,
@@ -768,6 +795,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let s = input;
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_ally_targets(&s.allies)?;
+        s.validate_ultimate_resources()?;
         for unit in s.allies.iter().chain(s.waves.iter().flatten()) {
             if !valid_initial_energy(unit, unit.max_energy) {
                 return Err(format!(
@@ -1299,7 +1327,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    /// 根据当前战技点与执行者能量判断费用是否可支付。
+    /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。
     pub(super) fn affordable(&self, actor: usize, action: &Action, mode: CastMode) -> bool {
         let unit = &self.units[actor];
         let can_pay =
@@ -1308,7 +1336,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && match action.kind {
                 ActionKind::Basic => true,
                 ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),
-                ActionKind::Ultimate => !unit.modifiers.restricted(Permission::Ultimate),
+                ActionKind::Ultimate => {
+                    unit.ultimate_resource
+                        .is_none_or(|balance| balance.amount >= balance.rule.cost)
+                        && !unit.modifiers.restricted(Permission::Ultimate)
+                }
                 ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
             }
     }

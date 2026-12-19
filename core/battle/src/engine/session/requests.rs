@@ -89,7 +89,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 actor,
                 None,
                 None,
-                Some(self.state.units[actor].energy),
+                Some(self.state.units[actor].request_balance(request.kind)),
                 None
             );
         }

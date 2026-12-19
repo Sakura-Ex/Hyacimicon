@@ -789,6 +789,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     resources::ResourceOrigin::RegularEffect,
                 )?;
             }
+            Effect::UltimateResource { ref amount, target } => {
+                let amount = self.evaluate(actor, amount)?;
+                self.change_ultimate_resource(actor, action, target, amount)?;
+            }
             Effect::SkillPoints { ref amount } => {
                 let points = self.evaluate(actor, amount)?;
                 self.change_points(

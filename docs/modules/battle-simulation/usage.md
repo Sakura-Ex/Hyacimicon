@@ -341,6 +341,16 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 两者均使用[直接动作队列](design.md#22-插入动作与回合优先级)。插入窗口新选择的终结技可先于在队反击执行，见[顺序测试](../../../core/battle/tests/effects/attack_reactions.rs)。受击事件绑定局限于本次回调。在嵌套 `hit` 中无法请求外层反击。
 
+为飞霄单独设置飞黄时，在 `mechanics` 中加入 `"ultimate_resources":{"hunter":{"initial":3.5,"maximum":12,"cost":6}}`。将 `hunter` 换成唯一的单位 ID。该单位须有终结技，每个终结技的 `energy_cost` 都填 0。初值允许从 0 到上限，费用须大于 0 且不超过上限，三项都须为有限数。
+
+在持有者的 `after_attack` 监听器中按攻击来源过滤。以下效果给监听者增加半点，后台攻击可将 `value` 改为 1。目标须有专属资源，填负数可以扣减。
+
+```json
+{"type":"ultimate_resource","target":"self_unit","amount":{"op":"constant","value":0.5}}
+```
+
+观测、终局和回放的单位余额字段为 `ultimate_resource`。诊断中的同名事件记录实际变化量，`ultimate_resource_cost` 记录支付的正数。未配置时单位结果省略该字段。见[结算顺序](design.md#能量与战技点)。
+
 飞霄式追击可在多个队友的监听器里共用一个可用次数变量。初值设为 1，在有效的队友攻击回调中检查并扣减，本人 `turn_start` 时恢复。按角色的触发条件筛选队友，避免无条件互相触发追击。
 
 #### Death rattle actions

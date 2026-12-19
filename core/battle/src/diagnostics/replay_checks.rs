@@ -245,6 +245,8 @@ struct UnitExpectation {
     #[serde(default, deserialize_with = "provided")]
     energy: Option<NumberExpectation>,
     #[serde(default, deserialize_with = "provided")]
+    ultimate_resource: Option<NumberExpectation>,
+    #[serde(default, deserialize_with = "provided")]
     toughness: Option<NumberExpectation>,
     #[serde(default, deserialize_with = "provided")]
     alive: Option<bool>,
@@ -268,6 +270,12 @@ impl UnitExpectation {
         )?;
         check_number(&self.shield, actual.shield, "shield")?;
         check_number(&self.energy, actual.energy, "energy")?;
+        if self.ultimate_resource.is_some() {
+            let balance = actual
+                .ultimate_resource
+                .ok_or("ultimate_resource is not configured")?;
+            check_number(&self.ultimate_resource, balance, "ultimate_resource")?;
+        }
         check_number(&self.toughness, actual.toughness, "toughness")?;
         check_value(self.alive, actual.alive, "alive")?;
         check_value(self.revivals_left, actual.revivals_left, "revivals_left")

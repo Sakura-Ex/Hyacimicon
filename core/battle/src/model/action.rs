@@ -303,6 +303,11 @@ pub enum Effect {
         amount: crate::expression::Expression,
         target: Target,
     },
+    /// 按表达式增减目标的终结技专属资源，按零和上限截断，独立于普通能量。
+    UltimateResource {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
     /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
     SkillPoints {
         amount: crate::expression::Expression,

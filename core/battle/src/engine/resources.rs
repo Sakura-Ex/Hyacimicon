@@ -114,6 +114,39 @@ impl<F: DamageFormula> State<'_, F> {
         self.resource_event(event, actor, recipient, action, actual.abs())
     }
 
+    /// 专属资源按表达式给定的点数直接增减，不参与普通回能倍率和能量事件。
+    pub(super) fn change_ultimate_resource(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: Target,
+        amount: f64,
+    ) -> Result<(), String> {
+        for recipient in self.targets(actor, action, target)? {
+            let unit = &mut self.units[recipient];
+            if !unit.alive() {
+                continue;
+            }
+            let Some(balance) = &mut unit.ultimate_resource else {
+                return Err(format!("missing ultimate resource for {:?}", unit.spec.id));
+            };
+            let before = balance.amount;
+            balance.amount = (before + amount).clamp(0.0, balance.rule.maximum);
+            #[cfg(feature = "diagnostics")]
+            let actual = balance.amount - before;
+            trace!(
+                self,
+                "ultimate_resource",
+                actor,
+                Some(recipient),
+                Some(action),
+                Some(actual),
+                None
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn change_points(
         &mut self,
         actor: usize,
