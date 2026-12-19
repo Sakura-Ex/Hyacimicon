@@ -12,6 +12,10 @@ The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss c
 
 `Incomplete` means the battle has yet to reach settlement. `ProgressUnknown` means the effective progress is missing. `RecoveryUnknown` retains the two loss components and the HP after applying them. Pass `Some(0)` when the caller has established that no recovery applies. The caller resolves effective progress and talent activation. Verifying them against a complete in-game settlement remains separate from the reference calculation.
 
+## 用站位对照核对节点结算
+
+在仓库根目录运行 `cargo test --offline --locked -p run-core --test linked_counter_node`。[八场合成对照](../../../core/run/tests/linked_counter_node.rs)从 1-3 备战换位，经开战、自动战斗和按击败权重计算进度，再将实际进度交给 `MatchSession::finish_battle`。核对小队生命和下一节点，见[输入与预期差异](../battle-simulation/model-evaluation.md#换位对节点结算的影响)。
+
 ## Preview HP after a scripted replay
 
 Run the development example with a battle scenario, a seed, an [operation script](../battle-simulation/README.md), and a node context file. Use a scenario without a provisional `mechanics.settlement` policy.
