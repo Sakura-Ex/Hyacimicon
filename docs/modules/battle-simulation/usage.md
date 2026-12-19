@@ -314,23 +314,15 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 #### Attack recipient scopes
 
-Use `with_attack_scope` for an attack launched from a listener. Ordinary
-actions already have a recipient list. The scope tracks the executing unit's
-distinct hit recipients and restores the enclosing list on exit.
+普通攻击型动作自动建立命中名单并收尾。在监听器中另发独立攻击，或在同一动作中依次发起多次攻击时，用 `{"type":"attack_instance","effects":[...]}` 包裹每次攻击。每个实例分配新编号、独立记录命中并在结束时恢复外层名单。
 
 在 `after_attack` 的直接回调里，队友可用 `for_each_attack_target` 按首次命中顺序逐个访问仍存活的目标，或用 `retarget_attack_random` 从中抽一个。子效果通过 `context_target` 读取目标。没有存活候选时随机分支执行 `empty_effects`。队友看到的是收尾时的名单，攻击者自己的随机选择还包括自己在收尾回调中新命中的目标。嵌套攻击单独记录名单。
 
-When the encounter uses `after_being_attacked`, an owning `attack_finish`
-also delivers that event to each distinct living opponent hit in the current
-segment, in first-hit order after the attacker's `after_attack` listeners.
-Each finish consumes its segment. An empty finish, a hit from another owner
-without an attack scope, or a periodic Burn tick produces no receiver event.
-To finish a nested attack separately, use its own `with_attack_scope`.
-Only the recipient's listeners handle its receiver event. Use `self_unit`
-for effects such as its talent energy.
-Listener uses and expiry for receiver-related rules follow each runtime
-owner. Receiver-timed modifiers also use runtime identities for the
-holder and the source.
+在攻击者的 `after_attack` 监听结束后，按首次命中顺序对仍存活的敌方受击者逐个派发 `after_being_attacked`。持续伤害单独结算，跳过受击通知。
+
+旧配置用 `with_attack_scope` 隔离名单并手动调用 `attack_finish`。每次手动收尾通知上次收尾以来新增的受击者。普通动作在首次命中前遇到空的收尾标记仍保留自动收尾。
+
+受击事件交给受击者本人的监听器。天赋给自己回能时选择 `self_unit`。每个运行时实例单独记录触发次数与到期时间。按受击计时的状态按运行时实例识别持有者和来源。
 
 Inside that event, `{"type":"request_counter","action":"counter"}` queues a
 named `follow_up` with an `ability_target` hit bound to the actual attacker.
