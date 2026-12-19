@@ -400,7 +400,7 @@ impl<F: DamageFormula> State<'_, F> {
             DamageReport {
                 attack: self.attack_snapshot(),
                 additional: false,
-                counts_as_hit: attack_type.is_some(),
+                counts_as_hit: attack_type.is_some_and(|(kind, _)| kind != AttackType::Dot),
                 amount,
                 absorbed,
                 hp_loss,

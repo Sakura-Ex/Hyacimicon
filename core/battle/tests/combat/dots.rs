@@ -129,6 +129,70 @@ fn instant_dot_has_no_timer_and_detonations_preserve_both_ticks() {
     assert!(state(&r, "enemy").modifiers.is_empty());
 }
 #[test]
+fn direct_hit_applies_shock_but_each_dot_only_resolves_damage() {
+    let instant = Effect::InstantDot {
+        element: Thunder,
+        ratio: 1.,
+        target: Target::AllEnemies,
+    };
+    for (max_av, extra) in [
+        (101., None),
+        (75., Some(instant)),
+        (75., Some(detonate(1., None))),
+    ] {
+        let mut s = scene();
+        // 只有第一种情况到达敌方回合，三种情况都在施加者第二次行动前结束。
+        s.max_av = max_av;
+        s.allies[0].stats.speed = 190.;
+        let mut effects = vec![damage(5., Target::AllEnemies), apply("shock")];
+        effects.extend(extra);
+        s.allies[0].actions = vec![action("first", effects)];
+        s.allies[1].actions = vec![idle()];
+        s.allies[2].actions = vec![idle()];
+
+        // 用伤害量区分直击与持续伤害，避免仅比较命中次数时两者互换。
+        let hit_damage = Effect::DynamicEnergy {
+            amount: Expression::Event {
+                field: EventValue::Damage,
+            },
+            target: Target::SelfUnit,
+        };
+        let count = Effect::Energy {
+            amount: 1.,
+            target: Target::SelfUnit,
+        };
+        let dot = Effect::Conditional {
+            condition: Condition::HitAttackType {
+                attack_type: AttackType::Dot,
+            },
+            then_effects: vec![count.clone()],
+            else_effects: vec![],
+        };
+        for (owner, event, effect) in [
+            ("a", BattleEvent::Hit, hit_damage),
+            ("b", BattleEvent::DamageResolved, count),
+            ("trigger", BattleEvent::DamageResolved, dot),
+        ] {
+            s.mechanics.triggers.push(Trigger {
+                owner: owner.into(),
+                event,
+                subject: Some("a".into()),
+                action: None,
+                uses: 0,
+                effects: vec![effect],
+                expires_on: None,
+                duration: 0,
+            });
+        }
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, "enemy").hp, 1000. - 5. - 10.);
+        close(state(&r, "a").energy, 5.);
+        close(state(&r, "b").energy, 2.);
+        close(state(&r, "trigger").energy, 1.);
+    }
+}
+
+#[test]
 fn reviving_cancels_remaining_sources() {
     let mut s = scene();
     s.waves[0][0].initial_hp = 5.;
