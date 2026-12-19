@@ -691,4 +691,5 @@ fn run_interactive_battle(scenario: &Scenario, seed: u64) -> Result<(), String> 
 - [`team-waves.json`](../../../core/battle/examples/team-waves.json)：多角色队伍对战两波敌人，展示波次衔接与战技点共享。
 - [`revival-budget.json`](../../../core/battle/examples/revival-budget.json)：展示复活时扣减当前轮次额度。
 - [传统召唤物](#传统召唤物)：展示开战入场、独立回合和元素追击的诊断步骤。
+- [`linked-counter.json`](../../../core/battle/examples/linked-counter.json) 搭配[操作脚本](../../../core/battle/examples/linked-counter-operations.json)，复现后台反击和连携后[半点充能的胜负差异](model-evaluation.md#半点充能如何改变战果)。
 - [`anaxa-s2-full-battle.json`](../../../core/battle/examples/anaxa-s2-full-battle.json)：那刻夏 S2 的部分技能链与有限队列开发样例，见[样例说明](anaxa-scenario.md)。

@@ -81,6 +81,10 @@ flowchart TD
     BatchTests --> Determinism
 ```
 
+### 反击、连携和终结技的组合回放
+
+在仓库根目录运行 `cargo test --offline --locked -p battle-core --features diagnostics --test battle diagnostics::linked_counter`。两项[组合回归](../../../core/battle/tests/diagnostics/linked_counter.rs)分别核对八笔终结技前的伤害、专属资源三次入账与一次支付，以及少半点时的操作拒绝和跳过插入后的战果。手动复现命令见[评估记录](model-evaluation.md#复现)。
+
 ### 测试用例分布
 
 集成测试共用 [`tests/battle.rs`](../../../core/battle/tests/battle.rs) 入口和 `tests/common.rs` 构造方法。按伤害与韧性（`combat`）、行动时序（`timeline`）、效果与事件（`effects`）、货币战争（`currency_wars`）、会话与决策（`session`）、诊断与回放（`diagnostics`）分组。新增文件时，在对应的组入口声明模块。依赖诊断的模块在声明处标记 `#[cfg(feature = "diagnostics")]`。
