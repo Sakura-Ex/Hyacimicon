@@ -109,6 +109,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.with_target_scope(target, frame, run)
     }
 
+    /// 收尾快照只在本次攻击的直接回调中共享。嵌套伤害即使携带相同攻击编号也没有名单。
+    fn attack_recipients(&self, actor: usize, effect: &Effect) -> Result<&[usize], String> {
+        let finished = self.finished_attack_targets.as_deref();
+        if self.attack_owner == Some(actor) {
+            // 旧的随机改选允许攻击者选到自己在收尾回调中追加命中的单位。
+            return Ok(match effect {
+                Effect::RetargetAttackRandom { .. } => &self.attack_targets,
+                _ => finished.unwrap_or(&self.attack_targets),
+            });
+        }
+        if let (Some(targets), Some(Source::Unit(source)), EventResult::Attack(attack)) =
+            (finished, self.event.source, self.event.change)
+        {
+            if self.attack_owner == Some(source)
+                && self.units[source].ally == self.units[actor].ally
+                && self.event_depth == self.attack_depth + 1
+                && self.attack.is_some_and(|current| current.id == attack.id)
+            {
+                return Ok(targets);
+            }
+        }
+        Err("attack target list does not belong to callback owner".into())
+    }
+
     fn apply_selected_targets(
         &mut self,
         actor: usize,
@@ -464,22 +488,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 result?;
             }
             Effect::ForEachAttackTarget { ref effects } => {
-                if self.attack_owner != Some(actor) {
-                    return Err("attack target list does not belong to callback owner".into());
-                }
-                // Callbacks may add new hits or defeat a target. Keep this visit's
-                // membership fixed and recheck each recipient's liveness.
-                let recipients = self
-                    .finished_attack_targets
-                    .as_ref()
-                    .unwrap_or(&self.attack_targets);
-                self.apply_selected_targets(
-                    actor,
-                    action,
-                    recipients.clone().into_iter(),
-                    self.bound_target,
-                    effects,
-                )?;
+                let recipients: Targets = self
+                    .attack_recipients(actor, effect)?
+                    .iter()
+                    .copied()
+                    .collect();
+                self.apply_selected_targets(actor, action, recipients, self.bound_target, effects)?;
             }
             Effect::WithTargets {
                 selection,
@@ -515,20 +529,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref effects,
                 ref empty_effects,
             } => {
-                if self.attack_owner != Some(actor) {
-                    return Err("attack target list does not belong to callback owner".into());
-                }
-                let choices: Vec<_> = self
-                    .attack_targets
+                let mut choices: Targets = self
+                    .attack_recipients(actor, effect)?
                     .iter()
                     .copied()
                     .filter(|&i| self.units[i].alive())
                     .collect();
+                let choices = choices.as_mut_slice();
                 if choices.is_empty() {
                     self.apply_effects(actor, action, empty_effects)?;
                 } else {
                     let selected =
-                        self.draw_target(actor, action, &choices, rng::TargetDraw::HitRetarget)?;
+                        self.draw_target(actor, action, choices, rng::TargetDraw::HitRetarget)?;
                     self.apply_to_context_target(actor, action, selected, 1, effects)?;
                 }
             }

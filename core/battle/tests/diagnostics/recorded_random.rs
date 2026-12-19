@@ -701,6 +701,53 @@ fn attack_finish_listeners_see_the_same_recipients_after_additional_hits() {
 }
 
 #[test]
+fn ally_after_attack_draw_uses_listener_identity_and_original_recipients() {
+    let mut battle = input(vec![
+        strike(100., Target::AbilityTarget, false),
+        strike(100., Target::EnemyLowestHp, false),
+    ]);
+    battle.allies.push(unit("support", 2.));
+    battle.waves[0].push(unit("decoy", 1.));
+    battle.mechanics.triggers = vec![
+        Trigger {
+            subject: Some("hero".into()),
+            ..trigger(
+                BattleEvent::AfterAttack,
+                vec![strike(20., Target::AllEnemies, false)],
+            )
+        },
+        Trigger {
+            owner: "support".into(),
+            subject: Some("hero".into()),
+            ..trigger(
+                BattleEvent::AfterAttack,
+                vec![Effect::RetargetAttackRandom {
+                    effects: vec![Effect::Energy {
+                        amount: 7.,
+                        target: Target::ContextTarget,
+                    }],
+                    empty_effects: vec![],
+                }],
+            )
+        },
+    ];
+    let script = |id| {
+        let mut draw = target("hit_retarget", id);
+        draw["actor"] = json!("support");
+        normal_script(Some("right"), vec![draw])
+    };
+    assert!(run(&battle, script("decoy"), 42)
+        .unwrap_err()
+        .contains("illegal hit_retarget target"));
+    for (chosen, left, right) in [("left", 7., 0.), ("right", 0., 7.)] {
+        let report = run(&battle, script(chosen), 42).unwrap();
+        assert_eq!(report["units"][2]["energy"], left);
+        assert_eq!(report["units"][3]["energy"], right);
+        assert_eq!(report["units"][4]["energy"], 0.);
+    }
+}
+
+#[test]
 fn a_foreign_finish_preserves_the_active_attackers_recipient_snapshot() {
     let mut battle = input(vec![
         strike(100.0, Target::AbilityTarget, false),

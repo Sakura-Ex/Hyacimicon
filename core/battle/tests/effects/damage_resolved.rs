@@ -228,6 +228,10 @@ fn event_and_value_names_round_trip() {
 }
 
 fn additional(flat: f64, counts_as_hit: bool) -> Effect {
+    additional_to(flat, counts_as_hit, Target::AllEnemies)
+}
+
+fn additional_to(flat: f64, counts_as_hit: bool, target: Target) -> Effect {
     Effect::AdditionalDamage {
         scale: Scale::Attack,
         ratio: Expression::Constant { value: 0. },
@@ -237,7 +241,7 @@ fn additional(flat: f64, counts_as_hit: bool) -> Effect {
         },
         attack_type: AttackType::Pursued,
         can_crit: false,
-        target: Target::AllEnemies,
+        target,
         counts_as_hit,
     }
 }
@@ -409,4 +413,161 @@ fn additional_damage_defaults_to_no_hit_notification() {
             ..
         }
     ));
+}
+
+fn ally_listener(effects: Vec<Effect>) -> Trigger {
+    Trigger {
+        owner: "support".into(),
+        ..listen(BattleEvent::AfterAttack, effects)
+    }
+}
+
+fn visit_for_energy(amount: f64) -> Effect {
+    Effect::ForEachAttackTarget {
+        effects: vec![Effect::Energy {
+            amount,
+            target: Target::ContextTarget,
+        }],
+    }
+}
+
+#[test]
+fn ally_after_attack_visits_each_living_recipient_once() {
+    use EventValue::*;
+    let mut s = scene(vec![
+        damage(12., Target::AllEnemies),
+        damage(8., Target::AllEnemies),
+    ]);
+    s.allies.push(unit("support", 2.));
+    s.waves[0][0].initial_energy = 20.;
+    s.waves[0].extend([unit("fallen", 1.), unit("other", 1.)]);
+    s.waves[0][1].initial_hp = 10.;
+    install_profiles(&mut s);
+    s.mechanics.triggers = vec![
+        ally_listener(vec![
+            record("targets", TargetCount),
+            record("hits", HitIndex),
+            Effect::ForEachAttackTarget {
+                effects: vec![additional_to(3., false, Target::ContextTarget)],
+            },
+            visit_for_energy(7.),
+            Effect::Energy {
+                amount: 5.,
+                target: Target::EventSource,
+            },
+        ]),
+        Trigger {
+            subject: Some("support".into()),
+            ..listen(
+                BattleEvent::DamageResolved,
+                vec![flagged(
+                    EventFlag::AdditionalDamage,
+                    vec![record("parent", AttackId), reward(1.)],
+                )],
+            )
+        },
+        Trigger {
+            subject: None,
+            ..listen(BattleEvent::AfterAttack, vec![reward(10.)])
+        },
+    ];
+    let r = simulate(&s, 42).unwrap();
+    let values = &state(&r, "support").dynamic_values;
+    close(values["targets"], 3.);
+    close(values["hits"], 5.);
+    // 一次攻击结束、两笔队友附伤、事件来源获得 5 点能量。
+    close(state(&r, "hero").energy, 17.);
+    close(state(&r, "hero").dynamic_values["parent"], 1.);
+    close(state(&r, "foe").energy, 27.);
+    close(state(&r, "other").energy, 7.);
+    close(state(&r, "foe").hp, 977.);
+    close(state(&r, "other").hp, 977.);
+    close(state(&r, "fallen").hp, 0.);
+}
+
+#[test]
+fn ally_after_attack_rechecks_survivors_before_each_random_draw() {
+    let mut s = scene(vec![damage(10., Target::AbilityTarget)]);
+    s.allies.push(unit("support", 2.));
+    s.waves[0][0].initial_hp = 15.;
+    s.waves[0].push(unit("unhit", 1.));
+    install_profiles(&mut s);
+    s.mechanics.triggers.push(ally_listener(vec![
+        Effect::Repeat {
+            count: Expression::Constant { value: 2. },
+            effects: vec![Effect::RetargetAttackRandom {
+                effects: vec![additional_to(5., false, Target::ContextTarget)],
+                empty_effects: vec![reward(11.)],
+            }],
+        },
+        record("targets", EventValue::TargetCount),
+    ]));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "foe").hp, 0.);
+    close(state(&r, "unhit").hp, 1000.);
+    close(state(&r, "support").energy, 11.);
+    close(state(&r, "support").dynamic_values["targets"], 1.);
+}
+
+#[test]
+fn ally_after_attack_restores_original_recipients_after_nested_attack() {
+    let mut s = scene(vec![damage(10., Target::AbilityTarget)]);
+    s.allies.push(unit("support", 2.));
+    s.waves[0].push(unit("other", 1.));
+    s.mechanics.triggers = vec![
+        ally_listener(vec![
+            Effect::AttackInstance {
+                effects: vec![damage(1., Target::AllEnemies)],
+            },
+            visit_for_energy(7.),
+            record("outer", EventValue::AttackId),
+        ]),
+        Trigger {
+            subject: Some("support".into()),
+            ..listen(
+                BattleEvent::AfterAttack,
+                vec![visit_for_energy(2.), record("inner", EventValue::AttackId)],
+            )
+        },
+    ];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "foe").energy, 9.);
+    close(state(&r, "other").energy, 2.);
+    close(state(&r, "support").dynamic_values["outer"], 1.);
+    close(state(&r, "hero").dynamic_values["inner"], 2.);
+}
+
+#[test]
+fn ally_after_attack_does_not_expose_recipients_to_other_events_or_opponents() {
+    use BattleEvent::*;
+    for effect in [
+        visit_for_energy(7.),
+        Effect::RetargetAttackRandom {
+            effects: vec![reward(1.)],
+            empty_effects: vec![],
+        },
+    ] {
+        for (owner, event) in [
+            ("support", Hit),
+            ("support", AttackSegmentEnd),
+            ("support", EnergyGained),
+            ("support", ActionEnd),
+            ("foe", AfterAttack),
+        ] {
+            let mut s = scene(vec![damage(1., Target::AbilityTarget)]);
+            s.allies.push(unit("support", 2.));
+            s.mechanics.triggers = vec![
+                listen(AfterAttack, vec![reward(1.)]),
+                Trigger {
+                    owner: owner.into(),
+                    ..listen(event, vec![effect.clone()])
+                },
+            ];
+            assert_eq!(
+                simulate(&s, 42).unwrap_err(),
+                "attack target list does not belong to callback owner",
+                "{owner} {event:?}"
+            );
+        }
+    }
 }

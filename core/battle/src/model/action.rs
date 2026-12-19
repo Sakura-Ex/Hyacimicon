@@ -202,7 +202,7 @@ pub enum Effect {
         /// Effects executed while the classification is active.
         effects: Vec<Effect>,
     },
-    /// Visit each distinct living recipient hit in the current attack scope.
+    /// 按首次命中顺序遍历仍存活的不同目标。队友在 AfterAttack 中读取收尾时的名单。
     ForEachAttackTarget {
         /// Effects that read the current recipient through `ContextTarget`.
         effects: Vec<Effect>,
@@ -227,7 +227,8 @@ pub enum Effect {
         repeat_factor: f64,
         effects: Vec<Effect>,
     },
-    /// 在本动作已命中且仍存活的目标中随机绑定一个。
+    /// 从存活的命中目标中随机绑定一个。队友在 AfterAttack 中使用收尾时的名单，
+    /// 攻击者还可选取自己在收尾回调中追加命中的目标。
     RetargetAttackRandom {
         /// 依次执行的子效果。
         effects: Vec<Effect>,

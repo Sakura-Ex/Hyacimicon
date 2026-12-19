@@ -312,11 +312,7 @@ Use `with_attack_scope` for an attack launched from a listener. Ordinary
 actions already have a recipient list. The scope tracks the executing unit's
 distinct hit recipients and restores the enclosing list on exit.
 
-At `attack_finish`, `for_each_attack_target` uses the recipient list captured
-before the listeners run. It visits recipients in first-hit order and rechecks
-that each is alive. Each child sequence can use `context_target` for that
-recipient. `retarget_attack_random` continues to draw from the current attack's
-live hit list. A separate nested attack tracks its own recipients.
+在 `after_attack` 的直接回调里，队友可用 `for_each_attack_target` 按首次命中顺序逐个访问仍存活的目标，或用 `retarget_attack_random` 从中抽一个。子效果通过 `context_target` 读取目标。没有存活候选时随机分支执行 `empty_effects`。队友看到的是收尾时的名单，攻击者自己的随机选择还包括自己在收尾回调中新命中的目标。嵌套攻击单独记录名单。
 
 When the encounter uses `after_being_attacked`, an owning `attack_finish`
 also delivers that event to each distinct living opponent hit in the current
