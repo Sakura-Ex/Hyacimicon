@@ -21,7 +21,10 @@ class PublicScenarioTests(unittest.TestCase):
         self.assertEqual([a["kind"] for a in (ultimate, skill, basic)], ["ultimate", "skill", "basic"])
         self.assertEqual((skill["id"], skill["sp_cost"], skill["energy_gain"]), ("140502_skill", 1, 30))
         bounce, = skill["effects"]
-        self.assertEqual((bounce["type"], bounce["hits"], bounce["repeat_factor"]), ("bounce", 5, 1))
+        self.assertEqual(scene["provenance"]["data_snapshot"], "anaxa_s2_explicit_queue_v3")
+        self.assertEqual((bounce["type"], bounce["selection"], bounce["repeat_factor"]),
+                         ("dynamic_bounce", "prefer_unhit", 1))
+        self.assertEqual(bounce["hits"], {"op": "constant", "value": 5})
         hit, = bounce["effects"]
         self.assertEqual((hit["type"], hit["target"]), ("elemental_damage", "context_target"))
         self.assertEqual(hit["ratio"], {"op": "constant", "value": 0.7})

@@ -177,6 +177,10 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
     depth < 64
         && effects.iter().any(|effect| match effect {
             Effect::Bounce { hits: 1.., .. }
+            | Effect::DynamicBounce {
+                selection: BounceSelection::BoundFirst | BounceSelection::PreferUnhit,
+                ..
+            }
             | Effect::WithTargets {
                 selection:
                     TargetSelection {

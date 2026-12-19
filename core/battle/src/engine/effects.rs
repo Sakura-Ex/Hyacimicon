@@ -255,7 +255,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     | Effect::ElementalDamage { .. }
                     | Effect::DynamicElementalDamage { .. }
                     | Effect::Bounce { .. }
-                    | Effect::RandomBounce { .. }
+                    | Effect::DynamicBounce { .. }
             )
         {
             return self.attack_scope(actor, action, attack::Scope::Listener(effect));
@@ -532,14 +532,34 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 hits,
                 repeat_factor,
                 ref effects,
+            } => {
+                self.bounce(
+                    actor,
+                    action,
+                    hits,
+                    BounceSelection::BoundFirst,
+                    repeat_factor,
+                    effects,
+                )?;
             }
-            | Effect::RandomBounce {
-                hits,
+            Effect::DynamicBounce {
+                ref hits,
+                selection,
                 repeat_factor,
                 ref effects,
             } => {
-                let random_first = matches!(effect, Effect::RandomBounce { .. });
-                self.bounce(actor, action, hits, random_first, repeat_factor, effects)?;
+                let count = self.evaluate(actor, hits)?;
+                if !(1.0..=f64::from(u8::MAX)).contains(&count) || count.fract() != 0.0 {
+                    return Err("dynamic bounce hits must be an integer in 1..=255".into());
+                }
+                self.bounce(
+                    actor,
+                    action,
+                    count as u8,
+                    selection,
+                    repeat_factor,
+                    effects,
+                )?;
             }
             Effect::RetargetAttackRandom {
                 ref effects,

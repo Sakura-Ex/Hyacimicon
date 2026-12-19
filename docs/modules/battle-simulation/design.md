@@ -355,7 +355,17 @@ flowchart LR
 
 `Bounce` 把一次攻击拆成 `hits` 段（1 至 255）。第一段使用动作绑定的敌方主目标。若开始时主目标已不可选，跳过这次弹射。之后每段从当时可选的敌人中等概率抽取一个，允许重复，无人可选时停止。击杀、退场和即时复活在下一次抽取前生效。固定参数的普通攻击仍走原有结算路径。
 
-`RandomBounce` 从第一段开始随机抽取。例如[货币战争景元](https://wiki.biligame.com/sr/货币战争/景元)的神君，图鉴 4.6.54 `characters-050` 描述每段随机选一个敌人并伤及相邻目标。使用 `WithTargets` 的 `ContextBlast` 选本段中心和左右各一格，或用 `ContextSplash` 单独处理邻格。两者都沿用本段落点、段号和重复系数。模拟中若中心在同段内先阵亡，邻格按原格定位，空格不跨越。固定中心用 `Blast`、`Splash`，仍以动作主目标定位。`AttackSegmentEnd` 的事件目标是本段落点，`AttackStart` 和 `AfterAttack` 保留动作主目标。
+`DynamicBounce` 在入口求值一次 `hits`，要求结果为 1 至 255 的整数。本轮段数在执行期间保持不变。按 `selection` 选择各段落点。
+
+| 选法 | 首段 | 后续段 |
+| --- | --- | --- |
+| `bound_first` | 动作主目标 | 从所有当前可选敌人中随机抽取 |
+| `random` | 随机 | 同上 |
+| `prefer_unhit` | 动作主目标 | 优先从本轮尚未选中的可选敌人中抽取，全部选过后恢复全体随机 |
+
+[那刻夏的战技](anaxa-scenario.md)使用第三种选法。每次施放重新记录所选中心，运行时实例独立计数，同 ID 的两个敌人分别记录。额外施放沿用该规则。候选池内采用均匀分布，尚待实机抽样核对。
+
+第二种选法适合首段也随机的攻击。例如[货币战争景元](https://wiki.biligame.com/sr/货币战争/景元)的神君，图鉴 4.6.54 `characters-050` 描述每段随机选一个敌人并伤及相邻目标。使用 `WithTargets` 的 `ContextBlast` 选本段中心和左右各一格，或用 `ContextSplash` 单独处理邻格。两者都沿用本段落点、段号和重复系数。模拟中若中心在同段内先阵亡，邻格按原格定位，空格不跨越。固定中心用 `Blast`、`Splash`，仍以动作主目标定位。`AttackSegmentEnd` 的事件目标是本段落点，`AttackStart` 和 `AfterAttack` 保留动作主目标。
 
 段内用 `ContextTarget` 让伤害和削韧指向同一实例。表达式 `TargetContext` 提供本次弹射的段号 `bounce_index`（从 1 开始）、本轮此前选中该实例的次数 `previous_hits` 和累计系数 `repeat_factor`。子效果自己的 `hit_index` 仍按子效果计数。
 

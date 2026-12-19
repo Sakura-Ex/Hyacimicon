@@ -88,8 +88,8 @@ def build() -> dict:
     Returns:
         JSON-compatible validated-engine input; caller chooses where to save it.
     """
-    skill = [{"type": "bounce", "hits": 5, "repeat_factor": 1,
-              "effects": [hit(0.7, "context_target")]}]
+    skill = [{"type": "dynamic_bounce", "hits": constant(5), "selection": "prefer_unhit",
+              "repeat_factor": 1, "effects": [hit(0.7, "context_target")]}]
     hero = {"id": HERO, "stats": stats(6000, 600, 120), "initial_hp": 6000,
             "initial_energy": 0, "max_energy": 140, "revival": None, "actions": [
                 action("140503_ultimate", "ultimate", [modifier("sublimation_disclosure", "all_enemies"),
@@ -132,7 +132,7 @@ def build() -> dict:
     return {
         "schema_version": 1, "ruleset": "battle_v2",
         "provenance": {"game_version": "4.7-reference/development-input",
-                       "data_snapshot": "anaxa_s2_explicit_queue_v2",
+                       "data_snapshot": "anaxa_s2_explicit_queue_v3",
                        "description": "Public Anaxa approximate vertical scenario; developer panels, finite queue, no private data"},
         "unsupported_mechanics": [], "max_av": 2400, "max_actions": 10000,
         "ally_skill_points": {"initial": 3, "maximum": 5}, "enemy_skill_points": {"initial": 0, "maximum": 5},
@@ -149,10 +149,11 @@ def build() -> dict:
             "settlement": {"name": "weighted_kills_flat_penalty_v1", "enemy_weights": {u["id"]: 1 for u in enemies},
                            "minimum_progress": 0.5, "hp_before": 60, "hp_cap": 100, "failure_loss": 20, "recovery": 3},
             "assumptions": [
-                "configured: anaxa_s2_explicit_queue_v2; role 140502; basic level 6, skill/ultimate level 10; no equipment, active traits, eidolons or technique; explicit developer effective panels (not catalog/player measurements).",
+                "configured: anaxa_s2_explicit_queue_v3; role 140502; basic level 6, skill/ultimate level 10; no equipment, active traits, eidolons or technique; explicit developer effective panels (not catalog/player measurements).",
                 "provisional: anaxa_nous_approx_v1; HSR_Nous f8935ddb407b297732fbd3c624d55897e3e648b9 MIT template 1405; S2 callbacks from Dimbreath dad9155eb00fdeda31fb8456507c53590d49071f. These references do not establish native accuracy.",
-                "configured: first_affordable_v1; ordered ultimate > skill > basic; primary lowest HP fraction then entry index; seeded uniform living-enemy bounces; ultimate inserts at existing legal action boundaries.",
-                "provisional: skill has one selected and four uniform bounce hits, 30 total energy; basic energy 30; ultimate cost 140/gain 5; no-disclosure natural TurnStart grants 30.",
+                "configured: first_affordable_v1; ordered ultimate > skill > basic; primary lowest HP fraction then entry index; ultimate inserts at existing legal action boundaries.",
+                "configured: each skill hits its primary then bounces four times, preferring selectable enemies not yet chosen in that cast. Source: https://wiki.biligame.com/sr/货币战争/那刻夏 (分形，驱逐虚知).",
+                "provisional: draw uniformly within the preferred pool, falling back to all selectable enemies when exhausted. Skill and basic each grant 30 energy, ultimate costs 140 and grants 5, no-disclosure natural TurnStart grants 30.",
                 "provisional: ultimate gives seven weaknesses/disclosure until target TurnStart. A basic or skill cast on an already disclosed primary queues one extra 140502_skill with normal energy gain, no SP cost, no extra turn and no recursive request.",
                 "provisional: extra skill retains the original primary, or draws uniformly from selectable enemies after refill if that target is invalid. Sources: https://wiki.biligame.com/sr/那刻夏 and https://www.taptap.cn/moment/666586577652157289 (3.2 guide); pending Currency Wars verification.",
                 "provisional: disclosed entry-target damage bonus 0.3 applies to the entire action, including bounces/pursuits; ultimate applies it before AoE. Each extra skill checks its own primary for this bonus.",

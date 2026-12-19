@@ -84,6 +84,19 @@ pub enum HpCost {
     },
 }
 
+/// 弹射每段选取中心的规则。重复次数按本轮已选中的单位实例统计。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum BounceSelection {
+    /// 首段命中动作主目标，后续段均匀随机。
+    BoundFirst,
+    /// 每段均匀随机，包括首段。
+    Random,
+    /// 首段命中动作主目标，后续优先在本轮未选过的可选敌人中均匀抽取。
+    PreferUnhit,
+}
+
 /// Select regular living opponents for a scoped effect sequence.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -227,9 +240,10 @@ pub enum Effect {
         repeat_factor: f64,
         effects: Vec<Effect>,
     },
-    /// 从首段起逐段均匀抽取可选敌人。段号和重复命中系数与 Bounce 共用。
-    RandomBounce {
-        hits: u8,
+    /// 进入时求值一次，段数须为 1 至 255 的整数。段号和重复命中系数与 Bounce 共用。
+    DynamicBounce {
+        hits: crate::expression::Expression,
+        selection: BounceSelection,
         repeat_factor: f64,
         effects: Vec<Effect>,
     },

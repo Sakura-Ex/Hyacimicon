@@ -70,24 +70,59 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    /// 复用可选名单的存储，按原顺序把未选过的实例移到前缀。没有新目标时名单原样保留。
+    fn prefer_unhit_target(
+        &mut self,
+        actor: usize,
+        action: &str,
+        counts: &[(usize, u8)],
+    ) -> Result<Option<usize>, String> {
+        let mut candidates = self.targets(actor, action, Target::AllEnemies)?;
+        let pool = candidates.as_mut_slice();
+        if pool.is_empty() {
+            return Ok(None);
+        }
+        let mut fresh = 0;
+        for at in 0..pool.len() {
+            let target = pool[at];
+            if !counts.iter().any(|&(i, _)| i == target) {
+                pool[fresh] = target;
+                fresh += 1;
+            }
+        }
+        let choices = if fresh == 0 { pool } else { &pool[..fresh] };
+        self.draw_target(actor, action, choices, rng::TargetDraw::UniformEnemy)
+            .map(Some)
+    }
+
     /// 固定首段检查动作绑定。随机段从当时的可选敌人中抽一次，整段共享落点。
     pub(super) fn bounce(
         &mut self,
         actor: usize,
         action: &str,
         hits: u8,
-        random_first: bool,
+        selection: BounceSelection,
         repeat_factor: f64,
         effects: &[Effect],
     ) -> Result<(), String> {
         if hits == 0 || !(0.0..=1.0).contains(&repeat_factor) {
             return Err("bounce requires positive hits and repeat_factor in [0, 1]".into());
         }
-        let mut counts: Vec<(usize, u8)> = Vec::new();
+        // 常见小队在栈上按实例记数。只有本轮选中第七个不同实例时才分配完整表。
+        let mut small = [(0, 0u8); 6];
+        let mut used = 0;
+        let mut large = Vec::new();
         for index in 1..=hits {
-            let selected = if index == 1 && !random_first {
+            let counts = if large.is_empty() {
+                &mut small[..used]
+            } else {
+                large.as_mut_slice()
+            };
+            let selected = if index == 1 && selection != BounceSelection::Random {
                 self.bound_target
                     .filter(|&i| self.is_primary_enemy(actor, i))
+            } else if selection == BounceSelection::PreferUnhit {
+                self.prefer_unhit_target(actor, action, counts)?
             } else {
                 self.targets(actor, action, Target::EnemyRandomUniform)?
                     .next()
@@ -99,7 +134,16 @@ impl<F: DamageFormula> State<'_, F> {
                 *n += 1;
                 *n - 1
             } else {
-                counts.push((victim, 1));
+                if used < small.len() {
+                    small[used] = (victim, 1);
+                    used += 1;
+                } else {
+                    if large.is_empty() {
+                        large.reserve(usize::from(hits).min(small.len() * 2));
+                        large.extend(small);
+                    }
+                    large.push((victim, 1));
+                }
                 0
             };
             frame.bounce = Some(state::BounceFrame {

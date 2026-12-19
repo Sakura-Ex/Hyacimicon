@@ -221,7 +221,7 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --lo
 
 ### 那刻夏 S2 样例
 
-[`anaxa-s2-full-battle.json`](../../../core/battle/examples/anaxa-s2-full-battle.json) 在种子 42 下返回 `victory / enemies_defeated`。场上容量为 2，最终清空 6 名敌人，执行 39 个动作，消耗 1250 AV，剩余 1150 AV。样例诊断 `settlement.hp_after` 为 63。普通与额外战技合计施放 11 次，使用同一个战技 ID。
+[`anaxa-s2-full-battle.json`](../../../core/battle/examples/anaxa-s2-full-battle.json) 在种子 42 下返回 `victory / enemies_defeated`。场上容量为 2，最终清空 6 名敌人，执行 36 个动作，消耗约 1083.33 AV，剩余约 1316.67 AV。样例诊断 `settlement.hp_after` 为 63。普通与额外战技合计施放 11 次，使用同一个战技 ID。
 
 ### 开拓银轨开场事件
 

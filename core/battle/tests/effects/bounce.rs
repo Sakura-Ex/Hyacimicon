@@ -1,3 +1,5 @@
+mod dynamic;
+
 use crate::common::*;
 use battle_core::{
     engine::simulate,
@@ -21,15 +23,19 @@ fn strike() -> Effect {
 }
 
 fn scene(hits: u8, effects: Vec<Effect>, enemies: Vec<Unit>) -> Scenario {
-    let mut hero = unit("hero", 100.);
-    hero.actions = vec![action(
-        "strike",
-        vec![Effect::Bounce {
+    single_effect(
+        Effect::Bounce {
             hits,
             repeat_factor: 0.5,
             effects,
-        }],
-    )];
+        },
+        enemies,
+    )
+}
+
+fn single_effect(effect: Effect, enemies: Vec<Unit>) -> Scenario {
+    let mut hero = unit("hero", 100.);
+    hero.actions = vec![action("strike", vec![effect])];
     let mut s = scenario(vec![hero], vec![enemies]);
     s.max_actions = 1;
     s
@@ -98,7 +104,7 @@ fn manual_first_target_then_one_recorded_draw_per_remaining_segment() {
         s.mechanics.toughness.insert(u.id.clone(), 40.);
         s.mechanics.max_toughness.insert(u.id.clone(), 40.);
     }
-    let r = &replay_bounces(&s, Some("right"), &["left", "right", "left", "right"]);
+    let r = &replay_bounces(&s, Some("right"), &["left", "right", "left", "right"]).unwrap();
     // right 承受第 1、3、5 段，left 承受第 2、4 段，未破韧伤害乘 0.9。
     close(state(r, "right").toughness, 31.);
     close(state(r, "left").toughness, 34.);
@@ -108,14 +114,18 @@ fn manual_first_target_then_one_recorded_draw_per_remaining_segment() {
 
 #[cfg(feature = "diagnostics")]
 /// 指定首目标时手动施放，省略时由传统召唤物在首个插入窗口后自动出手。
-fn replay_bounces(s: &Scenario, first: Option<&str>, draws: &[&str]) -> BattleResult {
+fn replay_bounces(
+    s: &Scenario,
+    first: Option<&str>,
+    draws: &[&str],
+) -> Result<BattleResult, String> {
     use battle_core::diagnostics::{
         replay::{replay, ReplayScript},
         ScenarioFile,
     };
     use serde_json::json;
 
-    let file = ScenarioFile::from_slice(&serde_json::to_vec(s).unwrap()).unwrap();
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(s).unwrap())?;
     let mut steps = vec![json!({"point":"insert","choice":{"kind":"skip"}})];
     if let Some(first) = first {
         steps.push(json!({"point":"normal_turn","choice":{"kind":"action","actor":"hero","action":"strike","target":first}}));
@@ -135,7 +145,7 @@ fn replay_bounces(s: &Scenario, first: Option<&str>, draws: &[&str]) -> BattleRe
         "random_outcomes": outcomes
     }))
     .unwrap();
-    replay(&file, 42, &script).unwrap().battle_result().clone()
+    Ok(replay(&file, 42, &script)?.battle_result().clone())
 }
 
 #[cfg(feature = "diagnostics")]
@@ -185,7 +195,7 @@ fn bound_and_context_spreads_use_their_own_centers_and_events_report_each_bounce
             track_target(BattleEvent::AttackSegmentEnd),
             track_target(BattleEvent::AfterAttack),
         ]);
-        let r = replay_bounces(&s, Some("b"), &["c"]);
+        let r = replay_bounces(&s, Some("b"), &["c"]).unwrap();
         // 固定中心两次邻位都是 a、c。逐段定位时，第二段邻位为 b、d。
         for (id, loss) in ["a", "b", "c", "d"].into_iter().zip(losses) {
             close(state(&r, id).accumulated_hp_loss, loss);
@@ -221,10 +231,21 @@ fn random_bounce_draws_every_segment_and_blast_uses_its_own_primary_and_distance
     };
     let mut attack = action(
         "strike",
-        vec![Effect::RandomBounce {
-            hits: 3,
+        vec![Effect::DynamicBounce {
+            hits: Expression::Variable {
+                key: "segments".into(),
+            },
+            selection: BounceSelection::Random,
             repeat_factor: 0.5,
-            effects: vec![spread(TargetArea::ContextBlast, hit)],
+            // 首段改写来源时，本轮仍按进入时读到的三段结算。
+            effects: vec![
+                Effect::SetDynamicValue {
+                    key: "segments".into(),
+                    value: Expression::Constant { value: 1. },
+                    target: Target::SelfUnit,
+                },
+                spread(TargetArea::ContextBlast, hit),
+            ],
         }],
     );
     attack.kind = ActionKind::FollowUp;
@@ -240,9 +261,13 @@ fn random_bounce_draws_every_segment_and_blast_uses_its_own_primary_and_distance
     });
     s.max_actions = 1;
     s.mechanics
+        .dynamic_values
+        .insert("hero".into(), [("segments".into(), 3.)].into());
+    s.mechanics
         .triggers
         .push(track_target(BattleEvent::AttackSegmentEnd));
-    let r = replay_bounces(&s, None, &["b", "c", "b"]);
+    let r = replay_bounces(&s, None, &["b", "c", "b"]).unwrap();
+    close(state(&r, "hero").dynamic_values["segments"], 1.);
     for (id, loss, energy) in [
         ("a", 7.5, 0.),
         ("b", 20., 4.),
@@ -266,7 +291,7 @@ fn lethal_center_still_splashes_and_the_next_segment_respects_the_gap() {
         ["a", "b", "c", "d"].map(|id| unit(id, 1.)).to_vec(),
     );
     s.waves[0][1].initial_hp = 9.;
-    let r = replay_bounces(&s, Some("b"), &["c"]);
+    let r = replay_bounces(&s, Some("b"), &["c"]).unwrap();
     // b 阵亡时 a、c 仍受到扩散伤害。c 再扩散时 b 留空，a 不能补位。
     for (id, hp) in [("a", 995.), ("b", 0.), ("c", 985.), ("d", 995.)] {
         close(state(&r, id).hp, hp);
@@ -283,8 +308,9 @@ fn random_first_reselects_when_the_ability_target_is_already_dead() {
         .insert(0, damage(10., Target::AbilityTarget));
     let fixed = simulate(&s, 42).unwrap();
     close(state(&fixed, "last").hp, 1000.);
-    s.allies[0].actions[0].effects[1] = Effect::RandomBounce {
-        hits: 2,
+    s.allies[0].actions[0].effects[1] = Effect::DynamicBounce {
+        hits: Expression::Constant { value: 2. },
+        selection: BounceSelection::Random,
         repeat_factor: 0.5,
         effects: vec![strike()],
     };
@@ -401,8 +427,9 @@ fn ally_after_summon_bounces_counts_and_retargets_the_same_distinct_hits() {
     s.max_actions = 1;
     let mut attack = action(
         "strike",
-        vec![Effect::RandomBounce {
-            hits: 3,
+        vec![Effect::DynamicBounce {
+            hits: Expression::Constant { value: 3. },
+            selection: BounceSelection::Random,
             repeat_factor: 1.,
             effects: vec![
                 damage(10., Target::ContextTarget),

@@ -662,8 +662,9 @@ fn rejects_ambiguous_ids_and_actions_without_an_explicit_bound_hit() {
         action("random", vec![damage(10.0, Target::EnemyRandomUniform)]),
         action(
             "random_bounce",
-            vec![Effect::RandomBounce {
-                hits: 3,
+            vec![Effect::DynamicBounce {
+                hits: Expression::Constant { value: 3. },
+                selection: BounceSelection::Random,
                 repeat_factor: 1.0,
                 effects: vec![damage(10.0, Target::ContextTarget)],
             }],
