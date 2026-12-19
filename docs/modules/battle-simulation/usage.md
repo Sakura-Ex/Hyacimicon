@@ -93,10 +93,16 @@ decision, use the step whose advance produces the birth.
 An empty array enables strict replay with no expected variable outcomes.
 Omitting the array uses seeded replay. In strict mode, guaranteed critical or
 noncritical hits and single eligible targets follow from the scene and consume
-no entries. Random element effects are explicitly rejected until supported.
+no entries.
 Errors give the opening or step and the failing draw or illegal target. A
 successful report echoes the consumed inputs. The engine still calculates all
 damage, resource and result values.
+
+对 `DamageElement::RandomAll`，每段在该段各目标的暴击判定前提供一次元素记录，同段目标共用这个元素。固定元素不消耗记录。元素字段取七种属性的英文名称字符串。以那刻夏的收尾附伤为例，有多名存活候选时先记录 `hit_retarget`，再记录元素，最后按需记录 `critical`。
+
+```json
+{"step":1,"actor":"anaxa","action":"140502_skill","result":{"kind":"damage_element","element":"quantum"}}
+```
 
 例如，复活罚时事件 `revival_av_penalty` 的 `amount: 25` 表示实际扣除 25 AV。生命减少量用 `hp_loss` 核对，名义伤害用 `damage` 核对。填入数值后，回放在对应事件缺少数值或数值不一致时报错，给出步骤、事件和预期与实际值。录像只显示舍入结果时，可以保留原读数并另按游戏显示精度对照报告。
 

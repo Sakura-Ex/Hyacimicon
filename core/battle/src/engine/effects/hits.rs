@@ -38,19 +38,9 @@ impl<F: DamageFormula> State<'_, F> {
         attack_type: AttackType,
         run: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
-        #[cfg(not(feature = "diagnostics"))]
-        let _ = (actor, action);
         let element = match element {
             DamageElement::Fixed { element } => element,
-            DamageElement::RandomAll => {
-                #[cfg(feature = "diagnostics")]
-                if self.recorded_random.is_some() {
-                    return Err(format!(
-                        "recorded replay does not yet support random elements in {action:?}"
-                    ));
-                }
-                Element::ALL[(uniform(&mut self.elements) * 7.0) as usize]
-            }
+            DamageElement::RandomAll => self.draw_damage_element(actor, action)?,
         };
         trace!(
             self,

@@ -223,6 +223,8 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --lo
 
 [`anaxa-s2-full-battle.json`](../../../core/battle/examples/anaxa-s2-full-battle.json) 在种子 42 下返回 `victory / enemies_defeated`。场上容量为 2，最终清空 6 名敌人，执行 36 个动作，消耗约 1083.33 AV，剩余约 1316.67 AV。样例诊断 `settlement.hp_after` 为 63。普通与额外战技合计施放 11 次，使用同一个战技 ID。
 
+[元素回放用例](../../../core/battle/tests/diagnostics/recorded_random/elements.rs)另行预置那刻夏的计数与层数，限制为一次战技，按实际执行顺序提供 11 条随机结果。首段主目标已指定，第二段仅有一个未选目标，前两段均无选人记录。后续三段各记录一次抽取，五段各记录一次暴击。附伤依次记录命中名单改选、量子属性、暴击。预期五段风伤后对第二名敌人追加 309.582 点量子伤害。调换最后三条记录的顺序会在首个不匹配处报错。该用例使用人工输入。
+
 ### 开拓银轨开场事件
 
 4.7 赛季 2 配置为中立战斗事件 `62603`，伤害计入我方，初始列车在首波向全体敌人登记插入。基础列车为五段 15% 和末段 25%，模板的命中类别为 `Insert`。 [首波配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/GridFight_Origin_100502_StageAbility.json#L193-L274) · [六段效果与结束事件](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/BattleEvent/GridFight/4.7/OriginAbility/BattleEvent_GridFight_Origin_100502_01_Ability.json#L1131-L1245)

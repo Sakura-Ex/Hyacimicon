@@ -1,4 +1,5 @@
 //! Replay recorded choices against independently calculated fixture results.
+mod elements;
 
 use crate::common;
 
@@ -7,7 +8,6 @@ use battle_core::{
         replay::{replay, ReplayScript},
         ScenarioFile,
     },
-    elements::DamageElement,
     expression::Expression,
     model::*,
 };
@@ -788,7 +788,7 @@ fn a_foreign_finish_preserves_the_active_attackers_recipient_snapshot() {
 }
 
 #[test]
-fn deterministic_branches_are_inferred_and_unsupported_randomness_is_visible() {
+fn deterministic_branches_are_inferred_and_null_recordings_are_rejected() {
     let mut battle = input(vec![strike(100.0, Target::EnemyRandomUniform, true)]);
     battle.waves[0].truncate(1);
     for (rate, expected) in [(0.0, 100.0), (1.0, 200.0)] {
@@ -803,20 +803,6 @@ fn deterministic_branches_are_inferred_and_unsupported_randomness_is_visible() {
         .unwrap_err()
         .contains("unused random outcome 0"));
     }
-    battle.allies[0].actions[0].effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: Expression::Constant { value: 1.0 },
-        flat: Expression::Constant { value: 0.0 },
-        element: DamageElement::RandomAll,
-        attack_type: AttackType::Direct,
-        can_crit: false,
-        target: Target::EnemyLowestHp,
-    }];
-    assert!(run(&battle, normal_script(None, vec![]), 42)
-        .unwrap_err()
-        .contains(
-            "script step 1, decision 1: recorded replay does not yet support random elements"
-        ));
     assert!(run(
         &battle,
         json!({"schema_version":1,"steps":[],"random_outcomes":null}),

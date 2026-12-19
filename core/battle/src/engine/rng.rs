@@ -4,7 +4,7 @@ pub(super) mod recorded_rng;
 
 #[cfg(feature = "diagnostics")]
 use super::state::CombatUnit;
-use super::{finite, Attribute, DamageFormula, State};
+use super::{finite, Attribute, DamageFormula, Element, State};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 use sha2::{Digest, Sha256};
@@ -47,7 +47,7 @@ pub(super) fn stream(seed: u64, domain: &[u8]) -> ChaCha8Rng {
     ChaCha8Rng::from_seed(hash.finalize().into())
 }
 /// 消耗随机流生成零到一之间、包含零的均匀值。
-pub(super) fn uniform(rng: &mut ChaCha8Rng) -> f64 {
+fn uniform(rng: &mut ChaCha8Rng) -> f64 {
     ((rng.next_u64() >> 11) as f64) * (1.0 / 9_007_199_254_740_992.0)
 }
 
@@ -132,6 +132,24 @@ impl HitRng<'_> {
     }
 }
 impl<F: DamageFormula> State<'_, F> {
+    /// 每次随机元素伤害段抽取一次，段内所有受击者共享该元素。
+    pub(super) fn draw_damage_element(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+    ) -> Result<Element, String> {
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = self.recorded_random.as_mut() {
+            let actor = recorded_unit_id(&self.units, _actor, "actor")?;
+            let result = recorded.take("damage_element", actor, _action, None)?;
+            let recorded_rng::RecordedResult::DamageElement { element } = result else {
+                return Err("expected recorded damage element".into());
+            };
+            return Ok(element);
+        }
+        Ok(Element::ALL[(uniform(&mut self.elements) * Element::ALL.len() as f64) as usize])
+    }
+
     /// 概率为零或一时保留随机流位置。
     pub(super) fn roll_effect(
         &mut self,

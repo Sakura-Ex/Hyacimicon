@@ -41,7 +41,7 @@ use operations::CastMode;
 pub(crate) use recorded_rng::RecordedDraw;
 #[cfg(feature = "diagnostics")]
 use rng::recorded_rng;
-use rng::{stream, uniform};
+use rng::stream;
 use state::{Pending, PendingDeathRattle, Reaction, State};
 use timeline::axis::{self, Axis, AxisKind, SummonAxis, SummonId, UnitId, COUNTDOWN};
 #[cfg(feature = "diagnostics")]

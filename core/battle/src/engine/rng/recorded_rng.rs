@@ -1,5 +1,6 @@
 //! Strict replay of observed random branches without overriding combat values.
-use serde::{Deserialize, Serialize};
+use crate::elements::Element;
+use serde::{de::IntoDeserializer, Deserialize, Serialize};
 use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -16,21 +17,56 @@ pub(crate) struct RecordedDraw {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::engine) enum RecordedResult {
-    Critical { target: String, critical: bool },
-    EffectChance { target: String, success: bool },
-    LuckyHit { target: String, lucky: bool },
-    UniformEnemy { target: String },
-    Formation { target: String },
-    TauntEnemy { target: String },
-    HitRetarget { target: String },
-    ReporterMark { target: String },
-    ReporterDeathTarget { target: String },
-    EnemySpawnDelay { option: usize },
+    DamageElement {
+        #[serde(deserialize_with = "deserialize_element_name")]
+        element: Element,
+    },
+    Critical {
+        target: String,
+        critical: bool,
+    },
+    EffectChance {
+        target: String,
+        success: bool,
+    },
+    LuckyHit {
+        target: String,
+        lucky: bool,
+    },
+    UniformEnemy {
+        target: String,
+    },
+    Formation {
+        target: String,
+    },
+    TauntEnemy {
+        target: String,
+    },
+    HitRetarget {
+        target: String,
+    },
+    ReporterMark {
+        target: String,
+    },
+    ReporterDeathTarget {
+        target: String,
+    },
+    EnemySpawnDelay {
+        option: usize,
+    },
+}
+
+// 回放只接受字符串，避免把 {"fire": null} 这样的枚举对象当作元素名。
+fn deserialize_element_name<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Element, D::Error> {
+    Element::deserialize(String::deserialize(input)?.into_deserializer())
 }
 
 impl RecordedResult {
     fn kind(&self) -> &'static str {
         match self {
+            Self::DamageElement { .. } => "damage_element",
             Self::Critical { .. } => "critical",
             Self::EffectChance { .. } => "effect_chance",
             Self::LuckyHit { .. } => "lucky_hit",
@@ -55,7 +91,7 @@ impl RecordedResult {
             | Self::HitRetarget { target }
             | Self::ReporterMark { target }
             | Self::ReporterDeathTarget { target } => Some(target),
-            Self::EnemySpawnDelay { .. } => None,
+            Self::DamageElement { .. } | Self::EnemySpawnDelay { .. } => None,
         }
     }
 }
