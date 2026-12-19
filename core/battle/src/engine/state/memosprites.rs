@@ -291,6 +291,44 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
             None
         );
+        let event = BattleEvent::MemospriteEnter;
+        if self.by_event[event as usize].active(self.hooks.len()) {
+            self.dispatch_memosprite(event, actor, owner)?;
+        }
+        Ok(())
+    }
+
+    fn dispatch_memosprite(
+        &mut self,
+        event: BattleEvent,
+        actor: usize,
+        owner: usize,
+    ) -> Result<(), String> {
+        self.dispatch_event(
+            event,
+            Some(actor.into()),
+            None,
+            None,
+            EventContext {
+                source: Some(owner.into()),
+                target: Some(actor),
+                change: EventResult::None,
+            },
+        )
+    }
+
+    fn retire_memosprite(&mut self, actor: usize, owner_id: &str) -> Result<(), String> {
+        self.remove_memosprite(actor)?;
+        let event = BattleEvent::MemospriteExit;
+        if self.by_event[event as usize].active(self.hooks.len()) {
+            let owner = self
+                .input
+                .allies
+                .iter()
+                .position(|unit| unit.id == owner_id)
+                .expect("忆灵模板已验证主人是唯一的初始友方");
+            self.dispatch_memosprite(event, actor, owner)?;
+        }
         Ok(())
     }
 
@@ -313,7 +351,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err(format!("invalid dismissal for memosprite {id}"));
         }
         if let Some(i) = active.filter(|&i| self.units[i].alive()) {
-            self.retire_memosprite(i)?;
+            self.retire_memosprite(i, &sprite.owner)?;
         }
         Ok(())
     }
@@ -324,7 +362,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for sprite in &self.input.mechanics.memosprites {
             if sprite.unit.id == id {
                 if self.units[actor].position.is_some() {
-                    self.retire_memosprite(actor)?;
+                    self.retire_memosprite(actor, &sprite.owner)?;
                 }
                 return Ok(());
             }
@@ -336,7 +374,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .sprite_on_field(&sprite.unit.id)
                     .filter(|&i| self.units[i].alive())
                 {
-                    self.retire_memosprite(i)?;
+                    self.retire_memosprite(i, &sprite.owner)?;
                 }
             }
         }

@@ -64,6 +64,73 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
+    /// 按模板核对关系和动作，再将请求绑定到当前在场的执行者实例。
+    pub(super) fn request_linked_follow_up(
+        &mut self,
+        actor: usize,
+        memosprite: &str,
+        action: &str,
+    ) -> Result<(), String> {
+        let sprite = self
+            .input
+            .mechanics
+            .memosprites
+            .iter()
+            .find(|s| s.unit.id == memosprite)
+            .ok_or_else(|| format!("unknown memosprite {memosprite:?} for linked follow-up"))?;
+        let requester = &self.units[actor];
+        let partner = if actor < self.input.allies.len() && requester.spec.id == sprite.owner {
+            &sprite.unit
+        } else if requester.ally && requester.spec.id == memosprite {
+            self.input
+                .allies
+                .iter()
+                .find(|ally| ally.id == sprite.owner)
+                .ok_or_else(|| format!("missing owner for memosprite {memosprite:?}"))?
+        } else {
+            return Err(format!(
+                "invalid linked follow-up requester {:?} for memosprite {memosprite:?}",
+                requester.spec.id
+            ));
+        };
+        if self.current_summon.is_some() {
+            return Err("traditional summons cannot request linked follow-ups".into());
+        }
+        let mut matches = partner
+            .actions
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.id == action);
+        let (index, skill) = matches
+            .next()
+            .ok_or_else(|| format!("unknown linked follow-up {:?}/{action:?}", partner.id))?;
+        if action.is_empty() || matches.next().is_some() || skill.kind != ActionKind::FollowUp {
+            return Err(format!(
+                "expected a unique linked follow-up {:?}/{action:?}",
+                partner.id
+            ));
+        }
+        if !requester.alive() || requester.position.is_none() {
+            return Ok(());
+        }
+        let Some(&executor) = self
+            .field
+            .side(true)
+            .iter()
+            .find(|&&i| self.units[i].spec.id == partner.id && self.units[i].alive())
+        else {
+            return Ok(());
+        };
+        self.enqueue(Pending {
+            actor: executor,
+            summon: None,
+            kind: RequestKind::FollowUp,
+            action: Some(index),
+            primary_target: None,
+            is_counter: false,
+        })
+    }
+
     /// Resolve a unique resource-free follow-up.
     pub(super) fn death_rattle_action_index(
         actions: &[Action],

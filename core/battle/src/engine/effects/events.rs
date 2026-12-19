@@ -200,6 +200,10 @@ impl<F: DamageFormula> State<'_, F> {
             .map(|i| self.axes[i].id)
             .or_else(|| subject.map(|i| self.units[i].spec.id));
         let recipient_event = event.is_recipient_reaction();
+        let sprite_event = matches!(
+            event,
+            BattleEvent::MemospriteEnter | BattleEvent::MemospriteExit
+        );
         let global = event.is_global();
         if entry.ticks_modifiers {
             // Settle all expiry before callbacks. Future-wave units are absent here.
@@ -290,7 +294,9 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 continue;
             }
+            // 入退场回调可能收回并重召同名忆灵。即使未指定主体，忆灵自己的监听也绑定到事件实例。
             let owners: Targets = if recipient_event
+                || (sprite_event && subject_id == Some(&t.spec.owner))
                 || (t.summon.is_none() && t.spec.subject.as_ref() == Some(&t.spec.owner))
             {
                 // A duplicate ID in another slot or wave cannot take this callback.
@@ -327,6 +333,7 @@ impl<F: DamageFormula> State<'_, F> {
                         event,
                         BattleEvent::Death
                             | BattleEvent::DeathRattle
+                            | BattleEvent::MemospriteExit
                             | BattleEvent::HpLost
                             | BattleEvent::BeforeIncapacitation
                     ) && subject == Some(owner))

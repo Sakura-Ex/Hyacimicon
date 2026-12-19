@@ -240,7 +240,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         index
     }
 
-    pub(super) fn retire_memosprite(&mut self, actor: usize) -> Result<(), String> {
+    pub(super) fn remove_memosprite(&mut self, actor: usize) -> Result<(), String> {
         // 退场实例仍会出现在观测和终局结果中，固定此刻来自主人的减伤。
         let stat = Attribute::DamageReduction;
         if let Some(InheritedValue::Dynamic { owner, ratio }) =

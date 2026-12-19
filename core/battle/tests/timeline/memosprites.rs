@@ -1,6 +1,7 @@
 mod currency_wars;
 mod elements;
 mod inheritance;
+mod links;
 mod retirement;
 
 use crate::common::*;

@@ -447,6 +447,22 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 - 致命伤先结算保命和即时复活。忆灵死亡后退场。主人死亡时按 `dismiss_on_owner_death` 决定是否收回，战败判定沿用初始队员名单。
 - 再次召唤按模板新建实例。历史记录可含多个相同 ID，按入场下标区分。见[回归用例](../../../core/battle/tests/timeline/memosprites.rs)。
 
+#### 忆灵与主人的事件联动
+
+`MemospriteEnter` 在新实例完成站位、面板与行动轴登记后触发。`MemospriteExit` 在收回或确认死亡并清理站位、行动轴和排队动作后触发。重复召唤在场实例和即时复活均保留原实例，跳过这两个事件。
+
+两个事件都以忆灵为 `subject`，以主人为 `EventSource`，以该次忆灵实例为 `EventTarget`，动作 ID 留空。退场忆灵可以响应自己的退场事件，给存活的主人回能。即使先执行的监听器已重召同名忆灵，旧事件的目标仍指向已退场的实例，选取存活目标时跳过它。
+
+在主人或对应忆灵的动作、监听器中配置以下效果，可让另一方执行名为 `assist` 的追加攻击。
+
+```json
+{ "type": "request_linked_follow_up", "memosprite": "sprite", "action": "assist" }
+```
+
+`memosprite` 始终填忆灵 ID。`action` 必须在执行者的动作列表中唯一且类型为 `FollowUp`。请求时双方须存活且在场。队列绑定执行者的运行时下标，执行者退场后重召的实例无法接手旧请求。出队时沿用追加攻击的行动权限、资源检查和自动选人规则。命中和击杀归实际出手者，装备监听器可按该单位的 ID 过滤。
+
+以上为模拟器约定，[合成用例](../../../core/battle/tests/timeline/memosprites/links.rs)覆盖双向追击和事件归属。4.7 各角色的触发条件、目标选择和次数限制待实测核对。
+
 普攻增幅暂按普攻本体的直接命中处理。开场事件和星槎独立结算，星槎按成员最终伤害累计，派生真实伤害跳过专属乘区。
 
 ### 3.2 护盾吸收与生命扣减

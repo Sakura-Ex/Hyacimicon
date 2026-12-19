@@ -790,6 +790,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })?;
                 }
             }
+            Effect::RequestLinkedFollowUp {
+                ref memosprite,
+                action: ref requested_action,
+            } => self.request_linked_follow_up(actor, memosprite, requested_action)?,
             Effect::RequestCounter {
                 action: ref requested_action,
             } => {

@@ -405,6 +405,8 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 主人请求指定忆灵追击，或该忆灵请求主人追击。执行者在出队时选择主目标。
+    RequestLinkedFollowUp { memosprite: String, action: String },
     /// During AfterBeingAttacked, queue a follow-up targeting the actual attacker.
     RequestCounter {
         /// ID of the recipient's follow-up action with a bound primary hit.

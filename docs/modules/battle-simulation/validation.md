@@ -99,7 +99,7 @@ flowchart TD
 | `tests/effects/event_context/shields.rs` | 同编号跨来源计时、单层上限和覆盖策略、破盾顺序、开场盾、到期与破盾事件。 |
 | `tests/effects/event_context/health.rs` | 按目标当前生命和上限耗血、保底与归零、护盾和减伤、按实付量治疗、满血与部分溢出、嵌套事件、与受击共享限次、非法负值。 |
 | `tests/effects/event_context.rs` | 暴击与幸运一击、过量伤害与盾、群攻嵌套命中、复活与击杀归属、多段受击、动作和自然回合限次、缺失伤害上下文。另测低血量阈值、归零回满、队友保命、复活罚时、嵌套扣血、全额吸收和开场扣血。 |
-| `tests/timeline/memosprites.rs` 和 [继承用例](../../../core/battle/tests/timeline/memosprites/) | 用合成数值核对各忆灵的比例、快照与动态读数。覆盖入退场、换波、重召、生命截断、行动进度、常规属性、七元素和货币战争专属倍率。 |
+| `tests/timeline/memosprites.rs` 和 [忆灵用例](../../../core/battle/tests/timeline/memosprites/) | 用合成数值核对各忆灵的比例、快照与动态读数。覆盖入退场、换波、重召、生命截断、行动进度、常规属性、七元素和货币战争专属倍率。另测入退场事件归属、同名实例隔离、双向追击与非法请求。 |
 | `tests/effects/attributes.rs` | 同源击破特攻分别计入增伤和治疗、基本区与额外区、跨单位实时与快照、叠层、移除、到期和循环依赖。 |
 | `tests/effects/property_modifiers.rs` | 覆盖状态（Modifier）生命周期：叠层上限、按来源独立叠加、回合到期扣减、即时监听修改后续同 Action 命中数值。 |
 | `tests/diagnostics/batch.rs` | 核对种子派生参考值、逐场复现、已完成场次的胜负统计、取消与 95% Wilson 区间。 |

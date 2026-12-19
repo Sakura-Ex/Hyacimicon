@@ -61,6 +61,10 @@ pub enum BattleEvent {
     Kill,
     /// The actual recipient of lethal damage died after resolving revival.
     DeathRattle,
+    /// 忆灵完成入场登记。主体和目标为本次实例，来源为主人。
+    MemospriteEnter,
+    /// 忆灵释放站位和行动轴后分派。主体和目标仍为退场实例，来源为主人。
+    MemospriteExit,
     /// 首轮或后续轮次装载完额度后分派。
     CycleStart,
     /// 当前倒计时轮次收尾时分派的全局事件。
