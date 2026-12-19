@@ -578,6 +578,10 @@ pub enum Condition {
         /// Element that must be present when the condition executes.
         element: crate::elements::Element,
     },
+    /// 读取自身、主目标、当前目标或事件双方的实时弱点击破状态。
+    ToughnessBroken {
+        target: Target,
+    },
     /// Check one modifier ID on self, the primary or scoped target, or any enemy.
     HasModifier {
         /// 所属对象的稳定标识。

@@ -238,6 +238,8 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --lo
 
 运行 `cargo test --locked -p battle-core --features diagnostics elemental_break`。[合成场景](../../../core/battle/tests/combat/elemental_break.rs)取等级倍率 100、韧性上限 20、单位 10，首次击破基数为 100。角色在 50 AV 行动，敌人原定在 100 AV 行动。冻结使敌人在 125 AV 解冻，下一次行动在 175 AV。虚数击破特攻 100% 时，剩余距离由 5000 增至 13500，速度由 100 降至 90。
 
+运行 `cargo test --locked -p battle-core --features diagnostics toughness_condition` 核对[实时击破条件](../../../core/battle/tests/combat/toughness_condition.rs)。合成样例手选第二名敌人，前六段交替使用两种招式，最后补一击。各段先结算直伤，随后削韧。前两段各削韧 10，第二段后击破。余下五段读到已击破。攻击收尾统计 1 次攻击、7 段、7 次命中、1 名目标，风击破另结 150。人工倍率用于区分分支，时序待实机核对。
+
 其余用例检查群体逐目标削韧、实时植入与移除、无视弱点保留抗性、动作和状态效率加算、普通与精英的附带伤害、第二次伤害读取已恢复的韧性、纠缠叠层、控制免疫和驱散。旧虚数接口继续运行下节回归。
 
 ### 超击破

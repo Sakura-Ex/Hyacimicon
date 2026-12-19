@@ -67,6 +67,20 @@ impl<F: DamageFormula> State<'_, F> {
                     .ok_or("context target weakness used outside a target scope")?;
                 self.target_has_weakness(Some(target), *element, "context")?
             }
+            Condition::ToughnessBroken { target } => {
+                let index = match target {
+                    Target::SelfUnit => Some(actor),
+                    Target::AbilityTarget => self.bound_target,
+                    Target::ContextTarget => Some(
+                        self.context_target
+                            .ok_or("context target toughness check used outside a target scope")?,
+                    ),
+                    Target::EventSource => self.event.source.and_then(Source::unit),
+                    Target::EventTarget => self.event.target,
+                    _ => return Err(format!("unsupported toughness_broken target {target:?}")),
+                };
+                index.is_some_and(|i| self.units[i].alive() && self.units[i].toughness_broken)
+            }
             Condition::HasModifier { id, target } => {
                 let context = if *target == Target::ContextTarget {
                     Some(

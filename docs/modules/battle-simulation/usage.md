@@ -210,6 +210,8 @@ assembled positive speed.
 
 `element` 可取 `physical`、`fire`、`ice`、`thunder`、`wind`、`quantum`、`imaginary`。动作的 `efficiency` 和 `ignore_weakness` 默认均为 0。后者范围为 0 到 1，填 1 时全额削韧，可省略弱点资料。来源的动态效率加成使用 `Property::BreakEfficiency`。目标有元素面板时提供相应抗性。配合直接伤害时，两项效果使用同一 `ability_target` 或 `context_target`。
 
+在 `conditional` 的 `condition` 中填 `{"type":"toughness_broken","target":"ability_target"}`，可根据主目标当前是否已击破选择倍率或削韧量。逐目标循环用 `context_target`。也可以检查 `self_unit`、`event_source`、`event_target`。缺少主目标、事件对象或对应单位已退场时条件为假。离开当前目标作用域使用 `context_target`、传入群体或需要重新选人的选择器会报错。手选主目标的动作仍需有可绑定的效果，例如循环后的单体尾击。
+
 [结算规则](design.md#七属性击破与削韧)和[回归测试](validation.md#七属性击破与削韧)涵盖首次击破和附带状态。已算好削韧量的旧场景可以继续使用 `toughness` 或下节的 `imaginary_toughness`，两者保留原有行为。
 
 #### 超击破

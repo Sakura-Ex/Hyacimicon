@@ -7,6 +7,7 @@ mod math;
 #[cfg(feature = "diagnostics")]
 mod reference_math;
 mod super_break;
+mod toughness_condition;
 mod toughness_recovery;
 #[cfg(feature = "diagnostics")]
 mod weakness_attachments;
