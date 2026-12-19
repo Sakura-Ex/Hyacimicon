@@ -60,6 +60,10 @@ impl DecisionBuffers {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    pub(super) fn action_caster(&self) -> Option<usize> {
+        self.current_action.map(|a| a.actor)
+    }
+
     /// 从当前资源中扣除该动作费用，调用前已确认可支付。
     pub(super) fn pay(&mut self, actor: usize, action: &Action, mode: CastMode) {
         let side = self.side(actor);
@@ -176,7 +180,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.attack.depth == 0
                 && self.units[i].ally != self.units[actor].ally
                 && self.current_action.as_mut().is_some_and(|active| {
-                    self.attack.owner == Some(active.actor) && active.accepts_primary()
+                    (self.attack.owner == Some(active.actor) || self.attack.linked)
+                        && active.accepts_primary()
                 })
         });
         self.enqueue(Pending {
@@ -269,20 +274,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(index)
     }
 
-    /// 按模板核对关系和动作，再将请求绑定到当前在场的执行者实例。
-    pub(super) fn request_linked_follow_up(
-        &mut self,
+    /// 由模板核对主人与忆灵的双向关系。两种联动都以实际出手者的在场实例结算。
+    fn linked_partner(
+        &self,
         actor: usize,
         memosprite: &str,
-        action: &str,
-    ) -> Result<(), String> {
+        operation: &str,
+    ) -> Result<&'a Unit, String> {
         let sprite = self
             .input
             .mechanics
             .memosprites
             .iter()
             .find(|s| s.unit.id == memosprite)
-            .ok_or_else(|| format!("unknown memosprite {memosprite:?} for linked follow-up"))?;
+            .ok_or_else(|| format!("unknown memosprite {memosprite:?} for {operation}"))?;
         let requester = &self.units[actor];
         let partner = if actor < self.input.allies.len() && requester.spec.id == sprite.owner {
             &sprite.unit
@@ -294,10 +299,61 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .ok_or_else(|| format!("missing owner for memosprite {memosprite:?}"))?
         } else {
             return Err(format!(
-                "invalid linked follow-up requester {:?} for memosprite {memosprite:?}",
+                "invalid {operation} requester {:?} for memosprite {memosprite:?}",
                 requester.spec.id
             ));
         };
+        Ok(partner)
+    }
+
+    fn active_partner(&self, actor: usize, partner: &Unit) -> Option<usize> {
+        let requester = &self.units[actor];
+        if !requester.alive() || requester.position.is_none() {
+            return None;
+        }
+        self.field
+            .side(true)
+            .iter()
+            .copied()
+            .find(|&i| self.units[i].spec.id == partner.id && self.units[i].alive())
+    }
+
+    /// 只允许施放者自己的效果树调用。监听器与嵌套搭档不能借用外层施放者。
+    pub(super) fn linked_attacker(
+        &self,
+        actor: usize,
+        memosprite: &str,
+        effects: &[Effect],
+    ) -> Result<Option<usize>, String> {
+        if self.event_depth != 0
+            || self.current_summon.is_some()
+            || self.action_caster() != Some(actor)
+        {
+            return Err("linked_attack_instance requires the caster's own action".into());
+        }
+        let partner = self.linked_partner(actor, memosprite, "linked attack")?;
+        let Some(executor) = self.active_partner(actor, partner) else {
+            return Ok(None);
+        };
+        if !self.can_act(executor)
+            || (!self
+                .bound_target
+                .is_some_and(|i| self.selectable(executor, i))
+                && targets::has_bound_enemy_hit(effects, 0))
+        {
+            return Ok(None);
+        }
+        Ok(Some(executor))
+    }
+
+    /// 按模板核对关系和动作，再将请求绑定到当前在场的执行者实例。
+    pub(super) fn request_linked_follow_up(
+        &mut self,
+        actor: usize,
+        memosprite: &str,
+        action: &str,
+    ) -> Result<(), String> {
+        let partner = self.linked_partner(actor, memosprite, "linked follow-up")?;
         if self.current_summon.is_some() {
             return Err("traditional summons cannot request linked follow-ups".into());
         }
@@ -315,15 +371,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 partner.id
             ));
         }
-        if !requester.alive() || requester.position.is_none() {
-            return Ok(());
-        }
-        let Some(&executor) = self
-            .field
-            .side(true)
-            .iter()
-            .find(|&&i| self.units[i].spec.id == partner.id && self.units[i].alive())
-        else {
+        let Some(executor) = self.active_partner(actor, partner) else {
             return Ok(());
         };
         self.enqueue(Pending {

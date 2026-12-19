@@ -128,6 +128,9 @@ impl<F: DamageFormula> State<'_, F> {
     fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
         match target {
             Target::SelfUnit => Ok(owner),
+            Target::ActionCaster => self
+                .action_caster()
+                .ok_or_else(|| "missing action caster".into()),
             Target::AbilityTarget => self
                 .bound_target
                 .ok_or_else(|| "missing ability target".into()),

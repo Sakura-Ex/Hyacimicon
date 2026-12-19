@@ -122,7 +122,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
         let mut recipients = self.state_targets(actor, action, target)?;
         let recipients = recipients.as_mut_slice();
+        let linked = self.is_linked_actor(actor);
         for (index, &recipient) in recipients.iter().enumerate() {
+            if linked && !self.can_act(actor) {
+                break;
+            }
             if let Some(&rule) = rule {
                 if !self.can_apply_modifier(actor, action, id, recipient, summon, rule)? {
                     continue;

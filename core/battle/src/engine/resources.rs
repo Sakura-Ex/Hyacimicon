@@ -65,12 +65,9 @@ impl<F: DamageFormula> State<'_, F> {
         amount: f64,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
-        for i in self.targets(actor, action, target)? {
-            if self.units[i].alive() {
-                self.change_energy(actor, i, action, amount, origin)?;
-            }
-        }
-        Ok(())
+        self.for_each_effect_target(actor, action, target, |state, i| {
+            state.change_energy(actor, i, action, amount, origin)
+        })
     }
 
     pub(super) fn change_energy(

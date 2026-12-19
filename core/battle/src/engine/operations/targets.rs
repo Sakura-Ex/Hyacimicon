@@ -125,6 +125,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .and_then(Source::unit)
                 .filter(|&i| self.units[i].alive()),
             Target::EventTarget => self.event.target.filter(|&i| self.units[i].alive()),
+            Target::ActionCaster => self.action_caster().filter(|&i| self.units[i].alive()),
             Target::ContextTarget => {
                 let index = self
                     .context_target
@@ -244,6 +245,7 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
             Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }
+            | Effect::LinkedAttackInstance { effects, .. }
             | Effect::WithAttackScope { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => {
                 has_bound_enemy_hit(effects, depth + 1)

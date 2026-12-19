@@ -104,7 +104,11 @@ impl<F: DamageFormula> State<'_, F> {
         let mut large = Vec::new();
         // 绑定起手时冻结原主目标与格号，换人后仍供直接表达式计算距离。
         let mut frame = self.target_scope(self.bound_target, 1);
+        let linked = self.is_linked_actor(actor);
         for index in 1..=hits {
+            if linked && !self.can_act(actor) {
+                break;
+            }
             let counts = if large.is_empty() {
                 &mut small[..used]
             } else {
@@ -149,7 +153,10 @@ impl<F: DamageFormula> State<'_, F> {
                 previous_hits,
                 repeat_factor: repeat_factor.powi(i32::from(previous_hits)),
             });
-            let segment = self.begin_segment(actor, action)?;
+            if index == 1 && !self.ensure_attack(actor, action)? {
+                break;
+            }
+            let segment = self.begin_segment();
             self.with_target_scope(victim, frame, |state| {
                 state.apply_effects(actor, action, effects)
             })?;
@@ -166,11 +173,12 @@ impl<F: DamageFormula> State<'_, F> {
         hit_index: usize,
         run: impl Fn(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
-        for (index, victim) in self.targets(actor, action, target)?.enumerate() {
-            if self.units[victim].alive() {
-                self.with_hit_context(target, victim, index + 1, hit_index, &run)?;
+        let victims = self.targets(actor, action, target)?;
+        self.for_each_active(actor, victims.enumerate(), |state, (index, victim)| {
+            if state.units[victim].alive() {
+                state.with_hit_context(target, victim, index + 1, hit_index, &run)?;
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }

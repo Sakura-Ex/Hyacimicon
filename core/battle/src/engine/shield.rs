@@ -140,16 +140,13 @@ impl<F: DamageFormula> State<'_, F> {
         if layer.amount == 0.0 || cap == 0.0 {
             return Ok(());
         }
-        for recipient in self.targets(actor, action, target)? {
-            if !self.units[recipient].alive() {
-                continue;
+        self.for_each_effect_target(actor, action, target, |state, recipient| {
+            if state.convert_support(recipient, action, layer.amount)? {
+                return Ok(());
             }
-            if self.convert_support(recipient, action, layer.amount)? {
-                continue;
-            }
-            let actual = self.units[recipient].shields.grant(layer, cap, mode)?;
+            let actual = state.units[recipient].shields.grant(layer, cap, mode)?;
             trace!(
-                self,
+                state,
                 "shield",
                 actor,
                 Some(recipient),
@@ -158,7 +155,7 @@ impl<F: DamageFormula> State<'_, F> {
                 None
             );
             if actual > 0.0 {
-                self.shield_event(
+                state.shield_event(
                     BattleEvent::ShieldGained,
                     recipient,
                     Layer {
@@ -168,8 +165,8 @@ impl<F: DamageFormula> State<'_, F> {
                     Some(action),
                 )?;
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn tick_shields(&mut self, actor: usize) -> Result<(), String> {

@@ -70,6 +70,7 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::ToughnessBroken { target } => {
                 let index = match target {
                     Target::SelfUnit => Some(actor),
+                    Target::ActionCaster => self.action_caster(),
                     Target::AbilityTarget => self.bound_target,
                     Target::ContextTarget => Some(
                         self.context_target
@@ -94,6 +95,7 @@ impl<F: DamageFormula> State<'_, F> {
                     let u = &self.units[i];
                     let selected = match target {
                         Target::SelfUnit => i == actor,
+                        Target::ActionCaster => Some(i) == self.action_caster(),
                         Target::EventSource => Some(i) == self.event.source.and_then(Source::unit),
                         Target::EventTarget => Some(i) == self.event.target,
                         Target::AbilityTarget => Some(i) == self.bound_target,

@@ -154,7 +154,11 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some((element, p)) = profile {
             p.validate(element.name())?;
         }
+        let linked = self.is_linked_actor(actor);
         for recipient in self.targets(actor, action, target)? {
+            if linked && !self.can_act(actor) {
+                break;
+            }
             if !self.units[recipient].alive() {
                 continue;
             }

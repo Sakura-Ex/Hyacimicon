@@ -621,6 +621,16 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 
 以上为模拟器约定，[合成用例](../../../core/battle/tests/timeline/memosprites/links.rs)覆盖双向追击和事件归属。4.7 各角色的触发条件、目标选择和次数限制待实测核对。
 
+#### 同一施放中的连携攻击
+
+主人或忆灵可在自己的动作中用 `LinkedAttackInstance` 让另一方立即攻击。动作由原施放者支付费用、获得动作收益，只有一组 `ActionStart` 和 `ActionEnd`。给原施放者的攻击加上 `AttackInstance`，再顺序放置连携块，就能记录两个独立的攻击编号和两份命中名单。两方沿用原动作定义 ID，分别触发攻击和受击事件。要等当前动作结束后再追加行动时，用上节的 `RequestLinkedFollowUp`。
+
+连携块中，`SelfUnit`、增伤、击杀和反击来源按实际出手者结算。`ActionCaster` 指向原施放实例，方便双方用同一人的属性计算伤害。离开动作后，该目标选中集合为空，直接读取其属性会报错。主目标沿用原施放者的选择，依赖主目标的连携在目标失效时跳过。
+
+开攻前检查主人与忆灵的在场关系和搭档的行动权限。限制追击的效果单独约束排队追击。搭档在连携中被控、退场或阵亡时，当前命中或击破结算完毕，跳过后续目标、段和效果，重召实例无法接手。单次连携由施放者发起，拒绝在监听器、传统召唤物和搭档自己的连携块里再次切换出手者。
+
+[遐蝶对照](model-evaluation.md#一次施放中的两名攻击者)给出技能来源和验证范围。[连携用例](../../../core/battle/tests/timeline/memosprites/joint_attack.rs)覆盖双向归属、点选、费用、反击与追击。[中断用例](../../../core/battle/tests/timeline/memosprites/joint_attack/interruptions.rs)用严格回放核对回调后的剩余效果和随机抽取。
+
 普攻增幅暂按普攻本体的直接命中处理。开场事件和星槎独立结算，星槎按成员最终伤害累计，派生真实伤害跳过专属乘区。
 
 ### 3.2 护盾吸收与生命扣减

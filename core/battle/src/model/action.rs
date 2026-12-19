@@ -22,6 +22,8 @@ pub enum Target {
     /// 事件的实际来源或受影响单位。无对应存活单位时选中集合为空。
     EventSource,
     EventTarget,
+    /// 当前完整动作的施放者。连携攻击切换实际出手者时仍指向原实例。
+    ActionCaster,
     /// The current target of a scoped effect sequence.
     ContextTarget,
     /// 动作开始时绑定主目标。未指定时在技能对应阵营中选生命比例最低者。
@@ -210,6 +212,11 @@ pub enum Effect {
     AttackFinish,
     /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
     AttackInstance { effects: Vec<Effect> },
+    /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
+    LinkedAttackInstance {
+        memosprite: String,
+        effects: Vec<Effect>,
+    },
     /// Track this unit's hit recipients within a group outside or inside an action.
     WithAttackScope {
         /// Ordered effects executed with a fresh attack target list.

@@ -61,6 +61,8 @@ pub(super) struct AttackFrame {
     pub(super) depth: u32,
     pub(super) snapshot: Option<AttackSnapshot>,
     pub(super) in_segment: bool,
+    /// 此帧由施放者的搭档执行。后续段仅在原出手实例仍可行动时继续。
+    pub(super) linked: bool,
     pub(super) boundary: AttackBoundary,
     /// 首次命中顺序。收尾回调仅能在末尾追加，恢复时截去临时追加的部分。
     pub(super) targets: Vec<usize>,

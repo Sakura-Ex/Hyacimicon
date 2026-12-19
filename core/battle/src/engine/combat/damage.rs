@@ -59,6 +59,22 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
         base: f64,
+        hits: (u8, bool),
+        can_crit: bool,
+        target: Target,
+    ) -> Result<(), String> {
+        if self.is_linked_actor(actor) {
+            self.damage_targets::<ADDITIONAL, true>(actor, action, base, hits, can_crit, target)
+        } else {
+            self.damage_targets::<ADDITIONAL, false>(actor, action, base, hits, can_crit, target)
+        }
+    }
+
+    fn damage_targets<const ADDITIONAL: bool, const LINKED: bool>(
+        &mut self,
+        actor: usize,
+        action: &str,
+        base: f64,
         (hits, counts_as_hit): (u8, bool),
         can_crit: bool,
         target: Target,
@@ -69,8 +85,14 @@ impl<F: DamageFormula> State<'_, F> {
             1.0
         };
         for _ in 0..hits {
-            let segment = !ADDITIONAL && self.begin_segment(actor, action)?;
+            if LINKED && !self.can_act(actor) {
+                break;
+            }
+            let segment = !ADDITIONAL && self.begin_segment();
             for victim in self.targets(actor, action, target)? {
+                if LINKED && !self.can_act(actor) {
+                    break;
+                }
                 // An earlier recipient's callbacks can remove a later AoE target.
                 if !self.units[victim].alive() {
                     continue;

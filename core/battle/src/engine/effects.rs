@@ -63,9 +63,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         effects: &[Effect],
     ) -> Result<(), String> {
-        effects
-            .iter()
-            .try_for_each(|effect| self.apply_effect(actor, action, effect))
+        self.for_each_active(actor, effects, |state, effect| {
+            state.apply_effect(actor, action, effect)
+        })
     }
 
     pub(in crate::engine) fn target_scope(
@@ -153,6 +153,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
         .then_some(&frame.targets[..len])
     }
 
+    /// 逐人结算可能触发回调的效果。名单在入口固定，目标存活与搭档资格按轮次检查。
+    pub(in crate::engine) fn for_each_effect_target(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: Target,
+        mut run: impl FnMut(&mut Self, usize) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let targets = self.targets(actor, action, target)?;
+        self.for_each_active(actor, targets, |state, i| {
+            if state.units[i].alive() {
+                run(state, i)?;
+            }
+            Ok(())
+        })
+    }
+
     fn apply_selected_targets(
         &mut self,
         actor: usize,
@@ -161,15 +178,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mut frame: state::TargetFrame,
         effects: &[Effect],
     ) -> Result<(), String> {
-        for (index, target) in targets.enumerate() {
-            if self.units[target].alive() {
+        self.for_each_active(actor, targets.enumerate(), |state, (index, target)| {
+            if state.units[target].alive() {
                 frame.target_index = index + 1;
-                self.with_target_scope(target, frame, |state| {
+                state.with_target_scope(target, frame, |state| {
                     state.apply_effects(actor, action, effects)
                 })?;
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// 为新选中的目标建立独立序号。
@@ -246,6 +263,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let selected = match target {
             Target::SelfUnit => actor,
+            Target::ActionCaster => self.action_caster()?,
             Target::EventTarget => self.event.target?,
             Target::ContextTarget => self.context_target?,
             _ => return None,
@@ -287,23 +305,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(i) => Targets::One(Some(i)),
                     None => self.targets(actor, action, target)?,
                 };
-                for (index, recipient) in recipients.enumerate() {
-                    if (self.units[recipient].alive() || pending == Some(recipient))
-                        && self.check_chance(actor, action, recipient, chance, false)?
-                    {
-                        if target == Target::ContextTarget {
-                            self.apply_effects(actor, action, effects)?;
-                        } else {
-                            self.apply_to_context_target(
-                                actor,
-                                action,
-                                recipient,
-                                index + 1,
-                                effects,
-                            )?;
+                self.for_each_active(
+                    actor,
+                    recipients.enumerate(),
+                    |state, (index, recipient)| {
+                        if (state.units[recipient].alive() || pending == Some(recipient))
+                            && state.check_chance(actor, action, recipient, chance, false)?
+                        {
+                            if target == Target::ContextTarget {
+                                state.apply_effects(actor, action, effects)?;
+                            } else {
+                                state.apply_to_context_target(
+                                    actor,
+                                    action,
+                                    recipient,
+                                    index + 1,
+                                    effects,
+                                )?;
+                            }
                         }
-                    }
-                }
+                        Ok(())
+                    },
+                )?;
             }
             Effect::Dispel {
                 kind,
@@ -413,8 +436,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 hits::validate_elemental_attack(attack_type)?;
-                if self.attack.snapshot.is_none() {
-                    self.start_attack(actor, action)?;
+                if !self.ensure_attack(actor, action)? {
+                    return Ok(());
                 }
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
                 self.with_damage_element(actor, action, element, attack_type, |state| {
@@ -460,8 +483,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } else {
                     None
                 };
-                for hit in 1..=usize::from(hits) {
-                    let segment = self.begin_segment(actor, action)?;
+                if hits != 0 && !self.ensure_attack(actor, action)? {
+                    return Ok(());
+                }
+                self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
+                    let segment = state.begin_segment();
                     let run = |state: &mut Self| {
                         state.hit_targets(actor, action, target, hit, |state| {
                             let (ratio, flat) = state.damage_coefficients(actor, ratio, flat)?;
@@ -478,12 +504,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         })
                     };
                     if let Some((element, kind)) = elemental {
-                        self.with_damage_element(actor, action, element, kind, run)?;
+                        state.with_damage_element(actor, action, element, kind, run)?;
                     } else {
-                        run(self)?;
+                        run(state)?;
                     }
-                    self.end_segment(actor, action, segment)?;
-                }
+                    state.end_segment(actor, action, segment)
+                })?;
             }
             Effect::AttackFinish => self.finish_attack_marker(actor, action)?,
             Effect::WithAttackScope { ref effects } => {
@@ -491,6 +517,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::AttackInstance { ref effects } => {
                 self.attack_scope(actor, action, attack::Scope::Explicit(effects))?;
+            }
+            Effect::LinkedAttackInstance {
+                ref memosprite,
+                ref effects,
+            } => {
+                if let Some(partner) = self.linked_attacker(actor, memosprite, effects)? {
+                    self.attack_scope(partner, action, attack::Scope::Linked(effects))?;
+                }
             }
             Effect::WithAttackTypeAlias {
                 original,
@@ -637,9 +671,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if count < 0.0 || count > 10_000.0 || count.fract() != 0.0 {
                     return Err("repeat count must be an integer in 0..10000".into());
                 }
-                for _ in 0..count as u32 {
-                    self.apply_effects(actor, action, effects)?;
-                }
+                self.for_each_active(actor, 0..count as u32, |state, _| {
+                    state.apply_effects(actor, action, effects)
+                })?;
             }
             Effect::SetDynamicValue {
                 ref key,
@@ -665,8 +699,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 can_crit,
                 target,
             } => {
-                if hits != 0 && self.attack.snapshot.is_none() {
-                    self.start_attack(actor, action)?;
+                if hits != 0 && !self.ensure_attack(actor, action)? {
+                    return Ok(());
                 }
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base damage")?;
                 self.damage_hits(
@@ -880,11 +914,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let snapshot = self.capture_dot(actor, element, ratio)?;
-                for victim in self.targets(actor, action, target)? {
-                    if self.units[victim].alive() {
-                        self.instant_dot(victim, action, &snapshot)?;
-                    }
-                }
+                self.for_each_effect_target(actor, action, target, |state, victim| {
+                    state.instant_dot(victim, action, &snapshot)
+                })?;
             }
             Effect::Detonate {
                 ratio,
@@ -898,11 +930,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     element.validate_dot()?;
                 }
                 if ratio > 0. {
-                    for victim in self.targets(actor, action, target)? {
-                        if self.units[victim].alive() {
-                            self.resolve_dots(victim, Some((ratio, element)))?;
-                        }
-                    }
+                    self.for_each_effect_target(actor, action, target, |state, victim| {
+                        state.resolve_dots(victim, Some((ratio, element)))
+                    })?;
                 }
             }
             Effect::DynamicToughness { ref amount, target } => {
@@ -934,12 +964,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     super_break,
                     break_damage,
                 )?;
-                for hit in 1..=usize::from(hits) {
-                    self.hit_targets(actor, action, target, hit, |state| {
+                self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
+                    state.hit_targets(actor, action, target, hit, |state| {
                         let amount = state.evaluate(actor, amount)?;
                         state.reduce_toughness(actor, action, amount, Target::ContextTarget, mode)
-                    })?;
-                }
+                    })
+                })?;
             }
             Effect::Toughness { amount, target } => {
                 self.reduce_toughness(actor, action, amount, target, Reduction::Raw)?;

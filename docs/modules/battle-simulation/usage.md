@@ -324,6 +324,8 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 普通攻击型动作自动建立命中名单并收尾。在监听器中另发独立攻击，或在同一动作中依次发起多次攻击时，用 `{"type":"attack_instance","effects":[...]}` 包裹每次攻击。每个实例分配新编号、独立记录命中并在结束时恢复外层名单。
 
+主人与忆灵可以在同一次动作中先后出手。把原施放者的攻击放入 `attack_instance`，把搭档的攻击放入 `{"type":"linked_attack_instance","memosprite":"sprite","effects":[...]}`。`memosprite` 始终填忆灵 ID。搭档用 `self_unit` 读取自身，用 `action_caster` 读取原施放者。双方各有一份命中名单，沿用同一主目标，动作费用只付一次。行动权限和中断处理见[连携攻击](design.md#同一施放中的连携攻击)。
+
 在 `after_attack` 的直接回调里，队友可用 `for_each_attack_target` 按首次命中顺序逐个访问仍存活的目标，或用 `retarget_attack_random` 从中抽一个。子效果通过 `context_target` 读取目标。没有存活候选时随机分支执行 `empty_effects`。队友看到的是收尾时的名单，攻击者自己的随机选择还包括自己在收尾回调中新命中的目标。嵌套攻击单独记录名单。
 
 在攻击者的 `after_attack` 监听结束后，按首次命中顺序对仍存活的敌方受击者逐个派发 `after_being_attacked`。持续伤害单独结算，跳过受击通知。

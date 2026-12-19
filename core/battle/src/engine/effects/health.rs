@@ -23,20 +23,16 @@ impl<F: DamageFormula> State<'_, F> {
             HpCost::Amount { value } => self.evaluate(actor, value)?,
         };
         nonnegative(factor, "HP cost")?;
-        for recipient in self.targets(actor, action, target)? {
-            let unit = &mut self.units[recipient];
-            if !unit.alive() {
-                continue;
-            }
+        self.for_each_effect_target(actor, action, target, |state, recipient| {
+            let unit = &state.units[recipient];
             let basis = match cost {
                 HpCost::Current { .. } => unit.hp,
                 HpCost::Max { .. } => unit.health.max_hp,
                 HpCost::Amount { .. } => 1.0,
             };
             let requested = finite(basis * factor, "HP cost")?;
-            self.pay_hp(actor, action, recipient, requested, minimum_hp)?;
-        }
-        Ok(())
+            state.pay_hp(actor, action, recipient, requested, minimum_hp)
+        })
     }
 
     pub(in crate::engine) fn convert_support(
@@ -97,20 +93,17 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         nonnegative(base, "base healing")?;
         let outgoing = self.total(actor, Attribute::HealingBonus)?;
-        for recipient in self.targets(actor, action, target)? {
-            if !self.units[recipient].alive() {
-                continue;
-            }
-            let incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
+        self.for_each_effect_target(actor, action, target, |state, recipient| {
+            let incoming = state.total(recipient, Attribute::IncomingHealingBonus)?;
             let raw = math::heal(base, outgoing, incoming)?;
-            if self.convert_support(recipient, action, raw)? {
-                continue;
+            if state.convert_support(recipient, action, raw)? {
+                return Ok(());
             }
-            let unit = &mut self.units[recipient];
+            let unit = &mut state.units[recipient];
             let actual = raw.min((unit.health.recoverable_hp_cap - unit.hp).max(0.0));
             unit.hp += actual;
             trace!(
-                self,
+                state,
                 "heal",
                 actor,
                 Some(recipient),
@@ -123,14 +116,13 @@ impl<F: DamageFormula> State<'_, F> {
                 target: Some(recipient),
                 change: EventResult::Healing { raw, actual },
             };
-            self.dispatch_event(
+            state.dispatch_event(
                 BattleEvent::Heal,
                 context.source,
                 Some(action),
                 None,
                 context,
-            )?;
-        }
-        Ok(())
+            )
+        })
     }
 }

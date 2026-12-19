@@ -5,11 +5,48 @@ use state::{AttackBoundary, AttackFrame};
 #[derive(Clone, Copy)]
 pub(super) enum Scope<'a> {
     Explicit(&'a [Effect]),
+    Linked(&'a [Effect]),
     Legacy(&'a [Effect]),
     Listener(&'a Effect),
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 监听器沿用外层攻击帧时仍按自身的执行资格结算。
+    #[inline]
+    pub(in crate::engine) fn is_linked_actor(&self, actor: usize) -> bool {
+        self.attack.linked && self.attack.is_current(actor, self.event_depth)
+    }
+
+    /// 普通效果直接遍历，连携在每次子操作前核对原实例。
+    #[inline]
+    pub(super) fn for_each_active<T>(
+        &mut self,
+        actor: usize,
+        items: impl IntoIterator<Item = T>,
+        mut step: impl FnMut(&mut Self, T) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.is_linked_actor(actor) {
+            return self.for_each_linked(actor, items, step);
+        }
+        items.into_iter().try_for_each(|item| step(self, item))
+    }
+
+    #[cold]
+    fn for_each_linked<T>(
+        &mut self,
+        actor: usize,
+        items: impl IntoIterator<Item = T>,
+        mut step: impl FnMut(&mut Self, T) -> Result<(), String>,
+    ) -> Result<(), String> {
+        for item in items {
+            if !self.can_act(actor) {
+                break;
+            }
+            step(self, item)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::engine) fn attack_snapshot(&self) -> Option<state::AttackSnapshot> {
         self.attack
             .snapshot
@@ -42,7 +79,7 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    pub(super) fn start_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
+    fn start_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
         self.attack_serial += 1;
         self.attack.snapshot = Some(state::AttackSnapshot {
             id: self.attack_serial,
@@ -51,17 +88,19 @@ impl<F: DamageFormula> State<'_, F> {
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)
     }
 
-    /// 动态段已包住全部目标，弹射段已包住全部子效果，内部命中沿用该段。
-    pub(in crate::engine) fn begin_segment(
-        &mut self,
-        actor: usize,
-        action: &str,
-    ) -> Result<bool, String> {
-        if self.attack.in_segment {
-            return Ok(false);
+    /// 隐式攻击的开始回调可能召回连携搭档，须在抽取属性与后续目标前检查。
+    pub(super) fn ensure_attack(&mut self, actor: usize, action: &str) -> Result<bool, String> {
+        if self.attack.snapshot.is_some() {
+            return Ok(true);
         }
-        if self.attack.snapshot.is_none() {
-            self.start_attack(actor, action)?;
+        self.start_attack(actor, action)?;
+        Ok(!self.is_linked_actor(actor) || self.can_act(actor))
+    }
+
+    /// 动态段已包住全部目标，弹射段已包住全部子效果，内部命中沿用该段。
+    pub(in crate::engine) fn begin_segment(&mut self) -> bool {
+        if self.attack.in_segment {
+            return false;
         }
         let attack = self
             .attack
@@ -70,7 +109,7 @@ impl<F: DamageFormula> State<'_, F> {
             .expect("attack started before segment");
         attack.segment_index += 1;
         self.attack.in_segment = true;
-        Ok(true)
+        true
     }
 
     pub(in crate::engine) fn end_segment(
@@ -160,8 +199,9 @@ impl<F: DamageFormula> State<'_, F> {
         let frame = AttackFrame {
             owner: Some(actor),
             depth: self.event_depth,
+            linked: matches!(mode, Scope::Linked(_)) || self.is_linked_actor(actor),
             boundary: match mode {
-                Scope::Explicit(_) => AttackBoundary::Instance,
+                Scope::Explicit(_) | Scope::Linked(_) => AttackBoundary::Instance,
                 Scope::Legacy(_) | Scope::Listener(_) => AttackBoundary::Manual,
             },
             segment_targets: self.attack.segment_targets.as_ref().map(|_| Vec::new()),
@@ -169,7 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut parent = std::mem::replace(&mut self.attack, frame);
         let result = match mode {
-            Scope::Explicit(effects) => self
+            Scope::Explicit(effects) | Scope::Linked(effects) => self
                 .start_attack(actor, action)
                 .and_then(|()| self.apply_effects(actor, action, effects))
                 .and_then(|()| self.finish_attack(actor, action)),
