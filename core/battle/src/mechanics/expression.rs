@@ -34,6 +34,11 @@ pub enum Expression {
         target: Target,
         field: TargetHealthField,
     },
+    /// 读取已绑定目标的当前韧性，ratio 为真时返回其占韧性上限的比例。
+    TargetToughness {
+        target: Target,
+        ratio: bool,
+    },
     /// 读取当前选人或命中的上下文。
     TargetContext {
         field: TargetContextField,
@@ -143,6 +148,7 @@ pub enum TargetContextField {
 pub(crate) enum TargetValue {
     Attribute(Target, Attribute, Read),
     Health(Target, TargetHealthField),
+    Toughness(Target, bool),
     Context(TargetContextField),
 }
 
@@ -202,6 +208,9 @@ impl Expression {
             }
             Self::TargetHealth { target, field } => {
                 target_value(TargetValue::Health(*target, *field))?
+            }
+            Self::TargetToughness { target, ratio } => {
+                target_value(TargetValue::Toughness(*target, *ratio))?
             }
             Self::TargetContext { field } => target_value(TargetValue::Context(*field))?,
             Self::InitialMaxHp => hp()?.initial_max_hp,

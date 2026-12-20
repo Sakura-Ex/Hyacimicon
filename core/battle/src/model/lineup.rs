@@ -104,6 +104,9 @@ pub enum ImbibitorLunaePath {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 pub struct LineupTrait {
+    /// 赛季羁绊编号。旧回放和未识别的目录条目可缺省。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub id: Option<u32>,
     pub members: usize,
     pub active_threshold: usize,
 }

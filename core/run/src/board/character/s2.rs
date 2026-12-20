@@ -1,4 +1,5 @@
 use super::{CharacterCatalog, CharacterId};
+use crate::{TraitId, TraitKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum S2RoleError {
@@ -50,6 +51,20 @@ impl CharacterCatalog {
             .iter()
             .position(|&id| id == role)
             .map(|i| self.id_at(i))
+    }
+
+    /// 4.7 GridFightRoleBasicInfo 中雪衣的两项固有羁绊各属一类。
+    pub(crate) fn s2_trait_ids(&self) -> impl Iterator<Item = (TraitId, u32)> + '_ {
+        self.s2_character(121402)
+            .into_iter()
+            .flat_map(|character| self.get(character).innate_traits.iter())
+            .map(|&id| {
+                let number = match self.trait_definition(id).kind {
+                    TraitKind::Faction => 100102, // 仙舟舰队
+                    TraitKind::Style => 200502,   // 击破
+                };
+                (id, number)
+            })
     }
 }
 

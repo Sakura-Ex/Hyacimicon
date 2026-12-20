@@ -75,6 +75,7 @@ impl EventContext {
             (SegmentIndex, _) => Ok(f64::from(self.attack()?.segment_index)),
             (HitIndex, _) => Ok(f64::from(self.attack()?.hit_index)),
             (TargetCount, _) => Ok(self.attack()?.target_count as f64),
+            (ToughnessLoss, _) => Ok(self.attack()?.toughness_loss),
             (ResourceAmount, EventResult::Resource(amount)) => Ok(amount),
             (ResourceAmount, _) => Err("event value requires resource change".into()),
             (ElapsedAv, EventResult::Elapsed(delta)) => Ok(delta),

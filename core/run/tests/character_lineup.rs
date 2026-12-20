@@ -30,6 +30,15 @@ fn ready_with_roles(front: u32, back: u32) -> MatchSession {
         catalog.set_innate_traits(companion, [options[2]]);
         (catalog.character_id(5, 1), options)
     });
+    if front == 121402 {
+        use run_core::TraitKind::{Faction, Style};
+        let break_style = catalog.define_trait(Style, [3]);
+        catalog.define_trait(Style, [2]);
+        let fleet = catalog.define_trait(Faction, [2]);
+        catalog.set_innate_traits(catalog.character_id(5, 1), [fleet, break_style]);
+        catalog.set_innate_traits(catalog.character_id(5, 0), [break_style]);
+        catalog.set_innate_traits(catalog.character_id(1, 0), [fleet]);
+    }
     catalog.bind_s2_roles(&roles).unwrap();
     let lineup = [
         (4, 0, Field(2)),
@@ -554,4 +563,35 @@ fn svarog_moves_from_each_new_node_to_every_other_node() {
         let progress = game.run().svarog_progress();
         assert_eq!((progress.entered_nodes, progress.pending), (nodes, pending));
     }
+}
+
+#[test]
+fn xueyi_receives_trait_ids_in_catalog_order_with_inactive_counts_and_no_bench() {
+    let mut game = ready_with_roles(121402, 131402);
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+    let traits = &s.mechanics.trait_status;
+    assert_eq!(traits.len(), 3);
+    assert_eq!(
+        traits[0],
+        LineupTrait {
+            id: Some(200502),
+            members: 2,
+            active_threshold: 0
+        }
+    );
+    assert_eq!(traits[1].id, None);
+    assert_eq!(
+        traits[2],
+        LineupTrait {
+            id: Some(100102),
+            members: 1,
+            active_threshold: 0
+        }
+    );
+    assert!(s.allies[0].actions.iter().any(|a| a.id == "xueyi.ultimate"));
+    assert!(simulate(&s, start.seed).is_ok());
 }

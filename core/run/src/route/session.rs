@@ -139,11 +139,15 @@ impl BattleStart {
             .map(|index| {
                 let status = run.trait_status(crate::TraitId::from_index(index));
                 LineupTrait {
+                    id: None,
                     members: status.members,
                     active_threshold: status.active_threshold,
                 }
             })
             .collect();
+        for (local, id) in run.catalog().s2_trait_ids() {
+            team.trait_status[local.index()].id = Some(id);
+        }
         team.imbibitor_lunae = run.imbibitor_paths()?;
         let index_of = |id| {
             fields

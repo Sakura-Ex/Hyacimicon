@@ -43,6 +43,7 @@ pub(super) struct AttackSnapshot {
     pub(super) segment_index: u32,
     pub(super) hit_index: u32,
     pub(super) target_count: usize,
+    pub(super) toughness_loss: f64,
 }
 
 /// 收尾责任由动作、显式实例或旧式手动标记中的一方承担。
@@ -66,6 +67,8 @@ pub(super) struct AttackFrame<'a> {
     pub(super) owner: Option<usize>,
     pub(super) depth: u32,
     pub(super) snapshot: Option<AttackSnapshot>,
+    /// 兼容先削韧、后以首次伤害开启隐式攻击的动作。
+    pub(super) opening_toughness_loss: f64,
     pub(super) in_segment: bool,
     /// 此帧由施放者的搭档执行。后续段仅在原出手实例仍可行动时继续。
     pub(super) linked: bool,
@@ -103,6 +106,7 @@ impl AttackFrame<'_> {
         debug_assert!(self.depth == 0 && !self.in_segment && self.finished_len.is_none());
         self.owner = None;
         self.snapshot = None;
+        self.opening_toughness_loss = 0.;
         self.guard_candidate = None;
         self.guard_offered = false;
         self.guarded_target = None;

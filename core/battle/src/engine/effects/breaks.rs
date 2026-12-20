@@ -177,6 +177,17 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let amount = self.effective_reduction(actor, recipient, amount, mode)?;
             let after = (before - amount).max(0.0);
+            if before > after
+                && self.units[actor].ally != self.units[recipient].ally
+                && self.attack.is_current(actor, self.event_depth)
+            {
+                let loss = if let Some(snapshot) = &mut self.attack.snapshot {
+                    &mut snapshot.toughness_loss
+                } else {
+                    &mut self.attack.opening_toughness_loss
+                };
+                *loss = finite(*loss + (before - after), "attack toughness loss")?;
+            }
             if !(before > 0.0 && after == 0.0) {
                 self.units[recipient].toughness = after;
                 continue;
@@ -303,7 +314,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(effect)
     }
 
-    fn checked_gauge(
+    pub(in crate::engine) fn checked_gauge(
         &self,
         recipient: usize,
         before: f64,

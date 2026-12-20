@@ -137,6 +137,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.character_attack_start(actor, action);
         self.attack.snapshot = Some(state::AttackSnapshot {
             id: self.attack_serial,
+            toughness_loss: std::mem::take(&mut self.attack.opening_toughness_loss),
             ..Default::default()
         });
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)

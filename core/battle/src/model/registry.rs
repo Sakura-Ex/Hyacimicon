@@ -92,6 +92,19 @@ const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const XUEYI: CharacterRegistration = CharacterRegistration {
+    id: 1214,
+    base_id: 1214,
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 120.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::destruction::xueyi::install(scene, index, input, None)
+    },
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     AHA,
     CharacterRegistration {
@@ -172,6 +185,16 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             )
         },
         ..IMBIBITOR_LUNAE
+    },
+    XUEYI,
+    CharacterRegistration {
+        id: 121402,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 60.,
+        install: |scene, index, input, _, _| {
+            crate::currency_wars::characters::destruction::xueyi::install(scene, index, input)
+        },
+        ..XUEYI
     },
     CharacterRegistration {
         id: 141402,

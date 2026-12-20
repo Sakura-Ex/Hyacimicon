@@ -120,6 +120,17 @@ impl<F: DamageFormula> State<'_, F> {
                         TargetHealthField::AccumulatedHpLoss => unit.health.accumulated_hp_loss,
                     })
                 }
+                TargetValue::Toughness(target, ratio) => {
+                    let i = self.expression_target(owner, target)?;
+                    let unit = &self.units[i];
+                    if !ratio || unit.toughness == 0. {
+                        return Ok(unit.toughness);
+                    }
+                    let max = self
+                        .checked_gauge(i, unit.toughness, "target toughness")?
+                        .ok_or_else(|| format!("missing max_toughness for {}", unit.spec.id))?;
+                    Ok(unit.toughness / max)
+                }
                 TargetValue::Context(field) => self.target_context_value(field),
             },
         )

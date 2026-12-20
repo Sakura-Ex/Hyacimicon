@@ -18,6 +18,7 @@ mod permansor_terrae;
 mod reporter_photos;
 mod speed;
 mod starskiff;
+mod xueyi;
 
 /// 一组便于手算的量子伤害靶。取消随机幸运一击，保留引擎真实的行动和伤害结算。
 fn quantum_scene(
