@@ -33,6 +33,20 @@ impl<F: DamageFormula> State<'_, F> {
         source: Source,
         action: &str,
     ) -> Result<(), String> {
+        // 星槎等独立事件会打断连续行动，但不计队友剑锋。
+        if matches!(source, Source::Axis(_)) && !self.weaving.is_empty() {
+            for w in &mut self.weaving {
+                match event {
+                    BattleEvent::ActionStart => w.before(None, false),
+                    BattleEvent::ActionEnd => {
+                        if let Some(dance) = &mut w.dance {
+                            dance.after_action();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         self.dispatch_event(
             event,
             Some(source),

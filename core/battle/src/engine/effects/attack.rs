@@ -81,6 +81,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn start_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
         self.attack_serial += 1;
+        self.weaving_mark(actor, action);
         self.attack.snapshot = Some(state::AttackSnapshot {
             id: self.attack_serial,
             ..Default::default()
@@ -165,6 +166,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
+        self.weaving_attack(actor, action)?;
         if self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len()) {
             // 嵌套攻击切换整帧。当前帧仅允许追加，故原始名单始终是这段前缀。
             let count = self.attack.targets.len();

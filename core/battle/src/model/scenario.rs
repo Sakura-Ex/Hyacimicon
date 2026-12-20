@@ -53,6 +53,12 @@ pub struct Scenario {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
 pub struct Mechanics {
+    /// 由 add_base_aglaea / add_aglaea 维护。未装配时不写入场景快照。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub aglaea: std::collections::BTreeMap<String, (AglaeaBuild, Option<u8>)>,
     /// Some enables a finite queue in `waves[0]`; remaining waves must be absent.
     #[cfg_attr(
         feature = "diagnostics",
@@ -427,6 +433,7 @@ impl Default for Mechanics {
     fn default() -> Self {
         Self {
             queue_capacity: None,
+            aglaea: Default::default(),
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,
             opening_ally_shield_percent: Vec::new(),

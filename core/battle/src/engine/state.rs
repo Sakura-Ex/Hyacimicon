@@ -613,6 +613,7 @@ impl<'a> Hook<'a> {
 
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 pub(super) struct State<'a, F> {
+    pub(super) weaving: Vec<super::aglaea::Weaving>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
     pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
@@ -806,6 +807,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_ally_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
+        let weaving = super::aglaea::Weaving::prepare(s)?;
         let occupation_owner = s
             .mechanics
             .hp_occupation
@@ -918,6 +920,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
             shackle_coffin: ShackleCoffinState::default(),
+            weaving,
             pending: Default::default(),
             death_rattles: Default::default(),
             turn: None,
@@ -1334,6 +1337,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for i in units.len()..count {
             units.push(self.unit_snapshot::<false>(self.runtime_actor_index(i))?);
         }
+        self.weaving_snapshot(&mut units);
         Ok(units)
     }
 
@@ -1360,6 +1364,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|modifier| modifier.state)
                 .collect();
         }
+        self.weaving_snapshot(&mut snapshots);
         Ok(snapshots)
     }
 
@@ -1383,6 +1388,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let can_pay =
             action.energy_cost <= unit.energy && mode.sp_cost(action) <= self.sp[self.side(actor)];
         can_pay
+            && self.weaving.iter().all(|w| {
+                w.owner != actor
+                    || match action.id.as_str() {
+                        AGLAEA_ENHANCED_BASIC => w.supreme(),
+                        AGLAEA_BASIC | AGLAEA_SKILL => !w.supreme(),
+                        _ => true,
+                    }
+            })
             && match action.kind {
                 ActionKind::Basic => true,
                 ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),

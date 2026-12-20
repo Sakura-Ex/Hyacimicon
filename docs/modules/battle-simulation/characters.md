@@ -11,7 +11,7 @@
 
 ## 开发记录
 
-当前已推进到 [002 翡翠](skill-granularity-01.md)，下一位是 **003 阿格莱雅**。先核对她和忆灵所需的机制，沿用已有召唤、行动与目标接口，遇到差异再迁移相关代码。下表的缺口保留到第一版验收，取得新证据时补回归。
+当前已推进到 [003 阿格莱雅](skill-granularity-01.md)，下一位是 **004 不死途**。沿用已有后台角色、追击与目标接口，跟随角色开发补齐差异。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -19,6 +19,14 @@
 | --- | --- | --- | --- |
 | 001 星神★阿哈 | 基础技能、令使、愿望、欠债与压轴。货币战争 151112、151122、151132 各一至三星替换压轴并借用面板 | [阿哈](../../../core/battle/tests/currency_wars/aha.rs)，含无玩法面板、无星神参演、阻止插队和九种组合 | 待实测笑点返还取整、面板取值时点、护盾与溢出伤害的累计口径。动态共享生命池待接入 |
 | 002 翡翠 | 货币战争智识后台 131402，签约与改签、附伤、扣血、充能、追击、典当、终结技与星魂 | [翡翠](../../../core/battle/tests/currency_wars/jade.rs)，含一至三星、自动选人、操作权限与追击边界 | 待实测同分签约、目标离场与改签时点。常规翡翠未单独实现 |
+| 003 阿格莱雅 | 常规技能、秘技、行迹、星魂、衣匠与连携，货币战争前台 140202 一至三星的金玫之剑舞和基础连击率 | [战斗回归](../../../core/battle/tests/currency_wars/aglaea.rs)与[剑锋结算](../../../core/battle/src/currency_wars/aglaea_tests.rs)，含自动与手动、翡翠同队、存档和削韧 | 资料已核对。自动治疗暂按衣匠生命低于 50% 处理。倒计时同刻优先级、目标提前死亡和主人临时增益对衣匠的继承范围待核对 |
+
+### 003 阿格莱雅
+
+- [组装](../../../core/battle/src/model/aglaea.rs)要求前台角色能量上限 350。常规使用 `add_base_aglaea`，货币战争使用 `add_aglaea`，传入星级和 `AglaeaBuild`。角色生命和速度由组队方计入玩法增幅。玩法入口把初始能量 0 视为使用默认值 330。默认采用试用等级 5/8/8/8、衣匠 5/5，三条行迹开启。可填星魂加级前的等级，显式启用秘技，配置 `break_damage` 和敌方弱点以启用削韧。
+- [基础动作](../../../core/battle/src/characters/remembrance/aglaea.rs)使用已有忆灵与连携接口。[引擎接入](../../../core/battle/src/engine/aglaea.rs)处理衣匠进退场和固定 100 速度倒计时。再次施放终结技刷新倒计时。连携共用一次行动，两方各自攻击，分别结算一魂回能。常规规则参考[游民星空的战技、终结技、强化普攻与星魂分析](https://www.gamersky.com/handbook/202502/1879700.shtml)及 [17173 的技能分析](https://news.17173.com/content/02082025/101504613.shtml)。
+- [金玫之剑舞](../../../core/battle/src/currency_wars/characters/remembrance/aglaea.rs)按目标合计双方连携伤害，按当时剑锋逐层结算真伤，行动结束再兑换强化。观察中可读取剑锋、剑舞层数、速度层数、织线标志和倒计时。普攻和战技完成后按 25%／30%／50% 基础连击率抽取额外回合，羁绊和地格另行组装。
+- 依据 4.7 S2 TurnBasedGameData `dfdfe3337` 的 AvatarSkillConfig、AvatarServantSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig、GridFightRoleStar、GridFightFrontSkill 1402029901 至 1402029903，以及 Avatar_GridFight_S2_Aglaea_00_Ability 和 GridFight_Origin_200402_StageAbility。图鉴索引为 `encyclopedia-4.6.54-679438c4be1c` 的 characters-003。自动治疗参考 Avatar_Aglaea_00_ComplexSkillAI 的 Skill21，该配置采用综合评分，当前阈值为近似。
 
 ### 001 和 002 的接入与依据
 

@@ -110,6 +110,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 next = i;
             }
         }
+        let expire = self.weaving_wait(delta);
+        delta = expire.unwrap_or(delta);
         self.timeline.advance(delta)?;
         let deadline_ties = unit_first && delta == self.cycle_av();
         for &i in self.field.axes() {
@@ -122,11 +124,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
             }
         }
-        Ok(if self.notify_elapsed(delta)? || next == COUNTDOWN {
-            Next::Boundary
-        } else {
-            Next::Act(next)
-        })
+        if expire.is_some() {
+            self.weaving_expire()?;
+        }
+        Ok(
+            if self.notify_elapsed(delta)? || next == COUNTDOWN || expire.is_some() {
+                Next::Boundary
+            } else {
+                Next::Act(next)
+            },
+        )
     }
     /// 锁定结束是独立的调度边界，解除后先处理等待中的主动请求。
     fn advance_locked(&mut self) -> Result<Next, String> {
@@ -142,6 +149,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 next = Next::Act(i);
             }
         }
+        let expire = self.weaving_wait(delta);
+        delta = expire.unwrap_or(delta);
         self.timeline.advance(delta)?;
         self.shackle_coffin.remaining_av -= delta;
         for &i in &self.field.axes()[1..] {
@@ -165,7 +174,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 None
             );
         }
-        Ok(if self.notify_elapsed(delta)? {
+        if expire.is_some() {
+            self.weaving_expire()?;
+        }
+        Ok(if self.notify_elapsed(delta)? || expire.is_some() {
             Next::Boundary
         } else {
             next

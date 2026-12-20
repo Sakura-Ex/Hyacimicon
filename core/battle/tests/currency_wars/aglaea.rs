@@ -1,0 +1,605 @@
+//! 4.7 试用技能等级 5/8/8/8、忆灵 5/5。合成面板关闭暴击，分别观察行动与攻击。
+use super::quantum_scene;
+use crate::common::*;
+use battle_core::{
+    decision::DecisionPoint,
+    elements::Element,
+    engine::{simulate, BattleSession, BattleStep},
+    model::*,
+};
+
+const OWNER: &str = "weaver";
+const SPRITE: &str = "weaver/garmentmaker";
+
+fn fixture(energy: f64, enemies: usize) -> Scenario {
+    let mut a = unit(OWNER, 100.);
+    a.stats.attack = 100.;
+    a.max_energy = 350.;
+    a.initial_energy = energy;
+    let mut s = quantum_scene(vec![(a, BattleRow::Front)], enemies);
+    for p in s.mechanics.element_profiles.values_mut() {
+        p.damage_bonus = [(Element::Thunder, 0.)].into();
+        p.resistance = [(Element::Thunder, 0.)].into();
+    }
+
+    s.mechanics.base_speed.insert(OWNER.into(), 100.);
+    s.ally_skill_points.initial = 2;
+    s
+}
+
+fn base(energy: f64, eidolons: u8, enemies: usize) -> Scenario {
+    let mut s = fixture(energy, enemies);
+    s.mechanics.currency_wars.clear();
+    s.add_base_aglaea(
+        OWNER,
+        AglaeaBuild {
+            eidolons,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    s
+}
+
+#[test]
+fn invalid_installations_are_atomic_and_allow_a_retry() {
+    let mut s = fixture(175., 1);
+    for stars in [0, 4] {
+        assert!(s.add_aglaea(OWNER, stars, AglaeaBuild::default()).is_err());
+    }
+    assert!(s.add_aglaea("missing", 1, AglaeaBuild::default()).is_err());
+    assert!(s
+        .add_aglaea(
+            OWNER,
+            1,
+            AglaeaBuild {
+                eidolons: 7,
+                ..Default::default()
+            }
+        )
+        .is_err());
+    s.mechanics.currency_wars[0].row = BattleRow::Back;
+    assert!(s.add_aglaea(OWNER, 1, AglaeaBuild::default()).is_err());
+    assert!(s.mechanics.memosprites.is_empty());
+    assert_eq!(s.allies[0].actions[0].id, "wait");
+    s.mechanics.currency_wars[0].row = BattleRow::Front;
+    s.add_aglaea(OWNER, 1, AglaeaBuild::default()).unwrap();
+    assert!(s.add_base_aglaea(OWNER, AglaeaBuild::default()).is_err());
+    assert_eq!(s.mechanics.memosprites.len(), 1);
+    simulate(&s, 42).unwrap();
+}
+
+#[test]
+fn ordinary_basic_preserves_above_half_energy_and_has_no_thread_without_sprite() {
+    for initial in [0., 175., 240.] {
+        let mut s = base(initial, 0, 1);
+        s.ally_skill_points.initial = 0;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, OWNER).energy, initial.max(175.) + 20.);
+        close(state(&r, "f0").hp, 100_000. - 90.);
+        assert_eq!(r.ally_skill_points, 1);
+    }
+}
+
+#[test]
+fn summon_pulls_owner_then_sprite_to_the_same_av_and_only_spends_one_point() {
+    let mut s = base(0., 0, 1);
+    for (actions, energy, points) in [(1, 195., 1), (2, 215., 2), (3, 225., 2)] {
+        s.max_actions = actions;
+        let r = simulate(&s, 42).unwrap();
+        close(r.elapsed_av, 100.);
+        close(state(&r, OWNER).energy, energy);
+        assert_eq!(r.ally_skill_points, points);
+        let sprite = state(&r, SPRITE);
+        assert!(sprite.alive);
+        close(sprite.max_hp, 1000. * 0.616 + 612.);
+        close(sprite.speed, 35. + if actions == 3 { 52.8 } else { 0. });
+        if actions == 1 {
+            close(state(&r, "f0").hp, 100_000.);
+        }
+    }
+}
+
+fn witness(event: BattleEvent, subject: &str, amount: f64) -> Trigger {
+    Trigger {
+        owner: "observer".into(),
+        subject: Some(subject.into()),
+        action: None,
+        event,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Energy {
+            amount,
+            target: Target::SelfUnit,
+        }],
+    }
+}
+
+#[test]
+fn joint_basic_is_one_action_but_two_attacks_and_two_e1_refunds() {
+    for eidolons in [0, 1, 2] {
+        let mut s = base(350., eidolons, 1);
+        s.allies.push(unit("observer", 1.));
+        s.mechanics.triggers.extend([
+            witness(BattleEvent::ActionStart, OWNER, 1.),
+            witness(BattleEvent::ActionStart, SPRITE, 3.),
+            witness(BattleEvent::AfterAttack, OWNER, 10.),
+            witness(BattleEvent::AfterAttack, SPRITE, 50.),
+        ]);
+        s.max_actions = 2;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "observer").energy, 2. + 10. + 50.);
+        close(
+            state(&r, OWNER).energy,
+            5. + 20. + if eidolons > 0 { 40. } else { 0. },
+        );
+        assert_eq!(r.ally_skill_points, 2);
+        assert!(state(&r, "f0").hp < 100_000.);
+    }
+}
+
+#[test]
+fn manual_ultimate_locks_normal_skills_and_preserves_the_chosen_blast_center() {
+    let mut s = base(350., 0, 3);
+    s.max_actions = 3;
+    let mut battle = BattleSession::new(&s, 42).unwrap();
+    let mut used_ult = false;
+    let mut used_joint = false;
+    while let BattleStep::Decision(d) = battle.advance().unwrap() {
+        let id = d.id;
+        assert!(
+            d.legal.iter().all(|op| op.actor == 0),
+            "sprite should act automatically"
+        );
+        if !used_ult {
+            let ult = d
+                .legal
+                .iter()
+                .find(|op| s.allies[0].actions[op.action].id == AGLAEA_ULTIMATE)
+                .unwrap()
+                .clone();
+            battle.submit(id, Some(ult)).unwrap();
+            used_ult = true;
+        } else if d.point == DecisionPoint::Insert {
+            battle.submit(id, None).unwrap();
+        } else {
+            assert!(!used_joint);
+            let timer = d
+                .observation
+                .axis
+                .iter()
+                .find(|axis| axis.id == "weaver/countdown")
+                .unwrap();
+            close(timer.speed, 100.);
+            close(timer.waiting_av, 100.);
+            assert_eq!(d.legal.len(), 1);
+            let op = d.legal[0].clone();
+            assert_eq!(s.allies[0].actions[op.action].id, AGLAEA_ENHANCED_BASIC);
+            battle.submit_targeted(id, op, "f2").unwrap();
+            used_joint = true;
+        }
+    }
+    assert!(used_joint);
+    let r = battle.into_result().unwrap();
+    close(state(&r, "f0").hp, 100_000.);
+    assert!(state(&r, "f2").hp < state(&r, "f1").hp);
+    assert!(state(&r, "f1").hp < 100_000.);
+    close(state(&r, OWNER).energy, 35.);
+}
+
+#[test]
+fn star_panels_apply_to_the_front_only_and_can_play_multiple_turns() {
+    for (stars, strength) in [(1, 200.), (2, 320.), (3, 2000.)] {
+        let mut s = fixture(350., 3);
+        s.max_actions = 15;
+        for foe in &mut s.waves[0] {
+            foe.stats.max_hp = 1e10;
+            foe.initial_hp = 1e10;
+        }
+        s.add_aglaea(OWNER, stars, AglaeaBuild::default()).unwrap();
+        close(s.mechanics.currency_wars[0].front.base, strength);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 15);
+        assert!(state(&r, "f0").hp < 1e10);
+        assert!(state(&r, OWNER).alive);
+    }
+}
+
+#[test]
+fn fourth_eidolon_adds_the_owners_attack_to_speed_stacks() {
+    for (rank, bonus) in [(0, 52.8), (3, 55.), (4, 110.), (5, 110.), (6, 110.)] {
+        let mut s = base(350., rank, 1);
+        s.max_actions = 2;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, SPRITE).speed, 35. + bonus);
+        close(
+            state(&r, OWNER).speed,
+            match rank {
+                0 | 3 => 113.75,
+                4 => 127.5,
+                _ => 130.,
+            },
+        );
+    }
+}
+
+#[test]
+fn countdown_expires_between_turns_and_returns_twenty_energy() {
+    let mut s = base(350., 0, 1);
+    s.max_actions = 100;
+    s.max_av = 99.99;
+    let before = simulate(&s, 42).unwrap();
+    assert!(state(&before, SPRITE).alive);
+    assert!(state(&before, OWNER).speed > 100.);
+    s.max_av = 100.01;
+    let after = simulate(&s, 42).unwrap();
+    assert!(!state(&after, SPRITE).alive);
+    assert_eq!(before.actions, after.actions);
+    close(state(&after, OWNER).speed, 100.);
+    close(
+        state(&after, OWNER).energy,
+        state(&before, OWNER).energy + 20.,
+    );
+}
+
+#[test]
+fn true_damage_on_splash_uses_both_attackers_once_and_pre_conversion_edge() {
+    // 副目标无织线附伤。首次连携各方扩散 81%，行迹按双方当前速度加攻。
+    for (stars, scale, extra) in [(1, 2.5, 0.156), (2, 4., 0.336), (3, 25., 2.5)] {
+        let mut s = fixture(350., 2);
+        s.max_actions = 2;
+        for foe in &mut s.waves[0] {
+            foe.stats.max_hp = 1_000_000.;
+            foe.initial_hp = 1_000_000.;
+        }
+        s.add_aglaea(OWNER, stars, AglaeaBuild::default()).unwrap();
+        s.mechanics.currency_wars[0].lucky_hit_rate = 0.;
+        let r = simulate(&s, 42).unwrap();
+        let v = &state(&r, OWNER).dynamic_values;
+        close(
+            v[AGLAEA_EDGE],
+            match stars {
+                1 => 30.,
+                2 => 40.,
+                _ => 50.,
+            },
+        );
+        close(v[AGLAEA_LAYERS], if stars == 3 { 2. } else { 1. });
+        close(v[AGLAEA_SPEED_STACKS], 1.);
+        close(state(&r, "f0").dynamic_values[AGLAEA_THREAD], 1.);
+        close(state(&r, "f1").dynamic_values[AGLAEA_THREAD], 0.);
+        let atk = 100. + 100. * 7.2 + 35. * 3.6;
+        let splash = atk * 0.81 * 2. * scale * (1. + extra);
+        let secondary = state(&r, "f0").hp.max(state(&r, "f1").hp);
+        close(secondary, 1_000_000. - splash);
+    }
+}
+
+#[test]
+fn eidolon_two_counts_ultimate_and_joint_once_each_even_on_two_targets() {
+    let mut s = base(350., 2, 2);
+    s.max_actions = 2;
+    for foe in &mut s.waves[0] {
+        foe.stats.defense = 210.;
+    }
+    let r = simulate(&s, 42).unwrap();
+    // 等级 1 的防御区分子为 210，两次行动共无视 28%，副目标没有一魂易伤。
+    let secondary = state(&r, "f0").hp.max(state(&r, "f1").hp);
+    close(secondary, 100_000. - 946. * 0.81 * 2. / 1.72);
+}
+
+#[test]
+fn technique_summons_before_the_first_turn_and_the_sprite_spends_no_skill_points() {
+    let mut s = fixture(190., 2);
+    s.mechanics.currency_wars.clear();
+    s.add_base_aglaea(
+        OWNER,
+        AglaeaBuild {
+            technique: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    close(r.elapsed_av, 0.);
+    close(state(&r, OWNER).energy, 190. + 30. + 10.);
+    close(state(&r, SPRITE).speed, 35. + 52.8);
+    assert_eq!(r.ally_skill_points, 2);
+    close(
+        state(&r, "f0").hp.max(state(&r, "f1").hp),
+        100_000. - 100. - 59.4,
+    );
+}
+
+#[test]
+fn extra_turns_can_chain_and_let_the_player_pick_the_next_move() {
+    let mut s = fixture(175., 1);
+    s.max_actions = 3;
+    s.add_aglaea(OWNER, 3, AglaeaBuild::default()).unwrap();
+    s.allies[0].initial_energy = 175.;
+    for seed in 0..64 {
+        let mut b = BattleSession::new(&s, seed).unwrap();
+        let mut windows = vec![];
+        while let BattleStep::Decision(d) = b.advance().unwrap() {
+            let id = d.id;
+            if d.point == DecisionPoint::Insert {
+                b.submit(id, None).unwrap();
+                continue;
+            }
+            windows.push(d.point);
+            let op = d
+                .legal
+                .iter()
+                .find(|op| s.allies[0].actions[op.action].id == AGLAEA_BASIC)
+                .unwrap()
+                .clone();
+            b.submit(id, Some(op)).unwrap();
+        }
+        if windows
+            == [
+                DecisionPoint::NormalTurn,
+                DecisionPoint::ExtraTurn,
+                DecisionPoint::ExtraTurn,
+            ]
+        {
+            let r = b.into_result().unwrap();
+            close(state(&r, OWNER).energy, 235.);
+            assert_eq!(r.ally_skill_points, 5);
+            close(r.elapsed_av, 100.);
+            return;
+        }
+    }
+    panic!("no chained combo in the fixed seed set");
+}
+
+#[test]
+fn supreme_blocks_control_only_for_the_sprite() {
+    let mut s = base(350., 0, 1);
+    let lock = restrict_turn(
+        &mut s,
+        "snare",
+        Permission::Action,
+        Target::AllEnemies,
+        None,
+    );
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("trap", vec![lock])];
+    s.max_av = 51.;
+    s.max_actions = 20;
+    let r = simulate(&s, 42).unwrap();
+    assert!(state(&r, OWNER)
+        .modifiers
+        .iter()
+        .any(|m| m.id == "cw/status/snare"));
+    assert!(!state(&r, SPRITE)
+        .modifiers
+        .iter()
+        .any(|m| m.id == "cw/status/snare"));
+}
+
+#[test]
+fn second_ultimate_restarts_the_clock_heals_and_keeps_the_existing_sprite() {
+    let mut s = base(350., 0, 1);
+    s.waves[0][0].stats.speed = 160.;
+    s.waves[0][0].actions = vec![action("aoe", vec![damage(300., Target::AllEnemies)])];
+    s.mechanics.triggers.push(Trigger {
+        owner: OWNER.into(),
+        subject: Some("f0".into()),
+        action: Some("aoe".into()),
+        event: BattleEvent::ActionEnd,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Energy {
+            amount: 350.,
+            target: Target::SelfUnit,
+        }],
+    });
+    s.max_av = 110.;
+    s.max_actions = 20;
+    let r = simulate(&s, 42).unwrap();
+    let sprite = state(&r, SPRITE);
+    assert!(sprite.alive);
+    close(sprite.hp, sprite.max_hp);
+    assert!(sprite.speed >= 35. + 3. * 52.8);
+    assert!(state(&r, OWNER).speed > 100.);
+}
+
+#[test]
+fn default_currency_wars_energy_is_330_and_preserves_explicit_values() {
+    for (initial, expected) in [(0., 330.), (270., 270.)] {
+        let mut s = fixture(initial, 1);
+        s.add_aglaea(OWNER, 1, AglaeaBuild::default()).unwrap();
+        close(s.allies[0].initial_energy, expected);
+    }
+}
+
+#[test]
+fn account_levels_change_damage_hp_and_both_speed_bonuses() {
+    for (basic, skill, hp, sprite_speed, owner_speed, splash) in [
+        (1, 1, 620., 79., 110., 90.),
+        (5, 8, 1228., 87.8, 113.75, 162.),
+        (6, 10, 1380., 90., 115., 180.),
+    ] {
+        let mut s = fixture(350., 2);
+        s.mechanics.currency_wars.clear();
+        s.mechanics.natural_weaknesses.clear();
+        s.max_actions = 2;
+        s.add_base_aglaea(
+            OWNER,
+            AglaeaBuild {
+                basic_level: basic,
+                skill_level: skill,
+                ultimate_level: skill,
+                talent_level: skill,
+                memosprite_skill_level: basic,
+                memosprite_talent_level: basic,
+                point_b1: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, SPRITE).max_hp, hp);
+        close(state(&r, SPRITE).speed, sprite_speed);
+        close(state(&r, OWNER).speed, owner_speed);
+        close(
+            state(&r, "f0").hp.max(state(&r, "f1").hp),
+            100_000. - splash,
+        );
+    }
+}
+
+#[test]
+fn no_opening_energy_trace_and_no_weakness_data() {
+    let mut s = fixture(0., 1);
+    s.mechanics.currency_wars.clear();
+    s.mechanics.natural_weaknesses.clear();
+    s.ally_skill_points.initial = 0;
+    s.add_base_aglaea(
+        OWNER,
+        AglaeaBuild {
+            point_b3: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    close(state(&simulate(&s, 42).unwrap(), OWNER).energy, 20.);
+}
+
+#[test]
+fn thunder_toughness_is_twenty_on_center_and_ten_on_splash_for_the_whole_pair() {
+    let mut s = fixture(350., 2);
+    s.mechanics.currency_wars.clear();
+    for foe in &mut s.waves[0] {
+        foe.stats.toughness_broken = false;
+        s.mechanics.toughness.insert(foe.id.clone(), 50.);
+        s.mechanics.max_toughness.insert(foe.id.clone(), 50.);
+        s.mechanics
+            .natural_weaknesses
+            .insert(foe.id.clone(), vec![Element::Thunder]);
+    }
+    s.max_actions = 2;
+    s.add_base_aglaea(
+        OWNER,
+        AglaeaBuild {
+            break_damage: Some(BreakDamage {
+                level_multiplier: 100.,
+                stance_unit: 10.,
+                break_effect: 0.,
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f0").toughness, 30.);
+    close(state(&r, "f1").toughness, 40.);
+}
+
+#[test]
+fn jades_contract_charges_aglaea_once_and_never_charges_the_partner() {
+    let mut s = fixture(350., 2);
+    let mut jade = unit("jade", 1.);
+    jade.actions.clear();
+    jade.max_energy = 140.;
+    s.allies.push(jade);
+    s.mechanics.currency_wars.push(CurrencyWarsPanel {
+        row: BattleRow::Back,
+        ..Default::default()
+    });
+    let mut q = s.mechanics.element_profiles[OWNER].clone();
+    q.damage_bonus = [(Element::Quantum, 0.)].into();
+    s.mechanics.element_profiles.insert("jade".into(), q);
+    for foe in &s.waves[0] {
+        s.mechanics
+            .element_profiles
+            .get_mut(&foe.id)
+            .unwrap()
+            .resistance
+            .insert(Element::Quantum, 0.);
+    }
+    s.add_aglaea(OWNER, 1, AglaeaBuild::default()).unwrap();
+    s.add_jade_back_with_collector("jade", 1, OWNER).unwrap();
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, OWNER).hp, 980.);
+    close(state(&r, SPRITE).hp, 1228.);
+}
+
+#[test]
+fn invalid_account_levels_do_not_partially_install_a_sprite() {
+    for build in [
+        AglaeaBuild {
+            basic_level: 0,
+            ..Default::default()
+        },
+        AglaeaBuild {
+            skill_level: 11,
+            ..Default::default()
+        },
+        AglaeaBuild {
+            memosprite_talent_level: 7,
+            ..Default::default()
+        },
+    ] {
+        let mut s = fixture(175., 1);
+        assert!(s.add_aglaea(OWNER, 1, build).is_err());
+        assert!(s.mechanics.memosprites.is_empty());
+        assert!(s.mechanics.aglaea.is_empty());
+    }
+}
+
+#[test]
+fn invalid_saved_aglaea_configuration_fails_before_any_action() {
+    let mut s = base(175., 0, 1);
+    s.mechanics.aglaea.get_mut(OWNER).unwrap().0.basic_level = 0;
+    assert!(BattleSession::new(&s, 42).is_err());
+    let mut s = base(175., 0, 1);
+    s.mechanics.memosprites.clear();
+    assert!(BattleSession::new(&s, 42).is_err());
+}
+
+#[test]
+fn skill_heals_a_wounded_existing_sprite_without_resetting_its_action() {
+    let mut s = base(175., 0, 1);
+    // 100 AV 战技、普攻、衣匠。150 AV 敌人群攻，200 AV 再施战技。
+    s.waves[0][0].stats.speed = 10000. / 150.;
+    s.waves[0][0].actions = vec![action("aoe", vec![damage(800., Target::AllEnemies)])];
+    s.max_actions = 20;
+    s.max_av = 201.;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, SPRITE).hp, 1228. - 800. + 1228. * 0.4375);
+    close(state(&r, OWNER).hp, 200.);
+    assert_eq!(r.ally_skill_points, 1);
+    assert_eq!(r.actions, 5);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn saved_currency_wars_scene_preserves_actions_and_seeded_results() {
+    use battle_core::diagnostics::ScenarioFile;
+    let mut s = fixture(350., 2);
+    s.max_actions = 5;
+    s.add_aglaea(
+        OWNER,
+        1,
+        AglaeaBuild {
+            eidolons: 2,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    let r = simulate(&s, 123).unwrap();
+    let saved = simulate(&file.battle, 123).unwrap();
+    close(r.elapsed_av, saved.elapsed_av);
+    for id in [OWNER, SPRITE, "f0", "f1"] {
+        let a = state(&r, id);
+        let b = state(&saved, id);
+        close(a.hp, b.hp);
+        close(a.energy, b.energy);
+        assert_eq!(a.dynamic_values, b.dynamic_values);
+    }
+}

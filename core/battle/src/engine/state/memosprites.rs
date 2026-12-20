@@ -265,6 +265,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.modifiers.set_inheritance(values);
         }
         let actor = self.enter_unit(unit);
+        self.weaving_enter(owner, actor)?;
         if self.units[actor].modifiers.speed_dirty {
             self.speed_targets.push(actor);
         }
@@ -318,6 +319,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn retire_memosprite(&mut self, actor: usize, owner_id: &str) -> Result<(), String> {
         self.remove_memosprite(actor)?;
+        self.weaving_exit(actor)?;
         if !self.status_links.is_empty() {
             self.unbind_status_links(actor)?;
         }

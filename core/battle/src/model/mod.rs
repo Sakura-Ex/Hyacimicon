@@ -1,5 +1,14 @@
 //! 战斗组装输入和执行结果的公开入口。
 mod action;
+mod aglaea;
+pub use aglaea::*;
+/// UnitResult.dynamic_values 中阿格莱雅的剑锋（百分点）与剑舞层数。
+pub const AGLAEA_EDGE: &str = "aglaea.edge";
+pub const AGLAEA_LAYERS: &str = "aglaea.layers";
+/// 主人记录衣匠天赋层数（含离场保留值），在场衣匠记录当前层数。
+pub const AGLAEA_SPEED_STACKS: &str = "aglaea.speed_stacks";
+/// 敌人身上是否有生效的间隙织线，1 为有，0 为无。
+pub const AGLAEA_THREAD: &str = "aglaea.thread";
 mod aha_debt;
 mod elation;
 pub use crate::characters::elation::{aha::*, moment::*};

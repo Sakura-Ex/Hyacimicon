@@ -556,6 +556,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             count += 1;
         }
         axis.truncate(count);
+        for w in &self.weaving {
+            if let Some(end) = w.deadline {
+                let waiting_av = (end - self.timeline.now).max(0.);
+                axis.push(AxisPosition {
+                    id: format!("{}/countdown", self.units[w.owner].spec.id),
+                    summon_owner: None,
+                    remaining_distance: waiting_av * 100.,
+                    speed: 100.,
+                    waiting_av,
+                });
+            }
+        }
         axis.sort_by(|a, b| a.waiting_av.total_cmp(&b.waiting_av));
         let observation = Observation {
             now: self.timeline.now,
@@ -628,7 +640,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some(target) => Some(target),
                 None => {
                     let friendly = summon.is_none() && self.targets_allies(actor, action);
-                    self.lowest_hp_target(actor, friendly == self.units[actor].ally)
+                    self.weaving_target(actor, action).or_else(|| {
+                        self.lowest_hp_target(actor, friendly == self.units[actor].ally)
+                    })
                 }
             }
         };
@@ -647,6 +661,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 时刻中的连续施放共享一次独立轴行动预算。
         if mode != CastMode::Moment {
             self.actions += 1;
+        }
+        // 传统召唤物借用主人索引，战斗事件借用友方单位，两者均不属于角色行动。
+        let acting_unit = (summon.is_none() && !self.is_opening_event(actor)).then_some(actor);
+        for w in &mut self.weaving {
+            w.before(acting_unit, self.units[actor].ally);
         }
         self.dispatch(BattleEvent::ActionStart, Some(actor), Some(&action.id))?;
         // 普通动作和插入动作在同一个动作边界通知已支付的费用。
@@ -675,6 +694,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         self.current_summon = summon;
+        if !self.weaving.is_empty() && summon.is_none() {
+            self.weaving_cast(actor, action)?;
+        }
         self.apply_effects(actor, &action.id, &action.effects)?;
         if self.attack.snapshot.is_some() && self.attack.boundary == state::AttackBoundary::Action {
             self.finish_attack(actor, &action.id)?;
@@ -696,6 +718,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     resources::ResourceOrigin::Action,
                 )?;
             }
+        }
+        if !self.weaving.is_empty() {
+            self.weaving_end(actor, action, summon.is_none())?;
         }
         self.dispatch(BattleEvent::ActionEnd, Some(actor), Some(&action.id))?;
         trace!(

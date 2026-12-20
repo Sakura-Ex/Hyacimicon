@@ -65,7 +65,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         summon: Option<SummonId>,
         rule: StatusRule,
     ) -> Result<bool, String> {
-        if self.effect_modifiers(recipient, summon).immune(rule.kind) {
+        if self.effect_modifiers(recipient, summon).immune(rule.kind)
+            || (summon.is_none() && self.weaving_immune(recipient, rule.kind))
+        {
             trace!(
                 self,
                 "effect_immune",

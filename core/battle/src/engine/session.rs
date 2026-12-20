@@ -318,6 +318,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         state.apply_opening_effects()?;
         state.spawn_opening_summons()?;
         state.spawn_independents()?;
+        if !state.weaving.is_empty() {
+            state.weaving_open()?;
+        }
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.dispatch(BattleEvent::CycleStart, None, None)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
@@ -591,6 +594,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             let choice = self.state.legal_operations(point, actor).find(|op| {
                 let i = self.state.runtime_actor_index(op.actor);
                 let action = &self.state.units[i].spec.actions[op.action];
+                if !self.state.weaving.is_empty() && !self.state.weaving_auto(i, action) {
+                    return false;
+                }
                 self.state.aha_skill_build(i, action).is_none()
                     || self.state.sp[self.state.side(i)] >= 2
                     || self.state.emanator().is_none()

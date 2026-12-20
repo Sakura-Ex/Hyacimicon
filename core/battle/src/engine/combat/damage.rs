@@ -104,6 +104,15 @@ impl<F: DamageFormula> State<'_, F> {
                     self.record_attack_recipient(actor, victim);
                 }
                 let mut attacker = self.attack_stats(actor, self.damage_element)?;
+                if !self.weaving.is_empty()
+                    && !ADDITIONAL
+                    && self.event_depth == 0
+                    && action == AGLAEA_ENHANCED_BASIC
+                {
+                    if let Some(w) = self.weaving.iter().find(|w| w.member(actor) && w.supreme()) {
+                        attacker.damage_bonus += w.pair_bonus(self.axes[self.primary(actor)].speed);
+                    }
+                }
                 // 欢愉度已计入基础量，常规增伤和属性增伤不再参与。
                 if self.hit_attack_type(actor) == AttackType::Elation {
                     attacker.damage_bonus = 0.;
@@ -130,6 +139,13 @@ impl<F: DamageFormula> State<'_, F> {
                     factor,
                     crit_rate: can_crit.then_some(attacker.crit_rate),
                 })?;
+                if !self.weaving.is_empty()
+                    && !ADDITIONAL
+                    && self.event_depth == 0
+                    && action == AGLAEA_ENHANCED_BASIC
+                {
+                    self.weaving_record(actor, victim, result.amount);
+                }
                 self.resolve_damage::<ADDITIONAL>(
                     actor.into(),
                     victim,

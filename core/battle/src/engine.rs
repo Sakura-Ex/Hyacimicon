@@ -18,6 +18,7 @@ macro_rules! trace {
 }
 
 use crate::mechanics::attributes::{Attribute, Read};
+mod aglaea;
 mod attributes;
 mod combat;
 mod currency_wars;
