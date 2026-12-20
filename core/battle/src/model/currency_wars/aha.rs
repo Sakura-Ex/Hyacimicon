@@ -38,8 +38,8 @@ impl Scenario {
         moment: AhaMoment,
         build: AhaBuild,
     ) -> Result<(), String> {
-        self.install_aha_build(owner, moment, build, |scene, moment| {
-            scene.add_aha(owner, variant, stars, moment)
+        self.assemble(|scene| {
+            scene.install_aha_build(owner, moment, build, Some((variant, stars)), None)
         })
     }
 }

@@ -472,9 +472,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .enumerate()
             .filter_map(move |(action, a)| {
                 (matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
-                    && self
-                        .aha_skill_build(actor, a)
-                        .is_none_or(|b| self.select_emanator(actor, b).is_some())
                     && self.affordable(actor, a, CastMode::Normal))
                 .then_some(Operation {
                     actor: visible,
@@ -556,18 +553,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             count += 1;
         }
         axis.truncate(count);
-        for w in &self.weaving {
-            if let Some(end) = w.deadline {
-                let waiting_av = (end - self.timeline.now).max(0.);
-                axis.push(AxisPosition {
-                    id: format!("{}/countdown", self.units[w.owner].spec.id),
-                    summon_owner: None,
-                    remaining_distance: waiting_av * 100.,
-                    speed: 100.,
-                    waiting_av,
-                });
-            }
-        }
+        self.project_countdowns(&mut axis);
         axis.sort_by(|a, b| a.waiting_av.total_cmp(&b.waiting_av));
         let observation = Observation {
             now: self.timeline.now,
@@ -629,23 +615,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // Bind once even when a nested conditional/loop is the first target use.
-        self.bound_target = if let Some(build) = self.aha_skill_build(actor, action) {
-            let target = primary_target
-                .or_else(|| self.select_emanator(actor, build))
-                .filter(|&i| i != actor && i < self.input.allies.len() && self.selectable(actor, i))
-                .ok_or("emanator requires another selectable ally")?;
-            Some(target)
-        } else {
-            match primary_target {
-                Some(target) => Some(target),
-                None => {
-                    let friendly = summon.is_none() && self.targets_allies(actor, action);
-                    self.weaving_target(actor, action).or_else(|| {
-                        self.lowest_hp_target(actor, friendly == self.units[actor].ally)
-                    })
-                }
-            }
-        };
+        self.bound_target = self.bind_primary(actor, action, primary_target, summon.is_some())?;
         // The event uses the follow-up queue without becoming a character follow-up.
         self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {
             actor,
@@ -664,9 +634,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 传统召唤物借用主人索引，战斗事件借用友方单位，两者均不属于角色行动。
         let acting_unit = (summon.is_none() && !self.is_opening_event(actor)).then_some(actor);
-        for w in &mut self.weaving {
-            w.before(acting_unit, self.units[actor].ally);
-        }
+        self.character_before(acting_unit, self.units[actor].ally);
         self.dispatch(BattleEvent::ActionStart, Some(actor), Some(&action.id))?;
         // 普通动作和插入动作在同一个动作边界通知已支付的费用。
         self.resource_event(
@@ -694,9 +662,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         self.current_summon = summon;
-        if !self.weaving.is_empty() && summon.is_none() {
-            self.weaving_cast(actor, action)?;
-        }
+        self.character_cast(actor, action)?;
         self.apply_effects(actor, &action.id, &action.effects)?;
         if self.attack.snapshot.is_some() && self.attack.boundary == state::AttackBoundary::Action {
             self.finish_attack(actor, &action.id)?;
@@ -719,9 +685,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
         }
-        if !self.weaving.is_empty() {
-            self.weaving_end(actor, action, summon.is_none())?;
-        }
+        self.character_end(Some((actor, action, summon.is_none())))?;
         self.dispatch(BattleEvent::ActionEnd, Some(actor), Some(&action.id))?;
         trace!(
             self,

@@ -323,51 +323,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid emanator ratio".into());
                 }
-                if let Some(source) = self.emanator() {
-                    let config = self
-                        .input
-                        .mechanics
-                        .aha
-                        .as_ref()
-                        .ok_or("missing elation base")?;
-                    let element = *config
-                        .full
-                        .as_ref()
-                        .and_then(|b| b.ally_elements.get(self.units[source].spec.id))
-                        .ok_or("missing emanator element")?;
-                    let base = finite(
-                        self.input
-                            .mechanics
-                            .aha_moment
-                            .as_ref()
-                            .ok_or("missing elation base")?
-                            .base_damage
-                            * ratio
-                            * (1. + self.total(source, Attribute::Elation)?),
-                        "emanator damage",
-                    )?;
+                if let Some((source, element)) = self.emanator_hit()? {
                     self.attack_type_aliases.push((
                         source,
                         AttackType::Elation,
                         AttackType::Insert,
                     ));
-                    let result = self.with_damage_element(
+                    let result = self.elation_hit(
                         source,
                         action,
-                        DamageElement::Fixed { element },
-                        AttackType::Elation,
-                        |state| {
-                            state.damage_hits(
-                                source,
-                                action,
-                                base,
-                                DamageSequence::Additional {
-                                    counts_as_hit: false,
-                                },
-                                true,
-                                Target::AllEnemies,
-                            )
+                        element,
+                        ratio,
+                        DamageSequence::Additional {
+                            counts_as_hit: false,
                         },
+                        Target::AllEnemies,
                     );
                     self.attack_type_aliases.pop();
                     result?;
@@ -378,38 +348,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ratio,
                 target,
             } => {
-                // 欢愉伤害也可来自普攻、追击和终结技。欢愉技的施放权限在动作入口检查。
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid elation ratio".into());
                 }
                 if self.ensure_attack(actor, action)? {
-                    let config = self
-                        .input
-                        .mechanics
-                        .aha_moment
-                        .as_ref()
-                        .ok_or("missing elation base")?;
-                    let base = finite(
-                        config.base_damage
-                            * ratio
-                            * (1. + self.total(actor, Attribute::Elation)?),
-                        "elation damage",
-                    )?;
-                    self.with_damage_element(
+                    self.elation_hit(
                         actor,
                         action,
-                        DamageElement::Fixed { element },
-                        AttackType::Elation,
-                        |state| {
-                            state.damage_hits(
-                                actor,
-                                action,
-                                base,
-                                DamageSequence::Attack(1),
-                                true,
-                                target,
-                            )
-                        },
+                        element,
+                        ratio,
+                        DamageSequence::Attack(1),
+                        target,
                     )?;
                 }
             }

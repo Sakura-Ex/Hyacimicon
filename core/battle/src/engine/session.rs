@@ -318,9 +318,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         state.apply_opening_effects()?;
         state.spawn_opening_summons()?;
         state.spawn_independents()?;
-        if !state.weaving.is_empty() {
-            state.weaving_open()?;
-        }
+        state.open_characters()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.dispatch(BattleEvent::CycleStart, None, None)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
@@ -589,18 +587,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let forced = &self.state.input.mechanics.automatic_allies;
         if automatic || actor.is_some_and(|i| forced.contains(self.state.units[i].spec.id)) {
-            // 继承普通 AI 的 ForceUseWhenNoLingShi 和 CheckBPWhenLingShiExists。
-            // 手动合法列表不受自动保留战技点的策略限制。
-            let choice = self.state.legal_operations(point, actor).find(|op| {
-                let i = self.state.runtime_actor_index(op.actor);
-                let action = &self.state.units[i].spec.actions[op.action];
-                if !self.state.weaving.is_empty() && !self.state.weaving_auto(i, action) {
-                    return false;
-                }
-                self.state.aha_skill_build(i, action).is_none()
-                    || self.state.sp[self.state.side(i)] >= 2
-                    || self.state.emanator().is_none()
-            });
+            let choice = self
+                .state
+                .legal_operations(point, actor)
+                .find(|op| self.state.automatic_choice(op));
             if choice.is_none() && point != DecisionPoint::Insert {
                 return Err("turn policy declined all legal actions".into());
             }

@@ -1,5 +1,8 @@
 //! 4.7 dfdfe3337 的 AvatarSkillConfig、AvatarServantSkillConfig 和 AvatarRankConfig。
 //! 星魂三提升普攻、战技和忆灵天赋，星魂五提升终结技、天赋和忆灵技。
+mod runtime;
+pub(crate) use runtime::Aglaea;
+
 use crate::model::*;
 use crate::{
     elements::{DamageElement, Element},
@@ -46,16 +49,21 @@ impl AglaeaBuild {
     }
 
     pub(crate) fn thread(self) -> Effect {
-        if self.talent_level == Self::default().talent_level {
-            return thread(self.eidolons);
+        let ratio = (240. + 9. * growth(self.effective_talent())) / 2000.;
+        // Avatar_Aglaea_00_Ability:4625，AglaeaBomb 为 Pursued。
+        Effect::AdditionalDamage {
+            scale: Scale::Attack,
+            ratio: n(ratio),
+            flat: n(0.),
+            element: THUNDER,
+            attack_type: AttackType::Pursued,
+            can_crit: true,
+            target: Target::AbilityTarget,
+            counts_as_hit: false,
         }
-        thread_at(self.effective_talent())
     }
 
     pub(crate) fn technique_effects(self) -> Vec<Effect> {
-        if self.break_damage.is_none() {
-            return technique();
-        }
         self.segment(1., 20., Target::AllEnemies, AttackType::Maze)
     }
 
@@ -88,36 +96,6 @@ impl AglaeaBuild {
         }
         effects
     }
-}
-
-// 保留试用配置入口，供使用星魂数和默认秘技的引擎调用。
-pub(crate) fn thread(eidolons: u8) -> Effect {
-    thread_at(
-        AglaeaBuild {
-            eidolons,
-            ..Default::default()
-        }
-        .effective_talent(),
-    )
-}
-
-fn thread_at(level: u8) -> Effect {
-    let ratio = (240. + 9. * growth(level)) / 2000.;
-    // Avatar_Aglaea_00_Ability:4625，AglaeaBomb 为 Pursued。
-    Effect::AdditionalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: THUNDER,
-        attack_type: AttackType::Pursued,
-        can_crit: true,
-        target: Target::AbilityTarget,
-        counts_as_hit: false,
-    }
-}
-
-pub(crate) fn technique() -> Vec<Effect> {
-    AglaeaBuild::default().segment(1., 20., Target::AllEnemies, AttackType::Maze)
 }
 
 fn hits(build: AglaeaBuild, main: f64, side: f64, parts: &[(f64, f64)]) -> Vec<Effect> {

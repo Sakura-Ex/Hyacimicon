@@ -195,8 +195,8 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::Attack => stats.attack,
             Attribute::Defense => stats.defense,
             Attribute::CritRate => stats.crit_rate,
-            Attribute::CritDamage => stats.crit_damage + self.emanator_bonus(actor, stat),
-            Attribute::Elation => self.emanator_bonus(actor, stat),
+            Attribute::CritDamage => stats.crit_damage,
+            Attribute::Elation => 0.,
             Attribute::DamageBonus => stats.damage_bonus,
             Attribute::HealingBonus => stats.healing_bonus,
             Attribute::EnergyRegenRate => 1.0,
@@ -218,11 +218,7 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::IncomingHealingBonus => stats.incoming_healing_bonus,
             Attribute::ShieldBonus => stats.shield_bonus,
         };
-        let base = if self.weaving.is_empty() {
-            base
-        } else {
-            base + self.weaving_attribute(actor, stat)
-        };
+        let base = base + self.character_attribute(actor, stat);
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
         if stat == Attribute::DamageReduction {
             let retained = unit.modifiers.damage_retention(value)?;

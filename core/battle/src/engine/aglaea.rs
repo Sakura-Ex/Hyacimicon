@@ -1,18 +1,13 @@
 //! 仅处理场景已登记的阿格莱雅和她当前的衣匠实例。
 use super::*;
+use crate::characters::remembrance::aglaea::Aglaea;
 use crate::currency_wars::characters::remembrance::aglaea::SwordDance;
 use resources::ResourceOrigin::{FixedEffect, RegularEffect};
 
 pub(crate) struct Weaving {
-    pub owner: usize,
-    pub sprite: Option<usize>,
-    build: AglaeaBuild,
-    pub dance: Option<SwordDance>,
-    pub deadline: Option<f64>,
-    pub mark: Option<usize>,
-    pub speed_stacks: u8,
-    pub pierce: u8,
-    pub pair_hits: Vec<(usize, f64)>,
+    pub(super) base: Aglaea,
+    pub(super) dance: Option<SwordDance>,
+    pair_hits: Vec<(usize, f64)>,
 }
 
 impl Weaving {
@@ -129,79 +124,21 @@ impl Weaving {
                         "Aglaea or Garmentmaker actions disagree with build for {id:?}"
                     ));
                 }
-                Self::new(index, build, stars)
+                Ok(Self {
+                    base: Aglaea::new(index, build),
+                    dance: stars.map(SwordDance::new).transpose()?,
+                    pair_hits: Vec::new(),
+                })
             })
             .collect()
     }
-    pub fn new(owner: usize, build: AglaeaBuild, stars: Option<u8>) -> Result<Self, String> {
-        Ok(Self {
-            owner,
-            sprite: None,
-            build,
-            dance: stars.map(SwordDance::new).transpose()?,
-            deadline: None,
-            mark: None,
-            speed_stacks: 0,
-            pierce: 0,
-            pair_hits: Vec::new(),
-        })
-    }
-    pub fn supreme(&self) -> bool {
-        self.deadline.is_some()
-    }
-    pub fn member(&self, i: usize) -> bool {
-        self.owner == i || self.sprite == Some(i)
-    }
+
     pub(super) fn before(&mut self, actor: Option<usize>, ally: bool) {
-        let supreme = self.supreme();
-        if let Some(d) = &mut self.dance {
-            let own = actor == Some(self.owner);
-            d.before_action(supreme, own, ally && actor.is_some() && !own);
+        self.base.before_action(actor);
+        if let Some(dance) = &mut self.dance {
+            let own = actor == Some(self.base.owner);
+            dance.before_action(self.base.supreme(), own, ally && actor.is_some() && !own);
         }
-        if self.build.eidolons >= 2 {
-            self.pierce = if actor.is_some_and(|i| self.member(i)) {
-                (self.pierce + 1).min(3)
-            } else {
-                0
-            };
-        }
-    }
-    pub fn stack(&mut self) {
-        self.speed_stacks =
-            (self.speed_stacks + 1).min(if self.build.eidolons >= 4 { 7 } else { 6 });
-    }
-    pub fn exit(&mut self) {
-        self.deadline = None;
-        self.sprite = None;
-        self.speed_stacks = if self.build.point_b2 {
-            self.speed_stacks.min(1)
-        } else {
-            0
-        };
-    }
-    pub fn speed(&self, i: usize, base: f64) -> f64 {
-        let per = if self.sprite == Some(i) {
-            self.build.sprite_speed_per_stack()
-        } else if self.owner == i && self.supreme() {
-            base * self.build.owner_speed_per_stack()
-        } else {
-            0.
-        };
-        per * f64::from(self.speed_stacks)
-    }
-    pub fn pair_bonus(&self, speed: f64) -> f64 {
-        let rank = if self.build.eidolons < 6 {
-            0.
-        } else if speed > 320. {
-            0.6
-        } else if speed > 240. {
-            0.3
-        } else if speed > 160. {
-            0.1
-        } else {
-            0.
-        };
-        rank + self.dance.as_ref().map_or(0., SwordDance::pair_bonus)
     }
 }
 
@@ -219,13 +156,13 @@ impl<F: DamageFormula> State<'_, F> {
                     && self
                         .weaving
                         .iter()
-                        .any(|w| w.mark == Some(i) && self.units[w.owner].alive());
+                        .any(|w| w.base.mark == Some(i) && self.units[w.base.owner].alive());
                 values.insert(AGLAEA_THREAD.into(), f64::from(u8::from(marked)));
                 continue;
             }
-            if let Some(w) = self.weaving.iter().find(|w| w.member(i)) {
-                values.insert(AGLAEA_SPEED_STACKS.into(), f64::from(w.speed_stacks));
-                if w.owner == i {
+            if let Some(w) = self.weaving.iter().find(|w| w.base.member(i)) {
+                values.insert(AGLAEA_SPEED_STACKS.into(), f64::from(w.base.speed_stacks));
+                if w.base.owner == i {
                     if let Some(d) = &w.dance {
                         values.insert(AGLAEA_EDGE.into(), f64::from(d.edge()));
                         values.insert(AGLAEA_LAYERS.into(), f64::from(d.layers()));
@@ -236,115 +173,91 @@ impl<F: DamageFormula> State<'_, F> {
     }
     pub(super) fn weaving_open(&mut self) -> Result<(), String> {
         for index in 0..self.weaving.len() {
-            let owner = self.weaving[index].owner;
+            let owner = self.weaving[index].base.owner;
             let unit = &self.units[owner];
             if !unit.alive() {
                 continue;
             }
-            let floor = unit.spec.max_energy * 0.5;
-            let build = self.weaving[index].build;
-            if build.point_b3 && unit.energy < floor {
-                self.change_energy(
-                    owner,
-                    owner,
-                    "aglaea.trace",
-                    floor - unit.energy,
-                    FixedEffect,
-                )?;
+            let base = &self.weaving[index].base;
+            let energy = base.opening_energy(unit.energy, unit.spec.max_energy);
+            let technique = base.technique();
+            if energy > 0. {
+                self.change_energy(owner, owner, "aglaea.trace", energy, FixedEffect)?;
             }
-            if build.technique {
+            if let Some((energy, attack)) = technique {
                 let id = format!("{}/garmentmaker", self.units[owner].spec.id);
                 self.summon_memosprite(owner, &id)?;
                 let name = "aglaea.technique";
-                self.change_energy(owner, owner, name, 30., RegularEffect)?;
-                self.apply_effects(
-                    owner,
-                    name,
-                    &[Effect::AttackInstance {
-                        effects: build.technique_effects(),
-                    }],
-                )?;
+                self.change_energy(owner, owner, name, energy, RegularEffect)?;
+                self.apply_effects(owner, name, &[attack])?;
                 let mark = self
                     .targets(owner, name, Target::EnemyRandomUniform)?
                     .next();
-                self.weaving[index].mark = mark;
+                self.weaving[index].base.mark = mark;
             }
         }
         Ok(())
     }
     pub(super) fn weaving_target(&self, actor: usize, action: &Action) -> Option<usize> {
-        if !matches!(
-            action.id.as_str(),
-            AGLAEA_BASIC | AGLAEA_ENHANCED_BASIC | GARMENTMAKER_SKILL
-        ) {
-            return None;
-        }
         self.weaving
             .iter()
-            .find(|w| w.member(actor))?
-            .mark
+            .find_map(|w| w.base.preferred_target(actor, &action.id))
             .filter(|&i| self.is_primary_enemy(actor, i))
     }
+
     pub(super) fn weaving_auto(&self, actor: usize, action: &Action) -> bool {
-        if action.id != AGLAEA_SKILL {
-            return true;
-        }
-        self.weaving
-            .iter()
-            .find(|w| w.owner == actor)
-            .and_then(|w| w.sprite)
-            .is_none_or(|i| {
+        self.weaving.iter().all(|w| {
+            w.base.auto(actor, &action.id, |i| {
                 let u = &self.units[i];
-                u.hp < u.health.max_hp * 0.5
+                (u.hp, u.health.max_hp)
             })
+        })
     }
-    pub(super) fn weaving_enter(&mut self, owner: usize, actor: usize) -> Result<(), String> {
-        let Some(w) = self.weaving.iter_mut().find(|w| w.owner == owner) else {
-            return Ok(());
+    pub(super) fn character_sprite_enter(&mut self, owner: usize, actor: usize) {
+        if self.weaving.is_empty() {
+            return;
+        }
+        let speed = self.axes[self.primary(owner)].speed;
+        let Some(w) = self.weaving.iter_mut().find(|w| w.base.owner == owner) else {
+            return;
         };
-        w.sprite = Some(actor);
-        let speed = self.axes[self.primary(owner)].speed * 0.35;
-        self.units[actor].unmodified_speed = speed;
+        self.units[actor].unmodified_speed = w.base.enter(actor, speed);
         let axis = self.primary(actor);
         self.axes[axis].remaining = 0.;
         self.units[actor].modifiers.speed_dirty = true;
-        Ok(())
     }
-    pub(super) fn weaving_exit(&mut self, actor: usize) -> Result<(), String> {
-        let Some(w) = self.weaving.iter_mut().find(|w| w.sprite == Some(actor)) else {
+    pub(super) fn character_sprite_exit(&mut self, actor: usize) -> Result<(), String> {
+        let Some(w) = self
+            .weaving
+            .iter_mut()
+            .find(|w| w.base.sprite == Some(actor))
+        else {
             return Ok(());
         };
-        let owner = w.owner;
-        w.exit();
+        let owner = w.base.owner;
+        let energy = w.base.exit();
         self.prepare_speed(owner, false)?;
         self.sync_speeds()?;
         if self.units[owner].alive() {
-            self.change_energy(actor, owner, "garmentmaker.exit", 20., RegularEffect)?;
+            self.change_energy(actor, owner, "garmentmaker.exit", energy, RegularEffect)?;
         }
         Ok(())
     }
     pub(super) fn weaving_immune(&self, actor: usize, kind: StatusKind) -> bool {
-        kind == StatusKind::Control
-            && self
-                .weaving
-                .iter()
-                .any(|w| w.sprite == Some(actor) && w.supreme())
+        self.weaving.iter().any(|w| w.base.immune(actor, kind))
     }
+
     pub(super) fn weaving_cast(&mut self, actor: usize, a: &Action) -> Result<(), String> {
-        if !matches!(a.id.as_str(), AGLAEA_SKILL | AGLAEA_ULTIMATE) {
-            return Ok(());
-        }
-        let Some(index) = self.weaving.iter().position(|w| w.owner == actor) else {
+        let Some((index, ratio)) = self
+            .weaving
+            .iter()
+            .enumerate()
+            .find_map(|(i, w)| w.base.heal_ratio(actor, &a.id).map(|ratio| (i, ratio)))
+        else {
             return Ok(());
         };
-        let ult = a.kind == ActionKind::Ultimate;
-        let existing = self.weaving[index].sprite;
+        let existing = self.weaving[index].base.sprite;
         if let Some(i) = existing {
-            let ratio = if ult {
-                1.
-            } else {
-                self.weaving[index].build.skill_heal_ratio()
-            };
             let saved = self.bound_target.replace(i);
             let result = self.apply_effects(
                 actor,
@@ -362,12 +275,13 @@ impl<F: DamageFormula> State<'_, F> {
             let id = format!("{}/garmentmaker", self.units[actor].spec.id);
             self.summon_memosprite(actor, &id)?;
         }
-        if ult && self.weaving[index].sprite.is_some() {
-            self.weaving[index].deadline = Some(self.timeline.now + 100.);
+        let base = &mut self.weaving[index].base;
+        let advance = base.after_cast(&a.id, existing.is_none(), self.timeline.now);
+        if base.supreme() {
             self.prepare_speed(actor, false)?;
             self.sync_speeds()?;
         }
-        if ult || existing.is_none() {
+        if advance {
             let axis = self.primary(actor);
             if self.turn.map(state::NaturalTurn::axis) == Some(axis) {
                 self.axes[axis].next_shift = DISTANCE;
@@ -378,96 +292,63 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
     pub(super) fn weaving_attribute(&self, i: usize, stat: Attribute) -> f64 {
-        let mut bonus = 0.;
-        for w in &self.weaving {
-            if stat == Attribute::Vulnerability
-                && w.mark == Some(i)
-                && w.build.eidolons >= 1
-                && self.units[w.owner].alive()
-            {
-                bonus += 0.15;
-            }
-            if stat == Attribute::Speed && w.member(i) {
-                let owner = &self.units[w.owner].spec;
-                bonus += w.speed(
+        self.weaving
+            .iter()
+            .map(|w| {
+                let owner = &self.units[w.base.owner];
+                w.base.attribute(
                     i,
-                    self.input
-                        .mechanics
-                        .base_speed
-                        .get(owner.id)
-                        .copied()
-                        .unwrap_or(owner.stats.speed),
-                );
-            }
-            // 衣匠动态继承主人攻击、穿透和无视防御，避免两次结算。
-            if i != w.owner {
-                continue;
-            }
-            match stat {
-                Attribute::DefenseIgnore => bonus += 0.14 * f64::from(w.pierce),
-                Attribute::ResistancePenetration if w.supreme() && w.build.eidolons >= 6 => {
-                    bonus += 0.2
-                }
-                Attribute::Attack if w.build.point_b1 && w.supreme() => {
-                    if let Some(sprite) = w.sprite {
-                        bonus += 7.2 * self.axes[self.primary(i)].speed
-                            + 3.6 * self.axes[self.primary(sprite)].speed;
-                    }
-                }
-                _ => {}
-            }
-        }
-        bonus
+                    stat,
+                    owner.alive(),
+                    || {
+                        self.input
+                            .mechanics
+                            .base_speed
+                            .get(owner.spec.id)
+                            .copied()
+                            .unwrap_or(owner.spec.stats.speed)
+                    },
+                    |actor| self.axes[self.primary(actor)].speed,
+                )
+            })
+            .sum()
     }
-    pub(super) fn weaving_mark(&mut self, actor: usize, action: &str) {
-        if self.event_depth != 0 || !matches!(action, AGLAEA_BASIC | AGLAEA_ENHANCED_BASIC) {
-            return;
-        }
-        if let Some(w) = self
-            .weaving
-            .iter_mut()
-            .find(|w| w.owner == actor && w.sprite.is_some())
-        {
-            w.mark = self.bound_target;
+    pub(super) fn character_attack_start(&mut self, actor: usize, action: &str) {
+        if self.event_depth == 0 {
+            for w in &mut self.weaving {
+                w.base.mark_on_attack(actor, action, self.bound_target);
+            }
         }
     }
-    pub(super) fn weaving_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
-        if self.event_depth != 0
-            || !matches!(
-                action,
-                AGLAEA_BASIC | AGLAEA_ENHANCED_BASIC | GARMENTMAKER_SKILL
-            )
-        {
+
+    pub(super) fn character_attack_end(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        if self.event_depth != 0 {
             return Ok(());
         }
-        let Some(index) = self
-            .weaving
-            .iter()
-            .position(|w| w.member(actor) && w.sprite.is_some())
-        else {
+        let Some((index, outcome)) = self.weaving.iter().enumerate().find_map(|(i, w)| {
+            w.base
+                .after_attack(actor, action, &self.attack.targets)
+                .map(|outcome| (i, outcome))
+        }) else {
             return Ok(());
         };
-        let w = &self.weaving[index];
-        let owner = w.owner;
-        let e = w.build.eidolons;
-        let marked = w.mark.filter(|v| self.attack.targets.contains(v));
-        if let Some(target) = marked {
-            if e >= 1 {
-                self.change_energy(actor, owner, action, 20., RegularEffect)?;
-            }
-            if actor == owner && self.units[target].alive() {
-                let saved = self.bound_target.replace(target);
-                let result =
-                    self.apply_effects(owner, action, &[self.weaving[index].build.thread()]);
-                self.bound_target = saved;
-                result?;
-            }
+        let owner = self.weaving[index].base.owner;
+        if outcome.energy > 0. {
+            self.change_energy(actor, owner, action, outcome.energy, RegularEffect)?;
         }
-        if (actor != owner && marked.is_some())
-            || (actor == owner && e >= 4 && !self.attack.targets.is_empty())
-        {
-            if let Some(sprite) = self.weaving[index].sprite {
-                self.weaving[index].stack();
+        if let Some(target) = outcome.thread.filter(|&i| self.units[i].alive()) {
+            let saved = self.bound_target.replace(target);
+            let result = self.apply_effects(owner, action, &[self.weaving[index].base.thread()]);
+            self.bound_target = saved;
+            result?;
+        }
+        if outcome.stack {
+            if let Some(sprite) = self.weaving[index].base.sprite {
+                self.weaving[index].base.stack();
                 self.prepare_speed(sprite, false)?;
                 self.prepare_speed(owner, false)?;
                 self.sync_speeds()?;
@@ -475,17 +356,31 @@ impl<F: DamageFormula> State<'_, F> {
         }
         Ok(())
     }
-    pub(super) fn weaving_record(&mut self, actor: usize, target: usize, amount: f64) {
-        if let Some(w) = self
-            .weaving
-            .iter_mut()
-            .find(|w| w.member(actor) && w.supreme() && w.dance.is_some())
-        {
-            if let Some((_, sum)) = w.pair_hits.iter_mut().find(|(i, _)| *i == target) {
-                *sum += amount;
-            } else {
-                w.pair_hits.push((target, amount));
+    // 同一次命中只定位一次，结算后用返回的下标累计实际伤害。
+    pub(super) fn character_hit_bonus(
+        &self,
+        actor: usize,
+        action: &str,
+        bonus: &mut f64,
+    ) -> Option<usize> {
+        for (index, w) in self.weaving.iter().enumerate() {
+            if let Some(extra) = w
+                .base
+                .pair_bonus(actor, action, || self.axes[self.primary(actor)].speed)
+            {
+                *bonus += extra + w.dance.as_ref().map_or(0., SwordDance::pair_bonus);
+                return w.dance.map(|_| index);
             }
+        }
+        None
+    }
+
+    pub(super) fn character_record_hit(&mut self, index: usize, target: usize, amount: f64) {
+        let hits = &mut self.weaving[index].pair_hits;
+        if let Some((_, sum)) = hits.iter_mut().find(|(i, _)| *i == target) {
+            *sum += amount;
+        } else {
+            hits.push((target, amount));
         }
     }
     pub(super) fn weaving_end(
@@ -496,9 +391,11 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         for index in 0..self.weaving.len() {
             let w = &self.weaving[index];
-            let owner = w.owner;
-            if unit_action && w.sprite == Some(actor) && a.id == GARMENTMAKER_SKILL {
-                self.change_energy(actor, owner, &a.id, 10., RegularEffect)?;
+            let owner = w.base.owner;
+            if unit_action {
+                if let Some(energy) = w.base.sprite_energy(actor, &a.id) {
+                    self.change_energy(actor, owner, &a.id, energy, RegularEffect)?;
+                }
             }
             let Some(mut dance) = self.weaving[index].dance else {
                 continue;
@@ -537,20 +434,20 @@ impl<F: DamageFormula> State<'_, F> {
         }
         Ok(())
     }
-    pub(super) fn weaving_wait(&self, delta: f64) -> Option<f64> {
+    pub(super) fn character_wait(&self, delta: f64) -> Option<f64> {
         self.weaving
             .iter()
-            .filter_map(|w| w.deadline)
+            .filter_map(|w| w.base.deadline)
             .map(|end| (end - self.timeline.now).max(0.))
             .filter(|&wait| wait <= delta)
             .min_by(f64::total_cmp)
     }
-    pub(super) fn weaving_expire(&mut self) -> Result<(), String> {
+    pub(super) fn expire_characters(&mut self) -> Result<(), String> {
         for index in 0..self.weaving.len() {
             let w = &self.weaving[index];
-            if w.deadline.is_some_and(|end| end <= self.timeline.now) {
-                if let Some(sprite) = w.sprite {
-                    self.dismiss_memosprite(w.owner, self.units[sprite].spec.id)?;
+            if w.base.deadline.is_some_and(|end| end <= self.timeline.now) {
+                if let Some(sprite) = w.base.sprite {
+                    self.dismiss_memosprite(w.base.owner, self.units[sprite].spec.id)?;
                 }
             }
         }

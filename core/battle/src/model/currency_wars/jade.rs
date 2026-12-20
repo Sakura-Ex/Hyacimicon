@@ -32,6 +32,38 @@ pub fn jade_back_panel(stars: u8, eidolons: u8) -> Result<CurrencyWarsPanel, Str
 }
 
 impl Scenario {
+    pub(in crate::model) fn lineup_jade(
+        &mut self,
+        i: usize,
+        input: &crate::model::CharacterBuild,
+        _: &crate::model::CharacterRegistration,
+        team: &mut crate::model::lineup::Team,
+    ) -> Result<(), String> {
+        let panel = jade_back_panel(input.stars, input.eidolons)?;
+        let target = &mut self.mechanics.currency_wars[i];
+        target.front.base = panel.front.base;
+        target.back.base = panel.back.base;
+        target.base_correction = panel.base_correction;
+        target.correction_per_eidolon = panel.correction_per_eidolon;
+        let scores = self
+            .allies
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| self.mechanics.line_row(*index) == Some(BattleRow::Front))
+            .filter_map(|(_, unit)| {
+                let score = team.input.scores.get(&unit.id)?;
+                Some((
+                    unit.id.clone(),
+                    JadeTargetScore {
+                        max_skill_tag_weight: score.max_skill_tag_weight,
+                        damage_carry: score.damage_carry,
+                    },
+                ))
+            })
+            .collect();
+        self.add_jade_back_with_scores(&input.owner, input.stars, &scores)
+    }
+
     /// 4.7 翡翠。先组好队伍、站位、量子面板和能量（通常为 70/140）。
     /// 普攻、终结技和追击由本入口提供，翡翠的动作列表应为空。
     pub fn add_jade_back(&mut self, owner: &str, stars: u8) -> Result<(), String> {

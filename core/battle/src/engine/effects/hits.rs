@@ -17,6 +17,35 @@ pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), S
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 欢愉技和借用队友面板的附伤共享基础量、欢愉度和元素命中流程。
+    pub(super) fn elation_hit(
+        &mut self,
+        actor: usize,
+        action: &str,
+        element: Element,
+        ratio: f64,
+        sequence: DamageSequence,
+        target: Target,
+    ) -> Result<(), String> {
+        let moment = self
+            .input
+            .mechanics
+            .aha_moment
+            .as_ref()
+            .ok_or("missing elation base")?;
+        let base = finite(
+            moment.base_damage * ratio * (1. + self.total(actor, Attribute::Elation)?),
+            "elation damage",
+        )?;
+        self.with_damage_element(
+            actor,
+            action,
+            DamageElement::Fixed { element },
+            AttackType::Elation,
+            |state| state.damage_hits(actor, action, base, sequence, true, target),
+        )
+    }
+
     pub(super) fn damage_coefficients(
         &self,
         actor: usize,

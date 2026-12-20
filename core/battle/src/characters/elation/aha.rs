@@ -10,6 +10,7 @@ use crate::{
 };
 
 pub(crate) mod debt;
+mod rules;
 
 use std::collections::BTreeMap;
 pub const AHA_EMANATOR: &str = "aha.emanator";

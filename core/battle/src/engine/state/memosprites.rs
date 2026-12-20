@@ -265,7 +265,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.modifiers.set_inheritance(values);
         }
         let actor = self.enter_unit(unit);
-        self.weaving_enter(owner, actor)?;
+        self.character_sprite_enter(owner, actor);
         if self.units[actor].modifiers.speed_dirty {
             self.speed_targets.push(actor);
         }
@@ -319,10 +319,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn retire_memosprite(&mut self, actor: usize, owner_id: &str) -> Result<(), String> {
         self.remove_memosprite(actor)?;
-        self.weaving_exit(actor)?;
+        // 退场回调按解绑后的属性结算，共享状态撤销，复制状态保留。
         if !self.status_links.is_empty() {
             self.unbind_status_links(actor)?;
         }
+        self.character_sprite_exit(actor)?;
         let event = BattleEvent::MemospriteExit;
         if self.by_event[event as usize].active(self.hooks.len()) {
             let owner = self

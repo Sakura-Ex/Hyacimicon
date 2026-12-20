@@ -88,10 +88,9 @@ impl<F: DamageFormula> State<'_, F> {
         if !friendly && !has_bound_enemy_hit(&action.effects, 0) {
             return Err("action does not accept a primary enemy target".into());
         }
-        let teammate_only = self.aha_skill_build(actor, action).is_some();
         Ok(self
             .candidates(actor, friendly == self.units[actor].ally)
-            .filter(move |&i| !teammate_only || (i != actor && i < self.input.allies.len()))
+            .filter(move |&i| self.accepts_primary(actor, action, i))
             .map(|index| (index, self.units[index].spec.id)))
     }
 
@@ -103,7 +102,7 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(move |&i| self.selectable(actor, i))
     }
 
-    pub(super) fn lowest_hp_target(&self, actor: usize, ally: bool) -> Option<usize> {
+    pub(in crate::engine) fn lowest_hp_target(&self, actor: usize, ally: bool) -> Option<usize> {
         self.candidates(actor, ally)
             .map(|i| (self.units[i].hp / self.units[i].health.max_hp, i))
             .min_by(|(left, a), (right, b)| left.total_cmp(right).then(a.cmp(b)))

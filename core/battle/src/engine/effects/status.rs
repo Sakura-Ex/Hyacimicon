@@ -65,9 +65,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         summon: Option<SummonId>,
         rule: StatusRule,
     ) -> Result<bool, String> {
-        if self.effect_modifiers(recipient, summon).immune(rule.kind)
-            || (summon.is_none() && self.weaving_immune(recipient, rule.kind))
-        {
+        let immune = match summon {
+            Some(_) => self.effect_modifiers(recipient, summon).immune(rule.kind),
+            None => self.status_immune(recipient, rule.kind),
+        };
+        if immune {
             trace!(
                 self,
                 "effect_immune",
@@ -205,16 +207,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         let track_weakness =
             self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
-        // 令使易主时旧持有者可能正被拘束，或已倒下等待复活。清理原状态不再选中该角色。
-        let recipients = if id == AHA_EMANATOR
-            && target == Target::AllAllies
-            && self
-                .input
-                .mechanics
-                .aha
-                .as_ref()
-                .is_some_and(|c| c.owner == self.units[actor].spec.id && c.full.is_some())
-        {
+        // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
+        let recipients = if target == Target::AllAllies && self.clears_roster(actor, id) {
             (0..self.input.allies.len()).collect::<Targets>()
         } else {
             self.targets(actor, action, target)?

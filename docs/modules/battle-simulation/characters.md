@@ -9,6 +9,25 @@
 3. 遇到无法正确表达的规则，先写一个能区分正确与错误结果的用例。已有功能缺少入口时补接口，缺少结算语义时再扩展引擎。回查此前受影响的角色，确认目标、时点和来源一致后再简化。
 4. 每完成一个角色，更新下表。按[规则验证](../../project/game-rules.md#规则验证)记录实现范围、回归结果、资料或实测依据和待核对项。已有“待实测”项也可凭充分的公开资料确认。
 
+## 统一组装
+
+[CharacterBuild 与 TeamBuild](../../../core/battle/src/model/lineup.rs) 供基础战斗和货币战争共用。已有队员实例提供名称、等级和有效面板，角色配置按实例 ID 绑定。所有队员先准备阵位、资源和元素，再按场上顺序安装技能和队友效果。整队安装失败时保留原场景。
+
+```rust
+let builds: Vec<_> = roster.iter().map(|entry| {
+    let mut build = CharacterBuild::new(&entry.owner, entry.role_id);
+    build.stars = entry.stars;
+    build.eidolons = entry.eidolons;
+    build
+}).collect();
+scene.install_lineup(&builds, team)?;
+```
+
+- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402，玩法编号 151112、151122、151132、131402、140202。131402 安装翡翠后台完整技能组。未知编号直接报错。
+- 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
+- 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
+- [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
+
 ## 开发记录
 
 当前已推进到 [003 阿格莱雅](skill-granularity-01.md)，下一位是 **004 不死途**。沿用已有后台角色、追击与目标接口，跟随角色开发补齐差异。下表的未确认项保留到第一版验收。

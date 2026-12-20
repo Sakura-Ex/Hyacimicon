@@ -384,7 +384,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(i) = axis {
             self.shift_axis(actor, action, i, -0.25, false, None)?;
         }
-        if self.units[victim].modifiers.immune(kind) || self.weaving_immune(victim, kind) {
+        if self.status_immune(victim, kind) {
             trace!(
                 self,
                 "effect_immune",

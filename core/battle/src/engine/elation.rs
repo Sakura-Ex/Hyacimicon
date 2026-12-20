@@ -48,9 +48,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if let Some(used) = self.units[owner].dynamic_values.get_mut(AHA_THRESHOLD) {
                 *used = 0.;
             }
-            if self.elation_promoted(owner) && consumed > 0. {
-                // 配置为消耗量乘 10%，小数截断时点待实测。
-                self.gain_punchlines(MOMENT_AXIS, consumed * 0.1)?;
+            if let Some(refund) = star.refund(consumed, self.elation_promoted(owner)) {
+                self.gain_punchlines(MOMENT_AXIS, refund)?;
             }
         }
         trace!(
@@ -82,16 +81,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some(config) = config else { return Ok(()) };
         let owner = self.participant(&config.owner)?;
         let unit = &self.units[owner];
-        let trigger = config.full.is_some()
-            && total >= 40.
-            && amount > 0.
-            && unit.alive()
-            && unit
-                .dynamic_values
-                .get(AHA_THRESHOLD)
-                .copied()
-                .unwrap_or_default()
-                == 0.;
+        let used = unit
+            .dynamic_values
+            .get(AHA_THRESHOLD)
+            .is_some_and(|&v| v != 0.);
+        let reward = config
+            .threshold_reward(total, amount, used)
+            .filter(|_| unit.alive());
         trace!(
             self,
             "punchlines",
@@ -101,66 +97,34 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(total),
             None
         );
-        if trigger {
+        if let Some(effects) = reward {
             *self.units[owner]
                 .dynamic_values
                 .entry(AHA_THRESHOLD.into())
                 .or_default() = 1.;
-            self.change_ultimate_resource(owner, action, Target::SelfUnit, 1.)?;
-            self.apply_effect(
-                owner,
-                action,
-                &Effect::AddModifier {
-                    id: AHA_CRIT.into(),
-                    target: Target::AllAllies,
-                    stacks: crate::expression::Expression::Constant { value: 1. },
-                },
-            )?;
+            self.apply_effects(owner, action, &effects)?;
         }
         Ok(())
     }
 
     pub(in crate::engine) fn elation_promoted(&self, actor: usize) -> bool {
-        let Some(config) = &self.input.mechanics.aha else {
+        let m = &self.input.mechanics;
+        let (Some(star), Some(moment), Some(unit)) =
+            (&m.aha, &m.aha_moment, self.input.allies.get(actor))
+        else {
             return false;
         };
-        let Some(unit) = self.input.allies.get(actor) else {
-            return false;
-        };
-        if !config.extended_manifold && self.input.mechanics.ally_row(actor) == BattleRow::Back {
-            return false;
-        }
-        (unit.id == config.owner
-            || self
-                .input
-                .mechanics
-                .aha_moment
-                .as_ref()
-                .is_some_and(|m| m.performers.iter().any(|p| p.owner == unit.id)))
-            && self.units.iter().any(|u| {
-                u.ally
-                    && u.spec.id == config.owner
-                    && u.alive()
-                    && u.modifiers
-                        .instances
-                        .iter()
-                        .any(|m| m.state.id == AHA_MANIFOLD)
-            })
+        star.promotes(&unit.id, m.ally_row(actor), moment)
+            && self.living_holder(&star.owner, Some(AHA_MANIFOLD))
     }
 
-    pub(in crate::engine) fn aha_skill_build(
-        &self,
-        actor: usize,
-        action: &Action,
-    ) -> Option<&'a AhaBuild> {
-        let config = self.input.mechanics.aha.as_ref()?;
-        if action.kind != ActionKind::Skill
-            || action.id != AHA_SKILL
-            || self.units[actor].spec.id != config.owner
-        {
-            return None;
-        }
-        config.full.as_ref()
+    fn living_holder(&self, owner: &str, status: Option<&str>) -> bool {
+        self.field.side(true).iter().any(|&i| {
+            let unit = &self.units[i];
+            unit.spec.id == owner
+                && unit.alive()
+                && status.is_none_or(|id| unit.modifiers.instances.iter().any(|m| m.state.id == id))
+        })
     }
 
     pub(in crate::engine) fn emanator(&self) -> Option<usize> {
@@ -174,22 +138,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    // 继承 Avatar_Nihilux_10_ComplexSkillAI 的 HighWP_DamageCarry。
-    pub(in crate::engine) fn select_emanator(
-        &self,
-        actor: usize,
-        build: &AhaBuild,
-    ) -> Option<usize> {
-        let weight = |i: usize| {
-            build
-                .carry_weights
-                .get(self.units[i].spec.id)
-                .copied()
-                .unwrap_or_default()
+    pub(in crate::engine) fn emanator_hit(&self) -> Result<Option<(usize, Element)>, String> {
+        let Some(source) = self.emanator() else {
+            return Ok(None);
         };
-        (0..self.input.allies.len())
-            .filter(|&i| i != actor && self.selectable(actor, i))
-            .max_by(|&a, &b| weight(a).total_cmp(&weight(b)).then(b.cmp(&a)))
+        let element = self
+            .input
+            .mechanics
+            .aha
+            .as_ref()
+            .and_then(|c| c.full.as_ref())
+            .and_then(|b| b.ally_elements.get(self.units[source].spec.id))
+            .ok_or("missing emanator element")?;
+        Ok(Some((source, *element)))
     }
 
     fn participant(&self, id: &str) -> Result<usize, String> {
@@ -227,7 +188,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !unit.ally {
             return 0.;
         }
-        let mut base = if stat == Attribute::Elation {
+        let base = if stat == Attribute::Elation {
             moment
                 .elation
                 .get(unit.spec.id)
@@ -236,40 +197,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             0.
         };
-        let Some(config) = &self.input.mechanics.aha else {
+        let Some(star) = &self.input.mechanics.aha else {
             return base;
         };
-        if stat == Attribute::Elation
-            && unit.spec.id == config.owner
-            && config.full.as_ref().is_some_and(|b| b.point_b3)
-        {
-            let speed = unit
-                .axis
-                .map_or(unit.unmodified_speed, |i| self.axes[i].speed);
-            base += if speed >= 150. {
-                1.5
-            } else if speed >= 125. {
-                1.2
-            } else {
-                0.
-            };
-        }
         let active = moment
             .emanator_status
             .as_ref()
             .is_some_and(|id| unit.modifiers.instances.iter().any(|m| m.state.id == *id))
-            && self
-                .units
-                .iter()
-                .any(|u| u.spec.id == config.owner && u.ally && u.alive());
-        if !active {
-            return base;
-        }
-        match stat {
-            Attribute::CritDamage => config.emanator_crit_damage,
-            Attribute::Elation => base + config.emanator_elation,
-            _ => base,
-        }
+            && self.living_holder(&star.owner, None);
+        let speed = unit
+            .axis
+            .map_or(unit.unmodified_speed, |i| self.axes[i].speed);
+        base + star.bonus(unit.spec.id, stat, speed, active)
     }
 }
 

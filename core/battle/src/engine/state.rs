@@ -1337,7 +1337,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for i in units.len()..count {
             units.push(self.unit_snapshot::<false>(self.runtime_actor_index(i))?);
         }
-        self.weaving_snapshot(&mut units);
+        self.project_characters(&mut units);
         Ok(units)
     }
 
@@ -1364,7 +1364,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|modifier| modifier.state)
                 .collect();
         }
-        self.weaving_snapshot(&mut snapshots);
+        self.project_characters(&mut snapshots);
         Ok(snapshots)
     }
 
@@ -1388,14 +1388,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let can_pay =
             action.energy_cost <= unit.energy && mode.sp_cost(action) <= self.sp[self.side(actor)];
         can_pay
-            && self.weaving.iter().all(|w| {
-                w.owner != actor
-                    || match action.id.as_str() {
-                        AGLAEA_ENHANCED_BASIC => w.supreme(),
-                        AGLAEA_BASIC | AGLAEA_SKILL => !w.supreme(),
-                        _ => true,
-                    }
-            })
+            && self.character_allows(actor, action)
             && match action.kind {
                 ActionKind::Basic => true,
                 ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),

@@ -1,0 +1,283 @@
+//! 从已有队员实例组装战斗。角色编号只用于查表，存档仍保存已装好的规则。
+use super::*;
+use crate::elements::{Element, ElementProfile};
+use std::collections::BTreeMap;
+
+/// 星魂加级前的账号等级，默认使用试用等级。
+#[derive(Clone, Copy, Debug)]
+pub struct SkillLevels {
+    pub basic: u8,
+    pub skill: u8,
+    pub ultimate: u8,
+    pub talent: u8,
+    pub memosprite_skill: u8,
+    pub memosprite_talent: u8,
+    pub elation: u8,
+}
+
+impl Default for SkillLevels {
+    fn default() -> Self {
+        Self {
+            basic: 5,
+            skill: 8,
+            ultimate: 8,
+            talent: 8,
+            memosprite_skill: 5,
+            memosprite_talent: 5,
+            elation: 10,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Traces {
+    pub b1: bool,
+    pub b2: bool,
+    pub b3: bool,
+}
+
+impl Default for Traces {
+    fn default() -> Self {
+        Self {
+            b1: true,
+            b2: true,
+            b3: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CharacterBuild {
+    /// 对应 Scenario.allies 中的实例 ID。
+    pub owner: String,
+    /// 基础角色或货币战争形态的编号。
+    pub id: u32,
+    pub stars: u8,
+    pub eidolons: u8,
+    pub levels: SkillLevels,
+    pub traces: Traces,
+    pub technique: bool,
+    pub break_damage: Option<BreakDamage>,
+    /// 优先于单位已有能量和玩法初始值，允许明确指定零。
+    pub initial_energy: Option<f64>,
+}
+
+impl CharacterBuild {
+    pub fn new(owner: impl Into<String>, id: u32) -> Self {
+        Self {
+            owner: owner.into(),
+            id,
+            stars: 1,
+            eidolons: 0,
+            levels: SkillLevels::default(),
+            traces: Traces::default(),
+            technique: false,
+            break_damage: None,
+            initial_energy: None,
+        }
+    }
+}
+
+/// 按队员实例提供自动选人依据。最终输出权重与技能评分使用的标签分开传入。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AllyScore {
+    pub carry_weight: f64,
+    pub max_skill_tag_weight: f64,
+    pub damage_carry: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TeamBuild {
+    pub moment: Option<AhaMoment>,
+    pub scores: BTreeMap<String, AllyScore>,
+}
+
+pub(super) struct Team {
+    pub input: TeamBuild,
+    pub elements: BTreeMap<String, Element>,
+}
+
+impl Scenario {
+    /// 仅在整次组装成功后替换原场景，单角色入口也共用这个事务边界。
+    pub(super) fn assemble(
+        &mut self,
+        install: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut scene = self.clone();
+        install(&mut scene)?;
+        *self = scene;
+        Ok(())
+    }
+
+    /// 先按已有阵容准备元素、站位和资源，再按 allies 的顺序安装规则。
+    /// 可只登记部分队员，保留其他已装配单位。整队共享一次时刻输入。
+    pub fn install_lineup(
+        &mut self,
+        lineup: &[CharacterBuild],
+        input: TeamBuild,
+    ) -> Result<(), String> {
+        let mut slots = vec![None; self.allies.len()];
+        let mut team = Team {
+            input,
+            elements: BTreeMap::new(),
+        };
+        let mut indices = BTreeMap::new();
+        for (i, unit) in self.allies.iter().enumerate() {
+            if unit.id.trim().is_empty() || indices.insert(unit.id.as_str(), i).is_some() {
+                return Err(format!("expected unique lineup owner {:?}", unit.id));
+            }
+        }
+        for (id, score) in &team.input.scores {
+            if !indices.contains_key(id.as_str())
+                || !score.carry_weight.is_finite()
+                || !score.max_skill_tag_weight.is_finite()
+                || !score.damage_carry.is_finite()
+            {
+                return Err(format!("invalid ally score for {id:?}"));
+            }
+        }
+        let mut needs_panels = false;
+        for build in lineup {
+            let reg = character_registration(build.id)
+                .ok_or_else(|| format!("unsupported character {}", build.id))?;
+            let &i = indices
+                .get(build.owner.as_str())
+                .ok_or_else(|| format!("unknown lineup owner {:?}", build.owner))?;
+            if slots[i].replace((build, reg)).is_some() {
+                return Err(format!("duplicate lineup owner {:?}", build.owner));
+            }
+            build.validate()?;
+            team.elements.insert(build.owner.clone(), reg.element);
+            needs_panels |= reg.form != CharacterForm::Base;
+        }
+
+        self.assemble(|scene| {
+            let m = &mut scene.mechanics;
+            if needs_panels && m.currency_wars.is_empty() {
+                m.currency_wars = (0..slots.len())
+                    .map(|i| CurrencyWarsPanel {
+                        row: m.ally_row(i),
+                        ..Default::default()
+                    })
+                    .collect();
+            }
+            if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
+                return Err("currency wars panels must match allies".into());
+            }
+            for (i, entry) in slots.iter().enumerate() {
+                if let Some((build, reg)) = entry {
+                    scene.prepare_character(i, build, reg)?;
+                }
+            }
+            scene.mechanics.validate_positions(slots.len())?;
+            for (i, entry) in slots.into_iter().enumerate() {
+                if let Some((build, reg)) = entry {
+                    (reg.install)(scene, i, build, reg, &mut team)?;
+                }
+            }
+            scene.install_team_moment(team.input.moment)
+        })
+    }
+
+    fn prepare_character(
+        &mut self,
+        i: usize,
+        build: &CharacterBuild,
+        reg: &CharacterRegistration,
+    ) -> Result<(), String> {
+        if let Some(panel) = self.mechanics.currency_wars.get_mut(i) {
+            panel.row = reg.row;
+            panel.eidolons = build.eidolons;
+        }
+        if self.mechanics.line_row(i) != Some(reg.row) {
+            return Err(format!("incompatible position for {:?}", build.owner));
+        }
+        let unit = &mut self.allies[i];
+        if waiting(&unit.actions) {
+            unit.actions.clear();
+        } else if !unit.actions.is_empty() {
+            return Err(format!("already configured actions for {:?}", unit.id));
+        }
+        unit.max_energy = reg.max_energy;
+        unit.initial_energy = build
+            .initial_energy
+            .unwrap_or(if unit.initial_energy == 0. {
+                reg.initial_energy
+            } else {
+                unit.initial_energy
+            });
+        if !(0.0..=unit.max_energy).contains(&unit.initial_energy) {
+            return Err(format!("invalid initial energy for {:?}", unit.id));
+        }
+        self.prepare_element(i, reg.element);
+        Ok(())
+    }
+
+    pub(super) fn prepare_element(&mut self, i: usize, element: Element) {
+        let blank = || ElementProfile {
+            damage_bonus: Default::default(),
+            resistance: Default::default(),
+        };
+        let profiles = &mut self.mechanics.element_profiles;
+        profiles
+            .entry(self.allies[i].id.clone())
+            .or_insert_with(blank)
+            .damage_bonus
+            .entry(element)
+            .or_insert(0.);
+        for foe in self.waves.iter().flatten() {
+            profiles
+                .entry(foe.id.clone())
+                .or_insert_with(blank)
+                .resistance
+                .entry(element)
+                .or_insert(foe.stats.resistance);
+        }
+    }
+}
+
+pub(super) fn waiting(actions: &[Action]) -> bool {
+    matches!(actions, [a] if a.id == "wait" && a.kind == ActionKind::Basic
+        && a.sp_cost == 0 && a.sp_gain == 0 && a.energy_cost == 0. && a.energy_gain == 0.
+        && (a.effects.is_empty() || matches!(a.effects.as_slice(),
+            [Effect::Energy { amount: 0., target: Target::SelfUnit }])))
+}
+
+impl CharacterBuild {
+    fn validate(&self) -> Result<(), String> {
+        let l = self.levels;
+        if !(1..=3).contains(&self.stars)
+            || self.eidolons > 6
+            || [l.basic, l.memosprite_skill, l.memosprite_talent]
+                .iter()
+                .any(|v| !(1..=6).contains(v))
+            || [l.skill, l.ultimate, l.talent, l.elation]
+                .iter()
+                .any(|v| !(1..=10).contains(v))
+        {
+            return Err(format!(
+                "invalid stars, eidolons or levels for {:?}",
+                self.owner
+            ));
+        }
+        if let Some(b) = self.break_damage {
+            b.validate_panel()?;
+        }
+        Ok(())
+    }
+}
+
+impl BreakDamage {
+    pub(super) fn validate_panel(self) -> Result<(), String> {
+        if !self.level_multiplier.is_finite()
+            || self.level_multiplier <= 0.
+            || !self.stance_unit.is_finite()
+            || self.stance_unit <= 0.
+            || !self.break_effect.is_finite()
+            || self.break_effect < 0.
+        {
+            return Err("invalid character break damage".into());
+        }
+        Ok(())
+    }
+}

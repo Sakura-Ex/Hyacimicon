@@ -110,7 +110,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 next = i;
             }
         }
-        let expire = self.weaving_wait(delta);
+        let expire = self.character_wait(delta);
         delta = expire.unwrap_or(delta);
         self.timeline.advance(delta)?;
         let deadline_ties = unit_first && delta == self.cycle_av();
@@ -125,7 +125,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         if expire.is_some() {
-            self.weaving_expire()?;
+            self.expire_characters()?;
         }
         Ok(
             if self.notify_elapsed(delta)? || next == COUNTDOWN || expire.is_some() {
@@ -149,7 +149,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 next = Next::Act(i);
             }
         }
-        let expire = self.weaving_wait(delta);
+        let expire = self.character_wait(delta);
         delta = expire.unwrap_or(delta);
         self.timeline.advance(delta)?;
         self.shackle_coffin.remaining_av -= delta;
@@ -175,7 +175,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
         }
         if expire.is_some() {
-            self.weaving_expire()?;
+            self.expire_characters()?;
         }
         Ok(if self.notify_elapsed(delta)? || expire.is_some() {
             Next::Boundary

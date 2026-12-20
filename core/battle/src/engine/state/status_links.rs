@@ -32,8 +32,14 @@ impl<'a> ActiveLink<'a> {
         }
     }
 
-    fn transfer(self, units: &mut [CombatUnit<'a>], source: Option<usize>) -> bool {
-        let (original, recipient) = self.books(units);
+    fn transfer<F: DamageFormula>(self, state: &mut State<'a, F>, source: Option<usize>) -> bool {
+        // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
+        let (_, target) = self.endpoints();
+        let rule = state.input.mechanics.status_rules.get(&self.rule.modifier);
+        if rule.is_some_and(|rule| state.status_immune(target, rule.kind)) {
+            return false;
+        }
+        let (original, recipient) = self.books(&mut state.units);
         let mut changed = false;
         for instance in &original.instances {
             if instance.link.is_none()
@@ -47,6 +53,7 @@ impl<'a> ActiveLink<'a> {
         changed
     }
 
+    /// 只更新或移除已接收的共享实例，免疫期间拒绝的实例不会随时钟补发。
     fn sync(self, units: &mut [CombatUnit<'a>]) -> bool {
         let (original, recipient) = self.books(units);
         recipient.sync_shared(self.rule, Some(original))
@@ -112,9 +119,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 definition,
             };
             self.status_links.push(link);
-            if rule.direction == StatusLinkDirection::OwnerToSprite
-                && link.transfer(&mut self.units, None)
-            {
+            if rule.direction == StatusLinkDirection::OwnerToSprite && link.transfer(self, None) {
                 hp |= definition.tracks_hp();
                 if definition.tracks_speed() {
                     self.prepare_speed(sprite, definition.uses_base_speed())?;
@@ -169,7 +174,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             if let Some(source) = applied_by {
-                if !link.transfer(&mut self.units, Some(source)) {
+                if !link.transfer(self, Some(source)) {
                     continue;
                 }
                 if link.definition.tracks_speed() {

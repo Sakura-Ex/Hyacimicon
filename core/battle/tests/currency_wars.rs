@@ -6,6 +6,7 @@ mod damage;
 mod formation;
 mod installation;
 mod jade;
+mod lineup;
 #[cfg(feature = "diagnostics")]
 mod reporter_photos;
 mod speed;
