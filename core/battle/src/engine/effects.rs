@@ -282,6 +282,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && matches!(
                 effect,
                 Effect::Damage { .. }
+                    | Effect::ElationDamage { .. }
                     | Effect::DynamicDamage { .. }
                     | Effect::ElementalDamage { .. }
                     | Effect::DynamicElementalDamage { .. }
@@ -292,6 +293,154 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return self.attack_scope(actor, action, attack::Scope::Listener(effect));
         }
         match *effect {
+            Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
+            Effect::AdvanceMoment { fraction } => {
+                if !(0.0..=1.).contains(&fraction) {
+                    return Err("invalid moment advance".into());
+                }
+                let (index, axis) = self
+                    .axes
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, axis)| {
+                        axis.id == MOMENT_AXIS && matches!(axis.kind, AxisKind::Independent(_))
+                    })
+                    .ok_or("missing moment axis")?;
+                axis.remaining = (axis.remaining - DISTANCE * fraction).max(0.);
+                #[cfg(feature = "diagnostics")]
+                self.emit(
+                    "advance",
+                    actor,
+                    Some(Source::Axis(index)),
+                    Some(action),
+                    Some(self.axes[index].remaining),
+                    None,
+                );
+                #[cfg(not(feature = "diagnostics"))]
+                let _ = index;
+            }
+            Effect::EmanatorDamage { ratio } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid emanator ratio".into());
+                }
+                if let Some(source) = self.emanator() {
+                    let config = self
+                        .input
+                        .mechanics
+                        .aha
+                        .as_ref()
+                        .ok_or("missing elation base")?;
+                    let element = *config
+                        .full
+                        .as_ref()
+                        .and_then(|b| b.ally_elements.get(self.units[source].spec.id))
+                        .ok_or("missing emanator element")?;
+                    let base = finite(
+                        self.input
+                            .mechanics
+                            .aha_moment
+                            .as_ref()
+                            .ok_or("missing elation base")?
+                            .base_damage
+                            * ratio
+                            * (1. + self.total(source, Attribute::Elation)?),
+                        "emanator damage",
+                    )?;
+                    self.attack_type_aliases.push((
+                        source,
+                        AttackType::Elation,
+                        AttackType::Insert,
+                    ));
+                    let result = self.with_damage_element(
+                        source,
+                        action,
+                        DamageElement::Fixed { element },
+                        AttackType::Elation,
+                        |state| {
+                            state.damage_hits(
+                                source,
+                                action,
+                                base,
+                                DamageSequence::Additional {
+                                    counts_as_hit: false,
+                                },
+                                true,
+                                Target::AllEnemies,
+                            )
+                        },
+                    );
+                    self.attack_type_aliases.pop();
+                    result?;
+                }
+            }
+            Effect::ElationDamage {
+                element,
+                ratio,
+                target,
+            } => {
+                // 欢愉伤害也可来自普攻、追击和终结技。欢愉技的施放权限在动作入口检查。
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid elation ratio".into());
+                }
+                if self.ensure_attack(actor, action)? {
+                    let config = self
+                        .input
+                        .mechanics
+                        .aha_moment
+                        .as_ref()
+                        .ok_or("missing elation base")?;
+                    let base = finite(
+                        config.base_damage
+                            * ratio
+                            * (1. + self.total(actor, Attribute::Elation)?),
+                        "elation damage",
+                    )?;
+                    self.with_damage_element(
+                        actor,
+                        action,
+                        DamageElement::Fixed { element },
+                        AttackType::Elation,
+                        |state| {
+                            state.damage_hits(
+                                actor,
+                                action,
+                                base,
+                                DamageSequence::Attack(1),
+                                true,
+                                target,
+                            )
+                        },
+                    )?;
+                }
+            }
+            Effect::SplitMomentDamage { ratio } => {
+                let total = self
+                    .independents
+                    .moment_damage
+                    .ok_or("damage split outside moment")?;
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid moment share".into());
+                }
+                let mut targets = self.targets(actor, action, Target::AllEnemies)?;
+                let count = targets.as_mut_slice().len();
+                if count > 0 && total > 0. && ratio > 0. {
+                    let amount = finite(total * ratio / count as f64, "moment share")?;
+                    let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
+                    let result = targets.try_for_each(|victim| {
+                        if self.units[victim].alive() {
+                            self.resolve_hit(
+                                actor.into(),
+                                victim,
+                                action,
+                                DamageResult::plain(amount),
+                            )?;
+                        }
+                        Ok::<_, String>(())
+                    });
+                    self.damage_attack_type = saved;
+                    result?;
+                }
+            }
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,
             Effect::DismissMemosprite { ref id } => self.dismiss_memosprite(actor, id)?,
             Effect::Chance {

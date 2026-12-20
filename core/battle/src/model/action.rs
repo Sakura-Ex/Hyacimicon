@@ -127,10 +127,35 @@ pub enum EnemyTargetSelection {
 )]
 /// 按声明顺序执行的效果树，分支只携带各自所需参数。
 pub enum Effect {
+    /// 共享笑点。在万相期间同一余额按爽点使用。
+    GainPunchlines {
+        amount: f64,
+    },
+    AdvanceMoment {
+        fraction: f64,
+    },
+    /// 令使作为独立伤害来源，沿用所在追击的命中流程。
+    EmanatorDamage {
+        ratio: f64,
+    },
+    /// 按时刻基础量、倍率和实时欢愉度结算。
+    ElationDamage {
+        element: crate::elements::Element,
+        ratio: f64,
+        target: Target,
+    },
+    /// 快照本时刻我方非真实伤害，向存活敌人均分。
+    SplitMomentDamage {
+        ratio: f64,
+    },
     /// 主人召唤指定忆灵。同名实例在场时保留其状态。
-    SummonMemosprite { id: String },
+    SummonMemosprite {
+        id: String,
+    },
     /// 主人收回忆灵，或忆灵自行离场。
-    DismissMemosprite { id: String },
+    DismissMemosprite {
+        id: String,
+    },
     /// 对每个目标独立判定，成功时绑定 ContextTarget。
     Chance {
         chance: Chance,
@@ -211,7 +236,9 @@ pub enum Effect {
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
     /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
-    AttackInstance { effects: Vec<Effect> },
+    AttackInstance {
+        effects: Vec<Effect>,
+    },
     /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
     LinkedAttackInstance {
         memosprite: String,
@@ -371,11 +398,17 @@ pub enum Effect {
         target: Target,
     },
     /// 在扣血或保命回调内将受影响者的生命提高至指定比例，不套用治疗加成。
-    RestoreEventHp { fraction: f64 },
+    RestoreEventHp {
+        fraction: f64,
+    },
     /// 在扣血或保命回调内将受影响者的生命提高至指定点数，受可回复上限约束。
-    RestoreEventHpPoints { amount: f64 },
+    RestoreEventHpPoints {
+        amount: f64,
+    },
     /// 清空目标在本场战斗中累计的实际损血。
-    ResetHpLoss { target: Target },
+    ResetHpLoss {
+        target: Target,
+    },
     /// 绕过护盾和伤害倍率，最低保留 minimum_hp 点。设为零时允许归零。
     ConsumeHp {
         cost: HpCost,
@@ -522,9 +555,14 @@ pub enum Effect {
         target: Target,
     },
     /// 主人请求指定忆灵追击，或该忆灵请求主人追击。执行者在出队时选择主目标。
-    RequestLinkedFollowUp { memosprite: String, action: String },
+    RequestLinkedFollowUp {
+        memosprite: String,
+        action: String,
+    },
     /// 队友攻击敌人后，本人追击该次攻击的主目标；出队时没有可用主目标则随机选敌。
-    RequestFollowUpOnAllyAttack { action: String },
+    RequestFollowUpOnAllyAttack {
+        action: String,
+    },
     /// 前台受击收尾时由后台角色登记对攻击者的反击。
     RequestCounterOnAllyAttacked {
         action: String,
@@ -591,6 +629,9 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    EventSourceIsTeammate,
+    /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
+    ElationPromoted,
     /// 当前护盾事件的来源内编号。
     ShieldKey {
         key: u32,
@@ -674,6 +715,8 @@ pub enum ActionKind {
     Ultimate,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,
+    /// 独立时刻调度的欢愉技。
+    Elation,
 }
 
 /// Hit classification is independent of the enclosing skill/action kind.
@@ -695,6 +738,7 @@ pub enum AttackType {
     Ultimate,
     /// A resolved amount that bypasses the normal damage multipliers.
     TrueDamage,
+    Elation,
 }
 
 /// 保留已组装虚数削韧的输入名称。

@@ -58,6 +58,12 @@ impl<F: DamageFormula> State<'_, F> {
         condition: &Condition,
     ) -> Result<bool, String> {
         Ok(match condition {
+            Condition::EventSourceIsTeammate => self
+                .event
+                .source
+                .and_then(Source::unit)
+                .is_some_and(|i| i != actor && self.units[i].ally == self.units[actor].ally),
+            Condition::ElationPromoted => self.elation_promoted(actor),
             Condition::AbilityTargetHasWeakness { element } => {
                 self.target_has_weakness(self.bound_target, *element, "ability")?
             }
@@ -100,6 +106,8 @@ impl<F: DamageFormula> State<'_, F> {
                         Target::EventTarget => Some(i) == self.event.target,
                         Target::AbilityTarget => Some(i) == self.bound_target,
                         Target::ContextTarget => Some(i) == context,
+                        // 持有状态的存活队友即使暂时不可选，状态也仍然有效。
+                        Target::AllAllies => u.ally == self.units[actor].ally,
                         Target::AllEnemies => self.is_primary_enemy(actor, i),
                         _ => false,
                     };

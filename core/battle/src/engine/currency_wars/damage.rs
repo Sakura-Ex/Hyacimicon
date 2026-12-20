@@ -202,7 +202,7 @@ impl CurrencyWarsDamage<'_> {
         };
         let book = &units[actor].modifiers;
         let changed = entry.factors.revision != book.currency_wars_revision;
-        let panel = if let Some(link) = &mut entry.inherited {
+        let mut panel = if let Some(link) = &mut entry.inherited {
             let owner = &units[link.owner].modifiers;
             let live = !link.dynamic.is_empty();
             if !changed && (!live || link.revision == owner.currency_wars_revision) {
@@ -223,6 +223,13 @@ impl CurrencyWarsDamage<'_> {
             }
             Factors::effective(entry.base, book)?
         };
+        if let Some(b) = units[actor].borrowed {
+            panel.front.bonus += b.front_strength;
+            panel.back.bonus += b.back_strength;
+            panel.damage_bonus += b.damage_bonus;
+            panel.lucky_hit_rate += b.lucky_hit_rate;
+            panel.lucky_hit_damage += b.lucky_hit_damage;
+        }
         entry.factors = Factors {
             revision: book.currency_wars_revision,
             retention: entry.factors.retention,

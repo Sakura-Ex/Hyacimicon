@@ -195,15 +195,16 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::Attack => stats.attack,
             Attribute::Defense => stats.defense,
             Attribute::CritRate => stats.crit_rate,
-            Attribute::CritDamage => stats.crit_damage,
+            Attribute::CritDamage => stats.crit_damage + self.emanator_bonus(actor, stat),
+            Attribute::Elation => self.emanator_bonus(actor, stat),
             Attribute::DamageBonus => stats.damage_bonus,
             Attribute::HealingBonus => stats.healing_bonus,
             Attribute::EnergyRegenRate => 1.0,
-            Attribute::BreakEffect
-            | Attribute::EffectHit
+            Attribute::BreakEffect => unit.borrowed.map_or(0., |b| b.break_effect),
+            Attribute::BreakEfficiency => unit.borrowed.map_or(0., |b| b.break_efficiency),
+            Attribute::EffectHit
             | Attribute::EffectRes
             | Attribute::ControlRes
-            | Attribute::BreakEfficiency
             | Attribute::SuperBreakBonus
             | Attribute::BreakVulnerability => 0.0,
             Attribute::Taunt => stats.taunt,

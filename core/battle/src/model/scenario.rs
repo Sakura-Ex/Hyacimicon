@@ -116,6 +116,22 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub starskiff: Option<Starskiff>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub aha_moment: Option<AhaMoment>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub aha: Option<AhaStar>,
+    /// 友方伤害按实际损血占据敌人的可回复生命。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub hp_occupation: Option<HpOccupation>,
     /// Reporter IDs mapped to their resource-free photo action IDs.
     #[cfg_attr(
         feature = "diagnostics",
@@ -192,6 +208,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub ally_target_actions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// 这些队员在外部决策模式下也自动行动和插入终结技。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub automatic_allies: std::collections::BTreeSet<String>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按声明顺序执行的规则监听器。
     pub triggers: Vec<Trigger>,
@@ -334,6 +356,72 @@ impl SupportCost {
     }
 }
 
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct HpOccupation {
+    pub owner: String,
+    pub loss_ratio: f64,
+    pub minimum: f64,
+    pub phase_retention: f64,
+    pub phase_limit: f64,
+    /// 新阶段 ID 对应上一阶段 ID。空表时换波和补位均为独立敌人。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub previous_phase: std::collections::BTreeMap<String, String>,
+    /// 禁止占据生命的目标，包括仍由共享生命主单位承受损血的从属单位。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub excluded: std::collections::BTreeSet<String>,
+}
+
+impl HpOccupation {
+    pub(crate) fn validate(&self, scene: &Scenario) -> Result<usize, String> {
+        let index = scene
+            .allies
+            .iter()
+            .position(|u| u.id == self.owner)
+            .ok_or("missing HP occupation owner")?;
+        if self.owner.trim().is_empty()
+            || scene.allies[index + 1..].iter().any(|u| u.id == self.owner)
+            || !(0.0..=1.0).contains(&self.loss_ratio)
+            || !(0.0..=1.0).contains(&self.phase_retention)
+            || !(0.0..1.0).contains(&self.phase_limit)
+            || !(0.0..=self.phase_limit).contains(&self.minimum)
+        {
+            return Err("invalid HP occupation rule".into());
+        }
+        let phase = |id: &str| {
+            let mut matches = scene
+                .waves
+                .iter()
+                .enumerate()
+                .flat_map(|(wave, units)| {
+                    units
+                        .iter()
+                        .enumerate()
+                        .map(move |(slot, u)| ((wave, slot), u))
+                })
+                .filter(|(_, unit)| unit.id == id);
+            match (matches.next(), matches.next()) {
+                (Some((i, _)), None) => Ok(i),
+                _ => Err(format!("expected unique enemy phase {id:?}")),
+            }
+        };
+        let mut used = std::collections::BTreeSet::new();
+        for (next, previous) in &self.previous_phase {
+            let (wave, slot) = phase(next)?;
+            let (prior_wave, prior_slot) = phase(previous)?;
+            let ordered = match scene.mechanics.queue_capacity {
+                Some(capacity) => slot >= capacity && slot > prior_slot,
+                None => wave > prior_wave,
+            };
+            if !ordered || !used.insert(previous) {
+                return Err(format!("invalid enemy phase link {previous:?} -> {next:?}"));
+            }
+        }
+        Ok(index)
+    }
+}
+
 impl Default for Mechanics {
     /// 创建所属类型的默认配置或空运行集合。
     fn default() -> Self {
@@ -349,6 +437,9 @@ impl Default for Mechanics {
             traditional_summons: vec![],
             opening_battle_event: None,
             starskiff: None,
+            aha_moment: None,
+            aha: None,
+            hp_occupation: None,
             reporter_photos: Default::default(),
             natural_weaknesses: Default::default(),
             modifier_weaknesses: Default::default(),
@@ -364,6 +455,7 @@ impl Default for Mechanics {
             currency_wars: Vec::new(),
             ally_positions: Vec::new(),
             ally_target_actions: Default::default(),
+            automatic_allies: Default::default(),
             triggers: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),

@@ -88,8 +88,10 @@ impl<F: DamageFormula> State<'_, F> {
         if !friendly && !has_bound_enemy_hit(&action.effects, 0) {
             return Err("action does not accept a primary enemy target".into());
         }
+        let teammate_only = self.aha_skill_build(actor, action).is_some();
         Ok(self
             .candidates(actor, friendly == self.units[actor].ally)
+            .filter(move |&i| !teammate_only || (i != actor && i < self.input.allies.len()))
             .map(|index| (index, self.units[index].spec.id)))
     }
 
@@ -235,6 +237,10 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
                 ..
             }
             | Effect::AdditionalDamage {
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::ElationDamage {
                 target: Target::AbilityTarget,
                 ..
             }

@@ -9,6 +9,7 @@ use super::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CastMode {
     Normal,
+    Moment,
     Prepaid,
     ExtraSkill,
 }
@@ -17,7 +18,7 @@ impl CastMode {
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
             Self::ExtraSkill => 0,
-            Self::Normal | Self::Prepaid => action.sp_cost,
+            Self::Normal | Self::Prepaid | Self::Moment => action.sp_cost,
         }
     }
 }
@@ -471,6 +472,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .enumerate()
             .filter_map(move |(action, a)| {
                 (matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+                    && self
+                        .aha_skill_build(actor, a)
+                        .is_none_or(|b| self.select_emanator(actor, b).is_some())
                     && self.affordable(actor, a, CastMode::Normal))
                 .then_some(Operation {
                     actor: visible,
@@ -606,13 +610,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<usize>,
     ) -> Result<(), String> {
+        if (action.kind == ActionKind::Elation) != (mode == CastMode::Moment)
+            || (mode == CastMode::Moment && self.independents.moment_damage.is_none())
+        {
+            return Err("elation skill requires the independent moment axis".into());
+        }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // Bind once even when a nested conditional/loop is the first target use.
-        self.bound_target = match primary_target {
-            Some(target) => Some(target),
-            None => {
-                let friendly = summon.is_none() && self.targets_allies(actor, action);
-                self.lowest_hp_target(actor, friendly == self.units[actor].ally)
+        self.bound_target = if let Some(build) = self.aha_skill_build(actor, action) {
+            let target = primary_target
+                .or_else(|| self.select_emanator(actor, build))
+                .filter(|&i| i != actor && i < self.input.allies.len() && self.selectable(actor, i))
+                .ok_or("emanator requires another selectable ally")?;
+            Some(target)
+        } else {
+            match primary_target {
+                Some(target) => Some(target),
+                None => {
+                    let friendly = summon.is_none() && self.targets_allies(actor, action);
+                    self.lowest_hp_target(actor, friendly == self.units[actor].ally)
+                }
             }
         };
         // The event uses the follow-up queue without becoming a character follow-up.
@@ -627,7 +644,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if mode != CastMode::Prepaid {
             self.pay(actor, action, mode);
         }
-        self.actions += 1;
+        // 时刻中的连续施放共享一次独立轴行动预算。
+        if mode != CastMode::Moment {
+            self.actions += 1;
+        }
         self.dispatch(BattleEvent::ActionStart, Some(actor), Some(&action.id))?;
         // 普通动作和插入动作在同一个动作边界通知已支付的费用。
         self.resource_event(

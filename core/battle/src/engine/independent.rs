@@ -8,16 +8,20 @@ pub(super) struct IndependentId(usize);
 
 pub(super) enum IndependentAction {
     Starskiff(StarskiffState),
+    Moment,
 }
 
 #[derive(Default)]
 pub(super) struct Independents {
     entries: Vec<IndependentAction>,
+    pub(super) punchlines: f64,
+    pub(super) moment_damage: Option<f64>,
 }
 
 impl Independents {
     pub(super) fn capacity_for(input: &Scenario) -> usize {
         usize::from(input.mechanics.starskiff.is_some())
+            + usize::from(input.mechanics.aha_moment.is_some())
     }
 
     pub(super) fn get_mut(&mut self, id: IndependentId) -> &mut IndependentAction {
@@ -27,7 +31,8 @@ impl Independents {
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn spawn_independents(&mut self) -> Result<(), String> {
-        self.spawn_starskiff()
+        self.spawn_starskiff()?;
+        self.spawn_moment()
     }
 
     pub(super) fn register_independent(
@@ -44,6 +49,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn act_independent(&mut self, id: IndependentId, axis: usize) -> Result<(), String> {
         match &self.independents.entries[id.0] {
             IndependentAction::Starskiff(_) => self.act_starskiff(id, axis),
+            IndependentAction::Moment => self.act_moment(axis),
         }
     }
 
@@ -56,6 +62,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for i in 0..self.independents.entries.len() {
             let id = IndependentId(i);
             match &self.independents.entries[i] {
+                IndependentAction::Moment => {}
                 IndependentAction::Starskiff(_) => {
                     self.record_starskiff_damage(id, actor, action, amount)?
                 }

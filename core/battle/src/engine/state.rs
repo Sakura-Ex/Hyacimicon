@@ -155,6 +155,8 @@ pub(super) struct CombatUnit<'a> {
     pub(super) health: crate::expression::HealthValues,
     /// 含最新继承值的生命上限，退场后保留最后一次同步的数值。
     hp_basis: f64,
+    /// 当前阶段已占据的生命上限比例，按运行实例保存。
+    pub(super) occupied_hp: f64,
     pub(super) shields: shield::ShieldBook,
     /// 当前能量。
     pub(super) energy: f64,
@@ -163,6 +165,8 @@ pub(super) struct CombatUnit<'a> {
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
     pub(super) dynamic_values: std::collections::BTreeMap<String, f64>,
+    /// 当前施放期间借用的专属面板。
+    pub(super) borrowed: Option<&'a AhaBonuses>,
     /// 当前活动属性状态。
     pub(super) modifiers: ModifierBook<'a>,
     /// 本场剩余即时复活次数。
@@ -260,6 +264,7 @@ impl<'a> CombatUnit<'a> {
     ) -> Self {
         Self {
             hp_basis: spec.stats.max_hp,
+            occupied_hp: 0.,
             health: crate::expression::HealthValues {
                 initial_max_hp: spec.stats.max_hp,
                 max_hp: spec.stats.max_hp,
@@ -281,6 +286,7 @@ impl<'a> CombatUnit<'a> {
                 .get(spec.id)
                 .cloned()
                 .unwrap_or_default(),
+            borrowed: None,
             modifiers: ModifierBook::default(),
             revivals_left: spec.revival.map_or(0, |r| r.charges),
             spec,
@@ -288,6 +294,39 @@ impl<'a> CombatUnit<'a> {
             reporter_killer: None,
         }
     }
+
+    /// 新阶段按自己的生命上限折算占据量。普通换波和补位从下限开始。
+    fn initialize_occupation(
+        &mut self,
+        rule: &HpOccupation,
+        history: &[Self],
+    ) -> Result<(), String> {
+        if rule.excluded.contains(self.spec.id) {
+            return Ok(());
+        }
+        let mut ratio = rule.minimum;
+        if let Some(previous) = rule.previous_phase.get(self.spec.id) {
+            let prior = history
+                .iter()
+                .find(|u| !u.ally && u.spec.id == previous.as_str() && !u.alive())
+                .ok_or_else(|| format!("missing completed enemy phase {previous:?}"))?;
+            ratio =
+                (prior.occupied_hp * rule.phase_retention).clamp(rule.minimum, rule.phase_limit);
+        }
+        if ratio > 0. {
+            self.occupied_hp = ratio;
+            self.refresh_hp_limits()?;
+        }
+        Ok(())
+    }
+
+    /// 占据与其他回复限制分别计算，取较低的可回复上限。
+    pub(super) fn apply_occupation_cap(&mut self) {
+        let cap = self.health.max_hp * (1. - self.occupied_hp);
+        self.health.recoverable_hp_cap = self.health.recoverable_hp_cap.min(cap);
+        self.hp = self.hp.min(self.health.recoverable_hp_cap);
+    }
+
     /// 上限变化只截断超出部分，不产生耗血、治疗或死亡事件。
     fn refresh_hp_limits(&mut self) -> Result<(), String> {
         let base = self.hp_basis;
@@ -308,12 +347,10 @@ impl<'a> CombatUnit<'a> {
                 self.spec.id
             ));
         }
-        let cap = finite(maximum - initial * reduction, "recoverable HP cap")?
-            .max(1.0)
-            .min(maximum);
         self.health.max_hp = maximum;
-        self.health.recoverable_hp_cap = cap;
-        self.hp = self.hp.min(cap);
+        self.health.recoverable_hp_cap =
+            finite(maximum - initial * reduction, "recoverable HP cap")?.max(1.0);
+        self.apply_occupation_cap();
         Ok(())
     }
 
@@ -583,6 +620,7 @@ pub(super) struct State<'a, F> {
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
     /// 已经入场的单位，死亡记录保留。
     pub(super) units: Vec<CombatUnit<'a>>,
+    pub(super) occupation_owner: Option<usize>,
     /// 场上单位、行动轴和候选操作，与稳定的历史下标分开管理。
     pub(super) field: FieldIndex,
     pub(super) axes: Vec<Axis<'a>>,
@@ -768,6 +806,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_ally_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
+        let occupation_owner = s
+            .mechanics
+            .hp_occupation
+            .as_ref()
+            .map(|rule| rule.validate(s))
+            .transpose()?;
         for unit in s.allies.iter().chain(s.waves.iter().flatten()) {
             if !valid_initial_energy(unit, unit.max_energy) {
                 return Err(format!(
@@ -853,7 +897,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let element_profiles = Self::prepare_memosprites(s, &units)?;
         for (slot, enemy) in s.waves[0].iter().take(initial_count).enumerate() {
-            units.push(CombatUnit::enemy(enemy, slot, &s.mechanics));
+            let mut unit = CombatUnit::enemy(enemy, slot, &s.mechanics);
+            if let Some(rule) = &s.mechanics.hp_occupation {
+                unit.initialize_occupation(rule, &units)?;
+            }
+            units.push(unit);
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget());
         let end = hooks.len();
@@ -865,6 +913,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             recorded_random: None,
             field,
             units,
+            occupation_owner,
             axes,
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
@@ -1343,6 +1392,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         && !unit.modifiers.restricted(Permission::Ultimate)
                 }
                 ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
+                ActionKind::Elation => false,
             }
     }
 }

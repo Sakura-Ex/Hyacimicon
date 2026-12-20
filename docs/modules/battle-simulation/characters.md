@@ -11,7 +11,23 @@
 
 ## 开发记录
 
-本次先迁移已有规则，图鉴开发顺序仍从 [001 星神★阿哈、002 翡翠](skill-granularity-01.md) 开始。
+当前已推进到 [002 翡翠](skill-granularity-01.md)，下一位是 **003 阿格莱雅**。先核对她和忆灵所需的机制，沿用已有召唤、行动与目标接口，遇到差异再迁移相关代码。下表的缺口保留到第一版验收，取得新证据时补回归。
+
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
+
+| 角色 | 实现范围 | 回归 | 实机依据和缺口 |
+| --- | --- | --- | --- |
+| 001 星神★阿哈 | 基础技能、令使、愿望、欠债与压轴。货币战争 151112、151122、151132 各一至三星替换压轴并借用面板 | [阿哈](../../../core/battle/tests/currency_wars/aha.rs)，含无玩法面板、无星神参演、阻止插队和九种组合 | 待实测笑点返还取整、面板取值时点、护盾与溢出伤害的累计口径。动态共享生命池待接入 |
+| 002 翡翠 | 货币战争智识后台 131402，签约与改签、附伤、扣血、充能、追击、典当、终结技与星魂 | [翡翠](../../../core/battle/tests/currency_wars/jade.rs)，含一至三星、自动选人、操作权限与追击边界 | 待实测同分签约、目标离场与改签时点。常规翡翠未单独实现 |
+
+### 001 和 002 的接入与依据
+
+- [欢愉](../../../core/battle/src/model/elation.rs)的 `enable_aha_moment` 允许无星神的队伍单独启用阿哈时刻。按编号连续施放欢愉技，星神在场时最后压轴，期间收到的追击和终结技等到时刻结束。场景提供速度、已计入等级与笑点的基础伤害以及借用面板，笑点变化尚未实时换算为基础伤害。
+- 常规星神使用 `add_base_aha`。货币战争使用 [add_aha_full](../../../core/battle/src/model/currency_wars/aha.rs)，自带普通动作的场景可用 `add_aha` 单装玩法压轴。试用角色 3701511 的星魂列表为空，其他星魂配置需另验。
+- [add_jade_back](../../../core/battle/src/model/currency_wars/jade.rs) 安装后台形态。可用 `add_jade_back_with_collector` 指定收债人复现战局，或用 `add_jade_back_with_scores` 传入技能标签权重和输出定位。以上均通过场景回归，运营阵容自动装配与实机对照待验。
+- 资料取自 4.7 S2 的 TurnBasedGameData 版本 `dfdfe3337`。核对 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、AvatarSkillConfig、AvatarSkillTreeConfig、SpecialAvatar，以及 Nihilux_10 的常规和玩法能力、BattleEvent_GridFight_S2_Jade_00_Ability 与 Avatar_Jade_00_ComplexSkillAI。图鉴顺序与文本来自快照 `encyclopedia-4.6.54-679438c4be1c` 的 characters-001、characters-002。
+
+### 已有角色
 
 | 角色 | 实现范围 | 回归 | 实机依据和缺口 |
 | --- | --- | --- | --- |
@@ -42,4 +58,4 @@ cargo run --release --locked -p battle-core --features diagnostics --example ben
 
 [刃的基准](../../../core/battle/examples/benchmark_talents.rs)按星级输出场景指纹、种子 0 至 127 的战果指纹、组装耗时与单场耗时。跨版本比较前先核对输入和战果。历史性能数据见[机制交互审查](interaction-review.md)。
 
-本次迁移以 `b393fd06` 为对照。前台刃一至三星的合成场景指纹逐星级相同，三个星级各 128 场的战果指纹也一致。此项检查验证迁移前后的模拟结果，实机规则仍按上表单独核对。
+刃的首次迁移以 `b393fd06` 为对照。前台刃一至三星的合成场景指纹逐星级相同，三个星级各 128 场的战果指纹也一致。此项检查验证迁移前后的模拟结果，实机规则仍按上表单独核对。

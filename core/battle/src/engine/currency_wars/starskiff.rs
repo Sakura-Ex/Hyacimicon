@@ -98,7 +98,9 @@ impl<F: DamageFormula> State<'_, F> {
         _action: &str,
         amount: f64,
     ) -> Result<(), String> {
-        let IndependentAction::Starskiff(event) = self.independents.get_mut(id);
+        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
+            return Err("expected starskiff axis".into());
+        };
         if amount <= 0.0 {
             return Ok(());
         }
@@ -133,7 +135,9 @@ impl<F: DamageFormula> State<'_, F> {
         self.dispatch_source(BattleEvent::ActionStart, source, ACTION)?;
         self.dispatch_source(BattleEvent::BeforeSkillUse, source, ACTION)?;
         trace!(self, "action", source, None, Some(ACTION), None, None);
-        let IndependentAction::Starskiff(event) = self.independents.get_mut(id);
+        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
+            return Err("expected starskiff axis".into());
+        };
         let total = event.damage_total;
         let config = self
             .input
@@ -201,7 +205,9 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
-        let IndependentAction::Starskiff(event) = self.independents.get_mut(id);
+        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
+            return Err("expected starskiff axis".into());
+        };
         event.damage_total = 0.0;
         trace!(
             self,

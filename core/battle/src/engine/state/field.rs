@@ -218,7 +218,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         spec: &'a Unit,
         slot: usize,
     ) -> Result<usize, String> {
-        let index = self.enter_unit(CombatUnit::enemy(spec, slot, &self.input.mechanics));
+        let mut unit = CombatUnit::enemy(spec, slot, &self.input.mechanics);
+        if self.occupation_owner.is_some() {
+            if let Some(rule) = &self.input.mechanics.hp_occupation {
+                unit.initialize_occupation(rule, &self.units)?;
+            }
+        }
+        let index = self.enter_unit(unit);
         self.initialize_enemy_distance(index)?;
         Ok(index)
     }

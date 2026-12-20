@@ -3,6 +3,9 @@ use super::*;
 use crate::expression::Expression;
 
 pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), String> {
+    if attack_type == AttackType::Elation {
+        return Err("use elation_damage for a moment hit".into());
+    }
     if attack_type == AttackType::Dot {
         return Err("use instant_dot or a periodic modifier for DOT damage".into());
     }

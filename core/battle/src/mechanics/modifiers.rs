@@ -59,6 +59,8 @@ pub enum Property {
     DamageReduction,
     /// 货币战争专属乘区，按当前层数贡献。
     CurrencyWars(CurrencyWarsProperty),
+    /// 仅在结算指定元素的伤害时加到通用抗性穿透上。
+    ElementResistancePenetration(crate::elements::Element),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

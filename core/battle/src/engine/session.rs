@@ -481,6 +481,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if let Phase::Awaiting(decision) = &mut self.phase {
             self.buffers = DecisionBuffers::take(decision);
         }
+        // 手动放弃插入时，仍执行同一窗口中已就绪的自动终结技。
+        let choice = choice.or_else(|| {
+            if self.state.input.mechanics.automatic_allies.is_empty() {
+                return None;
+            }
+            self.state
+                .legal_operations(point, None)
+                .find(|op| self.is_automatic(op))
+        });
         let result = self.execute_choice(point, choice, primary_target);
         if let Err(error) = result {
             self.phase = Phase::Failed(error.clone());
@@ -544,6 +553,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(())
     }
 
+    fn is_automatic(&self, op: &Operation) -> bool {
+        let i = self.state.runtime_actor_index(op.actor);
+        self.state
+            .input
+            .mechanics
+            .automatic_allies
+            .contains(self.state.units[i].spec.id)
+    }
+
     /// 自动选招只读取合法操作。外部调用者在同一位置取得完整观测。
     fn decide_or_pause(
         &mut self,
@@ -566,21 +584,45 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
         }
-        if automatic {
-            let choice = self.state.legal_operations(point, actor).next();
+        let forced = &self.state.input.mechanics.automatic_allies;
+        if automatic || actor.is_some_and(|i| forced.contains(self.state.units[i].spec.id)) {
+            // 继承普通 AI 的 ForceUseWhenNoLingShi 和 CheckBPWhenLingShiExists。
+            // 手动合法列表不受自动保留战技点的策略限制。
+            let choice = self.state.legal_operations(point, actor).find(|op| {
+                let i = self.state.runtime_actor_index(op.actor);
+                let action = &self.state.units[i].spec.actions[op.action];
+                self.state.aha_skill_build(i, action).is_none()
+                    || self.state.sp[self.state.side(i)] >= 2
+                    || self.state.emanator().is_none()
+            });
             if choice.is_none() && point != DecisionPoint::Insert {
                 return Err("turn policy declined all legal actions".into());
             }
             return self.execute_choice(point, choice, None);
         }
+        if !forced.is_empty() {
+            // 插入窗口沿用已有优先级。排在自动终结技之前的手动招式仍可选择。
+            let choice = {
+                let mut legal = self.state.legal_operations(point, actor);
+                if point == DecisionPoint::Insert {
+                    legal.next().filter(|op| self.is_automatic(op))
+                } else {
+                    legal.find(|op| self.is_automatic(op))
+                }
+            };
+            if choice.is_some() {
+                return self.execute_choice(point, choice, None);
+            }
+        }
         let id = self.next_decision_id;
         self.next_decision_id = id.checked_add(1).ok_or("decision sequence exhausted")?;
-        self.phase = Phase::Awaiting(self.state.decision(
-            point,
-            actor,
-            id,
-            std::mem::take(&mut self.buffers),
-        )?);
+        let mut decision =
+            self.state
+                .decision(point, actor, id, std::mem::take(&mut self.buffers))?;
+        if !forced.is_empty() {
+            decision.legal.retain(|op| !self.is_automatic(op));
+        }
+        self.phase = Phase::Awaiting(decision);
         Ok(())
     }
 

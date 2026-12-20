@@ -203,7 +203,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         let track_weakness =
             self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
-        for recipient in self.targets(actor, action, target)? {
+        // 令使易主时旧持有者可能正被拘束，或已倒下等待复活。清理原状态不再选中该角色。
+        let recipients = if id == AHA_EMANATOR
+            && target == Target::AllAllies
+            && self
+                .input
+                .mechanics
+                .aha
+                .as_ref()
+                .is_some_and(|c| c.owner == self.units[actor].spec.id && c.full.is_some())
+        {
+            (0..self.input.allies.len()).collect::<Targets>()
+        } else {
+            self.targets(actor, action, target)?
+        };
+        for recipient in recipients {
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
             let (removed, tracks_hp) = self.effect_modifiers(recipient, summon).remove(id, source);

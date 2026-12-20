@@ -577,6 +577,10 @@ impl<F: DamageFormula> State<'_, F> {
         context: EventContext,
         action: &str,
     ) -> Result<(), String> {
+        // 施加者死亡后移除伤害监听。已经占据的生命由目标自身持有。
+        if self.occupation_owner == Some(target) {
+            self.occupation_owner = None;
+        }
         trace!(
             self,
             "death",

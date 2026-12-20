@@ -29,6 +29,8 @@ pub enum TargetArea {
     #[default]
     All,
     Row(BattleRow),
+    /// 指定排的我方阵容角色，排除动态入场的忆灵。
+    RosterRow(BattleRow),
     Slot {
         row: BattleRow,
         slot: usize,
@@ -69,6 +71,13 @@ pub enum TargetOrder {
     HighestAttack,
     Fastest,
     Random,
+    /// 从施放者的 target_score/<目标 ID> 中取最高分，平分时等概率抽一人。
+    /// 无人有分数时按阵位取首人。
+    HighestScore,
+}
+
+pub(crate) fn target_score_key(id: &str) -> String {
+    format!("target_score/{id}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +113,7 @@ impl TargetSelection {
     pub(crate) fn validate(self) -> Result<(), String> {
         let friendly = self.side == TargetSide::Friendly;
         if self.count == Some(0)
+            || (self.order == TargetOrder::HighestScore && self.count != Some(1))
             || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
             || (friendly
                 && matches!(
@@ -119,6 +129,7 @@ impl TargetSelection {
                     || matches!(
                         self.area,
                         TargetArea::Ally(_)
+                            | TargetArea::RosterRow(_)
                             | TargetArea::AllyBlast(_)
                             | TargetArea::Neighbors
                             | TargetArea::Support
@@ -132,6 +143,14 @@ impl TargetSelection {
 }
 
 impl Mechanics {
+    /// 后援和界外不占前后台格。仅未显式站位时按面板确定排。
+    pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
+        match self.ally_positions.get(index) {
+            Some(BattlePosition::Support | BattlePosition::Beyond) => None,
+            _ => Some(self.ally_row(index)),
+        }
+    }
+
     pub(crate) fn ally_row(&self, index: usize) -> BattleRow {
         if let Some(BattlePosition::Line { row, .. }) = self.ally_positions.get(index) {
             *row
@@ -158,7 +177,9 @@ impl Mechanics {
                 let action = actions
                     .next()
                     .ok_or_else(|| format!("unknown ally target action {owner:?}/{id:?}"))?;
-                if actions.next().is_some() || action.kind == ActionKind::FollowUp {
+                if actions.next().is_some()
+                    || matches!(action.kind, ActionKind::FollowUp | ActionKind::Elation)
+                {
                     return Err(format!(
                         "expected a unique selectable ally target action {owner:?}/{id:?}"
                     ));

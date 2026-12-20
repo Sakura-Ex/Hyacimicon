@@ -104,6 +104,10 @@ impl<F: DamageFormula> State<'_, F> {
                     self.record_attack_recipient(actor, victim);
                 }
                 let mut attacker = self.attack_stats(actor, self.damage_element)?;
+                // 欢愉度已计入基础量，常规增伤和属性增伤不再参与。
+                if self.hit_attack_type(actor) == AttackType::Elation {
+                    attacker.damage_bonus = 0.;
+                }
                 if can_crit {
                     attacker.crit_rate = self.total(actor, Attribute::CritRate)?;
                 }
@@ -164,13 +168,29 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
+    /// 普通命中、持续伤害快照和击破均按本次伤害的实际元素读取穿透。
+    fn resistance_penetration(
+        &self,
+        actor: usize,
+        element: Option<Element>,
+    ) -> Result<f64, String> {
+        let general = self.total(actor, Attribute::ResistancePenetration)?;
+        let Some(element) = element else {
+            return Ok(general);
+        };
+        let bonus = self.units[actor]
+            .modifiers
+            .delta(Property::ElementResistancePenetration(element))?;
+        finite(general + bonus, "combined resistance penetration")
+    }
+
     /// Compose the source panel for the specified element with active outgoing bonuses.
     fn attack_stats(&self, actor: usize, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.units[actor].spec.stats.clone();
         stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;
         stats.defense_reduction = self.total(actor, Attribute::DefenseReduction)?;
         stats.defense_ignore = self.total(actor, Attribute::DefenseIgnore)?;
-        stats.resistance_penetration = self.total(actor, Attribute::ResistancePenetration)?;
+        stats.resistance_penetration = self.resistance_penetration(actor, element)?;
         stats.independent_multiplier = self.total(actor, Attribute::IndependentMultiplier)?;
         self.element_stats(stats, self.units[actor].spec.id, element)
     }
@@ -318,7 +338,7 @@ impl<F: DamageFormula> State<'_, F> {
             defense_reduction: self.total(actor, Attribute::DefenseReduction)?,
             defense_ignore: self.total(actor, Attribute::DefenseIgnore)?,
             resistance: self.resistance(victim, resistance)?,
-            resistance_penetration: self.total(actor, Attribute::ResistancePenetration)?,
+            resistance_penetration: self.resistance_penetration(actor, Some(element))?,
             damage_bonus: 0.0,
             vulnerability,
             toughness_broken: broken,
@@ -362,7 +382,8 @@ impl<F: DamageFormula> State<'_, F> {
             // 初始我方角色占据单位表前段。敌人、召唤物和开场事件使用原倍率。
             let percentages = &self.input.mechanics.ally_damage_percent;
 
-            if !percentages.is_empty() {
+            let real = matches!(kind, HitKind::Attack(AttackType::TrueDamage));
+            if !real && !percentages.is_empty() {
                 if let Some(source) = percentages.get(actor) {
                     amount *= f64::from(source.dealt) / 100.0;
                 }
@@ -370,6 +391,11 @@ impl<F: DamageFormula> State<'_, F> {
                     amount *= f64::from(target.taken) / 100.0;
                 }
                 finite(amount, "unit damage")?;
+            }
+            if !real && self.units[actor].ally && !self.units[victim].ally {
+                if let Some(total) = &mut self.independents.moment_damage {
+                    *total = finite(*total + amount, "moment damage")?;
+                }
             }
             self.record_independent_damage(actor, action, amount)?;
         }
@@ -409,6 +435,9 @@ impl<F: DamageFormula> State<'_, F> {
             Some(hp_loss),
             None
         );
+        if hp_loss > 0. && !self.units[victim].ally && self.occupation_owner.is_some() {
+            self.occupy_from_damage(actor, victim, hp_loss)?;
+        }
         self.mark_reporter_hit(actor, victim, action)?;
         let attack_type = match kind {
             HitKind::Attack(kind) => Some((
@@ -434,5 +463,69 @@ impl<F: DamageFormula> State<'_, F> {
             },
             broken,
         ))
+    }
+
+    /// 护盾与溢出均不计入损血。此处同时覆盖普通、追加、真实、持续和击破伤害。
+    fn occupy_from_damage(
+        &mut self,
+        source: Source,
+        victim: usize,
+        loss: f64,
+    ) -> Result<(), String> {
+        let Some(actor) = source.unit() else {
+            return Ok(());
+        };
+        let attacker = &self.units[actor];
+        if !attacker.ally {
+            return Ok(());
+        }
+        // 传统召唤物直接使用主人。独立战斗事件没有角色归属，忆灵按主人检查。
+        let actual = if actor < self.input.allies.len() {
+            attacker
+        } else {
+            let Some(sprite) = self
+                .input
+                .mechanics
+                .memosprites
+                .iter()
+                .find(|s| s.unit.id == attacker.spec.id)
+            else {
+                return Ok(());
+            };
+            let index = self
+                .input
+                .allies
+                .iter()
+                .position(|u| u.id == sprite.owner)
+                .ok_or("missing memosprite owner")?;
+            &self.units[index]
+        };
+        if !actual.alive() && !actual.pending_zero {
+            return Ok(());
+        }
+        let rule = self
+            .input
+            .mechanics
+            .hp_occupation
+            .as_ref()
+            .ok_or("missing HP occupation rule")?;
+        let target = &mut self.units[victim];
+        if rule.excluded.contains(target.spec.id) {
+            return Ok(());
+        }
+        // 每次占据量都小于等于刚损失的生命，因此不会再造成一次伤害或触发递归。
+        target.occupied_hp =
+            (target.occupied_hp + loss / target.health.max_hp * rule.loss_ratio).min(1.);
+        target.apply_occupation_cap();
+        trace!(
+            self,
+            "occupied_hp_ratio",
+            source,
+            Some(victim),
+            None,
+            Some(self.units[victim].occupied_hp),
+            None
+        );
+        Ok(())
     }
 }

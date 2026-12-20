@@ -81,7 +81,39 @@ impl<F: DamageFormula> State<'_, F> {
                 .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
             _ => self.field.side(ally),
         };
-        let targets = if q.order != O::Random
+        let targets = if q.order == O::HighestScore {
+            // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
+            let all = TargetSelection {
+                count: None,
+                order: O::Formation,
+                ..q
+            };
+            let mut pool = self.ordered_group(actor, all, indices, &frame)?;
+            let ids = pool.as_mut_slice();
+            let scores = &self.units[actor].dynamic_values;
+            let mut best = f64::NEG_INFINITY;
+            let mut tied = 0;
+            for pos in 0..ids.len() {
+                let i = ids[pos];
+                let key = crate::model::target_score_key(self.units[i].spec.id);
+                let Some(&score) = scores.get(&key) else {
+                    continue;
+                };
+                if score > best {
+                    best = score;
+                    tied = 0;
+                }
+                if score == best {
+                    ids[tied] = i;
+                    tied += 1;
+                }
+            }
+            if tied == 0 {
+                Targets::One(ids.first().copied())
+            } else {
+                self.draw_group(actor, action, q, &mut ids[..tied])?
+            }
+        } else if q.order != O::Random
             && (q.count == Some(1) || matches!(q.area, A::Ally(_) | A::Slot { .. }))
         {
             let mut best = None;
@@ -236,6 +268,7 @@ impl<F: DamageFormula> State<'_, F> {
                 A::Support => pos == P::Support,
                 A::Beyond => pos == P::Beyond,
                 A::Row(row) => matches!(pos, P::Line { row: r, .. } if r == row),
+                A::RosterRow(row) => i < self.input.allies.len() && u.on_row(row),
                 A::Slot { row, slot } => pos == P::Line { row, slot },
                 A::AllyBlast(index) if i == index => true,
                 A::Blast | A::ContextBlast if center == Some(i) => true,
@@ -287,7 +320,7 @@ impl<F: DamageFormula> State<'_, F> {
             O::Fastest => -u
                 .axis
                 .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
-            O::Formation | O::Random => 0.0,
+            O::Formation | O::Random | O::HighestScore => 0.0,
         };
         let (row, slot) = match pos {
             P::Line { row, slot } => (u8::from(row == BattleRow::Back), slot),

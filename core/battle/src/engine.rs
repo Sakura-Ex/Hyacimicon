@@ -22,6 +22,7 @@ mod attributes;
 mod combat;
 mod currency_wars;
 mod effects;
+mod elation;
 mod independent;
 use independent::{IndependentAction, IndependentId, Independents};
 mod operations;

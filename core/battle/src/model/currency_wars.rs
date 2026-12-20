@@ -1,6 +1,10 @@
 //! 货币战争 S2 角色面板。强度用点数，修正、增幅与概率用小数。
 mod affix;
+mod aha;
+mod jade;
 mod speed_equipment;
+
+pub use jade::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
