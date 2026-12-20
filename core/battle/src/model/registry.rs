@@ -86,6 +86,16 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 330.,
         ..AGLAEA
     },
+    CharacterRegistration {
+        id: 150402,
+        base_id: 1504,
+        form: CharacterForm::Back,
+        element: Element::Thunder,
+        row: BattleRow::Back,
+        max_energy: 150.,
+        initial_energy: 75.,
+        install: Scenario::lineup_ashveil,
+    },
 ];
 
 /// 按要安装的精确编号取形态，未实现的常规角色不自动切换到玩法形态。

@@ -102,6 +102,26 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(move |&i| self.selectable(actor, i))
     }
 
+    pub(in crate::engine) fn preferred_enemy(
+        &self,
+        actor: usize,
+        action: &Action,
+    ) -> Option<usize> {
+        let id = self
+            .input
+            .mechanics
+            .enemy_target_modifiers
+            .get(self.units[actor].spec.id)?
+            .get(&action.id)?;
+        self.candidates(actor, false).find(|&i| {
+            self.units[i]
+                .modifiers
+                .instances
+                .iter()
+                .any(|m| m.state.id == *id)
+        })
+    }
+
     pub(in crate::engine) fn lowest_hp_target(&self, actor: usize, ally: bool) -> Option<usize> {
         self.candidates(actor, ally)
             .map(|i| (self.units[i].hp / self.units[i].health.max_hp, i))

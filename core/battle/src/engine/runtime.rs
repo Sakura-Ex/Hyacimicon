@@ -93,8 +93,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .ok_or_else(|| "missing selectable teammate".into());
         }
         let friendly = !summon && self.targets_allies(actor, action);
-        Ok(self
-            .weaving_target(actor, action)
+        let preferred = if !friendly && !summon && self.units[actor].ally {
+            self.preferred_enemy(actor, action)
+        } else {
+            None
+        };
+        Ok(preferred
+            .or_else(|| self.weaving_target(actor, action))
             .or_else(|| self.lowest_hp_target(actor, friendly == self.units[actor].ally)))
     }
 

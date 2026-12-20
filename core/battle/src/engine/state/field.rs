@@ -295,6 +295,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         let mut retired = false;
+        let previous = self.field.queue_next;
         let queue = &self.input.waves[0];
         for slot in 0..self.field.queue_slots.len() {
             if self.field.queue_slots[slot].is_some_and(|i| self.units[i].alive()) {
@@ -321,6 +322,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some(slot as f64),
                 None
             );
+        }
+        if self.field.queue_next != previous {
+            self.dispatch(BattleEvent::EnemyReinforced, None, None)?;
         }
         Ok(())
     }

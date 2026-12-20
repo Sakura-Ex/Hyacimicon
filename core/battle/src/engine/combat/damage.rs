@@ -18,8 +18,13 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             0.
         };
+        let low_hp = if defender.hp <= defender.health.max_hp * 0.5 {
+            defender.modifiers.delta(Property::VulnerabilityBelowHalf)?
+        } else {
+            0.
+        };
         let vulnerability = finite(
-            self.total(victim, Attribute::Vulnerability)? + extra + break_bonus,
+            self.total(victim, Attribute::Vulnerability)? + extra + break_bonus + low_hp,
             "combined vulnerability",
         )?;
         if vulnerability < -1.0 {
@@ -110,21 +115,29 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     None
                 };
-                // 欢愉度已计入基础量，常规增伤和属性增伤不再参与。
-                if self.hit_attack_type(actor) == AttackType::Elation {
-                    attacker.damage_bonus = 0.;
-                }
+                let attack_type = self.hit_attack_type(actor);
                 if can_crit {
                     attacker.crit_rate = self.total(actor, Attribute::CritRate)?;
                 }
                 attacker.crit_damage = self.total(actor, Attribute::CritDamage)?;
+                if attack_type == AttackType::Insert
+                    || self.regarded_hit_attack_type(actor, attack_type) == Some(AttackType::Insert)
+                {
+                    let modifiers = &self.units[actor].modifiers;
+                    attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
+                    attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
+                }
+                // 欢愉伤害可视为追加攻击并获得暴伤，仍不参与常规增伤。
+                if attack_type == AttackType::Elation {
+                    attacker.damage_bonus = 0.;
+                }
                 let (input, retention) =
                     self.hit_input(victim, base, &attacker, self.damage_element)?;
                 let result = self.calculate_damage(HitContext {
                     actor,
                     victim,
                     action,
-                    kind: HitKind::Attack(self.hit_attack_type(actor)),
+                    kind: HitKind::Attack(attack_type),
                     basic: direct
                         && self.attack.owner == Some(actor)
                         && self
@@ -154,6 +167,28 @@ impl<F: DamageFormula> State<'_, F> {
     fn record_attack_recipient(&mut self, actor: usize, victim: usize) {
         if self.attack.owner != Some(actor) {
             return;
+        }
+        if self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len())
+            && self.attack.finished_len.is_none()
+            && self.current_summon.is_none()
+            && self.units[actor].ally
+            && self.units[actor].on_row(BattleRow::Front)
+            && !self.is_opening_event(actor)
+            && !self.units[victim].ally
+        {
+            for m in &self.units[victim].modifiers.instances {
+                if self.attack.hit_modifiers.contains(&m.state.id.as_str()) {
+                    continue;
+                }
+                if let Some((id, _)) = self
+                    .input
+                    .mechanics
+                    .modifier_definitions
+                    .get_key_value(&m.state.id)
+                {
+                    self.attack.hit_modifiers.push(id);
+                }
+            }
         }
         if self.attack.insert_target(victim) {
             for status in &mut self.units[victim].modifiers.instances {
@@ -250,7 +285,8 @@ impl<F: DamageFormula> State<'_, F> {
             base_damage: base,
             attacker_level: attacker.level,
             defense: self.effective_defense(victim)?,
-            defense_reduction: attacker.defense_reduction,
+            defense_reduction: attacker.defense_reduction
+                + unit.modifiers.delta(Property::DefenseReductionTaken)?,
             defense_ignore: attacker.defense_ignore,
             resistance: self.resistance(victim, resistance)?,
             resistance_penetration: attacker.resistance_penetration,
@@ -343,7 +379,8 @@ impl<F: DamageFormula> State<'_, F> {
             base_damage: base,
             attacker_level: attacker.level,
             defense,
-            defense_reduction: self.total(actor, Attribute::DefenseReduction)?,
+            defense_reduction: self.total(actor, Attribute::DefenseReduction)?
+                + unit.modifiers.delta(Property::DefenseReductionTaken)?,
             defense_ignore: self.total(actor, Attribute::DefenseIgnore)?,
             resistance: self.resistance(victim, resistance)?,
             resistance_penetration: self.resistance_penetration(actor, Some(element))?,

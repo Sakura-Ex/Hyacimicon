@@ -175,6 +175,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.attack_event(BattleEvent::AfterAttack, actor, action, self.bound_target);
             self.attack.targets.truncate(count);
             self.attack.finished_len = None;
+            self.attack.hit_modifiers.clear();
             result?;
         }
         if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {

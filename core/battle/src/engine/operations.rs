@@ -162,6 +162,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
+    pub(super) fn request_unique_follow_up(
+        &mut self,
+        actor: usize,
+        id: &str,
+    ) -> Result<(), String> {
+        if self.current_summon.is_some() {
+            return Err("traditional summons cannot request a unit's follow-up".into());
+        }
+        let unit = &self.units[actor].spec;
+        let index = Self::follow_up_index(unit.actions, unit.id, id, "follow-up")?;
+        if self.pending.has_follow_up(actor, index) {
+            return Ok(());
+        }
+        self.enqueue_follow_up(actor, index)
+    }
+
     /// 沿用队友动作的原绑定。群攻、纯随机攻击和监听器内的独立攻击没有可继承的主目标。
     pub(super) fn request_follow_up_on_ally_attack(
         &mut self,
@@ -358,23 +374,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.current_summon.is_some() {
             return Err("traditional summons cannot request linked follow-ups".into());
         }
-        let mut matches = partner
-            .actions
-            .iter()
-            .enumerate()
-            .filter(|(_, a)| a.id == action);
-        let (index, skill) = matches
-            .next()
-            .ok_or_else(|| format!("unknown linked follow-up {:?}/{action:?}", partner.id))?;
-        if action.is_empty() || matches.next().is_some() || skill.kind != ActionKind::FollowUp {
-            return Err(format!(
-                "expected a unique linked follow-up {:?}/{action:?}",
-                partner.id
-            ));
-        }
+        let index =
+            Self::follow_up_index(&partner.actions, &partner.id, action, "linked follow-up")?;
         let Some(executor) = self.active_partner(actor, partner) else {
             return Ok(());
         };
+        self.enqueue_follow_up(executor, index)
+    }
+
+    fn follow_up_index(
+        actions: &[Action],
+        owner: &str,
+        action: &str,
+        label: &str,
+    ) -> Result<usize, String> {
+        let mut matches = actions.iter().enumerate().filter(|(_, a)| a.id == action);
+        let (index, skill) = matches
+            .next()
+            .ok_or_else(|| format!("unknown {label} {owner:?}/{action:?}"))?;
+        if action.is_empty() || matches.next().is_some() || skill.kind != ActionKind::FollowUp {
+            return Err(format!("expected a unique {label} {owner:?}/{action:?}"));
+        }
+        Ok(index)
+    }
+
+    fn enqueue_follow_up(&mut self, executor: usize, index: usize) -> Result<(), String> {
         self.enqueue(Pending {
             actor: executor,
             summon: None,

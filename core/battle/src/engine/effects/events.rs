@@ -654,6 +654,15 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if !self.units[target].alive() {
             self.queue_reporter_photo(target)?;
+            if !self.units[target].ally {
+                self.dispatch_event(
+                    BattleEvent::EnemyDefeated,
+                    Some(target.into()),
+                    Some(action),
+                    None,
+                    context,
+                )?;
+            }
         }
         // 主动耗血和开场直接扣血均没有击杀者或可反击的攻击者。
         if context.damage().is_none() {

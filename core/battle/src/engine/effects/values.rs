@@ -88,6 +88,10 @@ impl<F: DamageFormula> State<'_, F> {
                 };
                 index.is_some_and(|i| self.units[i].alive() && self.units[i].toughness_broken)
             }
+            Condition::FrontAttackHitModifier { id } => {
+                self.finished_attack_recipients(actor).is_some()
+                    && self.attack.hit_modifiers.contains(&id.as_str())
+            }
             Condition::HasModifier { id, target } => {
                 let context = if *target == Target::ContextTarget {
                     Some(

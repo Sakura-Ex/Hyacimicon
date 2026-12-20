@@ -554,6 +554,10 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 本人同名追击最多保留一个待执行请求，出队时再选敌。
+    RequestUniqueFollowUp {
+        action: String,
+    },
     /// 主人请求指定忆灵追击，或该忆灵请求主人追击。执行者在出队时选择主目标。
     RequestLinkedFollowUp {
         memosprite: String,
@@ -656,6 +660,10 @@ pub enum Condition {
     /// 读取自身、主目标、当前目标或事件双方的实时弱点击破状态。
     ToughnessBroken {
         target: Target,
+    },
+    /// 本次前台攻击命中过持有指定状态的敌人，含此次攻击击倒的目标。
+    FrontAttackHitModifier {
+        id: String,
     },
     /// Check one modifier ID on self, the primary or scoped target, or any enemy.
     HasModifier {

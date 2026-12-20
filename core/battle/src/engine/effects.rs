@@ -1132,6 +1132,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })?;
                 }
             }
+            Effect::RequestUniqueFollowUp { action: ref id } => {
+                self.request_unique_follow_up(actor, id)?;
+            }
             Effect::RequestLinkedFollowUp {
                 ref memosprite,
                 action: ref requested_action,

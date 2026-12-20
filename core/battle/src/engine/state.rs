@@ -56,7 +56,9 @@ pub(super) enum AttackBoundary {
 
 /// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。
 #[derive(Default)]
-pub(super) struct AttackFrame {
+pub(super) struct AttackFrame<'a> {
+    /// 前台攻击在命中时见到的敌方状态。击杀转移和收尾回调不能倒改本次命中。
+    pub(super) hit_modifiers: Vec<&'a str>,
     pub(super) owner: Option<usize>,
     pub(super) depth: u32,
     pub(super) snapshot: Option<AttackSnapshot>,
@@ -75,7 +77,7 @@ pub(super) struct AttackFrame {
     pub(super) finished_len: Option<usize>,
 }
 
-impl AttackFrame {
+impl AttackFrame<'_> {
     pub(super) fn is_current(&self, actor: usize, depth: u32) -> bool {
         self.depth == depth && self.owner == Some(actor)
     }
@@ -95,6 +97,7 @@ impl AttackFrame {
         self.snapshot = None;
         self.boundary = AttackBoundary::Action;
         self.targets.clear();
+        self.hit_modifiers.clear();
         if let Some(segment) = &mut self.segment_targets {
             segment.clear();
             self.front_character_notified = false;
@@ -473,6 +476,15 @@ impl PendingQueue {
             .iter()
             .any(|p| p.actor == actor && p.kind == RequestKind::Ultimate)
     }
+    pub(super) fn has_follow_up(&self, actor: usize, action: usize) -> bool {
+        self.direct_actions.iter().any(|p| {
+            p.kind == RequestKind::FollowUp
+                && p.actor == actor
+                && p.summon.is_none()
+                && p.action == Some(action)
+        })
+    }
+
     pub(super) fn duplicate(&self, request: &Pending) -> bool {
         use TargetPolicy::{AllyCounter, Counter};
         match request.target_policy {
@@ -663,7 +675,7 @@ pub(super) struct State<'a, F> {
     pub(super) context_target: Option<usize>,
     pub(super) target_frame: Option<TargetFrame>,
     pub(super) attack_serial: u64,
-    pub(super) attack: AttackFrame,
+    pub(super) attack: AttackFrame<'a>,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
     pub(super) current_summon: Option<SummonId>,
     /// Runtime participants for the current reaction event only.
@@ -805,7 +817,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<Self, String> {
         let s = input;
         s.mechanics.validate_positions(s.allies.len())?;
-        s.mechanics.validate_ally_targets(&s.allies)?;
+        s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
         let weaving = super::aglaea::Weaving::prepare(s)?;
         let occupation_owner = s

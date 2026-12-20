@@ -47,6 +47,14 @@ pub enum Property {
     },
     /// 对暴击伤害加成作加法贡献。
     CritDamage,
+    /// 追加攻击命中时额外计入暴击伤害。
+    InsertCritDamage,
+    /// 追加攻击命中时额外计入增伤。
+    InsertDamageBonus,
+    /// 持有者受击时，与攻击者提供的减防比例加算。
+    DefenseReductionTaken,
+    /// 当前生命不超过上限一半时额外计入易伤。
+    VulnerabilityBelowHalf,
     /// 对伤害提高池作加法贡献。
     DamageBonus,
     /// Add a ratio of the owner's base defense to its assembled defense.

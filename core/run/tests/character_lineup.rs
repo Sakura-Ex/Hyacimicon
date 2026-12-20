@@ -8,10 +8,14 @@ use run_core::{
 };
 
 fn ready() -> MatchSession {
+    ready_with_back(131402)
+}
+
+fn ready_with_back(back: u32) -> MatchSession {
     let mut catalog =
         CharacterCatalog::new([1, 0, 0, 1, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     catalog
-        .bind_s2_roles(&[100402, 151112, 131402, 140202])
+        .bind_s2_roles(&[100402, 151112, back, 140202])
         .unwrap();
     let lineup = [
         (4, 0, Field(2)),
@@ -96,6 +100,27 @@ fn field_order_s2_binding_and_bench_are_respected() {
     assert!(s.mechanics.currency_wars.iter().all(|p| p.eidolons == 1));
     let r = simulate(&s, start.seed).unwrap();
     assert_eq!(r.actions, 10);
+}
+
+#[test]
+fn switching_the_back_row_only_requires_a_catalog_change() {
+    let mut game = ready_with_back(150402);
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.allies[2].max_energy, 150.);
+    assert_eq!(s.allies[2].initial_energy, 75.);
+    assert!(s.mechanics.automatic_allies.contains("back"));
+    let result = simulate(&s, start.seed).unwrap();
+    assert_eq!(result.actions, 10);
+    assert!(
+        result
+            .units
+            .iter()
+            .any(|u| u.id == "back" && u.energy != 75.)
+    );
 }
 
 #[test]

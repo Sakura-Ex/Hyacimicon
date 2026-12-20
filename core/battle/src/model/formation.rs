@@ -160,18 +160,22 @@ impl Mechanics {
                 .map_or(BattleRow::Front, |p| p.row)
         }
     }
-    pub(crate) fn validate_ally_targets(&self, allies: &[Unit]) -> Result<(), String> {
-        for (owner, ids) in &self.ally_target_actions {
+    pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
+        let resolve = |owner: &str| {
             let mut matches = allies
                 .iter()
                 .chain(self.memosprites.iter().map(|s| &s.unit))
-                .filter(|u| u.id == *owner);
+                .filter(|u| u.id == owner);
             let unit = matches
                 .next()
                 .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
             if matches.next().is_some() {
                 return Err(format!("ambiguous ally target owner {owner:?}"));
             }
+            Ok::<_, String>(unit)
+        };
+        for (owner, ids) in &self.ally_target_actions {
+            let unit = resolve(owner)?;
             for id in ids {
                 let mut actions = unit.actions.iter().filter(|a| a.id == *id);
                 let action = actions
@@ -183,6 +187,22 @@ impl Mechanics {
                     return Err(format!(
                         "expected a unique selectable ally target action {owner:?}/{id:?}"
                     ));
+                }
+            }
+        }
+        for (owner, bindings) in &self.enemy_target_modifiers {
+            let unit = resolve(owner)?;
+            let friendly = self.ally_target_actions.get(owner);
+            for (id, modifier) in bindings {
+                if owner.is_empty()
+                    || id.is_empty()
+                    || unit.actions.iter().filter(|a| a.id == *id).count() != 1
+                    || friendly.is_some_and(|ids| ids.contains(id))
+                {
+                    return Err(format!("invalid enemy target action {owner:?}/{id:?}"));
+                }
+                if modifier.is_empty() || !self.modifier_definitions.contains_key(modifier) {
+                    return Err(format!("unknown enemy target modifier {modifier:?}"));
                 }
             }
         }

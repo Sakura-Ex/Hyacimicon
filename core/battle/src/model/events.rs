@@ -10,6 +10,10 @@ pub enum BattleEvent {
     BattleStart,
     /// 每次装载新波次后分派的全局事件。
     WaveStart,
+    /// 队列本批空位填充完毕，至少一名敌人入场。
+    EnemyReinforced,
+    /// 敌方单位死亡且未即时复活。分阶段敌人的每个独立阶段各结算一次。
+    EnemyDefeated,
     /// 自然回合开始，选招或执行技能前分派。
     TurnStart,
     /// End of the natural turn's opening phase, after periodic damage.
@@ -162,6 +166,7 @@ impl BattleEvent {
             Self::TimeAdvanced
                 | Self::BattleStart
                 | Self::WaveStart
+                | Self::EnemyReinforced
                 | Self::CycleStart
                 | Self::CycleEnd
         )

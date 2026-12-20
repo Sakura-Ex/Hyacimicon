@@ -214,6 +214,13 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub ally_target_actions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub enemy_target_modifiers:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// 这些队员在外部决策模式下也自动行动和插入终结技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -462,6 +469,7 @@ impl Default for Mechanics {
             currency_wars: Vec::new(),
             ally_positions: Vec::new(),
             ally_target_actions: Default::default(),
+            enemy_target_modifiers: Default::default(),
             automatic_allies: Default::default(),
             triggers: vec![],
             toughness: Default::default(),
