@@ -475,6 +475,7 @@ fn ally_after_summon_bounces_counts_and_retargets_the_same_distinct_hits() {
             },
             Effect::ForEachAttackTarget {
                 effects: vec![Effect::AdditionalDamage {
+                    from_context: false,
                     scale: Scale::Attack,
                     ratio: Expression::Constant { value: 1. },
                     flat: Expression::Constant { value: 0. },

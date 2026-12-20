@@ -209,6 +209,53 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
+    pub(super) fn draw_by_score(
+        &mut self,
+        actor: usize,
+        action: &str,
+        ids: &mut [usize],
+    ) -> Result<usize, String> {
+        let scores = &self.units[actor].dynamic_values;
+        let mut total = 0.;
+        let mut count = 0;
+        let score = |i: usize| {
+            scores
+                .get(&crate::model::target_score_key(self.units[i].spec.id))
+                .copied()
+                .unwrap_or(0.)
+        };
+        for pos in 0..ids.len() {
+            let i = ids[pos];
+            let w = score(i);
+            if w < 0. {
+                return Err("negative target weight".into());
+            }
+            if w > 0. {
+                total = finite(total + w, "target weight sum")?;
+                ids[count] = i;
+                count += 1;
+            }
+        }
+        if count == 1 || ids.len() == 1 {
+            return Ok(ids[0]);
+        }
+        if count == 0 {
+            return self.draw_target(actor, action, ids, TargetDraw::Formation);
+        }
+        #[cfg(feature = "diagnostics")]
+        if self.recorded_random.is_some() {
+            return self.recorded_target(actor, action, &ids[..count], TargetDraw::Formation);
+        }
+        let mut sample = uniform(&mut self.targets) * total;
+        for &i in &ids[..count] {
+            sample -= score(i);
+            if sample < 0. {
+                return Ok(i);
+            }
+        }
+        Ok(ids[count - 1])
+    }
+
     /// Select from the current pool using either the recorded result or the seeded draw.
     pub(super) fn draw_target(
         &mut self,

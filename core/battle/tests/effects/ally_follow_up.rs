@@ -252,6 +252,7 @@ fn feixiao_chase_uses_wind_attack_and_refreshes_a_two_turn_damage_bonus() {
 fn wind_bonus(counts_as_hit: bool) -> Effect {
     use battle_core::elements::{DamageElement, Element};
     Effect::AdditionalDamage {
+        from_context: false,
         scale: Scale::Attack,
         ratio: E::Constant { value: 0. },
         flat: E::Constant { value: 1. },

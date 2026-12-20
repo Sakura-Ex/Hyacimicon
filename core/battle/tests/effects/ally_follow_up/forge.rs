@@ -100,6 +100,7 @@ fn scene_with_blade(initial: f64) -> Scenario {
 
 fn holder_listener(equipment: f64) -> Trigger {
     let extra = Effect::AdditionalDamage {
+        from_context: false,
         scale: Scale::MaxHp,
         ratio: num(1.2 + 0.12 * equipment),
         flat: num(0.),

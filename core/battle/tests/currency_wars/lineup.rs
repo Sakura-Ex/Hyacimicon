@@ -264,6 +264,7 @@ fn both_automatic_selectors_use_team_scores_without_per_character_setup() {
                 carry_weight,
                 max_skill_tag_weight,
                 damage_carry,
+                damage_need_attack: None,
             },
         );
     }

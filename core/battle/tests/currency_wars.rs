@@ -13,6 +13,7 @@ mod installation;
 mod jade;
 mod kafka;
 mod lineup;
+mod permansor_terrae;
 #[cfg(feature = "diagnostics")]
 mod reporter_photos;
 mod speed;

@@ -48,6 +48,7 @@ fn sweep() -> Effect {
 #[test]
 fn tribbies_additional_damage_compares_locking_once_with_reselecting_per_hit() {
     let extra = Effect::AdditionalDamage {
+        from_context: false,
         scale: Scale::MaxHp,
         ratio: E::Constant { value: 0.12 },
         flat: E::Constant { value: 0. },

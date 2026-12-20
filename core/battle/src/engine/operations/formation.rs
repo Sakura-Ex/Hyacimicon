@@ -113,7 +113,7 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 self.draw_group(actor, action, q, &mut ids[..tied])?
             }
-        } else if q.order != O::Random
+        } else if !matches!(q.order, O::Random | O::WeightedScore)
             && (q.count == Some(1) || matches!(q.area, A::Ally(_) | A::Slot { .. }))
         {
             let mut best = None;
@@ -126,7 +126,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             })?;
             Targets::One(best.map(|c| c.index))
-        } else if q.order == O::Random {
+        } else if matches!(q.order, O::Random | O::WeightedScore) {
             let mut targets = self.ordered_group(actor, q, indices, &frame)?;
             self.draw_group(actor, action, q, targets.as_mut_slice())?
         } else if let Some(limit) = q
@@ -207,7 +207,7 @@ impl<F: DamageFormula> State<'_, F> {
             large.as_mut_slice()
         };
         // 随机抽取要保留完整候选顺序。按属性取少数目标时只排序入选的前缀。
-        let n = if q.order == TargetOrder::Random {
+        let n = if matches!(q.order, TargetOrder::Random | TargetOrder::WeightedScore) {
             pool.len()
         } else {
             q.count.map_or(pool.len(), usize::from).min(pool.len())
@@ -320,7 +320,7 @@ impl<F: DamageFormula> State<'_, F> {
             O::Fastest => -u
                 .axis
                 .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
-            O::Formation | O::Random | O::HighestScore => 0.0,
+            O::Formation | O::Random | O::HighestScore | O::WeightedScore => 0.0,
         };
         let (row, slot) = match pos {
             P::Line { row, slot } => (u8::from(row == BattleRow::Back), slot),
@@ -346,6 +346,9 @@ impl<F: DamageFormula> State<'_, F> {
         let mut len = ids.len();
         if len == 0 {
             return Ok(Targets::One(None));
+        }
+        if q.order == TargetOrder::WeightedScore {
+            return Ok(Targets::One(Some(self.draw_by_score(actor, action, ids)?)));
         }
         let count = q.count.map_or(len, usize::from);
         let draws = if q.repeat { count } else { count.min(len) };

@@ -32,7 +32,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [007 丹恒·饮月](#007-丹恒饮月)，下一位是 **008 丹恒·腾荒**。下表的未确认项保留到第一版验收。
+当前已推进到 [008 丹恒·腾荒](#008-丹恒腾荒)，下一位是 **009 雪衣**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -44,7 +44,17 @@ scene.install_lineup(&builds, team)?;
 | 004 不死途 | 货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌待核。独立增幅同区加算 |
 | 005 卡芙卡 | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 | [专项回归](../../../core/battle/tests/currency_wars/kafka.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 怪物控制分类与段数需要场景提供，实战对照见下文 |
 | 006 克拉拉 | 基础 1107、玩法 110702 前后台、一至三星、零至六魂、反击与超级拼装 | [专项回归](../../../core/battle/tests/currency_wars/clara.rs)和[棋盘与改造](../../../core/run/tests/character_lineup.rs) | 已接入改造选择与战斗效果。候选抽取及特殊时序见下文 |
-| 007 丹恒·饮月 | 基础 1213、玩法前台 121302、逆鳞、强化普攻、零至六魂、额外星魂、四项赋能与双龙吟 | [专项回归](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)和[棋盘选羁绊](../../../core/run/tests/character_lineup.rs) | 008 继续核对腾荒与装备输入，反击削韧和回能待核 |
+| 007 丹恒·饮月 | 基础 1213、玩法前台 121302、逆鳞、强化普攻、零至六魂、额外星魂、四项赋能与双龙吟 | [专项回归](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)和[棋盘选羁绊](../../../core/run/tests/character_lineup.rs) | 真实装备效果、反击削韧和回能待核 |
+| 008 丹恒·腾荒 | 玩法后台 141402 一至三星、自动选同袍、战技、龙灵、零至六魂和双龙吟联动 | [腾荒专项](../../../core/battle/tests/currency_wars/permansor_terrae.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 选人权重合成及同袍退场、复活待核 |
+
+### 008 丹恒·腾荒
+
+- [后台腾荒](../../../core/battle/src/currency_wars/characters/preservation/permansor_terrae.rs)按存护命途注册。运营决定双方上场、装备复制与羁绊，详见[备战规则](../run/README.md)。双龙吟模块只结算绑定、充能和合击。腾荒可独立组装，后台自动施放战技，首次选中同袍时部署龙灵，再次施放保留进度。
+- 战技和龙灵共用三回合叠盾，按施加时的攻击力和护盾量加成计算战技三倍上限。同袍攻击开始时龙灵提前 15%。龙灵为前台驱散最新的一个负面效果并加盾，对每名敌人造成四段物理追击，再由同袍按自己的属性、暴击和伤害面板造成一次附伤。传入击破参数时每段物理追击削韧 5。
+- 一魂监听饮月终结技开始并恢复战技点，二魂在终结技结束后拉条，龙灵附伤和基础盾翻倍。三、五魂各提供 3% 全队独立增幅。四魂给同袍减伤。六魂增加附伤倍率和同袍无视防御，随同袍和敌人进出场刷新全敌易伤。
+- 依据 4.7 S2 TurnBasedGameData 版本 dfdfe3337，核对 GridFightBackBESkillConfig 1414020201–03、1414020401–03，GridFightBackRoleRank 14140201–06，BattleEvent_GridFight_S2_DanHengPT_00 的 Ability 与 Config。该后台形态使用战技与龙灵，未注册常规模式基础角色 1414。
+- 自动选人沿用 Avatar_Tingyun_00_ComplexSkillAI 的 Base_Tingyun_CompareDPT。配置给出 DamageNeedAttack 默认 0.1 和 DamageCarry 指数 2。模拟按非负输出评分平方乘标签权重抽取前台，未传评分或全零时等概率抽取。权重组合为推断，真实战力输入和同袍死亡、复活及不可选时的龙灵行为待实战核对。
+- 11 项专项回归通过，覆盖动态盾量、三档行动速度、同袍选人和伤害归属、四段命中、拉条、星魂、旧数值上限读取及回放。工作区启用战斗诊断时 1249 项通过，战斗默认配置 608 项通过。
 
 ### 007 丹恒·饮月
 

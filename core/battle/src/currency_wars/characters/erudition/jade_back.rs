@@ -258,6 +258,7 @@ fn follow_up(r: &Rates, pawn: &str, boost: Option<&str>, crit: Option<&str>) -> 
 fn contract_damage(r: &Rates) -> Effect {
     Effect::ForEachAttackTarget {
         effects: vec![Effect::AdditionalDamage {
+            from_context: false,
             scale: Scale::Attack,
             ratio: n(r.additional),
             flat: n(0.),

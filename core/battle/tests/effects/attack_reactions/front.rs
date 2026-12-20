@@ -322,6 +322,7 @@ fn dot_and_additional_hit_do_not_register_an_attacked_front_recipient() {
                 target: Target::AbilityTarget,
             },
             Effect::AdditionalDamage {
+                from_context: false,
                 scale: Scale::Attack,
                 ratio: Expression::Constant { value: 1. },
                 flat: Expression::Constant { value: 0. },

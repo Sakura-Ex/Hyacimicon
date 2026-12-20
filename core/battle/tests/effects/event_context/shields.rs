@@ -8,7 +8,7 @@ fn shield(key: u32, amount: f64, turns: u16, mode: ShieldMode) -> Effect {
         key,
         amount: Expression::Constant { value: amount },
         mode,
-        max_total: 100.0,
+        max_total: Expression::Constant { value: 100.0 },
         duration_turns: turns,
         target: Target::AllAllies,
     }

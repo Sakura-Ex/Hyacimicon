@@ -52,6 +52,7 @@ impl AglaeaBuild {
         let ratio = (240. + 9. * growth(self.effective_talent())) / 2000.;
         // Avatar_Aglaea_00_Ability:4625，AglaeaBomb 为 Pursued。
         Effect::AdditionalDamage {
+            from_context: false,
             scale: Scale::Attack,
             ratio: n(ratio),
             flat: n(0.),

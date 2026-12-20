@@ -611,6 +611,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 );
             }
             Effect::AdditionalDamage {
+                from_context,
                 scale,
                 ref ratio,
                 ref flat,
@@ -620,19 +621,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
                 counts_as_hit,
             } => {
+                let actor = if from_context {
+                    self.context_target
+                        .ok_or("additional damage requires context target")?
+                } else {
+                    actor
+                };
                 hits::validate_elemental_attack(attack_type)?;
                 let (ratio, flat) = self.damage_coefficients(actor, ratio, flat)?;
-                self.with_damage_element(actor, action, element, attack_type, |state| {
-                    let base = finite(state.scale(actor, scale)? * ratio + flat, "base damage")?;
-                    state.damage_hits(
-                        actor,
-                        action,
-                        base,
-                        DamageSequence::Additional { counts_as_hit },
-                        can_crit,
-                        target,
-                    )
-                })?;
+                let summon = self.current_summon;
+                if from_context {
+                    self.current_summon = None;
+                }
+                let result =
+                    self.with_damage_element(actor, action, element, attack_type, |state| {
+                        let base =
+                            finite(state.scale(actor, scale)? * ratio + flat, "base damage")?;
+                        state.damage_hits(
+                            actor,
+                            action,
+                            base,
+                            DamageSequence::Additional { counts_as_hit },
+                            can_crit,
+                            target,
+                        )
+                    });
+                self.current_summon = summon;
+                result?;
             }
             Effect::TraitDamage {
                 element,
@@ -996,11 +1011,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 key,
                 mode,
                 ref amount,
-                max_total,
+                ref max_total,
                 duration_turns,
                 target,
             } => {
                 let amount = self.evaluate(actor, amount)?;
+                let max_total = self.evaluate(actor, max_total)?;
                 self.grant_shield(
                     action,
                     target,

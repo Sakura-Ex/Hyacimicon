@@ -87,6 +87,8 @@ pub struct AllyScore {
     pub carry_weight: f64,
     pub max_skill_tag_weight: f64,
     pub damage_carry: f64,
+    /// 角色 AI 的 DamageNeedAttack 标签，缺省值由具体选人规则提供。
+    pub damage_need_attack: Option<f64>,
 }
 
 /// 运营已确定生效的百相共吟羁绊。
@@ -157,6 +159,9 @@ impl Scenario {
                 || !score.carry_weight.is_finite()
                 || !score.max_skill_tag_weight.is_finite()
                 || !score.damage_carry.is_finite()
+                || score
+                    .damage_need_attack
+                    .is_some_and(|x| !x.is_finite() || x < 0.)
             {
                 return Err(format!("invalid ally score for {id:?}"));
             }

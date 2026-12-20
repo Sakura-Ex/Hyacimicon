@@ -74,6 +74,8 @@ pub enum TargetOrder {
     /// 从施放者的 target_score/<目标 ID> 中取最高分，平分时等概率抽一人。
     /// 无人有分数时按阵位取首人。
     HighestScore,
+    /// 按非负目标分数抽取一人，全部为零时等概率选择。
+    WeightedScore,
 }
 
 pub(crate) fn target_score_key(id: &str) -> String {
@@ -113,7 +115,10 @@ impl TargetSelection {
     pub(crate) fn validate(self) -> Result<(), String> {
         let friendly = self.side == TargetSide::Friendly;
         if self.count == Some(0)
-            || (self.order == TargetOrder::HighestScore && self.count != Some(1))
+            || (matches!(
+                self.order,
+                TargetOrder::HighestScore | TargetOrder::WeightedScore
+            ) && self.count != Some(1))
             || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
             || (friendly
                 && matches!(

@@ -233,6 +233,7 @@ fn additional(flat: f64, counts_as_hit: bool) -> Effect {
 
 fn additional_to(flat: f64, counts_as_hit: bool, target: Target) -> Effect {
     Effect::AdditionalDamage {
+        from_context: false,
         scale: Scale::Attack,
         ratio: Expression::Constant { value: 0. },
         flat: Expression::Constant { value: flat },
@@ -409,6 +410,7 @@ fn additional_damage_defaults_to_no_hit_notification() {
     assert!(matches!(
         serde_json::from_value::<Effect>(value).unwrap(),
         Effect::AdditionalDamage {
+            from_context: false,
             counts_as_hit: false,
             ..
         }

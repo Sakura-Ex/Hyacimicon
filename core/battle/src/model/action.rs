@@ -240,6 +240,9 @@ pub enum Effect {
     },
     /// 附加一笔元素伤害，沿用父攻击快照，保持段号和受击名单。
     AdditionalDamage {
+        /// 由当前选中的单位提供伤害面板并取得伤害归属，保留外层攻击的行动者。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        from_context: bool,
         /// 伤害基数使用的属性。
         scale: Scale,
         /// 基础属性的倍率。
@@ -476,7 +479,9 @@ pub enum Effect {
         key: u32,
         mode: ShieldMode,
         amount: crate::expression::Expression,
-        max_total: f64,
+        /// 施加时求值的最终上限，含护盾量加成。
+        #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "shield_limit"))]
+        max_total: crate::expression::Expression,
         duration_turns: u16,
         target: Target,
     },
@@ -849,4 +854,22 @@ pub struct Action {
     pub energy_gain: f64,
     /// 依次执行的子效果。
     pub effects: Vec<Effect>,
+}
+
+// 兼容旧回放里直接写成数值的固定上限。
+#[cfg(feature = "diagnostics")]
+fn shield_limit<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<crate::expression::Expression, D::Error> {
+    use crate::expression::Expression;
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Limit {
+        Fixed(f64),
+        Dynamic(Expression),
+    }
+    Ok(match <Limit as serde::Deserialize>::deserialize(d)? {
+        Limit::Fixed(value) => Expression::Constant { value },
+        Limit::Dynamic(expr) => expr,
+    })
 }

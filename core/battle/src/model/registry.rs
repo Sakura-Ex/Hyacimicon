@@ -182,7 +182,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         max_energy: 135.,
         initial_energy: 67.5,
         install: |scene, index, input, _, team| {
-            crate::currency_wars::twin_dragons::install_back(
+            crate::currency_wars::characters::preservation::permansor_terrae::install(
                 scene,
                 index,
                 input,
