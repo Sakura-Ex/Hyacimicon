@@ -214,12 +214,13 @@ fn queued_friendly_ultimate_keeps_energy_when_target_becomes_unselectable() {
     let mut s = friendly_scene();
     s.max_actions = 5;
     s.max_av = 101.;
-    let lock = s
-        .register_status(
-            "status 1 lock 4.7\ncontrol turns=1 target",
-            Target::AllyLowestHp,
-        )
-        .unwrap();
+    let lock = crate::common::restrict_turn(
+        &mut s,
+        "lock",
+        Permission::Target,
+        Target::AllyLowestHp,
+        None,
+    );
     let caster = &mut s.allies[0];
     caster.actions[0].kind = ActionKind::Ultimate;
     caster.actions[0].energy_cost = 20.;

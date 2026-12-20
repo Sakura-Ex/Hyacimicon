@@ -144,12 +144,13 @@ fn compare_lifetimes() {
         );
         s.mechanics.queue_capacity = Some(2);
         s.max_av = 140.;
-        let lock = s
-            .register_status(
-                "status 1 lock 4.7\ncontrol turns=1 action",
-                Target::AllEnemies,
-            )
-            .unwrap();
+        let lock = crate::common::restrict_turn(
+            &mut s,
+            "lock",
+            Permission::Action,
+            Target::AllEnemies,
+            None,
+        );
         let mut skill = action("lock", vec![lock]);
         skill.sp_cost = 1;
         s.ally_skill_points.initial = 1;
@@ -220,12 +221,13 @@ fn compare_centers() {
             vec![vec![unit("a", 10.), unit("b", 10.)]],
         );
         s.max_actions = 1;
-        let lock = s
-            .register_status(
-                "status 1 lock 4.7\ncontrol turns=1 target",
-                Target::AbilityTarget,
-            )
-            .unwrap();
+        let lock = crate::common::restrict_turn(
+            &mut s,
+            "lock",
+            Permission::Target,
+            Target::AbilityTarget,
+            None,
+        );
         let e = if single {
             damage(10., Target::AbilityTarget)
         } else {

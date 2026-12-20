@@ -134,22 +134,17 @@ fn negative_energy_cost_cannot_refund_an_extra_skill() {
 #[test]
 fn rechecks_skill_permission_and_energy_after_the_original_action() {
     for (lock, cost, casts) in [
-        ("skill", 20., 1),
-        ("action", 20., 1),
-        ("follow_up", 31., 1),
-        ("follow_up", 20., 2),
+        (Permission::Skill, 20., 1),
+        (Permission::Action, 20., 1),
+        (Permission::FollowUp, 31., 1),
+        (Permission::FollowUp, 20., 2),
     ] {
         let mut s = scene(0);
         s.allies[0].actions[0].energy_cost = cost;
-        let restrict = s
-            .register_status(
-                &format!("status 1 lock 4.7\ncontrol turns=1 {lock}"),
-                Target::SelfUnit,
-            )
-            .unwrap();
+        let restrict = crate::common::restrict_turn(&mut s, "lock", lock, Target::SelfUnit, None);
         s.allies[0].actions[1].effects.push(restrict);
         let r = simulate(&s, 42).unwrap();
-        assert_eq!(r.actions, casts, "{lock} with cost {cost}");
+        assert_eq!(r.actions, casts, "{lock:?} with cost {cost}");
         close(state(&r, "hero").energy, if casts == 1 { 30. } else { 40. });
         close(state(&r, "first").hp, if casts == 1 { 990. } else { 983. });
     }
@@ -162,12 +157,13 @@ fn skips_unselectable_targets_and_spends_nothing_with_an_empty_pool() {
         if other {
             s.waves[0].push(unit("other", 1.));
         }
-        let hide = s
-            .register_status(
-                "status 1 hide 4.7\ncontrol turns=1 target",
-                Target::AbilityTarget,
-            )
-            .unwrap();
+        let hide = crate::common::restrict_turn(
+            &mut s,
+            "hide",
+            Permission::Target,
+            Target::AbilityTarget,
+            None,
+        );
         s.allies[0].actions[1].effects.push(hide);
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "first").hp, 990.);
@@ -304,12 +300,13 @@ fn draws_after_refill_and_rejects_a_dead_or_locked_recorded_target() {
     let mut hidden = unit("hidden", 1.);
     hidden.initial_hp = 50.;
     s.waves[0].extend([hidden, unit("other", 1.), unit("reserve", 1.)]);
-    let hide = s
-        .register_status(
-            "status 1 hide 4.7\ncontrol turns=1 target",
-            Target::EnemyLowestHp,
-        )
-        .unwrap();
+    let hide = crate::common::restrict_turn(
+        &mut s,
+        "hide",
+        Permission::Target,
+        Target::EnemyLowestHp,
+        None,
+    );
     s.allies[0].actions[1].effects.push(hide);
     for target in ["first", "hidden"] {
         let err = replay_primary(&s, Some(target)).unwrap_err();

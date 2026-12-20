@@ -15,7 +15,7 @@
 | 调整自然回合 | [natural.rs](../../../core/battle/src/engine/session/natural.rs) 的 `start_axis` 与 `end_normal_turn` | [axis.rs](../../../core/battle/src/engine/timeline/axis.rs) 选出行动轴。回合开始事件和持续伤害可能触发亡语或换波 | [亡语与换波](../../../core/battle/tests/effects/death_rattle.rs)、[倒计时补位](../../../core/battle/tests/timeline/queue_deadline.rs) |
 | 新增场上单位或行动轴 | [field.rs](../../../core/battle/src/engine/state/field.rs) 的 `enter_unit`、`retire_enemies` 和 `append_axis` | 分别核对场上索引、观察索引、队伍存活判定和[独立行动](../../../core/battle/src/engine/independent.rs)。传统召唤物用主人的单位和自己的轴 | [开场与补位](../../../core/battle/tests/timeline/opening_battle_event.rs)、[召唤物归属](../../../core/battle/tests/timeline/traditional_summons.rs) |
 
-新增机制时先查[天赋模板](talent-templates.md)。已有效果可以组合时，在模板层表达触发条件和参数。确需新效果时，从 [Effect 枚举](../../../core/battle/src/model/action.rs) 和 [apply_effect_inner](../../../core/battle/src/engine/effects.rs) 开始。若效果接受手动选敌，同步检查 `has_bound_enemy_hit`。用一组固定输入比较自动选择、手动提交和回放结果。
+新增角色时按[图鉴顺序](characters.md)用 Rust 组合现有接口。确需新效果时，从 [Effect 枚举](../../../core/battle/src/model/action.rs) 和 [apply_effect_inner](../../../core/battle/src/engine/effects.rs) 开始。若效果接受手动选敌，同步检查 `has_bound_enemy_hit`。用一组固定输入比较自动选择、手动提交和回放结果。
 
 ## 运行时调用关系
 

@@ -9,9 +9,7 @@ mod formation;
 pub use formation::*;
 mod result;
 mod scenario;
-mod talent;
 mod unit;
-pub use talent::TalentTemplate;
 
 pub use action::*;
 pub use events::*;

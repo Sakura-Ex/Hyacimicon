@@ -138,3 +138,91 @@ pub fn state<'a>(result: &'a BattleResult, id: &str) -> &'a UnitResult {
         .find(|unit| unit.id == id)
         .expect("unit in result")
 }
+
+/// 可驱散的测试状态，按持有者回合结束计时。
+pub fn timed_status(
+    s: &mut Scenario,
+    id: &str,
+    kind: StatusKind,
+    turns: u32,
+    properties: &[battle_core::modifiers::Property],
+    chance: Option<Chance>,
+    target: Target,
+) -> Result<Effect, String> {
+    use battle_core::{
+        expression::Expression,
+        modifiers::{Lifetime, ModifierDefinition, PropertyChange, StackMode, TickUnit},
+    };
+    s.register_status(
+        id,
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceBySource,
+            max_stacks: 1,
+            lifetime: Some(Lifetime {
+                event: BattleEvent::TurnEnd,
+                unit: TickUnit::Owner,
+                ticks: turns,
+            }),
+            burn_ratio: None,
+            properties: properties
+                .iter()
+                .map(|property| PropertyChange {
+                    property: *property,
+                    value: Expression::Constant { value: 1.0 },
+                })
+                .collect(),
+        },
+        StatusRule {
+            kind,
+            dispellable: true,
+            chance,
+        },
+        target,
+    )
+}
+
+pub fn restrict_turn(
+    s: &mut Scenario,
+    id: &str,
+    permission: Permission,
+    target: Target,
+    chance: Option<Chance>,
+) -> Effect {
+    timed_status(
+        s,
+        id,
+        StatusKind::Control,
+        1,
+        &[battle_core::modifiers::Property::Restrict(permission)],
+        chance,
+        target,
+    )
+    .unwrap()
+}
+
+#[cfg(test)]
+/// 给选择器的实际落点加一层可观测标记。
+pub fn damage_mark(s: &mut Scenario, id: &str, bonus: f64) -> Effect {
+    use battle_core::{
+        expression::Expression,
+        modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
+    };
+    s.mechanics.modifier_definitions.insert(
+        id.into(),
+        ModifierDefinition {
+            stack_mode: StackMode::AddBySource,
+            max_stacks: u32::MAX,
+            lifetime: None,
+            burn_ratio: None,
+            properties: vec![PropertyChange {
+                property: Property::DamageBonus,
+                value: Expression::Constant { value: bonus },
+            }],
+        },
+    );
+    Effect::AddModifier {
+        id: id.into(),
+        target: Target::ContextTarget,
+        stacks: Expression::Constant { value: 1. },
+    }
+}

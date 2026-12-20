@@ -1,9 +1,0 @@
-# 货币战争 4.7 affixes-036 永久创伤。按入场上限封顶，每名队员独立记录。
-affix 1 permanent_wound 4.7
-var reduction 0
-replace wound recoverable_hp_reduction @reduction
-
-on hp_lost
-    accumulate_hp_loss reduction 0.20 0.60
-    stack wound
-end

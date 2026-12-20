@@ -446,11 +446,13 @@ mod recorded {
             let invalidate = if lethal {
                 damage(1001., Target::SelfUnit)
             } else {
-                s.register_status(
-                    "status 1 hidden 4.7\ncontrol turns=1 target",
+                crate::common::restrict_turn(
+                    &mut s,
+                    "hidden",
+                    Permission::Target,
                     Target::SelfUnit,
+                    None,
                 )
-                .unwrap()
             };
             s.waves[0][1].actions[0].effects.push(invalidate);
             let error = play(&s, Some("attacker"), 1).unwrap_err();
@@ -477,18 +479,18 @@ mod recorded {
             } else {
                 Target::SelfUnit
             };
-            let hide = s
-                .register_status("status 1 hidden 4.7\ncontrol turns=1 target", target)
-                .unwrap();
+            let hide =
+                crate::common::restrict_turn(&mut s, "hidden", Permission::Target, target, None);
             s.waves[0][1].actions[0].effects.push(hide);
             match reason {
                 "locked" => {
-                    let lock = s
-                        .register_status(
-                            "status 1 lock 4.7\ncontrol turns=1 follow_up",
-                            Target::AllEnemies,
-                        )
-                        .unwrap();
+                    let lock = crate::common::restrict_turn(
+                        &mut s,
+                        "lock",
+                        Permission::FollowUp,
+                        Target::AllEnemies,
+                        None,
+                    );
                     s.waves[0][1].actions[0].effects.push(lock);
                 }
                 "energy" => s.allies[1].initial_energy = 9.,

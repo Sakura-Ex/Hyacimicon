@@ -108,12 +108,13 @@ fn prefer_unhit_rebuilds_the_pool_after_death_and_skips_forbidden_targets() {
             .to_vec(),
     );
     s.waves[0][0].initial_hp = 9.;
-    let hide = s
-        .register_status(
-            "status 1 hide 4.7\ncontrol turns=1 target",
-            Target::ContextTarget,
-        )
-        .unwrap();
+    let hide = crate::common::restrict_turn(
+        &mut s,
+        "hide",
+        Permission::Target,
+        Target::ContextTarget,
+        None,
+    );
     s.allies[0].actions[0].effects.insert(
         0,
         spread(

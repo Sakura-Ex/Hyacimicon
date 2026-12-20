@@ -12,10 +12,6 @@ fn duel() -> Scenario {
     s.allies[0].actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
     s
 }
-fn status(s: &mut Scenario, id: &str, body: &str) -> Effect {
-    s.register_status(&format!("status 1 {id} 4.7\n{body}"), Target::AllEnemies)
-        .unwrap()
-}
 fn cleanse(count: Option<u16>) -> Effect {
     Effect::Dispel {
         kind: StatusKind::Debuff,
@@ -73,7 +69,19 @@ fn target_lock_allows_acting_and_skill_lock_allows_basic() {
     let mut skill = action("skill", vec![damage(300., Target::AllEnemies)]);
     skill.kind = ActionKind::Skill;
     s.allies[0].actions.insert(0, skill);
-    let lock = status(&mut s, "lock", "control turns=1 target skill");
+    let lock = timed_status(
+        &mut s,
+        "lock",
+        StatusKind::Control,
+        1,
+        &[
+            Property::Restrict(Permission::Target),
+            Property::Restrict(Permission::Skill),
+        ],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
     s.waves[0][0].actions = vec![action("lock", vec![lock, damage(100., Target::AllEnemies)])];
     let r = simulate(&s, 2).unwrap();
     close(state(&r, "hero").hp, 1000.);
@@ -84,8 +92,8 @@ fn target_lock_allows_acting_and_skill_lock_allows_basic() {
 fn overlapping_controls_survive_partial_dispel_and_expire_after_skipped_turn() {
     for count in [Some(1), None] {
         let mut s = duel();
-        let a = status(&mut s, "a", "control turns=1 action");
-        let b = status(&mut s, "b", "control turns=1 action");
+        let a = restrict_turn(&mut s, "a", Permission::Action, Target::AllEnemies, None);
+        let b = restrict_turn(&mut s, "b", Permission::Action, Target::AllEnemies, None);
         s.waves[0][0].actions = vec![action("lock", vec![a, b, cleanse(count)])];
         let r = simulate(&s, 1).unwrap();
         close(
@@ -98,15 +106,24 @@ fn overlapping_controls_survive_partial_dispel_and_expire_after_skipped_turn() {
 #[test]
 fn immunity_and_resistance_gate_control_independently() {
     for (chance, guard, expected) in [
-        ("base_chance 1", Some("res"), 900.),
-        ("fixed_chance 1", Some("res"), 1000.),
-        ("fixed_chance 1", Some("immune"), 900.),
-        ("base_chance 1", None, 1000.),
+        (Chance::Base(1.), Some("res"), 900.),
+        (Chance::Fixed(1.), Some("res"), 1000.),
+        (Chance::Fixed(1.), Some("immune"), 900.),
+        (Chance::Base(1.), None, 1000.),
     ] {
         let mut s = duel();
         let mut effects = vec![];
         if let Some(id) = guard {
-            let effect = status(&mut s, id, "immunity turns=2 control");
+            let effect = timed_status(
+                &mut s,
+                id,
+                StatusKind::Buff,
+                2,
+                &[Property::Immunity(StatusKind::Control)],
+                None,
+                Target::AllEnemies,
+            )
+            .unwrap();
             if id == "res" {
                 s.mechanics
                     .modifier_definitions
@@ -119,10 +136,12 @@ fn immunity_and_resistance_gate_control_independently() {
             }
             effects.push(effect);
         }
-        effects.push(status(
+        effects.push(restrict_turn(
             &mut s,
             "lock",
-            &format!("control turns=1 action\n{chance}"),
+            Permission::Action,
+            Target::AllEnemies,
+            Some(chance),
         ));
         s.waves[0][0].actions = vec![action("lock", effects)];
         close(state(&simulate(&s, 1).unwrap(), "arm").hp, expected);
@@ -131,8 +150,16 @@ fn immunity_and_resistance_gate_control_independently() {
 #[test]
 fn queued_actions_recheck_permission_before_paying() {
     for (kind, request, permission) in [
-        (ActionKind::FollowUp, RequestKind::FollowUp, "follow_up"),
-        (ActionKind::Ultimate, RequestKind::Ultimate, "ultimate"),
+        (
+            ActionKind::FollowUp,
+            RequestKind::FollowUp,
+            Permission::FollowUp,
+        ),
+        (
+            ActionKind::Ultimate,
+            RequestKind::Ultimate,
+            Permission::Ultimate,
+        ),
     ] {
         for blocked in [false, true] {
             let mut s = duel();
@@ -154,11 +181,18 @@ fn queued_actions_recheck_permission_before_paying() {
                 },
             ];
             if blocked {
-                effects.push(status(
-                    &mut s,
-                    "lock",
-                    &format!("control turns=2 {permission}"),
-                ));
+                effects.push(
+                    timed_status(
+                        &mut s,
+                        "lock",
+                        StatusKind::Control,
+                        2,
+                        &[Property::Restrict(permission)],
+                        None,
+                        Target::AllEnemies,
+                    )
+                    .unwrap(),
+                );
             }
             s.waves[0][0].actions = vec![action("queue", effects)];
             s.max_av = 90.;
@@ -173,16 +207,18 @@ fn queued_actions_recheck_permission_before_paying() {
 #[test]
 fn invalid_control_never_registers() {
     let mut s = duel();
-    for body in [
-        "control turns=0 action",
-        "control turns=1",
-        "control turns=1 unknown",
-        "immunity turns=1 skill",
-        "control turns=2 skill\nfixed_chance 1.1",
-    ] {
-        assert!(s
-            .register_status(&format!("status 1 lock 4.7\n{body}"), Target::AllEnemies)
-            .is_err());
+    for (turns, chance) in [(0, None), (2, Some(Chance::Fixed(1.1)))] {
+        assert!(timed_status(
+            &mut s,
+            "lock",
+            StatusKind::Control,
+            turns,
+            &[Property::Restrict(Permission::Action)],
+            chance,
+            Target::AllEnemies
+        )
+        .is_err());
     }
     assert!(s.mechanics.status_rules.is_empty());
+    assert!(s.mechanics.modifier_definitions.is_empty());
 }

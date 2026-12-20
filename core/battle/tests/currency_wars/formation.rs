@@ -213,20 +213,37 @@ fn ordinary_enemy_selection_and_blast_cannot_reach_support_or_beyond() {
 #[test]
 fn talent_shields_front_only_and_breaks_attack_ties_by_slot() {
     let mut s = party(vec![pay_self()]);
-    let source = "talent 1 cover front 4.7
-        buff bonus damage_bonus 0.2
-        on turn_start
-            targets friendly front
-                shield_selected 120 2
-            end
-            targets friendly front exclude_self highest_attack count=1
-                stack_selected bonus
-            end
-        end";
-    TalentTemplate::compile(source, 1)
-        .unwrap()
-        .install(&mut s, "owner")
-        .unwrap();
+    let mark = damage_mark(&mut s, "cw/cover/owner/bonus", 0.2);
+    let shield = Effect::Shield {
+        scale: Scale::MaxHp,
+        ratio: 0.,
+        flat: 120.,
+        max_total: 120.,
+        duration_turns: 2,
+        target: Target::ContextTarget,
+    };
+    s.mechanics.triggers.push(Trigger {
+        owner: "owner".into(),
+        event: BattleEvent::TurnStart,
+        subject: Some("owner".into()),
+        action: None,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![
+            group(Friendly, A::Row(Front), shield),
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    area: A::Row(Front),
+                    exclude_self: true,
+                    order: TargetOrder::HighestAttack,
+                    count: Some(1),
+                    ..TargetSelection::new(Friendly)
+                },
+                effects: vec![mark],
+            },
+        ],
+    });
     for (gap_attack, chosen) in [(10.0, "left"), (20.0, "gap")] {
         s.allies[3].stats.attack = gap_attack;
         let r = simulate(&s, 6).unwrap();
@@ -521,17 +538,35 @@ fn invalid_positions_and_selection_commands_fail_early() {
     assert!(simulate(&s, 0).is_err());
     s.mechanics.ally_positions.pop();
     assert!(simulate(&s, 0).is_err());
-    for opt in [
-        "opposing support",
-        "friendly blast",
-        "friendly all count=0",
-        "friendly all random repeat",
-        "friendly front fastest random",
-        "friendly all repeat count=1",
+    let friendly = TargetSelection::new(Friendly);
+    for selection in [
+        TargetSelection {
+            area: A::Support,
+            ..TargetSelection::new(Opposing)
+        },
+        TargetSelection {
+            area: A::Blast,
+            ..friendly
+        },
+        TargetSelection {
+            count: Some(0),
+            ..friendly
+        },
+        TargetSelection {
+            order: TargetOrder::Random,
+            repeat: true,
+            ..friendly
+        },
+        TargetSelection {
+            repeat: true,
+            count: Some(1),
+            ..friendly
+        },
     ] {
-        let src = format!(
-            "talent 1 bad front 4.7\non turn_start\ntargets {opt}\nshield_selected 30 1\nend\nend"
-        );
-        assert!(TalentTemplate::compile(&src, 1).is_err(), "{opt}");
+        let invalid = party(vec![Effect::WithTargets {
+            selection,
+            effects: vec![pay()],
+        }]);
+        assert!(simulate(&invalid, 0).is_err(), "{selection:?}");
     }
 }

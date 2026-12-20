@@ -271,3 +271,16 @@ fn enemy_turn_does_not_refresh_extra_attacks() {
     close(b.dynamic_values["blade.extra_remaining"], 0.0);
     close(state(&r, "foe").hp, 100000.0 - 2.0 * 1300.0 * 1.2);
 }
+
+#[test]
+fn front_stars_scale_both_the_hit_and_the_low_hp_bonus() {
+    for (stars, hit, bonus) in [(1, 1300., 0.10), (2, 1625., 0.15), (3, 2340., 0.20)] {
+        let mut s = scene(vec![cost(1.0)], stars);
+        s.max_actions = 2;
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, "foe").hp, 100000. - hit * (1. + bonus));
+        let blade = state(&result, "blade");
+        close(blade.hp, 900.);
+        close(blade.dynamic_values["blade.charge"], 1.);
+    }
+}

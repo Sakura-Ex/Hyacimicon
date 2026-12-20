@@ -239,12 +239,13 @@ fn a_linked_source_that_loses_permission_stops_rolling_group_status_chances() {
     let mut s = joint(vec![]);
     s.max_actions = 1;
     s.allies[0].stats.speed = 1.;
-    let lock = s
-        .register_status(
-            "status 1 lock 4.7\ncontrol turns=1 action\nfixed_chance 0.5",
-            Target::AllAllies,
-        )
-        .unwrap();
+    let lock = crate::common::restrict_turn(
+        &mut s,
+        "lock",
+        Permission::Action,
+        Target::AllAllies,
+        Some(Chance::Fixed(0.5)),
+    );
     let sprite = &mut s.mechanics.memosprites[0].unit;
     sprite.stats.speed = 200.;
     sprite.actions = vec![action("joint", vec![linked(vec![lock])])];

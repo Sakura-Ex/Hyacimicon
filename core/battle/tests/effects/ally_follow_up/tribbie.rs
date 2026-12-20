@@ -210,12 +210,13 @@ fn strict_draws_exclude_missed_dead_and_forbidden_targets_and_skip_empty_pools()
     // a 上限最高但已死，b 先入选再被禁选。c 尚可选，却从未被命中。
     s.waves[0][0].stats.max_hp = 2000.;
     s.waves[0][0].initial_hp = 5.;
-    let lock = s
-        .register_status(
-            "status 1 lock 4.7\ncontrol turns=1 target",
-            Target::ContextTarget,
-        )
-        .unwrap();
+    let lock = crate::common::restrict_turn(
+        &mut s,
+        "lock",
+        Permission::Target,
+        Target::ContextTarget,
+        None,
+    );
     s.mechanics.triggers[0].effects = vec![
         mark(HighestMaxHp, 3.),
         choose(HighestHp, lock),
@@ -256,33 +257,20 @@ fn only_direct_after_attack_callbacks_on_the_attackers_side_can_select_recipient
 }
 
 #[test]
-fn talent_selects_own_completed_hits_and_rejects_friendly_or_unrelated_scopes() {
-    let text = "talent 1 focus front 4.7
-buff mark damage_bonus 0.1
-on after_attack
-    targets opposing attack_targets highest_hp count=1
-        stack_selected mark
-    end
-end";
+fn talent_selects_own_completed_hits_and_rejects_friendly_scope() {
     let mut s = attack(vec![sweep()], vec![]);
     s.waves[0][0].initial_hp = 400.;
-    TalentTemplate::compile(text, 1)
-        .unwrap()
-        .install(&mut s, "ally")
-        .unwrap();
+    let mark = damage_mark(&mut s, "cw/focus/ally/mark", 0.1);
+    let response = choose(HighestHp, mark);
+    s.mechanics.triggers = vec![hook("ally", AfterAttack, Some("ally"), vec![response])];
     let r = simulate(&s, 42).unwrap();
     assert_eq!(state(&r, "b").modifiers[0].id, "cw/focus/ally/mark");
     for other in ["a", "c"] {
         assert!(state(&r, other).modifiers.is_empty());
     }
-    assert!(
-        TalentTemplate::compile(&text.replace("opposing", "friendly"), 1)
-            .unwrap_err()
-            .contains("invalid target selection")
-    );
-    assert!(
-        TalentTemplate::compile(&text.replace("after_attack", "turn_start"), 1)
-            .unwrap_err()
-            .contains("requires on after_attack")
-    );
+    let Effect::WithTargets { selection, .. } = &mut s.mechanics.triggers[0].effects[0] else {
+        unreachable!()
+    };
+    selection.side = TargetSide::Friendly;
+    assert!(simulate(&s, 42).is_err());
 }

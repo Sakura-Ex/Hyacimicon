@@ -564,12 +564,13 @@ mod recorded {
                 Target::AbilityTarget,
             )]);
             if !lethal {
-                let hide = s
-                    .register_status(
-                        "status 1 hide 4.7\ncontrol turns=1 target",
-                        Target::AbilityTarget,
-                    )
-                    .unwrap();
+                let hide = crate::common::restrict_turn(
+                    &mut s,
+                    "hide",
+                    Permission::Target,
+                    Target::AbilityTarget,
+                    None,
+                );
                 s.mechanics.triggers.push(hook(
                     "ally",
                     BattleEvent::ActionEnd,
@@ -625,16 +626,12 @@ mod recorded {
             match reason {
                 "empty" | "locked" => {
                     let (permission, target) = if reason == "empty" {
-                        ("target", Target::AllEnemies)
+                        (Permission::Target, Target::AllEnemies)
                     } else {
-                        ("follow_up", Target::AllAllies)
+                        (Permission::FollowUp, Target::AllAllies)
                     };
-                    let restrict = s
-                        .register_status(
-                            &format!("status 1 lock 4.7\ncontrol turns=1 {permission}"),
-                            target,
-                        )
-                        .unwrap();
+                    let restrict =
+                        crate::common::restrict_turn(&mut s, "lock", permission, target, None);
                     s.mechanics.triggers.push(hook(
                         "ally",
                         BattleEvent::ActionEnd,

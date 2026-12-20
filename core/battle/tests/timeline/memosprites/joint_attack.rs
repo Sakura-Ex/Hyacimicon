@@ -375,17 +375,17 @@ fn inactive_and_controlled_partners_do_not_steal_a_live_partners_attack() {
             "dead" => Some(damage(200., Target::SelfUnit)),
             _ => {
                 let lock = if mode == "blocked" {
-                    "action"
+                    Permission::Action
                 } else {
-                    "follow_up"
+                    Permission::FollowUp
                 };
-                Some(
-                    s.register_status(
-                        &format!("status 1 lock 4.7\ncontrol turns=1 {lock}"),
-                        Target::SelfUnit,
-                    )
-                    .unwrap(),
-                )
+                Some(crate::common::restrict_turn(
+                    &mut s,
+                    "lock",
+                    lock,
+                    Target::SelfUnit,
+                    None,
+                ))
             }
         };
         if let Some(effect) = effect {

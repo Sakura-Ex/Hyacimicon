@@ -299,7 +299,7 @@ flowchart LR
 
 伤害扣血、主动耗血、开场扣血在派发 `HpLost` 前累计。护盾吸收、过量伤害和保底免付部分排除。恢复与复活保留累计值。技能可以用 `Minimum(AccumulatedHpLoss, MaxHp × 比例)` 限制本次读取值，结算完用 `ResetHpLoss` 清空指定目标的记录。不同实例独立记录。
 
-依据为货币战争 4.7 图鉴 `character_details.json` 中刃「大辟万死」和 `affixes-036`。[录像 00:13](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=13) 面板显示 25299，[00:42](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=42) 显示永久创伤降低 60%、噬命降低可回复上限 30%。2026-12-13 玩家确认永久创伤保留面板生命上限，反馈未注明版本。[合成测试](../../../core/battle/tests/effects/attributes/health.rs) 将两项削减相加，面板上限保持 25299，可回复上限为 2529.9，与血条显示 2529 相符。比例基数、最低保留值、上限变化时的血量调整、复活限制和累计清零时机待实测。[永久创伤](../../../core/battle/rules/permanent-wound.talent)已支持通过 `Scenario::add_permanent_wound()` 给全队安装。每次 `HpLost` 累加实际损失的 20%，最多累加到入场上限的 60%。护盾吸收和上限截断的部分不计入。逐次损血达到封顶后，合成测试再施加 30% 的可回复上限削减，复现上述两个上限。「玄气噬身」命中后的噬命可由敌方动作施加，施法顺序、命中判定和刃的终结技仍待配置。
+依据为货币战争 4.7 图鉴 `character_details.json` 中刃「大辟万死」和 `affixes-036`。[录像 00:13](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=13) 面板显示 25299，[00:42](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=42) 显示永久创伤降低 60%、噬命降低可回复上限 30%。2026-12-13 玩家确认永久创伤保留面板生命上限，反馈未注明版本。[合成测试](../../../core/battle/tests/effects/attributes/health.rs) 将两项削减相加，面板上限保持 25299，可回复上限为 2529.9，与血条显示 2529 相符。比例基数、最低保留值、上限变化时的血量调整、复活限制和累计清零时机待实测。[永久创伤](../../../core/battle/src/model/currency_wars/affix.rs)已支持通过 `Scenario::add_permanent_wound()` 给全队安装。每次 `HpLost` 累加实际损失的 20%，最多累加到入场上限的 60%。护盾吸收和上限截断的部分不计入。逐次损血达到封顶后，合成测试再施加 30% 的可回复上限削减，复现上述两个上限。「玄气噬身」命中后的噬命可由敌方动作施加，施法顺序、命中判定和刃的终结技仍待配置。
 
 生命暂时归零时，事件目标本人可通过 `SetDynamicValue` 和 `AddModifier` 对自身记录变量和状态。刃单次损失全部生命时，两种监听顺序均能记录创伤并恢复至削减后的可回复上限。实际游戏的监听顺序待复测。
 
@@ -380,7 +380,7 @@ flowchart LR
 
 2026-12-13 查阅[遐蝶攻略](https://www.taptap.cn/moment/658968231964315244)和[昔涟技能说明](https://starrailstation.com/cn/character/cyrene)。前者描述死龙的后援选中与扩散规则，后者标明德谬歌在场时为界外，[界外条目说明](https://genshin-builds.com/cn/hsr/character/cyrene)限制双方主动选择。用于货币战争 4.7 的模拟约定包括空位不压缩、普通全体选择排除界外、敌方全体排除后援、友方全体包含后援。特殊群体效果范围和后台受击规则待实测。位置描述选中范围，角色类型、速度、行动轴、召唤与离场单独配置。
 
-[目标选择](../../../core/battle/src/engine/operations/formation.rs)在 `WithTargets` 入口冻结名单，依次绑定 `ContextTarget`，轮到已阵亡的对象时跳过。默认按前台、后台、后援的行内顺序执行，扩散优先中心，属性同值按站位打破平局。随机选择复用目标随机流。自身、事件参与者和已绑定的上下文可用于状态结算，明确指定界外范围供间接效果使用。语法见[目标块](talent-templates.md#目标块)。
+[目标选择](../../../core/battle/src/engine/operations/formation.rs)在 `WithTargets` 入口冻结名单，依次绑定 `ContextTarget`，轮到已阵亡的对象时跳过。默认按前台、后台、后援的行内顺序执行，扩散优先中心，属性同值按站位打破平局。随机选择复用目标随机流。自身、事件参与者和已绑定的上下文可用于状态结算，明确指定界外范围供间接效果使用。选人参数见 [TargetSelection](../../../core/battle/src/model/formation.rs)。
 
 #### 从本次受击者中选人
 
@@ -451,9 +451,9 @@ flowchart LR
 
 ### 刃的前台天赋
 
-[前台天赋文件](../../../core/battle/rules/blade-front.talent) 定义星级参数、变量、追击和监听器，加载与测试见[天赋机制文件与预编译](talent-templates.md)。
+[前台刃](../../../core/battle/src/characters/blade.rs) 用 Rust 定义星级参数、变量、追击和监听器，安装与测试见[角色开发与进度](characters.md)。
 
-通过 [`Scenario::add_blade_front_talents(owner, stars)`](../../../core/battle/src/model/currency_wars/blade.rs) 为前台队员组装「此身未尽」和「倏忽恩赐」。先提供最终开战生命上限、普通动作、刃的风属性增伤和敌人的风抗。每次转化与受击时按当前生命上限整千档计算转化率与易伤。常规技能、后台天赋和自动配队接入另行处理。
+通过 [`Scenario::add_blade_front_talents(owner, stars)`](../../../core/battle/src/model/currency_wars.rs) 为前台队员组装「此身未尽」和「倏忽恩赐」。先提供最终开战生命上限、普通动作、刃的风属性增伤和敌人的风抗。每次转化与受击时按当前生命上限整千档计算转化率与易伤。常规技能、后台天赋和自动配队接入另行处理。
 
 - 生命损失后严格低于 1% 时直接恢复并叠加增伤，归零也先尝试恢复。只有额外追击消耗 `blade.extra_remaining`，入队前扣次，开场和本人自然回合开始时设为 2。
 - `blade.charge` 记录充能。行动内首次损血加一层，达到五层排队一次。两种追击同时满足时，额外追击先入队。两种追击结束均消耗生命，普通追击随后清空充能。两次追击自身的收尾耗血均保留低血判定，暂按不再充能处理。行动外损血沿用 `Limited(Action)` 的限制，跳过充能。

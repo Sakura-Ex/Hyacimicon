@@ -98,13 +98,13 @@ fn control_replay_reports_adjusted_probability() {
             effects.push(Effect::AddModifier { id, stacks, target });
         }
     }
-    effects.push(
-        s.register_status(
-            "status 1 lock 4.7\ncontrol turns=1 skill\nbase_chance 0.8",
-            Target::EnemyLowestHp,
-        )
-        .unwrap(),
-    );
+    effects.push(crate::common::restrict_turn(
+        &mut s,
+        "lock",
+        Permission::Skill,
+        Target::EnemyLowestHp,
+        Some(Chance::Base(0.8)),
+    ));
     s.allies[0].actions[0].effects = effects;
     let script = normal_script(
         None,

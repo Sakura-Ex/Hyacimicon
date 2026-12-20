@@ -225,12 +225,18 @@ fn efficiency_stacks_and_bypass_only_affects_unmatched_targets() {
 fn bypass_break_preserves_element_and_control_immunity_leaves_standard_delay() {
     let mut s = scene(Imaginary);
     s.mechanics.natural_weaknesses.clear();
-    let guard = s
-        .register_status(
-            "status 1 guard 4.7\nimmunity turns=2 control",
-            Target::AllEnemies,
-        )
-        .unwrap();
+    let guard = crate::common::timed_status(
+        &mut s,
+        "guard",
+        StatusKind::Buff,
+        2,
+        &[battle_core::modifiers::Property::Immunity(
+            StatusKind::Control,
+        )],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
     s.allies[0].actions[0].effects = vec![guard, hit(Imaginary, 1., 0.)];
     s.max_actions = 1;
     let r = simulate(&s, 1).unwrap();

@@ -3,7 +3,7 @@ use battle_core::{
     diagnostics::ScenarioFile,
     elements::{Element, ElementProfile},
     engine::simulate,
-    model::{Effect, HpCost, Scenario, TalentTemplate, Target},
+    model::{Effect, HpCost, Scenario, Target},
 };
 use sha2::{Digest, Sha256};
 use std::{hint::black_box, time::Instant};
@@ -70,11 +70,6 @@ fn main() {
             Sha256::digest(serde_json::to_vec(&s).unwrap()),
             results.finalize()
         );
-        let source = include_str!("../rules/blade-front.talent");
-        let compile = median(1000, |_| {
-            TalentTemplate::compile(black_box(source), stars).unwrap()
-        });
-        println!("{stars} compile={compile:.3} us");
         let assembly = median(4000, |_| prepare(&b, stars));
         let runtime = median(1500, |seed| simulate(&s, seed).unwrap());
         println!("{stars} prepare={assembly:.3} us simulate={runtime:.3} us");

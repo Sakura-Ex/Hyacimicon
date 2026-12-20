@@ -39,12 +39,12 @@
 | --- | --- | --- |
 | 前台刃 | 低血回复、增伤叠层、额外追击与充能追击。每个自身自然回合刷新两次额外追击额度，后续损血仍可回复并叠增伤 | `add_blade_front_talents` · [组合测试](../../../core/battle/tests/currency_wars/blade.rs) |
 | 永久创伤、噬命 | 累计实际损血降低可回复上限，噬命可与之组合，保留面板上限 | `add_permanent_wound`、`register_life_drain` · [连续追击案例](design.md#噬命与连续追击) |
-| 辅助机械臂 | 拘束封锁行动和选中，保留原格，施加者被击破时解除 | `register_restraint` · [状态文件](../../../core/battle/rules/restraint.status) |
+| 辅助机械臂 | 拘束封锁行动和选中，保留原格，施加者被击破时解除 | `register_restraint` · [状态定义](../../../core/battle/src/model/currency_wars/affix.rs) |
 | 雪衣的枷锁灵柩 | 暂停敌方自然行动条，处理锁定期间的追击、反击和倒计时缓冲 | [场景参数](usage.md#雪衣的枷锁灵柩) · [锁定测试](../../../core/battle/tests/effects/shackle_coffin.rs) |
 | 反重力皮靴、光速螺旋桨 | 自然回合叠加速度，按总速度和站位计算强度增幅 | `add_anti_gravity_boots`、`add_light_speed_propeller` · [速度测试](../../../core/battle/tests/currency_wars/speed.rs) |
 | 星槎、记者拍照 | 星槎累计成员伤害并分摊，记者按实例记录标记及替补目标 | [星槎验证](validation.md#starskiff-action-and-damage-split) · [拍照验证](validation.md#reporter-mark-and-alternate-target) |
 
-[机制文件与预编译](talent-templates.md)说明如何安装天赋、词缀和独立状态。需要完整场景时可从[那刻夏 S2 开发样例](anaxa-scenario.md)开始。
+[角色开发与进度](characters.md)说明如何安装天赋、词缀和独立状态。需要完整场景时可从[那刻夏 S2 开发样例](anaxa-scenario.md)开始。
 
 ## 已有观察与待复测项
 
