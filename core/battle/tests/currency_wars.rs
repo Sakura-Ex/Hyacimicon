@@ -3,6 +3,7 @@ mod aha;
 mod ashveil;
 mod blade;
 mod clara;
+mod combo;
 mod control;
 mod damage;
 mod first_six;

@@ -12,14 +12,19 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         action: &Action,
-        base_rate: f64,
     ) -> Result<(), String> {
         if !matches!(action.kind, ActionKind::Basic | ActionKind::Skill)
             || !self.units[actor].alive()
         {
             return Ok(());
         }
-        // 判定归属于施放者，每次施放只取一次效果概率随机数。
+        // 施放者的剑舞基础值与耗点等来源的动态加成合并判定一次。
+        let base_rate = self
+            .weaving
+            .iter()
+            .find(|w| w.base.owner == actor)
+            .and_then(|w| w.dance.as_ref())
+            .map_or(0., |dance| dance.combo_rate());
         let key = crate::model::CURRENCY_WARS_COMBO_RATE;
         let bonus = self.units[actor]
             .dynamic_values

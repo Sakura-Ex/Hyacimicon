@@ -388,8 +388,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         a: &Action,
         unit_action: bool,
-    ) -> Result<f64, String> {
-        let mut combo_rate = 0.;
+    ) -> Result<(), String> {
         for index in 0..self.weaving.len() {
             let w = &self.weaving[index];
             let owner = w.base.owner;
@@ -428,12 +427,11 @@ impl<F: DamageFormula> State<'_, F> {
                     self.damage_attack_type = saved;
                     dance.finish_pair();
                 }
-                combo_rate = dance.combo_rate();
             }
             dance.after_action();
             self.weaving[index].dance = Some(dance);
         }
-        Ok(combo_rate)
+        Ok(())
     }
     pub(super) fn character_wait(&self, delta: f64) -> Option<f64> {
         self.weaving
