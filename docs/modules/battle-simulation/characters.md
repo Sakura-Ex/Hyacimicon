@@ -9,6 +9,8 @@
 3. 遇到无法正确表达的规则，先写一个能区分正确与错误结果的用例。已有功能缺少入口时补接口，缺少结算语义时再扩展引擎。回查此前受影响的角色，确认目标、时点和来源一致后再简化。
 4. 每完成一个角色，更新下表。按[规则验证](../../project/game-rules.md#规则验证)记录实现范围、回归结果、资料或实测依据和待核对项。已有“待实测”项也可凭充分的公开资料确认。
 
+每次交付检查[定期清理与遗留问题](cleanup.md)。首次清理覆盖 001 至 006，下次在 010 交付时同时执行五人和十人检查。
+
 ## 统一组装
 
 [CharacterBuild 与 TeamBuild](../../../core/battle/src/model/lineup.rs) 供基础战斗和货币战争共用。已有队员实例提供名称、等级和有效面板，角色配置按实例 ID 绑定。所有队员先准备阵位、资源和元素，再按场上顺序安装技能和队友效果。整队安装失败时保留原场景。
@@ -39,7 +41,7 @@ scene.install_lineup(&builds, team)?;
 | 001 星神★阿哈 | 基础技能、令使、愿望、欠债与压轴。货币战争 151112、151122、151132 各一至三星替换压轴并借用面板 | [阿哈](../../../core/battle/tests/currency_wars/aha.rs)，含无玩法面板、无星神参演、阻止插队和九种组合 | 待实测笑点返还取整、面板取值时点、护盾与溢出伤害的累计口径。动态共享生命池待接入 |
 | 002 翡翠 | 货币战争智识后台 131402，签约与改签、附伤、扣血、充能、追击、典当、终结技与星魂 | [翡翠](../../../core/battle/tests/currency_wars/jade.rs)，含一至三星、自动选人、操作权限与追击边界 | 待实测同分签约、目标离场与改签时点。常规翡翠未单独实现 |
 | 003 阿格莱雅 | 常规技能、秘技、行迹、星魂、衣匠与连携，货币战争前台 140202 一至三星的金玫之剑舞和基础连击率 | [战斗回归](../../../core/battle/tests/currency_wars/aglaea.rs)与[剑锋结算](../../../core/battle/src/currency_wars/aglaea_tests.rs)，含自动与手动、翡翠同队、存档和削韧 | 资料已核对。自动治疗暂按衣匠生命低于 50% 处理。倒计时同刻优先级、目标提前死亡和主人临时增益对衣匠的继承范围待核对 |
-| 004 不死途 | 货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌与独立增幅叠法待核 |
+| 004 不死途 | 货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌待核。独立增幅同区加算 |
 | 005 卡芙卡 | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 | [专项回归](../../../core/battle/tests/currency_wars/kafka.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 怪物控制分类与段数需要场景提供，实战对照见下文 |
 | 006 克拉拉 | 基础 1107、玩法 110702 前后台、一至三星、零至六魂、反击与超级拼装 | [专项回归](../../../core/battle/tests/currency_wars/clara.rs)和[棋盘与改造](../../../core/run/tests/character_lineup.rs) | 已接入改造选择与战斗效果。候选抽取及特殊时序见下文 |
 
@@ -57,7 +59,7 @@ scene.install_lineup(&builds, team)?;
 - [心控](../../../core/battle/src/engine/operations/mind_control.rs)按场景敌方实例 ID 读取 Mechanics。mind_control_excluded 排除选人，mind_control_resistant 在缺少可互妨目标时允许自妨。其余默认可互妨。受控者立即行动，攻击其他敌人中当前生命值最高者。mind_control_hits 指定魅惑技能段数，默认一段，均分伤害后引爆一次。自妨保留原行动，孤立的互妨对象仍替换行动。
 - 互妨直伤按卡芙卡面板计算，命中归受控者。自妨和孤立自伤归卡芙卡，引爆沿用各持续伤害的原来源。四魂据此判断回能。首领转阶段不发击杀奖励。回归覆盖多段互妨、补位重选、手选目标、自动战斗和回放。
 - 依据 4.7 S2 TurnBasedGameData 快照 dfdfe3337 的 AvatarSkillConfig（1100501 至 1100504、1100507）、AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Advanced_Kafka_00_Ability、Avatar_GridFight_S2_Kafka_00_Ability、GridFightRoleStar、GridFightRankAttachment 与 GridFightFrontSkill（1005020401 至 03、1005029901 至 03）。强化技能文本参照[卡芙卡图鉴](https://wiki.biligame.com/sr/%E5%8D%A1%E8%8A%99%E5%8D%A1)。
-- 第一版待核对实际怪物的魅惑技能、免疫和排除名单，按怪物配置接入场景。用实战对照同血量选敌、自动战技选择和秘技削韧。命中达标的攻击加成按传入攻击面板计算，待区分基础攻击和已有加成后复核。
+- 第一版待核对实际怪物的魅惑技能、免疫和排除名单，按怪物配置接入场景。用实战对照同血量选敌、自动战技选择和秘技削韧。命中达标的攻击加成按受益者攻击白值计算。常规增益覆盖前台及前台忆灵。
 
 ### 004 不死途
 
@@ -65,7 +67,7 @@ scene.install_lineup(&builds, team)?;
 - [玩法规则](../../../core/battle/src/currency_wars/characters/hunt/ashveil_back.rs)依据私有数据快照 `TurnBasedGameData@dfdfe3337` 的 4.7 S2 配置。核对 `GridFightBackBESkillConfig` 中 150402 的十二项技能、`GridFightRoleStar`、`GridFightBackRoleRank` 中 15040201 至 15040206、`GridFightRankSkillModify` 和 `BattleEvent_GridFight_S2_Ashveil_00_Ability`。充能取天赋初始 2、上限 3，二魂婪酣上限 24。三星消耗婪酣的每轮倍率为 3.6，与战技附伤倍率分开。
 - 战技先读取旧饲饵，再转移。前台攻击按命中当时的标记判定，每次攻击固定回能，待执行的同名追击合并。普通追击出手时扣充能。强化追击首击后每轮先扣四层再打两段，敌人全灭时跳过后续攻击。尾击后加层，二魂按整次实际消耗返还并向下取整。
 - [首领原地转阶段](design.md#首领原地转阶段)和实际击杀分别增加两层婪酣。首领等待转阶段时保留饲饵归属，避免同时击杀小怪产生第二个标记。阶段清除状态后重新检查饲饵和减防。独立追击可在下一阶段出手，强化追击的剩余群伤只打仍可选的目标。
-- 仍需核对自动战技是否始终优先饲饵、连续攻击排队和三魂五魂同类增幅的合并方式。目前沿用翡翠的独立来源乘算。四魂按入场攻击计算。以上是配置与合成场景回归结果，尚未逐帧对照实战。
+- 仍需核对自动战技是否始终优先饲饵、连续攻击排队。三魂与五魂同区加算，四魂按攻击白值计算。以上是配置与合成场景回归结果，尚未逐帧对照实战。
 
 ### 003 阿格莱雅
 
@@ -80,7 +82,7 @@ scene.install_lineup(&builds, team)?;
 
 - [欢愉](../../../core/battle/src/model/elation.rs)的 `enable_aha_moment` 允许无星神的队伍单独启用阿哈时刻。按编号连续施放欢愉技，星神在场时最后压轴，期间收到的追击和终结技等到时刻结束。场景提供速度、已计入等级与笑点的基础伤害以及借用面板，笑点变化尚未实时换算为基础伤害。
 - 常规星神使用 `add_base_aha`。货币战争使用 [add_aha_full](../../../core/battle/src/model/currency_wars/aha.rs)，自带普通动作的场景可用 `add_aha` 单装玩法压轴。试用角色 3701511 的星魂列表为空，其他星魂配置需另验。
-- [add_jade_back](../../../core/battle/src/model/currency_wars/jade.rs) 安装后台形态。可用 `add_jade_back_with_collector` 指定收债人复现战局，或用 `add_jade_back_with_scores` 传入技能标签权重和输出定位。以上均通过场景回归，运营阵容自动装配与实机对照待验。
+- [add_jade_back](../../../core/battle/src/model/currency_wars/jade.rs) 安装后台形态。可用 `add_jade_back_with_collector` 指定收债人复现战局，或用 `add_jade_back_with_scores` 传入技能标签权重和输出定位。以上均通过场景回归，运营棋盘装配已由 character_lineup 回归覆盖，实机对照待验。
 - 资料取自 4.7 S2 的 TurnBasedGameData 版本 `dfdfe3337`。核对 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、AvatarSkillConfig、AvatarSkillTreeConfig、SpecialAvatar，以及 Nihilux_10 的常规和玩法能力、BattleEvent_GridFight_S2_Jade_00_Ability 与 Avatar_Jade_00_ComplexSkillAI。图鉴顺序与文本来自快照 `encyclopedia-4.6.54-679438c4be1c` 的 characters-001、characters-002。
 
 ### 已有角色
