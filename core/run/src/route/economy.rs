@@ -125,7 +125,7 @@ impl RunState {
         self.preview_with_perfect(node, opening_coins, node.assumed_perfect())
     }
 
-    fn preview_with_perfect(
+    pub(super) fn preview_with_perfect(
         &self,
         node: CompletedNode,
         opening_coins: u32,
@@ -141,18 +141,23 @@ impl RunState {
 
     /// 与 preview_node 采用相同的完胜约定，以开战余额计算利息。
     pub fn settle_node(&mut self, node: CompletedNode, opening_coins: u32) -> NodeSettlement {
-        self.settle_with_perfect(node, opening_coins, node.assumed_perfect())
+        let payout = self.preview_node(node, opening_coins);
+        self.apply_settlement(node, payout, node.assumed_perfect());
+        payout
     }
 
-    pub(super) fn settle_with_perfect(
+    /// 路线先核对本次节点收入和同时到期的奖励，再提交同一次预览。
+    pub(crate) fn apply_settlement(
         &mut self,
         node: CompletedNode,
-        opening_coins: u32,
+        payout: NodeSettlement,
         perfect: bool,
-    ) -> NodeSettlement {
-        let payout = self.preview_with_perfect(node, opening_coins, perfect);
+    ) {
         self.coins += payout.gold.total();
         self.win_streak = payout.gold.streak_after;
+        if matches!(node, CompletedNode::Battle(NodeResult::Win)) {
+            self.grant_arena_reward();
+        }
         self.add_shop_xp(payout.shop_xp);
         self.settle_shop_effects(node);
         self.close_trailblaze_shop();
@@ -160,7 +165,6 @@ impl RunState {
             self.settle_battle_effects(node, perfect);
             self.settle_trailblaze();
         }
-        payout
     }
 }
 

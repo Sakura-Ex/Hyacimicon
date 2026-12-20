@@ -11,6 +11,58 @@ pub struct OpeningBonuses {
     pub cleared_first_plane_last_run: bool,
 }
 
+/// 开局输入。角色与位置在确认后才写入本局牌库和阵容。
+#[derive(Clone, Debug)]
+pub struct StandardOpening<const N: usize = 4> {
+    pub layout: Layout,
+    pub catalog: Arc<CharacterCatalog>,
+    pub starting_hp: u32,
+    pub lineup: [(CharacterId, Position); N],
+    pub bonuses: OpeningBonuses,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningError {
+    ZeroHealth,
+    WrongLineupSize { expected: usize, actual: usize },
+    InvalidReserveMember(CharacterId),
+    InvalidCosts([u8; 4]),
+    UnknownCharacter(CharacterId),
+    DuplicatePosition(Position),
+    Position(crate::PositionError),
+}
+
+impl<const N: usize> StandardOpening<N> {
+    pub(crate) fn prepare(&self) -> Result<RunState, OpeningError> {
+        if self.starting_hp == 0 {
+            return Err(OpeningError::ZeroHealth);
+        }
+        let pool = CardPool::new(Arc::clone(&self.catalog));
+        let mut run = RunState::with_card_pool(self.layout, pool);
+        run.set_health(Health {
+            current: self.starting_hp,
+            maximum: self.starting_hp,
+        });
+        run.set_coins(3);
+        run.set_shop_progress(3, 0);
+        for (index, &(character, position)) in self.lineup.iter().enumerate() {
+            if character.index() >= self.catalog.tier_range(4).end {
+                return Err(OpeningError::UnknownCharacter(character));
+            }
+            if self.lineup[..index].iter().any(|&(_, pos)| pos == position) {
+                return Err(OpeningError::DuplicatePosition(position));
+            }
+            let unit = run.insert_unit(Unit {
+                character,
+                stars: 1,
+            });
+            run.set_position(position, Some(unit))
+                .map_err(OpeningError::Position)?;
+        }
+        Ok(run)
+    }
+}
+
 impl RunState {
     /// 创建已进入 1-1 的标准局面。四个一星角色使用调用方给定的空场格或备战格。
     pub fn start_standard(
@@ -38,22 +90,18 @@ impl RunState {
         bonuses: OpeningBonuses,
         below: impl FnMut(usize) -> usize,
     ) -> (Self, RouteProgress) {
-        assert!(starting_hp > 0, "starting HP must be positive");
-        let mut run = Self::with_card_pool(layout, CardPool::new(catalog));
-        run.set_health(Health {
-            current: starting_hp,
-            maximum: starting_hp,
-        });
-        run.set_coins(3);
-        run.set_shop_progress(3, 0);
-        for (character, position) in lineup {
-            let unit = run.insert_unit(Unit {
-                character,
-                stars: 1,
-            });
-            run.set_position(position, Some(unit))
-                .expect("starting field contains distinct characters");
-        }
+        let opening = StandardOpening {
+            layout,
+            catalog,
+            starting_hp,
+            lineup,
+            bonuses,
+        };
+        let mut run = match opening.prepare() {
+            Ok(run) => run,
+            Err(OpeningError::ZeroHealth) => panic!("starting HP must be positive"),
+            Err(error) => panic!("invalid starting lineup: {error:?}"),
+        };
         let route = RouteProgress::opening(&mut run, bonuses, below);
         (run, route)
     }
@@ -63,6 +111,48 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::route::RouteStage;
+
+    #[test]
+    fn only_a_granted_character_changes_the_first_deal() {
+        let catalog = crate::tests::catalog([3, 2, 1, 0, 0], 3);
+        let extra = catalog.character_id(1, 2);
+        let start = StandardOpening {
+            layout: Layout {
+                offers: 5,
+                field: 13,
+                bench: 9,
+            },
+            starting_hp: 80,
+            lineup: [
+                (catalog.character_id(1, 0), Position::Field(0)),
+                (catalog.character_id(1, 1), Position::Field(1)),
+                (catalog.character_id(2, 0), Position::Field(2)),
+                (catalog.character_id(2, 1), Position::Bench(0)),
+            ],
+            catalog,
+            bonuses: OpeningBonuses::default(),
+        };
+        for (direct, expected) in [(true, [87, 86, 85, 84, 83]), (false, [88, 87, 86, 85, 84])] {
+            let mut run = start.prepare().unwrap();
+            if direct {
+                run.grant_reward_character(extra);
+            } else {
+                run.add_crystal(
+                    crate::CrystalQuality::Blue,
+                    [crate::CrystalReward::Character(extra)],
+                );
+            }
+            let mut draws = Vec::new();
+            RouteProgress::opening(&mut run, start.bonuses, |n| {
+                draws.push(n);
+                0
+            });
+            assert_eq!(
+                draws.into_iter().skip(1).step_by(2).collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
 
     #[test]
     #[should_panic(expected = "starting HP must be positive")]

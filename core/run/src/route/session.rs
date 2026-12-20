@@ -1,14 +1,28 @@
 //! 对局持有运营状态。每次尝试只将只读局面与战斗种子交给战斗端。
 use crate::route::{
-    FinishNodeError, RouteChange, RouteProgress, RouteStage, StartBattleError, WrongRouteStage,
+    CountedInvestmentError, FinishNodeError, RouteChange, RouteProgress, RouteStage,
+    StartBattleError, WrongRouteStage,
 };
 use crate::{
     CrystalDrop, CrystalId, GrantedCrystalReward, NodeResult, NodeSettlement, Position,
     PositionError, RunState, SupplyOption, TakeSupplyError,
+    environment::{EnvironmentAction, EnvironmentId, InvestmentChoiceError, InvestmentQuality},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AttemptId(u64);
+pub struct AttemptId {
+    // 确认动作、所选环境和实际生效环境共同标识开局。
+    opening: Option<(EnvironmentAction, EnvironmentId, EnvironmentId)>,
+    number: u64,
+}
+
+impl AttemptId {
+    pub(crate) fn initial(
+        opening: Option<(EnvironmentAction, EnvironmentId, EnvironmentId)>,
+    ) -> Self {
+        Self { opening, number: 0 }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BattleStart {
@@ -60,24 +74,18 @@ impl BattleStart {
 pub struct MatchSession {
     run: RunState,
     route: RouteProgress,
-    last: BattleStart,
+    last_seed: u64,
 }
 
 impl MatchSession {
     /// 接管标准开局或已进入备战的局面。
     pub fn new(run: RunState, route: RouteProgress) -> Result<Self, WrongRouteStage> {
         route.require_stage(RouteStage::NodeEntered)?;
+        route.require_current(&run)?;
         Ok(Self {
             run,
             route,
-            last: BattleStart {
-                id: AttemptId(0),
-                seed: 0,
-                enemy_difficulty_delta: 0,
-                front_damage: super::FrontDamage::default(),
-                opening_enemy_loss: 0,
-                opening_front_shield: 0,
-            },
+            last_seed: 0,
         })
     }
 
@@ -95,9 +103,11 @@ impl MatchSession {
 
     pub fn open_crystal(&mut self, id: CrystalId) -> Option<Box<[GrantedCrystalReward]>> {
         match self.route.stage() {
-            RouteStage::NodeEntered | RouteStage::InvestmentChoice | RouteStage::SupplyChoice => {
-                self.run.open_crystal(id)
-            }
+            RouteStage::NodeEntered
+            | RouteStage::InvestmentChoice
+            | RouteStage::InvestmentGrant
+            | RouteStage::QualityInvestmentChoice
+            | RouteStage::SupplyChoice => self.run.open_crystal(id),
             _ => None,
         }
     }
@@ -118,6 +128,27 @@ impl MatchSession {
         self.route.complete_investment(&mut self.run, below)
     }
 
+    /// 确认有固定品质要求的投资。候选身份、刷新与策略生效由调用方处理。
+    pub fn complete_quality_investment(
+        &mut self,
+        qualities: [InvestmentQuality; 3],
+        choice: usize,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, InvestmentChoiceError> {
+        self.route
+            .complete_quality_investment(&mut self.run, qualities, choice, below)
+    }
+
+    /// 由策略服务确认 147 本轮实际计奖的持有数，发放金币并正式入场。
+    pub fn complete_counted_investment(
+        &mut self,
+        owned_count: u32,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, CountedInvestmentError> {
+        self.route
+            .complete_counted_investment(&mut self.run, owned_count, below)
+    }
+
     pub fn take_supply(
         &mut self,
         options: &[SupplyOption<'_>],
@@ -129,14 +160,20 @@ impl MatchSession {
     }
 
     fn issue(&mut self, seed: u64) -> BattleStart {
-        self.last.id.0 += 1;
-        self.last.seed = seed;
-        self.last.front_damage = self.run.front_damage();
-        self.last.opening_enemy_loss = self.run.battle_effects.opening_enemy_loss;
-        self.last.opening_front_shield = self.run.battle_effects.opening_front_shield;
-        self.last.enemy_difficulty_delta =
-            self.run.enemy_difficulty_delta(self.route.current().kind);
-        self.last
+        // 尝试序号随局面保存，重新接管备战时不能再次签发旧编号。
+        let id = &mut self.run.last_attempt;
+        id.number = id.number.checked_add(1).expect("attempt IDs exhausted");
+        let id = *id;
+        self.route.sync_version(&self.run);
+        self.last_seed = seed;
+        BattleStart {
+            id,
+            seed,
+            front_damage: self.run.front_damage(),
+            opening_enemy_loss: self.run.battle_effects.opening_enemy_loss,
+            opening_front_shield: self.run.battle_effects.opening_front_shield,
+            enemy_difficulty_delta: self.run.enemy_difficulty_delta(self.route.current().kind),
+        }
     }
 
     /// 奖励战、普通战、遭遇与首领战共用开战入口。校验通过后才取种子。
@@ -154,7 +191,7 @@ impl MatchSession {
 
     pub fn restart_battle(&mut self) -> Result<BattleStart, WrongRouteStage> {
         self.route.require_stage(RouteStage::BattleStarted)?;
-        Ok(self.issue(self.last.seed))
+        Ok(self.issue(self.last_seed))
     }
 
     pub fn leave_battle(&mut self) -> Result<(), WrongRouteStage> {
@@ -182,6 +219,19 @@ impl MatchSession {
         Ok(self.issue(seed()))
     }
 
+    fn require_attempt(&self, id: AttemptId) -> Result<(), FinishNodeError> {
+        if self.route.stage() != RouteStage::BattleStarted || id != self.run.last_attempt {
+            return Err(FinishNodeError::StaleAttempt);
+        }
+        Ok(())
+    }
+
+    /// 只为当前尝试返回仍生效的敌人词缀 ID。
+    pub fn battle_affixes(&self, id: AttemptId) -> Result<Option<&[u32]>, FinishNodeError> {
+        self.require_attempt(id)?;
+        Ok(self.run.enemy_affixes())
+    }
+
     /// 回执编号只在本局有效。掉落由最终尝试提供，失败或过期时保留原列表。
     pub fn finish_battle(
         &mut self,
@@ -191,9 +241,7 @@ impl MatchSession {
         drops: &mut Vec<CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        if self.route.stage() != RouteStage::BattleStarted || id != self.last.id {
-            return Err(FinishNodeError::StaleAttempt);
-        }
+        self.require_attempt(id)?;
         self.route
             .finish_attempt(&mut self.run, result, progress, drops, below)
     }

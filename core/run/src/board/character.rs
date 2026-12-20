@@ -1,4 +1,6 @@
 use crate::{TraitDefinition, TraitId, TraitKind};
+mod s2;
+pub use s2::S2RoleError;
 
 /// 由角色定义表签发的角色定义 ID，适用于采用同一角色排列的局面。
 ///
@@ -34,6 +36,7 @@ pub struct CharacterDefinition {
 pub struct CharacterCatalog {
     pub(crate) garden: Option<std::sync::Arc<crate::traits::GardenDefinition>>,
     definitions: Vec<CharacterDefinition>,
+    s2_roles: Option<Box<[u32]>>,
     offsets: [usize; 6],
     traits: Vec<TraitDefinition>,
     target_rules: Vec<(TraitId, crate::TargetRule)>,
@@ -64,6 +67,7 @@ impl CharacterCatalog {
             traits: Vec::new(),
             target_rules: Vec::new(),
             definitions,
+            s2_roles: None,
             offsets,
         }
     }

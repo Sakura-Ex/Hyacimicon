@@ -15,6 +15,9 @@
 use std::sync::Arc;
 
 mod board;
+pub mod environment;
+pub use board::S2RoleError;
+pub use route::opening::{OpeningError, StandardOpening};
 mod items;
 pub mod progress;
 pub mod route;
@@ -72,6 +75,8 @@ pub struct RunState {
     long_campaign: bool,
     insurance_available: bool,
     investment_loss_multiplier: u8,
+    environment: Option<environment::ActiveEnvironment>,
+    last_attempt: session::AttemptId,
     traits: traits::Traits,
     units: board::Units,
     shop: shop::Shop,
@@ -95,6 +100,8 @@ impl RunState {
             long_campaign: false,
             insurance_available: false,
             investment_loss_multiplier: 1,
+            environment: None,
+            last_attempt: session::AttemptId::initial(None),
             units: board::Units::default(),
             shop: shop::Shop::empty(layout.offers),
             board: board::Board::empty(layout.field, layout.bench),

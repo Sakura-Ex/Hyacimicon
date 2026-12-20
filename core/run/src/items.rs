@@ -1,7 +1,7 @@
 mod aha;
 pub use aha::{AhaEquipment, AhaEquipmentId};
 pub(crate) use crystal::Crystals;
-mod crystal;
+pub(crate) mod crystal;
 pub use crystal::{CrystalDrop, CrystalId, CrystalQuality, CrystalReward, GrantedCrystalReward};
 mod equipment_box;
 pub use equipment_box::{EquipmentBox, EquipmentBoxKind};
@@ -212,15 +212,21 @@ impl RunState {
 
     /// 在部品栏创建装备，返回本局签发的稳定实例 ID。
     pub fn add_equipment(&mut self, definition_id: u32) -> u32 {
-        let instance_id = self.items.next_equipment_id();
-        self.items.equipment.push(Equipment {
+        self.items.add_equipment(definition_id)
+    }
+}
+impl Items {
+    pub(crate) fn add_equipment(&mut self, definition_id: u32) -> u32 {
+        let instance_id = self.next_equipment_id();
+        self.equipment.push(Equipment {
             instance_id,
             definition_id,
             location: EquipmentLocation::Bag,
         });
         instance_id
     }
-
+}
+impl RunState {
     /// 用两件部品栏装备的实例 ID 合成，产物沿用第一件的 ID。
     pub fn combine_in_bag(&mut self, first_id: u32, second_id: u32) -> bool {
         if first_id == second_id {

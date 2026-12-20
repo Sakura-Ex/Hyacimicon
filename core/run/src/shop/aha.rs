@@ -144,7 +144,10 @@ impl RunState {
             let roll = below(pool.exact_cost_stock(cost + 1, lord.cost == 7));
             let pool = self.pool.as_mut().unwrap();
             let replacement = pool.draw_tier(usize::from(cost), roll);
-            pool.return_copies(old, 1);
+            pool.return_copies(old, self.shop.offered_unit(index, old).copies());
+            if let Some(stars) = self.shop.offer_stars.get_mut(index) {
+                *stars = 1;
+            }
             self.shop.offers[index] = Some(replacement);
             previous = Some(index);
         }

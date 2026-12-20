@@ -39,6 +39,12 @@ fn draw_offers(pool: &[u32], below: impl FnMut(usize) -> usize) -> Option<[u32; 
     Some(crate::sampling::distinct_indices(pool.len(), below).map(|i| pool[i]))
 }
 
+impl crate::EquipmentCatalog {
+    pub(crate) fn can_offer_box(&self, kind: EquipmentBoxKind) -> bool {
+        self.reforge_pool.definitions(kind.equipment_kind()).len() >= 4
+    }
+}
+
 impl RunState {
     pub(crate) fn grant_reward_box(&mut self, kind: EquipmentBoxKind) {
         let pos = self.board.reward_position();
