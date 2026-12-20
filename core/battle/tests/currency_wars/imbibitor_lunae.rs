@@ -1,9 +1,238 @@
 //! 饮月。攻击力 10，远端靶区分扩散和全体攻击。
 use crate::common::*;
+use battle_core::decision::{Decision, DecisionPoint, Operation};
 use battle_core::{
     engine::{simulate, BattleSession, BattleStep},
     model::*,
 };
+
+#[test]
+fn standard_battle_ignores_currency_wars_combo_even_with_a_matching_variable() {
+    let mut s = scene(build(1213), 3, TeamBuild::default());
+    s.max_actions = 2;
+    s.max_av = 101.;
+    s.mechanics
+        .dynamic_values
+        .entry("moon".into())
+        .or_default()
+        .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 1);
+    assert_eq!(r.ally_skill_points, 0);
+    close(
+        state(&r, "moon").dynamic_values[CURRENCY_WARS_COMBO_RATE],
+        1.,
+    );
+}
+
+fn current_basic(s: &Scenario, d: &Decision) -> Operation {
+    let mut basics = d
+        .legal
+        .iter()
+        .filter(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == ActionKind::Basic);
+    let current = basics.next().expect("one current basic");
+    assert!(
+        basics.next().is_none(),
+        "future tiers must not be directly selectable"
+    );
+    current.clone()
+}
+
+#[test]
+fn standard_battle_offers_only_the_current_basic_and_one_step_of_enhancement() {
+    let s = scene(build(1213), 3, TeamBuild::default());
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let d = next_turn(&mut session);
+    let op = current_basic(&s, &d);
+    assert_eq!(s.allies[0].actions[op.action].sp_cost, 0);
+    assert_eq!(d.legal.len(), 2);
+}
+
+#[test]
+fn cancellation_and_illegal_targets_do_not_pay_or_trigger_actions() {
+    let mut s = war(1, 2, ImbibitorLunaePath::Combo);
+    // 用另一位队员的能量分别统计行动和实际支出事件。
+    for (event, amount) in [
+        (BattleEvent::ActionStart, 1.),
+        (BattleEvent::SkillPointsSpent, 10.),
+    ] {
+        s.mechanics.triggers.push(Trigger {
+            owner: "friend".into(),
+            event,
+            subject: Some("moon".into()),
+            action: None,
+            uses: 0,
+            expires_on: None,
+            duration: 0,
+            effects: vec![Effect::Energy {
+                target: Target::SelfUnit,
+                amount,
+            }],
+        });
+    }
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let d = enhance(&s, &mut session, 4, DecisionPoint::NormalTurn);
+    let cancel = d
+        .legal
+        .iter()
+        .find(|op| {
+            s.allies[0].actions[op.action].id == s.mechanics.basic_enhancements["moon"].cancel
+        })
+        .unwrap()
+        .clone();
+    let old = current_basic(&s, &d);
+    assert!(session.submit_targeted(d.id, cancel.clone(), "f2").is_err());
+    session.submit(d.id, Some(cancel)).unwrap();
+    let reset = next_turn(&mut session);
+    assert_eq!(
+        s.allies[0].actions[current_basic(&s, &reset).action].sp_cost,
+        0
+    );
+    assert_eq!(reset.observation.ally_skill_points, 2);
+    let moon = reset
+        .observation
+        .units
+        .iter()
+        .find(|u| u.id == "moon")
+        .unwrap();
+    assert_eq!(
+        moon.modifiers
+            .iter()
+            .find(|m| m.id == s.mechanics.skill_point_substitutes["moon"])
+            .unwrap()
+            .stacks,
+        2
+    );
+    assert!(session.submit(reset.id, Some(old)).is_err());
+    strike(&s, &mut session, 4, DecisionPoint::NormalTurn);
+    assert!(matches!(
+        session.advance().unwrap(),
+        BattleStep::Finished(_)
+    ));
+    let r = session.into_result().unwrap();
+    assert_eq!(r.actions, 1);
+    close(state(&r, "friend").energy, 11.);
+    close(state(&r, "moon").energy, 40.);
+    assert_eq!(r.ally_skill_points, 0);
+}
+
+#[test]
+fn exhaustion_and_new_turn_reset_the_preview() {
+    let mut s = scene(build(1213), 2, TeamBuild::default());
+    s.max_actions = 2;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    strike(&s, &mut session, 2, DecisionPoint::NormalTurn);
+    let d = next_turn(&mut session);
+    assert_eq!(d.observation.ally_skill_points, 0);
+    assert_eq!(d.legal.len(), 1);
+    let basic = current_basic(&s, &d);
+    assert_eq!(s.allies[0].actions[basic.action].sp_cost, 0);
+    session.submit(d.id, Some(basic)).unwrap();
+    assert!(matches!(
+        session.advance().unwrap(),
+        BattleStep::Finished(_)
+    ));
+    let r = session.into_result().unwrap();
+    close(state(&r, "moon").energy, 55.);
+    assert_eq!(r.ally_skill_points, 1);
+}
+
+#[test]
+fn inserted_ultimate_resumes_the_same_preview_and_reprices_with_new_scales() {
+    let mut b = build(1213);
+    b.initial_energy = Some(140.);
+    let mut s = scene(b, 2, TeamBuild::default());
+    s.max_actions = 2;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let d = enhance(&s, &mut session, 2, DecisionPoint::NormalTurn);
+    let ult = d
+        .legal
+        .iter()
+        .find(|op| s.allies[0].actions[op.action].kind == ActionKind::Ultimate)
+        .unwrap()
+        .clone();
+    session.submit_targeted(d.id, ult, "f2").unwrap();
+    let resumed = next_turn(&mut session);
+    assert_eq!(resumed.point, DecisionPoint::NormalTurn);
+    close(resumed.observation.now, d.observation.now);
+    let basic = current_basic(&s, &resumed);
+    assert_eq!(s.allies[0].actions[basic.action].sp_cost, 2);
+    assert_eq!(resumed.observation.ally_skill_points, 2);
+    session.submit_targeted(resumed.id, basic, "f2").unwrap();
+    assert!(matches!(
+        session.advance().unwrap(),
+        BattleStep::Finished(_)
+    ));
+    let r = session.into_result().unwrap();
+    assert_eq!(r.ally_skill_points, 2);
+    close(state(&r, "moon").energy, 40.);
+}
+
+#[test]
+fn combo_waits_for_the_confirmed_basic_even_when_already_guaranteed() {
+    let mut s = war(1, 1, ImbibitorLunaePath::Combo);
+    s.mechanics
+        .dynamic_values
+        .get_mut("moon")
+        .unwrap()
+        .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
+    s.max_actions = 2;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    strike(&s, &mut session, 3, DecisionPoint::NormalTurn);
+    let d = next_turn(&mut session);
+    assert_eq!(d.point, DecisionPoint::ExtraTurn);
+    let moon = d.observation.units.iter().find(|u| u.id == "moon").unwrap();
+    close(moon.dynamic_values[CURRENCY_WARS_COMBO_RATE], 0.);
+    assert_eq!(d.observation.ally_skill_points, 0);
+    close(moon.energy, 40.);
+    assert_eq!(s.allies[0].actions[current_basic(&s, &d).action].sp_cost, 0);
+}
+
+#[test]
+fn policy_sees_each_step_and_can_stop_short_of_the_maximum() {
+    let s = scene(build(1213), 3, TeamBuild::default());
+    let mut seen = Vec::new();
+    let mut policy = |point, obs: &battle_core::decision::Observation, legal: &[Operation]| {
+        if point == DecisionPoint::Insert {
+            return None;
+        }
+        let basic = legal
+            .iter()
+            .find(|op| s.allies[0].actions[op.action].kind == ActionKind::Basic)
+            .unwrap();
+        let tier = s.allies[0].actions[basic.action].sp_cost;
+        seen.push((tier, obs.ally_skill_points));
+        if tier == 2 {
+            Some(basic.clone())
+        } else {
+            legal.first().cloned()
+        }
+    };
+    let r = battle_core::engine::simulate_with_policy(&s, 42, &mut || false, &mut policy).unwrap();
+    assert_eq!(seen, [(0, 3), (1, 3), (2, 3)]);
+    assert_eq!(r.ally_skill_points, 1);
+    assert_eq!(r.actions, 1);
+    close(state(&r, "moon").energy, 35.);
+}
+
+#[test]
+fn malformed_selection_cannot_cycle_or_skip_tiers() {
+    for fault in 0..3 {
+        let mut s = scene(build(1213), 3, TeamBuild::default());
+        let controls = &s.mechanics.basic_enhancements["moon"];
+        let actions = &mut s.allies[0].actions;
+        let cancel = actions
+            .iter()
+            .position(|a| a.id == controls.cancel)
+            .unwrap();
+        match fault {
+            0 => actions.swap(0, cancel),
+            1 => actions.retain(|a| a.sp_cost != 2),
+            _ => actions[cancel].energy_gain = 5.,
+        }
+        assert!(BattleSession::new(&s, 42).is_err());
+    }
+}
 
 #[cfg(feature = "diagnostics")]
 #[test]
@@ -44,14 +273,7 @@ fn imaginary_weakness_crit_bonus_is_decided_per_enemy() {
             .insert(f.id.clone(), weaknesses);
     }
     let mut session = BattleSession::new(&s, 42).unwrap();
-    let d = next_turn(&mut session);
-    let op = d
-        .legal
-        .iter()
-        .find(|op| s.allies[0].actions[op.action].sp_cost == 3)
-        .unwrap()
-        .clone();
-    session.submit_targeted(d.id, op, "f2").unwrap();
+    strike(&s, &mut session, 3, DecisionPoint::NormalTurn);
     assert!(matches!(
         session.advance().unwrap(),
         BattleStep::Finished(_)
@@ -147,7 +369,55 @@ fn healing_branch_increases_the_companions_speed_and_front_shield() {
     assert!(healed.0 > normal.0 && healed.1 > normal.1);
 }
 
-fn next_turn(session: &mut BattleSession<'_>) -> battle_core::decision::Decision {
+fn enhance(
+    s: &Scenario,
+    session: &mut BattleSession<'_>,
+    layers: u8,
+    point: DecisionPoint,
+) -> Decision {
+    let mut d = next_turn(session);
+    let before = d.observation.clone();
+    for tier in 0..=layers {
+        assert_eq!(d.point, point);
+        let basic = current_basic(s, &d);
+        assert_eq!(s.allies[0].actions[basic.action].sp_cost, tier);
+        assert_eq!(d.observation.ally_skill_points, before.ally_skill_points);
+        close(d.observation.now, before.now);
+        for (a, b) in d.observation.units.iter().zip(&before.units) {
+            close(a.hp, b.hp);
+            close(a.energy, b.energy);
+            assert_eq!(
+                a.dynamic_values.get(CURRENCY_WARS_COMBO_RATE),
+                b.dynamic_values.get(CURRENCY_WARS_COMBO_RATE)
+            );
+            assert_eq!(
+                a.dynamic_values.get("twin_dragons.charge"),
+                b.dynamic_values.get("twin_dragons.charge")
+            );
+        }
+        if tier == layers {
+            break;
+        }
+        let step = d.legal[0].clone();
+        assert_ne!(step, basic);
+        session.submit(d.id, Some(step)).unwrap();
+        let BattleStep::Decision(next) = session.advance().unwrap() else {
+            panic!("enhancement ended the turn")
+        };
+        assert_ne!(d.id, next.id);
+        d = next.clone();
+    }
+    d
+}
+
+fn strike(s: &Scenario, session: &mut BattleSession<'_>, layers: u8, point: DecisionPoint) {
+    let d = enhance(s, session, layers, point);
+    session
+        .submit_targeted(d.id, current_basic(s, &d), "f2")
+        .unwrap();
+}
+
+fn next_turn(session: &mut BattleSession<'_>) -> Decision {
     while let BattleStep::Decision(d) = session.advance().unwrap() {
         if d.point != battle_core::decision::DecisionPoint::Insert {
             return d.clone();
@@ -167,26 +437,8 @@ fn ten_paid_points_guarantee_a_combo_and_six_fresh_scales_before_selection() {
     }
     s.max_actions = 2;
     let mut session = BattleSession::new(&s, 42).unwrap();
-    let first = next_turn(&mut session);
-    let op = first
-        .legal
-        .iter()
-        .find(|op| s.allies[0].actions[op.action].sp_cost == 13)
-        .unwrap()
-        .clone();
-    session.submit_targeted(first.id, op, "f2").unwrap();
-    let second = next_turn(&mut session);
-    assert_eq!(
-        second.point,
-        battle_core::decision::DecisionPoint::ExtraTurn
-    );
-    let op = second
-        .legal
-        .iter()
-        .find(|op| s.allies[0].actions[op.action].sp_cost == 6)
-        .unwrap()
-        .clone();
-    session.submit_targeted(second.id, op, "f2").unwrap();
+    strike(&s, &mut session, 13, DecisionPoint::NormalTurn);
+    strike(&s, &mut session, 6, DecisionPoint::ExtraTurn);
     assert!(!matches!(
         session.advance().unwrap(),
         BattleStep::Decision(_)
@@ -338,23 +590,13 @@ fn legal_costs_include_start_of_turn_scales_but_only_real_points_leave_the_pool(
         let s = war(stars, sp, ImbibitorLunaePath::Counter);
         assert_eq!(s.ally_skill_points.maximum, if stars == 3 { 10 } else { 5 });
         let mut session = BattleSession::new(&s, 42).unwrap();
-        let d = next_turn(&mut session);
-        let id = d.id;
-        let mut costs = std::collections::BTreeMap::new();
-        for op in &d.legal {
-            if op.actor == 0 {
-                let a = &s.allies[0].actions[op.action];
-                if a.kind == ActionKind::Basic {
-                    costs.insert(a.sp_cost, op.clone());
-                }
-            }
-        }
+        let d = enhance(&s, &mut session, chosen, DecisionPoint::NormalTurn);
         assert_eq!(
-            costs.keys().copied().collect::<Vec<_>>(),
-            (0..=max_cost).collect::<Vec<_>>()
+            d.legal.first() == Some(&current_basic(&s, &d)),
+            chosen == max_cost
         );
         session
-            .submit_targeted(id, costs.remove(&chosen).unwrap(), "f2")
+            .submit_targeted(d.id, current_basic(&s, &d), "f2")
             .unwrap();
         assert!(!matches!(
             session.advance().unwrap(),
@@ -512,20 +754,7 @@ fn talent_advances_once_after_each_hit_even_when_three_enemies_take_damage() {
         b.eidolons = rank;
         let s = scene(b, 3, TeamBuild::default());
         let mut session = BattleSession::new(&s, 42).unwrap();
-        let d = next_turn(&mut session);
-        let id = d.id;
-        let choices: Vec<_> = d
-            .legal
-            .iter()
-            .filter(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == ActionKind::Basic)
-            .cloned()
-            .collect();
-        assert_eq!(choices.len(), 4);
-        let op = choices
-            .into_iter()
-            .max_by_key(|op| s.allies[0].actions[op.action].sp_cost)
-            .unwrap();
-        session.submit_targeted(id, op, "f2").unwrap();
+        strike(&s, &mut session, 3, DecisionPoint::NormalTurn);
         assert!(!matches!(
             session.advance().unwrap(),
             BattleStep::Decision(_)

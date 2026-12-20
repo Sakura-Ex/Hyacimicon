@@ -25,7 +25,7 @@ let builds: Vec<_> = roster.iter().map(|entry| {
 scene.install_lineup(&builds, team)?;
 ```
 
-- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005、1107，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702。110702 按已有站位选择前台或后台。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
+- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005、1107、1213，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302。110702 按已有站位选择前台或后台。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
 - 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
 - [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
@@ -49,7 +49,8 @@ scene.install_lineup(&builds, team)?;
 ### 007 丹恒·饮月
 
 - [基础角色](../../../core/battle/src/characters/destruction/imbibitor_lunae.rs)按 4.7 TurnBasedGameData `dfdfe3337` 的 AvatarSkillConfig、AvatarRankConfig、AvatarExRankConfig 及 Avatar_DanHengIL_00_Ability 实现。技能等级取星魂加级前的值，`CharacterBuild.ex_rank` 单独开启额外星魂。开启第三行迹时场景须提供每个敌人的 `natural_weaknesses`，没有弱点的目标传空列表。
-- 普攻按强化档位生成可选动作，自动选择能支付的最高档。逆鳞先抵扣，剩余费用才触发共享点数消费。额外回合在选招或检查指定动作费用前补逆鳞。七段主伤害按前六段各 14.2%、末段 14.8% 结算，扩散从第四段起四等分。叱咤在段前、亢心在段后增加，主副目标共享同段层数。
+- [龙力自在](https://wiki.biligame.com/sr/丹恒•饮月)每按一次强化一层。基础和 S2 的 Skill02_Phase02 均切换普攻费用。手动与策略每次只能确认当前普攻、继续强化至可支付的下一档，或取消全部强化。自动操作逐次强化到最高可支付档。强化、取消只更新本回合选择，不视作施放战技，不推进时间、扣点或触发连击、双龙吟。终结技插入后恢复原选择，额外回合单独从零层开始。
+- 确认普攻时按当时的逆鳞抵扣，剩余费用一次结算，实际消耗共享点数才发出耗点事件。额外回合在选招或检查指定动作费用前补逆鳞。七段主伤害按前六段各 14.2%、末段 14.8% 结算，扩散从第四段起四等分。叱咤在段前、亢心在段后增加，主副目标共享同段层数。
 - [玩法替换](../../../core/battle/src/currency_wars/characters/destruction/imbibitor_lunae.rs)按 4.7 S2 图鉴 121302、GridFightFrontSkill 和 Avatar_GridFight_S2_DanHengIL_00_Ability 核对。超过三点后其余目标全部受击，每个额外点数的固定倍率单独叠加。连击与阿格莱雅共用一次判定，反击每五次独立受击登记一次。已启用运营选择时，一二星需先选羁绊，三星四项同时生效。直接组装可设 `TeamBuild.imbibitor_lunae`，默认为召唤。
 - [双龙吟](../../../core/battle/src/currency_wars/twin_dragons.rs)按 GridFight_Origin_300102_StageAbility 和 BattleEvent_GridFight_S2_DanHengPT_00 追加同星后台腾荒。饮月、腾荒、龙灵行动分别充能 2、1、1 点，初始 8 点，满 12 点合击并给前台加盾。`TeamBuild.twin_dragons` 接收腾荒面板、星魂、关卡基础伤害及装备安装函数。省略时用试用面板、1-1 基础伤害 5600、空装备。独立 008 的组装和装备来源需继续核对。
 - 回归覆盖手动目标、自动选档、实际扣费、预选与自由额外回合、跨轮次增益、弱点暴伤、五次与十次受击、超额消费连续追击、双龙吟护盾、装备复制和三种种子存档回放。实战待核项见[清理记录](cleanup.md)。

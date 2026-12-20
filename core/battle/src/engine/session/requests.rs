@@ -33,6 +33,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 self.end_inserted_turn(actor);
                 return Ok(());
             }
+            self.state.extra_tier = 0;
             return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
         };
         if let Some(i) = request.summon {
@@ -46,6 +47,13 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             RequestKind::ExtraSkill => CastMode::ExtraSkill,
         };
         let skill = &self.state.units[actor].spec.actions[action];
+        if self
+            .state
+            .basic_enhancement(actor)
+            .is_some_and(|rule| rule.is_control(skill))
+        {
+            return Err("a selection control cannot be a requested action".into());
+        }
         let mut primary = request.primary_target;
         let reselect = matches!(
             request.target_policy,

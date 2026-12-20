@@ -73,6 +73,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return self.state.act_summon(i);
         }
         self.state.recover_toughness(actor)?;
+        self.state.normal_tier = 0;
         self.state.turn = Some(NaturalTurn::Selecting(axis));
         self.phase = Phase::AfterInsert;
         Ok(())

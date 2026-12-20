@@ -673,6 +673,9 @@ pub(super) struct State<'a, F> {
     pub(super) independents: Independents,
     /// 当前自然回合。
     pub(super) turn: Option<NaturalTurn>,
+    // 额外回合可能插入尚未确认的自然回合，分别保留费用预览。
+    pub(super) normal_tier: u8,
+    pub(super) extra_tier: u8,
     /// Turn owner during its opening effects, before selection or action.
     pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
@@ -842,6 +845,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
+        s.validate_basic_enhancements()?;
         for (owner, id) in &s.mechanics.skill_point_substitutes {
             let marker = s.mechanics.modifier_definitions.get(id);
             if !s.allies.iter().any(|unit| unit.id == *owner)
@@ -999,6 +1003,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             death_rattles: Default::default(),
             pending_phases: Vec::new(),
             turn: None,
+            normal_tier: 0,
+            extra_tier: 0,
             opening_turn: None,
             hooks,
             by_event,

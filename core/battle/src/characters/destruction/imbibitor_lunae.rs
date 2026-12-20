@@ -374,7 +374,10 @@ pub(crate) fn install_with(
 ) -> Result<(), String> {
     let owner = &input.owner;
     let m = &mut scene.mechanics;
-    if m.skill_point_substitutes.contains_key(owner) || m.ultimate_resources.contains_key(owner) {
+    if m.skill_point_substitutes.contains_key(owner)
+        || m.ultimate_resources.contains_key(owner)
+        || m.basic_enhancements.contains_key(owner)
+    {
         return Err(format!(
             "conflicting Imbibitor Lunae resources for {owner:?}"
         ));
@@ -559,10 +562,24 @@ pub(crate) fn install_with(
     let max_cost = 3u8
         .checked_add(rules.extra_costs)
         .ok_or("too many enhanced basic tiers")?;
-    let mut actions: Vec<_> = (0..=max_cost)
-        .rev()
-        .map(|cost| basic(input, &rules, cost))
-        .collect();
+    let selection = BasicEnhancement {
+        enhance: "imbibitor_lunae.skill".into(),
+        cancel: "imbibitor_lunae.cancel".into(),
+    };
+    let control = |id: &str| Action {
+        id: id.into(),
+        kind: ActionKind::Skill,
+        sp_cost: 0,
+        sp_gain: 0,
+        energy_cost: 0.,
+        energy_gain: 0.,
+        effects: vec![],
+    };
+    // 自动优先强化，其次确认当前普攻。取消留给手动选择。
+    let mut actions = vec![control(&selection.enhance)];
+    actions.extend((0..=max_cost).map(|cost| basic(input, &rules, cost)));
+    actions.push(control(&selection.cancel));
+    m.basic_enhancements.insert(owner.clone(), selection);
     actions.push(ultimate(input, &rules));
     if input.ex_rank {
         actions.push(ex_attack(input));

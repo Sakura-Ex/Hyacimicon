@@ -653,7 +653,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(super) fn turn_actions(&self, actor: usize) -> impl Iterator<Item = Operation> + '_ {
+    pub(super) fn basic_enhancement(&self, actor: usize) -> Option<&BasicEnhancement> {
+        let unit = &self.units[actor];
+        if !unit.ally {
+            return None;
+        }
+        self.input.mechanics.basic_enhancements.get(unit.spec.id)
+    }
+
+    pub(super) fn turn_actions(
+        &self,
+        actor: usize,
+        point: DecisionPoint,
+    ) -> impl Iterator<Item = Operation> + '_ {
+        let rule = self.basic_enhancement(actor);
+        let tier = if point == DecisionPoint::ExtraTurn {
+            self.extra_tier
+        } else {
+            self.normal_tier
+        };
+        let can_enhance = rule.is_some()
+            && !self.units[actor].modifiers.restricted(Permission::Skill)
+            && self.units[actor].spec.actions.iter().any(|a| {
+                a.kind == ActionKind::Basic
+                    && Some(a.sp_cost) == tier.checked_add(1)
+                    && self.affordable(actor, a, CastMode::Normal)
+            });
         let visible = self.observed_actor_index(actor);
         self.units[actor]
             .spec
@@ -661,9 +686,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .enumerate()
             .filter_map(move |(action, a)| {
-                (matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
-                    && self.affordable(actor, a, CastMode::Normal))
-                .then_some(Operation {
+                let legal = match rule {
+                    Some(r) if a.id == r.enhance => can_enhance,
+                    Some(r) if a.id == r.cancel => tier > 0,
+                    Some(_) if a.kind == ActionKind::Basic && a.sp_cost != tier => false,
+                    _ => {
+                        matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+                            && self.affordable(actor, a, CastMode::Normal)
+                    }
+                };
+                legal.then_some(Operation {
                     actor: visible,
                     action,
                 })
@@ -676,7 +708,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         point: DecisionPoint,
         actor: Option<usize>,
     ) -> impl Iterator<Item = Operation> + '_ {
-        let turns = actor.into_iter().flat_map(move |i| self.turn_actions(i));
+        let turns = actor
+            .into_iter()
+            .flat_map(move |i| self.turn_actions(i, point));
         let ultimates = if point == DecisionPoint::ExtraTurn {
             &[][..]
         } else {

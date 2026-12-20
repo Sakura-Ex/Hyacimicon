@@ -1,6 +1,57 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
 
+/// 按普攻的战技点费用逐档选择。两个操作仅用于选招，不能作为技能执行。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct BasicEnhancement {
+    /// 预览下一档。
+    pub enhance: String,
+    /// 恢复零费普攻。
+    pub cancel: String,
+}
+
+impl BasicEnhancement {
+    pub(crate) fn is_control(&self, action: &Action) -> bool {
+        action.id == self.enhance || action.id == self.cancel
+    }
+
+    // 动作顺序也是默认策略的优先级。强化排在所有普攻前，取消排在所有普攻后。
+    fn valid_for(&self, actions: &[Action]) -> bool {
+        let mut ids = std::collections::BTreeSet::new();
+        let mut tiers = std::collections::BTreeSet::new();
+        let mut enhanced = false;
+        let mut cancelled = false;
+        for a in actions {
+            if a.id.trim().is_empty() || !ids.insert(&a.id) {
+                return false;
+            }
+            if self.is_control(a) {
+                if a.kind != ActionKind::Skill
+                    || a.sp_cost != 0
+                    || a.sp_gain != 0
+                    || a.energy_cost != 0.
+                    || a.energy_gain != 0.
+                    || !a.effects.is_empty()
+                {
+                    return false;
+                }
+                if a.id == self.enhance {
+                    enhanced = true;
+                } else {
+                    cancelled = true;
+                }
+            } else if a.kind == ActionKind::Basic
+                && (!enhanced || cancelled || !tiers.insert(a.sp_cost))
+            {
+                return false;
+            }
+        }
+        cancelled && tiers.len() >= 2 && tiers.iter().copied().map(usize::from).eq(0..tiers.len())
+    }
+}
+
 /// 互妨替换受控者的动作，自妨在回合开始时对自身结算同一组效果。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -80,6 +131,12 @@ pub struct EnemyPhase {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
 pub struct Mechanics {
+    /// 按施放者 ID 声明普攻选档操作。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub basic_enhancements: std::collections::BTreeMap<String, BasicEnhancement>,
     /// 按施放者 ID 指定普攻优先消耗的自身状态，每层抵扣一点战技点。
     #[cfg_attr(
         feature = "diagnostics",
@@ -353,6 +410,20 @@ pub struct UltimateResource {
 }
 
 impl Scenario {
+    pub(crate) fn validate_basic_enhancements(&self) -> Result<(), String> {
+        for (owner, rule) in &self.mechanics.basic_enhancements {
+            let mut units = self.allies.iter().filter(|unit| unit.id == *owner);
+            if !units
+                .next()
+                .is_some_and(|unit| rule.valid_for(&unit.actions))
+                || units.next().is_some()
+            {
+                return Err(format!("invalid basic enhancement for {owner:?}"));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_ultimate_resources(&self) -> Result<(), String> {
         for (id, resource) in &self.mechanics.ultimate_resources {
             if id.is_empty()
@@ -514,6 +585,7 @@ impl Default for Mechanics {
             mind_control_hits: Default::default(),
             mind_control_excluded: Default::default(),
             skill_point_substitutes: Default::default(),
+            basic_enhancements: Default::default(),
             aglaea: Default::default(),
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,

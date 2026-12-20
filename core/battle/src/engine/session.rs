@@ -30,6 +30,8 @@ enum Phase {
     Boundary,
     /// 插入选择提交后恢复排队请求或普通行动。
     AfterInsert,
+    /// 仅改变选档，同一回合继续选择，不重入调度边界。
+    Selecting(DecisionPoint, usize),
     /// 插入动作触发了亡语，结算后再结束这个回合。
     EndInsertedTurn(usize),
     /// 等待外部策略提交的决策。
@@ -351,7 +353,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             && matches!(self.state.turn, Some(NaturalTurn::Resolving(_)))
             && !self.state.has_ready_request();
         if !finishing_turn
-            && matches!(self.phase, Phase::Awaiting(_) | Phase::AfterInsert)
+            && matches!(
+                self.phase,
+                Phase::Awaiting(_) | Phase::AfterInsert | Phase::Selecting(..)
+            )
             && cancel()
         {
             self.interrupt(Termination::Cancelled);
@@ -392,7 +397,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 Ok(BattleStep::Finished(result.insert(Box::new(finished))))
             }
             Phase::Failed(error) => Err(error.clone()),
-            Phase::Boundary | Phase::AfterInsert | Phase::EndInsertedTurn(_) => {
+            Phase::Boundary
+            | Phase::AfterInsert
+            | Phase::Selecting(..)
+            | Phase::EndInsertedTurn(_) => {
                 unreachable!("advance_inner returns only at a decision or result")
             }
         }
@@ -541,6 +549,22 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.phase = Phase::AfterInsert;
         } else if let Some(op) = choice {
+            let action = &self.state.units[op.actor].spec.actions[op.action];
+            if let Some(rule) = self
+                .state
+                .basic_enhancement(op.actor)
+                .filter(|r| r.is_control(action))
+            {
+                let enhance = action.id == rule.enhance;
+                let tier = if point == DecisionPoint::ExtraTurn {
+                    &mut self.state.extra_tier
+                } else {
+                    &mut self.state.normal_tier
+                };
+                *tier = if enhance { *tier + 1 } else { 0 };
+                self.phase = Phase::Selecting(point, op.actor);
+                return Ok(());
+            }
             if point == DecisionPoint::NormalTurn {
                 let axis = self.state.primary(op.actor);
                 debug_assert!(
@@ -591,7 +615,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
             if self.state.units[i].modifiers.restricted(Permission::Skill)
-                && self.state.turn_actions(i).next().is_none()
+                && self.state.turn_actions(i, point).next().is_none()
             {
                 if point == DecisionPoint::ExtraTurn {
                     self.end_inserted_turn(i);
@@ -604,10 +628,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let forced = &self.state.input.mechanics.automatic_allies;
         if automatic || actor.is_some_and(|i| forced.contains(self.state.units[i].spec.id)) {
-            let choice = self
-                .state
-                .legal_operations(point, actor)
-                .find(|op| self.state.automatic_choice(op));
+            let choice = self.state.legal_operations(point, actor).find(|op| {
+                let i = self.state.runtime_actor_index(op.actor);
+                let action = &self.state.units[i].spec.actions[op.action];
+                self.state
+                    .basic_enhancement(i)
+                    .is_none_or(|rule| action.id != rule.cancel)
+                    && self.state.automatic_choice(op)
+            });
             if choice.is_none() && point != DecisionPoint::Insert {
                 return Err("turn policy declined all legal actions".into());
             }
@@ -824,6 +852,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             match self.phase {
                 Phase::Boundary | Phase::EndInsertedTurn(_) => {
                     self.advance_boundary(cancel, automatic)?;
+                }
+                Phase::Selecting(point, actor) => {
+                    self.decide_or_pause(point, Some(actor), automatic)?
                 }
                 Phase::AfterInsert => {
                     self.phase = Phase::Boundary;
