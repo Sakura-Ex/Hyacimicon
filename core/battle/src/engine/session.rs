@@ -578,6 +578,18 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if let Some(i) = actor {
             // 自然回合开始、插入后恢复和额外回合出队时都已检查行动权限。
             debug_assert!(self.state.can_act(i));
+            if self.state.mutual_controlled(i) {
+                if point == DecisionPoint::NormalTurn {
+                    self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
+                }
+                self.state.force_control_action(i)?;
+                if point == DecisionPoint::ExtraTurn {
+                    self.finish_or_defer_inserted_turn(i);
+                } else {
+                    self.phase = Phase::Boundary;
+                }
+                return Ok(());
+            }
             if self.state.units[i].modifiers.restricted(Permission::Skill)
                 && self.state.turn_actions(i).next().is_none()
             {
@@ -732,6 +744,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.drain_death_rattles(cancel)? {
             return Ok(());
         }
+        self.state.refresh_control()?;
         let status = self.settle_elimination();
         if status == FieldStatus::Finished {
             return Ok(());

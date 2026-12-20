@@ -1,6 +1,17 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
 
+/// 互妨替换受控者的动作，自妨在回合开始时对自身结算同一组效果。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct MindControl {
+    pub owner: String,
+    pub mutual: String,
+    pub self_harm: String,
+    pub action: Action,
+}
+
 /// 单名角色造成、承受的最终伤害百分比。100 表示原伤害。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -87,6 +98,29 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub enemy_phases: std::collections::BTreeMap<String, Vec<EnemyPhase>>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub mind_control: Option<MindControl>,
+    /// 无法使用魅惑攻击或强制可行动的敌人，只允许自妨。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub mind_control_resistant: std::collections::BTreeSet<String>,
+    /// 受控怪魅惑技能的伤害段数。按敌方实例 ID 配置，缺省一段。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub mind_control_hits: std::collections::BTreeMap<String, u8>,
+    /// 完全排除于心控和互妨攻击选人的敌方实例。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub mind_control_excluded: std::collections::BTreeSet<String>,
     /// 我方单位收到治疗或护盾时，按给定倍率和单次上限改为自身耗血。
     #[cfg_attr(
         feature = "diagnostics",
@@ -463,6 +497,10 @@ impl Default for Mechanics {
         Self {
             queue_capacity: None,
             enemy_phases: Default::default(),
+            mind_control: None,
+            mind_control_resistant: Default::default(),
+            mind_control_hits: Default::default(),
+            mind_control_excluded: Default::default(),
             aglaea: Default::default(),
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,

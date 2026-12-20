@@ -33,6 +33,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             self.state.opening_turn = Some(actor);
         }
         self.state.dispatch_turn(BattleEvent::TurnStart, axis)?;
+        if summon.is_none() {
+            self.state.control_turn_start(actor)?;
+        }
         let frozen = if summon.is_none() && self.state.has_normal_turn_start_end {
             self.state.resolve_dots(actor, None)?;
             self.state.tick_breaks(actor)?
@@ -52,6 +55,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if had_rattles && self.drain_death_rattles(cancel)? {
             return Ok(());
         }
+        // 回合开始的持续伤害可能清空血条，新阶段可能清除控制。选招前重新检查。
+        self.state.refresh_control()?;
         if self.settle_elimination() != FieldStatus::Active {
             return Ok(());
         }

@@ -499,13 +499,14 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let amount =
                 self.break_amount(actor, victim, &id, element, base, BreakPhase::Periodic)?;
-            let (report, broken) = self.apply_damage(
+            let (mut report, broken) = self.apply_damage(
                 HitKind::Break,
                 actor.into(),
                 victim,
                 &id,
                 DamageResult::plain(amount),
             )?;
+            report.dot_element = element.supports_dot().then_some(element);
             let context = EventContext {
                 source: Some(actor.into()),
                 target: Some(victim),

@@ -292,6 +292,17 @@ impl<F: DamageFormula> State<'_, F> {
                     && !matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
                 {
                     match property {
+                        Property::AttackBonusIfEffectHit { threshold_percent } => {
+                            let hit = self.attribute(
+                                actor,
+                                Attribute::EffectHit,
+                                Read::Total,
+                                Some(&path),
+                            )?;
+                            if hit >= f64::from(threshold_percent) / 100. {
+                                delta += unit.spec.stats.attack * value * stacks;
+                            }
+                        }
                         Property::DefenseAddedRatio => defense_ratio += value * stacks,
                         Property::SpeedAddedRatio => {
                             delta += value * unit.modifiers.base_speed * stacks

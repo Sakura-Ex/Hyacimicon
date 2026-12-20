@@ -12,10 +12,14 @@ fn ready() -> MatchSession {
 }
 
 fn ready_with_back(back: u32) -> MatchSession {
+    ready_with_roles(140202, back)
+}
+
+fn ready_with_roles(front: u32, back: u32) -> MatchSession {
     let mut catalog =
         CharacterCatalog::new([1, 0, 0, 1, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     catalog
-        .bind_s2_roles(&[100402, 151112, back, 140202])
+        .bind_s2_roles(&[100402, 151112, back, front])
         .unwrap();
     let lineup = [
         (4, 0, Field(2)),
@@ -120,6 +124,27 @@ fn switching_the_back_row_only_requires_a_catalog_change() {
             .units
             .iter()
             .any(|u| u.id == "back" && u.energy != 75.)
+    );
+}
+
+#[test]
+fn front_kafka_and_back_ashveil_share_the_field_without_per_character_setup() {
+    let mut game = ready_with_roles(100502, 150402);
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.allies[0].initial_energy, 60.);
+    assert_eq!(s.allies[0].max_energy, 120.);
+    assert_eq!(s.mechanics.mind_control.as_ref().unwrap().owner, "left");
+    assert!(!s.mechanics.automatic_allies.contains("left"));
+    let r = simulate(&s, start.seed).unwrap();
+    assert_eq!(r.actions, 10);
+    assert!(
+        r.units
+            .iter()
+            .any(|u| u.id == "left" && u.dynamic_values.contains_key(KAFKA_CHARGE))
     );
 }
 

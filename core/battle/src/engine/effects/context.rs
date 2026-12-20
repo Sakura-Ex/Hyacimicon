@@ -12,6 +12,7 @@ pub(in crate::engine) struct DamageReport {
     pub lethal: bool,
     pub additional: bool,
     pub counts_as_hit: bool,
+    pub dot_element: Option<Element>,
     pub attack_type: Option<(AttackType, Option<AttackType>)>,
 }
 

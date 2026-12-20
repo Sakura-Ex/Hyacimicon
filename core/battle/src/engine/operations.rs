@@ -1,5 +1,6 @@
 //! 合法操作、策略选择与动作入口的资源结算。
 mod formation;
+mod mind_control;
 mod targets;
 pub(super) use targets::Targets;
 
@@ -9,6 +10,8 @@ use super::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CastMode {
     Normal,
+    /// 受控者执行动作，效果由控制者的面板结算。
+    Controlled(usize),
     Moment,
     Prepaid,
     ExtraSkill,
@@ -17,7 +20,7 @@ pub(super) enum CastMode {
 impl CastMode {
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
-            Self::ExtraSkill => 0,
+            Self::ExtraSkill | Self::Controlled(_) => 0,
             Self::Normal | Self::Prepaid | Self::Moment => action.sp_cost,
         }
     }
@@ -183,6 +186,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         actor: usize,
         id: &str,
+        unique: bool,
     ) -> Result<(), String> {
         if self.current_summon.is_some() {
             return Err("traditional summons cannot request a unit's follow-up".into());
@@ -193,6 +197,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             ActionKind::FollowUp,
             "request_follow_up_on_ally_attack",
         )?;
+        if unique && self.pending.has_follow_up(actor, index) {
+            return Ok(());
+        }
         let primary_target = self.event.target.filter(|&i| {
             self.attack.depth == 0
                 && self.units[i].ally != self.units[actor].ally
@@ -649,7 +656,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             accepts_primary: primary_target.map(|_| true),
         });
         self.attack.owner = Some(actor);
-        if mode != CastMode::Prepaid {
+        if !matches!(mode, CastMode::Prepaid | CastMode::Controlled(_)) {
             self.pay(actor, action, mode);
         }
         // 时刻中的连续施放共享一次独立轴行动预算。
@@ -687,7 +694,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         );
         self.current_summon = summon;
         self.character_cast(actor, action)?;
-        self.apply_effects(actor, &action.id, &action.effects)?;
+        match mode {
+            CastMode::Controlled(_) if primary_target == Some(actor) => {}
+            CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
+            _ => self.apply_effects(actor, &action.id, &action.effects)?,
+        }
         if self.attack.snapshot.is_some() && self.attack.boundary == state::AttackBoundary::Action {
             self.finish_attack(actor, &action.id)?;
         }

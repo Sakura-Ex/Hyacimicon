@@ -23,14 +23,14 @@ let builds: Vec<_> = roster.iter().map(|entry| {
 scene.install_lineup(&builds, team)?;
 ```
 
-- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402，玩法编号 151112、151122、151132、131402、140202、150402。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
+- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005，玩法编号 151112、151122、151132、131402、140202、150402、100502。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
 - 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
 - [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
 
 ## 开发记录
 
-当前已推进到 [004 不死途](skill-granularity-01.md)，下一位是 **005 卡芙卡**。优先核对心控选敌、行动替换和持续伤害引爆。下表的未确认项保留到第一版验收。
+当前已推进到 [005 卡芙卡](skill-granularity-01.md)，下一位是 **006 克拉拉**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -40,6 +40,15 @@ scene.install_lineup(&builds, team)?;
 | 002 翡翠 | 货币战争智识后台 131402，签约与改签、附伤、扣血、充能、追击、典当、终结技与星魂 | [翡翠](../../../core/battle/tests/currency_wars/jade.rs)，含一至三星、自动选人、操作权限与追击边界 | 待实测同分签约、目标离场与改签时点。常规翡翠未单独实现 |
 | 003 阿格莱雅 | 常规技能、秘技、行迹、星魂、衣匠与连携，货币战争前台 140202 一至三星的金玫之剑舞和基础连击率 | [战斗回归](../../../core/battle/tests/currency_wars/aglaea.rs)与[剑锋结算](../../../core/battle/src/currency_wars/aglaea_tests.rs)，含自动与手动、翡翠同队、存档和削韧 | 资料已核对。自动治疗暂按衣匠生命低于 50% 处理。倒计时同刻优先级、目标提前死亡和主人临时增益对衣匠的继承范围待核对 |
 | 004 不死途 | 货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌与独立增幅叠法待核 |
+| 005 卡芙卡 | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 | [专项回归](../../../core/battle/tests/currency_wars/kafka.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 怪物控制分类与段数需要场景提供，实战对照见下文 |
+
+### 005 卡芙卡
+
+- [基础技能](../../../core/battle/src/characters/nihility/kafka.rs)按强化版实现。基础追击沿用队友主目标，[货币战争前台](../../../core/battle/src/currency_wars/characters/nihility/kafka.rs)换成群攻并逐人判触电。同一时刻最多排队一次，最多存两次机会。本人回合末和解锁对应行迹后的终结技各恢复一次。
+- [心控](../../../core/battle/src/engine/operations/mind_control.rs)按场景敌方实例 ID 读取 Mechanics。mind_control_excluded 排除选人，mind_control_resistant 在缺少可互妨目标时允许自妨。其余默认可互妨。受控者立即行动，攻击其他敌人中当前生命值最高者。mind_control_hits 指定魅惑技能段数，默认一段，均分伤害后引爆一次。自妨保留原行动，孤立的互妨对象仍替换行动。
+- 互妨直伤按卡芙卡面板计算，命中归受控者。自妨和孤立自伤归卡芙卡，引爆沿用各持续伤害的原来源。四魂据此判断回能。首领转阶段不发击杀奖励。回归覆盖多段互妨、补位重选、手选目标、自动战斗和回放。
+- 依据 4.7 S2 TurnBasedGameData 快照 dfdfe3337 的 AvatarSkillConfig（1100501 至 1100504、1100507）、AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Advanced_Kafka_00_Ability、Avatar_GridFight_S2_Kafka_00_Ability、GridFightRoleStar、GridFightRankAttachment 与 GridFightFrontSkill（1005020401 至 03、1005029901 至 03）。强化技能文本参照[卡芙卡图鉴](https://wiki.biligame.com/sr/%E5%8D%A1%E8%8A%99%E5%8D%A1)。
+- 第一版待核对实际怪物的魅惑技能、免疫和排除名单，按怪物配置接入场景。用实战对照同血量选敌、自动战技选择和秘技削韧。命中达标的攻击加成按传入攻击面板计算，待区分基础攻击和已有加成后复核。
 
 ### 004 不死途
 

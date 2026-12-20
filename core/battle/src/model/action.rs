@@ -554,9 +554,12 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
-    /// 本人同名追击最多保留一个待执行请求，出队时再选敌。
+    /// 本人同名追击最多保留一个待执行请求。
     RequestUniqueFollowUp {
         action: String,
+        /// 继承队友攻击的主目标，失效时随机选敌。默认在出队时按原策略选敌。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        inherit_primary: bool,
     },
     /// 主人请求指定忆灵追击，或该忆灵请求主人追击。执行者在出队时选择主目标。
     RequestLinkedFollowUp {
@@ -634,6 +637,16 @@ pub enum Comparison {
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
     EventSourceIsTeammate,
+    /// 队友本次攻击命中过敌人，含在本次攻击中退场的目标。
+    AllyAttackHitEnemy,
+    /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
+    DotElement {
+        element: crate::elements::Element,
+    },
+    /// 直接检查事件目标携带的持续伤害，允许查询刚退场的目标。
+    EventTargetHasDot {
+        element: crate::elements::Element,
+    },
     /// 当前至少有一个可选敌人，排除等待转阶段和尚未补位的单位。
     HasSelectableEnemy,
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。

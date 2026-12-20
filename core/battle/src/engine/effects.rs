@@ -128,6 +128,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .ok_or_else(|| "attack target list does not belong to callback owner".into())
     }
 
+    fn ally_attack_hit_enemy(&self, actor: usize) -> bool {
+        self.ally_attack_recipients(actor).is_some_and(|targets| {
+            targets
+                .iter()
+                .any(|&i| self.units[i].ally != self.units[actor].ally)
+        })
+    }
+
     fn ally_attack_recipients(&self, actor: usize) -> Option<&[usize]> {
         if self.attack.owner == Some(actor) {
             return None;
@@ -1132,8 +1140,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     })?;
                 }
             }
-            Effect::RequestUniqueFollowUp { action: ref id } => {
-                self.request_unique_follow_up(actor, id)?;
+            Effect::RequestUniqueFollowUp {
+                action: ref id,
+                inherit_primary,
+            } => {
+                if inherit_primary {
+                    if self.ally_attack_hit_enemy(actor) {
+                        self.request_follow_up_on_ally_attack(actor, id, true)?;
+                    }
+                } else {
+                    self.request_unique_follow_up(actor, id)?;
+                }
             }
             Effect::RequestLinkedFollowUp {
                 ref memosprite,
@@ -1142,12 +1159,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::RequestFollowUpOnAllyAttack {
                 action: ref requested_action,
             } => {
-                if self.ally_attack_recipients(actor).is_some_and(|targets| {
-                    targets
-                        .iter()
-                        .any(|&i| self.units[i].ally != self.units[actor].ally)
-                }) {
-                    self.request_follow_up_on_ally_attack(actor, requested_action)?;
+                if self.ally_attack_hit_enemy(actor) {
+                    self.request_follow_up_on_ally_attack(actor, requested_action, false)?;
                 }
             }
             Effect::RequestCounterOnAllyAttacked {

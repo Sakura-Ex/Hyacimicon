@@ -364,7 +364,10 @@ impl<F: DamageFormula> State<'_, F> {
             BreakPhase::Super(_) => (HitKind::SuperBreak, true, self.damage_retention(victim)?),
         };
         let defense = self.effective_defense(victim)?;
-        let vulnerability = self.target_vulnerability(victim, true)?;
+        let mut vulnerability = self.target_vulnerability(victim, true)?;
+        if matches!(phase, BreakPhase::Periodic) && element.supports_dot() {
+            vulnerability += unit.modifiers.delta(Property::DotVulnerability)?;
+        }
         let target = &self.units[victim].spec;
         let attacker = self.units[actor].spec.stats;
         let defender = target.stats;
@@ -498,6 +501,10 @@ impl<F: DamageFormula> State<'_, F> {
                 attack: self.attack_snapshot(),
                 additional: false,
                 counts_as_hit: attack_type.is_some_and(|(kind, _)| kind != AttackType::Dot),
+                dot_element: match kind {
+                    HitKind::Attack(AttackType::Dot) => self.damage_element,
+                    _ => None,
+                },
                 amount,
                 absorbed,
                 hp_loss,

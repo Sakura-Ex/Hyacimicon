@@ -26,6 +26,9 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("base DOT damage per stack must be non-negative".into());
         }
         let mut attacker = self.attack_stats(actor, Some(element))?;
+        attacker.damage_bonus += self.units[actor]
+            .modifiers
+            .delta(Property::DotDamageBonus)?;
         attacker.crit_damage = 0.;
         Ok(DotSnapshot {
             source: actor,
@@ -42,7 +45,12 @@ impl<F: DamageFormula> State<'_, F> {
         multiplier: f64,
     ) -> Result<(math::DamageInput, f64), String> {
         let base = finite(dot.base_per_stack * multiplier, "stacked DOT damage")?;
-        self.hit_input(victim, base, &dot.attacker, Some(dot.element))
+        let (mut input, retention) =
+            self.hit_input(victim, base, &dot.attacker, Some(dot.element))?;
+        input.vulnerability += self.units[victim]
+            .modifiers
+            .delta(Property::DotVulnerability)?;
+        Ok((input, retention))
     }
 
     pub(in crate::engine) fn instant_dot(
@@ -51,20 +59,33 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
+        self.instant_dot_from(dot.source, victim, action, dot)
+    }
+
+    /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
+    pub(in crate::engine) fn instant_dot_from(
+        &mut self,
+        source: usize,
+        victim: usize,
+        action: &str,
+        dot: &DotSnapshot,
+    ) -> Result<(), String> {
         let input = self.dot_input(victim, dot, 1.)?;
-        self.deal_dot(dot.source, victim, action, input)
+        self.deal_dot(dot.source, source, victim, action, dot.element, input)
     }
 
     fn deal_dot(
         &mut self,
+        panel: usize,
         source: usize,
         victim: usize,
         id: &str,
+        element: Element,
         (input, retention): (math::DamageInput, f64),
     ) -> Result<(), String> {
         let amount = self
             .calculate_damage(HitContext {
-                actor: source,
+                actor: panel,
                 victim,
                 action: id,
                 kind: HitKind::Attack(AttackType::Dot),
@@ -76,7 +97,9 @@ impl<F: DamageFormula> State<'_, F> {
             })?
             .amount;
         let previous_type = self.damage_attack_type.replace(AttackType::Dot);
+        let previous_element = self.damage_element.replace(element);
         let result = self.resolve_hit(source.into(), victim, id, DamageResult::plain(amount));
+        self.damage_element = previous_element;
         self.damage_attack_type = previous_type;
         result
     }
@@ -144,13 +167,14 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             };
             let source = dot.source;
+            let element = dot.element;
             let input = self.dot_input(victim, dot, ratio * f64::from(stacks))?;
             if detonation.is_none() {
                 if let Some(dot) = &mut self.units[victim].modifiers.instances[position].dot {
                     dot.ticked = true;
                 }
             }
-            self.deal_dot(source, victim, &id, input)?;
+            self.deal_dot(source, source, victim, &id, element, input)?;
         }
         if !breaks.is_empty()
             && self.units[victim].alive()

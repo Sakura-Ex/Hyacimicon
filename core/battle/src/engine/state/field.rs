@@ -428,6 +428,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.field.queue_next != previous {
             self.dispatch(BattleEvent::EnemyReinforced, None, None)?;
             self.settle_enemy_phases()?;
+            self.refresh_control()?;
         }
         Ok(())
     }

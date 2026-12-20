@@ -119,7 +119,10 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
     }
 }
 fn follow(id: &str) -> Effect {
-    Effect::RequestUniqueFollowUp { action: id.into() }
+    Effect::RequestUniqueFollowUp {
+        action: id.into(),
+        inherit_primary: false,
+    }
 }
 fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {

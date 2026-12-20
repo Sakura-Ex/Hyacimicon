@@ -7,6 +7,7 @@ mod damage;
 mod formation;
 mod installation;
 mod jade;
+mod kafka;
 mod lineup;
 #[cfg(feature = "diagnostics")]
 mod reporter_photos;

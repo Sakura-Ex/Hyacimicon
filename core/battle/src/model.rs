@@ -20,6 +20,8 @@ pub use currency_wars::*;
 mod events;
 mod formation;
 pub use formation::*;
+mod kafka;
+pub use kafka::*;
 mod lineup;
 pub use lineup::*;
 mod registry;

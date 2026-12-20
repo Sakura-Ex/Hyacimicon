@@ -52,6 +52,17 @@ const AGLAEA: CharacterRegistration = CharacterRegistration {
     install: Scenario::lineup_aglaea,
 };
 
+const KAFKA: CharacterRegistration = CharacterRegistration {
+    id: 1005,
+    base_id: 1005,
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 120.,
+    initial_energy: 0.,
+    install: Scenario::lineup_kafka,
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     AHA,
     CharacterRegistration {
@@ -95,6 +106,13 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         max_energy: 150.,
         initial_energy: 75.,
         install: Scenario::lineup_ashveil,
+    },
+    KAFKA,
+    CharacterRegistration {
+        id: 100502,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 60.,
+        ..KAFKA
     },
 ];
 

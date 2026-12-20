@@ -58,6 +58,20 @@ impl<F: DamageFormula> State<'_, F> {
         condition: &Condition,
     ) -> Result<bool, String> {
         Ok(match condition {
+            Condition::AllyAttackHitEnemy => self.ally_attack_hit_enemy(actor),
+            Condition::DotElement { element } => {
+                self.event.damage().and_then(|d| d.dot_element) == Some(*element)
+            }
+            Condition::EventTargetHasDot { element } => self.event.target.is_some_and(|i| {
+                self.units[i].modifiers.instances.iter().any(|m| {
+                    m.dot
+                        .as_ref()
+                        .is_some_and(|d| d.snapshot.element == *element)
+                        || m.break_tick.as_ref().is_some_and(|tick| {
+                            tick.element.supports_dot() && tick.element == *element
+                        })
+                })
+            }),
             Condition::EventSourceIsTeammate => self
                 .event
                 .source

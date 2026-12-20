@@ -641,6 +641,7 @@ pub(super) struct State<'a, F> {
     /// 已经入场的单位，死亡记录保留。
     pub(super) units: Vec<CombatUnit<'a>>,
     pub(super) occupation_owner: Option<usize>,
+    pub(super) control: Option<(usize, &'a MindControl)>,
     /// 场上单位、行动轴和候选操作，与稳定的历史下标分开管理。
     pub(super) field: FieldIndex,
     pub(super) axes: Vec<Axis<'a>>,
@@ -829,6 +830,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
         s.validate_enemy_phases()?;
+        let control = Self::prepare_control(s)?;
         for (id, phases) in &s.mechanics.enemy_phases {
             for actions in phases.iter().filter_map(|p| p.actions.as_deref()) {
                 validate_action_energy(id, actions)?;
@@ -943,6 +945,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             field,
             units,
             occupation_owner,
+            control,
             axes,
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
@@ -1418,6 +1421,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action.energy_cost <= unit.energy && mode.sp_cost(action) <= self.sp[self.side(actor)];
         can_pay
             && self.character_allows(actor, action)
+            && !self.mutual_controlled(actor)
             && match action.kind {
                 ActionKind::Basic => true,
                 ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),

@@ -13,12 +13,20 @@ pub enum Property {
     Restrict(crate::model::Permission),
     Immunity(crate::model::StatusKind),
     EffectHit,
+    /// 持有者实时效果命中达到指定百分比时，按其入场攻击力增加攻击。
+    AttackBonusIfEffectHit {
+        threshold_percent: u16,
+    },
     EffectRes,
     ControlRes,
     /// 主动削韧时的弱点击破效率加成，0.5 表示提高 50%。
     BreakEfficiency,
     /// 每层按来源攻击力结算的技能持续伤害，支持物理、火、雷、风。
     Dot(crate::elements::Element),
+    /// 技能持续伤害的增伤，与普通增伤加算。
+    DotDamageBonus,
+    /// 持有者受到的持续伤害易伤，含击破持续伤害。
+    DotVulnerability,
     /// 为持有者的属性削韧段提供额外的超击破转化倍率。
     SuperBreak,
     /// 持有者造成的超击破伤害提高，同类加算。
@@ -168,6 +176,7 @@ impl Property {
             Self::SpeedAddedRatio => Some(Attribute::Speed),
             Self::DefenseAddedRatio => Some(Attribute::Defense),
             Self::EffectHit => Some(Attribute::EffectHit),
+            Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
             Self::EffectRes => Some(Attribute::EffectRes),
             Self::ControlRes => Some(Attribute::ControlRes),
             Self::BreakEfficiency => Some(Attribute::BreakEfficiency),
