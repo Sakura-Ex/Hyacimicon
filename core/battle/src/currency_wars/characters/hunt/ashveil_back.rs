@@ -207,7 +207,7 @@ impl Rates {
         effects
     }
 
-    // 9218–9246 只限制现有层数。六魂按每次获得量独立叠加，消耗时保留。
+    // 9218–9246 只限制现有层数。六魂按每次获得量累计，消耗时保留。
     fn gain(&self, amount: Expr) -> Vec<Effect> {
         let mut effects = vec![
             set(
@@ -365,12 +365,7 @@ impl Rates {
     }
 }
 
-pub(crate) fn back(
-    input: &CharacterBuild,
-    attack: f64,
-    energy_cost: f64,
-    enemies: u32,
-) -> Result<Kit, String> {
+pub(crate) fn back(input: &CharacterBuild, energy_cost: f64, enemies: u32) -> Result<Kit, String> {
     let i = match input.stars {
         1..=3 => usize::from(input.stars - 1),
         _ => return Err("Ashveil requires 1 to 3 stars".into()),
@@ -399,7 +394,7 @@ pub(crate) fn back(
             [0.6, 1., 1.4][i],
         ),
     }];
-    // 15040203、15040205 与后台翡翠一致，按独立星魂来源分别结算。
+    // 15040203、15040205 的独立增幅与其他来源及开场独立增幅相加。
     for rank in [3, 5] {
         if eid >= rank {
             passive.push(bonus(
@@ -439,10 +434,7 @@ pub(crate) fn back(
                     unit: TickUnit::Owner,
                     ticks: 3,
                 }),
-                ..status(vec![bonus(
-                    Property::Bonus(Attribute::Attack),
-                    attack * 0.4,
-                )])
+                ..status(vec![bonus(Property::AttackAddedRatio, 0.4)])
             },
         );
     }
@@ -515,7 +507,7 @@ pub(crate) fn back(
         trigger(BattleEvent::EnemyReinforced, None, mark()),
         trigger(BattleEvent::EnemyDefeated, None, enemy_transition.clone()),
         trigger(BattleEvent::EnemyPhaseChanged, None, enemy_transition),
-        trigger(BattleEvent::AfterAttack, None, vec![on_attack]),
+        trigger(BattleEvent::AttackCompleted, None, vec![on_attack]),
         trigger(
             BattleEvent::MemospriteEnter,
             None,

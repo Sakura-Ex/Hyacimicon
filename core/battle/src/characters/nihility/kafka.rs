@@ -9,7 +9,7 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
 use std::collections::BTreeMap;
-use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, SelfUnit};
+use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
 pub(crate) struct Kit {
     pub actions: Vec<Action>,
@@ -399,27 +399,35 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
         team.push(change(Property::DotDamageBonus, 0.33));
     }
     if !team.is_empty() {
-        modifiers.insert(KAFKA_TEAM.into(), status(team, None));
-        opening.push(apply(KAFKA_TEAM, AllAllies));
+        let lifetime = Lifetime {
+            event: BattleEvent::Death,
+            unit: TickUnit::Source,
+            ticks: 1,
+        };
+        modifiers.insert(KAFKA_TEAM.into(), status(team, Some(lifetime)));
+        // 前台包含忆灵。复活和入场时只给缺少增益的单位补发。
+        let grant = Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Row(BattleRow::Front),
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: vec![when(
+                Condition::Not {
+                    condition: Box::new(Condition::HasModifier {
+                        id: KAFKA_TEAM.into(),
+                        target: ContextTarget,
+                    }),
+                },
+                vec![apply(KAFKA_TEAM, ContextTarget)],
+            )],
+        };
+        opening.push(grant.clone());
         triggers.push(trigger(
             BattleEvent::MemospriteEnter,
             None,
-            vec![apply(KAFKA_TEAM, Target::EventTarget)],
+            vec![grant.clone()],
         ));
-        triggers.push(trigger(
-            BattleEvent::Death,
-            owner,
-            vec![Effect::RemoveModifier {
-                id: KAFKA_TEAM.into(),
-                target: AllAllies,
-                from_any_source: false,
-            }],
-        ));
-        triggers.push(trigger(
-            BattleEvent::Revive,
-            owner,
-            vec![apply(KAFKA_TEAM, AllAllies)],
-        ));
+        triggers.push(trigger(BattleEvent::Revive, None, vec![grant]));
     }
     if input.technique {
         opening.extend(r.technique());
@@ -434,7 +442,7 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
         inherit_primary: !r.talent.group,
     };
     triggers.push(trigger(
-        BattleEvent::AfterAttack,
+        BattleEvent::AttackCompleted,
         None,
         vec![when(
             Condition::All {

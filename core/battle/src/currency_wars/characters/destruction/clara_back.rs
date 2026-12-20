@@ -298,10 +298,7 @@ pub(crate) fn install(
         },
     }];
     if input.eidolons >= 2 {
-        passive.push(bonus(
-            Property::Bonus(Attribute::Attack),
-            unit.stats.attack * 0.3,
-        ));
+        passive.push(bonus(Property::AttackAddedRatio, 0.3));
     }
     let mut team = vec![];
     for rank in [3, 5] {

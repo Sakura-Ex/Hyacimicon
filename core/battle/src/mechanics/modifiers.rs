@@ -13,7 +13,9 @@ pub enum Property {
     Restrict(crate::model::Permission),
     Immunity(crate::model::StatusKind),
     EffectHit,
-    /// 持有者实时效果命中达到指定百分比时，按其入场攻击力增加攻击。
+    /// 按持有者攻击白值加算的比例。
+    AttackAddedRatio,
+    /// 持有者实时效果命中达到指定百分比时，按其攻击白值增加攻击。
     AttackBonusIfEffectHit {
         threshold_percent: u16,
     },
@@ -98,7 +100,7 @@ pub enum CurrencyWarsProperty {
     BreakBonus,
     LuckyHitRate,
     LuckyHitDamage,
-    /// 同一状态内各层相加，不同状态独立相乘。
+    /// 货币战争中，各来源的每层独立增幅与开场独立增幅相加。
     IndependentBonus,
 }
 
@@ -181,7 +183,7 @@ impl Property {
             Self::TauntRatio => Some(Attribute::Taunt),
             Self::DefenseAddedRatio => Some(Attribute::Defense),
             Self::EffectHit => Some(Attribute::EffectHit),
-            Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
+            Self::AttackAddedRatio | Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
             Self::EffectRes => Some(Attribute::EffectRes),
             Self::ControlRes => Some(Attribute::ControlRes),
             Self::BreakEfficiency => Some(Attribute::BreakEfficiency),

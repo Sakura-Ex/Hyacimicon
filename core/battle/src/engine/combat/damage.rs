@@ -246,7 +246,8 @@ impl<F: DamageFormula> State<'_, F> {
         if self.attack.owner != Some(actor) {
             return;
         }
-        if self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len())
+        if (self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len())
+            || self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len()))
             && self.attack.finished_len.is_none()
             && self.current_summon.is_none()
             && self.units[actor].ally

@@ -36,6 +36,8 @@ pub enum BattleEvent {
     DamageResolved,
     /// 显式攻击实例收尾或执行 AttackFinish。
     AfterAttack,
+    /// 整次攻击收尾一次，携带原主目标和累计命中名单。
+    AttackCompleted,
     /// A living recipient was hit by a hostile attack completed by AttackFinish.
     AfterBeingAttacked,
     /// 敌方一次攻击命中存活前台角色后通知一次，排除忆灵。主体为攻击者。

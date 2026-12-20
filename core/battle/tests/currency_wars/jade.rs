@@ -175,10 +175,7 @@ fn sixth_eidolon_gives_jade_the_contract_but_does_not_double_count_her_attack() 
     close(jade.dynamic_values["jade.charge"], 3.);
     close(state(&r, "front").hp, 1000.);
     // 三、五魂各提供独立增幅，六魂提供量子穿透。
-    close(
-        state(&r, "f0").hp,
-        100_000. - (32. + 16.) * 1.03 * 1.03 * 1.2,
-    );
+    close(state(&r, "f0").hp, 100_000. - (32. + 16.) * 1.06 * 1.2);
 }
 
 #[test]
@@ -277,10 +274,7 @@ fn sixth_eidolon_does_not_grant_penetration_to_untyped_team_damage() {
         .effects
         .push(damage(100., Target::AllEnemies));
     let r = simulate(&s, 42).unwrap();
-    close(
-        state(&baseline, "f0").hp - state(&r, "f0").hp,
-        100. * 1.03 * 1.03,
-    );
+    close(state(&baseline, "f0").hp - state(&r, "f0").hp, 100. * 1.06);
 }
 
 #[test]

@@ -191,16 +191,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 攻击者和同侧监听者共用直接收尾时冻结的前缀，排除回调内临时追加的命中。
     pub(super) fn finished_attack_recipients(&self, actor: usize) -> Option<&[usize]> {
+        let source = self.event.source.and_then(Source::unit)?;
+        if self.attack.owner != Some(source) || self.units[source].ally != self.units[actor].ally {
+            return None;
+        }
+        self.finished_hit_list()
+    }
+
+    fn finished_hit_list(&self) -> Option<&[usize]> {
         let frame = &self.attack;
         let len = frame.finished_len?;
-        let (Some(Source::Unit(source)), EventResult::Attack(attack)) =
-            (self.event.source, self.event.change)
-        else {
+        let EventResult::Attack(attack) = self.event.change else {
             return None;
         };
-        (frame.owner == Some(source)
-            && self.units[source].ally == self.units[actor].ally
-            && self.event_depth == frame.depth + 1
+        (self.event_depth == frame.depth + 1
             && frame
                 .snapshot
                 .is_some_and(|current| current.id == attack.id))
@@ -337,19 +341,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         effect: &Effect,
     ) -> Result<(), String> {
-        if !self.attack.is_current(actor, self.event_depth)
-            && matches!(
-                effect,
-                Effect::Damage { .. }
-                    | Effect::MaxHpTrueDamage { .. }
-                    | Effect::ElationDamage { .. }
-                    | Effect::DynamicDamage { .. }
-                    | Effect::ElementalDamage { .. }
-                    | Effect::DynamicElementalDamage { .. }
-                    | Effect::Bounce { .. }
-                    | Effect::DynamicBounce { .. }
-            )
-        {
+        if !self.attack.is_current(actor, self.event_depth) && attack::starts_attack(effect) {
             return self.attack_scope(actor, action, attack::Scope::Listener(effect));
         }
         match *effect {

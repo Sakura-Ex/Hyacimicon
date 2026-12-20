@@ -77,7 +77,7 @@ fn current_stacks_replace_cached_factors_and_removal_restores_the_opening_panel(
 }
 
 #[test]
-fn independent_sources_multiply_and_only_active_row_gains_strength() {
+fn independent_sources_add_and_only_active_row_gains_strength() {
     let mut s = duel(CurrencyWarsPanel {
         independent_multiplier: 1.5,
         row: BattleRow::Back,
@@ -96,7 +96,7 @@ fn independent_sources_multiply_and_only_active_row_gains_strength() {
     s.allies[0].actions[0].effects = vec![a.clone(), a, b, damage(100.0, Target::AllEnemies)];
     close(
         state(&simulate(&s, 1).unwrap(), "enemy").hp,
-        1000.0 - 100.0 * 1.5 * 1.2 * 1.5 * 1.5,
+        1000.0 - 100.0 * (1.5 + 0.2 + 0.5) * 1.5,
     );
 }
 

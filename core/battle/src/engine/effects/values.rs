@@ -59,6 +59,14 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<bool, String> {
         Ok(match condition {
             Condition::AllyAttackHitEnemy => self.ally_attack_hit_enemy(actor),
+            Condition::EnemyAttackHitFront => {
+                matches!(self.reaction, Some(Reaction::FrontAttacked))
+                    && self.units[actor].ally
+                    && self.finished_hit_list().is_some()
+            }
+            Condition::AttackHitSelf => self
+                .finished_hit_list()
+                .is_some_and(|targets| targets.contains(&actor)),
             Condition::DotElement { element } => {
                 self.event.damage().and_then(|d| d.dot_element) == Some(*element)
             }

@@ -51,6 +51,8 @@ pub(super) enum AttackBoundary {
     #[default]
     Action,
     Instance,
+    /// 旧式作用域尚未执行手动标记，退出时不自动收尾。
+    Legacy,
     Manual,
 }
 
@@ -59,6 +61,8 @@ pub(super) enum AttackBoundary {
 pub(super) struct AttackFrame<'a> {
     /// 前台攻击在命中时见到的敌方状态。击杀转移和收尾回调不能倒改本次命中。
     pub(super) hit_modifiers: Vec<&'a str>,
+    /// 同时监听分组和完整攻击时，保留先前分组命中过的状态。
+    pub(super) prior_hit_modifiers: Vec<&'a str>,
     pub(super) owner: Option<usize>,
     pub(super) depth: u32,
     pub(super) snapshot: Option<AttackSnapshot>,
@@ -105,6 +109,7 @@ impl AttackFrame<'_> {
         self.boundary = AttackBoundary::Action;
         self.targets.clear();
         self.hit_modifiers.clear();
+        self.prior_hit_modifiers.clear();
         if let Some(segment) = &mut self.segment_targets {
             segment.clear();
             self.front_character_notified = false;
@@ -871,6 +876,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if let Some(chance) = rule.chance {
                 chance.validate()?;
+            }
+        }
+        for (id, attack) in &s.mechanics.base_attack {
+            if !attack.is_finite() || *attack < 0.0 {
+                return Err(format!(
+                    "base_attack for {id:?} must be finite and nonnegative"
+                ));
+            }
+            if id.is_empty()
+                || !s
+                    .allies
+                    .iter()
+                    .chain(s.waves.iter().flatten())
+                    .any(|unit| unit.id == *id)
+            {
+                return Err(format!("base_attack for unknown unit {id:?}"));
             }
         }
         for (id, speed) in &s.mechanics.base_speed {

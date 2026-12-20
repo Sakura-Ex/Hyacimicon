@@ -70,8 +70,8 @@ fn correction_strength_independent_bonus_and_reduction_keep_their_own_factors() 
     e.stats.speed = 80.;
     e.actions = vec![action("aoe", vec![damage(40., Target::AllEnemies)])];
     let r = simulate(&s, 42).unwrap();
-    // 20 × 1.5 强度 × 1.2 补正 × 2 自身独立倍率 × 1.25 继承独立倍率。
-    close(state(&r, "enemy").hp, 910.);
+    // 20 × 1.5 强度 × 1.2 补正 × (2 自身独立倍率 + 0.25 继承增幅)。
+    close(state(&r, "enemy").hp, 919.);
     // 40 × 0.75 × (1 - 0.6 × 0.5)。
     close(state(&r, "sprite").hp, 79.);
     close(state(&r, "sprite").damage_reduction, 0.475);

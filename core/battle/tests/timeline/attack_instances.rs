@@ -2,7 +2,8 @@
 use crate::common::*;
 use battle_core::{engine::simulate, expression::Expression as E, model::*};
 use BattleEvent::{
-    AfterAttack, AfterBeingAttacked, AttackSegmentEnd, AttackStart, DamageResolved, Hit,
+    AfterAttack, AfterBeingAttacked, AttackCompleted, AttackSegmentEnd, AttackStart,
+    DamageResolved, Hit,
 };
 use EventValue::{AttackId, HitIndex, SegmentIndex, TargetCount};
 
@@ -119,6 +120,7 @@ fn two_attacks_in_one_action_reset_counters_and_recipients() {
             (AttackSegmentEnd, HitIndex, &[2, 4, 6, 8, 1]),
             (AttackSegmentEnd, SegmentIndex, &[1, 2, 3, 4, 1]),
             (AfterAttack, AttackId, &[1, 2]),
+            (AttackCompleted, AttackId, &[1, 2]),
             (AfterAttack, TargetCount, &[2, 1]),
         ],
     );
@@ -189,6 +191,7 @@ fn nested_listener_attack_restores_outer_hit_and_recipient_list() {
             (DamageResolved, TargetCount, &[1, 2, 1, 1]),
             (AttackSegmentEnd, AttackId, &[2, 1, 1]),
             (AfterAttack, AttackId, &[2, 1]),
+            (AttackCompleted, AttackId, &[2, 1]),
             (AfterAttack, SegmentIndex, &[1, 2]),
             (AfterAttack, TargetCount, &[2, 1]),
         ],
@@ -251,6 +254,9 @@ fn legacy_finishes_share_counters_but_only_notify_new_recipients() {
         &[
             (AttackStart, AttackId, &[1]),
             (AfterAttack, AttackId, &[1, 1, 1]),
+            (AttackCompleted, AttackId, &[1]),
+            (AttackCompleted, HitIndex, &[3]),
+            (AttackCompleted, TargetCount, &[2]),
             (AfterAttack, SegmentIndex, &[1, 1, 2]),
             (AfterAttack, HitIndex, &[2, 2, 3]),
             (AfterAttack, TargetCount, &[2, 2, 2]),

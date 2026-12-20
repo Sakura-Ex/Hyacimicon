@@ -225,6 +225,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub status_rules: std::collections::BTreeMap<String, StatusRule>,
+    /// 按实例 ID 指定攻击白值，缺省使用入场面板 Stats.attack。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub base_attack: std::collections::BTreeMap<String, f64>,
     /// 速度增幅的计算基数。入场速度仍使用 Stats.speed。
     #[cfg_attr(
         feature = "diagnostics",
@@ -521,6 +527,7 @@ impl Default for Mechanics {
             element_profiles: Default::default(),
             modifier_definitions: Default::default(),
             status_rules: Default::default(),
+            base_attack: Default::default(),
             base_speed: Default::default(),
             base_defense: Default::default(),
             dynamic_values: Default::default(),

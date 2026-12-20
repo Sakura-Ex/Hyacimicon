@@ -5,6 +5,7 @@ mod blade;
 mod clara;
 mod control;
 mod damage;
+mod first_six;
 mod formation;
 mod installation;
 mod jade;

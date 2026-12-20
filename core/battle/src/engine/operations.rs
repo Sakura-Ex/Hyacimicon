@@ -799,7 +799,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         match mode {
             CastMode::Controlled(_) if primary_target == Some(actor) => {}
             CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
-            _ => self.apply_effects(actor, &action.id, &action.effects)?,
+            _ => self.apply_attack_effects(actor, &action.id, &action.effects)?,
         }
         if self.attack.snapshot.is_some() && self.attack.boundary == state::AttackBoundary::Action {
             self.finish_attack(actor, &action.id)?;

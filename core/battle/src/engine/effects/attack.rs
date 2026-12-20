@@ -2,6 +2,41 @@
 use super::*;
 use state::{AttackBoundary, AttackFrame};
 
+pub(super) fn starts_attack(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Damage { .. }
+            | Effect::MaxHpTrueDamage { .. }
+            | Effect::ElationDamage { .. }
+            | Effect::DynamicDamage { .. }
+            | Effect::ElementalDamage { .. }
+            | Effect::DynamicElementalDamage { .. }
+            | Effect::Bounce { .. }
+            | Effect::DynamicBounce { .. }
+    )
+}
+
+// 独立攻击和附伤不追加当前帧的命中。可能包含直接命中的子树留到执行完再收尾。
+fn can_extend_attack(effect: &Effect) -> bool {
+    starts_attack(effect)
+        || matches!(
+            effect,
+            Effect::AttackFinish
+                | Effect::Chance { .. }
+                | Effect::Limited { .. }
+                | Effect::WithDynamicScope { .. }
+                | Effect::WithAttackTypeAlias { .. }
+                | Effect::ForEachAttackTarget { .. }
+                | Effect::WithTargets { .. }
+                | Effect::WithEnemyTargets { .. }
+                | Effect::RetargetAttackRandom { .. }
+                | Effect::Conditional { .. }
+                | Effect::Repeat { .. }
+                | Effect::RequestCounterOnAllyAttacked { .. }
+                | Effect::RequestFrontCounterOnAllyAttacked { .. }
+        )
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Scope<'a> {
     Explicit(&'a [Effect]),
@@ -75,11 +110,17 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let source = Some(self.attack_source(actor));
+        let front_hit = event == BattleEvent::AttackCompleted
+            && !self.units[actor].ally
+            && self.attack.targets.iter().any(|&i| {
+                let unit = &self.units[i];
+                unit.ally && unit.alive() && unit.on_row(BattleRow::Front)
+            });
         self.dispatch_event(
             event,
             source,
             Some(action),
-            None,
+            front_hit.then_some(Reaction::FrontAttacked),
             EventContext {
                 source,
                 target,
@@ -167,7 +208,29 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         self.attack.boundary = AttackBoundary::Manual;
-        self.finish_attack(actor, action)
+        self.finish_attack_group(actor, action)
+    }
+
+    /// 顶层手动标记后若只剩资源、状态等效果，在执行它们之前通知完整攻击。
+    /// 子效果内的标记需要等外层循环与选人结束，才能确定全部命中。
+    pub(in crate::engine) fn apply_attack_effects(
+        &mut self,
+        actor: usize,
+        action: &str,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        if !self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len()) {
+            return self.apply_effects(actor, action, effects);
+        }
+        let Some(last) = effects.iter().rposition(can_extend_attack) else {
+            return self.apply_effects(actor, action, effects);
+        };
+        let (body, tail) = effects.split_at(last + 1);
+        self.apply_effects(actor, action, body)?;
+        if self.attack.boundary == AttackBoundary::Manual {
+            self.complete_attack(actor, action)?;
+        }
+        self.apply_effects(actor, action, tail)
     }
 
     pub(in crate::engine) fn finish_attack(
@@ -175,19 +238,52 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
     ) -> Result<(), String> {
+        self.finish_attack_group(actor, action)?;
+        self.complete_attack(actor, action)
+    }
+
+    fn complete_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
+        if !self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len()) {
+            return Ok(());
+        }
+        self.attack
+            .hit_modifiers
+            .append(&mut self.attack.prior_hit_modifiers);
+        self.dispatch_attack_finish(BattleEvent::AttackCompleted, actor, action)
+    }
+
+    fn dispatch_attack_finish(
+        &mut self,
+        event: BattleEvent,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        // 嵌套攻击切换整帧。当前帧仅允许追加，故原始名单始终是这段前缀。
+        let count = self.attack.targets.len();
+        self.attack.finished_len = Some(count);
+        let result = self.attack_event(event, actor, action, self.bound_target);
+        self.attack.targets.truncate(count);
+        self.attack.finished_len = None;
+        result
+    }
+
+    fn finish_attack_group(&mut self, actor: usize, action: &str) -> Result<(), String> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
         self.character_attack_end(actor, action)?;
         if self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len()) {
-            // 嵌套攻击切换整帧。当前帧仅允许追加，故原始名单始终是这段前缀。
-            let count = self.attack.targets.len();
-            self.attack.finished_len = Some(count);
-            let result =
-                self.attack_event(BattleEvent::AfterAttack, actor, action, self.bound_target);
-            self.attack.targets.truncate(count);
-            self.attack.finished_len = None;
-            self.attack.hit_modifiers.clear();
-            result?;
+            self.dispatch_attack_finish(BattleEvent::AfterAttack, actor, action)?;
+            if self.attack.boundary == AttackBoundary::Manual
+                && self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len())
+            {
+                for id in self.attack.hit_modifiers.drain(..) {
+                    if !self.attack.prior_hit_modifiers.contains(&id) {
+                        self.attack.prior_hit_modifiers.push(id);
+                    }
+                }
+            } else if self.attack.boundary == AttackBoundary::Manual {
+                self.attack.hit_modifiers.clear();
+            }
         }
         if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
             if self.by_event[BattleEvent::AfterBeingAttacked as usize].active(self.hooks.len()) {
@@ -216,7 +312,7 @@ impl<F: DamageFormula> State<'_, F> {
             linked: matches!(mode, Scope::Linked(_)) || self.is_linked_actor(actor),
             boundary: match mode {
                 Scope::Explicit(_) | Scope::Linked(_) => AttackBoundary::Instance,
-                Scope::Legacy(_) | Scope::Listener(_) => AttackBoundary::Manual,
+                Scope::Legacy(_) | Scope::Listener(_) => AttackBoundary::Legacy,
             },
             segment_targets: self.attack.segment_targets.as_ref().map(|_| Vec::new()),
             ..Default::default()
@@ -227,7 +323,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .start_attack(actor, action)
                 .and_then(|()| self.apply_effects(actor, action, effects))
                 .and_then(|()| self.finish_attack(actor, action)),
-            Scope::Legacy(effects) => self.apply_effects(actor, action, effects),
+            Scope::Legacy(effects) => self.apply_attack_effects(actor, action, effects),
             // 当前效果已经过递归和步数检查。
             Scope::Listener(effect) => self.apply_effect_inner(actor, action, effect),
         };

@@ -145,7 +145,6 @@ impl Scenario {
             stars,
             collector.map(|_| index_in_roster),
             energy,
-            jade.stats.attack,
             eidolons,
             scores,
         )?;

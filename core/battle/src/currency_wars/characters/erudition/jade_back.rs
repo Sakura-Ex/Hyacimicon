@@ -337,7 +337,6 @@ pub(crate) fn back(
     stars: u8,
     collector: Option<usize>,
     energy: f64,
-    attack: f64,
     eid: u8,
     scores: &BTreeMap<String, JadeTargetScore>,
 ) -> Result<JadeBack, String> {
@@ -397,7 +396,7 @@ pub(crate) fn back(
             max_stacks: 99,
             ..status(vec![
                 bonus(Property::CritDamage, r.pawn_crit),
-                bonus(Property::Bonus(Attribute::Attack), attack * r.pawn_attack),
+                bonus(Property::AttackAddedRatio, r.pawn_attack),
             ])
         },
     );
@@ -529,8 +528,8 @@ pub(crate) fn back(
                 Some(owner),
                 vec![remove(&contract, Target::AllAllies)],
             ),
-            trigger(BattleEvent::AfterAttack, None, vec![front_attack]),
-            trigger(BattleEvent::AfterAttack, Some(owner), vec![self_attack]),
+            trigger(BattleEvent::AttackCompleted, None, vec![front_attack]),
+            trigger(BattleEvent::AttackCompleted, Some(owner), vec![self_attack]),
         ],
     })
 }

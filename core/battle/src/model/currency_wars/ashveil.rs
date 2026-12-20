@@ -22,7 +22,7 @@ impl Scenario {
         let owner = &unit.id;
         let enemies = self.waves.iter().map(Vec::len).max().unwrap_or(0);
         let enemies = u32::try_from(enemies).map_err(|_| "enemy count exceeds u32")?;
-        let kit = ashveil_back::back(input, unit.stats.attack, unit.max_energy, enemies)?;
+        let kit = ashveil_back::back(input, unit.max_energy, enemies)?;
         if m.ultimate_resources.contains_key(owner)
             || m.enemy_target_modifiers.contains_key(owner)
             || kit

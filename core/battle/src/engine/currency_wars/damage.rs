@@ -25,11 +25,11 @@ fn inherit(
             source.base_correction + f64::from(source.eidolons) * source.correction_per_eidolon,
         ),
         Stat::IndependentBonus => {
-            let multiplier = 1.0 + (source.independent_multiplier - 1.0) * ratio;
-            if multiplier < 0.0 {
+            let bonus = (source.independent_multiplier - 1.0) * ratio;
+            if source.independent_multiplier < 0.0 || bonus < -1.0 {
                 return Err("negative inherited currency_wars independent multiplier".into());
             }
-            panel.independent_multiplier *= multiplier;
+            panel.independent_multiplier += bonus;
             return Ok(());
         }
         Stat::DamageReduction => {
@@ -85,7 +85,7 @@ impl Factors {
                         if bonus < -1.0 {
                             return Err("negative currency_wars independent multiplier".into());
                         }
-                        panel.independent_multiplier *= 1.0 + bonus;
+                        panel.independent_multiplier += bonus;
                     }
                 }
             }
@@ -202,7 +202,7 @@ impl CurrencyWarsDamage<'_> {
         };
         let book = &units[actor].modifiers;
         let changed = entry.factors.revision != book.currency_wars_revision;
-        let mut panel = if let Some(link) = &mut entry.inherited {
+        let mut panel = if let Some(link) = &entry.inherited {
             let owner = &units[link.owner].modifiers;
             let live = !link.dynamic.is_empty();
             if !changed && (!live || link.revision == owner.currency_wars_revision) {
@@ -214,7 +214,6 @@ impl CurrencyWarsDamage<'_> {
                 for &(stat, ratio) in &link.dynamic {
                     inherit(&mut panel, &source, stat, ratio)?;
                 }
-                link.revision = owner.currency_wars_revision;
             }
             panel
         } else {
@@ -235,6 +234,9 @@ impl CurrencyWarsDamage<'_> {
             retention: entry.factors.retention,
             ..Factors::new(&panel)?
         };
+        if let Some(link) = &mut entry.inherited {
+            link.revision = units[link.owner].modifiers.currency_wars_revision;
+        }
         Ok(Some(&entry.factors))
     }
 }

@@ -165,6 +165,7 @@ pub enum InheritedCurrencyWarsStat {
     BreakBonus,
     LuckyHitRate,
     LuckyHitDamage,
+    /// 按比例继承主人独立倍率超出或低于 1 的部分，与自身独立增幅相加。
     IndependentBonus,
     DamageReduction,
     FrontStrengthBase,

@@ -673,6 +673,10 @@ pub enum Condition {
     EventSourceIsTeammate,
     /// 队友本次攻击命中过敌人，含在本次攻击中退场的目标。
     AllyAttackHitEnemy,
+    /// 敌方整次攻击命中了存活的前台目标，包含忆灵。
+    EnemyAttackHitFront,
+    /// 当前收尾事件的实际命中名单包含监听者。
+    AttackHitSelf,
     /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
     DotElement {
         element: crate::elements::Element,

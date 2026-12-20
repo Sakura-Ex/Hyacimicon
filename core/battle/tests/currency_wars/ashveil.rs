@@ -232,8 +232,8 @@ fn replacing_front_with_another_back_row_attacker_prevents_the_trigger() {
 }
 
 #[test]
-fn third_and_fifth_eidolons_apply_independent_multipliers() {
-    for (rank, factor) in [(2, 1.), (3, 1.08), (4, 1.08), (5, 1.08 * 1.08)] {
+fn third_and_fifth_eidolons_share_one_independent_bonus() {
+    for (rank, factor) in [(2, 1.), (3, 1.08), (4, 1.08), (5, 1.16)] {
         let s = party(1, 1, rank, 0.);
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "f0").hp, 100000. - 150. * 1.24 * factor);
@@ -443,7 +443,7 @@ fn sixth_eidolon_keeps_spent_layers_in_its_lifetime_total() {
     close(state(&after, "wolf").dynamic_values[ASHVEIL_GLUTTONY], 6.);
     close(
         state(&before, "f0").hp - state(&after, "f0").hp,
-        150. * 1.4 * 1.24 * 1.2 * 1.08 * 1.08 * (1. + 0.04 * 10.),
+        150. * 1.4 * 1.24 * 1.2 * 1.16 * (1. + 0.04 * 10.),
     );
 }
 

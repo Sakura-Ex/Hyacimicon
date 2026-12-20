@@ -3,7 +3,6 @@
 use crate::{
     elements::{DamageElement, Element},
     expression::Expression as Expr,
-    mechanics::attributes::Attribute,
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
@@ -11,7 +10,6 @@ use Target::{AbilityTarget, AllEnemies, ContextTarget, EventSource, SelfUnit};
 
 const MARK: &str = "clara.mark";
 const CHARGE: &str = "clara.charge";
-const RECEIVED: &str = "clara.received";
 const GUARD: &str = "clara.guard";
 const TALENT: &str = "clara.talent";
 const TECHNIQUE: &str = "clara.technique";
@@ -265,7 +263,7 @@ fn reactions(input: &CharacterBuild) -> Vec<Effect> {
     if input.eidolons >= 6 {
         // Rank06_ListenBeHit 先挂标，再判定是否反击。
         effects.push(Effect::Conditional {
-            condition: positive(RECEIVED),
+            condition: Condition::AttackHitSelf,
             then_effects: vec![],
             else_effects: vec![apply(MARK, EventSource)],
         });
@@ -287,13 +285,16 @@ fn reactions(input: &CharacterBuild) -> Vec<Effect> {
         },
         then_effects: vec![enhanced],
         else_effects: vec![Effect::Conditional {
-            condition: positive(RECEIVED),
+            condition: Condition::AttackHitSelf,
             then_effects: vec![normal],
             else_effects: ally,
         }],
     });
-    effects.push(set(RECEIVED, n(0.)));
-    effects
+    vec![Effect::Conditional {
+        condition: Condition::EnemyAttackHitFront,
+        then_effects: effects,
+        else_effects: vec![],
+    }]
 }
 
 pub(crate) fn install(
@@ -325,14 +326,10 @@ pub(crate) fn install_with(
     let m = &mut scene.mechanics;
     let owner = &input.owner;
     let values = m.dynamic_values.entry(owner.clone()).or_default();
-    if values.contains_key(CHARGE)
-        || values.contains_key(RECEIVED)
-        || m.ultimate_resources.contains_key(owner)
-    {
+    if values.contains_key(CHARGE) || m.ultimate_resources.contains_key(owner) {
         return Err(format!("conflicting Clara resources for {owner:?}"));
     }
     values.insert(CHARGE.into(), 0.);
-    values.insert(RECEIVED.into(), 0.);
     let mut register = |id: &str, definition: ModifierDefinition| {
         if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
             return Err(format!("conflicting Clara modifier {id:?}"));
@@ -383,13 +380,7 @@ pub(crate) fn install_with(
     if input.eidolons >= 2 {
         register(
             ATTACK,
-            status(
-                vec![change(
-                    Property::Bonus(Attribute::Attack),
-                    unit.stats.attack * 0.3,
-                )],
-                Some(2),
-            ),
+            status(vec![change(Property::AttackAddedRatio, 0.3)], Some(2)),
         )?;
         ultimate.push(apply(ATTACK, SelfUnit));
     }
@@ -409,18 +400,6 @@ pub(crate) fn install_with(
             }],
         });
     }
-    // 群攻时前台通知的首位受击者可能是队友。本人回调先于整次攻击的前台通知。
-    let mut received = vec![set(RECEIVED, n(1.))];
-    if input.eidolons >= 4 {
-        let mut reduction = status(vec![change(Property::DamageReduction, 0.3)], None);
-        reduction.lifetime = Some(Lifetime {
-            event: BattleEvent::TurnStart,
-            unit: TickUnit::Owner,
-            ticks: 1,
-        });
-        register(REDUCTION, reduction)?;
-        received.push(apply(REDUCTION, SelfUnit));
-    }
     let trigger = |event, subject, effects| Trigger {
         owner: owner.clone(),
         event,
@@ -431,28 +410,33 @@ pub(crate) fn install_with(
         expires_on: None,
         duration: 0,
     };
+    if input.eidolons >= 4 {
+        let mut reduction = status(vec![change(Property::DamageReduction, 0.3)], None);
+        reduction.lifetime = Some(Lifetime {
+            event: BattleEvent::TurnStart,
+            unit: TickUnit::Owner,
+            ticks: 1,
+        });
+        register(REDUCTION, reduction)?;
+        m.triggers.push(trigger(
+            BattleEvent::AfterBeingAttacked,
+            Some(owner.clone()),
+            vec![apply(REDUCTION, SelfUnit)],
+        ));
+    }
     m.triggers.extend([
         trigger(BattleEvent::BattleStart, None, opening),
         trigger(
             BattleEvent::Revive,
             Some(owner.clone()),
-            vec![apply(TALENT, SelfUnit), set(RECEIVED, n(0.))],
+            vec![apply(TALENT, SelfUnit)],
         ),
         trigger(
             BattleEvent::BeforeBeingAttacked,
             Some(owner.clone()),
             before,
         ),
-        trigger(
-            BattleEvent::AfterBeingAttacked,
-            Some(owner.clone()),
-            received,
-        ),
-        trigger(
-            BattleEvent::AfterFrontTargetAttacked,
-            None,
-            reactions(input),
-        ),
+        trigger(BattleEvent::AttackCompleted, None, reactions(input)),
         trigger(
             BattleEvent::Death,
             Some(owner.clone()),

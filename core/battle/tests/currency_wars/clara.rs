@@ -860,3 +860,20 @@ fn manual_basic_can_choose_a_non_default_enemy_even_with_skill_points() {
         losses(&r, [0., 0., if id == 1107 { 11. } else { 11. * 2. * 3.55 }]);
     }
 }
+
+#[test]
+fn late_hit_on_clara_counters_once_and_does_not_leak_to_the_next_enemy() {
+    for (first, tail) in [(0, true), (1, true), (1, false)] {
+        let mut s = scene(build(1107), Front);
+        let mut hits = vec![slot(first), Effect::AttackFinish, slot(0)];
+        if tail {
+            hits.push(Effect::AttackFinish);
+        }
+        attack(&mut s, hits);
+        s.waves[0][2].stats.speed = 190.;
+        s.waves[0][2].actions = vec![action("ally_only", vec![slot(1)])];
+        let r = simulate(&s, 42).unwrap();
+        losses(&r, [0., 16., 0.]);
+        assert_eq!(r.actions, 3);
+    }
+}

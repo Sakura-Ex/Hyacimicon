@@ -53,7 +53,7 @@ pub struct CurrencyWarsPanel {
     pub lucky_hit_rate: f64,
     /// 幸运一击的额外伤害比例，1 表示额外 100%。
     pub lucky_hit_damage: f64,
-    /// 独立倍率的乘积。
+    /// 开战独立倍率，等于 1 加上各来源的独立伤害增幅之和。
     pub independent_multiplier: f64,
     /// 每项对应一个独立减免来源。
     pub reductions: Vec<f64>,

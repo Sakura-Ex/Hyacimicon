@@ -288,6 +288,14 @@ impl<F: DamageFormula> State<'_, F> {
             }
             None => 0.0,
         };
+        let base_attack = || {
+            self.input
+                .mechanics
+                .base_attack
+                .get(unit.spec.id)
+                .copied()
+                .unwrap_or(unit.spec.stats.attack)
+        };
         let mut defense_ratio = 0.0;
         for instance in &unit.modifiers.instances {
             let stacks = f64::from(instance.state.stacks);
@@ -296,6 +304,7 @@ impl<F: DamageFormula> State<'_, F> {
                     && !matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
                 {
                     match property {
+                        Property::AttackAddedRatio => delta += base_attack() * value * stacks,
                         Property::AttackBonusIfEffectHit { threshold_percent } => {
                             let hit = self.attribute(
                                 actor,
@@ -304,7 +313,7 @@ impl<F: DamageFormula> State<'_, F> {
                                 Some(&path),
                             )?;
                             if hit >= f64::from(threshold_percent) / 100. {
-                                delta += unit.spec.stats.attack * value * stacks;
+                                delta += base_attack() * value * stacks;
                             }
                         }
                         Property::DefenseAddedRatio => defense_ratio += value * stacks,

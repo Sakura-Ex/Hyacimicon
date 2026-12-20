@@ -121,6 +121,9 @@ impl Scenario {
             || m.memosprites
                 .iter()
                 .any(|s| s.owner == owner || s.unit.id == id)
+            || m.traditional_summons.iter().any(|s| s.id == id)
+            || m.opening_battle_event.as_ref().is_some_and(|s| s.id == id)
+            || m.starskiff.as_ref().is_some_and(|s| s.id == id)
             || m.memosprite_inheritance.contains_key(&id)
             || m.element_profiles.contains_key(&id)
             || self
@@ -185,8 +188,12 @@ impl Scenario {
             });
         if let Some(panel) = panel {
             if m.currency_wars.is_empty() {
-                m.currency_wars
-                    .resize(self.allies.len(), CurrencyWarsPanel::default());
+                m.currency_wars = (0..self.allies.len())
+                    .map(|index| CurrencyWarsPanel {
+                        row: m.ally_row(index),
+                        ..Default::default()
+                    })
+                    .collect();
             }
             let p = m.currency_wars.get_mut(i).ok_or("missing Aglaea panel")?;
             p.front.base = panel.front.base;
