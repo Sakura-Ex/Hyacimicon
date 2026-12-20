@@ -8,6 +8,9 @@ use crate::{
     PositionError, RunState, SupplyOption, TakeSupplyError,
     environment::{EnvironmentAction, EnvironmentId, InvestmentChoiceError, InvestmentQuality},
 };
+use battle_core::model::{
+    BattlePosition, BattleRow, CharacterBuild, Mechanics, Scenario, TeamBuild,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttemptId {
@@ -36,23 +39,101 @@ pub struct BattleStart {
 }
 
 impl BattleStart {
+    /// allies 按 field 跳过空格后的顺序提供。沿用已有面板和战斗端试用技能等级。
+    pub fn install_lineup(&self, run: &RunState, scene: &mut Scenario) -> Result<(), String> {
+        self.install_lineup_with(run, scene, TeamBuild::default(), |_, _| {})
+    }
+
+    /// 传入签发本次尝试的会话局面，按运营实例补充已确认的培养配置。
+    /// 显式站位须与跳过空格后的场格顺序一致。整队参数由战斗端解释。
+    /// 阵容身份、星级和场格来自本次运营局面。失败时原场景保持不变。
+    pub fn install_lineup_with(
+        &self,
+        run: &RunState,
+        scene: &mut Scenario,
+        team: TeamBuild,
+        mut configure: impl FnMut(crate::UnitId, &mut CharacterBuild),
+    ) -> Result<(), String> {
+        if self.id != run.last_attempt {
+            return Err("stale battle attempt".into());
+        }
+        let mut fields = Vec::with_capacity(scene.allies.len());
+        let mut lineup = Vec::with_capacity(scene.allies.len());
+        for (field, &occupant) in run.field().iter().enumerate() {
+            let Some(id) = occupant else { continue };
+            let index = lineup.len();
+            let ally = scene
+                .allies
+                .get(index)
+                .ok_or("missing ally for occupied field")?;
+            let unit = run.unit(id);
+            let role = run
+                .catalog()
+                .s2_role(unit.character)
+                .ok_or_else(|| format!("missing S2 role for field {field}"))?;
+            let mut build = CharacterBuild::new(&ally.id, role);
+            build.stars = unit.stars;
+            if let Some(panel) = scene.mechanics.currency_wars.get(index) {
+                build.eidolons = panel.eidolons;
+            }
+            configure(id, &mut build);
+            if build.owner != ally.id || build.id != role || build.stars != unit.stars {
+                return Err(format!("cannot override field {field} identity or stars"));
+            }
+            fields.push(field);
+            lineup.push(build);
+        }
+        if lineup.is_empty() || lineup.len() != scene.allies.len() {
+            return Err("expected one ally per occupied field and a nonempty lineup".into());
+        }
+
+        // 战斗端整队安装失败时，仅需撤回本次补入的站位。
+        let positions = &mut scene.mechanics.ally_positions;
+        let inferred = positions.is_empty();
+        let expected = fields.iter().copied().map(Self::position);
+        if inferred {
+            positions.extend(expected);
+        } else if positions.iter().copied().ne(expected) {
+            return Err("ally positions must follow occupied field order".into());
+        }
+        if let Err(error) = scene.install_lineup(&lineup, team) {
+            if inferred {
+                scene.mechanics.ally_positions.clear();
+            }
+            return Err(error);
+        }
+        self.apply_effects(&mut scene.mechanics, &fields);
+        Ok(())
+    }
+
     /// 按 allies 顺序传入场格下标。重用场景时覆盖上次的倍率与开场效果。
-    pub fn apply_to(&self, mechanics: &mut battle_core::model::Mechanics, fields: &[usize]) {
-        use battle_core::model::{BattlePosition, BattleRow};
+    pub fn apply_to(&self, mechanics: &mut Mechanics, fields: &[usize]) {
         mechanics.ally_positions.clear();
-        for (index, &field) in fields.iter().enumerate() {
-            let (row, slot) = if field < crate::board::FRONT_SLOTS {
-                (BattleRow::Front, field)
-            } else {
-                (BattleRow::Back, field - crate::board::FRONT_SLOTS)
-            };
-            mechanics
-                .ally_positions
-                .push(BattlePosition::Line { row, slot });
-            if let Some(panel) = mechanics.currency_wars.get_mut(index) {
-                panel.row = row;
+        mechanics
+            .ally_positions
+            .extend(fields.iter().copied().map(Self::position));
+        for (panel, pos) in mechanics
+            .currency_wars
+            .iter_mut()
+            .zip(&mechanics.ally_positions)
+        {
+            if let BattlePosition::Line { row, .. } = pos {
+                panel.row = *row;
             }
         }
+        self.apply_effects(mechanics, fields);
+    }
+
+    fn position(field: usize) -> BattlePosition {
+        let (row, slot) = if field < crate::board::FRONT_SLOTS {
+            (BattleRow::Front, field)
+        } else {
+            (BattleRow::Back, field - crate::board::FRONT_SLOTS)
+        };
+        BattlePosition::Line { row, slot }
+    }
+
+    fn apply_effects(&self, mechanics: &mut Mechanics, fields: &[usize]) {
         self.front_damage
             .apply_to(mechanics, fields.iter().copied());
         mechanics.opening_enemy_hp_loss_percent = self.opening_enemy_loss;

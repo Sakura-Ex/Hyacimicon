@@ -90,6 +90,19 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 `finish_battle` 只接收当前尝试的战果、实际进度和最终掉落。迟到或重复的回执保留输入和局面。按 2026-12-12 玩家说明，矿内内容由掉落来源决定。待开列表展示编号和品质，开启才发放内容。[战斗规则](../../game-data/match.md#战斗与结算)
 
+## 按运营场格组装战斗
+
+[BattleStart::install_lineup_with](../../../core/run/src/route/session.rs) 接收签发本次尝试的局面、场景、全队配置和按运营实例提供养成数据的函数。场景按场格递增顺序提供有效面板，跳过空位和备战席，动作留空。显式站位须与棋盘一致。角色目录须已通过 `bind_s2_roles` 绑定赛季编号，局内目录下标仅用于查表。
+
+```rust
+start.install_lineup_with(game.run(), &mut scene, team, |unit, build| {
+    build.levels = levels[&unit];
+})?;
+let result = simulate(&scene, start.seed)?;
+```
+
+由运营层提供场格、角色编号、星级与开场修正。调用方提供已计入装备、羁绊等影响的面板和全队参数。只需默认试用配置且无需阿哈时刻时可用 `install_lineup`。同一会话重试后须使用新的开战回执。见[棋盘到战斗的回归](../../../core/run/tests/character_lineup.rs)。
+
 ## 对局内存状态
 
 源码位于 [core/run/src](../../../core/run/src)。`lib.rs` 组装对局状态并导出公共接口。模块入口使用模块名作为文件名，子模块放在同名目录中。例如，`traits.rs` 组织各项羁绊，`traits/garden.rs` 实现奇兽花园，`traits/garden/tests.rs` 存放对应测试。

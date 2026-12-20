@@ -1,0 +1,137 @@
+//! 从带空位的运营棋盘进入战斗，目录顺序、场格顺序和角色编号各不相同。
+use battle_core::{diagnostics::ScenarioFile, engine::simulate, model::*};
+use run_core::{
+    CharacterCatalog, CharacterSpec, Layout,
+    Position::{Bench, Field},
+    RunState,
+    route::session::MatchSession,
+};
+
+fn ready() -> MatchSession {
+    let mut catalog =
+        CharacterCatalog::new([1, 0, 0, 1, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 151112, 131402, 140202])
+        .unwrap();
+    let lineup = [
+        (4, 0, Field(2)),
+        (5, 0, Field(5)),
+        (5, 1, Field(0)),
+        (1, 0, Bench(0)),
+    ]
+    .map(|(cost, i, p)| (catalog.character_id(cost, i), p));
+    let layout = Layout {
+        field: 10,
+        bench: 9,
+        offers: 5,
+    };
+    let (mut run, mut route) = RunState::start_standard(layout, catalog.into(), 100, lineup, |_| 0);
+    for _ in 0..2 {
+        let coins = run.coins();
+        route
+            .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
+            .unwrap();
+    }
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    MatchSession::new(run, route).unwrap()
+}
+
+fn scene() -> Scenario {
+    let mut s = ScenarioFile::from_slice(include_bytes!("../../battle/examples/duel.json"))
+        .unwrap()
+        .battle;
+    let mut template = s.allies[0].clone();
+    template.actions.clear();
+    template.initial_energy = 0.;
+    s.allies = ["left", "right", "back"]
+        .map(|name| Unit {
+            id: name.into(),
+            ..template.clone()
+        })
+        .to_vec();
+    s.waves[0][0].stats.max_hp = 1e9;
+    s.waves[0][0].initial_hp = 1e9;
+    s.waves[0][0].stats.speed = 1.;
+    s.max_actions = 10;
+    s
+}
+fn team() -> TeamBuild {
+    TeamBuild {
+        moment: Some(AhaMoment {
+            speed: 100.,
+            base_damage: 100.,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+#[test]
+fn field_order_s2_binding_and_bench_are_respected() {
+    let mut game = ready();
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, build| build.eidolons = 1)
+        .unwrap();
+    assert_eq!(
+        s.mechanics.ally_positions,
+        [
+            BattlePosition::Line {
+                row: BattleRow::Front,
+                slot: 0
+            },
+            BattlePosition::Line {
+                row: BattleRow::Front,
+                slot: 2
+            },
+            BattlePosition::Line {
+                row: BattleRow::Back,
+                slot: 1
+            },
+        ]
+    );
+    assert_eq!(s.mechanics.memosprites[0].owner, "left");
+    assert_eq!(s.mechanics.aha.as_ref().unwrap().owner, "right");
+    assert!(s.mechanics.automatic_allies.contains("back"));
+    assert!(s.mechanics.currency_wars.iter().all(|p| p.eidolons == 1));
+    let r = simulate(&s, start.seed).unwrap();
+    assert_eq!(r.actions, 10);
+}
+
+#[test]
+fn failed_or_stale_attempt_leaves_the_scene_untouched() {
+    let mut game = ready();
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    s.mechanics.ally_positions = vec![BattlePosition::Beyond; 3];
+    let misaligned = serde_json::to_value(&s).unwrap();
+    assert!(
+        start
+            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .is_err()
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), misaligned);
+    s.mechanics.ally_positions.clear();
+    let before = serde_json::to_value(&s).unwrap();
+    assert!(
+        start
+            .install_lineup_with(game.run(), &mut s, team(), |_, b| b.stars = 3)
+            .is_err()
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), before);
+    assert!(
+        start
+            .install_lineup_with(game.run(), &mut s, team(), |_, b| b.levels.basic = 0)
+            .is_err()
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), before);
+    let next = game.restart_battle().unwrap();
+    assert!(
+        start
+            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .is_err()
+    );
+    assert_eq!(serde_json::to_value(&s).unwrap(), before);
+    next.install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+}
