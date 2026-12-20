@@ -51,7 +51,7 @@ impl BattleStart {
         &self,
         run: &RunState,
         scene: &mut Scenario,
-        team: TeamBuild,
+        mut team: TeamBuild,
         mut configure: impl FnMut(crate::UnitId, &mut CharacterBuild),
     ) -> Result<(), String> {
         if self.id != run.last_attempt {
@@ -87,6 +87,7 @@ impl BattleStart {
             return Err("expected one ally per occupied field and a nonempty lineup".into());
         }
 
+        run.merge_svarog(&mut team.svarog)?;
         // 战斗端整队安装失败时，仅需撤回本次补入的站位。
         let positions = &mut scene.mechanics.ally_positions;
         let inferred = positions.is_empty();

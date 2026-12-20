@@ -185,3 +185,107 @@ fn failed_or_stale_attempt_leaves_the_scene_untouched() {
     next.install_lineup_with(game.run(), &mut s, team(), |_, _| {})
         .unwrap();
 }
+
+#[test]
+fn clara_uses_the_same_role_id_in_either_row() {
+    for (front, back, index) in [(110702, 150402, 0), (140202, 110702, 2)] {
+        let mut game = ready_with_roles(front, back);
+        let start = game.start_battle(|| 42).unwrap();
+        let mut s = scene();
+        start
+            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .unwrap();
+        let c = &s.allies[index];
+        assert_eq!(c.initial_energy, 55.);
+        assert_eq!(c.max_energy, 110.);
+        assert_eq!(s.mechanics.automatic_allies.contains(&c.id), index == 2);
+        assert_eq!(
+            s.mechanics.currency_wars[index].row,
+            if index == 0 {
+                BattleRow::Front
+            } else {
+                BattleRow::Back
+            }
+        );
+        assert_eq!(
+            c.actions.iter().any(|a| a.kind == ActionKind::Basic),
+            index == 0
+        );
+        let r = simulate(&s, start.seed).unwrap();
+        assert_eq!(r.actions, 10);
+    }
+}
+
+#[test]
+fn svarog_upgrades_survive_bench_reentry_and_retries_without_duplicate_rewards() {
+    let mut game = ready_with_roles(110702, 150402);
+    let before = game.run().svarog_progress().clone();
+    assert!(before.active);
+    assert_eq!((before.entered_nodes, before.pending), (2, 3));
+    let coins = game.run().coins();
+    let run = game.preparation().unwrap();
+    assert!(run.choose_svarog_enhancement(1002).is_err());
+    assert_eq!(run.svarog_progress(), &before);
+    run.choose_svarog_enhancement(1001).unwrap();
+    assert!(run.choose_svarog_enhancement(1001).is_err());
+    run.choose_svarog_enhancement(1002).unwrap();
+    run.choose_svarog_enhancement(4001).unwrap();
+    assert!(run.choose_svarog_enhancement(4001).is_err());
+    assert_eq!(run.coins(), coins - 1);
+    let selected = run.svarog_progress().clone();
+    let first = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    let mut chosen = team();
+    chosen.svarog.enhancements = vec![1001, 4001];
+    first
+        .install_lineup_with(game.run(), &mut s, chosen, |_, _| {})
+        .unwrap();
+    let panel = &s.mechanics.currency_wars[0];
+    assert!((panel.damage_bonus - 0.18).abs() < 1e-9);
+    assert!((panel.front.bonus - 0.1).abs() < 1e-9);
+    game.restart_battle().unwrap();
+    game.leave_battle().unwrap();
+    game.reposition(Field(0), Bench(1)).unwrap();
+    assert!(!game.run().svarog_progress().active);
+    game.reposition(Bench(1), Field(0)).unwrap();
+    game.reenter_battle(|| 91).unwrap();
+    assert_eq!(game.run().svarog_progress(), &selected);
+}
+#[test]
+fn ultra_module_consumes_one_selection_and_grants_five() {
+    let mut game = ready_with_roles(140202, 110702);
+    let run = game.preparation().unwrap();
+    let n = run.svarog_progress().pending;
+    run.choose_svarog_enhancement(5001).unwrap();
+    assert_eq!(run.svarog_progress().pending, n + 4);
+    assert!(run.choose_svarog_enhancement(5001).is_err());
+    assert_eq!(run.svarog_progress().pending, n + 4);
+}
+
+#[test]
+fn svarog_moves_from_each_new_node_to_every_other_node() {
+    let mut game = ready_with_roles(110702, 150402);
+    for (nodes, pending) in [(3, 4), (4, 4), (5, 5)] {
+        let start = game.start_battle(|| 42).unwrap();
+        game.finish_battle(
+            start.id,
+            run_core::NodeResult::Win,
+            100.,
+            &mut vec![],
+            |_| 0,
+        )
+        .unwrap();
+        if nodes == 4 {
+            assert_eq!(game.route().current().id, "1-5");
+            assert_eq!(game.run().svarog_progress().entered_nodes, 3);
+            let option = run_core::SupplyOption {
+                character: game.run().catalog().character_id(1, 0),
+                equipment: &[10],
+            };
+            game.take_supply(&[option], 0, |_| 0).unwrap();
+            assert_eq!(game.route().current().id, "1-6");
+        }
+        let progress = game.run().svarog_progress();
+        assert_eq!((progress.entered_nodes, progress.pending), (nodes, pending));
+    }
+}

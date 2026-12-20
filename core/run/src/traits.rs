@@ -8,6 +8,8 @@ pub(crate) use garden::GardenDefinition;
 pub use garden::{Chimera, ChimeraId, ChimeraKind, Garden, Recruitment};
 mod wish;
 pub use wish::WishProgress;
+mod svarog;
+pub use svarog::SvarogProgress;
 mod imbibitor;
 mod targets;
 use std::collections::HashMap;
@@ -61,6 +63,7 @@ pub(crate) struct Traits {
     trailblaze: Option<Box<TrailblazeShop>>,
     garden: Option<Box<Garden>>,
     wish: Option<Box<wish::Wish>>,
+    svarog: SvarogProgress,
     imbibitor: Option<imbibitor::Choice>,
     targets: Vec<targets::Selection>,
     changes: Vec<TraitThresholdChange>,
@@ -80,6 +83,7 @@ impl Traits {
             trailblaze: None,
             garden: catalog.garden.as_ref().map(Garden::new),
             wish: None,
+            svarog: SvarogProgress::default(),
             imbibitor: None,
             targets: Vec::new(),
             changes: Vec::new(),
@@ -221,6 +225,7 @@ impl RunState {
         incoming: Option<UnitId>,
     ) {
         self.update_field_traits(outgoing, incoming);
+        self.sync_svarog();
         self.sync_trait_effects();
     }
 

@@ -45,8 +45,8 @@ pub use shop::{
 };
 pub use traits::{
     Chimera, ChimeraId, ChimeraKind, Garden, MoonLordProgress, MoonLordRules, Recruitment,
-    TargetRule, TrailblazeOffer, TrailblazeProduct, TrailblazeShop, TraitDefinition, TraitId,
-    TraitKind, TraitStatus, TraitThresholdChange, WishProgress,
+    SvarogProgress, TargetRule, TrailblazeOffer, TrailblazeProduct, TrailblazeShop,
+    TraitDefinition, TraitId, TraitKind, TraitStatus, TraitThresholdChange, WishProgress,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

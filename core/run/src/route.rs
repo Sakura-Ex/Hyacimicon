@@ -763,6 +763,7 @@ impl RouteProgress {
     fn enter(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
         self.stage = RouteStage::NodeEntered;
         self.entered_nodes += 1;
+        run.enter_svarog_node();
         self.apply_entry(run, below);
         RouteChange::Entered(self.current())
     }
