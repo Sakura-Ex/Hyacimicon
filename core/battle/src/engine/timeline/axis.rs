@@ -102,7 +102,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
     /// 倒计时参加同一轮选取，同刻仅调整它和其他条的先后关系。
     pub(in crate::engine) fn advance_to_next_axis(&mut self) -> Result<Next, String> {
-        if self.shackle_coffin.active() {
+        if self.enemy_timeline_suspension.active() {
             return self.advance_locked();
         }
         let unit_first = self.input.mechanics.unit_before_cycle;
@@ -142,7 +142,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
     /// 锁定结束是独立的调度边界，解除后先处理等待中的主动请求。
     fn advance_locked(&mut self) -> Result<Next, String> {
-        let mut delta = self.shackle_coffin.remaining_av;
+        let mut delta = self.enemy_timeline_suspension.remaining_av;
         let mut next = Next::Boundary;
         for (i, axis) in self.active_axes() {
             if axis.is_enemy(&self.units) {
@@ -157,7 +157,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let expire = self.character_wait(delta);
         delta = expire.unwrap_or(delta);
         self.timeline.advance(delta)?;
-        self.shackle_coffin.remaining_av -= delta;
+        self.enemy_timeline_suspension.remaining_av -= delta;
         for &i in &self.field.axes()[1..] {
             let axis = &mut self.axes[i];
             if axis.active(&self.units) && !axis.is_enemy(&self.units) {
@@ -168,10 +168,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
             }
         }
-        if !self.shackle_coffin.active() {
+        if !self.enemy_timeline_suspension.active() {
             trace!(
                 self,
-                "shackle_coffin_end",
+                "enemy_timeline_suspension_end",
                 TraceAxis(COUNTDOWN),
                 None,
                 None,

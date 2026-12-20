@@ -49,7 +49,7 @@ flowchart TD
 决策发生时，调用方可读取以下字段：
 
 - **时钟与轮次**：当前已流逝 AV (`now`)、当前 Cycle 索引、本轮剩余 AV 及对局总剩余 AV 预算。
-- **枷锁灵柩**：观测与最终结果的 `shackle_coffin.remaining_av` 表示剩余锁定时间，`activations` 表示本场已生效次数。倒计时的 `cycle_remaining_av` 和 `remaining_av` 单独报告原始额度。敌方 `waiting_av` 已含锁定等待时间。例如本轮剩余 60 AV，锁定 25 AV 后自然推进 10 AV，本轮仍余 60 AV，缓冲还剩 15 AV。
+- **枷锁灵柩**：观测与最终结果的 `enemy_timeline_suspension.remaining_av` 表示剩余锁定时间，雪衣的 `dynamic_values["xueyi.shackle_coffin_uses"]` 记录本场已生效次数。倒计时的 `cycle_remaining_av` 和 `remaining_av` 单独报告原始额度。敌方 `waiting_av` 已含锁定等待时间。例如本轮剩余 60 AV，锁定 25 AV 后自然推进 10 AV，本轮仍余 60 AV，缓冲还剩 15 AV。
 - **战技点**：我方与敌方当前持有的共享战技点（Skill Points）。
 - **行动轴排序**：所有存活单位按行动顺序排列的 [`AxisPosition`](../../../core/battle/src/decision.rs) 列表（包含单位 ID、剩余行动距离、实时速度与等待 AV）。
 - **单位快照**：已入场单位的状态，包含阵亡记录，以及生命、护盾、能量、韧性、动态变量、Modifier 和自然/附加弱点。

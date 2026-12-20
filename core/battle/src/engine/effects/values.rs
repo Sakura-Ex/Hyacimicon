@@ -58,6 +58,7 @@ impl<F: DamageFormula> State<'_, F> {
         condition: &Condition,
     ) -> Result<bool, String> {
         Ok(match condition {
+            Condition::EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
             Condition::AllyAttackHitEnemy => self.ally_attack_hit_enemy(actor),
             Condition::EnemyAttackHitFront => {
                 matches!(self.reaction, Some(Reaction::FrontAttacked))

@@ -125,8 +125,12 @@ fn ultimate_ignores_weakness_and_only_s2_applies_coffin() {
         close(lost(&r, "f0"), 0.);
         close(state(&r, "x").energy, 5.);
         close(karma(&r), 4.);
-        close(r.shackle_coffin.remaining_av, av);
-        assert_eq!(r.shackle_coffin.activations, u8::from(id == 121402));
+        close(r.enemy_timeline_suspension.remaining_av, av);
+        let uses = state(&r, "x")
+            .dynamic_values
+            .get("xueyi.shackle_coffin_uses")
+            .copied();
+        assert_eq!(uses, (id == 121402).then_some(1.));
     }
 }
 fn teammate(s: &mut Scenario, reduce: bool) {
@@ -505,5 +509,184 @@ fn s2_ultimate_star_ratios_stack_with_the_correct_loss_bonus() {
             lost(&r, "f0"),
             10. * ratio * (1. + bonus) * power * 2.25 * 0.9,
         );
+    }
+}
+
+fn repeated_ultimates(stars: u8) -> Scenario {
+    let mut b = build(121402);
+    b.stars = stars;
+    b.initial_energy = Some(120.);
+    b.break_damage = None;
+    let mut s = scene(b, 1, false, TeamBuild::default());
+    s.max_actions = 500;
+    s.max_av = 60.;
+    s.allies[0].stats.speed = 1000.;
+    s.waves[0][0].stats.max_hp = 1e9;
+    s.waves[0][0].initial_hp = 1e9;
+    // 每个自然回合回满能量，让同一次锁定覆盖多次终结技。
+    s.mechanics.triggers.push(Trigger {
+        owner: "x".into(),
+        event: BattleEvent::TurnStart,
+        subject: Some("x".into()),
+        action: None,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Energy {
+            amount: 120.,
+            target: Target::SelfUnit,
+        }],
+    });
+    s
+}
+
+#[test]
+fn shackle_coffin_does_not_refresh_or_spend_a_use_while_active() {
+    for (stars, uses, elapsed) in [(1, 2, 110.), (2, 3, 135.), (3, 1, 1059.)] {
+        let mut s = repeated_ultimates(stars);
+        // 跨轮次时整场次数不重置。
+        s.mechanics.cycles = vec![20., 40.];
+        let r = simulate(&s, 42).unwrap();
+        close(
+            state(&r, "x").dynamic_values["xueyi.shackle_coffin_uses"],
+            f64::from(uses),
+        );
+        close(r.elapsed_av, elapsed);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn legacy_nested_shackle_coffin_replays_without_preinitialized_character_state() {
+    use battle_core::diagnostics::{
+        replay::{replay, ReplayScript},
+        ScenarioFile,
+    };
+    use serde_json::json;
+    let script: ReplayScript = serde_json::from_value(
+        json!({"schema_version":1,"steps":[{"point":"insert","choice":{"kind":"skip"}},{"point":"insert","choice":{"kind":"skip"}}]}),
+    )
+    .unwrap();
+    for (stars, elapsed) in [(1, 85.), (2, 85.), (3, 1059.)] {
+        let mut s = scenario(vec![unit("hero", 1.)], vec![vec![unit("enemy", 1.)]]);
+        s.max_av = 60.;
+        s.mechanics.triggers.push(Trigger {
+            event: BattleEvent::BattleStart,
+            owner: "hero".into(),
+            subject: None,
+            action: None,
+            uses: 1,
+            expires_on: None,
+            duration: 0,
+            effects: vec![Effect::Repeat {
+                count: battle_core::expression::Expression::Constant { value: 2. },
+                effects: vec![],
+            }],
+        });
+        let mut json = serde_json::to_value(s).unwrap();
+        json["mechanics"]["triggers"][0]["effects"][0]["effects"] =
+            json!([{"type":"shackle_coffin","stars":stars}]);
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(&json).unwrap()).unwrap();
+        let replayed = replay(&file, 42, &script).unwrap();
+        let r = replayed.battle_result();
+        close(r.elapsed_av, elapsed);
+        close(
+            state(r, "hero").dynamic_values["xueyi.shackle_coffin_uses"],
+            1.,
+        );
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn legacy_shackle_coffin_action_keeps_its_per_battle_limit() {
+    use battle_core::diagnostics::ScenarioFile;
+    for (stars, uses, elapsed) in [(1, 2., 110.), (2, 3., 135.), (3, 1., 1059.)] {
+        let mut s = scenario(vec![unit("hero", 1000.)], vec![vec![unit("enemy", 1.)]]);
+        s.max_av = 60.;
+        s.allies[0].actions = vec![action("repeat", vec![])];
+        let mut json = serde_json::to_value(s).unwrap();
+        json["allies"][0]["actions"][0]["effects"] =
+            serde_json::json!([{"type":"shackle_coffin","stars":stars}]);
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(&json).unwrap()).unwrap();
+        let r = simulate(&file.battle, 42).unwrap();
+        close(
+            state(&r, "hero").dynamic_values["xueyi.shackle_coffin_uses"],
+            uses,
+        );
+        close(r.elapsed_av, elapsed);
+    }
+}
+
+#[test]
+fn another_suspension_cannot_spend_xueyis_uses() {
+    let mut s = repeated_ultimates(1);
+    s.mechanics.triggers.push(Trigger {
+        event: BattleEvent::BattleStart,
+        owner: "friend".into(),
+        subject: None,
+        action: None,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::SuspendEnemyTimeline { duration_av: 15. }],
+    });
+    let mut first = s.clone();
+    first.max_actions = 1;
+    let r = simulate(&first, 42).unwrap();
+    close(r.enemy_timeline_suspension.remaining_av, 15.);
+    close(
+        state(&r, "x")
+            .dynamic_values
+            .get("xueyi.shackle_coffin_uses")
+            .copied()
+            .unwrap_or_default(),
+        0.,
+    );
+    let r = simulate(&s, 42).unwrap();
+    close(r.elapsed_av, 125.);
+    close(
+        state(&r, "x").dynamic_values["xueyi.shackle_coffin_uses"],
+        2.,
+    );
+    assert!(!state(&r, "friend")
+        .dynamic_values
+        .contains_key("xueyi.shackle_coffin_uses"));
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn new_scene_contains_generic_suspension_and_no_legacy_effect() {
+    let s = repeated_ultimates(2);
+    let encoded = serde_json::to_string(&s).unwrap();
+    assert!(encoded.contains(r#""type":"suspend_enemy_timeline""#));
+    assert!(!encoded.contains(r#""type":"shackle_coffin""#));
+    let decoded: Scenario = serde_json::from_str(&encoded).unwrap();
+    let r = simulate(&decoded, 42).unwrap();
+    close(r.elapsed_av, 135.);
+    close(
+        state(&r, "x").dynamic_values["xueyi.shackle_coffin_uses"],
+        3.,
+    );
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn malformed_legacy_suspension_is_not_silently_accepted() {
+    use battle_core::diagnostics::ScenarioFile;
+    use serde_json::json;
+    let mut s = scenario(vec![unit("hero", 100.)], vec![vec![unit("enemy", 1.)]]);
+    s.allies[0].actions = vec![action("repeat", vec![])];
+    let mut value = serde_json::to_value(s).unwrap();
+    for bad in [
+        json!({"type":"shackle_coffin"}),
+        json!({"type":"shackle_coffin","stars":4}),
+        json!({"type":"shackle_coffin","stars":1,"typo":1}),
+    ] {
+        value["allies"][0]["actions"][0]["effects"] = json!([bad]);
+        let input = serde_json::to_vec(&value).unwrap();
+        assert!(ScenarioFile::from_slice(&input)
+            .and_then(|file| simulate(&file.battle, 42))
+            .is_err());
     }
 }

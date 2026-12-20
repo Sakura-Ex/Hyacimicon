@@ -52,9 +52,9 @@ scene.install_lineup(&builds, team)?;
 
 - [基础角色](../../../core/battle/src/characters/destruction/xueyi.rs)注册 1214，普攻两段、战技扩散，秘技开场全攻。终结技无视弱点，按命中前的韧性与击破效率预估削韧增伤。行迹覆盖击破特攻转增伤、半韧性判定与溢出返还。星魂覆盖追击增伤、跨属性削韧和回血、技能等级、终结技击破特攻与恶报上限。自动优先可支付战技，基础形态偏好未击破的量子弱点目标，终结技偏好未击破目标，手动可覆盖。玩法独立 AI 表为空，选敌沿用通用策略。
 - [恶报](../../../core/battle/src/characters/destruction/xueyi/karma.rs)按独立攻击累计实际削韧，需由调用方提供 BreakDamage、目标韧性和弱点。自身正削韧保底一层，每 10 点计一层，尾数向下取整。队友一次攻击在基础形态削韧时获得一层，在玩法中先得一层、实际削韧再得一层。八层追击，六魂降至六层，第三行迹保留至多六层溢出。秘技与天赋追击按动作 ID 分开，追击自身不充能。
-- [玩法前台](../../../core/battle/src/currency_wars/characters/destruction/xueyi.rs)按星级替换终结技和天赋，终结技接入[枷锁灵柩](../../../core/battle/tests/effects/shackle_coffin.rs)。普通追击弹射三次，玩法追击弹射六次后全攻。判官天平比较运营传入的击破 200502 与仙舟舰队 100102 人数，击破人数更多时提高追击削韧，否则提高伤害倍率。零魂生效，当前 AvatarExRankConfig 无雪衣条目。
+- [玩法前台](../../../core/battle/src/currency_wars/characters/destruction/xueyi.rs)按星级替换终结技和天赋，终结技的枷锁灵柩由雪衣按星级决定时长和次数，成功后在角色动态变量中计次，时间推进和行动权限见[通用暂停回归](../../../core/battle/tests/effects/enemy_timeline_suspension.rs)。普通追击弹射三次，玩法追击弹射六次后全攻。判官天平比较运营传入的击破 200502 与仙舟舰队 100102 人数，击破人数更多时提高追击削韧，否则提高伤害倍率。零魂生效，当前 AvatarExRankConfig 无雪衣条目。
 - 依据 4.7 TurnBasedGameData 版本 dfdfe3337 的 Avatar_Xueyi_00、Avatar_GridFight_S2_Xueyi_00 的 Ability 与 AI、AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleBasicInfo、GridFightRoleStar 和 GridFightFrontSkill 12140203、04、99 各星级。[17173 角色解析](https://news.17173.com/content/05132024/114201781.shtml)与 [Prydwen](https://www.prydwen.gg/star-rail/characters/xueyi)均支持普通追击合计回能 6。玩法按 SPBase 与 SPHitRatio 每段回能 2，全攻按一段计，完整追击共 14，提前击杀时按实际出手结算。基础攻略与当前 Passive_AddCount 对不足 10 点的削韧描述不同，优先采用 4.7 配置。
-- 24 项专项和 1 项运营交接回归通过。启用战斗诊断的工作区 1274 项通过，战斗默认配置 631 项通过。后续对照见[遗留问题](cleanup.md)。
+- 枷锁灵柩迁移后，30 项角色专项、6 项通用暂停测试和 1 项运营交接回归通过。60 AV 场景连续施放终结技，一至三星分别在 110、135、1059 AV 结束，与迁移前一致。启用战斗诊断的工作区 1280 项通过，战斗默认配置 633 项通过。后续对照见[遗留问题](cleanup.md)。
 
 ### 008 丹恒·腾荒
 

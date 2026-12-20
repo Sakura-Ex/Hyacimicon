@@ -598,9 +598,11 @@ try {
 
 #### 雪衣的枷锁灵柩
 
-组装雪衣终结技时，在效果列表里加入 `Effect::ShackleCoffin { stars: 1 }`。诊断输入对应 `{"type":"shackle_coffin","stars":1}`。星级取 1、2、3，对应持续时间和每场次数分别为 25 AV × 2、25 AV × 3、999 AV × 1。效果存续期间再次触发时保留剩余时间和生效次数。
+[前台雪衣](../../../core/battle/src/currency_wars/characters/destruction/xueyi.rs)在终结技中请求暂停敌方行动轴。一星每场 2 次，每次 25 AV。二星每场 3 次，每次 25 AV。三星每场 1 次，持续 999 AV。计次保存在雪衣自己的动态变量 `xueyi.shackle_coffin_uses`。已有暂停时再次施放不刷新时间，也不消耗次数。基础形态 1214 不附加此效果。
 
-数据依据为数据仓库 `735534e` 的 `data/encyclopedia/character_details.json`，角色 121402，前台终结技 1214020301 至 1214020303。图鉴确认持续时间、次数、禁止重复生效及敌方无法主动攻击。具体客户端版本待标注。
+通用效果 `Effect::SuspendEnemyTimeline { duration_av: 25.0 }` 接收正且有限的行动值。诊断 JSON 写成 `{"type":"suspend_enemy_timeline","duration_av":25.0}`。旧场景中的 `{"type":"shackle_coffin","stars":1}` 仍可通过 `ScenarioFile::from_slice` 读取。新观测与结果使用 `enemy_timeline_suspension.remaining_av` 表示剩余时间，使用次数见施放者的 `dynamic_values`。没有成功触发过时，次数键缺省为零。直接反序列化 Effect 不经过旧格式转换。新诊断事件名为 `enemy_timeline_suspension_start` 和 `enemy_timeline_suspension_end`。
+
+持续时间与次数来自 4.7 S2 TurnBasedGameData 版本 dfdfe3337 的 GridFightFrontSkill 1214020301 至 1214020303，详见[雪衣回归](../../../core/battle/tests/currency_wars/xueyi.rs)和[调度回归](../../../core/battle/tests/effects/enemy_timeline_suspension.rs)。
 
 按项目负责人确认的行动限制，锁定期间我方、传统召唤物和星槎照常行动，敌方自然行动条暂停。实际时间继续推进，倒计时先消耗缓冲。敌方的追击和反击轮到执行时若仍被锁定，立即丢弃。受击获得能量等即时效果仍会触发。
 

@@ -548,23 +548,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.dispel(actor, action, recipient, target, kind, order)?;
                 }
             }
-            Effect::ShackleCoffin { stars } => {
-                let (duration, limit) = match stars {
-                    1 => (25.0, 2),
-                    2 => (25.0, 3),
-                    3 => (999.0, 1),
-                    _ => return Err("shackle coffin requires 1 to 3 stars".into()),
-                };
-                if !self.shackle_coffin.active() && self.shackle_coffin.activations < limit {
-                    self.shackle_coffin.activations += 1;
-                    self.shackle_coffin.remaining_av = duration;
+            Effect::SuspendEnemyTimeline { duration_av } => {
+                if !duration_av.is_finite() || duration_av <= 0.0 {
+                    return Err("enemy timeline suspension requires finite positive AV".into());
+                }
+                if !self.enemy_timeline_suspension.active() {
+                    self.enemy_timeline_suspension.remaining_av = duration_av;
                     trace!(
                         self,
-                        "shackle_coffin_start",
+                        "enemy_timeline_suspension_start",
                         actor,
                         None,
                         Some(action),
-                        Some(duration),
+                        Some(duration_av),
                         None
                     );
                 }

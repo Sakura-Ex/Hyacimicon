@@ -43,7 +43,7 @@ impl<F: DamageFormula> State<'_, F> {
             queue,
             cycle: self.timeline.cycle + 1,
             cycle_remaining_av: self.cycle_av(),
-            shackle_coffin: self.shackle_coffin,
+            enemy_timeline_suspension: self.enemy_timeline_suspension,
             remaining_av: summary.remaining_av,
             outcome: summary.outcome,
             termination: summary.termination,

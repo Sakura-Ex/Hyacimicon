@@ -1,21 +1,19 @@
 //! 单局、单位与回放记录的输出格式。
 
-/// 雪衣的枷锁灵柩按整场战斗计次，跨轮次保留。
+/// 敌方自然行动条和倒计时的暂停状态。
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
-pub struct ShackleCoffinState {
+pub struct EnemyTimelineSuspension {
     /// 剩余锁定时间，单独列出，计量单位为 AV。
     pub remaining_av: f64,
-    /// 包括当前这一次在内，实际生效的次数。
-    pub activations: u8,
 }
-impl ShackleCoffinState {
+impl EnemyTimelineSuspension {
     pub(crate) fn active(&self) -> bool {
         self.remaining_av > 0.0
     }
     #[cfg(feature = "diagnostics")]
     pub(crate) fn unused(&self) -> bool {
-        self.activations == 0
+        !self.active()
     }
 }
 
@@ -159,12 +157,12 @@ pub struct BattleResult {
     pub cycle: usize,
     /// 当前轮剩余 AV。
     pub cycle_remaining_av: f64,
-    /// 枷锁灵柩剩余的自然时间缓冲，以及本场已生效次数。
+    /// 敌方自然行动条和倒计时的剩余暂停时间。
     #[cfg_attr(
         feature = "diagnostics",
-        serde(skip_serializing_if = "ShackleCoffinState::unused")
+        serde(skip_serializing_if = "EnemyTimelineSuspension::unused")
     )]
-    pub shackle_coffin: ShackleCoffinState,
+    pub enemy_timeline_suspension: EnemyTimelineSuspension,
     /// 当前及后续轮次剩余 AV 的合计。
     pub remaining_av: f64,
     /// 实际扣除的复活罚时合计。

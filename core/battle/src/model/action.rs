@@ -194,10 +194,10 @@ pub enum Effect {
         max_uses: u32,
         effects: Vec<Effect>,
     },
-    /// 雪衣终结技生成枷锁灵柩。持续时间与生效上限取决于星级。
-    ShackleCoffin {
-        /// 一至三星。
-        stars: u8,
+    /// 暂停敌方自然行动条和倒计时。暂停期间再次执行保留原剩余时间。
+    SuspendEnemyTimeline {
+        /// 有限且大于零的行动值。
+        duration_av: f64,
     },
     /// A fresh invocation frame, removed on return even after a runtime error.
     WithDynamicScope {
@@ -681,6 +681,8 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    /// 敌方自然行动条和倒计时正在暂停。
+    EnemyTimelineSuspended,
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     EventSourceIsTeammate,

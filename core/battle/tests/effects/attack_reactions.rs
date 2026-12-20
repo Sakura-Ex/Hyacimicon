@@ -229,7 +229,7 @@ fn a_counter_queued_before_the_lock_is_discarded_at_execution() {
     for locked in [false, true] {
         let mut effects = vec![damage(10.0, Target::AbilityTarget), Effect::AttackFinish];
         if locked {
-            effects.push(Effect::ShackleCoffin { stars: 1 });
+            effects.push(Effect::SuspendEnemyTimeline { duration_av: 25. });
         }
         let mut input = scenario(vec![enemy_with_attack(effects)], vec![vec![defender()]]);
         input.max_av = 60.0;

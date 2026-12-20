@@ -665,7 +665,7 @@ pub(super) struct State<'a, F> {
     pub(super) summons: Vec<SummonAxis<'a>>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
-    pub(super) shackle_coffin: ShackleCoffinState,
+    pub(super) enemy_timeline_suspension: EnemyTimelineSuspension,
     /// 按登记顺序排队的后续动作。
     pub(super) pending: PendingQueue,
     /// Permanent-death actions settle before refill and terminal checks.
@@ -760,13 +760,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let unit = &self.units[actor];
         unit.alive()
             && !unit.modifiers.restricted(Permission::Action)
-            && (unit.ally || !self.shackle_coffin.active())
+            && (unit.ally || !self.enemy_timeline_suspension.active())
     }
 
     /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
     fn ready_request(&self) -> Option<ReadyRequest> {
         let turns = &self.pending.turns;
-        let index = if self.shackle_coffin.active() {
+        let index = if self.enemy_timeline_suspension.active() {
             turns
                 .iter()
                 .position(|p| self.units[p.actor].ally || !self.units[p.actor].alive())
@@ -1001,7 +1001,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             axes,
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
-            shackle_coffin: ShackleCoffinState::default(),
+            enemy_timeline_suspension: EnemyTimelineSuspension::default(),
             weaving,
             pending: Default::default(),
             death_rattles: Default::default(),

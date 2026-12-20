@@ -58,6 +58,11 @@ pub enum Expression {
         /// 单位或临时作用域中的变量名。
         key: String,
     },
+    /// 读取单位持久变量，尚未写入时使用指定初值。
+    VariableOrDefault {
+        key: String,
+        default: f64,
+    },
     /// 读取最内层匹配调用帧中的临时变量。
     ScopedVariable {
         /// 临时变量所属调用范围。
@@ -221,6 +226,7 @@ impl Expression {
             Self::Variable { key } => {
                 lookup(key).ok_or_else(|| format!("unresolved dynamic key {key}"))?
             }
+            Self::VariableOrDefault { key, default } => lookup(key).unwrap_or(*default),
             Self::ScopedVariable { scope, key } => scoped(*scope, key)
                 .ok_or_else(|| format!("unresolved {scope:?} dynamic key {key}"))?,
             Self::Add { left, right } => eval(left)? + eval(right)?,

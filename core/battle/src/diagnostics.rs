@@ -55,6 +55,40 @@ pub struct ScenarioFile {
     pub settlement: Option<settlement::SettlementPolicy>,
 }
 
+// 保留原始输入指纹，解析场景前展开动作、触发器及其嵌套效果。
+fn migrate_legacy_effects(value: &mut serde_json::Value) -> Result<(), String> {
+    use crate::currency_wars::characters::destruction::xueyi;
+    use serde_json::Value;
+
+    match value {
+        Value::Object(fields)
+            if fields.get("type").and_then(Value::as_str) == Some("shackle_coffin") =>
+        {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Legacy {
+                stars: u8,
+            }
+            fields.remove("type");
+            let old: Legacy = serde_json::from_value(value.take()).map_err(|e| e.to_string())?;
+            *value = serde_json::to_value(xueyi::shackle_coffin(old.stars)?)
+                .map_err(|e| e.to_string())?;
+        }
+        Value::Object(fields) => {
+            for child in fields.values_mut() {
+                migrate_legacy_effects(child)?;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                migrate_legacy_effects(item)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 impl ScenarioFile {
     /// 解析开发 JSON，拆出附加信息并构造战斗配置。
     ///
@@ -94,6 +128,7 @@ impl ScenarioFile {
                 .transpose()
                 .map_err(|e| e.to_string())?;
         }
+        migrate_legacy_effects(&mut value)?;
         let battle = serde_json::from_value(value).map_err(|e| e.to_string())?;
         Ok(Self {
             battle,

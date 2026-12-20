@@ -8,6 +8,7 @@ mod death_rattle;
 mod dynamic_scopes;
 #[cfg(feature = "diagnostics")]
 mod dynamic_values;
+mod enemy_timeline_suspension;
 mod event_context;
 #[cfg(feature = "diagnostics")]
 mod event_regressions;
@@ -20,5 +21,4 @@ mod lifecycle;
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]
 mod pursued_hits;
-mod shackle_coffin;
 mod target_parameters;

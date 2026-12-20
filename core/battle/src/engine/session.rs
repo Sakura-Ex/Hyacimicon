@@ -758,7 +758,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 || self.state.has_ready_request()
                 || self.state.active_axes().any(|(_, u)| {
                     u.remaining == 0.0
-                        && !(self.state.shackle_coffin.active() && u.is_enemy(&self.state.units))
+                        && !(self.state.enemy_timeline_suspension.active()
+                            && u.is_enemy(&self.state.units))
                 }))
     }
 

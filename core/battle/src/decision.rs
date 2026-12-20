@@ -39,7 +39,7 @@ pub struct AxisPosition {
     pub remaining_distance: f64,
     /// 行动条速度。自然推进期间每 AV 扣除对应距离。
     pub speed: f64,
-    /// 预计等待 AV，敌方自然行动包含枷锁灵柩剩余时间。
+    /// 预计等待 AV，敌方自然行动包含剩余暂停时间。
     pub waiting_av: f64,
 }
 #[derive(Clone, Debug)]
@@ -52,12 +52,12 @@ pub struct Observation {
     pub cycle: usize,
     /// 当前轮剩余 AV。
     pub cycle_remaining_av: f64,
-    /// 枷锁灵柩剩余的自然时间缓冲，以及本场已生效次数。
+    /// 敌方自然行动条和倒计时的剩余暂停时间。
     #[cfg_attr(
         feature = "diagnostics",
-        serde(skip_serializing_if = "ShackleCoffinState::unused")
+        serde(skip_serializing_if = "EnemyTimelineSuspension::unused")
     )]
-    pub shackle_coffin: ShackleCoffinState,
+    pub enemy_timeline_suspension: EnemyTimelineSuspension,
     /// 当前Cycle及后续Cycle的剩余总AV，供外部策略分配预算。
     pub remaining_av: f64,
     /// 我方当前共享战技点。
