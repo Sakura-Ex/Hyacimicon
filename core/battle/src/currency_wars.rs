@@ -2,3 +2,4 @@
 #[cfg(test)]
 mod aglaea_tests;
 pub(crate) mod characters;
+pub(crate) mod twin_dragons;

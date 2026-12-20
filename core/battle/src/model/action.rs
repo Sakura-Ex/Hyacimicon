@@ -215,6 +215,12 @@ pub enum Effect {
         /// 要写入、计算或应用的数值。
         value: crate::expression::Expression,
     },
+    /// 按关卡基础伤害结算的羁绊攻击。amount 已包含段权重和羁绊倍率。
+    TraitDamage {
+        element: crate::elements::Element,
+        amount: f64,
+        target: Target,
+    },
     /// One sourced hit with explicit element panels; no implicit toughness effect.
     ElementalDamage {
         /// Source attribute read when this effect calculates its base amount.
@@ -670,6 +676,8 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    /// 同阵营单位，含自身和后台，排除独立战斗事件。
+    EventSourceInTeam,
     EventSourceIsTeammate,
     /// 队友本次攻击命中过敌人，含在本次攻击中退场的目标。
     AllyAttackHitEnemy,

@@ -54,6 +54,8 @@ pub struct CharacterBuild {
     pub id: u32,
     pub stars: u8,
     pub eidolons: u8,
+    /// 独立于常规星魂的额外星魂开关。
+    pub ex_rank: bool,
     pub levels: SkillLevels,
     pub traces: Traces,
     pub technique: bool,
@@ -69,6 +71,7 @@ impl CharacterBuild {
             id,
             stars: 1,
             eidolons: 0,
+            ex_rank: false,
             levels: SkillLevels::default(),
             traces: Traces::default(),
             technique: false,
@@ -86,8 +89,20 @@ pub struct AllyScore {
     pub damage_carry: f64,
 }
 
+/// 百相共吟一、二星选中的羁绊，默认召唤。三星同时启用四项。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImbibitorLunaePath {
+    #[default]
+    Summon,
+    Combo,
+    Healing,
+    Counter,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TeamBuild {
+    pub imbibitor_lunae: ImbibitorLunaePath,
+    pub twin_dragons: Option<TwinDragonsBuild>,
     pub svarog: SvarogBuild,
     pub moment: Option<AhaMoment>,
     pub scores: BTreeMap<String, AllyScore>,

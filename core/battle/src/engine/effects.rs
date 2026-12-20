@@ -634,6 +634,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )
                 })?;
             }
+            Effect::TraitDamage {
+                element,
+                amount,
+                target,
+            } => {
+                if self.ensure_attack(actor, action)? {
+                    self.trait_hit(actor, action, element, amount, target)?;
+                }
+            }
             Effect::ElementalDamage {
                 scale,
                 ref ratio,

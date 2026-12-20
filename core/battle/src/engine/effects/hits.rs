@@ -17,6 +17,48 @@ pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), S
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// ByBaseDamage 用关卡基础量和目标防御面板，不叠加触发者的输出乘区。
+    pub(super) fn trait_hit(
+        &mut self,
+        actor: usize,
+        action: &str,
+        element: Element,
+        amount: f64,
+        target: Target,
+    ) -> Result<(), String> {
+        if !amount.is_finite() || amount < 0. {
+            return Err("invalid trait damage".into());
+        }
+        let mut attacker = self.units[actor].spec.stats.clone();
+        attacker.damage_bonus = 0.;
+        attacker.defense_reduction = 0.;
+        attacker.defense_ignore = 0.;
+        attacker.resistance_penetration = 0.;
+        attacker.independent_multiplier = 1.;
+        self.with_damage_element(
+            actor,
+            action,
+            DamageElement::Fixed { element },
+            AttackType::Pursued,
+            |state| {
+                let segment = state.begin_segment();
+                for victim in state.targets(actor, action, target)? {
+                    if !state.units[victim].alive()
+                        || !state.before_being_attacked(actor.into(), victim, action)?
+                    {
+                        continue;
+                    }
+                    state.record_attack_recipient(actor, victim);
+                    let (input, retention) =
+                        state.hit_input(victim, amount, &attacker, Some(element))?;
+                    let damage = math::damage_with_retention(&input, false, retention)?;
+                    state.resolve_hit(actor.into(), victim, action, DamageResult::plain(damage))?;
+                }
+                state.end_segment(actor, action, segment)
+            },
+        )
+    }
+
     /// 欢愉技和借用队友面板的附伤共享基础量、欢愉度和元素命中流程。
     pub(super) fn elation_hit(
         &mut self,

@@ -20,7 +20,17 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         // 判定归属于施放者，每次施放只取一次效果概率随机数。
-        if self.roll_effect(actor, &action.id, actor, base_rate)? {
+        let key = crate::model::CURRENCY_WARS_COMBO_RATE;
+        let bonus = self.units[actor]
+            .dynamic_values
+            .get(key)
+            .copied()
+            .unwrap_or_default();
+        let rate = (base_rate + bonus).min(1.);
+        if rate > 0. && self.roll_effect(actor, &action.id, actor, rate)? {
+            if let Some(extra) = self.units[actor].dynamic_values.get_mut(key) {
+                *extra = 0.;
+            }
             // 插入时重新选招，按实际选择支付战技点。
             self.enqueue(Pending {
                 actor,

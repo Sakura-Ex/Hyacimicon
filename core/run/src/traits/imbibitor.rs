@@ -20,6 +20,28 @@ impl Choice {
 }
 
 impl RunState {
+    pub(crate) fn merge_imbibitor(
+        &self,
+        team: &mut battle_core::model::TeamBuild,
+    ) -> Result<(), String> {
+        use battle_core::ImbibitorLunaePath::{Combo, Counter, Healing, Summon};
+        let Some(choice) = self.traits.imbibitor else {
+            return Ok(());
+        };
+        if matches!(choice.field_stars, 1 | 2) {
+            let selected = choice
+                .selected
+                .ok_or("choose an Imbibitor Lunae trait before battle")?;
+            let index = choice
+                .options
+                .iter()
+                .position(|&id| id == selected)
+                .ok_or("unknown Imbibitor Lunae trait")?;
+            team.imbibitor_lunae = [Summon, Combo, Healing, Counter][index];
+        }
+        Ok(())
+    }
+
     /// 登记本局饮月及召唤、连击、治疗、反击四项羁绊。首次由玩家主动选择。
     pub fn enable_imbibitor(&mut self, character: CharacterId, options: [TraitId; 4]) -> bool {
         if character.index() >= self.catalog.tier_range(4).end

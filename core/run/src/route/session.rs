@@ -88,6 +88,7 @@ impl BattleStart {
         }
 
         run.merge_svarog(&mut team.svarog)?;
+        run.merge_imbibitor(&mut team)?;
         // 战斗端整队安装失败时，仅需撤回本次补入的站位。
         let positions = &mut scene.mechanics.ally_positions;
         let inferred = positions.is_empty();
@@ -103,7 +104,16 @@ impl BattleStart {
             }
             return Err(error);
         }
+        // 战斗组装时追加的后台队员不占运营场格，前台效果仍按原场格计算。
         self.apply_effects(&mut scene.mechanics, &fields);
+        let m = &mut scene.mechanics;
+        if !m.ally_damage_percent.is_empty() {
+            m.ally_damage_percent
+                .resize(scene.allies.len(), Default::default());
+        }
+        if !m.opening_ally_shield_percent.is_empty() {
+            m.opening_ally_shield_percent.resize(scene.allies.len(), 0);
+        }
         Ok(())
     }
 

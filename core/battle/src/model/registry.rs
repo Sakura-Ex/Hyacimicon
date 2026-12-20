@@ -79,6 +79,19 @@ const CLARA: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
+    id: 1213,
+    base_id: 1213,
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::destruction::imbibitor_lunae::install(scene, index, input)
+    },
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     AHA,
     CharacterRegistration {
@@ -144,6 +157,22 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             )
         },
         ..CLARA
+    },
+    IMBIBITOR_LUNAE,
+    CharacterRegistration {
+        id: 121302,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 70.,
+        install: |scene, index, input, _, team| {
+            crate::currency_wars::characters::destruction::imbibitor_lunae::install(
+                scene,
+                index,
+                input,
+                &team.input,
+                &mut team.elements,
+            )
+        },
+        ..IMBIBITOR_LUNAE
     },
 ];
 

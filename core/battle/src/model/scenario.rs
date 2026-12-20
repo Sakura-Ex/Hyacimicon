@@ -80,6 +80,12 @@ pub struct EnemyPhase {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
 pub struct Mechanics {
+    /// 按施放者 ID 指定普攻优先消耗的自身状态，每层抵扣一点战技点。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub skill_point_substitutes: std::collections::BTreeMap<String, String>,
     /// 由 add_base_aglaea / add_aglaea 维护。未装配时不写入场景快照。
     #[cfg_attr(
         feature = "diagnostics",
@@ -507,6 +513,7 @@ impl Default for Mechanics {
             mind_control_resistant: Default::default(),
             mind_control_hits: Default::default(),
             mind_control_excluded: Default::default(),
+            skill_point_substitutes: Default::default(),
             aglaea: Default::default(),
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,

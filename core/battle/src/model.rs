@@ -17,12 +17,15 @@ mod control;
 pub use control::*;
 mod currency_wars;
 pub use currency_wars::*;
+/// 额外连击概率，成功触发后清零。
+pub const CURRENCY_WARS_COMBO_RATE: &str = "currency_wars.combo_rate";
 mod events;
 mod formation;
 pub use formation::*;
 mod kafka;
 pub use kafka::*;
 mod lineup;
+pub use crate::currency_wars::twin_dragons::{TwinDragonsBuild, TwinDragonsEquipment};
 pub use lineup::*;
 mod registry;
 pub use registry::*;

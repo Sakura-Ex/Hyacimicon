@@ -121,11 +121,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         cast: Option<(usize, &Action, bool)>,
     ) -> Result<(), String> {
-        if self.weaving.is_empty() {
-            return Ok(());
-        }
         if let Some((actor, action, unit)) = cast {
-            self.weaving_end(actor, action, unit)?;
+            let base_rate = self.weaving_end(actor, action, unit)?;
+            if unit {
+                self.try_currency_wars_combo(actor, action, base_rate)?;
+            }
         } else {
             for dance in self.weaving.iter_mut().filter_map(|w| w.dance.as_mut()) {
                 dance.after_action();

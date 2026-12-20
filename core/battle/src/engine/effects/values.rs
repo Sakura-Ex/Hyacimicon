@@ -80,6 +80,11 @@ impl<F: DamageFormula> State<'_, F> {
                         })
                 })
             }),
+            Condition::EventSourceInTeam => {
+                self.event.source.and_then(Source::unit).is_some_and(|i| {
+                    !self.is_opening_event(i) && self.units[i].ally == self.units[actor].ally
+                })
+            }
             Condition::EventSourceIsTeammate => self
                 .event
                 .source

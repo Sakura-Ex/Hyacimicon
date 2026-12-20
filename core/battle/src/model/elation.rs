@@ -26,7 +26,7 @@ impl Scenario {
             point_b2: input.traces.b2,
             point_b3: input.traces.b3,
             break_damage: input.break_damage,
-            ally_elements: std::mem::take(&mut team.elements),
+            ally_elements: team.elements.clone(),
             carry_weights: team
                 .input
                 .scores

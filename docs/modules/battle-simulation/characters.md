@@ -32,7 +32,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [006 克拉拉](skill-granularity-01.md)，下一位是 **007 丹恒·饮月**。下表的未确认项保留到第一版验收。
+当前已推进到 [007 丹恒·饮月](#007-丹恒饮月)，下一位是 **008 丹恒·腾荒**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -44,6 +44,15 @@ scene.install_lineup(&builds, team)?;
 | 004 不死途 | 货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌待核。独立增幅同区加算 |
 | 005 卡芙卡 | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 | [专项回归](../../../core/battle/tests/currency_wars/kafka.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 怪物控制分类与段数需要场景提供，实战对照见下文 |
 | 006 克拉拉 | 基础 1107、玩法 110702 前后台、一至三星、零至六魂、反击与超级拼装 | [专项回归](../../../core/battle/tests/currency_wars/clara.rs)和[棋盘与改造](../../../core/run/tests/character_lineup.rs) | 已接入改造选择与战斗效果。候选抽取及特殊时序见下文 |
+| 007 丹恒·饮月 | 基础 1213、玩法前台 121302、逆鳞、强化普攻、零至六魂、额外星魂、四项赋能与双龙吟 | [专项回归](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)和[棋盘选羁绊](../../../core/run/tests/character_lineup.rs) | 008 继续核对腾荒与装备输入，反击削韧和回能待核 |
+
+### 007 丹恒·饮月
+
+- [基础角色](../../../core/battle/src/characters/destruction/imbibitor_lunae.rs)按 4.7 TurnBasedGameData `dfdfe3337` 的 AvatarSkillConfig、AvatarRankConfig、AvatarExRankConfig 及 Avatar_DanHengIL_00_Ability 实现。技能等级取星魂加级前的值，`CharacterBuild.ex_rank` 单独开启额外星魂。开启第三行迹时场景须提供每个敌人的 `natural_weaknesses`，没有弱点的目标传空列表。
+- 普攻按强化档位生成可选动作，自动选择能支付的最高档。逆鳞先抵扣，剩余费用才触发共享点数消费。额外回合在选招或检查指定动作费用前补逆鳞。七段主伤害按前六段各 14.2%、末段 14.8% 结算，扩散从第四段起四等分。叱咤在段前、亢心在段后增加，主副目标共享同段层数。
+- [玩法替换](../../../core/battle/src/currency_wars/characters/destruction/imbibitor_lunae.rs)按 4.7 S2 图鉴 121302、GridFightFrontSkill 和 Avatar_GridFight_S2_DanHengIL_00_Ability 核对。超过三点后其余目标全部受击，每个额外点数的固定倍率单独叠加。连击与阿格莱雅共用一次判定，反击每五次独立受击登记一次。已启用运营选择时，一二星需先选羁绊，三星四项同时生效。直接组装可设 `TeamBuild.imbibitor_lunae`，默认为召唤。
+- [双龙吟](../../../core/battle/src/currency_wars/twin_dragons.rs)按 GridFight_Origin_300102_StageAbility 和 BattleEvent_GridFight_S2_DanHengPT_00 追加同星后台腾荒。饮月、腾荒、龙灵行动分别充能 2、1、1 点，初始 8 点，满 12 点合击并给前台加盾。`TeamBuild.twin_dragons` 接收腾荒面板、星魂、关卡基础伤害及装备安装函数。省略时用试用面板、1-1 基础伤害 5600、空装备。独立 008 的组装和装备来源需继续核对。
+- 回归覆盖手动目标、自动选档、实际扣费、预选与自由额外回合、跨轮次增益、弱点暴伤、五次与十次受击、超额消费连续追击、双龙吟护盾、装备复制和三种种子存档回放。实战待核项见[清理记录](cleanup.md)。
 
 ### 006 克拉拉
 

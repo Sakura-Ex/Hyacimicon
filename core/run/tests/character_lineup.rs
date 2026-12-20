@@ -18,6 +18,11 @@ fn ready_with_back(back: u32) -> MatchSession {
 fn ready_with_roles(front: u32, back: u32) -> MatchSession {
     let mut catalog =
         CharacterCatalog::new([1, 0, 0, 1, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let paths = (front == 121302).then(|| {
+        let options =
+            std::array::from_fn(|_| catalog.define_trait(run_core::TraitKind::Style, [1]));
+        (catalog.character_id(5, 1), options)
+    });
     catalog
         .bind_s2_roles(&[100402, 151112, back, front])
         .unwrap();
@@ -34,6 +39,9 @@ fn ready_with_roles(front: u32, back: u32) -> MatchSession {
         offers: 5,
     };
     let (mut run, mut route) = RunState::start_standard(layout, catalog.into(), 100, lineup, |_| 0);
+    if let Some((id, options)) = paths {
+        assert!(run.enable_imbibitor(id, options));
+    }
     for _ in 0..2 {
         let coins = run.coins();
         route
@@ -125,6 +133,31 @@ fn switching_the_back_row_only_requires_a_catalog_change() {
             .iter()
             .any(|u| u.id == "back" && u.energy != 75.)
     );
+}
+
+#[test]
+fn imbibitor_lunae_from_the_board_keeps_the_account_and_back_row_bindings() {
+    let mut game = ready_with_roles(121302, 150402);
+    let run = game.preparation().unwrap();
+    let combo = run.imbibitor_options()[1];
+    assert!(run.choose_imbibitor_trait(combo));
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    s.mechanics.natural_weaknesses.insert(
+        s.waves[0][0].id.clone(),
+        vec![battle_core::elements::Element::Imaginary],
+    );
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.allies[0].max_energy, 140.);
+    assert_eq!(s.allies[0].initial_energy, 70.);
+    assert!(s.mechanics.skill_point_substitutes.contains_key("left"));
+    assert!(s.mechanics.dynamic_values["left"].contains_key(CURRENCY_WARS_COMBO_RATE));
+    assert!(s.mechanics.automatic_allies.contains("back"));
+    assert_eq!(s.mechanics.aha.as_ref().unwrap().owner, "right");
+    let r = simulate(&s, start.seed).unwrap();
+    assert_eq!(r.actions, 10);
 }
 
 #[test]

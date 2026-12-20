@@ -27,15 +27,22 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None,
                 None
             );
+            self.state
+                .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
+            if !self.state.can_execute_request(actor) {
+                self.end_inserted_turn(actor);
+                return Ok(());
+            }
             return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
         };
         if let Some(i) = request.summon {
             debug_assert_eq!(action, 0);
             return self.state.act_summon(i);
         }
-        let mode = match request.kind {
-            RequestKind::Ultimate | RequestKind::ExtraTurn => CastMode::Prepaid,
-            RequestKind::FollowUp => CastMode::Normal,
+        let mut mode = match request.kind {
+            RequestKind::Ultimate | RequestKind::ExtraTurn | RequestKind::FollowUp => {
+                CastMode::Normal
+            }
             RequestKind::ExtraSkill => CastMode::ExtraSkill,
         };
         let skill = &self.state.units[actor].spec.actions[action];
@@ -60,7 +67,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             );
             return Ok(());
         }
-        if !self.state.affordable(actor, skill, mode) {
+        // 额外回合开始可以补充代付资源，须在支付检查和随机改选之前结算。
+        if request.kind == RequestKind::ExtraTurn {
+            self.state
+                .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
+        }
+        if !self.state.can_execute_request(actor) || !self.state.affordable(actor, skill, mode) {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
         }
@@ -83,9 +95,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         }
-        let inserted = mode == CastMode::Prepaid;
+        let inserted = matches!(request.kind, RequestKind::Ultimate | RequestKind::ExtraTurn);
         if inserted {
-            self.state.pay(actor, skill, mode);
+            mode = CastMode::Prepaid(self.state.pay(actor, skill, mode));
             trace!(
                 self.state,
                 if request.kind == RequestKind::Ultimate {
@@ -160,7 +172,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             );
             // 登记时已确认该动作没有资源消耗或收益。
             self.state
-                .act(owner, action, CastMode::Prepaid, Some(source))?;
+                .act(owner, action, CastMode::Prepaid(0), Some(source))?;
         }
         Ok(false)
     }

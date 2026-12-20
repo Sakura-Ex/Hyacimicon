@@ -842,6 +842,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
+        for (owner, id) in &s.mechanics.skill_point_substitutes {
+            let marker = s.mechanics.modifier_definitions.get(id);
+            if !s.allies.iter().any(|unit| unit.id == *owner)
+                || !marker.is_some_and(|m| m.properties.is_empty() && m.burn_ratio.is_none())
+                || s.mechanics.modifier_weaknesses.contains_key(id)
+                || s.mechanics
+                    .memosprite_status_links
+                    .iter()
+                    .any(|link| link.modifier == *id)
+            {
+                return Err(format!(
+                    "invalid skill point substitute {id:?} for {owner:?}"
+                ));
+            }
+        }
         s.validate_enemy_phases()?;
         let control = Self::prepare_control(s)?;
         for (id, phases) in &s.mechanics.enemy_phases {
@@ -1451,8 +1466,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。
     pub(super) fn affordable(&self, actor: usize, action: &Action, mode: CastMode) -> bool {
         let unit = &self.units[actor];
-        let can_pay =
-            action.energy_cost <= unit.energy && mode.sp_cost(action) <= self.sp[self.side(actor)];
+        let can_pay = action.energy_cost <= unit.energy
+            && self.sp_payment(actor, action, mode).0 <= self.sp[self.side(actor)];
         can_pay
             && self.character_allows(actor, action)
             && !self.mutual_controlled(actor)

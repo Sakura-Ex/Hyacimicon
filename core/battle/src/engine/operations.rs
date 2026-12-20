@@ -13,7 +13,7 @@ pub(super) enum CastMode {
     /// 受控者执行动作，效果由控制者的面板结算。
     Controlled(usize),
     Moment,
-    Prepaid,
+    Prepaid(u8),
     ExtraSkill,
 }
 
@@ -21,7 +21,7 @@ impl CastMode {
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
             Self::ExtraSkill | Self::Controlled(_) => 0,
-            Self::Normal | Self::Prepaid | Self::Moment => action.sp_cost,
+            Self::Normal | Self::Prepaid(_) | Self::Moment => action.sp_cost,
         }
     }
 }
@@ -69,6 +69,9 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
     depth < 64
         && effects.iter().any(|effect| match effect {
             Effect::Damage {
+                target: AllEnemies, ..
+            }
+            | Effect::TraitDamage {
                 target: AllEnemies, ..
             }
             | Effect::ElementalDamage {
@@ -119,10 +122,67 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.current_action.map(|a| a.actor)
     }
 
-    /// 从当前资源中扣除该动作费用，调用前已确认可支付。
-    pub(super) fn pay(&mut self, actor: usize, action: &Action, mode: CastMode) {
+    /// 普攻从自身状态抵扣，返回实际战技点费用和抵扣状态的位置。
+    pub(super) fn sp_payment(
+        &self,
+        actor: usize,
+        action: &Action,
+        mode: CastMode,
+    ) -> (u8, Option<usize>) {
+        let cost = mode.sp_cost(action);
+        if cost == 0 || action.kind != ActionKind::Basic {
+            return (cost, None);
+        }
+        let unit = &self.units[actor];
+        let Some(id) = self
+            .input
+            .mechanics
+            .skill_point_substitutes
+            .get(unit.spec.id)
+        else {
+            return (cost, None);
+        };
+        let stacks = unit
+            .modifiers
+            .instances
+            .iter()
+            .enumerate()
+            .find(|(_, m)| m.link.is_none() && m.source_index == actor && m.state.id == *id);
+        match stacks {
+            Some((index, m)) => {
+                let used = m.state.stacks.min(u32::from(cost)) as u8;
+                (cost - used, Some(index))
+            }
+            None => (cost, None),
+        }
+    }
+
+    /// 调用前已确认可支付。保留实付值供行动开始后的资源事件使用。
+    pub(super) fn pay(&mut self, actor: usize, action: &Action, mode: CastMode) -> u8 {
+        let (spent, substitute) = self.sp_payment(actor, action, mode);
+        if let Some(index) = substitute {
+            let instances = &mut self.units[actor].modifiers.instances;
+            let remaining = instances[index].state.stacks - u32::from(action.sp_cost - spent);
+            instances[index].state.stacks = remaining;
+            if remaining == 0 {
+                instances.remove(index);
+            }
+            trace!(
+                self,
+                "modifier_spent",
+                actor,
+                Some(actor),
+                self.input
+                    .mechanics
+                    .skill_point_substitutes
+                    .get(self.units[actor].spec.id)
+                    .map(String::as_str),
+                Some(f64::from(action.sp_cost - spent)),
+                None
+            );
+        }
         let side = self.side(actor);
-        self.sp[side] -= mode.sp_cost(action);
+        self.sp[side] -= spent;
         if action.kind == ActionKind::Ultimate {
             if let Some(balance) = &mut self.units[actor].ultimate_resource {
                 let cost = balance.rule.cost;
@@ -136,7 +196,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some(cost),
                     None
                 );
-                return;
+                return spent;
             }
         }
         self.units[actor].energy -= action.energy_cost;
@@ -149,6 +209,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(action.energy_cost),
             None,
         );
+        spent
     }
 
     /// Queue an insertion, deduplicating ultimates and like-for-like counters.
@@ -758,9 +819,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             accepts_primary: primary_target.map(|_| true),
         });
         self.attack.owner = Some(actor);
-        if !matches!(mode, CastMode::Prepaid | CastMode::Controlled(_)) {
-            self.pay(actor, action, mode);
-        }
+        let spent = match mode {
+            CastMode::Prepaid(points) => points,
+            CastMode::Controlled(_) => 0,
+            _ => self.pay(actor, action, mode),
+        };
         // 时刻中的连续施放共享一次独立轴行动预算。
         if mode != CastMode::Moment {
             self.actions += 1;
@@ -775,7 +838,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actor,
             actor,
             &action.id,
-            f64::from(mode.sp_cost(action)),
+            f64::from(spent),
         )?;
         self.resource_event(
             BattleEvent::EnergySpent,

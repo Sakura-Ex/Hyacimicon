@@ -263,6 +263,10 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
                 target: Target::AbilityTarget,
                 ..
             }
+            | Effect::TraitDamage {
+                target: Target::AbilityTarget,
+                ..
+            }
             | Effect::ElementalDamage {
                 target: Target::AbilityTarget,
                 ..

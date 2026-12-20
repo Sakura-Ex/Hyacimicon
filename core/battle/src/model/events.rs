@@ -91,6 +91,8 @@ pub enum BattleEvent {
     MemospriteExit,
     /// 首轮或后续轮次装载完额度后分派。
     CycleStart,
+    /// 额外回合取得行动权后、重新选招前。终结技插入不计。
+    ExtraTurnStart,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }
