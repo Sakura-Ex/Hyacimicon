@@ -1,6 +1,29 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
 
+/// 终结技展开的独立回合序列，最后一次固定执行收尾动作。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct Transformation {
+    pub modifier: String,
+    pub turns: u8,
+    /// 速度、击杀增量和上限使用行动轴的绝对单位。
+    pub speed: f64,
+    pub speed_increment: f64,
+    pub speed_cap: f64,
+    pub speed_bonus_ratio: f64,
+    pub weakness: crate::elements::Element,
+    /// 顺序及条件控制自动选招。
+    pub actions: Vec<(String, Vec<Condition>)>,
+    /// 手动和自动共同检查的动作条件。
+    pub required: std::collections::BTreeMap<String, Vec<Condition>>,
+    pub finisher: String,
+    pub end_effects: Vec<Effect>,
+    pub lethal_heal: f64,
+    pub remaining_resource: String,
+}
+
 /// 按普攻的战技点费用逐档选择。两个操作仅用于选招，不能作为技能执行。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -131,6 +154,30 @@ pub struct EnemyPhase {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
 pub struct Mechanics {
+    /// 按完整敌方阵容配置击败权重。空表按每个实例一份计算。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub challenge_weights: std::collections::BTreeMap<String, u32>,
+    /// 挑战上限降低的百分点，读取指定队员的持久变量。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub challenge_reduction: Option<(String, String)>,
+    /// 由施放者控制出入场的常驻召唤轴，值为开战时是否在场。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub controlled_summons: std::collections::BTreeMap<String, bool>,
+    /// 按角色 ID 绑定变身规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub transformations: std::collections::BTreeMap<String, Transformation>,
     /// 本场参战时运营层已确定的羁绊人数和门槛，按运营目录下标排列。
     #[cfg_attr(
         feature = "diagnostics",
@@ -593,6 +640,10 @@ impl Default for Mechanics {
             skill_point_substitutes: Default::default(),
             basic_enhancements: Default::default(),
             trait_status: Vec::new(),
+            challenge_weights: Default::default(),
+            challenge_reduction: None,
+            controlled_summons: Default::default(),
+            transformations: Default::default(),
             aglaea: Default::default(),
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,

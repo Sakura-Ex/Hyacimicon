@@ -303,6 +303,24 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         #[cfg(feature = "diagnostics")] trace: bool,
         #[cfg(feature = "diagnostics")] draws: Option<Vec<RecordedDraw>>,
     ) -> Result<Self, String> {
+        let weights = &input.mechanics.challenge_weights;
+        if !weights.is_empty() {
+            let mut ids = std::collections::BTreeSet::new();
+            for enemy in input.waves.iter().flatten() {
+                if !ids.insert(&enemy.id)
+                    || !weights.contains_key(&enemy.id)
+                    || (weights[&enemy.id] > 0
+                        && (!enemy.initial_hp.is_finite() || enemy.initial_hp <= 0.))
+                {
+                    return Err(format!("invalid challenge weight roster at {}", enemy.id));
+                }
+            }
+            if ids.len() != weights.len() || weights.values().all(|&w| w == 0) {
+                return Err(
+                    "challenge weights require the full roster and a positive total".into(),
+                );
+            }
+        }
         let mut state = State::new(
             input,
             seed,
@@ -628,6 +646,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let forced = &self.state.input.mechanics.automatic_allies;
         if automatic || actor.is_some_and(|i| forced.contains(self.state.units[i].spec.id)) {
+            if let Some(i) = actor.filter(|&i| self.state.transformed(i)) {
+                let op = self.state.automatic_form_action(i, point)?;
+                return self.execute_choice(point, Some(op), None);
+            }
             let choice = self.state.legal_operations(point, actor).find(|op| {
                 let i = self.state.runtime_actor_index(op.actor);
                 let action = &self.state.units[i].spec.actions[op.action];
@@ -695,10 +717,52 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.phase = Phase::Finished(self.state.summary(outcome, termination, cleared), None);
     }
 
-    /// 同一结算点只遍历一次双方名单。队列中的后备敌人也参与本波判定。
+    // 复活、转阶段和死亡回调结算后才统计击败。分母包含后备与未入场波次。
+    fn challenge_reached(&self) -> bool {
+        let input = self.state.input;
+        let Some((owner, key)) = &input.mechanics.challenge_reduction else {
+            return false;
+        };
+        let Some(&reduction) = self
+            .state
+            .units
+            .iter()
+            .find(|u| u.ally && u.spec.id == owner.as_str())
+            .and_then(|u| u.dynamic_values.get(key))
+        else {
+            return false;
+        };
+        if !(0. < reduction && reduction <= 100.) {
+            return false;
+        }
+        let weights = &input.mechanics.challenge_weights;
+        let weight = |id: &str| u64::from(weights.get(id).copied().unwrap_or(1));
+        let total: u64 = input
+            .waves
+            .iter()
+            .flatten()
+            .map(|enemy| weight(&enemy.id))
+            .sum();
+        let defeated: u64 = self
+            .state
+            .units
+            .iter()
+            .filter(|unit| !unit.ally && !unit.alive())
+            .map(|unit| weight(unit.spec.id))
+            .sum();
+        total > 0 && 100. * defeated as f64 >= (100. - reduction) * total as f64
+    }
+
+    /// 队列中的后备敌人也参与本波判定。
     fn settle_elimination(&mut self) -> FieldStatus {
         let enemies = self.state.enemies_present();
         let (outcome, termination) = match (self.state.allies_present(), enemies) {
+            (true, _)
+                if (enemies || self.state.wave + 1 < self.state.input.waves.len())
+                    && self.challenge_reached() =>
+            {
+                (Outcome::Victory, Termination::ChallengeProgressReached)
+            }
             (true, true) => return FieldStatus::Active,
             (true, false) if self.state.wave + 1 < self.state.input.waves.len() => {
                 return FieldStatus::WaveCleared;
@@ -755,6 +819,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn zero_time_due(&self) -> bool {
         self.state.input.mechanics.unit_before_cycle
             && (self.state.turn.is_some()
+                || self
+                    .state
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.distance == 0. || f.selecting)
                 || self.state.has_ready_request()
                 || self.state.active_axes().any(|(_, u)| {
                     u.remaining == 0.0
@@ -792,6 +861,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 self.state.spawn_enemy(u, slot)?;
             }
             return self.state.dispatch(BattleEvent::WaveStart, None, None);
+        }
+        if self.state.form.as_ref().is_some_and(|f| f.lethal) {
+            self.phase = Phase::Boundary;
+            return self.state.finish_form();
         }
         // 插入动作可能改变存活单位、资源和队列。恢复选招时保留已完成的开始阶段。
         if let Some(NaturalTurn::Selecting(axis)) = self.state.turn {
@@ -870,6 +943,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                             )?,
                             NaturalTurn::Resolving(axis) => self.end_normal_turn(axis)?,
                         }
+                    } else if self.state.form.as_ref().is_some_and(|f| f.selecting) {
+                        self.resume_form_turn(automatic)?;
+                    } else if self.state.form.as_ref().is_some_and(|f| f.distance == 0.) {
+                        self.start_form_turn(automatic)?;
                     } else if let axis::Next::Act(axis) = self.state.advance_to_next_axis()? {
                         self.start_axis(axis, cancel)?;
                     }

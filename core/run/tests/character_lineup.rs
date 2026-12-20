@@ -595,3 +595,118 @@ fn xueyi_receives_trait_ids_in_catalog_order_with_inactive_counts_and_no_bench()
     assert!(s.allies[0].actions.iter().any(|a| a.id == "xueyi.ultimate"));
     assert!(simulate(&s, start.seed).is_ok());
 }
+
+#[test]
+fn phainon_permanent_absorption_returns_cards_and_gear_without_sale_or_retry_reset() {
+    let mut game = ready_with_roles(140802, 131402);
+    let run = game.preparation().unwrap();
+    let owner = run.field()[0].unwrap();
+    let ally = run.field()[2].unwrap();
+    let source = run.bench()[0].unwrap().unit().unwrap();
+    let card = run.unit(source).character;
+    let old = run.card_pool().unwrap().remaining(card);
+    let cash = run.coins();
+    let item = run.add_equipment(42);
+    assert!(run.equip_from_bag(item, source));
+    assert_eq!(run.catalog().get(run.unit(owner).character).max_stars, 4);
+    assert!(game.phainon_sacrifices().contains(&(owner, source, 2)));
+    assert_eq!(game.sacrifice_to_phainon(owner, owner), None);
+    assert_eq!(game.sacrifice_to_phainon(ally, source), None);
+    assert_eq!(game.sacrifice_to_phainon(owner, source), Some(2));
+    let run = game.run();
+    assert_eq!(run.phainon_flame(), 2);
+    assert_eq!(run.card_pool().unwrap().remaining(card), old + 1);
+    assert!(run.bench()[0].is_none());
+    assert_eq!(run.coins(), cash);
+    assert!(
+        run.equipment()
+            .iter()
+            .any(|e| e.instance_id == item && e.location == run_core::EquipmentLocation::Bag)
+    );
+    assert!(game.phainon_sacrifices().is_empty());
+    assert_eq!(game.sacrifice_to_phainon(owner, ally), None);
+    game.start_battle(|| 42).unwrap();
+    game.restart_battle().unwrap();
+    game.leave_battle().unwrap();
+    assert_eq!(game.sacrifice_to_phainon(owner, ally), None);
+    let retry = game.reenter_battle(|| 43).unwrap();
+    game.finish_battle(
+        retry.id,
+        run_core::NodeResult::Win,
+        100.,
+        &mut vec![],
+        |_| 0,
+    )
+    .unwrap();
+    assert_eq!(game.run().phainon_flame(), 2);
+    assert_eq!(game.sacrifice_to_phainon(owner, ally), Some(5));
+    assert_eq!(game.run().phainon_flame(), 7);
+}
+
+#[test]
+fn phainon_backline_does_not_consume_the_front_and_cannot_feed_during_battle() {
+    let mut game = ready_with_roles(140202, 140802);
+    let owner = game.run().field()[5].unwrap();
+    let ally = game.run().field()[0].unwrap();
+    assert!(game.phainon_sacrifices().contains(&(owner, ally, 8)));
+    let start = game.start_battle(|| 42).unwrap();
+    assert!(game.phainon_sacrifices().is_empty());
+    assert_eq!(game.sacrifice_to_phainon(owner, ally), None);
+    let mut s = scene();
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.allies.len(), 3);
+    assert_eq!(s.mechanics.memosprites[0].owner, "left");
+    assert!(s.mechanics.automatic_allies.contains("back"));
+    assert!(simulate(&s, 42).is_ok());
+}
+
+#[test]
+fn phainon_temporary_conversion_is_not_a_sale_or_a_permanent_board_change() {
+    let mut game = ready_with_roles(140802, 131402);
+    let run = game.preparation().unwrap();
+    let ally = run.field()[2].unwrap();
+    let item = run.add_equipment(42);
+    assert!(run.equip_from_bag(item, ally));
+    let original = run.field().to_vec();
+    let start = game.start_battle(|| 42).unwrap();
+    let install = |start: &run_core::route::session::BattleStart, run: &RunState| {
+        let mut s = scene();
+        start
+            .install_lineup_with_equipment(
+                run,
+                &mut s,
+                team(),
+                |_, _| {},
+                |_, _, e| {
+                    assert_ne!(e.instance_id, item, "off-field gear must not install");
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            s.allies.iter().map(|u| u.id.as_str()).collect::<Vec<_>>(),
+            ["left", "back"]
+        );
+        assert_eq!(
+            s.mechanics.ally_positions[1],
+            BattlePosition::Line {
+                row: BattleRow::Back,
+                slot: 1
+            }
+        );
+        assert_eq!(run.field(), original);
+        assert_eq!(run.phainon_flame(), 0);
+        assert_eq!(run.battle_equipment(ally)[0].instance_id, item);
+        assert!(s.mechanics.aha.is_none());
+        simulate(&s, 42).unwrap()
+    };
+    let r = install(&start, game.run());
+    let retry = game.restart_battle().unwrap();
+    let again = install(&retry, game.run());
+    assert_eq!(format!("{r:?}"), format!("{again:?}"));
+    game.leave_battle().unwrap();
+    assert_eq!(game.run().field(), original);
+    assert!(!game.run().phainon_sacrifice_used());
+}

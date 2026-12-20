@@ -1,6 +1,8 @@
 //! 从已有队员实例组装战斗。角色编号只用于查表，存档仍保存已装好的规则。
 use super::*;
+use crate::currency_wars::characters::destruction::phainon::entry as phainon;
 use crate::elements::{Element, ElementProfile};
+pub use phainon::phainon_flame_value;
 use std::collections::BTreeMap;
 
 /// 星魂加级前的账号等级，默认使用试用等级。
@@ -113,6 +115,8 @@ pub struct LineupTrait {
 
 #[derive(Clone, Debug, Default)]
 pub struct TeamBuild {
+    /// 输入备战永久薪火。角色安装时已加上本场临时薪火。
+    pub phainon_flame: u32,
     /// 按当前运营目录的羁绊下标排列，含未激活的条目。
     pub trait_status: Vec<LineupTrait>,
     pub imbibitor_lunae: Vec<ImbibitorLunaePath>,
@@ -140,11 +144,22 @@ impl Scenario {
     }
 
     /// 先按已有阵容准备元素、站位和资源，再按 allies 的顺序安装规则。
-    /// 可只登记部分队员，保留其他已装配单位。整队共享一次时刻输入。
+    /// 可只登记部分队员。前台白厄需要所有前台队友的编号和星级来计算薪火。
+    /// 直接组装时由调用方传入原阵容羁绊。整队共享一次时刻输入。
     pub fn install_lineup(
         &mut self,
         lineup: &[CharacterBuild],
         input: TeamBuild,
+    ) -> Result<(), String> {
+        self.install_lineup_with_equipment(lineup, input, |_, _, _| Ok(()))
+    }
+
+    /// 入场转化后、安装角色前，为每位留场者应用装备。依次传入战斗下标和原阵容下标。
+    pub fn install_lineup_with_equipment(
+        &mut self,
+        lineup: &[CharacterBuild],
+        input: TeamBuild,
+        mut equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut slots = vec![None; self.allies.len()];
         let mut team = Team {
@@ -169,19 +184,14 @@ impl Scenario {
                 return Err(format!("invalid ally score for {id:?}"));
             }
         }
-        let mut needs_panels = false;
         for build in lineup {
-            let reg = character_registration(build.id)
-                .ok_or_else(|| format!("unsupported character {}", build.id))?;
             let &i = indices
                 .get(build.owner.as_str())
                 .ok_or_else(|| format!("unknown lineup owner {:?}", build.owner))?;
-            if slots[i].replace((build, reg)).is_some() {
+            if slots[i].replace(build).is_some() {
                 return Err(format!("duplicate lineup owner {:?}", build.owner));
             }
             build.validate()?;
-            team.elements.insert(build.owner.clone(), reg.element);
-            needs_panels |= reg.form != CharacterForm::Base;
         }
 
         self.assemble(|scene| {
@@ -189,7 +199,25 @@ impl Scenario {
             if !team.input.trait_status.is_empty() {
                 m.trait_status = std::mem::take(&mut team.input.trait_status);
             }
-            if needs_panels && m.currency_wars.is_empty() {
+            let retained = phainon::enter(scene, &mut slots, &mut team.input)?;
+            for (index, original) in retained.into_iter().enumerate() {
+                equip(scene, index, original)?;
+            }
+            let mut registered = Vec::new();
+            for (i, entry) in slots.iter().enumerate() {
+                if let Some(build) = *entry {
+                    let reg = character_registration(build.id)
+                        .ok_or_else(|| format!("unsupported character {}", build.id))?;
+                    team.elements.insert(build.owner.clone(), reg.element);
+                    registered.push((i, build, reg));
+                }
+            }
+            let m = &mut scene.mechanics;
+            if m.currency_wars.is_empty()
+                && registered
+                    .iter()
+                    .any(|(_, _, reg)| reg.form != CharacterForm::Base)
+            {
                 m.currency_wars = (0..slots.len())
                     .map(|i| CurrencyWarsPanel {
                         row: m.ally_row(i),
@@ -200,16 +228,12 @@ impl Scenario {
             if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
                 return Err("currency wars panels must match allies".into());
             }
-            for (i, entry) in slots.iter().enumerate() {
-                if let Some((build, reg)) = entry {
-                    scene.prepare_character(i, build, reg)?;
-                }
+            for &(i, build, reg) in &registered {
+                scene.prepare_character(i, build, reg)?;
             }
             scene.mechanics.validate_positions(slots.len())?;
-            for (i, entry) in slots.into_iter().enumerate() {
-                if let Some((build, reg)) = entry {
-                    (reg.install)(scene, i, build, reg, &mut team)?;
-                }
+            for (i, build, reg) in registered {
+                (reg.install)(scene, i, build, reg, &mut team)?;
             }
             if let Some(pair) = &team.input.twin_dragons {
                 crate::currency_wars::twin_dragons::bind(scene, lineup, pair, &team.input)?;
@@ -279,7 +303,7 @@ impl Scenario {
     }
 }
 
-pub(super) fn waiting(actions: &[Action]) -> bool {
+pub(crate) fn waiting(actions: &[Action]) -> bool {
     matches!(actions, [a] if a.id == "wait" && a.kind == ActionKind::Basic
         && a.sp_cost == 0 && a.sp_gain == 0 && a.energy_cost == 0. && a.energy_gain == 0.
         && (a.effects.is_empty() || matches!(a.effects.as_slice(),
@@ -289,7 +313,8 @@ pub(super) fn waiting(actions: &[Action]) -> bool {
 impl CharacterBuild {
     fn validate(&self) -> Result<(), String> {
         let l = self.levels;
-        if !(1..=3).contains(&self.stars)
+        let max_stars = if self.id == phainon::ROLE { 4 } else { 3 };
+        if !(1..=max_stars).contains(&self.stars)
             || self.eidolons > 6
             || [l.basic, l.memosprite_skill, l.memosprite_talent]
                 .iter()

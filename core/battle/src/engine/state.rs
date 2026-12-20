@@ -192,6 +192,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) modifiers: ModifierBook<'a>,
     /// 本场剩余即时复活次数。
     pub(super) revivals_left: u8,
+    pub(super) absent: bool,
     /// 归零后等待保命结算。恢复或进入无法战斗即清除，避免嵌套伤害重复结算。
     pub(super) pending_zero: bool,
     /// Most recent photo mark, stored by runtime instance.
@@ -313,6 +314,7 @@ impl<'a> CombatUnit<'a> {
             modifiers: ModifierBook::default(),
             revivals_left: spec.revival.map_or(0, |r| r.charges),
             spec,
+            absent: false,
             pending_zero: false,
             reporter_killer: None,
         }
@@ -381,7 +383,7 @@ impl<'a> CombatUnit<'a> {
     }
 
     pub(super) fn alive(&self) -> bool {
-        self.hp > 0.0
+        self.hp > 0.0 && !self.absent
     }
 
     pub(super) fn on_row(&self, row: BattleRow) -> bool {
@@ -649,6 +651,8 @@ impl<'a> Hook<'a> {
 
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 pub(super) struct State<'a, F> {
+    pub(super) form: Option<super::runtime::Form<'a>>,
+    pub(super) defeated_enemies: u32,
     pub(super) weaving: Vec<super::aglaea::Weaving>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
@@ -850,6 +854,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
         s.validate_basic_enhancements()?;
+        Self::validate_transformations(s)?;
         for (owner, id) in &s.mechanics.skill_point_substitutes {
             let marker = s.mechanics.modifier_definitions.get(id);
             if !s.allies.iter().any(|unit| unit.id == *owner)
@@ -1002,6 +1007,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
             enemy_timeline_suspension: EnemyTimelineSuspension::default(),
+            form: None,
+            defeated_enemies: 0,
             weaving,
             pending: Default::default(),
             death_rattles: Default::default(),
@@ -1201,7 +1208,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     summon: index,
                 },
             );
-            slot.dormant = matches!(action.effects.last(), Some(Effect::DismissSummon));
+            slot.dormant = matches!(action.effects.last(), Some(Effect::DismissSummon))
+                || self.input.mechanics.controlled_summons.get(id) == Some(&false);
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
                 axis,
@@ -1387,7 +1395,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         out.energy = unit.energy;
         out.ultimate_resource = unit.ultimate_resource.map(|balance| balance.amount);
         out.damage_reduction = 1.0 - retention;
-        out.alive = unit.alive();
+        out.alive = unit.hp > 0.;
         out.revivals_left = unit.revivals_left;
         out.remaining_distance = axis.remaining;
         out.speed = axis.speed;

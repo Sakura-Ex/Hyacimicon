@@ -35,6 +35,91 @@ impl<F: DamageFormula> State<'_, F> {
             }
     }
 
+    /// 施放前只读取已经绑定或可确定的目标，避免预先抽取随机目标。
+    pub(in crate::engine) fn skill_targets_ally(&self, recipient: usize) -> Result<bool, String> {
+        let Some(active) = self.current_action else {
+            return Ok(false);
+        };
+        let caster = active.actor;
+        if self.event.source.and_then(Source::unit) != Some(caster)
+            || self.units[caster].ally != self.units[recipient].ally
+            || !self.selectable(caster, recipient)
+        {
+            return Ok(false);
+        }
+        if self.bound_target == Some(recipient) {
+            return Ok(true);
+        }
+        // 清除旧契约等全队清理操作不参与本次技能选人。
+        let support_target = |effect: &Effect| match effect {
+            Effect::Heal { target, .. }
+            | Effect::DynamicHeal { target, .. }
+            | Effect::Shield { target, .. }
+            | Effect::LayeredShield { target, .. }
+            | Effect::AddModifier { target, .. }
+            | Effect::Dispel { target, .. }
+            | Effect::DispelLatest { target, .. }
+            | Effect::Energy { target, .. }
+            | Effect::DynamicEnergy { target, .. }
+            | Effect::RegenerateEnergy { target, .. }
+            | Effect::UltimateResource { target, .. }
+            | Effect::Speed { target, .. }
+            | Effect::Advance { target, .. }
+            | Effect::AdvanceAxes { target, .. }
+            | Effect::AdvanceNext { target, .. } => Some(*target),
+            _ => None,
+        };
+        for effect in &active.definition.effects {
+            if support_target(effect) == Some(Target::AllAllies) {
+                return Ok(true);
+            }
+            let Effect::WithTargets {
+                selection: q,
+                effects,
+            } = effect
+            else {
+                continue;
+            };
+            if q.side != TargetSide::Friendly
+                || matches!(
+                    q.order,
+                    TargetOrder::Random | TargetOrder::HighestScore | TargetOrder::WeightedScore
+                )
+                || !effects
+                    .iter()
+                    .any(|e| support_target(e) == Some(Target::ContextTarget))
+            {
+                continue;
+            }
+            q.validate()?;
+            let center = match q.area {
+                TargetArea::Ally(i) => {
+                    if i == recipient {
+                        return Ok(true);
+                    }
+                    continue;
+                }
+                TargetArea::AllyBlast(i) => {
+                    if i >= self.input.allies.len() {
+                        return Err("selected ally index outside roster".into());
+                    }
+                    Some(i)
+                }
+                TargetArea::Neighbors => Some(caster),
+                _ => self.bound_target,
+            };
+            let frame = self.target_scope(center, 1);
+            let side = self.field.side(self.units[caster].ally);
+            if self
+                .ordered_group(caster, *q, side, &frame)?
+                .any(|i| i == recipient)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(in crate::engine) fn select_group(
         &mut self,
         actor: usize,

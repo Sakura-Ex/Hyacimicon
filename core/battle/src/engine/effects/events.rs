@@ -325,6 +325,9 @@ impl<F: DamageFormula> State<'_, F> {
             let mut deferred_hp = Vec::new();
             for owner in 0..self.units.len() {
                 let unit = &mut self.units[owner];
+                if unit.absent && !(event == BattleEvent::TurnEnd && subject == Some(owner)) {
+                    continue;
+                }
                 let owner_is_subject = subject == Some(owner);
                 let before = unit.modifiers.instances.len();
                 unit.modifiers
@@ -395,7 +398,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             } else if global {
                 for (owner, unit) in self.units.iter().enumerate() {
-                    if unit.spec.id == t.spec.owner {
+                    if !unit.absent && unit.spec.id == t.spec.owner {
                         t.clock_for(owner).tick();
                     }
                 }
@@ -439,6 +442,9 @@ impl<F: DamageFormula> State<'_, F> {
                     .collect()
             };
             for owner in owners {
+                if self.units[owner].absent {
+                    continue;
+                }
                 if event == BattleEvent::BeforeIncapacitation
                     && subject.is_some_and(|i| !self.units[i].pending_zero)
                 {
@@ -617,6 +623,9 @@ impl<F: DamageFormula> State<'_, F> {
         for &layer in broken {
             self.shield_event(BattleEvent::ShieldBroken, target, layer, Some(action))?;
         }
+        if zero && self.units[target].pending_zero && self.form.is_some() {
+            self.survive_in_form(target, action);
+        }
         if zero && self.units[target].pending_zero {
             self.dispatch_event(
                 BattleEvent::BeforeIncapacitation,
@@ -625,7 +634,7 @@ impl<F: DamageFormula> State<'_, F> {
                 Some(Reaction::HpLoss { recipient: target }),
                 context,
             )?;
-            if std::mem::take(&mut self.units[target].pending_zero) && !self.units[target].alive() {
+            if std::mem::take(&mut self.units[target].pending_zero) && self.units[target].hp == 0. {
                 let unit = &self.units[target];
                 let next = self
                     .input
@@ -724,6 +733,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.units[target].alive() {
             self.queue_reporter_photo(target)?;
             if !self.units[target].ally {
+                self.defeated_enemies += 1;
                 self.dispatch_event(
                     BattleEvent::EnemyDefeated,
                     Some(target.into()),

@@ -79,7 +79,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some((owner, c)) = self.control else {
             return Ok(());
         };
-        let active = self.units[owner].alive();
+        // 暂离暂停施加者的能力，保留尚未到期的控制状态。
+        let active = self.units[owner].hp > 0.;
         for &i in self.field.side(false) {
             if !active || !self.units[i].alive() {
                 self.units[i].modifiers.remove(&c.mutual, Some(owner));

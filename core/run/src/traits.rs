@@ -8,6 +8,7 @@ pub(crate) use garden::GardenDefinition;
 pub use garden::{Chimera, ChimeraId, ChimeraKind, Garden, Recruitment};
 mod wish;
 pub use wish::WishProgress;
+mod phainon;
 mod svarog;
 pub use svarog::SvarogProgress;
 mod imbibitor;
@@ -34,6 +35,7 @@ impl TraitId {
 pub enum TraitKind {
     Style,
     Faction,
+    Unique,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +66,7 @@ pub(crate) struct Traits {
     garden: Option<Box<Garden>>,
     wish: Option<Box<wish::Wish>>,
     svarog: SvarogProgress,
+    phainon: phainon::Phainon,
     imbibitor: Option<imbibitor::Choice>,
     targets: Vec<targets::Selection>,
     changes: Vec<TraitThresholdChange>,
@@ -84,6 +87,7 @@ impl Traits {
             garden: catalog.garden.as_ref().map(Garden::new),
             wish: None,
             svarog: SvarogProgress::default(),
+            phainon: phainon::Phainon::default(),
             imbibitor: None,
             targets: Vec::new(),
             changes: Vec::new(),

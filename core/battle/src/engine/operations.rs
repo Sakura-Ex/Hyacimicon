@@ -548,7 +548,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.enqueue_follow_up(executor, index)
     }
 
-    fn follow_up_index(
+    pub(super) fn follow_up_index(
         actions: &[Action],
         owner: &str,
         action: &str,

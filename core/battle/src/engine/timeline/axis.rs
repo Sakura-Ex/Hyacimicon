@@ -105,6 +105,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.enemy_timeline_suspension.active() {
             return self.advance_locked();
         }
+        let form_wait = self.form_wait()?;
         let unit_first = self.input.mechanics.unit_before_cycle;
         let mut next = COUNTDOWN;
         let mut delta = self.cycle_av();
@@ -115,8 +116,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 next = i;
             }
         }
+        if let Some(wait) = form_wait.filter(|&wait| wait <= delta) {
+            delta = wait;
+            next = COUNTDOWN;
+        }
         let expire = self.character_wait(delta);
         delta = expire.unwrap_or(delta);
+        self.advance_form(delta);
         self.timeline.advance(delta)?;
         let deadline_ties = unit_first && delta == self.cycle_av();
         for &i in self.field.axes() {
@@ -142,7 +148,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
     /// 锁定结束是独立的调度边界，解除后先处理等待中的主动请求。
     fn advance_locked(&mut self) -> Result<Next, String> {
-        let mut delta = self.enemy_timeline_suspension.remaining_av;
+        let mut delta = self
+            .enemy_timeline_suspension
+            .remaining_av
+            .min(self.form_wait()?.unwrap_or(f64::INFINITY));
         let mut next = Next::Boundary;
         for (i, axis) in self.active_axes() {
             if axis.is_enemy(&self.units) {
@@ -157,6 +166,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let expire = self.character_wait(delta);
         delta = expire.unwrap_or(delta);
         self.timeline.advance(delta)?;
+        self.advance_form(delta);
         self.enemy_timeline_suspension.remaining_av -= delta;
         for &i in &self.field.axes()[1..] {
             let axis = &mut self.axes[i];

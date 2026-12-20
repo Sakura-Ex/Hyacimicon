@@ -433,9 +433,21 @@ impl<F: DamageFormula> State<'_, F> {
         }
         Ok(())
     }
+    /// 暂离期间的绝对时间不计入队友的角色倒计时。
+    pub(super) fn resume_character_countdowns(&mut self, elapsed: f64) {
+        for w in &mut self.weaving {
+            if self.units[w.base.owner].absent {
+                if let Some(end) = &mut w.base.deadline {
+                    *end += elapsed;
+                }
+            }
+        }
+    }
+
     pub(super) fn character_wait(&self, delta: f64) -> Option<f64> {
         self.weaving
             .iter()
+            .filter(|w| !self.units[w.base.owner].absent)
             .filter_map(|w| w.base.deadline)
             .map(|end| (end - self.timeline.now).max(0.))
             .filter(|&wait| wait <= delta)
@@ -444,7 +456,9 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn expire_characters(&mut self) -> Result<(), String> {
         for index in 0..self.weaving.len() {
             let w = &self.weaving[index];
-            if w.base.deadline.is_some_and(|end| end <= self.timeline.now) {
+            if !self.units[w.base.owner].absent
+                && w.base.deadline.is_some_and(|end| end <= self.timeline.now)
+            {
                 if let Some(sprite) = w.base.sprite {
                     self.dismiss_memosprite(w.base.owner, self.units[sprite].spec.id)?;
                 }

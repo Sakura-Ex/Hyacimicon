@@ -677,3 +677,11 @@ fn mutual_hits_use_the_controlled_enemy_and_detonate_only_once() {
     s.mechanics.mind_control_hits.insert("f0".into(), 0);
     assert!(BattleSession::new(&s, 42).is_err());
 }
+#[test]
+fn auto_uses_skill_when_one_skill_point_is_available() {
+    for (sp, energy) in [(0, 20.), (1, 30.)] {
+        let mut s = scene(build(1005), 1);
+        s.ally_skill_points.initial = sp;
+        close(state(&simulate(&s, 42).unwrap(), "k").energy, energy);
+    }
+}

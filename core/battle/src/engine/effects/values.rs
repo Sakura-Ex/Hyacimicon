@@ -58,6 +58,12 @@ impl<F: DamageFormula> State<'_, F> {
         condition: &Condition,
     ) -> Result<bool, String> {
         Ok(match condition {
+            Condition::SkillTargetsSelf => self.skill_targets_ally(actor)?,
+            Condition::NoReadyEnemy => !self.active_axes().any(|(axis, a)| {
+                a.remaining == 0.
+                    && a.is_enemy(&self.units)
+                    && self.turn.map(state::NaturalTurn::axis) != Some(axis)
+            }),
             Condition::EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
             Condition::AllyAttackHitEnemy => self.ally_attack_hit_enemy(actor),
             Condition::EnemyAttackHitFront => {

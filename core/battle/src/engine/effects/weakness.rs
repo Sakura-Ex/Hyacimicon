@@ -52,6 +52,12 @@ impl<F: DamageFormula> State<'_, F> {
                     .flatten()
                     .copied()
             })
+            .chain(
+                self.form
+                    .as_ref()
+                    .filter(move |_| !self.units[owner].ally)
+                    .map(|f| f.rule.weakness),
+            )
     }
 }
 

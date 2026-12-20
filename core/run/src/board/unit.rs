@@ -55,7 +55,13 @@ impl RunState {
     pub fn insert_unit(&mut self, unit: Unit) -> UnitId {
         debug_assert!((1..=self.catalog.get(unit.character).max_stars).contains(&unit.stars));
         if let Some(pool) = &mut self.pool {
-            pool.reserve(unit.character, unit.copies());
+            let copies = unit.copies();
+            if copies > pool.capacity(unit.character) {
+                // 恢复由特殊来源合成的实例（如四星白厄），沿用奖励的超领记账。
+                pool.claim_reward_copies(unit.character, copies);
+            } else {
+                pool.reserve(unit.character, copies);
+            }
         }
         self.insert_reserved_unit(unit)
     }
@@ -115,13 +121,17 @@ impl RunState {
         }
         let price = self.sale_price(id);
         let balance = self.coins + price;
+        self.withdraw_owned_unit(id);
+        self.coins = balance;
+        price
+    }
+
+    pub(crate) fn withdraw_owned_unit(&mut self, id: UnitId) {
         if let Some(pos) = self.board.position_of(id) {
             self.write_position(pos, None);
         }
         self.items.return_to_bag(id);
         self.remove_unit(id);
-        self.coins = balance;
-        price
     }
 
     /// 调用方先清空站位，并收回该角色的装备。

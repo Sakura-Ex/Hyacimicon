@@ -603,3 +603,15 @@ fn saved_currency_wars_scene_preserves_actions_and_seeded_results() {
         assert_eq!(a.dynamic_values, b.dynamic_values);
     }
 }
+#[test]
+fn auto_heal_decision_changes_across_half_sprite_hp() {
+    for (hit, points) in [(600., 3), (630., 1)] {
+        let mut s = base(175., 0, 1);
+        s.waves[0][0].stats.speed = 10000. / 150.;
+        s.waves[0][0].actions = vec![action("aoe", vec![damage(hit, Target::AllEnemies)])];
+        s.max_actions = 20;
+        s.max_av = 201.;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, points);
+    }
+}

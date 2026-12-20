@@ -103,6 +103,12 @@ let result = simulate(&scene, start.seed)?;
 
 由运营层提供场格、角色编号、星级与开场修正。调用方提供已计入装备、羁绊等影响的面板和全队参数。只需默认试用配置且无需阿哈时刻时可用 `install_lineup`。同一会话重试后须使用新的开战回执。见[棋盘到战斗的回归](../../../core/run/tests/character_lineup.rs)。
 
+### 白厄与盗火行者
+
+备战时用 [MatchSession::phainon_sacrifices](../../../core/run/src/traits/phainon.rs) 预览白厄、材料实例和新增薪火，再用 `sacrifice_to_phainon` 执行。每次备战一次。移除材料，装备退包，卡牌回池，金币不变。进入新节点恢复次数。重开和暂离保留本局薪火与使用记录。
+
+开战回执传递完整阵容、羁绊计数和永久薪火。前台白厄在装备和角色安装前临时转化其余前台成员，保留后台原场格。该场景的参战者下标可能变化，装备仍按原棋子实例查找。后台白厄保留阵容。直接组装战斗时，通过 `TeamBuild.phainon_flame` 和 `trait_status` 传入永久薪火及 300202 的激活状态。见[角色规则](../battle-simulation/characters.md#010-白厄)。
+
 ## 对局内存状态
 
 源码位于 [core/run/src](../../../core/run/src)。`lib.rs` 组装对局状态并导出公共接口。模块入口使用模块名作为文件名，子模块放在同名目录中。例如，`traits.rs` 组织各项羁绊，`traits/garden.rs` 实现奇兽花园，`traits/garden/tests.rs` 存放对应测试。

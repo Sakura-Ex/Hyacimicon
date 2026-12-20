@@ -148,6 +148,17 @@ impl BattleStart {
         for (local, id) in run.catalog().s2_trait_ids() {
             team.trait_status[local.index()].id = Some(id);
         }
+        team.phainon_flame = run.phainon_flame();
+        // 旧目录可省略独立羁绊。保留其余羁绊的本地下标和转化前人数。
+        if lineup.iter().any(|build| build.id == 140802)
+            && !team.trait_status.iter().any(|s| s.id == Some(300202))
+        {
+            team.trait_status.push(LineupTrait {
+                id: Some(300202),
+                members: 1,
+                active_threshold: 1,
+            });
+        }
         team.imbibitor_lunae = run.imbibitor_paths()?;
         let index_of = |id| {
             fields
@@ -178,12 +189,13 @@ impl BattleStart {
         // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
         let mut prepared = scene.clone();
         self.apply_to(&mut prepared.mechanics, &fields);
-        for (index, &id) in run.field().iter().flatten().enumerate() {
+        prepared.install_lineup_with_equipment(&lineup, team, |battle, index, original| {
+            let id = run.field()[fields[original]].ok_or("missing equipment recipient")?;
             for item in run.battle_equipment(id) {
-                equip(&mut prepared, index, item)?;
+                equip(battle, index, item)?;
             }
-        }
-        prepared.install_lineup(&lineup, team)?;
+            Ok(())
+        })?;
         *scene = prepared;
         Ok(())
     }

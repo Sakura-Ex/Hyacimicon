@@ -129,6 +129,11 @@ pub enum EnemyTargetSelection {
 pub enum Effect {
     /// 在 BeforeFrontCharacterDamage 中抵挡本次攻击对事件目标的伤害。
     GuardAttackTarget,
+    /// 按施放者表达式结算已确定数值的追加真实伤害。
+    TrueDamage {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
     /// 对目标造成按其当前生命上限计算的真实伤害。
     MaxHpTrueDamage {
         ratio: f64,
@@ -141,6 +146,12 @@ pub enum Effect {
     },
     /// 一次性召唤物的动作末尾标记。此类轴位初始待命，自身行动结束后退场。
     DismissSummon,
+    /// 切换常驻召唤物在场状态，或令已在场的召唤物插入一次行动。
+    ControlSummon {
+        id: String,
+        active: bool,
+        immediate: bool,
+    },
     /// 共享笑点。在万相期间同一余额按爽点使用。
     GainPunchlines {
         amount: f64,
@@ -681,6 +692,10 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    /// 除当前回合外，没有其他已到达行动点的敌方行动轴。
+    NoReadyEnemy,
+    /// 施放前已确定的友方主目标或直接群体辅助目标包含监听者。
+    SkillTargetsSelf,
     /// 敌方自然行动条和倒计时正在暂停。
     EnemyTimelineSuspended,
     /// 同阵营单位，含自身和后台，排除独立战斗事件。

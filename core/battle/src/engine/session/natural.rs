@@ -83,7 +83,11 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     pub(super) fn end_normal_turn(&mut self, axis: usize) -> Result<(), String> {
         self.state.dispatch_turn(BattleEvent::TurnEnd, axis)?;
         let unit = &self.state.axes[axis];
-        if unit.summon().is_none() || unit.active(&self.state.units) {
+        // 已经开始的召唤物回合照常收尾，主人暂离时保留下次行动距离。
+        if unit.summon().is_none()
+            || unit.active(&self.state.units)
+            || (!unit.dormant && self.state.units[unit.unit()].absent)
+        {
             let distance = (DISTANCE - unit.next_shift).max(0.0);
             self.state
                 .check_enemy_spawn_axis(unit.unit(), distance, unit.speed)?;

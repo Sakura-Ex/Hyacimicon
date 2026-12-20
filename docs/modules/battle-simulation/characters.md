@@ -9,7 +9,7 @@
 3. 遇到无法正确表达的规则，先写一个能区分正确与错误结果的用例。已有功能缺少入口时补接口，缺少结算语义时再扩展引擎。回查此前受影响的角色，确认目标、时点和来源一致后再简化。
 4. 每完成一个角色，更新下表。按[规则验证](../../project/game-rules.md#规则验证)记录实现范围、回归结果、资料或实测依据和待核对项。已有“待实测”项也可凭充分的公开资料确认。
 
-每次交付检查[定期清理与遗留问题](cleanup.md)。首次清理覆盖 001 至 006，下次在 010 交付时同时执行五人和十人检查。
+每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010 的检查，下次在 015 交付时执行五人检查。
 
 ## 统一组装
 
@@ -25,14 +25,14 @@ let builds: Vec<_> = roster.iter().map(|entry| {
 scene.install_lineup(&builds, team)?;
 ```
 
-- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005、1107、1213，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302、141402。110702 按已有站位选择前台或后台。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
+- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005、1107、1213、1214、1408，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302、141402、121402、140802。110702 和 140802 按已有站位选择前台或后台。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
 - 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
 - [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
 
 ## 开发记录
 
-当前已推进到 [009 雪衣](#009-雪衣)，下一位是 **010 白厄**。白厄交付时同步执行五人和十人检查。下表的未确认项保留到第一版验收。
+当前已推进到 [010 白厄](#010-白厄)，下一位是 **011 帕姆王**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -47,6 +47,14 @@ scene.install_lineup(&builds, team)?;
 | 007 丹恒·饮月 | 基础 1213、玩法前台 121302、逆鳞、强化普攻、零至六魂、额外星魂、四项赋能与双龙吟 | [专项回归](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)和[棋盘选羁绊](../../../core/run/tests/character_lineup.rs) | 真实装备效果、反击削韧和回能待核 |
 | 008 丹恒·腾荒 | 玩法后台 141402 一至三星、自动选同袍、战技、龙灵、零至六魂和双龙吟联动 | [腾荒专项](../../../core/battle/tests/currency_wars/permansor_terrae.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 选人权重合成及同袍退场、复活待核 |
 | 009 雪衣 | 基础 1214、玩法前台 121402 一至三星、恶报、追击、枷锁灵柩、判官天平、行迹和零至六魂 | [专项回归](../../../core/battle/tests/currency_wars/xueyi.rs)和[棋盘交接](../../../core/run/tests/character_lineup.rs) | 玩法追击回能、零碎削韧取整和自动评分待核 |
+| 010 白厄 | 基础 1408、玩法 140802 前后台一至四星、变身、薪火、盗火行者、行迹和零至六魂 | [专项及混编](../../../core/battle/tests/currency_wars/phainon.rs)和[备战至重开](../../../core/run/tests/character_lineup.rs) | 自动选招、特殊关进度、转化监听及满星奖励见[清理记录](cleanup.md) |
+
+### 010 白厄
+
+- [基础角色](../../../core/battle/src/characters/destruction/phainon.rs)用火种发动终结技，变身后用毁伤选招。普通战技获得两点火种，队友施技选中、受敌方技能攻击和行迹回能分别判定。变身使用独立行动条，首回合立即行动，第八回合自动收尾。队友暂离，原行动进度保留。致命伤提前触发收尾。手动模式按形态和毁伤筛选，自动模式优先满额天裁，其次对多个敌人使用守势，否则强化普攻。
+- [玩法角色](../../../core/battle/src/currency_wars/characters/destruction/phainon.rs)共用一个编号。前台在组装时把其他前台队友临时转为薪火，保留运营提供的完整羁绊。后台直接以卡厄斯兰那行动，提供全队幸运一击率，自动打出十六次弹射，再按存活人数均分末段。六魂真伤前台取当前生命最高者，后台取本次命中者中生命上限最高者。星级生命、速度及账号白值按有效面板约定传入。
+- [盗火行者](../../../core/battle/src/currency_wars/fire_thief.rs)读取运营提供的 300202。前台随变身出入，后台常驻。每次行动降低挑战进度上限 3 个百分点，通常最多 18，后台二魂最多 28。按全场敌人实例提供 `mechanics.challenge_weights`，空表按等权击败计算。达标返回 `Victory` 和 `ChallengeProgressReached`，保留存活敌人、后续波次与真实击杀数。
+- 依据为 4.7 数据快照 dfdfe3337 的 AvatarSkillConfig、AvatarRankConfig、GridFightRoleStar、GridFightPhanionUniqueTrait、GridFightBackBESkillConfig、GridFightBackRoleRank、前后台 Ability 和 300202 StageAbility。交叉对照[米游社专题](https://www.miyoushe.com/sr/wiki/content/8195/detail?bbs_presentation_style=no_header)和[盗火行者说明](https://wiki.biligame.com/sr/index.php?title=货币战争/羁绊/盗火行者&oldid=106586)。黄金裔高星收益按分档表读取。测试使用合成面板，白厄专项 21 项战斗、3 项运营通过。工作区开启诊断通过 1306 项，战斗默认特性通过 655 项，格式与严格 Clippy 通过。实战校准项见清理记录。
 
 ### 009 雪衣
 

@@ -39,6 +39,8 @@ pub enum Outcome {
 pub enum Termination {
     /// 全部敌人被击败。
     EnemiesDefeated,
+    /// 挑战进度达到降低后的上限，保留存活敌人和未入场波次。
+    ChallengeProgressReached,
     /// 我方全部被击败。
     AlliesDefeated,
     /// 双方均被击败。

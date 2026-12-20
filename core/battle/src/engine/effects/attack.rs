@@ -47,11 +47,17 @@ pub(super) enum Scope<'a> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 一次性召唤物以自己的轴位报告自爆，避免把攻击记到前台主人身上。
+    /// 一次性召唤物和可控召唤物以自己的轴位报告攻击。
     pub(super) fn attack_source(&self, actor: usize) -> Source {
         if let Some(i) = self.current_summon {
             let summon = &self.summons[i.0];
-            if matches!(summon.action.effects.last(), Some(Effect::DismissSummon)) {
+            if matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
+                || self
+                    .input
+                    .mechanics
+                    .controlled_summons
+                    .contains_key(self.axes[summon.axis].id)
+            {
                 return Source::Axis(summon.axis);
             }
         }

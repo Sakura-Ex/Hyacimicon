@@ -55,6 +55,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let summon = template.ok_or_else(|| format!("missing single-use summon {action}"))?;
+        self.enqueue_summon(owner, summon)
+    }
+
+    fn enqueue_summon(&mut self, owner: usize, summon: SummonId) -> Result<(), String> {
         self.enqueue(Pending {
             actor: owner,
             summon: Some(summon),
@@ -351,6 +355,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.attack.guarded_target = self.event.target;
             }
+            Effect::TrueDamage { ref amount, target } => {
+                let amount = finite(self.evaluate(actor, amount)?, "true damage")?;
+                if amount < 0. {
+                    return Err("negative true damage".into());
+                }
+                if amount > 0. {
+                    let source = self.attack_source(actor);
+                    for victim in self.targets(actor, action, target)? {
+                        if !self.units[victim].alive() {
+                            continue;
+                        }
+                        let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
+                        let result =
+                            self.resolve_hit(source, victim, action, DamageResult::plain(amount));
+                        self.damage_attack_type = saved;
+                        result?;
+                    }
+                }
+            }
             Effect::MaxHpTrueDamage { ratio, target } => {
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid max HP damage ratio".into());
@@ -386,6 +409,45 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action: ref id,
                 immediate,
             } => self.deploy_single_use_summon(actor, id, immediate)?,
+            Effect::ControlSummon {
+                ref id,
+                active,
+                immediate,
+            } => {
+                let index = self
+                    .summons
+                    .iter()
+                    .position(|summon| {
+                        let axis = &self.axes[summon.axis];
+                        axis.unit() == actor && axis.id == id.as_str()
+                    })
+                    .ok_or_else(|| format!("unknown controlled summon {id}"))?;
+                if !self.input.mechanics.controlled_summons.contains_key(id) {
+                    return Err(format!("summon {id} is not controllable"));
+                }
+                let axis = self.summons[index].axis;
+                if self.axes[axis].dormant == active {
+                    self.axes[axis].remaining = DISTANCE;
+                    self.axes[axis].next_shift = 0.;
+                    self.axes[axis].dormant = !active;
+                    trace!(
+                        self,
+                        if active {
+                            "summon_spawn"
+                        } else {
+                            "summon_despawn"
+                        },
+                        TraceAxis(axis),
+                        Some(actor),
+                        None,
+                        None,
+                        None
+                    );
+                }
+                if immediate && active {
+                    self.enqueue_summon(actor, SummonId(index))?;
+                }
+            }
             Effect::DismissSummon => {
                 let i = self.current_summon.ok_or("dismiss requires a summon")?;
                 let axis = self.summons[i.0].axis;

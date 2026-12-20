@@ -1,6 +1,8 @@
 //! 角色与战斗的静态接点。动作合法性、自动偏好和主目标分别求值，
 //! 手动决策和自动执行共享可选名单。这里不另存角色状态。
 use super::*;
+mod transformation;
+pub(super) use transformation::Form;
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn open_characters(&mut self) -> Result<(), String> {
@@ -23,7 +25,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
-        self.units[actor].modifiers.immune(kind) || self.weaving_immune(actor, kind)
+        self.units[actor].modifiers.immune(kind)
+            || self.weaving_immune(actor, kind)
+            || (kind == StatusKind::Control && self.transformed(actor))
     }
 
     pub(super) fn clears_roster(&self, actor: usize, id: &str) -> bool {
@@ -60,7 +64,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
-        self.weaving.iter().all(|w| w.base.allows(actor, action))
+        self.form_allows(actor, action)
+            && self.weaving.iter().all(|w| w.base.allows(actor, action))
             && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
     }
 
@@ -122,6 +127,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         cast: Option<(usize, &Action, bool)>,
     ) -> Result<(), String> {
         if let Some((actor, action, unit)) = cast {
+            if unit && action.kind == ActionKind::Ultimate {
+                self.enter_form(actor)?;
+            }
             self.weaving_end(actor, action, unit)?;
             if unit && !self.input.mechanics.currency_wars.is_empty() {
                 self.try_currency_wars_combo(actor, action)?;
@@ -139,7 +147,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn project_countdowns(&self, axis: &mut Vec<AxisPosition>) {
+        if let Some(form) = &self.form {
+            let speed = self.form_speed(form);
+            axis.push(AxisPosition {
+                id: format!("{}/countdown", self.units[form.owner].spec.id),
+                summon_owner: None,
+                remaining_distance: form.distance,
+                speed,
+                waiting_av: form.distance / speed,
+            });
+        }
         for w in &self.weaving {
+            if self.units[w.base.owner].absent {
+                continue;
+            }
             if let Some(end) = w.base.deadline {
                 let waiting_av = (end - self.timeline.now).max(0.);
                 let speed = w.base.countdown_speed();

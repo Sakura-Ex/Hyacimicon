@@ -1,0 +1,624 @@
+//! 白厄与卡厄斯兰那。攻击力10，关闭暴击和幸运一击，使用前后台实际位置。
+use crate::common::*;
+use battle_core::{
+    decision::DecisionPoint,
+    elements::Element,
+    engine::{simulate, BattleSession, BattleStep},
+    model::*,
+};
+
+fn build(id: u32) -> CharacterBuild {
+    let mut b = CharacterBuild::new("p", id);
+    b.levels.basic = 6;
+    b.levels.skill = 10;
+    b.levels.ultimate = 10;
+    b.levels.talent = 10;
+    b.traces = Traces {
+        b1: false,
+        b2: false,
+        b3: false,
+    };
+    b
+}
+fn raw(row: BattleRow, n: usize) -> Scenario {
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("p", 100.), row),
+            (unit("other", 1.), BattleRow::Front),
+        ],
+        n,
+    );
+    s.mechanics.ally_positions = vec![
+        BattlePosition::Line { row, slot: 0 },
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 1,
+        },
+    ];
+    s.ally_skill_points.initial = 3;
+    s.mechanics.base_speed = [("p".into(), 100.), ("other".into(), 1.)].into();
+    for panel in &mut s.mechanics.currency_wars {
+        panel.lucky_hit_damage = 0.;
+    }
+    for foe in &mut s.waves[0] {
+        foe.stats.max_hp = 1e6;
+        foe.initial_hp = 1e6;
+        s.mechanics
+            .natural_weaknesses
+            .insert(foe.id.clone(), vec![Element::Physical]);
+    }
+    s
+}
+fn base(b: CharacterBuild, n: usize) -> Scenario {
+    let mut s = raw(BattleRow::Front, n);
+    s.mechanics.currency_wars.clear();
+    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s
+}
+fn back(stars: u8, rank: u8, n: usize) -> Scenario {
+    let mut b = build(140802);
+    b.stars = stars;
+    b.eidolons = rank;
+    let mut s = raw(BattleRow::Back, n);
+    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s
+}
+fn loss(r: &BattleResult, i: usize) -> f64 {
+    1e6 - state(r, &format!("f{i}")).hp
+}
+fn manual(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
+    let mut session = BattleSession::new(s, 42).unwrap();
+    let mut used = false;
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert {
+            session.submit(id, None).unwrap();
+        } else {
+            let op = d
+                .legal
+                .iter()
+                .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == kind)
+                .unwrap()
+                .clone();
+            assert!(!used);
+            used = true;
+            session.submit_targeted(id, op, target).unwrap();
+        }
+    }
+    assert!(used);
+    session.into_result().unwrap()
+}
+#[test]
+fn ordinary_actions_target_correctly_and_only_skill_grants_two_coreflames() {
+    let s = base(build(1408), 5);
+    let basic = manual(&s, ActionKind::Basic, "f2");
+    let skill = manual(&s, ActionKind::Skill, "f2");
+    for i in 0..5 {
+        close(loss(&basic, i), if i == 2 { 10. } else { 0. });
+        close(loss(&skill, i), [0., 12., 30., 12., 0.][i]);
+    }
+    assert_eq!(state(&basic, "p").ultimate_resource, Some(0.));
+    assert_eq!(state(&skill, "p").ultimate_resource, Some(2.));
+    assert_eq!(basic.ally_skill_points, 4);
+    assert_eq!(skill.ally_skill_points, 2);
+}
+#[test]
+fn backline_is_automatic_and_all_four_stars_are_registered() {
+    let forms: Vec<_> = character_forms(1408).map(|r| r.id).collect();
+    assert!(forms.contains(&1408) && forms.contains(&140802));
+    for (stars, power) in [(1, 200.), (2, 320.), (3, 2000.), (4, 10000.)] {
+        let s = back(stars, 0, 1);
+        assert!(s.mechanics.automatic_allies.contains("p"));
+        close(s.mechanics.currency_wars[0].back.base, power);
+        let r = simulate(&s, 42).unwrap();
+        assert!(loss(&r, 0) > 0.);
+        assert_eq!(r.ally_skill_points, 3);
+    }
+}
+#[test]
+fn fourth_star_is_not_a_global_relaxation() {
+    for (id, stars) in [(1408, 4), (121402, 4), (140802, 5)] {
+        let mut b = build(id);
+        b.stars = stars;
+        let mut s = raw(BattleRow::Front, 1);
+        assert!(s.install_lineup(&[b], TeamBuild::default()).is_err());
+        assert_eq!(s.allies.len(), 2);
+        assert_eq!(s.allies[0].actions[0].id, "wait");
+    }
+}
+#[test]
+fn backline_sixteen_bounces_and_one_shared_finisher_at_all_stars() {
+    for stars in 1..=4 {
+        let outcome = |n| {
+            let mut s = back(stars, 0, n);
+            // 排除幸运一击随机性，比较总段数和单敌、三敌的总伤害。
+            s.mechanics.triggers.push(Trigger {
+                owner: "other".into(),
+                event: BattleEvent::Hit,
+                subject: Some("p".into()),
+                action: None,
+                uses: 0,
+                expires_on: None,
+                duration: 0,
+                effects: vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                }],
+            });
+            let r = simulate(&s, 42).unwrap();
+            close(state(&r, "other").energy, 16. + n as f64);
+            (0..n).map(|i| loss(&r, i)).sum::<f64>()
+        };
+        let single = outcome(1);
+        let triple = outcome(3);
+        assert!(
+            (single - triple).abs() < 1e-5,
+            "{stars}: {single} vs {triple}"
+        );
+    }
+}
+
+#[test]
+fn price_star_and_chrysos_table_is_not_linear() {
+    for (id, expected) in [
+        (140202, [8, 26, 3355, 6330]),
+        (100502, [6, 20, 1000, 5000]),
+        (100402, [2, 6, 14, 36]),
+    ] {
+        for (i, value) in expected.into_iter().enumerate() {
+            assert_eq!(phainon_flame_value(id, i as u8 + 1), Some(value));
+        }
+    }
+    for (id, stars) in [(140802, 0), (140802, 5), (151112, 4), (0, 1)] {
+        assert_eq!(phainon_flame_value(id, stars), None);
+    }
+}
+fn transformed(actions: u32) -> Scenario {
+    let mut s = base(build(1408), 1);
+    s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 15.;
+    s.max_actions = actions;
+    s.max_av = 2000.;
+    s
+}
+#[test]
+fn eight_turns_spend_scourge_keep_overflow_and_restore_party() {
+    let r = simulate(&transformed(2), 42).unwrap();
+    assert_eq!(state(&r, "p").ultimate_resource, Some(3.));
+    close(state(&r, "p").dynamic_values["phainon.scourge"], 0.);
+    close(state(&r, "p").dynamic_values["phainon.remaining"], 7.);
+    close(state(&r, "other").hp, 1000.);
+    let r = simulate(&transformed(9), 42).unwrap();
+    assert_eq!(r.actions, 9);
+    assert!(state(&r, "other").alive);
+    assert!(!state(&r, "p")
+        .modifiers
+        .iter()
+        .any(|m| m.id == "phainon.form"));
+    close(state(&r, "p").dynamic_values["phainon.remaining"], 0.);
+    assert_eq!(r.ally_skill_points, 3);
+}
+#[test]
+fn lethal_hit_exits_early_and_restores_allies_without_borrowing_a_revive() {
+    let mut s = transformed(4);
+    let f = &mut s.waves[0][0];
+    f.stats.speed = 80.;
+    f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
+    let r = simulate(&s, 42).unwrap();
+    let p = state(&r, "p");
+    assert!(p.alive && state(&r, "other").alive);
+    assert!(p.dynamic_values["phainon.remaining"] > 0.);
+    assert!(!p.modifiers.iter().any(|m| m.id == "phainon.form"));
+    close(state(&r, "other").hp, 1000.);
+}
+#[test]
+fn technique_and_e6_do_not_turn_scourge_into_coreflame() {
+    let mut b = build(1408);
+    b.technique = true;
+    b.eidolons = 6;
+    let r = simulate(&base(b, 2), 42).unwrap();
+    close(state(&r, "other").energy, 25.);
+    close(state(&r, "p").dynamic_values["phainon.scourge"], 2.);
+    assert_eq!(state(&r, "p").ultimate_resource, Some(6.));
+    assert_eq!(r.ally_skill_points, 4);
+    close(loss(&r, 1), 20.);
+}
+fn thief(flame: u32) -> TeamBuild {
+    TeamBuild {
+        trait_status: vec![LineupTrait {
+            id: Some(300202),
+            members: 1,
+            active_threshold: 1,
+        }],
+        phainon_flame: flame,
+        ..Default::default()
+    }
+}
+#[test]
+fn thief_lowers_weighted_victory_threshold_without_a_kill() {
+    for (rank, cap) in [(0, 18), (2, 28)] {
+        for short in [0, 1] {
+            let mut s = raw(BattleRow::Back, 2);
+            let mut b = build(140802);
+            b.eidolons = rank;
+            s.install_lineup(&[b], thief(10)).unwrap();
+            s.max_actions = 35;
+            s.max_av = 2000.;
+            s.waves[0][0].initial_hp = 1.;
+            s.mechanics.challenge_weights =
+                [("f0".into(), 100 - cap - short), ("f1".into(), cap + short)].into();
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(
+                r.termination == Termination::ChallengeProgressReached,
+                short == 0
+            );
+            assert!(state(&r, "f1").alive);
+            close(
+                state(&r, "p").dynamic_values["fire_thief.stolen"],
+                f64::from(cap),
+            );
+        }
+    }
+}
+#[test]
+fn temporary_flame_added_to_permanent_without_installing_absent_ally() {
+    let mut s = raw(BattleRow::Front, 1);
+    s.install_lineup(
+        &[CharacterBuild::new("other", 140202), build(140802)],
+        thief(10),
+    )
+    .unwrap();
+    assert_eq!(s.allies.len(), 1);
+    assert!(s.mechanics.memosprites.is_empty());
+    close(s.mechanics.currency_wars[0].damage_bonus, 0.36);
+    close(s.mechanics.traditional_summons[0].stats.speed, 236.);
+    assert!(simulate(&s, 42).is_ok());
+}
+#[test]
+fn back_e6_true_damage_tracks_highest_max_hp_even_when_injured() {
+    let run = |rank| {
+        let mut s = back(1, rank, 2);
+        s.waves[0][1].stats.max_hp = 2e6;
+        s.waves[0][1].initial_hp = 500000.;
+        simulate(&s, 42).unwrap()
+    };
+    let before = run(5);
+    let after = run(6);
+    close(loss(&after, 0), loss(&before, 0));
+    let damage = loss(&before, 0) + 500000. - state(&before, "f1").hp;
+    close(
+        state(&before, "f1").hp - state(&after, "f1").hp,
+        damage * 0.36,
+    );
+}
+#[cfg(feature = "diagnostics")]
+#[test]
+fn first_ten_mixed_rosters_replay_with_reversed_registration() {
+    use BattleRow::{Back, Front};
+    for guest in [("aglaea", 140202, Front), ("kafka", 100502, Front)] {
+        let make = |reverse| {
+            let roles = [
+                ("aha", 151112, Front),
+                guest,
+                ("moon", 121302, Front),
+                ("xueyi", 121402, Front),
+                ("jade", 131402, Back),
+                ("wolf", 150402, Back),
+                ("clara", 110702, Back),
+                ("terra", 141402, Back),
+                ("p", 140802, Back),
+            ];
+            let mut s = super::quantum_scene(
+                roles
+                    .iter()
+                    .map(|&(id, _, row)| (unit(id, 100.), row))
+                    .collect(),
+                3,
+            );
+            s.max_actions = 45;
+            s.ally_skill_points.initial = 3;
+            s.mechanics.base_attack.insert("jade".into(), 7.);
+            for f in &mut s.waves[0] {
+                f.stats.max_hp = 1e8;
+                f.initial_hp = 1e8;
+                f.stats.speed = 85.;
+                f.actions = vec![action("hit", vec![damage(1., Target::AllEnemies); 2])];
+                s.mechanics.natural_weaknesses.insert(
+                    f.id.clone(),
+                    vec![Element::Physical, Element::Quantum, Element::Imaginary],
+                );
+            }
+            let mut builds = roles.map(|(id, role, _)| CharacterBuild::new(id, role));
+            if reverse {
+                builds.reverse();
+            }
+            let mut t = thief(5);
+            t.moment = Some(AhaMoment {
+                speed: 100.,
+                base_damage: 100.,
+                ..Default::default()
+            });
+            t.svarog.enhancements = vec![3001, 3005, 2006];
+            t.twin_dragons = Some(TwinDragonsBuild {
+                imbibitor: "moon".into(),
+                companion: "terra".into(),
+                level_base_attack: 100.,
+            });
+            t.imbibitor_lunae = vec![ImbibitorLunaePath::Combo];
+            s.install_lineup(&builds, t).unwrap();
+            s
+        };
+        let original = make(false);
+        let reversed = make(true);
+        let restored: Scenario =
+            serde_json::from_slice(&serde_json::to_vec(&reversed).unwrap()).unwrap();
+        for seed in [1, 42, 123] {
+            let r = simulate(&original, seed).unwrap();
+            assert_eq!(r.actions, 45);
+            let again = simulate(&restored, seed).unwrap();
+            assert!(
+                serde_json::to_value(&r).unwrap() == serde_json::to_value(&again).unwrap(),
+                "{} seed {}",
+                guest.0,
+                seed
+            );
+        }
+    }
+}
+#[test]
+fn group_support_counts_once_and_energy_trace_is_separate() {
+    for (target, trace, expected) in [
+        (Target::AllAllies, true, 2.),
+        (Target::AllAllies, false, 1.),
+        (Target::SelfUnit, true, 0.),
+    ] {
+        let mut b = build(1408);
+        b.traces.b2 = trace;
+        let mut s = base(b, 1);
+        s.allies[1].stats.speed = 200.;
+        s.allies[1].actions = vec![action(
+            "support",
+            vec![
+                Effect::Energy {
+                    target,
+                    amount: 25.,
+                },
+                Effect::Advance {
+                    target,
+                    fraction: 0.1,
+                },
+            ],
+        )];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(state(&r, "p").ultimate_resource, Some(expected));
+        close(state(&r, "p").energy, 0.);
+    }
+}
+#[test]
+fn multiple_hits_per_enemy_skill_give_one_flame_each_cast() {
+    let mut s = base(build(1408), 1);
+    s.max_actions = 2;
+    let enemy = &mut s.waves[0][0];
+    enemy.stats.speed = 250.;
+    enemy.actions = vec![action(
+        "double",
+        vec![
+            damage(1., Target::AllEnemies),
+            Effect::AttackFinish,
+            damage(1., Target::AllEnemies),
+        ],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, "p").ultimate_resource, Some(2.));
+}
+#[test]
+fn manual_transformation_filters_actions_and_guard_counters_after_enemy() {
+    let s = transformed(5);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let mut turns = 0;
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert && d.legal.is_empty() {
+            session.submit(id, None).unwrap();
+            continue;
+        }
+        if d.legal.first().is_some_and(|op| op.actor == 2) {
+            assert_eq!(turns, 3);
+            let enemy = d.legal[0].clone();
+            session.submit(id, Some(enemy)).unwrap();
+            continue;
+        }
+        let choices: Vec<_> = d
+            .legal
+            .iter()
+            .map(|op| {
+                assert_eq!(op.actor, 0);
+                s.allies[0].actions[op.action].id.as_str()
+            })
+            .collect();
+        let pick = if turns == 0 {
+            "phainon.ultimate"
+        } else {
+            assert_eq!(d.point, DecisionPoint::ExtraTurn);
+            assert!(
+                choices.contains(&"phainon.enhanced_basic") && choices.contains(&"phainon.guard")
+            );
+            assert_eq!(choices.contains(&"phainon.rain"), turns == 1);
+            assert!(!choices.contains(&"phainon.skill"));
+            if turns == 1 {
+                "phainon.rain"
+            } else {
+                "phainon.guard"
+            }
+        };
+        let op = d.legal[choices.iter().position(|&v| v == pick).unwrap()].clone();
+        session.submit(id, Some(op)).unwrap();
+        turns += 1;
+    }
+    assert_eq!(turns, 3);
+    let r = session.into_result().unwrap();
+    close(state(&r, "p").dynamic_values["phainon.fury"], 0.);
+    close(state(&r, "p").dynamic_values["phainon.scourge"], 1.);
+}
+#[test]
+fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
+    for row in [BattleRow::Front, BattleRow::Back] {
+        let mut s = raw(row, 1);
+        let mut b = build(140802);
+        b.eidolons = 6;
+        let mut builds = vec![b];
+        if row == BattleRow::Front {
+            builds.push(CharacterBuild::new("other", 140202));
+        }
+        s.install_lineup(&builds, thief(10)).unwrap();
+        let back = row == BattleRow::Back;
+        assert_eq!(s.mechanics.controlled_summons["p.fire_thief"], back);
+        close(
+            s.mechanics.traditional_summons[0].stats.speed,
+            if back { 300. } else { 236. },
+        );
+        if !back {
+            s.max_actions = 4;
+            s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 6.;
+        }
+        let r = simulate(&s, 42).unwrap();
+        if !back {
+            close(state(&r, "p").dynamic_values["fire_thief.stolen"], 3.);
+        }
+    }
+}
+#[test]
+fn front_e6_prefers_current_hp_instead_of_backline_max_hp() {
+    let run = |rank| {
+        let mut b = build(1408);
+        b.eidolons = rank;
+        let mut s = base(b, 2);
+        s.max_actions = 2;
+        s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 12.;
+        s.waves[0][1].stats.max_hp = 2e6;
+        s.waves[0][1].initial_hp = 500000.;
+        simulate(&s, 42).unwrap()
+    };
+    let before = run(5);
+    let after = run(6);
+    close(state(&after, "f1").hp, state(&before, "f1").hp);
+    let damage = loss(&before, 0) + 500000. - state(&before, "f1").hp;
+    close(loss(&after, 0) - loss(&before, 0), damage * 0.36);
+}
+#[test]
+fn conversion_keeps_terra_and_trait_counts_without_recreating_moon() {
+    use BattleRow::{Back, Front};
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("moon", 100.), Front),
+            (unit("p", 100.), Front),
+            (unit("terra", 100.), Back),
+        ],
+        2,
+    );
+    let mut t = thief(0);
+    t.twin_dragons = Some(TwinDragonsBuild {
+        imbibitor: "moon".into(),
+        companion: "terra".into(),
+        level_base_attack: 100.,
+    });
+    t.imbibitor_lunae = vec![ImbibitorLunaePath::Combo];
+    t.trait_status.push(LineupTrait {
+        id: Some(100102),
+        members: 2,
+        active_threshold: 2,
+    });
+    s.install_lineup(
+        &[
+            build(140802),
+            CharacterBuild::new("moon", 121302),
+            CharacterBuild::new("terra", 141402),
+        ],
+        t,
+    )
+    .unwrap();
+    assert_eq!(s.mechanics.trait_status[1].members, 2);
+    assert_eq!(s.allies.len(), 2);
+    assert_eq!(s.allies[1].id, "terra");
+    close(s.mechanics.currency_wars[0].damage_bonus, 0.12);
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, "terra")
+        .dynamic_values
+        .contains_key("twin_dragons.charge"));
+}
+#[test]
+fn thief_with_partial_weights_is_rejected_and_inactive_trait_cannot_win() {
+    let mut s = raw(BattleRow::Back, 2);
+    let mut t = thief(10);
+    t.trait_status[0].active_threshold = 0;
+    s.install_lineup(&[build(140802)], t).unwrap();
+    assert!(s.mechanics.traditional_summons.is_empty());
+    close(s.mechanics.currency_wars[1].damage_bonus, 0.);
+    s.mechanics.challenge_weights.insert("f0".into(), 99);
+    assert!(BattleSession::new(&s, 42).is_err());
+    s.mechanics.challenge_weights.insert("f1".into(), 1);
+    s.waves[0][0].initial_hp = 1.;
+    s.max_actions = 7;
+    assert_eq!(
+        simulate(&s, 42).unwrap().termination,
+        Termination::ActionLimit
+    );
+}
+#[test]
+fn transformation_speed_and_e2_extra_turn_use_separate_clocks() {
+    for (rank, expected) in [(0, 10000. / 60.), (1, 10000. / 66.), (2, 0.)] {
+        let mut b = build(1408);
+        b.eidolons = rank;
+        b.initial_energy = Some(12.);
+        let mut s = base(b, 1);
+        s.max_actions = 3;
+        let r = simulate(&s, 42).unwrap();
+        close(r.elapsed_av, expected);
+        close(
+            state(&r, "p").dynamic_values["phainon.remaining"],
+            if rank == 2 { 7. } else { 6. },
+        );
+    }
+}
+#[test]
+fn front_transformation_ends_thief_and_preserves_unspent_challenge_reduction() {
+    let mut s = raw(BattleRow::Front, 1);
+    let mut b = build(140802);
+    b.initial_energy = Some(12.);
+    s.install_lineup(&[b, CharacterBuild::new("other", 100502)], thief(0))
+        .unwrap();
+    s.max_av = 2000.;
+    s.max_actions = 60;
+    s.waves[0][0].stats.max_hp = 1e10;
+    s.waves[0][0].initial_hp = 1e10;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let mut started = false;
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert && (started || d.legal.is_empty()) {
+            session.submit(id, None).unwrap();
+        } else {
+            let pick = if !started {
+                "phainon.ultimate"
+            } else if d.point == DecisionPoint::ExtraTurn {
+                "phainon.enhanced_basic"
+            } else {
+                "phainon.basic"
+            };
+            let op = d
+                .legal
+                .iter()
+                .find(|op| s.allies[0].actions[op.action].id == pick)
+                .unwrap()
+                .clone();
+            session.submit(id, Some(op)).unwrap();
+            started = true;
+        }
+    }
+    let r = session.into_result().unwrap();
+    assert!(!r.summon_axes[0].present);
+    close(state(&r, "p").dynamic_values["fire_thief.stolen"], 18.);
+    assert!(!state(&r, "p")
+        .modifiers
+        .iter()
+        .any(|m| m.id == "phainon.form"));
+}

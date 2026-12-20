@@ -2,6 +2,53 @@
 use super::*;
 
 impl<F: DamageFormula> SessionCore<'_, F> {
+    pub(super) fn start_form_turn(&mut self, automatic: bool) -> Result<(), String> {
+        let form = self.state.form.as_mut().ok_or("missing form countdown")?;
+        let actor = form.owner;
+        form.remaining = form
+            .remaining
+            .checked_sub(1)
+            .ok_or("exhausted form countdown")?;
+        form.distance = DISTANCE;
+        self.state.units[actor].dynamic_values.insert(
+            form.rule.remaining_resource.clone(),
+            f64::from(form.remaining),
+        );
+        form.selecting = true;
+        trace!(
+            self.state,
+            "extra_turn_start",
+            actor,
+            None,
+            None,
+            None,
+            None
+        );
+        self.state
+            .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
+        // 回合开始触发的反击先出队，行动后再恢复选招或收尾。
+        if self.state.has_ready_request() || !self.state.death_rattles.is_empty() {
+            return Ok(());
+        }
+        self.resume_form_turn(automatic)
+    }
+
+    pub(super) fn resume_form_turn(&mut self, automatic: bool) -> Result<(), String> {
+        let form = self.state.form.as_mut().ok_or("missing form turn")?;
+        form.selecting = false;
+        let actor = form.owner;
+        if form.remaining == 0 || form.lethal {
+            self.state.finish_form()?;
+            self.finish_or_defer_inserted_turn(actor);
+        } else if self.state.can_execute_request(actor) {
+            self.state.extra_tier = 0;
+            self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic)?;
+        } else {
+            self.end_inserted_turn(actor);
+        }
+        Ok(())
+    }
+
     /// 入队后战场可能改变，按执行时的权限、目标和可用资源结算。
     pub(super) fn execute_request(
         &mut self,

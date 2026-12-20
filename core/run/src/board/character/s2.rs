@@ -35,6 +35,10 @@ impl CharacterCatalog {
                 });
             }
         }
+        // GridFightRoleStar 4.7 中白厄是唯一有四星配置的五费角色。
+        if let Some(index) = roles.iter().position(|&role| role == 140802) {
+            self.definitions[index].max_stars = 4;
+        }
         self.s2_roles = Some(roles.into());
         Ok(())
     }
@@ -53,17 +57,43 @@ impl CharacterCatalog {
             .map(|i| self.id_at(i))
     }
 
-    /// 4.7 GridFightRoleBasicInfo 中雪衣的两项固有羁绊各属一类。
+    /// 4.7 GridFightRoleBasicInfo 中可按角色和固有羁绊类别确定的编号。
+    /// 简化目录可能复用本地羁绊。编号有歧义时保留本地计数，留空赛季编号。
     pub(crate) fn s2_trait_ids(&self) -> impl Iterator<Item = (TraitId, u32)> + '_ {
-        self.s2_character(121402)
-            .into_iter()
-            .flat_map(|character| self.get(character).innate_traits.iter())
-            .map(|&id| {
-                let number = match self.trait_definition(id).kind {
-                    TraitKind::Faction => 100102, // 仙舟舰队
-                    TraitKind::Style => 200502,   // 击破
-                };
-                (id, number)
+        let roles = [121402, 140802].map(|role| {
+            let traits = self
+                .s2_character(role)
+                .map(|ch| self.get(ch).innate_traits.as_ref())
+                .unwrap_or_default();
+            (role, traits)
+        });
+        self.traits
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, def)| {
+                let id = TraitId::from_index(index);
+                let mut number = None;
+                for (role, traits) in roles {
+                    if !traits.contains(&id) {
+                        continue;
+                    }
+                    let candidate = match (role, def.kind) {
+                        (121402, TraitKind::Faction) => 100102,
+                        (121402, TraitKind::Style) => 200502,
+                        (140802, TraitKind::Faction) => 101202,
+                        (140802, TraitKind::Unique) => 300202,
+                        _ => continue,
+                    };
+                    if number.is_some_and(|old| old != candidate)
+                        || traits.iter().any(|&other| {
+                            other != id && self.trait_definition(other).kind == def.kind
+                        })
+                    {
+                        return None;
+                    }
+                    number = Some(candidate);
+                }
+                Some((id, number?))
             })
     }
 }

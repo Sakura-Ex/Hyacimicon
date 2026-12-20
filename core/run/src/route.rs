@@ -769,6 +769,7 @@ impl RouteProgress {
         self.stage = RouteStage::NodeEntered;
         self.entered_nodes += 1;
         run.enter_svarog_node();
+        run.enter_phainon_node();
         self.apply_entry(run, below);
         RouteChange::Entered(self.current())
     }
