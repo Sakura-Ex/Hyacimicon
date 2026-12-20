@@ -67,12 +67,12 @@ flowchart TD
 
 | 模块目录 | 相对路径 / 命名空间 | 核心职责 |
 | --- | --- | --- |
-| `src/model/` | [`battle_core::model`](../../../core/battle/src/model/mod.rs) | 纯数据结构定义。包含对局场景配置、单位、动作定义、事件类型及原生结果模型。在 `diagnostics` 特性下提供 Serde 序列化标注。 |
+| `src/model/` | [`battle_core::model`](../../../core/battle/src/model.rs) | 纯数据结构定义。包含对局场景配置、单位、动作定义、事件类型及原生结果模型。在 `diagnostics` 特性下提供 Serde 序列化标注。 |
 | `src/engine/` | [`battle_core::engine`](../../../core/battle/src/engine.rs) | 战斗执行主循环与状态维护。包含会话状态机、单位队列管理、行动时序推进、动作派发与目标选择。 |
-| `src/mechanics/` | [`battle_core::mechanics`](../../../core/battle/src/mechanics/mod.rs) | 无状态或局部状态的通用数学计算与规则子系统。包含多乘区伤害算式、属性状态叠层、七元素属性与表达式求值。 |
+| `src/mechanics/` | [`battle_core::mechanics`](../../../core/battle/src/mechanics.rs) | 无状态或局部状态的通用数学计算与规则子系统。包含多乘区伤害算式、属性状态叠层、七元素属性与表达式求值。 |
 | `src/decision.rs` | [`battle_core::decision`](../../../core/battle/src/decision.rs) | 外部决策与策略抽象。提供局面观测快照、合法动作空间定义及策略 Trait。 |
 | `src/batch.rs` | [`battle_core::batch`](../../../core/battle/src/batch.rs) | 蒙特卡洛多局批次运行器，管理独立随机种子派生与胜率统计评估。 |
-| `src/diagnostics/` | [`battle_core::diagnostics`](../../../core/battle/src/diagnostics/mod.rs) | 解析开发场景（`ScenarioFile`），生成回放和开发报告（`BattleReport`）。 |
+| `src/diagnostics/` | [`battle_core::diagnostics`](../../../core/battle/src/diagnostics.rs) | 解析开发场景（`ScenarioFile`），生成回放和开发报告（`BattleReport`）。 |
 
 ---
 
@@ -655,7 +655,7 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 
 ## 4. 核心类型规约
 
-### 4.1 输入配置模型 ([`model`](../../../core/battle/src/model/mod.rs))
+### 4.1 输入配置模型 ([`model`](../../../core/battle/src/model.rs))
 
 同一个 `Scenario` 可以供多场战斗同时使用。角色、敌人、召唤物与开场事件借用场景中的属性、动作和效果。[独立行动实体](../../../core/battle/src/engine/independent.rs)在开战时登记，由登记表分配 `IndependentId`。行动条只保存这个类型化的编号，轮到它时由登记表分派动作，完成后重排行动条。星槎拥有独立行动条，直接以行动条 ID 发起攻击，从场景读取伤害基数。命中沿用统一的护盾、生命、死亡和受击流程。受到攻击的单位可以触发受击效果，指向攻击者的反击则没有可选目标。触发器与状态效果也借用场景定义，各场独立维护触发次数和持续时间。
 
@@ -667,7 +667,7 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 - [`Unit`](../../../core/battle/src/model/unit.rs)：单位基础定义，包含静态面板 [`Stats`](../../../core/battle/src/model/unit.rs)、初始能量/生命、复活配置及技能动作列表。
 - [`Action`](../../../core/battle/src/model/action.rs)：动作单元，包含动作类型（普攻/战技/终结技/追击）、费用与能量收益、以及树状嵌套的有序效果列表（`Vec<Effect>`）。
 - [`Effect`](../../../core/battle/src/model/action.rs)：具体效果枚举，包含伤害、治疗、加盾、修改变量、拉条、施加状态、条件分支（`Conditional`）与循环（`Repeat`）。
-- [`ScenarioFile`](../../../core/battle/src/diagnostics/mod.rs)：开发工具解析 JSON 后得到的结构，包含 `battle: Scenario` 及来源、指纹等报告所需信息。
+- [`ScenarioFile`](../../../core/battle/src/diagnostics.rs)：开发工具解析 JSON 后得到的结构，包含 `battle: Scenario` 及来源、指纹等报告所需信息。
 
 ### 4.2 运行时状态模型 ([`engine::state`](../../../core/battle/src/engine/state.rs))
 
@@ -690,5 +690,5 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
   - `elapsed_av` 与 `remaining_av`: 实际消耗与剩余总 AV。
   - `actions`: 完成动作数。
   - `units`: 单位终态快照。
-- [`BattleReport`](../../../core/battle/src/diagnostics/mod.rs)：单局开发报告，补充种子、输入指纹和来源等信息。启用回放时，事件随 `BattleResult` 输出。
+- [`BattleReport`](../../../core/battle/src/diagnostics.rs)：单局开发报告，补充种子、输入指纹和来源等信息。启用回放时，事件随 `BattleResult` 输出。
 - [`BatchResult`](../../../core/battle/src/batch.rs)：批次结果，包含胜负与平局计数、未完成场次及 95% Wilson 置信区间。诊断构建另输出逐场摘要。
