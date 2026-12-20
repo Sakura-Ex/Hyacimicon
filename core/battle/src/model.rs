@@ -11,6 +11,7 @@ pub const AGLAEA_SPEED_STACKS: &str = "aglaea.speed_stacks";
 pub const AGLAEA_THREAD: &str = "aglaea.thread";
 mod aha_debt;
 mod elation;
+mod enemy_phases;
 pub use crate::characters::elation::{aha::*, moment::*};
 mod control;
 pub use control::*;

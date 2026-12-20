@@ -48,16 +48,12 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(());
         }
-        let maximum = mechanics
-            .max_toughness
-            .get(unit.spec.id)
-            .copied()
-            .ok_or_else(|| {
-                format!(
-                    "toughness recovery target {:?} needs max_toughness",
-                    unit.spec.id
-                )
-            })?;
+        let maximum = unit.max_toughness.ok_or_else(|| {
+            format!(
+                "toughness recovery target {:?} needs max_toughness",
+                unit.spec.id
+            )
+        })?;
         unit.toughness = maximum;
         unit.toughness_broken = false;
         trace!(

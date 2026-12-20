@@ -466,3 +466,152 @@ fn changing_bait_only_grants_extra_skill_damage_on_the_next_cast() {
         close(state(&r, "f1").hp, 40000.);
     }
 }
+
+#[test]
+fn a_boss_gives_two_layers_per_transition_and_two_more_on_final_defeat() {
+    for clear in [false, true] {
+        let mut s = party(1, 1, 0, 0.);
+        s.waves[0][0].initial_hp = 1.;
+        s.mechanics.enemy_phases.insert(
+            "f0".into(),
+            vec![EnemyPhase {
+                max_hp: 145.,
+                toughness: None,
+                actions: None,
+                clear_modifiers: clear,
+            }],
+        );
+        for (count, layers) in [(1, 3.), (2, 6.)] {
+            s.max_actions = count;
+            let r = simulate(&s, 42).unwrap();
+            let boss = state(&r, "f0");
+            assert_eq!(boss.phase, 2);
+            close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], layers);
+            if count == 1 {
+                close(boss.hp, 145.);
+                assert!(boss.modifiers.iter().any(|m| m.id == ASHVEIL_BAIT));
+            } else {
+                assert_eq!(r.outcome, Outcome::Victory);
+            }
+        }
+    }
+}
+
+#[test]
+fn empowered_hits_do_not_cross_into_the_next_health_bar() {
+    let mut s = party(1, 1, 0, 150.);
+    s.waves[0][0].initial_hp = 120.;
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f0").hp, 1000.);
+    close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], 6.);
+}
+
+#[test]
+fn simultaneous_phase_change_and_minion_defeat_do_not_duplicate_bait() {
+    for boss in [0, 1] {
+        for clear in [false, true] {
+            let mut s = party(3, 1, 0, 0.);
+            let id = format!("f{boss}");
+            s.waves[0][boss].initial_hp = 1.;
+            s.waves[0][1 - boss].initial_hp = 2.;
+            s.mechanics.enemy_phases.insert(
+                id.clone(),
+                vec![EnemyPhase {
+                    max_hp: 1000.,
+                    toughness: None,
+                    actions: None,
+                    clear_modifiers: clear,
+                }],
+            );
+            attack(&mut s);
+            s.allies[1].actions[0].effects = vec![Effect::AttackInstance {
+                effects: vec![damage(3., Target::AllEnemies)],
+            }];
+            let r = simulate(&s, 42).unwrap();
+            let marked: Vec<_> = r
+                .units
+                .iter()
+                .filter(|u| u.alive && u.modifiers.iter().any(|m| m.id == ASHVEIL_BAIT))
+                .map(|u| u.id.as_str())
+                .collect();
+            assert_eq!(marked, [id.as_str()]);
+            close(state(&r, "wolf").dynamic_values[ASHVEIL_GLUTTONY], 4.);
+        }
+    }
+}
+
+#[test]
+fn an_independent_follow_up_can_run_after_the_front_attacker_finishes() {
+    let mut s = party(1, 1, 0, 0.);
+    s.waves[0][0].initial_hp = 1.;
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: true,
+        }],
+    );
+    attack(&mut s);
+    let before = simulate(&s, 42).unwrap();
+    close(state(&before, "wolf").energy, 8.);
+    close(state(&before, "f0").hp, 1000.);
+    s.max_actions = 2;
+    let after = simulate(&s, 42).unwrap();
+    close(state(&after, "wolf").energy, 18.);
+    close(state(&after, "f0").hp, 820.);
+    close(state(&after, "wolf").dynamic_values[ASHVEIL_CHARGE], 1.);
+}
+
+#[test]
+fn an_ultimate_can_schedule_a_separate_empowered_attack_after_a_phase_change() {
+    let mut s = party(1, 1, 0, 150.);
+    s.waves[0][0].initial_hp = 1.;
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    // 终结技与转阶段各加两层，独立追击消耗四层后继续尾击。
+    close(
+        state(&r, "f0").hp,
+        1000. - 90. * 2.2 - 60. * 1.8 - 90. * 1.8,
+    );
+    close(state(&r, "wolf").energy, 10.);
+}
+
+#[test]
+fn an_empowered_attack_still_finishes_on_survivors_while_bait_is_changing_phase() {
+    let mut s = party(2, 1, 0, 150.);
+    s.waves[0][0].initial_hp = 120.;
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f0").hp, 1000.);
+    close(state(&r, "f1").hp, 100000. - 90. - 180. - 180.);
+}

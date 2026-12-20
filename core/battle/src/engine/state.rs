@@ -19,8 +19,8 @@ fn valid_initial_energy(unit: &Unit, effective_max: f64) -> bool {
         && (0.0..=effective_max).contains(&unit.initial_energy)
 }
 
-fn validate_action_energy(unit: &Unit) -> Result<(), String> {
-    for action in &unit.actions {
+fn validate_action_energy(id: &str, actions: &[Action]) -> Result<(), String> {
+    for action in actions {
         for (field, value) in [
             ("energy_cost", action.energy_cost),
             ("energy_gain", action.energy_gain),
@@ -28,7 +28,7 @@ fn validate_action_energy(unit: &Unit) -> Result<(), String> {
             if !value.is_finite() || value < 0.0 {
                 return Err(format!(
                     "{field} for unit {:?} action {:?} must be finite and non-negative",
-                    unit.id, action.id
+                    id, action.id
                 ));
             }
         }
@@ -145,6 +145,8 @@ pub(super) struct UltimateBalance<'a> {
 /// 每个入场实例独立维护击破与资源，主行动条可为空。
 pub(super) struct CombatUnit<'a> {
     pub(super) spec: UnitSpec<'a>,
+    pub(super) phase: u32,
+    pub(super) max_toughness: Option<f64>,
     /// 入场或直接设定的速度，不含活动状态。
     pub(super) unmodified_speed: f64,
     pub(super) axis: Option<usize>,
@@ -267,6 +269,8 @@ impl<'a> CombatUnit<'a> {
     ) -> Self {
         Self {
             hp_basis: spec.stats.max_hp,
+            phase: 1,
+            max_toughness: mechanics.max_toughness.get(spec.id).copied(),
             occupied_hp: 0.,
             health: crate::expression::HealthValues {
                 initial_max_hp: spec.stats.max_hp,
@@ -313,14 +317,17 @@ impl<'a> CombatUnit<'a> {
                 .iter()
                 .find(|u| !u.ally && u.spec.id == previous.as_str() && !u.alive())
                 .ok_or_else(|| format!("missing completed enemy phase {previous:?}"))?;
-            ratio =
-                (prior.occupied_hp * rule.phase_retention).clamp(rule.minimum, rule.phase_limit);
+            ratio = prior.retained_occupation(rule);
         }
         if ratio > 0. {
             self.occupied_hp = ratio;
             self.refresh_hp_limits()?;
         }
         Ok(())
+    }
+
+    fn retained_occupation(&self, rule: &HpOccupation) -> f64 {
+        (self.occupied_hp * rule.phase_retention).clamp(rule.minimum, rule.phase_limit)
     }
 
     /// 占据与其他回复限制分别计算，取较低的可回复上限。
@@ -645,6 +652,8 @@ pub(super) struct State<'a, F> {
     pub(super) pending: PendingQueue,
     /// Permanent-death actions settle before refill and terminal checks.
     pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
+    /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
+    pub(super) pending_phases: Vec<usize>,
     /// 独立开场事件在执行者表中的索引。
     opening_event_actor: Option<usize>,
     pub(super) independents: Independents,
@@ -819,6 +828,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
+        s.validate_enemy_phases()?;
+        for (id, phases) in &s.mechanics.enemy_phases {
+            for actions in phases.iter().filter_map(|p| p.actions.as_deref()) {
+                validate_action_energy(id, actions)?;
+            }
+        }
         let weaving = super::aglaea::Weaving::prepare(s)?;
         let occupation_owner = s
             .mechanics
@@ -833,7 +848,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     unit.id
                 ));
             }
-            validate_action_energy(unit)?;
+            validate_action_energy(&unit.id, &unit.actions)?;
         }
         for id in Element::ALL.map(super::effects::break_status_id) {
             if s.mechanics.modifier_definitions.contains_key(id) {
@@ -935,6 +950,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             weaving,
             pending: Default::default(),
             death_rattles: Default::default(),
+            pending_phases: Vec::new(),
             turn: None,
             opening_turn: None,
             hooks,
@@ -1300,6 +1316,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let axis = &self.axes[self.primary(index)];
         let retention = self.damage_retention(index)? * self.formula.retention(index);
         out.ally = unit.ally;
+        out.phase = unit.phase;
         out.hp = unit.hp;
         out.max_hp = unit.health.max_hp;
         out.recoverable_hp_cap = unit.health.recoverable_hp_cap;

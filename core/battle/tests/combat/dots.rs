@@ -326,3 +326,29 @@ fn invalid_dot_configuration_fails() {
         .burn_ratio = Some(Expression::Constant { value: 1. });
     assert!(simulate(&s, 1).is_err());
 }
+
+#[test]
+fn periodic_damage_stops_on_the_old_health_bar_before_the_boss_acts() {
+    let mut s = scene();
+    s.max_av = 110.;
+    s.allies[2].actions = vec![idle()];
+    s.waves[0][0].initial_hp = 2.;
+    s.mechanics.enemy_phases.insert(
+        "enemy".into(),
+        vec![EnemyPhase {
+            max_hp: 500.,
+            toughness: None,
+            actions: Some(vec![action(
+                "retort",
+                vec![damage(17., Target::AllEnemies)],
+            )]),
+            clear_modifiers: true,
+        }],
+    );
+    let r = simulate(&s, 1).unwrap();
+    let boss = state(&r, "enemy");
+    assert_eq!(boss.phase, 2);
+    close(boss.hp, 500.);
+    assert!(boss.modifiers.is_empty());
+    close(state(&r, "a").hp, 983.);
+}

@@ -310,7 +310,7 @@ impl<F: DamageFormula> State<'_, F> {
         label: &str,
     ) -> Result<Option<f64>, String> {
         let id = self.units[recipient].spec.id;
-        let max = self.input.mechanics.max_toughness.get(id).copied();
+        let max = self.units[recipient].max_toughness;
         if !before.is_finite() || before < 0.0 {
             return Err(format!(
                 "{label} break target {id} current toughness must be finite and non-negative"

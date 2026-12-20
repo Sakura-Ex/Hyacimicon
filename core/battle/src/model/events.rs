@@ -12,7 +12,9 @@ pub enum BattleEvent {
     WaveStart,
     /// 队列本批空位填充完毕，至少一名敌人入场。
     EnemyReinforced,
-    /// 敌方单位死亡且未即时复活。分阶段敌人的每个独立阶段各结算一次。
+    /// 同一敌人完成阶段切换后分派一次，主体为该敌人。
+    EnemyPhaseChanged,
+    /// 敌方单位死亡且未即时复活。同实例转阶段不触发。
     EnemyDefeated,
     /// 自然回合开始，选招或执行技能前分派。
     TurnStart,

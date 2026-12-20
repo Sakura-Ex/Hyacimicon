@@ -316,12 +316,17 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             state.initialize_enemy_distance(enemy)?;
         }
         state.apply_opening_effects()?;
+        state.settle_enemy_phases()?;
         state.spawn_opening_summons()?;
         state.spawn_independents()?;
         state.open_characters()?;
+        state.settle_enemy_phases()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
+        state.settle_enemy_phases()?;
         state.dispatch(BattleEvent::CycleStart, None, None)?;
+        state.settle_enemy_phases()?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
+        state.settle_enemy_phases()?;
         state.queue_opening_battle_event()?;
         Ok(Self {
             state,
@@ -693,6 +698,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             None,
         );
         self.state.dispatch(BattleEvent::CycleEnd, None, None)?;
+        self.state.settle_enemy_phases()?;
         if self.drain_death_rattles(cancel)? || self.settle_elimination() == FieldStatus::Finished {
             return Ok(());
         }
@@ -722,6 +728,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         cancel: &mut impl FnMut() -> bool,
         automatic: bool,
     ) -> Result<(), String> {
+        self.state.settle_enemy_phases()?;
         if self.drain_death_rattles(cancel)? {
             return Ok(());
         }

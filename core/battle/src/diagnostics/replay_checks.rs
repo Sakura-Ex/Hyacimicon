@@ -236,6 +236,8 @@ impl StateExpectation {
 struct UnitExpectation {
     id: String,
     #[serde(default, deserialize_with = "provided")]
+    phase: Option<u32>,
+    #[serde(default, deserialize_with = "provided")]
     hp: Option<NumberExpectation>,
     max_hp: Option<NumberExpectation>,
     recoverable_hp_cap: Option<NumberExpectation>,
@@ -256,6 +258,7 @@ struct UnitExpectation {
 
 impl UnitExpectation {
     fn verify(&self, actual: &UnitResult) -> Result<(), String> {
+        check_value(self.phase, actual.phase, "phase")?;
         check_number(&self.hp, actual.hp, "hp")?;
         check_number(&self.max_hp, actual.max_hp, "max_hp")?;
         check_number(

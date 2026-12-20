@@ -723,6 +723,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.bound_target = None;
         self.current_action = None;
         self.attack.clear_action();
-        Ok(())
+        self.settle_enemy_phases()
     }
 }

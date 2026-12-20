@@ -10,7 +10,14 @@ impl<F: DamageFormula> State<'_, F> {
                 .next()
                 .ok_or_else(|| format!("unknown enemy reporter {id:?}"))?;
             for unit in std::iter::once(first).chain(reporters) {
-                Self::death_rattle_action_index(&unit.actions, photo)
+                // 拍照仅在最终死亡时触发，使用最后一次替换后的动作表。
+                let actions = input
+                    .mechanics
+                    .enemy_phases
+                    .get(id)
+                    .and_then(|phases| phases.iter().rev().find_map(|p| p.actions.as_deref()))
+                    .unwrap_or(&unit.actions);
+                Self::death_rattle_action_index(actions, photo)
                     .map_err(|error| format!("reporter_photos[{id:?}]: {error}"))?;
             }
         }

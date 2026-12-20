@@ -68,6 +68,8 @@ pub struct UnitResult {
     pub weaknesses: Option<crate::weakness::WeaknessState>,
     /// 所属对象的稳定标识。
     pub id: String,
+    /// 当前阶段从 1 开始，未配置后续阶段的单位始终为 1。
+    pub phase: u32,
     /// 是否属于我方。
     pub ally: bool,
     /// 当前生命值。

@@ -474,3 +474,34 @@ fn eight_wish_ultimate_advances_the_moment_and_unlocks_promotion() {
     assert!(hero.modifiers.iter().any(|m| m.id == AHA_MANIFOLD));
     assert!(hero.modifiers.iter().any(|m| m.id == AHA_CRIT));
 }
+
+#[test]
+fn enemy_phases_inherit_occupation_by_ratio_without_an_old_unit_id() {
+    for (rank, cap) in [(0, 1800.), (6, 1600.)] {
+        let mut s = quantum_scene(
+            vec![(unit("aha", 1.), Front), (unit("ally", 100.), Front)],
+            1,
+        );
+        s.mechanics.currency_wars[0].eidolons = rank;
+        s.allies[1].actions = vec![action("hit", vec![damage(3000., Target::AllEnemies)])];
+        s.waves[0][0].stats.max_hp = 1000.;
+        s.waves[0][0].initial_hp = 1000.;
+        s.add_aha_debt("aha").unwrap();
+        s.mechanics.enemy_phases.insert(
+            "f0".into(),
+            vec![EnemyPhase {
+                max_hp: 2000.,
+                toughness: None,
+                actions: None,
+                clear_modifiers: true,
+            }],
+        );
+        let r = simulate(&s, 42).unwrap();
+        let boss = state(&r, "f0");
+        assert_eq!(boss.phase, 2);
+        close(boss.max_hp, 2000.);
+        close(boss.recoverable_hp_cap, cap);
+        close(boss.hp, cap);
+        assert_eq!(r.units.len(), 3);
+    }
+}

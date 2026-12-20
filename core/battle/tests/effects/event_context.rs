@@ -1,4 +1,5 @@
 //! 合成用例验证监听器读到的事件参数与次数限制。
+mod enemy_phases;
 mod health;
 mod prevention;
 mod resources;

@@ -568,6 +568,17 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
             if std::mem::take(&mut self.units[target].pending_zero) && !self.units[target].alive() {
+                let unit = &self.units[target];
+                let next = self
+                    .input
+                    .mechanics
+                    .enemy_phases
+                    .get(unit.spec.id)
+                    .and_then(|phases| phases.get(unit.phase as usize - 1));
+                if !unit.ally && next.is_some() {
+                    self.pending_phases.push(target);
+                    return Ok(());
+                }
                 self.resolve_death(target, context, action)?;
                 if self.units[target].ally && !self.units[target].alive() {
                     self.retire_after_death(target)?;

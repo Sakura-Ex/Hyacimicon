@@ -176,7 +176,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 return Err(format!("invalid memosprite resources or speed for {id}"));
             }
-            validate_action_energy(u)?;
+            validate_action_energy(&u.id, &u.actions)?;
             if sprite.currency_wars.is_some() && m.currency_wars.is_empty() {
                 return Err(format!("memosprite {id} must match the battle damage mode"));
             }

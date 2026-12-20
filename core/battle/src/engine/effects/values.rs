@@ -63,6 +63,11 @@ impl<F: DamageFormula> State<'_, F> {
                 .source
                 .and_then(Source::unit)
                 .is_some_and(|i| i != actor && self.units[i].ally == self.units[actor].ally),
+            Condition::HasSelectableEnemy => self
+                .field
+                .side(!self.units[actor].ally)
+                .iter()
+                .any(|&i| self.is_primary_enemy(actor, i)),
             Condition::ElationPromoted => self.elation_promoted(actor),
             Condition::AbilityTargetHasWeakness { element } => {
                 self.target_has_weakness(self.bound_target, *element, "ability")?
@@ -92,6 +97,11 @@ impl<F: DamageFormula> State<'_, F> {
                 self.finished_attack_recipients(actor).is_some()
                     && self.attack.hit_modifiers.contains(&id.as_str())
             }
+            Condition::PhasingEnemyHasModifier { id } => self.pending_phases.iter().any(|&i| {
+                let unit = &self.units[i];
+                unit.ally != self.units[actor].ally
+                    && unit.modifiers.instances.iter().any(|m| m.state.id == *id)
+            }),
             Condition::HasModifier { id, target } => {
                 let context = if *target == Target::ContextTarget {
                     Some(

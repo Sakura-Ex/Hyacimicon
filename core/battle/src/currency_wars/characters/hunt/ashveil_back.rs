@@ -145,12 +145,24 @@ fn energy(amount: f64) -> Effect {
     }
 }
 
+/// 当前饲饵仍在场，或将在本次动作结束后进入下一阶段。
+fn bait_present() -> Condition {
+    Condition::Any {
+        conditions: vec![
+            has(ASHVEIL_BAIT, AllEnemies),
+            Condition::PhasingEnemyHasModifier {
+                id: ASHVEIL_BAIT.into(),
+            },
+        ],
+    }
+}
+
 // 9716–9789。饲饵仍在时保留原目标。补位敌人也立即受到全场减防。
 fn mark() -> Vec<Effect> {
     vec![
         when(
             Condition::Not {
-                condition: Box::new(has(ASHVEIL_BAIT, AllEnemies)),
+                condition: Box::new(bait_present()),
             },
             vec![Effect::WithTargets {
                 selection: TargetSelection {
@@ -263,7 +275,7 @@ impl Rates {
             self.hit(self.main / 20., 1., AttackType::Ultimate, AllEnemies),
         ));
         effects.push(when(
-            has(ASHVEIL_BAIT, AllEnemies),
+            bait_present(),
             vec![follow(ASHVEIL_ENHANCED_FOLLOW_UP)],
         ));
         effects.push(set(ASHVEIL_CHARGE, n(3.)));
@@ -321,7 +333,7 @@ impl Rates {
         ));
         let can_eat = Condition::All {
             conditions: vec![
-                has(ASHVEIL_BAIT, AllEnemies),
+                Condition::HasSelectableEnemy,
                 enough(var(ASHVEIL_GLUTTONY), 4.),
             ],
         };
@@ -330,7 +342,7 @@ impl Rates {
             vec![when(can_eat, consume)],
         ));
         effects.push(when(
-            has(ASHVEIL_BAIT, AllEnemies),
+            Condition::HasSelectableEnemy,
             self.hit(self.main, 5., AttackType::Insert, AllEnemies),
         ));
         effects.push(Effect::AttackFinish);
@@ -471,8 +483,9 @@ pub(crate) fn back(
             effects: vec![apply(TEAM, ContextTarget)],
         });
     }
-    let mut defeated = r.gain(n(2.));
-    defeated.extend(mark());
+    // 961–1128。退场与转阶段都增加两层婪酣并结算六魂。转阶段清除状态时补回饲饵与减防。
+    let mut enemy_transition = r.gain(n(2.));
+    enemy_transition.extend(mark());
     // 796–890。只看前台本次攻击命中的旧标记。无充能仍固定回能。
     let on_attack = when(
         Condition::FrontAttackHitModifier {
@@ -485,10 +498,7 @@ pub(crate) fn back(
             },
             when(
                 Condition::All {
-                    conditions: vec![
-                        enough(var(ASHVEIL_CHARGE), 1.),
-                        has(ASHVEIL_BAIT, AllEnemies),
-                    ],
+                    conditions: vec![enough(var(ASHVEIL_CHARGE), 1.), bait_present()],
                 },
                 vec![follow(ASHVEIL_FOLLOW_UP)],
             ),
@@ -500,7 +510,8 @@ pub(crate) fn back(
         trigger(BattleEvent::BattleStart, None, opening),
         trigger(BattleEvent::WaveStart, None, mark()),
         trigger(BattleEvent::EnemyReinforced, None, mark()),
-        trigger(BattleEvent::EnemyDefeated, None, defeated),
+        trigger(BattleEvent::EnemyDefeated, None, enemy_transition.clone()),
+        trigger(BattleEvent::EnemyPhaseChanged, None, enemy_transition),
         trigger(BattleEvent::AfterAttack, None, vec![on_attack]),
         trigger(
             BattleEvent::MemospriteEnter,

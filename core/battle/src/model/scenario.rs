@@ -48,6 +48,22 @@ pub struct Scenario {
     pub waves: Vec<Vec<Unit>>,
 }
 
+/// 同一敌人后续的一条生命。省略韧性或动作时沿用上一阶段的配置。
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct EnemyPhase {
+    /// 应用生命占据前的生命上限。
+    pub max_hp: f64,
+    /// 重置后的当前韧性与上限。
+    pub toughness: Option<f64>,
+    /// 当前阶段的完整动作列表。
+    pub actions: Option<Vec<Action>>,
+    /// 进入本阶段时清除状态，默认保留。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub clear_modifiers: bool,
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -65,6 +81,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub queue_capacity: Option<usize>,
+    /// 按敌方实例 ID 列出第二阶段起的配置。第一阶段由 waves 提供。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub enemy_phases: std::collections::BTreeMap<String, Vec<EnemyPhase>>,
     /// 我方单位收到治疗或护盾时，按给定倍率和单次上限改为自身耗血。
     #[cfg_attr(
         feature = "diagnostics",
@@ -440,6 +462,7 @@ impl Default for Mechanics {
     fn default() -> Self {
         Self {
             queue_capacity: None,
+            enemy_phases: Default::default(),
             aglaea: Default::default(),
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,

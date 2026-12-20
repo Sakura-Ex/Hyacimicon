@@ -634,6 +634,8 @@ pub enum Comparison {
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
     EventSourceIsTeammate,
+    /// 当前至少有一个可选敌人，排除等待转阶段和尚未补位的单位。
+    HasSelectableEnemy,
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
     ElationPromoted,
     /// 当前护盾事件的来源内编号。
@@ -663,6 +665,10 @@ pub enum Condition {
     },
     /// 本次前台攻击命中过持有指定状态的敌人，含此次攻击击倒的目标。
     FrontAttackHitModifier {
+        id: String,
+    },
+    /// 敌人当前血条已经归零，等待本次动作结束后转阶段，且仍持有指定状态。
+    PhasingEnemyHasModifier {
         id: String,
     },
     /// Check one modifier ID on self, the primary or scoped target, or any enemy.

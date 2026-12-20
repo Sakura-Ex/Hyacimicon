@@ -45,6 +45,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 .dispatch_turn(BattleEvent::NormalTurnStartEnd, axis)?;
         }
 
+        self.state.settle_enemy_phases()?;
+
         // 开始阶段的亡语先于全灭检查。回合主人阵亡时，补位和收尾留给公共边界。
         let had_rattles = !self.state.death_rattles.is_empty();
         if had_rattles && self.drain_death_rattles(cancel)? {

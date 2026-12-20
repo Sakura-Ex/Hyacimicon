@@ -229,6 +229,108 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(index)
     }
 
+    /// 新动作表改变招式下标。未选招的额外回合和独立召唤物不依赖旧表。
+    fn replace_enemy_actions(&mut self, index: usize, actions: &'a [Action]) {
+        self.pending
+            .turns
+            .retain(|p| p.actor != index || p.action.is_none());
+        self.pending
+            .direct_actions
+            .retain(|p| p.actor != index || p.summon.is_some() || p.action.is_none());
+
+        self.field.ultimates.retain(|op| op.actor != index);
+        self.units[index].spec.actions = actions;
+
+        for ult in Ultimate::for_unit(index, &self.units[index].spec, &self.input.mechanics) {
+            let at = self.field.ultimates.partition_point(|other| other < &ult);
+            self.field.ultimates.insert(at, ult);
+        }
+    }
+
+    /// 动作结束后统一恢复同批归零的敌人，再依次通知阶段事件。
+    pub(in crate::engine) fn settle_enemy_phases(&mut self) -> Result<(), String> {
+        while !self.pending_phases.is_empty() {
+            let batch = std::mem::take(&mut self.pending_phases);
+            let rules = &self.input.mechanics;
+            let occupation_active = self.occupation_owner.is_some();
+
+            for &index in &batch {
+                let unit = &mut self.units[index];
+                let next = rules
+                    .enemy_phases
+                    .get(unit.spec.id)
+                    .and_then(|phases| phases.get(unit.phase as usize - 1))
+                    .ok_or_else(|| {
+                        format!(
+                            "missing next enemy phase for {:?} at phase {}",
+                            unit.spec.id, unit.phase
+                        )
+                    })?;
+
+                unit.phase = unit
+                    .phase
+                    .checked_add(1)
+                    .ok_or("enemy phase number overflow")?;
+                unit.hp_basis = next.max_hp;
+                unit.health.initial_max_hp = next.max_hp;
+
+                unit.occupied_hp = rules
+                    .hp_occupation
+                    .as_ref()
+                    .filter(|rule| occupation_active && !rule.excluded.contains(unit.spec.id))
+                    .map_or(0., |rule| unit.retained_occupation(rule));
+
+                if next.clear_modifiers {
+                    unit.modifiers.instances.clear();
+                    unit.modifiers.speed_dirty = true;
+                    unit.modifiers.currency_wars_revision += 1;
+                }
+
+                unit.refresh_hp_limits()?;
+                unit.hp = unit.health.recoverable_hp_cap.min(unit.health.max_hp);
+
+                unit.max_toughness = next.toughness.or(unit.max_toughness);
+                if let Some(maximum) = unit
+                    .max_toughness
+                    .or_else(|| rules.toughness.get(unit.spec.id).copied())
+                {
+                    unit.toughness = maximum;
+                    unit.toughness_broken = maximum == 0.;
+                }
+
+                if let Some(actions) = next.actions.as_deref() {
+                    self.replace_enemy_actions(index, actions);
+                }
+            }
+
+            self.sync_speeds()?;
+
+            for index in batch {
+                trace!(
+                    self,
+                    "enemy_phase_changed",
+                    index,
+                    Some(index),
+                    None,
+                    Some(f64::from(self.units[index].phase)),
+                    None
+                );
+                self.dispatch_event(
+                    BattleEvent::EnemyPhaseChanged,
+                    Some(index.into()),
+                    None,
+                    None,
+                    EventContext {
+                        source: Some(index.into()),
+                        target: Some(index),
+                        ..Default::default()
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// 历史实例和轴只向末尾追加，阵营分区只调整场上名单。
     pub(super) fn enter_unit(&mut self, mut unit: CombatUnit<'a>) -> usize {
         let index = self.units.len();
@@ -325,6 +427,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         if self.field.queue_next != previous {
             self.dispatch(BattleEvent::EnemyReinforced, None, None)?;
+            self.settle_enemy_phases()?;
         }
         Ok(())
     }
