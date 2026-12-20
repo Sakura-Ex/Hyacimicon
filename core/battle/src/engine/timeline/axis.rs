@@ -32,6 +32,7 @@ pub(in crate::engine) struct Axis<'a> {
     pub speed: f64,
     pub remaining: f64,
     pub next_shift: f64,
+    pub dormant: bool,
 }
 
 impl<'a> Axis<'a> {
@@ -42,6 +43,7 @@ impl<'a> Axis<'a> {
             speed,
             remaining: DISTANCE,
             next_shift: 0.0,
+            dormant: false,
         }
     }
     pub fn unit(&self) -> usize {
@@ -57,6 +59,9 @@ impl<'a> Axis<'a> {
         }
     }
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {
+        if self.dormant {
+            return false;
+        }
         match self.kind {
             AxisKind::Normal(id) | AxisKind::Summon { owner: id, .. } => units[id.0].alive(),
             AxisKind::Independent(_) | AxisKind::Countdown => true,

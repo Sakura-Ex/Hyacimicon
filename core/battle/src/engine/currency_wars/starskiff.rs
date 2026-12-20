@@ -181,6 +181,10 @@ impl<F: DamageFormula> State<'_, F> {
             if !self.units[victim].alive() {
                 continue;
             }
+            // 火伤和后续分摊真伤属于同一次星槎攻击。
+            if !self.before_being_attacked(source, victim, ACTION)? {
+                continue;
+            }
             let (input, retention) =
                 self.hit_input(victim, config.fire_base_damage, &attacker, fire)?;
             let amount = math::damage_with_retention(&input, false, retention)?;

@@ -94,7 +94,13 @@ impl<F: DamageFormula> State<'_, F> {
                 break;
             }
             let segment = !ADDITIONAL && self.begin_segment();
-            for victim in self.targets(actor, action, target)? {
+            let mut victims = self.targets(actor, action, target)?;
+            let guard = if ADDITIONAL {
+                None
+            } else {
+                self.guard_candidate(actor, target, victims.as_mut_slice())
+            };
+            for victim in victims {
                 if LINKED && !self.can_act(actor) {
                     break;
                 }
@@ -106,9 +112,28 @@ impl<F: DamageFormula> State<'_, F> {
                     return Err("ally_damage_factor must be finite and non-negative".into());
                 }
                 if !ADDITIONAL {
+                    if !self.before_being_attacked(actor.into(), victim, action)? {
+                        continue;
+                    }
+                    if LINKED && !self.can_act(actor) {
+                        break;
+                    }
+                    if guard == Some(victim) {
+                        self.offer_attack_guard(actor, action, victim)?;
+                    }
                     self.record_attack_recipient(actor, victim);
                 }
                 let mut attacker = self.attack_stats(actor, self.damage_element)?;
+                let mechanics = &self.input.mechanics;
+                let victim_id = self.units[victim].spec.id;
+                if !self.units[victim].ally
+                    && (mechanics.elite_enemies.contains(victim_id)
+                        || mechanics.enemy_phases.contains_key(victim_id))
+                {
+                    attacker.damage_bonus += self.units[actor]
+                        .modifiers
+                        .delta(Property::DamageBonusAgainstElite)?;
+                }
                 let direct = !ADDITIONAL && self.event_depth == 0;
                 let record = if direct {
                     self.character_hit_bonus(actor, action, &mut attacker.damage_bonus)
@@ -164,7 +189,60 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    fn record_attack_recipient(&mut self, actor: usize, victim: usize) {
+    pub(in crate::engine) fn guard_candidate(
+        &self,
+        actor: usize,
+        selector: Target,
+        victims: &[usize],
+    ) -> Option<usize> {
+        let event = BattleEvent::BeforeFrontCharacterDamage;
+        if self.units[actor].ally
+            || !self.by_event[event as usize].active(self.hooks.len())
+            || self.attack.guard_offered
+            || !self.attack.is_current(actor, self.event_depth)
+        {
+            return None;
+        }
+        if selector == Target::ContextTarget && self.attack.guard_candidate.is_some() {
+            return self.attack.guard_candidate;
+        }
+        let ratio = |i: usize| self.units[i].hp / self.units[i].health.max_hp;
+        victims
+            .iter()
+            .copied()
+            .filter(|&i| {
+                i < self.input.allies.len()
+                    && self.units[i].alive()
+                    && self.units[i].on_row(BattleRow::Front)
+            })
+            .min_by(|&a, &b| ratio(a).total_cmp(&ratio(b)))
+    }
+
+    /// 在受击前回调确认目标仍存活后才提供抵挡机会，避免提前消耗充能。
+    pub(in crate::engine) fn offer_attack_guard(
+        &mut self,
+        actor: usize,
+        action: &str,
+        victim: usize,
+    ) -> Result<(), String> {
+        let Some(attack) = self.attack_snapshot() else {
+            return Ok(());
+        };
+        self.attack.guard_offered = true;
+        self.dispatch_event(
+            BattleEvent::BeforeFrontCharacterDamage,
+            Some(victim.into()),
+            Some(action),
+            Some(Reaction::Guard),
+            EventContext {
+                source: Some(actor.into()),
+                target: Some(victim),
+                change: EventResult::Attack(attack),
+            },
+        )
+    }
+
+    pub(in crate::engine) fn record_attack_recipient(&mut self, actor: usize, victim: usize) {
         if self.attack.owner != Some(actor) {
             return;
         }
@@ -446,6 +524,12 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             self.record_independent_damage(actor, action, amount)?;
+        }
+        if self.attack.guarded_target == Some(victim)
+            && self.attack_snapshot().is_some()
+            && actor.unit() == self.attack.owner
+        {
+            amount = 0.;
         }
         let target = &mut self.units[victim];
         let (absorbed, broken) = target.shields.absorb(amount);

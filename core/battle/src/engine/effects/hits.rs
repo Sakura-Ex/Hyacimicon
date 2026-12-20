@@ -197,7 +197,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    pub(super) fn hit_targets(
+    pub(super) fn hit_targets<const DAMAGE: bool>(
         &mut self,
         actor: usize,
         action: &str,
@@ -205,12 +205,19 @@ impl<F: DamageFormula> State<'_, F> {
         hit_index: usize,
         run: impl Fn(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
-        let victims = self.targets(actor, action, target)?;
-        self.for_each_active(actor, victims.enumerate(), |state, (index, victim)| {
+        let mut victims = self.targets(actor, action, target)?;
+        let saved = self.attack.guard_candidate;
+        if DAMAGE {
+            self.attack.guard_candidate =
+                self.guard_candidate(actor, target, victims.as_mut_slice());
+        }
+        let result = self.for_each_active(actor, victims.enumerate(), |state, (index, victim)| {
             if state.units[victim].alive() {
                 state.with_hit_context(target, victim, index + 1, hit_index, &run)?;
             }
             Ok(())
-        })
+        });
+        self.attack.guard_candidate = saved;
+        result
     }
 }

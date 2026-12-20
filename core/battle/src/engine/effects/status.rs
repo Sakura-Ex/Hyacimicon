@@ -204,15 +204,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let summon = self.modifier_summon(target);
         let source = (!from_any_source).then_some(actor);
-        #[cfg(feature = "diagnostics")]
-        let track_weakness =
-            self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
         let recipients = if target == Target::AllAllies && self.clears_roster(actor, id) {
             (0..self.input.allies.len()).collect::<Targets>()
         } else {
             self.targets(actor, action, target)?
         };
+        self.remove_modifier_from_targets(actor, id, source, summon, recipients)
+    }
+
+    pub(super) fn remove_modifier_from_targets(
+        &mut self,
+        _actor: usize,
+        id: &str,
+        source: Option<usize>,
+        summon: Option<SummonId>,
+        recipients: Targets,
+    ) -> Result<(), String> {
+        #[cfg(feature = "diagnostics")]
+        let track_weakness =
+            self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
         for recipient in recipients {
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
@@ -229,7 +240,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     for _ in 0..removed {
                         self.trace_modifier_change(
                             "modifier_removed",
-                            actor,
+                            _actor,
                             recipient,
                             summon,
                             id,

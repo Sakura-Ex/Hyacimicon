@@ -84,6 +84,8 @@ fn registration_keys_are_unique_and_cover_the_migrated_forms() {
         (150402, 1504, BattleRow::Back),
         (1005, 1005, BattleRow::Front),
         (100502, 1005, BattleRow::Front),
+        (1107, 1107, BattleRow::Front),
+        (110702, 1107, BattleRow::Front),
     ] {
         let r = character_registration(id).unwrap();
         assert_eq!((r.base_id, r.row), (base, row));

@@ -15,6 +15,8 @@ pub enum CharacterForm {
     Base,
     FrontReplacement,
     FrontTalent,
+    /// 同一玩法编号按已有阵位选择技能组。
+    FrontOrBack,
     Back,
 }
 
@@ -24,6 +26,7 @@ pub struct CharacterRegistration {
     pub base_id: u32,
     pub form: CharacterForm,
     pub element: Element,
+    /// 固定阵位。前后台通用形态在没有阵位信息时默认前台。
     pub row: BattleRow,
     pub(super) max_energy: f64,
     pub(super) initial_energy: f64,
@@ -61,6 +64,19 @@ const KAFKA: CharacterRegistration = CharacterRegistration {
     max_energy: 120.,
     initial_energy: 0.,
     install: Scenario::lineup_kafka,
+};
+
+const CLARA: CharacterRegistration = CharacterRegistration {
+    id: 1107,
+    base_id: 1107,
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 110.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::destruction::clara::install(scene, index, input)
+    },
 };
 
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
@@ -113,6 +129,21 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::FrontReplacement,
         initial_energy: 60.,
         ..KAFKA
+    },
+    CLARA,
+    CharacterRegistration {
+        id: 110702,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 55.,
+        install: |scene, index, input, _, team| {
+            crate::currency_wars::characters::destruction::clara_assembly::install(
+                scene,
+                index,
+                input,
+                &team.input.svarog,
+            )
+        },
+        ..CLARA
     },
 ];
 

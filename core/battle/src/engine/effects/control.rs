@@ -1,6 +1,12 @@
 //! 状态判定、免疫与可驱散状态选择。
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum DispelOrder {
+    Oldest(Option<u16>),
+    Latest,
+}
+
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn check_chance(
         &mut self,
@@ -53,12 +59,20 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: usize,
         target: Target,
         kind: StatusKind,
-        count: Option<u16>,
+        order: DispelOrder,
     ) -> Result<(), String> {
         let rules = &self.input.mechanics.status_rules;
         let mut ids = Vec::new();
         let summon = self.modifier_summon(target);
-        for m in &self.effect_modifiers(recipient, summon).instances {
+        let mut instances = self.effect_modifiers(recipient, summon).instances.iter();
+        let count = match order {
+            DispelOrder::Oldest(count) => count,
+            DispelOrder::Latest => Some(1),
+        };
+        while let Some(m) = match order {
+            DispelOrder::Oldest(_) => instances.next(),
+            DispelOrder::Latest => instances.next_back(),
+        } {
             if m.shared() {
                 continue;
             }
@@ -70,6 +84,18 @@ impl<F: DamageFormula> State<'_, F> {
                     .is_some_and(|r| r.dispellable && kind.includes(r.kind)),
             };
             if removable && !ids.contains(id) {
+                if matches!(order, DispelOrder::Latest) {
+                    let source = m.source_index;
+                    let id = id.clone();
+                    self.remove_modifier_from_targets(
+                        actor,
+                        &id,
+                        Some(source),
+                        summon,
+                        Targets::One(Some(recipient)),
+                    )?;
+                    return self.sync_speeds();
+                }
                 ids.push(id.clone());
                 if count.is_some_and(|n| ids.len() == usize::from(n)) {
                     break;

@@ -28,6 +28,8 @@ mod registry;
 pub use registry::*;
 mod result;
 mod scenario;
+mod svarog;
+pub use svarog::*;
 mod unit;
 
 pub use action::*;

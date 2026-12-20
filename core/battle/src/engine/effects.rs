@@ -19,6 +19,52 @@ use super::operations::Targets;
 use super::*;
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    fn deploy_single_use_summon(
+        &mut self,
+        owner: usize,
+        action: &str,
+        immediate: bool,
+    ) -> Result<(), String> {
+        let mut template = None;
+        for (index, summon) in self.summons.iter().enumerate() {
+            let axis = summon.axis;
+            if self.axes[axis].unit() != owner
+                || summon.action.id != action
+                || !matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
+            {
+                continue;
+            }
+            template = Some(SummonId(index));
+            if immediate {
+                break;
+            }
+            if self.axes[axis].dormant {
+                self.axes[axis].remaining = DISTANCE;
+                self.axes[axis].next_shift = 0.;
+                self.axes[axis].dormant = false;
+                trace!(
+                    self,
+                    "summon_spawn",
+                    TraceAxis(axis),
+                    Some(owner),
+                    None,
+                    None,
+                    None
+                );
+                return Ok(());
+            }
+        }
+        let summon = template.ok_or_else(|| format!("missing single-use summon {action}"))?;
+        self.enqueue(Pending {
+            actor: owner,
+            summon: Some(summon),
+            kind: RequestKind::FollowUp,
+            action: Some(0),
+            primary_target: None,
+            target_policy: state::TargetPolicy::Normal,
+        })
+    }
+
     fn shift_axis(
         &mut self,
         _actor: usize,
@@ -182,11 +228,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         actor: usize,
         action: &str,
-        targets: impl Iterator<Item = usize>,
+        mut targets: Targets,
         mut frame: state::TargetFrame,
         effects: &[Effect],
     ) -> Result<(), String> {
-        self.for_each_active(actor, targets.enumerate(), |state, (index, target)| {
+        let saved = self.attack.guard_candidate;
+        self.attack.guard_candidate =
+            self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
+        let result = self.for_each_active(actor, targets.enumerate(), |state, (index, target)| {
             if state.units[target].alive() {
                 frame.target_index = index + 1;
                 state.with_target_scope(target, frame, |state| {
@@ -194,7 +243,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
             }
             Ok(())
-        })
+        });
+        self.attack.guard_candidate = saved;
+        result
     }
 
     /// 为新选中的目标建立独立序号。
@@ -290,6 +341,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && matches!(
                 effect,
                 Effect::Damage { .. }
+                    | Effect::MaxHpTrueDamage { .. }
                     | Effect::ElationDamage { .. }
                     | Effect::DynamicDamage { .. }
                     | Effect::ElementalDamage { .. }
@@ -301,6 +353,64 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return self.attack_scope(actor, action, attack::Scope::Listener(effect));
         }
         match *effect {
+            Effect::GuardAttackTarget => {
+                if !matches!(self.reaction, Some(Reaction::Guard)) {
+                    return Err("guard requires before_front_character_damage".into());
+                }
+                self.attack.guarded_target = self.event.target;
+            }
+            Effect::MaxHpTrueDamage { ratio, target } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid max HP damage ratio".into());
+                }
+                if self.ensure_attack(actor, action)? {
+                    let opened = self.begin_segment();
+                    let mut victims = self.targets(actor, action, target)?;
+                    let guard = self.guard_candidate(actor, target, victims.as_mut_slice());
+                    for victim in victims {
+                        if !self.units[victim].alive() {
+                            continue;
+                        }
+                        let source = self.attack_source(actor);
+                        if !self.before_being_attacked(source, victim, action)? {
+                            continue;
+                        }
+                        if guard == Some(victim) {
+                            self.offer_attack_guard(actor, action, victim)?;
+                        }
+                        let amount =
+                            finite(self.units[victim].health.max_hp * ratio, "true damage")?;
+                        self.record_attack_recipient(actor, victim);
+                        let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
+                        let result =
+                            self.resolve_hit(source, victim, action, DamageResult::plain(amount));
+                        self.damage_attack_type = saved;
+                        result?;
+                    }
+                    self.end_segment(actor, action, opened)?;
+                }
+            }
+            Effect::DeploySingleUseSummon {
+                action: ref id,
+                immediate,
+            } => self.deploy_single_use_summon(actor, id, immediate)?,
+            Effect::DismissSummon => {
+                let i = self.current_summon.ok_or("dismiss requires a summon")?;
+                let axis = self.summons[i.0].axis;
+                // 插入的即时副本借用动作，保留场上同类召唤物的自然回合。
+                if self.turn.map(state::NaturalTurn::axis) == Some(axis) {
+                    self.axes[axis].dormant = true;
+                    trace!(
+                        self,
+                        "summon_despawn",
+                        TraceAxis(axis),
+                        Some(actor),
+                        None,
+                        None,
+                        None
+                    );
+                }
+            }
             Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
             Effect::AdvanceMoment { fraction } => {
                 if !(0.0..=1.).contains(&fraction) {
@@ -434,16 +544,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     },
                 )?;
             }
-            Effect::Dispel {
-                kind,
-                count,
-                target,
-            } => {
-                if count == Some(0) {
-                    return Err("dispel requires a positive count".into());
-                }
+            Effect::Dispel { kind, target, .. } | Effect::DispelLatest { kind, target } => {
+                let order = match effect {
+                    Effect::Dispel { count: Some(0), .. } => {
+                        return Err("dispel requires a positive count".into());
+                    }
+                    Effect::Dispel { count, .. } => control::DispelOrder::Oldest(*count),
+                    _ => control::DispelOrder::Latest,
+                };
                 for recipient in self.targets(actor, action, target)? {
-                    self.dispel(actor, action, recipient, target, kind, count)?;
+                    self.dispel(actor, action, recipient, target, kind, order)?;
                 }
             }
             Effect::ShackleCoffin { stars } => {
@@ -595,7 +705,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
                     let segment = state.begin_segment();
                     let run = |state: &mut Self| {
-                        state.hit_targets(actor, action, target, hit, |state| {
+                        state.hit_targets::<true>(actor, action, target, hit, |state| {
                             let (ratio, flat) = state.damage_coefficients(actor, ratio, flat)?;
                             let base =
                                 finite(state.scale(actor, scale)? * ratio + flat, "base damage")?;
@@ -967,7 +1077,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if scope != AxisScope::Primary {
                         for i in 0..self.summons.len() {
                             let axis = self.summons[i].axis;
-                            if self.axes[axis].unit() == recipient {
+                            if self.axes[axis].unit() == recipient && !self.axes[axis].dormant {
                                 self.shift_axis(actor, action, axis, fraction, false, None)?;
                             }
                         }
@@ -1031,7 +1141,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::DynamicToughness { ref amount, target } => {
-                self.hit_targets(actor, action, target, 1, |state| {
+                self.hit_targets::<false>(actor, action, target, 1, |state| {
                     let amount = state.evaluate(actor, amount)?;
                     state.reduce_toughness(
                         actor,
@@ -1060,7 +1170,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     break_damage,
                 )?;
                 self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
-                    state.hit_targets(actor, action, target, hit, |state| {
+                    state.hit_targets::<false>(actor, action, target, hit, |state| {
                         let amount = state.evaluate(actor, amount)?;
                         state.reduce_toughness(actor, action, amount, Target::ContextTarget, mode)
                     })
@@ -1106,6 +1216,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Reduction::Imaginary(break_damage),
                 )?;
             }
+            Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
             Effect::Request {
                 kind: RequestKind::ExtraSkill,
                 action: ref requested_action,
@@ -1167,8 +1278,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action: ref requested_action,
                 on_invalid,
                 ref on_queued,
+            }
+            | Effect::RequestFrontCounterOnAllyAttacked {
+                action: ref requested_action,
+                on_invalid,
+                ref on_queued,
             } => {
-                if self.request_counter_on_ally_attacked(actor, requested_action, on_invalid)? {
+                let row = if matches!(effect, Effect::RequestFrontCounterOnAllyAttacked { .. }) {
+                    BattleRow::Front
+                } else {
+                    BattleRow::Back
+                };
+                if self.request_counter_on_ally_attacked(
+                    actor,
+                    row,
+                    requested_action,
+                    on_invalid,
+                )? {
                     self.apply_effects(actor, action, on_queued)?;
                 }
             }

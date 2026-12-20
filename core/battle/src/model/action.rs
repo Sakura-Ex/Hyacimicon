@@ -127,6 +127,20 @@ pub enum EnemyTargetSelection {
 )]
 /// 按声明顺序执行的效果树，分支只携带各自所需参数。
 pub enum Effect {
+    /// 在 BeforeFrontCharacterDamage 中抵挡本次攻击对事件目标的伤害。
+    GuardAttackTarget,
+    /// 对目标造成按其当前生命上限计算的真实伤害。
+    MaxHpTrueDamage {
+        ratio: f64,
+        target: Target,
+    },
+    /// 启用同一主人指定动作的空闲召唤轴。立即行动或轴位已满时直接排队。
+    DeploySingleUseSummon {
+        action: String,
+        immediate: bool,
+    },
+    /// 一次性召唤物的动作末尾标记。此类轴位初始待命，自身行动结束后退场。
+    DismissSummon,
     /// 共享笑点。在万相期间同一余额按爽点使用。
     GainPunchlines {
         amount: f64,
@@ -166,6 +180,11 @@ pub enum Effect {
     Dispel {
         kind: StatusKind,
         count: Option<u16>,
+        target: Target,
+    },
+    /// 解除最新可驱散状态，保留其他来源的同名状态。
+    DispelLatest {
+        kind: StatusKind,
         target: Target,
     },
     /// 同一持有者、同一范围的相同 key 共享次数，执行前扣次。
@@ -554,6 +573,10 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 免费追加本人的群体战技。传统召唤物使用主人的战技。
+    RequestAreaSkill {
+        action: String,
+    },
     /// 本人同名追击最多保留一个待执行请求。
     RequestUniqueFollowUp {
         action: String,
@@ -575,6 +598,17 @@ pub enum Effect {
         action: String,
         on_invalid: CounterFallback,
         /// 仅新请求成功入队后执行，可在下一次独立攻击前扣除充能。
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Vec::is_empty")
+        )]
+        on_queued: Vec<Effect>,
+    },
+    /// 前台目标受击收尾时由前台角色反击，包括本人受击。
+    RequestFrontCounterOnAllyAttacked {
+        action: String,
+        on_invalid: CounterFallback,
+        /// 仅新请求成功入队后执行。
         #[cfg_attr(
             feature = "diagnostics",
             serde(default, skip_serializing_if = "Vec::is_empty")

@@ -128,6 +128,10 @@ impl<F: DamageFormula> State<'_, F> {
     fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
         match target {
             Target::SelfUnit => Ok(owner),
+            Target::EventTarget => self
+                .event
+                .target
+                .ok_or_else(|| "missing event target".into()),
             Target::ActionCaster => self
                 .action_caster()
                 .ok_or_else(|| "missing action caster".into()),
@@ -307,6 +311,7 @@ impl<F: DamageFormula> State<'_, F> {
                         Property::SpeedAddedRatio => {
                             delta += value * unit.modifiers.base_speed * stacks
                         }
+                        Property::TauntRatio => delta += unit.spec.stats.taunt * value * stacks,
                         _ => delta += value * stacks,
                     }
                 }

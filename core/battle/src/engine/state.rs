@@ -73,6 +73,10 @@ pub(super) struct AttackFrame<'a> {
     /// 旧式手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
     pub(super) front_character_notified: bool,
     pub(super) front_target_notified: bool,
+    /// 逐人展开选人组时保留最低生命比例候选。独立攻击使用自己的名单。
+    pub(super) guard_candidate: Option<usize>,
+    pub(super) guard_offered: bool,
+    pub(super) guarded_target: Option<usize>,
     /// AfterAttack 回调期间原始名单占据的前缀长度，含零目标的攻击。
     pub(super) finished_len: Option<usize>,
 }
@@ -95,6 +99,9 @@ impl AttackFrame<'_> {
         debug_assert!(self.depth == 0 && !self.in_segment && self.finished_len.is_none());
         self.owner = None;
         self.snapshot = None;
+        self.guard_candidate = None;
+        self.guard_offered = false;
+        self.guarded_target = None;
         self.boundary = AttackBoundary::Action;
         self.targets.clear();
         self.hit_modifiers.clear();
@@ -518,6 +525,7 @@ pub(super) struct PendingDeathRattle {
 
 /// Runtime participants of the current instance-owned reaction.
 pub(super) enum Reaction {
+    Guard,
     HpLoss { recipient: usize },
     Received { recipient: usize, source: Source },
     FrontAttacked,
@@ -1139,19 +1147,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     hook.summon = Some(index);
                 }
             }
-            let axis = self.append_axis(Axis::new(
+            let mut slot = Axis::new(
                 id,
                 stats.speed,
                 AxisKind::Summon {
                     owner: UnitId(owner),
                     summon: index,
                 },
-            ));
+            );
+            slot.dormant = matches!(action.effects.last(), Some(Effect::DismissSummon));
+            let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
                 axis,
                 action,
                 modifiers: ModifierBook::default(),
             });
+            if self.axes[axis].dormant {
+                continue;
+            }
             trace!(
                 self,
                 "summon_spawn",
@@ -1295,7 +1308,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         for i in 0..self.summons.len() {
             let axis = self.summons[i].axis;
-            if self.axes[axis].unit() == owner {
+            if self.axes[axis].unit() == owner && !self.axes[axis].dormant {
                 trace!(
                     self,
                     "summon_despawn",

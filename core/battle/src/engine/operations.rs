@@ -63,6 +63,57 @@ impl DecisionBuffers {
     }
 }
 
+/// 群攻可以直接命中全体，也可以先选中全体再逐个结算。
+fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
+    use Target::AllEnemies;
+    depth < 64
+        && effects.iter().any(|effect| match effect {
+            Effect::Damage {
+                target: AllEnemies, ..
+            }
+            | Effect::ElementalDamage {
+                target: AllEnemies, ..
+            }
+            | Effect::DynamicDamage {
+                target: AllEnemies, ..
+            }
+            | Effect::DynamicElementalDamage {
+                target: AllEnemies, ..
+            }
+            | Effect::AdditionalDamage {
+                target: AllEnemies, ..
+            }
+            | Effect::WithEnemyTargets {
+                selection: EnemyTargetSelection::All,
+                ..
+            }
+            | Effect::WithTargets {
+                selection:
+                    TargetSelection {
+                        side: TargetSide::Opposing,
+                        area: TargetArea::All,
+                        count: None,
+                        ..
+                    },
+                ..
+            } => true,
+            Effect::Repeat { effects, .. }
+            | Effect::Limited { effects, .. }
+            | Effect::WithDynamicScope { effects, .. }
+            | Effect::AttackInstance { effects }
+            | Effect::WithAttackScope { effects }
+            | Effect::WithAttackTypeAlias { effects, .. } => has_area_attack(effects, depth + 1),
+            Effect::Conditional {
+                then_effects,
+                else_effects,
+                ..
+            } => {
+                has_area_attack(then_effects, depth + 1) || has_area_attack(else_effects, depth + 1)
+            }
+            _ => false,
+        })
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn action_caster(&self) -> Option<usize> {
         self.current_action.map(|a| a.actor)
@@ -165,6 +216,49 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
+    /// 开战监听和传统召唤物都以主人为 actor，出队时由主人施放。
+    pub(super) fn request_area_skill(&mut self, actor: usize, id: &str) -> Result<(), String> {
+        if !self.units[actor].alive() {
+            return Ok(());
+        }
+        if let Some(active) = self.current_action {
+            if active.mode == CastMode::ExtraSkill {
+                return Ok(());
+            }
+            // 紧急触发的召唤物效果也可能由主人以追击执行。
+            if active.actor != actor {
+                return Err("area skill requires the caster's own action".into());
+            }
+        }
+        let mut actions = self.units[actor]
+            .spec
+            .actions
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.id == id);
+        let (index, skill) = actions
+            .next()
+            .ok_or_else(|| format!("unknown area skill {id:?}"))?;
+        if id.is_empty()
+            || actions.next().is_some()
+            || skill.kind != ActionKind::Skill
+            || skill.energy_cost != 0.
+            || self.targets_allies(actor, skill)
+            || targets::has_bound_enemy_hit(&skill.effects, 0)
+            || !has_area_attack(&skill.effects, 0)
+        {
+            return Err(format!("expected a unique unbound enemy skill {id:?}"));
+        }
+        self.enqueue(Pending {
+            actor,
+            kind: RequestKind::ExtraSkill,
+            summon: None,
+            action: Some(index),
+            primary_target: None,
+            target_policy: state::TargetPolicy::Normal,
+        })
+    }
+
     pub(super) fn request_unique_follow_up(
         &mut self,
         actor: usize,
@@ -222,6 +316,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn request_counter_on_ally_attacked(
         &mut self,
         actor: usize,
+        row: BattleRow,
         id: &str,
         on_invalid: CounterFallback,
     ) -> Result<bool, String> {
@@ -241,7 +336,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || self.current_summon.is_some()
             || actor >= self.input.allies.len()
             || !self.units[actor].alive()
-            || !self.units[actor].on_row(BattleRow::Back)
+            || !self.units[actor].on_row(row)
         {
             return Ok(false);
         }
@@ -249,7 +344,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actor,
             id,
             ActionKind::FollowUp,
-            "request_counter_on_ally_attacked",
+            match row {
+                BattleRow::Front => "request_front_counter_on_ally_attacked",
+                BattleRow::Back => "request_counter_on_ally_attacked",
+            },
         )?;
         self.enqueue_if_new(Pending {
             actor,
@@ -645,8 +743,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err("elation skill requires the independent moment axis".into());
         }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
-        // Bind once even when a nested conditional/loop is the first target use.
-        self.bound_target = self.bind_primary(actor, action, primary_target, summon.is_some())?;
+        // 群体额外战技没有主目标，跳过默认选敌。
+        self.bound_target = if mode == CastMode::ExtraSkill && primary_target.is_none() {
+            None
+        } else {
+            self.bind_primary(actor, action, primary_target, summon.is_some())?
+        };
         // The event uses the follow-up queue without becoming a character follow-up.
         self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {
             actor,

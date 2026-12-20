@@ -88,6 +88,7 @@ pub struct AllyScore {
 
 #[derive(Clone, Debug, Default)]
 pub struct TeamBuild {
+    pub svarog: SvarogBuild,
     pub moment: Option<AhaMoment>,
     pub scores: BTreeMap<String, AllyScore>,
 }
@@ -185,11 +186,15 @@ impl Scenario {
         build: &CharacterBuild,
         reg: &CharacterRegistration,
     ) -> Result<(), String> {
+        let row = match reg.form {
+            CharacterForm::FrontOrBack => self.mechanics.ally_row(i),
+            _ => reg.row,
+        };
         if let Some(panel) = self.mechanics.currency_wars.get_mut(i) {
-            panel.row = reg.row;
+            panel.row = row;
             panel.eidolons = build.eidolons;
         }
-        if self.mechanics.line_row(i) != Some(reg.row) {
+        if self.mechanics.line_row(i) != Some(row) {
             return Err(format!("incompatible position for {:?}", build.owner));
         }
         let unit = &mut self.allies[i];

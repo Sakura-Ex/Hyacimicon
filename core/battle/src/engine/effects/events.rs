@@ -104,6 +104,50 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    /// 首次命中前允许受击者解除状态，回调可能使该实例退场。
+    pub(in crate::engine) fn before_being_attacked(
+        &mut self,
+        attacker: Source,
+        recipient: usize,
+        action: &str,
+    ) -> Result<bool, String> {
+        let event = BattleEvent::BeforeBeingAttacked;
+        if !self.by_event[event as usize].active(self.hooks.len()) {
+            return Ok(true);
+        }
+        if let Source::Unit(actor) = attacker {
+            if self.attack.owner != Some(actor)
+                || self.units[actor].ally == self.units[recipient].ally
+                || self.attack.targets.contains(&recipient)
+            {
+                return Ok(true);
+            }
+        }
+        trace!(
+            self,
+            "before_being_attacked",
+            attacker,
+            Some(recipient),
+            Some(action),
+            None,
+            None,
+        );
+        self.dispatch_event(
+            event,
+            Some(recipient.into()),
+            Some(action),
+            None,
+            EventContext {
+                source: Some(attacker),
+                target: Some(recipient),
+                change: self
+                    .attack_snapshot()
+                    .map_or(EventResult::None, EventResult::Attack),
+            },
+        )?;
+        Ok(self.units[recipient].alive())
+    }
+
     /// Enter the receiver's own listener context with the actual attack source.
     pub(in crate::engine) fn dispatch_received_attack(
         &mut self,
@@ -522,6 +566,20 @@ impl<F: DamageFormula> State<'_, F> {
             self.units[target].pending_zero = true;
         }
         let hooks = self.by_event[BattleEvent::HpLost as usize];
+        if loss > 0.
+            && !zero
+            && target < self.input.allies.len()
+            && self.units[target].on_row(BattleRow::Front)
+            && self.by_event[BattleEvent::FrontCharacterHpLost as usize].active(self.hooks.len())
+        {
+            self.dispatch_event(
+                BattleEvent::FrontCharacterHpLost,
+                Some(target.into()),
+                Some(action),
+                None,
+                context,
+            )?;
+        }
         if loss > 0.0 && hooks.active(self.hooks.len()) {
             self.dispatch_event(
                 BattleEvent::HpLost,

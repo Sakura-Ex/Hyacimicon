@@ -41,6 +41,8 @@ pub enum Property {
     Bonus(Attribute),
     /// 每层按持有者基础速度增加，0.12 表示 12%。
     SpeedAddedRatio,
+    /// 每层按持有者入场仇恨值加算，5.0 表示提高 500%。
+    TauntRatio,
     /// 转化在读取属性时求值，默认写入额外区。
     Conversion {
         target: Attribute,
@@ -65,6 +67,8 @@ pub enum Property {
     VulnerabilityBelowHalf,
     /// 对伤害提高池作加法贡献。
     DamageBonus,
+    /// 逐个受击者结算对精英和首领的增伤。
+    DamageBonusAgainstElite,
     /// Add a ratio of the owner's base defense to its assembled defense.
     DefenseAddedRatio,
     /// Add to the holder's assembled damage taken ratio.
@@ -174,6 +178,7 @@ impl Property {
             | Self::Conversion { target, .. }
             | Self::Snapshot { target, .. } => Some(target),
             Self::SpeedAddedRatio => Some(Attribute::Speed),
+            Self::TauntRatio => Some(Attribute::Taunt),
             Self::DefenseAddedRatio => Some(Attribute::Defense),
             Self::EffectHit => Some(Attribute::EffectHit),
             Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),

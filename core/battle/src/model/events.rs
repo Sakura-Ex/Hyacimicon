@@ -28,6 +28,8 @@ pub enum BattleEvent {
     BeforeSkillUse,
     /// 显式攻击实例开始，或动作首次执行攻击段。
     AttackStart,
+    /// 一次敌对攻击首次命中该单位，读取本击防御属性之前。主体为受击者，来源为攻击者。
+    BeforeBeingAttacked,
     /// 一段攻击的所有目标完成结算。
     AttackSegmentEnd,
     /// 单次伤害完成扣盾扣血。
@@ -52,6 +54,10 @@ pub enum BattleEvent {
     Break,
     /// 实际扣血后由本人响应，此时生命可以暂时为零。
     HpLost,
+    /// 敌方攻击扣盾前，主体为本段命中的存活前台角色中生命比例最低者。
+    BeforeFrontCharacterDamage,
+    /// 存活前台角色实际损血后，允许其他单位响应。
+    FrontCharacterHpLost,
     /// 以下护盾事件以持盾者为主体，来源为施加者。
     ShieldGained,
     ShieldBroken,
@@ -157,7 +163,7 @@ impl BattleEvent {
     pub(crate) fn is_recipient_reaction(self) -> bool {
         matches!(
             self,
-            Self::AfterBeingAttacked | Self::DeathRattle | Self::HpLost
+            Self::BeforeBeingAttacked | Self::AfterBeingAttacked | Self::DeathRattle | Self::HpLost
         )
     }
 

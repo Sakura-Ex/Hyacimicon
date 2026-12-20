@@ -23,14 +23,14 @@ let builds: Vec<_> = roster.iter().map(|entry| {
 scene.install_lineup(&builds, team)?;
 ```
 
-- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005，玩法编号 151112、151122、151132、131402、140202、150402、100502。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
+- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005、1107，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702。110702 按已有站位选择前台或后台。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
 - 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
 - [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
 
 ## 开发记录
 
-当前已推进到 [005 卡芙卡](skill-granularity-01.md)，下一位是 **006 克拉拉**。下表的未确认项保留到第一版验收。
+当前已推进到 [006 克拉拉](skill-granularity-01.md)，下一位是 **007 丹恒·饮月**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -41,6 +41,15 @@ scene.install_lineup(&builds, team)?;
 | 003 阿格莱雅 | 常规技能、秘技、行迹、星魂、衣匠与连携，货币战争前台 140202 一至三星的金玫之剑舞和基础连击率 | [战斗回归](../../../core/battle/tests/currency_wars/aglaea.rs)与[剑锋结算](../../../core/battle/src/currency_wars/aglaea_tests.rs)，含自动与手动、翡翠同队、存档和削韧 | 资料已核对。自动治疗暂按衣匠生命低于 50% 处理。倒计时同刻优先级、目标提前死亡和主人临时增益对衣匠的继承范围待核对 |
 | 004 不死途 | 货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌与独立增幅叠法待核 |
 | 005 卡芙卡 | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 | [专项回归](../../../core/battle/tests/currency_wars/kafka.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 怪物控制分类与段数需要场景提供，实战对照见下文 |
+| 006 克拉拉 | 基础 1107、玩法 110702 前后台、一至三星、零至六魂、反击与超级拼装 | [专项回归](../../../core/battle/tests/currency_wars/clara.rs)和[棋盘与改造](../../../core/run/tests/character_lineup.rs) | 已接入改造选择与战斗效果。候选抽取及特殊时序见下文 |
+
+### 006 克拉拉
+
+- [基础克拉拉](../../../core/battle/src/characters/destruction/clara.rs)在本人受击前给攻击者挂标，解锁行迹后有机会解除最新一项可驱散负面状态。一次群攻命中多名队员或同一人多段时只登记一次反击。明确分开的攻击分别登记，成功入队扣强化次数。基础终结技提供两次强化反击，六魂额外一次。战技在结算标记伤害后清标，一魂保留。
+- [前台](../../../core/battle/src/currency_wars/characters/destruction/clara_front.rs)和[后台](../../../core/battle/src/currency_wars/characters/destruction/clara_back.rs)都用 110702，默认能量 55/110。前台可以手选普攻或战技，终结技提供三次强化反击。后台按自身速度自动发射导弹，终结技提供四次强化反击，六魂增加两次。后台星魂单独读取，四魂为小队减伤。两种形态的导弹都以四发起步，导弹升级增加群伤次数，标记追伤按总弹数折算成四段。
+- [超级拼装](../../../core/battle/src/currency_wars/characters/destruction/clara_assembly.rs)读取 TeamBuild.svarog.enhancements。每条实际选择加 6% 伤害增幅。23 条配置包括反击、导弹、响指、机兵、战备升级和天命模组。天命切换到二级参数，关联部件提高响指等级，无额外改造计数。史瓦罗默认没有独立自然行动，响指二级起才占用周期行动轴。甲虫、战犬和快慢手的规则见[机兵部件](../../../core/battle/src/currency_wars/characters/destruction/svarog_parts.rs)。
+- 依据 4.7 S2 TurnBasedGameData 快照 dfdfe3337 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank、GridFightRankAttachment、GridFightClaraEnhance、GridFightClaraLinkRelation、GridFightTraitMazebuffS2 及 Klara、Svarog、SvarogPart 战斗配置。节点规则交叉核对[机心巧匠](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E7%BE%81%E7%BB%8A/%E6%9C%BA%E5%BF%83%E5%B7%A7%E5%8C%A0)。
+- [运营进度](../run/README.md#机心巧匠)接受已确认的改造选择。仍需核实同色候选权重、首次改造是否计入前三次，以及群攻反击扣层时点、甲虫同血量选人和响指与其他插入动作同帧时的次序。精英目标由场景提供，配置多阶段的敌人也按首领处理。以上回归使用合成场景，实战对照仍保留在第一版验收中。
 
 ### 005 卡芙卡
 
