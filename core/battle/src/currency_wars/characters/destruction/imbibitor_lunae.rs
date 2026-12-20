@@ -2,12 +2,10 @@
 //! Avatar_GridFight_S2_DanHengIL_00_Ability 的回合、战技点和受击回调。
 use crate::{
     characters::destruction::imbibitor_lunae::{gain_scales, install_with, Rules},
-    currency_wars::twin_dragons,
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetContextField},
     model::*,
 };
-use std::collections::BTreeMap;
 
 const RECEIVED: &str = "imbibitor_lunae.attacks_received";
 const COUNTER: &str = "imbibitor_lunae.counter";
@@ -51,7 +49,6 @@ pub(crate) fn install(
     index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
-    elements: &mut BTreeMap<String, Element>,
 ) -> Result<(), String> {
     let i = match input.stars {
         1..=3 => usize::from(input.stars - 1),
@@ -95,9 +92,8 @@ pub(crate) fn install(
             )],
         ),
     ];
-    let path = team.imbibitor_lunae;
-    // 三星直接加入全部四个羁绊，见 match.md 的羁绊选择规则。
-    let counter_enabled = input.stars == 3 || path == ImbibitorLunaePath::Counter;
+    let paths = &team.imbibitor_lunae;
+    let counter_enabled = paths.contains(&ImbibitorLunaePath::Counter);
     let mut register = |key: &str, trigger: Trigger| -> Result<(), String> {
         let values = scene
             .mechanics
@@ -110,7 +106,7 @@ pub(crate) fn install(
         triggers.push(trigger);
         Ok(())
     };
-    if input.stars == 3 || path == ImbibitorLunaePath::Combo {
+    if paths.contains(&ImbibitorLunaePath::Combo) {
         register(
             CURRENCY_WARS_COMBO_RATE,
             combo(owner, [0.04, 0.06, 0.10][i]),
@@ -141,15 +137,7 @@ pub(crate) fn install(
             .actions
             .push(counter([6.4, 8., 64.][i], [2.4, 3., 24.][i]));
     }
-    twin_dragons::install(
-        scene,
-        index,
-        input,
-        path,
-        team.twin_dragons.as_ref(),
-        elements,
-        &team.scores,
-    )
+    Ok(())
 }
 
 fn combo(owner: &str, per_point: f64) -> Trigger {

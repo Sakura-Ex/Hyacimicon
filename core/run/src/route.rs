@@ -177,6 +177,8 @@ pub enum StartBattleError {
     NotCombatNode,
     EmptyFront,
     OverflowOccupied,
+    /// 饮月上场后需要先在备战阶段确定百相共吟。
+    MissingImbibitorChoice,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,6 +320,9 @@ impl RouteProgress {
         }
         if run.front().iter().all(Option::is_none) {
             return Err(StartBattleError::EmptyFront);
+        }
+        if run.twin_dragons().is_some() && run.imbibitor_traits().is_empty() {
+            return Err(StartBattleError::MissingImbibitorChoice);
         }
         self.stage = RouteStage::BattleStarted;
         self.battle_opening_coins = run.coins();

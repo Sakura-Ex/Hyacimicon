@@ -9,7 +9,8 @@ use crate::{
     environment::{EnvironmentAction, EnvironmentId, InvestmentChoiceError, InvestmentQuality},
 };
 use battle_core::model::{
-    BattlePosition, BattleRow, CharacterBuild, Mechanics, Scenario, TeamBuild,
+    BattlePosition, BattleRow, CharacterBuild, LineupTrait, Mechanics, Scenario, TeamBuild,
+    TwinDragonsBuild,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,8 @@ impl AttemptId {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BattleStart {
+    /// GridFightLevelBaseValue 的关卡基础攻击，按实际路线节点签发。
+    pub level_base_attack: u32,
     pub id: AttemptId,
     pub seed: u64,
     /// 本次尝试使用的敌人难度增减值。
@@ -36,6 +39,37 @@ pub struct BattleStart {
     pub front_damage: super::FrontDamage,
     pub opening_enemy_loss: u16,
     pub opening_front_shield: u16,
+}
+
+// 4.7 TurnBasedGameData dfdfe3337，GridFightLevelBaseValue 按 ROUTE 的三个位面顺序。
+const LEVEL_BASE_ATTACK: [u32; super::ROUTE.len()] = [
+    5600, 5600, 5600, 7000, 8400, 8400, 9800, 9800, 11200, 17920, 22400, 26880, 26880, 31360,
+    31360, 35840, 56000, 70000, 84000, 84000, 98000, 98000, 112000,
+];
+
+impl RunState {
+    /// 备战时可读的装备效果来源。复制不生成库存实例，卸装后立即消失。
+    pub fn battle_equipment(&self, recipient: crate::UnitId) -> Vec<crate::Equipment> {
+        let copied = self
+            .twin_dragons()
+            .and_then(|(moon, companion)| (moon == recipient).then_some(companion));
+        let mut items: Vec<_> = self
+            .equipment()
+            .iter()
+            .filter_map(|&item| {
+                let crate::EquipmentLocation::Equipped { unit, slot } = item.location else {
+                    return None;
+                };
+                (unit == recipient || Some(unit) == copied).then_some((
+                    unit != recipient,
+                    slot,
+                    item,
+                ))
+            })
+            .collect();
+        items.sort_by_key(|&(copy, slot, _)| (copy, slot));
+        items.into_iter().map(|(_, _, item)| item).collect()
+    }
 }
 
 impl BattleStart {
@@ -51,8 +85,21 @@ impl BattleStart {
         &self,
         run: &RunState,
         scene: &mut Scenario,
+        team: TeamBuild,
+        configure: impl FnMut(crate::UnitId, &mut CharacterBuild),
+    ) -> Result<(), String> {
+        // 常规入口沿用调用方提供的有效面板。需要从装备定义构造效果时用下方入口。
+        self.install_lineup_with_equipment(run, scene, team, configure, |_, _, _| Ok(()))
+    }
+
+    /// 从未计装备的面板安装。每件装备按实际受益者调用一次，保留原实例及穿戴者。
+    pub fn install_lineup_with_equipment(
+        &self,
+        run: &RunState,
+        scene: &mut Scenario,
         mut team: TeamBuild,
         mut configure: impl FnMut(crate::UnitId, &mut CharacterBuild),
+        mut equip: impl FnMut(&mut Scenario, usize, crate::Equipment) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.id != run.last_attempt {
             return Err("stale battle attempt".into());
@@ -88,32 +135,52 @@ impl BattleStart {
         }
 
         run.merge_svarog(&mut team.svarog)?;
-        run.merge_imbibitor(&mut team)?;
-        // 战斗端整队安装失败时，仅需撤回本次补入的站位。
-        let positions = &mut scene.mechanics.ally_positions;
-        let inferred = positions.is_empty();
+        team.trait_status = (0..run.catalog().trait_count())
+            .map(|index| {
+                let status = run.trait_status(crate::TraitId::from_index(index));
+                LineupTrait {
+                    members: status.members,
+                    active_threshold: status.active_threshold,
+                }
+            })
+            .collect();
+        team.imbibitor_lunae = run.imbibitor_paths()?;
+        let index_of = |id| {
+            fields
+                .iter()
+                .position(|&field| run.field()[field] == Some(id))
+        };
+        let pair = run.twin_dragons();
+        team.twin_dragons = if let Some((moon, companion)) = pair {
+            let owner = |id| {
+                index_of(id)
+                    .map(|i| lineup[i].owner.clone())
+                    .ok_or("missing Twin Dragons field member")
+            };
+            Some(TwinDragonsBuild {
+                imbibitor: owner(moon)?,
+                companion: owner(companion)?,
+                level_base_attack: f64::from(self.level_base_attack),
+            })
+        } else {
+            None
+        };
+
         let expected = fields.iter().copied().map(Self::position);
-        if inferred {
-            positions.extend(expected);
-        } else if positions.iter().copied().ne(expected) {
+        let positions = &scene.mechanics.ally_positions;
+        if !positions.is_empty() && positions.iter().copied().ne(expected) {
             return Err("ally positions must follow occupied field order".into());
         }
-        if let Err(error) = scene.install_lineup(&lineup, team) {
-            if inferred {
-                scene.mechanics.ally_positions.clear();
+        // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
+        let mut prepared = scene.clone();
+        self.apply_to(&mut prepared.mechanics, &fields);
+        for (index, &id) in run.field().iter().flatten().enumerate() {
+            for item in run.battle_equipment(id) {
+                equip(&mut prepared, index, item)?;
             }
-            return Err(error);
         }
-        // 战斗组装时追加的后台队员不占运营场格，前台效果仍按原场格计算。
-        self.apply_effects(&mut scene.mechanics, &fields);
-        let m = &mut scene.mechanics;
-        if !m.ally_damage_percent.is_empty() {
-            m.ally_damage_percent
-                .resize(scene.allies.len(), Default::default());
-        }
-        if !m.opening_ally_shield_percent.is_empty() {
-            m.opening_ally_shield_percent.resize(scene.allies.len(), 0);
-        }
+        prepared.install_lineup(&lineup, team)?;
+        *scene = prepared;
         Ok(())
     }
 
@@ -262,6 +329,7 @@ impl MatchSession {
             id,
             seed,
             front_damage: self.run.front_damage(),
+            level_base_attack: LEVEL_BASE_ATTACK[self.route.index],
             opening_enemy_loss: self.run.battle_effects.opening_enemy_loss,
             opening_front_shield: self.run.battle_effects.opening_front_shield,
             enemy_difficulty_delta: self.run.enemy_difficulty_delta(self.route.current().kind),

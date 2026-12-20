@@ -64,9 +64,14 @@ impl RunState {
         if let Some(pool) = &mut self.pool {
             pool.acquire_reserved(unit.character, unit.copies());
         }
+        let id = self.allocate_unit(unit);
+        self.track_moon_lord(unit.character, id);
+        id
+    }
+
+    pub(super) fn allocate_unit(&mut self, unit: Unit) -> UnitId {
         let id = UnitId(self.units.0.len());
         self.units.0.push(Some(unit));
-        self.track_moon_lord(unit.character, id);
         id
     }
 
@@ -96,12 +101,18 @@ impl RunState {
     }
 
     pub fn sale_price(&self, id: UnitId) -> u32 {
+        if !self.has_unit(id) || self.is_summoned(id) {
+            return 0;
+        }
         let unit = self.unit(id);
         unit.sale_price(self.character_cost(unit.character))
     }
 
     /// 出售本局存活实例，按装备槽顺序收回装备并返回入账金币。
     pub fn sell_unit(&mut self, id: UnitId) -> u32 {
+        if !self.has_unit(id) || self.is_summoned(id) {
+            return 0;
+        }
         let price = self.sale_price(id);
         let balance = self.coins + price;
         if let Some(pos) = self.board.position_of(id) {
@@ -115,6 +126,7 @@ impl RunState {
 
     /// 调用方先清空站位，并收回该角色的装备。
     pub fn remove_unit(&mut self, id: UnitId) -> Unit {
+        assert!(!self.is_summoned(id), "remove the summoner first");
         let unit = self.remove_reserved_unit(id);
         if let Some(pool) = &mut self.pool {
             pool.return_owned(unit.character, unit.copies());

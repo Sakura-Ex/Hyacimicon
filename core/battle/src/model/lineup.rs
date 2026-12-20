@@ -89,19 +89,28 @@ pub struct AllyScore {
     pub damage_carry: f64,
 }
 
-/// 百相共吟一、二星选中的羁绊，默认召唤。三星同时启用四项。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 运营已确定生效的百相共吟羁绊。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImbibitorLunaePath {
-    #[default]
     Summon,
     Combo,
     Healing,
     Counter,
 }
 
+/// 运营目录中的羁绊进度。人数和生效门槛均由备战局面提供。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+pub struct LineupTrait {
+    pub members: usize,
+    pub active_threshold: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TeamBuild {
-    pub imbibitor_lunae: ImbibitorLunaePath,
+    /// 按当前运营目录的羁绊下标排列，含未激活的条目。
+    pub trait_status: Vec<LineupTrait>,
+    pub imbibitor_lunae: Vec<ImbibitorLunaePath>,
     pub twin_dragons: Option<TwinDragonsBuild>,
     pub svarog: SvarogBuild,
     pub moment: Option<AhaMoment>,
@@ -169,6 +178,9 @@ impl Scenario {
 
         self.assemble(|scene| {
             let m = &mut scene.mechanics;
+            if !team.input.trait_status.is_empty() {
+                m.trait_status = std::mem::take(&mut team.input.trait_status);
+            }
             if needs_panels && m.currency_wars.is_empty() {
                 m.currency_wars = (0..slots.len())
                     .map(|i| CurrencyWarsPanel {
@@ -190,6 +202,9 @@ impl Scenario {
                 if let Some((build, reg)) = entry {
                     (reg.install)(scene, i, build, reg, &mut team)?;
                 }
+            }
+            if let Some(pair) = &team.input.twin_dragons {
+                crate::currency_wars::twin_dragons::bind(scene, lineup, pair, &team.input)?;
             }
             scene.install_team_moment(team.input.moment)
         })
@@ -233,7 +248,7 @@ impl Scenario {
         Ok(())
     }
 
-    pub(super) fn prepare_element(&mut self, i: usize, element: Element) {
+    pub(crate) fn prepare_element(&mut self, i: usize, element: Element) {
         let blank = || ElementProfile {
             damage_bonus: Default::default(),
             resistance: Default::default(),

@@ -1,6 +1,6 @@
 //! 4.7 S2，GridFight_Origin_300102_StageAbility 与 BattleEvent_GridFight_S2_DanHengPT_00。
 use crate::{
-    elements::{DamageElement, Element, ElementProfile},
+    elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Layer, Read},
     model::*,
@@ -9,59 +9,16 @@ use crate::{
 use std::collections::BTreeMap;
 use Target::{AllEnemies, ContextTarget, SelfUnit};
 
-const PT: &str = "twin_dragons.141402";
 const SKILL: &str = "twin_dragons.skill";
 const SPIRIT: &str = "twin_dragons.spirit";
 const BOND: &str = "twin_dragons.comrade";
 const CHARGE: &str = "twin_dragons.charge";
 
 #[derive(Clone, Debug)]
-pub struct TwinDragonsEquipment {
-    pub id: u32,
-    /// 用同一条装备规则分别为穿戴者和饮月安装独立实例。参数为场景、队员下标、装备 ID。
-    pub install: fn(&mut Scenario, usize, u32) -> Result<(), String>,
-}
-
-#[derive(Clone, Debug)]
 pub struct TwinDragonsBuild {
-    /// 腾荒的账号面板，未计星级和百相共吟。
-    pub stats: Stats,
-    pub eidolons: u8,
+    pub imbibitor: String,
+    pub companion: String,
     pub level_base_attack: f64,
-    pub equipment: Vec<TwinDragonsEquipment>,
-}
-
-impl Default for TwinDragonsBuild {
-    fn default() -> Self {
-        // 1414 + 21053，试用行迹与主词条。关卡默认 GridFightLevelBaseValue 1-1。
-        Self {
-            stats: Stats {
-                level: 80,
-                max_hp: 1047.816 + 1058.4 + 705.6,
-                attack: (582.12 + 370.44) * (1. + 0.08 + 1.296) + 352.8,
-                defense: (776.16 + 529.2) * 1.1,
-                speed: 97.,
-                taunt: 150.,
-                crit_rate: 0.05,
-                crit_damage: 0.5,
-                damage_bonus: 0.,
-                defense_reduction: 0.,
-                defense_ignore: 0.,
-                resistance: 0.,
-                resistance_penetration: 0.,
-                vulnerability: 0.,
-                damage_reduction: 0.,
-                independent_multiplier: 1.,
-                toughness_broken: false,
-                healing_bonus: 0.,
-                incoming_healing_bonus: 0.,
-                shield_bonus: 0.,
-            },
-            eidolons: 0,
-            level_base_attack: 5600.,
-            equipment: vec![],
-        }
-    }
 }
 
 fn n(value: f64) -> Expr {
@@ -110,13 +67,14 @@ fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
     }
 }
 fn listen(
+    owner: &str,
     event: BattleEvent,
     subject: &str,
     action: Option<&str>,
     effects: Vec<Effect>,
 ) -> Trigger {
     Trigger {
-        owner: PT.into(),
+        owner: owner.into(),
         event,
         subject: Some(subject.into()),
         action: action.map(String::from),
@@ -328,142 +286,60 @@ fn spirit(
     )
 }
 
-fn append_back(
+pub(crate) fn install_back(
     scene: &mut Scenario,
-    build: &TwinDragonsBuild,
-    star: usize,
-    healing: bool,
-) -> usize {
-    let i = scene.allies.len();
-    let mut stats = build.stats.clone();
-    stats.max_hp *= [1.6, 2.08, 6.][star];
-    stats.speed *= (1. + [0.45, 0.6, 3.][star] + if healing { [0.5, 0.8, 2.][star] } else { 0. })
-        * [1.6, 2., 2.4][star];
-    scene.allies.push(Unit {
-        id: PT.into(),
-        initial_hp: stats.max_hp,
-        stats,
-        initial_energy: 67.5,
-        max_energy: 135.,
-        revival: None,
-        actions: vec![],
-    });
-    let m = &mut scene.mechanics;
-    if !m.ally_positions.is_empty() {
-        let row = BattleRow::Back;
-        let slot = (0..=i)
-            .find(|&slot| {
-                !m.ally_positions
-                    .contains(&BattlePosition::Line { row, slot })
-            })
-            .unwrap();
-        m.ally_positions.push(BattlePosition::Line { row, slot });
-    }
-    if !m.opening_ally_shield_percent.is_empty() {
-        m.opening_ally_shield_percent.push(0);
-    }
-    if !m.ally_damage_percent.is_empty() {
-        m.ally_damage_percent.push(DamagePercent::default());
-    }
-    m.currency_wars.push(CurrencyWarsPanel {
-        row: BattleRow::Back,
-        front: Strength {
-            base: [100., 160., 220.][star],
-            bonus: 0.,
-        },
-        back: Strength {
-            base: [200., 320., 2000.][star],
-            bonus: 0.,
-        },
-        base_correction: 0.5,
-        eidolons: build.eidolons,
-        ..Default::default()
-    });
-    m.automatic_allies.insert(PT.into());
-    m.base_speed.insert(PT.into(), build.stats.speed);
-    m.base_attack.insert(PT.into(), 582.12 + 370.44);
-    m.base_defense.insert(PT.into(), 776.16 + 529.2);
-    m.element_profiles.insert(
-        PT.into(),
-        ElementProfile {
-            damage_bonus: Element::ALL.into_iter().map(|e| (e, 0.)).collect(),
-            resistance: Element::ALL
-                .into_iter()
-                .map(|e| (e, build.stats.resistance))
-                .collect(),
-        },
-    );
-    for enemy in scene.waves.iter().flatten() {
-        let profile = m
-            .element_profiles
-            .entry(enemy.id.clone())
-            .or_insert_with(|| ElementProfile {
-                damage_bonus: BTreeMap::new(),
-                resistance: BTreeMap::new(),
-            });
-        for element in Element::ALL {
-            profile
-                .resistance
-                .entry(element)
-                .or_insert(enemy.stats.resistance);
-        }
-    }
-    i
-}
-
-pub(crate) fn install(
-    scene: &mut Scenario,
-    index: usize,
+    back: usize,
     input: &CharacterBuild,
-    path: ImbibitorLunaePath,
-    build: Option<&TwinDragonsBuild>,
-    elements: &mut BTreeMap<String, Element>,
-    scores: &BTreeMap<String, AllyScore>,
+    team: &TeamBuild,
+    elements: &BTreeMap<String, Element>,
 ) -> Result<(), String> {
-    let default_build;
-    let build = match build {
-        Some(build) => build,
-        None => {
-            default_build = TwinDragonsBuild::default();
-            &default_build
-        }
-    };
-    if !(1..=3).contains(&input.stars)
-        || build.eidolons > 6
-        || !build.level_base_attack.is_finite()
-        || build.level_base_attack <= 0.
-        || build.equipment.len() > usize::from(input.stars)
-    {
-        return Err(
-            "invalid twin dragons stars, rank, level base attack or equipment count".into(),
-        );
-    }
-    if scene.allies.iter().any(|u| u.id == PT || u.id == SPIRIT)
+    if scene.allies.iter().any(|u| u.id == SPIRIT)
         || scene
             .mechanics
             .traditional_summons
             .iter()
-            .any(|s| s.id == SPIRIT || s.id == PT)
+            .any(|s| s.id == SPIRIT)
         || scene.mechanics.modifier_definitions.contains_key(BOND)
     {
-        return Err("duplicate twin dragons".into());
+        return Err("duplicate Permansor Terrae spirit or bond".into());
     }
+    let owner = input.owner.as_str();
     let star = usize::from(input.stars - 1);
-    let summon = input.stars == 3 || path == ImbibitorLunaePath::Summon;
-    let healing = input.stars == 3 || path == ImbibitorLunaePath::Healing;
-    let rank = build.eidolons;
-    let back = append_back(scene, build, star, healing);
-    elements.insert(PT.into(), Element::Physical);
-    // 阿哈先安装时，令使选人已持有组队元素表的副本。
-    if let Some(aha) = scene.mechanics.aha.as_mut().and_then(|a| a.full.as_mut()) {
-        aha.ally_elements.insert(PT.into(), Element::Physical);
+    let rank = input.eidolons;
+    let healing = team.imbibitor_lunae.contains(&ImbibitorLunaePath::Healing);
+    let panel = scene
+        .mechanics
+        .currency_wars
+        .get_mut(back)
+        .ok_or("missing Permansor Terrae panel")?;
+    panel.front.base = [100., 160., 220.][star];
+    panel.back.base = [200., 320., 2000.][star];
+    panel.base_correction = 0.5;
+    if healing {
+        // 输入速度已含星级。治疗与星级加速相加，再乘后台倍率。
+        let speed = &mut scene.allies[back].stats.speed;
+        let multiplier = [1.6, 2., 2.4][star];
+        let base = scene
+            .mechanics
+            .base_speed
+            .get(owner)
+            .copied()
+            .unwrap_or_else(|| *speed / (1. + [0.45, 0.6, 3.][star]) / multiplier);
+        *speed += base * [0.5, 0.8, 2.][star] * multiplier;
     }
-    for item in &build.equipment {
-        (item.install)(scene, back, item.id)?;
-        (item.install)(scene, index, item.id)?;
+    // 龙灵以主人为攻击者，附伤跟随同袍属性。同步补齐主人增伤和各波敌人的抗性。
+    for element in Element::ALL {
+        scene.prepare_element(back, element);
     }
-
     let stats = &scene.allies[back].stats;
+    if let Some(profile) = scene.mechanics.element_profiles.get_mut(owner) {
+        for element in Element::ALL {
+            profile
+                .resistance
+                .entry(element)
+                .or_insert(stats.resistance);
+        }
+    }
     let bonus = if healing {
         [1600., 2400., 6000.][star]
     } else {
@@ -505,51 +381,90 @@ pub(crate) fn install(
         .actions
         .push(skill(shield(skill_ratio, skill_flat, 1.)));
     let m = &mut scene.mechanics;
+    m.automatic_allies.insert(owner.into());
     m.traditional_summons.push(TraditionalSummon {
         id: SPIRIT.into(),
-        owner: PT.into(),
+        owner: owner.into(),
         stats: spirit_stats,
         action: spirit_action,
     });
     m.modifier_definitions
         .insert(BOND.into(), companion_bond([0.15, 0.2, 0.3][star], rank));
-    let vars = m.dynamic_values.entry(PT.into()).or_default();
-    vars.insert(CHARGE.into(), 8.);
-    for (id, score) in scores {
+    let vars = m.dynamic_values.entry(owner.into()).or_default();
+    for (id, score) in &team.scores {
         vars.insert(target_score_key(id), score.damage_carry);
-    }
-    if scores.is_empty() {
-        vars.insert(target_score_key(&input.owner), 1.);
     }
 
     // 第一次战技才建立龙灵的行动轴。龙灵收尾后重排，腾荒再次战技保留当前进度。
-    let mut first = listen(BattleEvent::ActionEnd, PT, Some(SKILL), vec![deploy()]);
+    let mut first = listen(
+        owner,
+        BattleEvent::ActionEnd,
+        owner,
+        Some(SKILL),
+        vec![deploy()],
+    );
     first.uses = 1;
     m.triggers.push(first);
     m.triggers.push(listen(
+        owner,
         BattleEvent::ActionEnd,
-        PT,
+        owner,
         Some(SPIRIT),
         vec![deploy()],
     ));
     m.triggers.push(Trigger {
         subject: None,
         ..listen(
+            owner,
             BattleEvent::AfterAttack,
-            PT,
+            owner,
             None,
             vec![when(has_bond(Target::EventSource), vec![advance(0.15)])],
         )
     });
 
+    Ok(())
+}
+
+pub(crate) fn bind(
+    scene: &mut Scenario,
+    lineup: &[CharacterBuild],
+    build: &TwinDragonsBuild,
+    team: &TeamBuild,
+) -> Result<(), String> {
+    let front = lineup
+        .iter()
+        .find(|c| c.owner == build.imbibitor && c.id == 121302)
+        .ok_or("expected twin dragons Imbibitor Lunae instance")?;
+    let back = lineup
+        .iter()
+        .find(|c| c.owner == build.companion && c.id == 141402)
+        .ok_or("expected twin dragons Permansor Terrae instance")?;
+    let owner = back.owner.as_str();
+    let rank = back.eidolons;
+    let star = usize::from(front.stars - 1);
+    let summon = team.imbibitor_lunae.contains(&ImbibitorLunaePath::Summon);
+    let damage = 15. * build.level_base_attack * if summon { [2., 3., 6.][star] } else { 1. };
+    if !damage.is_finite() || damage <= 0. {
+        return Err("invalid twin dragons level base attack".into());
+    }
+    let m = &mut scene.mechanics;
+    let vars = m.dynamic_values.entry(owner.into()).or_default();
+    if vars.insert(CHARGE.into(), 8.).is_some() {
+        return Err("conflicting twin dragons charge".into());
+    }
+    if team.scores.is_empty() {
+        vars.insert(target_score_key(&front.owner), 1.);
+    }
     if rank >= 1 {
         let mut effects = vec![Effect::SkillPoints { amount: n(1.) }];
         if rank >= 2 {
             effects.push(advance(1.));
         }
         m.triggers.push(listen(
+            owner,
             BattleEvent::ActionEnd,
-            &input.owner,
+            &front.owner,
             None,
             vec![when(
                 Condition::ActionKind {
@@ -559,11 +474,11 @@ pub(crate) fn install(
             )],
         ));
     }
-    let damage = 15. * build.level_base_attack * if summon { [2., 3., 6.][star] } else { 1. };
     let shield = 0.3 * if summon { [1.25, 1.35, 1.5][star] } else { 1. };
     // 引擎的传统召唤物 ActionEnd 以主人为主体，龙灵和腾荒共用一次 +1。
-    for (subject, points) in [(&*input.owner, 2.), (PT, 1.)] {
+    for (subject, points) in [(front.owner.as_str(), 2.), (owner, 1.)] {
         m.triggers.push(listen(
+            owner,
             BattleEvent::ActionEnd,
             subject,
             None,

@@ -4,6 +4,7 @@ mod character;
 pub use character::{
     CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec, S2RoleError,
 };
+mod twin_dragons;
 mod unit;
 use crate::{EquipmentBox, RunState};
 pub use unit::{Unit, UnitId};
@@ -21,6 +22,8 @@ pub enum PositionError {
     InvalidSlot,
     CharacterAlreadyFielded,
     PopulationFull,
+    BackRowFull,
+    MissingTwinDragon,
     WaitingForDebut,
     LockedFieldSlot,
     BoxOnField,
@@ -45,6 +48,7 @@ impl BenchOccupant {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Board {
+    twin_dragons: Option<(UnitId, UnitId)>,
     field: Box<[Option<UnitId>]>,
     available_slots: usize,
     initial_back: u8,
@@ -60,6 +64,7 @@ impl Board {
 
     pub(crate) fn empty(field: usize, bench: usize) -> Self {
         Self {
+            twin_dragons: None,
             overflow: Vec::new(),
             available_slots: field.min(10),
             initial_back: field.saturating_sub(FRONT_SLOTS).min(6) as u8,
@@ -144,8 +149,7 @@ impl RunState {
     }
 
     pub(crate) fn fits_shop_level(&self, level: u8) -> bool {
-        self.field().iter().flatten().count()
-            <= usize::from(level) + usize::from(self.board.extra_population)
+        self.population() <= usize::from(level) + usize::from(self.board.extra_population)
     }
 
     pub fn population_limit(&self) -> usize {
@@ -164,8 +168,7 @@ impl RunState {
         }
         let slots = self.front().len() + back_slots;
         if self.field().iter().skip(slots).any(Option::is_some)
-            || self.field().iter().flatten().count()
-                > usize::from(self.shop_level()) + usize::from(extra_population)
+            || self.population() > usize::from(self.shop_level()) + usize::from(extra_population)
         {
             return false;
         }
@@ -198,8 +201,21 @@ impl RunState {
         unit: Option<UnitId>,
     ) -> Result<(), PositionError> {
         self.check_slot(position)?;
+        if unit.is_some_and(|id| !self.has_unit(id) || self.is_summoned(id))
+            || self
+                .board
+                .unit_at(position)
+                .is_some_and(|id| self.is_summoned(id))
+        {
+            return Err(PositionError::MovementLocked);
+        }
         if matches!(self.board.occupant(position), Some(BenchOccupant::Box(_))) {
             return Err(PositionError::BoxOccupied);
+        }
+        if let Some(id) = unit
+            && (self.board.unit_at(position).is_some() || self.board.position_of(id).is_some())
+        {
+            return Err(PositionError::MovementLocked);
         }
         if let (Position::Field(slot), Some(id)) = (position, unit) {
             self.check_field_entry(slot, id)?;
@@ -228,6 +244,7 @@ impl RunState {
             return Err(PositionError::WaitingForDebut);
         }
         let character = self.unit(incoming).character;
+        self.check_twin_entry(field_slot, incoming)?;
         let mut others = 0;
         for (slot, occupant) in self.field().iter().enumerate() {
             if slot != field_slot
@@ -236,7 +253,9 @@ impl RunState {
                 if self.unit(*id).character == character {
                     return Err(PositionError::CharacterAlreadyFielded);
                 }
-                others += 1;
+                if !self.is_summoned(*id) {
+                    others += 1;
+                }
             }
         }
         if others >= self.population_limit() {
@@ -271,6 +290,15 @@ impl RunState {
         self.check_slot(b)?;
         let first = self.board.occupant(a);
         let second = self.board.occupant(b);
+        for (occupant, destination) in [(first, b), (second, a)] {
+            if occupant
+                .and_then(BenchOccupant::unit)
+                .is_some_and(|id| self.is_summoned(id))
+                && !matches!(destination, Position::Field(i) if i >= FRONT_SLOTS)
+            {
+                return Err(PositionError::MovementLocked);
+            }
+        }
         if a != b
             && (matches!(
                 (first, b),

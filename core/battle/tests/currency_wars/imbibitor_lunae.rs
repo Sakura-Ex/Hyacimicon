@@ -237,7 +237,7 @@ fn malformed_selection_cannot_cycle_or_skip_tiers() {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn twin_dragons_and_substitute_costs_survive_scenario_replay() {
-    let mut s = scene(build(121302), 3, TeamBuild::default());
+    let mut s = paired(1, 3, vec![ImbibitorLunaePath::Summon], 160.);
     s.max_actions = 18;
     for foe in &mut s.waves[0] {
         foe.stats.max_hp = 1e8;
@@ -352,14 +352,7 @@ fn teammate_ultimate_only_amplifies_the_next_full_basic_at_e6() {
 #[test]
 fn healing_branch_increases_the_companions_speed_and_front_shield() {
     let first = |path| {
-        let s = scene(
-            build(121302),
-            0,
-            TeamBuild {
-                imbibitor_lunae: path,
-                ..Default::default()
-            },
-        );
+        let s = paired(1, 0, vec![path], 160.);
         let r = simulate(&s, 42).unwrap();
         (s.allies[2].stats.speed, state(&r, "friend").shield)
     };
@@ -474,54 +467,92 @@ fn two_actions_charge_the_joint_attack_once_and_shield_only_the_front() {
 }
 
 #[test]
-fn equipment_is_copied_once_per_owner_and_excess_items_roll_back() {
-    fn equip(s: &mut Scenario, index: usize, id: u32) -> Result<(), String> {
-        assert_eq!(id, 42);
-        s.allies[index].stats.attack += 1.;
-        Ok(())
-    }
-    let mut t = TeamBuild::default();
-    let mut twin = TwinDragonsBuild::default();
-    let item = TwinDragonsEquipment {
-        id: 42,
-        install: equip,
-    };
-    twin.equipment.push(item.clone());
-    t.twin_dragons = Some(twin.clone());
-    let base = scene(build(121302), 0, TeamBuild::default());
-    let with = scene(build(121302), 0, t.clone());
-    for (i, delta) in [1., 0., 1.].into_iter().enumerate() {
-        close(
-            with.allies[i].stats.attack,
-            base.allies[i].stats.attack + delta,
-        );
-    }
-    twin.equipment.push(item);
-    t.twin_dragons = Some(twin);
-    let mut s = super::quantum_scene(vec![(unit("moon", 100.), BattleRow::Front)], 1);
-    assert!(s.install_lineup(&[build(121302)], t).is_err());
-    assert_eq!(s.allies.len(), 1);
-    close(s.allies[0].stats.attack, 10.);
-    assert!(s.mechanics.skill_point_substitutes.is_empty());
+fn imbibitor_alone_does_not_add_units_or_infer_paths_from_stars() {
+    let mut b = build(121302);
+    b.stars = 3;
+    let s = scene(b, 0, TeamBuild::default());
+    assert_eq!(s.allies.len(), 2);
+    assert!(s.mechanics.traditional_summons.is_empty());
+    assert!(!s
+        .mechanics
+        .dynamic_values
+        .get("moon")
+        .is_some_and(|v| v.contains_key(CURRENCY_WARS_COMBO_RATE)));
+    assert!(s.allies[0]
+        .actions
+        .iter()
+        .all(|a| a.kind != ActionKind::FollowUp));
+    assert_eq!(simulate(&s, 42).unwrap().actions, 1);
 }
 
-fn war(stars: u8, sp: u8, path: ImbibitorLunaePath) -> Scenario {
+fn pair() -> TwinDragonsBuild {
+    TwinDragonsBuild {
+        imbibitor: "moon".into(),
+        companion: "terra".into(),
+        level_base_attack: 1.,
+    }
+}
+
+#[test]
+fn missing_companion_is_rejected_instead_of_synthesized() {
+    let mut s = super::quantum_scene(vec![(unit("moon", 100.), BattleRow::Front)], 1);
+    let before = format!("{s:?}");
+    assert!(s
+        .install_lineup(
+            &[build(121302)],
+            TeamBuild {
+                twin_dragons: Some(pair()),
+                ..Default::default()
+            }
+        )
+        .is_err());
+    assert_eq!(format!("{s:?}"), before);
+}
+
+#[test]
+fn two_roster_members_without_an_active_bond_do_not_gain_joint_charge() {
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("terra", 1.), BattleRow::Back),
+            (unit("moon", 100.), BattleRow::Front),
+        ],
+        1,
+    );
+    let roster = [build(121302), CharacterBuild::new("terra", 141402)];
+    s.install_lineup(&roster, TeamBuild::default()).unwrap();
+    assert_eq!(s.allies.len(), 2);
+    assert!(s.mechanics.automatic_allies.contains("terra"));
+    close(s.allies[0].max_energy, 135.);
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, "terra")
+        .dynamic_values
+        .contains_key("twin_dragons.charge"));
+}
+
+fn paired(stars: u8, sp: u8, paths: Vec<ImbibitorLunaePath>, speed: f64) -> Scenario {
     let mut b = build(121302);
     b.stars = stars;
-    let mut twin = TwinDragonsBuild {
-        level_base_attack: 1.,
+    let mut back = CharacterBuild::new("terra", 141402);
+    back.stars = stars;
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("moon", 100.), BattleRow::Front),
+            (unit("friend", 1.), BattleRow::Front),
+            (unit("terra", speed), BattleRow::Back),
+        ],
+        5,
+    );
+    s.ally_skill_points.initial = sp;
+    let team = TeamBuild {
+        imbibitor_lunae: paths,
+        twin_dragons: Some(pair()),
         ..Default::default()
     };
-    twin.stats.speed = 1.;
-    scene(
-        b,
-        sp,
-        TeamBuild {
-            imbibitor_lunae: path,
-            twin_dragons: Some(twin),
-            ..Default::default()
-        },
-    )
+    s.install_lineup(&[back, b], team).unwrap();
+    s
+}
+fn war(stars: u8, sp: u8, path: ImbibitorLunaePath) -> Scenario {
+    paired(stars, sp, vec![path], 1.)
 }
 
 #[test]
@@ -555,14 +586,13 @@ fn preselected_extra_turn_can_use_scales_before_the_affordability_check() {
 }
 
 #[test]
-fn three_stars_enable_all_paths_without_a_previous_choice() {
-    for path in [
-        ImbibitorLunaePath::Summon,
-        ImbibitorLunaePath::Combo,
-        ImbibitorLunaePath::Counter,
-        ImbibitorLunaePath::Healing,
+fn all_four_explicit_paths_apply_together() {
+    use ImbibitorLunaePath::*;
+    for paths in [
+        vec![Summon, Combo, Counter, Healing],
+        vec![Counter, Healing, Combo, Summon],
     ] {
-        let mut s = war(3, 0, path);
+        let mut s = paired(3, 0, paths, 9.6);
         assert!(s.mechanics.dynamic_values["moon"].contains_key(CURRENCY_WARS_COMBO_RATE));
         assert!(s.allies[0]
             .actions

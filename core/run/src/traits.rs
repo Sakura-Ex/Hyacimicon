@@ -211,8 +211,13 @@ impl RunState {
     }
 
     pub(crate) fn field_unit_promoted(&mut self, unit: UnitId) {
+        if let Some((source, back)) = self.twin_dragons()
+            && source == unit
+        {
+            self.unit_mut(back).stars = self.unit(source).stars;
+        }
+        self.update_imbibitor(None, Some(unit));
         if self.unit(unit).stars == 3 {
-            self.update_imbibitor(None, Some(unit));
             self.sync_trait_effects();
         } else {
             self.sync_moon_lord();
@@ -225,11 +230,16 @@ impl RunState {
         incoming: Option<UnitId>,
     ) {
         self.update_field_traits(outgoing, incoming);
+        self.sync_twin_dragons(outgoing, incoming);
         self.sync_svarog();
         self.sync_trait_effects();
     }
 
-    fn update_field_traits(&mut self, outgoing: Option<UnitId>, incoming: Option<UnitId>) {
+    pub(crate) fn update_field_traits(
+        &mut self,
+        outgoing: Option<UnitId>,
+        incoming: Option<UnitId>,
+    ) {
         self.update_imbibitor(outgoing, incoming);
         let outgoing = outgoing.map(|unit| self.unit(unit).character);
         let incoming = incoming.map(|unit| self.unit(unit).character);

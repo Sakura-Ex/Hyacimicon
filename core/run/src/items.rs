@@ -105,10 +105,19 @@ impl Items {
     }
 
     pub(crate) fn return_to_bag(&mut self, owner: UnitId) -> std::ops::Range<usize> {
+        self.return_slots_to_bag(owner, 0)
+    }
+
+    pub(crate) fn return_slots_to_bag(
+        &mut self,
+        owner: UnitId,
+        first: usize,
+    ) -> std::ops::Range<usize> {
         let mut slots = [None; EQUIPMENT_SLOTS];
         self.equipment.retain(|item| {
             if let EquipmentLocation::Equipped { unit, slot } = item.location
                 && unit == owner
+                && slot >= first
             {
                 slots[slot] = Some(Equipment {
                     location: EquipmentLocation::Bag,
@@ -241,9 +250,19 @@ impl RunState {
         self.items.combine_pair(first, second)
     }
 
+    pub fn equipment_slot_count(&self, unit: UnitId) -> usize {
+        if self.is_summoned(unit) {
+            usize::from(self.unit(unit).stars).min(EQUIPMENT_SLOTS)
+        } else {
+            EQUIPMENT_SLOTS
+        }
+    }
+
     /// 按实例 ID 将部品栏装备穿给本局有效角色。成功穿戴或合成返回 true。
     pub fn equip_from_bag(&mut self, instance_id: u32, unit: UnitId) -> bool {
-        debug_assert!(self.has_unit(unit));
+        if !self.has_unit(unit) {
+            return false;
+        }
         let Some(index) = self.items.bag_index(instance_id) else {
             return false;
         };
@@ -261,7 +280,10 @@ impl RunState {
                 return true;
             }
         }
-        let Some(slot) = slots.iter().position(Option::is_none) else {
+        let Some(slot) = slots[..self.equipment_slot_count(unit)]
+            .iter()
+            .position(Option::is_none)
+        else {
             return false;
         };
         self.items.equipment[index].location = EquipmentLocation::Equipped { unit, slot };
@@ -270,7 +292,9 @@ impl RunState {
 
     /// index 是 equipment() 切片中的位置。
     pub fn set_equipment_location(&mut self, index: usize, location: EquipmentLocation) {
-        debug_assert!(self.location_available(location, self.equipment()[index].instance_id));
+        if !self.location_available(location, self.equipment()[index].instance_id) {
+            return;
+        }
         self.items.equipment[index].location = location;
     }
 
@@ -328,8 +352,8 @@ impl RunState {
         match location {
             EquipmentLocation::Bag => true,
             EquipmentLocation::Equipped { unit, slot } => {
-                slot < EQUIPMENT_SLOTS
-                    && self.has_unit(unit)
+                self.has_unit(unit)
+                    && slot < self.equipment_slot_count(unit)
                     && self
                         .equipment()
                         .iter()

@@ -20,31 +20,33 @@ impl Choice {
 }
 
 impl RunState {
-    pub(crate) fn merge_imbibitor(
-        &self,
-        team: &mut battle_core::model::TeamBuild,
-    ) -> Result<(), String> {
+    pub fn imbibitor_paths(&self) -> Result<Vec<battle_core::ImbibitorLunaePath>, String> {
         use battle_core::ImbibitorLunaePath::{Combo, Counter, Healing, Summon};
         let Some(choice) = self.traits.imbibitor else {
-            return Ok(());
+            return if self.twin_dragons().is_some() {
+                Err("register Imbibitor Lunae traits before battle".into())
+            } else {
+                Ok(Vec::new())
+            };
         };
-        if matches!(choice.field_stars, 1 | 2) {
-            let selected = choice
-                .selected
-                .ok_or("choose an Imbibitor Lunae trait before battle")?;
-            let index = choice
-                .options
-                .iter()
-                .position(|&id| id == selected)
-                .ok_or("unknown Imbibitor Lunae trait")?;
-            team.imbibitor_lunae = [Summon, Combo, Healing, Counter][index];
+        if matches!(choice.field_stars, 1 | 2) && choice.selected.is_none() {
+            return Err("choose an Imbibitor Lunae trait before battle".into());
         }
-        Ok(())
+        Ok(choice
+            .options
+            .into_iter()
+            .zip([Summon, Combo, Healing, Counter])
+            .filter_map(|(id, path)| choice.contributes(id).then_some(path))
+            .collect())
     }
 
     /// 登记本局饮月及召唤、连击、治疗、反击四项羁绊。首次由玩家主动选择。
     pub fn enable_imbibitor(&mut self, character: CharacterId, options: [TraitId; 4]) -> bool {
         if character.index() >= self.catalog.tier_range(4).end
+            || self
+                .catalog
+                .s2_role(character)
+                .is_some_and(|role| role != 121302)
             || self.traits.imbibitor.is_some()
             || options.iter().enumerate().any(|(i, id)| {
                 id.index() >= self.catalog.trait_count() || options[..i].contains(id)
@@ -156,13 +158,14 @@ mod tests {
             vec![],
             vec![],
             vec![],
-            vec![CharacterSpec { max_stars: 3 }],
+            vec![CharacterSpec { max_stars: 3 }; 2],
         ]);
+        catalog.bind_s2_roles(&[121302, 141402]).unwrap();
         let character = catalog.character_id(5, 0);
         let options = std::array::from_fn(|_| catalog.define_trait(TraitKind::Style, [1]));
         let mut run = RunState::empty(
             Layout {
-                field: 1,
+                field: 5,
                 bench: 4,
                 offers: 1,
             },
@@ -184,10 +187,19 @@ mod tests {
         run.remove_extra_trait(character, options[0]);
         assert_eq!(run.trait_status(options[0]).members, 0);
         assert_eq!(run.imbibitor_traits(), [options[1]]);
+        let (source, companion) = run.twin_dragons().unwrap();
+        assert_eq!(run.unit(companion).stars, 2);
+        let item = run.add_equipment(42);
+        assert!(run.equip_from_bag(item, companion));
         run.set_offer(0, Some(character));
         run.set_coins(5);
         let promoted = run.buy_shop_offer(0).unwrap();
         assert_eq!(run.unit(promoted).stars, 3);
+        assert_eq!(run.twin_dragons(), Some((source, companion)));
+        assert_eq!(run.unit(companion).stars, 3);
+        assert_eq!(run.equipment_slot_count(companion), 3);
+        assert_eq!(run.battle_equipment(promoted)[0].instance_id, item);
+        assert_eq!(run.imbibitor_paths().unwrap().len(), 4);
         assert_eq!(run.imbibitor_traits(), options);
         assert!(run.imbibitor_options().is_empty());
         assert!(!run.choose_imbibitor_trait(options[2]));
@@ -201,6 +213,9 @@ mod tests {
         assert_eq!(options.map(|id| run.trait_status(id).members), [0, 1, 0, 0]);
         run.swap_positions(Field(0), Bench(0)).unwrap();
         run.sell_unit(promoted);
+        assert!(run.twin_dragons().is_none());
+        assert!(run.back()[0].is_none());
+        assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
         assert!(options.iter().all(|&id| run.trait_status(id).members == 0));
     }
 }

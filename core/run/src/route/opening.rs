@@ -45,6 +45,7 @@ impl<const N: usize> StandardOpening<N> {
         });
         run.set_coins(3);
         run.set_shop_progress(3, 0);
+        let mut summoner = None;
         for (index, &(character, position)) in self.lineup.iter().enumerate() {
             if character.index() >= self.catalog.tier_range(4).end {
                 return Err(OpeningError::UnknownCharacter(character));
@@ -56,6 +57,18 @@ impl<const N: usize> StandardOpening<N> {
                 character,
                 stars: 1,
             });
+            if matches!(position, Position::Field(_)) && run.is_imbibitor(unit) {
+                if summoner.replace((position, unit)).is_some() {
+                    return Err(OpeningError::Position(
+                        crate::PositionError::CharacterAlreadyFielded,
+                    ));
+                }
+                continue;
+            }
+            run.set_position(position, Some(unit))
+                .map_err(OpeningError::Position)?;
+        }
+        if let Some((position, unit)) = summoner {
             run.set_position(position, Some(unit))
                 .map_err(OpeningError::Position)?;
         }

@@ -240,7 +240,8 @@ impl RunState {
             .filter_map(move |(pos, slot)| {
                 let id = slot?;
                 let unit = self.unit(id);
-                (unit.character == character && unit.stars == stars).then_some((pos, id))
+                (unit.character == character && unit.stars == stars && !self.is_summoned(id))
+                    .then_some((pos, id))
             })
     }
 

@@ -131,6 +131,12 @@ pub struct EnemyPhase {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
 pub struct Mechanics {
+    /// 本场参战时运营层已确定的羁绊人数和门槛，按运营目录下标排列。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub trait_status: Vec<LineupTrait>,
     /// 按施放者 ID 声明普攻选档操作。
     #[cfg_attr(
         feature = "diagnostics",
@@ -586,6 +592,7 @@ impl Default for Mechanics {
             mind_control_excluded: Default::default(),
             skill_point_substitutes: Default::default(),
             basic_enhancements: Default::default(),
+            trait_status: Vec::new(),
             aglaea: Default::default(),
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,

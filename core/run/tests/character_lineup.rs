@@ -16,16 +16,21 @@ fn ready_with_back(back: u32) -> MatchSession {
 }
 
 fn ready_with_roles(front: u32, back: u32) -> MatchSession {
-    let mut catalog =
-        CharacterCatalog::new([1, 0, 0, 1, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let mut roles = vec![100402, 151112, back, front];
+    if front == 121302 {
+        roles.push(141402);
+    }
+    let mut catalog = CharacterCatalog::new(
+        [1, 0, 0, 1, roles.len() - 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]),
+    );
     let paths = (front == 121302).then(|| {
         let options =
             std::array::from_fn(|_| catalog.define_trait(run_core::TraitKind::Style, [1]));
+        let companion = catalog.character_id(5, 2);
+        catalog.set_innate_traits(companion, [options[2]]);
         (catalog.character_id(5, 1), options)
     });
-    catalog
-        .bind_s2_roles(&[100402, 151112, back, front])
-        .unwrap();
+    catalog.bind_s2_roles(&roles).unwrap();
     let lineup = [
         (4, 0, Field(2)),
         (5, 0, Field(5)),
@@ -138,26 +143,254 @@ fn switching_the_back_row_only_requires_a_catalog_change() {
 #[test]
 fn imbibitor_lunae_from_the_board_keeps_the_account_and_back_row_bindings() {
     let mut game = ready_with_roles(121302, 150402);
+    assert_eq!(
+        game.start_battle(|| panic!("incomplete preparation consumed a seed")),
+        Err(run_core::route::StartBattleError::MissingImbibitorChoice)
+    );
     let run = game.preparation().unwrap();
+    let (moon, terra) = run.twin_dragons().unwrap();
+    assert_eq!(run.front()[0], Some(moon));
+    assert_eq!(run.back()[0], Some(terra));
+    assert_eq!(
+        run.catalog().s2_role(run.unit(terra).character),
+        Some(141402)
+    );
     let combo = run.imbibitor_options()[1];
+    let healing = run.imbibitor_options()[2];
     assert!(run.choose_imbibitor_trait(combo));
+    assert_eq!(run.trait_status(healing).members, 1);
+    let count = run.units().count();
     let start = game.start_battle(|| 42).unwrap();
+    assert_eq!(start.level_base_attack, 5600);
+    let mut incomplete = scene();
+    let before = format!("{incomplete:?}");
+    assert!(
+        start
+            .install_lineup_with(game.run(), &mut incomplete, team(), |_, _| {})
+            .is_err()
+    );
+    assert_eq!(format!("{incomplete:?}"), before);
+    for restart in [false, true] {
+        let attempt = if restart {
+            game.restart_battle().unwrap()
+        } else {
+            start
+        };
+        let mut s = dragon_scene();
+        let mut input = team();
+        input.imbibitor_lunae = vec![ImbibitorLunaePath::Counter];
+        attempt
+            .install_lineup_with(game.run(), &mut s, input, |id, b| {
+                if id == terra {
+                    assert_eq!(b.id, 141402);
+                    b.eidolons = 2;
+                }
+            })
+            .unwrap();
+        assert_eq!(s.allies.len(), 4);
+        assert_eq!(s.allies[0].initial_energy, 70.);
+        assert_eq!(s.allies[2].initial_energy, 67.5);
+        assert_eq!(s.mechanics.currency_wars[2].eidolons, 2);
+        assert!(s.mechanics.dynamic_values["left"].contains_key(CURRENCY_WARS_COMBO_RATE));
+        assert!(s.mechanics.automatic_allies.contains("terra"));
+        assert!(s.mechanics.automatic_allies.contains("back"));
+        assert_eq!(s.mechanics.aha.as_ref().unwrap().owner, "right");
+        assert_eq!(s.mechanics.trait_status[combo.index()].active_threshold, 1);
+        assert_eq!(s.mechanics.trait_status[healing.index()].members, 1);
+        assert_eq!(simulate(&s, attempt.seed).unwrap().actions, 10);
+        assert_eq!(game.run().units().count(), count);
+        assert_eq!(game.run().twin_dragons(), Some((moon, terra)));
+    }
+}
+
+fn dragon_scene() -> Scenario {
     let mut s = scene();
+    let mut back = s.allies[2].clone();
+    back.id = "terra".into();
+    s.allies.insert(2, back);
     s.mechanics.natural_weaknesses.insert(
         s.waves[0][0].id.clone(),
         vec![battle_core::elements::Element::Imaginary],
     );
+    s
+}
+
+#[test]
+fn companion_follows_star_swaps_and_returns_equipment_when_the_summoner_leaves() {
+    // 无卡池局面可同时持有一星和三星，单独检查换星时的装备和羁绊。
+    let mut catalog =
+        CharacterCatalog::new([0, 0, 0, 0, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog.bind_s2_roles(&[121302, 141402]).unwrap();
+    let paths = std::array::from_fn(|_| catalog.define_trait(run_core::TraitKind::Style, [2]));
+    let source = catalog.character_id(5, 0);
+    let mut run = RunState::empty(
+        Layout {
+            field: 10,
+            bench: 3,
+            offers: 5,
+        },
+        catalog.into(),
+    );
+    run.set_shop_progress(3, 0);
+    assert!(run.enable_imbibitor(source, paths));
+    let holder = run.insert_unit(run_core::Unit {
+        character: source,
+        stars: 1,
+    });
+    run.set_position(Field(0), Some(holder)).unwrap();
+    let (one, terra) = run.twin_dragons().unwrap();
+    let choice = run.imbibitor_options()[1];
+    assert!(run.choose_imbibitor_trait(choice));
+    assert_eq!(run.trait_status(choice).active_threshold, 0);
+    assert_eq!(
+        run.imbibitor_paths().unwrap(),
+        vec![ImbibitorLunaePath::Combo]
+    );
+    let character = run.unit(one).character;
+    let three = run.insert_unit(run_core::Unit {
+        character,
+        stars: 3,
+    });
+    run.set_position(Bench(1), Some(three)).unwrap();
+    run.swap_positions(Field(0), Bench(1)).unwrap();
+    assert_eq!(run.twin_dragons(), Some((three, terra)));
+    assert_eq!(run.unit(terra).stars, 3);
+    assert_eq!(run.imbibitor_paths().unwrap().len(), 4);
+    for id in [42, 43, 44] {
+        let item = run.add_equipment(id);
+        assert!(run.equip_from_bag(item, terra));
+    }
+    assert_eq!(run.battle_equipment(three).len(), 3);
+    run.swap_positions(Field(0), Bench(1)).unwrap();
+    assert_eq!(run.unit(terra).stars, 1);
+    assert_eq!(run.battle_equipment(one).len(), 1);
+    assert_eq!(
+        run.imbibitor_paths().unwrap(),
+        vec![ImbibitorLunaePath::Combo]
+    );
+    assert_eq!(run.sell_unit(terra), 0);
+    assert!(run.swap_positions(Field(4), Bench(2)).is_err());
+    run.swap_positions(Field(0), Bench(2)).unwrap();
+    assert!(run.twin_dragons().is_none());
+    assert!(run.back()[0].is_none());
+    assert!(run.imbibitor_paths().unwrap().is_empty());
+    assert!(!run.units().any(|(id, _)| id == terra));
+    assert!(
+        run.equipment()
+            .iter()
+            .all(|e| e.location == run_core::EquipmentLocation::Bag)
+    );
+    assert_eq!(run.equipment().len(), 3);
+    run.swap_positions(Field(0), Bench(2)).unwrap();
+    let (source, new) = run.twin_dragons().unwrap();
+    assert_eq!(source, one);
+    assert_ne!(new, terra);
+    assert!(run.battle_equipment(source).is_empty());
+}
+
+#[test]
+fn no_free_back_slot_prevents_entry_without_mutating_the_board() {
+    let mut catalog =
+        CharacterCatalog::new([0, 0, 0, 0, 3].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog.bind_s2_roles(&[121302, 141402, 150402]).unwrap();
+    let moon = catalog.character_id(5, 0);
+    let other = catalog.character_id(5, 2);
+    let mut run = RunState::empty(
+        Layout {
+            field: 5,
+            bench: 3,
+            offers: 5,
+        },
+        catalog.into(),
+    );
+    run.set_shop_progress(3, 0);
+    let id = run.insert_unit(run_core::Unit {
+        character: moon,
+        stars: 1,
+    });
+    let occupant = run.insert_unit(run_core::Unit {
+        character: other,
+        stars: 1,
+    });
+    run.set_position(Field(4), Some(occupant)).unwrap();
+    run.set_position(Bench(0), Some(id)).unwrap();
+    assert_eq!(
+        run.swap_positions(Bench(0), Field(0)),
+        Err(run_core::PositionError::BackRowFull)
+    );
+    assert_eq!(run.back(), &[Some(occupant)]);
+    assert!(run.front()[0].is_none());
+    assert!(run.twin_dragons().is_none());
+    run.swap_positions(Field(4), Bench(1)).unwrap();
+    run.swap_positions(Bench(0), Field(0)).unwrap();
+    assert_eq!(run.twin_dragons().unwrap().0, id);
+}
+
+#[test]
+fn equipment_and_copy_follow_the_board_member_and_do_not_duplicate_inventory() {
+    let mut game = ready_with_roles(121302, 150402);
+    let run = game.preparation().unwrap();
+    let (moon, terra) = run.twin_dragons().unwrap();
+    let first = run.imbibitor_options()[0];
+    assert!(run.choose_imbibitor_trait(first));
+    let item = run.add_equipment(42);
+    let spare = run.add_equipment(43);
+    assert!(run.equip_from_bag(item, terra));
+    assert!(!run.equip_from_bag(spare, terra));
+    assert_eq!(run.battle_equipment(terra), run.battle_equipment(moon));
+    assert_eq!(run.battle_equipment(moon)[0].instance_id, item);
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = dragon_scene();
+    let before = format!("{s:?}");
+    let result = start.install_lineup_with_equipment(
+        game.run(),
+        &mut s,
+        team(),
+        |_, _| {},
+        |scene, i, _| {
+            scene.allies[i].stats.attack += 1.;
+            if i == 2 {
+                return Err("unavailable effect".into());
+            }
+            Ok(())
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(format!("{s:?}"), before);
+    let attack = s.allies[0].stats.attack;
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .install_lineup_with_equipment(
+            game.run(),
+            &mut s,
+            team(),
+            |_, _| {},
+            |scene, i, e| {
+                assert_eq!(e.definition_id, 42);
+                scene.allies[i].stats.attack += 1.;
+                Ok(())
+            },
+        )
         .unwrap();
-    assert_eq!(s.allies[0].max_energy, 140.);
-    assert_eq!(s.allies[0].initial_energy, 70.);
-    assert!(s.mechanics.skill_point_substitutes.contains_key("left"));
-    assert!(s.mechanics.dynamic_values["left"].contains_key(CURRENCY_WARS_COMBO_RATE));
-    assert!(s.mechanics.automatic_allies.contains("back"));
-    assert_eq!(s.mechanics.aha.as_ref().unwrap().owner, "right");
-    let r = simulate(&s, start.seed).unwrap();
-    assert_eq!(r.actions, 10);
+    for (i, delta) in [1., 0., 1., 0.].into_iter().enumerate() {
+        assert_eq!(s.allies[i].stats.attack, attack + delta);
+    }
+    assert_eq!(game.run().equipment().len(), 2);
+    game.leave_battle().unwrap();
+    game.reposition(Field(4), Field(7)).unwrap();
+    assert_eq!(game.run().field()[7], Some(terra));
+    let next = game.reenter_battle(|| 7).unwrap();
+    let mut moved = dragon_scene();
+    moved.allies.swap(2, 3);
+    next.install_lineup_with(game.run(), &mut moved, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(
+        moved.mechanics.ally_positions[3],
+        BattlePosition::Line {
+            row: BattleRow::Back,
+            slot: 3
+        }
+    );
+    assert_eq!(moved.allies[3].max_energy, 135.);
 }
 
 #[test]

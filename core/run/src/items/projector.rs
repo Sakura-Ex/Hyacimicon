@@ -44,7 +44,7 @@ impl RunState {
         kind: ProjectorKind,
         target: UnitId,
     ) -> Option<(CharacterId, ProjectorPlacement)> {
-        if self.projector_uses(kind) == 0 || !self.has_unit(target) {
+        if self.projector_uses(kind) == 0 || !self.has_unit(target) || self.is_summoned(target) {
             return None;
         }
         let character = self.unit(target).character;

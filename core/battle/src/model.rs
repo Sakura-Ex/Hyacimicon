@@ -25,7 +25,7 @@ pub use formation::*;
 mod kafka;
 pub use kafka::*;
 mod lineup;
-pub use crate::currency_wars::twin_dragons::{TwinDragonsBuild, TwinDragonsEquipment};
+pub use crate::currency_wars::twin_dragons::TwinDragonsBuild;
 pub use lineup::*;
 mod registry;
 pub use registry::*;

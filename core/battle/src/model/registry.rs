@@ -169,10 +169,27 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
                 index,
                 input,
                 &team.input,
-                &mut team.elements,
             )
         },
         ..IMBIBITOR_LUNAE
+    },
+    CharacterRegistration {
+        id: 141402,
+        base_id: 1414,
+        form: CharacterForm::Back,
+        element: Element::Physical,
+        row: BattleRow::Back,
+        max_energy: 135.,
+        initial_energy: 67.5,
+        install: |scene, index, input, _, team| {
+            crate::currency_wars::twin_dragons::install_back(
+                scene,
+                index,
+                input,
+                &team.input,
+                &team.elements,
+            )
+        },
     },
 ];
 

@@ -194,6 +194,12 @@ let result = simulate(&scene, start.seed)?;
 
 2026-12-12 玩家确认，饮月初次上阵时由玩家主动选择羁绊。用 `enable_imbibitor` 登记角色和四个羁绊，`imbibitor_options` 读取候选，`choose_imbibitor_trait` 选择或改选，`imbibitor_traits` 读取生效项。上阵三星饮月自动贡献全部四项并关闭选择。固有、额外和所选羁绊重合时只计一人。
 
+[双龙吟](../../../core/run/src/board/twin_dragons.rs)在备战棋盘生效。S2 目录应同时登记 121302 和 141402。饮月上场后，`run.twin_dragons()` 返回饮月与同星腾荒的实例 ID。腾荒出现在 `field()` 和 `back()`，可在后台换位。饮月升星时同步星级，下场时收回腾荒和装备。腾荒按星级开放 1、2、3 个装备栏，`battle_equipment` 按穿戴者和复制关系列出实际生效的装备，库存只保留原件。
+
+当前模拟采用首个后台空位，后台满时拒绝上阵。召唤腾荒不额外占人口和卡池，不能独立出售、投影或与普通腾荒同时上阵。换成低星饮月时，多出的装备退回物品栏。这些边界待实战核准。
+
+[战斗交接](../../../core/run/src/route/session.rs)按已占用场格顺序接收全员面板。运营层传入羁绊人数与生效门槛、百相共吟个人赋能和双龙吟绑定。个人赋能按玩家选择或三星规则生效，独立于全队人数门槛。开战前缺少选择时保留备战状态。关卡基础伤害按 4.7 GridFightLevelBaseValue 和当前路线节点签发。已有装备效果的面板用 `install_lineup_with`，未计装备的面板用 `install_lineup_with_equipment` 并提供装备规则。
+
 ### 机心巧匠
 
 绑定 S2 编号 110702 后，通过 [RunState::svarog_progress](../../../core/run/src/traits/svarog.rs) 查看上阵状态、已进入的新节点数、剩余机会和已选改造。首次上阵立即给一次，此后按在场新节点 1、2、3、5、7……发放。暂离、重试和换下再上阵保留进度，补给选择期间等待路线实际进入下一节点。
