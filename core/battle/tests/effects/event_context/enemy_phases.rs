@@ -406,3 +406,53 @@ fn a_phase_listener_can_finish_the_next_bar_without_losing_the_second_transition
     close(boss.hp, 900.);
     close(state(&r, "hero").energy, 2.);
 }
+
+#[test]
+fn forced_phase_change_follows_action_end_and_precedes_both_queued_attacks() {
+    let mut s = fixture();
+    let hero = &mut s.allies[0];
+    hero.actions.extend([
+        Action {
+            kind: ActionKind::FollowUp,
+            ..action("follow", vec![damage(11., Target::AllEnemies)])
+        },
+        Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action("burst", vec![damage(22., Target::AllEnemies)])
+        },
+    ]);
+    // 先登记两次独立行动。末尾的伤害用来检测转阶段是否抢在 ActionEnd 之前。
+    let mut end = hook(
+        "hero",
+        BattleEvent::ActionEnd,
+        vec![
+            reward(100.),
+            Effect::Request {
+                kind: RequestKind::Ultimate,
+                action: Some("burst".into()),
+                target: Target::SelfUnit,
+            },
+            Effect::Request {
+                kind: RequestKind::FollowUp,
+                action: Some("follow".into()),
+                target: Target::SelfUnit,
+            },
+            damage(99., Target::AllEnemies),
+        ],
+    );
+    end.action = Some("strike".into());
+    s.mechanics.triggers.push(end);
+    for n in 1..=3 {
+        s.max_actions = n;
+        let r = simulate(&s, 42).unwrap();
+        let boss = state(&r, "boss");
+        assert_eq!(boss.phase, 2);
+        close(r.elapsed_av, 100.);
+        match n {
+            1 => close(boss.hp, 700.),
+            2 => assert!([689., 678.].contains(&boss.hp)),
+            _ => close(boss.hp, 667.),
+        }
+    }
+}

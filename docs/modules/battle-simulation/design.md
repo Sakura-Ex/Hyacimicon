@@ -330,9 +330,9 @@ flowchart LR
 ```
 
 - 每个阶段的 `max_hp` 是应用状态与生命占据前的生命上限。`actions` 可替换整套动作，省略时沿用上一阶段。替换动作时更新终结技候选，取消已按旧动作下标排队的请求。默认保留状态，`clear_modifiers` 可清空当前状态。阶段共用实例 ID、站位和行动条。观测与战果的 `phase` 从 1 开始。
-- 保命判定后生命仍为零且还有下一阶段时，保留槽位，跳过死亡、击杀、亡语、复活与退场。本次攻击余段无法打进下一条血。动作结束后先恢复同批首领，再按归零顺序逐个派发 `EnemyPhaseChanged`。独立追击可以在新阶段执行。回合开始的周期伤害在该批结算结束后切换阶段，新阶段沿用本次选招机会。
+- 保命判定后生命仍为零且还有下一阶段时，保留槽位，跳过死亡、击杀、亡语、复活与退场。本次攻击余段无法打进下一条血。按玩家确认的强制顺序，当前完整动作的 `ActionEnd` 结算完毕即恢复同批首领，再按归零顺序逐个派发 `EnemyPhaseChanged`。已排队的终结技、追击等独立动作均须等转阶段结束。一次动作内的多段伤害沿用该动作的结算边界。回合开始的周期伤害在该批结算结束后切换阶段，新阶段沿用本次选招机会。
 - 阿哈按上一阶段的占据比例应用保留率和上下限，再按新生命上限换算。原有 `HpOccupation.previous_phase` 仅供跨实例旧场景关联占据记录。需要区分转阶段与击杀时使用 `enemy_phases`。
-- 依据私有快照 `TurnBasedGameData@dfdfe3337` 的 `GlobalTaskListTemplate.json` 中 `Monster_ChangePhase` 及 4.7 的 `Avatar_GridFight_S2_Nihilux_10_Ability.json`。通用模板在恢复生命、重置韧性前后分别发出事件 13 和 8。完成动作后切换、周期伤害与插入技能的先后采用当前模拟约定。具体首领的选择性驱散、行动条重排和专属阶段行为仍需按配置核对。
+- 依据私有快照 `TurnBasedGameData@dfdfe3337` 的 `GlobalTaskListTemplate.json` 中 `Monster_ChangePhase` 及 4.7 的 `Avatar_GridFight_S2_Nihilux_10_Ability.json`。通用模板在恢复生命、重置韧性前后分别发出事件 13 和 8。周期伤害触发转阶段后如何继续当前自然回合采用模拟约定。具体首领的选择性驱散、行动条重排和专属阶段行为仍需按配置核对。
 
 [阶段回归](../../../core/battle/tests/effects/event_context/enemy_phases.rs)覆盖复活、亡语、同批转阶段、补位、状态清除、技能替换、决策与回放。
 
