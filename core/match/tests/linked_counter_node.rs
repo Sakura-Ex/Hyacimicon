@@ -6,11 +6,14 @@ use battle_core::{
     expression::Expression,
     model::{BattlePosition, BattleRow, Effect, Outcome, Scenario, Termination},
 };
+use match_core::{
+    BattleStartExt,
+    progress::{DefeatProgressPlan, EnemyDefeatWeight},
+};
 use run_core::{
     CharacterCatalog, CharacterSpec, Health, Layout, NodeResult,
     Position::{Bench, Field},
     RunState,
-    progress::{DefeatProgressPlan, EnemyDefeatWeight},
     route::session::MatchSession,
 };
 
@@ -87,9 +90,10 @@ fn play(mut game: MatchSession, mut scene: Scenario, move_owner: bool) -> (NodeR
         (Outcome::Defeat, Termination::AvBudgetExhausted) => NodeResult::Loss,
         other => panic!("意外战果 {other:?}"),
     };
-    let progress = plan.measure(&battle.units).unwrap().unwrap();
+    let (actual, progress) = plan.ordinary_result(&battle).unwrap().unwrap();
+    assert_eq!(actual, result);
     let percent = progress.exact_percent();
-    game.finish_battle(start.id, result, percent, &mut vec![], |_| 0)
+    game.finish_battle(start.id, actual, percent, &mut vec![], |_| 0)
         .unwrap();
     assert_eq!(game.route().current().id, "1-4");
     let hp = game.run().health().current;

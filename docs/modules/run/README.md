@@ -2,7 +2,7 @@
 
 [4.7 S2 标准博弈机制审阅稿](development-plan.md)
 
-`run-core` previews squad HP changes for completed ordinary timed nodes. Keep the battle outcome, termination reason, and remaining total action value (AV) from `BattleResult`, and call [`settle_ordinary_timed_node_hp`](../../../core/run/src/lib.rs) to calculate the HP changes. The caller that owns the run state decides when to apply them.
+`run-core` previews squad HP changes for completed ordinary timed nodes. Keep the battle outcome, termination reason, and remaining total action value (AV) from `BattleResult`, and call [`match_core::settle_ordinary_timed_node_hp`](../../../core/match/src/lib.rs) to calculate the HP changes. The caller that owns the run state decides when to apply them.
 
 ## Inputs and rules
 
@@ -14,14 +14,14 @@ The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss c
 
 ## 用站位对照核对节点结算
 
-在仓库根目录运行 `cargo test --offline --locked -p run-core --test linked_counter_node`。[八场合成对照](../../../core/run/tests/linked_counter_node.rs)从 1-3 备战换位，经开战、自动战斗和按击败权重计算进度，再将实际进度交给 `MatchSession::finish_battle`。核对小队生命和下一节点，见[输入与预期差异](../battle-simulation/model-evaluation.md#换位对节点结算的影响)。
+在仓库根目录运行 `cargo test --offline --locked -p match-core --test linked_counter_node`。[八场合成对照](../../../core/match/tests/linked_counter_node.rs)从 1-3 备战换位，经开战、自动战斗和按击败权重计算进度，再将实际进度交给 `MatchSession::finish_battle`。核对小队生命和下一节点，见[输入与预期差异](../battle-simulation/model-evaluation.md#换位对节点结算的影响)。
 
 ## Preview HP after a scripted replay
 
 Run the development example with a battle scenario, a seed, an [operation script](../battle-simulation/README.md), and a node context file. Use a scenario without a provisional `mechanics.settlement` policy.
 
 ```sh
-cargo run -p run-core --example replay_timed_node --locked -- SCENARIO.json 42 OPERATIONS.json NODE.json
+cargo run -p match-core --example replay_timed_node --locked -- SCENARIO.json 42 OPERATIONS.json NODE.json
 ```
 
 For a synthetic timeout with supplied 20% effective progress, `NODE.json` can contain the following values.
@@ -61,7 +61,7 @@ The optional `ordinary_defeat_progress` section shows changes at decision or ter
 
 ## Validation
 
-Run `cargo test -p run-core --locked` from the repository root. The tests run the existing battle engine with synthetic fixtures and compare the HP preview with independently calculated values. A 150 AV fixture with rounds of 50 and 100 AV clears at AV 100 with 50 AV remaining, or times out at AV 150 with zero remaining after one enemy is defeated. With 20% effective progress, 2 points of recovery, and 92 starting HP, the losses are 5 and 8. The squad goes to 79 HP before recovery and finishes at 81 HP.
+Run `cargo test -p match-core --locked` from the repository root. The tests run the existing battle engine with synthetic fixtures and compare the HP preview with independently calculated values. A 150 AV fixture with rounds of 50 and 100 AV clears at AV 100 with 50 AV remaining, or times out at AV 150 with zero remaining after one enemy is defeated. With 20% effective progress, 2 points of recovery, and 92 starting HP, the losses are 5 and 8. The squad goes to 79 HP before recovery and finishes at 81 HP.
 
 ## 整局路线
 
@@ -92,16 +92,22 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ## 按运营场格组装战斗
 
-[BattleStart::install_lineup_with](../../../core/run/src/route/session.rs) 接收签发本次尝试的局面、场景、全队配置和按运营实例提供养成数据的函数。场景按场格递增顺序提供有效面板，跳过空位和备战席，动作留空。显式站位须与棋盘一致。角色目录须已通过 `bind_s2_roles` 绑定赛季编号，局内目录下标仅用于查表。
+[运营会话](../../../core/run/src/route/session.rs)通过 `BattleStart::roster` 导出当前尝试的阵容，保留实际场格、实例、装备和羁绊。整局调用方引入 `match_core::BattleStartExt` 后可在开战回执上使用下列方法。`MatchSession` 仍由运营维护，整局包也导出同一个类型。
+
+普通击杀计分节点用 [DefeatProgressPlan::ordinary_result](../../../core/match/src/progress.rs) 取得胜负与击杀进度。将本次尝试编号、胜负、`progress.exact_percent()` 和掉落交给 `finish_battle`。显示用的整数进度会损失精度。中断、平局或击杀尚未确定时返回 `None`，保留当前尝试。其他计分规则由对应节点提供。
+
+[BattleStartExt::install_lineup_with](../../../core/match/src/assembly.rs) 接收签发本次尝试的局面、场景、全队配置和按运营实例提供养成数据的函数。场景按场格递增顺序提供有效面板，跳过空位和备战席，动作留空。显式站位须与棋盘一致。角色目录须已通过 `bind_s2_roles` 绑定赛季编号，局内目录下标仅用于查表。
 
 ```rust
+use match_core::BattleStartExt;
+
 start.install_lineup_with(game.run(), &mut scene, team, |unit, build| {
     build.levels = levels[&unit];
 })?;
 let result = simulate(&scene, start.seed)?;
 ```
 
-由运营层提供场格、角色编号、星级与开场修正。调用方提供已计入装备、羁绊等影响的面板和全队参数。只需默认试用配置且无需阿哈时刻时可用 `install_lineup`。同一会话重试后须使用新的开战回执。见[棋盘到战斗的回归](../../../core/run/tests/character_lineup.rs)。
+由运营层提供场格、角色编号、星级与开场修正。调用方提供已计入装备、羁绊等影响的面板和全队参数。只需默认试用配置且无需阿哈时刻时可用 `install_lineup`。同一会话重试后须使用新的开战回执。见[棋盘到战斗的回归](../../../core/match/tests/character_lineup.rs)。
 
 ### 白厄与盗火行者
 
@@ -113,7 +119,7 @@ let result = simulate(&scene, start.seed)?;
 
 建目录时用 `CharacterCatalog::define_s2_trait` 一次登记游戏编号、类别和人数门槛。目录检查编号所属类别和重复项，返回本地 TraitId 供角色引用。运营按本地下标统计，交接时从同一条定义读取编号，保留人数与实际档位。简化场景用 `define_trait` 创建的本地羁绊保留空编号。白厄的盗火行者也由目录登记。
 
-4.7 S2 风堇（140902）的阵营编号为 100202，两个流派编号为 200602 和 201002，登记顺序任意。[阵容回归](../../../core/run/tests/character_lineup.rs)覆盖双流派、白厄独立羁绊和未编号条目。
+4.7 S2 风堇（140902）的阵营编号为 100202，两个流派编号为 200602 和 201002，登记顺序任意。[阵容回归](../../../core/match/tests/character_lineup.rs)覆盖双流派、白厄独立羁绊和未编号条目。
 ### 缇宝的额外身高
 
 四费角色 140302 的阵营和流派分别绑定 100902 和 200102。运营交接传递已激活档位，将个人成长 ExtraHeight 换算为整数后加到 `CharacterBuild.extra_height`。战斗依据 100902 的 2 至 6 人档分别取 1、2、3、4、6 层，再计入个人成长。羁绊未激活时按零层计算。
@@ -224,7 +230,7 @@ let result = simulate(&scene, start.seed)?;
 
 用户已确认以下棋盘规则。腾荒进入首个后台空位，后台满时拒绝上阵。召唤腾荒不额外占人口和卡池，不能独立出售、投影或与普通腾荒同时上阵。换成低星饮月时，多出的装备退回物品栏。
 
-[战斗交接](../../../core/run/src/route/session.rs)按已占用场格顺序接收全员面板。运营层传入羁绊人数与生效门槛、百相共吟个人赋能和双龙吟绑定。个人赋能按玩家选择或三星规则生效，独立于全队人数门槛。开战前缺少选择时保留备战状态。饮月的个人羁绊在备战时通过 `RunState::choose_imbibitor_trait` 选择，暂离和重进沿用开战时的选择。幻乐之主升费保留阿哈原卡牌，开战、重试和白厄薪火按当前四、五、七费形态分别读取 151112、151122、151132。关卡基础伤害按 4.7 GridFightLevelBaseValue 和当前路线节点签发。已有装备效果的面板用 `install_lineup_with`，未计装备的面板用 `install_lineup_with_equipment` 并提供装备规则。
+[战斗交接](../../../core/match/src/assembly.rs)按已占用场格顺序接收全员面板。运营层传入羁绊人数与生效门槛、百相共吟个人赋能和双龙吟绑定。个人赋能按玩家选择或三星规则生效，独立于全队人数门槛。开战前缺少选择时保留备战状态。饮月的个人羁绊在备战时通过 `RunState::choose_imbibitor_trait` 选择，暂离和重进沿用开战时的选择。幻乐之主升费保留阿哈原卡牌，开战、重试和白厄薪火按当前四、五、七费形态分别读取 151112、151122、151132。关卡基础伤害按 4.7 GridFightLevelBaseValue 和当前路线节点签发。已有装备效果的面板用 `install_lineup_with`，未计装备的面板用 `install_lineup_with_equipment` 并提供装备规则。
 
 雪衣在场时，判官天平需要前后台合计的击破与仙舟舰队人数。建目录时通过 `define_s2_trait` 登记击破 200502 和仙舟舰队 100102，交接直接读取这两项的编号。人数包含未达到激活门槛的上场成员，备战席不参与。未识别的条目保留目录顺序和人数，编号为空。
 
@@ -232,7 +238,7 @@ let result = simulate(&scene, start.seed)?;
 
 绑定 S2 编号 110702 后，通过 [RunState::svarog_progress](../../../core/run/src/traits/svarog.rs) 查看上阵状态、已进入的新节点数、剩余机会和已选改造。首次上阵立即给一次，此后按在场新节点 1、2、3、5、7……发放。暂离、重试和换下再上阵保留进度，补给选择期间等待路线实际进入下一节点。
 
-备战时调用 `choose_svarog_enhancement(id)` 输入已确认的选择。检查剩余机会、金币、等级前置和唯一性后扣费。4001 可重复，5001 消耗本次机会再给五次。当前没有生成随机候选或模拟同色加权。战斗组装合并已选记录和手动场景配置，重复的 4001 取两边次数较大值。见[棋盘组装和进度回归](../../../core/run/tests/character_lineup.rs)。
+备战时调用 `choose_svarog_enhancement(id)` 输入已确认的选择。检查剩余机会、金币、等级前置和唯一性后扣费。4001 可重复，5001 消耗本次机会再给五次。当前没有生成随机候选或模拟同色加权。战斗组装合并已选记录和手动场景配置，重复的 4001 取两边次数较大值。见[棋盘组装和进度回归](../../../core/match/tests/character_lineup.rs)。
 
 ### 欢愉与阿哈专属装备
 

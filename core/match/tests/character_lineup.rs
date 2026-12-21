@@ -1,5 +1,6 @@
 //! 从带空位的运营棋盘进入战斗，目录顺序、场格顺序和角色编号各不相同。
 use battle_core::{diagnostics::ScenarioFile, engine::simulate, model::*};
+use match_core::BattleStartExt;
 use run_core::{
     CharacterCatalog, CharacterSpec, Layout,
     Position::{Bench, Field},
@@ -1214,4 +1215,60 @@ fn promoted_aha_keeps_catalog_identity_and_uses_current_battle_form_on_retry() {
             assert_eq!(s.mechanics.aha.as_ref().unwrap().owner, "right");
         }
     }
+}
+#[test]
+fn opening_effects_replace_previous_attempt_and_follow_field_order() {
+    let mut game = ready();
+    let mut start = game.start_battle(|| 7).unwrap();
+    let mut scene = ScenarioFile::from_slice(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../battle/examples/duel.json"
+    )))
+    .unwrap()
+    .battle;
+    scene.max_actions = 1;
+    scene.allies[0].actions[0].effects = vec![Effect::Energy {
+        target: Target::SelfUnit,
+        amount: 0.0,
+    }];
+
+    for (loss, shield, hp) in [
+        (12, 0, 132.0),
+        (18, 0, 123.0),
+        (0, 25, 150.0),
+        (0, 50, 150.0),
+        (0, 0, 150.0),
+    ] {
+        start.opening_enemy_loss = loss;
+        start.opening_front_shield = shield;
+        start.apply_to(&mut scene.mechanics, &[0]);
+        let result = simulate(&scene, start.seed).unwrap();
+        assert_eq!(result.units[0].shield, f64::from(shield));
+        assert_eq!(result.units[1].hp, hp);
+    }
+    start.opening_front_shield = 50;
+    let mut mechanics = Mechanics::default();
+    mechanics.ally_damage_percent.push(DamagePercent {
+        dealt: 200,
+        taken: 150,
+    });
+    start.apply_to(&mut mechanics, &[0, 4]);
+    assert_eq!(mechanics.opening_ally_shield_percent, [50, 0]);
+    assert!(mechanics.ally_damage_percent.is_empty());
+    start.apply_to(&mut mechanics, &[4, 0]);
+    use battle_core::model::{BattlePosition::Line, BattleRow};
+    assert_eq!(
+        mechanics.ally_positions,
+        [
+            Line {
+                row: BattleRow::Back,
+                slot: 0
+            },
+            Line {
+                row: BattleRow::Front,
+                slot: 0
+            }
+        ]
+    );
+    assert_eq!(mechanics.opening_ally_shield_percent, [0, 50]);
 }

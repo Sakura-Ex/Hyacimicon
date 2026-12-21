@@ -5,10 +5,10 @@ use battle_core::{
     engine::simulate,
     model::{Effect, Outcome, Revival, Scale, Scenario, Target, Termination},
 };
-use run_core::progress::{DefeatProgressPlan, EnemyDefeatWeight};
+use match_core::progress::{DefeatProgressPlan, EnemyDefeatWeight};
+use match_core::settle_ordinary_timed_node_hp;
 use run_core::{
     HpChange, OrdinaryTimedNodeHpRule, SquadHpLosses, TimedNodeHpInput, TimedNodeHpSettlement,
-    settle_ordinary_timed_node_hp,
 };
 
 /// Use the existing duel configuration with one strike and five slow targets.
@@ -346,4 +346,15 @@ fn rejects_invalid_effective_progress_and_squad_hp() {
         settle_ordinary_timed_node_hp(&battle, over_cap),
         Err("squad HP must fit within a positive HP cap")
     );
+}
+#[test]
+fn unsettled_or_drawn_battle_has_no_ordinary_node_result() {
+    let scene = scenario(Target::EnemyLowestHp);
+    let weights = defeat_weights(&scene, 3);
+    let plan = DefeatProgressPlan::new(&scene, &weights).unwrap();
+    let mut battle = simulate(&scene, 42).unwrap();
+    for outcome in [Outcome::Draw, Outcome::Incomplete] {
+        battle.outcome = outcome;
+        assert_eq!(plan.ordinary_result(&battle), Ok(None));
+    }
 }

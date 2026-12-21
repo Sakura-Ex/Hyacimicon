@@ -1,5 +1,5 @@
 pub(crate) use unit::Units;
-pub(crate) const FRONT_SLOTS: usize = 4;
+pub const FRONT_SLOTS: usize = 4;
 mod character;
 pub use character::{
     CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec, S2RoleError,

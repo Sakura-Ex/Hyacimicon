@@ -1,6 +1,6 @@
 use super::NodeKind;
 use crate::{CompletedNode, EquipmentBoxKind, RunState};
-use battle_core::model::DamagePercent;
+use currency_wars_rules::DamagePercent;
 
 /// 本场前台的最终伤害百分比，按实际场格读取。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -11,16 +11,14 @@ pub struct FrontDamage {
 
 impl FrontDamage {
     /// 按战斗单位的顺序传入各角色的实际场格，覆盖上次尝试的个人伤害倍率。
-    pub fn apply_to(
+    pub fn write_for_fields(
         self,
-        mechanics: &mut battle_core::model::Mechanics,
+        output: &mut Vec<DamagePercent>,
         fields: impl IntoIterator<Item = usize>,
     ) {
-        mechanics.ally_damage_percent.clear();
+        output.clear();
         if self != Self::default() {
-            mechanics
-                .ally_damage_percent
-                .extend(fields.into_iter().map(|index| self.at(index)));
+            output.extend(fields.into_iter().map(|index| self.at(index)));
         }
     }
 

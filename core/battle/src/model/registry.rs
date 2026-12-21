@@ -344,7 +344,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     },
     PHAINON,
     CharacterRegistration {
-        id: 140802,
+        id: currency_wars_rules::PHAINON_ROLE,
         form: CharacterForm::FrontOrBack,
         install: |scene, index, input, _, team| {
             crate::currency_wars::characters::destruction::phainon::install(

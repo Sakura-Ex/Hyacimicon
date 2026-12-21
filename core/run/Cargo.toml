@@ -8,11 +8,10 @@ publish.workspace = true
 description = "Match route and node health settlement for Currency Wars"
 
 [dependencies]
-battle-core = { path = "../battle" }
+currency-wars-rules = { path = "../rules" }
 serde.workspace = true
 
 [dev-dependencies]
-battle-core = { path = "../battle", features = ["diagnostics"] }
 serde_json.workspace = true
 
 [[bench]]

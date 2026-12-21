@@ -92,24 +92,6 @@ pub struct MindControl {
     pub action: Action,
 }
 
-/// 单名角色造成、承受的最终伤害百分比。100 表示原伤害。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
-#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-pub struct DamagePercent {
-    pub dealt: u16,
-    pub taken: u16,
-}
-
-impl Default for DamagePercent {
-    fn default() -> Self {
-        Self {
-            dealt: 100,
-            taken: 100,
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

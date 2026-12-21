@@ -1,5 +1,5 @@
 use crate::RunState;
-use battle_core::model::SvarogBuild;
+use currency_wars_rules::SvarogBuild;
 
 /// 4.7 独有羁绊 300502。只记录实际选择，保留各级改装和重复战备升级。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -65,24 +65,6 @@ impl RunState {
         progress.pending -= 1;
         if id == 5001 {
             progress.pending += 5;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn merge_svarog(&self, build: &mut SvarogBuild) -> Result<(), String> {
-        let progress = self.svarog_progress();
-        if !progress.active || progress.enhancements.is_empty() {
-            return Ok(());
-        }
-        build.validate()?;
-        // 手填配置和运营记录可能描述同一次改装。战备升级取两者次数的较大值。
-        let mut manual = build.enhancements.iter().filter(|&&id| id == 4001).count();
-        for &id in &progress.enhancements {
-            if id == 4001 && manual > 0 {
-                manual -= 1;
-            } else if id == 4001 || !build.has(id) {
-                build.enhancements.push(id);
-            }
         }
         Ok(())
     }

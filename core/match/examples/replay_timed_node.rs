@@ -7,10 +7,10 @@ use battle_core::diagnostics::{
     replay::{ReplayReport, ReplayScript, replay},
 };
 use battle_core::model::Outcome;
-use run_core::progress::{DefeatProgress, DefeatProgressPlan, EnemyDefeatWeight};
+use match_core::progress::{DefeatProgress, DefeatProgressPlan, EnemyDefeatWeight};
+use match_core::settle_ordinary_timed_node_hp;
 use run_core::{
     HpChange, OrdinaryTimedNodeHpRule, SquadHpLosses, TimedNodeHpInput, TimedNodeHpSettlement,
-    settle_ordinary_timed_node_hp,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

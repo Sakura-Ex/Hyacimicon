@@ -19,7 +19,7 @@ pub mod environment;
 pub use board::S2RoleError;
 pub use route::opening::{OpeningError, StandardOpening};
 mod items;
-pub mod progress;
+pub use board::FRONT_SLOTS;
 pub mod route;
 mod sampling;
 mod shop;
@@ -172,8 +172,6 @@ impl RunState {
 #[cfg(test)]
 mod tests;
 
-use battle_core::model::{BattleResult, Outcome};
-
 /// Effective rule parameters for an ordinary timed node with no threshold penalty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OrdinaryTimedNodeHpRule {
@@ -272,18 +270,10 @@ pub enum TimedNodeHpSettlement {
     },
 }
 
-/// Calculate a squad HP preview using the 4.7 ordinary timed-node reference rule.
-///
-/// The caller supplies the effective rule, progress and recovery. The battle
-/// outcome only determines whether settlement has been reached. This function
-/// performs no write to the run or to the battle result.
-pub fn settle_ordinary_timed_node_hp(
-    battle: &BattleResult,
+/// 按已结算的普通计时节点进度与恢复量预览小队生命变化。
+pub fn preview_ordinary_timed_node_hp(
     input: TimedNodeHpInput,
 ) -> Result<TimedNodeHpSettlement, &'static str> {
-    if battle.outcome == Outcome::Incomplete {
-        return Ok(TimedNodeHpSettlement::Incomplete);
-    }
     if input.hp_cap == 0 || input.hp_before > input.hp_cap {
         return Err("squad HP must fit within a positive HP cap");
     }

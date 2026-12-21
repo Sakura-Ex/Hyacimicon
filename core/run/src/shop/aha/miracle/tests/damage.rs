@@ -23,7 +23,7 @@ fn damage_miracles_pay_once_for_an_actual_perfect_win() {
         for (i, dealt) in [first, rest, rest, rest].into_iter().enumerate() {
             assert_eq!(
                 pending.at(i),
-                battle_core::model::DamagePercent { dealt, taken }
+                currency_wars_rules::DamagePercent { dealt, taken }
             );
         }
         assert_eq!(pending.at(4), Default::default());
@@ -77,10 +77,10 @@ fn bounty_follows_the_first_slot_on_reentry_and_can_stack_after_tea() {
     run.settle_node(CompletedNode::TeaBreak, 0);
     buy(&mut run, 429);
     let mut game = MatchSession::new(run, RouteProgress::default()).unwrap();
-    let mut mechanics = battle_core::model::Mechanics::default();
+    let mut damage = Vec::new();
     let first = game.start_battle(|| 1).unwrap();
-    first.front_damage.apply_to(&mut mechanics, [0]);
-    assert_eq!(mechanics.ally_damage_percent[0].dealt, 300);
+    first.front_damage.write_for_fields(&mut damage, [0]);
+    assert_eq!(damage[0].dealt, 300);
     game.leave_battle().unwrap();
     game.reposition(Position::Field(0), Position::Field(1))
         .unwrap();
@@ -91,10 +91,10 @@ fn bounty_follows_the_first_slot_on_reentry_and_can_stack_after_tea() {
         .iter()
         .enumerate()
         .filter_map(|(i, slot)| slot.map(|_| i));
-    last.front_damage.apply_to(&mut mechanics, occupied);
+    last.front_damage.write_for_fields(&mut damage, occupied);
     assert_eq!(
-        mechanics.ally_damage_percent,
-        [battle_core::model::DamagePercent {
+        damage,
+        [currency_wars_rules::DamagePercent {
             dealt: 75,
             taken: 150
         }]
@@ -106,6 +106,6 @@ fn bounty_follows_the_first_slot_on_reentry_and_can_stack_after_tea() {
     game.start_battle(|| 3)
         .unwrap()
         .front_damage
-        .apply_to(&mut mechanics, [1]);
-    assert!(mechanics.ally_damage_percent.is_empty());
+        .write_for_fields(&mut damage, [1]);
+    assert!(damage.is_empty());
 }

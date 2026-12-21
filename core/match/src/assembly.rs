@@ -1,0 +1,180 @@
+use battle_core::model::{
+    BattlePosition, BattleRow, CharacterBuild, Mechanics, Scenario, SvarogBuild, TeamBuild,
+    TwinDragonsBuild,
+};
+use run_core::{FRONT_SLOTS, RunState, session::BattleStart};
+pub trait BattleStartExt {
+    /// allies 按 field 跳过空格后的顺序提供。沿用已有面板和战斗端试用技能等级。
+    fn install_lineup(&self, run: &RunState, scene: &mut Scenario) -> Result<(), String>;
+    /// 传入签发本次尝试的会话局面，按运营实例补充已确认的培养配置。
+    /// 显式站位须与跳过空格后的场格顺序一致。整队参数由战斗端解释。
+    /// 阵容身份、星级和场格来自本次运营局面。失败时原场景保持不变。
+    fn install_lineup_with(
+        &self,
+        run: &RunState,
+        scene: &mut Scenario,
+        team: TeamBuild,
+        configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
+    ) -> Result<(), String>;
+    /// 从未计装备的面板安装。每件装备按实际受益者调用一次，保留原实例及穿戴者。
+    fn install_lineup_with_equipment(
+        &self,
+        run: &RunState,
+        scene: &mut Scenario,
+        team: TeamBuild,
+        configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
+        equip: impl FnMut(&mut Scenario, usize, run_core::Equipment) -> Result<(), String>,
+    ) -> Result<(), String>;
+    /// 按 allies 顺序传入场格下标。重用场景时覆盖上次的倍率与开场效果。
+    fn apply_to(&self, mechanics: &mut Mechanics, fields: &[usize]);
+}
+impl BattleStartExt for BattleStart {
+    fn install_lineup(&self, run: &RunState, scene: &mut Scenario) -> Result<(), String> {
+        self.install_lineup_with(run, scene, TeamBuild::default(), |_, _| {})
+    }
+
+    fn install_lineup_with(
+        &self,
+        run: &RunState,
+        scene: &mut Scenario,
+        team: TeamBuild,
+        configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
+    ) -> Result<(), String> {
+        // 常规入口沿用调用方提供的有效面板。需要从装备定义构造效果时用下方入口。
+        self.install_lineup_with_equipment(run, scene, team, configure, |_, _, _| Ok(()))
+    }
+
+    fn install_lineup_with_equipment(
+        &self,
+        run: &RunState,
+        scene: &mut Scenario,
+        mut team: TeamBuild,
+        mut configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
+        mut equip: impl FnMut(&mut Scenario, usize, run_core::Equipment) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let roster = self.roster(run)?;
+        let members = &roster.members;
+        if members.is_empty() || members.len() != scene.allies.len() {
+            return Err("expected one ally per occupied field and a nonempty lineup".into());
+        }
+        let fields: Vec<_> = members.iter().map(|m| m.field).collect();
+        let mut lineup = Vec::with_capacity(members.len());
+        for (index, (member, ally)) in members.iter().zip(&scene.allies).enumerate() {
+            let mut build = CharacterBuild::new(&ally.id, member.role);
+            build.stars = member.stars;
+            if let Some(panel) = scene.mechanics.currency_wars.get(index) {
+                build.eidolons = panel.eidolons;
+            }
+            configure(member.unit, &mut build);
+            build.extra_height = build
+                .extra_height
+                .checked_add(member.extra_height)
+                .ok_or("height overflow")?;
+            build.equipment_ids = member
+                .equipment
+                .iter()
+                .map(|item| item.definition_id)
+                .collect();
+            if build.owner != ally.id || build.id != member.role || build.stars != member.stars {
+                return Err(format!(
+                    "cannot override field {} identity or stars",
+                    member.field
+                ));
+            }
+            lineup.push(build);
+        }
+        merge_svarog(&roster.svarog, &mut team.svarog)?;
+        team.trait_status = roster.traits;
+        team.phainon_flame = roster.phainon_flame;
+        team.level_base_attack = f64::from(self.level_base_attack);
+        team.imbibitor_lunae = roster.imbibitor_paths;
+        team.twin_dragons = if let Some((moon, companion)) = roster.twin_dragons {
+            let owner = |id| {
+                members
+                    .iter()
+                    .position(|m| m.unit == id)
+                    .map(|i| lineup[i].owner.clone())
+                    .ok_or("missing Twin Dragons field member")
+            };
+            Some(TwinDragonsBuild {
+                imbibitor: owner(moon)?,
+                companion: owner(companion)?,
+                level_base_attack: team.level_base_attack,
+            })
+        } else {
+            None
+        };
+        let expected = fields.iter().copied().map(position);
+        let positions = &scene.mechanics.ally_positions;
+        if !positions.is_empty() && positions.iter().copied().ne(expected) {
+            return Err("ally positions must follow occupied field order".into());
+        }
+        // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
+        let mut prepared = scene.clone();
+        self.apply_to(&mut prepared.mechanics, &fields);
+        prepared.install_lineup_with_equipment(&lineup, team, |battle, index, original| {
+            for &item in &members[original].equipment {
+                equip(battle, index, item)?;
+            }
+            Ok(())
+        })?;
+        *scene = prepared;
+        Ok(())
+    }
+
+    fn apply_to(&self, mechanics: &mut Mechanics, fields: &[usize]) {
+        mechanics.ally_positions.clear();
+        mechanics
+            .ally_positions
+            .extend(fields.iter().copied().map(position));
+        for (panel, pos) in mechanics
+            .currency_wars
+            .iter_mut()
+            .zip(&mechanics.ally_positions)
+        {
+            if let BattlePosition::Line { row, .. } = pos {
+                panel.row = *row;
+            }
+        }
+        self.front_damage
+            .write_for_fields(&mut mechanics.ally_damage_percent, fields.iter().copied());
+        mechanics.opening_enemy_hp_loss_percent = self.opening_enemy_loss;
+        let shields = &mut mechanics.opening_ally_shield_percent;
+        shields.clear();
+        if self.opening_front_shield > 0 {
+            shields.extend(fields.iter().map(|&i| {
+                if i < FRONT_SLOTS {
+                    self.opening_front_shield
+                } else {
+                    0
+                }
+            }));
+        }
+    }
+}
+
+fn position(field: usize) -> BattlePosition {
+    let (row, slot) = if field < FRONT_SLOTS {
+        (BattleRow::Front, field)
+    } else {
+        (BattleRow::Back, field - FRONT_SLOTS)
+    };
+    BattlePosition::Line { row, slot }
+}
+
+fn merge_svarog(selected: &[u32], build: &mut SvarogBuild) -> Result<(), String> {
+    if selected.is_empty() {
+        return Ok(());
+    }
+    build.validate()?;
+    // 手填配置和运营记录可能描述同一次改装。战备升级取两者次数的较大值。
+    let mut manual = build.enhancements.iter().filter(|&&id| id == 4001).count();
+    for &id in selected {
+        if id == 4001 && manual > 0 {
+            manual -= 1;
+        } else if id == 4001 || !build.has(id) {
+            build.enhancements.push(id);
+        }
+    }
+    Ok(())
+}

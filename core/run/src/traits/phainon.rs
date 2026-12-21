@@ -27,7 +27,7 @@ impl RunState {
         }
         let unit = self.unit(id);
         let role = self.battle_role(unit.character)?;
-        battle_core::model::phainon_flame_value(role, unit.stars)
+        currency_wars_rules::phainon_flame_value(role, unit.stars)
     }
 
     fn phainon_owner(&self) -> Option<UnitId> {

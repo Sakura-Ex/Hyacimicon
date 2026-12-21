@@ -135,4 +135,20 @@ impl<'a> DefeatProgressPlan<'a> {
             percent,
         }))
     }
+    /// 普通击杀计分节点。中断、平局或尚未确定的击杀暂不提交运营结算。
+    pub fn ordinary_result(
+        &self,
+        battle: &battle_core::model::BattleResult,
+    ) -> Result<Option<(run_core::NodeResult, DefeatProgress)>, &'static str> {
+        use battle_core::model::Outcome;
+        use run_core::NodeResult;
+        let result = match battle.outcome {
+            Outcome::Victory => NodeResult::Win,
+            Outcome::Defeat => NodeResult::Loss,
+            Outcome::Draw | Outcome::Incomplete => return Ok(None),
+        };
+        Ok(self
+            .measure(&battle.units)?
+            .map(|progress| (result, progress)))
+    }
 }

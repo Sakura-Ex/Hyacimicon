@@ -20,8 +20,8 @@ impl Choice {
 }
 
 impl RunState {
-    pub fn imbibitor_paths(&self) -> Result<Vec<battle_core::ImbibitorLunaePath>, String> {
-        use battle_core::ImbibitorLunaePath::{Combo, Counter, Healing, Summon};
+    pub fn imbibitor_paths(&self) -> Result<Vec<currency_wars_rules::ImbibitorLunaePath>, String> {
+        use currency_wars_rules::ImbibitorLunaePath::{Combo, Counter, Healing, Summon};
         let Some(choice) = self.traits.imbibitor else {
             return if self.twin_dragons().is_some() {
                 Err("register Imbibitor Lunae traits before battle".into())

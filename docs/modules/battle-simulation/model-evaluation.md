@@ -11,7 +11,7 @@
 | 同一输入能否复现 | 下列 24 个场景各重跑种子 42，完整报告逐组一致。战斗集成测试覆盖普通战技与额外施放的事件、费用、权限和目标重选 | [严格回放](usage.md)已覆盖随机目标、元素和暴击，仍需从实机逐段识别这些结果 |
 | 属性与事件能否解释观察 | [面板观察](design.md#属性转化)支持雪衣与加拉赫对同一击破增益有不同响应，流萤对不同来源攻击增益有不同响应。已有合成用例验证可配置性 | 截图缺少完整战斗过程。逐角色装配后需要从实际输入重算面板，再对照技能结果 |
 | 技能覆盖到哪里 | [技能表](skill-granularity.md)逐项核过图鉴 4.6.54 的 990 条记录。刃已有前台天赋实现，那刻夏有可执行的近似场景 | 283 行合并条目是需求清单。缺少逐技能的实现、实测和通过状态，暂无法给出技能完成率 |
-| 能否算出节点结果 | [普通限时节点](../../../core/run/tests/ordinary_timed_node.rs)覆盖权重、复活、超时和中断。[八场换位对照](#换位对节点结算的影响)从备战跑到正式结算 | 那刻夏 CLI 使用临时结算。换位用例仍需同场真实权重和结算画面核对 |
+| 能否算出节点结果 | [普通限时节点](../../../core/match/tests/ordinary_timed_node.rs)覆盖权重、复活、超时和中断。[八场换位对照](#换位对节点结算的影响)从备战跑到正式结算 | 那刻夏 CLI 使用临时结算。换位用例仍需同场真实权重和结算画面核对 |
 
 ## 那刻夏配对实验
 
@@ -121,7 +121,7 @@
 
 ## 换位对节点结算的影响
 
-[八场配对测试](../../../core/run/tests/linked_counter_node.rs)从同一个 1-3 备战状态出发。保留观察者在前台、守卫在后台，另一组仅将主人从场格 0 移到场格 6。两组都用战斗种子 42，按实际场格装配充能，交给相同的自动策略。战果由 `DefeatProgressPlan` 计算永久击败的权重占比，用未取整进度提交 `MatchSession::finish_battle`，结算后都进入 1-4。
+[八场配对测试](../../../core/match/tests/linked_counter_node.rs)从同一个 1-3 备战状态出发。保留观察者在前台、守卫在后台，另一组仅将主人从场格 0 移到场格 6。两组都用战斗种子 42，按实际场格装配充能，交给相同的自动策略。战果由 `DefeatProgressPlan` 计算永久击败的权重占比，用未取整进度提交 `MatchSession::finish_battle`，结算后都进入 1-4。
 
 本例将观察者初始余额调至 3.5，主人在前台攻击加 0.5，后台加 1。忆灵单独计 0.5 或跳过。敌人 `scout` 初始生命统一调至 40，自动策略选中它，主人和忆灵分别打出 30 和 10。以下是模型对合成配置的预测。
 
@@ -159,7 +159,7 @@ python -B core/battle/tools/evaluate_anaxa.py --budget 1400
 python -B core/battle/tools/evaluate_anaxa.py --budget 1000
 cargo test --offline --locked -p battle-core --test battle
 cargo test --offline --locked -p battle-core --test battle --all-features
-cargo test --offline --locked -p run-core --test ordinary_timed_node --test linked_counter_node
+cargo test --offline --locked -p match-core --test ordinary_timed_node --test linked_counter_node
 Set-Location core/battle
 python -B -m unittest tools.tests.test_evaluate_anaxa tools.tests.test_anaxa_full_battle
 ```

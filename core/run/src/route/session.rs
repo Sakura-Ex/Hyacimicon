@@ -8,10 +8,7 @@ use crate::{
     PositionError, RunState, SupplyOption, TakeSupplyError,
     environment::{EnvironmentAction, EnvironmentId, InvestmentChoiceError, InvestmentQuality},
 };
-use battle_core::model::{
-    BattlePosition, BattleRow, CharacterBuild, LineupTrait, Mechanics, Scenario, TeamBuild,
-    TwinDragonsBuild,
-};
+use currency_wars_rules::{ImbibitorLunaePath, LineupTrait};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttemptId {
@@ -74,84 +71,56 @@ impl RunState {
     }
 }
 
+/// 按实际场格顺序导出的参战成员，装备保留实例及原穿戴者。
+#[derive(Debug)]
+pub struct BattleMember {
+    pub unit: crate::UnitId,
+    pub field: usize,
+    pub role: u32,
+    pub stars: u8,
+    pub equipment: Vec<crate::Equipment>,
+    pub extra_height: u32,
+}
+
+#[derive(Debug)]
+pub struct BattleRoster {
+    pub members: Vec<BattleMember>,
+    pub traits: Vec<LineupTrait>,
+    pub phainon_flame: u32,
+    pub imbibitor_paths: Vec<ImbibitorLunaePath>,
+    pub twin_dragons: Option<(crate::UnitId, crate::UnitId)>,
+    pub svarog: Vec<u32>,
+}
+
 impl BattleStart {
-    /// allies 按 field 跳过空格后的顺序提供。沿用已有面板和战斗端试用技能等级。
-    pub fn install_lineup(&self, run: &RunState, scene: &mut Scenario) -> Result<(), String> {
-        self.install_lineup_with(run, scene, TeamBuild::default(), |_, _| {})
-    }
-
-    /// 传入签发本次尝试的会话局面，按运营实例补充已确认的培养配置。
-    /// 显式站位须与跳过空格后的场格顺序一致。整队参数由战斗端解释。
-    /// 阵容身份、星级和场格来自本次运营局面。失败时原场景保持不变。
-    pub fn install_lineup_with(
-        &self,
-        run: &RunState,
-        scene: &mut Scenario,
-        team: TeamBuild,
-        configure: impl FnMut(crate::UnitId, &mut CharacterBuild),
-    ) -> Result<(), String> {
-        // 常规入口沿用调用方提供的有效面板。需要从装备定义构造效果时用下方入口。
-        self.install_lineup_with_equipment(run, scene, team, configure, |_, _, _| Ok(()))
-    }
-
-    /// 从未计装备的面板安装。每件装备按实际受益者调用一次，保留原实例及穿戴者。
-    pub fn install_lineup_with_equipment(
-        &self,
-        run: &RunState,
-        scene: &mut Scenario,
-        mut team: TeamBuild,
-        mut configure: impl FnMut(crate::UnitId, &mut CharacterBuild),
-        mut equip: impl FnMut(&mut Scenario, usize, crate::Equipment) -> Result<(), String>,
-    ) -> Result<(), String> {
+    /// 从签发本次尝试的只读局面导出阵容及生效的玩法规则。
+    pub fn roster(&self, run: &RunState) -> Result<BattleRoster, String> {
         if self.id != run.last_attempt {
             return Err("stale battle attempt".into());
         }
-        let mut fields = Vec::with_capacity(scene.allies.len());
-        let mut lineup = Vec::with_capacity(scene.allies.len());
-        let mut equipment = Vec::with_capacity(scene.allies.len());
+        let mut members = Vec::new();
         for (field, &occupant) in run.field().iter().enumerate() {
             let Some(id) = occupant else { continue };
-            let index = lineup.len();
-            let ally = scene
-                .allies
-                .get(index)
-                .ok_or("missing ally for occupied field")?;
             let unit = run.unit(id);
             let role = run
                 .battle_role(unit.character)
                 .ok_or_else(|| format!("missing S2 role for field {field}"))?;
-            let mut build = CharacterBuild::new(&ally.id, role);
-            build.stars = unit.stars;
-            if let Some(panel) = scene.mechanics.currency_wars.get(index) {
-                build.eidolons = panel.eidolons;
+            let height = run
+                .growth_bonus_micros(id, crate::environment::GrowthProperty::ExtraHeight)
+                .unwrap_or(0);
+            if height % 1_000_000 != 0 {
+                return Err(format!("fractional height for field {field}"));
             }
-            configure(id, &mut build);
-            if let Some(height) =
-                run.growth_bonus_micros(id, crate::environment::GrowthProperty::ExtraHeight)
-            {
-                if height % 1_000_000 != 0 {
-                    return Err(format!("fractional height for field {field}"));
-                }
-                build.extra_height = build
-                    .extra_height
-                    .checked_add(u32::try_from(height / 1_000_000).map_err(|_| "height overflow")?)
-                    .ok_or("height overflow")?;
-            }
-            let pieces = run.battle_equipment(id);
-            build.equipment_ids = pieces.iter().map(|item| item.definition_id).collect();
-            equipment.push(pieces);
-            if build.owner != ally.id || build.id != role || build.stars != unit.stars {
-                return Err(format!("cannot override field {field} identity or stars"));
-            }
-            fields.push(field);
-            lineup.push(build);
+            members.push(BattleMember {
+                unit: id,
+                field,
+                role,
+                stars: unit.stars,
+                equipment: run.battle_equipment(id),
+                extra_height: u32::try_from(height / 1_000_000).map_err(|_| "height overflow")?,
+            });
         }
-        if lineup.is_empty() || lineup.len() != scene.allies.len() {
-            return Err("expected one ally per occupied field and a nonempty lineup".into());
-        }
-
-        run.merge_svarog(&mut team.svarog)?;
-        team.trait_status = (0..run.catalog().trait_count())
+        let traits = (0..run.catalog().trait_count())
             .map(|index| {
                 let local = crate::TraitId::from_index(index);
                 let status = run.trait_status(local);
@@ -162,93 +131,22 @@ impl BattleStart {
                 }
             })
             .collect();
-        team.phainon_flame = run.phainon_flame();
-        team.level_base_attack = f64::from(self.level_base_attack);
-        team.imbibitor_lunae = run.imbibitor_paths()?;
-        let index_of = |id| {
-            fields
-                .iter()
-                .position(|&field| run.field()[field] == Some(id))
-        };
-        let pair = run.twin_dragons();
-        team.twin_dragons = if let Some((moon, companion)) = pair {
-            let owner = |id| {
-                index_of(id)
-                    .map(|i| lineup[i].owner.clone())
-                    .ok_or("missing Twin Dragons field member")
-            };
-            Some(TwinDragonsBuild {
-                imbibitor: owner(moon)?,
-                companion: owner(companion)?,
-                level_base_attack: team.level_base_attack,
-            })
-        } else {
-            None
-        };
 
-        let expected = fields.iter().copied().map(Self::position);
-        let positions = &scene.mechanics.ally_positions;
-        if !positions.is_empty() && positions.iter().copied().ne(expected) {
-            return Err("ally positions must follow occupied field order".into());
-        }
-        // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
-        let mut prepared = scene.clone();
-        self.apply_to(&mut prepared.mechanics, &fields);
-        prepared.install_lineup_with_equipment(&lineup, team, |battle, index, original| {
-            for &item in &equipment[original] {
-                equip(battle, index, item)?;
-            }
-            Ok(())
-        })?;
-        *scene = prepared;
-        Ok(())
-    }
-
-    /// 按 allies 顺序传入场格下标。重用场景时覆盖上次的倍率与开场效果。
-    pub fn apply_to(&self, mechanics: &mut Mechanics, fields: &[usize]) {
-        mechanics.ally_positions.clear();
-        mechanics
-            .ally_positions
-            .extend(fields.iter().copied().map(Self::position));
-        for (panel, pos) in mechanics
-            .currency_wars
-            .iter_mut()
-            .zip(&mechanics.ally_positions)
-        {
-            if let BattlePosition::Line { row, .. } = pos {
-                panel.row = *row;
-            }
-        }
-        self.apply_effects(mechanics, fields);
-    }
-
-    fn position(field: usize) -> BattlePosition {
-        let (row, slot) = if field < crate::board::FRONT_SLOTS {
-            (BattleRow::Front, field)
-        } else {
-            (BattleRow::Back, field - crate::board::FRONT_SLOTS)
-        };
-        BattlePosition::Line { row, slot }
-    }
-
-    fn apply_effects(&self, mechanics: &mut Mechanics, fields: &[usize]) {
-        self.front_damage
-            .apply_to(mechanics, fields.iter().copied());
-        mechanics.opening_enemy_hp_loss_percent = self.opening_enemy_loss;
-        let shields = &mut mechanics.opening_ally_shield_percent;
-        shields.clear();
-        if self.opening_front_shield > 0 {
-            shields.extend(fields.iter().map(|&i| {
-                if i < crate::board::FRONT_SLOTS {
-                    self.opening_front_shield
-                } else {
-                    0
-                }
-            }));
-        }
+        let upgrades = run.svarog_progress();
+        Ok(BattleRoster {
+            members,
+            traits,
+            phainon_flame: run.phainon_flame(),
+            imbibitor_paths: run.imbibitor_paths()?,
+            twin_dragons: run.twin_dragons(),
+            svarog: if upgrades.active {
+                upgrades.enhancements.clone()
+            } else {
+                Vec::new()
+            },
+        })
     }
 }
-
 #[derive(Clone, Debug)]
 pub struct MatchSession {
     run: RunState,

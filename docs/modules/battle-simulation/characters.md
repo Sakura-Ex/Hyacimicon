@@ -41,18 +41,18 @@ scene.install_lineup(&builds, team)?;
 | 001 星神★阿哈 | 基础技能、令使、愿望、欠债与压轴。货币战争 151112、151122、151132 各一至三星替换压轴并借用面板 | [阿哈](../../../core/battle/tests/currency_wars/aha.rs)，含无玩法面板、无星神参演、阻止插队和九种组合 | 待实测笑点返还取整、面板取值时点、护盾与溢出伤害的累计口径。动态共享生命池待接入 |
 | 002 翡翠 | 货币战争智识后台 131402，签约与改签、附伤、扣血、充能、追击、典当、终结技与星魂 | [翡翠](../../../core/battle/tests/currency_wars/jade.rs)，含一至三星、自动选人、操作权限与追击边界 | 待实测同分签约、目标离场与改签时点。常规翡翠未单独实现 |
 | 003 阿格莱雅 | 常规技能、秘技、行迹、星魂、衣匠与连携，货币战争前台 140202 一至三星的金玫之剑舞和基础连击率 | [战斗回归](../../../core/battle/tests/currency_wars/aglaea.rs)与[剑锋结算](../../../core/battle/src/currency_wars/aglaea_tests.rs)，含自动与手动、翡翠同队、存档和削韧 | 资料已核对。自动治疗暂按衣匠生命低于 50% 处理。倒计时同刻优先级、目标提前死亡和主人临时增益对衣匠的继承范围待核对 |
-| 004 不死途 | 货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌待核。独立增幅同区加算 |
-| 005 卡芙卡 | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 | [专项回归](../../../core/battle/tests/currency_wars/kafka.rs)和[棋盘混编](../../../core/run/tests/character_lineup.rs) | 怪物控制分类与段数需要场景提供，实战对照见下文 |
-| 006 克拉拉 | 基础 1107、玩法 110702 前后台、一至三星、零至六魂、反击与超级拼装 | [专项回归](../../../core/battle/tests/currency_wars/clara.rs)和[棋盘与改造](../../../core/run/tests/character_lineup.rs) | 已接入改造选择与战斗效果。候选抽取及特殊时序见下文 |
-| 007 丹恒·饮月 | 基础 1213、玩法前台 121302、逆鳞、强化普攻、零至六魂、额外星魂、四项赋能与双龙吟 | [专项回归](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)和[棋盘选羁绊](../../../core/run/tests/character_lineup.rs) | 真实装备效果、反击削韧和回能待核 |
-| 008 丹恒·腾荒 | 玩法后台 141402 一至三星、自动选同袍、战技、龙灵、零至六魂和双龙吟联动 | [腾荒专项](../../../core/battle/tests/currency_wars/permansor_terrae.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 选人权重合成及同袍退场、复活待核 |
-| 009 雪衣 | 基础 1214、玩法前台 121402 一至三星、恶报、追击、枷锁灵柩、判官天平、行迹和零至六魂 | [专项回归](../../../core/battle/tests/currency_wars/xueyi.rs)和[棋盘交接](../../../core/run/tests/character_lineup.rs) | 玩法追击回能、零碎削韧取整和自动评分待核 |
-| 010 白厄 | 基础 1408、玩法 140802 前后台一至四星、变身、薪火、盗火行者、行迹和零至六魂 | [专项及混编](../../../core/battle/tests/currency_wars/phainon.rs)和[备战至重开](../../../core/run/tests/character_lineup.rs) | 自动选招、特殊关进度、转化监听及满星奖励见[清理记录](cleanup.md) |
-| 011 帕姆王 | 玩法专属量子后台 604202，一至三星、自动战技和终结技、开拓意志、两件专属植入物 | [战斗回归](../../../core/battle/tests/currency_wars/pom_pom.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 真伤分母与锁血量纲待实战核准 |
-| 012 寒鸦 | 常规同谐 1215，货币战争物理后台 121502，承负、秘技、行迹、星魂和一至三星技能 | [战斗回归](../../../core/battle/tests/currency_wars/hanya.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 后台转火留印和自动选人待校准 |
-| 013 缇宝 | 常规同谐 1403、货币战争前后台 140302，结界、追击、火箭零件、身高、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/tribbie.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | S2 前台四魂、开局同刻施放与追击零件时点待核 |
-| 014 风堇 | 常规记忆 1409、货币战争前后台 140902，小伊卡、累计治疗、雨过天晴、虹、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/hyacine.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 多人同时残血的虹消耗顺序和群疗叠层时点待核 |
-| 015 千冶·刃 | 常规虚无 1507、货币战争前后台 150702，嘲讽、结界、强化攻击、充能追击、行迹、星魂与淬刀 | [战斗回归](../../../core/battle/tests/currency_wars/blade_sp.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 战中装备变化未接入，持刀并列、退界和开场时序待核 |
+| 004 不死途 | 货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/match/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌待核。独立增幅同区加算 |
+| 005 卡芙卡 | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 | [专项回归](../../../core/battle/tests/currency_wars/kafka.rs)和[棋盘混编](../../../core/match/tests/character_lineup.rs) | 怪物控制分类与段数需要场景提供，实战对照见下文 |
+| 006 克拉拉 | 基础 1107、玩法 110702 前后台、一至三星、零至六魂、反击与超级拼装 | [专项回归](../../../core/battle/tests/currency_wars/clara.rs)和[棋盘与改造](../../../core/match/tests/character_lineup.rs) | 已接入改造选择与战斗效果。候选抽取及特殊时序见下文 |
+| 007 丹恒·饮月 | 基础 1213、玩法前台 121302、逆鳞、强化普攻、零至六魂、额外星魂、四项赋能与双龙吟 | [专项回归](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)和[棋盘选羁绊](../../../core/match/tests/character_lineup.rs) | 真实装备效果、反击削韧和回能待核 |
+| 008 丹恒·腾荒 | 玩法后台 141402 一至三星、自动选同袍、战技、龙灵、零至六魂和双龙吟联动 | [腾荒专项](../../../core/battle/tests/currency_wars/permansor_terrae.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 选人权重合成及同袍退场、复活待核 |
+| 009 雪衣 | 基础 1214、玩法前台 121402 一至三星、恶报、追击、枷锁灵柩、判官天平、行迹和零至六魂 | [专项回归](../../../core/battle/tests/currency_wars/xueyi.rs)和[棋盘交接](../../../core/match/tests/character_lineup.rs) | 玩法追击回能、零碎削韧取整和自动评分待核 |
+| 010 白厄 | 基础 1408、玩法 140802 前后台一至四星、变身、薪火、盗火行者、行迹和零至六魂 | [专项及混编](../../../core/battle/tests/currency_wars/phainon.rs)和[备战至重开](../../../core/match/tests/character_lineup.rs) | 自动选招、特殊关进度、转化监听及满星奖励见[清理记录](cleanup.md) |
+| 011 帕姆王 | 玩法专属量子后台 604202，一至三星、自动战技和终结技、开拓意志、两件专属植入物 | [战斗回归](../../../core/battle/tests/currency_wars/pom_pom.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 真伤分母与锁血量纲待实战核准 |
+| 012 寒鸦 | 常规同谐 1215，货币战争物理后台 121502，承负、秘技、行迹、星魂和一至三星技能 | [战斗回归](../../../core/battle/tests/currency_wars/hanya.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 后台转火留印和自动选人待校准 |
+| 013 缇宝 | 常规同谐 1403、货币战争前后台 140302，结界、追击、火箭零件、身高、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/tribbie.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | S2 前台四魂、开局同刻施放与追击零件时点待核 |
+| 014 风堇 | 常规记忆 1409、货币战争前后台 140902，小伊卡、累计治疗、雨过天晴、虹、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/hyacine.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 多人同时残血的虹消耗顺序和群疗叠层时点待核 |
+| 015 千冶·刃 | 常规虚无 1507、货币战争前后台 150702，嘲讽、结界、强化攻击、充能追击、行迹、星魂与淬刀 | [战斗回归](../../../core/battle/tests/currency_wars/blade_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 战中装备变化未接入，持刀并列、退界和开场时序待核 |
 
 ### 015 千冶·刃
 

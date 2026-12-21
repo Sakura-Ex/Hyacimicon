@@ -31,6 +31,14 @@
 
 核心内部优先使用函数或库接口传递结构化数据。玩家应用与研究工具通过本地适配层接入核心；跨语言调用采用语言绑定还是本地进程通信，由原型验证确定。两种方式遵循相同的输入输出约定，保证更换连接方式时模块含义保持一致。
 
+### 运营与战斗的代码边界
+
+[run-core](../../core/run/src/route/session.rs) 管理备战、开战、重试、暂离和节点结算。[battle-core](../../core/battle/src/model/scenario.rs) 接受场景并执行战斗。两个包独立编译和测试，双方都使用的玩法类型和数值放在 [currency-wars-rules](../../core/rules/src/lib.rs)。
+
+[match-core](../../core/match/src/lib.rs) 同时依赖两个包，负责把运营名单装入战斗场景，并按节点规则将战果转成运营输入。新增角色先在战斗包实现。涉及备战规则时同步补运营行为，在 [整局测试](../../core/match/tests/character_lineup.rs) 验证两边交接。普通角色沿用统一注册和阵容组装路径。
+
+在仓库根目录分别执行 `cargo test --locked -p run-core`、`cargo test --locked -p battle-core` 和 `cargo test --locked -p match-core --all-targets`。用 `cargo tree -p run-core -e normal,dev` 和 `cargo tree -p battle-core -e normal,dev` 检查两个包的正式依赖和测试依赖。
+
 ### 共用数据与状态管理
 
 账号导出和程序生成先提供账号实际持有的原始配置，再由配置转换按角色 ID 为未持有角色补齐试用，并应用对应版本的游戏数据和强制映射规则，得到实际生效配置与可用资源。模型输入编码和战斗输入组装使用同一份结果；阵容选择和装备分配由策略负责。生成样例与接口见[账号生成器](../modules/account-generation/README.md)。

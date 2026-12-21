@@ -2,7 +2,6 @@
 use super::*;
 use crate::currency_wars::characters::destruction::phainon::entry as phainon;
 use crate::elements::{Element, ElementProfile};
-pub use phainon::phainon_flame_value;
 use std::collections::BTreeMap;
 
 /// 星魂加级前的账号等级，默认使用试用等级。
@@ -97,26 +96,6 @@ pub struct AllyScore {
     pub damage_carry: f64,
     /// 角色 AI 的 DamageNeedAttack 标签，缺省值由具体选人规则提供。
     pub damage_need_attack: Option<f64>,
-}
-
-/// 运营已确定生效的百相共吟羁绊。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImbibitorLunaePath {
-    Summon,
-    Combo,
-    Healing,
-    Counter,
-}
-
-/// 运营目录中的羁绊进度。人数和生效门槛均由备战局面提供。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
-pub struct LineupTrait {
-    /// 赛季羁绊编号。旧回放和未识别的目录条目可缺省。
-    #[cfg_attr(feature = "diagnostics", serde(default))]
-    pub id: Option<u32>,
-    pub members: usize,
-    pub active_threshold: usize,
 }
 
 #[derive(Clone, Debug, Default)]

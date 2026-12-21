@@ -10,9 +10,10 @@ description = "Deterministic, explicit-input battle simulation and Monte Carlo e
 
 [features]
 default = []
-diagnostics = ["dep:serde", "dep:serde_json"]
+diagnostics = ["currency-wars-rules/diagnostics", "dep:serde", "dep:serde_json"]
 
 [dependencies]
+currency-wars-rules = { path = "../rules" }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2.workspace = true
