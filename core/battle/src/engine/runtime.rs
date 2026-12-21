@@ -47,6 +47,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn accepts_primary(&self, actor: usize, action: &Action, target: usize) -> bool {
+        if self.front_weights(actor, action).is_some() {
+            return self.units[target].ally
+                && self.units[target].on_row(BattleRow::Front)
+                && self.selectable(actor, target);
+        }
         self.ally_choice(actor, action).is_none() || self.other_ally(actor, target)
     }
 
@@ -67,6 +72,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.form_allows(actor, action)
             && self.weaving.iter().all(|w| w.base.allows(actor, action))
             && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
+            && (self.front_weights(actor, action).is_none()
+                || self
+                    .field
+                    .side(true)
+                    .iter()
+                    .any(|&i| self.accepts_primary(actor, action, i)))
     }
 
     pub(super) fn automatic_choice(&self, op: &Operation) -> bool {
@@ -98,7 +109,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .ok_or_else(|| "missing selectable teammate".into());
         }
         let friendly = !summon && self.targets_allies(actor, action);
-        let preferred = if !friendly && !summon && self.units[actor].ally {
+        let preferred = if friendly {
+            self.preferred_ally(actor, action)?
+        } else if !summon && self.units[actor].ally {
             self.preferred_enemy(actor, action)
         } else {
             None

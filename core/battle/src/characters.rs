@@ -6,6 +6,9 @@ pub(crate) mod destruction {
     pub(crate) mod xueyi;
 }
 pub(crate) mod elation;
+pub(crate) mod harmony {
+    pub(crate) mod hanya;
+}
 pub(crate) mod nihility {
     pub(crate) mod kafka;
 }

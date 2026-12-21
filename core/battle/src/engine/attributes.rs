@@ -109,6 +109,10 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.units[owner].health),
             &|field| self.event.value(field),
             &|value| match value {
+                TargetValue::Variable(target, key, default) => {
+                    let unit = &self.units[self.expression_target(owner, target)?];
+                    Ok(unit.dynamic_values.get(key).copied().unwrap_or(default))
+                }
                 TargetValue::Attribute(target, stat, read) => {
                     self.attribute(self.expression_target(owner, target)?, stat, read, path)
                 }
@@ -140,6 +144,11 @@ impl<F: DamageFormula> State<'_, F> {
     fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
         match target {
             Target::SelfUnit => Ok(owner),
+            Target::EventSource => self
+                .event
+                .source
+                .and_then(Source::unit)
+                .ok_or_else(|| "missing event source unit".into()),
             Target::EventTarget => self
                 .event
                 .target

@@ -19,19 +19,24 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         // 施放者的剑舞基础值与耗点等来源的动态加成合并判定一次。
-        let base_rate = self
+        let dance_rate = self
             .weaving
             .iter()
             .find(|w| w.base.owner == actor)
             .and_then(|w| w.dance.as_ref())
             .map_or(0., |dance| dance.combo_rate());
+        let base_rate = self.units[actor]
+            .dynamic_values
+            .get(crate::model::CURRENCY_WARS_BASE_COMBO_RATE)
+            .copied()
+            .unwrap_or_default();
         let key = crate::model::CURRENCY_WARS_COMBO_RATE;
         let bonus = self.units[actor]
             .dynamic_values
             .get(key)
             .copied()
             .unwrap_or_default();
-        let rate = (base_rate + bonus).min(1.);
+        let rate = (dance_rate + base_rate + bonus).min(1.);
         if rate > 0. && self.roll_effect(actor, &action.id, actor, rate)? {
             if let Some(extra) = self.units[actor].dynamic_values.get_mut(key) {
                 *extra = 0.;

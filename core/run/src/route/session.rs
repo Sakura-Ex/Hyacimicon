@@ -155,6 +155,7 @@ impl BattleStart {
             team.trait_status[local.index()].id = Some(id);
         }
         team.phainon_flame = run.phainon_flame();
+        team.level_base_attack = f64::from(self.level_base_attack);
         // 旧目录可省略独立羁绊。保留其余羁绊的本地下标和转化前人数。
         if lineup.iter().any(|build| build.id == 140802)
             && !team.trait_status.iter().any(|s| s.id == Some(300202))
@@ -181,7 +182,7 @@ impl BattleStart {
             Some(TwinDragonsBuild {
                 imbibitor: owner(moon)?,
                 companion: owner(companion)?,
-                level_base_attack: f64::from(self.level_base_attack),
+                level_base_attack: team.level_base_attack,
             })
         } else {
             None

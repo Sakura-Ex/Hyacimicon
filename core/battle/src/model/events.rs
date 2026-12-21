@@ -28,6 +28,8 @@ pub enum BattleEvent {
     BeforeSkillUse,
     /// 显式攻击实例开始，或动作首次执行攻击段。
     AttackStart,
+    /// 动作直接攻击在段内伤害前逐个通知首次选中的敌对目标。主体和来源为攻击者。
+    BeforeAttackHit,
     /// 一次敌对攻击首次命中该单位，读取本击防御属性之前。主体为受击者，来源为攻击者。
     BeforeBeingAttacked,
     /// 一段攻击的所有目标完成结算。

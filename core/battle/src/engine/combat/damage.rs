@@ -98,6 +98,7 @@ impl<F: DamageFormula> State<'_, F> {
             let guard = if ADDITIONAL {
                 None
             } else {
+                self.before_attack_hits(actor, action, victims.as_mut_slice())?;
                 self.guard_candidate(actor, target, victims.as_mut_slice())
             };
             for victim in victims {

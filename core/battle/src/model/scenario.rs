@@ -1,5 +1,6 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
+use std::collections::BTreeMap;
 
 /// 终结技展开的独立回合序列，最后一次固定执行收尾动作。
 #[derive(Clone, Debug)]
@@ -397,6 +398,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub ally_target_actions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分优先攻击力高者。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub ally_target_weights: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>>,
+    /// 优先选择首领和精英，同级优先持有指定状态的目标。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub strong_enemy_targets: BTreeMap<String, BTreeMap<String, String>>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
@@ -679,6 +692,8 @@ impl Default for Mechanics {
             currency_wars: Vec::new(),
             ally_positions: Vec::new(),
             ally_target_actions: Default::default(),
+            ally_target_weights: Default::default(),
+            strong_enemy_targets: Default::default(),
             enemy_target_modifiers: Default::default(),
             automatic_allies: Default::default(),
             triggers: vec![],

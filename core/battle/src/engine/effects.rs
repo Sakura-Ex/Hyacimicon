@@ -383,6 +383,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if self.ensure_attack(actor, action)? {
                     let opened = self.begin_segment();
                     let mut victims = self.targets(actor, action, target)?;
+                    self.before_attack_hits(actor, action, victims.as_mut_slice())?;
                     let guard = self.guard_candidate(actor, target, victims.as_mut_slice());
                     for victim in victims {
                         if !self.units[victim].alive() {

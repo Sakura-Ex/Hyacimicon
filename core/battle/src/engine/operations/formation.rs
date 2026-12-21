@@ -120,6 +120,73 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(false)
     }
 
+    /// 主目标与扩散常拆成两个效果。攻击开始时先通知能确定的目标，
+    /// 随机、条件和弹射落点留到实际选中时再通知。
+    pub(in crate::engine) fn announce_attack_selection(
+        &mut self,
+        actor: usize,
+        action: &str,
+        explicit: Option<&[Effect]>,
+    ) -> Result<(), String> {
+        let direct = |effect: &Effect| match effect {
+            Effect::Damage {
+                hits: 1.., target, ..
+            }
+            | Effect::DynamicDamage {
+                hits: 1.., target, ..
+            }
+            | Effect::DynamicElementalDamage {
+                hits: 1.., target, ..
+            }
+            | Effect::ElementalDamage { target, .. }
+            | Effect::ElationDamage { target, .. }
+            | Effect::TraitDamage { target, .. }
+            | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
+            _ => None,
+        };
+        let Some(effects) = explicit.or_else(|| {
+            self.current_action
+                .filter(|active| {
+                    active.actor == actor && !matches!(active.mode, CastMode::Controlled(_))
+                })
+                .map(|active| active.definition.effects.as_slice())
+        }) else {
+            return Ok(());
+        };
+        for effect in effects {
+            let mut victims = if let Effect::WithTargets { selection, effects } = effect {
+                if selection.side != TargetSide::Opposing
+                    || !matches!(
+                        selection.area,
+                        TargetArea::Blast
+                            | TargetArea::Splash
+                            | TargetArea::All
+                            | TargetArea::Row(_)
+                            | TargetArea::Slot { .. }
+                    )
+                    || selection.order != TargetOrder::Formation
+                    || !effects
+                        .iter()
+                        .any(|e| direct(e) == Some(Target::ContextTarget))
+                {
+                    continue;
+                }
+                self.select_group(actor, action, *selection)?.0
+            } else if matches!(effect, Effect::Bounce { .. } | Effect::DynamicBounce { .. }) {
+                // 顶层弹射按可选范围预告，段数求值和落点抽取留给实际执行。
+                self.targets(actor, action, Target::AllEnemies)?
+            } else if let Some(target @ (Target::AbilityTarget | Target::AllEnemies)) =
+                direct(effect)
+            {
+                self.targets(actor, action, target)?
+            } else {
+                continue;
+            };
+            self.before_attack_hits(actor, action, victims.as_mut_slice())?;
+        }
+        Ok(())
+    }
+
     pub(in crate::engine) fn select_group(
         &mut self,
         actor: usize,

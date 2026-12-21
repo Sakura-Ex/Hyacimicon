@@ -105,6 +105,19 @@ const XUEYI: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const HANYA: CharacterRegistration = CharacterRegistration {
+    id: 1215,
+    base_id: 1215,
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, team| {
+        crate::characters::harmony::hanya::install(scene, index, input, &team.input)
+    },
+};
+
 const PHAINON: CharacterRegistration = CharacterRegistration {
     id: 1408,
     base_id: 1408,
@@ -208,6 +221,22 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             crate::currency_wars::characters::destruction::xueyi::install(scene, index, input)
         },
         ..XUEYI
+    },
+    HANYA,
+    CharacterRegistration {
+        id: 121502,
+        form: CharacterForm::Back,
+        row: BattleRow::Back,
+        initial_energy: 70.,
+        install: |scene, index, input, _, team| {
+            crate::currency_wars::characters::harmony::hanya::install(
+                scene,
+                index,
+                input,
+                &team.input,
+            )
+        },
+        ..HANYA
     },
     PHAINON,
     CharacterRegistration {

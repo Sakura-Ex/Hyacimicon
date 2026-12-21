@@ -39,6 +39,12 @@ pub enum Expression {
         target: Target,
         ratio: bool,
     },
+    /// 读取绑定目标的持久变量，未写入时返回给定初值。
+    TargetVariable {
+        target: Target,
+        key: String,
+        default: f64,
+    },
     /// 读取当前选人或命中的上下文。
     TargetContext {
         field: TargetContextField,
@@ -150,7 +156,8 @@ pub enum TargetContextField {
     Distance,
 }
 
-pub(crate) enum TargetValue {
+pub(crate) enum TargetValue<'a> {
+    Variable(Target, &'a str, f64),
     Attribute(Target, Attribute, Read),
     Health(Target, TargetHealthField),
     Toughness(Target, bool),
@@ -199,7 +206,7 @@ impl Expression {
         attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
         health: Option<HealthValues>,
         event: &impl Fn(crate::model::EventValue) -> Result<f64, String>,
-        target_value: &impl Fn(TargetValue) -> Result<f64, String>,
+        target_value: &impl Fn(TargetValue<'_>) -> Result<f64, String>,
     ) -> Result<f64, String> {
         let eval = |child: &Self| {
             child.evaluate_in(lookup, scoped, attribute, health, event, target_value)
@@ -218,6 +225,11 @@ impl Expression {
                 target_value(TargetValue::Toughness(*target, *ratio))?
             }
             Self::TargetContext { field } => target_value(TargetValue::Context(*field))?,
+            Self::TargetVariable {
+                target,
+                key,
+                default,
+            } => target_value(TargetValue::Variable(*target, key, *default))?,
             Self::InitialMaxHp => hp()?.initial_max_hp,
             Self::MaxHp => hp()?.max_hp,
             Self::RecoverableHpCap => hp()?.recoverable_hp_cap,

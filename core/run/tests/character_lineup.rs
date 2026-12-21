@@ -20,8 +20,10 @@ fn ready_with_roles(front: u32, back: u32) -> MatchSession {
     if front == 121302 {
         roles.push(141402);
     }
+    let four = usize::from(back == 121502);
     let mut catalog = CharacterCatalog::new(
-        [1, 0, 0, 1, roles.len() - 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]),
+        [1, 0, 0, 1 + four, roles.len() - 2 - four]
+            .map(|n| vec![CharacterSpec { max_stars: 3 }; n]),
     );
     let paths = (front == 121302).then(|| {
         let options =
@@ -47,8 +49,12 @@ fn ready_with_roles(front: u32, back: u32) -> MatchSession {
     catalog.bind_s2_roles(&roles).unwrap();
     let lineup = [
         (4, 0, Field(2)),
-        (5, 0, Field(5)),
-        (5, 1, Field(0)),
+        if four == 1 {
+            (4, 1, Field(5))
+        } else {
+            (5, 0, Field(5))
+        },
+        (5, 1 - four, Field(0)),
         (1, 0, Bench(0)),
     ]
     .map(|(cost, i, p)| (catalog.character_id(cost, i), p));
@@ -879,4 +885,19 @@ fn pom_pom_s2_privilege_skips_trash_and_keeps_real_equipment_ids() {
                 .any(|e| e.instance_id == effective[1].instance_id && e.definition_id == advanced)
         );
     }
+}
+#[test]
+fn hanya_receives_stage_attack_from_the_route_and_acts_from_back_row() {
+    let mut game = ready_with_back(121502);
+    let start = game.start_battle(|| 42).unwrap();
+    assert!(start.level_base_attack > 0);
+    let mut s = scene();
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.allies[2].max_energy, 140.);
+    assert_eq!(s.allies[2].initial_energy, 70.);
+    assert!(s.mechanics.automatic_allies.contains("back"));
+    let r = simulate(&s, start.seed).unwrap();
+    assert_eq!(r.actions, 10);
 }

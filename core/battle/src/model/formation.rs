@@ -195,7 +195,23 @@ impl Mechanics {
                 }
             }
         }
-        for (owner, bindings) in &self.enemy_target_modifiers {
+        for (owner, actions) in &self.ally_target_weights {
+            for (id, weights) in actions {
+                if !self
+                    .ally_target_actions
+                    .get(owner)
+                    .is_some_and(|ids| ids.contains(id))
+                    || weights.values().any(|w| !w.is_finite())
+                {
+                    return Err(format!("invalid ally target weights {owner:?}/{id:?}"));
+                }
+            }
+        }
+        for (owner, bindings) in self
+            .enemy_target_modifiers
+            .iter()
+            .chain(&self.strong_enemy_targets)
+        {
             let unit = resolve(owner)?;
             let friendly = self.ally_target_actions.get(owner);
             for (id, modifier) in bindings {

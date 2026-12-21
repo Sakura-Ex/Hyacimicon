@@ -118,6 +118,8 @@ pub struct LineupTrait {
 
 #[derive(Clone, Debug, Default)]
 pub struct TeamBuild {
+    /// 本关基础攻击力，供按关卡基础量结算的效果使用。
+    pub level_base_attack: f64,
     /// 输入备战永久薪火。角色安装时已加上本场临时薪火。
     pub phainon_flame: u32,
     /// 按当前运营目录的羁绊下标排列，含未激活的条目。
@@ -169,6 +171,9 @@ impl Scenario {
             input,
             elements: BTreeMap::new(),
         };
+        if !team.input.level_base_attack.is_finite() || team.input.level_base_attack < 0. {
+            return Err("invalid level base attack".into());
+        }
         let mut indices = BTreeMap::new();
         for (i, unit) in self.allies.iter().enumerate() {
             if unit.id.trim().is_empty() || indices.insert(unit.id.as_str(), i).is_some() {

@@ -17,6 +17,8 @@ mod control;
 pub use control::*;
 mod currency_wars;
 pub use currency_wars::*;
+/// 持续生效的基础连击概率。
+pub const CURRENCY_WARS_BASE_COMBO_RATE: &str = "currency_wars.base_combo_rate";
 /// 额外连击概率，成功触发后清零。
 pub const CURRENCY_WARS_COMBO_RATE: &str = "currency_wars.combo_rate";
 mod events;

@@ -109,6 +109,10 @@ let result = simulate(&scene, start.seed)?;
 
 开战回执传递完整阵容、羁绊计数和永久薪火。前台白厄在装备和角色安装前临时转化其余前台成员，保留后台原场格。该场景的参战者下标可能变化，装备仍按原棋子实例查找。后台白厄保留阵容。直接组装战斗时，通过 `TeamBuild.phainon_flame` 和 `trait_status` 传入永久薪火及 300202 的激活状态。见[角色规则](../battle-simulation/characters.md#010-白厄)。
 
+### 关卡基础攻击力
+
+运营在 `BattleStart.install_lineup_with` 中将本关的 `level_base_attack` 写入 `TeamBuild`。后台寒鸦的承负附伤使用这个值。直接组装该形态的战斗样例须提供正的有限值，缺少时整队安装失败并保留原场景。
+
 ### 帕姆王专属植入物
 
 [装备规则](../../../core/run/src/items/pam.rs)按 S2 编号 604202 限制穿戴。两件植入物各增加 20% 后台强度。战斗交接把有效装备定义写入 `CharacterBuild.equipment_ids`。装备回调与角色安装读取同一份清单，回调应跳过由帕姆王自身结算的两件植入物，避免重复加成。

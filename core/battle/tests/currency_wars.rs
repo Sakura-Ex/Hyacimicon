@@ -8,6 +8,7 @@ mod control;
 mod damage;
 mod first_six;
 mod formation;
+mod hanya;
 mod imbibitor_lunae;
 mod installation;
 mod jade;

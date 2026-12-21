@@ -106,6 +106,32 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(|_| self.attack.depth == self.event_depth)
     }
 
+    /// 同一段先通知所有新目标，再逐人结算。动态段展开后的单体伤害复用本次通知。
+    pub(in crate::engine) fn before_attack_hits(
+        &mut self,
+        actor: usize,
+        action: &str,
+        victims: &[usize],
+    ) -> Result<(), String> {
+        let event = BattleEvent::BeforeAttackHit;
+        if !self.by_event[event as usize].active(self.hooks.len())
+            || self.event_depth != 0
+            || self.attack.owner != Some(actor)
+        {
+            return Ok(());
+        }
+        for &victim in victims {
+            if self.units[actor].ally != self.units[victim].ally
+                && self.units[victim].alive()
+                && !self.attack.announced_targets.contains(&victim)
+            {
+                self.attack.announced_targets.push(victim);
+                self.attack_event(event, actor, action, Some(victim))?;
+            }
+        }
+        Ok(())
+    }
+
     fn attack_event(
         &mut self,
         event: BattleEvent,
@@ -138,7 +164,12 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    fn start_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
+    fn start_attack(
+        &mut self,
+        actor: usize,
+        action: &str,
+        explicit: Option<&[Effect]>,
+    ) -> Result<(), String> {
         self.attack_serial += 1;
         self.character_attack_start(actor, action);
         self.attack.snapshot = Some(state::AttackSnapshot {
@@ -146,7 +177,14 @@ impl<F: DamageFormula> State<'_, F> {
             toughness_loss: std::mem::take(&mut self.attack.opening_toughness_loss),
             ..Default::default()
         });
-        self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)
+        self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)?;
+        if self.by_event[BattleEvent::BeforeAttackHit as usize].active(self.hooks.len())
+            && self.event_depth == 0
+            && self.attack.boundary != AttackBoundary::Legacy
+        {
+            self.announce_attack_selection(actor, action, explicit)?;
+        }
+        Ok(())
     }
 
     /// 隐式攻击的开始回调可能召回连携搭档，须在抽取属性与后续目标前检查。
@@ -154,7 +192,7 @@ impl<F: DamageFormula> State<'_, F> {
         if self.attack.snapshot.is_some() {
             return Ok(true);
         }
-        self.start_attack(actor, action)?;
+        self.start_attack(actor, action, None)?;
         Ok(!self.is_linked_actor(actor) || self.can_act(actor))
     }
 
@@ -328,7 +366,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut parent = std::mem::replace(&mut self.attack, frame);
         let result = match mode {
             Scope::Explicit(effects) | Scope::Linked(effects) => self
-                .start_attack(actor, action)
+                .start_attack(actor, action, Some(effects))
                 .and_then(|()| self.apply_effects(actor, action, effects))
                 .and_then(|()| self.finish_attack(actor, action)),
             Scope::Legacy(effects) => self.apply_attack_effects(actor, action, effects),

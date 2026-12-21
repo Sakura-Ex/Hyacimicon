@@ -42,7 +42,9 @@ impl<F: DamageFormula> State<'_, F> {
             AttackType::Pursued,
             |state| {
                 let segment = state.begin_segment();
-                for victim in state.targets(actor, action, target)? {
+                let mut victims = state.targets(actor, action, target)?;
+                state.before_attack_hits(actor, action, victims.as_mut_slice())?;
+                for victim in victims {
                     if !state.units[victim].alive()
                         || !state.before_being_attacked(actor.into(), victim, action)?
                     {
@@ -250,6 +252,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut victims = self.targets(actor, action, target)?;
         let saved = self.attack.guard_candidate;
         if DAMAGE {
+            self.before_attack_hits(actor, action, victims.as_mut_slice())?;
             self.attack.guard_candidate =
                 self.guard_candidate(actor, target, victims.as_mut_slice());
         }

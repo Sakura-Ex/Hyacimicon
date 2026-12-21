@@ -75,6 +75,8 @@ pub(super) struct AttackFrame<'a> {
     pub(super) boundary: AttackBoundary,
     /// 首次命中顺序。收尾回调仅能在末尾追加，恢复时截去临时追加的部分。
     pub(super) targets: Vec<usize>,
+    /// 动作直接攻击已通知的目标。实际受击前可能退场，故与命中名单分开。
+    pub(super) announced_targets: Vec<usize>,
     /// 有受击监听时才记录上次收尾后新增的敌对受击者。
     pub(super) segment_targets: Option<Vec<usize>>,
     /// 旧式手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
@@ -112,6 +114,7 @@ impl AttackFrame<'_> {
         self.guarded_target = None;
         self.boundary = AttackBoundary::Action;
         self.targets.clear();
+        self.announced_targets.clear();
         self.hit_modifiers.clear();
         self.prior_hit_modifiers.clear();
         if let Some(segment) = &mut self.segment_targets {

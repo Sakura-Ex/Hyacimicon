@@ -102,24 +102,76 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(move |&i| self.selectable(actor, i))
     }
 
+    pub(in crate::engine) fn front_weights(
+        &self,
+        actor: usize,
+        action: &Action,
+    ) -> Option<&std::collections::BTreeMap<String, f64>> {
+        self.input
+            .mechanics
+            .ally_target_weights
+            .get(self.units[actor].spec.id)?
+            .get(&action.id)
+    }
+
+    pub(in crate::engine) fn preferred_ally(
+        &self,
+        actor: usize,
+        action: &Action,
+    ) -> Result<Option<usize>, String> {
+        let Some(weights) = self.front_weights(actor, action) else {
+            return Ok(None);
+        };
+        let mut best = None;
+        for i in self.candidates(actor, true) {
+            if !self.accepts_primary(actor, action, i) {
+                continue;
+            }
+            let weight = weights
+                .get(self.units[i].spec.id)
+                .copied()
+                .unwrap_or_default();
+            let score = (weight, self.total(i, Attribute::Attack)?);
+            if best.is_none_or(|(previous, _)| score > previous) {
+                best = Some((score, i));
+            }
+        }
+        Ok(best.map(|(_, i)| i))
+    }
+
     pub(in crate::engine) fn preferred_enemy(
         &self,
         actor: usize,
         action: &Action,
     ) -> Option<usize> {
-        let id = self
-            .input
-            .mechanics
-            .enemy_target_modifiers
-            .get(self.units[actor].spec.id)?
-            .get(&action.id)?;
-        self.candidates(actor, false).find(|&i| {
+        let mechanics = &self.input.mechanics;
+        let owner = self.units[actor].spec.id;
+        let marked = |i: usize, id: &str| {
             self.units[i]
                 .modifiers
                 .instances
                 .iter()
-                .any(|m| m.state.id == *id)
-        })
+                .any(|m| m.state.id == id)
+        };
+        if let Some(id) = mechanics
+            .strong_enemy_targets
+            .get(owner)
+            .and_then(|a| a.get(&action.id))
+        {
+            return self.candidates(actor, false).min_by_key(|&i| {
+                let enemy = self.units[i].spec.id;
+                (
+                    !mechanics.enemy_phases.contains_key(enemy),
+                    !mechanics.elite_enemies.contains(enemy),
+                    !marked(i, id),
+                )
+            });
+        }
+        let id = mechanics
+            .enemy_target_modifiers
+            .get(owner)?
+            .get(&action.id)?;
+        self.candidates(actor, false).find(|&i| marked(i, id))
     }
 
     pub(in crate::engine) fn lowest_hp_target(&self, actor: usize, ally: bool) -> Option<usize> {

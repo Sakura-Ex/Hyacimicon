@@ -25,14 +25,14 @@ let builds: Vec<_> = roster.iter().map(|entry| {
 scene.install_lineup(&builds, team)?;
 ```
 
-- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005、1107、1213、1214、1408，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302、141402、121402、140802、604202。110702 和 140802 按已有站位选择前台或后台。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
+- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005、1107、1213、1214、1408、1215，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302、141402、121402、140802、604202、121502。110702 和 140802 按已有站位选择前台或后台。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
 - 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
 - [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
 
 ## 开发记录
 
-当前已推进到 [011 帕姆王](#011-帕姆王)，下一位是 **012 寒鸦**。下表的未确认项保留到第一版验收。
+当前已推进到 [012 寒鸦](#012-寒鸦)，下一位是 **013 缇宝**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -49,6 +49,13 @@ scene.install_lineup(&builds, team)?;
 | 009 雪衣 | 基础 1214、玩法前台 121402 一至三星、恶报、追击、枷锁灵柩、判官天平、行迹和零至六魂 | [专项回归](../../../core/battle/tests/currency_wars/xueyi.rs)和[棋盘交接](../../../core/run/tests/character_lineup.rs) | 玩法追击回能、零碎削韧取整和自动评分待核 |
 | 010 白厄 | 基础 1408、玩法 140802 前后台一至四星、变身、薪火、盗火行者、行迹和零至六魂 | [专项及混编](../../../core/battle/tests/currency_wars/phainon.rs)和[备战至重开](../../../core/run/tests/character_lineup.rs) | 自动选招、特殊关进度、转化监听及满星奖励见[清理记录](cleanup.md) |
 | 011 帕姆王 | 玩法专属量子后台 604202，一至三星、自动战技和终结技、开拓意志、两件专属植入物 | [战斗回归](../../../core/battle/tests/currency_wars/pom_pom.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 真伤分母与锁血量纲待实战核准 |
+| 012 寒鸦 | 常规同谐 1215，货币战争物理后台 121502，承负、秘技、行迹、星魂和一至三星技能 | [战斗回归](../../../core/battle/tests/currency_wars/hanya.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 后台转火留印和自动选人待校准 |
+
+### 012 寒鸦
+
+- [常规寒鸦](../../../core/battle/src/characters/harmony/hanya.rs)通过战技或秘技施加承负，换标时清除旧标。战技首次挂标计一次，从后续命中承负目标的普攻、战技或终结技开始给施放者增伤。每两次施放回一点战技点，常规最多回两次。多段攻击合并计数，追加攻击不计入。同目标重挂保留未凑成一对的那次计数。扩散和弹射检查可选范围，弹射可以触发承负而不实际命中带印敌人。
+- [后台寒鸦](../../../core/battle/src/currency_wars/characters/harmony/hanya.rs)自动施放。战技分别结算主目标及其余敌人的伤害，再给受击者施加易伤。主目标获得三层承负，每次回点消耗一层，并按关卡基础攻击力造成物理附伤。终结技给指定前台连击率和完整加速，其他队友获得一半加速，全队加攻。连击成功后保留基础概率。
+- 依据为 4.7 S2 数据快照 dfdfe3337 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightBackBESkillConfig、GridFightBackRoleRank、GridFightRankSkillModify 和两套 Hanya Ability。常规版按 [KQM 攻略](https://hsr.keqingmains.com/hanya/)和[日文 Wiki 计数表](https://wikiwiki.jp/star-rail/寒鴉)复核弹射、重挂和天赋持续时间。后台按[米游社 4.7 三鞋寒鸦攻略](https://www.miyoushe.com/sr/article/79522204)复算二星二魂速度。输入含星级修正的面板 286 和白值 110，战技后速度为 (200 + 110 × 20%) × 1.43 × 2 = 634.92，主目标加速 177.7776。合成面板回归通过 29 项战斗、1 项运营交接。工作区开启诊断通过 1367 项，战斗默认特性通过 708 项，格式与严格 Clippy 通过。
 
 ### 011 帕姆王
 
