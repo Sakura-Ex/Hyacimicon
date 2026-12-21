@@ -894,3 +894,70 @@ fn four_party_members_return_after_a_lethal_hit_in_the_renewed_cycle() {
     assert_eq!(r.units.iter().filter(|u| u.id == KHASLANA).count(), 1);
     assert!(state(&r, KHASLANA).absent);
 }
+
+#[test]
+fn lethal_exit_respects_the_action_budget_before_the_finisher() {
+    for limit in [3, 4] {
+        let mut s = transformed(limit);
+        let f = &mut s.waves[0][0];
+        f.stats.speed = 80.;
+        f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, limit);
+        assert_eq!(r.termination, Termination::ActionLimit);
+        assert_eq!(state(&r, "other").absent, limit == 3);
+    }
+}
+#[test]
+fn interrupting_an_ally_does_not_extend_sunshine_timed_by_hyacine() {
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("p", 100.), BattleRow::Front),
+            (unit("other", 150.), BattleRow::Front),
+            (unit("h", 50.), BattleRow::Front),
+        ],
+        1,
+    );
+    s.mechanics.currency_wars.clear();
+    let mut h = build(1409);
+    h.owner = "h".into();
+    h.initial_energy = Some(140.);
+    s.install_lineup(&[build(1408), h], TeamBuild::default())
+        .unwrap();
+    s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 15.;
+    s.max_actions = 2;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let mut first = true;
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        let actor = if first {
+            2
+        } else if d.point == DecisionPoint::Insert {
+            session.submit(id, None).unwrap();
+            continue;
+        } else {
+            assert!(d.legal.iter().any(|op| op.actor == 1));
+            0
+        };
+        let op = d
+            .legal
+            .iter()
+            .find(|op| {
+                op.actor == actor && s.allies[actor].actions[op.action].kind == ActionKind::Ultimate
+            })
+            .unwrap()
+            .clone();
+        session.submit(id, Some(op)).unwrap();
+        first = false;
+    }
+    let r = session.into_result().unwrap();
+    let ticks = |id| {
+        state(&r, id)
+            .modifiers
+            .iter()
+            .find(|m| m.id == "hyacine.sunny")
+            .unwrap()
+            .remaining_ticks
+    };
+    assert_eq!(ticks("other"), ticks("p"));
+}

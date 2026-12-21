@@ -136,12 +136,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let current = self.axes[axis].unit();
             if self.units[current].ally {
                 if self.axes[axis].summon().is_none() {
-                    // 被打断的我方回合仍会派发 TurnEnd，所有按回合计时的增益补回一次。
+                    // TurnStart 已结算，仅补回本次 TurnEnd 将扣除的增益寿命。
                     for m in &mut self.units[current].modifiers.instances {
-                        if m.shared()
-                            || !m.definition.lifetime.as_ref().is_some_and(|l| {
-                                matches!(l.event, BattleEvent::TurnStart | BattleEvent::TurnEnd)
-                            })
+                        if !m.ticks_on(BattleEvent::TurnEnd, Some(current), true)
                             || self
                                 .input
                                 .mechanics

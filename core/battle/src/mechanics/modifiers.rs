@@ -333,6 +333,23 @@ pub(crate) struct ModifierInstance<'a> {
 }
 
 impl ModifierInstance<'_> {
+    pub(crate) fn ticks_on(
+        &self,
+        event: BattleEvent,
+        subject: Option<usize>,
+        owner_is_subject: bool,
+    ) -> bool {
+        self.definition.lifetime.as_ref().is_some_and(|lifetime| {
+            lifetime.event == event
+                && !self.shared()
+                && (event.is_global()
+                    || match lifetime.unit {
+                        TickUnit::Owner => owner_is_subject,
+                        TickUnit::Source => subject == Some(self.source_index),
+                    })
+        })
+    }
+
     pub(crate) fn shared(&self) -> bool {
         self.link
             .is_some_and(|rule| rule.mode == StatusLinkMode::Shared)
@@ -673,38 +690,29 @@ impl<'a> ModifierBook<'a> {
         mut on_expire: impl FnMut(&str),
     ) {
         self.instances.retain_mut(|m| {
-            if let Some(lifetime) = &m.definition.lifetime {
-                if m.shared() {
+            if m.ticks_on(event, subject, owner_is_subject) {
+                if m.dot
+                    .as_mut()
+                    .is_some_and(|dot| !std::mem::take(&mut dot.ticked))
+                    || m.break_tick
+                        .as_mut()
+                        .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
+                {
                     return true;
                 }
-                let matches_unit = match lifetime.unit {
-                    TickUnit::Owner => owner_is_subject,
-                    TickUnit::Source => subject == Some(m.source_index),
-                };
-                if lifetime.event == event && (event.is_global() || matches_unit) {
-                    if m.dot
-                        .as_mut()
-                        .is_some_and(|dot| !std::mem::take(&mut dot.ticked))
-                        || m.break_tick
-                            .as_mut()
-                            .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
-                    {
-                        return true;
+                let left = m
+                    .state
+                    .remaining_ticks
+                    .as_mut()
+                    .expect("有限寿命在状态施加时初始化");
+                *left -= 1;
+                if *left == 0 {
+                    self.speed_dirty |= m.definition.tracks_speed();
+                    if m.has_currency_wars() {
+                        self.currency_wars_revision += 1;
                     }
-                    let left = m
-                        .state
-                        .remaining_ticks
-                        .as_mut()
-                        .expect("有限寿命在状态施加时初始化");
-                    *left -= 1;
-                    if *left == 0 {
-                        self.speed_dirty |= m.definition.tracks_speed();
-                        if m.has_currency_wars() {
-                            self.currency_wars_revision += 1;
-                        }
-                        on_expire(&m.state.id);
-                        return false;
-                    }
+                    on_expire(&m.state.id);
+                    return false;
                 }
             }
             true

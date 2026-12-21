@@ -877,6 +877,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return self.state.dispatch(BattleEvent::WaveStart, None, None);
         }
         if self.state.form.as_ref().is_some_and(|f| f.lethal) {
+            if self.stop_before_action(cancel) {
+                return Ok(());
+            }
             self.phase = Phase::Boundary;
             return self.state.finish_form();
         }
