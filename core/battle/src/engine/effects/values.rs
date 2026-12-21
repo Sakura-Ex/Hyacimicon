@@ -107,6 +107,15 @@ impl<F: DamageFormula> State<'_, F> {
                         })
                 })
             }),
+            Condition::EventSourceOnRow { row, roster_only } => {
+                self.event.source.and_then(Source::unit).is_some_and(|i| {
+                    (!*roster_only || self.roster_index(i) < self.input.allies.len())
+                        && self.units[i].on_row(*row)
+                })
+            }
+            Condition::CanFollowUp => {
+                self.can_act(actor) && !self.units[actor].modifiers.restricted(Permission::FollowUp)
+            }
             Condition::EventSourceInTeam => {
                 self.event.source.and_then(Source::unit).is_some_and(|i| {
                     !self.is_opening_event(i) && self.units[i].ally == self.units[actor].ally

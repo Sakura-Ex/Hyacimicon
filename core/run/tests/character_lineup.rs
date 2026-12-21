@@ -901,3 +901,73 @@ fn hanya_receives_stage_attack_from_the_route_and_acts_from_back_row() {
     let r = simulate(&s, start.seed).unwrap();
     assert_eq!(r.actions, 10);
 }
+
+#[test]
+fn tribbie_uses_the_same_catalog_entry_for_both_rows() {
+    for (field, row) in [(1, BattleRow::Front), (5, BattleRow::Back)] {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 0, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        let faction = catalog.define_trait(run_core::TraitKind::Faction, [2, 3, 4, 5, 6]);
+        let style = catalog.define_trait(run_core::TraitKind::Style, [2]);
+        catalog.set_innate_traits(catalog.character_id(4, 0), [faction, style]);
+        catalog.set_innate_traits(catalog.character_id(5, 0), [faction]);
+        catalog
+            .bind_s2_roles(&[100402, 111202, 140302, 140202])
+            .unwrap();
+        let lineup = [
+            (catalog.character_id(5, 0), Field(0)),
+            (catalog.character_id(4, 0), Field(field)),
+            (catalog.character_id(1, 0), Bench(0)),
+            (catalog.character_id(1, 1), Bench(1)),
+        ];
+        let (mut run, mut route) = RunState::start_standard(
+            Layout {
+                field: 10,
+                bench: 9,
+                offers: 5,
+            },
+            catalog.into(),
+            100,
+            lineup,
+            |_| 0,
+        );
+        for _ in 0..2 {
+            let coins = run.coins();
+            route
+                .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
+                .unwrap();
+        }
+        route.complete_investment(&mut run, |_| 0).unwrap();
+        let mut game = MatchSession::new(run, route).unwrap();
+        let start = game.start_battle(|| 42).unwrap();
+        let mut s = scene();
+        s.allies.truncate(2);
+        start
+            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .unwrap();
+        assert_eq!(s.mechanics.currency_wars[1].row, row);
+        assert!(
+            s.mechanics
+                .trait_status
+                .iter()
+                .any(|t| t.id == Some(100902) && t.active_threshold == 2)
+        );
+        assert!(
+            s.mechanics
+                .trait_status
+                .iter()
+                .any(|t| t.id == Some(200102) && t.active_threshold == 0)
+        );
+        assert_eq!(
+            s.mechanics.automatic_allies.contains("right"),
+            row == BattleRow::Back
+        );
+        assert_eq!(s.allies[1].max_energy, 120.);
+        assert_eq!(
+            s.allies[1].initial_energy,
+            if row == BattleRow::Back { 90. } else { 60. }
+        );
+        let r = simulate(&s, start.seed).unwrap();
+        assert_eq!(r.actions, 10);
+    }
+}

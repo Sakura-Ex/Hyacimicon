@@ -704,6 +704,13 @@ pub enum Condition {
     EnemyTimelineSuspended,
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
+    /// 按事件来源的实时阵位筛选，可限定为阵容角色。
+    EventSourceOnRow {
+        row: BattleRow,
+        roster_only: bool,
+    },
+    /// 当前持有者具备发起追加攻击的权限。
+    CanFollowUp,
     EventSourceIsTeammate,
     /// 本队角色、忆灵或其召唤物对敌方造成的伤害，包含真实伤害。
     TeamDamageToEnemy,

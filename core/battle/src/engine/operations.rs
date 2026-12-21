@@ -306,9 +306,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || skill.energy_cost != 0.
             || self.targets_allies(actor, skill)
             || targets::has_bound_enemy_hit(&skill.effects, 0)
-            || !has_area_attack(&skill.effects, 0)
+            || !(has_area_attack(&skill.effects, 0)
+                || skill.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::AddModifier {
+                            target: Target::AllAllies,
+                            ..
+                        }
+                    )
+                }))
         {
-            return Err(format!("expected a unique unbound enemy skill {id:?}"));
+            return Err(format!("expected a unique unbound area skill {id:?}"));
         }
         self.enqueue(Pending {
             actor,

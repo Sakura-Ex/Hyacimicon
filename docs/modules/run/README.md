@@ -109,6 +109,10 @@ let result = simulate(&scene, start.seed)?;
 
 开战回执传递完整阵容、羁绊计数和永久薪火。前台白厄在装备和角色安装前临时转化其余前台成员，保留后台原场格。该场景的参战者下标可能变化，装备仍按原棋子实例查找。后台白厄保留阵容。直接组装战斗时，通过 `TeamBuild.phainon_flame` 和 `trait_status` 传入永久薪火及 300202 的激活状态。见[角色规则](../battle-simulation/characters.md#010-白厄)。
 
+### 缇宝的额外身高
+
+四费角色 140302 的阵营和流派分别绑定 100902 和 200102。运营交接传递已激活档位，将个人成长 ExtraHeight 换算为整数后加到 `CharacterBuild.extra_height`。战斗依据 100902 的 2 至 6 人档分别取 1、2、3、4、6 层，再计入个人成长。羁绊未激活时按零层计算。
+
 ### 关卡基础攻击力
 
 运营在 `BattleStart.install_lineup_with` 中将本关的 `level_base_attack` 写入 `TeamBuild`。后台寒鸦的承负附伤使用这个值。直接组装该形态的战斗样例须提供正的有限值，缺少时整队安装失败并保留原场景。

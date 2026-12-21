@@ -68,12 +68,23 @@ impl EventContext {
             .ok_or_else(|| "event value requires attack context".into())
     }
 
-    pub(in crate::engine) fn value(&self, field: EventValue) -> Result<f64, String> {
+    pub(in crate::engine) fn value(
+        &self,
+        field: EventValue,
+        live: Option<&state::AttackSnapshot>,
+    ) -> Result<f64, String> {
         use EventValue::*;
         match (field, self.change) {
             (AttackId, _) => Ok(self.attack()?.id as f64),
             (SegmentIndex, _) => Ok(f64::from(self.attack()?.segment_index)),
             (HitIndex, _) => Ok(f64::from(self.attack()?.hit_index)),
+            (AttackDamage, _) => {
+                let snapshot = self.attack()?;
+                Ok(live
+                    .filter(|a| a.id == snapshot.id)
+                    .unwrap_or(&snapshot)
+                    .damage_total)
+            }
             (TargetCount, _) => Ok(self.attack()?.target_count as f64),
             (ToughnessLoss, _) => Ok(self.attack()?.toughness_loss),
             (ResourceAmount, EventResult::Resource(amount)) => Ok(amount),

@@ -59,9 +59,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let unit = &mut self.units[actor];
         unit.refresh_hp_limits()?;
+        if self.has_team_hp_conversion {
+            return self.sync_inherited_hp();
+        }
         for link in &self.hp_inheritance {
             if link.owner == actor {
                 link.refresh(&mut self.units)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sync_team_hp(&mut self) -> Result<(), String> {
+        let roster = &mut self.units[..self.input.allies.len()];
+        let total: f64 = roster
+            .iter()
+            .map(|u| u.health.max_hp - u.converted_hp)
+            .sum();
+        for unit in roster {
+            let converted = total * unit.modifiers.delta(Property::TeamMaxHpConversion)?;
+            if unit.converted_hp != converted {
+                unit.converted_hp = converted;
+                unit.refresh_hp_limits()?;
             }
         }
         Ok(())
@@ -77,6 +96,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn sync_inherited_hp(&mut self) -> Result<(), String> {
+        if self.has_team_hp_conversion {
+            self.sync_team_hp()?;
+        }
         for link in &self.hp_inheritance {
             link.refresh(&mut self.units)?;
         }

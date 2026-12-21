@@ -107,7 +107,7 @@ impl<F: DamageFormula> State<'_, F> {
             &|scope, key| self.dynamic_scopes.get(owner, scope, key),
             &|stat, read| self.attribute(owner, stat, read, path),
             Some(self.units[owner].health),
-            &|field| self.event.value(field),
+            &|field| self.event.value(field, self.attack.snapshot.as_ref()),
             &|value| match value {
                 TargetValue::Variable(target, key, default) => {
                     let unit = &self.units[self.expression_target(owner, target)?];

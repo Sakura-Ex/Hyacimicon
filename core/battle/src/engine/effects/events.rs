@@ -574,7 +574,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         broken: &[shield::Layer],
     ) -> Result<(), String> {
-        let loss = context.value(EventValue::HpLoss)?;
+        let loss = context.value(EventValue::HpLoss, None)?;
         if loss > 0.0 {
             let unit = &mut self.units[target];
             unit.health.accumulated_hp_loss = finite(

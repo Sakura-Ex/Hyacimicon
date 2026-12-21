@@ -37,6 +37,8 @@ pub enum Property {
     MaxHpRatio,
     /// 生命上限的固定增减量。
     MaxHpFlat,
+    /// 将己方阵容角色未转化的生命上限总和按比例加给持有者。
+    TeamMaxHpConversion,
     /// 按入场生命上限计算的可回复上限扣减比例。
     RecoverableHpReduction,
     /// 普通加成在施加时读取来源，写入基本区。
@@ -254,7 +256,10 @@ impl ModifierDefinition {
         self.properties.iter().any(|p| {
             matches!(
                 p.property,
-                Property::MaxHpRatio | Property::MaxHpFlat | Property::RecoverableHpReduction
+                Property::MaxHpRatio
+                    | Property::MaxHpFlat
+                    | Property::TeamMaxHpConversion
+                    | Property::RecoverableHpReduction
             )
         })
     }

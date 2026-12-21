@@ -8,6 +8,7 @@ pub(crate) mod destruction {
 pub(crate) mod elation;
 pub(crate) mod harmony {
     pub(crate) mod hanya;
+    pub(crate) mod tribbie;
 }
 pub(crate) mod nihility {
     pub(crate) mod kafka;

@@ -575,6 +575,20 @@ impl<F: DamageFormula> State<'_, F> {
         if hp_loss > 0. && !self.units[victim].ally && self.occupation_owner.is_some() {
             self.occupy_from_damage(actor, victim, hp_loss)?;
         }
+        // 收尾监听中的附伤仍属本次攻击。独立攻击另开帧，真实伤害不再次转化。
+        if !matches!(
+            kind,
+            HitKind::Attack(AttackType::TrueDamage | AttackType::Dot)
+        ) && self.attack.owner.is_some_and(|owner| {
+            self.units[owner].ally != self.units[victim].ally
+                && actor
+                    .unit()
+                    .is_some_and(|i| self.units[i].ally == self.units[owner].ally)
+        }) {
+            if let Some(snapshot) = self.attack.snapshot.as_mut() {
+                snapshot.damage_total += amount;
+            }
+        }
         self.mark_reporter_hit(actor, victim, action)?;
         let attack_type = match kind {
             HitKind::Attack(kind) => Some((

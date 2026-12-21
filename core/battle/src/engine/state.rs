@@ -43,6 +43,7 @@ pub(super) struct AttackSnapshot {
     pub(super) segment_index: u32,
     pub(super) hit_index: u32,
     pub(super) target_count: usize,
+    pub(super) damage_total: f64,
     pub(super) toughness_loss: f64,
 }
 
@@ -180,6 +181,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) health: crate::expression::HealthValues,
     /// 含最新继承值的生命上限，退场后保留最后一次同步的数值。
     hp_basis: f64,
+    converted_hp: f64,
     /// 当前阶段已占据的生命上限比例，按运行实例保存。
     pub(super) occupied_hp: f64,
     pub(super) shields: shield::ShieldBook,
@@ -291,6 +293,7 @@ impl<'a> CombatUnit<'a> {
         Self {
             form_owner: None,
             hp_basis: spec.stats.max_hp,
+            converted_hp: 0.,
             phase: 1,
             max_toughness: mechanics.max_toughness.get(spec.id).copied(),
             occupied_hp: 0.,
@@ -365,7 +368,7 @@ impl<'a> CombatUnit<'a> {
         let base = self.hp_basis;
         let initial = self.health.initial_max_hp;
         let ratio = self.modifiers.delta(Property::MaxHpRatio)?;
-        let flat = self.modifiers.delta(Property::MaxHpFlat)?;
+        let flat = self.modifiers.delta(Property::MaxHpFlat)? + self.converted_hp;
         let reduction = self.modifiers.delta(Property::RecoverableHpReduction)?;
         // 自身百分比和可回复上限扣减始终以入场上限为基数。
         let maximum = if base == initial {
@@ -714,6 +717,7 @@ pub(super) struct State<'a, F> {
     pub(super) effect_steps: u32,
     pub(super) speed_targets: Vec<usize>,
     /// 场上动态继承主人生命上限的忆灵。
+    has_team_hp_conversion: bool,
     hp_inheritance: Vec<HpInheritance>,
     status_links: Vec<status_links::ActiveLink<'a>>,
     /// 从 ActionStart 到 ActionEnd 保留施放者、动作定义和执行方式。
@@ -1041,6 +1045,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             independents: Independents::default(),
             effect_depth: 0,
             speed_targets: Vec::new(),
+            has_team_hp_conversion: s.mechanics.modifier_definitions.values().any(|def| {
+                def.properties
+                    .iter()
+                    .any(|p| p.property == Property::TeamMaxHpConversion)
+            }),
             hp_inheritance: Vec::new(),
             status_links: Vec::new(),
             effect_steps: 0,

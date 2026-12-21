@@ -77,11 +77,13 @@ impl FieldIndex {
                 .ultimates
                 .extend(Ultimate::for_unit(owner, &unit.spec, &s.mechanics));
             unit.axis = Some(axes.len());
-            axes.push(Axis::new(
+            let mut axis = Axis::new(
                 unit.spec.id,
                 unit.spec.stats.speed,
                 AxisKind::Normal(UnitId(owner)),
-            ));
+            );
+            axis.dormant = s.mechanics.inactive_turns.contains(unit.spec.id);
+            axes.push(axis);
         }
         field.ultimates.sort_unstable();
         (field, axes)

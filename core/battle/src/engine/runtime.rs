@@ -83,6 +83,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn automatic_choice(&self, op: &Operation) -> bool {
         let actor = self.runtime_actor_index(op.actor);
         let action = &self.units[actor].spec.actions[op.action];
+        let unit = &self.units[actor];
+        if let Some(id) = self
+            .input
+            .mechanics
+            .auto_skip_with_modifier
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&action.id))
+        {
+            if unit.modifiers.instances.iter().any(|m| m.state.id == *id) {
+                return false;
+            }
+        }
         (self.weaving.is_empty() || self.weaving_auto(actor, action))
             && self
                 .ally_choice(actor, action)

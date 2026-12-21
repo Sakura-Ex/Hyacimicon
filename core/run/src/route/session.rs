@@ -127,6 +127,17 @@ impl BattleStart {
                 build.eidolons = panel.eidolons;
             }
             configure(id, &mut build);
+            if let Some(height) =
+                run.growth_bonus_micros(id, crate::environment::GrowthProperty::ExtraHeight)
+            {
+                if height % 1_000_000 != 0 {
+                    return Err(format!("fractional height for field {field}"));
+                }
+                build.extra_height = build
+                    .extra_height
+                    .checked_add(u32::try_from(height / 1_000_000).map_err(|_| "height overflow")?)
+                    .ok_or("height overflow")?;
+            }
             let pieces = run.battle_equipment(id);
             build.equipment_ids = pieces.iter().map(|item| item.definition_id).collect();
             equipment.push(pieces);

@@ -112,6 +112,8 @@ pub enum EventValue {
     HitIndex,
     /// 当前攻击实例累计命中的不同单位实例数。
     TargetCount,
+    /// 本次攻击及其附伤的累计结算量，含溢出，排除派生真实伤害。
+    AttackDamage,
     /// 本次攻击已实际扣除的敌方韧性，逐目标截去溢出。
     ToughnessLoss,
     /// 经过所有倍率的扣盾前伤害，含溢出。

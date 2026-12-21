@@ -25,14 +25,14 @@ let builds: Vec<_> = roster.iter().map(|entry| {
 scene.install_lineup(&builds, team)?;
 ```
 
-- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005、1107、1213、1214、1408、1215，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302、141402、121402、140802、604202、121502。110702 和 140802 按已有站位选择前台或后台。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
+- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1402、1005、1107、1213、1214、1408、1215、1403，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302、141402、121402、140802、604202、121502、140302。110702、140802 和 140302 按已有站位选择前台或后台。131402 和 150402 分别安装翡翠和不死途的后台技能组。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
 - 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
 - [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
 
 ## 开发记录
 
-当前已推进到 [012 寒鸦](#012-寒鸦)，下一位是 **013 缇宝**。下表的未确认项保留到第一版验收。
+当前已推进到 [013 缇宝](#013-缇宝)，下一位是 **014 风堇**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -50,6 +50,14 @@ scene.install_lineup(&builds, team)?;
 | 010 白厄 | 基础 1408、玩法 140802 前后台一至四星、变身、薪火、盗火行者、行迹和零至六魂 | [专项及混编](../../../core/battle/tests/currency_wars/phainon.rs)和[备战至重开](../../../core/run/tests/character_lineup.rs) | 自动选招、特殊关进度、转化监听及满星奖励见[清理记录](cleanup.md) |
 | 011 帕姆王 | 玩法专属量子后台 604202，一至三星、自动战技和终结技、开拓意志、两件专属植入物 | [战斗回归](../../../core/battle/tests/currency_wars/pom_pom.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 真伤分母与锁血量纲待实战核准 |
 | 012 寒鸦 | 常规同谐 1215，货币战争物理后台 121502，承负、秘技、行迹、星魂和一至三星技能 | [战斗回归](../../../core/battle/tests/currency_wars/hanya.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | 后台转火留印和自动选人待校准 |
+| 013 缇宝 | 常规同谐 1403、货币战争前后台 140302，结界、追击、火箭零件、身高、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/tribbie.rs)和[运营交接](../../../core/run/tests/character_lineup.rs) | S2 前台四魂、开局同刻施放与追击零件时点待核 |
+
+### 013 缇宝
+
+- [常规缇宝](../../../core/battle/src/characters/harmony/tribbie.rs)按本人回合开始扣减神启与结界。自动模式在神启有效时优先普攻，手动可以提前刷新。其他角色各有一次终结技触发追击的额度，缇宝开大重置额度，保留已排队的追击。出队时选取当前敌人，可跨波次。
+- 结界在终结技伤害前开启。一次攻击命中几名敌人就向其中当前生命最高的一名结算几次附伤，先选人再循环。按本次攻击总伤害计算一魂真伤，计入溢出与结界附伤，排除真伤和持续伤害。行迹二实时读取队伍生命上限，排除自身转化所得的部分。行迹三按其他队员命中人数回能。
+- [货币战争形态](../../../core/battle/src/currency_wars/characters/harmony/tribbie.rs)按已有阵位安装。后台无自然回合，入场请求免费战技，前台攻击后按攻击次数与命中人数回能。前后台各自使用星级表，零件在追击时每两枚换一发，余数清空，攻击收尾再得一枚。身高来源见[运营交接](../run/README.md#缇宝的额外身高)。
+- 依据为 4.7 S2 快照 dfdfe3337 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank 及三套 Tribbie Ability。常规机制交叉参考 [TapTap 追击与生命变化实测](https://www.taptap.cn/moment/643883053017464962)、[日文 Wiki 的结界与追击分析](https://wikiwiki.jp/star-rail/トリビー)和 [4399 一魂溢出说明](https://a.4399.cn/gl/48370604_217170.html)。合成回归通过 32 项角色战斗、1 项运营双站位测试。工作区开启诊断通过 1400 项，战斗默认特性通过 739 项，格式及严格 Clippy 通过。
 
 ### 012 寒鸦
 

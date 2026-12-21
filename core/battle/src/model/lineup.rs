@@ -58,6 +58,8 @@ pub struct CharacterBuild {
     pub eidolons: u8,
     /// 运营确定的本场实际穿戴装备编号，包含临时替换结果。
     pub equipment_ids: Vec<u32>,
+    /// 运营提供的个人 ExtraHeight，不含羁绊档位。
+    pub extra_height: u32,
     /// 独立于常规星魂的额外星魂开关。
     pub ex_rank: bool,
     pub levels: SkillLevels,
@@ -76,6 +78,7 @@ impl CharacterBuild {
             stars: 1,
             eidolons: 0,
             equipment_ids: Vec::new(),
+            extra_height: 0,
             ex_rank: false,
             levels: SkillLevels::default(),
             traces: Traces::default(),

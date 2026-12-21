@@ -417,6 +417,18 @@ pub struct Mechanics {
     )]
     pub enemy_target_modifiers:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// 不参加自然回合，仍可响应插入请求和施放终结技。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub inactive_turns: std::collections::BTreeSet<String>,
+    /// 自动选招时，持有指定状态的队员跳过对应招式。手动操作仍可刷新。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub auto_skip_with_modifier: BTreeMap<String, BTreeMap<String, String>>,
     /// 这些队员在外部决策模式下也自动行动和插入终结技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -695,6 +707,8 @@ impl Default for Mechanics {
             ally_target_weights: Default::default(),
             strong_enemy_targets: Default::default(),
             enemy_target_modifiers: Default::default(),
+            inactive_turns: Default::default(),
+            auto_skip_with_modifier: Default::default(),
             automatic_allies: Default::default(),
             triggers: vec![],
             toughness: Default::default(),

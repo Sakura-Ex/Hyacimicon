@@ -118,6 +118,19 @@ const HANYA: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const TRIBBIE: CharacterRegistration = CharacterRegistration {
+    id: 1403,
+    base_id: 1403,
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 120.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, team| {
+        crate::characters::harmony::tribbie::install(scene, index, input, &team.input)
+    },
+};
+
 const PHAINON: CharacterRegistration = CharacterRegistration {
     id: 1408,
     base_id: 1408,
@@ -237,6 +250,26 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             )
         },
         ..HANYA
+    },
+    TRIBBIE,
+    CharacterRegistration {
+        id: 140302,
+        form: CharacterForm::FrontOrBack,
+        install: |scene, index, input, _, team| {
+            if input.initial_energy.is_none() && scene.allies[index].initial_energy == 0. {
+                scene.allies[index].initial_energy = match scene.mechanics.ally_row(index) {
+                    BattleRow::Front => 60.,
+                    BattleRow::Back => 90.,
+                };
+            }
+            crate::currency_wars::characters::harmony::tribbie::install(
+                scene,
+                index,
+                input,
+                &team.input,
+            )
+        },
+        ..TRIBBIE
     },
     PHAINON,
     CharacterRegistration {

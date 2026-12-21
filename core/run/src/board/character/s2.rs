@@ -60,7 +60,7 @@ impl CharacterCatalog {
     /// 4.7 GridFightRoleBasicInfo 中可按角色和固有羁绊类别确定的编号。
     /// 简化目录可能复用本地羁绊。编号有歧义时保留本地计数，留空赛季编号。
     pub(crate) fn s2_trait_ids(&self) -> impl Iterator<Item = (TraitId, u32)> + '_ {
-        let roles = [121402, 140802].map(|role| {
+        let roles = [121402, 140302, 140802].map(|role| {
             let traits = self
                 .s2_character(role)
                 .map(|ch| self.get(ch).innate_traits.as_ref())
@@ -80,6 +80,8 @@ impl CharacterCatalog {
                     let candidate = match (role, def.kind) {
                         (121402, TraitKind::Faction) => 100102,
                         (121402, TraitKind::Style) => 200502,
+                        (140302, TraitKind::Faction) => 100902,
+                        (140302, TraitKind::Style) => 200102,
                         (140802, TraitKind::Faction) => 101202,
                         (140802, TraitKind::Unique) => 300202,
                         _ => continue,
