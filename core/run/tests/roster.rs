@@ -136,6 +136,10 @@ fn hard_cap_defers_companion_and_vacancy_restores_it_at_current_stars() {
         Err(PositionError::PopulationFull)
     );
     assert_eq!(run.twin_dragons(), Some((owner, back)));
+    run.swap_positions(Field(12), Bench(3)).unwrap();
+    assert_eq!(run.back().len(), 9);
+    assert_eq!(run.field().len(), 13);
+    assert!(run.twin_dragons().is_none());
 }
 
 #[test]
@@ -186,4 +190,60 @@ fn only_king_and_permansor_are_locked_to_the_back() {
         assert_eq!(game.run().field()[5], Some(id));
         assert_eq!(game.run().field()[0], Some(other));
     }
+}
+
+#[test]
+fn companion_extension_is_released_even_after_swapping_or_promoting_its_slot() {
+    use run_core::{PositionError, Unit};
+    let mut catalog =
+        CharacterCatalog::new([0, 0, 0, 0, 3].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog.bind_s2_roles(&[121302, 141402, 150402]).unwrap();
+    let moon = catalog.character_id(5, 0);
+    let other = catalog.character_id(5, 2);
+    let mut run = RunState::empty(
+        Layout {
+            field: 5,
+            bench: 2,
+            offers: 5,
+        },
+        catalog.into(),
+    );
+    assert!(run.set_shop_progress(8, 0));
+    let source = run.insert_unit(Unit {
+        character: moon,
+        stars: 1,
+    });
+    let ally = run.insert_unit(Unit {
+        character: other,
+        stars: 1,
+    });
+    run.set_position(Field(4), Some(ally)).unwrap();
+    run.set_position(Bench(0), Some(source)).unwrap();
+    let original = run.field().to_vec();
+    for swap in [false, true].into_iter().cycle().take(16) {
+        run.swap_positions(Bench(0), Field(0)).unwrap();
+        assert_eq!(run.back().len(), 2);
+        if swap {
+            run.swap_positions(Field(4), Field(5)).unwrap();
+        }
+        run.swap_positions(Field(0), Bench(0)).unwrap();
+        assert_eq!(run.back(), &[Some(ally)]);
+        assert_eq!(run.field(), original);
+        assert_eq!(run.population_limit(), 5);
+        assert_eq!(
+            run.swap_positions(Field(4), Field(5)),
+            Err(PositionError::LockedFieldSlot)
+        );
+    }
+    run.swap_positions(Bench(0), Field(0)).unwrap();
+    assert_eq!(run.population_limit(), 5);
+    assert!(run.set_team_capacity(1, 1));
+    assert_eq!(run.back().len(), 2);
+    assert!(run.set_team_capacity(1, 2));
+    run.swap_positions(Field(4), Field(5)).unwrap();
+    run.swap_positions(Field(0), Bench(0)).unwrap();
+    assert_eq!(run.back(), &[None, Some(ally)]);
+    run.swap_positions(Bench(0), Field(0)).unwrap();
+    run.sell_unit(source);
+    assert_eq!(run.back(), &[None, Some(ally)]);
 }

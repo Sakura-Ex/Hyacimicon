@@ -50,7 +50,10 @@ impl BenchOccupant {
 pub(crate) struct Board {
     twin_dragons: Option<(UnitId, UnitId)>,
     field: Box<[Option<UnitId>]>,
+    /// 常驻开放格数，不含腾荒借用的末格。
     available_slots: usize,
+    /// 自动扩格前的棋盘分配长度，原本预留的锁定格要保留。
+    before_twin_extension: Option<usize>,
     initial_back: u8,
     extra_population: u8,
     bench: Box<[Option<BenchOccupant>]>,
@@ -58,6 +61,14 @@ pub(crate) struct Board {
 }
 
 impl Board {
+    fn open_slots(&self) -> usize {
+        if self.before_twin_extension.is_some() {
+            self.available_slots.max(FRONT_SLOTS) + 1
+        } else {
+            self.available_slots
+        }
+    }
+
     pub(crate) fn fielded_units(&self) -> impl Iterator<Item = UnitId> + '_ {
         self.field.iter().flatten().copied()
     }
@@ -67,6 +78,7 @@ impl Board {
             twin_dragons: None,
             overflow: Vec::new(),
             available_slots: field.min(10),
+            before_twin_extension: None,
             initial_back: field.saturating_sub(FRONT_SLOTS).min(6) as u8,
             extra_population: 0,
             field: vec![None; field].into(),
@@ -145,7 +157,7 @@ impl RunState {
     }
 
     pub fn back(&self) -> &[Option<UnitId>] {
-        &self.field()[self.front().len()..self.board.available_slots]
+        &self.field()[self.front().len()..self.board.open_slots()]
     }
 
     pub(crate) fn fits_shop_level(&self, level: u8) -> bool {
@@ -168,23 +180,28 @@ impl RunState {
             return false;
         }
         let slots = self.front().len() + back_slots;
-        if self.field().iter().skip(slots).any(Option::is_some)
-            || self.population() > usize::from(self.shop_level()) + usize::from(extra_population)
-        {
+        if self.population() > usize::from(self.shop_level()) + usize::from(extra_population) {
             return false;
         }
+        if slots != self.board.available_slots {
+            if self.field().iter().skip(slots).any(Option::is_some) {
+                return false;
+            }
+            // 常驻扩容覆盖了临时格，之后腾荒离场不再回收该格。
+            self.ensure_field_storage(slots);
+            self.board.available_slots = slots;
+            self.board.before_twin_extension = None;
+        }
         self.board.extra_population = extra_population;
-        self.open_field_slots(slots);
         true
     }
 
-    fn open_field_slots(&mut self, slots: usize) {
+    fn ensure_field_storage(&mut self, slots: usize) {
         if slots > self.field().len() {
             let mut field = std::mem::take(&mut self.board.field).into_vec();
             field.resize(slots, None);
             self.board.field = field.into_boxed_slice();
         }
-        self.board.available_slots = slots;
     }
 
     pub fn bench(&self) -> &[Option<BenchOccupant>] {
@@ -231,7 +248,7 @@ impl RunState {
 
     fn check_slot(&self, pos: Position) -> Result<(), PositionError> {
         match pos {
-            Position::Field(i) if i >= self.board.available_slots => {
+            Position::Field(i) if i >= self.board.open_slots() => {
                 Err(PositionError::LockedFieldSlot)
             }
             Position::Bench(i) if i >= self.bench().len() => Err(PositionError::InvalidSlot),
@@ -253,7 +270,7 @@ impl RunState {
     }
 
     fn check_field_entry(&self, field_slot: usize, incoming: UnitId) -> Result<(), PositionError> {
-        debug_assert!(field_slot < self.board.available_slots);
+        debug_assert!(field_slot < self.board.open_slots());
         self.check_row(field_slot, incoming)?;
         if self
             .hero_wait()

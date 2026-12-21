@@ -68,8 +68,22 @@ impl RunState {
                 self.items.return_slots_to_bag(back, slots);
                 return;
             }
-            let pos = self.board.position_of(back).expect("summoned back row");
-            self.board.put(pos, None);
+            let Some(Position::Field(pos)) = self.board.position_of(back) else {
+                unreachable!("summoned back row")
+            };
+            self.board.field[pos] = None;
+            if let Some(original_len) = self.board.before_twin_extension.take() {
+                // 腾荒可能与其他后台成员换过位置。仅将临时格的成员放回腾荒空出的格子。
+                let last = self.board.available_slots.max(FRONT_SLOTS);
+                if pos != last {
+                    self.board.field.swap(pos, last);
+                }
+                if original_len < self.board.field.len() {
+                    let mut field = std::mem::take(&mut self.board.field).into_vec();
+                    field.truncate(original_len);
+                    self.board.field = field.into_boxed_slice();
+                }
+            }
             self.board.twin_dragons = None;
             self.items.return_to_bag(back);
             self.update_field_traits(Some(back), None);
@@ -90,7 +104,8 @@ impl RunState {
                 .position(Option::is_none)
                 .unwrap_or_else(|| {
                     let slot = self.back().len();
-                    self.open_field_slots(FRONT_SLOTS + slot + 1);
+                    self.board.before_twin_extension = Some(self.field().len());
+                    self.ensure_field_storage(self.board.open_slots());
                     slot
                 });
             let back = self.allocate_unit(Unit {
