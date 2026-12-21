@@ -246,11 +246,6 @@ impl Scenario {
                             }
                             actions.clear();
                             scene.mechanics.roster_only.insert(i);
-                            team.input.scores.remove(&build.owner);
-                            if let Some(moment) = &mut team.input.moment {
-                                moment.elation.remove(&build.owner);
-                                moment.performers.retain(|p| p.owner != build.owner);
-                            }
                             continue;
                         }
                         (CharacterForm::Back, BattleRow::Front) => {
@@ -266,6 +261,16 @@ impl Scenario {
                     team.equipment_counts
                         .insert(build.owner.clone(), build.equipment_ids.len());
                     registered.push((i, build, reg));
+                }
+            }
+            for (i, unit) in scene.roster() {
+                if scene.is_participant(i) {
+                    continue;
+                }
+                team.input.scores.remove(&unit.id);
+                if let Some(moment) = &mut team.input.moment {
+                    moment.elation.remove(&unit.id);
+                    moment.performers.retain(|p| p.owner != unit.id);
                 }
             }
             for (index, original) in retained.into_iter().enumerate() {

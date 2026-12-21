@@ -54,6 +54,37 @@ fn marked_teammate_is_excluded_from_moment_and_team_affixes() {
 }
 
 #[test]
+fn later_aha_installation_skips_known_inactive_members_but_rejects_unknown_ones() {
+    let mut s = quantum_scene(vec![(unit("aha", 1.), Front), (unit("red", 100.), Back)], 1);
+    s.install_lineup(&[CharacterBuild::new("red", 140202)], TeamBuild::default())
+        .unwrap();
+    let lineup = [CharacterBuild::new("aha", 151112)];
+    let team = |id: &str| {
+        let mut m = moment();
+        m.elation.insert(id.into(), 0.1);
+        m.performers.push(AhaPerformer {
+            owner: id.into(),
+            number: 99,
+            action: "inactive".into(),
+            promoted_action: None,
+        });
+        TeamBuild {
+            moment: Some(m),
+            ..Default::default()
+        }
+    };
+    let before = format!("{s:?}");
+    let error = s.install_lineup(&lineup, team("unknown")).unwrap_err();
+    assert_eq!(error, r#"expected unique Aha participant "unknown""#);
+    assert_eq!(format!("{s:?}"), before);
+    s.install_lineup(&lineup, team("red")).unwrap();
+    let m = s.mechanics.aha_moment.as_ref().unwrap();
+    assert!(!m.elation.contains_key("red"));
+    assert!(m.performers.iter().all(|p| p.owner != "red"));
+    simulate(&s, 42).unwrap();
+}
+
+#[test]
 fn base_aha_resolves_without_currency_wars_and_ignores_borrowed_bonuses() {
     let mut s = scene();
     s.mechanics.currency_wars.clear();
