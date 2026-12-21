@@ -279,9 +279,9 @@ impl MatchSession {
     /// 暂离仅允许场内换位，沿用开战时的阵容与羁绊选择。
     pub fn reposition(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
         match (self.route.stage(), a, b) {
-            (RouteStage::NodeEntered, _, _)
-            | (RouteStage::BattlePaused, Position::Field(_), Position::Field(_)) => {
-                self.run.swap_positions(a, b)
+            (RouteStage::NodeEntered, _, _) => self.run.swap_positions(a, b),
+            (RouteStage::BattlePaused, Position::Field(i), Position::Field(j)) => {
+                self.run.reposition_field(i, j)
             }
             _ => Err(PositionError::MovementLocked),
         }
@@ -321,8 +321,11 @@ impl MatchSession {
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_attempt(id)?;
-        self.route
-            .finish_attempt(&mut self.run, result, progress, drops, below)
+        let settled = self
+            .route
+            .finish_attempt(&mut self.run, result, progress, drops, below)?;
+        self.run.refresh_companion();
+        Ok(settled)
     }
 }
 

@@ -307,7 +307,7 @@ impl RunState {
         self.shop.experience
     }
     pub fn set_shop_progress(&mut self, level: u8, experience: u32) -> bool {
-        if !(1..=11).contains(&level) || (level < self.shop.level && !self.fits_shop_level(level)) {
+        if !(1..=11).contains(&level) || !self.resize_team(level, self.extra_population) {
             return false;
         }
         self.shop.level = level;

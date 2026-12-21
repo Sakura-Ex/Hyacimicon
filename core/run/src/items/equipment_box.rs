@@ -48,8 +48,7 @@ impl crate::EquipmentCatalog {
 impl RunState {
     pub(crate) fn grant_reward_box(&mut self, kind: EquipmentBoxKind) {
         let pos = self.board.reward_position();
-        self.board
-            .put(pos, Some(BenchOccupant::Box(EquipmentBox::new(kind))));
+        self.board.set_box(pos, Some(EquipmentBox::new(kind)));
     }
 
     fn equipment_box_at(&self, pos: Position) -> Option<EquipmentBox> {
@@ -81,7 +80,7 @@ impl RunState {
             .definitions(equipment_box.kind.equipment_kind());
         let offers = draw_offers(pool, below)?;
         equipment_box.offers = Some(offers);
-        self.board.put(pos, Some(BenchOccupant::Box(equipment_box)));
+        self.board.set_box(pos, Some(equipment_box));
         Some(offers)
     }
 
@@ -97,7 +96,7 @@ impl RunState {
     pub fn open_equipment_box(&mut self, pos: Position, choice: usize) -> Option<u32> {
         let definition = self.box_choice(pos, choice, false)?;
         let id = self.add_equipment(definition);
-        self.board.put(pos, None);
+        self.board.set_box(pos, None);
         Some(id)
     }
 
@@ -109,7 +108,7 @@ impl RunState {
     ) -> Option<crate::AhaEquipmentId> {
         let definition = self.box_choice(pos, choice, true)?;
         let id = self.add_aha_equipment(definition)?;
-        self.board.put(pos, None);
+        self.board.set_box(pos, None);
         Some(id)
     }
 }

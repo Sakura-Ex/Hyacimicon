@@ -1,8 +1,6 @@
 mod miracle;
 use super::PurchaseError;
-use crate::{
-    BenchOccupant, Consumable, EquipmentBox, EquipmentBoxKind, EquipmentKind, Position, RunState,
-};
+use crate::{Consumable, EquipmentBox, EquipmentBoxKind, EquipmentKind, Position, RunState};
 pub use miracle::Miracle;
 
 pub(super) const AHA_SLOT: usize = 4;
@@ -198,11 +196,9 @@ impl RunState {
                     .iter()
                     .position(Option::is_none)
                     .ok_or(PurchaseError::BenchFull)?;
-                self.board.put(
+                self.board.set_box(
                     Position::Bench(slot),
-                    Some(BenchOccupant::Box(EquipmentBox::new(
-                        EquipmentBoxKind::AhaBasic,
-                    ))),
+                    Some(EquipmentBox::new(EquipmentBoxKind::AhaBasic)),
                 );
             }
             AhaProduct::RemovalWrench => self.grant_consumable(Consumable::AhaRemovalWrench),

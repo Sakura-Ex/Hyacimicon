@@ -845,10 +845,12 @@ mod settlement_tests {
         );
         run.add_shop_xp(4);
         run.swap_positions(Bench(0), Field(4)).unwrap();
-        assert!(run.set_team_capacity(1, 9));
-        assert_eq!((run.population_limit(), run.back().len()), (5, 9));
-        run.swap_positions(Field(4), Field(12)).unwrap();
-        assert!(!run.set_team_capacity(0, 6));
+        assert!(run.set_extra_population(1));
+        assert_eq!((run.population_limit(), run.back().len()), (5, 7));
+        run.swap_positions(Field(4), Field(10)).unwrap();
+        assert!(run.set_extra_population(0));
+        assert_eq!(run.back().len(), 6);
+        assert_eq!(run.field().iter().flatten().count(), 4);
         route.start_battle(&run).unwrap();
     }
 

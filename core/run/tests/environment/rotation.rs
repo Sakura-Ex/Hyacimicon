@@ -49,11 +49,11 @@ fn validates_the_whole_selected_replay_before_dealing_and_preserves_the_choice()
 fn every_level_and_target_matches_the_exact_cumulative_boundaries() {
     let mut control = start(120, &Default::default());
     let base = control.preparation().unwrap();
-    assert!(base.set_team_capacity(2, 9));
+    assert!(base.set_extra_population(2));
     for cost in 1..=5 {
         let mut game = start(114, &rotation([cost; 20]));
         let run = game.preparation().unwrap();
-        assert!(run.set_team_capacity(2, 9));
+        assert!(run.set_extra_population(2));
         let target = usize::from(cost - 1);
         for level in 1..=11 {
             assert!(base.set_shop_progress(level, 0));

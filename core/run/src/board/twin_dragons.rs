@@ -1,21 +1,15 @@
-use super::{
-    BenchOccupant, FRONT_SLOTS, MAX_FIELD_UNITS, Position, PositionError, RunState, Unit, UnitId,
-};
+use super::{PositionError, RunState, Unit, UnitId};
 
 const IMBIBITOR: u32 = 121302;
 const PERMANSOR: u32 = 141402;
 
 impl RunState {
     pub fn twin_dragons(&self) -> Option<(UnitId, UnitId)> {
-        self.board.twin_dragons
+        self.twin_dragons
     }
 
     pub(crate) fn is_summoned(&self, id: UnitId) -> bool {
         self.twin_dragons().is_some_and(|(_, back)| id == back)
-    }
-
-    pub(super) fn population(&self) -> usize {
-        self.board.fielded_units().count() - usize::from(self.twin_dragons().is_some())
     }
 
     pub(crate) fn is_imbibitor(&self, id: UnitId) -> bool {
@@ -62,65 +56,57 @@ impl RunState {
                 return;
             }
             if let Some(replacement) = next {
-                self.board.twin_dragons = Some((replacement, back));
+                self.twin_dragons = Some((replacement, back));
                 self.unit_mut(back).stars = self.unit(replacement).stars;
                 let slots = self.equipment_slot_count(back);
                 self.items.return_slots_to_bag(back, slots);
                 return;
             }
-            let Some(Position::Field(pos)) = self.board.position_of(back) else {
-                unreachable!("summoned back row")
-            };
-            self.board.field[pos] = None;
-            if let Some(original_len) = self.board.before_twin_extension.take() {
-                // 腾荒可能与其他后台成员换过位置。仅将临时格的成员放回腾荒空出的格子。
-                let last = self.board.available_slots.max(FRONT_SLOTS);
-                if pos != last {
-                    self.board.field.swap(pos, last);
-                }
-                if original_len < self.board.field.len() {
-                    let mut field = std::mem::take(&mut self.board.field).into_vec();
-                    field.truncate(original_len);
-                    self.board.field = field.into_boxed_slice();
-                }
-            }
-            self.board.twin_dragons = None;
+            let pos = self
+                .board
+                .position_of(back)
+                .expect("summoned companion on board");
+            self.board
+                .place(pos, None)
+                .expect("occupied companion slot");
+            self.twin_dragons = None;
+            // 离场释放的后台位足以容纳缩容时需要移动的成员。
+            assert!(self.resize_team(self.shop_level(), self.extra_population));
             self.items.return_to_bag(back);
             self.update_field_traits(Some(back), None);
             self.remove_reserved_unit(back);
             return;
         }
-        // 满员时饮月可以单独上场，空出位置后按当前星级补召。
-        let source = match incoming {
-            Some(_) => next,
-            None => self.fielded_imbibitor(),
-        };
-        if let Some(source) = source
-            && self.board.fielded_units().count() < MAX_FIELD_UNITS
-        {
-            let slot = self
-                .back()
-                .iter()
-                .position(Option::is_none)
-                .unwrap_or_else(|| {
-                    let slot = self.back().len();
-                    self.board.before_twin_extension = Some(self.field().len());
-                    self.ensure_field_storage(self.board.open_slots());
-                    slot
-                });
-            let back = self.allocate_unit(Unit {
-                character: self
-                    .catalog
-                    .s2_character(PERMANSOR)
-                    .expect("checked twin role"),
-                stars: self.unit(source).stars,
-            });
-            self.board.twin_dragons = Some((source, back));
-            self.board.put(
-                Position::Field(FRONT_SLOTS + slot),
-                Some(BenchOccupant::Unit(back)),
-            );
-            self.update_field_traits(None, Some(back));
+        if let Some(source) = next.or_else(|| self.fielded_imbibitor()) {
+            self.try_summon_companion(source);
         }
+    }
+
+    pub(crate) fn refresh_companion(&mut self) {
+        if self.twin_dragons.is_none()
+            && self.back().iter().any(Option::is_none)
+            && self.fielded_imbibitor().is_some()
+        {
+            self.field_traits_changed(None, None);
+        }
+    }
+    fn try_summon_companion(&mut self, source: UnitId) {
+        let bonus = Self::slot_bonus(self.shop_level(), self.extra_population, true);
+        let Some(slot) = self.board.open_back_slot(bonus) else {
+            return;
+        };
+        let back = self.allocate_unit(Unit {
+            character: self
+                .catalog
+                .s2_character(PERMANSOR)
+                .expect("checked twin role"),
+            stars: self.unit(source).stars,
+        });
+        self.twin_dragons = Some((source, back));
+
+        self.board
+            .place(slot, Some(back))
+            .expect("vacant companion slot");
+        self.update_field_traits(None, Some(back));
     }
 }

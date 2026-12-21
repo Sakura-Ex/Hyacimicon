@@ -81,6 +81,8 @@ pub struct RunState {
     units: board::Units,
     shop: shop::Shop,
     board: board::Board,
+    extra_population: u8,
+    twin_dragons: Option<(UnitId, UnitId)>,
     items: items::Items,
     crystals: items::Crystals,
 }
@@ -105,6 +107,8 @@ impl RunState {
             units: board::Units::default(),
             shop: shop::Shop::empty(layout.offers),
             board: board::Board::empty(layout.field, layout.bench),
+            extra_population: 0,
+            twin_dragons: None,
             items: items::Items::default(),
             crystals: items::Crystals::default(),
         }

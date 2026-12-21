@@ -76,7 +76,7 @@ fn hard_cap_defers_companion_and_vacancy_restores_it_at_current_stars() {
         catalog.into(),
     );
     assert!(run.set_shop_progress(11, 0));
-    assert!(run.set_team_capacity(2, 9));
+    assert!(run.set_extra_population(2));
     for i in 0..12 {
         let id = run.insert_unit(Unit {
             character: run.catalog().character_id(1, i),
@@ -102,6 +102,30 @@ fn hard_cap_defers_companion_and_vacancy_restores_it_at_current_stars() {
     assert!(prepared.enable_imbibitor(moon, options));
     assert!(prepared.choose_imbibitor_trait(options[0]));
     prepared.swap_positions(Field(0), Field(12)).unwrap();
+    let mut pending = prepared.clone();
+    pending.swap_positions(Field(1), Bench(2)).unwrap();
+    let mut paused = MatchSession::new(pending, Default::default()).unwrap();
+    paused.start_battle(|| 42).unwrap();
+    paused.leave_battle().unwrap();
+    paused.reposition(Field(4), Field(1)).unwrap();
+    let again = paused.reenter_battle(|| 43).unwrap();
+    assert!(
+        paused
+            .battle_roster(again.id)
+            .unwrap()
+            .twin_dragons
+            .is_none()
+    );
+    paused
+        .finish_battle(
+            again.id,
+            run_core::NodeResult::Win,
+            100.0,
+            &mut vec![],
+            |_| 0,
+        )
+        .unwrap();
+    assert!(paused.run().twin_dragons().is_some());
     let mut full = MatchSession::new(prepared, Default::default()).unwrap();
     let start = full.start_battle(|| 42).unwrap();
     let roster = full.battle_roster(start.id).unwrap();
@@ -127,13 +151,16 @@ fn hard_cap_defers_companion_and_vacancy_restores_it_at_current_stars() {
     removed.swap_positions(Field(12), Bench(2)).unwrap();
     assert!(removed.twin_dragons().is_none());
     run.swap_positions(Field(0), Bench(2)).unwrap();
+    assert!(run.twin_dragons().is_none());
+    assert_eq!(run.back().len(), 9);
+    run.swap_positions(Field(4), Field(0)).unwrap();
     let (owner, back) = run.twin_dragons().unwrap();
     assert_eq!(owner, stronger);
     assert_eq!(run.unit(back).stars, 2);
     assert_eq!(run.field().iter().flatten().count(), 13);
     assert_eq!(
-        run.swap_positions(Field(0), Bench(2)),
-        Err(PositionError::PopulationFull)
+        run.swap_positions(Field(4), Bench(2)),
+        Err(PositionError::MovementLocked)
     );
     assert_eq!(run.twin_dragons(), Some((owner, back)));
     run.swap_positions(Field(12), Bench(3)).unwrap();
@@ -193,7 +220,7 @@ fn only_king_and_permansor_are_locked_to_the_back() {
 }
 
 #[test]
-fn companion_extension_is_released_even_after_swapping_or_promoting_its_slot() {
+fn companion_bonus_tracks_the_pair_across_swaps_and_other_bonuses() {
     use run_core::{PositionError, Unit};
     let mut catalog =
         CharacterCatalog::new([0, 0, 0, 0, 3].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
@@ -236,14 +263,85 @@ fn companion_extension_is_released_even_after_swapping_or_promoting_its_slot() {
         );
     }
     run.swap_positions(Bench(0), Field(0)).unwrap();
-    assert_eq!(run.population_limit(), 5);
-    assert!(run.set_team_capacity(1, 1));
-    assert_eq!(run.back().len(), 2);
-    assert!(run.set_team_capacity(1, 2));
+    assert_eq!(run.population_limit(), 6);
+    assert!(run.set_extra_population(1));
+    assert_eq!(run.back().len(), 3);
     run.swap_positions(Field(4), Field(5)).unwrap();
     run.swap_positions(Field(0), Bench(0)).unwrap();
     assert_eq!(run.back(), &[None, Some(ally)]);
     run.swap_positions(Bench(0), Field(0)).unwrap();
     run.sell_unit(source);
     assert_eq!(run.back(), &[None, Some(ally)]);
+}
+
+#[test]
+fn level_eleven_and_companion_each_open_one_slot_even_with_empty_back_row() {
+    use run_core::Unit;
+    let mut catalog =
+        CharacterCatalog::new([0, 0, 0, 0, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog.bind_s2_roles(&[121302, 141402]).unwrap();
+    let moon = catalog.character_id(5, 0);
+    let mut run = RunState::empty(
+        Layout {
+            field: 10,
+            bench: 2,
+            offers: 5,
+        },
+        catalog.into(),
+    );
+    let source = run.insert_unit(Unit {
+        character: moon,
+        stars: 1,
+    });
+    assert!(run.set_shop_progress(8, 0));
+    assert_eq!((run.back().len(), run.population_limit()), (6, 8));
+    run.set_position(Field(0), Some(source)).unwrap();
+    let pair = run.twin_dragons().unwrap();
+    assert_eq!(run.back()[0], Some(pair.1));
+    assert_eq!((run.back().len(), run.population_limit()), (7, 9));
+    assert!(run.set_shop_progress(10, 0));
+    assert_eq!((run.back().len(), run.population_limit()), (7, 11));
+    for _ in 0..2 {
+        assert!(run.set_shop_progress(11, 0));
+        assert_eq!((run.back().len(), run.population_limit()), (8, 12));
+    }
+    run.swap_positions(Field(4), Field(11)).unwrap();
+    assert!(run.set_shop_progress(10, 0));
+    assert_eq!(run.back().len(), 7);
+    assert_eq!(run.back()[0], Some(pair.1));
+    assert_eq!(run.twin_dragons(), Some(pair));
+    run.swap_positions(Field(0), Bench(0)).unwrap();
+    assert_eq!((run.back().len(), run.population_limit()), (6, 10));
+    assert!(run.set_shop_progress(11, 0));
+    assert_eq!((run.back().len(), run.population_limit()), (7, 11));
+}
+
+#[test]
+fn shrinking_a_full_back_row_preserves_shop_and_units_until_space_opens() {
+    let catalog =
+        CharacterCatalog::new([7, 0, 0, 0, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let mut run = RunState::empty(
+        Layout {
+            field: 10,
+            bench: 2,
+            offers: 5,
+        },
+        catalog.into(),
+    );
+    assert!(run.set_shop_progress(11, 17));
+    for i in 0..7 {
+        let id = run.insert_unit(run_core::Unit {
+            character: run.catalog().character_id(1, i),
+            stars: 1,
+        });
+        run.set_position(Field(4 + i), Some(id)).unwrap();
+    }
+    let before = run.field().to_vec();
+    assert!(!run.set_shop_progress(10, 0));
+    assert_eq!((run.shop_level(), run.shop_experience()), (11, 17));
+    assert_eq!(run.field(), before);
+    run.set_position(Field(5), None).unwrap();
+    assert!(run.set_shop_progress(10, 0));
+    assert_eq!(run.field()[5], before[10]);
+    assert_eq!(run.back().len(), 6);
 }
