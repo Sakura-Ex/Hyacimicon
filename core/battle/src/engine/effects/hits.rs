@@ -78,7 +78,10 @@ impl<F: DamageFormula> State<'_, F> {
             .as_ref()
             .ok_or("missing elation base")?;
         let base = finite(
-            moment.base_damage * ratio * (1. + self.total(actor, Attribute::Elation)?),
+            moment.base_damage
+                * ratio
+                * self.elation_multiplier(actor)
+                * (1. + self.total(actor, Attribute::Elation)?),
             "elation damage",
         )?;
         self.with_damage_element(

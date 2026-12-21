@@ -82,6 +82,7 @@ pub(super) struct AttackFrame<'a> {
     pub(super) segment_targets: Option<Vec<usize>>,
     /// 旧式手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
     pub(super) front_character_notified: bool,
+    pub(super) insert_hit: bool,
     pub(super) front_target_notified: bool,
     /// 逐人展开选人组时保留最低生命比例候选。独立攻击使用自己的名单。
     pub(super) guard_candidate: Option<usize>,
@@ -109,6 +110,7 @@ impl AttackFrame<'_> {
         debug_assert!(self.depth == 0 && !self.in_segment && self.finished_len.is_none());
         self.owner = None;
         self.snapshot = None;
+        self.insert_hit = false;
         self.opening_toughness_loss = 0.;
         self.guard_candidate = None;
         self.guard_offered = false;
@@ -193,7 +195,7 @@ pub(super) struct CombatUnit<'a> {
     /// 单位持久变量表或按单位关联的初始变量。
     pub(super) dynamic_values: std::collections::BTreeMap<String, f64>,
     /// 当前施放期间借用的专属面板。
-    pub(super) borrowed: Option<&'a AhaBonuses>,
+    pub(super) borrowed: Option<Box<AhaBonuses>>,
     /// 当前活动属性状态。
     pub(super) modifiers: ModifierBook<'a>,
     /// 本场剩余即时复活次数。

@@ -160,6 +160,12 @@ pub enum Effect {
     GainPunchlines {
         amount: f64,
     },
+    GainBanger {
+        amount: f64,
+    },
+    BoostMomentSpeed {
+        amount: f64,
+    },
     AdvanceMoment {
         fraction: f64,
     },
@@ -740,6 +746,7 @@ pub enum Condition {
     HasSelectableEnemy,
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
     ElationPromoted,
+    HasBanger,
     /// 当前护盾事件的来源内编号。
     ShieldKey {
         key: u32,

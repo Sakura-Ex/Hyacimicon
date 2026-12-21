@@ -1,6 +1,7 @@
 mod aglaea;
 mod aha;
 mod ashveil;
+mod aventurine_sp;
 mod blade;
 mod blade_sp;
 mod clara;

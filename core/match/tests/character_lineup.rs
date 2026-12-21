@@ -124,6 +124,116 @@ fn team() -> TeamBuild {
         ..Default::default()
     }
 }
+// 151302 的费用与 151112 相同；任选一个低费同伴时，备战席始终不参与。
+fn wave_session(low_cost: bool) -> MatchSession {
+    let mut catalog =
+        CharacterCatalog::new([2, 0, 0, 2, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 151112, 151302, 131402])
+        .unwrap();
+    let lineup = [
+        (4, 1, Field(0)),
+        (4, 0, Field(1)),
+        if low_cost {
+            (1, 0, Field(5))
+        } else {
+            (5, 0, Field(5))
+        },
+        (1, 1, Bench(0)),
+    ]
+    .map(|(cost, i, p)| (catalog.character_id(cost, i), p));
+    let (mut run, mut route) = RunState::start_standard(
+        Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        catalog.into(),
+        100,
+        lineup,
+        |_| 0,
+    );
+    for _ in 0..2 {
+        let coins = run.coins();
+        route
+            .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
+            .unwrap();
+    }
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    MatchSession::new(run, route).unwrap()
+}
+
+#[test]
+fn waveflair_stars_are_temporary_even_on_retry_and_position_changes() {
+    let mut game = wave_session(true);
+    let mut start = game.start_battle(|| 42).unwrap();
+    for step in 0..3 {
+        if step == 1 {
+            start = game.restart_battle().unwrap();
+        }
+        if step == 2 {
+            game.leave_battle().unwrap();
+            game.reposition(Field(0), Field(4)).unwrap();
+            start = game.reenter_battle(|| 43).unwrap();
+        }
+        let mut s = scene();
+        s.allies[2].stats.max_hp = 1000.;
+        s.allies[2].initial_hp = 500.;
+        s.allies[2].stats.speed = 100.;
+        let (preview, builds) = start.prepare_lineup(&game, &s).unwrap();
+        assert_eq!(builds[2].id, 100402);
+        assert_eq!(builds[2].stars, if step == 2 { 1 } else { 2 });
+        if step != 2 {
+            assert!(start.prepare_lineup(&game, &preview).is_err());
+            let u = &preview.allies[2];
+            assert!((u.stats.speed - 110.).abs() < 1e-9);
+            assert_eq!((u.stats.max_hp, u.initial_hp), (1300., 650.));
+            let panel = &preview.mechanics.currency_wars[2];
+            assert_eq!((panel.front.base, panel.back.base), (160., 160.));
+        }
+        assert_eq!(s.allies[2].stats.speed, 100.);
+        let before = serde_json::to_value(&s).unwrap();
+        let mut seen = Vec::new();
+        // 故意让配置校验失败，在未注册低费角色的情况下独立检查组装输入与回滚。
+        let result = start.install_lineup_with(&game, &mut s, team(), |_, b| {
+            seen.push((b.id, b.stars));
+            b.levels.skill = 0;
+        });
+        assert!(result.is_err());
+        seen.sort_unstable();
+        assert_eq!(
+            seen,
+            [
+                (100402, if step == 2 { 1 } else { 2 }),
+                (151112, 1),
+                (151302, 1)
+            ]
+        );
+        assert_eq!(before, serde_json::to_value(&s).unwrap());
+        assert!(
+            game.battle_roster(start.id)
+                .unwrap()
+                .members
+                .iter()
+                .all(|m| m.stars == 1)
+        );
+    }
+}
+
+#[test]
+fn waveflair_skips_equal_or_higher_costs_and_benched_units() {
+    let mut game = wave_session(false);
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    let mut seen = Vec::new();
+    start
+        .install_lineup_with(&game, &mut s, team(), |_, b| seen.push((b.id, b.stars)))
+        .unwrap();
+    assert_eq!(seen, [(151302, 1), (151112, 1), (131402, 1)]);
+    assert_eq!(s.mechanics.aha_moment.as_ref().unwrap().performers.len(), 1);
+    simulate(&s, start.seed).unwrap();
+}
+
 #[test]
 fn field_order_s2_binding_and_bench_are_respected() {
     let mut game = ready();

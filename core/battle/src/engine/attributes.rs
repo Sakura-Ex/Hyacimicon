@@ -46,10 +46,14 @@ impl<F: DamageFormula> State<'_, F> {
         for i in (0..self.speed_targets.len()).rev() {
             let actor = self.speed_targets[i];
             let book = &self.units[actor].modifiers;
-            if !book.needs_speed_update() {
+            let promoted_speed = self.tracks_promoted_speed()
+                && self.units[actor].ally
+                && self.units[actor].on_row(BattleRow::Front);
+            if !promoted_speed && !book.needs_speed_update() {
                 continue;
             }
-            if book.speed_dirty
+            if !promoted_speed
+                && book.speed_dirty
                 && book.inherited(Attribute::Speed).is_none()
                 && !book.instances.iter().any(|m| m.definition.tracks_speed())
             {
@@ -256,8 +260,8 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::DamageBonus => stats.damage_bonus,
             Attribute::HealingBonus => stats.healing_bonus,
             Attribute::EnergyRegenRate => 1.0,
-            Attribute::BreakEffect => unit.borrowed.map_or(0., |b| b.break_effect),
-            Attribute::BreakEfficiency => unit.borrowed.map_or(0., |b| b.break_efficiency),
+            Attribute::BreakEffect => unit.borrowed.as_ref().map_or(0., |b| b.break_effect),
+            Attribute::BreakEfficiency => unit.borrowed.as_ref().map_or(0., |b| b.break_efficiency),
             Attribute::EffectHit
             | Attribute::EffectRes
             | Attribute::ControlRes

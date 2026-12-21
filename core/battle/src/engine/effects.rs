@@ -472,6 +472,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
+            Effect::GainBanger { amount } => self.gain_banger(actor, amount)?,
+            Effect::BoostMomentSpeed { amount } => self.boost_moment_speed(amount)?,
             Effect::AdvanceMoment { fraction } => {
                 if !(0.0..=1.).contains(&fraction) {
                     return Err("invalid moment advance".into());

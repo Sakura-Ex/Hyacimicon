@@ -136,6 +136,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .iter()
                 .any(|&i| self.is_primary_enemy(actor, i)),
             Condition::ElationPromoted => self.elation_promoted(actor),
+            Condition::HasBanger => self.banger(actor) > 0.,
             Condition::AbilityTargetHasWeakness { element } => {
                 self.target_has_weakness(self.bound_target, *element, "ability")?
             }

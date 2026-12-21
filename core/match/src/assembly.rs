@@ -4,9 +4,15 @@ use battle_core::model::{
 };
 use run_core::{
     FRONT_SLOTS,
-    session::{BattleStart, MatchSession},
+    session::{BattleMember, BattleStart, MatchSession},
 };
 pub trait BattleStartExt {
+    /// 从运营星级的有效面板预览当场星级和试用配置。正式安装仍传原模板。
+    fn prepare_lineup(
+        &self,
+        game: &MatchSession,
+        scene: &Scenario,
+    ) -> Result<(Scenario, Vec<CharacterBuild>), String>;
     /// allies 按 field 跳过空格后的顺序提供。沿用已有面板和战斗端试用技能等级。
     fn install_lineup(&self, game: &MatchSession, scene: &mut Scenario) -> Result<(), String>;
     /// 传入签发本次尝试的会话，按运营实例补充已确认的培养配置。
@@ -37,6 +43,15 @@ pub trait BattleStartExt {
     ) -> Result<(), String>;
 }
 impl BattleStartExt for BattleStart {
+    fn prepare_lineup(
+        &self,
+        game: &MatchSession,
+        scene: &Scenario,
+    ) -> Result<(Scenario, Vec<CharacterBuild>), String> {
+        let roster = game.battle_roster(self.id)?;
+        prepare(self, game, scene, &roster.members, |_, _| {})
+    }
+
     fn install_lineup(&self, game: &MatchSession, scene: &mut Scenario) -> Result<(), String> {
         self.install_lineup_with(game, scene, TeamBuild::default(), |_, _| {})
     }
@@ -57,40 +72,12 @@ impl BattleStartExt for BattleStart {
         game: &MatchSession,
         scene: &mut Scenario,
         mut team: TeamBuild,
-        mut configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
+        configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
         mut equip: impl FnMut(&mut Scenario, usize, run_core::Equipment) -> Result<(), String>,
     ) -> Result<(), String> {
         let roster = game.battle_roster(self.id)?;
         let members = &roster.members;
-        if members.is_empty() || members.len() != scene.allies.len() {
-            return Err("expected one ally per occupied field and a nonempty lineup".into());
-        }
-        let fields: Vec<_> = members.iter().map(|m| m.field).collect();
-        let mut lineup = Vec::with_capacity(members.len());
-        for (index, (member, ally)) in members.iter().zip(&scene.allies).enumerate() {
-            let mut build = CharacterBuild::new(&ally.id, member.role);
-            build.stars = member.stars;
-            if let Some(panel) = scene.mechanics.currency_wars.get(index) {
-                build.eidolons = panel.eidolons;
-            }
-            configure(member.unit, &mut build);
-            build.extra_height = build
-                .extra_height
-                .checked_add(member.extra_height)
-                .ok_or("height overflow")?;
-            build.equipment_ids = member
-                .equipment
-                .iter()
-                .map(|item| item.definition_id)
-                .collect();
-            if build.owner != ally.id || build.id != member.role || build.stars != member.stars {
-                return Err(format!(
-                    "cannot override field {} identity or stars",
-                    member.field
-                ));
-            }
-            lineup.push(build);
-        }
+        let (mut prepared, lineup) = prepare(self, game, scene, members, configure)?;
         merge_svarog(&roster.svarog, &mut team.svarog)?;
         team.trait_status = roster.traits;
         team.phainon_flame = roster.phainon_flame;
@@ -112,16 +99,6 @@ impl BattleStartExt for BattleStart {
         } else {
             None
         };
-        let expected = fields.iter().copied().map(position);
-        let positions = &scene.mechanics.ally_positions;
-        if !positions.is_empty() && positions.iter().copied().ne(expected) {
-            return Err("ally positions must follow occupied field order".into());
-        }
-        // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
-        let mut prepared = scene.clone();
-        self.apply_to(game, &mut prepared.mechanics, &fields)?;
-        // 战斗层在羁绊列表为空时沿用模板，运营空列表表示本次没有羁绊。
-        prepared.mechanics.trait_status.clear();
         prepared.install_lineup_with_equipment(&lineup, team, |battle, index, original| {
             for &item in &members[original].equipment {
                 equip(battle, index, item)?;
@@ -169,6 +146,59 @@ impl BattleStartExt for BattleStart {
         }
         Ok(())
     }
+}
+
+fn prepare(
+    start: &BattleStart,
+    game: &MatchSession,
+    scene: &Scenario,
+    members: &[BattleMember],
+    mut configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
+) -> Result<(Scenario, Vec<CharacterBuild>), String> {
+    if members.is_empty() || members.len() != scene.allies.len() {
+        return Err("expected one ally per occupied field and a nonempty lineup".into());
+    }
+    let fields: Vec<_> = members.iter().map(|m| m.field).collect();
+    let mut lineup = Vec::with_capacity(members.len());
+    for (index, (member, ally)) in members.iter().zip(&scene.allies).enumerate() {
+        let mut build = CharacterBuild::new(&ally.id, member.role);
+        build.stars = member.stars;
+        if let Some(panel) = scene.mechanics.currency_wars.get(index) {
+            build.eidolons = panel.eidolons;
+        }
+        lineup.push(build);
+    }
+    let expected = fields.iter().copied().map(position);
+    let positions = &scene.mechanics.ally_positions;
+    if !positions.is_empty() && positions.iter().copied().ne(expected) {
+        return Err("ally positions must follow occupied field order".into());
+    }
+    // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
+    let mut prepared = scene.clone();
+    start.apply_to(game, &mut prepared.mechanics, &fields)?;
+    // 战斗层在羁绊列表为空时沿用模板，运营空列表表示本次没有羁绊。
+    prepared.mechanics.trait_status.clear();
+    prepared.apply_soulglad(&mut lineup, start.seed)?;
+    for ((member, build), ally) in members.iter().zip(&mut lineup).zip(&prepared.allies) {
+        let stars = build.stars;
+        configure(member.unit, build);
+        build.extra_height = build
+            .extra_height
+            .checked_add(member.extra_height)
+            .ok_or("height overflow")?;
+        build.equipment_ids = member
+            .equipment
+            .iter()
+            .map(|item| item.definition_id)
+            .collect();
+        if build.owner != ally.id || build.id != member.role || build.stars != stars {
+            return Err(format!(
+                "cannot override field {} identity or stars",
+                member.field
+            ));
+        }
+    }
+    Ok((prepared, lineup))
 }
 
 fn position(field: usize) -> BattlePosition {

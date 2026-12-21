@@ -48,6 +48,27 @@ pub struct CharacterRegistration {
 }
 
 // 同一角色各玩法继承基础属性，只有实际可安装的形态进入注册表。
+impl CharacterRegistration {
+    pub(super) fn trial_levels(&self) -> SkillLevels {
+        let mut levels = SkillLevels::default();
+        if self.base_id == AVENTURINE_SP.base_id {
+            levels.elation = crate::characters::elation::aventurine_sp::TRIAL_ELATION;
+        }
+        levels
+    }
+}
+
+const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
+    id: 1513,
+    base_id: 1513,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: Scenario::lineup_aventurine_sp,
+};
 const AHA: CharacterRegistration = CharacterRegistration {
     id: 1511,
     base_id: 1511,
@@ -229,6 +250,13 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 80.,
         install: crate::currency_wars::characters::nihility::blade_sp::install,
         ..BLADE_SP
+    },
+    AVENTURINE_SP,
+    CharacterRegistration {
+        id: 151302,
+        form: CharacterForm::FrontTalent,
+        initial_energy: 65.,
+        ..AVENTURINE_SP
     },
     AHA,
     CharacterRegistration {

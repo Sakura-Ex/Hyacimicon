@@ -812,13 +812,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<usize>,
     ) -> Result<(), String> {
-        self.execute_action(
+        let index = self.performance_index(actor, action_index, mode)?;
+        self.begin_elation_borrow(actor, mode)?;
+        let result = self.execute_action(
             actor,
-            &self.units[actor].spec.actions[action_index],
+            &self.units[actor].spec.actions[index],
             None,
             mode,
             primary_target,
-        )
+        );
+        self.end_elation_borrow(actor, mode);
+        result
     }
     pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
         let s = &self.summons[i.0];
@@ -839,7 +843,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary_target: Option<usize>,
     ) -> Result<(), String> {
         if (action.kind == ActionKind::Elation) != (mode == CastMode::Moment)
-            || (mode == CastMode::Moment && self.independents.moment_damage.is_none())
+            || (mode == CastMode::Moment
+                && self.independents.moment_damage.is_none()
+                && !self
+                    .input
+                    .mechanics
+                    .elation_skills
+                    .contains_key(self.units[actor].spec.id))
         {
             return Err("elation skill requires the independent moment axis".into());
         }
@@ -870,7 +880,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             _ => self.pay(actor, action, mode),
         };
         // 时刻中的连续施放共享一次独立轴行动预算。
-        if mode != CastMode::Moment {
+        if mode != CastMode::Moment || self.independents.moment_damage.is_none() {
             self.actions += 1;
         }
         // 传统召唤物借用主人索引，战斗事件借用友方单位，两者均不属于角色行动。

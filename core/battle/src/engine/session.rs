@@ -883,6 +883,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Boundary;
             return self.state.finish_form();
         }
+        if let Some((actor, index)) = self.state.pending_performance()? {
+            if self.stop_before_action(cancel) {
+                return Ok(());
+            }
+            self.phase = Phase::Boundary;
+            return self.state.act(actor, index, CastMode::Moment, None);
+        }
         if self.state.uninterrupted_turn().is_some() {
             if self.stop_before_action(cancel) {
                 return Ok(());

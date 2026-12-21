@@ -289,9 +289,19 @@ pub struct Mechanics {
     pub aha_moment: Option<AhaMoment>,
     #[cfg_attr(
         feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub elation_skills: BTreeMap<String, ElationSkillRules>,
+    #[cfg_attr(
+        feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub aha: Option<AhaStar>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub aventurine_sp: Option<(String, AventurineSp)>,
     /// 友方伤害按实际损血占据敌人的可回复生命。
     #[cfg_attr(
         feature = "diagnostics",
@@ -374,6 +384,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub ally_positions: Vec<BattlePosition>,
+    /// 面板已按苏乐达畅饮升星。预览可继续安装本次配置，不能再次升星。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub(super) soulglad_applied: bool,
     /// 整队组装成功后锁定，包含未安装角色规则的固定队友。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub(super) lineup_installed: bool,
@@ -693,7 +709,9 @@ impl Default for Mechanics {
             opening_battle_event: None,
             starskiff: None,
             aha_moment: None,
+            elation_skills: BTreeMap::new(),
             aha: None,
+            aventurine_sp: None,
             hp_occupation: None,
             reporter_photos: Default::default(),
             natural_weaknesses: Default::default(),
@@ -710,6 +728,7 @@ impl Default for Mechanics {
             ally_damage_percent: Vec::new(),
             currency_wars: Vec::new(),
             ally_positions: Vec::new(),
+            soulglad_applied: false,
             lineup_installed: false,
             individual_installed: false,
             roster_only: Default::default(),

@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。标红成员保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月标红时他与腾荒的关系仍然存在，腾荒和龙灵可以行动。
 
-已盘点 001 至 015。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月和雪衣。帕姆王与腾荒仅后台。翡翠、不死途和寒鸦有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃已有前后台两套行为。
+已盘点 001 至 016。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣和砂金·戏浪。帕姆王与腾荒仅后台。翡翠、不死途和寒鸦有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及标红成员的受击与全灭行为。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [015 千冶·刃](#015-千冶刃)，下一位是 **016 砂金·戏浪**。下表的未确认项保留到第一版验收。
+当前已推进到 [016 砂金·戏浪](#016-砂金戏浪)，下一位是 **017 希露瓦**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -63,6 +63,15 @@ scene.install_lineup(&builds, team)?;
 | 013 缇宝 | 常规同谐 1403、货币战争前后台 140302，结界、追击、火箭零件、身高、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/tribbie.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | S2 前台四魂、开局同刻施放与追击零件时点待核 |
 | 014 风堇 | 常规记忆 1409、货币战争前后台 140902，小伊卡、累计治疗、雨过天晴、虹、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/hyacine.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 多人同时残血的虹消耗顺序和群疗叠层时点待核 |
 | 015 千冶·刃 | 常规虚无 1507、货币战争前后台 150702，嘲讽、结界、强化攻击、充能追击、行迹、星魂与淬刀 | [战斗回归](../../../core/battle/tests/currency_wars/blade_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 战中装备变化未接入，持刀并列、退界和开场时序待核 |
+| 016 砂金·戏浪 | 常规欢愉 1513、货币战争前台 151302，热意、强化欢愉技、行迹、星魂与开战升星 | [战斗回归](../../../core/battle/tests/currency_wars/aventurine_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 低费角色已验证到安装前，待实跑升星后的技能与核对三赌牌局分档 |
+
+### 016 砂金·戏浪
+
+- [基础角色](../../../core/battle/src/characters/elation/aventurine_sp.rs)按量子欢愉注册，试用欢愉技默认 8 级。普攻选单体，战技与终结技群攻，有好活当赏时追加欢愉伤害。按攻击次数累计热意，普通触发保留热意，下一次阿哈时刻强化并按热意增加弹射。二魂提高上限并回补热意，六魂施放两次后持续强化，时刻外保留热意。参考 [TapTap 机制解析](https://www.taptap.cn/moment/847721370505708679)和[星魂说明](https://www.hsrarchive.cc/characters/1513/)。
+- 组队传入 `TeamBuild.moment`。`base_damage` 传等级基数，引擎按[笑点公式](https://news.17173.com/content/04012026/095051478.shtml)乘 `1 + 5n/(240+n)`。阿哈时刻使用本次消耗量，砂金时刻外欢愉技固定按 20 点，战技与终结技附伤看好活当赏。按[开局规则](https://news.17173.com/content/02132026/094321155.shtml)发放 20 点好活当赏，各批独立到期，砂金多持续一回合。首波和时刻结束按存活欢愉人数补笑点。指定 `bonus_source` 时，每次施放前重新读取来源面板。
+- [S2 前台](../../../core/battle/src/currency_wars/characters/elation/aventurine_sp.rs)四费，基础修正 +25%，一至三星前台强度 175、280、500。纵享骇浪使欢愉技兼算追击，全队欢愉度提高 20%、30%、40%，自身再提高 80%、160%、240%。一、二、三名欢愉时阿哈加速 100、50、25。三赌牌局暂按星神的 `extended_manifold` 区分两档。后台标红时保留运营羁绊。
+- [苏乐达畅饮！](../../../core/battle/src/currency_wars/soulglad.rs)在角色安装前随机挑一名可升星的低费队员，仅本场提高一星，保持生命比例。无候选者或前台白厄转化砂金时跳过。已按 4.7 `TurnBasedGameData` 的 `dfdfe3337` 核对 38 名低费角色的 140 条星级数据。前 16 位尚无低费队友可供完整技能回放。
+- 数据依据为同版 `AvatarSkillConfig`、`AvatarSkillTreeConfig`、`AvatarRankConfig`、`Avatar_AventurineW_00_Ability`、`GridFightFrontSkill` 15130299xx、15130298xx、15130229xx 和 `GridFightRoleStar`。待实测项见[清理清单](cleanup.md#待处理清单)。
 
 ### 015 千冶·刃
 
@@ -174,7 +183,7 @@ scene.install_lineup(&builds, team)?;
 
 - 阿哈的生命占据按同一首领上阶段的比例继承。零至五魂最多保留 10%，六魂固定保留 20%。[阶段回归](../../../core/battle/tests/currency_wars/aha.rs)覆盖生命上限改变及清除状态。
 
-- [欢愉](../../../core/battle/src/model/elation.rs)的 `enable_aha_moment` 允许无星神的队伍单独启用阿哈时刻。按编号连续施放欢愉技，星神在场时最后压轴，期间收到的追击和终结技等到时刻结束。场景提供速度、已计入等级与笑点的基础伤害以及借用面板，笑点变化尚未实时换算为基础伤害。
+- [欢愉](../../../core/battle/src/model/elation.rs)的 `enable_aha_moment` 允许无星神的队伍单独启用阿哈时刻。按编号连续施放欢愉技，星神在场时最后压轴，期间收到的追击和终结技等到时刻结束。场景提供速度与等级基础伤害。笑点和借用面板由[欢愉结算](#016-砂金戏浪)动态计算。
 - 常规星神使用 `add_base_aha`。货币战争使用 [add_aha_full](../../../core/battle/src/model/currency_wars/aha.rs)，自带普通动作的场景可用 `add_aha` 单装玩法压轴。试用角色 3701511 的星魂列表为空，其他星魂配置需另验。
 - [add_jade_back](../../../core/battle/src/model/currency_wars/jade.rs) 安装后台形态。可用 `add_jade_back_with_collector` 指定收债人复现战局，或用 `add_jade_back_with_scores` 传入技能标签权重和输出定位。以上均通过场景回归，运营棋盘装配已由 character_lineup 回归覆盖，实机对照待验。
 - 资料取自 4.7 S2 的 TurnBasedGameData 版本 `dfdfe3337`。核对 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、AvatarSkillConfig、AvatarSkillTreeConfig、SpecialAvatar，以及 Nihilux_10 的常规和玩法能力、BattleEvent_GridFight_S2_Jade_00_Ability 与 Avatar_Jade_00_ComplexSkillAI。图鉴顺序与文本来自快照 `encyclopedia-4.6.54-679438c4be1c` 的 characters-001、characters-002。

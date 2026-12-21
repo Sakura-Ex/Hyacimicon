@@ -15,6 +15,9 @@ pub(super) enum IndependentAction {
 pub(super) struct Independents {
     entries: Vec<IndependentAction>,
     pub(super) punchlines: f64,
+    pub(super) moment_speed: f64,
+    pub(super) performers: Vec<usize>,
+    pub(super) bangers: Vec<(usize, f64, u8)>,
     pub(super) moment_damage: Option<f64>,
 }
 

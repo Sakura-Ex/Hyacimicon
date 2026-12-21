@@ -10,6 +10,7 @@ pub(crate) mod destruction {
 }
 pub(crate) mod elation {
     pub(crate) mod aha;
+    pub(crate) mod aventurine_sp;
 }
 pub(crate) mod erudition {
     pub(crate) mod jade_back;

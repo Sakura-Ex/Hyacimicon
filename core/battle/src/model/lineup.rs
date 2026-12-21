@@ -79,7 +79,9 @@ impl CharacterBuild {
             equipment_ids: Vec::new(),
             extra_height: 0,
             ex_rank: false,
-            levels: SkillLevels::default(),
+            levels: character_registration(id)
+                .map(CharacterRegistration::trial_levels)
+                .unwrap_or_default(),
             traces: Traces::default(),
             technique: false,
             break_damage: None,
@@ -183,6 +185,32 @@ impl Scenario {
         self.assemble_lineup(lineup, input, LineupMode::Complete, equip)
     }
 
+    fn require_unassembled(&self) -> Result<(), String> {
+        if self.mechanics.lineup_installed
+            || self.mechanics.individual_installed
+            || !self.mechanics.roster_only.is_empty()
+        {
+            return Err("lineup already installed".into());
+        }
+        Ok(())
+    }
+
+    /// 在运营组装的原星级面板上结算苏乐达畅饮。场格、队员和配置按相同顺序传入。
+    pub fn apply_soulglad(
+        &mut self,
+        lineup: &mut [CharacterBuild],
+        seed: u64,
+    ) -> Result<(), String> {
+        self.require_unassembled()?;
+        if self.mechanics.soulglad_applied {
+            return Err("Soulglad promotion already applied".into());
+        }
+        if crate::currency_wars::soulglad::apply(self, lineup, seed)? {
+            self.mechanics.soulglad_applied = true;
+        }
+        Ok(())
+    }
+
     fn assemble_lineup(
         &mut self,
         lineup: &[CharacterBuild],
@@ -190,12 +218,7 @@ impl Scenario {
         mode: LineupMode,
         mut equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
-        if self.mechanics.lineup_installed
-            || self.mechanics.individual_installed
-            || !self.mechanics.roster_only.is_empty()
-        {
-            return Err("lineup already installed".into());
-        }
+        self.require_unassembled()?;
         let mut slots = vec![None; self.allies.len()];
         let mut team = Team {
             input,
@@ -405,7 +428,11 @@ pub(crate) fn waiting(actions: &[Action]) -> bool {
 impl CharacterBuild {
     fn validate(&self) -> Result<(), String> {
         let l = self.levels;
-        let max_stars = if self.id == phainon::ROLE { 4 } else { 3 };
+        let max_stars = if self.id == phainon::ROLE {
+            4
+        } else {
+            crate::currency_wars::soulglad::max_stars(self.id)
+        };
         if !(1..=max_stars).contains(&self.stars)
             || self.eidolons > 6
             || [l.basic, l.memosprite_skill, l.memosprite_talent]

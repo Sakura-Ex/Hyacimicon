@@ -274,6 +274,16 @@ impl<F: DamageFormula> State<'_, F> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
+        if !self.independents.bangers.is_empty()
+            && (event == BattleEvent::TurnEnd
+                || (event == BattleEvent::ActionEnd
+                    && action
+                        .is_some_and(|id| self.input.mechanics.turn_ticks_on_action.contains(id))))
+        {
+            if let Some(Source::Unit(actor)) = subject {
+                self.tick_bangers(actor);
+            }
+        }
         if !self.by_event[event as usize].active(self.hooks.len()) {
             // 没有回调和计时任务时省去上下文切换，动作与回合的计数边界仍生效。
             self.limits.boundary(event);

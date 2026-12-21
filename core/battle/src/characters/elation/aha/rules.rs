@@ -50,8 +50,10 @@ impl AhaStar {
     }
 
     pub(crate) fn refund(&self, consumed: f64, promoted: bool) -> Option<f64> {
-        // 小数截断时点待实测。
-        (self.full.is_some() && promoted && consumed > 0.).then_some(consumed * 0.1)
+        // 按本次消耗合计返还整点。4.7 配置给出比例，截断方向待非整十样本确认。
+        (self.full.is_some() && promoted && consumed > 0.)
+            .then_some((consumed / 10.).floor())
+            .filter(|v| *v > 0.)
     }
 }
 

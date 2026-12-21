@@ -1,0 +1,376 @@
+//! 4.7 砂金·戏浪。无防御量子靶，面板攻击 10，技能等级在星魂加级前指定。
+use super::{play, quantum_scene};
+use crate::common::*;
+use battle_core::{engine::simulate, model::*};
+use ActionKind::{Basic, Skill, Ultimate};
+use BattleRow::{Back, Front};
+
+fn build(id: u32) -> CharacterBuild {
+    let mut b = CharacterBuild::new("wave", id);
+    b.traces = Traces {
+        b1: false,
+        b2: false,
+        b3: false,
+    };
+    b.initial_energy = Some(0.);
+    b.levels = SkillLevels {
+        basic: 6,
+        skill: 10,
+        talent: 10,
+        ultimate: 10,
+        elation: 10,
+        ..Default::default()
+    };
+    b
+}
+fn team(speed: f64) -> TeamBuild {
+    TeamBuild {
+        moment: Some(AhaMoment {
+            speed,
+            base_damage: 100.,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+fn solo(b: CharacterBuild, speed: f64) -> Scenario {
+    let mut s = quantum_scene(vec![(unit("wave", 100.), Front)], 2);
+    s.ally_skill_points.initial = 3;
+    s.mechanics.base_speed.insert("wave".into(), 100.);
+    if b.id == 1513 {
+        s.mechanics.currency_wars.clear();
+    }
+    s.install_lineup(&[b], team(speed)).unwrap();
+    s
+}
+fn loss(r: &BattleResult, i: usize) -> f64 {
+    100000. - state(r, &format!("f{i}")).hp
+}
+
+#[test]
+fn basic_hits_only_the_selected_enemy_and_skill_hits_both() {
+    let s = solo(build(1513), 1.);
+    let r = play(&s, &[(0, Basic, Some("f1"))]);
+    close(loss(&r, 0), 0.);
+    close(loss(&r, 1), 10.);
+    close(state(&r, "wave").energy, 20.);
+    assert_eq!(r.ally_skill_points, 4);
+    let r = play(&s, &[(0, Skill, None)]);
+    close(loss(&r, 0), 24. + 40. * (1. + 100. / 260.));
+    close(loss(&r, 1), 24. + 40. * (1. + 100. / 260.));
+    close(state(&r, "wave").energy, 30.);
+    assert_eq!(r.ally_skill_points, 2);
+}
+
+#[test]
+fn ultimate_costs_130_and_buffs_speed() {
+    let mut b = build(1513);
+    b.initial_energy = Some(130.);
+    let s = solo(b, 1.);
+    let r = play(&s, &[(0, Ultimate, None)]);
+    close(loss(&r, 0), 40. + 72. * (1. + 100. / 260.));
+    close(loss(&r, 1), 40. + 72. * (1. + 100. / 260.));
+    close(state(&r, "wave").speed, 130.);
+    close(state(&r, "wave").energy, 5.);
+}
+
+#[test]
+fn war_front_registers_one_performer_and_back_only_contributes_to_roster() {
+    let s = solo(build(151302), 150.);
+    let m = s.mechanics.aha_moment.as_ref().unwrap();
+    assert_eq!(m.performers.len(), 1);
+    assert_eq!(m.performers[0].owner, "wave");
+    let r = simulate(&s, 42).unwrap();
+    assert!(loss(&r, 0) > 0. && loss(&r, 1) > 0.);
+    let mut s = quantum_scene(
+        vec![(unit("wave", 100.), Back), (unit("friend", 80.), Front)],
+        1,
+    );
+    s.install_lineup_with_fixed_allies(&[build(151302)], team(100.))
+        .unwrap();
+    assert!(!s.is_participant(0));
+    assert!(s.mechanics.aha_moment.is_none());
+}
+
+#[test]
+fn every_rank_and_star_runs_automatically_and_replays() {
+    for id in [1513, 151302] {
+        for rank in 0..=6 {
+            for stars in 1..=if id == 1513 { 1 } else { 3 } {
+                let mut b = build(id);
+                b.eidolons = rank;
+                b.stars = stars;
+                b.traces = Traces::default();
+                let mut s = solo(b, 80.);
+                s.max_actions = 24;
+                let r = simulate(&s, 42).unwrap();
+                assert!(loss(&r, 0) + loss(&r, 1) > 0.);
+                assert_eq!(format!("{r:?}"), format!("{:?}", simulate(&s, 42).unwrap()));
+            }
+        }
+    }
+}
+
+fn heat(r: &BattleResult) -> f64 {
+    state(r, "wave")
+        .dynamic_values
+        .get("aventurine_sp/heat")
+        .copied()
+        .unwrap_or(0.)
+}
+
+// 队友每 50 AV 攻击一次，每次两段；砂金本人和敌人都来不及行动。
+fn partner(b: CharacterBuild, moment_speed: f64, max_av: f64) -> Scenario {
+    let mut s = quantum_scene(
+        vec![(unit("wave", 1.), Front), (unit("peer", 200.), Front)],
+        1,
+    );
+    s.mechanics.currency_wars.clear();
+    s.allies[1].actions = vec![action("double", vec![damage(1., Target::AllEnemies); 2])];
+    s.mechanics.base_speed.insert("wave".into(), 1.);
+    s.max_av = max_av;
+    s.max_actions = 200;
+    s.install_lineup_with_fixed_allies(&[b], team(moment_speed))
+        .unwrap();
+    s
+}
+
+#[test]
+fn heat_counts_attacks_once_and_does_not_reset_until_the_enhanced_moment() {
+    let mut s = partner(build(1513), 18., 451.);
+    let before = simulate(&s, 42).unwrap();
+    close(heat(&before), 9.);
+    close(loss(&before, 0), 18.);
+    s.max_av = 501.;
+    let after = simulate(&s, 42).unwrap();
+    close(heat(&after), 10.);
+    // 一段全体与十段弹射。固定计入20笑点，基础伤害取100。
+    close(
+        loss(&after, 0),
+        20. + 100. * (0.60 + 10. * 0.18) * (1. + 100. / 260.),
+    );
+    s.max_av = 551.;
+    let held = simulate(&s, 42).unwrap();
+    close(heat(&held), 11.);
+    close(loss(&held, 0) - loss(&after, 0), 2.);
+    s.max_av = 557.;
+    let enhanced = simulate(&s, 42).unwrap();
+    close(heat(&enhanced), 0.);
+    close(
+        loss(&enhanced, 0) - loss(&held, 0),
+        100. * (0.6 + 10. * 0.18 + 11. * 0.21) * (1. + 60. / 252.),
+    );
+}
+
+#[test]
+fn old_dream_extra_heat_stops_after_six_qualifying_attacks() {
+    let mut b = build(1513);
+    b.traces.b3 = true;
+    let mut s = partner(b, 1., 301.);
+    close(heat(&simulate(&s, 42).unwrap()), 18.);
+    s.max_av = 351.;
+    close(heat(&simulate(&s, 42).unwrap()), 19.);
+}
+
+#[test]
+fn first_rank_crossing_twenty_adds_exactly_one_more_cast() {
+    let mut s = partner(build(1513), 1., 1001.);
+    let one = simulate(&s, 42).unwrap();
+    let mut b = build(1513);
+    b.eidolons = 1;
+    s = partner(b, 1., 1001.);
+    let two = simulate(&s, 42).unwrap();
+    close(heat(&one), 20.);
+    close(heat(&two), 20.);
+    close(loss(&two, 0) - 40., 2. * 1.24 * (loss(&one, 0) - 40.));
+}
+
+#[test]
+fn technique_grants_heat_and_extra_damage_on_the_first_skill() {
+    let mut b = build(1513);
+    b.technique = true;
+    let mut s = solo(b, 1.);
+    s.max_actions = 2;
+    let r = play(&s, &[(0, Skill, None)]);
+    close(heat(&r), 6.);
+    for i in 0..2 {
+        close(loss(&r, i), 10. + 24. + 40. * (1. + 200. / 280.));
+    }
+}
+
+#[test]
+fn mixed_aha_and_waveflair_have_one_axis_and_keep_field_order() {
+    for stars in 1..=3 {
+        let mut s = quantum_scene(
+            vec![(unit("aha", 100.), Front), (unit("wave", 95.), Front)],
+            2,
+        );
+        let mut b = build(151302);
+        b.stars = stars;
+        b.traces = Traces::default();
+        s.mechanics.base_speed.insert("wave".into(), 95.);
+        s.mechanics.base_speed.insert("aha".into(), 100.);
+        s.install_lineup(&[b, CharacterBuild::new("aha", 151112)], team(100.))
+            .unwrap();
+        let m = s.mechanics.aha_moment.as_ref().unwrap();
+        assert_eq!(m.performers.len(), 1);
+        assert_eq!(m.performers[0].owner, "wave");
+        s.max_actions = 1;
+        close(simulate(&s, 42).unwrap().elapsed_av, 10000. / 150.);
+        close(
+            s.mechanics.currency_wars[1].front.base,
+            [175., 280., 500.][(stars - 1) as usize],
+        );
+        s.max_actions = 15;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.units[1].id, "wave");
+        assert!(state(&r, "f0").hp < 100000.);
+    }
+}
+
+#[test]
+fn two_low_cost_candidates_share_one_promotion_and_keep_their_hp_ratio() {
+    let mut winners = std::collections::BTreeSet::new();
+    for seed in 0..64 {
+        let mut s = quantum_scene(
+            vec![
+                (unit("wave", 100.), Front),
+                (unit("welt", 100.), Front),
+                (unit("topaz", 100.), Back),
+            ],
+            1,
+        );
+        let mut lineup = [
+            build(151302),
+            CharacterBuild::new("welt", 100402),
+            CharacterBuild::new("topaz", 111202),
+        ];
+        s.allies[1].initial_hp = 250.;
+        s.allies[2].initial_hp = 250.;
+        s.apply_soulglad(&mut lineup, seed).unwrap();
+        assert_eq!(lineup[0].stars, 1);
+        assert_eq!(lineup[1].stars + lineup[2].stars, 3);
+        let i = if lineup[1].stars == 2 { 1 } else { 2 };
+        winners.insert(i);
+        let u = &s.allies[i];
+        close(u.stats.max_hp, 1300.);
+        close(u.initial_hp, 325.);
+        close(u.stats.speed, 110.);
+        close(
+            s.mechanics.currency_wars[i].back.base,
+            if i == 1 { 160. } else { 180. },
+        );
+        close(s.allies[3 - i].stats.max_hp, 1000.);
+    }
+    assert_eq!(winners.len(), 2);
+}
+
+#[test]
+fn soulglad_skips_capped_units_and_transformed_sources() {
+    for (role, stars) in [(100402, 4), (110502, 4), (121202, 3)] {
+        let mut s = quantum_scene(
+            vec![(unit("wave", 100.), Front), (unit("partner", 100.), Front)],
+            1,
+        );
+        let mut other = CharacterBuild::new("partner", role);
+        other.stars = stars;
+        let mut lineup = [build(151302), other];
+        let before = format!("{s:?}");
+        s.apply_soulglad(&mut lineup, 42).unwrap();
+        assert_eq!(lineup[1].stars, stars);
+        assert_eq!(before, format!("{s:?}"));
+    }
+    let mut s = quantum_scene(
+        vec![
+            (unit("wave", 100.), Front),
+            (unit("phainon", 95.), Front),
+            (unit("partner", 100.), Back),
+        ],
+        1,
+    );
+    let mut lineup = [
+        build(151302),
+        CharacterBuild::new("phainon", 140802),
+        CharacterBuild::new("partner", 100402),
+    ];
+    s.apply_soulglad(&mut lineup, 42).unwrap();
+    assert_eq!(lineup[2].stars, 1);
+}
+
+#[test]
+fn trial_defaults_leave_explicit_levels_and_other_roles_alone() {
+    for id in [1513, 151302] {
+        assert_eq!(CharacterBuild::new("wave", id).levels.elation, 8);
+    }
+    assert_eq!(CharacterBuild::new("aha", 151112).levels.elation, 10);
+    let s = solo(build(151302), 1.);
+    close(s.mechanics.currency_wars[0].base_correction, 0.25);
+    close(s.mechanics.currency_wars[0].correction_per_eidolon, 0.);
+}
+
+#[test]
+fn opening_banger_lasts_through_turn_three_only() {
+    for n in [3, 4] {
+        let mut s = solo(build(1513), 1.);
+        s.max_actions = n;
+        let mut steps = vec![(0, Basic, Some("f0")); n as usize - 1];
+        steps.push((0, Skill, None));
+        let r = play(&s, &steps);
+        close(
+            loss(&r, 1),
+            24. + if n == 3 { 40. * (1. + 100. / 260.) } else { 0. },
+        );
+    }
+}
+
+#[test]
+fn speed_trace_uses_whole_points_above_the_threshold_and_caps_at_340() {
+    for (speed, bonus) in [(139., 0.), (140., 0.3), (151.9, 0.41), (351., 2.3)] {
+        let mut b = build(1513);
+        b.traces.b1 = true;
+        let mut s = solo(b, 500.);
+        s.allies[0].stats.speed = speed;
+        s.max_actions = 1;
+        let r = simulate(&s, 42).unwrap();
+        close(loss(&r, 0) + loss(&r, 1), 300. * 246. / 241. * (1. + bonus));
+    }
+}
+
+#[test]
+fn second_rank_refills_four_heat_and_caps_at_fifty_even_with_sixth_rank() {
+    for rank in [2, 6] {
+        let mut b = build(1513);
+        b.eidolons = rank;
+        let mut s = partner(b, 1., 501.);
+        for (av, h, casts) in [
+            (501., 14., 1.),
+            (801., 24., 2.),
+            (1101., 34., 3.),
+            (1701., 50., 5.),
+            (2001., 50., 5.),
+        ] {
+            s.max_av = av;
+            let r = simulate(&s, 42).unwrap();
+            close(heat(&r), h);
+            close(
+                state(&r, "wave").dynamic_values["aventurine_sp/casts"],
+                casts,
+            );
+        }
+    }
+}
+
+#[test]
+fn sixth_rank_third_cast_adds_thirty_bounces_outside_the_moment() {
+    let mut b = build(1513);
+    b.eidolons = 6;
+    let mut s = partner(b, 1., 801.);
+    let first_two = loss(&simulate(&s, 42).unwrap(), 0) - 32.;
+    s.max_av = 1101.;
+    let all = loss(&simulate(&s, 42).unwrap(), 0) - 44.;
+    // 同一靶，前两次各一组群攻和十次普通弹射。第三次按施放前的30点热意追加弹射。
+    close(
+        all - first_two,
+        first_two / 2. * (1. + 10. * 0.30 + 30. * 0.35) / (1. + 10. * 0.30),
+    );
+}

@@ -4,6 +4,9 @@ use crate::common::*;
 use battle_core::{engine::simulate, model::*};
 use BattleRow::*;
 
+// 4.7 单人开局和每次时刻后补 1 笑点。
+const ONE: f64 = 1. + 5. / 241.;
+const TWO: f64 = 1. + 10. / 242.;
 fn moment() -> AhaMoment {
     AhaMoment {
         speed: 100.,
@@ -195,8 +198,8 @@ fn base_aha_resolves_without_currency_wars_and_ignores_borrowed_bonuses() {
     s.add_base_aha("aha", m, AhaBuild::default()).unwrap();
     let r = simulate(&s, 42).unwrap();
     for id in ["f0", "f1"] {
-        close(state(&r, id).hp, 100_000. - 60. - 12.);
-        close(state(&r, id).recoverable_hp_cap, 100_000. - 18.);
+        close(state(&r, id).hp, 100_000. - 72. * ONE);
+        close(state(&r, id).recoverable_hp_cap, 100_000. - 18. * ONE);
     }
     close(state(&r, "aha").ultimate_resource.unwrap(), 1.);
 }
@@ -231,7 +234,7 @@ fn all_nine_forms_resolve_both_hits_and_reset_at_the_next_moment() {
             for foe in ["f0", "f1"] {
                 close(
                     state(&r, foe).hp,
-                    500_000. - count * strength * ratio * (1. + share),
+                    500_000. - count * ONE * strength * ratio * (1. + share),
                 );
             }
         }
@@ -258,7 +261,10 @@ fn promotion_precedes_finale_and_damage_is_split_by_survivors_not_by_victim() {
     });
     s.add_aha("aha", 151122, 1, m).unwrap();
     let unpromoted = simulate(&s, 0).unwrap();
-    close(state(&unpromoted, "f0").hp, 100_000. - 1. - 200. - 80.2);
+    close(
+        state(&unpromoted, "f0").hp,
+        100_000. - 1. - 280. * TWO - 0.2,
+    );
     let promote = war_buff(&mut s, AHA_MANIFOLD, &[]);
     s.mechanics.triggers.push(Trigger {
         owner: "aha".into(),
@@ -271,8 +277,12 @@ fn promotion_precedes_finale_and_damage_is_split_by_survivors_not_by_victim() {
         effects: vec![promote],
     });
     for (hp, first, second) in [
-        (99_000., 99_000. - 60. - 200. - 92., 100_000. - 200. - 92.),
-        (250., 0., 100_000. - 200. - 184.),
+        (
+            99_000.,
+            99_000. - 60. - 280. * TWO - 12.,
+            100_000. - 280. * TWO - 12.,
+        ),
+        (250., 0., 100_000. - 360. * TWO - 24.),
     ] {
         s.waves[0][0].initial_hp = hp;
         let r = simulate(&s, 0).unwrap();
@@ -295,8 +305,54 @@ fn borrowed_panel_is_scoped_to_the_elation_skill() {
     let r = simulate(&s, 42).unwrap();
     close(
         state(&r, "f0").hp,
-        100_000. - 200. * 1.5 * 1.25 * 1.4 - 200.,
+        100_000. - 200. * 1.5 * 1.25 * 1.4 * ONE - 200.,
     );
+}
+
+#[test]
+fn borrowed_strength_samples_the_current_panel_before_each_finale() {
+    use battle_core::modifiers::CurrencyWarsProperty::FrontStrengthBonus;
+    let mut s = quantum_scene(
+        vec![(unit("aha", 1.), Front), (unit("source", 80.), Back)],
+        2,
+    );
+    let gain = war_buff(&mut s, "sample_strength", &[(FrontStrengthBonus, 0.5)]);
+    s.allies[1].actions = vec![action("gain", vec![gain])];
+    let mut m = moment();
+    m.bonus_source = Some("source".into());
+    s.add_aha("aha", 151122, 1, m).unwrap();
+    s.max_actions = 10;
+    s.max_av = 201.;
+    let r = simulate(&s, 42).unwrap();
+    // 100 AV 首次压轴，125 AV 队友增幅，200 AV 第二次压轴。
+    close(state(&r, "f0").hp, 100000. - 200. * (1. + 1.5) * 1.4 * ONE);
+}
+
+#[test]
+#[cfg(feature = "diagnostics")]
+fn promoted_refund_uses_the_consumed_non_multiple_of_ten() {
+    let mut s = scene();
+    s.max_actions = 2;
+    s.add_aha_full(
+        "aha",
+        151112,
+        1,
+        moment(),
+        AhaBuild {
+            initial_wish: 7.,
+            initial_punchlines: 47.,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let r = battle_core::diagnostics::simulate(&s, 42, true).unwrap();
+    let totals: Vec<_> = r
+        .events
+        .iter()
+        .filter(|e| e.kind == "punchline_refund")
+        .map(|e| e.amount.unwrap())
+        .collect();
+    assert_eq!(totals.last(), Some(&4.), "{totals:?}");
 }
 
 #[test]
@@ -340,7 +396,7 @@ fn jade_collects_once_for_the_whole_finale_including_its_true_damage() {
     close(state(&r, "aha").hp, 980.);
     close(state(&r, "jade").dynamic_values["jade.charge"], 2.);
     for target in ["f0", "f1"] {
-        close(state(&r, target).hp, 100_000. - 200. - 80. - 16.);
+        close(state(&r, target).hp, 100_000. - 280. * ONE - 16.);
     }
 }
 
@@ -377,7 +433,7 @@ fn emanator_crit_and_elation_are_lost_immediately_on_removal() {
     // 第一次 1.5 倍欢愉、2.6 倍暴击；第二次仅保留基础欢愉和暴击。
     close(
         state(&r, "f0").hp,
-        100_000. - 200. * (1.5 * 2.6 + 1.1 * 2.) * 1.4,
+        100_000. - 200. * (1.5 * 2.6 + 1.1 * 2.) * 1.4 * ONE,
     );
 }
 
@@ -397,8 +453,8 @@ fn true_damage_is_not_scaled_again_by_front_damage_or_resistance() {
     s.add_aha("aha", 151122, 1, moment()).unwrap();
     let r = simulate(&s, 9).unwrap();
     let split = (300. + 240.) * 0.4 / 2.;
-    close(state(&r, "f0").hp, 100_000. - 300. - split);
-    close(state(&r, "f1").hp, 100_000. - 240. - split);
+    close(state(&r, "f0").hp, 100_000. - (300. + split) * ONE);
+    close(state(&r, "f1").hp, 100_000. - (240. + split) * ONE);
 }
 
 #[test]
@@ -598,7 +654,9 @@ fn moment_without_aeon_defers_insert_and_follow_up_until_the_last_performer() {
         }
     };
     close(r.elapsed_av, 100.);
-    close(state(r, "foe").hp, 945.);
+    // 首轮 2+10 点，下一轮再次补 2 点。
+    let first = 5. + 50. * (1. + 60. / 252.);
+    close(state(r, "foe").hp, 1000. - first);
     close(state(r, "first").energy, 100.);
     s.max_actions = 3;
     let mut session = BattleSession::new(&s, 9).unwrap();
@@ -608,7 +666,7 @@ fn moment_without_aeon_defers_insert_and_follow_up_until_the_last_performer() {
             can_insert = true;
             let foe = d.observation.units.iter().find(|u| u.id == "foe").unwrap();
             assert!(
-                foe.hp <= 945.,
+                foe.hp <= 1000. - first + 1e-9,
                 "second performer must cast before an insert"
             );
         }
@@ -616,7 +674,10 @@ fn moment_without_aeon_defers_insert_and_follow_up_until_the_last_performer() {
         session.submit(id, None).unwrap();
     }
     assert!(can_insert);
-    close(state(&session.into_result().unwrap(), "foe").hp, 790.);
+    close(
+        state(&session.into_result().unwrap(), "foe").hp,
+        1000. - 2. * first - 100.,
+    );
 }
 
 #[test]

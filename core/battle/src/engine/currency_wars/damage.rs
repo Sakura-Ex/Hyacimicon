@@ -192,6 +192,13 @@ impl<'a> CurrencyWarsDamage<'a> {
 }
 
 impl CurrencyWarsDamage<'_> {
+    pub(in crate::engine) fn effective_panel(
+        base: &CurrencyWarsPanel,
+        book: &ModifierBook<'_>,
+    ) -> Result<CurrencyWarsPanel, String> {
+        Factors::effective(base, book)
+    }
+
     fn source_factors(
         &mut self,
         actor: usize,
@@ -222,7 +229,7 @@ impl CurrencyWarsDamage<'_> {
             }
             Factors::effective(entry.base, book)?
         };
-        if let Some(b) = units[actor].borrowed {
+        if let Some(b) = &units[actor].borrowed {
             panel.front.bonus += b.front_strength;
             panel.back.bonus += b.back_strength;
             panel.damage_bonus += b.damage_bonus;

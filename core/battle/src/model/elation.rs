@@ -251,6 +251,27 @@ impl AhaMoment {
                 .filter(|_| !id.is_empty() && found.next().is_none())
                 .ok_or_else(|| format!("expected unique Aha participant {id:?}"))
         };
+        if let Some(source) = &moment.bonus_source {
+            let (i, _) = ally(source)?;
+            if i >= m.currency_wars.len() {
+                return Err("missing Aha bonus source panel".into());
+            }
+        }
+        for (owner, rules) in &m.elation_skills {
+            ally(owner)?;
+            if rules.extra_banger_turns > u8::MAX - 2
+                || [
+                    rules.borrow,
+                    rules.fixed_punchlines,
+                    rules.merrymaking,
+                    rules.aha_speed_bonus,
+                ]
+                .into_iter()
+                .any(|v| !v.is_finite() || v < 0.)
+            {
+                return Err(format!("invalid elation skill rules for {owner}"));
+            }
+        }
         let index = if let Some(star) = star {
             let (index, unit) = ally(&star.owner)?;
             if m.line_row(index) != Some(BattleRow::Front)

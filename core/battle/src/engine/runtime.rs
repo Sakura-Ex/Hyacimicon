@@ -21,7 +21,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if matches!(stat, Attribute::CritDamage | Attribute::Elation) {
             bonus += self.emanator_bonus(actor, stat);
         }
-        bonus
+        bonus + self.wave_attribute(actor, stat)
     }
 
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
@@ -136,6 +136,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn character_cast(&mut self, actor: usize, action: &Action) -> Result<(), String> {
+        if self.current_summon.is_none() {
+            self.wave_cast(actor, action);
+        }
         if !self.weaving.is_empty() && self.current_summon.is_none() {
             self.weaving_cast(actor, action)?;
         }
@@ -151,6 +154,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.enter_form(actor, &action.id)?;
             }
             self.weaving_end(actor, action, unit)?;
+            if unit {
+                self.wave_action_end(actor, action)?;
+            }
             if unit && !self.input.mechanics.currency_wars.is_empty() {
                 self.try_currency_wars_combo(actor, action)?;
             }

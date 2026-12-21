@@ -34,7 +34,28 @@ pub struct AhaPerformer {
     pub promoted_action: Option<String>,
 }
 
-/// 由战斗组装方提供时刻速度、含等级与笑点修正的基础伤害、各角色欢愉度和令使状态 ID。
+/// 角色按自身养成与玩法登记的欢愉规则。速度为固定点数，借用和增笑用小数。
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(default, deny_unknown_fields)
+)]
+pub struct ElationSkillRules {
+    pub extra_banger_turns: u8,
+    pub borrow: f64,
+    pub fixed_punchlines: f64,
+    pub merrymaking: f64,
+    pub aha_speed_bonus: f64,
+}
+
+/// 欢愉伤害的笑点乘区，参照 cowaii.io/HonkaiSR/StatsInfo 的 Elation 公式。
+/// 零点时仍有完整的等级基础量。
+pub(crate) fn punchline_multiplier(points: f64) -> f64 {
+    1. + 5. * (points / (points + 240.))
+}
+
+/// 由组装方提供时刻基础速度和等级伤害。
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(
     feature = "diagnostics",
@@ -43,8 +64,11 @@ pub struct AhaPerformer {
 )]
 pub struct AhaMoment {
     pub speed: f64,
+    /// ElationBasicLevelDamage，80 级为 7535.107。笑点在命中时另算。
     pub base_damage: f64,
-    /// 待实测取值时点。当前按场景提供的阿哈面板，在每次压轴施放期间借用。
+    /// 指定羁绊阿哈的面板载体时，每次施放前读取该单位的实时增量。
+    pub bonus_source: Option<String>,
+    /// 未指定载体时使用的独立羁绊面板。
     pub bonuses: AhaBonuses,
     pub elation: BTreeMap<String, f64>,
     /// 已登记增益的完整 ID，例如 cw/status/emanator。
@@ -55,7 +79,7 @@ pub struct AhaMoment {
 /// 整个回合只允许顺序施放，不向参演者暴露调度队列。
 pub(crate) trait MomentTurn {
     fn promoted(&self, owner: &str) -> Result<bool, String>;
-    fn cast(&mut self, owner: &str, skill: &str, borrow: bool) -> Result<(), String>;
+    fn cast(&mut self, owner: &str, skill: &str) -> Result<(), String>;
 }
 pub(crate) fn perform(
     turn: &mut impl MomentTurn,
@@ -68,10 +92,10 @@ pub(crate) fn perform(
         } else {
             &p.action
         };
-        turn.cast(&p.owner, skill, false)?;
+        turn.cast(&p.owner, skill)?;
     }
     if let Some(star) = star {
-        turn.cast(&star.owner, &star.finale, star.extended_manifold)?;
+        turn.cast(&star.owner, &star.finale)?;
     }
     Ok(())
 }

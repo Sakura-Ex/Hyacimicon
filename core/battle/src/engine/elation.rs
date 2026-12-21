@@ -7,14 +7,51 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn spawn_moment(&mut self) -> Result<(), String> {
         if let Some(config) = &self.input.mechanics.aha_moment {
             config.validate(self.input, self.input.mechanics.aha.as_ref(), true)?;
-            self.register_independent(MOMENT_AXIS, config.speed, IndependentAction::Moment);
-        } else if self.input.mechanics.aha.is_some() {
-            return Err("missing moment for Aha".into());
+            let mut speed = config.speed;
+            let star = self.input.mechanics.aha.as_ref().map(|s| &s.owner);
+            for owner in config.performers.iter().map(|p| &p.owner).chain(star) {
+                let actor = self.participant(owner)?;
+                speed = finite(
+                    speed + self.elation_rules(actor).aha_speed_bonus,
+                    "moment speed",
+                )?;
+                self.gain_banger(actor, 20.)?;
+            }
+            self.independents.moment_speed = speed;
+            self.register_independent(MOMENT_AXIS, speed, IndependentAction::Moment);
+            self.seed_punchlines(config)?;
+            // 万相挂在星神身上，队友自身没有速度状态也要跟随升格启停。
+            if self.tracks_promoted_speed() {
+                for (actor, _) in self.input.participants() {
+                    if self.units[actor].on_row(BattleRow::Front) {
+                        self.prepare_speed(actor, false)?;
+                    }
+                }
+            }
+        } else if self.input.mechanics.aha.is_some()
+            || !self.input.mechanics.elation_skills.is_empty()
+        {
+            return Err("missing moment for elation skills".into());
         }
         Ok(())
     }
 
-    pub(in crate::engine) fn act_moment(&mut self, _axis: usize) -> Result<(), String> {
+    // 4.7 StageAbility_Elation 的 OnEnterBattle 和 OnListenElationTimeEnd。
+    fn seed_punchlines(&mut self, config: &AhaMoment) -> Result<(), String> {
+        let star = self.input.mechanics.aha.as_ref().map(|s| &s.owner);
+        let mut count = 0;
+        for owner in config.performers.iter().map(|p| &p.owner).chain(star) {
+            if self.units[self.participant(owner)?].alive() {
+                count += 1;
+            }
+        }
+        if count != 0 {
+            self.gain_punchlines(MOMENT_AXIS, f64::from(count))?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn act_moment(&mut self, axis: usize) -> Result<(), String> {
         let config = self
             .input
             .mechanics
@@ -25,18 +62,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
         trace!(
             self,
             "aha_moment_start",
-            Source::Axis(_axis),
+            Source::Axis(axis),
             None,
             None,
-            None,
+            Some(self.independents.punchlines),
             None
         );
-        // 开始时扣除现有余额，施放期间新获得的笑点留给下一次时刻。
-        let consumed = std::mem::take(&mut self.independents.punchlines);
         self.independents.moment_damage = Some(0.);
         let result = moment::perform(self, config, self.input.mechanics.aha.as_ref());
         let _total = self.independents.moment_damage.take();
+        self.axes[axis].speed = self.independents.moment_speed;
         result?;
+        // StageAbility_Elation 在 OnListenElationTimeEnd 读取当前点数，发放好活后清空。
+        let consumed = std::mem::take(&mut self.independents.punchlines);
+        // 只给实际施放者发放。最后一人结束前，前面参演者仍持有原来的点数。
+        for i in 0..self.independents.performers.len() {
+            self.gain_banger(self.independents.performers[i], consumed)?;
+        }
+        self.independents.performers.clear();
         if let Some(star) = self
             .input
             .mechanics
@@ -49,13 +92,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 *used = 0.;
             }
             if let Some(refund) = star.refund(consumed, self.elation_promoted(owner)) {
+                trace!(
+                    self,
+                    "punchline_refund",
+                    owner,
+                    None,
+                    Some(MOMENT_AXIS),
+                    Some(refund),
+                    None
+                );
                 self.gain_punchlines(MOMENT_AXIS, refund)?;
             }
         }
+        self.seed_punchlines(config)?;
         trace!(
             self,
             "aha_moment_end",
-            Source::Axis(_axis),
+            Source::Axis(axis),
             None,
             None,
             _total,
@@ -78,7 +131,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let config = self.input.mechanics.aha.as_ref();
         let total = finite(self.independents.punchlines + amount, "punchlines")?;
         self.independents.punchlines = total;
-        let Some(config) = config else { return Ok(()) };
+        let Some(config) = config else {
+            #[cfg(feature = "diagnostics")]
+            if let Some(axis) = self.axes.iter().position(|a| a.id == MOMENT_AXIS) {
+                self.emit(
+                    "punchlines",
+                    Source::Axis(axis),
+                    None,
+                    Some(action),
+                    Some(total),
+                    None,
+                );
+            }
+            return Ok(());
+        };
         let owner = self.participant(&config.owner)?;
         let unit = &self.units[owner];
         let used = unit
@@ -151,6 +217,151 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Some((source, *element)))
     }
 
+    pub(super) fn tracks_promoted_speed(&self) -> bool {
+        let mechanics = &self.input.mechanics;
+        mechanics.aha.is_some() && !mechanics.elation_skills.is_empty()
+    }
+
+    fn elation_rules(&self, actor: usize) -> ElationSkillRules {
+        self.input
+            .mechanics
+            .elation_skills
+            .get(self.units[actor].spec.id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn boost_moment_speed(&mut self, amount: f64) -> Result<(), String> {
+        if amount < 0. || !amount.is_finite() {
+            return Err("invalid temporary moment speed".into());
+        }
+        let axis = self
+            .axes
+            .iter_mut()
+            .find(|a| a.id == MOMENT_AXIS && matches!(a.kind, AxisKind::Independent(_)))
+            .ok_or("missing moment axis")?;
+        axis.speed = finite(axis.speed + amount, "moment speed")?;
+        Ok(())
+    }
+
+    pub(super) fn banger(&self, actor: usize) -> f64 {
+        self.independents
+            .bangers
+            .iter()
+            .filter(|(id, _, _)| *id == actor)
+            .map(|(_, points, _)| *points)
+            .sum()
+    }
+
+    pub(super) fn gain_banger(&mut self, actor: usize, amount: f64) -> Result<(), String> {
+        if !amount.is_finite() || amount < 0. || self.input.mechanics.aha_moment.is_none() {
+            return Err("invalid banger gain or missing moment".into());
+        }
+        if amount == 0. {
+            return Ok(());
+        }
+        let _total = finite(self.banger(actor) + amount, "banger")?;
+        let turns = 2 + self.elation_rules(actor).extra_banger_turns;
+        // 同一角色、相同剩余寿命的点数可以合并。其他批次照常独立到期。
+        if let Some((_, points, _)) = self
+            .independents
+            .bangers
+            .iter_mut()
+            .find(|(id, _, left)| *id == actor && *left == turns)
+        {
+            *points += amount;
+        } else {
+            self.independents.bangers.push((actor, amount, turns));
+        }
+        trace!(self, "banger", actor, None, None, Some(_total), None);
+        Ok(())
+    }
+
+    pub(super) fn tick_bangers(&mut self, actor: usize) {
+        self.independents.bangers.retain_mut(|(id, _, left)| {
+            if *id == actor {
+                *left -= 1;
+            }
+            *left > 0
+        });
+    }
+
+    pub(super) fn elation_multiplier(&self, actor: usize) -> f64 {
+        let rules = self.elation_rules(actor);
+        let points = if self.independents.moment_damage.is_some() {
+            self.independents.punchlines
+        } else if self.action_caster() == Some(actor)
+            && self
+                .current_action
+                .is_some_and(|a| a.mode == CastMode::Moment)
+        {
+            rules.fixed_punchlines
+        } else {
+            self.banger(actor)
+        };
+        moment::punchline_multiplier(points) * (1. + rules.merrymaking)
+    }
+
+    /// 以欢愉技为采样边界。同一技能的各段共用快照，下一位重新读取。
+    pub(super) fn begin_elation_borrow(
+        &mut self,
+        actor: usize,
+        mode: CastMode,
+    ) -> Result<(), String> {
+        if mode != CastMode::Moment {
+            return Ok(());
+        }
+        let m = &self.input.mechanics;
+        let ratio = if m
+            .aha
+            .as_ref()
+            .is_some_and(|s| s.extended_manifold && s.owner == self.units[actor].spec.id)
+        {
+            1.
+        } else {
+            self.elation_rules(actor).borrow
+        };
+        if ratio == 0. {
+            return Ok(());
+        }
+        let moment = m.aha_moment.as_ref().ok_or("missing moment")?;
+        let b = if let Some(id) = &moment.bonus_source {
+            let source = self.participant(id)?;
+            let panel = CurrencyWarsDamage::effective_panel(
+                &m.currency_wars[source],
+                &self.units[source].modifiers,
+            )?;
+            AhaBonuses {
+                front_strength: panel.front.bonus,
+                back_strength: panel.back.bonus,
+                damage_bonus: panel.damage_bonus,
+                lucky_hit_rate: panel.lucky_hit_rate,
+                lucky_hit_damage: panel.lucky_hit_damage,
+                break_efficiency: self.total(source, Attribute::BreakEfficiency)?,
+                break_effect: self.total(source, Attribute::BreakEffect)?,
+            }
+        } else {
+            moment.bonuses.clone()
+        };
+        self.units[actor].borrowed = Some(Box::new(AhaBonuses {
+            front_strength: b.front_strength * ratio,
+            back_strength: b.back_strength * ratio,
+            damage_bonus: b.damage_bonus * ratio,
+            lucky_hit_rate: b.lucky_hit_rate * ratio,
+            lucky_hit_damage: b.lucky_hit_damage * ratio,
+            break_efficiency: b.break_efficiency * ratio,
+            break_effect: b.break_effect * ratio,
+        }));
+        self.units[actor].modifiers.currency_wars_revision += 1;
+        Ok(())
+    }
+
+    pub(super) fn end_elation_borrow(&mut self, actor: usize, mode: CastMode) {
+        if mode == CastMode::Moment && self.units[actor].borrowed.take().is_some() {
+            self.units[actor].modifiers.currency_wars_revision += 1;
+        }
+    }
+
     fn participant(&self, id: &str) -> Result<usize, String> {
         self.input
             .participants()
@@ -174,7 +385,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .position(|a| a.id == id)
             .ok_or_else(|| format!("missing elation skill {id}"))?;
-        self.act(actor, action, CastMode::Moment, None)
+        self.act(actor, action, CastMode::Moment, None)?;
+        self.independents.performers.push(actor);
+        Ok(())
     }
 
     pub(in crate::engine) fn emanator_bonus(&self, actor: usize, stat: Attribute) -> f64 {
@@ -213,23 +426,8 @@ impl<F: DamageFormula> moment::MomentTurn for State<'_, F> {
     fn promoted(&self, owner: &str) -> Result<bool, String> {
         Ok(self.elation_promoted(self.participant(owner)?))
     }
-    fn cast(&mut self, owner: &str, skill: &str, borrow: bool) -> Result<(), String> {
+    fn cast(&mut self, owner: &str, skill: &str) -> Result<(), String> {
         let actor = self.participant(owner)?;
-        if !borrow {
-            return self.perform_skill(actor, skill);
-        }
-        let panel = &self
-            .input
-            .mechanics
-            .aha_moment
-            .as_ref()
-            .ok_or("missing moment")?
-            .bonuses;
-        self.units[actor].borrowed = Some(panel);
-        self.units[actor].modifiers.currency_wars_revision += 1;
-        let result = self.perform_skill(actor, skill);
-        self.units[actor].borrowed = None;
-        self.units[actor].modifiers.currency_wars_revision += 1;
-        result
+        self.perform_skill(actor, skill)
     }
 }

@@ -318,6 +318,8 @@ impl<F: DamageFormula> State<'_, F> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
         self.character_attack_end(actor, action)?;
+        let insert_hit = std::mem::take(&mut self.attack.insert_hit);
+        self.wave_attack_end(actor, action, insert_hit)?;
         if self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len()) {
             self.dispatch_attack_finish(BattleEvent::AfterAttack, actor, action)?;
             if self.attack.boundary == AttackBoundary::Manual

@@ -10,6 +10,8 @@ pub const AGLAEA_SPEED_STACKS: &str = "aglaea.speed_stacks";
 /// 敌人身上是否有生效的间隙织线，1 为有，0 为无。
 pub const AGLAEA_THREAD: &str = "aglaea.thread";
 mod aha_debt;
+mod aventurine_sp;
+pub use crate::characters::elation::aventurine_sp::AventurineSp;
 mod elation;
 mod enemy_phases;
 pub use crate::characters::elation::{aha::*, moment::*};

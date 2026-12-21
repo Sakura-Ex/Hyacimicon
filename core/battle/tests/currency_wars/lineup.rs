@@ -40,7 +40,11 @@ fn three_characters_match_pre_migration_battles() {
         close(state(&r, "p1").energy, jade);
         close(state(&r, "p2").energy, aglaea);
         close(state(&r, "p2/garmentmaker").hp, 1228.);
-        close(state(&r, "f").hp, hp);
+        // b5bbdfde 的三次追击各为 191.40625，依次持有 20、21、1 点好活。
+        // 压轴含分摊为 455，种子 123 时暴击。只对这些命中补算新增笑点乘区。
+        let extra = 191.40625 * (100. / 260. + 105. / 261. + 5. / 241.)
+            + (if seed == 123 { 910. } else { 455. }) * 5. / 241.;
+        assert!((state(&r, "f").hp - (hp - extra)).abs() < 1e-7);
     }
 }
 #[cfg(feature = "diagnostics")]
@@ -75,6 +79,8 @@ fn registration_keys_are_unique_and_cover_the_migrated_forms() {
     }
     for (id, base, row) in [
         (1511, 1511, BattleRow::Front),
+        (1513, 1513, BattleRow::Front),
+        (151302, 1513, BattleRow::Front),
         (1402, 1402, BattleRow::Front),
         (151112, 1511, BattleRow::Front),
         (151122, 1511, BattleRow::Front),
