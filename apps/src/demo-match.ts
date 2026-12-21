@@ -147,7 +147,8 @@ function legal(s: MatchSnapshot) {
     add({ kind: "restartBattle" });
     add({ kind: "leaveBattle" });
   }
-  if (phase.kind === "battleAway") add({ kind: "reenterBattle" });
+  const hasFront = p?.board.pieces.some(piece => piece.slot.zone === "front");
+  if (phase.kind === "battleAway" && hasFront) add({ kind: "reenterBattle" });
   if (!p) return actions;
   const normal = phase.kind === "preparation" && !phase.openTraitChoice;
   const returned = "view" in phase && phase.view === "preparation";
@@ -202,7 +203,7 @@ function legal(s: MatchSnapshot) {
   if (p.resources.gold >= 4 && p.resources.experienceToNextLevel !== null) add({ kind: "buyExperience" }, 4);
   add({ kind: "lockShop", locked: !p.shop.locked });
   if (phase.spotlightAvailable && fielded(p).length) add({ kind: "openSpotlight" });
-  add({ kind: "startBattle" });
+  if (hasFront) add({ kind: "startBattle" });
   return actions;
 }
 

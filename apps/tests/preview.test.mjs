@@ -406,3 +406,20 @@ test("HTTP sends only the revision-scoped action and streams updates across UTF-
   for await (const event of value(await port.subscribeMatch(action))) updates.push(event);
   assert.deepEqual(updates, [update, update]);
 });
+
+test("battle away requires a front unit before reentry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const port = demoSessionPort();
+  let s = value(await port.preview(input, "preparation"));
+  const front = () => s.preparation.board.pieces.filter(piece => piece.slot.zone === "front");
+  while (front().length > 1) s = await execute(port, s, "sell", a => a.pieceId === front()[0].pieceId);
+  s = await execute(port, s, "startBattle");
+  s = await execute(port, s, "leaveBattle");
+  const id = front()[0].pieceId;
+  s = await execute(port, s, "move", a => a.pieceId === id && a.destination.zone === "back" &&
+    !s.preparation.board.pieces.some(p => p.slot.zone === "back" && p.slot.index === a.destination.index));
+  assert.equal(front().length, 0);
+  assert.deepEqual(kinds(s), ["move"]);
+  s = await execute(port, s, "move", a => a.pieceId === id && a.destination.zone === "front");
+  assert.equal((await execute(port, s, "reenterBattle")).phase.kind, "battle");
+});
