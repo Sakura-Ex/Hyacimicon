@@ -141,6 +141,9 @@ impl<F: DamageFormula> State<'_, F> {
                         TargetHealthField::AccumulatedHpLoss => unit.health.accumulated_hp_loss,
                     })
                 }
+                TargetValue::Energy(target) => {
+                    Ok(self.units[self.expression_target(owner, target)?].energy)
+                }
                 TargetValue::Toughness(target, ratio) => {
                     let i = self.expression_target(owner, target)?;
                     let unit = &self.units[i];

@@ -1388,15 +1388,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 返回显式命中类别或来源的默认类别。
     pub(super) fn hit_attack_type(&self, actor: usize) -> AttackType {
-        self.damage_attack_type
-            .unwrap_or(if self.is_opening_event(actor) {
+        self.damage_attack_type.unwrap_or_else(|| {
+            if self.is_opening_event(actor) {
                 AttackType::Insert
+            } else if self.event_depth == 0
+                && self.current_summon.is_none()
+                && self.action_caster() == Some(actor)
+                && self
+                    .current_action
+                    .is_some_and(|a| a.kind == ActionKind::Ultimate)
+            {
+                AttackType::Ultimate
             } else {
                 AttackType::Direct
-            })
+            }
+        })
     }
 
-    /// Use the innermost alias for this source and original hit category.
+    /// 优先使用当前来源最内层的显式别名，再检查持有者的终结技状态。
     pub(super) fn regarded_hit_attack_type(
         &self,
         actor: usize,
@@ -1406,6 +1415,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .rev()
             .find_map(|&(source, from, to)| (source == actor && from == original).then_some(to))
+            .or_else(|| {
+                (original == AttackType::Ultimate
+                    && self.units[actor].modifiers.instances.iter().any(|m| {
+                        m.values
+                            .iter()
+                            .any(|&(p, v)| p == Property::UltimateAsFollowUp && v > 0.)
+                    }))
+                .then_some(AttackType::Insert)
+            })
     }
 
     /// Retain departed instances for snapshots and invalidate their pending requests.

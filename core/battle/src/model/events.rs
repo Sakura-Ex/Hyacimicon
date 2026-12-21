@@ -70,6 +70,8 @@ pub enum BattleEvent {
     ShieldExpired,
     /// 能量变化以实际收支单位为主体，战技点变化以执行者为主体。
     EnergyGained,
+    /// 回能超过上限的部分，主体、来源和目标与 EnergyGained 相同。
+    EnergyOverflow,
     EnergySpent,
     SkillPointsGained,
     SkillPointsSpent,
@@ -123,7 +125,7 @@ pub enum EventValue {
     ShieldAbsorbed,
     /// 本层增加、击破时吸收或到期时移除的盾量。
     ShieldAmount,
-    /// 本次能量或战技点实际收支的绝对值。
+    /// 本次能量或战技点实际收支的绝对值，EnergyOverflow 取溢出量。
     ResourceAmount,
     /// 本次经过的行动值。
     ElapsedAv,

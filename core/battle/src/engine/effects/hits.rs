@@ -196,8 +196,7 @@ impl<F: DamageFormula> State<'_, F> {
             } else if selection == BounceSelection::PreferUnhit {
                 self.prefer_unhit_target(actor, action, counts)?
             } else {
-                self.targets(actor, action, Target::EnemyRandomUniform)?
-                    .next()
+                self.random_enemy(actor, action, Target::EnemyRandomUniform)?
             };
             let Some(victim) = selected else { break };
             let anchor = self.units[victim].position;

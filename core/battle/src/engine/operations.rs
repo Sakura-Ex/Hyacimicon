@@ -848,6 +848,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // 群体额外战技没有主目标，跳过默认选敌。
+        let primary_target = if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
+            self.forced_primary(actor, action).or(primary_target)
+        } else {
+            primary_target
+        };
         self.bound_target = if mode == CastMode::ExtraSkill && primary_target.is_none() {
             None
         } else {

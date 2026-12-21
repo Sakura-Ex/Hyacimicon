@@ -146,10 +146,12 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.crit_rate = self.total(actor, Attribute::CritRate)?;
                 }
                 attacker.crit_damage = self.total(actor, Attribute::CritDamage)?;
-                if attack_type == AttackType::Insert
-                    || self.regarded_hit_attack_type(actor, attack_type) == Some(AttackType::Insert)
-                {
-                    let modifiers = &self.units[actor].modifiers;
+                let regarded = self.regarded_hit_attack_type(actor, attack_type);
+                let modifiers = &self.units[actor].modifiers;
+                if attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate) {
+                    attacker.damage_bonus += modifiers.delta(Property::UltimateDamageBonus)?;
+                }
+                if attack_type == AttackType::Insert || regarded == Some(AttackType::Insert) {
                     attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
                     attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
                 }

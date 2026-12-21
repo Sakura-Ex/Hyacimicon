@@ -34,6 +34,10 @@ pub enum Expression {
         target: Target,
         field: TargetHealthField,
     },
+    /// 读取已绑定单位当前的普通能量。
+    TargetEnergy {
+        target: Target,
+    },
     /// 读取已绑定目标的当前韧性，ratio 为真时返回其占韧性上限的比例。
     TargetToughness {
         target: Target,
@@ -160,6 +164,7 @@ pub(crate) enum TargetValue<'a> {
     Variable(Target, &'a str, f64),
     Attribute(Target, Attribute, Read),
     Health(Target, TargetHealthField),
+    Energy(Target),
     Toughness(Target, bool),
     Context(TargetContextField),
 }
@@ -221,6 +226,7 @@ impl Expression {
             Self::TargetHealth { target, field } => {
                 target_value(TargetValue::Health(*target, *field))?
             }
+            Self::TargetEnergy { target } => target_value(TargetValue::Energy(*target))?,
             Self::TargetToughness { target, ratio } => {
                 target_value(TargetValue::Toughness(*target, *ratio))?
             }

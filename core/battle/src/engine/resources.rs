@@ -1,4 +1,4 @@
-//! 行动费用在付款时检查，效果按余额截断。监听器只收到实际收支。
+//! 行动费用在付款时检查，效果按余额截断。回能溢出单独通知。
 use super::*;
 
 /// 动作自带收益已有动作回放，显式效果单独记录。
@@ -90,6 +90,7 @@ impl<F: DamageFormula> State<'_, F> {
         finite(amount, "energy change")?;
         let unit = &mut self.units[recipient];
         let before = unit.energy;
+        let overflow = (amount - (unit.spec.max_energy - before)).max(0.0);
         unit.energy = (before + amount).clamp(0.0, unit.spec.max_energy);
         let actual = unit.energy - before;
         if origin != ResourceOrigin::Action {
@@ -108,7 +109,14 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             BattleEvent::EnergySpent
         };
-        self.resource_event(event, actor, recipient, action, actual.abs())
+        self.resource_event(event, actor, recipient, action, actual.abs())?;
+        self.resource_event(
+            BattleEvent::EnergyOverflow,
+            actor,
+            recipient,
+            action,
+            overflow,
+        )
     }
 
     /// 专属资源按表达式给定的点数直接增减，不参与普通回能倍率和能量事件。

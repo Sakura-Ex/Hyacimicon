@@ -77,6 +77,48 @@ impl<F: DamageFormula> State<'_, F> {
                 .is_some_and(|ids| ids.contains(&action.id))
     }
 
+    fn taunt_source(&self, actor: usize) -> Option<usize> {
+        self.units[actor]
+            .modifiers
+            .instances
+            .iter()
+            .rev()
+            .find_map(|m| {
+                (m.values
+                    .iter()
+                    .any(|&(p, v)| p == Property::ForcedTaunt && v > 0.0)
+                    && self.is_primary_enemy(actor, m.source_index))
+                .then_some(m.source_index)
+            })
+    }
+
+    pub(super) fn forced_primary(&self, actor: usize, action: &Action) -> Option<usize> {
+        let source = self.taunt_source(actor)?;
+        (matches!(
+            action.kind,
+            ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
+        ) && !self.targets_allies(actor, action)
+            && self.accepts_primary(actor, action, source)
+            && bound_enemy_hit(&action.effects, 0, false))
+        .then_some(source)
+    }
+
+    fn active_taunt_source(&self, actor: usize) -> Option<usize> {
+        let active = self.current_action?;
+        if self.event_depth != 0
+            || self.current_summon.is_some()
+            || active.actor != actor
+            || matches!(active.mode, CastMode::Controlled(_))
+            || !matches!(
+                active.kind,
+                ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
+            )
+        {
+            return None;
+        }
+        self.taunt_source(actor)
+    }
+
     /// Return selectable runtime instances for an already validated operation.
     pub(in crate::engine) fn primary_candidates(
         &self,
@@ -88,8 +130,10 @@ impl<F: DamageFormula> State<'_, F> {
         if !friendly && !has_bound_enemy_hit(&action.effects, 0) {
             return Err("action does not accept a primary enemy target".into());
         }
+        let forced = self.forced_primary(actor, action);
         Ok(self
             .candidates(actor, friendly == self.units[actor].ally)
+            .filter(move |&i| forced.is_none_or(|source| source == i))
             .filter(move |&i| self.accepts_primary(actor, action, i))
             .map(|index| (index, self.units[index].spec.id)))
     }
@@ -210,12 +254,17 @@ impl<F: DamageFormula> State<'_, F> {
             Target::OwnedMemosprite => self.owned_memosprite(actor),
             Target::MemospriteOwner => self.memosprite_owner(actor),
             Target::AllyLowestHp => self.lowest_hp_target(actor, side),
-            Target::EnemyLowestHp => self.lowest_hp_target(actor, !side),
+            Target::EnemyLowestHp => self
+                .active_taunt_source(actor)
+                .or_else(|| self.lowest_hp_target(actor, !side)),
             Target::AllAllies | Target::AllEnemies => {
                 return Ok(self.all_targets(actor, target));
             }
             Target::EnemyRandomUniform | Target::EnemyRandomTaunt => {
-                self.random_enemy(actor, action, target)?
+                match self.active_taunt_source(actor) {
+                    Some(source) => Some(source),
+                    None => self.random_enemy(actor, action, target)?,
+                }
             }
         };
         Ok(Targets::One(selected))
@@ -226,7 +275,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.candidates(actor, ally).collect()
     }
 
-    fn random_enemy(
+    pub(in crate::engine) fn random_enemy(
         &mut self,
         actor: usize,
         action: &str,
@@ -250,6 +299,10 @@ impl<F: DamageFormula> State<'_, F> {
 /// A direct hit, status or chance gate with a bound target opts in. Effects exclusively behind a
 /// condition or retarget scope do not advertise a selectable primary enemy.
 pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
+    bound_enemy_hit(effects, depth, true)
+}
+
+fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool {
     depth < 64
         && effects.iter().any(|effect| match effect {
             Effect::Bounce { hits: 1.., .. }
@@ -264,8 +317,8 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
                         ..
                     },
                 ..
-            }
-            | Effect::AddModifier {
+            } => include_area,
+            Effect::AddModifier {
                 target: Target::AbilityTarget,
                 ..
             }
@@ -331,7 +384,7 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
             | Effect::LinkedAttackInstance { effects, .. }
             | Effect::WithAttackScope { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => {
-                has_bound_enemy_hit(effects, depth + 1)
+                bound_enemy_hit(effects, depth + 1, include_area)
             }
             _ => false,
         })

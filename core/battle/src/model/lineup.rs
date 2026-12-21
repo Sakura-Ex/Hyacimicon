@@ -134,9 +134,12 @@ pub struct TeamBuild {
     pub scores: BTreeMap<String, AllyScore>,
 }
 
-pub(super) struct Team {
+pub(crate) struct Team {
     pub input: TeamBuild,
     pub elements: BTreeMap<String, Element>,
+    pub paths: BTreeMap<String, CharacterPath>,
+    /// 入场转化后按留场队员统计，保留同编号装备的实际件数。
+    pub equipment_counts: BTreeMap<String, usize>,
 }
 
 impl Scenario {
@@ -173,6 +176,8 @@ impl Scenario {
         let mut team = Team {
             input,
             elements: BTreeMap::new(),
+            paths: BTreeMap::new(),
+            equipment_counts: BTreeMap::new(),
         };
         if !team.input.level_base_attack.is_finite() || team.input.level_base_attack < 0. {
             return Err("invalid level base attack".into());
@@ -220,6 +225,11 @@ impl Scenario {
                     let reg = character_registration(build.id)
                         .ok_or_else(|| format!("unsupported character {}", build.id))?;
                     team.elements.insert(build.owner.clone(), reg.element);
+                    if let Some(path) = reg.path {
+                        team.paths.insert(build.owner.clone(), path);
+                    }
+                    team.equipment_counts
+                        .insert(build.owner.clone(), build.equipment_ids.len());
                     registered.push((i, build, reg));
                 }
             }

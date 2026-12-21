@@ -1054,3 +1054,49 @@ fn explicit_s2_style_bindings_reject_duplicate_or_mismatched_numbers() {
     assert_eq!(c.trait_definition(first).s2_id, Some(200602));
     assert_eq!(c.trait_definition(second).s2_id, Some(201002));
 }
+
+#[test]
+fn blade_sp_uses_two_factions_and_equipment_in_either_row() {
+    use run_core::TraitKind::{Faction, Style};
+    for (field, row) in [(1, BattleRow::Front), (5, BattleRow::Back)] {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 0, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        let traits = [(100802, Faction), (200302, Style), (100302, Faction)]
+            .map(|(id, k)| catalog.define_s2_trait(id, k, [2]).unwrap());
+        catalog.set_innate_traits(catalog.character_id(4, 0), traits);
+        catalog
+            .bind_s2_roles(&[100402, 111202, 150702, 140202])
+            .unwrap();
+        let mut game = paired_with_aglaea(catalog, field);
+        let run = game.preparation().unwrap();
+        let owner = run.field()[0].unwrap();
+        let item = run.add_equipment(42);
+        assert!(run.equip_from_bag(item, owner));
+        let start = game.start_battle(|| 42).unwrap();
+        let mut s = scene();
+        s.allies.truncate(2);
+        s.max_actions = 30;
+        s.max_av = 2000.;
+        start
+            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .unwrap();
+        assert_eq!(s.mechanics.currency_wars[1].row, row);
+        assert_eq!(
+            s.mechanics.automatic_allies.contains("right"),
+            row == BattleRow::Back
+        );
+        for (status, id) in s
+            .mechanics
+            .trait_status
+            .iter()
+            .zip([100802, 200302, 100302])
+        {
+            assert_eq!(status.id, Some(id));
+            assert_eq!(status.members, 1);
+            assert_eq!(status.active_threshold, 0);
+        }
+        assert_eq!(s.mechanics.trait_status.len(), 3);
+        let result = simulate(&s, 42).unwrap();
+        assert_eq!(result.actions, 30);
+    }
+}

@@ -53,6 +53,8 @@ pub enum Property {
     SpeedAddedRatio,
     /// 每层按持有者入场仇恨值加算，5.0 表示提高 500%。
     TauntRatio,
+    /// 正值使持有者的主动单体选敌优先锁定状态来源。
+    ForcedTaunt,
     /// 转化在读取属性时求值，默认写入额外区。
     Conversion {
         target: Attribute,
@@ -71,6 +73,10 @@ pub enum Property {
     InsertCritDamage,
     /// 追加攻击命中时额外计入增伤。
     InsertDamageBonus,
+    /// 终结技命中时额外计入增伤。
+    UltimateDamageBonus,
+    /// 正值使终结技命中同时视为追加攻击。
+    UltimateAsFollowUp,
     /// 持有者受击时，与攻击者提供的减防比例加算。
     DefenseReductionTaken,
     /// 当前生命不超过上限一半时额外计入易伤。

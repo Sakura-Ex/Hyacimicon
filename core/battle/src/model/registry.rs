@@ -20,10 +20,24 @@ pub enum CharacterForm {
     Back,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharacterPath {
+    Destruction,
+    Hunt,
+    Erudition,
+    Harmony,
+    Nihility,
+    Preservation,
+    Remembrance,
+    Elation,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct CharacterRegistration {
     pub id: u32,
     pub base_id: u32,
+    /// 玩法专属单位可缺少基础角色命途。
+    pub path: Option<CharacterPath>,
     pub form: CharacterForm,
     pub element: Element,
     /// 固定阵位。前后台通用形态在没有阵位信息时默认前台。
@@ -37,6 +51,7 @@ pub struct CharacterRegistration {
 const AHA: CharacterRegistration = CharacterRegistration {
     id: 1511,
     base_id: 1511,
+    path: Some(CharacterPath::Elation),
     form: CharacterForm::Base,
     element: Element::Quantum,
     row: BattleRow::Front,
@@ -47,6 +62,7 @@ const AHA: CharacterRegistration = CharacterRegistration {
 const AGLAEA: CharacterRegistration = CharacterRegistration {
     id: 1402,
     base_id: 1402,
+    path: Some(CharacterPath::Remembrance),
     form: CharacterForm::Base,
     element: Element::Thunder,
     row: BattleRow::Front,
@@ -58,6 +74,7 @@ const AGLAEA: CharacterRegistration = CharacterRegistration {
 const HYACINE: CharacterRegistration = CharacterRegistration {
     id: 1409,
     base_id: 1409,
+    path: Some(CharacterPath::Remembrance),
     form: CharacterForm::Base,
     element: Element::Wind,
     row: BattleRow::Front,
@@ -71,6 +88,7 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
 const KAFKA: CharacterRegistration = CharacterRegistration {
     id: 1005,
     base_id: 1005,
+    path: Some(CharacterPath::Nihility),
     form: CharacterForm::Base,
     element: Element::Thunder,
     row: BattleRow::Front,
@@ -82,6 +100,7 @@ const KAFKA: CharacterRegistration = CharacterRegistration {
 const CLARA: CharacterRegistration = CharacterRegistration {
     id: 1107,
     base_id: 1107,
+    path: Some(CharacterPath::Destruction),
     form: CharacterForm::Base,
     element: Element::Physical,
     row: BattleRow::Front,
@@ -95,6 +114,7 @@ const CLARA: CharacterRegistration = CharacterRegistration {
 const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
     id: 1213,
     base_id: 1213,
+    path: Some(CharacterPath::Destruction),
     form: CharacterForm::Base,
     element: Element::Imaginary,
     row: BattleRow::Front,
@@ -108,6 +128,7 @@ const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
 const XUEYI: CharacterRegistration = CharacterRegistration {
     id: 1214,
     base_id: 1214,
+    path: Some(CharacterPath::Destruction),
     form: CharacterForm::Base,
     element: Element::Quantum,
     row: BattleRow::Front,
@@ -121,6 +142,7 @@ const XUEYI: CharacterRegistration = CharacterRegistration {
 const HANYA: CharacterRegistration = CharacterRegistration {
     id: 1215,
     base_id: 1215,
+    path: Some(CharacterPath::Harmony),
     form: CharacterForm::Base,
     element: Element::Physical,
     row: BattleRow::Front,
@@ -134,6 +156,7 @@ const HANYA: CharacterRegistration = CharacterRegistration {
 const TRIBBIE: CharacterRegistration = CharacterRegistration {
     id: 1403,
     base_id: 1403,
+    path: Some(CharacterPath::Harmony),
     form: CharacterForm::Base,
     element: Element::Quantum,
     row: BattleRow::Front,
@@ -147,6 +170,7 @@ const TRIBBIE: CharacterRegistration = CharacterRegistration {
 const PHAINON: CharacterRegistration = CharacterRegistration {
     id: 1408,
     base_id: 1408,
+    path: Some(CharacterPath::Destruction),
     form: CharacterForm::Base,
     element: Element::Physical,
     row: BattleRow::Front,
@@ -157,7 +181,27 @@ const PHAINON: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const BLADE_SP: CharacterRegistration = CharacterRegistration {
+    id: 1507,
+    base_id: 1507,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 160.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::blade_sp::install,
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    BLADE_SP,
+    CharacterRegistration {
+        id: 150702,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 80.,
+        install: crate::currency_wars::characters::nihility::blade_sp::install,
+        ..BLADE_SP
+    },
     AHA,
     CharacterRegistration {
         id: 151112,
@@ -177,6 +221,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     CharacterRegistration {
         id: 131402,
         base_id: 1314,
+        path: Some(CharacterPath::Erudition),
         form: CharacterForm::Back,
         element: Element::Quantum,
         row: BattleRow::Back,
@@ -206,6 +251,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     CharacterRegistration {
         id: 150402,
         base_id: 1504,
+        path: Some(CharacterPath::Hunt),
         form: CharacterForm::Back,
         element: Element::Thunder,
         row: BattleRow::Back,
@@ -313,6 +359,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     CharacterRegistration {
         id: 604202,
         base_id: 6042,
+        path: None,
         form: CharacterForm::Back,
         element: Element::Quantum,
         row: BattleRow::Back,
@@ -325,6 +372,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     CharacterRegistration {
         id: 141402,
         base_id: 1414,
+        path: Some(CharacterPath::Preservation),
         form: CharacterForm::Back,
         element: Element::Physical,
         row: BattleRow::Back,

@@ -2,6 +2,7 @@ mod aglaea;
 mod aha;
 mod ashveil;
 mod blade;
+mod blade_sp;
 mod clara;
 mod combo;
 mod control;
