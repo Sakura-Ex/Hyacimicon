@@ -167,14 +167,44 @@ fn merge_svarog(selected: &[u32], build: &mut SvarogBuild) -> Result<(), String>
         return Ok(());
     }
     build.validate()?;
-    // 手填配置和运营记录可能描述同一次改装。战备升级取两者次数的较大值。
-    let mut manual = build.enhancements.iter().filter(|&&id| id == 4001).count();
+    // 手填配置和运营记录会重叠。每次选择抵消一条手填记录，保留两边较多的次数。
+    let mut unmatched = build.enhancements.clone();
     for &id in selected {
-        if id == 4001 && manual > 0 {
-            manual -= 1;
-        } else if id == 4001 || !build.has(id) {
+        if let Some(index) = unmatched.iter().position(|&manual| manual == id) {
+            unmatched.swap_remove(index);
+        } else {
             build.enhancements.push(id);
         }
     }
-    Ok(())
+    build.validate()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svarog_matches_overlapping_selections_one_for_one() {
+        for (manual, selected) in [(3, 1), (1, 3), (2, 2), (0, 2)] {
+            let mut build = SvarogBuild {
+                enhancements: vec![4001; manual],
+            };
+            build.enhancements.push(1001);
+            let mut choices = vec![1001];
+            choices.extend(vec![4001; selected]);
+            merge_svarog(&choices, &mut build).unwrap();
+            assert_eq!(
+                build.enhancements.iter().filter(|&&id| id == 4001).count(),
+                manual.max(selected)
+            );
+            assert_eq!(
+                build.enhancements.iter().filter(|&&id| id == 1001).count(),
+                1
+            );
+        }
+        let mut invalid = SvarogBuild {
+            enhancements: vec![1001, 1001],
+        };
+        assert!(merge_svarog(&[1001], &mut invalid).is_err());
+    }
 }

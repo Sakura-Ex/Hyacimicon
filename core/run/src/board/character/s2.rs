@@ -70,7 +70,10 @@ impl CharacterCatalog {
             }
         }
         // GridFightRoleStar 4.7 中白厄是唯一有四星配置的五费角色。
-        if let Some(index) = roles.iter().position(|&role| role == 140802) {
+        if let Some(index) = roles
+            .iter()
+            .position(|&role| role == currency_wars_rules::PHAINON_ROLE)
+        {
             self.definitions[index].max_stars = 4;
         }
         self.s2_roles = Some(roles.into());
@@ -103,8 +106,18 @@ fn s2_cost(role: u32) -> Option<u8> {
         | 150602 | 800902 => 3,
         110302 | 120502 | 121502 | 121702 | 130402 | 130802 | 140302 | 140902 | 141502 | 150702
         | 151002 | 151112 | 151302 => 4,
-        100502 | 110702 | 121302 | 121402 | 131402 | 140202 | 140802 | 141402 | 150402 | 151122
-        | 151132 | 604202 => 5,
+        100502
+        | 110702
+        | 121302
+        | 121402
+        | 131402
+        | 140202
+        | currency_wars_rules::PHAINON_ROLE
+        | 141402
+        | 150402
+        | 151122
+        | 151132
+        | 604202 => 5,
         _ => return None,
     })
 }

@@ -34,9 +34,9 @@ impl RunState {
         if self.phainon_sacrifice_used() {
             return None;
         }
-        self.board
-            .fielded_units()
-            .find(|&id| self.battle_role(self.unit(id).character) == Some(140802))
+        self.board.fielded_units().find(|&id| {
+            self.battle_role(self.unit(id).character) == Some(currency_wars_rules::PHAINON_ROLE)
+        })
     }
 
     fn sacrifice_value(&self, owner: UnitId, source: UnitId) -> Option<u32> {
