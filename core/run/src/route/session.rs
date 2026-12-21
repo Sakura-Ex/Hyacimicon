@@ -118,8 +118,7 @@ impl BattleStart {
                 .ok_or("missing ally for occupied field")?;
             let unit = run.unit(id);
             let role = run
-                .catalog()
-                .s2_role(unit.character)
+                .battle_role(unit.character)
                 .ok_or_else(|| format!("missing S2 role for field {field}"))?;
             let mut build = CharacterBuild::new(&ally.id, role);
             build.stars = unit.stars;
@@ -387,6 +386,14 @@ impl MatchSession {
             return Err(PositionError::MovementLocked);
         }
         self.run.swap_positions(a, b)
+    }
+
+    /// 暂离换上饮月后，可在重进战斗前选择羁绊。
+    pub fn choose_imbibitor_trait(&mut self, id: crate::TraitId) -> bool {
+        matches!(
+            self.route.stage(),
+            RouteStage::NodeEntered | RouteStage::BattlePaused
+        ) && self.run.choose_imbibitor_trait(id)
     }
 
     pub fn reenter_battle(

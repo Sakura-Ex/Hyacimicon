@@ -1,5 +1,17 @@
 use super::{CharacterCatalog, CharacterId};
-use crate::{TraitId, TraitKind};
+use crate::{RunState, TraitId, TraitKind};
+
+impl RunState {
+    /// 幻乐之主升费沿用原卡牌，参战和薪火转化按当前形态结算。
+    pub(crate) fn battle_role(&self, character: CharacterId) -> Option<u32> {
+        let role = self.catalog.s2_role(character)?;
+        Some(match (role, self.character_cost(character)) {
+            (151112, 5) => 151122,
+            (151112, 7) => 151132,
+            _ => role,
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum S2RoleError {

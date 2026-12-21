@@ -26,7 +26,7 @@ impl RunState {
             return None;
         }
         let unit = self.unit(id);
-        let role = self.catalog.s2_role(unit.character)?;
+        let role = self.battle_role(unit.character)?;
         battle_core::model::phainon_flame_value(role, unit.stars)
     }
 
@@ -36,7 +36,7 @@ impl RunState {
         }
         self.board
             .fielded_units()
-            .find(|&id| self.catalog.s2_role(self.unit(id).character) == Some(140802))
+            .find(|&id| self.battle_role(self.unit(id).character) == Some(140802))
     }
 
     fn sacrifice_value(&self, owner: UnitId, source: UnitId) -> Option<u32> {

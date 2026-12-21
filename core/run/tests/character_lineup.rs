@@ -1100,3 +1100,82 @@ fn blade_sp_uses_two_factions_and_equipment_in_either_row() {
         assert_eq!(result.actions, 30);
     }
 }
+
+#[test]
+fn paused_first_deployment_can_finish_imbibitor_choice_before_reentry() {
+    let mut game = ready_with_roles(121302, 150402);
+    game.reposition(Field(0), Bench(1)).unwrap();
+    assert!(game.run().twin_dragons().is_none());
+    game.start_battle(|| 42).unwrap();
+    game.leave_battle().unwrap();
+    game.reposition(Bench(1), Field(0)).unwrap();
+    let pair = game.run().twin_dragons().unwrap();
+    assert_eq!(
+        game.reenter_battle(|| panic!("missing choice consumed seed")),
+        Err(run_core::route::StartBattleError::MissingImbibitorChoice)
+    );
+    let choice = game.run().imbibitor_options()[1];
+    assert!(game.choose_imbibitor_trait(choice));
+    assert_eq!(game.run().trait_status(choice).members, 1);
+    let start = game.reenter_battle(|| 43).unwrap();
+    assert!(!game.choose_imbibitor_trait(choice));
+    assert_eq!(game.run().twin_dragons(), Some(pair));
+    let mut s = dragon_scene();
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.mechanics.trait_status[choice.index()].members, 1);
+}
+#[test]
+fn promoted_aha_keeps_catalog_identity_and_uses_current_battle_form_on_retry() {
+    for (cost, role, power, flame) in [
+        (4, 151112, 175., 5),
+        (5, 151122, 200., 6),
+        (7, 151132, 250., 6),
+    ] {
+        let mut c =
+            CharacterCatalog::new([2, 0, 0, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        let aha = c.character_id(4, 0);
+        let elation = c.define_trait(run_core::TraitKind::Style, [1]);
+        let moon = c.define_trait(run_core::TraitKind::Faction, [2]);
+        c.set_innate_traits(aha, [elation]);
+        c.bind_s2_roles(&[100402, 111202, 151112, 140202]).unwrap();
+        let mut game = paired_with_aglaea(c, 1);
+        let run = game.preparation().unwrap();
+        let mut rules = run_core::MoonLordRules::new(aha, elation, moon);
+        if cost == 7 {
+            rules.elation_required = 1;
+        }
+        assert!(run.enable_moon_lord(rules));
+        let body = run.field()[1].unwrap();
+        if cost > 4 {
+            run.set_coins(100);
+            for _ in 0..4 {
+                run.set_offer(0, Some(aha));
+                assert_eq!(run.buy_shop_offer(0).unwrap(), body);
+            }
+        }
+        assert_eq!(run.character_cost(aha), cost);
+        assert_eq!(run.catalog().s2_role(aha), Some(151112));
+        assert_eq!(run.phainon_flame_value(body), Some(flame));
+        let first = game.start_battle(|| 42).unwrap();
+        for retry in [false, true] {
+            let start = if retry {
+                game.restart_battle().unwrap()
+            } else {
+                first
+            };
+            let mut s = scene();
+            s.allies.truncate(2);
+            start
+                .install_lineup_with(game.run(), &mut s, team(), |id, b| {
+                    if id == body {
+                        assert_eq!(b.id, role)
+                    }
+                })
+                .unwrap();
+            assert_eq!(s.mechanics.currency_wars[1].front.base, power);
+            assert_eq!(s.mechanics.aha.as_ref().unwrap().owner, "right");
+        }
+    }
+}
