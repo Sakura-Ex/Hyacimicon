@@ -31,14 +31,15 @@ fn manual_jade_bonus_is_a_blast_and_contract_costs_the_collector_hp() {
     let s = setup(131402, 0., 0);
     let r = play(&s, &[(0, Basic, Some("f1"))]);
     let loss = |i: usize| s.waves[0][i].initial_hp - r.units[2 + i].hp;
-    assert!(loss(0) > 0.);
+    // 三名敌人入场各一层当品，额外行迹每层提升白值的 0.5%。
+    close(loss(0), 2.7 * 1.015);
     close(loss(0), loss(2));
     close(loss(1), 3. * loss(0));
     close(r.units[0].energy, 20.);
     let mut s = setup(1314, 0., 0);
     s.max_actions = 2;
     let r = play(&s, &[(0, Skill, Some("peer")), (1, Basic, None)]);
-    assert!(r.units[1].hp < s.allies[1].initial_hp);
+    close(r.units[1].hp, 980.);
     close(r.units[0].energy, 30.);
 }
 
@@ -49,6 +50,12 @@ fn ashveil_skill_refunds_only_against_existing_bait() {
         .map(|target| {
             let r = play(&s, &[(0, Skill, Some(target))]);
             close(r.units[0].energy, 30.);
+            let expected = if r.ally_skill_points == 3 {
+                26.25
+            } else {
+                17.5
+            };
+            close(100000. - state(&r, target).hp, expected);
             r.ally_skill_points
         })
         .into();
@@ -110,7 +117,7 @@ fn inactive_slots_do_not_act_receive_damage_or_trigger_defeat() {
         assert!(r.units[0].absent && r.units[0].alive);
         close(r.units[0].hp, s.allies[0].initial_hp);
         close(r.units[0].speed, 0.);
-        assert!(r.units[1].hp < s.allies[1].initial_hp);
+        close(r.units[1].hp, 998.);
         s.waves[0][0].actions = vec![action("lethal", vec![damage(100000., Target::AllEnemies)])];
         assert_eq!(simulate(&s, 11).unwrap().outcome, Outcome::Defeat);
     }
@@ -169,4 +176,42 @@ fn jade_converts_eight_charge_into_a_single_follow_up() {
     s.max_actions = 2;
     let r = play(&s, &[(0, Basic, Some("f1"))]);
     close(r.units[0].energy, 20. + 10.);
+}
+
+// AvatarSkillConfig 131401、150401、121501，5 级普攻与星魂提升后的 6 级。
+#[test]
+fn front_bases_use_independent_basic_multipliers_at_the_correct_rank() {
+    for (role, rank, center, splash) in [
+        (131402, 0, 8.1 * 1.015, 2.7 * 1.015),
+        (131402, 5, 9. * 1.015, 3. * 1.015),
+        (150402, 0, 9., 0.),
+        (150402, 3, 10. * 1.24, 0.),
+        (121502, 0, 9., 0.),
+        (121502, 3, 10., 0.),
+    ] {
+        let s = setup(role, 0., rank);
+        let r = play(&s, &[(0, Basic, Some("f1"))]);
+        close(100000. - state(&r, "f1").hp, center);
+        close(100000. - state(&r, "f2").hp, splash);
+        close(state(&r, "main").energy, 20.);
+        assert_eq!(r.ally_skill_points, 4);
+    }
+}
+#[test]
+fn burden_counts_application_then_refunds_on_the_next_attack() {
+    for (rank, damage) in [(0, 21.), (3, 24.)] {
+        let mut s = setup(121502, 0., rank);
+        let skill = (0, Skill, Some("f1"));
+        let one = play(&s, &[skill]);
+        close(100000. - state(&one, "f1").hp, damage);
+        close(state(&one, "main").energy, 30.);
+        assert_eq!(one.ally_skill_points, 2);
+        s.max_actions = 2;
+        let two = play(&s, &[skill, (1, Basic, None)]);
+        assert_eq!(two.ally_skill_points, 3);
+        close(
+            state(&two, "f1").dynamic_values["hanya.burden_remaining"],
+            1.,
+        );
+    }
 }
