@@ -59,7 +59,7 @@ fn play(mut game: MatchSession, mut scene: Scenario, move_owner: bool) -> (NodeR
     let board = game.run().field();
     let fields = allies.map(|id| board.iter().position(|&unit| unit == Some(id)).unwrap());
     let mechanics = &mut scene.mechanics;
-    start.apply_to(mechanics, &fields);
+    start.apply_to(&game, mechanics, &fields).unwrap();
     let BattlePosition::Line { row, .. } = mechanics.ally_positions[0] else {
         panic!("主人应在场上")
     };

@@ -769,6 +769,10 @@ pub enum Condition {
     FrontAttackHitModifier {
         id: String,
     },
+    /// 队友本次攻击曾命中持有指定状态的敌人，含后台、忆灵及队友召唤物。
+    TeammateAttackHitModifier {
+        id: String,
+    },
     /// 敌人当前血条已经归零，等待本次动作结束后转阶段，且仍持有指定状态。
     PhasingEnemyHasModifier {
         id: String,

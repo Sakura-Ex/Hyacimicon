@@ -92,12 +92,12 @@ pub struct BattleRoster {
     pub svarog: Vec<u32>,
 }
 
-impl BattleStart {
-    /// 从签发本次尝试的只读局面导出阵容及生效的玩法规则。
-    pub fn roster(&self, run: &RunState) -> Result<BattleRoster, String> {
-        if self.id != run.last_attempt {
-            return Err("stale battle attempt".into());
-        }
+impl MatchSession {
+    /// 只允许正在战斗的当前尝试读取本局名单。
+    pub fn battle_roster(&self, id: AttemptId) -> Result<BattleRoster, String> {
+        self.require_attempt(id)
+            .map_err(|_| "stale battle attempt")?;
+        let run = &self.run;
         let mut members = Vec::new();
         for (field, &occupant) in run.field().iter().enumerate() {
             let Some(id) = occupant else { continue };
@@ -297,7 +297,8 @@ impl MatchSession {
         Ok(self.issue(seed()))
     }
 
-    fn require_attempt(&self, id: AttemptId) -> Result<(), FinishNodeError> {
+    /// 组装前、读取词缀与结算前统一检查当前会话阶段和回执编号。
+    pub fn require_attempt(&self, id: AttemptId) -> Result<(), FinishNodeError> {
         if self.route.stage() != RouteStage::BattleStarted || id != self.run.last_attempt {
             return Err(FinishNodeError::StaleAttempt);
         }

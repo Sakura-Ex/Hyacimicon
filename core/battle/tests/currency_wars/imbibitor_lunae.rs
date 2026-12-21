@@ -710,18 +710,17 @@ fn technique_supplies_a_scale_and_opening_trace_adds_energy() {
 }
 
 #[test]
-fn currency_form_rejects_back_row_without_leaving_a_partial_team() {
+fn back_row_keeps_imbibitor_without_actions_or_skill_point_substitutes() {
     let mut s = super::quantum_scene(vec![(unit("moon", 100.), BattleRow::Back)], 1);
     s.mechanics.ally_positions = vec![BattlePosition::Line {
         row: BattleRow::Back,
         slot: 0,
     }];
-    let old = s.allies[0].actions.len();
-    assert!(s
-        .install_lineup(&[build(121302)], TeamBuild::default())
-        .is_err());
+    s.install_lineup(&[build(121302)], TeamBuild::default())
+        .unwrap();
     assert_eq!(s.allies.len(), 1);
-    assert_eq!(s.allies[0].actions.len(), old);
+    assert!(s.mechanics.roster_only.contains(&0));
+    assert!(s.allies[0].actions.is_empty());
     assert!(s.mechanics.skill_point_substitutes.is_empty());
 }
 

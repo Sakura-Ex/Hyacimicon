@@ -150,6 +150,9 @@ impl TargetSelection {
 impl Mechanics {
     /// 后援和界外不占前后台格。仅未显式站位时按面板确定排。
     pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
+        if self.roster_only.contains(&index) {
+            return None;
+        }
         match self.ally_positions.get(index) {
             Some(BattlePosition::Support | BattlePosition::Beyond) => None,
             _ => Some(self.ally_row(index)),
@@ -231,6 +234,13 @@ impl Mechanics {
     }
 
     pub(crate) fn validate_positions(&self, allies: usize) -> Result<(), String> {
+        if self
+            .roster_only
+            .iter()
+            .any(|&i| i >= allies || self.ally_row(i) != BattleRow::Back)
+        {
+            return Err("invalid roster-only slot".into());
+        }
         if self.ally_positions.is_empty() {
             return Ok(());
         }

@@ -162,8 +162,20 @@ impl<F: DamageFormula> State<'_, F> {
                 };
                 index.is_some_and(|i| self.units[i].alive() && self.units[i].toughness_broken)
             }
+            Condition::TeammateAttackHitModifier { id } => {
+                self.finished_hit_list().is_some()
+                    && self.attack.owner.is_some_and(|owner| {
+                        owner != actor && self.units[owner].ally == self.units[actor].ally
+                    })
+                    && self.attack.hit_modifiers.contains(&id.as_str())
+            }
             Condition::FrontAttackHitModifier { id } => {
-                self.finished_attack_recipients(actor).is_some()
+                self.current_summon.is_none()
+                    && self
+                        .attack
+                        .owner
+                        .is_some_and(|owner| self.units[owner].on_row(BattleRow::Front))
+                    && self.finished_attack_recipients(actor).is_some()
                     && self.attack.hit_modifiers.contains(&id.as_str())
             }
             Condition::PhasingEnemyHasModifier { id } => self.pending_phases.iter().any(|&i| {

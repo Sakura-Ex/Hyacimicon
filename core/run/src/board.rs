@@ -1,5 +1,6 @@
 pub(crate) use unit::Units;
 pub const FRONT_SLOTS: usize = 4;
+const MAX_FIELD_UNITS: usize = 13;
 mod character;
 pub use character::{
     CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec, S2RoleError,
@@ -22,7 +23,6 @@ pub enum PositionError {
     InvalidSlot,
     CharacterAlreadyFielded,
     PopulationFull,
-    BackRowFull,
     MissingTwinDragon,
     WaitingForDebut,
     LockedFieldSlot,
@@ -155,6 +155,7 @@ impl RunState {
     pub fn population_limit(&self) -> usize {
         self.board
             .available_slots
+            .min(MAX_FIELD_UNITS)
             .min(usize::from(self.shop_level()) + usize::from(self.board.extra_population))
     }
 
@@ -172,14 +173,18 @@ impl RunState {
         {
             return false;
         }
+        self.board.extra_population = extra_population;
+        self.open_field_slots(slots);
+        true
+    }
+
+    fn open_field_slots(&mut self, slots: usize) {
         if slots > self.field().len() {
             let mut field = std::mem::take(&mut self.board.field).into_vec();
             field.resize(slots, None);
             self.board.field = field.into_boxed_slice();
         }
         self.board.available_slots = slots;
-        self.board.extra_population = extra_population;
-        true
     }
 
     pub fn bench(&self) -> &[Option<BenchOccupant>] {
@@ -235,8 +240,21 @@ impl RunState {
         }
     }
 
+    fn check_row(&self, slot: usize, id: UnitId) -> Result<(), PositionError> {
+        if slot < FRONT_SLOTS
+            && self
+                .catalog
+                .s2_role(self.unit(id).character)
+                .is_some_and(currency_wars_rules::requires_back_row)
+        {
+            return Err(PositionError::MovementLocked);
+        }
+        Ok(())
+    }
+
     fn check_field_entry(&self, field_slot: usize, incoming: UnitId) -> Result<(), PositionError> {
         debug_assert!(field_slot < self.board.available_slots);
+        self.check_row(field_slot, incoming)?;
         if self
             .hero_wait()
             .is_some_and(|(id, remaining)| id == incoming && remaining > 0)
@@ -258,7 +276,10 @@ impl RunState {
                 }
             }
         }
-        if others >= self.population_limit() {
+        if others >= self.population_limit()
+            || (self.field()[field_slot].is_none()
+                && self.board.fielded_units().count() >= MAX_FIELD_UNITS)
+        {
             return Err(PositionError::PopulationFull);
         }
         Ok(())
@@ -311,7 +332,15 @@ impl RunState {
             return Err(PositionError::BoxIntoOverflow);
         }
         let field_change = match (a, b) {
-            (Position::Field(_), Position::Field(_)) => None,
+            (Position::Field(i), Position::Field(j)) => {
+                if let Some(id) = first.and_then(BenchOccupant::unit) {
+                    self.check_row(j, id)?;
+                }
+                if let Some(id) = second.and_then(BenchOccupant::unit) {
+                    self.check_row(i, id)?;
+                }
+                None
+            }
             (Position::Field(i), _) => Some((i, first, second)),
             (_, Position::Field(i)) => Some((i, second, first)),
             _ => None,

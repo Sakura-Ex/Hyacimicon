@@ -37,7 +37,7 @@ fn ready_with_roles(front: u32, back: u32) -> MatchSession {
         let unique = catalog
             .define_s2_trait(300202, run_core::TraitKind::Unique, [1])
             .unwrap();
-        catalog.set_innate_traits(catalog.character_id(5, 1), [unique]);
+        catalog.set_innate_traits(catalog.character_id(5, 1 - four), [unique]);
     }
     if front == 121402 {
         use run_core::TraitKind::{Faction, Style};
@@ -126,7 +126,7 @@ fn field_order_s2_binding_and_bench_are_respected() {
     let start = game.start_battle(|| 42).unwrap();
     let mut s = scene();
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, build| build.eidolons = 1)
+        .install_lineup_with(&game, &mut s, team(), |_, build| build.eidolons = 1)
         .unwrap();
     assert_eq!(
         s.mechanics.ally_positions,
@@ -159,7 +159,7 @@ fn switching_the_back_row_only_requires_a_catalog_change() {
     let start = game.start_battle(|| 42).unwrap();
     let mut s = scene();
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
         .unwrap();
     assert_eq!(s.allies[2].max_energy, 150.);
     assert_eq!(s.allies[2].initial_energy, 75.);
@@ -200,7 +200,7 @@ fn imbibitor_lunae_from_the_board_keeps_the_account_and_back_row_bindings() {
     let before = format!("{incomplete:?}");
     assert!(
         start
-            .install_lineup_with(game.run(), &mut incomplete, team(), |_, _| {})
+            .install_lineup_with(&game, &mut incomplete, team(), |_, _| {})
             .is_err()
     );
     assert_eq!(format!("{incomplete:?}"), before);
@@ -214,7 +214,7 @@ fn imbibitor_lunae_from_the_board_keeps_the_account_and_back_row_bindings() {
         let mut input = team();
         input.imbibitor_lunae = vec![ImbibitorLunaePath::Counter];
         attempt
-            .install_lineup_with(game.run(), &mut s, input, |id, b| {
+            .install_lineup_with(&game, &mut s, input, |id, b| {
                 if id == terra {
                     assert_eq!(b.id, 141402);
                     b.eidolons = 2;
@@ -323,7 +323,7 @@ fn companion_follows_star_swaps_and_returns_equipment_when_the_summoner_leaves()
 }
 
 #[test]
-fn no_free_back_slot_prevents_entry_without_mutating_the_board() {
+fn full_back_row_expands_for_companion_without_moving_occupants() {
     let mut catalog =
         CharacterCatalog::new([0, 0, 0, 0, 3].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     catalog.bind_s2_roles(&[121302, 141402, 150402]).unwrap();
@@ -348,15 +348,11 @@ fn no_free_back_slot_prevents_entry_without_mutating_the_board() {
     });
     run.set_position(Field(4), Some(occupant)).unwrap();
     run.set_position(Bench(0), Some(id)).unwrap();
-    assert_eq!(
-        run.swap_positions(Bench(0), Field(0)),
-        Err(run_core::PositionError::BackRowFull)
-    );
-    assert_eq!(run.back(), &[Some(occupant)]);
-    assert!(run.front()[0].is_none());
-    assert!(run.twin_dragons().is_none());
-    run.swap_positions(Field(4), Bench(1)).unwrap();
     run.swap_positions(Bench(0), Field(0)).unwrap();
+    let pair = run.twin_dragons().unwrap();
+    assert_eq!(run.back(), &[Some(occupant), Some(pair.1)]);
+    run.swap_positions(Field(4), Bench(1)).unwrap();
+    assert_eq!(run.twin_dragons(), Some(pair));
     assert_eq!(run.twin_dragons().unwrap().0, id);
 }
 
@@ -377,7 +373,7 @@ fn equipment_and_copy_follow_the_board_member_and_do_not_duplicate_inventory() {
     let mut s = dragon_scene();
     let before = format!("{s:?}");
     let result = start.install_lineup_with_equipment(
-        game.run(),
+        &game,
         &mut s,
         team(),
         |_, _| {},
@@ -394,7 +390,7 @@ fn equipment_and_copy_follow_the_board_member_and_do_not_duplicate_inventory() {
     let attack = s.allies[0].stats.attack;
     start
         .install_lineup_with_equipment(
-            game.run(),
+            &game,
             &mut s,
             team(),
             |_, _| {},
@@ -415,7 +411,7 @@ fn equipment_and_copy_follow_the_board_member_and_do_not_duplicate_inventory() {
     let next = game.reenter_battle(|| 7).unwrap();
     let mut moved = dragon_scene();
     moved.allies.swap(2, 3);
-    next.install_lineup_with(game.run(), &mut moved, team(), |_, _| {})
+    next.install_lineup_with(&game, &mut moved, team(), |_, _| {})
         .unwrap();
     assert_eq!(
         moved.mechanics.ally_positions[3],
@@ -433,7 +429,7 @@ fn front_kafka_and_back_ashveil_share_the_field_without_per_character_setup() {
     let start = game.start_battle(|| 42).unwrap();
     let mut s = scene();
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
         .unwrap();
     assert_eq!(s.allies[0].initial_energy, 60.);
     assert_eq!(s.allies[0].max_energy, 120.);
@@ -457,7 +453,7 @@ fn failed_or_stale_attempt_leaves_the_scene_untouched() {
     let misaligned = serde_json::to_value(&s).unwrap();
     assert!(
         start
-            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
             .is_err()
     );
     assert_eq!(serde_json::to_value(&s).unwrap(), misaligned);
@@ -465,24 +461,24 @@ fn failed_or_stale_attempt_leaves_the_scene_untouched() {
     let before = serde_json::to_value(&s).unwrap();
     assert!(
         start
-            .install_lineup_with(game.run(), &mut s, team(), |_, b| b.stars = 3)
+            .install_lineup_with(&game, &mut s, team(), |_, b| b.stars = 3)
             .is_err()
     );
     assert_eq!(serde_json::to_value(&s).unwrap(), before);
     assert!(
         start
-            .install_lineup_with(game.run(), &mut s, team(), |_, b| b.levels.basic = 0)
+            .install_lineup_with(&game, &mut s, team(), |_, b| b.levels.basic = 0)
             .is_err()
     );
     assert_eq!(serde_json::to_value(&s).unwrap(), before);
     let next = game.restart_battle().unwrap();
     assert!(
         start
-            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
             .is_err()
     );
     assert_eq!(serde_json::to_value(&s).unwrap(), before);
-    next.install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+    next.install_lineup_with(&game, &mut s, team(), |_, _| {})
         .unwrap();
 }
 
@@ -493,7 +489,7 @@ fn clara_uses_the_same_role_id_in_either_row() {
         let start = game.start_battle(|| 42).unwrap();
         let mut s = scene();
         start
-            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
             .unwrap();
         let c = &s.allies[index];
         assert_eq!(c.initial_energy, 55.);
@@ -538,7 +534,7 @@ fn svarog_upgrades_survive_field_moves_and_retries_without_duplicate_rewards() {
     let mut chosen = team();
     chosen.svarog.enhancements = vec![1001, 4001];
     first
-        .install_lineup_with(game.run(), &mut s, chosen, |_, _| {})
+        .install_lineup_with(&game, &mut s, chosen, |_, _| {})
         .unwrap();
     let panel = &s.mechanics.currency_wars[0];
     assert!((panel.damage_bonus - 0.18).abs() < 1e-9);
@@ -595,7 +591,7 @@ fn xueyi_receives_trait_ids_in_catalog_order_with_inactive_counts_and_no_bench()
     let start = game.start_battle(|| 42).unwrap();
     let mut s = scene();
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
         .unwrap();
     let traits = &s.mechanics.trait_status;
     assert_eq!(traits.len(), 3);
@@ -678,7 +674,7 @@ fn phainon_backline_does_not_consume_the_front_and_cannot_feed_during_battle() {
     assert_eq!(game.sacrifice_to_phainon(owner, ally), None);
     let mut s = scene();
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
         .unwrap();
     assert_eq!(s.allies.len(), 3);
     assert_eq!(s.mechanics.memosprites[0].owner, "left");
@@ -696,7 +692,7 @@ fn phainon_temporary_conversion_is_not_a_sale_or_a_permanent_board_change() {
     assert!(run.equip_from_bag(item, ally));
     let original = run.field().to_vec();
     let start = game.start_battle(|| 42).unwrap();
-    let install = |start: &run_core::route::session::BattleStart, run: &RunState| {
+    let install = |start: &run_core::route::session::BattleStart, run: &MatchSession| {
         let mut s = scene();
         start
             .install_lineup_with_equipment(
@@ -727,15 +723,16 @@ fn phainon_temporary_conversion_is_not_a_sale_or_a_permanent_board_change() {
                 slot: 1
             }
         );
+        let run = run.run();
         assert_eq!(run.field(), original);
         assert_eq!(run.phainon_flame(), 0);
         assert_eq!(run.battle_equipment(ally)[0].instance_id, item);
         assert!(s.mechanics.aha.is_none());
         simulate(&s, 42).unwrap()
     };
-    let r = install(&start, game.run());
+    let r = install(&start, &game);
     let retry = game.restart_battle().unwrap();
-    let again = install(&retry, game.run());
+    let again = install(&retry, &game);
     assert_eq!(format!("{r:?}"), format!("{again:?}"));
     game.leave_battle().unwrap();
     assert_eq!(game.run().field(), original);
@@ -747,7 +744,7 @@ fn pom_pom_uses_the_operational_back_slot_and_coexists_with_aha() {
     let start = game.start_battle(|| 42).unwrap();
     let mut s = scene();
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
         .unwrap();
     assert_eq!(s.allies[2].id, "back");
     assert!(s.mechanics.automatic_allies.contains("back"));
@@ -785,7 +782,7 @@ fn pom_pom_implants_restrict_the_wearer_and_upgrade_only_the_first_advanced_item
     let mut s = scene();
     start
         .install_lineup_with_equipment(
-            game.run(),
+            &game,
             &mut s,
             team(),
             |_, _| {},
@@ -817,7 +814,7 @@ fn pom_pom_implant_grants_power_on_the_next_node_once() {
     let start = game.start_battle(|| 42).unwrap();
     let mut s = scene();
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
         .unwrap();
     assert!((s.mechanics.currency_wars[2].back.bonus - 0.2).abs() < 1e-9);
     let retry = game.restart_battle().unwrap();
@@ -906,7 +903,7 @@ fn hanya_receives_stage_attack_from_the_route_and_acts_from_back_row() {
     assert!(start.level_base_attack > 0);
     let mut s = scene();
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
         .unwrap();
     assert_eq!(s.allies[2].max_energy, 140.);
     assert_eq!(s.allies[2].initial_energy, 70.);
@@ -936,7 +933,7 @@ fn tribbie_uses_the_same_catalog_entry_for_both_rows() {
         let mut s = scene();
         s.allies.truncate(2);
         start
-            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
             .unwrap();
         assert_eq!(s.mechanics.currency_wars[1].row, row);
         assert!(
@@ -1017,7 +1014,7 @@ fn hyacine_binds_two_styles_and_shares_the_field_with_garmentmaker() {
         s.allies.truncate(2);
         s.max_actions = 16;
         start
-            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
             .unwrap();
         for (id, count) in [(100202, 2), (200602, 1), (201002, 1)] {
             assert!(
@@ -1078,7 +1075,7 @@ fn blade_sp_uses_two_factions_and_equipment_in_either_row() {
         s.max_actions = 30;
         s.max_av = 2000.;
         start
-            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
             .unwrap();
         assert_eq!(s.mechanics.currency_wars[1].row, row);
         assert_eq!(
@@ -1158,7 +1155,7 @@ fn paused_field_swap_preserves_imbibitor_choice_equipment_and_companion() {
     assert_eq!(game.run().battle_equipment(pair.0), gear);
     let mut s = dragon_scene();
     start
-        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
         .unwrap();
     assert_eq!(s.mechanics.trait_status[choice.index()].members, 1);
 }
@@ -1205,7 +1202,7 @@ fn promoted_aha_keeps_catalog_identity_and_uses_current_battle_form_on_retry() {
             let mut s = scene();
             s.allies.truncate(2);
             start
-                .install_lineup_with(game.run(), &mut s, team(), |id, b| {
+                .install_lineup_with(&game, &mut s, team(), |id, b| {
                     if id == body {
                         assert_eq!(b.id, role)
                     }
@@ -1241,7 +1238,7 @@ fn opening_effects_replace_previous_attempt_and_follow_field_order() {
     ] {
         start.opening_enemy_loss = loss;
         start.opening_front_shield = shield;
-        start.apply_to(&mut scene.mechanics, &[0]);
+        start.apply_to(&game, &mut scene.mechanics, &[0]).unwrap();
         let result = simulate(&scene, start.seed).unwrap();
         assert_eq!(result.units[0].shield, f64::from(shield));
         assert_eq!(result.units[1].hp, hp);
@@ -1252,10 +1249,10 @@ fn opening_effects_replace_previous_attempt_and_follow_field_order() {
         dealt: 200,
         taken: 150,
     });
-    start.apply_to(&mut mechanics, &[0, 4]);
+    start.apply_to(&game, &mut mechanics, &[0, 4]).unwrap();
     assert_eq!(mechanics.opening_ally_shield_percent, [50, 0]);
     assert!(mechanics.ally_damage_percent.is_empty());
-    start.apply_to(&mut mechanics, &[4, 0]);
+    start.apply_to(&game, &mut mechanics, &[4, 0]).unwrap();
     use battle_core::model::{BattlePosition::Line, BattleRow};
     assert_eq!(
         mechanics.ally_positions,
@@ -1271,4 +1268,95 @@ fn opening_effects_replace_previous_attempt_and_follow_field_order() {
         ]
     );
     assert_eq!(mechanics.opening_ally_shield_percent, [0, 50]);
+}
+
+#[test]
+fn paused_receipt_cannot_install_a_different_board_even_in_the_same_row() {
+    let mut game = ready();
+    let start = game.start_battle(|| 42).unwrap();
+    game.leave_battle().unwrap();
+    game.reposition(Field(0), Field(1)).unwrap();
+    let mut s = scene();
+    let before = format!("{s:?}");
+    assert!(
+        start
+            .install_lineup_with(&game, &mut s, team(), |_, _| panic!("stale"))
+            .is_err()
+    );
+    assert!(start.apply_to(&game, &mut s.mechanics, &[1, 2, 5]).is_err());
+    assert_eq!(format!("{s:?}"), before);
+    let new = game.reenter_battle(|| 43).unwrap();
+    new.install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+}
+
+#[test]
+fn red_imbibitor_keeps_slot_and_traits_while_permansor_stays_active() {
+    let mut game = ready_with_roles(121302, 150402);
+    let run = game.preparation().unwrap();
+    let pair = run.twin_dragons().unwrap();
+    let choice = run.imbibitor_options()[0];
+    assert!(run.choose_imbibitor_trait(choice));
+    let count = run.trait_status(choice).members;
+    game.start_battle(|| 42).unwrap();
+    game.leave_battle().unwrap();
+    game.reposition(Field(0), Field(6)).unwrap();
+    assert_eq!(game.run().twin_dragons(), Some(pair));
+    assert_eq!(game.run().trait_status(choice).members, count);
+    let start = game.reenter_battle(|| 43).unwrap();
+    let mut s = dragon_scene();
+    start
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.allies.len(), 4);
+    assert_eq!(
+        s.mechanics.ally_positions[3],
+        BattlePosition::Line {
+            row: BattleRow::Back,
+            slot: 2
+        }
+    );
+    assert!(s.allies[3].actions.is_empty());
+    assert!(!s.allies[1].actions.is_empty());
+    let r = simulate(&s, 43).unwrap();
+    assert!(r.units[3].absent);
+    assert!(!r.units[1].absent);
+    assert!(r.units[3].hp > 0.);
+    assert!(r.actions > 0);
+}
+
+#[test]
+fn back_specialists_use_base_actions_in_front_and_can_be_converted() {
+    for role in [121502, 131402, 150402] {
+        for front in [140202, 140802] {
+            let mut game = ready_with_roles(front, role);
+            game.start_battle(|| 42).unwrap();
+            game.leave_battle().unwrap();
+            game.reposition(Field(5), Field(3)).unwrap();
+            let start = game.reenter_battle(|| 43).unwrap();
+            let mut s = scene();
+            start
+                .install_lineup_with(&game, &mut s, team(), |_, _| {})
+                .unwrap();
+            if front == 140802 {
+                assert_eq!(s.allies.len(), 1);
+            } else {
+                assert_eq!(
+                    s.mechanics.ally_positions[2],
+                    BattlePosition::Line {
+                        row: BattleRow::Front,
+                        slot: 3
+                    }
+                );
+                assert!(!s.mechanics.automatic_allies.contains("back"));
+                for kind in [ActionKind::Basic, ActionKind::Skill, ActionKind::Ultimate] {
+                    assert!(
+                        s.allies[2].actions.iter().any(|a| a.kind == kind),
+                        "{role} {kind:?}"
+                    );
+                }
+            }
+            simulate(&s, 43).unwrap();
+        }
+    }
 }

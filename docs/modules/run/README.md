@@ -86,28 +86,30 @@ Run `cargo test -p match-core --locked` from the repository root. The tests run 
 
 ### 重开与暂离
 
-使用 `session::MatchSession::new(run, route)` 接管备战中的局面。普通备战通过 `preparation()` 操作，投资和补给待选时可用 `open_crystal` 开矿。战斗中只读局面。奖励战和其他战斗均可通过 `start_battle` 开始，取得本局尝试编号、战斗种子和敌人难度修正 `BattleStart.enemy_difficulty_delta`。组装战斗时将修正值加到敌人基础难度上。按 `Scenario.allies` 的顺序把实际场格下标传给 `start.apply_to(&mut scenario.mechanics, &fields)`，写入个人伤害倍率、开场效果和队员站位。场格 0 至 3 对应前台，4 起对应后台，各行格号从 0 开始。已提供的货币战争面板同步更新前后台。每次尝试都要组装，重用场景会覆盖上次的这些数值。直接重开 `restart_battle` 沿用种子并换编号。暂离 `leave_battle` 后，`reposition` 仅允许两个场格之间的移动或交换。备战席、溢出格、装备和羁绊选择保持锁定，重进 `reenter_battle` 在确认前台和溢出格合法后向调用方取得新种子。
+使用 `session::MatchSession::new(run, route)` 接管备战中的局面。普通备战通过 `preparation()` 操作，投资和补给待选时可用 `open_crystal` 开矿。战斗中只读局面。奖励战和其他战斗均可通过 `start_battle` 开始，取得本局尝试编号、战斗种子和敌人难度修正 `BattleStart.enemy_difficulty_delta`。组装战斗时将修正值加到敌人基础难度上。按 `Scenario.allies` 的顺序把实际场格下标传给 `start.apply_to(&game, &mut scenario.mechanics, &fields)?`，写入个人伤害倍率、开场效果和队员站位。场格 0 至 3 对应前台，4 起对应后台，各行格号从 0 开始。已提供的货币战争面板同步更新前后台。每次尝试都要组装，重用场景会覆盖上次的这些数值。直接重开 `restart_battle` 沿用种子并换编号。暂离 `leave_battle` 后，`reposition` 仅允许两个场格之间的移动或交换。备战席、溢出格、装备和羁绊选择保持锁定，重进 `reenter_battle` 在确认前台和溢出格合法后向调用方取得新种子。
 
 `finish_battle` 只接收当前尝试的战果、实际进度和最终掉落。迟到或重复的回执保留输入和局面。按 2026-12-12 玩家说明，矿内内容由掉落来源决定。待开列表展示编号和品质，开启才发放内容。[战斗规则](../../game-data/match.md#战斗与结算)
 
 ## 按运营场格组装战斗
 
-[运营会话](../../../core/run/src/route/session.rs)通过 `BattleStart::roster` 导出当前尝试的阵容，保留实际场格、实例、装备和羁绊。整局调用方引入 `match_core::BattleStartExt` 后可在开战回执上使用下列方法。`MatchSession` 仍由运营维护，整局包也导出同一个类型。
+玩家确认，帕姆王和丹恒·腾荒只能放在后台。其他后台型角色放在前台时使用本体技能。前台型放在后台时标红，保留场格、人口、装备与羁绊贡献。完整阵容仍含这些成员，战斗场景用 `mechanics.roster_only` 标出其在当前 `allies` 中的下标。前后台型按实际站位安装对应技能。见[棋盘边界回归](../../../core/run/tests/roster.rs)。
+
+[运营会话](../../../core/run/src/route/session.rs)通过 `game.battle_roster(start.id)` 导出当前尝试的阵容，保留实际场格、实例、装备和羁绊。整局调用方引入 `match_core::BattleStartExt` 后可在开战回执上使用下列方法。`MatchSession` 仍由运营维护，整局包也导出同一个类型。
 
 普通击杀计分节点用 [DefeatProgressPlan::ordinary_result](../../../core/match/src/progress.rs) 取得胜负与击杀进度。将本次尝试编号、胜负、`progress.exact_percent()` 和掉落交给 `finish_battle`。显示用的整数进度会损失精度。中断、平局或击杀尚未确定时返回 `None`，保留当前尝试。其他计分规则由对应节点提供。
 
-[BattleStartExt::install_lineup_with](../../../core/match/src/assembly.rs) 接收签发本次尝试的局面、场景、全队配置和按运营实例提供养成数据的函数。场景按场格递增顺序提供有效面板，跳过空位和备战席，动作留空。显式站位须与棋盘一致。角色目录须已通过 `bind_s2_roles` 绑定赛季编号，局内目录下标仅用于查表。
+[BattleStartExt::install_lineup_with](../../../core/match/src/assembly.rs) 接收签发本次尝试的会话、场景、全队配置和按运营实例提供养成数据的函数。场景按场格递增顺序提供有效面板，跳过空位和备战席，动作留空。显式站位须与棋盘一致。角色目录须已通过 `bind_s2_roles` 绑定赛季编号，局内目录下标仅用于查表。
 
 ```rust
 use match_core::BattleStartExt;
 
-start.install_lineup_with(game.run(), &mut scene, team, |unit, build| {
+start.install_lineup_with(&game, &mut scene, team, |unit, build| {
     build.levels = levels[&unit];
 })?;
 let result = simulate(&scene, start.seed)?;
 ```
 
-由运营层提供场格、角色编号、星级与开场修正。调用方提供已计入装备、羁绊等影响的面板和全队参数。只需默认试用配置且无需阿哈时刻时可用 `install_lineup`。同一会话重试后须使用新的开战回执。见[棋盘到战斗的回归](../../../core/match/tests/character_lineup.rs)。
+由运营层提供场格、角色编号、星级与开场修正。调用方提供已计入装备、羁绊等影响的面板和全队参数。只需默认试用配置且无需阿哈时刻时可用 `install_lineup`。阵容、开场效果、词缀与结算共用 `MatchSession::require_attempt`。暂离和结算立即停用回执，重开或重进使用新编号。见[棋盘到战斗的回归](../../../core/match/tests/character_lineup.rs)。
 
 ### 白厄与盗火行者
 
@@ -226,9 +228,9 @@ let result = simulate(&scene, start.seed)?;
 
 2026-12-12 玩家确认，饮月初次上阵时由玩家主动选择羁绊。用 `enable_imbibitor` 登记角色和四个羁绊，`imbibitor_options` 读取候选，`choose_imbibitor_trait` 选择或改选，`imbibitor_traits` 读取生效项。上阵三星饮月自动贡献全部四项并关闭选择。固有、额外和所选羁绊重合时只计一人。
 
-[双龙吟](../../../core/run/src/board/twin_dragons.rs)在备战棋盘生效。S2 目录应同时登记 121302 和 141402。饮月上场后，`run.twin_dragons()` 返回饮月与同星腾荒的实例 ID。腾荒出现在 `field()` 和 `back()`，可在后台换位。饮月升星时同步星级，下场时收回腾荒和装备。腾荒按星级开放 1、2、3 个装备栏，`battle_equipment` 按穿戴者和复制关系列出实际生效的装备，库存只保留原件。
+[双龙吟](../../../core/run/src/board/twin_dragons.rs)在备战棋盘生效。S2 目录应同时登记 121302 和 141402。召唤成功时，`run.twin_dragons()` 返回饮月与同星腾荒的实例 ID。腾荒出现在 `field()` 和 `back()`，可在后台换位。饮月升星时同步星级，下场时收回腾荒和装备。腾荒按星级开放 1、2、3 个装备栏，`battle_equipment` 按穿戴者和复制关系列出实际生效的装备，库存只保留原件。
 
-用户已确认以下棋盘规则。腾荒进入首个后台空位，后台满时拒绝上阵。召唤腾荒不额外占人口和卡池，不能独立出售、投影或与普通腾荒同时上阵。换成低星饮月时，多出的装备退回物品栏。
+玩家确认，场上最多 13 人。饮月上场后若未满 13 人，腾荒进入首个后台空位，后台已满则自动扩格。饮月为第 13 人时仍能上场，腾荒等场上出现空位后自动补入，星级取补入时的饮月星级。饮月在后台标红时，保留腾荒原实例、站位和装备，腾荒照常行动。饮月是否需要选择个人羁绊由本人上阵情况决定。召唤腾荒不额外占人口和卡池，不能独立出售、投影或与普通腾荒同时上阵。换成低星饮月时，多出的装备退回物品栏。
 
 [战斗交接](../../../core/match/src/assembly.rs)按已占用场格顺序接收全员面板。运营层传入羁绊人数与生效门槛、百相共吟个人赋能和双龙吟绑定。个人赋能按玩家选择或三星规则生效，独立于全队人数门槛。开战前缺少选择时保留备战状态。饮月的个人羁绊在备战时通过 `RunState::choose_imbibitor_trait` 选择，暂离和重进沿用开战时的选择。幻乐之主升费保留阿哈原卡牌，开战、重试和白厄薪火按当前四、五、七费形态分别读取 151112、151122、151132。关卡基础伤害按 4.7 GridFightLevelBaseValue 和当前路线节点签发。已有装备效果的面板用 `install_lineup_with`，未计装备的面板用 `install_lineup_with_equipment` 并提供装备规则。
 

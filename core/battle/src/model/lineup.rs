@@ -194,15 +194,67 @@ impl Scenario {
             if !team.input.trait_status.is_empty() {
                 m.trait_status = std::mem::take(&mut team.input.trait_status);
             }
-            let retained = phainon::enter(scene, &mut slots, &mut team.input)?;
-            for (index, original) in retained.into_iter().enumerate() {
-                equip(scene, index, original)?;
+            // 显式场格优先。缺少场格和面板的独立战斗沿用注册表默认排。
+            if m.currency_wars.is_empty()
+                && lineup.iter().any(|b| {
+                    character_registration(b.id).is_some_and(|r| r.form != CharacterForm::Base)
+                })
+            {
+                m.currency_wars = (0..slots.len())
+                    .map(|i| CurrencyWarsPanel {
+                        row: if m.ally_positions.is_empty() {
+                            slots[i]
+                                .and_then(|b| character_registration(b.id))
+                                .map_or(BattleRow::Front, |r| r.row)
+                        } else {
+                            m.ally_row(i)
+                        },
+                        ..Default::default()
+                    })
+                    .collect();
             }
+            for (i, entry) in slots.iter().enumerate() {
+                let Some(build) = entry else { continue };
+                let row = m
+                    .line_row(i)
+                    .ok_or_else(|| format!("incompatible position for {:?}", build.owner))?;
+                if row == BattleRow::Front && currency_wars_rules::requires_back_row(build.id) {
+                    return Err(format!("back row required for {:?}", build.owner));
+                }
+                if let Some(panel) = m.currency_wars.get_mut(i) {
+                    panel.row = row;
+                    panel.eidolons = build.eidolons;
+                }
+            }
+            let retained = phainon::enter(scene, &mut slots, &mut team.input)?;
             let mut registered = Vec::new();
             for (i, entry) in slots.iter().enumerate() {
                 if let Some(build) = *entry {
                     let reg = character_registration(build.id)
                         .ok_or_else(|| format!("unsupported character {}", build.id))?;
+                    let reg = match (reg.form, scene.mechanics.ally_row(i)) {
+                        (
+                            CharacterForm::FrontReplacement | CharacterForm::FrontTalent,
+                            BattleRow::Back,
+                        ) => {
+                            let actions = &mut scene.allies[i].actions;
+                            if !actions.is_empty() && !waiting(actions) {
+                                return Err(format!(
+                                    "already configured actions for {:?}",
+                                    build.owner
+                                ));
+                            }
+                            actions.clear();
+                            scene.mechanics.roster_only.insert(i);
+                            team.input.scores.remove(&build.owner);
+                            continue;
+                        }
+                        (CharacterForm::Back, BattleRow::Front) => {
+                            character_registration(reg.base_id)
+                                .ok_or_else(|| format!("missing base character {}", reg.base_id))?
+                        }
+                        _ => reg,
+                    };
                     team.elements.insert(build.owner.clone(), reg.element);
                     if let Some(path) = reg.path {
                         team.paths.insert(build.owner.clone(), path);
@@ -212,19 +264,12 @@ impl Scenario {
                     registered.push((i, build, reg));
                 }
             }
-            let m = &mut scene.mechanics;
-            if m.currency_wars.is_empty()
-                && registered
-                    .iter()
-                    .any(|(_, _, reg)| reg.form != CharacterForm::Base)
-            {
-                m.currency_wars = (0..slots.len())
-                    .map(|i| CurrencyWarsPanel {
-                        row: m.ally_row(i),
-                        ..Default::default()
-                    })
-                    .collect();
+            for (index, original) in retained.into_iter().enumerate() {
+                if !scene.mechanics.roster_only.contains(&index) {
+                    equip(scene, index, original)?;
+                }
             }
+            let m = &mut scene.mechanics;
             if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
                 return Err("currency wars panels must match allies".into());
             }
@@ -248,15 +293,7 @@ impl Scenario {
         build: &CharacterBuild,
         reg: &CharacterRegistration,
     ) -> Result<(), String> {
-        let row = match reg.form {
-            CharacterForm::FrontOrBack => self.mechanics.ally_row(i),
-            _ => reg.row,
-        };
-        if let Some(panel) = self.mechanics.currency_wars.get_mut(i) {
-            panel.row = row;
-            panel.eidolons = build.eidolons;
-        }
-        if self.mechanics.line_row(i) != Some(row) {
+        if reg.form == CharacterForm::Base && self.mechanics.line_row(i) != Some(reg.row) {
             return Err(format!("incompatible position for {:?}", build.owner));
         }
         let unit = &mut self.allies[i];

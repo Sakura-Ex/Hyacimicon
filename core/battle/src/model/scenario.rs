@@ -374,6 +374,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub ally_positions: Vec<BattlePosition>,
+    /// 标红成员保留原阵容下标和面板，仅贡献运营已计入的羁绊。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub roster_only: std::collections::BTreeSet<usize>,
     /// 按我方单位 ID 列出以友方为主目标的招式 ID。
     #[cfg_attr(
         feature = "diagnostics",
@@ -697,6 +703,7 @@ impl Default for Mechanics {
             ally_damage_percent: Vec::new(),
             currency_wars: Vec::new(),
             ally_positions: Vec::new(),
+            roster_only: Default::default(),
             ally_target_actions: Default::default(),
             ally_target_weights: Default::default(),
             strong_enemy_targets: Default::default(),

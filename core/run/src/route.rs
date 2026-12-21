@@ -321,7 +321,7 @@ impl RouteProgress {
         if run.front().iter().all(Option::is_none) {
             return Err(StartBattleError::EmptyFront);
         }
-        if run.twin_dragons().is_some() && run.imbibitor_traits().is_empty() {
+        if run.fielded_imbibitor().is_some() && run.imbibitor_traits().is_empty() {
             return Err(StartBattleError::MissingImbibitorChoice);
         }
         self.stage = RouteStage::BattleStarted;

@@ -93,3 +93,8 @@ pub fn phainon_flame_value(role: u32, stars: u8) -> Option<u32> {
         };
     values.get(usize::from(stars.checked_sub(1)?)).copied()
 }
+
+/// 只有帕姆王与丹恒·腾荒必须留在后台。其他角色错位时按实际站位决定技能。
+pub fn requires_back_row(role: u32) -> bool {
+    matches!(role, 604202 | 141402)
+}

@@ -1021,7 +1021,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     *next += 1;
                     BattlePosition::Line { row, slot }
                 });
-            units.push(CombatUnit::new(ally, true, pos, &s.mechanics));
+            let mut unit = CombatUnit::new(ally, true, pos, &s.mechanics);
+            unit.absent = s.mechanics.roster_only.contains(&i);
+            units.push(unit);
         }
         let element_profiles = Self::prepare_memosprites(s, &units)?;
         for (slot, enemy) in s.waves[0].iter().take(initial_count).enumerate() {
@@ -1455,7 +1457,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn refresh_unit_snapshot(&self, index: usize, out: &mut UnitResult) -> Result<(), String> {
         let unit = &self.units[index];
         debug_assert_eq!(out.id, unit.spec.id);
-        let axis = &self.axes[self.primary(index)];
+        let axis = unit.axis.map(|i| &self.axes[i]);
         let retention = self.damage_retention(index)? * self.formula.retention(index);
         out.ally = unit.ally;
         out.phase = unit.phase;
@@ -1471,8 +1473,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         out.absent = unit.absent;
         out.form_owner = unit.form_owner.map(|i| self.units[i].spec.id.to_owned());
         out.revivals_left = unit.revivals_left;
-        out.remaining_distance = axis.remaining;
-        out.speed = axis.speed;
+        out.remaining_distance = axis.map_or(0., |a| a.remaining);
+        out.speed = axis.map_or(0., |a| a.speed);
         out.toughness = unit.toughness;
         Ok(())
     }

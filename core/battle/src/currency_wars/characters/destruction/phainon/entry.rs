@@ -1,7 +1,4 @@
-use crate::model::{
-    character_registration, waiting, BattlePosition, BattleRow, CharacterBuild, CharacterForm,
-    Scenario, TeamBuild,
-};
+use crate::model::{waiting, BattlePosition, BattleRow, CharacterBuild, Scenario, TeamBuild};
 
 use currency_wars_rules::phainon_flame_value;
 pub(crate) use currency_wars_rules::PHAINON_ROLE as ROLE;
@@ -35,20 +32,7 @@ pub(crate) fn enter(
     let mut positions = Vec::with_capacity(n);
     let mut converted = Vec::new();
     for (i, &entry) in slots.iter().enumerate() {
-        let fixed = entry
-            .and_then(|b| character_registration(b.id))
-            .filter(|reg| reg.form != CharacterForm::FrontOrBack)
-            .map(|reg| reg.row);
-        let row = fixed.unwrap_or_else(|| m.ally_row(i));
-        if entry.is_some() && !m.ally_positions.is_empty() && m.line_row(i) != Some(row) {
-            return Err(format!(
-                "incompatible position for {:?}",
-                scene.allies[i].id
-            ));
-        }
-        if let Some(panel) = m.currency_wars.get_mut(i) {
-            panel.row = row;
-        }
+        let row = m.ally_row(i);
         let slot = &mut next[usize::from(row == BattleRow::Back)];
         positions.push(BattlePosition::Line { row, slot: *slot });
         *slot += 1;

@@ -252,9 +252,7 @@ impl<F: DamageFormula> State<'_, F> {
         if (self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len())
             || self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len()))
             && self.attack.finished_len.is_none()
-            && self.current_summon.is_none()
             && self.units[actor].ally
-            && self.units[actor].on_row(BattleRow::Front)
             && !self.is_opening_event(actor)
             && !self.units[victim].ally
         {

@@ -2,16 +2,19 @@ use battle_core::model::{
     BattlePosition, BattleRow, CharacterBuild, Mechanics, Scenario, SvarogBuild, TeamBuild,
     TwinDragonsBuild,
 };
-use run_core::{FRONT_SLOTS, RunState, session::BattleStart};
+use run_core::{
+    FRONT_SLOTS,
+    session::{BattleStart, MatchSession},
+};
 pub trait BattleStartExt {
     /// allies 按 field 跳过空格后的顺序提供。沿用已有面板和战斗端试用技能等级。
-    fn install_lineup(&self, run: &RunState, scene: &mut Scenario) -> Result<(), String>;
-    /// 传入签发本次尝试的会话局面，按运营实例补充已确认的培养配置。
+    fn install_lineup(&self, game: &MatchSession, scene: &mut Scenario) -> Result<(), String>;
+    /// 传入签发本次尝试的会话，按运营实例补充已确认的培养配置。
     /// 显式站位须与跳过空格后的场格顺序一致。整队参数由战斗端解释。
     /// 阵容身份、星级和场格来自本次运营局面。失败时原场景保持不变。
     fn install_lineup_with(
         &self,
-        run: &RunState,
+        game: &MatchSession,
         scene: &mut Scenario,
         team: TeamBuild,
         configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
@@ -19,40 +22,45 @@ pub trait BattleStartExt {
     /// 从未计装备的面板安装。每件装备按实际受益者调用一次，保留原实例及穿戴者。
     fn install_lineup_with_equipment(
         &self,
-        run: &RunState,
+        game: &MatchSession,
         scene: &mut Scenario,
         team: TeamBuild,
         configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
         equip: impl FnMut(&mut Scenario, usize, run_core::Equipment) -> Result<(), String>,
     ) -> Result<(), String>;
     /// 按 allies 顺序传入场格下标。重用场景时覆盖上次的倍率与开场效果。
-    fn apply_to(&self, mechanics: &mut Mechanics, fields: &[usize]);
+    fn apply_to(
+        &self,
+        game: &MatchSession,
+        mechanics: &mut Mechanics,
+        fields: &[usize],
+    ) -> Result<(), String>;
 }
 impl BattleStartExt for BattleStart {
-    fn install_lineup(&self, run: &RunState, scene: &mut Scenario) -> Result<(), String> {
-        self.install_lineup_with(run, scene, TeamBuild::default(), |_, _| {})
+    fn install_lineup(&self, game: &MatchSession, scene: &mut Scenario) -> Result<(), String> {
+        self.install_lineup_with(game, scene, TeamBuild::default(), |_, _| {})
     }
 
     fn install_lineup_with(
         &self,
-        run: &RunState,
+        game: &MatchSession,
         scene: &mut Scenario,
         team: TeamBuild,
         configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
     ) -> Result<(), String> {
         // 常规入口沿用调用方提供的有效面板。需要从装备定义构造效果时用下方入口。
-        self.install_lineup_with_equipment(run, scene, team, configure, |_, _, _| Ok(()))
+        self.install_lineup_with_equipment(game, scene, team, configure, |_, _, _| Ok(()))
     }
 
     fn install_lineup_with_equipment(
         &self,
-        run: &RunState,
+        game: &MatchSession,
         scene: &mut Scenario,
         mut team: TeamBuild,
         mut configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
         mut equip: impl FnMut(&mut Scenario, usize, run_core::Equipment) -> Result<(), String>,
     ) -> Result<(), String> {
-        let roster = self.roster(run)?;
+        let roster = game.battle_roster(self.id)?;
         let members = &roster.members;
         if members.is_empty() || members.len() != scene.allies.len() {
             return Err("expected one ally per occupied field and a nonempty lineup".into());
@@ -111,7 +119,7 @@ impl BattleStartExt for BattleStart {
         }
         // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
         let mut prepared = scene.clone();
-        self.apply_to(&mut prepared.mechanics, &fields);
+        self.apply_to(game, &mut prepared.mechanics, &fields)?;
         prepared.install_lineup_with_equipment(&lineup, team, |battle, index, original| {
             for &item in &members[original].equipment {
                 equip(battle, index, item)?;
@@ -122,7 +130,14 @@ impl BattleStartExt for BattleStart {
         Ok(())
     }
 
-    fn apply_to(&self, mechanics: &mut Mechanics, fields: &[usize]) {
+    fn apply_to(
+        &self,
+        game: &MatchSession,
+        mechanics: &mut Mechanics,
+        fields: &[usize],
+    ) -> Result<(), String> {
+        game.require_attempt(self.id)
+            .map_err(|_| "stale battle attempt")?;
         mechanics.ally_positions.clear();
         mechanics
             .ally_positions
@@ -150,6 +165,7 @@ impl BattleStartExt for BattleStart {
                 }
             }));
         }
+        Ok(())
     }
 }
 

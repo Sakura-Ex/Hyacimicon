@@ -64,7 +64,7 @@ impl FieldIndex {
         let mut field = Self {
             members: Vec::with_capacity(units.len()),
             ally_count: 0,
-            axes: (0..=units.len()).collect(),
+            axes: vec![0],
             ultimates: Vec::new(),
             queue_next: initial_count,
             queue_slots: (0..s.mechanics.queue_capacity.unwrap_or(0))
@@ -72,6 +72,10 @@ impl FieldIndex {
                 .collect(),
         };
         for (owner, unit) in units.iter_mut().enumerate() {
+            if unit.absent {
+                continue;
+            }
+            field.axes.push(axes.len());
             field.register(owner, unit.ally);
             field
                 .ultimates

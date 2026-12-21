@@ -40,7 +40,7 @@ pub struct CharacterRegistration {
     pub path: Option<CharacterPath>,
     pub form: CharacterForm,
     pub element: Element,
-    /// 固定阵位。前后台通用形态在没有阵位信息时默认前台。
+    /// 未指定场格或面板时使用的默认阵位。
     pub row: BattleRow,
     pub(super) max_energy: f64,
     pub(super) initial_energy: f64,
@@ -193,6 +193,34 @@ const BLADE_SP: CharacterRegistration = CharacterRegistration {
     install: crate::characters::nihility::blade_sp::install,
 };
 
+const JADE: CharacterRegistration = CharacterRegistration {
+    id: 1314,
+    base_id: 1314,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, team| {
+        crate::characters::erudition::jade::install(scene, index, input, &team.input)
+    },
+};
+
+const ASHVEIL: CharacterRegistration = CharacterRegistration {
+    id: 1504,
+    base_id: 1504,
+    path: Some(CharacterPath::Hunt),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 150.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::hunt::ashveil::install(scene, index, input)
+    },
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     BLADE_SP,
     CharacterRegistration {
@@ -218,16 +246,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::FrontReplacement,
         ..AHA
     },
+    JADE,
     CharacterRegistration {
         id: 131402,
-        base_id: 1314,
-        path: Some(CharacterPath::Erudition),
         form: CharacterForm::Back,
-        element: Element::Quantum,
         row: BattleRow::Back,
-        max_energy: 140.,
         initial_energy: 70.,
         install: Scenario::lineup_jade,
+        ..JADE
     },
     HYACINE,
     CharacterRegistration {
@@ -248,16 +274,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 330.,
         ..AGLAEA
     },
+    ASHVEIL,
     CharacterRegistration {
         id: 150402,
-        base_id: 1504,
-        path: Some(CharacterPath::Hunt),
         form: CharacterForm::Back,
-        element: Element::Thunder,
         row: BattleRow::Back,
-        max_energy: 150.,
         initial_energy: 75.,
         install: Scenario::lineup_ashveil,
+        ..ASHVEIL
     },
     KAFKA,
     CharacterRegistration {

@@ -422,7 +422,7 @@ fn ultimate_breaks_a_short_gauge_and_counts_only_actual_loss() {
 }
 
 #[test]
-fn invalid_position_or_conflicting_karma_preserves_the_original_scene() {
+fn rear_xueyi_is_inactive_and_conflicting_front_karma_rolls_back() {
     for back in [true, false] {
         let mut s = super::quantum_scene(
             vec![(
@@ -450,10 +450,15 @@ fn invalid_position_or_conflicting_karma_preserves_the_original_scene() {
                 .or_default()
                 .insert("xueyi.karma".into(), 3.);
         }
-        assert!(s
-            .install_lineup(&[build(121402)], TeamBuild::default())
-            .is_err());
-        assert_eq!(s.allies[0].actions[0].id, "wait");
+        let installed = s.install_lineup(&[build(121402)], TeamBuild::default());
+        if back {
+            installed.unwrap();
+            assert!(s.mechanics.roster_only.contains(&0));
+            assert!(s.allies[0].actions.is_empty());
+        } else {
+            assert!(installed.is_err());
+            assert_eq!(s.allies[0].actions[0].id, "wait");
+        }
         assert!(s.mechanics.triggers.is_empty());
         assert!(s.mechanics.modifier_definitions.is_empty());
     }

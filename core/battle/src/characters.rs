@@ -6,6 +6,8 @@ pub(crate) mod destruction {
     pub(crate) mod xueyi;
 }
 pub(crate) mod elation;
+pub(crate) mod erudition;
+pub(crate) mod hunt;
 pub(crate) mod harmony {
     pub(crate) mod hanya;
     pub(crate) mod tribbie;

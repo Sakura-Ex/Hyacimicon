@@ -93,6 +93,7 @@ impl Scenario {
         }
         for (i, u) in self.allies.iter().enumerate() {
             if u.id == owner
+                || self.mechanics.roster_only.contains(&i)
                 || !build.point_b1
                 || matches!(
                     self.mechanics.ally_positions.get(i),

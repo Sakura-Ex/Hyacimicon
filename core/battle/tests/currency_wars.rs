@@ -9,6 +9,7 @@ mod control;
 mod damage;
 mod first_six;
 mod formation;
+mod front_base;
 mod hanya;
 mod hyacine;
 mod imbibitor_lunae;
