@@ -211,7 +211,7 @@ impl<F: DamageFormula> State<'_, F> {
             .iter()
             .copied()
             .filter(|&i| {
-                i < self.input.allies.len()
+                self.roster_index(i) < self.input.allies.len()
                     && self.units[i].alive()
                     && self.units[i].on_row(BattleRow::Front)
             })
@@ -314,7 +314,7 @@ impl<F: DamageFormula> State<'_, F> {
         stats.defense_ignore = self.total(actor, Attribute::DefenseIgnore)?;
         stats.resistance_penetration = self.resistance_penetration(actor, element)?;
         stats.independent_multiplier = self.total(actor, Attribute::IndependentMultiplier)?;
-        self.element_stats(stats, self.units[actor].spec.id, element)
+        self.element_stats(stats, self.units[self.roster_index(actor)].spec.id, element)
     }
     pub(in crate::engine) fn element_stats(
         &self,
@@ -352,7 +352,7 @@ impl<F: DamageFormula> State<'_, F> {
         let resistance = match element {
             Some(element) => *self
                 .element_profiles
-                .get(defender.id)
+                .get(self.units[self.roster_index(victim)].spec.id)
                 .ok_or("missing defense element panel")?
                 .resistance
                 .get(&element)
@@ -450,7 +450,10 @@ impl<F: DamageFormula> State<'_, F> {
         let target = &self.units[victim].spec;
         let attacker = self.units[actor].spec.stats;
         let defender = target.stats;
-        let resistance = match self.element_profiles.get(target.id) {
+        let resistance = match self
+            .element_profiles
+            .get(self.units[self.roster_index(victim)].spec.id)
+        {
             Some(panel) => *panel
                 .resistance
                 .get(&element)
@@ -511,10 +514,10 @@ impl<F: DamageFormula> State<'_, F> {
 
             let real = matches!(kind, HitKind::Attack(AttackType::TrueDamage));
             if !real && !percentages.is_empty() {
-                if let Some(source) = percentages.get(actor) {
+                if let Some(source) = percentages.get(self.roster_index(actor)) {
                     amount *= f64::from(source.dealt) / 100.0;
                 }
-                if let Some(target) = percentages.get(victim) {
+                if let Some(target) = percentages.get(self.roster_index(victim)) {
                     amount *= f64::from(target.taken) / 100.0;
                 }
                 finite(amount, "unit damage")?;
@@ -617,7 +620,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         // 传统召唤物直接使用主人。独立战斗事件没有角色归属，忆灵按主人检查。
-        let actual = if actor < self.input.allies.len() {
+        let actual = if self.roster_index(actor) < self.input.allies.len() {
             attacker
         } else {
             let Some(sprite) = self

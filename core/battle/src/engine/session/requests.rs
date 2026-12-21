@@ -4,7 +4,7 @@ use super::*;
 impl<F: DamageFormula> SessionCore<'_, F> {
     pub(super) fn start_form_turn(&mut self, automatic: bool) -> Result<(), String> {
         let form = self.state.form.as_mut().ok_or("missing form countdown")?;
-        let actor = form.owner;
+        let actor = form.entity;
         form.remaining = form
             .remaining
             .checked_sub(1)
@@ -36,7 +36,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     pub(super) fn resume_form_turn(&mut self, automatic: bool) -> Result<(), String> {
         let form = self.state.form.as_mut().ok_or("missing form turn")?;
         form.selecting = false;
-        let actor = form.owner;
+        let actor = form.entity;
         if form.remaining == 0 || form.lethal {
             self.state.finish_form()?;
             self.finish_or_defer_inserted_turn(actor);

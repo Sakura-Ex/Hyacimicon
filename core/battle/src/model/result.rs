@@ -57,6 +57,17 @@ pub enum Termination {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 供策略及最终结果共用的当前单位状态。
 pub struct UnitResult {
+    /// 暂离或已撤下的临时实体保留生命值。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub absent: bool,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub form_owner: Option<String>,
     /// 直接伤害的综合减免，含基础、活动状态和货币战争面板。
     #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "zero_reduction"))]
     pub damage_reduction: f64,

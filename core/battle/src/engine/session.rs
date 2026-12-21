@@ -607,7 +607,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .input
             .mechanics
             .automatic_allies
-            .contains(self.state.units[i].spec.id)
+            .contains(self.state.units[self.state.roster_index(i)].spec.id)
     }
 
     /// 自动选招只读取合法操作。外部调用者在同一位置取得完整观测。
@@ -645,7 +645,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
         }
         let forced = &self.state.input.mechanics.automatic_allies;
-        if automatic || actor.is_some_and(|i| forced.contains(self.state.units[i].spec.id)) {
+        if automatic
+            || actor.is_some_and(|i| {
+                forced.contains(self.state.units[self.state.roster_index(i)].spec.id)
+            })
+        {
             if let Some(i) = actor.filter(|&i| self.state.transformed(i)) {
                 let op = self.state.automatic_form_action(i, point)?;
                 return self.execute_choice(point, Some(op), None);
@@ -725,9 +729,19 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         };
         let Some(&reduction) = self
             .state
-            .units
-            .iter()
-            .find(|u| u.ally && u.spec.id == owner.as_str())
+            .form
+            .as_ref()
+            .filter(|f| {
+                self.state.units[f.owner].spec.id == owner.as_str()
+                    && f.rule.returned_values.contains(key)
+            })
+            .map(|f| &self.state.units[f.entity])
+            .or_else(|| {
+                self.state
+                    .units
+                    .iter()
+                    .find(|u| u.ally && u.spec.id == owner.as_str())
+            })
             .and_then(|u| u.dynamic_values.get(key))
         else {
             return false;

@@ -242,6 +242,20 @@ impl CurrencyWarsDamage<'_> {
 }
 
 impl DamageFormula for CurrencyWarsDamage<'_> {
+    fn register_form(&mut self, entity: usize, owner: usize) -> Result<(), String> {
+        let base = self.factors[owner]
+            .as_ref()
+            .ok_or("missing form owner panel")?
+            .base;
+        self.factors.resize_with(entity, || None);
+        self.factors.push(Some(Entry {
+            base,
+            factors: Factors::new(base)?,
+            inherited: None,
+        }));
+        Ok(())
+    }
+
     fn register_memosprite(
         &mut self,
         actor: usize,

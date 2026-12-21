@@ -40,6 +40,10 @@ impl DamageResult {
 }
 
 pub(in crate::engine) trait DamageFormula {
+    fn register_form(&mut self, _entity: usize, _owner: usize) -> Result<(), String> {
+        Ok(())
+    }
+
     fn register_memosprite(
         &mut self,
         _actor: usize,

@@ -332,7 +332,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 历史实例和轴只向末尾追加，阵营分区只调整场上名单。
-    pub(super) fn enter_unit(&mut self, mut unit: CombatUnit<'a>) -> usize {
+    pub(in crate::engine) fn enter_unit(&mut self, mut unit: CombatUnit<'a>) -> usize {
         let index = self.units.len();
         self.field.register(index, unit.ally);
         for ult in Ultimate::for_unit(index, &unit.spec, &self.input.mechanics) {
@@ -357,9 +357,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let value = self.inheritance_snapshot(*owner, stat, *ratio)?;
             self.units[actor].modifiers.freeze_inheritance(stat, value);
         }
+        self.units[actor].hp = 0.;
+        self.remove_ally(actor);
+        trace!(self, "memosprite_exit", actor, None, None, None, None);
+        Ok(())
+    }
+
+    pub(in crate::engine) fn remove_ally(&mut self, actor: usize) {
         let unit = &mut self.units[actor];
         unit.position = None;
-        unit.hp = 0.0;
         self.field.members.retain(|&i| i != actor);
         self.field.ally_count -= 1;
         self.speed_targets.retain(|&i| i != actor);
@@ -368,8 +374,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.pending.direct_actions.retain(|p| p.actor != actor);
         self.field.ultimates.retain(|op| op.actor != actor);
         self.field.axes.retain(|&i| Some(i) != unit.axis);
-        trace!(self, "memosprite_exit", actor, None, None, None, None);
-        Ok(())
     }
 
     /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。

@@ -444,6 +444,10 @@ pub enum Effect {
     RestoreEventHpPoints {
         amount: f64,
     },
+    /// 临时实体在无法战斗前恢复生命并请求收尾。
+    PreventFormDeath {
+        heal_ratio: f64,
+    },
     /// 清空目标在本场战斗中累计的实际损血。
     ResetHpLoss {
         target: Target,

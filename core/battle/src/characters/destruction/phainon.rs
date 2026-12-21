@@ -1,6 +1,7 @@
 //! 4.7 Avatar_Phainon_00_Ability、AvatarSkillConfig 140801–11、AvatarRankConfig 140801–06。
 //! 1408029901–04 替换玩法被动。专属终结技资源负责火种扣费和溢出保留。
 mod actions;
+mod khaslana;
 mod talent;
 use crate::{
     elements::{DamageElement, Element},
@@ -10,6 +11,7 @@ use crate::{
 };
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
 
+const CYRENE_RENEWAL: &str = "phainon.cyrene_renewal";
 const FORM: &str = "phainon.form";
 const SCOURGE: &str = "phainon.scourge";
 const SPENT: &str = "phainon.spent";
@@ -157,7 +159,15 @@ pub(crate) fn install(
     }
     let vars = m.dynamic_values.entry(owner.clone()).or_default();
     for key in [
-        SCOURGE, SPENT, REMAINING, ENEMIES, STACKS, TOTAL, B2_USED, ATTACKED,
+        SCOURGE,
+        SPENT,
+        REMAINING,
+        ENEMIES,
+        STACKS,
+        TOTAL,
+        B2_USED,
+        ATTACKED,
+        CYRENE_RENEWAL,
     ] {
         if vars.insert(key.into(), 0.).is_some() {
             return Err(format!("conflicting Phainon variable {key:?}"));
@@ -174,46 +184,6 @@ pub(crate) fn install(
     unit.initial_energy = 0.;
     talent::install(m, input)?;
     unit.actions = actions::build(input);
-    let mut end_effects = vec![
-        remove(GUARD),
-        remove(FORM),
-        set(STACKS, n(0.)),
-        Effect::AddModifier {
-            id: SPEED.into(),
-            stacks: n(1.),
-            target: Target::AllAllies,
-        },
-    ];
-    if input.traces.b1 {
-        end_effects.push(flame(3.));
-    }
-    if input.traces.b3 {
-        end_effects.push(apply(B3));
-    }
-    // AvatarPromotionConfig 1408。玩法被动还会继承速度增幅。
-    let e1 = input.eidolons >= 1;
-    let ratio = if e1 { 0.66 } else { 0.60 };
-    m.transformations.insert(
-        owner.clone(),
-        Transformation {
-            modifier: FORM.into(),
-            turns: 8,
-            speed: base * ratio,
-            speed_increment: if e1 { base * 0.015 } else { 0. },
-            speed_cap: if e1 { base * 0.84 } else { base * ratio },
-            speed_bonus_ratio: if war { ratio } else { 0. },
-            weakness: Element::Physical,
-            actions: vec![
-                (RAIN.into(), vec![at_least(SCOURGE, 4.)]),
-                (GUARD.into(), vec![at_least(ENEMIES, 3.)]),
-                (BASIC.into(), vec![]),
-            ],
-            required: [(RAIN.into(), vec![at_least(SCOURGE, 1.)])].into(),
-            finisher: FINISHER.into(),
-            end_effects,
-            lethal_heal: 0.25,
-            remaining_resource: REMAINING.into(),
-        },
-    );
+    khaslana::install(m, input, base, war);
     Ok(())
 }

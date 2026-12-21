@@ -3,6 +3,8 @@ use super::*;
 
 pub(in crate::engine) struct Form<'a> {
     pub(in crate::engine) owner: usize,
+    pub(in crate::engine) entity: usize,
+    away: Vec<usize>,
     pub(in crate::engine) rule: &'a Transformation,
     pub(in crate::engine) distance: f64,
     pub(in crate::engine) remaining: u8,
@@ -14,20 +16,33 @@ pub(in crate::engine) struct Form<'a> {
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn validate_transformations(s: &Scenario) -> Result<(), String> {
+        let mut entity_ids = std::collections::BTreeSet::new();
         for (owner, rule) in &s.mechanics.transformations {
-            let unit = s
-                .allies
-                .iter()
-                .find(|u| u.id == *owner)
-                .ok_or_else(|| format!("missing transformation owner {owner:?}"))?;
-            if rule.turns == 0
+            let mut actions = std::collections::BTreeSet::new();
+            if rule.entity_actions.iter().any(|a| {
+                a.id.is_empty() || !actions.insert(&a.id) || a.kind == ActionKind::Ultimate
+            }) {
+                return Err(format!("invalid temporary entity action for {owner:?}"));
+            }
+            state::validate_action_energy(&rule.entity_id, &rule.entity_actions)?;
+            if s.allies.iter().filter(|u| u.id == *owner).count() != 1
+                || rule.entity_id.is_empty()
+                || !entity_ids.insert(&rule.entity_id)
+                || s.allies
+                    .iter()
+                    .chain(s.waves.iter().flatten())
+                    .any(|u| u.id == rule.entity_id)
+                || s.mechanics
+                    .memosprites
+                    .iter()
+                    .any(|m| m.unit.id == rule.entity_id)
+                || s.mechanics
+                    .traditional_summons
+                    .iter()
+                    .any(|m| m.id == rule.entity_id)
+                || rule.turns == 0
                 || rule.actions.is_empty()
-                || !s
-                    .mechanics
-                    .modifier_definitions
-                    .contains_key(&rule.modifier)
                 || rule.remaining_resource.is_empty()
-                || !(0. < rule.lethal_heal && rule.lethal_heal <= 1.)
                 || !rule.speed.is_finite()
                 || rule.speed <= 0.
                 || !rule.speed_increment.is_finite()
@@ -39,46 +54,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Err(format!("invalid transformation for {owner:?}"));
             }
             for (id, _) in &rule.actions {
-                if !unit
-                    .actions
+                if !rule
+                    .entity_actions
                     .iter()
                     .any(|a| a.id == *id && matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
                 {
                     return Err(format!("unknown transformation skill {owner:?}/{id:?}"));
                 }
             }
-            Self::follow_up_index(&unit.actions, owner, &rule.finisher, "finisher")?;
+            Self::follow_up_index(
+                &rule.entity_actions,
+                &rule.entity_id,
+                &rule.finisher,
+                "finisher",
+            )?;
         }
         Ok(())
     }
 
     pub(in crate::engine) fn transformed(&self, actor: usize) -> bool {
-        self.form.as_ref().is_some_and(|f| f.owner == actor)
-    }
-
-    fn transformation(&self, actor: usize) -> Option<&'a Transformation> {
-        let unit = &self.units[actor];
-        if !unit.ally || self.input.mechanics.transformations.is_empty() {
-            return None;
-        }
-        self.input.mechanics.transformations.get(unit.spec.id)
+        self.form.as_ref().is_some_and(|f| f.entity == actor)
     }
 
     pub(super) fn form_allows(&self, actor: usize, action: &Action) -> bool {
-        let Some(rule) = self.transformation(actor) else {
+        let Some(form) = self.form.as_ref().filter(|f| f.entity == actor) else {
             return true;
         };
-        let active = self.transformed(actor);
-        match action.kind {
-            ActionKind::Ultimate if active => return false,
-            ActionKind::Basic | ActionKind::Skill
-                if active != rule.actions.iter().any(|(id, _)| id == &action.id) =>
-            {
-                return false
-            }
-            _ => {}
-        }
-        rule.required.get(&action.id).is_none_or(|checks| {
+        form.rule.required.get(&action.id).is_none_or(|checks| {
             checks
                 .iter()
                 .all(|c| matches!(self.condition(actor, c), Ok(true)))
@@ -112,26 +114,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Err("transformation policy declined all legal actions".into())
     }
 
-    pub(super) fn enter_form(&mut self, actor: usize) -> Result<(), String> {
-        let Some(rule) = self.transformation(actor) else {
-            return Ok(());
-        };
+    pub(super) fn enter_form(&mut self, actor: usize, action: &str) -> Result<(), String> {
         let owner = &self.units[actor];
-        if !owner.alive()
-            || !owner
-                .modifiers
-                .instances
-                .iter()
-                .any(|m| m.state.id == rule.modifier)
-        {
+        if !owner.ally || !owner.alive() {
             return Ok(());
         }
+        let Some(rule) = self.input.mechanics.transformations.get(owner.spec.id) else {
+            return Ok(());
+        };
         if self.form.is_some() {
             return Err("invalid transformation".into());
         }
         let finisher = Self::follow_up_index(
-            owner.spec.actions,
-            owner.spec.id,
+            &rule.entity_actions,
+            &rule.entity_id,
             &rule.finisher,
             "finisher",
         )?;
@@ -165,18 +161,60 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.turn = Some(state::NaturalTurn::Resolving(axis));
             }
         }
-        let primary = self.primary(actor);
-        self.axes[primary].dormant = true;
-        for (i, u) in self.units.iter_mut().enumerate() {
-            if i != actor && u.ally && u.hp > 0. {
-                u.absent = true;
-            }
-        }
-        self.units[actor]
-            .dynamic_values
+        let owner = &self.units[actor];
+        let spec = state::UnitSpec {
+            id: &rule.entity_id,
+            stats: owner.spec.stats,
+            actions: &rule.entity_actions,
+            max_energy: 0.,
+            revival: None,
+        };
+        let mut unit = state::CombatUnit::from_spec(
+            spec,
+            true,
+            owner.position.ok_or("missing form owner position")?,
+            owner.hp,
+            0.,
+            &self.input.mechanics,
+        );
+        unit.form_owner = Some(actor);
+        unit.dynamic_values.extend(owner.dynamic_values.clone());
+        unit.dynamic_values
             .insert(rule.remaining_resource.clone(), f64::from(rule.turns));
+        unit.modifiers = owner.modifiers.clone();
+        unit.modifiers.instances.retain(|m| {
+            m.dot.is_none()
+                && m.break_tick.is_none()
+                && self
+                    .input
+                    .mechanics
+                    .status_rules
+                    .get(&m.state.id)
+                    .is_none_or(|s| s.kind == StatusKind::Buff)
+        });
+        unit.unmodified_speed = owner.unmodified_speed;
+        unit.refresh_hp_limits()?;
+        let away: Vec<_> = self
+            .field
+            .side(true)
+            .iter()
+            .copied()
+            .filter(|&i| self.units[i].alive())
+            .collect();
+        for &i in &away {
+            self.units[i].absent = true;
+        }
+        let entity = self.enter_unit(unit);
+        self.formula.register_form(entity, actor)?;
+        let axis = self.primary(entity);
+        self.axes[axis].dormant = true;
+        self.prepare_speed(entity, false)?;
+        self.sync_speeds()?;
+        self.transfer_controlled_summons(actor, entity);
         self.form = Some(Form {
             owner: actor,
+            entity,
+            away,
             rule,
             finisher,
             started_at: self.timeline.now,
@@ -185,7 +223,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
             lethal: false,
             selecting: false,
         });
-        Ok(())
+        trace!(
+            self,
+            "form_enter",
+            entity,
+            Some(actor),
+            Some(action),
+            None,
+            None
+        );
+        self.apply_effects(entity, action, &rule.enter_effects)
+    }
+
+    fn transfer_controlled_summons(&mut self, from: usize, to: usize) {
+        for summon in &self.summons {
+            let axis = &mut self.axes[summon.axis];
+            if axis.unit() == from
+                && self
+                    .input
+                    .mechanics
+                    .controlled_summons
+                    .contains_key(axis.id)
+            {
+                if let AxisKind::Summon { owner, .. } = &mut axis.kind {
+                    *owner = UnitId(to);
+                }
+            }
+        }
     }
 
     pub(in crate::engine) fn form_speed(&self, form: &Form<'_>) -> f64 {
@@ -198,7 +262,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .get(unit.spec.id)
             .copied()
             .unwrap_or(unit.spec.stats.speed);
-        let bonus = self.axes[self.primary(form.owner)].speed - base;
+        let bonus = self.axes[self.primary(form.entity)].speed - base;
         let speed = rule.speed + rule.speed_increment * f64::from(self.defeated_enemies);
         speed.min(rule.speed_cap) + bonus * rule.speed_bonus_ratio
     }
@@ -228,38 +292,61 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    pub(in crate::engine) fn survive_in_form(&mut self, actor: usize, _action: &str) {
-        let Some(form) = self.form.as_mut().filter(|f| f.owner == actor) else {
-            return;
-        };
-        form.lethal = true;
-        let u = &mut self.units[actor];
-        u.pending_zero = false;
-        u.hp = (u.health.max_hp * form.rule.lethal_heal).min(u.health.recoverable_hp_cap);
-        trace!(
-            self,
-            "restore_hp",
-            actor,
-            Some(actor),
-            Some(_action),
-            Some(self.units[actor].hp),
-            None
-        );
-    }
-
     pub(in crate::engine) fn finish_form(&mut self) -> Result<(), String> {
         let form = self.form.as_ref().ok_or("missing transformation")?;
-        let actor = form.owner;
+        let entity = form.entity;
+        let owner = form.owner;
         let rule = form.rule;
-        let started_at = form.started_at;
-        self.act(actor, form.finisher, CastMode::Normal, None)?;
-        self.resume_character_countdowns(self.timeline.now - started_at);
-        self.form = None;
-        let axis = self.primary(actor);
-        self.axes[axis].dormant = false;
-        for unit in &mut self.units {
-            unit.absent = false;
+        self.act(entity, form.finisher, CastMode::Normal, None)?;
+        let form = self
+            .form
+            .as_ref()
+            .ok_or("missing transformation after finisher")?;
+        let renew = match &rule.renew_after_finisher {
+            Some(check) if !form.lethal && form.remaining == 0 => self.condition(entity, check)?,
+            _ => false,
+        };
+        let mut form = self.form.take().ok_or("missing transformation")?;
+        if renew {
+            form.remaining = rule.turns;
+            self.units[entity]
+                .dynamic_values
+                .insert(rule.remaining_resource.clone(), f64::from(rule.turns));
+            self.form = Some(form);
+            trace!(
+                self,
+                "form_renew",
+                entity,
+                Some(owner),
+                Some(&rule.finisher),
+                Some(f64::from(rule.turns)),
+                None
+            );
+            return Ok(());
         }
-        self.apply_effects(actor, &rule.finisher, &rule.end_effects)
+        self.resume_character_countdowns(self.timeline.now - form.started_at);
+        self.transfer_controlled_summons(entity, owner);
+        self.remove_ally(entity);
+        self.units[entity].absent = true;
+        for i in form.away {
+            self.units[i].absent = false;
+        }
+        for key in &rule.returned_values {
+            let value = *self.units[entity]
+                .dynamic_values
+                .get(key)
+                .ok_or_else(|| format!("missing returned variable {key:?}"))?;
+            self.units[owner].dynamic_values.insert(key.clone(), value);
+        }
+        trace!(
+            self,
+            "form_exit",
+            entity,
+            Some(owner),
+            Some(&rule.finisher),
+            None,
+            None
+        );
+        self.apply_effects(owner, &rule.finisher, &rule.end_effects)
     }
 }

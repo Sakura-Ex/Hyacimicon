@@ -91,7 +91,9 @@ impl<F: DamageFormula> State<'_, F> {
         _action: &str,
         floor: impl FnOnce(f64) -> Result<f64, String>,
     ) -> Result<(), String> {
-        let Some(Reaction::HpLoss { recipient }) = self.reaction else {
+        let Some(Reaction::HpLoss { recipient } | Reaction::Prevention { recipient, .. }) =
+            self.reaction
+        else {
             return Err("restore_event_hp requires HP loss or prevention event".into());
         };
         let unit = &mut self.units[recipient];

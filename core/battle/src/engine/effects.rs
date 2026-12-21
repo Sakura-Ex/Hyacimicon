@@ -325,7 +325,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 损血和保命回调可直接对本次待结算的零血单位做概率判定。
     fn pending_chance_target(&self, actor: usize, target: Target) -> Option<usize> {
-        let Some(Reaction::HpLoss { recipient }) = self.reaction else {
+        let Some(Reaction::HpLoss { recipient } | Reaction::Prevention { recipient, .. }) =
+            self.reaction
+        else {
             return None;
         };
         let selected = match target {
@@ -1005,6 +1007,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Effect::ResetHpLoss { target } => {
                 for recipient in self.targets(actor, action, target)? {
                     self.units[recipient].health.accumulated_hp_loss = 0.0;
+                }
+            }
+            Effect::PreventFormDeath { heal_ratio } => {
+                if !(0. < heal_ratio && heal_ratio <= 1.) {
+                    return Err("invalid form recovery ratio".into());
+                }
+                if !self.transformed(actor) {
+                    return Err("form prevention requires an active entity".into());
+                }
+                match &mut self.reaction {
+                    Some(Reaction::Prevention {
+                        recipient,
+                        form_heal,
+                    }) if *recipient == actor => {
+                        *form_heal = Some(heal_ratio);
+                    }
+                    _ => {
+                        return Err(
+                            "form prevention requires the entity's incapacitation event".into()
+                        )
+                    }
                 }
             }
             Effect::RestoreEventHp { fraction } => {

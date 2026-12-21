@@ -294,6 +294,7 @@ pub struct ModifierState {
 }
 
 /// 状态定义与施加或刷新时求值的属性快照。
+#[derive(Clone)]
 pub(crate) struct ModifierInstance<'a> {
     /// 所属对象的当前运行状态。
     pub state: ModifierState,
@@ -326,6 +327,7 @@ impl ModifierInstance<'_> {
 }
 
 /// 记录本次击破的来源动作，结算过的状态才会扣除寿命。
+#[derive(Clone)]
 pub(crate) struct BreakTick {
     pub element: crate::elements::Element,
     pub per_stack: f64,
@@ -335,6 +337,7 @@ pub(crate) struct BreakTick {
 }
 
 /// The snapshot and timer state of an applied Dot.
+#[derive(Clone)]
 pub(crate) struct ActiveDot {
     /// Identity per owner that survives refresh but changes after removal.
     pub serial: u64,
@@ -357,12 +360,13 @@ pub(crate) struct DotSnapshot {
 }
 
 /// 继承跟随入场实例，独立于可移除的属性状态。
+#[derive(Clone)]
 pub(crate) enum InheritedValue {
     Snapshot(f64),
     Dynamic { owner: usize, ratio: f64 },
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 /// 单个单位拥有的全部活动属性状态。
 pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。

@@ -64,7 +64,7 @@ fn modifiers(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
     Ok(())
 }
 
-fn all(conditions: Vec<Condition>) -> Condition {
+pub(super) fn all(conditions: Vec<Condition>) -> Condition {
     Condition::All { conditions }
 }
 fn recipient() -> Condition {
@@ -131,7 +131,7 @@ pub(super) fn install(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), Strin
         me.clone(),
         None,
         vec![when(
-            all(vec![not(has(FORM)), not(at_least(ATTACKED, 1.))]),
+            not(at_least(ATTACKED, 1.)),
             vec![flame(1.), set(ATTACKED, n(1.))],
         )],
     );
@@ -143,7 +143,6 @@ pub(super) fn install(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), Strin
             all(vec![
                 Condition::EventSourceIsTeammate,
                 Condition::SkillTargetsSelf,
-                not(has(FORM)),
             ]),
             vec![flame(1.), apply(CRIT)],
         )],
@@ -170,10 +169,7 @@ pub(super) fn install(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), Strin
             EnergyGained,
             me.clone(),
             None,
-            vec![when(
-                all(vec![Condition::EventSourceIsTeammate, not(has(FORM))]),
-                vec![flame(1.)],
-            )],
+            vec![when(Condition::EventSourceIsTeammate, vec![flame(1.)])],
         );
     }
     // 退回本次实际到账的普通能量，保留独立结算的火种。
@@ -191,63 +187,5 @@ pub(super) fn install(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), Strin
             target: SelfUnit,
         }],
     );
-    listen(
-        AfterAttack,
-        me.clone(),
-        None,
-        vec![when(
-            has(FORM),
-            vec![Effect::Heal {
-                scale: Scale::MaxHp,
-                ratio: 0.2,
-                flat: 0.,
-                target: SelfUnit,
-            }],
-        )],
-    );
-    if b.eidolons >= 6 {
-        listen(
-            DamageResolved,
-            me.clone(),
-            Some(RAIN),
-            vec![when(
-                not(Condition::HitAttackType {
-                    attack_type: AttackType::TrueDamage,
-                }),
-                vec![set(
-                    TOTAL,
-                    add(
-                        var(TOTAL),
-                        Expr::Event {
-                            field: EventValue::Damage,
-                        },
-                    ),
-                )],
-            )],
-        );
-    }
-    // 每次受击后的攻击收尾各加一层。未命中的敌方行动在动作结束时补一层。
-    let fury = || set(STACKS, add(var(STACKS), n(1.)));
-    listen(
-        AfterBeingAttacked,
-        me.clone(),
-        None,
-        vec![when(has(GUARD), vec![fury(), set(ATTACKED, n(1.))])],
-    );
-    listen(
-        ActionEnd,
-        None,
-        None,
-        vec![when(
-            all(vec![has(GUARD), enemy()]),
-            vec![
-                when(not(at_least(ATTACKED, 1.)), vec![fury()]),
-                when(Condition::NoReadyEnemy, vec![request(COUNTER)]),
-            ],
-        )],
-    );
-    let mut start = vec![when(has(GUARD), vec![request(COUNTER)])];
-    start.extend(count_enemies());
-    listen(ExtraTurnStart, me, None, vec![when(has(FORM), start)]);
     Ok(())
 }

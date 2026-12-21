@@ -51,10 +51,12 @@ scene.install_lineup(&builds, team)?;
 
 ### 010 白厄
 
-- [基础角色](../../../core/battle/src/characters/destruction/phainon.rs)用火种发动终结技，变身后用毁伤选招。普通战技获得两点火种，队友施技选中、受敌方技能攻击和行迹回能分别判定。变身使用独立行动条，首回合立即行动，第八回合自动收尾。队友暂离，原行动进度保留。致命伤提前触发收尾。手动模式按形态和毁伤筛选，自动模式优先满额天裁，其次对多个敌人使用守势，否则强化普攻。
-- [玩法角色](../../../core/battle/src/currency_wars/characters/destruction/phainon.rs)共用一个编号。前台在组装时把其他前台队友临时转为薪火，保留运营提供的完整羁绊。后台直接以卡厄斯兰那行动，提供全队幸运一击率，自动打出十六次弹射，再按存活人数均分末段。六魂真伤前台取当前生命最高者，后台取本次命中者中生命上限最高者。星级生命、速度及账号白值按有效面板约定传入。
+- [基础角色](../../../core/battle/src/characters/destruction/phainon.rs)用火种发动终结技，变身后用毁伤选招。普通战技获得两点火种，队友施技选中、受敌方技能攻击和行迹回能分别判定。白厄开大后与队友一起暂离。[卡厄斯兰那](../../../core/battle/src/characters/destruction/phainon/khaslana.rs)作为独立实体入场，首回合立即行动，第八回合执行最终一击。自然耗尽时可在最终一击后续期。致命伤由实体自身的濒死监听拦截并提前收尾，随后原队归队。手动模式按形态和毁伤筛选，自动模式优先满额天裁，其次对多个敌人使用守势，否则强化普攻。
+- [玩法角色](../../../core/battle/src/currency_wars/characters/destruction/phainon.rs)共用一个编号。前台在组装时把其他前台队友临时转为薪火，保留运营提供的完整羁绊。[后台卡厄斯兰那](../../../core/battle/src/currency_wars/characters/destruction/phainon/khaslana.rs)常驻原棋子位置，提供全队幸运一击率，自动打出十六次弹射，再按存活人数均分末段。六魂真伤前台取当前生命最高者，后台取本次命中者中生命上限最高者。星级生命、速度及账号白值按有效面板约定传入。
 - [盗火行者](../../../core/battle/src/currency_wars/fire_thief.rs)读取运营提供的 300202。前台随变身出入，后台常驻。每次行动降低挑战进度上限 3 个百分点，通常最多 18，后台二魂最多 28。按全场敌人实例提供 `mechanics.challenge_weights`，空表按等权击败计算。达标返回 `Victory` 和 `ChallengeProgressReached`，保留存活敌人、后续波次与真实击杀数。
-- 依据为 4.7 数据快照 dfdfe3337 的 AvatarSkillConfig、AvatarRankConfig、GridFightRoleStar、GridFightPhanionUniqueTrait、GridFightBackBESkillConfig、GridFightBackRoleRank、前后台 Ability 和 300202 StageAbility。交叉对照[米游社专题](https://www.miyoushe.com/sr/wiki/content/8195/detail?bbs_presentation_style=no_header)和[盗火行者说明](https://wiki.biligame.com/sr/index.php?title=货币战争/羁绊/盗火行者&oldid=106586)。黄金裔高星收益按分档表读取。测试使用合成面板，白厄专项 21 项战斗、3 项运营通过。工作区开启诊断通过 1306 项，战斗默认特性通过 655 项，格式与严格 Clippy 通过。实战校准项见清理记录。
+- 依据为 4.7 数据快照 dfdfe3337 的 AvatarSkillConfig、AvatarRankConfig、GridFightRoleStar、GridFightPhanionUniqueTrait、GridFightBackBESkillConfig、GridFightBackRoleRank、前后台 Ability 和 300202 StageAbility。交叉对照[米游社专题](https://www.miyoushe.com/sr/wiki/content/8195/detail?bbs_presentation_style=no_header)和[盗火行者说明](https://wiki.biligame.com/sr/index.php?title=货币战争/羁绊/盗火行者&oldid=106586)。黄金裔高星收益按分档表读取。测试使用合成面板，白厄专项 32 项战斗、3 项运营通过。工作区开启诊断通过 1317 项，战斗默认特性通过 665 项，格式与严格 Clippy 通过。实战校准项见清理记录。
+
+- 4.7 Avatar_Phainon_00_Ability 的最终攻击收尾分支和 Servant_CyreneServant_00_Ability 的白厄增益共同决定自然续期。当前用变量 `phainon.cyrene_renewal` 模拟该增益，默认关闭。图鉴 022 昔涟交付时再核对增益施加、解除与续期补充毁伤。四人测试覆盖首次自然续期后遭遇致命伤，另有移除保命监听的对照。手动回放按[临时实体规则](design.md#临时替换与归队)指定执行者。
 
 ### 009 雪衣
 

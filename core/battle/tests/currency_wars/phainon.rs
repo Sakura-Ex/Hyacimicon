@@ -184,8 +184,8 @@ fn transformed(actions: u32) -> Scenario {
 fn eight_turns_spend_scourge_keep_overflow_and_restore_party() {
     let r = simulate(&transformed(2), 42).unwrap();
     assert_eq!(state(&r, "p").ultimate_resource, Some(3.));
-    close(state(&r, "p").dynamic_values["phainon.scourge"], 0.);
-    close(state(&r, "p").dynamic_values["phainon.remaining"], 7.);
+    close(state(&r, KHASLANA).dynamic_values["phainon.scourge"], 0.);
+    close(state(&r, KHASLANA).dynamic_values["phainon.remaining"], 7.);
     close(state(&r, "other").hp, 1000.);
     let r = simulate(&transformed(9), 42).unwrap();
     assert_eq!(r.actions, 9);
@@ -194,7 +194,7 @@ fn eight_turns_spend_scourge_keep_overflow_and_restore_party() {
         .modifiers
         .iter()
         .any(|m| m.id == "phainon.form"));
-    close(state(&r, "p").dynamic_values["phainon.remaining"], 0.);
+    close(state(&r, KHASLANA).dynamic_values["phainon.remaining"], 0.);
     assert_eq!(r.ally_skill_points, 3);
 }
 #[test]
@@ -206,7 +206,7 @@ fn lethal_hit_exits_early_and_restores_allies_without_borrowing_a_revive() {
     let r = simulate(&s, 42).unwrap();
     let p = state(&r, "p");
     assert!(p.alive && state(&r, "other").alive);
-    assert!(p.dynamic_values["phainon.remaining"] > 0.);
+    assert!(state(&r, KHASLANA).dynamic_values["phainon.remaining"] > 0.);
     assert!(!p.modifiers.iter().any(|m| m.id == "phainon.form"));
     close(state(&r, "other").hp, 1000.);
 }
@@ -421,7 +421,10 @@ fn manual_transformation_filters_actions_and_guard_counters_after_enemy() {
             session.submit(id, None).unwrap();
             continue;
         }
-        if d.legal.first().is_some_and(|op| op.actor == 2) {
+        if d.legal
+            .first()
+            .is_some_and(|op| d.observation.units[op.actor].id == "f0")
+        {
             assert_eq!(turns, 3);
             let enemy = d.legal[0].clone();
             session.submit(id, Some(enemy)).unwrap();
@@ -431,7 +434,14 @@ fn manual_transformation_filters_actions_and_guard_counters_after_enemy() {
             .legal
             .iter()
             .map(|op| {
-                assert_eq!(op.actor, 0);
+                let actor = &d.observation.units[op.actor];
+                assert!(!actor.absent);
+                assert_eq!(actor.id, if turns == 0 { "p" } else { KHASLANA });
+                if turns > 0 {
+                    return s.mechanics.transformations["p"].entity_actions[op.action]
+                        .id
+                        .as_str();
+                }
                 s.allies[0].actions[op.action].id.as_str()
             })
             .collect();
@@ -456,8 +466,8 @@ fn manual_transformation_filters_actions_and_guard_counters_after_enemy() {
     }
     assert_eq!(turns, 3);
     let r = session.into_result().unwrap();
-    close(state(&r, "p").dynamic_values["phainon.fury"], 0.);
-    close(state(&r, "p").dynamic_values["phainon.scourge"], 1.);
+    close(state(&r, KHASLANA).dynamic_values["phainon.fury"], 0.);
+    close(state(&r, KHASLANA).dynamic_values["phainon.scourge"], 1.);
 }
 #[test]
 fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
@@ -482,7 +492,8 @@ fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
         }
         let r = simulate(&s, 42).unwrap();
         if !back {
-            close(state(&r, "p").dynamic_values["fire_thief.stolen"], 3.);
+            close(state(&r, KHASLANA).dynamic_values["fire_thief.stolen"], 3.);
+            assert_eq!(r.summon_axes[0].owner, KHASLANA);
         }
     }
 }
@@ -574,7 +585,7 @@ fn transformation_speed_and_e2_extra_turn_use_separate_clocks() {
         let r = simulate(&s, 42).unwrap();
         close(r.elapsed_av, expected);
         close(
-            state(&r, "p").dynamic_values["phainon.remaining"],
+            state(&r, KHASLANA).dynamic_values["phainon.remaining"],
             if rank == 2 { 7. } else { 6. },
         );
     }
@@ -607,7 +618,16 @@ fn front_transformation_ends_thief_and_preserves_unspent_challenge_reduction() {
             let op = d
                 .legal
                 .iter()
-                .find(|op| s.allies[0].actions[op.action].id == pick)
+                .find(|op| {
+                    let actor = &d.observation.units[op.actor];
+                    let actions = if actor.id == KHASLANA {
+                        &s.mechanics.transformations["p"].entity_actions
+                    } else {
+                        assert_eq!(actor.id, "p");
+                        &s.allies[0].actions
+                    };
+                    actions[op.action].id == pick
+                })
                 .unwrap()
                 .clone();
             session.submit(id, Some(op)).unwrap();
@@ -621,4 +641,256 @@ fn front_transformation_ends_thief_and_preserves_unspent_challenge_reduction() {
         .modifiers
         .iter()
         .any(|m| m.id == "phainon.form"));
+}
+const KHASLANA: &str = "p/khaslana";
+
+#[test]
+fn replacement_removes_the_caster_too_and_has_its_own_health() {
+    let mut s = transformed(2);
+    s.allies[0].initial_hp = 321.;
+    let r = simulate(&s, 42).unwrap();
+    let owner = state(&r, "p");
+    assert!(owner.alive && owner.absent && state(&r, "other").absent);
+    close(owner.hp, 321.);
+    close(owner.max_hp, 1000.);
+    let k = state(&r, KHASLANA);
+    assert!(k.alive && k.ally && !k.absent);
+    assert_eq!(k.form_owner.as_deref(), Some("p"));
+    close(k.max_hp, 3700.);
+    assert_eq!(k.ultimate_resource, None);
+}
+
+fn monitor_exit(s: &mut Scenario) {
+    // 敌方见证者在换队期间始终在场。个位是濒死次数，十位是死亡，二十是复活。
+    for (event, amount) in [
+        (BattleEvent::BeforeIncapacitation, 1.),
+        (BattleEvent::Death, 10.),
+        (BattleEvent::Revive, 20.),
+    ] {
+        s.mechanics.triggers.insert(
+            0,
+            Trigger {
+                owner: "f0".into(),
+                event,
+                subject: None,
+                action: None,
+                uses: 0,
+                expires_on: None,
+                duration: 0,
+                effects: vec![Effect::Energy {
+                    amount,
+                    target: Target::SelfUnit,
+                }],
+            },
+        );
+    }
+}
+#[test]
+fn lethal_exit_dispatches_prevention_once_but_timeout_skips_it() {
+    for fatal in [false, true] {
+        let mut s = transformed(if fatal { 4 } else { 9 });
+        monitor_exit(&mut s);
+        if fatal {
+            let f = &mut s.waves[0][0];
+            f.stats.speed = 80.;
+            f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "f0").energy, if fatal { 1. } else { 0. });
+        assert!(state(&r, "p").alive && state(&r, "other").alive);
+        assert!(!state(&r, "p").absent && !state(&r, "other").absent && state(&r, KHASLANA).absent);
+        close(r.penalty_av, 0.);
+    }
+}
+#[cfg(feature = "diagnostics")]
+#[test]
+fn replay_requires_the_new_actor_id_and_preserves_target_choice() {
+    use battle_core::diagnostics::{
+        replay::{replay, ReplayScript},
+        ScenarioFile,
+    };
+    use serde_json::json;
+    let mut s = base(build(1408), 3);
+    s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 12.;
+    s.max_actions = 2;
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    let script = |actor: &str| -> ReplayScript {
+        serde_json::from_value(json!({"schema_version":1,"steps":[
+            {"point":"insert","choice":{"kind":"action","actor":"p","action":"phainon.ultimate"}},
+            {"point":"insert","choice":{"kind":"skip"}},
+            {"point":"extra_turn","choice":{"kind":"action","actor":actor,"action":"phainon.enhanced_basic","target":"f2"}}
+        ]})).unwrap()
+    };
+    assert!(replay(&file, 42, &script("p")).is_err());
+    let steps = script(KHASLANA);
+    let report = replay(&file, 42, &steps).unwrap();
+    let r = report.battle_result();
+    close(loss(r, 0), 0.);
+    close(loss(r, 1), 13.5);
+    close(loss(r, 2), 45.);
+    assert!(r.events.iter().any(|e| e.kind == "action"
+        && e.actor == KHASLANA
+        && e.action.as_deref() == Some("phainon.enhanced_basic")));
+}
+
+#[test]
+fn original_team_keeps_hp_energy_and_revival_while_away() {
+    let mut s = transformed(4);
+    s.allies[0].initial_hp = 430.;
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 30.,
+    });
+    s.allies[1].initial_energy = 40.;
+    s.allies[1].initial_hp = 80.;
+    s.allies[1].stats.speed = 300.;
+    let f = &mut s.waves[0][0];
+    f.stats.speed = 80.;
+    f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
+    let r = simulate(&s, 42).unwrap();
+    let p = state(&r, "p");
+    assert_eq!(p.revivals_left, 1);
+    close(p.hp, 430.);
+    let other = state(&r, "other");
+    close(other.hp, 80.);
+    close(other.energy, 40.);
+    close(other.remaining_distance, 10000.);
+    close(r.elapsed_av, 125.);
+    close(r.penalty_av, 0.);
+}
+fn with_renewal(actions: u32) -> Scenario {
+    let mut s = transformed(actions);
+    *s.mechanics
+        .dynamic_values
+        .get_mut("p")
+        .unwrap()
+        .get_mut("phainon.cyrene_renewal")
+        .unwrap() = 1.;
+    monitor_exit(&mut s);
+    // 用敌方能量核对最终一击的实际执行次数和执行者。
+    s.mechanics.triggers.push(Trigger {
+        owner: "f0".into(),
+        event: BattleEvent::ActionEnd,
+        subject: Some(KHASLANA.into()),
+        action: Some("phainon.finisher".into()),
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Energy {
+            amount: 4.,
+            target: Target::SelfUnit,
+        }],
+    });
+    s
+}
+
+#[test]
+fn renewal_finishes_the_first_cycle_then_keeps_the_same_entity() {
+    let r = simulate(&with_renewal(10), 42).unwrap();
+    close(state(&r, "f0").energy, 4.);
+    assert!(state(&r, "p").absent && state(&r, "other").absent);
+    assert_eq!(r.units.iter().filter(|u| u.id == KHASLANA).count(), 1);
+    let k = state(&r, KHASLANA);
+    assert!(!k.absent);
+    close(k.dynamic_values["phainon.remaining"], 7.);
+    assert_eq!(state(&r, "p").ultimate_resource, Some(3.));
+}
+
+#[test]
+fn renewal_never_blocks_the_fatal_exit() {
+    let mut s = with_renewal(4);
+    let f = &mut s.waves[0][0];
+    f.stats.speed = 80.;
+    f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f0").energy, 5.);
+    assert!(!state(&r, "p").absent && !state(&r, "other").absent);
+    assert!(state(&r, KHASLANA).absent);
+    // 满额天裁 16×45%+450%，提前收尾剩余七回合，最终攻击仅有八分之一。
+    close(loss(&r, 0), 18. * (16. * 0.45 + 4.5 + 9.6 / 8.));
+}
+#[test]
+fn two_ultimates_do_not_reactivate_the_previous_entity_or_duplicate_passives() {
+    let mut s = transformed(13);
+    // 预置两次终结技费用，隔离队友充能和六魂强化。
+    let resource = s.mechanics.ultimate_resources.get_mut("p").unwrap();
+    resource.initial = 24.;
+    resource.maximum = 24.;
+    s.max_av = 4000.;
+    let f = &mut s.waves[0][0];
+    f.stats.speed = 8.;
+    f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
+    monitor_exit(&mut s);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f0").energy, 1.);
+    assert!(!state(&r, "p").absent && !state(&r, "other").absent);
+    assert_eq!(state(&r, "p").ultimate_resource, Some(0.));
+    assert!(r
+        .units
+        .iter()
+        .filter(|u| u.id == KHASLANA)
+        .all(|u| u.absent));
+}
+#[test]
+fn replacement_identity_cannot_shadow_a_real_participant() {
+    let mut s = transformed(2);
+    s.mechanics.transformations.get_mut("p").unwrap().entity_id = "other".into();
+    assert!(BattleSession::new(&s, 42).is_err());
+}
+#[test]
+fn removing_the_entity_passive_exposes_actual_death() {
+    let mut s = transformed(4);
+    monitor_exit(&mut s);
+    s.mechanics
+        .triggers
+        .retain(|t| !(t.owner == KHASLANA && t.event == BattleEvent::BeforeIncapacitation));
+    let f = &mut s.waves[0][0];
+    f.stats.speed = 80.;
+    f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, KHASLANA).alive);
+    close(state(&r, "f0").energy, 11.);
+}
+
+#[test]
+fn active_thief_uses_replacements_live_progress_for_victory() {
+    let mut s = raw(BattleRow::Front, 2);
+    let mut b = build(140802);
+    b.initial_energy = Some(12.);
+    s.install_lineup(&[b, CharacterBuild::new("other", 100502)], thief(0))
+        .unwrap();
+    s.max_actions = 4;
+    s.waves[0][0].initial_hp = 1.;
+    s.mechanics.challenge_weights = [("f0".into(), 97), ("f1".into(), 3)].into();
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.termination, Termination::ChallengeProgressReached);
+    assert!(state(&r, "f1").alive && !state(&r, KHASLANA).absent);
+    close(state(&r, KHASLANA).dynamic_values["fire_thief.stolen"], 3.);
+}
+#[test]
+fn four_party_members_return_after_a_lethal_hit_in_the_renewed_cycle() {
+    let mut s = with_renewal(11);
+    for (name, slot) in [("third", 2), ("fourth", 3)] {
+        s.allies.push(unit(name, 200.));
+        s.mechanics.base_speed.insert(name.into(), 200.);
+        s.mechanics.ally_positions.push(BattlePosition::Line {
+            row: BattleRow::Front,
+            slot,
+        });
+    }
+    let f = &mut s.waves[0][0];
+    // 第八回合在 1166.67 AV 打出最终攻击，敌方在 1250 AV 命中同一个临时实体。
+    f.stats.speed = 8.;
+    f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
+    let r = simulate(&s, 42).unwrap();
+    close(r.elapsed_av, 1250.);
+    close(state(&r, "f0").energy, 9.);
+    for name in ["p", "other", "third", "fourth"] {
+        let original = state(&r, name);
+        assert!(original.alive && !original.absent);
+        close(original.hp, 1000.);
+    }
+    assert_eq!(r.units.iter().filter(|u| u.id == KHASLANA).count(), 1);
+    assert!(state(&r, KHASLANA).absent);
 }

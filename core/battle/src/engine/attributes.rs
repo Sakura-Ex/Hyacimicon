@@ -14,13 +14,14 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: usize,
         uses_base: bool,
     ) -> Result<(), String> {
+        let id = self.units[self.roster_index(recipient)].spec.id;
         let unit = &mut self.units[recipient];
         if uses_base {
             unit.modifiers.base_speed = *self
                 .input
                 .mechanics
                 .base_speed
-                .get(unit.spec.id)
+                .get(id)
                 .ok_or_else(|| format!("missing base_speed for {:?}", unit.spec.id))?;
         }
         unit.modifiers.speed_dirty = true;
@@ -303,7 +304,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.input
                 .mechanics
                 .base_attack
-                .get(unit.spec.id)
+                .get(self.units[self.roster_index(actor)].spec.id)
                 .copied()
                 .unwrap_or(unit.spec.stats.attack)
         };

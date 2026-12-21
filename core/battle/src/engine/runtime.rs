@@ -128,7 +128,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         if let Some((actor, action, unit)) = cast {
             if unit && action.kind == ActionKind::Ultimate {
-                self.enter_form(actor)?;
+                self.enter_form(actor, &action.id)?;
             }
             self.weaving_end(actor, action, unit)?;
             if unit && !self.input.mechanics.currency_wars.is_empty() {
@@ -150,8 +150,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(form) = &self.form {
             let speed = self.form_speed(form);
             axis.push(AxisPosition {
-                id: format!("{}/countdown", self.units[form.owner].spec.id),
-                summon_owner: None,
+                id: format!("{}/countdown", self.units[form.entity].spec.id),
+                summon_owner: Some(self.units[form.owner].spec.id.to_owned()),
                 remaining_distance: form.distance,
                 speed,
                 waiting_av: form.distance / speed,

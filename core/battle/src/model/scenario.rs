@@ -6,7 +6,11 @@ use super::*;
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct Transformation {
-    pub modifier: String,
+    pub entity_id: String,
+    pub entity_actions: Vec<Action>,
+    pub enter_effects: Vec<Effect>,
+    /// 归队时写回原主的变量。
+    pub returned_values: Vec<String>,
     pub turns: u8,
     /// 速度、击杀增量和上限使用行动轴的绝对单位。
     pub speed: f64,
@@ -20,7 +24,8 @@ pub struct Transformation {
     pub required: std::collections::BTreeMap<String, Vec<Condition>>,
     pub finisher: String,
     pub end_effects: Vec<Effect>,
-    pub lethal_heal: f64,
+    /// 自然耗尽时，最终一击结算后由在场实体判断是否续期。
+    pub renew_after_finisher: Option<Condition>,
     pub remaining_resource: String,
 }
 

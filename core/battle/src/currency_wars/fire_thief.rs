@@ -103,27 +103,36 @@ pub(crate) fn install(
         },
         action: attack(flame, if enhanced { 28. } else { 18. }),
     });
-    let mut listen = |action: &str, active, immediate| {
+    let control = |active, immediate| Effect::ControlSummon {
+        id: id.clone(),
+        active,
+        immediate,
+    };
+    if !back {
+        // 由本体在交接前启用、归队后停用。昔涟续期时保留召唤物的行动进度。
+        let ultimate = unit
+            .actions
+            .iter_mut()
+            .find(|action| action.kind == ActionKind::Ultimate)
+            .ok_or("missing Phainon ultimate")?;
+        ultimate.effects.push(control(true, false));
+        let form = m
+            .transformations
+            .get_mut(owner)
+            .ok_or("missing Phainon transformation")?;
+        form.returned_values.push(STOLEN.into());
+        form.end_effects.push(control(false, false));
+    } else if enhanced {
         m.triggers.push(Trigger {
             event: BattleEvent::ActionEnd,
             owner: owner.clone(),
             subject: Some(owner.clone()),
-            action: Some(action.into()),
+            action: Some("phainon.back.skill".into()),
             uses: 0,
             expires_on: None,
             duration: 0,
-            effects: vec![Effect::ControlSummon {
-                id: id.clone(),
-                active,
-                immediate,
-            }],
+            effects: vec![control(true, true)],
         });
-    };
-    if !back {
-        listen("phainon.ultimate", true, false);
-        listen("phainon.finisher", false, false);
-    } else if enhanced {
-        listen("phainon.back.skill", true, true);
     }
     Ok(())
 }

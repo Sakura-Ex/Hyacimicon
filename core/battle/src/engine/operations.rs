@@ -395,7 +395,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .snapshot
             .is_none_or(|current| current.id != attack.id)
             || self.current_summon.is_some()
-            || actor >= self.input.allies.len()
+            || self.roster_index(actor) >= self.input.allies.len()
             || !self.units[actor].alive()
             || !self.units[actor].on_row(row)
         {

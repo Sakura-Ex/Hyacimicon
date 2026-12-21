@@ -210,7 +210,7 @@ impl<F: DamageFormula> State<'_, F> {
             .peekable();
         let target = if targets { front.peek().copied() } else { None };
         let character = if characters {
-            front.find(|&i| i < self.input.allies.len())
+            front.find(|&i| self.roster_index(i) < self.input.allies.len())
         } else {
             None
         };
@@ -289,8 +289,26 @@ impl<F: DamageFormula> State<'_, F> {
         if matches!(event, BattleEvent::ActionStart | BattleEvent::TurnStart) {
             self.limits.boundary(event);
         }
-        let result =
-            self.run_listeners(event, subject.and_then(Source::unit), action, subject_axis);
+        let result = self
+            .run_listeners(event, subject.and_then(Source::unit), action, subject_axis)
+            .and_then(|()| {
+                // 保命请求在本次事件的监听器执行完后兑现，旁观者也能收到濒死通知。
+                if let Some(Reaction::Prevention {
+                    recipient,
+                    form_heal: Some(ratio),
+                }) = self.reaction
+                {
+                    if self.units[recipient].pending_zero {
+                        self.restore_event_hp(
+                            recipient,
+                            action.ok_or("missing prevention action")?,
+                            |hp| Ok(hp * ratio),
+                        )?;
+                        self.form.as_mut().ok_or("missing protected form")?.lethal = true;
+                    }
+                }
+                Ok(())
+            });
         if matches!(event, BattleEvent::ActionEnd | BattleEvent::TurnEnd) {
             self.limits.boundary(event);
         }
@@ -574,7 +592,7 @@ impl<F: DamageFormula> State<'_, F> {
         let hooks = self.by_event[BattleEvent::HpLost as usize];
         if loss > 0.
             && !zero
-            && target < self.input.allies.len()
+            && self.roster_index(target) < self.input.allies.len()
             && self.units[target].on_row(BattleRow::Front)
             && self.by_event[BattleEvent::FrontCharacterHpLost as usize].active(self.hooks.len())
         {
@@ -623,15 +641,15 @@ impl<F: DamageFormula> State<'_, F> {
         for &layer in broken {
             self.shield_event(BattleEvent::ShieldBroken, target, layer, Some(action))?;
         }
-        if zero && self.units[target].pending_zero && self.form.is_some() {
-            self.survive_in_form(target, action);
-        }
         if zero && self.units[target].pending_zero {
             self.dispatch_event(
                 BattleEvent::BeforeIncapacitation,
                 Some(target.into()),
                 Some(action),
-                Some(Reaction::HpLoss { recipient: target }),
+                Some(Reaction::Prevention {
+                    recipient: target,
+                    form_heal: None,
+                }),
                 context,
             )?;
             if std::mem::take(&mut self.units[target].pending_zero) && self.units[target].hp == 0. {

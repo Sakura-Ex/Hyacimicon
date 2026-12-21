@@ -19,7 +19,7 @@ fn valid_initial_energy(unit: &Unit, effective_max: f64) -> bool {
         && (0.0..=effective_max).contains(&unit.initial_energy)
 }
 
-fn validate_action_energy(id: &str, actions: &[Action]) -> Result<(), String> {
+pub(super) fn validate_action_energy(id: &str, actions: &[Action]) -> Result<(), String> {
     for action in actions {
         for (field, value) in [
             ("energy_cost", action.energy_cost),
@@ -161,6 +161,7 @@ pub(super) struct UltimateBalance<'a> {
 /// 每个入场实例独立维护击破与资源，主行动条可为空。
 pub(super) struct CombatUnit<'a> {
     pub(super) spec: UnitSpec<'a>,
+    pub(super) form_owner: Option<usize>,
     pub(super) phase: u32,
     pub(super) max_toughness: Option<f64>,
     /// 入场或直接设定的速度，不含活动状态。
@@ -276,7 +277,7 @@ impl<'a> CombatUnit<'a> {
         )
     }
 
-    fn from_spec(
+    pub(super) fn from_spec(
         spec: UnitSpec<'a>,
         ally: bool,
         position: BattlePosition,
@@ -285,6 +286,7 @@ impl<'a> CombatUnit<'a> {
         mechanics: &Mechanics,
     ) -> Self {
         Self {
+            form_owner: None,
             hp_basis: spec.stats.max_hp,
             phase: 1,
             max_toughness: mechanics.max_toughness.get(spec.id).copied(),
@@ -356,7 +358,7 @@ impl<'a> CombatUnit<'a> {
     }
 
     /// 上限变化只截断超出部分，不产生耗血、治疗或死亡事件。
-    fn refresh_hp_limits(&mut self) -> Result<(), String> {
+    pub(super) fn refresh_hp_limits(&mut self) -> Result<(), String> {
         let base = self.hp_basis;
         let initial = self.health.initial_max_hp;
         let ratio = self.modifiers.delta(Property::MaxHpRatio)?;
@@ -537,10 +539,22 @@ pub(super) struct PendingDeathRattle {
 /// Runtime participants of the current instance-owned reaction.
 pub(super) enum Reaction {
     Guard,
-    HpLoss { recipient: usize },
-    Received { recipient: usize, source: Source },
+    HpLoss {
+        recipient: usize,
+    },
+    Prevention {
+        recipient: usize,
+        form_heal: Option<f64>,
+    },
+    Received {
+        recipient: usize,
+        source: Source,
+    },
     FrontAttacked,
-    DeathRattle { recipient: usize, source: Source },
+    DeathRattle {
+        recipient: usize,
+        source: Source,
+    },
 }
 /// 同一事件分别索引触发和到期，链尾使用监听器总数。
 #[derive(Clone, Copy)]
@@ -816,7 +830,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         defense: f64,
         ratio: f64,
     ) -> Result<f64, String> {
-        let id = self.units[actor].spec.id;
+        let id = self.units[self.roster_index(actor)].spec.id;
         let defense = if ratio == 0.0 {
             defense
         } else {
@@ -1325,11 +1339,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
+    /// 临时实体沿用原主的队伍配置，运行状态和动作按自身下标读取。
+    pub(super) fn roster_index(&self, actor: usize) -> usize {
+        self.units[actor].form_owner.unwrap_or(actor)
+    }
+
     /// 当前仍有参战队员。
     pub(super) fn allies_present(&self) -> bool {
         self.units[..self.input.allies.len()]
             .iter()
             .any(CombatUnit::alive)
+            || self
+                .form
+                .as_ref()
+                .is_some_and(|f| self.units[f.entity].alive())
     }
 
     /// 返回显式命中类别或来源的默认类别。
@@ -1396,6 +1419,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         out.ultimate_resource = unit.ultimate_resource.map(|balance| balance.amount);
         out.damage_reduction = 1.0 - retention;
         out.alive = unit.hp > 0.;
+        out.absent = unit.absent;
+        out.form_owner = unit.form_owner.map(|i| self.units[i].spec.id.to_owned());
         out.revivals_left = unit.revivals_left;
         out.remaining_distance = axis.remaining;
         out.speed = axis.speed;
