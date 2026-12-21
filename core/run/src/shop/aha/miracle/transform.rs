@@ -128,6 +128,7 @@ impl RunState {
         self.pool.as_mut().unwrap().exchange_owned(old, target);
         self.forget_moon_lord(id);
         *self.unit_mut(id) = target;
+        self.return_incompatible_equipment(id, target.character);
         self.track_moon_lord(target.character, id);
     }
 

@@ -18,6 +18,7 @@ impl EquipmentCatalog {
     ) -> Self {
         let mut recipes: Vec<_> = entries
             .into_iter()
+            .filter(|&(a, b, product)| ![a, b, product].into_iter().any(super::pam::implant))
             .map(|(a, b, product)| (a.min(b), a.max(b), product))
             .collect();
         recipes.sort_unstable();

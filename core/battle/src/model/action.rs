@@ -705,6 +705,8 @@ pub enum Condition {
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     EventSourceIsTeammate,
+    /// 本队角色、忆灵或其召唤物对敌方造成的伤害，包含真实伤害。
+    TeamDamageToEnemy,
     /// 队友本次攻击命中过敌人，含在本次攻击中退场的目标。
     AllyAttackHitEnemy,
     /// 敌方整次攻击命中了存活的前台目标，包含忆灵。

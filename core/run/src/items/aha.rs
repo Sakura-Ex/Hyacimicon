@@ -190,6 +190,9 @@ impl RunState {
 
     /// 以对应简易或进阶定义创建阿哈版装备，放入专属部品栏。
     pub fn add_aha_equipment(&mut self, definition_id: u32) -> Option<AhaEquipmentId> {
+        if super::pam::implant(definition_id) {
+            return None;
+        }
         if !matches!(
             self.items.catalog.kind(definition_id),
             Some(EquipmentKind::Basic | EquipmentKind::Advanced)

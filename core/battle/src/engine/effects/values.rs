@@ -51,6 +51,25 @@ impl<F: DamageFormula> State<'_, F> {
         );
     }
 
+    fn team_damage_to_enemy(&self, actor: usize) -> bool {
+        let (Some(source), Some(target), Some(_)) =
+            (self.event.source, self.event.target, self.event.damage())
+        else {
+            return false;
+        };
+        let owner = match source {
+            Source::Unit(i) => i,
+            Source::Axis(i) => match self.axes[i].kind {
+                AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit.0,
+                AxisKind::Independent(_) | AxisKind::Countdown => return false,
+            },
+        };
+        let team = self.units[actor].ally;
+        !self.is_opening_event(owner)
+            && self.units[owner].ally == team
+            && self.units[target].ally != team
+    }
+
     /// 读取当前动作和命中上下文，短路计算条件树。
     pub(in crate::engine) fn condition(
         &self,
@@ -65,6 +84,7 @@ impl<F: DamageFormula> State<'_, F> {
                     && self.turn.map(state::NaturalTurn::axis) != Some(axis)
             }),
             Condition::EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
+            Condition::TeamDamageToEnemy => self.team_damage_to_enemy(actor),
             Condition::AllyAttackHitEnemy => self.ally_attack_hit_enemy(actor),
             Condition::EnemyAttackHitFront => {
                 matches!(self.reaction, Some(Reaction::FrontAttacked))

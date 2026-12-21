@@ -39,6 +39,11 @@ fn ready_with_roles(front: u32, back: u32) -> MatchSession {
         catalog.set_innate_traits(catalog.character_id(5, 0), [break_style]);
         catalog.set_innate_traits(catalog.character_id(1, 0), [fleet]);
     }
+    let trail = (back == 604202).then(|| {
+        let id = catalog.define_trait(run_core::TraitKind::Faction, [2, 4, 6, 8, 10]);
+        catalog.set_innate_traits(catalog.character_id(5, 0), [id]);
+        id
+    });
     catalog.bind_s2_roles(&roles).unwrap();
     let lineup = [
         (4, 0, Field(2)),
@@ -53,6 +58,13 @@ fn ready_with_roles(front: u32, back: u32) -> MatchSession {
         offers: 5,
     };
     let (mut run, mut route) = RunState::start_standard(layout, catalog.into(), 100, lineup, |_| 0);
+    if let Some(id) = trail {
+        let pool = run_core::ReforgePool::new(vec![], vec![70, 71], vec![80, 81], vec![], [90, 91]);
+        run = run.with_equipment_catalog(
+            run_core::EquipmentCatalog::new([], pool, [(70, 80), (71, 81)].into()).into(),
+        );
+        assert!(run.enable_trailblaze_shop(id, vec![]));
+    }
     if let Some((id, options)) = paths {
         assert!(run.enable_imbibitor(id, options));
     }
@@ -709,4 +721,162 @@ fn phainon_temporary_conversion_is_not_a_sale_or_a_permanent_board_change() {
     game.leave_battle().unwrap();
     assert_eq!(game.run().field(), original);
     assert!(!game.run().phainon_sacrifice_used());
+}
+#[test]
+fn pom_pom_uses_the_operational_back_slot_and_coexists_with_aha() {
+    let mut game = ready_with_roles(140202, 604202);
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.allies[2].id, "back");
+    assert!(s.mechanics.automatic_allies.contains("back"));
+    assert_eq!(s.allies[2].max_energy, 120.);
+    assert_eq!(s.allies[2].initial_energy, 60.);
+    assert!(s.mechanics.aha.is_some());
+    assert_eq!(s.mechanics.memosprites[0].owner, "left");
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 10);
+    assert!(
+        r.units
+            .iter()
+            .find(|u| u.id == "back")
+            .unwrap()
+            .dynamic_values
+            .contains_key("pam.record_damage")
+    );
+}
+#[test]
+fn pom_pom_implants_restrict_the_wearer_and_upgrade_only_the_first_advanced_item() {
+    let mut game = ready_with_back(604202);
+    let run = game.preparation().unwrap();
+    let king = run.field()[5].unwrap();
+    let other = run.field()[0].unwrap();
+    let implant = run.add_equipment(353202);
+    assert!(!run.equip_from_bag(implant, other));
+    assert!(run.equip_from_bag(implant, king));
+    let first = run.add_equipment(70);
+    let second = run.add_equipment(71);
+    assert!(run.equip_from_bag(first, king));
+    assert!(run.equip_from_bag(second, king));
+    let original = run.equipment().to_vec();
+    let start = game.start_battle(|| 42).unwrap();
+    let mut applied = vec![];
+    let mut s = scene();
+    start
+        .install_lineup_with_equipment(
+            game.run(),
+            &mut s,
+            team(),
+            |_, _| {},
+            |_, _, e| {
+                applied.push((e.instance_id, e.definition_id));
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(applied.contains(&(first, 80)));
+    assert!(applied.contains(&(second, 71)));
+    assert_eq!(game.run().equipment(), original);
+    assert!((s.mechanics.currency_wars[2].back.bonus - 0.2).abs() < 1e-9);
+    assert!(simulate(&s, 42).is_ok());
+    game.leave_battle().unwrap();
+    assert_eq!(game.run().equipment(), original);
+}
+
+#[test]
+fn pom_pom_implant_grants_power_on_the_next_node_once() {
+    let mut game = ready_with_back(604202);
+    let run = game.preparation().unwrap();
+    let king = run.field()[5].unwrap();
+    let other = run.field()[0].unwrap();
+    let implant = run.add_equipment(353201);
+    assert!(!run.equip_from_bag(implant, other));
+    assert!(run.equip_from_bag(implant, king));
+    let before = run.trailblaze_shop().unwrap().power();
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    start
+        .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+        .unwrap();
+    assert!((s.mechanics.currency_wars[2].back.bonus - 0.2).abs() < 1e-9);
+    let retry = game.restart_battle().unwrap();
+    assert_eq!(game.run().trailblaze_shop().unwrap().power(), before);
+    game.finish_battle(
+        retry.id,
+        run_core::NodeResult::Win,
+        100.,
+        &mut vec![],
+        |_| 0,
+    )
+    .unwrap();
+    assert_eq!(game.run().trailblaze_shop().unwrap().power(), before + 10);
+}
+#[test]
+fn pom_pom_node_power_uses_the_wearers_actual_stars() {
+    for (stars, expected) in [(2, 20), (3, 100)] {
+        let mut game = ready_with_back(604202);
+        let run = game.preparation().unwrap();
+        let old = run.field()[5].unwrap();
+        let character = run.unit(old).character;
+        run.sell_unit(old);
+        let king = run.insert_unit(run_core::Unit { character, stars });
+        run.set_position(Field(5), Some(king)).unwrap();
+        let implant = run.add_equipment(353201);
+        assert!(run.equip_from_bag(implant, king));
+        let before = run.trailblaze_shop().unwrap().power();
+        let start = game.start_battle(|| 42).unwrap();
+        game.finish_battle(
+            start.id,
+            run_core::NodeResult::Win,
+            100.,
+            &mut vec![],
+            |_| 0,
+        )
+        .unwrap();
+        assert_eq!(
+            game.run().trailblaze_shop().unwrap().power(),
+            before + expected
+        );
+    }
+}
+#[test]
+fn pom_pom_s2_privilege_skips_trash_and_keeps_real_equipment_ids() {
+    for (advanced, privileged) in [(47030101, 47040101), (35030104, 35040104)] {
+        let mut game = ready_with_back(604202);
+        let run = game.preparation().unwrap();
+        let king = run.field()[5].unwrap();
+        let ally = run.field()[0].unwrap();
+        let gear = run.add_equipment(353202);
+        let slot = run
+            .equipment()
+            .iter()
+            .position(|e| e.instance_id == gear)
+            .unwrap();
+        run.set_equipment_location(
+            slot,
+            run_core::EquipmentLocation::Equipped {
+                unit: ally,
+                slot: 0,
+            },
+        );
+        assert_eq!(
+            run.equipment()[slot].location,
+            run_core::EquipmentLocation::Bag
+        );
+        for id in [352101, advanced] {
+            let item = run.add_equipment(id);
+            assert!(run.equip_from_bag(item, king));
+        }
+        assert!(run.equip_from_bag(gear, king));
+        let effective = run.battle_equipment(king);
+        assert_eq!(effective[0].definition_id, 352101);
+        assert_eq!(effective[1].definition_id, privileged);
+        assert!(
+            run.equipment()
+                .iter()
+                .any(|e| e.instance_id == effective[1].instance_id && e.definition_id == advanced)
+        );
+    }
 }

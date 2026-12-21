@@ -7,6 +7,7 @@ mod equipment_box;
 pub use equipment_box::{EquipmentBox, EquipmentBoxKind};
 mod catalog;
 pub use catalog::EquipmentCatalog;
+mod pam;
 mod privilege;
 mod projector;
 pub use projector::ProjectorKind;
@@ -266,6 +267,9 @@ impl RunState {
         let Some(index) = self.items.bag_index(instance_id) else {
             return false;
         };
+        if !self.can_wear(unit, self.items.equipment[index].definition_id) {
+            return false;
+        }
 
         let mut slots = [None; EQUIPMENT_SLOTS];
         for (held, item) in self.items.equipment.iter().enumerate() {
@@ -292,7 +296,7 @@ impl RunState {
 
     /// index 是 equipment() 切片中的位置。
     pub fn set_equipment_location(&mut self, index: usize, location: EquipmentLocation) {
-        if !self.location_available(location, self.equipment()[index].instance_id) {
+        if !self.location_available(location, self.equipment()[index]) {
             return;
         }
         self.items.equipment[index].location = location;
@@ -348,16 +352,17 @@ impl RunState {
         }
     }
 
-    fn location_available(&self, location: EquipmentLocation, instance: u32) -> bool {
+    fn location_available(&self, location: EquipmentLocation, item: Equipment) -> bool {
         match location {
             EquipmentLocation::Bag => true,
             EquipmentLocation::Equipped { unit, slot } => {
                 self.has_unit(unit)
+                    && self.can_wear(unit, item.definition_id)
                     && slot < self.equipment_slot_count(unit)
                     && self
                         .equipment()
                         .iter()
-                        .all(|e| e.instance_id == instance || e.location != location)
+                        .all(|e| e.instance_id == item.instance_id || e.location != location)
             }
         }
     }

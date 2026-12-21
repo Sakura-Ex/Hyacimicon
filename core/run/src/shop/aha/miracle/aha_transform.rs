@@ -78,6 +78,9 @@ impl RunState {
         [(pos, keep), b, c]: [Material; 3],
     ) -> Result<(), PurchaseError> {
         let aha = self.ascended_aha(2)?;
+        for id in [keep, b.1, c.1] {
+            self.return_incompatible_equipment(id, aha.character);
+        }
         self.merge_equipment(keep, &[b.1, c.1]);
         for (slot, id) in [b, c] {
             self.write_position(slot, None);

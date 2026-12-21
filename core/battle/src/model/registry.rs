@@ -224,6 +224,18 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         ..PHAINON
     },
     CharacterRegistration {
+        id: 604202,
+        base_id: 6042,
+        form: CharacterForm::Back,
+        element: Element::Quantum,
+        row: BattleRow::Back,
+        max_energy: 120.,
+        initial_energy: 60.,
+        install: |scene, index, input, _, _| {
+            crate::currency_wars::characters::pam::install(scene, index, input)
+        },
+    },
+    CharacterRegistration {
         id: 141402,
         base_id: 1414,
         form: CharacterForm::Back,

@@ -15,6 +15,7 @@ mod kafka;
 mod lineup;
 mod permansor_terrae;
 mod phainon;
+mod pom_pom;
 #[cfg(feature = "diagnostics")]
 mod reporter_photos;
 mod speed;

@@ -21,6 +21,7 @@ pub(crate) mod nihility {
     pub(crate) mod kafka;
     pub(crate) mod kafka_control;
 }
+pub(crate) mod pam;
 pub(crate) mod preservation {
     pub(crate) mod permansor_terrae;
 }

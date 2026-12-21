@@ -791,6 +791,7 @@ impl RouteProgress {
             }
             run.enter_environment_plane(plane);
         }
+        run.enter_trailblaze_node();
         run.enter_garden_node();
         run.grant_entry_recruits();
         if node.kind == NodeKind::Boss {

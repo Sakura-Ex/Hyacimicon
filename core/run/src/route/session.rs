@@ -68,7 +68,9 @@ impl RunState {
             })
             .collect();
         items.sort_by_key(|&(copy, slot, _)| (copy, slot));
-        items.into_iter().map(|(_, _, item)| item).collect()
+        let mut ordered: Vec<_> = items.into_iter().map(|(_, _, item)| item).collect();
+        self.apply_pam_privilege(&mut ordered);
+        ordered
     }
 }
 
@@ -106,6 +108,7 @@ impl BattleStart {
         }
         let mut fields = Vec::with_capacity(scene.allies.len());
         let mut lineup = Vec::with_capacity(scene.allies.len());
+        let mut equipment = Vec::with_capacity(scene.allies.len());
         for (field, &occupant) in run.field().iter().enumerate() {
             let Some(id) = occupant else { continue };
             let index = lineup.len();
@@ -124,6 +127,9 @@ impl BattleStart {
                 build.eidolons = panel.eidolons;
             }
             configure(id, &mut build);
+            let pieces = run.battle_equipment(id);
+            build.equipment_ids = pieces.iter().map(|item| item.definition_id).collect();
+            equipment.push(pieces);
             if build.owner != ally.id || build.id != role || build.stars != unit.stars {
                 return Err(format!("cannot override field {field} identity or stars"));
             }
@@ -190,8 +196,7 @@ impl BattleStart {
         let mut prepared = scene.clone();
         self.apply_to(&mut prepared.mechanics, &fields);
         prepared.install_lineup_with_equipment(&lineup, team, |battle, index, original| {
-            let id = run.field()[fields[original]].ok_or("missing equipment recipient")?;
-            for item in run.battle_equipment(id) {
+            for &item in &equipment[original] {
                 equip(battle, index, item)?;
             }
             Ok(())

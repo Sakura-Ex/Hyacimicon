@@ -122,6 +122,13 @@ impl RunState {
         true
     }
 
+    pub(crate) fn enter_trailblaze_node(&mut self) {
+        let power = self.pam_trailblaze_power();
+        if let Some(shop) = &mut self.traits.trailblaze {
+            shop.power += power;
+        }
+    }
+
     pub(crate) fn settle_trailblaze(&mut self) {
         let Some(shop) = &mut self.traits.trailblaze else {
             return;
