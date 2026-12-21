@@ -336,10 +336,10 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
-            if self.by_event[BattleEvent::AfterBeingAttacked as usize].active(self.hooks.len()) {
-                for &recipient in &segment {
+            if self.observes_received_attack() {
+                for &(recipient, damage) in &segment {
                     if self.units[recipient].alive() {
-                        self.dispatch_received_attack(actor.into(), recipient, action)?;
+                        self.dispatch_received_attack(actor.into(), recipient, action, damage)?;
                     }
                 }
             }

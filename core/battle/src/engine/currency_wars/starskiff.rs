@@ -176,8 +176,10 @@ impl<F: DamageFormula> State<'_, F> {
             .iter()
             .copied()
             .filter(|&i| self.units[i].alive())
+            .map(|i| (i, 0.))
             .collect();
-        for &victim in &targets {
+        for (victim, original) in &mut targets {
+            let victim = *victim;
             if !self.units[victim].alive() {
                 continue;
             }
@@ -188,13 +190,14 @@ impl<F: DamageFormula> State<'_, F> {
             let (input, retention) =
                 self.hit_input(victim, config.fire_base_damage, &attacker, fire)?;
             let amount = math::damage_with_retention(&input, false, retention)?;
+            *original = amount;
             self.resolve_hit(source, victim, ACTION, DamageResult::plain(amount))?;
         }
-        targets.retain(|&i| self.units[i].alive());
+        targets.retain(|&(i, _)| self.units[i].alive());
         if split > 0.0 && !targets.is_empty() {
             let amount = split / targets.len() as f64;
             self.damage_attack_type = Some(AttackType::TrueDamage);
-            for &victim in &targets {
+            for &(victim, _) in &targets {
                 if self.units[victim].alive() {
                     self.resolve_hit(source, victim, ACTION, DamageResult::plain(amount))?;
                 }
@@ -202,10 +205,10 @@ impl<F: DamageFormula> State<'_, F> {
             self.damage_attack_type = None;
         }
         self.dispatch_source(BattleEvent::AfterAttack, source, ACTION)?;
-        if self.by_event[BattleEvent::AfterBeingAttacked as usize].active(self.hooks.len()) {
-            for victim in targets {
+        if self.observes_received_attack() {
+            for (victim, damage) in targets {
                 if self.units[victim].alive() {
-                    self.dispatch_received_attack(source, victim, ACTION)?;
+                    self.dispatch_received_attack(source, victim, ACTION, damage)?;
                 }
             }
         }

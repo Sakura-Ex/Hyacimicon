@@ -223,6 +223,7 @@ impl<F: DamageFormula> State<'_, F> {
             A::Blast | A::Splash => self.target_scope(self.bound_target.filter(opposing), 1),
             A::AllyBlast(index) => self.target_scope(Some(index), 1),
             A::Neighbors => self.target_scope(Some(actor), 1),
+            A::AbilitySplash => self.target_scope(self.bound_target.filter(|i| !opposing(i)), 1),
             _ => self.target_scope(self.bound_target, 1),
         };
         let ally = self.units[actor].ally == (q.side == TargetSide::Friendly);
@@ -429,6 +430,7 @@ impl<F: DamageFormula> State<'_, F> {
                 | A::ContextBlast
                 | A::ContextSplash
                 | A::Neighbors
+                | A::AbilitySplash
                 | A::AllyBlast(_) => match (pos, anchor) {
                     (
                         P::Line { row, slot },

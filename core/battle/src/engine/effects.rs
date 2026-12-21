@@ -297,6 +297,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && matches!(
                 effect,
                 Effect::AddModifier { .. }
+                    | Effect::TransferModifier { .. }
                     | Effect::RemoveModifier { .. }
                     | Effect::SetHpFraction { .. }
                     | Effect::ResetHpLoss { .. }
@@ -361,13 +362,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.attack.guarded_target = self.event.target;
             }
-            Effect::TrueDamage { ref amount, target } => {
+            Effect::PreventDeathHeal { fraction } => {
+                self.prevent_death_heal(action, fraction)?;
+            }
+            Effect::TransferModifier { ref id, target } => {
+                self.transfer_modifier(actor, action, id, target)?;
+            }
+            Effect::TrueDamage { ref amount, .. }
+            | Effect::EventSourceTrueDamage { ref amount } => {
                 let amount = finite(self.evaluate(actor, amount)?, "true damage")?;
                 if amount < 0. {
                     return Err("negative true damage".into());
                 }
                 if amount > 0. {
-                    let source = self.attack_source(actor);
+                    let (source, target) = if let Effect::TrueDamage { target, .. } = effect {
+                        (self.attack_source(actor), *target)
+                    } else {
+                        (
+                            self.event.source.ok_or("missing damage source")?,
+                            Target::EventTarget,
+                        )
+                    };
                     for victim in self.targets(actor, action, target)? {
                         if !self.units[victim].alive() {
                             continue;
@@ -616,7 +631,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     _ => control::DispelOrder::Latest,
                 };
                 for recipient in self.targets(actor, action, target)? {
-                    self.dispel(actor, action, recipient, target, kind, order)?;
+                    self.dispel(actor, recipient, target, kind, order)?;
                 }
             }
             Effect::SuspendEnemyTimeline { duration_av } => {

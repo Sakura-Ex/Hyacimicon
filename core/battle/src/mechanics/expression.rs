@@ -38,6 +38,15 @@ pub enum Expression {
     TargetEnergy {
         target: Target,
     },
+    /// 读取已绑定目标的能量上限。
+    TargetMaxEnergy {
+        target: Target,
+    },
+    /// 读取表达式来源施加于目标的状态层数，缺失时取零。
+    ModifierStacks {
+        id: String,
+        target: Target,
+    },
     /// 读取已绑定目标的当前韧性，ratio 为真时返回其占韧性上限的比例。
     TargetToughness {
         target: Target,
@@ -165,6 +174,8 @@ pub(crate) enum TargetValue<'a> {
     Attribute(Target, Attribute, Read),
     Health(Target, TargetHealthField),
     Energy(Target),
+    MaxEnergy(Target),
+    ModifierStacks(Target, &'a str),
     Toughness(Target, bool),
     Context(TargetContextField),
 }
@@ -227,6 +238,10 @@ impl Expression {
                 target_value(TargetValue::Health(*target, *field))?
             }
             Self::TargetEnergy { target } => target_value(TargetValue::Energy(*target))?,
+            Self::TargetMaxEnergy { target } => target_value(TargetValue::MaxEnergy(*target))?,
+            Self::ModifierStacks { id, target } => {
+                target_value(TargetValue::ModifierStacks(*target, id))?
+            }
             Self::TargetToughness { target, ratio } => {
                 target_value(TargetValue::Toughness(*target, *ratio))?
             }

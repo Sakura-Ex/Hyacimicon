@@ -13,6 +13,7 @@ mod first_six;
 mod formation;
 mod front_base;
 mod hanya;
+mod huohuo;
 mod hyacine;
 mod imbibitor_lunae;
 mod installation;

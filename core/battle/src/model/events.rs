@@ -58,6 +58,10 @@ pub enum BattleEvent {
     Break,
     /// 实际扣血后由本人响应，此时生命可以暂时为零。
     HpLost,
+    /// 受击者自身响应后通知其他监听者，保留原攻击来源和受击目标。
+    UnitAttacked,
+    /// 本人损血响应后通知其他监听者，早于无法战斗判定。
+    UnitHpLost,
     /// 敌方攻击扣盾前，主体为本段命中的存活前台角色中生命比例最低者。
     BeforeFrontCharacterDamage,
     /// 存活前台角色实际损血后，允许其他单位响应。
@@ -118,6 +122,8 @@ pub enum EventValue {
     TargetCount,
     /// 本次攻击及其附伤的累计结算量，含溢出，排除派生真实伤害。
     AttackDamage,
+    /// UnitAttacked 收尾时该目标本组累计扣盾前伤害，排除真实伤害。
+    TargetAttackDamage,
     /// 本次攻击已实际扣除的敌方韧性，逐目标截去溢出。
     ToughnessLoss,
     /// 经过所有倍率的扣盾前伤害，含溢出。

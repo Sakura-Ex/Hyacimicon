@@ -159,46 +159,82 @@ impl<F: DamageFormula> State<'_, F> {
         base: f64,
     ) -> Result<(), String> {
         nonnegative(base, "base healing")?;
-        let outgoing = self.total(actor, Attribute::HealingBonus)?;
-        let low_hp_bonus = self.units[actor]
-            .modifiers
-            .delta(Property::HealingBonusBelowHalf)?;
         self.for_each_effect_target(actor, action, target, |state, recipient| {
-            let incoming = state.total(recipient, Attribute::IncomingHealingBonus)?;
-            let unit = &state.units[recipient];
-            let outgoing = if unit.hp <= unit.health.max_hp * 0.5 {
-                outgoing + low_hp_bonus
-            } else {
-                outgoing
-            };
-            let raw = math::heal(base, outgoing, incoming)?;
-            if state.convert_support(recipient, action, raw)? {
-                return Ok(());
-            }
-            let unit = &mut state.units[recipient];
-            let actual = raw.min((unit.health.recoverable_hp_cap - unit.hp).max(0.0));
-            unit.hp += actual;
-            trace!(
-                state,
-                "heal",
-                actor,
-                Some(recipient),
-                Some(action),
-                Some(actual),
-                None
-            );
-            let context = EventContext {
-                source: Some(actor.into()),
-                target: Some(recipient),
-                change: EventResult::Healing { raw, actual },
-            };
-            state.dispatch_event(
-                BattleEvent::Heal,
-                context.source,
-                Some(action),
-                None,
-                context,
-            )
+            state.heal_one(actor, action, recipient, base)
         })
+    }
+
+    pub(super) fn prevent_death_heal(&mut self, action: &str, fraction: f64) -> Result<(), String> {
+        let Some(Reaction::Prevention { recipient, .. }) = self.reaction else {
+            return Err("prevent_death_heal requires before_incapacitation".into());
+        };
+        if !(fraction > 0. && fraction <= 1.) {
+            return Err("invalid prevention heal fraction".into());
+        }
+        if !self.units[recipient].pending_zero {
+            return Ok(());
+        }
+        // 濒死者不在普通选人名单内，直接对本实例解除负面并结算自治疗。
+        self.dispel(
+            recipient,
+            recipient,
+            Target::EventTarget,
+            StatusKind::Debuff,
+            super::control::DispelOrder::Oldest(None),
+        )?;
+        let base = self.units[recipient].health.max_hp * fraction;
+        self.heal_one(recipient, action, recipient, base)
+    }
+
+    fn heal_one(
+        &mut self,
+        actor: usize,
+        action: &str,
+        recipient: usize,
+        base: f64,
+    ) -> Result<(), String> {
+        let modifiers = &self.units[actor].modifiers;
+        let low_hp_bonus = modifiers.delta(Property::HealingBonusBelowHalf)?;
+        let missing = 1. - self.units[recipient].hp / self.units[recipient].health.max_hp;
+        let outgoing = self.total(actor, Attribute::HealingBonus)?
+            + missing * modifiers.delta(Property::HealingBonusPerMissingHpRatio)?;
+        let incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
+        let unit = &self.units[recipient];
+        let outgoing = if unit.hp <= unit.health.max_hp * 0.5 {
+            outgoing + low_hp_bonus
+        } else {
+            outgoing
+        };
+        let raw = math::heal(base, outgoing, incoming)?;
+        if self.convert_support(recipient, action, raw)? {
+            return Ok(());
+        }
+        let unit = &mut self.units[recipient];
+        let actual = raw.min((unit.health.recoverable_hp_cap - unit.hp).max(0.0));
+        unit.hp += actual;
+        if actual > 0. {
+            unit.pending_zero = false;
+        }
+        trace!(
+            self,
+            "heal",
+            actor,
+            Some(recipient),
+            Some(action),
+            Some(actual),
+            None
+        );
+        let context = EventContext {
+            source: Some(actor.into()),
+            target: Some(recipient),
+            change: EventResult::Healing { raw, actual },
+        };
+        self.dispatch_event(
+            BattleEvent::Heal,
+            context.source,
+            Some(action),
+            None,
+            context,
+        )
     }
 }

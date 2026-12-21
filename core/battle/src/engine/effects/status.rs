@@ -46,7 +46,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         "recoverable HP reduction in modifier {id:?} must be in [0, 1]"
                     ));
                 }
-                if property.property == Property::DamageReduction && !(0.0..=1.0).contains(&value) {
+                if matches!(
+                    property.property,
+                    Property::DamageReduction | Property::Fatigue
+                ) && !(0.0..=1.0).contains(&value)
+                {
                     return Err(format!(
                         "damage reduction per stack in modifier {id:?} must be in [0, 1]"
                     ));
@@ -191,6 +195,77 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// 转移已有状态快照，不重算层数、剩余寿命或属性值。
+    pub(super) fn transfer_modifier(
+        &mut self,
+        actor: usize,
+        action: &str,
+        id: &str,
+        target: Target,
+    ) -> Result<(), String> {
+        let from = self
+            .event
+            .target
+            .ok_or("transfer requires an event target")?;
+        let Some(instance) = self.units[from]
+            .modifiers
+            .instances
+            .iter()
+            .find(|m| m.state.id == id && m.source_index == actor && m.link.is_none())
+            .cloned()
+        else {
+            return Ok(());
+        };
+        if instance.dot.is_some() || instance.break_tick.is_some() {
+            return Err("cannot transfer periodic or break snapshots".into());
+        }
+        let mut targets = self.targets(actor, action, target)?;
+        let Some(to) = targets.next() else {
+            return Ok(());
+        };
+        if targets.next().is_some() {
+            return Err("modifier transfer requires a single recipient".into());
+        }
+        if from == to
+            || self.units[to]
+                .modifiers
+                .instances
+                .iter()
+                .any(|m| m.state.id == id)
+        {
+            return Ok(());
+        }
+        if let Some(rule) = self.input.mechanics.status_rules.get(id) {
+            if self.status_immune(to, rule.kind) {
+                return Ok(());
+            }
+        }
+        let definition = instance.definition;
+        if definition.tracks_speed() {
+            self.prepare_speed(to, definition.uses_base_speed())?;
+        }
+        self.remove_modifier_from_targets(actor, id, Some(actor), None, Targets::One(Some(from)))?;
+        #[cfg(feature = "diagnostics")]
+        let stacks = instance.state.stacks;
+        self.units[to].modifiers.install(None, instance);
+        if self.has_status_links() {
+            self.update_status_links(to, id, Some(actor))?;
+        }
+        if definition.tracks_hp() {
+            self.refresh_modified_hp(to)?;
+        }
+        #[cfg(feature = "diagnostics")]
+        self.trace_modifier_change(
+            "modifier_applied",
+            actor,
+            to,
+            None,
+            id,
+            Some(f64::from(stacks)),
+        );
         Ok(())
     }
 

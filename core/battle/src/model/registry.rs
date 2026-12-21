@@ -22,6 +22,7 @@ pub enum CharacterForm {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CharacterPath {
+    Abundance,
     Destruction,
     Hunt,
     Erudition,
@@ -202,6 +203,20 @@ const PHAINON: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const HUOHUO: CharacterRegistration = CharacterRegistration {
+    id: 1217,
+    base_id: 1217,
+    path: Some(CharacterPath::Abundance),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::abundance::huohuo::install_front(scene, index, input)
+    },
+};
+
 const BLADE: CharacterRegistration = CharacterRegistration {
     id: 1205,
     base_id: 1205,
@@ -271,6 +286,22 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
 };
 
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    HUOHUO,
+    CharacterRegistration {
+        id: 121702,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 70.,
+        install: |scene, index, input, _, team| {
+            crate::currency_wars::characters::abundance::huohuo::install(
+                scene,
+                index,
+                input,
+                &team.input,
+            )
+        },
+        ..HUOHUO
+    },
     BLADE,
     CharacterRegistration {
         id: 120502,

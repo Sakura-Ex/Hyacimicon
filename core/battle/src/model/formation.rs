@@ -44,6 +44,8 @@ pub enum TargetArea {
     Beyond,
     /// 自身左右各一格。
     Neighbors,
+    /// 本次技能绑定的友方主目标左右相邻格。
+    AbilitySplash,
     /// 本人或队友的直接 AfterAttack 回调中，本次攻击实际命中的可选敌人。
     AttackTargets,
     /// 敌方主目标及左右各一格。
@@ -137,6 +139,7 @@ impl TargetSelection {
                             | TargetArea::RosterRow(_)
                             | TargetArea::AllyBlast(_)
                             | TargetArea::Neighbors
+                            | TargetArea::AbilitySplash
                             | TargetArea::Support
                             | TargetArea::Beyond
                     )))

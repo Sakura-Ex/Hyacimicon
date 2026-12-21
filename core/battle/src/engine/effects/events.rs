@@ -148,12 +148,19 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(self.units[recipient].alive())
     }
 
-    /// Enter the receiver's own listener context with the actual attack source.
+    /// 本人受击响应和旁观者共用同一份逐目标名单。
+    pub(in crate::engine) fn observes_received_attack(&self) -> bool {
+        [BattleEvent::AfterBeingAttacked, BattleEvent::UnitAttacked]
+            .into_iter()
+            .any(|event| self.by_event[event as usize].active(self.hooks.len()))
+    }
+
     pub(in crate::engine) fn dispatch_received_attack(
         &mut self,
         attacker: Source,
         recipient: usize,
         action: &str,
+        damage: f64,
     ) -> Result<(), String> {
         trace!(
             self,
@@ -164,6 +171,13 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None,
         );
+        let context = EventContext {
+            source: Some(attacker),
+            target: Some(recipient),
+            change: self
+                .attack_snapshot()
+                .map_or(EventResult::None, EventResult::Attack),
+        };
         self.dispatch_reaction(
             BattleEvent::AfterBeingAttacked,
             recipient,
@@ -172,14 +186,21 @@ impl<F: DamageFormula> State<'_, F> {
                 recipient,
                 source: attacker,
             },
-            EventContext {
-                source: Some(attacker),
-                target: Some(recipient),
-                change: self
-                    .attack_snapshot()
-                    .map_or(EventResult::None, EventResult::Attack),
-            },
-        )
+            context,
+        )?;
+        if self.units[recipient].alive() {
+            self.dispatch_event(
+                BattleEvent::UnitAttacked,
+                Some(recipient.into()),
+                Some(action),
+                None,
+                EventContext {
+                    change: EventResult::Received(context.attack_snapshot(), damage),
+                    ..context
+                },
+            )?;
+        }
+        Ok(())
     }
 
     /// 本人受击处理完毕后，沿首次命中顺序一次找出两类前台受击者。
@@ -187,7 +208,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         attacker: usize,
         action: &str,
-        recipients: &[usize],
+        recipients: &[(usize, f64)],
     ) -> Result<(), String> {
         use BattleEvent::{AfterFrontCharacterAttacked, AfterFrontTargetAttacked};
         if self.units[attacker].ally {
@@ -202,7 +223,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let mut front = recipients
             .iter()
-            .copied()
+            .map(|&(i, _)| i)
             .filter(|&i| {
                 let u = &self.units[i];
                 u.alive() && u.on_row(BattleRow::Front)
@@ -645,6 +666,15 @@ impl<F: DamageFormula> State<'_, F> {
         if loss > 0.0 && hooks.active(self.hooks.len()) {
             self.dispatch_event(
                 BattleEvent::HpLost,
+                Some(target.into()),
+                Some(action),
+                Some(Reaction::HpLoss { recipient: target }),
+                context,
+            )?;
+        }
+        if loss > 0. && self.by_event[BattleEvent::UnitHpLost as usize].active(self.hooks.len()) {
+            self.dispatch_event(
+                BattleEvent::UnitHpLost,
                 Some(target.into()),
                 Some(action),
                 Some(Reaction::HpLoss { recipient: target }),

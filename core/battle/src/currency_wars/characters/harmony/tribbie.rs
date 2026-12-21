@@ -1,6 +1,7 @@
 //! 4.7 GridFightRoleStar 140302、GridFightFrontSkill、GridFightBackBESkillConfig。
 use crate::{
     characters::harmony::tribbie::{base_rules, common, hit, FOLLOW},
+    currency_wars::height,
     expression::Expression as Expr,
     model::*,
     modifiers::{CurrencyWarsProperty, ModifierDefinition, Property, PropertyChange, StackMode},
@@ -37,22 +38,6 @@ fn gain(amount: f64, cap: f64) -> Effect {
         }
         .into(),
     })
-}
-
-// 100902 的 ExtraHeightMark 在羁绊生效时才建立，六人档从四层跳到六层。
-fn height(m: &Mechanics, input: &CharacterBuild) -> Result<f64, String> {
-    let Some(origin) = m.trait_status.iter().find(|t| t.id == Some(100902)) else {
-        // 直接组装可省略羁绊目录，此时由调用方提供实际身高层数。
-        return Ok(f64::from(input.extra_height));
-    };
-    let threshold = origin.active_threshold;
-    let layers = match threshold {
-        0 => return Ok(0.),
-        2..=5 => (threshold - 1) as f64,
-        6 => 6.,
-        _ => return Err(format!("invalid 100902 threshold {threshold}")),
-    };
-    Ok(layers + f64::from(input.extra_height))
 }
 
 fn trigger(input: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trigger {

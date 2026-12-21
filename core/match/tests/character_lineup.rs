@@ -1643,3 +1643,33 @@ fn blade_reentry_replaces_front_cost_conversion_with_back_line_skill_set() {
     assert!(!s.mechanics.support_costs.contains_key("right"));
     simulate(&s, retry.seed).unwrap();
 }
+
+#[test]
+fn huohuo_keeps_her_identity_and_changes_skills_on_reentry() {
+    let mut game = four_cost_session(121702, false);
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    start
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.mechanics.currency_wars[0].front.base, 100.);
+    assert!(!s.mechanics.automatic_allies.contains("left"));
+    assert!(
+        s.allies[0]
+            .actions
+            .iter()
+            .any(|a| a.kind == ActionKind::Basic)
+    );
+    simulate(&s, start.seed).unwrap();
+    game.leave_battle().unwrap();
+    game.reposition(Field(0), Field(4)).unwrap();
+    let retry = game.reenter_battle(|| 43).unwrap();
+    let mut s = scene();
+    retry
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    assert!(s.is_participant(1));
+    assert_eq!(s.mechanics.currency_wars[1].back.base, 175.);
+    assert!(s.mechanics.automatic_allies.contains("right"));
+    simulate(&s, retry.seed).unwrap();
+}

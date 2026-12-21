@@ -7,6 +7,20 @@ pub(super) enum DispelOrder {
     Latest,
 }
 
+pub(super) fn dispellable(
+    m: &crate::modifiers::ModifierInstance<'_>,
+    kind: StatusKind,
+    rules: &std::collections::BTreeMap<String, StatusRule>,
+) -> bool {
+    !m.shared()
+        && match &m.break_tick {
+            Some(tick) => kind.includes(super::breaks::status_kind(tick.element)),
+            None => rules
+                .get(&m.state.id)
+                .is_some_and(|r| r.dispellable && kind.includes(r.kind)),
+        }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn check_chance(
         &mut self,
@@ -55,7 +69,6 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn dispel(
         &mut self,
         actor: usize,
-        action: &str,
         recipient: usize,
         target: Target,
         kind: StatusKind,
@@ -73,17 +86,8 @@ impl<F: DamageFormula> State<'_, F> {
             DispelOrder::Oldest(_) => instances.next(),
             DispelOrder::Latest => instances.next_back(),
         } {
-            if m.shared() {
-                continue;
-            }
             let id = &m.state.id;
-            let removable = match &m.break_tick {
-                Some(tick) => kind.includes(super::breaks::status_kind(tick.element)),
-                None => rules
-                    .get(id)
-                    .is_some_and(|r| r.dispellable && kind.includes(r.kind)),
-            };
-            if removable && !ids.contains(id) {
+            if dispellable(m, kind, rules) && !ids.contains(id) {
                 if matches!(order, DispelOrder::Latest) {
                     let source = m.source_index;
                     let id = id.clone();
@@ -103,17 +107,14 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         for id in ids {
-            let effect = Effect::RemoveModifier {
-                id,
-                from_any_source: true,
-                target: if target == Target::SelfUnit {
-                    target
-                } else {
-                    Target::ContextTarget
-                },
-            };
-            self.apply_to_context_target(actor, action, recipient, 1, &[effect])?;
+            self.remove_modifier_from_targets(
+                actor,
+                &id,
+                None,
+                summon,
+                Targets::One(Some(recipient)),
+            )?;
         }
-        Ok(())
+        self.sync_speeds()
     }
 }

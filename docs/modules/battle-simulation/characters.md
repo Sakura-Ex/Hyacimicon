@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 018。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪和希露瓦。帕姆王与腾荒仅后台。翡翠、不死途和寒鸦有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃和刃已有前后台两套行为。
+已盘点 001 至 019。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪和希露瓦。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃和刃已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [018 刃](#018-刃)，下一位是 **019 藿藿**。下表的未确认项保留到第一版验收。
+当前已推进到 [019 藿藿](#019-藿藿)，下一位是 **020 砂金**，交付时同步清理、校准和复查架构。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -66,6 +66,14 @@ scene.install_lineup(&builds, team)?;
 | 016 砂金·戏浪 | 常规欢愉 1513、货币战争前台 151302，热意、强化欢愉技、行迹、星魂与开战升星 | [战斗回归](../../../core/battle/tests/currency_wars/aventurine_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 低费角色已验证到安装前，待实跑升星后的技能与核对三赌牌局分档 |
 | 017 希露瓦 | 常规智识 1103、货币战争前台 110302，触电、天赋附伤、音阶弹射、电音摇滚、延期与引爆 | [战斗回归](../../../core/battle/tests/currency_wars/serval.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 音阶封顶、秘技入场天赋和替换战技的触电概率待实测 |
 | 018 刃 | 强化毁灭 1205、货币战争 120502 前后台，地狱变、累计失血、充能追击、低血回满和减伤转增伤 | [整队战斗](../../../core/battle/tests/currency_wars/blade_lineup.rs)、[双天赋样例](../../../core/battle/tests/currency_wars/blade.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 后台锁血记账与护盾吸收、前台两种追击的回能待实测 |
+| 019 藿藿 | 强化丰饶 1217、货币战争 121702，前台禳命、驱散与回能，后台灵灼、护灵符与群疗 | [专项回归](../../../core/battle/tests/currency_wars/huohuo.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 护灵符与二魂同时可用时的优先级、灵灼跨目标转移待实测 |
+
+### 019 藿藿
+
+- 4.7 数据快照 `dfdfe3337`。`SpecialAvatar` 的 3701217 使用强化形态。前台按 `Avatar_Advanced_Huohuo_00_Ability` 和 11217 系列技能、行迹、星魂核对。[4.7 技能说明](https://hsr.gachabase.net/characters/1217/huohuo/release/4.7.0/17128178?lang=chs)与[强化前后对照](https://www.hsrarchive.cc/characters/1217/enhancement-comparison/)可交叉核对禳命的触发和治疗次序。先治疗行动者，再选生命比例最低者，最后按更新后的血量处理半血及以下的队友。[行迹说明](https://shouyou.3dmgame.com/gl/618694.html)用于核对开场回能和能量上限 160 的分界。
+- S2 后台按 `GridFightRoleStar`、`GridFightBackBESkillConfig`、`GridFightBackRoleRank` 和 `BattleEvent_GridFight_S2_Huohuo_00_Ability` 核对。自动战技按当前生命选择主目标，灵灼覆盖相邻单位，身高与缇宝共用羁绊输入。按受击者累计一次攻击的多段伤害，收尾结算真实伤害。护灵符分开记录持有数和全场发放数，按生命比例小于等于 30% 判定。
+- 前台自动行动参考 `Avatar_Advanced_Huohuo_00_ComplexSkillAI`。自身回合扣减后仍有禳命且全队高于半血时保留战技点，手动可以提前刷新。自动选人沿用生命比例最低者，邻位收益与受控状态的评分待补齐。灵灼目前计入攻击中主动引爆的持续伤害，排除派生真伤，需对照实战。
+- [23 项战斗专项](../../../core/battle/tests/currency_wars/huohuo.rs)覆盖三个入口的零至六魂重放、各星级、160 能量上限分界、手动刷新、驱散、灵灼转移、群攻与同动作两次攻击、护灵符和二魂、刃的治疗转耗血及逆序组装。[整局换位](../../../core/match/tests/character_lineup.rs)验证从前台转后台后的面板与自动权限。战斗默认 895 项、全特性 1194 项，整局 53 项，工作区默认 1589 项、全特性 1651 项通过。
 
 ### 018 刃
 

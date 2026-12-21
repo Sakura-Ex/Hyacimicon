@@ -166,6 +166,19 @@ impl<F: DamageFormula> State<'_, F> {
                         TargetHealthField::AccumulatedHpLoss => unit.health.accumulated_hp_loss,
                     })
                 }
+                TargetValue::MaxEnergy(target) => Ok(self.units
+                    [self.expression_target(owner, target)?]
+                .spec
+                .max_energy),
+                TargetValue::ModifierStacks(target, id) => {
+                    let unit = &self.units[self.expression_target(owner, target)?];
+                    Ok(unit
+                        .modifiers
+                        .instances
+                        .iter()
+                        .find(|m| m.state.id == id && m.source_index == owner && !m.shared())
+                        .map_or(0., |m| f64::from(m.state.stacks)))
+                }
                 TargetValue::Energy(target) => {
                     Ok(self.units[self.expression_target(owner, target)?].energy)
                 }

@@ -22,6 +22,7 @@ pub(in crate::engine) enum EventResult {
     #[default]
     None,
     Attack(state::AttackSnapshot),
+    Received(Option<state::AttackSnapshot>, f64),
     Damage(DamageReport),
     Resource(f64),
     Elapsed(f64),
@@ -58,6 +59,7 @@ impl EventContext {
     pub(in crate::engine) fn attack_snapshot(&self) -> Option<state::AttackSnapshot> {
         match self.change {
             EventResult::Attack(snapshot) => Some(snapshot),
+            EventResult::Received(snapshot, _) => snapshot,
             EventResult::Damage(report) => report.attack,
             _ => None,
         }
@@ -78,6 +80,8 @@ impl EventContext {
             (AttackId, _) => Ok(self.attack()?.id as f64),
             (SegmentIndex, _) => Ok(f64::from(self.attack()?.segment_index)),
             (HitIndex, _) => Ok(f64::from(self.attack()?.hit_index)),
+            (TargetAttackDamage, EventResult::Received(_, amount)) => Ok(amount),
+            (TargetAttackDamage, _) => Err("target attack damage requires unit_attacked".into()),
             (AttackDamage, _) => {
                 let snapshot = self.attack()?;
                 Ok(live

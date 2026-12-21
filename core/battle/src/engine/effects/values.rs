@@ -52,8 +52,8 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn team_damage_to_enemy(&self, actor: usize) -> bool {
-        let (Some(source), Some(target), Some(_)) =
-            (self.event.source, self.event.target, self.event.damage())
+        let (Some(source), Some(target), EventResult::Damage(_) | EventResult::Received(_, _)) =
+            (self.event.source, self.event.target, self.event.change)
         else {
             return false;
         };
@@ -140,6 +140,21 @@ impl<F: DamageFormula> State<'_, F> {
                     (!*roster_only || self.is_participating_character(i))
                         && self.units[i].on_row(*row)
                 })
+            }
+            Condition::EventTargetIsCharacter => self
+                .event
+                .target
+                .is_some_and(|i| self.is_participating_character(i)),
+            Condition::HasDispellableDebuff { target } => {
+                self.any_status_target(actor, target, |book| {
+                    book.instances.iter().any(|m| {
+                        super::control::dispellable(
+                            m,
+                            StatusKind::Debuff,
+                            &self.input.mechanics.status_rules,
+                        )
+                    })
+                })?
             }
             Condition::EventTargetInTeam => self
                 .event

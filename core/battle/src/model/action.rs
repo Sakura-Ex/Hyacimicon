@@ -135,6 +135,19 @@ pub enum EnemyTargetSelection {
 pub enum Effect {
     /// 在 BeforeFrontCharacterDamage 中抵挡本次攻击对事件目标的伤害。
     GuardAttackTarget,
+    /// 按本次伤害的来源与目标结算派生真实伤害。
+    EventSourceTrueDamage {
+        amount: crate::expression::Expression,
+    },
+    /// 将本人施加在退场目标上的状态转移给单个存活目标。
+    TransferModifier {
+        id: String,
+        target: Target,
+    },
+    /// 在濒死窗口清除可驱散负面，并由目标按自身生命上限治疗自己。
+    PreventDeathHeal {
+        fraction: f64,
+    },
     /// 按施放者表达式结算已确定数值的追加真实伤害。
     TrueDamage {
         amount: crate::expression::Expression,
@@ -742,6 +755,12 @@ pub enum Condition {
     },
     /// 事件目标与监听者同阵营，包含本人和忆灵。
     EventTargetInTeam,
+    /// 事件目标是参战阵容中的角色，含正在结算致命伤的角色。
+    EventTargetIsCharacter,
+    /// 目标身上存在可解除的负面状态，含控制和击破。
+    HasDispellableDebuff {
+        target: Target,
+    },
     /// 按事件实际受影响单位的实时阵位筛选，包含忆灵。
     EventTargetOnRow {
         row: BattleRow,

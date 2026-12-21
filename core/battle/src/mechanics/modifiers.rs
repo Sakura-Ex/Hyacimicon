@@ -41,6 +41,10 @@ pub enum Property {
     },
     /// 治疗生命值不超过上限一半的目标时，加入治疗加成。
     HealingBonusBelowHalf,
+    /// 按受治疗者当前已损生命比例增加施加者治疗加成。
+    HealingBonusPerMissingHpRatio,
+    /// 按层加算持有者造成的非真实伤害降低比例。
+    Fatigue,
     /// 生命上限的固定增减量。
     MaxHpFlat,
     /// 将己方阵容角色未转化的生命上限总和按比例加给持有者。
@@ -559,7 +563,7 @@ impl<'a> ModifierBook<'a> {
         stacks
     }
 
-    fn install(&mut self, position: Option<usize>, instance: ModifierInstance<'a>) {
+    pub(crate) fn install(&mut self, position: Option<usize>, instance: ModifierInstance<'a>) {
         for change in &instance.definition.properties {
             if let Some(stat) = change.property.attribute() {
                 self.touched |= 1 << stat as u8;

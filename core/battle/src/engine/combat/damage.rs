@@ -290,8 +290,10 @@ impl<F: DamageFormula> State<'_, F> {
             attack.target_count = self.attack.targets.len();
         }
         if let Some(segment) = &mut self.attack.segment_targets {
-            if self.units[actor].ally != self.units[victim].ally && !segment.contains(&victim) {
-                segment.push(victim);
+            if self.units[actor].ally != self.units[victim].ally
+                && !segment.iter().any(|&(i, _)| i == victim)
+            {
+                segment.push((victim, 0.));
             }
         }
     }
@@ -519,6 +521,10 @@ impl<F: DamageFormula> State<'_, F> {
             let percentages = &self.input.mechanics.ally_damage_percent;
 
             let real = matches!(kind, HitKind::Attack(AttackType::TrueDamage));
+            if !real {
+                let fatigue = self.units[actor].modifiers.delta(Property::Fatigue)?;
+                amount *= (1. - fatigue).max(0.);
+            }
             if !real && !percentages.is_empty() {
                 if let Some(source) = percentages.get(self.roster_index(actor)) {
                     amount *= f64::from(source.dealt) / 100.0;
@@ -580,18 +586,28 @@ impl<F: DamageFormula> State<'_, F> {
         if hp_loss > 0. && !self.units[victim].ally && self.occupation_owner.is_some() {
             self.occupy_from_damage(actor, victim, hp_loss)?;
         }
-        // 收尾监听中的附伤仍属本次攻击。独立攻击另开帧，真实伤害不再次转化。
-        if !matches!(
-            kind,
-            HitKind::Attack(AttackType::TrueDamage | AttackType::Dot)
-        ) && self.attack.owner.is_some_and(|owner| {
-            self.units[owner].ally != self.units[victim].ally
-                && actor
-                    .unit()
-                    .is_some_and(|i| self.units[i].ally == self.units[owner].ally)
-        }) {
-            if let Some(snapshot) = self.attack.snapshot.as_mut() {
-                snapshot.damage_total += amount;
+        // 逐目标收尾计入同次攻击引爆的持续伤害，整次攻击统计沿用原口径。
+        // 两者都排除派生真伤，嵌套攻击使用独立的攻击帧。
+        if !matches!(kind, HitKind::Attack(AttackType::TrueDamage))
+            && self.attack.owner.is_some_and(|owner| {
+                self.units[owner].ally != self.units[victim].ally
+                    && actor
+                        .unit()
+                        .is_some_and(|i| self.units[i].ally == self.units[owner].ally)
+            })
+        {
+            if let Some((_, total)) = self
+                .attack
+                .segment_targets
+                .as_mut()
+                .and_then(|targets| targets.iter_mut().find(|(i, _)| *i == victim))
+            {
+                *total = finite(*total + amount, "target attack damage")?;
+            }
+            if !matches!(kind, HitKind::Attack(AttackType::Dot)) {
+                if let Some(snapshot) = self.attack.snapshot.as_mut() {
+                    snapshot.damage_total += amount;
+                }
             }
         }
         self.mark_reporter_hit(actor, victim, action)?;
