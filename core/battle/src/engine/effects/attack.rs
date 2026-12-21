@@ -11,6 +11,7 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::DynamicDamage { .. }
             | Effect::ElementalDamage { .. }
             | Effect::TraitDamage { .. }
+            | Effect::DotAttack { .. }
             | Effect::DynamicElementalDamage { .. }
             | Effect::Bounce { .. }
             | Effect::DynamicBounce { .. }

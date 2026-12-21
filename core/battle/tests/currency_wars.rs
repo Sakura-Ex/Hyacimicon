@@ -23,6 +23,7 @@ mod phainon;
 mod pom_pom;
 #[cfg(feature = "diagnostics")]
 mod reporter_photos;
+mod serval;
 mod speed;
 mod starskiff;
 mod tribbie;

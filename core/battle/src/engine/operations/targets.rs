@@ -350,7 +350,15 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 target: Target::AbilityTarget,
                 ..
             }
+            | Effect::DotAttack {
+                target: Target::AbilityTarget,
+                ..
+            }
             | Effect::InstantDot {
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::ExtendDot {
                 target: Target::AbilityTarget,
                 ..
             }

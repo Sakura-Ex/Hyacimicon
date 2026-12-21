@@ -1220,6 +1220,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     );
                 }
             }
+            Effect::DotAttack {
+                element,
+                ratio,
+                target,
+            } => {
+                if self.ensure_attack(actor, action)? {
+                    let segment = self.begin_segment();
+                    self.hit_targets::<true>(actor, action, target, 1, |state| {
+                        let victim = state.context_target.ok_or("missing DOT attack target")?;
+                        if !state.before_being_attacked(actor.into(), victim, action)? {
+                            return Ok(());
+                        }
+                        if state.attack.guard_candidate == Some(victim) {
+                            state.offer_attack_guard(actor, action, victim)?;
+                        }
+                        state.record_attack_recipient(actor, victim);
+                        let snapshot = state.capture_dot(actor, element, ratio)?;
+                        state.instant_dot(victim, action, &snapshot)
+                    })?;
+                    self.end_segment(actor, action, segment)?;
+                }
+            }
             Effect::InstantDot {
                 element,
                 ratio,
@@ -1228,6 +1250,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let snapshot = self.capture_dot(actor, element, ratio)?;
                 self.for_each_effect_target(actor, action, target, |state, victim| {
                     state.instant_dot(victim, action, &snapshot)
+                })?;
+            }
+            Effect::ExtendDot {
+                element,
+                turns,
+                target,
+            } => {
+                element.validate_dot()?;
+                self.for_each_effect_target(actor, action, target, |state, victim| {
+                    for m in &mut state.units[victim].modifiers.instances {
+                        if m.dot_element() == Some(element) {
+                            if let Some(left) = &mut m.state.remaining_ticks {
+                                *left = left.checked_add(turns).ok_or("DOT lifetime overflow")?;
+                            }
+                        }
+                    }
+                    Ok(())
                 })?;
             }
             Effect::Detonate {

@@ -99,6 +99,8 @@ pub enum BounceSelection {
     BoundFirst,
     /// 每段均匀随机，包括首段。
     Random,
+    /// 每轮均匀无放回抽取，当前可选敌人均被选过后开始下一轮。
+    RandomCycle,
     /// 首段命中动作主目标，后续优先在本轮未选过的可选敌人中均匀抽取。
     PreferUnhit,
 }
@@ -531,10 +533,22 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 主动攻击造成持续伤害，记录攻击目标，保留持续伤害的事件分类。
+    DotAttack {
+        element: crate::elements::Element,
+        ratio: f64,
+        target: Target,
+    },
     /// 立即结算一次攻击力倍率的持续伤害。
     InstantDot {
         element: crate::elements::Element,
         ratio: f64,
+        target: Target,
+    },
+    /// 延长目标身上所有同属性技能和击破持续伤害的剩余回合。
+    ExtendDot {
+        element: crate::elements::Element,
+        turns: u32,
         target: Target,
     },
     /// 按倍率提前结算已有持续伤害，可限定属性。
@@ -737,6 +751,11 @@ pub enum Condition {
     /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
     DotElement {
         element: crate::elements::Element,
+    },
+    /// 与 HasModifier 使用相同的目标范围，匹配任意来源的技能或击破持续伤害。
+    HasDot {
+        element: crate::elements::Element,
+        target: Target,
     },
     /// 直接检查事件目标携带的持续伤害，允许查询刚退场的目标。
     EventTargetHasDot {

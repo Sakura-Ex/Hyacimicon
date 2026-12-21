@@ -47,6 +47,9 @@ impl<F: DamageFormula> State<'_, F> {
         let base = finite(dot.base_per_stack * multiplier, "stacked DOT damage")?;
         let (mut input, retention) =
             self.hit_input(victim, base, &dot.attacker, Some(dot.element))?;
+        input.damage_bonus += self.units[dot.source]
+            .modifiers
+            .bonus_against_dot(&self.units[victim].modifiers)?;
         input.vulnerability += self.units[victim]
             .modifiers
             .delta(Property::DotVulnerability)?;
@@ -115,17 +118,16 @@ impl<F: DamageFormula> State<'_, F> {
         let mut scheduled = Vec::new();
         let mut breaks = Vec::new();
         for m in &self.units[victim].modifiers.instances {
-            if let Some(dot) = &m.dot {
-                if filter.is_none_or(|e| e == dot.snapshot.element) {
-                    scheduled.push((m.state.id.clone(), dot.serial));
-                }
+            let Some(element) = m.dot_element() else {
+                continue;
+            };
+            if filter.is_some_and(|e| e != element) {
+                continue;
             }
-            if detonation.is_some() {
-                if let Some(tick) = &m.break_tick {
-                    if tick.element.supports_dot() && filter.is_none_or(|e| e == tick.element) {
-                        breaks.push(tick.serial);
-                    }
-                }
+            if let Some(dot) = &m.dot {
+                scheduled.push((m.state.id.clone(), dot.serial));
+            } else if let (Some(_), Some(tick)) = (detonation, &m.break_tick) {
+                breaks.push(tick.serial);
             }
         }
         for (id, serial) in scheduled {

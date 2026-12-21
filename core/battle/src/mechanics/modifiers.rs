@@ -85,6 +85,8 @@ pub enum Property {
     DamageBonus,
     /// 逐个受击者结算对精英和首领的增伤。
     DamageBonusAgainstElite,
+    /// 按受击者当前携带的持续伤害属性增伤，同属性多个来源只判定一次。
+    DamageBonusAgainstDot(crate::elements::Element),
     /// Add a ratio of the owner's base defense to its assembled defense.
     DefenseAddedRatio,
     /// Add to the holder's assembled damage taken ratio.
@@ -333,6 +335,19 @@ pub(crate) struct ModifierInstance<'a> {
 }
 
 impl ModifierInstance<'_> {
+    /// 击破状态中仅持续伤害参与属性查询、延期和引爆。
+    pub(crate) fn dot_element(&self) -> Option<crate::elements::Element> {
+        self.dot
+            .as_ref()
+            .map(|dot| dot.snapshot.element)
+            .or_else(|| {
+                self.break_tick
+                    .as_ref()
+                    .map(|tick| tick.element)
+                    .filter(|element| element.supports_dot())
+            })
+    }
+
     pub(crate) fn ticks_on(
         &self,
         event: BattleEvent,
@@ -736,19 +751,35 @@ impl<'a> ModifierBook<'a> {
         })
     }
 
+    pub(crate) fn has_dot(&self, element: crate::elements::Element) -> bool {
+        self.instances
+            .iter()
+            .any(|m| m.dot_element() == Some(element))
+    }
+
+    /// 结算时读取目标状态，普通攻击与持续伤害共用。
+    pub(crate) fn bonus_against_dot(&self, target: &ModifierBook<'_>) -> Result<f64, String> {
+        self.sum_matching(|p| matches!(p, Property::DamageBonusAgainstDot(e) if target.has_dot(e)))
+    }
+
     /// 合计指定属性的每层贡献乘层数，非有限合计返回错误。
     pub fn delta(&self, property: Property) -> Result<f64, String> {
+        self.sum_matching(|p| {
+            p == property
+                || matches!((property, p),
+                    (Property::MaxHpRatio, Property::MaxHpRatioAboveSpeed { threshold })
+                        if self.current_speed > f64::from(threshold))
+        })
+    }
+
+    fn sum_matching(&self, active: impl Fn(Property) -> bool + Copy) -> Result<f64, String> {
         let value: f64 = self
             .instances
             .iter()
             .flat_map(|m| {
-                m.values.iter().filter_map(move |(p, v)| {
-                    let active = *p == property
-                        || matches!((property, *p),
-                            (Property::MaxHpRatio, Property::MaxHpRatioAboveSpeed { threshold })
-                                if self.current_speed > f64::from(threshold));
-                    active.then_some(v * f64::from(m.state.stacks))
-                })
+                m.values
+                    .iter()
+                    .filter_map(move |(p, v)| active(*p).then_some(v * f64::from(m.state.stacks)))
             })
             .sum();
         if !value.is_finite() {

@@ -70,6 +70,40 @@ impl<F: DamageFormula> State<'_, F> {
             && self.units[target].ally != team
     }
 
+    fn any_status_target(
+        &self,
+        actor: usize,
+        target: &Target,
+        matches: impl Fn(&crate::modifiers::ModifierBook<'_>) -> bool,
+    ) -> Result<bool, String> {
+        let context = if *target == Target::ContextTarget {
+            Some(
+                self.context_target
+                    .ok_or("context target modifier check used outside a target scope")?,
+            )
+        } else {
+            None
+        };
+        Ok(self.field.members().iter().any(|&i| {
+            let u = &self.units[i];
+            let selected = match target {
+                Target::SelfUnit => i == actor,
+                Target::OwnedMemosprite => Some(i) == self.owned_memosprite(actor),
+                Target::MemospriteOwner => Some(i) == self.memosprite_owner(actor),
+                Target::ActionCaster => Some(i) == self.action_caster(),
+                Target::EventSource => Some(i) == self.event.source.and_then(Source::unit),
+                Target::EventTarget => Some(i) == self.event.target,
+                Target::AbilityTarget => Some(i) == self.bound_target,
+                Target::ContextTarget => Some(i) == context,
+                // 持有状态的存活队友即使暂时不可选，状态也仍然有效。
+                Target::AllAllies => u.ally == self.units[actor].ally,
+                Target::AllEnemies => self.is_primary_enemy(actor, i),
+                _ => false,
+            };
+            selected && u.alive() && matches(&u.modifiers)
+        }))
+    }
+
     /// 读取当前动作和命中上下文，短路计算条件树。
     pub(in crate::engine) fn condition(
         &self,
@@ -97,16 +131,10 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::DotElement { element } => {
                 self.event.damage().and_then(|d| d.dot_element) == Some(*element)
             }
-            Condition::EventTargetHasDot { element } => self.event.target.is_some_and(|i| {
-                self.units[i].modifiers.instances.iter().any(|m| {
-                    m.dot
-                        .as_ref()
-                        .is_some_and(|d| d.snapshot.element == *element)
-                        || m.break_tick.as_ref().is_some_and(|tick| {
-                            tick.element.supports_dot() && tick.element == *element
-                        })
-                })
-            }),
+            Condition::EventTargetHasDot { element } => self
+                .event
+                .target
+                .is_some_and(|i| self.units[i].modifiers.has_dot(*element)),
             Condition::EventSourceOnRow { row, roster_only } => {
                 self.event.source.and_then(Source::unit).is_some_and(|i| {
                     (!*roster_only || self.is_participating_character(i))
@@ -185,32 +213,13 @@ impl<F: DamageFormula> State<'_, F> {
                     && unit.modifiers.instances.iter().any(|m| m.state.id == *id)
             }),
             Condition::HasModifier { id, target } => {
-                let context = if *target == Target::ContextTarget {
-                    Some(
-                        self.context_target
-                            .ok_or("context target modifier check used outside a target scope")?,
-                    )
-                } else {
-                    None
-                };
-                self.field.members().iter().any(|&i| {
-                    let u = &self.units[i];
-                    let selected = match target {
-                        Target::SelfUnit => i == actor,
-                        Target::OwnedMemosprite => Some(i) == self.owned_memosprite(actor),
-                        Target::MemospriteOwner => Some(i) == self.memosprite_owner(actor),
-                        Target::ActionCaster => Some(i) == self.action_caster(),
-                        Target::EventSource => Some(i) == self.event.source.and_then(Source::unit),
-                        Target::EventTarget => Some(i) == self.event.target,
-                        Target::AbilityTarget => Some(i) == self.bound_target,
-                        Target::ContextTarget => Some(i) == context,
-                        // 持有状态的存活队友即使暂时不可选，状态也仍然有效。
-                        Target::AllAllies => u.ally == self.units[actor].ally,
-                        Target::AllEnemies => self.is_primary_enemy(actor, i),
-                        _ => false,
-                    };
-                    selected && u.alive() && u.modifiers.instances.iter().any(|m| m.state.id == *id)
-                })
+                self.any_status_target(actor, target, |book| {
+                    book.instances.iter().any(|m| m.state.id == *id)
+                })?
+            }
+            Condition::HasDot { element, target } => {
+                element.validate_dot()?;
+                self.any_status_target(actor, target, |book| book.has_dot(*element))?
             }
             Condition::Compare {
                 left,

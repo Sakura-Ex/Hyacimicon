@@ -126,10 +126,13 @@ fn team() -> TeamBuild {
 }
 // 151302 的费用与 151112 相同；任选一个低费同伴时，备战席始终不参与。
 fn wave_session(low_cost: bool) -> MatchSession {
+    four_cost_session(151302, low_cost)
+}
+fn four_cost_session(front: u32, low_cost: bool) -> MatchSession {
     let mut catalog =
         CharacterCatalog::new([2, 0, 0, 2, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     catalog
-        .bind_s2_roles(&[100402, 111202, 151112, 151302, 131402])
+        .bind_s2_roles(&[100402, 111202, 151112, front, 131402])
         .unwrap();
     let lineup = [
         (4, 1, Field(0)),
@@ -1589,4 +1592,29 @@ fn back_specialists_use_base_actions_in_front_and_can_be_converted() {
             simulate(&s, 43).unwrap();
         }
     }
+}
+
+#[test]
+fn serval_uses_front_panel_and_moves_to_roster_only_on_retry() {
+    let mut game = four_cost_session(110302, false);
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    start
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.mechanics.currency_wars[0].front.base, 175.);
+    assert_eq!(s.mechanics.currency_wars[0].base_correction, 4.);
+    assert!(s.is_participant(0));
+    simulate(&s, start.seed).unwrap();
+
+    game.leave_battle().unwrap();
+    game.reposition(Field(0), Field(4)).unwrap();
+    let retry = game.reenter_battle(|| 43).unwrap();
+    let mut s = scene();
+    retry
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    assert!(!s.is_participant(1));
+    assert!(s.is_participant(0));
+    simulate(&s, retry.seed).unwrap();
 }

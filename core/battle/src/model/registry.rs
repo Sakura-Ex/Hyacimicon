@@ -214,6 +214,20 @@ const BLADE_SP: CharacterRegistration = CharacterRegistration {
     install: crate::characters::nihility::blade_sp::install,
 };
 
+const SERVAL: CharacterRegistration = CharacterRegistration {
+    id: 1103,
+    base_id: 1103,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 100.,
+    initial_energy: 0.,
+    install: |scene, index, input, registration, _| {
+        crate::characters::erudition::serval::install(scene, index, input, registration.form)
+    },
+};
+
 const JADE: CharacterRegistration = CharacterRegistration {
     id: 1314,
     base_id: 1314,
@@ -273,6 +287,13 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 151132,
         form: CharacterForm::FrontReplacement,
         ..AHA
+    },
+    SERVAL,
+    CharacterRegistration {
+        id: 110302,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 50.,
+        ..SERVAL
     },
     JADE,
     CharacterRegistration {

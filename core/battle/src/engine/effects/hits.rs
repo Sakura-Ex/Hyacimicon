@@ -144,8 +144,8 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: usize,
         action: &str,
-        counts: &[(usize, u8)],
-    ) -> Result<Option<usize>, String> {
+        seen: impl Fn(usize) -> bool,
+    ) -> Result<Option<(usize, bool)>, String> {
         let mut candidates = self.targets(actor, action, Target::AllEnemies)?;
         let pool = candidates.as_mut_slice();
         if pool.is_empty() {
@@ -154,14 +154,14 @@ impl<F: DamageFormula> State<'_, F> {
         let mut fresh = 0;
         for at in 0..pool.len() {
             let target = pool[at];
-            if !counts.iter().any(|&(i, _)| i == target) {
+            if !seen(target) {
                 pool[fresh] = target;
                 fresh += 1;
             }
         }
         let choices = if fresh == 0 { pool } else { &pool[..fresh] };
         self.draw_target(actor, action, choices, rng::TargetDraw::UniformEnemy)
-            .map(Some)
+            .map(|target| Some((target, fresh == 0)))
     }
 
     /// 固定首段检查动作绑定。随机段从当时的可选敌人中抽一次，整段共享落点。
@@ -181,6 +181,7 @@ impl<F: DamageFormula> State<'_, F> {
         let mut small = [(0, 0u8); 6];
         let mut used = 0;
         let mut large = Vec::new();
+        let mut cycle = Vec::new();
         // 绑定起手时冻结原主目标与格号，换人后仍供直接表达式计算距离。
         let mut frame = self.target_scope(self.bound_target, 1);
         let linked = self.is_linked_actor(actor);
@@ -193,17 +194,38 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 large.as_mut_slice()
             };
-            let selected = if index == 1 && selection != BounceSelection::Random {
-                self.bound_target
-                    .filter(|&i| self.is_primary_enemy(actor, i))
-            } else if selection == BounceSelection::PreferUnhit {
-                self.prefer_unhit_target(actor, action, counts)?
-            } else {
-                self.random_enemy(actor, action, Target::EnemyRandomUniform)?
+            let selected = match selection {
+                BounceSelection::Random => {
+                    self.random_enemy(actor, action, Target::EnemyRandomUniform)?
+                }
+                BounceSelection::RandomCycle => {
+                    let Some((target, reset)) =
+                        self.prefer_unhit_target(actor, action, |i| cycle.contains(&i))?
+                    else {
+                        break;
+                    };
+                    if reset {
+                        cycle.clear();
+                    }
+                    cycle.push(target);
+                    Some(target)
+                }
+                _ if index == 1 => self
+                    .bound_target
+                    .filter(|&i| self.is_primary_enemy(actor, i)),
+                BounceSelection::PreferUnhit => self
+                    .prefer_unhit_target(actor, action, |i| counts.iter().any(|&(j, _)| j == i))?
+                    .map(|(target, _)| target),
+                BounceSelection::BoundFirst => {
+                    self.random_enemy(actor, action, Target::EnemyRandomUniform)?
+                }
             };
             let Some(victim) = selected else { break };
             let anchor = self.units[victim].position;
-            if selection == BounceSelection::Random {
+            if matches!(
+                selection,
+                BounceSelection::Random | BounceSelection::RandomCycle
+            ) {
                 frame.primary = Some(victim);
                 frame.anchor = anchor;
             }

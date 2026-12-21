@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 016。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣和砂金·戏浪。帕姆王与腾荒仅后台。翡翠、不死途和寒鸦有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃已有前后台两套行为。
+已盘点 001 至 017。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪和希露瓦。帕姆王与腾荒仅后台。翡翠、不死途和寒鸦有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [016 砂金·戏浪](#016-砂金戏浪)，下一位是 **017 希露瓦**。下表的未确认项保留到第一版验收。
+当前已推进到 [017 希露瓦](#017-希露瓦)，下一位是 **018 刃**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -64,6 +64,14 @@ scene.install_lineup(&builds, team)?;
 | 014 风堇 | 常规记忆 1409、货币战争前后台 140902，小伊卡、累计治疗、雨过天晴、虹、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/hyacine.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 多人同时残血的虹消耗顺序和群疗叠层时点待核 |
 | 015 千冶·刃 | 常规虚无 1507、货币战争前后台 150702，嘲讽、结界、强化攻击、充能追击、行迹、星魂与淬刀 | [战斗回归](../../../core/battle/tests/currency_wars/blade_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 战中装备变化未接入，持刀并列、退界和开场时序待核 |
 | 016 砂金·戏浪 | 常规欢愉 1513、货币战争前台 151302，热意、强化欢愉技、行迹、星魂与开战升星 | [战斗回归](../../../core/battle/tests/currency_wars/aventurine_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 低费角色已验证到安装前，待实跑升星后的技能与核对三赌牌局分档 |
+| 017 希露瓦 | 常规智识 1103、货币战争前台 110302，触电、天赋附伤、音阶弹射、电音摇滚、延期与引爆 | [战斗回归](../../../core/battle/tests/currency_wars/serval.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 音阶封顶、秘技入场天赋和替换战技的触电概率待实测 |
+
+### 017 希露瓦
+
+- 新增 17 项战斗回归和 1 项整局回归，覆盖手动选人、自动回放、卡芙卡混编、连续弹射封顶和暂离换位。战斗集成测试默认 846 项、全特性 1145 项，整局 51 项，工作区默认 1538 项、全特性 1600 项通过。
+- [常规角色](../../../core/battle/src/characters/erudition/serval.rs)使用雷属性智识。攻击结束时对每名触电敌人各追加一次伤害，二魂按触发人数回能。战技本次施加的触电、队友触电和击破触电都能触发。四魂终结技先给未触电敌人补触电，再延长全部触电两回合。六魂对触电目标的增伤按命中时状态判定，同一目标有多种触电时只算一次。参考 [HoYoWiki](https://wiki.hoyolab.com/pc/hsr/entry/16?lang=zh-cn)、[米游社机制与回能分析](https://www.miyoushe.com/sr/article/42562425)和[游民星空击破触电说明](https://www.gamersky.com/handbook/202307/1614162.shtml)。
+- [货币战争 S2](../../../core/battle/src/currency_wars/characters/erudition/serval.rs)保留本体天赋，另加磁流音阶。前台战技免费，主目标承受直伤，邻位承受即时持续伤害，主目标与邻位逐个判定普通触电。弹射使用施放前的音阶，每轮随机遍历可选敌人，命中叠加电音摇滚，战技结束加一层音阶。电音摇滚最多 100 层，属于触电。终结技延长所有来源的触电，再引爆所有属性的持续伤害。后台只贡献羁绊。玩法参考 [4.7 寒鸦与希露瓦实战](https://www.miyoushe.com/sr/article/79541343)和 [S2 持续伤害攻略](https://www.taptap.cn/moment/873978407107431822)。
+- 4.7 `TurnBasedGameData@dfdfe3337` 的 `AvatarSkillConfig`、`AvatarSkillTreeConfig`、`AvatarRankConfig`、`GridFightRoleStar`、`GridFightFrontSkill` 11030202xx、03xx、99xx 与常规、S2 的 ConfigCharacter、Ability、ComplexSkillAI 用于核对技能和选招。S2 初始音阶 6／9／12。文本上限为 12／18／24，执行配置在入场和叠层时都将 `SkillPC01` 两项参数相加，运算与常规战技的基础概率加行迹相同。按总上限 18／27／36 执行，见[待核对项](cleanup.md#待处理清单)。
 
 ### 016 砂金·戏浪
 

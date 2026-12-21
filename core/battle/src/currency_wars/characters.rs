@@ -14,6 +14,7 @@ pub(crate) mod elation {
 }
 pub(crate) mod erudition {
     pub(crate) mod jade_back;
+    pub(crate) mod serval;
 }
 pub(crate) mod harmony {
     pub(crate) mod hanya;
