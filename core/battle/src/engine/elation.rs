@@ -119,22 +119,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn living_holder(&self, owner: &str, status: Option<&str>) -> bool {
-        self.field.side(true).iter().any(|&i| {
+        self.living_allies().any(|i| {
             let unit = &self.units[i];
             unit.spec.id == owner
-                && unit.alive()
                 && status.is_none_or(|id| unit.modifiers.instances.iter().any(|m| m.state.id == id))
         })
     }
 
     pub(in crate::engine) fn emanator(&self) -> Option<usize> {
-        self.field.side(true).iter().copied().find(|&i| {
-            self.units[i].alive()
-                && self.units[i]
-                    .modifiers
-                    .instances
-                    .iter()
-                    .any(|m| m.state.id == AHA_EMANATOR)
+        self.living_allies().find(|&i| {
+            self.units[i]
+                .modifiers
+                .instances
+                .iter()
+                .any(|m| m.state.id == AHA_EMANATOR)
         })
     }
 
@@ -155,9 +153,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn participant(&self, id: &str) -> Result<usize, String> {
         self.input
-            .allies
-            .iter()
-            .position(|u| u.id == id)
+            .participants()
+            .find_map(|(i, u)| (u.id == id).then_some(i))
             .ok_or_else(|| format!("missing performer {id}"))
     }
 

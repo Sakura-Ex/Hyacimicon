@@ -71,12 +71,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn sync_team_hp(&mut self) -> Result<(), String> {
-        let roster = &mut self.units[..self.input.allies.len()];
-        let total: f64 = roster
-            .iter()
-            .map(|u| u.health.max_hp - u.converted_hp)
+        let total: f64 = self
+            .input
+            .participants()
+            .map(|(i, _)| self.units[i].health.max_hp - self.units[i].converted_hp)
             .sum();
-        for unit in roster {
+        for (i, _) in self.input.participants() {
+            let unit = &mut self.units[i];
             let converted = total * unit.modifiers.delta(Property::TeamMaxHpConversion)?;
             if unit.converted_hp != converted {
                 unit.converted_hp = converted;

@@ -404,7 +404,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .snapshot
             .is_none_or(|current| current.id != attack.id)
             || self.current_summon.is_some()
-            || self.roster_index(actor) >= self.input.allies.len()
+            || !self.is_participating_character(actor)
             || !self.units[actor].alive()
             || !self.units[actor].on_row(row)
         {
@@ -503,11 +503,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !requester.alive() || requester.position.is_none() {
             return None;
         }
-        self.field
-            .side(true)
-            .iter()
-            .copied()
-            .find(|&i| self.units[i].spec.id == partner.id && self.units[i].alive())
+        self.living_allies()
+            .find(|&i| self.units[i].spec.id == partner.id)
     }
 
     /// 只允许施放者自己的效果树调用。监听器与嵌套搭档不能借用外层施放者。

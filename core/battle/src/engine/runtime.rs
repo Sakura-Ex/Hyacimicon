@@ -56,16 +56,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn other_ally(&self, actor: usize, target: usize) -> bool {
-        target != actor && target < self.input.allies.len() && self.selectable(actor, target)
+        target != actor && self.input.is_participant(target) && self.selectable(actor, target)
     }
 
     fn teammates(&self, actor: usize) -> impl Iterator<Item = (usize, &str)> {
-        self.input
-            .allies
-            .iter()
-            .enumerate()
-            .filter(move |(i, _)| self.other_ally(actor, *i))
-            .map(|(i, u)| (i, u.id.as_str()))
+        self.living_participants()
+            .filter(move |&i| i != actor && self.selectable(actor, i))
+            .map(|i| (i, self.units[i].spec.id))
     }
 
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
@@ -74,10 +71,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
             && (self.front_weights(actor, action).is_none()
                 || self
-                    .field
-                    .side(true)
-                    .iter()
-                    .any(|&i| self.accepts_primary(actor, action, i)))
+                    .living_allies()
+                    .any(|i| self.accepts_primary(actor, action, i)))
     }
 
     pub(super) fn automatic_choice(&self, op: &Operation) -> bool {

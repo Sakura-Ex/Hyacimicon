@@ -615,7 +615,8 @@ impl HpOccupation {
             .iter()
             .position(|u| u.id == self.owner)
             .ok_or("missing HP occupation owner")?;
-        if self.owner.trim().is_empty()
+        if !scene.is_participant(index)
+            || self.owner.trim().is_empty()
             || scene.allies[index + 1..].iter().any(|u| u.id == self.owner)
             || !(0.0..=1.0).contains(&self.loss_ratio)
             || !(0.0..=1.0).contains(&self.phase_retention)

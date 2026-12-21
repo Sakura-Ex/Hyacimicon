@@ -206,7 +206,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let source = (!from_any_source).then_some(actor);
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
         let recipients = if target == Target::AllAllies && self.clears_roster(actor, id) {
-            (0..self.input.allies.len()).collect::<Targets>()
+            self.input
+                .participants()
+                .map(|(i, _)| i)
+                .collect::<Targets>()
         } else {
             self.targets(actor, action, target)?
         };

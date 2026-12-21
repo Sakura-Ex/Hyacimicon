@@ -115,10 +115,10 @@ impl Scenario {
         if self.allies.is_empty() {
             return Err("team installation requires an affix and at least one ally".into());
         }
-        let m = &mut self.mechanics;
+        let m = &self.mechanics;
         let mut owners = BTreeSet::new();
         let mut pending = Vec::with_capacity(self.allies.len());
-        for unit in &self.allies {
+        for (index, unit) in self.participants() {
             let owner = unit.id.as_str();
             if !owners.insert(owner) {
                 return Err(format!("duplicate ally {owner:?}"));
@@ -133,10 +133,12 @@ impl Scenario {
                     "incompatible permanent_wound talent configuration for {owner:?}"
                 ));
             }
-            pending.push((owner, id));
+            pending.push((index, id));
         }
 
-        for (owner, id) in pending {
+        let m = &mut self.mechanics;
+        for (index, id) in pending {
+            let owner = self.allies[index].id.as_str();
             m.dynamic_values
                 .entry(owner.into())
                 .or_default()

@@ -109,7 +109,7 @@ impl<F: DamageFormula> State<'_, F> {
             }),
             Condition::EventSourceOnRow { row, roster_only } => {
                 self.event.source.and_then(Source::unit).is_some_and(|i| {
-                    (!*roster_only || self.roster_index(i) < self.input.allies.len())
+                    (!*roster_only || self.is_participating_character(i))
                         && self.units[i].on_row(*row)
                 })
             }

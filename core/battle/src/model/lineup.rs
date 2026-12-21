@@ -162,7 +162,7 @@ impl Scenario {
             return Err("invalid level base attack".into());
         }
         let mut indices = BTreeMap::new();
-        for (i, unit) in self.allies.iter().enumerate() {
+        for (i, unit) in self.roster() {
             if unit.id.trim().is_empty() || indices.insert(unit.id.as_str(), i).is_some() {
                 return Err(format!("expected unique lineup owner {:?}", unit.id));
             }
@@ -247,6 +247,10 @@ impl Scenario {
                             actions.clear();
                             scene.mechanics.roster_only.insert(i);
                             team.input.scores.remove(&build.owner);
+                            if let Some(moment) = &mut team.input.moment {
+                                moment.elation.remove(&build.owner);
+                                moment.performers.retain(|p| p.owner != build.owner);
+                            }
                             continue;
                         }
                         (CharacterForm::Back, BattleRow::Front) => {
@@ -265,7 +269,7 @@ impl Scenario {
                 }
             }
             for (index, original) in retained.into_iter().enumerate() {
-                if !scene.mechanics.roster_only.contains(&index) {
+                if scene.is_participant(index) {
                     equip(scene, index, original)?;
                 }
             }

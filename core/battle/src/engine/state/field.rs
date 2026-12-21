@@ -451,6 +451,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn living_queries_follow_death_and_return_without_changing_eligibility() {
+        let mut s = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        let mut red = s.allies[0].clone();
+        red.id = "red".into();
+        s.allies.push(red);
+        s.mechanics.ally_positions = vec![
+            BattlePosition::Line {
+                row: BattleRow::Front,
+                slot: 0,
+            },
+            BattlePosition::Line {
+                row: BattleRow::Back,
+                slot: 0,
+            },
+        ];
+        s.mechanics.roster_only.insert(1);
+        let mut state = State::new(&s, 1, StandardDamage, false).unwrap();
+        for hp in [0., 1.] {
+            state.units[0].hp = hp;
+            let expected = if hp > 0. { vec![0] } else { vec![] };
+            assert_eq!(state.living_participants().collect::<Vec<_>>(), expected);
+            assert_eq!(state.living_allies().collect::<Vec<_>>(), expected);
+            assert_eq!(state.allies_present(), hp > 0.);
+            assert!(s.is_participant(0));
+            assert!(!s.is_participant(1));
+        }
+    }
+
+    #[test]
     fn later_ally_joins_its_side_without_renumbering_existing_actors_or_axes() {
         let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
             "../../../examples/duel.json"

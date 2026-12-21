@@ -133,6 +133,31 @@ fn trace_two_scales_with_the_whole_party() {
     close(state(&r, "t").max_hp, 1270.);
 }
 #[test]
+fn trace_two_uses_participant_hp_without_renumbering_the_roster() {
+    let mut s = raw(Front, 1);
+    s.allies[1].actions.clear();
+    s.mechanics.currency_wars[1].row = Back;
+    let mut b = build(140302);
+    b.traces.b2 = true;
+    b.initial_energy = Some(120.);
+    s.install_lineup(&[b, CharacterBuild::new("a", 140202)], TeamBuild::default())
+        .unwrap();
+    assert_eq!(
+        s.roster()
+            .map(|(i, u)| (i, u.id.as_str()))
+            .collect::<Vec<_>>(),
+        [(0, "t"), (1, "a"), (2, "b")]
+    );
+    assert_eq!(s.participants().map(|(i, _)| i).collect::<Vec<_>>(), [0, 2]);
+    assert!(!s.is_participant(3));
+    assert!(s.add_light_speed_propeller("a").is_err());
+    s.add_light_speed_propeller("b").unwrap();
+    let r = play(&s, &[U]);
+    // 缇宝与 b 各有 1000 生命，标红队友不计入 9% 转化。
+    close(state(&r, "t").max_hp, 1180.);
+}
+
+#[test]
 fn two_allies_have_distinct_follow_up_allowances() {
     let mut b = build(1403);
     b.traces.b1 = true;
@@ -463,6 +488,7 @@ fn backline_rank_three_and_five_add_independent_team_and_personal_bonuses() {
 #[test]
 fn front_ignores_backline_ultimate_for_follow_up_quota() {
     let mut s = raw(Front, 1);
+    s.allies[1].actions.clear();
     s.mechanics.currency_wars[1].row = Back;
     give_ult(&mut s, 1);
     s.install_lineup(&[build(140302)], TeamBuild::default())

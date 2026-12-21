@@ -420,9 +420,7 @@ impl<F: DamageFormula> State<'_, F> {
                 A::Support => pos == P::Support,
                 A::Beyond => pos == P::Beyond,
                 A::Row(row) => matches!(pos, P::Line { row: r, .. } if r == row),
-                A::RosterRow(row) => {
-                    self.roster_index(i) < self.input.allies.len() && u.on_row(row)
-                }
+                A::RosterRow(row) => self.is_participating_character(i) && u.on_row(row),
                 A::Slot { row, slot } => pos == P::Line { row, slot },
                 A::AllyBlast(index) if i == index => true,
                 A::Blast | A::ContextBlast if center == Some(i) => true,

@@ -91,9 +91,8 @@ impl Scenario {
                 return Err(format!("unknown Aha ally {id}"));
             }
         }
-        for (i, u) in self.allies.iter().enumerate() {
+        for (i, u) in self.participants() {
             if u.id == owner
-                || self.mechanics.roster_only.contains(&i)
                 || !build.point_b1
                 || matches!(
                     self.mechanics.ally_positions.get(i),
@@ -246,7 +245,7 @@ impl AhaMoment {
             }
         }
         let ally = |id: &str| {
-            let mut found = scene.allies.iter().enumerate().filter(|(_, u)| u.id == id);
+            let mut found = scene.participants().filter(|(_, u)| u.id == id);
             found
                 .next()
                 .filter(|_| !id.is_empty() && found.next().is_none())

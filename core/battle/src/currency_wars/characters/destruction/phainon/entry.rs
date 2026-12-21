@@ -115,5 +115,6 @@ pub(crate) fn enter(
         m.skill_point_substitutes.remove(&id);
         m.basic_enhancements.remove(&id);
     }
+    m.remap_roster_only(&retained);
     Ok(retained)
 }

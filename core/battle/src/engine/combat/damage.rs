@@ -214,7 +214,7 @@ impl<F: DamageFormula> State<'_, F> {
             .iter()
             .copied()
             .filter(|&i| {
-                self.roster_index(i) < self.input.allies.len()
+                self.is_participating_character(i)
                     && self.units[i].alive()
                     && self.units[i].on_row(BattleRow::Front)
             })
@@ -635,7 +635,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         // 传统召唤物直接使用主人。独立战斗事件没有角色归属，忆灵按主人检查。
-        let actual = if self.roster_index(actor) < self.input.allies.len() {
+        let actual = if self.is_participating_character(actor) {
             attacker
         } else {
             let Some(sprite) = self

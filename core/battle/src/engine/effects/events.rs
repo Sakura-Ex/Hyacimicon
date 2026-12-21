@@ -210,7 +210,7 @@ impl<F: DamageFormula> State<'_, F> {
             .peekable();
         let target = if targets { front.peek().copied() } else { None };
         let character = if characters {
-            front.find(|&i| self.roster_index(i) < self.input.allies.len())
+            front.find(|&i| self.is_participating_character(i))
         } else {
             None
         };
@@ -620,7 +620,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if loss > 0.
             && self.units[target].alive()
-            && self.roster_index(target) < self.input.allies.len()
+            && self.is_participating_character(target)
             && self.units[target].on_row(BattleRow::Front)
             && self.by_event[BattleEvent::FrontCharacterHpLost as usize].active(self.hooks.len())
         {

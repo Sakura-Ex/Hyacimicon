@@ -42,7 +42,7 @@ impl Scenario {
         parts: &[(Property, f64)],
     ) -> Result<(), String> {
         if self.mechanics.currency_wars.len() != self.allies.len()
-            || !self.allies.iter().any(|u| u.id == owner)
+            || !self.participants().any(|(_, u)| u.id == owner)
         {
             return Err(format!("missing currency_wars ally {owner:?}"));
         }

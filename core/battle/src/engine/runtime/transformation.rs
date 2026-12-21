@@ -191,13 +191,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         });
         unit.unmodified_speed = owner.unmodified_speed;
         unit.refresh_hp_limits()?;
-        let away: Vec<_> = self
-            .field
-            .side(true)
-            .iter()
-            .copied()
-            .filter(|&i| self.units[i].alive())
-            .collect();
+        let away: Vec<_> = self.living_allies().collect();
         for &i in &away {
             self.units[i].absent = true;
         }

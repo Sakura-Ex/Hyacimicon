@@ -19,6 +19,41 @@ fn scene() -> Scenario {
 }
 
 #[test]
+fn marked_teammate_is_excluded_from_moment_and_team_affixes() {
+    let mut s = quantum_scene(vec![(unit("aha", 1.), Front), (unit("red", 100.), Back)], 1);
+    let mut m = moment();
+    m.performers.push(AhaPerformer {
+        owner: "red".into(),
+        number: 99,
+        action: "inactive".into(),
+        promoted_action: None,
+    });
+    s.install_lineup(
+        &[
+            CharacterBuild::new("aha", 151112),
+            CharacterBuild::new("red", 140202),
+        ],
+        TeamBuild {
+            moment: Some(m),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(s
+        .mechanics
+        .aha_moment
+        .as_ref()
+        .unwrap()
+        .performers
+        .iter()
+        .all(|p| p.owner != "red"));
+    s.add_permanent_wound().unwrap();
+    assert!(s.mechanics.dynamic_values.contains_key("aha"));
+    assert!(!s.mechanics.dynamic_values.contains_key("red"));
+    simulate(&s, 42).unwrap();
+}
+
+#[test]
 fn base_aha_resolves_without_currency_wars_and_ignores_borrowed_bonuses() {
     let mut s = scene();
     s.mechanics.currency_wars.clear();

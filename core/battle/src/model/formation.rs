@@ -147,10 +147,43 @@ impl TargetSelection {
     }
 }
 
+impl Scenario {
+    /// 完整阵容，含标红成员。下标与面板、站位和战果一致。
+    pub fn roster(&self) -> impl Iterator<Item = (usize, &Unit)> {
+        self.allies.iter().enumerate()
+    }
+
+    /// 初始阵容的参战资格，与战斗中的阵亡、复活和暂离无关。
+    pub fn is_participant(&self, index: usize) -> bool {
+        index < self.allies.len() && self.mechanics.participates(index)
+    }
+
+    /// 按原下标遍历参战队员，保留后援和界外单位。
+    pub fn participants(&self) -> impl Iterator<Item = (usize, &Unit)> {
+        self.roster().filter(move |&(i, _)| self.is_participant(i))
+    }
+}
+
 impl Mechanics {
+    /// 调用方提供有效的阵容下标。
+    fn participates(&self, index: usize) -> bool {
+        !self.roster_only.contains(&index)
+    }
+
+    /// 入场转化压缩阵容时，按保留成员的原下标同步已有标红记录。
+    pub(crate) fn remap_roster_only(&mut self, retained: &[usize]) {
+        if !self.roster_only.is_empty() {
+            self.roster_only = retained
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &original)| (!self.participates(original)).then_some(i))
+                .collect();
+        }
+    }
+
     /// 后援和界外不占前后台格。仅未显式站位时按面板确定排。
     pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
-        if self.roster_only.contains(&index) {
+        if !self.participates(index) {
             return None;
         }
         match self.ally_positions.get(index) {

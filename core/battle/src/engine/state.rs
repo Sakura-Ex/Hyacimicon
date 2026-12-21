@@ -1008,7 +1008,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .min(s.waves[0].len());
         let mut units = Vec::with_capacity(s.allies.len() + initial_count);
         let mut next_slot = [0; 2];
-        for (i, ally) in s.allies.iter().enumerate() {
+        for (i, ally) in s.roster() {
             let pos = s
                 .mechanics
                 .ally_positions
@@ -1022,7 +1022,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     BattlePosition::Line { row, slot }
                 });
             let mut unit = CombatUnit::new(ally, true, pos, &s.mechanics);
-            unit.absent = s.mechanics.roster_only.contains(&i);
+            unit.absent = !s.is_participant(i);
             units.push(unit);
         }
         let element_profiles = Self::prepare_memosprites(s, &units)?;
@@ -1377,11 +1377,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.units[actor].form_owner.unwrap_or(actor)
     }
 
-    /// 当前仍有参战队员。
-    pub(super) fn allies_present(&self) -> bool {
-        self.units[..self.input.allies.len()]
+    /// 临时实体代表原主参战，忆灵和独立事件没有阵容角色身份。
+    pub(super) fn is_participating_character(&self, actor: usize) -> bool {
+        self.input.is_participant(self.roster_index(actor))
+    }
+
+    /// 原阵容中仍在场且存活的参战队员。
+    pub(super) fn living_participants(&self) -> impl Iterator<Item = usize> + '_ {
+        self.input
+            .participants()
+            .map(|(i, _)| i)
+            .filter(|&i| self.units[i].alive())
+    }
+
+    /// 当前存活的友方，包含入场的忆灵和临时实体。
+    pub(super) fn living_allies(&self) -> impl Iterator<Item = usize> + '_ {
+        self.field
+            .side(true)
             .iter()
-            .any(CombatUnit::alive)
+            .copied()
+            .filter(|&i| self.units[i].alive())
+    }
+
+    /// 临时实体可维持战斗，忆灵不能单独维持战斗。
+    pub(super) fn allies_present(&self) -> bool {
+        self.living_participants().next().is_some()
             || self
                 .form
                 .as_ref()
