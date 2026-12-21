@@ -235,6 +235,23 @@ test("trait choice keeps its effect until confirmed and supports confirming the 
   assert.equal(confirmed.preparation.mechanisms[1].choices[0].selectedOptionId, "trait1");
 });
 
+test("battle away only offers moves between field slots and preserves bench and traits", async () => {
+  const port = demoSessionPort();
+  const away = value(await port.preview(input, "battleAway"));
+  const { board, mechanisms } = away.preparation;
+  const bench = board.pieces.filter(piece => piece.slot.zone === "bench");
+  assert.ok(bench.length);
+  assert.deepEqual(kinds(away), ["move", "reenterBattle"]);
+  for (const { action } of away.legalActions) {
+    if (action.kind !== "move") continue;
+    assert.notEqual(action.destination.zone, "bench");
+    assert.ok(!bench.some(piece => piece.pieceId === action.pieceId));
+  }
+  const moved = await execute(port, away, "move");
+  assert.deepEqual(moved.preparation.board.pieces.filter(piece => piece.slot.zone === "bench"), bench);
+  assert.deepEqual(moved.preparation.mechanisms, mechanisms);
+});
+
 test("tea settling grants no experience and battle retry or leave does not settle", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const port = demoSessionPort();

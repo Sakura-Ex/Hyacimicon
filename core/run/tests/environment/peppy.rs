@@ -203,11 +203,15 @@ fn a_real_bag_item_tracks_the_wearing_copy_through_moves_sale_and_retry() {
     assert!(!run.equip_from_bag(1, original));
     run.buy_shop_refresh_at(0, |_| 0).unwrap();
     run.set_shop_locked(true);
+    game.reposition(Position::Bench(1), Position::Field(0))
+        .unwrap();
     let stale = game.start_battle(|| 7).unwrap();
     game.restart_battle().unwrap();
     game.leave_battle().unwrap();
-    game.reposition(Position::Bench(1), Position::Field(0))
-        .unwrap();
+    assert_eq!(
+        game.reposition(Position::Bench(1), Position::Field(0)),
+        Err(run_core::PositionError::MovementLocked)
+    );
     assert_eq!(game.run().field()[0], Some(copy));
     assert_eq!(
         game.run().equipment()[0].location,

@@ -157,6 +157,7 @@ function legal(s: MatchSnapshot) {
     const active = fielded(p).length;
     for (const piece of p.board.pieces) for (const zone of zones) for (let index = 0; index < p.board[zone]; index++) {
       const destination = { zone, index };
+      if (phase.kind === "battleAway" && (piece.slot.zone === "bench" || zone === "bench")) continue;
       if (sameSlot(piece.slot, destination)) continue;
       if (piece.slot.zone === "bench" && zone !== "bench" && active >= p.board.active &&
           !p.board.pieces.some(other => sameSlot(other.slot, destination))) continue;

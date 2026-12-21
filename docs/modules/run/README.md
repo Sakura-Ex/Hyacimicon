@@ -86,7 +86,7 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 ### 重开与暂离
 
-使用 `session::MatchSession::new(run, route)` 接管备战中的局面。普通备战通过 `preparation()` 操作，投资和补给待选时可用 `open_crystal` 开矿。战斗中只读局面。奖励战和其他战斗均可通过 `start_battle` 开始，取得本局尝试编号、战斗种子和敌人难度修正 `BattleStart.enemy_difficulty_delta`。组装战斗时将修正值加到敌人基础难度上。按 `Scenario.allies` 的顺序把实际场格下标传给 `start.apply_to(&mut scenario.mechanics, &fields)`，写入个人伤害倍率、开场效果和队员站位。场格 0 至 3 对应前台，4 起对应后台，各行格号从 0 开始。已提供的货币战争面板同步更新前后台。每次尝试都要组装，重用场景会覆盖上次的这些数值。直接重开 `restart_battle` 沿用种子并换编号。暂离 `leave_battle` 后可用 `reposition` 换位，重进 `reenter_battle` 在确认前台和溢出格合法后向调用方取得新种子。
+使用 `session::MatchSession::new(run, route)` 接管备战中的局面。普通备战通过 `preparation()` 操作，投资和补给待选时可用 `open_crystal` 开矿。战斗中只读局面。奖励战和其他战斗均可通过 `start_battle` 开始，取得本局尝试编号、战斗种子和敌人难度修正 `BattleStart.enemy_difficulty_delta`。组装战斗时将修正值加到敌人基础难度上。按 `Scenario.allies` 的顺序把实际场格下标传给 `start.apply_to(&mut scenario.mechanics, &fields)`，写入个人伤害倍率、开场效果和队员站位。场格 0 至 3 对应前台，4 起对应后台，各行格号从 0 开始。已提供的货币战争面板同步更新前后台。每次尝试都要组装，重用场景会覆盖上次的这些数值。直接重开 `restart_battle` 沿用种子并换编号。暂离 `leave_battle` 后，`reposition` 仅允许两个场格之间的移动或交换。备战席、溢出格、装备和羁绊选择保持锁定，重进 `reenter_battle` 在确认前台和溢出格合法后向调用方取得新种子。
 
 `finish_battle` 只接收当前尝试的战果、实际进度和最终掉落。迟到或重复的回执保留输入和局面。按 2026-12-12 玩家说明，矿内内容由掉落来源决定。待开列表展示编号和品质，开启才发放内容。[战斗规则](../../game-data/match.md#战斗与结算)
 
@@ -224,7 +224,7 @@ let result = simulate(&scene, start.seed)?;
 
 用户已确认以下棋盘规则。腾荒进入首个后台空位，后台满时拒绝上阵。召唤腾荒不额外占人口和卡池，不能独立出售、投影或与普通腾荒同时上阵。换成低星饮月时，多出的装备退回物品栏。
 
-[战斗交接](../../../core/run/src/route/session.rs)按已占用场格顺序接收全员面板。运营层传入羁绊人数与生效门槛、百相共吟个人赋能和双龙吟绑定。个人赋能按玩家选择或三星规则生效，独立于全队人数门槛。开战前缺少选择时保留备战状态。暂离换上饮月可调用 `MatchSession::choose_imbibitor_trait`，选好后重新进入战斗。幻乐之主升费保留阿哈原卡牌，开战、重试和白厄薪火按当前四、五、七费形态分别读取 151112、151122、151132。关卡基础伤害按 4.7 GridFightLevelBaseValue 和当前路线节点签发。已有装备效果的面板用 `install_lineup_with`，未计装备的面板用 `install_lineup_with_equipment` 并提供装备规则。
+[战斗交接](../../../core/run/src/route/session.rs)按已占用场格顺序接收全员面板。运营层传入羁绊人数与生效门槛、百相共吟个人赋能和双龙吟绑定。个人赋能按玩家选择或三星规则生效，独立于全队人数门槛。开战前缺少选择时保留备战状态。饮月的个人羁绊在备战时通过 `RunState::choose_imbibitor_trait` 选择，暂离和重进沿用开战时的选择。幻乐之主升费保留阿哈原卡牌，开战、重试和白厄薪火按当前四、五、七费形态分别读取 151112、151122、151132。关卡基础伤害按 4.7 GridFightLevelBaseValue 和当前路线节点签发。已有装备效果的面板用 `install_lineup_with`，未计装备的面板用 `install_lineup_with_equipment` 并提供装备规则。
 
 雪衣在场时，判官天平需要前后台合计的击破与仙舟舰队人数。建目录时通过 `define_s2_trait` 登记击破 200502 和仙舟舰队 100102，交接直接读取这两项的编号。人数包含未达到激活门槛的上场成员，备战席不参与。未识别的条目保留目录顺序和人数，编号为空。
 

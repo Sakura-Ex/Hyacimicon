@@ -516,7 +516,7 @@ fn clara_uses_the_same_role_id_in_either_row() {
 }
 
 #[test]
-fn svarog_upgrades_survive_bench_reentry_and_retries_without_duplicate_rewards() {
+fn svarog_upgrades_survive_field_moves_and_retries_without_duplicate_rewards() {
     let mut game = ready_with_roles(110702, 150402);
     let before = game.run().svarog_progress().clone();
     assert!(before.active);
@@ -544,9 +544,8 @@ fn svarog_upgrades_survive_bench_reentry_and_retries_without_duplicate_rewards()
     assert!((panel.front.bonus - 0.1).abs() < 1e-9);
     game.restart_battle().unwrap();
     game.leave_battle().unwrap();
-    game.reposition(Field(0), Bench(1)).unwrap();
-    assert!(!game.run().svarog_progress().active);
-    game.reposition(Bench(1), Field(0)).unwrap();
+    game.reposition(Field(0), Field(1)).unwrap();
+    assert!(game.run().svarog_progress().active);
     game.reenter_battle(|| 91).unwrap();
     assert_eq!(game.run().svarog_progress(), &selected);
 }
@@ -1102,30 +1101,67 @@ fn blade_sp_uses_two_factions_and_equipment_in_either_row() {
 }
 
 #[test]
-fn paused_first_deployment_can_finish_imbibitor_choice_before_reentry() {
+fn paused_battle_locks_the_roster_in_both_directions() {
+    use run_core::{Position::Overflow, PositionError::MovementLocked};
     let mut game = ready_with_roles(121302, 150402);
     game.reposition(Field(0), Bench(1)).unwrap();
     assert!(game.run().twin_dragons().is_none());
     game.start_battle(|| 42).unwrap();
     game.leave_battle().unwrap();
-    game.reposition(Bench(1), Field(0)).unwrap();
-    let pair = game.run().twin_dragons().unwrap();
+    let field = game.run().field().to_vec();
+    let bench = game.run().bench().to_vec();
+    for (a, b) in [
+        (Bench(1), Field(0)),
+        (Field(2), Bench(0)),
+        (Field(2), Bench(2)),
+        (Bench(0), Bench(1)),
+        (Field(2), Overflow(0)),
+        (Overflow(0), Field(2)),
+    ] {
+        assert_eq!(game.reposition(a, b), Err(MovementLocked));
+        assert_eq!(game.run().field(), field);
+        assert_eq!(game.run().bench(), bench);
+        assert!(game.run().twin_dragons().is_none());
+    }
+    game.reposition(Field(2), Field(0)).unwrap();
+    assert_eq!(game.run().field()[0], field[2]);
+    game.reposition(Field(0), Field(4)).unwrap();
     assert_eq!(
-        game.reenter_battle(|| panic!("missing choice consumed seed")),
-        Err(run_core::route::StartBattleError::MissingImbibitorChoice)
+        game.reenter_battle(|| panic!("empty front consumed a seed")),
+        Err(run_core::route::StartBattleError::EmptyFront)
     );
-    let choice = game.run().imbibitor_options()[1];
-    assert!(game.choose_imbibitor_trait(choice));
-    assert_eq!(game.run().trait_status(choice).members, 1);
+    game.reposition(Field(4), Field(0)).unwrap();
+    game.reenter_battle(|| 43).unwrap();
+}
+
+#[test]
+fn paused_field_swap_preserves_imbibitor_choice_equipment_and_companion() {
+    let mut game = ready_with_roles(121302, 150402);
+    let run = game.preparation().unwrap();
+    let pair = run.twin_dragons().unwrap();
+    let choice = run.imbibitor_options()[1];
+    assert!(run.choose_imbibitor_trait(choice));
+    let item = run.add_equipment(42);
+    assert!(run.equip_from_bag(item, pair.0));
+    let gear = run.battle_equipment(pair.0);
+    let allies = run.field().to_vec();
+    game.start_battle(|| 42).unwrap();
+    game.leave_battle().unwrap();
+    assert!(game.preparation().is_err());
+    game.reposition(Field(0), Field(2)).unwrap();
+    assert_eq!(game.run().field()[0], allies[2]);
+    assert_eq!(game.run().field()[2], allies[0]);
     let start = game.reenter_battle(|| 43).unwrap();
-    assert!(!game.choose_imbibitor_trait(choice));
+    assert_eq!(game.run().imbibitor_traits(), &[choice]);
     assert_eq!(game.run().twin_dragons(), Some(pair));
+    assert_eq!(game.run().battle_equipment(pair.0), gear);
     let mut s = dragon_scene();
     start
         .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
         .unwrap();
     assert_eq!(s.mechanics.trait_status[choice.index()].members, 1);
 }
+
 #[test]
 fn promoted_aha_keeps_catalog_identity_and_uses_current_battle_form_on_retry() {
     for (cost, role, power, flame) in [

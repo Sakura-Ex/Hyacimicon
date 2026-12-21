@@ -378,24 +378,16 @@ impl MatchSession {
         self.route.pause_attempt()
     }
 
+    /// 暂离仅允许场内换位，沿用开战时的阵容与羁绊选择。
     pub fn reposition(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
-        if !matches!(
-            self.route.stage(),
-            RouteStage::NodeEntered | RouteStage::BattlePaused
-        ) {
-            return Err(PositionError::MovementLocked);
+        match (self.route.stage(), a, b) {
+            (RouteStage::NodeEntered, _, _)
+            | (RouteStage::BattlePaused, Position::Field(_), Position::Field(_)) => {
+                self.run.swap_positions(a, b)
+            }
+            _ => Err(PositionError::MovementLocked),
         }
-        self.run.swap_positions(a, b)
     }
-
-    /// 暂离换上饮月后，可在重进战斗前选择羁绊。
-    pub fn choose_imbibitor_trait(&mut self, id: crate::TraitId) -> bool {
-        matches!(
-            self.route.stage(),
-            RouteStage::NodeEntered | RouteStage::BattlePaused
-        ) && self.run.choose_imbibitor_trait(id)
-    }
-
     pub fn reenter_battle(
         &mut self,
         seed: impl FnOnce() -> u64,
@@ -475,12 +467,10 @@ mod tests {
         game.leave_battle().unwrap();
         stale(&mut game, restart.id, &mut drops);
         assert!(game.preparation().is_err());
-        game.reposition(Field(0), Bench(0)).unwrap();
         assert_eq!(
-            game.reenter_battle(|| unreachable!()),
-            Err(StartBattleError::EmptyFront)
+            game.reposition(Field(0), Bench(0)),
+            Err(PositionError::MovementLocked)
         );
-        game.reposition(Bench(0), Field(0)).unwrap();
         let current = game.reenter_battle(|| 88).unwrap();
         assert_eq!(current.seed, 88);
         stale(&mut game, restart.id, &mut drops);
