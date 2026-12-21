@@ -61,13 +61,13 @@ impl Scenario {
                 ))
             })
             .collect();
-        self.add_jade_back_with_scores(&input.owner, input.stars, &scores)
+        self.install_jade(&input.owner, input.stars, None, &scores)
     }
 
     /// 4.7 翡翠。先组好队伍、站位、量子面板和能量（通常为 70/140）。
     /// 普攻、终结技和追击由本入口提供，翡翠的动作列表应为空。
     pub fn add_jade_back(&mut self, owner: &str, stars: u8) -> Result<(), String> {
-        self.install_jade(owner, stars, None, &BTreeMap::new())
+        self.add_jade_back_with_scores(owner, stars, &BTreeMap::new())
     }
 
     /// 按前台角色 ID 提供评分输入。开战和重签均在当前可选、有评分的角色中择优。
@@ -78,7 +78,7 @@ impl Scenario {
         stars: u8,
         scores: &BTreeMap<String, JadeTargetScore>,
     ) -> Result<(), String> {
-        self.install_jade(owner, stars, None, scores)
+        self.assemble_individual(|scene| scene.install_jade(owner, stars, None, scores))
     }
 
     /// 复现已观察到的收债人选择，仍在开战时施加战技。
@@ -88,7 +88,9 @@ impl Scenario {
         stars: u8,
         collector: &str,
     ) -> Result<(), String> {
-        self.install_jade(owner, stars, Some(collector), &BTreeMap::new())
+        self.assemble_individual(|scene| {
+            scene.install_jade(owner, stars, Some(collector), &BTreeMap::new())
+        })
     }
 
     fn install_jade(

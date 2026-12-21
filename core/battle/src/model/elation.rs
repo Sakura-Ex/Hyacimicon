@@ -46,7 +46,7 @@ impl Scenario {
         moment: AhaMoment,
         build: AhaBuild,
     ) -> Result<(), String> {
-        self.assemble(|scene| scene.install_aha_build(owner, moment, build, None, None))
+        self.assemble_individual(|scene| scene.install_aha_build(owner, moment, build, None, None))
     }
 
     pub(crate) fn install_finale(
@@ -134,7 +134,7 @@ impl Scenario {
         }
         moment.emanator_status = Some(AHA_EMANATOR.into());
         if let Some((id, stars)) = variant {
-            self.add_aha(owner, id, stars, moment)?;
+            self.install_aha_front(owner, id, stars, moment)?;
         } else {
             let action = crate::characters::elation::aha::base_finale(build.elation_level)?;
             let config = AhaStar {

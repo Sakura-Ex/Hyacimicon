@@ -236,13 +236,15 @@ impl Scenario {
         Ok(())
     }
     pub fn add_aglaea(&mut self, owner: &str, stars: u8, build: AglaeaBuild) -> Result<(), String> {
-        if !(1..=3).contains(&stars) {
-            return Err("Aglaea requires 1 to 3 stars".into());
-        }
-        self.install_aglaea(owner, Some(stars), build, None)
+        self.assemble_individual(|scene| {
+            if !(1..=3).contains(&stars) {
+                return Err("Aglaea requires 1 to 3 stars".into());
+            }
+            scene.install_aglaea(owner, Some(stars), build, None)
+        })
     }
 
     pub fn add_base_aglaea(&mut self, owner: &str, build: AglaeaBuild) -> Result<(), String> {
-        self.install_aglaea(owner, None, build, None)
+        self.assemble_individual(|scene| scene.install_aglaea(owner, None, build, None))
     }
 }

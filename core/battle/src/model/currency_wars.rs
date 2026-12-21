@@ -102,6 +102,10 @@ impl CurrencyWarsPanel {
 impl super::Scenario {
     /// 安装 4.7 前台刃的两项天赋。面板和常规动作由调用方提供。
     pub fn add_blade_front_talents(&mut self, owner: &str, stars: u8) -> Result<(), String> {
+        self.assemble_individual(|scene| scene.install_blade_front_talents(owner, stars))
+    }
+
+    fn install_blade_front_talents(&mut self, owner: &str, stars: u8) -> Result<(), String> {
         let kit = crate::characters::blade::front(owner, stars)?;
         let index = self
             .allies

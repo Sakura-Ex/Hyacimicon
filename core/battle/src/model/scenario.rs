@@ -377,6 +377,9 @@ pub struct Mechanics {
     /// 整队组装成功后锁定，包含未安装角色规则的固定队友。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub(super) lineup_installed: bool,
+    /// 手写场景可连续安装单角色，之后不能再整队组装。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub(super) individual_installed: bool,
     /// 标红成员保留原阵容下标和面板，仅贡献运营已计入的羁绊。
     #[cfg_attr(
         feature = "diagnostics",
@@ -708,6 +711,7 @@ impl Default for Mechanics {
             currency_wars: Vec::new(),
             ally_positions: Vec::new(),
             lineup_installed: false,
+            individual_installed: false,
             roster_only: Default::default(),
             ally_target_actions: Default::default(),
             ally_target_weights: Default::default(),

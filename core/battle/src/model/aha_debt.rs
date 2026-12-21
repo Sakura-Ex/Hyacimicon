@@ -3,7 +3,7 @@ use crate::model::{BattleRow, Scenario};
 impl Scenario {
     /// 安装前台星神★阿哈的「阿哈正传」。三个形态共用，星魂取自持有者面板。
     pub fn add_aha_debt(&mut self, owner: &str) -> Result<(), String> {
-        self.install_aha_debt(owner, None)
+        self.assemble_individual(|scene| scene.install_aha_debt(owner, None))
     }
 
     pub(super) fn install_aha_debt(

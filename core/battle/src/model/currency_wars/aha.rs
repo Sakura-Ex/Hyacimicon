@@ -8,6 +8,16 @@ impl Scenario {
         stars: u8,
         moment: AhaMoment,
     ) -> Result<(), String> {
+        self.assemble_individual(|scene| scene.install_aha_front(owner, variant, stars, moment))
+    }
+
+    pub(in crate::model) fn install_aha_front(
+        &mut self,
+        owner: &str,
+        variant: u32,
+        stars: u8,
+        moment: AhaMoment,
+    ) -> Result<(), String> {
         let kit = crate::currency_wars::characters::elation::aha::front(variant, stars)?;
         if self.mechanics.currency_wars.len() != self.allies.len() {
             return Err("missing currency wars panels".into());
@@ -38,7 +48,7 @@ impl Scenario {
         moment: AhaMoment,
         build: AhaBuild,
     ) -> Result<(), String> {
-        self.assemble(|scene| {
+        self.assemble_individual(|scene| {
             scene.install_aha_build(owner, moment, build, Some((variant, stars)), None)
         })
     }

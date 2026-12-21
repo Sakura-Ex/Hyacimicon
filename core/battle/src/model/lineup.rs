@@ -127,8 +127,22 @@ enum LineupMode {
 }
 
 impl Scenario {
+    pub(super) fn assemble_individual(
+        &mut self,
+        install: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.mechanics.lineup_installed {
+            return Err("lineup already installed".into());
+        }
+        self.assemble(|scene| {
+            install(scene)?;
+            scene.mechanics.individual_installed = true;
+            Ok(())
+        })
+    }
+
     /// 仅在整次组装成功后替换原场景，单角色入口也共用这个事务边界。
-    pub(super) fn assemble(
+    fn assemble(
         &mut self,
         install: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
@@ -176,7 +190,10 @@ impl Scenario {
         mode: LineupMode,
         mut equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
-        if self.mechanics.lineup_installed || !self.mechanics.roster_only.is_empty() {
+        if self.mechanics.lineup_installed
+            || self.mechanics.individual_installed
+            || !self.mechanics.roster_only.is_empty()
+        {
             return Err("lineup already installed".into());
         }
         let mut slots = vec![None; self.allies.len()];

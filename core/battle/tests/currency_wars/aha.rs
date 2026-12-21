@@ -135,6 +135,58 @@ fn complete_aha_lineup_is_order_independent_and_rejects_partial_or_repeat_instal
 }
 
 #[test]
+fn fixed_allies_reject_character_installers_after_lineup_installation() {
+    let mut s = scene();
+    s.install_lineup_with_fixed_allies(&[], TeamBuild::default())
+        .unwrap();
+    let before = format!("{s:?}");
+    assert_eq!(
+        s.add_aha_full("aha", 151122, 1, moment(), AhaBuild::default())
+            .unwrap_err(),
+        "lineup already installed"
+    );
+    assert_eq!(
+        s.add_base_aha("aha", moment(), AhaBuild::default())
+            .unwrap_err(),
+        "lineup already installed"
+    );
+    assert_eq!(
+        s.add_aha("aha", 151122, 1, moment()).unwrap_err(),
+        "lineup already installed"
+    );
+    assert_eq!(
+        s.add_aglaea("aha", 1, AglaeaBuild::default()).unwrap_err(),
+        "lineup already installed"
+    );
+    assert_eq!(
+        s.add_base_aglaea("aha", AglaeaBuild::default())
+            .unwrap_err(),
+        "lineup already installed"
+    );
+    assert_eq!(
+        s.add_jade_back("aha", 1).unwrap_err(),
+        "lineup already installed"
+    );
+    assert_eq!(
+        s.add_blade_front_talents("aha", 1).unwrap_err(),
+        "lineup already installed"
+    );
+    assert_eq!(format!("{s:?}"), before);
+}
+
+#[test]
+fn manual_aha_cannot_be_reclassified_as_a_fixed_ally() {
+    let mut s = scene();
+    s.add_aha_full("aha", 151122, 1, moment(), AhaBuild::default())
+        .unwrap();
+    let before = format!("{s:?}");
+    assert!(s
+        .install_lineup_with_fixed_allies(&[], TeamBuild::default())
+        .is_err());
+    assert_eq!(format!("{s:?}"), before);
+}
+
+#[test]
 fn base_aha_resolves_without_currency_wars_and_ignores_borrowed_bonuses() {
     let mut s = scene();
     s.mechanics.currency_wars.clear();
