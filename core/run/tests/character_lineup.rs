@@ -32,11 +32,17 @@ fn ready_with_roles(front: u32, back: u32) -> MatchSession {
         catalog.set_innate_traits(companion, [options[2]]);
         (catalog.character_id(5, 1), options)
     });
+    if front == 140802 {
+        let unique = catalog
+            .define_s2_trait(300202, run_core::TraitKind::Unique, [1])
+            .unwrap();
+        catalog.set_innate_traits(catalog.character_id(5, 1), [unique]);
+    }
     if front == 121402 {
         use run_core::TraitKind::{Faction, Style};
-        let break_style = catalog.define_trait(Style, [3]);
+        let break_style = catalog.define_s2_trait(200502, Style, [3]).unwrap();
         catalog.define_trait(Style, [2]);
-        let fleet = catalog.define_trait(Faction, [2]);
+        let fleet = catalog.define_s2_trait(100102, Faction, [2]).unwrap();
         catalog.set_innate_traits(catalog.character_id(5, 1), [fleet, break_style]);
         catalog.set_innate_traits(catalog.character_id(5, 0), [break_style]);
         catalog.set_innate_traits(catalog.character_id(1, 0), [fleet]);
@@ -677,6 +683,7 @@ fn phainon_backline_does_not_consume_the_front_and_cannot_feed_during_battle() {
     assert_eq!(s.allies.len(), 3);
     assert_eq!(s.mechanics.memosprites[0].owner, "left");
     assert!(s.mechanics.automatic_allies.contains("back"));
+    assert!(s.mechanics.trait_status.is_empty());
     assert!(simulate(&s, 42).is_ok());
 }
 
@@ -706,6 +713,12 @@ fn phainon_temporary_conversion_is_not_a_sale_or_a_permanent_board_change() {
         assert_eq!(
             s.allies.iter().map(|u| u.id.as_str()).collect::<Vec<_>>(),
             ["left", "back"]
+        );
+        assert!(
+            s.mechanics
+                .trait_status
+                .iter()
+                .any(|t| t.id == Some(300202) && t.members == 1 && t.active_threshold == 1)
         );
         assert_eq!(
             s.mechanics.ally_positions[1],
@@ -907,8 +920,12 @@ fn tribbie_uses_the_same_catalog_entry_for_both_rows() {
     for (field, row) in [(1, BattleRow::Front), (5, BattleRow::Back)] {
         let mut catalog =
             CharacterCatalog::new([2, 0, 0, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
-        let faction = catalog.define_trait(run_core::TraitKind::Faction, [2, 3, 4, 5, 6]);
-        let style = catalog.define_trait(run_core::TraitKind::Style, [2]);
+        let faction = catalog
+            .define_s2_trait(100902, run_core::TraitKind::Faction, [2, 3, 4, 5, 6])
+            .unwrap();
+        let style = catalog
+            .define_s2_trait(200102, run_core::TraitKind::Style, [2])
+            .unwrap();
         catalog.set_innate_traits(catalog.character_id(4, 0), [faction, style]);
         catalog.set_innate_traits(catalog.character_id(5, 0), [faction]);
         catalog
@@ -980,11 +997,15 @@ fn hyacine_binds_two_styles_and_shares_the_field_with_garmentmaker() {
     for (field, row) in [(1, BattleRow::Front), (5, BattleRow::Back)] {
         let mut catalog =
             CharacterCatalog::new([2, 0, 0, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
-        let other = catalog.define_trait(run_core::TraitKind::Style, [2]);
-        let summon = catalog.define_trait(run_core::TraitKind::Style, [2]);
-        let faction = catalog.define_trait(run_core::TraitKind::Faction, [2]);
-        catalog.bind_s2_trait(other, 201002).unwrap();
-        catalog.bind_s2_trait(summon, 200602).unwrap();
+        let other = catalog
+            .define_s2_trait(201002, run_core::TraitKind::Style, [2])
+            .unwrap();
+        let summon = catalog
+            .define_s2_trait(200602, run_core::TraitKind::Style, [2])
+            .unwrap();
+        let faction = catalog
+            .define_s2_trait(100202, run_core::TraitKind::Faction, [2])
+            .unwrap();
         catalog.set_innate_traits(catalog.character_id(4, 0), [faction, other, summon]);
         catalog.set_innate_traits(catalog.character_id(5, 0), [faction]);
         catalog
@@ -1022,11 +1043,14 @@ fn hyacine_binds_two_styles_and_shares_the_field_with_garmentmaker() {
 fn explicit_s2_style_bindings_reject_duplicate_or_mismatched_numbers() {
     let mut c =
         CharacterCatalog::new([1, 0, 0, 0, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
-    let a = c.define_trait(run_core::TraitKind::Style, [2]);
-    let b = c.define_trait(run_core::TraitKind::Style, [2]);
-    assert!(c.bind_s2_trait(a, 100202).is_err());
-    c.bind_s2_trait(a, 200602).unwrap();
-    assert!(c.bind_s2_trait(a, 201002).is_err());
-    assert!(c.bind_s2_trait(b, 200602).is_err());
-    c.bind_s2_trait(b, 201002).unwrap();
+    use run_core::TraitKind::Style;
+    assert!(c.define_s2_trait(100202, Style, [2]).is_err());
+    assert!(c.define_s2_trait(200601, Style, [2]).is_err());
+    let first = c.define_s2_trait(200602, Style, [2]).unwrap();
+    assert!(c.define_s2_trait(200602, Style, [3]).is_err());
+    let second = c.define_s2_trait(201002, Style, [2]).unwrap();
+    assert_eq!(first.index(), 0);
+    assert_eq!(second.index(), 1);
+    assert_eq!(c.trait_definition(first).s2_id, Some(200602));
+    assert_eq!(c.trait_definition(second).s2_id, Some(201002));
 }

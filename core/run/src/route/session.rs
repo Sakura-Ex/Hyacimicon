@@ -154,29 +154,17 @@ impl BattleStart {
         run.merge_svarog(&mut team.svarog)?;
         team.trait_status = (0..run.catalog().trait_count())
             .map(|index| {
-                let status = run.trait_status(crate::TraitId::from_index(index));
+                let local = crate::TraitId::from_index(index);
+                let status = run.trait_status(local);
                 LineupTrait {
-                    id: None,
+                    id: run.catalog().trait_definition(local).s2_id,
                     members: status.members,
                     active_threshold: status.active_threshold,
                 }
             })
             .collect();
-        for (local, id) in run.catalog().s2_trait_ids() {
-            team.trait_status[local.index()].id = Some(id);
-        }
         team.phainon_flame = run.phainon_flame();
         team.level_base_attack = f64::from(self.level_base_attack);
-        // 旧目录可省略独立羁绊。保留其余羁绊的本地下标和转化前人数。
-        if lineup.iter().any(|build| build.id == 140802)
-            && !team.trait_status.iter().any(|s| s.id == Some(300202))
-        {
-            team.trait_status.push(LineupTrait {
-                id: Some(300202),
-                members: 1,
-                active_threshold: 1,
-            });
-        }
         team.imbibitor_lunae = run.imbibitor_paths()?;
         let index_of = |id| {
             fields

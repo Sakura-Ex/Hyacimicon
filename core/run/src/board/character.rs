@@ -37,7 +37,7 @@ pub struct CharacterCatalog {
     pub(crate) garden: Option<std::sync::Arc<crate::traits::GardenDefinition>>,
     definitions: Vec<CharacterDefinition>,
     s2_roles: Option<Box<[u32]>>,
-    s2_traits: Vec<(TraitId, u32)>,
+
     offsets: [usize; 6],
     traits: Vec<TraitDefinition>,
     target_rules: Vec<(TraitId, crate::TargetRule)>,
@@ -69,7 +69,7 @@ impl CharacterCatalog {
             target_rules: Vec::new(),
             definitions,
             s2_roles: None,
-            s2_traits: Vec::new(),
+
             offsets,
         }
     }
@@ -85,7 +85,11 @@ impl CharacterCatalog {
             thresholds.first().is_none_or(|&n| n > 0) && thresholds.windows(2).all(|w| w[0] < w[1])
         );
         let id = TraitId::from_index(self.traits.len());
-        self.traits.push(TraitDefinition { kind, thresholds });
+        self.traits.push(TraitDefinition {
+            s2_id: None,
+            kind,
+            thresholds,
+        });
         id
     }
 

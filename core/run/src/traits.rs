@@ -40,6 +40,8 @@ pub enum TraitKind {
 
 #[derive(Clone, Debug)]
 pub struct TraitDefinition {
+    /// S2 游戏数据编号。本地自定义羁绊可省略。
+    pub s2_id: Option<u32>,
     pub kind: TraitKind,
     pub thresholds: Box<[usize]>,
 }

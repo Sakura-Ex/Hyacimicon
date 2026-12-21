@@ -11,28 +11,28 @@ pub enum S2RoleError {
 }
 
 impl CharacterCatalog {
-    /// 按 GridFightTraitBasicInfo 绑定本地羁绊。一个角色可以有两个同类羁绊。
-    pub fn bind_s2_trait(&mut self, id: TraitId, number: u32) -> Result<(), String> {
-        let def = self.traits.get(id.index()).ok_or("unknown local trait")?;
-        let range = match def.kind {
+    /// 建目录时同时登记 GridFightTraitBasicInfo 编号、类别与人数门槛。
+    pub fn define_s2_trait(
+        &mut self,
+        number: u32,
+        kind: TraitKind,
+        thresholds: impl Into<Box<[usize]>>,
+    ) -> Result<TraitId, String> {
+        let range = match kind {
             TraitKind::Style => 200102..=201102,
             TraitKind::Faction => 100102..=101202,
             TraitKind::Unique => 300102..=300602,
         };
         if number % 100 != 2 || !range.contains(&number) {
-            return Err(format!("invalid S2 trait {number} for {:?}", def.kind));
+            return Err(format!("invalid S2 trait {number} for {:?}", kind));
         }
-        if self
-            .s2_traits
-            .iter()
-            .any(|&(local, bound)| local == id || bound == number)
-        {
-            return Err(format!("duplicate S2 trait binding {id:?} -> {number}"));
+        if self.traits.iter().any(|t| t.s2_id == Some(number)) {
+            return Err(format!("duplicate S2 trait {number}"));
         }
-        self.s2_traits.push((id, number));
-        Ok(())
+        let id = self.define_trait(kind, thresholds);
+        self.traits[id.index()].s2_id = Some(number);
+        Ok(id)
     }
-
     /// 目录提供方在共享前按本地行顺序绑定一次。可取赛季子集，须覆盖当前目录。
     pub fn bind_s2_roles(&mut self, roles: &[u32]) -> Result<(), S2RoleError> {
         use S2RoleError::*;
@@ -77,53 +77,6 @@ impl CharacterCatalog {
             .iter()
             .position(|&id| id == role)
             .map(|i| self.id_at(i))
-    }
-
-    /// 4.7 GridFightRoleBasicInfo 中可按角色和固有羁绊类别确定的编号。
-    /// 简化目录可能复用本地羁绊。编号有歧义时保留本地计数，留空赛季编号。
-    pub(crate) fn s2_trait_ids(&self) -> impl Iterator<Item = (TraitId, u32)> + '_ {
-        let roles = [121402, 140302, 140802, 140902].map(|role| {
-            let traits = self
-                .s2_character(role)
-                .map(|ch| self.get(ch).innate_traits.as_ref())
-                .unwrap_or_default();
-            (role, traits)
-        });
-        self.traits
-            .iter()
-            .enumerate()
-            .filter_map(move |(index, def)| {
-                let id = TraitId::from_index(index);
-                if let Some(&binding) = self.s2_traits.iter().find(|&&(local, _)| local == id) {
-                    return Some(binding);
-                }
-                let mut number = None;
-                for (role, traits) in roles {
-                    if !traits.contains(&id) {
-                        continue;
-                    }
-                    let candidate = match (role, def.kind) {
-                        (121402, TraitKind::Faction) => 100102,
-                        (121402, TraitKind::Style) => 200502,
-                        (140302, TraitKind::Faction) => 100902,
-                        (140302, TraitKind::Style) => 200102,
-                        (140802, TraitKind::Faction) => 101202,
-                        (140802, TraitKind::Unique) => 300202,
-                        (140902, TraitKind::Faction) => 100202,
-                        _ => continue,
-                    };
-                    if number.is_some_and(|old| old != candidate)
-                        || traits.iter().any(|&other| {
-                            other != id && self.trait_definition(other).kind == def.kind
-                        })
-                    {
-                        return None;
-                    }
-                    number = Some(candidate);
-                }
-                let number = number?;
-                (!self.s2_traits.iter().any(|&(_, bound)| bound == number)).then_some((id, number))
-            })
     }
 }
 
