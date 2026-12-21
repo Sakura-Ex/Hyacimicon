@@ -1,15 +1,121 @@
 //! Explicit property-modifier storage. No raw Config defaults are inferred.
-use crate::{expression::Expression, model::BattleEvent};
+use crate::mechanics::attributes::{Attribute, Layer};
+use crate::{
+    expression::Expression,
+    model::{BattleEvent, MemospriteStatusLink, Stats, StatusLinkMode},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 当前状态系统支持贡献的属性。
 pub enum Property {
+    Restrict(crate::model::Permission),
+    Immunity(crate::model::StatusKind),
+    EffectHit,
+    /// 按持有者攻击白值加算的比例。
+    AttackAddedRatio,
+    /// 持有者实时效果命中达到指定百分比时，按其攻击白值增加攻击。
+    AttackBonusIfEffectHit {
+        threshold_percent: u16,
+    },
+    EffectRes,
+    ControlRes,
+    /// 主动削韧时的弱点击破效率加成，0.5 表示提高 50%。
+    BreakEfficiency,
+    /// 每层按来源攻击力结算的技能持续伤害，支持物理、火、雷、风。
+    Dot(crate::elements::Element),
+    /// 技能持续伤害的增伤，与普通增伤加算。
+    DotDamageBonus,
+    /// 持有者受到的持续伤害易伤，含击破持续伤害。
+    DotVulnerability,
+    /// 为持有者的属性削韧段提供额外的超击破转化倍率。
+    SuperBreak,
+    /// 持有者造成的超击破伤害提高，同类加算。
+    SuperBreakBonus,
+    /// 对入场生命上限的加算比例，负值表示降低。
+    MaxHpRatio,
+    /// 持有者当前速度严格超过阈值时生效。
+    MaxHpRatioAboveSpeed {
+        threshold: u16,
+    },
+    /// 治疗生命值不超过上限一半的目标时，加入治疗加成。
+    HealingBonusBelowHalf,
+    /// 生命上限的固定增减量。
+    MaxHpFlat,
+    /// 将己方阵容角色未转化的生命上限总和按比例加给持有者。
+    TeamMaxHpConversion,
+    /// 按入场生命上限计算的可回复上限扣减比例。
+    RecoverableHpReduction,
+    /// 普通加成在施加时读取来源，写入基本区。
+    Bonus(Attribute),
+    /// 每层按持有者基础速度增加，0.12 表示 12%。
+    SpeedAddedRatio,
+    /// 每层按持有者入场仇恨值加算，5.0 表示提高 500%。
+    TauntRatio,
+    /// 正值使持有者的主动单体选敌优先锁定状态来源。
+    ForcedTaunt,
+    /// 转化在读取属性时求值，默认写入额外区。
+    Conversion {
+        target: Attribute,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        layer: Layer,
+    },
+    /// 按施加时的来源属性计算一次，默认写入额外区。
+    Snapshot {
+        target: Attribute,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        layer: Layer,
+    },
     /// 对暴击伤害加成作加法贡献。
     CritDamage,
+    /// 追加攻击命中时额外计入暴击伤害。
+    InsertCritDamage,
+    /// 追加攻击命中时额外计入增伤。
+    InsertDamageBonus,
+    /// 终结技命中时额外计入增伤。
+    UltimateDamageBonus,
+    /// 正值使终结技命中同时视为追加攻击。
+    UltimateAsFollowUp,
+    /// 持有者受击时，与攻击者提供的减防比例加算。
+    DefenseReductionTaken,
+    /// 当前生命不超过上限一半时额外计入易伤。
+    VulnerabilityBelowHalf,
     /// 对伤害提高池作加法贡献。
     DamageBonus,
+    /// 逐个受击者结算对精英和首领的增伤。
+    DamageBonusAgainstElite,
+    /// Add a ratio of the owner's base defense to its assembled defense.
+    DefenseAddedRatio,
+    /// Add to the holder's assembled damage taken ratio.
+    Vulnerability,
+    /// 持有者受到的击破易伤，与通用易伤加算。
+    BreakVulnerability,
+    /// Independently reduce incoming damage by this fraction per stack.
+    DamageReduction,
+    /// 货币战争专属乘区，按当前层数贡献。
+    CurrencyWars(CurrencyWarsProperty),
+    /// 仅在结算指定元素的伤害时加到通用抗性穿透上。
+    ElementResistancePenetration(crate::elements::Element),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+/// 每层增幅用小数表示，0.2 表示增加 20%。
+pub enum CurrencyWarsProperty {
+    FrontStrengthPerTenSpeed,
+    BackStrengthPerTenSpeed,
+    FrontStrengthBonus,
+    BackStrengthBonus,
+    DamageBonus,
+    BasicBonus,
+    DotBonus,
+    BreakBonus,
+    LuckyHitRate,
+    LuckyHitDamage,
+    /// 货币战争中，各来源的每层独立增幅与开场独立增幅相加。
+    IndependentBonus,
 }
 
 #[derive(Clone, Debug)]
@@ -19,7 +125,7 @@ pub enum Property {
 pub struct PropertyChange {
     /// 当前贡献修改的属性。
     pub property: Property,
-    /// 施加或刷新状态时求值的每层贡献表达式。
+    /// 每层贡献。Conversion 随来源属性变化，其余在施加或刷新时求值。
     pub value: Expression,
 }
 
@@ -56,7 +162,7 @@ pub struct Lifetime {
     pub event: BattleEvent,
     /// 寿命跟随持有者或来源单位。
     pub unit: TickUnit,
-    /// 初始寿命事件次数。
+    /// Positive initial expiry count. Omit the lifetime for a persistent modifier.
     pub ticks: u32,
 }
 
@@ -73,6 +179,123 @@ pub struct ModifierDefinition {
     pub lifetime: Option<Lifetime>,
     /// 每层属性贡献表达式。
     pub properties: Vec<PropertyChange>,
+    /// Optional per-stack Fire Burn ratio, with source attack captured on application.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub burn_ratio: Option<Expression>,
+}
+
+impl Property {
+    pub(crate) fn attribute(self) -> Option<Attribute> {
+        match self {
+            Self::Bonus(target)
+            | Self::Conversion { target, .. }
+            | Self::Snapshot { target, .. } => Some(target),
+            Self::SpeedAddedRatio => Some(Attribute::Speed),
+            Self::TauntRatio => Some(Attribute::Taunt),
+            Self::DefenseAddedRatio => Some(Attribute::Defense),
+            Self::EffectHit => Some(Attribute::EffectHit),
+            Self::AttackAddedRatio | Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
+            Self::EffectRes => Some(Attribute::EffectRes),
+            Self::ControlRes => Some(Attribute::ControlRes),
+            Self::BreakEfficiency => Some(Attribute::BreakEfficiency),
+            Self::SuperBreakBonus => Some(Attribute::SuperBreakBonus),
+            Self::Vulnerability => Some(Attribute::Vulnerability),
+            Self::BreakVulnerability => Some(Attribute::BreakVulnerability),
+            Self::DamageBonus => Some(Attribute::DamageBonus),
+            Self::CritDamage => Some(Attribute::CritDamage),
+            _ => None,
+        }
+    }
+
+    pub fn conversion(target: Attribute) -> Self {
+        Self::Conversion {
+            target,
+            layer: Layer::default(),
+        }
+    }
+
+    pub fn snapshot(target: Attribute) -> Self {
+        Self::Snapshot {
+            target,
+            layer: Layer::default(),
+        }
+    }
+}
+
+impl ModifierDefinition {
+    pub(crate) fn dot_spec(
+        &self,
+        id: &str,
+    ) -> Result<Option<(crate::elements::Element, &Expression)>, String> {
+        let mut dot = self
+            .burn_ratio
+            .as_ref()
+            .map(|ratio| (crate::elements::Element::Fire, ratio));
+        for change in &self.properties {
+            if let Property::Dot(element) = change.property {
+                element.validate_dot()?;
+                if dot.replace((element, &change.value)).is_some() {
+                    return Err(format!("multiple periodic damage definitions in {id}"));
+                }
+            }
+        }
+        if dot.is_some() {
+            let kind = if self.burn_ratio.is_some() {
+                "Burn"
+            } else {
+                "DOT"
+            };
+            if !self.lifetime.as_ref().is_some_and(|life| {
+                life.event == BattleEvent::NormalTurnStartEnd
+                    && life.unit == crate::modifiers::TickUnit::Owner
+                    && life.ticks > 0
+            }) {
+                return Err(format!(
+                    "{kind} requires a positive owner normal_turn_start_end lifetime"
+                ));
+            }
+            if self.max_stacks == 0 {
+                return Err(format!("{kind} requires a positive stack cap"));
+            }
+        }
+        Ok(dot)
+    }
+
+    pub(crate) fn tracks_hp(&self) -> bool {
+        self.properties.iter().any(|p| {
+            matches!(
+                p.property,
+                Property::MaxHpRatio
+                    | Property::MaxHpRatioAboveSpeed { .. }
+                    | Property::MaxHpFlat
+                    | Property::TeamMaxHpConversion
+                    | Property::RecoverableHpReduction
+            )
+        })
+    }
+
+    pub(crate) fn uses_base_speed(&self) -> bool {
+        self.properties
+            .iter()
+            .any(|change| change.property == Property::SpeedAddedRatio)
+    }
+
+    pub(crate) fn tracks_speed(&self) -> bool {
+        self.properties.iter().any(|p| {
+            p.property.attribute() == Some(Attribute::Speed)
+                || matches!(p.property, Property::MaxHpRatioAboveSpeed { .. })
+                || matches!(
+                    p.property,
+                    Property::CurrencyWars(
+                        CurrencyWarsProperty::FrontStrengthPerTenSpeed
+                            | CurrencyWarsProperty::BackStrengthPerTenSpeed
+                    )
+                )
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -90,36 +313,193 @@ pub struct ModifierState {
 }
 
 /// 状态定义与施加或刷新时求值的属性快照。
-pub(crate) struct ModifierInstance {
+#[derive(Clone)]
+pub(crate) struct ModifierInstance<'a> {
     /// 所属对象的当前运行状态。
     pub state: ModifierState,
+    /// 独立区分本地状态和不同传递规则的同名状态。
+    pub(crate) link: Option<&'a MemospriteStatusLink>,
+    /// Exact applying instance for recipient event lifetimes.
+    pub(crate) source_index: usize,
     /// 施加时使用的状态规则副本。
-    pub definition: ModifierDefinition,
+    pub definition: &'a ModifierDefinition,
     // Values are evaluated at application/stack time and replaced on refresh.
     /// 施加或刷新时求值的每层属性贡献快照。
     pub values: Vec<(Property, f64)>,
+    /// Frozen outgoing damage inputs for a scheduled Dot.
+    pub dot: Option<Box<ActiveDot>>,
+    /// 击破附带状态的元素和每层基础伤害快照。
+    pub(crate) break_tick: Option<Box<BreakTick>>,
 }
 
-#[derive(Default)]
+impl ModifierInstance<'_> {
+    pub(crate) fn ticks_on(
+        &self,
+        event: BattleEvent,
+        subject: Option<usize>,
+        owner_is_subject: bool,
+    ) -> bool {
+        self.definition.lifetime.as_ref().is_some_and(|lifetime| {
+            lifetime.event == event
+                && !self.shared()
+                && (event.is_global()
+                    || match lifetime.unit {
+                        TickUnit::Owner => owner_is_subject,
+                        TickUnit::Source => subject == Some(self.source_index),
+                    })
+        })
+    }
+
+    pub(crate) fn shared(&self) -> bool {
+        self.link
+            .is_some_and(|rule| rule.mode == StatusLinkMode::Shared)
+    }
+
+    fn has_currency_wars(&self) -> bool {
+        self.values
+            .iter()
+            .any(|(property, _)| matches!(property, Property::CurrencyWars(_)))
+    }
+}
+
+/// 记录本次击破的来源动作，结算过的状态才会扣除寿命。
+#[derive(Clone)]
+pub(crate) struct BreakTick {
+    pub element: crate::elements::Element,
+    pub per_stack: f64,
+    pub action: u32,
+    pub ticked: bool,
+    pub serial: u64,
+}
+
+/// The snapshot and timer state of an applied Dot.
+#[derive(Clone)]
+pub(crate) struct ActiveDot {
+    /// Identity per owner that survives refresh but changes after removal.
+    pub serial: u64,
+    /// A resolved tick can spend its current lifetime at the end of the phase.
+    pub ticked: bool,
+    /// Frozen damage inputs supplied by the first application.
+    pub snapshot: DotSnapshot,
+}
+
+#[derive(Clone)]
+/// Source inputs captured by the runtime instance that first applies a Dot.
+pub(crate) struct DotSnapshot {
+    /// Runtime index, retained even if the applying unit later dies.
+    pub source: usize,
+    /// Base damage before the current stack count and live target multipliers.
+    pub base_per_stack: f64,
+    pub element: crate::elements::Element,
+    /// Effective source damage panel as of application.
+    pub attacker: Stats,
+}
+
+/// 继承跟随入场实例，独立于可移除的属性状态。
+#[derive(Clone)]
+pub(crate) enum InheritedValue {
+    Snapshot(f64),
+    Dynamic { owner: usize, ratio: f64 },
+}
+
+#[derive(Clone, Default)]
 /// 单个单位拥有的全部活动属性状态。
-pub(crate) struct ModifierBook {
+pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。
-    pub instances: Vec<ModifierInstance>,
+    pub instances: Vec<ModifierInstance<'a>>,
+    next_periodic_serial: u64,
+    // 状态移除后保留位，读取时只计入本实例的继承值与活动状态。
+    touched: u32,
+    inherited_mask: u32,
+    inherited: Box<[InheritedValue]>,
+    pub(crate) base_speed: f64,
+    pub(crate) speed_dirty: bool,
+    live_speed: bool,
+    pub(crate) speed_steps: f64,
+    current_speed: f64,
+    /// 只有专属增幅变化时才需要重新计算该角色的倍率。
+    pub(crate) currency_wars_revision: u64,
 }
 
-impl ModifierBook {
+impl<'a> ModifierBook<'a> {
+    pub(crate) fn needs_speed_update(&self) -> bool {
+        self.speed_dirty || self.live_speed
+    }
+
+    /// 返回速度变化是否改变了生命上限加成。
+    pub(crate) fn update_speed_steps(&mut self, speed: f64) -> bool {
+        self.speed_dirty = false;
+        let steps = (speed / 10.0).floor();
+        if self.speed_steps != steps {
+            self.speed_steps = steps;
+            self.currency_wars_revision += 1;
+        }
+        let previous = std::mem::replace(&mut self.current_speed, speed);
+        previous != speed
+            && self.instances.iter().any(|m| {
+                m.values.iter().any(|&(property, _)| match property {
+                    Property::MaxHpRatioAboveSpeed { threshold } => {
+                        (previous > f64::from(threshold)) != (speed > f64::from(threshold))
+                    }
+                    _ => false,
+                })
+            })
+    }
+
+    pub(crate) fn touches(&self, stat: Attribute) -> bool {
+        self.touched & (1 << stat as u8) != 0
+            && (!self.instances.is_empty() || self.inherited_mask != 0)
+    }
+
+    pub(crate) fn set_inheritance(&mut self, mut values: Vec<(Attribute, InheritedValue)>) {
+        values.sort_unstable_by_key(|(stat, _)| *stat as u8);
+        for (stat, value) in &values {
+            self.inherited_mask |= 1 << *stat as u8;
+            if *stat == Attribute::Speed {
+                self.speed_dirty = true;
+                self.live_speed = matches!(value, InheritedValue::Dynamic { .. });
+            }
+        }
+        self.touched |= self.inherited_mask;
+        self.inherited = values.into_iter().map(|(_, value)| value).collect();
+    }
+
+    fn inherited_index(&self, stat: Attribute) -> Option<usize> {
+        let bit = 1 << stat as u8;
+        if self.inherited_mask & bit == 0 {
+            return None;
+        }
+        // 入场按属性编号排序，低位中置位的个数即该属性在紧凑数组中的位置。
+        let index = (self.inherited_mask & (bit - 1)).count_ones();
+        Some(index as usize)
+    }
+
+    pub(crate) fn inherited(&self, stat: Attribute) -> Option<&InheritedValue> {
+        Some(&self.inherited[self.inherited_index(stat)?])
+    }
+
+    pub(crate) fn freeze_inheritance(&mut self, stat: Attribute, value: f64) {
+        if let Some(index) = self.inherited_index(stat) {
+            self.inherited[index] = InheritedValue::Snapshot(value);
+        }
+    }
+
     /// 按 ID、来源和叠层规则施加状态，返回最终层数。
     pub fn apply(
         &mut self,
         id: &str,
-        source: &str,
+        source: (usize, &str),
         stacks: u32,
-        definition: &ModifierDefinition,
+        definition: &'a ModifierDefinition,
         values: Vec<(Property, f64)>,
+        dot: Option<DotSnapshot>,
     ) -> u32 {
+        let (source_index, source) = source;
         let position = self.instances.iter().position(|m| {
             m.state.id == id
-                && (definition.stack_mode == StackMode::ReplaceGlobal || m.state.source == source)
+                && m.link.is_none()
+                && (definition.stack_mode == StackMode::ReplaceGlobal
+                    || m.source_index == source_index)
         });
         let stacks = position
             .filter(|_| definition.stack_mode == StackMode::AddBySource)
@@ -127,75 +507,233 @@ impl ModifierBook {
                 self.instances[i].state.stacks.saturating_add(stacks)
             })
             .min(definition.max_stacks);
+        let dot = dot.map(|snapshot| {
+            let prior = position
+                .and_then(|index| self.instances[index].dot.as_deref())
+                .filter(|dot| dot.snapshot.source == snapshot.source);
+            let serial = match prior {
+                Some(dot) => dot.serial,
+                None => {
+                    self.next_periodic_serial += 1;
+                    self.next_periodic_serial
+                }
+            };
+            Box::new(ActiveDot {
+                serial,
+                ticked: false,
+                snapshot,
+            })
+        });
         let instance = ModifierInstance {
+            link: None,
             state: ModifierState {
                 id: id.into(),
                 source: source.into(),
                 stacks,
                 remaining_ticks: definition.lifetime.as_ref().map(|l| l.ticks),
             },
-            definition: definition.clone(),
+            source_index,
+            definition,
             values,
+            dot,
+            break_tick: None,
         };
+        self.install(position, instance);
+        stacks
+    }
+
+    fn install(&mut self, position: Option<usize>, instance: ModifierInstance<'a>) {
+        for change in &instance.definition.properties {
+            if let Some(stat) = change.property.attribute() {
+                self.touched |= 1 << stat as u8;
+                if stat == Attribute::Speed
+                    && matches!(change.property, Property::Conversion { .. })
+                {
+                    self.live_speed = true;
+                }
+            }
+        }
+        if instance.has_currency_wars() {
+            self.currency_wars_revision += 1;
+        }
         if let Some(i) = position {
             self.instances[i] = instance;
         } else {
             self.instances.push(instance);
         }
-        stacks
     }
 
-    /// 按 ID 和可选来源移除状态，诊断构建返回被移除快照。
-    pub fn remove(&mut self, id: &str, source: Option<&str>) -> Vec<ModifierState> {
-        #[cfg(feature = "diagnostics")]
-        let mut removed = vec![];
-        #[cfg(not(feature = "diagnostics"))]
-        let removed = vec![];
-        self.instances.retain(|m| {
-            let matches = m.state.id == id && source.is_none_or(|s| m.state.source == s);
-            #[cfg(feature = "diagnostics")]
-            if matches {
-                removed.push(m.state.clone());
-            }
-            !matches
+    /// 直接接收源实例的已结算层数和剩余时间，避免重复叠层或重新求值。
+    pub(crate) fn receive(
+        &mut self,
+        rule: &'a MemospriteStatusLink,
+        source: &ModifierInstance<'a>,
+    ) {
+        let position = self.instances.iter().position(|m| {
+            m.link.is_some_and(|link| std::ptr::eq(link, rule))
+                && (source.definition.stack_mode == StackMode::ReplaceGlobal
+                    || m.source_index == source.source_index)
         });
-        removed
+        self.install(
+            position,
+            ModifierInstance {
+                link: Some(rule),
+                state: source.state.clone(),
+                source_index: source.source_index,
+                definition: source.definition,
+                values: source.values.clone(),
+                dot: None,
+                break_tick: None,
+            },
+        );
     }
 
-    /// 按事件和主体扣减寿命，移除到期状态并返回诊断快照。
+    /// 共享状态只在原持有者处扣减寿命。断开链接时清理全部对应实例。
+    pub(crate) fn sync_shared(
+        &mut self,
+        rule: &MemospriteStatusLink,
+        source: Option<&Self>,
+    ) -> bool {
+        let before = self.instances.len();
+        self.instances.retain_mut(|m| {
+            if !m.link.is_some_and(|link| std::ptr::eq(link, rule)) {
+                return true;
+            }
+            if let Some(original) = source.and_then(|book| {
+                book.instances.iter().find(|other| {
+                    other.link.is_none()
+                        && other.state.id == rule.modifier
+                        && other.source_index == m.source_index
+                })
+            }) {
+                m.state.remaining_ticks = original.state.remaining_ticks;
+                return true;
+            }
+            self.speed_dirty |= m.definition.tracks_speed();
+            if m.has_currency_wars() {
+                self.currency_wars_revision += 1;
+            }
+            false
+        });
+        self.instances.len() != before
+    }
+
+    pub(crate) fn attach_break_tick(
+        &mut self,
+        id: &str,
+        source: usize,
+        element: crate::elements::Element,
+        per_stack: f64,
+        action: u32,
+    ) -> Result<(), String> {
+        let instance = self
+            .instances
+            .iter_mut()
+            .find(|m| m.state.id == id && m.source_index == source)
+            .ok_or("missing break status")?;
+        self.next_periodic_serial += 1;
+        instance.break_tick = Some(Box::new(BreakTick {
+            element,
+            per_stack,
+            action,
+            ticked: false,
+            serial: self.next_periodic_serial,
+        }));
+        Ok(())
+    }
+
+    /// Look up the active dot by status ID and source instance.
+    pub fn dot_snapshot(&self, id: &str, source: usize) -> Option<&DotSnapshot> {
+        self.instances
+            .iter()
+            .filter(|instance| instance.state.id == id)
+            .filter_map(|instance| instance.dot.as_deref().map(|dot| &dot.snapshot))
+            .find(|snapshot| snapshot.source == source)
+    }
+
+    /// Resolve an opening-phase entry if the same application is still active.
+    pub fn active_dot(&self, serial: u64) -> Option<(usize, u32, &DotSnapshot)> {
+        self.instances
+            .iter()
+            .enumerate()
+            .find_map(|(index, instance)| {
+                let dot = instance.dot.as_deref().filter(|dot| dot.serial == serial)?;
+                Some((index, instance.state.stacks, &dot.snapshot))
+            })
+    }
+
+    /// 按 ID 和可选来源移除状态，返回移除数量和是否需要刷新生命上限。
+    pub fn remove(&mut self, id: &str, source: Option<usize>) -> (usize, bool) {
+        let before = self.instances.len();
+        let mut tracks_hp = false;
+        self.instances.retain(|m| {
+            if m.state.id != id || m.shared() || source.is_some_and(|index| m.source_index != index)
+            {
+                return true;
+            }
+            self.speed_dirty |= m.definition.tracks_speed();
+            tracks_hp |= m.definition.tracks_hp();
+            if m.has_currency_wars() {
+                self.currency_wars_revision += 1;
+            }
+            false
+        });
+        (before - self.instances.len(), tracks_hp)
+    }
+
+    /// 按事件和主体扣减寿命，移除到期状态并按顺序报告其 ID。
     pub fn tick(
         &mut self,
         event: BattleEvent,
-        subject: Option<&str>,
-        owner: &str,
-    ) -> Vec<ModifierState> {
-        #[cfg(feature = "diagnostics")]
-        let mut removed = vec![];
-        #[cfg(not(feature = "diagnostics"))]
-        let removed = vec![];
+        subject: Option<usize>,
+        owner_is_subject: bool,
+        mut on_expire: impl FnMut(&str),
+    ) {
         self.instances.retain_mut(|m| {
-            if let Some(lifetime) = &m.definition.lifetime {
-                let unit = match lifetime.unit {
-                    TickUnit::Owner => owner,
-                    TickUnit::Source => &m.state.source,
-                };
-                if lifetime.event == event && (event.is_global() || subject == Some(unit)) {
-                    let left = m
-                        .state
-                        .remaining_ticks
+            if m.ticks_on(event, subject, owner_is_subject) {
+                if m.dot
+                    .as_mut()
+                    .is_some_and(|dot| !std::mem::take(&mut dot.ticked))
+                    || m.break_tick
                         .as_mut()
-                        .expect("有限寿命在状态施加时初始化");
-                    *left -= 1;
-                    if *left == 0 {
-                        #[cfg(feature = "diagnostics")]
-                        removed.push(m.state.clone());
-                        return false;
+                        .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
+                {
+                    return true;
+                }
+                let left = m
+                    .state
+                    .remaining_ticks
+                    .as_mut()
+                    .expect("有限寿命在状态施加时初始化");
+                *left -= 1;
+                if *left == 0 {
+                    self.speed_dirty |= m.definition.tracks_speed();
+                    if m.has_currency_wars() {
+                        self.currency_wars_revision += 1;
                     }
+                    on_expire(&m.state.id);
+                    return false;
                 }
             }
             true
         });
-        removed
+    }
+
+    /// 任一有效来源均可限制权限。
+    pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {
+        self.instances.iter().any(|m| {
+            m.values
+                .iter()
+                .any(|&(p, v)| p == Property::Restrict(permission) && v > 0.0)
+        })
+    }
+
+    pub(crate) fn immune(&self, kind: crate::model::StatusKind) -> bool {
+        self.instances.iter().any(|m| {
+            m.values
+                .iter()
+                .any(|&(p, v)| matches!(p,Property::Immunity(k) if k.includes(kind)) && v > 0.0)
+        })
     }
 
     /// 合计指定属性的每层贡献乘层数，非有限合计返回错误。
@@ -205,7 +743,11 @@ impl ModifierBook {
             .iter()
             .flat_map(|m| {
                 m.values.iter().filter_map(move |(p, v)| {
-                    (*p == property).then_some(v * f64::from(m.state.stacks))
+                    let active = *p == property
+                        || matches!((property, *p),
+                            (Property::MaxHpRatio, Property::MaxHpRatioAboveSpeed { threshold })
+                                if self.current_speed > f64::from(threshold));
+                    active.then_some(v * f64::from(m.state.stacks))
                 })
             })
             .sum();
@@ -213,6 +755,42 @@ impl ModifierBook {
             return Err("nonfinite modifier property sum".into());
         }
         Ok(value)
+    }
+
+    pub(crate) fn super_break_grants(&self) -> Result<Vec<f64>, String> {
+        let mut grants = Vec::new();
+        for instance in &self.instances {
+            for &(property, value) in &instance.values {
+                if property == Property::SuperBreak {
+                    let ratio = value * f64::from(instance.state.stacks);
+                    if !ratio.is_finite() || ratio < 0. {
+                        return Err("invalid super break multiplier".into());
+                    }
+                    if ratio > 0. {
+                        grants.push(ratio);
+                    }
+                }
+            }
+        }
+        Ok(grants)
+    }
+
+    pub(crate) fn stack_retention(&self) -> f64 {
+        let mut retained = 1.0;
+        for instance in &self.instances {
+            for (property, value) in &instance.values {
+                if *property != Property::DamageReduction {
+                    continue;
+                }
+                retained *= (1.0 - value).powf(f64::from(instance.state.stacks));
+            }
+        }
+        retained
+    }
+
+    /// 合并面板和活动状态的承伤倍率。
+    pub fn damage_retention(&self, base: f64) -> Result<f64, String> {
+        Ok(crate::math::damage_retention(base)? * self.stack_retention())
     }
 
     /// 导出当前活动状态的来源、层数和余寿命。

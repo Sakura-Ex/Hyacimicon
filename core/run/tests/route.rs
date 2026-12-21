@@ -77,7 +77,9 @@ fn advances_through_all_positions_with_mandatory_choices() {
                 let next = route.complete_supply(&mut run, |_| 0).unwrap();
                 assert_eq!(next, RouteChange::Entered(route.current()));
             }
-            BattleStarted | BattlePaused | Finished => {
+            InvestmentGrant => panic!("无环境路线不等待额外计奖"),
+            QualityInvestmentChoice => panic!("无环境路线不指定投资品质"),
+            BattleStarted | BattlePaused | Finished | Stale => {
                 unreachable!("finished is checked after the final node")
             }
         }

@@ -235,6 +235,23 @@ test("trait choice keeps its effect until confirmed and supports confirming the 
   assert.equal(confirmed.preparation.mechanisms[1].choices[0].selectedOptionId, "trait1");
 });
 
+test("battle away only offers moves between field slots and preserves bench and traits", async () => {
+  const port = demoSessionPort();
+  const away = value(await port.preview(input, "battleAway"));
+  const { board, mechanisms } = away.preparation;
+  const bench = board.pieces.filter(piece => piece.slot.zone === "bench");
+  assert.ok(bench.length);
+  assert.deepEqual(kinds(away), ["move", "reenterBattle"]);
+  for (const { action } of away.legalActions) {
+    if (action.kind !== "move") continue;
+    assert.notEqual(action.destination.zone, "bench");
+    assert.ok(!bench.some(piece => piece.pieceId === action.pieceId));
+  }
+  const moved = await execute(port, away, "move");
+  assert.deepEqual(moved.preparation.board.pieces.filter(piece => piece.slot.zone === "bench"), bench);
+  assert.deepEqual(moved.preparation.mechanisms, mechanisms);
+});
+
 test("tea settling grants no experience and battle retry or leave does not settle", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const port = demoSessionPort();
@@ -388,4 +405,21 @@ test("HTTP sends only the revision-scoped action and streams updates across UTF-
   const updates = [];
   for await (const event of value(await port.subscribeMatch(action))) updates.push(event);
   assert.deepEqual(updates, [update, update]);
+});
+
+test("battle away requires a front unit before reentry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const port = demoSessionPort();
+  let s = value(await port.preview(input, "preparation"));
+  const front = () => s.preparation.board.pieces.filter(piece => piece.slot.zone === "front");
+  while (front().length > 1) s = await execute(port, s, "sell", a => a.pieceId === front()[0].pieceId);
+  s = await execute(port, s, "startBattle");
+  s = await execute(port, s, "leaveBattle");
+  const id = front()[0].pieceId;
+  s = await execute(port, s, "move", a => a.pieceId === id && a.destination.zone === "back" &&
+    !s.preparation.board.pieces.some(p => p.slot.zone === "back" && p.slot.index === a.destination.index));
+  assert.equal(front().length, 0);
+  assert.deepEqual(kinds(s), ["move"]);
+  s = await execute(port, s, "move", a => a.pieceId === id && a.destination.zone === "front");
+  assert.equal((await execute(port, s, "reenterBattle")).phase.kind, "battle");
 });

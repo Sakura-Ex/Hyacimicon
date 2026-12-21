@@ -236,11 +236,18 @@ impl StateExpectation {
 struct UnitExpectation {
     id: String,
     #[serde(default, deserialize_with = "provided")]
+    phase: Option<u32>,
+    #[serde(default, deserialize_with = "provided")]
     hp: Option<NumberExpectation>,
+    max_hp: Option<NumberExpectation>,
+    recoverable_hp_cap: Option<NumberExpectation>,
+    accumulated_hp_loss: Option<NumberExpectation>,
     #[serde(default, deserialize_with = "provided")]
     shield: Option<NumberExpectation>,
     #[serde(default, deserialize_with = "provided")]
     energy: Option<NumberExpectation>,
+    #[serde(default, deserialize_with = "provided")]
+    ultimate_resource: Option<NumberExpectation>,
     #[serde(default, deserialize_with = "provided")]
     toughness: Option<NumberExpectation>,
     #[serde(default, deserialize_with = "provided")]
@@ -251,9 +258,27 @@ struct UnitExpectation {
 
 impl UnitExpectation {
     fn verify(&self, actual: &UnitResult) -> Result<(), String> {
+        check_value(self.phase, actual.phase, "phase")?;
         check_number(&self.hp, actual.hp, "hp")?;
+        check_number(&self.max_hp, actual.max_hp, "max_hp")?;
+        check_number(
+            &self.recoverable_hp_cap,
+            actual.recoverable_hp_cap,
+            "recoverable_hp_cap",
+        )?;
+        check_number(
+            &self.accumulated_hp_loss,
+            actual.accumulated_hp_loss,
+            "accumulated_hp_loss",
+        )?;
         check_number(&self.shield, actual.shield, "shield")?;
         check_number(&self.energy, actual.energy, "energy")?;
+        if self.ultimate_resource.is_some() {
+            let balance = actual
+                .ultimate_resource
+                .ok_or("ultimate_resource is not configured")?;
+            check_number(&self.ultimate_resource, balance, "ultimate_resource")?;
+        }
         check_number(&self.toughness, actual.toughness, "toughness")?;
         check_value(self.alive, actual.alive, "alive")?;
         check_value(self.revivals_left, actual.revivals_left, "revivals_left")

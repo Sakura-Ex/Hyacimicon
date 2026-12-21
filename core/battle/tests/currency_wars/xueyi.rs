@@ -1,0 +1,697 @@
+use crate::common::*;
+use battle_core::{
+    elements::Element,
+    engine::{simulate, BattleSession, BattleStep},
+    model::*,
+};
+
+fn build(id: u32) -> CharacterBuild {
+    let mut b = CharacterBuild::new("x", id);
+    b.initial_energy = Some(0.);
+    b.levels.basic = 6;
+    b.levels.skill = 10;
+    b.levels.ultimate = 10;
+    b.levels.talent = 10;
+    b.traces = Traces {
+        b1: false,
+        b2: false,
+        b3: false,
+    };
+    b.break_damage = Some(BreakDamage {
+        level_multiplier: 100.,
+        stance_unit: 10.,
+        break_effect: 0.,
+    });
+    b
+}
+fn scene(b: CharacterBuild, n: usize, weak: bool, team: TeamBuild) -> Scenario {
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("x", 100.), BattleRow::Front),
+            (unit("friend", 1.), BattleRow::Front),
+        ],
+        n,
+    );
+    if b.id == 1214 {
+        s.mechanics.currency_wars.clear();
+    }
+    for foe in &mut s.waves[0] {
+        foe.stats.toughness_broken = false;
+        s.mechanics.toughness.insert(foe.id.clone(), 500.);
+        s.mechanics.max_toughness.insert(foe.id.clone(), 500.);
+        s.mechanics.natural_weaknesses.insert(
+            foe.id.clone(),
+            if weak { vec![Element::Quantum] } else { vec![] },
+        );
+    }
+    s.ally_skill_points.initial = 1;
+    s.install_lineup_with_fixed_allies(&[b], team).unwrap();
+    s
+}
+fn cast(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
+    let mut session = BattleSession::new(s, 42).unwrap();
+    let mut used = false;
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        let op = d
+            .legal
+            .iter()
+            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == kind)
+            .cloned();
+        if let Some(op) = op {
+            assert!(!used);
+            used = true;
+            session.submit_targeted(id, op, target).unwrap();
+        } else {
+            session.submit(id, None).unwrap();
+        }
+    }
+    assert!(used);
+    session.into_result().unwrap()
+}
+fn karma(r: &BattleResult) -> f64 {
+    state(r, "x").dynamic_values["xueyi.karma"]
+}
+fn lost(r: &BattleResult, id: &str) -> f64 {
+    100000. - state(r, id).hp
+}
+#[test]
+fn basic_and_blast_use_real_targets_sp_energy_and_actual_toughness() {
+    let s = scene(build(1214), 5, true, TeamBuild::default());
+    let basic = cast(&s, ActionKind::Basic, "f2");
+    assert_eq!(basic.ally_skill_points, 2);
+    close(state(&basic, "x").energy, 20.);
+    close(state(&basic, "f2").toughness, 490.);
+    close(karma(&basic), 1.);
+    close(lost(&basic, "f2"), 9.);
+    let blast = cast(&s, ActionKind::Skill, "f2");
+    assert_eq!(blast.ally_skill_points, 0);
+    close(state(&blast, "x").energy, 30.);
+    for (id, loss, hp) in [
+        ("f0", 0., 0.),
+        ("f1", 10., 6.3),
+        ("f2", 20., 12.6),
+        ("f3", 10., 6.3),
+        ("f4", 0., 0.),
+    ] {
+        close(state(&blast, id).toughness, 500. - loss);
+        close(lost(&blast, id), hp);
+    }
+    close(karma(&blast), 4.);
+}
+#[test]
+fn replacement_has_half_off_element_reduction_but_base_does_not() {
+    for (id, remaining) in [(1214, 500.), (121402, 490.)] {
+        let s = scene(build(id), 1, false, TeamBuild::default());
+        let r = cast(&s, ActionKind::Skill, "f0");
+        close(state(&r, "f0").toughness, remaining);
+        close(karma(&r), (500. - remaining) / 10.);
+    }
+}
+#[test]
+fn ultimate_ignores_weakness_and_only_s2_applies_coffin() {
+    for (id, stars, av) in [
+        (1214, 1, 0.),
+        (121402, 1, 25.),
+        (121402, 2, 25.),
+        (121402, 3, 999.),
+    ] {
+        let mut b = build(id);
+        b.initial_energy = Some(120.);
+        b.stars = stars;
+        let s = scene(b, 2, false, TeamBuild::default());
+        let r = cast(&s, ActionKind::Ultimate, "f1");
+        close(state(&r, "f1").toughness, 460.);
+        close(lost(&r, "f0"), 0.);
+        close(state(&r, "x").energy, 5.);
+        close(karma(&r), 4.);
+        close(r.enemy_timeline_suspension.remaining_av, av);
+        let uses = state(&r, "x")
+            .dynamic_values
+            .get("xueyi.shackle_coffin_uses")
+            .copied();
+        assert_eq!(uses, (id == 121402).then_some(1.));
+    }
+}
+fn teammate(s: &mut Scenario, reduce: bool) {
+    s.allies[0].stats.speed = 1.;
+    s.allies[1].stats.speed = 200.;
+    let mut effects = vec![
+        damage(1., Target::AllEnemies),
+        damage(1., Target::AllEnemies),
+    ];
+    if reduce {
+        effects.push(Effect::Toughness {
+            amount: 5.,
+            target: Target::AllEnemies,
+        });
+    }
+    s.allies[1].actions = vec![action("multi", vec![Effect::AttackInstance { effects }])];
+}
+#[test]
+fn teammate_charge_counts_attacks_not_hits_or_enemies() {
+    for (id, reduce, expected) in [
+        (1214, false, 0.),
+        (1214, true, 1.),
+        (121402, false, 1.),
+        (121402, true, 2.),
+    ] {
+        let mut s = scene(build(id), 3, true, TeamBuild::default());
+        teammate(&mut s, reduce);
+        close(karma(&simulate(&s, 42).unwrap()), expected);
+    }
+}
+#[test]
+fn idle_teammate_never_counts_as_an_attack() {
+    let mut s = scene(build(121402), 2, true, TeamBuild::default());
+    s.allies[1].stats.speed = 200.;
+    close(karma(&simulate(&s, 42).unwrap()), 0.);
+}
+
+// 队友每50行动值出手。用时间限制固定主动出手次数，留出追击的插入窗口。
+fn follow(b: CharacterBuild, n: usize, weak: bool, team: TeamBuild, turns: usize) -> Scenario {
+    let mut s = scene(b, n, weak, team);
+    teammate(&mut s, false);
+    s.allies[0].initial_hp = 500.;
+    s.max_av = turns as f64 * 50. + 1.;
+    s.max_actions = 30;
+    s.mechanics.triggers.push(Trigger {
+        owner: "friend".into(),
+        event: BattleEvent::Hit,
+        subject: Some("x".into()),
+        action: None,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Energy {
+            amount: 1.,
+            target: Target::SelfUnit,
+        }],
+    });
+    s
+}
+#[test]
+fn s2_follow_up_bounces_six_times_then_hits_each_enemy_without_recharging() {
+    for (rank, turns) in [(0, 8), (5, 8), (6, 6)] {
+        let mut b = build(121402);
+        b.eidolons = rank;
+        let mut s = follow(b, 3, true, TeamBuild::default(), turns);
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "friend").energy, 9.);
+        close(state(&r, "x").energy, 14.);
+        close(karma(&r), 0.);
+        for id in ["f0", "f1", "f2"] {
+            assert!(lost(&r, id) > 2. * turns as f64);
+        }
+        s.max_av -= 50.;
+        let r = simulate(&s, 42).unwrap();
+        close(karma(&r), (turns - 1) as f64);
+        close(state(&r, "friend").energy, 0.);
+    }
+}
+#[test]
+fn base_follow_up_is_three_bounces_and_rank_two_heals_once() {
+    for rank in 0..=2 {
+        let mut b = build(1214);
+        b.eidolons = rank;
+        let mut s = follow(b, 1, false, TeamBuild::default(), 8);
+        teammate(&mut s, true);
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "friend").energy, 3.);
+        close(state(&r, "x").energy, 6.);
+        close(state(&r, "x").hp, if rank == 2 { 550. } else { 500. });
+        close(
+            state(&r, "f0").toughness,
+            if rank == 2 { 445. } else { 460. },
+        );
+        close(karma(&r), 0.);
+    }
+}
+fn traits(fleet: usize, brk: usize) -> TeamBuild {
+    TeamBuild {
+        trait_status: vec![
+            LineupTrait {
+                id: Some(200502),
+                members: brk,
+                active_threshold: 0,
+            },
+            LineupTrait {
+                id: None,
+                members: 6,
+                active_threshold: 6,
+            },
+            LineupTrait {
+                id: Some(100102),
+                members: fleet,
+                active_threshold: 0,
+            },
+        ],
+        ..Default::default()
+    }
+}
+#[test]
+fn innate_empowerment_compares_members_including_inactive_traits_and_ties_favor_damage() {
+    let outcome = |fleet, brk| {
+        let s = follow(build(121402), 1, true, traits(fleet, brk), 8);
+        // 队友每次两段固定伤害，剔除这八次攻击后比较雪衣自身的倍率。
+        let r = simulate(&s, 42).unwrap();
+        (
+            lost(&r, "f0") - 8. * 2. * 0.9,
+            500. - state(&r, "f0").toughness,
+        )
+    };
+    let equal = outcome(1, 1);
+    assert_eq!(equal, outcome(2, 1));
+    let more = outcome(1, 2);
+    assert!(more.1 > 0.);
+    close(equal.0, more.0 * 1.5);
+    close(more.1, equal.1 * 1.5);
+}
+#[test]
+fn charge_counts_separate_attacks_in_one_action_and_excludes_empty_toughness() {
+    let mut s = scene(build(121402), 1, true, TeamBuild::default());
+    teammate(&mut s, true);
+    s.allies[1].actions[0].effects.push(Effect::AttackInstance {
+        effects: vec![damage(1., Target::AllEnemies)],
+    });
+    close(karma(&simulate(&s, 42).unwrap()), 3.);
+    s.mechanics.toughness.insert("f0".into(), 0.);
+    s.waves[0][0].stats.toughness_broken = true;
+    close(karma(&simulate(&s, 42).unwrap()), 2.);
+}
+#[test]
+fn overflow_returns_only_after_follow_up_and_requires_trace() {
+    for enabled in [false, true] {
+        let mut b = build(121402);
+        b.traces.b3 = enabled;
+        let mut s = follow(b, 1, true, TeamBuild::default(), 5);
+        // 单次攻击给两层，先以一次无削韧攻击垫一层，合计九层。
+        teammate(&mut s, true);
+        s.mechanics.triggers.push(Trigger {
+            owner: "friend".into(),
+            event: BattleEvent::BattleStart,
+            subject: None,
+            action: None,
+            uses: 1,
+            expires_on: None,
+            duration: 0,
+            effects: vec![Effect::AttackInstance {
+                effects: vec![damage(1., Target::AllEnemies)],
+            }],
+        });
+        s.max_av = 201.;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "friend").energy, 7.);
+        close(karma(&r), if enabled { 1. } else { 0. });
+    }
+}
+#[cfg(feature = "diagnostics")]
+#[test]
+fn full_s2_form_round_trips_with_trait_counts_and_follow_up() {
+    let mut b = build(121402);
+    b.stars = 3;
+    b.eidolons = 6;
+    b.traces = Traces::default();
+    let s = follow(b, 3, true, traits(1, 2), 6);
+    let bytes = serde_json::to_vec(&s).unwrap();
+    let restored: Scenario = serde_json::from_slice(&bytes).unwrap();
+    for seed in [1, 42, 127] {
+        let run = |scene| serde_json::to_value(simulate(scene, seed).unwrap()).unwrap();
+        assert_eq!(run(&s), run(&restored));
+    }
+}
+
+#[test]
+fn technique_hits_all_before_first_turn_and_does_not_consume_sp() {
+    let mut b = build(1214);
+    b.technique = true;
+    let s = scene(b, 2, true, TeamBuild::default());
+    let r = simulate(&s, 42).unwrap();
+    close(r.elapsed_av, 0.);
+    close(karma(&r), 4.);
+    assert_eq!(r.ally_skill_points, 1);
+    for id in ["f0", "f1"] {
+        close(lost(&r, id), 7.2);
+        close(state(&r, id).toughness, 480.);
+    }
+}
+#[test]
+fn auto_uses_affordable_skill_then_falls_back_to_basic() {
+    for (points, expected, energy) in [(0, 1, 20.), (1, 0, 30.)] {
+        let mut s = scene(build(121402), 1, true, TeamBuild::default());
+        s.ally_skill_points.initial = points;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, expected);
+        close(state(&r, "x").energy, energy);
+    }
+}
+#[test]
+fn rank_three_increases_basic_and_skill_levels_before_scaling() {
+    let mut b = build(1214);
+    b.eidolons = 3;
+    let s = scene(b, 1, true, TeamBuild::default());
+    close(lost(&cast(&s, ActionKind::Basic, "f0"), "f0"), 9.9);
+    close(lost(&cast(&s, ActionKind::Skill, "f0"), "f0"), 13.86);
+}
+#[test]
+fn first_trace_uses_star_break_bonus_and_caps_the_conversion() {
+    for (stars, ratio) in [(1, 2.), (2, 3.), (3, 3.4)] {
+        let dmg = |enabled| {
+            let mut b = build(121402);
+            b.stars = stars;
+            b.traces.b1 = enabled;
+            let s = scene(b, 1, true, TeamBuild::default());
+            lost(&cast(&s, ActionKind::Basic, "f0"), "f0")
+        };
+        close(dmg(true) / dmg(false), ratio);
+    }
+}
+#[test]
+fn ultimate_reads_current_gauge_before_hit_and_includes_half_threshold() {
+    for (current, bonus) in [(249., 0.), (250., 0.1), (500., 0.1)] {
+        let mut b = build(1214);
+        b.initial_energy = Some(120.);
+        b.traces.b2 = true;
+        let mut s = scene(b, 1, false, TeamBuild::default());
+        s.mechanics.toughness.insert("f0".into(), current);
+        let r = cast(&s, ActionKind::Ultimate, "f0");
+        close(lost(&r, "f0"), 22.5 * (1.6 + bonus));
+        close(state(&r, "f0").toughness, current - 40.);
+    }
+}
+#[test]
+fn fourth_rank_break_buff_applies_before_ultimate_and_expires_after_two_turns() {
+    let mut b = build(1214);
+    b.eidolons = 4;
+    b.traces.b1 = true;
+    b.initial_energy = Some(120.);
+    let mut s = scene(b, 1, true, TeamBuild::default());
+    let r = cast(&s, ActionKind::Ultimate, "f0");
+    close(lost(&r, "f0"), 22.5 * 2.);
+    let active = |r: &BattleResult| state(r, "x").modifiers.iter().any(|m| m.id == "xueyi.e4");
+    assert!(active(&r));
+    // 到达动作上限会跳过最后一次回合结束，按行动值观察两个完整回合。
+    s.max_actions = 10;
+    s.max_av = 201.;
+    assert!(!active(&simulate(&s, 42).unwrap()));
+}
+
+#[test]
+fn auto_prefers_an_unbroken_quantum_weak_enemy_but_manual_target_wins() {
+    let mut s = scene(build(1214), 3, false, TeamBuild::default());
+    s.ally_skill_points.initial = 0;
+    s.mechanics
+        .natural_weaknesses
+        .insert("f2".into(), vec![Element::Quantum]);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f2").toughness, 490.);
+    let manual = cast(&s, ActionKind::Basic, "f0");
+    close(lost(&manual, "f2"), 0.);
+    close(lost(&manual, "f0"), 9.);
+}
+
+#[test]
+fn ultimate_breaks_a_short_gauge_and_counts_only_actual_loss() {
+    let mut b = build(121402);
+    b.initial_energy = Some(120.);
+    let mut s = scene(b, 1, false, TeamBuild::default());
+    s.mechanics.toughness.insert("f0".into(), 5.);
+    let r = cast(&s, ActionKind::Ultimate, "f0");
+    close(state(&r, "f0").toughness, 0.);
+    close(karma(&r), 1.);
+}
+
+#[test]
+fn rear_xueyi_is_inactive_and_conflicting_front_karma_rolls_back() {
+    for back in [true, false] {
+        let mut s = super::quantum_scene(
+            vec![(
+                unit("x", 100.),
+                if back {
+                    BattleRow::Back
+                } else {
+                    BattleRow::Front
+                },
+            )],
+            1,
+        );
+        s.mechanics.ally_positions = vec![BattlePosition::Line {
+            row: if back {
+                BattleRow::Back
+            } else {
+                BattleRow::Front
+            },
+            slot: 0,
+        }];
+        if !back {
+            s.mechanics
+                .dynamic_values
+                .entry("x".into())
+                .or_default()
+                .insert("xueyi.karma".into(), 3.);
+        }
+        let installed = s.install_lineup_with_fixed_allies(&[build(121402)], TeamBuild::default());
+        if back {
+            installed.unwrap();
+            assert!(s.mechanics.roster_only.contains(&0));
+            assert!(s.allies[0].actions.is_empty());
+        } else {
+            assert!(installed.is_err());
+            assert_eq!(s.allies[0].actions[0].id, "wait");
+        }
+        assert!(s.mechanics.triggers.is_empty());
+        assert!(s.mechanics.modifier_definitions.is_empty());
+    }
+}
+
+#[test]
+fn s2_star_tables_apply_to_each_bounce_and_single_finisher() {
+    for (stars, strength, bounce, finish) in
+        [(1, 2., 1.2, 1.), (2, 3.2, 1.5, 1.25), (3, 20., 12., 10.)]
+    {
+        let mut b = build(121402);
+        b.stars = stars;
+        let s = follow(b, 1, true, traits(1, 2), 8);
+        let r = simulate(&s, 42).unwrap();
+        let expected = 10. * (6. * bounce + finish) * strength * 2.25 * 0.9;
+        close(lost(&r, "f0"), 14.4 + expected);
+    }
+}
+
+#[test]
+fn first_bounce_kill_does_not_pay_for_remaining_hits_or_finisher() {
+    let mut s = follow(build(121402), 1, true, TeamBuild::default(), 8);
+    s.waves[0][0].initial_hp = 20.;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f0").hp, 0.);
+    close(state(&r, "x").energy, 2.);
+}
+
+#[test]
+fn base_first_rank_buffs_only_the_follow_up() {
+    let run = |rank| {
+        let mut b = build(1214);
+        b.eidolons = rank;
+        let mut s = follow(b, 1, true, TeamBuild::default(), 8);
+        teammate(&mut s, true);
+        lost(&simulate(&s, 42).unwrap(), "f0") - 14.4
+    };
+    close(run(0), 3. * 9. * 0.9);
+    close(run(1), run(0) * 1.4);
+}
+
+#[test]
+fn s2_ultimate_star_ratios_stack_with_the_correct_loss_bonus() {
+    for (stars, power, ratio, bonus) in
+        [(1, 2., 2.5, 0.6), (2, 3.2, 3.125, 0.9), (3, 20., 25., 1.2)]
+    {
+        let mut b = build(121402);
+        b.stars = stars;
+        b.initial_energy = Some(120.);
+        let s = scene(b, 1, false, TeamBuild::default());
+        let r = cast(&s, ActionKind::Ultimate, "f0");
+        close(
+            lost(&r, "f0"),
+            10. * ratio * (1. + bonus) * power * 2.25 * 0.9,
+        );
+    }
+}
+
+fn repeated_ultimates(stars: u8) -> Scenario {
+    let mut b = build(121402);
+    b.stars = stars;
+    b.initial_energy = Some(120.);
+    b.break_damage = None;
+    let mut s = scene(b, 1, false, TeamBuild::default());
+    s.max_actions = 500;
+    s.max_av = 60.;
+    s.allies[0].stats.speed = 1000.;
+    s.waves[0][0].stats.max_hp = 1e9;
+    s.waves[0][0].initial_hp = 1e9;
+    // 每个自然回合回满能量，让同一次锁定覆盖多次终结技。
+    s.mechanics.triggers.push(Trigger {
+        owner: "x".into(),
+        event: BattleEvent::TurnStart,
+        subject: Some("x".into()),
+        action: None,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Energy {
+            amount: 120.,
+            target: Target::SelfUnit,
+        }],
+    });
+    s
+}
+
+#[test]
+fn shackle_coffin_does_not_refresh_or_spend_a_use_while_active() {
+    for (stars, uses, elapsed) in [(1, 2, 110.), (2, 3, 135.), (3, 1, 1059.)] {
+        let mut s = repeated_ultimates(stars);
+        // 跨轮次时整场次数不重置。
+        s.mechanics.cycles = vec![20., 40.];
+        let r = simulate(&s, 42).unwrap();
+        close(
+            state(&r, "x").dynamic_values["xueyi.shackle_coffin_uses"],
+            f64::from(uses),
+        );
+        close(r.elapsed_av, elapsed);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn legacy_nested_shackle_coffin_replays_without_preinitialized_character_state() {
+    use battle_core::diagnostics::{
+        replay::{replay, ReplayScript},
+        ScenarioFile,
+    };
+    use serde_json::json;
+    let script: ReplayScript = serde_json::from_value(
+        json!({"schema_version":1,"steps":[{"point":"insert","choice":{"kind":"skip"}},{"point":"insert","choice":{"kind":"skip"}}]}),
+    )
+    .unwrap();
+    for (stars, elapsed) in [(1, 85.), (2, 85.), (3, 1059.)] {
+        let mut s = scenario(vec![unit("hero", 1.)], vec![vec![unit("enemy", 1.)]]);
+        s.max_av = 60.;
+        s.mechanics.triggers.push(Trigger {
+            event: BattleEvent::BattleStart,
+            owner: "hero".into(),
+            subject: None,
+            action: None,
+            uses: 1,
+            expires_on: None,
+            duration: 0,
+            effects: vec![Effect::Repeat {
+                count: battle_core::expression::Expression::Constant { value: 2. },
+                effects: vec![],
+            }],
+        });
+        let mut json = serde_json::to_value(s).unwrap();
+        json["mechanics"]["triggers"][0]["effects"][0]["effects"] =
+            json!([{"type":"shackle_coffin","stars":stars}]);
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(&json).unwrap()).unwrap();
+        let replayed = replay(&file, 42, &script).unwrap();
+        let r = replayed.battle_result();
+        close(r.elapsed_av, elapsed);
+        close(
+            state(r, "hero").dynamic_values["xueyi.shackle_coffin_uses"],
+            1.,
+        );
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn legacy_shackle_coffin_action_keeps_its_per_battle_limit() {
+    use battle_core::diagnostics::ScenarioFile;
+    for (stars, uses, elapsed) in [(1, 2., 110.), (2, 3., 135.), (3, 1., 1059.)] {
+        let mut s = scenario(vec![unit("hero", 1000.)], vec![vec![unit("enemy", 1.)]]);
+        s.max_av = 60.;
+        s.allies[0].actions = vec![action("repeat", vec![])];
+        let mut json = serde_json::to_value(s).unwrap();
+        json["allies"][0]["actions"][0]["effects"] =
+            serde_json::json!([{"type":"shackle_coffin","stars":stars}]);
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(&json).unwrap()).unwrap();
+        let r = simulate(&file.battle, 42).unwrap();
+        close(
+            state(&r, "hero").dynamic_values["xueyi.shackle_coffin_uses"],
+            uses,
+        );
+        close(r.elapsed_av, elapsed);
+    }
+}
+
+#[test]
+fn another_suspension_cannot_spend_xueyis_uses() {
+    let mut s = repeated_ultimates(1);
+    s.mechanics.triggers.push(Trigger {
+        event: BattleEvent::BattleStart,
+        owner: "friend".into(),
+        subject: None,
+        action: None,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::SuspendEnemyTimeline { duration_av: 15. }],
+    });
+    let mut first = s.clone();
+    first.max_actions = 1;
+    let r = simulate(&first, 42).unwrap();
+    close(r.enemy_timeline_suspension.remaining_av, 15.);
+    close(
+        state(&r, "x")
+            .dynamic_values
+            .get("xueyi.shackle_coffin_uses")
+            .copied()
+            .unwrap_or_default(),
+        0.,
+    );
+    let r = simulate(&s, 42).unwrap();
+    close(r.elapsed_av, 125.);
+    close(
+        state(&r, "x").dynamic_values["xueyi.shackle_coffin_uses"],
+        2.,
+    );
+    assert!(!state(&r, "friend")
+        .dynamic_values
+        .contains_key("xueyi.shackle_coffin_uses"));
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn new_scene_contains_generic_suspension_and_no_legacy_effect() {
+    let s = repeated_ultimates(2);
+    let encoded = serde_json::to_string(&s).unwrap();
+    assert!(encoded.contains(r#""type":"suspend_enemy_timeline""#));
+    assert!(!encoded.contains(r#""type":"shackle_coffin""#));
+    let decoded: Scenario = serde_json::from_str(&encoded).unwrap();
+    let r = simulate(&decoded, 42).unwrap();
+    close(r.elapsed_av, 135.);
+    close(
+        state(&r, "x").dynamic_values["xueyi.shackle_coffin_uses"],
+        3.,
+    );
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn malformed_legacy_suspension_is_not_silently_accepted() {
+    use battle_core::diagnostics::ScenarioFile;
+    use serde_json::json;
+    let mut s = scenario(vec![unit("hero", 100.)], vec![vec![unit("enemy", 1.)]]);
+    s.allies[0].actions = vec![action("repeat", vec![])];
+    let mut value = serde_json::to_value(s).unwrap();
+    for bad in [
+        json!({"type":"shackle_coffin"}),
+        json!({"type":"shackle_coffin","stars":4}),
+        json!({"type":"shackle_coffin","stars":1,"typo":1}),
+    ] {
+        value["allies"][0]["actions"][0]["effects"] = json!([bad]);
+        let input = serde_json::to_vec(&value).unwrap();
+        assert!(ScenarioFile::from_slice(&input)
+            .and_then(|file| simulate(&file.battle, 42))
+            .is_err());
+    }
+}

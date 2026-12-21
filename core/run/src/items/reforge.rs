@@ -63,16 +63,22 @@ impl ReforgePool {
     }
 
     fn replacement(&self, definition: u32, below: &mut impl FnMut(usize) -> usize) -> Option<u32> {
+        self.replacements::<1>(definition, below).map(|[id]| id)
+    }
+
+    /// 在同类池中跳过原装备，普通炉抽一件，阿哈炉抽四件。
+    pub(super) fn replacements<const N: usize>(
+        &self,
+        definition: u32,
+        below: impl FnMut(usize) -> usize,
+    ) -> Option<[u32; N]> {
         let &(group, current) = self.positions.get(&definition)?;
         let ids = &self.definitions[group as usize];
-        let alternatives = ids.len() - 1;
-        let roll = match alternatives {
-            0 => return None,
-            1 => 0,
-            n => below(n),
-        };
-        debug_assert!(roll < alternatives);
-        Some(ids[roll + usize::from(roll >= current)])
+        if ids.len() <= N {
+            return None;
+        }
+        let rolls = crate::sampling::distinct_indices(ids.len() - 1, below);
+        Some(rolls.map(|i| ids[i + usize::from(i >= current)]))
     }
 }
 

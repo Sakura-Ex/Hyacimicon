@@ -1,3 +1,16 @@
+mod moon_lord;
+pub use moon_lord::{MoonLordProgress, MoonLordRules};
+mod aha;
+mod trailblaze;
+pub use trailblaze::{TrailblazeOffer, TrailblazeProduct, TrailblazeShop};
+mod garden;
+pub(crate) use garden::GardenDefinition;
+pub use garden::{Chimera, ChimeraId, ChimeraKind, Garden, Recruitment};
+mod wish;
+pub use wish::WishProgress;
+mod phainon;
+mod svarog;
+pub use svarog::SvarogProgress;
 mod imbibitor;
 mod targets;
 use std::collections::HashMap;
@@ -22,10 +35,13 @@ impl TraitId {
 pub enum TraitKind {
     Style,
     Faction,
+    Unique,
 }
 
 #[derive(Clone, Debug)]
 pub struct TraitDefinition {
+    /// S2 游戏数据编号。本地自定义羁绊可省略。
+    pub s2_id: Option<u32>,
     pub kind: TraitKind,
     pub thresholds: Box<[usize]>,
 }
@@ -46,6 +62,13 @@ pub struct TraitThresholdChange {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Traits {
+    moon_lord: Option<Box<moon_lord::MoonLord>>,
+    aha: Option<Box<aha::Aha>>,
+    trailblaze: Option<Box<TrailblazeShop>>,
+    garden: Option<Box<Garden>>,
+    wish: Option<Box<wish::Wish>>,
+    svarog: SvarogProgress,
+    phainon: phainon::Phainon,
     imbibitor: Option<imbibitor::Choice>,
     targets: Vec<targets::Selection>,
     changes: Vec<TraitThresholdChange>,
@@ -58,12 +81,19 @@ impl Traits {
         self.counts[id.index()]
     }
 
-    pub(crate) fn new(size: usize) -> Self {
+    pub(crate) fn new(catalog: &CharacterCatalog) -> Self {
         Self {
+            moon_lord: None,
+            aha: None,
+            trailblaze: None,
+            garden: catalog.garden.as_ref().map(Garden::new),
+            wish: None,
+            svarog: SvarogProgress::default(),
+            phainon: phainon::Phainon::default(),
             imbibitor: None,
             targets: Vec::new(),
             changes: Vec::new(),
-            counts: vec![TraitStatus::default(); size].into(),
+            counts: vec![TraitStatus::default(); catalog.trait_count()].into(),
             extra: HashMap::new(),
         }
     }
@@ -142,6 +172,7 @@ impl RunState {
                 id,
                 true,
             );
+            self.sync_trait_effects();
         }
     }
 
@@ -167,7 +198,15 @@ impl RunState {
                 id,
                 false,
             );
+            self.sync_trait_effects();
         }
+    }
+
+    fn sync_trait_effects(&mut self) {
+        self.sync_moon_lord();
+        self.sync_aha();
+        self.sync_garden();
+        self.sync_trailblaze();
     }
 
     fn character_is_fielded(&self, character: CharacterId) -> bool {
@@ -177,7 +216,32 @@ impl RunState {
             .any(|&unit| self.unit(unit).character == character)
     }
 
+    pub(crate) fn field_unit_promoted(&mut self, unit: UnitId) {
+        if let Some((source, back)) = self.twin_dragons()
+            && source == unit
+        {
+            self.unit_mut(back).stars = self.unit(source).stars;
+        }
+        self.update_imbibitor(None, Some(unit));
+        if self.unit(unit).stars == 3 {
+            self.sync_trait_effects();
+        } else {
+            self.sync_moon_lord();
+        }
+    }
+
     pub(crate) fn field_traits_changed(
+        &mut self,
+        outgoing: Option<UnitId>,
+        incoming: Option<UnitId>,
+    ) {
+        self.update_field_traits(outgoing, incoming);
+        self.sync_twin_dragons(outgoing, incoming);
+        self.sync_svarog();
+        self.sync_trait_effects();
+    }
+
+    pub(crate) fn update_field_traits(
         &mut self,
         outgoing: Option<UnitId>,
         incoming: Option<UnitId>,

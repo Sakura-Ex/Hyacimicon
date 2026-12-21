@@ -82,6 +82,132 @@ pub struct Unit {
     pub actions: Vec<Action>,
 }
 
+/// 传递方向以持有状态的单位为起点，保留原施加者。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum StatusLinkDirection {
+    OwnerToSprite,
+    SpriteToOwner,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum StatusLinkMode {
+    /// 跟随原状态计时、移除和忆灵退场。
+    Shared,
+    /// 每次传递后独立计时和移除。
+    Copy,
+}
+
+/// 入场时传递已有状态，后续在原状态施加或刷新成功时传递。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct MemospriteStatusLink {
+    pub memosprite: String,
+    pub modifier: String,
+    pub direction: StatusLinkDirection,
+    pub mode: StatusLinkMode,
+}
+
+/// 忆灵从主人处继承的属性。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum InheritedStat {
+    CurrencyWars(InheritedCurrencyWarsStat),
+    MaxHp,
+    /// 提高上限，入场能量仍使用模板中的绝对点数。
+    MaxEnergy,
+    Speed,
+    Attack,
+    Defense,
+    CritRate,
+    CritDamage,
+    DamageBonus,
+    HealingBonus,
+    EnergyRegenRate,
+    BreakEffect,
+    Taunt,
+    DefenseReduction,
+    DefenseIgnore,
+    Resistance,
+    ResistancePenetration,
+    Vulnerability,
+    DamageReduction,
+    IndependentMultiplier,
+    IncomingHealingBonus,
+    ShieldBonus,
+    EffectHit,
+    EffectRes,
+    ControlRes,
+    BreakEfficiency,
+    SuperBreakBonus,
+    BreakVulnerability,
+    /// 指定元素的额外增伤，独立于通用增伤。
+    ElementDamageBonus(crate::elements::Element),
+    /// 指定元素面板中的抗性，独立于通用抗性继承。
+    ElementResistance(crate::elements::Element),
+}
+
+/// 货币战争专属面板中的可继承属性。前后台强度分别读取对应站位。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum InheritedCurrencyWarsStat {
+    FrontStrengthBonus,
+    BackStrengthBonus,
+    DamageBonus,
+    BasicBonus,
+    DotBonus,
+    BreakBonus,
+    LuckyHitRate,
+    LuckyHitDamage,
+    /// 按比例继承主人独立倍率超出或低于 1 的部分，与自身独立增幅相加。
+    IndependentBonus,
+    DamageReduction,
+    FrontStrengthBase,
+    BackStrengthBase,
+    Correction,
+}
+
+/// 主人属性的读取时机。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum InheritanceMode {
+    /// 每次新实例入场时固定。
+    Snapshot,
+    /// 随主人当前有效属性变化。
+    Dynamic,
+}
+
+/// 在忆灵自己的面板上加上主人对应有效属性乘以非负有限比例。
+/// 回能倍率和独立乘区继承相对 1 的增量。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct MemospriteInheritance {
+    pub stat: InheritedStat,
+    pub mode: InheritanceMode,
+    pub ratio: f64,
+}
+
+/// 动态忆灵模板。组装方提供自身面板和站位。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct Memosprite {
+    pub owner: String,
+    pub unit: Unit,
+    pub position: BattlePosition,
+    /// 主人未能即时复活时是否同时撤下忆灵。
+    pub dismiss_on_owner_death: bool,
+    pub currency_wars: Option<CurrencyWarsPanel>,
+}
+
 /// An allied traditional summon created at battle start for a living owner.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -91,7 +217,7 @@ pub struct TraditionalSummon {
     pub id: String,
     /// Stable ID of a regular ally in the starting roster.
     pub owner: String,
-    /// Effective panel for the summon, including its strictly positive axis speed.
+    /// 轴位使用自身的正速度，攻击结算读取主人的战斗属性。
     pub stats: Stats,
     /// Resource-free follow-up executed automatically on the summon's natural turn.
     pub action: Action,

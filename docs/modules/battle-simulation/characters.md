@@ -1,0 +1,213 @@
+# 角色开发与进度
+
+## 开发顺序
+
+按[角色图鉴顺序](skill-granularity.md)逐个实现。第一版按完整机制验收，逐项核对每个角色的形态、星级、前后台、技能、天赋、行迹、星魂、自动行为和操作权限。同一角色对应多个玩法 ID 时分别检查。
+
+1. 在 [characters](../../../core/battle/src/characters/) 下用 Rust 编写角色。优先组合现有动作、效果、状态和事件。记录游戏版本、数据来源和验证状态。
+2. 角色模块与 `engine` 平级，通过明确的接口读取信息、请求操作。由组装端校验并写入场景。运行时状态保持私有，生命结算、行动队列和随机选择由引擎维护。
+3. 遇到无法正确表达的规则，先写一个能区分正确与错误结果的用例。已有功能缺少入口时补接口，缺少结算语义时再扩展引擎。回查此前受影响的角色，确认目标、时点和来源一致后再简化。
+4. 每完成一个角色，更新下表。按[规则验证](../../project/game-rules.md#规则验证)记录实现范围、回归结果、资料或实测依据和待核对项。已有“待实测”项也可凭充分的公开资料确认。
+
+每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015 的检查。020 交付时合并执行五人清理、十人校准与架构复查。
+
+## 统一组装
+
+### 实际站位与标红
+
+玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。标红成员保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月标红时他与腾荒的关系仍然存在，腾荒和龙灵可以行动。
+
+已盘点 001 至 015。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月和雪衣。帕姆王与腾荒仅后台。翡翠、不死途和寒鸦有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃已有前后台两套行为。
+
+[翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及标红成员的受击与全灭行为。合成回归不能替代实战数值校准。
+
+
+[CharacterBuild 与 TeamBuild](../../../core/battle/src/model/lineup.rs) 供基础战斗和货币战争共用。已有队员实例提供名称、等级和有效面板，角色配置按实例 ID 绑定。所有队员先准备阵位、资源和元素，再按场上顺序安装技能和队友效果。整队安装失败时保留原场景。
+
+```rust
+let builds: Vec<_> = roster.iter().map(|entry| {
+    let mut build = CharacterBuild::new(&entry.owner, entry.role_id);
+    build.stars = entry.stars;
+    build.eidolons = entry.eidolons;
+    build
+}).collect();
+scene.install_lineup(&builds, team)?;
+```
+
+- `install_lineup` 和 `install_lineup_with_equipment` 要求每位队员各提供一份配置，包含标红成员。可乱序传入，组装成功后不能追加或重复安装。对照试算从未组装的模板重新开始。手写陪练场景使用 `install_lineup_with_fixed_allies`，未列出配置的成员按已有动作随整队一起锁定。手写场景的单角色安装入口与整队入口互斥，不能在同一场景中混用。组队后仍可以安装全队词缀。
+- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1314、1402、1504、1005、1107、1213、1214、1408、1215、1403、1409、1507，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302、141402、121402、140802、604202、121502、140302、140902、150702。110702、140802、140302、140902 和 150702 按已有站位选择前台或后台。131402、150402、121502 在前台分别采用本体 1314、1504、1215，在后台安装赋能。未知编号直接报错。
+- 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
+- 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
+- [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
+
+## 开发记录
+
+当前已推进到 [015 千冶·刃](#015-千冶刃)，下一位是 **016 砂金·戏浪**。下表的未确认项保留到第一版验收。
+
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
+
+| 角色 | 实现范围 | 回归 | 规则依据和缺口 |
+| --- | --- | --- | --- |
+| 001 星神★阿哈 | 基础技能、令使、愿望、欠债与压轴。货币战争 151112、151122、151132 各一至三星替换压轴并借用面板 | [阿哈](../../../core/battle/tests/currency_wars/aha.rs)，含无玩法面板、无星神参演、阻止插队和九种组合 | 待实测笑点返还取整、面板取值时点、护盾与溢出伤害的累计口径。动态共享生命池待接入 |
+| 002 翡翠 | 基础 1314、货币战争智识后台 131402，签约与改签、附伤、扣血、充能、追击、典当、终结技与星魂 | [翡翠](../../../core/battle/tests/currency_wars/jade.rs)，含一至三星、自动选人、操作权限与追击边界 | 待实测同分签约、目标离场与改签时点。前台本体的六魂自选收债人和到期回合顺序待校准 |
+| 003 阿格莱雅 | 常规技能、秘技、行迹、星魂、衣匠与连携，货币战争前台 140202 一至三星的金玫之剑舞和基础连击率 | [战斗回归](../../../core/battle/tests/currency_wars/aglaea.rs)与[剑锋结算](../../../core/battle/src/currency_wars/aglaea_tests.rs)，含自动与手动、翡翠同队、存档和削韧 | 资料已核对。自动治疗暂按衣匠生命低于 50% 处理。倒计时同刻优先级、目标提前死亡和主人临时增益对衣匠的继承范围待核对 |
+| 004 不死途 | 基础 1504、货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/match/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌待核。独立增幅同区加算 |
+| 005 卡芙卡 | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 | [专项回归](../../../core/battle/tests/currency_wars/kafka.rs)和[棋盘混编](../../../core/match/tests/character_lineup.rs) | 怪物控制分类与段数需要场景提供，实战对照见下文 |
+| 006 克拉拉 | 基础 1107、玩法 110702 前后台、一至三星、零至六魂、反击与超级拼装 | [专项回归](../../../core/battle/tests/currency_wars/clara.rs)和[棋盘与改造](../../../core/match/tests/character_lineup.rs) | 已接入改造选择与战斗效果。候选抽取及特殊时序见下文 |
+| 007 丹恒·饮月 | 基础 1213、玩法前台 121302、逆鳞、强化普攻、零至六魂、额外星魂、四项赋能与双龙吟 | [专项回归](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)和[棋盘选羁绊](../../../core/match/tests/character_lineup.rs) | 真实装备效果、反击削韧和回能待核 |
+| 008 丹恒·腾荒 | 玩法后台 141402 一至三星、自动选同袍、战技、龙灵、零至六魂和双龙吟联动 | [腾荒专项](../../../core/battle/tests/currency_wars/permansor_terrae.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 选人权重合成及同袍退场、复活待核 |
+| 009 雪衣 | 基础 1214、玩法前台 121402 一至三星、恶报、追击、枷锁灵柩、判官天平、行迹和零至六魂 | [专项回归](../../../core/battle/tests/currency_wars/xueyi.rs)和[棋盘交接](../../../core/match/tests/character_lineup.rs) | 玩法追击回能、零碎削韧取整和自动评分待核 |
+| 010 白厄 | 基础 1408、玩法 140802 前后台一至四星、变身、薪火、盗火行者、行迹和零至六魂 | [专项及混编](../../../core/battle/tests/currency_wars/phainon.rs)和[备战至重开](../../../core/match/tests/character_lineup.rs) | 自动选招、特殊关进度、转化监听及满星奖励见[清理记录](cleanup.md) |
+| 011 帕姆王 | 玩法专属量子后台 604202，一至三星、自动战技和终结技、开拓意志、两件专属植入物 | [战斗回归](../../../core/battle/tests/currency_wars/pom_pom.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 真伤分母与锁血量纲待实战核准 |
+| 012 寒鸦 | 常规同谐 1215，货币战争物理后台 121502，承负、秘技、行迹、星魂和一至三星技能 | [战斗回归](../../../core/battle/tests/currency_wars/hanya.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 后台转火留印和自动选人待校准 |
+| 013 缇宝 | 常规同谐 1403、货币战争前后台 140302，结界、追击、火箭零件、身高、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/tribbie.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | S2 前台四魂、开局同刻施放与追击零件时点待核 |
+| 014 风堇 | 常规记忆 1409、货币战争前后台 140902，小伊卡、累计治疗、雨过天晴、虹、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/hyacine.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 多人同时残血的虹消耗顺序和群疗叠层时点待核 |
+| 015 千冶·刃 | 常规虚无 1507、货币战争前后台 150702，嘲讽、结界、强化攻击、充能追击、行迹、星魂与淬刀 | [战斗回归](../../../core/battle/tests/currency_wars/blade_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 战中装备变化未接入，持刀并列、退界和开场时序待核 |
+
+### 015 千冶·刃
+
+[基础角色](../../../core/battle/src/characters/nihility/blade_sp.rs)按 4.7 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig 和 Avatar_MortenaxBlade_00_Ability 实现。开界消耗 20% 生命上限，固定速度 70。结界内普攻强化为五段，战技耗血 10%，不耗战技点，群攻后随机命中四次。再开终结技改为群攻。致命伤害解除结界并恢复至半血，煞火缠身按敌方回合独立计时。对照 [TapTap 角色解析](https://www.taptap.cn/moment/810486624809914225) 和 [4399 机制分析](https://a.4399.cn/gl/53257093_279921.html)。
+
+[日文攻略的天赋分析](https://wikiwiki.jp/star-rail/千冶・刃)明确追击自充和回能。十级天赋触发合计回复 55 点，常规九点追击，二魂七点。1 点生命时继续累积，17 点充能后回血可连发两次。行迹直接读取实际能量，只保存上限 80 的溢出值。注册表提供命途，组装按留场队员判断其他虚无角色。
+
+[玩法实现](../../../core/battle/src/currency_wars/characters/nihility/blade_sp.rs)核对 GridFightRoleStar、GridFightBackBESkillConfig、GridFightBackRoleRank 和前后台 4.7 能力。S2 后台开场展开结界，按十位技能编号 1507020201 等读取规则。淬刀按留场队员装备总数放大倍率，属性取持刀者，生命上限取千冶·刃。根据 OnAfterAttack 的 AttackTargetList.GetAliveOnly、ByRandom 和 MaxNumber，群攻也只随机选一名存活受击者。早期 forge 测试使用逐目标附伤，仍作为通用命中名单用例。
+
+专项 31 项和运营阵容 26 项通过。工作区开启诊断 1466 项、战斗默认配置 800 项通过。实战校准与未接入项见[清理记录](cleanup.md)。
+
+### 014 风堇
+
+[基础角色](../../../core/battle/src/characters/remembrance/hyacine.rs)持有累计治疗。秘技在首次召唤前的治疗和溢出量计入累计。首次战技回能合计 75，存活时再次施放沿用同一只小伊卡。退场清除失血标记，保留累计量，重召获得 15 点召唤回能。一次行动内多名队友失血，小伊卡分别治疗，自身支付一次生命消耗。
+
+小伊卡没有自然回合，拉条无法让它出手。雨过天晴期间它紧跟风堇行动，期间关闭终结技插入窗口。魔灵技按出手前的累计治疗计算伤害，通常扣除 50%，六魂扣除 12%。[TapTap 机制分析](https://www.taptap.cn/moment/674145411430091159)用于核对消耗、累计与回能，[日文攻略](https://wikiwiki.jp/star-rail/ヒアンシー)和[BWIKI](https://wiki.biligame.com/sr/风堇)用于核对魔灵回合和插入限制，[速度行迹分析](https://news.17173.com/content/05152025/091206736.shtml)用于核对速度阈值。
+
+[货币战争](../../../core/battle/src/currency_wars/characters/remembrance/hyacine.rs)按 4.7 S2 的 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank 和前后台能力配置核对。前后台都带虹和速度增益，前台角色失血后生命比例不高于 30% 时消耗虹，按各自生命上限群疗。后台常驻雨过天晴，魔灵在前台。运营传入召唤羁绊，战斗按激活档位计入其他治疗者的治疗量。
+
+本次通过风堇专项 32 项、运营阵容 25 项、工作区开启诊断 1434 项和战斗默认配置 770 项。专项已计入整套回归。公开攻略用于核对常规机制，S2 同刻结算仍需对照录屏，详见[清理记录](cleanup.md)。
+
+### 013 缇宝
+
+- [常规缇宝](../../../core/battle/src/characters/harmony/tribbie.rs)按本人回合开始扣减神启与结界。自动模式在神启有效时优先普攻，手动可以提前刷新。其他角色各有一次终结技触发追击的额度，缇宝开大重置额度，保留已排队的追击。出队时选取当前敌人，可跨波次。
+- 结界在终结技伤害前开启。一次攻击命中几名敌人就向其中当前生命最高的一名结算几次附伤，先选人再循环。按本次攻击总伤害计算一魂真伤，计入溢出与结界附伤，排除真伤和持续伤害。行迹二实时读取队伍生命上限，排除自身转化所得的部分。行迹三按其他队员命中人数回能。
+- [货币战争形态](../../../core/battle/src/currency_wars/characters/harmony/tribbie.rs)按已有阵位安装。后台无自然回合，入场请求免费战技，前台攻击后按攻击次数与命中人数回能。前后台各自使用星级表，零件在追击时每两枚换一发，余数清空，攻击收尾再得一枚。身高来源见[运营交接](../run/README.md#缇宝的额外身高)。
+- 依据为 4.7 S2 快照 dfdfe3337 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank 及三套 Tribbie Ability。常规机制交叉参考 [TapTap 追击与生命变化实测](https://www.taptap.cn/moment/643883053017464962)、[日文 Wiki 的结界与追击分析](https://wikiwiki.jp/star-rail/トリビー)和 [4399 一魂溢出说明](https://a.4399.cn/gl/48370604_217170.html)。合成回归通过 32 项角色战斗、1 项运营双站位测试。工作区开启诊断通过 1400 项，战斗默认特性通过 739 项，格式及严格 Clippy 通过。
+
+### 012 寒鸦
+
+- [常规寒鸦](../../../core/battle/src/characters/harmony/hanya.rs)通过战技或秘技施加承负，换标时清除旧标。战技首次挂标计一次，从后续命中承负目标的普攻、战技或终结技开始给施放者增伤。每两次施放回一点战技点，常规最多回两次。多段攻击合并计数，追加攻击不计入。同目标重挂保留未凑成一对的那次计数。扩散和弹射检查可选范围，弹射可以触发承负而不实际命中带印敌人。
+- [后台寒鸦](../../../core/battle/src/currency_wars/characters/harmony/hanya.rs)自动施放。战技分别结算主目标及其余敌人的伤害，再给受击者施加易伤。主目标获得三层承负，每次回点消耗一层，并按关卡基础攻击力造成物理附伤。终结技给指定前台连击率和完整加速，其他队友获得一半加速，全队加攻。连击成功后保留基础概率。
+- 依据为 4.7 S2 数据快照 dfdfe3337 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightBackBESkillConfig、GridFightBackRoleRank、GridFightRankSkillModify 和两套 Hanya Ability。常规版按 [KQM 攻略](https://hsr.keqingmains.com/hanya/)和[日文 Wiki 计数表](https://wikiwiki.jp/star-rail/寒鴉)复核弹射、重挂和天赋持续时间。后台按[米游社 4.7 三鞋寒鸦攻略](https://www.miyoushe.com/sr/article/79522204)复算二星二魂速度。输入含星级修正的面板 286 和白值 110，战技后速度为 (200 + 110 × 20%) × 1.43 × 2 = 634.92，主目标加速 177.7776。合成面板回归通过 29 项战斗、1 项运营交接。工作区开启诊断通过 1367 项，战斗默认特性通过 708 项，格式与严格 Clippy 通过。
+
+### 011 帕姆王
+
+- [帕姆王](../../../core/battle/src/currency_wars/characters/pam.rs)通过统一注册表安装。6042 用于关联档案，604202 为可组装的货币战争后台编号。按有效面板和星级安装速度倍率、后台强度与伤害修正。4.7 后台星魂列表为空。
+- 开局默认 60 能量，上限 120。无死角洗涤分六段攻击全体，攻击完成后施加两回合易伤，回能 60。饱和式大扫除先造成十一段量子伤害，再对当时存活的敌人均分记录值，最后清零。首段至末段独立削韧。两项技能均自动执行。
+- 开拓意志在每笔伤害结算后记录本队角色、忆灵和所属召唤轴对敌方造成的非真实伤害。按护盾吸收与实际扣血之和计入，排除溢出、友伤和独立事件。战技当次不享受新易伤，终结技自身量子伤害计入当次真伤。后台锁血按生命上限的 0.1% 处理。专属植入物及重开规则见[运营交接](../run/README.md#帕姆王专属植入物)。
+- 依据为 4.7 快照 dfdfe3337，GridFightRoleBasicInfo、GridFightRoleStar 的 604202，GridFightBackBESkillConfig 的 604202021 至 023、031 至 033、041 至 043，战斗事件 62560 的 BattleEvent_GridFight_Origin_100502_00、GridFight_Equipment_05 与 GridFightEquipUpgrade。合成场景通过 15 项战斗、5 项运营测试。诊断特性工作区通过 1337 项，战斗默认特性通过 679 项。格式及严格 Clippy 通过。
+
+### 010 白厄
+
+- [基础角色](../../../core/battle/src/characters/destruction/phainon.rs)用火种发动终结技，变身后用毁伤选招。普通战技获得两点火种，队友施技选中、受敌方技能攻击和行迹回能分别判定。白厄开大后与队友一起暂离。[卡厄斯兰那](../../../core/battle/src/characters/destruction/phainon/khaslana.rs)作为独立实体入场，首回合立即行动，第八回合执行最终一击。自然耗尽时可在最终一击后续期。致命伤由实体自身的濒死监听拦截并提前收尾，随后原队归队。手动模式按形态和毁伤筛选，自动模式优先满额天裁，其次对多个敌人使用守势，否则强化普攻。
+- [玩法角色](../../../core/battle/src/currency_wars/characters/destruction/phainon.rs)共用一个编号。前台在组装时把其他前台队友临时转为薪火，保留运营提供的完整羁绊。[后台卡厄斯兰那](../../../core/battle/src/currency_wars/characters/destruction/phainon/khaslana.rs)常驻原棋子位置，提供全队幸运一击率，自动打出十六次弹射，再按存活人数均分末段。六魂真伤前台取当前生命最高者，后台取本次命中者中生命上限最高者。星级生命、速度及账号白值按有效面板约定传入。
+- [盗火行者](../../../core/battle/src/currency_wars/fire_thief.rs)读取运营提供的 300202。前台随变身出入，后台常驻。每次行动降低挑战进度上限 3 个百分点，通常最多 18，后台二魂最多 28。按全场敌人实例提供 `mechanics.challenge_weights`，空表按等权击败计算。达标返回 `Victory` 和 `ChallengeProgressReached`，保留存活敌人、后续波次与真实击杀数。
+- 依据为 4.7 数据快照 dfdfe3337 的 AvatarSkillConfig、AvatarRankConfig、GridFightRoleStar、GridFightPhanionUniqueTrait、GridFightBackBESkillConfig、GridFightBackRoleRank、前后台 Ability 和 300202 StageAbility。交叉对照[米游社专题](https://www.miyoushe.com/sr/wiki/content/8195/detail?bbs_presentation_style=no_header)和[盗火行者说明](https://wiki.biligame.com/sr/index.php?title=货币战争/羁绊/盗火行者&oldid=106586)。黄金裔高星收益按分档表读取。测试使用合成面板，白厄专项 32 项战斗、3 项运营通过。工作区开启诊断通过 1317 项，战斗默认特性通过 665 项，格式与严格 Clippy 通过。实战校准项见清理记录。
+
+- 4.7 Avatar_Phainon_00_Ability 的最终攻击收尾分支和 Servant_CyreneServant_00_Ability 的白厄增益共同决定自然续期。当前用变量 `phainon.cyrene_renewal` 模拟该增益，默认关闭。图鉴 022 昔涟交付时再核对增益施加、解除与续期补充毁伤。四人测试覆盖首次自然续期后遭遇致命伤，另有移除保命监听的对照。手动回放按[临时实体规则](design.md#临时替换与归队)指定执行者。
+
+### 009 雪衣
+
+- [基础角色](../../../core/battle/src/characters/destruction/xueyi.rs)注册 1214，普攻两段、战技扩散，秘技开场全攻。终结技无视弱点，按命中前的韧性与击破效率预估削韧增伤。行迹覆盖击破特攻转增伤、半韧性判定与溢出返还。星魂覆盖追击增伤、跨属性削韧和回血、技能等级、终结技击破特攻与恶报上限。自动优先可支付战技，基础形态偏好未击破的量子弱点目标，终结技偏好未击破目标，手动可覆盖。玩法独立 AI 表为空，选敌沿用通用策略。
+- [恶报](../../../core/battle/src/characters/destruction/xueyi/karma.rs)按独立攻击累计实际削韧，需由调用方提供 BreakDamage、目标韧性和弱点。自身正削韧保底一层，每 10 点计一层，尾数向下取整。队友一次攻击在基础形态削韧时获得一层，在玩法中先得一层、实际削韧再得一层。八层追击，六魂降至六层，第三行迹保留至多六层溢出。秘技与天赋追击按动作 ID 分开，追击自身不充能。
+- [玩法前台](../../../core/battle/src/currency_wars/characters/destruction/xueyi.rs)按星级替换终结技和天赋，终结技的枷锁灵柩由雪衣按星级决定时长和次数，成功后在角色动态变量中计次，时间推进和行动权限见[通用暂停回归](../../../core/battle/tests/effects/enemy_timeline_suspension.rs)。普通追击弹射三次，玩法追击弹射六次后全攻。判官天平比较运营传入的击破 200502 与仙舟舰队 100102 人数，击破人数更多时提高追击削韧，否则提高伤害倍率。零魂生效，当前 AvatarExRankConfig 无雪衣条目。
+- 依据 4.7 TurnBasedGameData 版本 dfdfe3337 的 Avatar_Xueyi_00、Avatar_GridFight_S2_Xueyi_00 的 Ability 与 AI、AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleBasicInfo、GridFightRoleStar 和 GridFightFrontSkill 12140203、04、99 各星级。[17173 角色解析](https://news.17173.com/content/05132024/114201781.shtml)与 [Prydwen](https://www.prydwen.gg/star-rail/characters/xueyi)均支持普通追击合计回能 6。玩法按 SPBase 与 SPHitRatio 每段回能 2，全攻按一段计，完整追击共 14，提前击杀时按实际出手结算。基础攻略与当前 Passive_AddCount 对不足 10 点的削韧描述不同，优先采用 4.7 配置。
+- 枷锁灵柩迁移后，30 项角色专项、6 项通用暂停测试和 1 项运营交接回归通过。60 AV 场景连续施放终结技，一至三星分别在 110、135、1059 AV 结束，与迁移前一致。启用战斗诊断的工作区 1280 项通过，战斗默认配置 633 项通过。后续对照见[遗留问题](cleanup.md)。
+
+### 008 丹恒·腾荒
+
+- [后台腾荒](../../../core/battle/src/currency_wars/characters/preservation/permansor_terrae.rs)按存护命途注册。运营决定双方上场、装备复制与羁绊，详见[备战规则](../run/README.md)。双龙吟模块只结算绑定、充能和合击。腾荒可独立组装，后台自动施放战技，首次选中同袍时部署龙灵，再次施放保留进度。
+- 战技和龙灵共用三回合叠盾，按施加时的攻击力和护盾量加成计算战技三倍上限。同袍攻击开始时龙灵提前 15%。龙灵为前台驱散最新的一个负面效果并加盾，对每名敌人造成四段物理追击，再由同袍按自己的属性、暴击和伤害面板造成一次附伤。传入击破参数时每段物理追击削韧 5。
+- 一魂监听饮月终结技开始并恢复战技点，二魂在终结技结束后拉条，龙灵附伤和基础盾翻倍。三、五魂各提供 3% 全队独立增幅。四魂给同袍减伤。六魂增加附伤倍率和同袍无视防御，随同袍和敌人进出场刷新全敌易伤。
+- 依据 4.7 S2 TurnBasedGameData 版本 dfdfe3337，核对 GridFightBackBESkillConfig 1414020201–03、1414020401–03，GridFightBackRoleRank 14140201–06，BattleEvent_GridFight_S2_DanHengPT_00 的 Ability 与 Config。该后台形态使用战技与龙灵，未注册常规模式基础角色 1414。
+- 自动选人沿用 Avatar_Tingyun_00_ComplexSkillAI 的 Base_Tingyun_CompareDPT。配置给出 DamageNeedAttack 默认 0.1 和 DamageCarry 指数 2。模拟按非负输出评分平方乘标签权重抽取前台，未传评分或全零时等概率抽取。权重组合为推断，真实战力输入和同袍死亡、复活及不可选时的龙灵行为待实战核对。
+- 11 项专项回归通过，覆盖动态盾量、三档行动速度、同袍选人和伤害归属、四段命中、拉条、星魂、旧数值上限读取及回放。工作区启用战斗诊断时 1249 项通过，战斗默认配置 608 项通过。
+
+### 007 丹恒·饮月
+
+- [基础角色](../../../core/battle/src/characters/destruction/imbibitor_lunae.rs)按 4.7 TurnBasedGameData `dfdfe3337` 的 AvatarSkillConfig、AvatarRankConfig、AvatarExRankConfig 及 Avatar_DanHengIL_00_Ability 实现。技能等级取星魂加级前的值，`CharacterBuild.ex_rank` 单独开启额外星魂。开启第三行迹时场景须提供每个敌人的 `natural_weaknesses`，没有弱点的目标传空列表。
+- [龙力自在](https://wiki.biligame.com/sr/丹恒•饮月)每按一次强化一层。基础和 S2 的 Skill02_Phase02 均切换普攻费用。手动与策略每次只能确认当前普攻、继续强化至可支付的下一档，或取消全部强化。自动操作逐次强化到最高可支付档。强化、取消只更新本回合选择，不视作施放战技，不推进时间、扣点或触发连击、双龙吟。终结技插入后恢复原选择，额外回合单独从零层开始。
+- 确认普攻时按当时的逆鳞抵扣，剩余费用一次结算，实际消耗共享点数才发出耗点事件。额外回合在选招或检查指定动作费用前补逆鳞。七段主伤害按前六段各 14.2%、末段 14.8% 结算，扩散从第四段起四等分。叱咤在段前、亢心在段后增加，主副目标共享同段层数。
+- [玩法替换](../../../core/battle/src/currency_wars/characters/destruction/imbibitor_lunae.rs)按 4.7 S2 图鉴 121302、GridFightFrontSkill 和 Avatar_GridFight_S2_DanHengIL_00_Ability 核对。超过三点后其余目标全部受击，每个额外点数的固定倍率单独叠加。连击与阿格莱雅共用一次判定，反击每五次独立受击登记一次。运营层将已确定的个人赋能传给 `TeamBuild.imbibitor_lunae`。空列表表示没有赋能，战斗端按传入列表安装效果。
+- [双龙吟](../../../core/battle/src/currency_wars/twin_dragons.rs)按 GridFight_Origin_300102_StageAbility 和 BattleEvent_GridFight_S2_DanHengPT_00 结算。饮月 121302 与后台腾荒 141402 分别走统一注册表。`TeamBuild.twin_dragons` 传入双方实例 ID 和本关基础伤害，缺少绑定时两人可独立参战，绑定指向缺失队员时组装失败。绑定后初始充能 8 点，饮月、腾荒、龙灵行动分别充能 2、1、1 点，满 12 点合击并给前台加盾。腾荒使用输入的有效面板，速度已计星级和后台倍率，治疗赋能在安装时另加，基础速度可由 `base_speed` 提供。
+- 回归覆盖手动目标、自动选档、实际扣费、预选与自由额外回合、跨轮次增益、弱点暴伤、五次与十次受击、超额消费连续追击、双龙吟护盾、装备复制和三种种子存档回放。实战待核项见[清理记录](cleanup.md)。
+
+### 006 克拉拉
+
+- [基础克拉拉](../../../core/battle/src/characters/destruction/clara.rs)在本人受击前给攻击者挂标，解锁行迹后有机会解除最新一项可驱散负面状态。一次群攻命中多名队员或同一人多段时只登记一次反击。明确分开的攻击分别登记，成功入队扣强化次数。基础终结技提供两次强化反击，六魂额外一次。战技在结算标记伤害后清标，一魂保留。
+- [前台](../../../core/battle/src/currency_wars/characters/destruction/clara_front.rs)和[后台](../../../core/battle/src/currency_wars/characters/destruction/clara_back.rs)都用 110702，默认能量 55/110。前台可以手选普攻或战技，终结技提供三次强化反击。后台按自身速度自动发射导弹，终结技提供四次强化反击，六魂增加两次。后台星魂单独读取，四魂为小队减伤。两种形态的导弹都以四发起步，导弹升级增加群伤次数，标记追伤按总弹数折算成四段。
+- [超级拼装](../../../core/battle/src/currency_wars/characters/destruction/clara_assembly.rs)读取 TeamBuild.svarog.enhancements。每条实际选择加 6% 伤害增幅。23 条配置包括反击、导弹、响指、机兵、战备升级和天命模组。天命切换到二级参数，关联部件提高响指等级，无额外改造计数。史瓦罗默认没有独立自然行动，响指二级起才占用周期行动轴。甲虫、战犬和快慢手的规则见[机兵部件](../../../core/battle/src/currency_wars/characters/destruction/svarog_parts.rs)。
+- 依据 4.7 S2 TurnBasedGameData 快照 dfdfe3337 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank、GridFightRankAttachment、GridFightClaraEnhance、GridFightClaraLinkRelation、GridFightTraitMazebuffS2 及 Klara、Svarog、SvarogPart 战斗配置。节点规则交叉核对[机心巧匠](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E7%BE%81%E7%BB%8A/%E6%9C%BA%E5%BF%83%E5%B7%A7%E5%8C%A0)。
+- [运营进度](../run/README.md#机心巧匠)接受已确认的改造选择。仍需核实同色候选权重、首次改造是否计入前三次，以及群攻反击扣层时点、甲虫同血量选人和响指与其他插入动作同帧时的次序。精英目标由场景提供，配置多阶段的敌人也按首领处理。以上回归使用合成场景，实战对照仍保留在第一版验收中。
+
+### 005 卡芙卡
+
+- [基础技能](../../../core/battle/src/characters/nihility/kafka.rs)按强化版实现。基础追击沿用队友主目标，[货币战争前台](../../../core/battle/src/currency_wars/characters/nihility/kafka.rs)换成群攻并逐人判触电。同一时刻最多排队一次，最多存两次机会。本人回合末和解锁对应行迹后的终结技各恢复一次。
+- [心控](../../../core/battle/src/engine/operations/mind_control.rs)按场景敌方实例 ID 读取 Mechanics。mind_control_excluded 排除选人，mind_control_resistant 在缺少可互妨目标时允许自妨。其余默认可互妨。受控者立即行动，攻击其他敌人中当前生命值最高者。mind_control_hits 指定魅惑技能段数，默认一段，均分伤害后引爆一次。自妨保留原行动，孤立的互妨对象仍替换行动。
+- 互妨直伤按卡芙卡面板计算，命中归受控者。自妨和孤立自伤归卡芙卡，引爆沿用各持续伤害的原来源。四魂据此判断回能。首领转阶段不发击杀奖励。回归覆盖多段互妨、补位重选、手选目标、自动战斗和回放。
+- 依据 4.7 S2 TurnBasedGameData 快照 dfdfe3337 的 AvatarSkillConfig（1100501 至 1100504、1100507）、AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Advanced_Kafka_00_Ability、Avatar_GridFight_S2_Kafka_00_Ability、GridFightRoleStar、GridFightRankAttachment 与 GridFightFrontSkill（1005020401 至 03、1005029901 至 03）。强化技能文本参照[卡芙卡图鉴](https://wiki.biligame.com/sr/%E5%8D%A1%E8%8A%99%E5%8D%A1)。
+- 第一版待核对实际怪物的魅惑技能、免疫和排除名单，按怪物配置接入场景。用实战对照同血量选敌、自动战技选择和秘技削韧。命中达标的攻击加成按受益者攻击白值计算。常规增益覆盖前台及前台忆灵。
+
+### 004 不死途
+
+- 按 [角色注册表](../../../core/battle/src/model/registry.rs)安装 150402，默认初始能量 75，上限 150。角色面板和小行迹由调用方提供。设置 `CharacterBuild.break_damage` 后启用雷削韧。以后台专属被动替代常规行迹，常规形态 1504 未注册。
+- [玩法规则](../../../core/battle/src/currency_wars/characters/hunt/ashveil_back.rs)依据私有数据快照 `TurnBasedGameData@dfdfe3337` 的 4.7 S2 配置。核对 `GridFightBackBESkillConfig` 中 150402 的十二项技能、`GridFightRoleStar`、`GridFightBackRoleRank` 中 15040201 至 15040206、`GridFightRankSkillModify` 和 `BattleEvent_GridFight_S2_Ashveil_00_Ability`。充能取天赋初始 2、上限 3，二魂婪酣上限 24。三星消耗婪酣的每轮倍率为 3.6，与战技附伤倍率分开。
+- 战技先读取旧饲饵，再转移。前台攻击按命中当时的标记判定，每次攻击固定回能，待执行的同名追击合并。普通追击出手时扣充能。强化追击首击后每轮先扣四层再打两段，敌人全灭时跳过后续攻击。尾击后加层，二魂按整次实际消耗返还并向下取整。
+- [首领原地转阶段](design.md#首领原地转阶段)和实际击杀分别增加两层婪酣。首领等待转阶段时保留饲饵归属，避免同时击杀小怪产生第二个标记。阶段清除状态后重新检查饲饵和减防。独立追击可在下一阶段出手，强化追击的剩余群伤只打仍可选的目标。
+- 仍需核对自动战技是否始终优先饲饵、连续攻击排队。三魂与五魂同区加算，四魂按攻击白值计算。以上是配置与合成场景回归结果，尚未逐帧对照实战。
+
+### 003 阿格莱雅
+
+- [组装](../../../core/battle/src/model/aglaea.rs)要求前台角色能量上限 350。常规使用 `add_base_aglaea`，货币战争使用 `add_aglaea`，传入星级和 `AglaeaBuild`。角色生命和速度由组队方计入玩法增幅。玩法入口把初始能量 0 视为使用默认值 330。默认采用试用等级 5/8/8/8、衣匠 5/5，三条行迹开启。可填星魂加级前的等级，显式启用秘技，配置 `break_damage` 和敌方弱点以启用削韧。
+- [基础动作](../../../core/battle/src/characters/remembrance/aglaea.rs)使用已有忆灵与连携接口。[引擎接入](../../../core/battle/src/engine/aglaea.rs)处理衣匠进退场和固定 100 速度倒计时。再次施放终结技刷新倒计时。连携共用一次行动，两方各自攻击，分别结算一魂回能。常规规则参考[游民星空的战技、终结技、强化普攻与星魂分析](https://www.gamersky.com/handbook/202502/1879700.shtml)及 [17173 的技能分析](https://news.17173.com/content/02082025/101504613.shtml)。
+- [金玫之剑舞](../../../core/battle/src/currency_wars/characters/remembrance/aglaea.rs)按目标合计双方连携伤害，按当时剑锋逐层结算真伤，行动结束再兑换强化。观察中可读取剑锋、剑舞层数、速度层数、织线标志和倒计时。普攻和战技完成后按 25%／30%／50% 基础连击率抽取额外回合，羁绊和地格另行组装。
+- 依据 4.7 S2 TurnBasedGameData `dfdfe3337` 的 AvatarSkillConfig、AvatarServantSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig、GridFightRoleStar、GridFightFrontSkill 1402029901 至 1402029903，以及 Avatar_GridFight_S2_Aglaea_00_Ability 和 GridFight_Origin_200402_StageAbility。图鉴索引为 `encyclopedia-4.6.54-679438c4be1c` 的 characters-003。自动治疗参考 Avatar_Aglaea_00_ComplexSkillAI 的 Skill21，该配置采用综合评分，当前阈值为近似。
+
+### 001 和 002 的接入与依据
+
+- 阿哈的生命占据按同一首领上阶段的比例继承。零至五魂最多保留 10%，六魂固定保留 20%。[阶段回归](../../../core/battle/tests/currency_wars/aha.rs)覆盖生命上限改变及清除状态。
+
+- [欢愉](../../../core/battle/src/model/elation.rs)的 `enable_aha_moment` 允许无星神的队伍单独启用阿哈时刻。按编号连续施放欢愉技，星神在场时最后压轴，期间收到的追击和终结技等到时刻结束。场景提供速度、已计入等级与笑点的基础伤害以及借用面板，笑点变化尚未实时换算为基础伤害。
+- 常规星神使用 `add_base_aha`。货币战争使用 [add_aha_full](../../../core/battle/src/model/currency_wars/aha.rs)，自带普通动作的场景可用 `add_aha` 单装玩法压轴。试用角色 3701511 的星魂列表为空，其他星魂配置需另验。
+- [add_jade_back](../../../core/battle/src/model/currency_wars/jade.rs) 安装后台形态。可用 `add_jade_back_with_collector` 指定收债人复现战局，或用 `add_jade_back_with_scores` 传入技能标签权重和输出定位。以上均通过场景回归，运营棋盘装配已由 character_lineup 回归覆盖，实机对照待验。
+- 资料取自 4.7 S2 的 TurnBasedGameData 版本 `dfdfe3337`。核对 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、AvatarSkillConfig、AvatarSkillTreeConfig、SpecialAvatar，以及 Nihilux_10 的常规和玩法能力、BattleEvent_GridFight_S2_Jade_00_Ability 与 Avatar_Jade_00_ComplexSkillAI。图鉴顺序与文本来自快照 `encyclopedia-4.6.54-679438c4be1c` 的 characters-001、characters-002。
+
+### 已有角色
+
+| 角色 | 实现范围 | 回归 | 规则依据和缺口 |
+| --- | --- | --- | --- |
+| 刃（部分） | 4.7 前台一至三星「此身未尽」「倏忽恩赐」 | [刃](../../../core/battle/tests/currency_wars/blade.rs)、[安装与隔离](../../../core/battle/tests/currency_wars/installation.rs)，迁移回归通过 | [规则与录像](design.md#刃的前台天赋)。耗血和充能顺序按录像推断，恰好扣至零待复测。常规技能、后台和自动行为另需实现 |
+
+## 组装入口
+
+[刃](../../../core/battle/src/characters/blade.rs)接收持有者 ID 和星级，返回追击动作、监听器、增伤状态、初始变量与转化参数。[组装端](../../../core/battle/src/model/currency_wars.rs)提供 `scene.add_blade_front_talents(owner, stars)?`，显式站位优先。调用前准备普通动作、生命上限和双方风属性面板。两种追击在耗血前占用本行动的充能次数，满充能追击在耗血后清空充能。
+
+[词缀与状态](../../../core/battle/src/model/currency_wars/affix.rs)沿用 4.7 图鉴和[面板观察](design.md)。
+
+| 入口 | 行为 |
+| --- | --- |
+| `scene.add_permanent_wound()?` | 组队后安装永久创伤（affixes-036）。先检查全队，再分别累计实际损血的 20%，按入场生命上限的 60% 封顶，降低可回复上限。 |
+| `scene.register_life_drain()?` | 将返回效果放入敌方「玄气噬身」（202303005）命中后的效果列表。噬命按录像降低 30% 可回复上限，跨来源覆盖。 |
+| `scene.register_restraint()?` | 将返回效果放入辅助机械臂「巨掌之间」（101401003）。主目标无法行动或被选中，击破施加者后解除对应拘束。 |
+
+自定义状态用 `scene.register_status(id, definition, rule, target)?` 传入短名、`ModifierDefinition`、`StatusRule` 和目标。完整 ID 为 `cw/status/{id}`。基础概率可大于 1，固定概率范围为 0 至 1，省略概率时仍检查免疫。限时控制与免疫示例见[控制测试](../../../core/battle/tests/currency_wars/control.rs)。
+
+## 验证与基准
+
+在仓库根目录运行以下命令。
+
+```powershell
+cargo test --locked -p battle-core currency_wars
+cargo run --release --locked -p battle-core --features diagnostics --example benchmark_talents
+```
+
+[刃的基准](../../../core/battle/examples/benchmark_talents.rs)按星级输出场景指纹、种子 0 至 127 的战果指纹、组装耗时与单场耗时。跨版本比较前先核对输入和战果。历史性能数据见[机制交互审查](interaction-review.md)。
+
+刃的首次迁移以 `b393fd06` 为对照。前台刃一至三星的合成场景指纹逐星级相同，三个星级各 128 场的战果指纹也一致。此项检查验证迁移前后的模拟结果，实机规则仍按上表单独核对。

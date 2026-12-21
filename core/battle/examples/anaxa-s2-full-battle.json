@@ -3,7 +3,7 @@
   "ruleset": "battle_v2",
   "provenance": {
     "game_version": "4.7-reference/development-input",
-    "data_snapshot": "anaxa_s2_explicit_queue_v1",
+    "data_snapshot": "anaxa_s2_explicit_queue_v3",
     "description": "Public Anaxa approximate vertical scenario; developer panels, finite queue, no private data"
   },
   "unsupported_mechanics": [],
@@ -91,9 +91,6 @@
               "attack_type": "direct",
               "can_crit": true,
               "target": "all_enemies"
-            },
-            {
-              "type": "attack_finish"
             }
           ]
         },
@@ -106,18 +103,14 @@
           "energy_gain": 30,
           "effects": [
             {
-              "type": "with_dynamic_scope",
-              "scope": "ability",
+              "type": "dynamic_bounce",
+              "hits": {
+                "op": "constant",
+                "value": 5
+              },
+              "selection": "prefer_unhit",
+              "repeat_factor": 1,
               "effects": [
-                {
-                  "type": "set_scoped_dynamic_value",
-                  "scope": "ability",
-                  "key": "bounce_count",
-                  "value": {
-                    "op": "constant",
-                    "value": 0
-                  }
-                },
                 {
                   "type": "elemental_damage",
                   "scale": "attack",
@@ -135,55 +128,7 @@
                   },
                   "attack_type": "direct",
                   "can_crit": true,
-                  "target": "ability_target"
-                },
-                {
-                  "type": "repeat",
-                  "count": {
-                    "op": "constant",
-                    "value": 4
-                  },
-                  "effects": [
-                    {
-                      "type": "set_scoped_dynamic_value",
-                      "scope": "ability",
-                      "key": "bounce_count",
-                      "value": {
-                        "op": "add",
-                        "left": {
-                          "op": "scoped_variable",
-                          "scope": "ability",
-                          "key": "bounce_count"
-                        },
-                        "right": {
-                          "op": "constant",
-                          "value": 1
-                        }
-                      }
-                    },
-                    {
-                      "type": "elemental_damage",
-                      "scale": "attack",
-                      "ratio": {
-                        "op": "constant",
-                        "value": 0.7
-                      },
-                      "flat": {
-                        "op": "constant",
-                        "value": 0
-                      },
-                      "element": {
-                        "selection": "fixed",
-                        "element": "wind"
-                      },
-                      "attack_type": "direct",
-                      "can_crit": true,
-                      "target": "enemy_random_uniform"
-                    }
-                  ]
-                },
-                {
-                  "type": "attack_finish"
+                  "target": "context_target"
                 }
               ]
             }
@@ -215,41 +160,6 @@
               "attack_type": "direct",
               "can_crit": true,
               "target": "ability_target"
-            },
-            {
-              "type": "attack_finish"
-            }
-          ]
-        },
-        {
-          "id": "anaxa_bonus_skill_approx",
-          "kind": "follow_up",
-          "sp_cost": 0,
-          "sp_gain": 0,
-          "energy_cost": 0,
-          "energy_gain": 0,
-          "effects": [
-            {
-              "type": "elemental_damage",
-              "scale": "attack",
-              "ratio": {
-                "op": "constant",
-                "value": 0.7
-              },
-              "flat": {
-                "op": "constant",
-                "value": 0
-              },
-              "element": {
-                "selection": "fixed",
-                "element": "wind"
-              },
-              "attack_type": "direct",
-              "can_crit": true,
-              "target": "ability_target"
-            },
-            {
-              "type": "attack_finish"
             }
           ]
         }
@@ -847,163 +757,7 @@
                 "type": "retarget_attack_random",
                 "effects": [
                   {
-                    "type": "elemental_damage",
-                    "scale": "attack",
-                    "ratio": {
-                      "op": "constant",
-                      "value": 0.7
-                    },
-                    "flat": {
-                      "op": "constant",
-                      "value": 0
-                    },
-                    "element": {
-                      "selection": "random_all"
-                    },
-                    "attack_type": "pursued",
-                    "can_crit": true,
-                    "target": "context_target"
-                  }
-                ],
-                "empty_effects": []
-              }
-            ]
-          }
-        ],
-        "expires_on": null,
-        "duration": 0
-      },
-      {
-        "owner": "anaxa",
-        "event": "before_skill_use",
-        "subject": "anaxa",
-        "action": "anaxa_bonus_skill_approx",
-        "uses": 0,
-        "effects": [
-          {
-            "type": "set_dynamic_value",
-            "key": "Skill_Count",
-            "value": {
-              "op": "add",
-              "left": {
-                "op": "variable",
-                "key": "Skill_Count"
-              },
-              "right": {
-                "op": "constant",
-                "value": 1
-              }
-            },
-            "target": "self_unit"
-          },
-          {
-            "type": "conditional",
-            "condition": {
-              "type": "compare",
-              "left": {
-                "op": "variable",
-                "key": "Skill_Count"
-              },
-              "comparison": "greater_equal",
-              "right": {
-                "op": "constant",
-                "value": 2
-              }
-            },
-            "then_effects": [
-              {
-                "type": "set_dynamic_value",
-                "key": "Skill_Count",
-                "value": {
-                  "op": "subtract",
-                  "left": {
-                    "op": "variable",
-                    "key": "Skill_Count"
-                  },
-                  "right": {
-                    "op": "constant",
-                    "value": 2
-                  }
-                },
-                "target": "self_unit"
-              },
-              {
-                "type": "set_dynamic_value",
-                "key": "GridFight_S2_Current_MagicLayer",
-                "value": {
-                  "op": "add",
-                  "left": {
-                    "op": "variable",
-                    "key": "GridFight_S2_Current_MagicLayer"
-                  },
-                  "right": {
-                    "op": "constant",
-                    "value": 1
-                  }
-                },
-                "target": "self_unit"
-              },
-              {
-                "type": "set_dynamic_value",
-                "key": "grid_fight_custom:108",
-                "value": {
-                  "op": "add",
-                  "left": {
-                    "op": "variable",
-                    "key": "grid_fight_custom:108"
-                  },
-                  "right": {
-                    "op": "constant",
-                    "value": 1
-                  }
-                },
-                "target": "self_unit"
-              }
-            ],
-            "else_effects": []
-          }
-        ],
-        "expires_on": null,
-        "duration": 0
-      },
-      {
-        "owner": "anaxa",
-        "event": "after_attack",
-        "subject": "anaxa",
-        "action": "anaxa_bonus_skill_approx",
-        "uses": 0,
-        "effects": [
-          {
-            "type": "set_dynamic_value",
-            "key": "Purse_Attack_Count",
-            "value": {
-              "op": "floor",
-              "value": {
-                "op": "divide",
-                "left": {
-                  "op": "variable",
-                  "key": "GridFight_S2_Current_MagicLayer"
-                },
-                "right": {
-                  "op": "constant",
-                  "value": 5
-                }
-              }
-            },
-            "target": "self_unit"
-          },
-          {
-            "type": "repeat",
-            "count": {
-              "op": "variable",
-              "key": "Purse_Attack_Count"
-            },
-            "effects": [
-              {
-                "type": "retarget_attack_random",
-                "effects": [
-                  {
-                    "type": "elemental_damage",
+                    "type": "additional_damage",
                     "scale": "attack",
                     "ratio": {
                       "op": "constant",
@@ -1055,8 +809,8 @@
               },
               {
                 "type": "request",
-                "kind": "follow_up",
-                "action": "anaxa_bonus_skill_approx",
+                "kind": "extra_skill",
+                "action": "140502_skill",
                 "target": "self_unit"
               }
             ],
@@ -1092,39 +846,8 @@
               },
               {
                 "type": "request",
-                "kind": "follow_up",
-                "action": "anaxa_bonus_skill_approx",
-                "target": "self_unit"
-              }
-            ],
-            "else_effects": []
-          }
-        ],
-        "expires_on": null,
-        "duration": 0
-      },
-      {
-        "owner": "anaxa",
-        "event": "before_skill_use",
-        "subject": "anaxa",
-        "action": "anaxa_bonus_skill_approx",
-        "uses": 0,
-        "effects": [
-          {
-            "type": "conditional",
-            "condition": {
-              "type": "has_modifier",
-              "id": "sublimation_disclosure",
-              "target": "ability_target"
-            },
-            "then_effects": [
-              {
-                "type": "add_modifier",
-                "id": "disclosure_damage",
-                "stacks": {
-                  "op": "constant",
-                  "value": 1
-                },
+                "kind": "extra_skill",
+                "action": "140502_skill",
                 "target": "self_unit"
               }
             ],
@@ -1401,12 +1124,14 @@
       "recovery": 3
     },
     "assumptions": [
-      "configured: anaxa_s2_explicit_queue_v1; role 140502; basic level 6, skill/ultimate level 10; no equipment, active traits, eidolons or technique; explicit developer effective panels (not catalog/player measurements).",
+      "configured: anaxa_s2_explicit_queue_v3; role 140502; basic level 6, skill/ultimate level 10; no equipment, active traits, eidolons or technique; explicit developer effective panels (not catalog/player measurements).",
       "provisional: anaxa_nous_approx_v1; HSR_Nous f8935ddb407b297732fbd3c624d55897e3e648b9 MIT template 1405; S2 callbacks from Dimbreath dad9155eb00fdeda31fb8456507c53590d49071f. These references do not establish native accuracy.",
-      "configured: first_affordable_v1; ordered ultimate > skill > basic; primary lowest HP fraction then entry index; seeded uniform living-enemy bounces; ultimate inserts at existing legal action boundaries.",
-      "provisional: skill has one selected and four uniform bounce hits, 30 total energy; basic energy 30; ultimate cost 140/gain 5; no-disclosure TurnStart grants 30, including inserted ultimate TurnStart. No per-hit energy interpretation of unknown raw opcodes.",
-      "provisional: ultimate gives seven weaknesses/disclosure until target TurnStart; basic/skill on disclosed entry target queues one 0.7 ATK bonus segment, no SP/energy, classified FollowUp for scheduling but counted as a skill by the explicit S2 hooks; no recursive bonus.",
-      "provisional: disclosed entry-target damage bonus 0.3 applies to the entire action, including bounces/pursuits; ultimate applies it before AoE. Bonus target is reselected at entry after replacement. Native target-specific semantics not reproduced.",
+      "configured: first_affordable_v1; ordered ultimate > skill > basic; primary lowest HP fraction then entry index; ultimate inserts at existing legal action boundaries.",
+      "configured: each skill hits its primary then bounces four times, preferring selectable enemies not yet chosen in that cast. Source: https://wiki.biligame.com/sr/货币战争/那刻夏 (分形，驱逐虚知).",
+      "provisional: draw uniformly within the preferred pool, falling back to all selectable enemies when exhausted. Skill and basic each grant 30 energy, ultimate costs 140 and grants 5, no-disclosure natural TurnStart grants 30.",
+      "provisional: ultimate gives seven weaknesses/disclosure until target TurnStart. A basic or skill cast on an already disclosed primary queues one extra 140502_skill with normal energy gain, no SP cost, no extra turn and no recursive request.",
+      "provisional: extra skill retains the original primary, or draws uniformly from selectable enemies after refill if that target is invalid. Sources: https://wiki.biligame.com/sr/那刻夏 and https://www.taptap.cn/moment/666586577652157289 (3.2 guide); pending Currency Wars verification.",
+      "provisional: disclosed entry-target damage bonus 0.3 applies to the entire action, including bounces/pursuits; ultimate applies it before AoE. Each extra skill checks its own primary for this bonus.",
       "omitted: per-hit random weakness implant, hard control/control resistance, per-weakness defense ignore, enemy-count skill bonus, static trace-2 bonuses, toughness damage/break recovery, other hit-taken energy and native AI; may change damage/order/outcome.",
       "configured: six development instances use the public Monster_AML_Minion01_00 Skill01 single Quantum hit (2.5 ATK), with explicit target energy 10; other enemy skills/passives are excluded. All panels/HP/queue/capacity are explicit developer inputs; no native encounter generation, summon, escape or phase mechanics.",
       "provisional: finite_queue_after_action_v1; ascending empty slot refill after complete actions, before next inserts; new enemy begins at full action distance; immediate revival keeps slot; queue exhausted AND board empty required for clear. Progress denominator fixed; same final-dead instance counted once; reaching threshold does not stop battle.",

@@ -19,10 +19,18 @@ pub enum Scale {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 效果取得存活目标的规则及绑定时机。
 pub enum Target {
-    /// One target explicitly bound by a Retarget effect; nested scopes restore it.
+    /// 主人当前在场的存活忆灵。
+    OwnedMemosprite,
+    /// 当前忆灵所属的存活初始队员。
+    MemospriteOwner,
+    /// 事件的实际来源或受影响单位。无对应存活单位时选中集合为空。
+    EventSource,
+    EventTarget,
+    /// 当前完整动作的施放者。连携攻击切换实际出手者时仍指向原实例。
+    ActionCaster,
+    /// The current target of a scoped effect sequence.
     ContextTarget,
-    /// Bind the selected primary enemy once at action entry. When no target was
-    /// supplied, bind the living enemy with the lowest HP fraction.
+    /// 动作开始时绑定主目标。未指定时在技能对应阵营中选生命比例最低者。
     AbilityTarget,
     /// 选择当前生命比例最低的存活敌人。
     EnemyLowestHp,
@@ -40,6 +48,81 @@ pub enum Target {
     SelfUnit,
 }
 
+/// 指定目标角色需要调整的行动条。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum AxisScope {
+    /// 角色本体。
+    Primary,
+    /// 该角色的全部传统召唤物。
+    Summons,
+    /// 本体和全部传统召唤物。
+    All,
+}
+
+/// 同一来源同一编号的护盾再次施加时如何合并。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum ShieldMode {
+    Stack,
+    Replace,
+    KeepStronger,
+}
+
+/// 主动耗血按受影响者自身的当前生命或生命上限计算，也可直接指定点数。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(
+    feature = "diagnostics",
+    serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum HpCost {
+    Current {
+        ratio: f64,
+    },
+    Max {
+        ratio: f64,
+    },
+    Amount {
+        value: crate::expression::Expression,
+    },
+}
+
+/// 弹射每段选取中心的规则。重复次数按本轮已选中的单位实例统计。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum BounceSelection {
+    /// 首段命中动作主目标，后续段均匀随机。
+    BoundFirst,
+    /// 每段均匀随机，包括首段。
+    Random,
+    /// 首段命中动作主目标，后续优先在本轮未选过的可选敌人中均匀抽取。
+    PreferUnhit,
+}
+
+/// 代反击在出队时失去原攻击者后的目标处理方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum CounterFallback {
+    Cancel,
+    RandomEnemy,
+}
+
+/// Select regular living opponents for a scoped effect sequence.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum EnemyTargetSelection {
+    /// Visit every current opponent in battle order.
+    All,
+    /// Choose one current opponent with the existing uniform selector.
+    RandomUniform,
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(
@@ -48,6 +131,89 @@ pub enum Target {
 )]
 /// 按声明顺序执行的效果树，分支只携带各自所需参数。
 pub enum Effect {
+    /// 在 BeforeFrontCharacterDamage 中抵挡本次攻击对事件目标的伤害。
+    GuardAttackTarget,
+    /// 按施放者表达式结算已确定数值的追加真实伤害。
+    TrueDamage {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 对目标造成按其当前生命上限计算的真实伤害。
+    MaxHpTrueDamage {
+        ratio: f64,
+        target: Target,
+    },
+    /// 启用同一主人指定动作的空闲召唤轴。立即行动或轴位已满时直接排队。
+    DeploySingleUseSummon {
+        action: String,
+        immediate: bool,
+    },
+    /// 一次性召唤物的动作末尾标记。此类轴位初始待命，自身行动结束后退场。
+    DismissSummon,
+    /// 切换常驻召唤物在场状态，或令已在场的召唤物插入一次行动。
+    ControlSummon {
+        id: String,
+        active: bool,
+        immediate: bool,
+    },
+    /// 共享笑点。在万相期间同一余额按爽点使用。
+    GainPunchlines {
+        amount: f64,
+    },
+    AdvanceMoment {
+        fraction: f64,
+    },
+    /// 令使作为独立伤害来源，沿用所在追击的命中流程。
+    EmanatorDamage {
+        ratio: f64,
+    },
+    /// 按时刻基础量、倍率和实时欢愉度结算。
+    ElationDamage {
+        element: crate::elements::Element,
+        ratio: f64,
+        target: Target,
+    },
+    /// 快照本时刻我方非真实伤害，向存活敌人均分。
+    SplitMomentDamage {
+        ratio: f64,
+    },
+    /// 主人召唤指定忆灵。同名实例在场时保留其状态。
+    SummonMemosprite {
+        id: String,
+    },
+    /// 主人收回忆灵，或忆灵自行离场。
+    DismissMemosprite {
+        id: String,
+    },
+    /// 对每个目标独立判定，成功时绑定 ContextTarget。
+    Chance {
+        chance: Chance,
+        target: Target,
+        effects: Vec<Effect>,
+    },
+    /// 按状态顺序解除指定类别，数量按不同 ID 计算。
+    Dispel {
+        kind: StatusKind,
+        count: Option<u16>,
+        target: Target,
+    },
+    /// 解除最新可驱散状态，保留其他来源的同名状态。
+    DispelLatest {
+        kind: StatusKind,
+        target: Target,
+    },
+    /// 同一持有者、同一范围的相同 key 共享次数，执行前扣次。
+    Limited {
+        scope: LimitScope,
+        key: u32,
+        max_uses: u32,
+        effects: Vec<Effect>,
+    },
+    /// 暂停敌方自然行动条和倒计时。暂停期间再次执行保留原剩余时间。
+    SuspendEnemyTimeline {
+        /// 有限且大于零的行动值。
+        duration_av: f64,
+    },
     /// A fresh invocation frame, removed on return even after a runtime error.
     WithDynamicScope {
         /// 临时变量所属调用范围。
@@ -64,9 +230,15 @@ pub enum Effect {
         /// 要写入、计算或应用的数值。
         value: crate::expression::Expression,
     },
+    /// 按关卡基础伤害结算的羁绊攻击。amount 已包含段权重和羁绊倍率。
+    TraitDamage {
+        element: crate::elements::Element,
+        amount: f64,
+        target: Target,
+    },
     /// One sourced hit with explicit element panels; no implicit toughness effect.
     ElementalDamage {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: crate::expression::Expression,
@@ -81,9 +253,88 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 附加一笔元素伤害，沿用父攻击快照，保持段号和受击名单。
+    AdditionalDamage {
+        /// 由当前选中的单位提供伤害面板并取得伤害归属，保留外层攻击的行动者。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        from_context: bool,
+        /// 伤害基数使用的属性。
+        scale: Scale,
+        /// 基础属性的倍率。
+        ratio: crate::expression::Expression,
+        /// 基础量的固定加值。
+        flat: crate::expression::Expression,
+        /// 本次伤害的固定或随机元素规则。
+        element: crate::elements::DamageElement,
+        /// 用于伤害计算和监听器过滤的类别。
+        attack_type: AttackType,
+        /// 本次伤害是否抽取暴击。
+        can_crit: bool,
+        /// 效果目标选择器。
+        target: Target,
+        /// 是否额外派发 Hit，默认仅派发伤害结算。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        counts_as_hit: bool,
+    },
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
-    /// 在本动作已命中且仍存活的目标中随机绑定一个。
+    /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
+    AttackInstance {
+        effects: Vec<Effect>,
+    },
+    /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
+    LinkedAttackInstance {
+        memosprite: String,
+        effects: Vec<Effect>,
+    },
+    /// Track this unit's hit recipients within a group outside or inside an action.
+    WithAttackScope {
+        /// Ordered effects executed with a fresh attack target list.
+        effects: Vec<Effect>,
+    },
+    /// Count this source's matching hits as an additional type within the effects.
+    WithAttackTypeAlias {
+        /// Actual hit classification in the original skill definition.
+        original: AttackType,
+        /// Additional classification available to hit conditions.
+        regarded_as: AttackType,
+        /// Effects executed while the classification is active.
+        effects: Vec<Effect>,
+    },
+    /// 按首次命中顺序遍历仍存活的不同目标。队友在 AfterAttack 中读取收尾时的名单。
+    ForEachAttackTarget {
+        /// Effects that read the current recipient through `ContextTarget`.
+        effects: Vec<Effect>,
+    },
+    /// 固定候选列表，按顺序绑定 ContextTarget 并逐个执行。
+    WithTargets {
+        selection: TargetSelection,
+        effects: Vec<Effect>,
+    },
+    /// Execute one effect sequence per selected opponent with the same context target.
+    WithEnemyTargets {
+        /// Select the current opponent or opponents once before running effects.
+        selection: EnemyTargetSelection,
+        /// Run in order for each selected opponent still alive when visited.
+        effects: Vec<Effect>,
+    },
+    /// 首段命中主目标，其余段逐段从当前可选敌人中均匀抽取。子效果通过 ContextTarget 引用本段目标。
+    Bounce {
+        /// 总段数，含首段。
+        hits: u8,
+        /// 同一实例每次重复命中的保留比例，子效果通过 RepeatFactor 读取累计系数。
+        repeat_factor: f64,
+        effects: Vec<Effect>,
+    },
+    /// 进入时求值一次，段数须为 1 至 255 的整数。段号和重复命中系数与 Bounce 共用。
+    DynamicBounce {
+        hits: crate::expression::Expression,
+        selection: BounceSelection,
+        repeat_factor: f64,
+        effects: Vec<Effect>,
+    },
+    /// 从存活的命中目标中随机绑定一个。队友在 AfterAttack 中使用收尾时的名单，
+    /// 攻击者还可选取自己在收尾回调中追加命中的目标。
     RetargetAttackRandom {
         /// 依次执行的子效果。
         effects: Vec<Effect>,
@@ -133,16 +384,50 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
-    /// 按执行者表达式计算能量变化。
+    /// 常规回能，基础量乘目标当前能量恢复效率。
+    RegenerateEnergy {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 按表达式增减目标的终结技专属资源，按零和上限截断，独立于普通能量。
+    UltimateResource {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
+    SkillPoints {
+        amount: crate::expression::Expression,
+    },
+    /// 按执行者表达式计算固定能量变化。
     DynamicEnergy {
         /// 按所属效果解释的数值或变化量。
         amount: crate::expression::Expression,
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 每段按目标重读来源属性、倍率和固定加值。
+    DynamicDamage {
+        scale: Scale,
+        ratio: crate::expression::Expression,
+        flat: crate::expression::Expression,
+        hits: u8,
+        can_crit: bool,
+        target: Target,
+    },
+    /// 每段确定一次元素，再按各个目标计算该段伤害。
+    DynamicElementalDamage {
+        scale: Scale,
+        ratio: crate::expression::Expression,
+        flat: crate::expression::Expression,
+        hits: u8,
+        element: crate::elements::DamageElement,
+        attack_type: AttackType,
+        can_crit: bool,
+        target: Target,
+    },
     /// 使用固定基础量和命中次数执行直接伤害。
     Damage {
-        /// 基础量采用的静态属性。
+        /// Source attribute read once for the base amount shared by all hits.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -155,9 +440,36 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 在扣血或保命回调内将受影响者的生命提高至指定比例，不套用治疗加成。
+    RestoreEventHp {
+        fraction: f64,
+    },
+    /// 在扣血或保命回调内将受影响者的生命提高至指定点数，受可回复上限约束。
+    RestoreEventHpPoints {
+        amount: f64,
+    },
+    /// 临时实体在无法战斗前恢复生命并请求收尾。
+    PreventFormDeath {
+        heal_ratio: f64,
+    },
+    /// 清空目标在本场战斗中累计的实际损血。
+    ResetHpLoss {
+        target: Target,
+    },
+    /// 绕过护盾和伤害倍率，最低保留 minimum_hp 点。设为零时允许归零。
+    ConsumeHp {
+        cost: HpCost,
+        minimum_hp: f64,
+        target: Target,
+    },
+    /// 以表达式计算基础治疗量，沿用常规治疗加成与溢出结算。
+    DynamicHeal {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
     /// 计算治疗并限制到接受者生命上限。
     Heal {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -168,7 +480,7 @@ pub enum Effect {
     },
     /// 计算护盾并按容量和持续时间叠加。
     Shield {
-        /// 基础量采用的静态属性。
+        /// Source attribute read when this effect calculates its base amount.
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
         ratio: f64,
@@ -179,6 +491,17 @@ pub enum Effect {
         /// 护盾经历持有者普通回合开始的计时次数。
         duration_turns: u16,
         /// 效果目标选择器或记录中的目标 ID。
+        target: Target,
+    },
+    /// 按施加者与编号独立计时和封顶，表达式给出加成前的盾量。
+    LayeredShield {
+        key: u32,
+        mode: ShieldMode,
+        amount: crate::expression::Expression,
+        /// 施加时求值的最终上限，含护盾量加成。
+        #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "shield_limit"))]
+        max_total: crate::expression::Expression,
+        duration_turns: u16,
         target: Target,
     },
     /// 增减目标能量并限制到合法资源范围。
@@ -202,11 +525,64 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 立即结算一次攻击力倍率的持续伤害。
+    InstantDot {
+        element: crate::elements::Element,
+        ratio: f64,
+        target: Target,
+    },
+    /// 按倍率提前结算已有持续伤害，可限定属性。
+    Detonate {
+        ratio: f64,
+        element: Option<crate::elements::Element>,
+        target: Target,
+    },
     /// 扣除韧性，降至零时触发击破事件。
     Toughness {
         /// 按所属效果解释的数值或变化量。
         amount: f64,
         /// 效果目标选择器或记录中的目标 ID。
+        target: Target,
+    },
+    /// 按目标计算本段基础削韧量。
+    DynamicToughness {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 每段按目标计算基础削韧量，再结算弱点、效率及击破。
+    DynamicElementalToughness {
+        amount: crate::expression::Expression,
+        hits: u8,
+        element: crate::elements::Element,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        ignore_weakness: f64,
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        efficiency: f64,
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        super_break: Option<f64>,
+        break_damage: BreakDamage,
+        target: Target,
+    },
+    /// 逐目标检查弱点，按基础削韧量和当前效率结算。
+    ElementalToughness {
+        amount: f64,
+        element: crate::elements::Element,
+        /// 仅在弱点不匹配时使用，0 表示要求匹配，1 表示全额。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        ignore_weakness: f64,
+        /// 此次动作额外的弱点击破效率，和来源状态加算。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        efficiency: f64,
+        /// 本段命中已击破目标时的独立转化倍率。0.5 表示 50%。
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        super_break: Option<f64>,
+        break_damage: BreakDamage,
         target: Target,
     },
     /// 已组装的虚数削韧。目标韧性归零时结算一次虚数弱点击破伤害。
@@ -218,7 +594,7 @@ pub enum Effect {
         /// 本次削韧的目标选择器。
         target: Target,
     },
-    /// 登记后续终结技、额外回合或追击。
+    /// 登记后续终结技、额外回合、额外战技或追击。
     Request {
         /// 本对象的动作、请求或记录类别。
         kind: RequestKind,
@@ -226,6 +602,67 @@ pub enum Effect {
         action: Option<String>,
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
+    },
+    /// 免费追加本人的群体战技。传统召唤物使用主人的战技。
+    RequestAreaSkill {
+        action: String,
+    },
+    /// 本人同名追击最多保留一个待执行请求。
+    RequestUniqueFollowUp {
+        action: String,
+        /// 继承队友攻击的主目标，失效时随机选敌。默认在出队时按原策略选敌。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        inherit_primary: bool,
+    },
+    /// 主人请求指定忆灵追击，或该忆灵请求主人追击。执行者在出队时选择主目标。
+    RequestLinkedFollowUp {
+        memosprite: String,
+        action: String,
+    },
+    /// 队友攻击敌人后，本人追击该次攻击的主目标；出队时没有可用主目标则随机选敌。
+    RequestFollowUpOnAllyAttack {
+        action: String,
+    },
+    /// 前台受击收尾时由后台角色登记对攻击者的反击。
+    RequestCounterOnAllyAttacked {
+        action: String,
+        on_invalid: CounterFallback,
+        /// 仅新请求成功入队后执行，可在下一次独立攻击前扣除充能。
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Vec::is_empty")
+        )]
+        on_queued: Vec<Effect>,
+    },
+    /// 前台目标受击收尾时由前台角色反击，包括本人受击。
+    RequestFrontCounterOnAllyAttacked {
+        action: String,
+        on_invalid: CounterFallback,
+        /// 仅新请求成功入队后执行。
+        #[cfg_attr(
+            feature = "diagnostics",
+            serde(default, skip_serializing_if = "Vec::is_empty")
+        )]
+        on_queued: Vec<Effect>,
+    },
+    /// During AfterBeingAttacked, queue a follow-up targeting the actual attacker.
+    RequestCounter {
+        /// ID of the recipient's follow-up action with a bound primary hit.
+        action: String,
+    },
+    /// Queue a free action from this unit's permanent-death reaction.
+    RequestDeathRattle {
+        /// ID of the deceased unit's free follow-up.
+        action: String,
+    },
+    /// 按角色选择一组行动条，立即调整剩余距离。
+    AdvanceAxes {
+        /// 标准距离的比例，负数表示延后。
+        fraction: f64,
+        /// 选择行动条所属角色。
+        target: Target,
+        /// 调整范围。
+        scope: AxisScope,
     },
     /// 立即调整当前剩余行动距离。
     Advance {
@@ -263,7 +700,84 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
-    /// Only self, bound ability target or any living enemy; never consumes RNG.
+    /// 除当前回合外，没有其他已到达行动点的敌方行动轴。
+    NoReadyEnemy,
+    /// 施放前已确定的友方主目标或直接群体辅助目标包含监听者。
+    SkillTargetsSelf,
+    /// 敌方自然行动条和倒计时正在暂停。
+    EnemyTimelineSuspended,
+    /// 同阵营单位，含自身和后台，排除独立战斗事件。
+    EventSourceInTeam,
+    /// 按事件来源的实时阵位筛选，可限定为阵容角色。
+    EventSourceOnRow {
+        row: BattleRow,
+        roster_only: bool,
+    },
+    /// 按事件实际受影响单位的实时阵位筛选，包含忆灵。
+    EventTargetOnRow {
+        row: BattleRow,
+    },
+    /// 当前持有者具备发起追加攻击的权限。
+    CanFollowUp,
+    EventSourceIsTeammate,
+    /// 本队角色、忆灵或其召唤物对敌方造成的伤害，包含真实伤害。
+    TeamDamageToEnemy,
+    /// 队友本次攻击命中过敌人，含在本次攻击中退场的目标。
+    AllyAttackHitEnemy,
+    /// 敌方整次攻击命中了存活的前台目标，包含忆灵。
+    EnemyAttackHitFront,
+    /// 当前收尾事件的实际命中名单包含监听者。
+    AttackHitSelf,
+    /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
+    DotElement {
+        element: crate::elements::Element,
+    },
+    /// 直接检查事件目标携带的持续伤害，允许查询刚退场的目标。
+    EventTargetHasDot {
+        element: crate::elements::Element,
+    },
+    /// 当前至少有一个可选敌人，排除等待转阶段和尚未补位的单位。
+    HasSelectableEnemy,
+    /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
+    ElationPromoted,
+    /// 当前护盾事件的来源内编号。
+    ShieldKey {
+        key: u32,
+    },
+    /// 严格比较事件目标当前生命与生命上限的比例。
+    EventHpBelow {
+        fraction: f64,
+    },
+    EventFlag {
+        flag: EventFlag,
+    },
+    /// Check the current natural and attached weaknesses of the bound primary target.
+    AbilityTargetHasWeakness {
+        /// Element that must be present on the target when the condition executes.
+        element: crate::elements::Element,
+    },
+    /// Check the active weaknesses of the current scoped target.
+    ContextTargetHasWeakness {
+        /// Element that must be present when the condition executes.
+        element: crate::elements::Element,
+    },
+    /// 读取自身、主目标、当前目标或事件双方的实时弱点击破状态。
+    ToughnessBroken {
+        target: Target,
+    },
+    /// 本次前台攻击命中过持有指定状态的敌人，含此次攻击击倒的目标。
+    FrontAttackHitModifier {
+        id: String,
+    },
+    /// 队友本次攻击曾命中持有指定状态的敌人，含后台、忆灵及队友召唤物。
+    TeammateAttackHitModifier {
+        id: String,
+    },
+    /// 敌人当前血条已经归零，等待本次动作结束后转阶段，且仍持有指定状态。
+    PhasingEnemyHasModifier {
+        id: String,
+    },
+    /// Check one modifier ID on self, the primary or scoped target, or any enemy.
     HasModifier {
         /// 所属对象的稳定标识。
         id: String,
@@ -289,6 +803,8 @@ pub enum Condition {
         /// 本对象的动作、请求或记录类别。
         kind: ActionKind,
     },
+    /// 当前动作由额外战技请求触发，完整动作类别仍为战技。
+    ExtraSkill,
     /// 对单个条件取反。
     Not {
         /// 决定执行分支的条件。
@@ -319,6 +835,8 @@ pub enum ActionKind {
     Ultimate,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,
+    /// 独立时刻调度的欢愉技。
+    Elation,
 }
 
 /// Hit classification is independent of the enclosing skill/action kind.
@@ -332,13 +850,25 @@ pub enum AttackType {
     Pursued,
     /// 由战斗事件插入的命中。
     Insert,
+    /// A hit classified by the source as a Technique (`Maze`).
+    Maze,
+    /// Periodic damage. A tick does not register an attack recipient.
+    Dot,
+    /// A hit with the Ultimate classification (`Ultra` in raw configuration).
+    Ultimate,
+    /// A resolved amount that bypasses the normal damage multipliers.
+    TrueDamage,
+    Elation,
 }
 
-/// 由场景组装方提供的普通虚数击破伤害参数。
+/// 保留已组装虚数削韧的输入名称。
+pub type ImaginaryBreakDamage = BreakDamage;
+
+/// 场景提供的七属性击破基础参数。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-pub struct ImaginaryBreakDamage {
+pub struct BreakDamage {
     /// 来源单位等级对应的正数击破系数。
     pub level_multiplier: f64,
     /// 组装后的非负击破特攻，`1.0` 表示 100%。
@@ -362,8 +892,26 @@ pub struct Action {
     pub sp_gain: u8,
     /// 动作开始前扣除的能量。
     pub energy_cost: f64,
-    /// 动作完成且执行者存活时获得的能量。
+    /// 动作完成且执行者存活时的常规回能基础量。
     pub energy_gain: f64,
     /// 依次执行的子效果。
     pub effects: Vec<Effect>,
+}
+
+// 兼容旧回放里直接写成数值的固定上限。
+#[cfg(feature = "diagnostics")]
+fn shield_limit<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<crate::expression::Expression, D::Error> {
+    use crate::expression::Expression;
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Limit {
+        Fixed(f64),
+        Dynamic(Expression),
+    }
+    Ok(match <Limit as serde::Deserialize>::deserialize(d)? {
+        Limit::Fixed(value) => Expression::Constant { value },
+        Limit::Dynamic(expr) => expr,
+    })
 }

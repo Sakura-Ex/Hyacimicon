@@ -147,7 +147,8 @@ function legal(s: MatchSnapshot) {
     add({ kind: "restartBattle" });
     add({ kind: "leaveBattle" });
   }
-  if (phase.kind === "battleAway") add({ kind: "reenterBattle" });
+  const hasFront = p?.board.pieces.some(piece => piece.slot.zone === "front");
+  if (phase.kind === "battleAway" && hasFront) add({ kind: "reenterBattle" });
   if (!p) return actions;
   const normal = phase.kind === "preparation" && !phase.openTraitChoice;
   const returned = "view" in phase && phase.view === "preparation";
@@ -157,6 +158,7 @@ function legal(s: MatchSnapshot) {
     const active = fielded(p).length;
     for (const piece of p.board.pieces) for (const zone of zones) for (let index = 0; index < p.board[zone]; index++) {
       const destination = { zone, index };
+      if (phase.kind === "battleAway" && (piece.slot.zone === "bench" || zone === "bench")) continue;
       if (sameSlot(piece.slot, destination)) continue;
       if (piece.slot.zone === "bench" && zone !== "bench" && active >= p.board.active &&
           !p.board.pieces.some(other => sameSlot(other.slot, destination))) continue;
@@ -201,7 +203,7 @@ function legal(s: MatchSnapshot) {
   if (p.resources.gold >= 4 && p.resources.experienceToNextLevel !== null) add({ kind: "buyExperience" }, 4);
   add({ kind: "lockShop", locked: !p.shop.locked });
   if (phase.spotlightAvailable && fielded(p).length) add({ kind: "openSpotlight" });
-  add({ kind: "startBattle" });
+  if (hasFront) add({ kind: "startBattle" });
   return actions;
 }
 

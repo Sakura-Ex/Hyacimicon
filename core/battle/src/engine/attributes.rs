@@ -1,0 +1,398 @@
+//! 战斗属性沿当前生效的状态读取。只在匹配的动态贡献上追溯来源。
+use super::*;
+use crate::expression::{Expression, TargetContextField, TargetHealthField, TargetValue};
+
+struct Path<'a> {
+    key: (usize, Attribute, Read),
+    parent: Option<&'a Path<'a>>,
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 状态保留施加时的比例，缓存各持有者的基础速度，传递后按接收者白值计算。
+    pub(super) fn prepare_speed(
+        &mut self,
+        recipient: usize,
+        uses_base: bool,
+    ) -> Result<(), String> {
+        let id = self.units[self.roster_index(recipient)].spec.id;
+        let unit = &mut self.units[recipient];
+        if unit.spec.stats.speed == 0. && self.input.mechanics.inactive_turns.contains(id) {
+            return Ok(());
+        }
+        if uses_base {
+            let mechanics = &self.input.mechanics;
+            unit.modifiers.base_speed = mechanics
+                .base_speed
+                .get(id)
+                .copied()
+                .or_else(|| {
+                    mechanics
+                        .memosprites
+                        .iter()
+                        .find(|sprite| sprite.unit.id == id)
+                        .map(|sprite| sprite.unit.stats.speed)
+                })
+                .ok_or_else(|| format!("missing base_speed for {:?}", unit.spec.id))?;
+        }
+        unit.modifiers.speed_dirty = true;
+        if !self.speed_targets.contains(&recipient) {
+            self.speed_targets.push(recipient);
+        }
+        Ok(())
+    }
+
+    /// 保留已走距离。跨单位实时转化可能依赖另一名角色的状态。
+    pub(super) fn sync_speeds(&mut self) -> Result<(), String> {
+        for i in (0..self.speed_targets.len()).rev() {
+            let actor = self.speed_targets[i];
+            let book = &self.units[actor].modifiers;
+            if !book.needs_speed_update() {
+                continue;
+            }
+            if book.speed_dirty
+                && book.inherited(Attribute::Speed).is_none()
+                && !book.instances.iter().any(|m| m.definition.tracks_speed())
+            {
+                self.speed_targets.swap_remove(i);
+            }
+            let speed = self.total(actor, Attribute::Speed)?;
+            let Some(axis) = self.units[actor].axis else {
+                continue;
+            };
+            if self.axes[axis].dormant && self.units[actor].spec.stats.speed == 0. {
+                self.units[actor].modifiers.speed_dirty = false;
+                continue;
+            }
+            self.check_enemy_spawn_axis(actor, self.axes[axis].remaining, speed)?;
+            if !speed.is_finite() || speed <= 0.0 || !(DISTANCE / speed).is_finite() {
+                return Err(format!(
+                    "invalid modified speed for {:?}",
+                    self.units[actor].spec.id
+                ));
+            }
+            self.axes[axis].speed = speed;
+            if self.units[actor].modifiers.update_speed_steps(speed) {
+                self.refresh_modified_hp(actor)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 倍率只传递相对中性值的变化量，避免重复累加 1。
+    fn inheritance_source(
+        &self,
+        owner: usize,
+        stat: Attribute,
+        path: Option<&Path<'_>>,
+    ) -> Result<f64, String> {
+        let value = self.attribute(owner, stat, Read::Total, path)?;
+        Ok(match stat {
+            Attribute::EnergyRegenRate | Attribute::IndependentMultiplier => value - 1.0,
+            _ => value,
+        })
+    }
+
+    pub(super) fn inheritance_snapshot(
+        &self,
+        owner: usize,
+        stat: Attribute,
+        ratio: f64,
+    ) -> Result<f64, String> {
+        finite(
+            self.inheritance_source(owner, stat, None)? * ratio,
+            "memosprite inheritance",
+        )
+    }
+
+    pub(super) fn total(&self, actor: usize, stat: Attribute) -> Result<f64, String> {
+        self.attribute(actor, stat, Read::Total, None)
+    }
+
+    pub(super) fn evaluate(&self, owner: usize, value: &Expression) -> Result<f64, String> {
+        self.formula(owner, value, None)
+    }
+
+    fn formula(
+        &self,
+        owner: usize,
+        value: &Expression,
+        path: Option<&Path<'_>>,
+    ) -> Result<f64, String> {
+        value.evaluate_in(
+            &|key| self.units[owner].dynamic_values.get(key).copied(),
+            &|scope, key| self.dynamic_scopes.get(owner, scope, key),
+            &|stat, read| self.attribute(owner, stat, read, path),
+            Some(self.units[owner].health),
+            &|field| self.event.value(field, self.attack.snapshot.as_ref()),
+            &|value| match value {
+                TargetValue::Variable(target, key, default) => {
+                    let unit = &self.units[self.expression_target(owner, target)?];
+                    Ok(unit.dynamic_values.get(key).copied().unwrap_or(default))
+                }
+                TargetValue::Attribute(target, stat, read) => {
+                    self.attribute(self.expression_target(owner, target)?, stat, read, path)
+                }
+                TargetValue::Health(target, field) => {
+                    let unit = &self.units[self.expression_target(owner, target)?];
+                    Ok(match field {
+                        TargetHealthField::Hp => unit.hp,
+                        TargetHealthField::MaxHp => unit.health.max_hp,
+                        TargetHealthField::RecoverableHpCap => unit.health.recoverable_hp_cap,
+                        TargetHealthField::AccumulatedHpLoss => unit.health.accumulated_hp_loss,
+                    })
+                }
+                TargetValue::Energy(target) => {
+                    Ok(self.units[self.expression_target(owner, target)?].energy)
+                }
+                TargetValue::Toughness(target, ratio) => {
+                    let i = self.expression_target(owner, target)?;
+                    let unit = &self.units[i];
+                    if !ratio || unit.toughness == 0. {
+                        return Ok(unit.toughness);
+                    }
+                    let max = self
+                        .checked_gauge(i, unit.toughness, "target toughness")?
+                        .ok_or_else(|| format!("missing max_toughness for {}", unit.spec.id))?;
+                    Ok(unit.toughness / max)
+                }
+                TargetValue::Context(field) => self.target_context_value(field),
+            },
+        )
+    }
+
+    fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
+        match target {
+            Target::SelfUnit => Ok(owner),
+            Target::OwnedMemosprite => self
+                .owned_memosprite(owner)
+                .ok_or_else(|| "missing living memosprite".into()),
+            Target::MemospriteOwner => self
+                .memosprite_owner(owner)
+                .ok_or_else(|| "missing living memosprite owner".into()),
+            Target::EventSource => self
+                .event
+                .source
+                .and_then(Source::unit)
+                .ok_or_else(|| "missing event source unit".into()),
+            Target::EventTarget => self
+                .event
+                .target
+                .ok_or_else(|| "missing event target".into()),
+            Target::ActionCaster => self
+                .action_caster()
+                .ok_or_else(|| "missing action caster".into()),
+            Target::AbilityTarget => self
+                .bound_target
+                .ok_or_else(|| "missing ability target".into()),
+            Target::ContextTarget => self
+                .context_target
+                .ok_or_else(|| "missing context target".into()),
+            _ => Err(format!("unsupported expression target {target:?}")),
+        }
+    }
+
+    fn target_context_value(&self, field: TargetContextField) -> Result<f64, String> {
+        let target = self.context_target.ok_or("missing context target")?;
+        let frame = self.target_frame.ok_or("missing target context")?;
+        Ok(match field {
+            TargetContextField::TargetIndex => frame.target_index as f64,
+            TargetContextField::HitIndex => frame.hit_index.ok_or("missing hit index")? as f64,
+            TargetContextField::BounceIndex => {
+                f64::from(frame.bounce.ok_or("missing bounce context")?.index)
+            }
+            TargetContextField::PreviousHits => {
+                f64::from(frame.bounce.ok_or("missing bounce context")?.previous_hits)
+            }
+            TargetContextField::RepeatFactor => {
+                frame.bounce.ok_or("missing bounce context")?.repeat_factor
+            }
+            TargetContextField::IsPrimary => {
+                if target == frame.primary.ok_or("missing primary target")? {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            TargetContextField::Distance => {
+                let primary = frame.primary.ok_or("missing primary target for distance")?;
+                match (frame.anchor, self.units[target].position) {
+                    (
+                        Some(BattlePosition::Line { row, slot }),
+                        Some(BattlePosition::Line {
+                            row: other,
+                            slot: dest,
+                        }),
+                    ) if row == other && self.units[primary].ally == self.units[target].ally => {
+                        slot.abs_diff(dest) as f64
+                    }
+                    _ => return Err("target distance requires positions in the same row".into()),
+                }
+            }
+        })
+    }
+
+    fn attribute(
+        &self,
+        actor: usize,
+        stat: Attribute,
+        read: Read,
+        parent: Option<&Path<'_>>,
+    ) -> Result<f64, String> {
+        let unit = &self.units[actor];
+        let stats = unit.spec.stats;
+        if stat == Attribute::Speed
+            && stats.speed == 0.
+            && self.input.mechanics.inactive_turns.contains(unit.spec.id)
+        {
+            return Ok(0.);
+        }
+        let base = match stat {
+            Attribute::Speed => unit.unmodified_speed,
+            Attribute::Attack => stats.attack,
+            Attribute::Defense => stats.defense,
+            Attribute::CritRate => stats.crit_rate,
+            Attribute::CritDamage => stats.crit_damage,
+            Attribute::Elation => 0.,
+            Attribute::DamageBonus => stats.damage_bonus,
+            Attribute::HealingBonus => stats.healing_bonus,
+            Attribute::EnergyRegenRate => 1.0,
+            Attribute::BreakEffect => unit.borrowed.map_or(0., |b| b.break_effect),
+            Attribute::BreakEfficiency => unit.borrowed.map_or(0., |b| b.break_efficiency),
+            Attribute::EffectHit
+            | Attribute::EffectRes
+            | Attribute::ControlRes
+            | Attribute::SuperBreakBonus
+            | Attribute::BreakVulnerability => 0.0,
+            Attribute::Taunt => stats.taunt,
+            Attribute::DefenseReduction => stats.defense_reduction,
+            Attribute::DefenseIgnore => stats.defense_ignore,
+            Attribute::Resistance => stats.resistance,
+            Attribute::ResistancePenetration => stats.resistance_penetration,
+            Attribute::Vulnerability => stats.vulnerability,
+            Attribute::DamageReduction => stats.damage_reduction,
+            Attribute::IndependentMultiplier => stats.independent_multiplier,
+            Attribute::IncomingHealingBonus => stats.incoming_healing_bonus,
+            Attribute::ShieldBonus => stats.shield_bonus,
+        };
+        let base = base + self.character_attribute(actor, stat);
+        let value = self.modified_attribute(actor, stat, read, parent, base)?;
+        if stat == Attribute::DamageReduction {
+            let retained = unit.modifiers.damage_retention(value)?;
+            if retained != 1.0 - value {
+                return Ok(1.0 - retained);
+            }
+        }
+        Ok(value)
+    }
+
+    /// 结算时直接使用承伤倍率，避免很小的倍率经两次相减后丢失。
+    pub(super) fn damage_retention(&self, actor: usize) -> Result<f64, String> {
+        let unit = &self.units[actor];
+        let base = self.modified_attribute(
+            actor,
+            Attribute::DamageReduction,
+            Read::Total,
+            None,
+            unit.spec.stats.damage_reduction,
+        )?;
+        unit.modifiers.damage_retention(base)
+    }
+
+    /// 元素面板替换基础抗性，通用抗性增减和继承仍然生效。
+    pub(super) fn resistance(&self, actor: usize, base: f64) -> Result<f64, String> {
+        self.modified_attribute(actor, Attribute::Resistance, Read::Total, None, base)
+    }
+
+    fn modified_attribute(
+        &self,
+        actor: usize,
+        stat: Attribute,
+        read: Read,
+        parent: Option<&Path<'_>>,
+        base: f64,
+    ) -> Result<f64, String> {
+        let unit = &self.units[actor];
+        if !unit.modifiers.touches(stat) {
+            return Ok(base);
+        }
+        let key = (actor, stat, read);
+        let mut ancestor = parent;
+        let mut depth = 0;
+        while let Some(step) = ancestor {
+            if step.key == key {
+                return Err(format!(
+                    "cyclic attribute conversion on {} {stat:?}",
+                    unit.spec.id
+                ));
+            }
+            depth += 1;
+            if depth > 32 {
+                return Err("attribute conversion chain exceeds 32 links".into());
+            }
+            ancestor = step.parent;
+        }
+        let path = Path { key, parent };
+        // 继承计入忆灵基本区。主人按总值读取，共用转化路径以检测反向依赖。
+        let mut delta = match unit.modifiers.inherited(stat) {
+            Some(InheritedValue::Snapshot(value)) => *value,
+            Some(InheritedValue::Dynamic { owner, ratio }) => {
+                self.inheritance_source(*owner, stat, Some(&path))? * ratio
+            }
+            None => 0.0,
+        };
+        let base_attack = || {
+            self.input
+                .mechanics
+                .base_attack
+                .get(self.units[self.roster_index(actor)].spec.id)
+                .copied()
+                .unwrap_or(unit.spec.stats.attack)
+        };
+        let mut defense_ratio = 0.0;
+        for instance in &unit.modifiers.instances {
+            let stacks = f64::from(instance.state.stacks);
+            for &(property, value) in &instance.values {
+                if property.attribute() == Some(stat)
+                    && !matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
+                {
+                    match property {
+                        Property::AttackAddedRatio => delta += base_attack() * value * stacks,
+                        Property::AttackBonusIfEffectHit { threshold_percent } => {
+                            let hit = self.attribute(
+                                actor,
+                                Attribute::EffectHit,
+                                Read::Total,
+                                Some(&path),
+                            )?;
+                            if hit >= f64::from(threshold_percent) / 100. {
+                                delta += base_attack() * value * stacks;
+                            }
+                        }
+                        Property::DefenseAddedRatio => defense_ratio += value * stacks,
+                        Property::SpeedAddedRatio => {
+                            delta += value * unit.modifiers.base_speed * stacks
+                        }
+                        Property::TauntRatio => delta += unit.spec.stats.taunt * value * stacks,
+                        _ => delta += value * stacks,
+                    }
+                }
+            }
+            // 只有实时转化不进入施加时的快照列表。
+            if instance.values.len() == instance.definition.properties.len() {
+                continue;
+            }
+            for change in &instance.definition.properties {
+                if let Property::Conversion { target, layer } = change.property {
+                    if stat == target && layer.included(read) {
+                        delta += self.formula(instance.source_index, &change.value, Some(&path))?
+                            * stacks;
+                    }
+                }
+            }
+        }
+        if stat == Attribute::Defense {
+            return self.modified_defense(actor, base + delta, defense_ratio);
+        }
+        finite(base + delta, "modified attribute")
+    }
+}

@@ -1,0 +1,543 @@
+//! 场上单位、行动轴、终结技和有限队列的索引。退场保留历史实例。
+use super::*;
+
+/// 排序键依次为优先级、入场下标、技能下标。可用性在每个决策点重新检查。
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::engine) struct Ultimate {
+    priority: i64,
+    pub(in crate::engine) actor: usize,
+    pub(in crate::engine) action: usize,
+}
+
+impl Ultimate {
+    fn for_unit<'a>(
+        actor: usize,
+        unit: &'a UnitSpec<'_>,
+        rules: &'a Mechanics,
+    ) -> impl Iterator<Item = Self> + 'a {
+        unit.actions
+            .iter()
+            .enumerate()
+            .filter_map(move |(action, a)| {
+                if a.kind != ActionKind::Ultimate {
+                    return None;
+                }
+                // 先扩宽到 i64，反向排列时也能容纳 i32::MIN 的相反数。
+                let priority = i64::from(*rules.ultimate_priority.get(unit.id).unwrap_or(&0));
+                Some(Self {
+                    priority: if rules.larger_priority_first {
+                        -priority
+                    } else {
+                        priority
+                    },
+                    actor,
+                    action,
+                })
+            })
+    }
+}
+
+/// 只有入场、退场与补位流程修改这些索引。动作结算中仍需单独检查存活。
+pub(in crate::engine) struct FieldIndex {
+    members: Vec<usize>,
+    ally_count: usize,
+    axes: Vec<usize>,
+    ultimates: Vec<Ultimate>,
+    queue_next: usize,
+    queue_slots: Vec<Option<usize>>,
+}
+
+impl FieldIndex {
+    pub(super) fn initial<'a>(
+        s: &'a Scenario,
+        units: &mut [CombatUnit<'a>],
+        budget: f64,
+    ) -> (Self, Vec<Axis<'a>>) {
+        let mut axes = Vec::with_capacity(
+            1 + units.len() + s.mechanics.traditional_summons.len() + Independents::capacity_for(s),
+        );
+        axes.push(Axis {
+            remaining: budget,
+            ..Axis::new("$countdown", 1.0, AxisKind::Countdown)
+        });
+        let initial_count = units.len() - s.allies.len();
+        let mut field = Self {
+            members: Vec::with_capacity(units.len()),
+            ally_count: 0,
+            axes: vec![0],
+            ultimates: Vec::new(),
+            queue_next: initial_count,
+            queue_slots: (0..s.mechanics.queue_capacity.unwrap_or(0))
+                .map(|i| (i < initial_count).then_some(s.allies.len() + i))
+                .collect(),
+        };
+        for (owner, unit) in units.iter_mut().enumerate() {
+            if unit.absent {
+                continue;
+            }
+            field.axes.push(axes.len());
+            field.register(owner, unit.ally);
+            field
+                .ultimates
+                .extend(Ultimate::for_unit(owner, &unit.spec, &s.mechanics));
+            unit.axis = Some(axes.len());
+            let mut axis = Axis::new(
+                unit.spec.id,
+                unit.spec.stats.speed,
+                AxisKind::Normal(UnitId(owner)),
+            );
+            axis.dormant = s.mechanics.inactive_turns.contains(unit.spec.id);
+            axes.push(axis);
+        }
+        field.ultimates.sort_unstable();
+        (field, axes)
+    }
+
+    fn register(&mut self, actor: usize, ally: bool) {
+        if ally {
+            self.members.insert(self.ally_count, actor);
+            self.ally_count += 1;
+        } else {
+            self.members.push(actor);
+        }
+    }
+
+    /// 友方在前，各阵营内部保持入场顺序。
+    pub(in crate::engine) fn members(&self) -> &[usize] {
+        &self.members
+    }
+
+    pub(in crate::engine) fn side(&self, ally: bool) -> &[usize] {
+        let (allies, enemies) = self.members.split_at(self.ally_count);
+        if ally {
+            allies
+        } else {
+            enemies
+        }
+    }
+
+    /// 调度顺序独立于阵营，首项始终为倒计时。
+    pub(in crate::engine) fn axes(&self) -> &[usize] {
+        &self.axes
+    }
+
+    pub(in crate::engine) fn ultimates(&self) -> &[Ultimate] {
+        &self.ultimates
+    }
+}
+
+impl<'a, F: DamageFormula> State<'a, F> {
+    /// 当前仍有敌方单位或本波有限队列中的替补。
+    pub(in crate::engine) fn enemies_present(&self) -> bool {
+        let queued = self.input.mechanics.queue_capacity.is_some()
+            && self.field.queue_next < self.input.waves[0].len();
+        queued
+            || self
+                .field
+                .side(false)
+                .iter()
+                .any(|&i| self.units[i].alive())
+    }
+
+    pub(in crate::engine) fn queue_result(&self) -> Option<QueueResult> {
+        self.input
+            .mechanics
+            .queue_capacity
+            .map(|capacity| QueueResult {
+                capacity,
+                active_slots: self
+                    .field
+                    .queue_slots
+                    .iter()
+                    .map(|i| {
+                        i.filter(|&i| self.units[i].alive())
+                            .map(|i| self.units[i].spec.id.to_owned())
+                    })
+                    .collect(),
+                remaining_ids: self.input.waves[0][self.field.queue_next..]
+                    .iter()
+                    .map(|u| u.id.clone())
+                    .collect(),
+            })
+    }
+
+    /// 在入场效果前初始化敌人的行动距离。
+    pub(in crate::engine) fn initialize_enemy_distance(
+        &mut self,
+        actor: usize,
+    ) -> Result<(), String> {
+        let ratios = &self.input.mechanics.enemy_spawn_delay_ratios;
+        if ratios.is_empty() {
+            return Ok(());
+        }
+        let choice = if ratios.len() == 1 {
+            0
+        } else {
+            self.draw_enemy_spawn_delay(actor, ratios.len())?
+        };
+        let distance = DISTANCE * (1.0 + ratios[choice]);
+        let axis = self.primary(actor);
+        self.axes[axis].remaining = distance;
+        trace!(
+            self,
+            "enemy_spawn_delay",
+            actor,
+            None,
+            None,
+            Some(distance),
+            None
+        );
+        Ok(())
+    }
+
+    /// 运行时变速或改变距离后，仍须能计算有限的等待时间。
+    pub(in crate::engine) fn check_enemy_spawn_axis(
+        &self,
+        actor: usize,
+        distance: f64,
+        speed: f64,
+    ) -> Result<(), String> {
+        let unit = &self.units[actor];
+        if !unit.ally
+            && !self.input.mechanics.enemy_spawn_delay_ratios.is_empty()
+            && !has_finite_wait(distance, speed)
+        {
+            return Err(format!(
+                "enemy spawn delay requires positive speed and finite waiting AV for {:?}",
+                unit.spec.id
+            ));
+        }
+        Ok(())
+    }
+
+    /// 新轴追加到调度顺序末尾，历史轴下标始终有效。
+    pub(in crate::engine) fn append_axis(&mut self, axis: Axis<'a>) -> usize {
+        let index = self.axes.len();
+        self.field.axes.push(index);
+        self.axes.push(axis);
+        index
+    }
+
+    /// 同名敌人也使用新的运行时下标和行动轴。
+    pub(in crate::engine) fn spawn_enemy(
+        &mut self,
+        spec: &'a Unit,
+        slot: usize,
+    ) -> Result<usize, String> {
+        let mut unit = CombatUnit::enemy(spec, slot, &self.input.mechanics);
+        if self.occupation_owner.is_some() {
+            if let Some(rule) = &self.input.mechanics.hp_occupation {
+                unit.initialize_occupation(rule, &self.units)?;
+            }
+        }
+        let index = self.enter_unit(unit);
+        self.initialize_enemy_distance(index)?;
+        Ok(index)
+    }
+
+    /// 新动作表改变招式下标。未选招的额外回合和独立召唤物不依赖旧表。
+    fn replace_enemy_actions(&mut self, index: usize, actions: &'a [Action]) {
+        self.pending
+            .turns
+            .retain(|p| p.actor != index || p.action.is_none());
+        self.pending
+            .direct_actions
+            .retain(|p| p.actor != index || p.summon.is_some() || p.action.is_none());
+
+        self.field.ultimates.retain(|op| op.actor != index);
+        self.units[index].spec.actions = actions;
+
+        for ult in Ultimate::for_unit(index, &self.units[index].spec, &self.input.mechanics) {
+            let at = self.field.ultimates.partition_point(|other| other < &ult);
+            self.field.ultimates.insert(at, ult);
+        }
+    }
+
+    /// 动作结束后统一恢复同批归零的敌人，再依次通知阶段事件。
+    pub(in crate::engine) fn settle_enemy_phases(&mut self) -> Result<(), String> {
+        while !self.pending_phases.is_empty() {
+            let batch = std::mem::take(&mut self.pending_phases);
+            let rules = &self.input.mechanics;
+            let occupation_active = self.occupation_owner.is_some();
+
+            for &index in &batch {
+                let unit = &mut self.units[index];
+                let next = rules
+                    .enemy_phases
+                    .get(unit.spec.id)
+                    .and_then(|phases| phases.get(unit.phase as usize - 1))
+                    .ok_or_else(|| {
+                        format!(
+                            "missing next enemy phase for {:?} at phase {}",
+                            unit.spec.id, unit.phase
+                        )
+                    })?;
+
+                unit.phase = unit
+                    .phase
+                    .checked_add(1)
+                    .ok_or("enemy phase number overflow")?;
+                unit.hp_basis = next.max_hp;
+                unit.health.initial_max_hp = next.max_hp;
+
+                unit.occupied_hp = rules
+                    .hp_occupation
+                    .as_ref()
+                    .filter(|rule| occupation_active && !rule.excluded.contains(unit.spec.id))
+                    .map_or(0., |rule| unit.retained_occupation(rule));
+
+                if next.clear_modifiers {
+                    unit.modifiers.instances.clear();
+                    unit.modifiers.speed_dirty = true;
+                    unit.modifiers.currency_wars_revision += 1;
+                }
+
+                unit.refresh_hp_limits()?;
+                unit.hp = unit.health.recoverable_hp_cap.min(unit.health.max_hp);
+
+                unit.max_toughness = next.toughness.or(unit.max_toughness);
+                if let Some(maximum) = unit
+                    .max_toughness
+                    .or_else(|| rules.toughness.get(unit.spec.id).copied())
+                {
+                    unit.toughness = maximum;
+                    unit.toughness_broken = maximum == 0.;
+                }
+
+                if let Some(actions) = next.actions.as_deref() {
+                    self.replace_enemy_actions(index, actions);
+                }
+            }
+
+            self.sync_speeds()?;
+
+            for index in batch {
+                trace!(
+                    self,
+                    "enemy_phase_changed",
+                    index,
+                    Some(index),
+                    None,
+                    Some(f64::from(self.units[index].phase)),
+                    None
+                );
+                self.dispatch_event(
+                    BattleEvent::EnemyPhaseChanged,
+                    Some(index.into()),
+                    None,
+                    None,
+                    EventContext {
+                        source: Some(index.into()),
+                        target: Some(index),
+                        ..Default::default()
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 历史实例和轴只向末尾追加，阵营分区只调整场上名单。
+    pub(in crate::engine) fn enter_unit(&mut self, mut unit: CombatUnit<'a>) -> usize {
+        let index = self.units.len();
+        self.field.register(index, unit.ally);
+        for ult in Ultimate::for_unit(index, &unit.spec, &self.input.mechanics) {
+            let at = self.field.ultimates.partition_point(|other| other < &ult);
+            self.field.ultimates.insert(at, ult);
+        }
+        let mut axis = Axis::new(
+            unit.spec.id,
+            unit.spec.stats.speed,
+            AxisKind::Normal(UnitId(index)),
+        );
+        axis.dormant = unit.ally && self.input.mechanics.inactive_turns.contains(unit.spec.id);
+        unit.axis = Some(self.append_axis(axis));
+        self.units.push(unit);
+        index
+    }
+
+    pub(super) fn remove_memosprite(&mut self, actor: usize) -> Result<(), String> {
+        // 退场实例仍会出现在观测和终局结果中，固定此刻来自主人的减伤。
+        let stat = Attribute::DamageReduction;
+        if let Some(InheritedValue::Dynamic { owner, ratio }) =
+            self.units[actor].modifiers.inherited(stat)
+        {
+            let value = self.inheritance_snapshot(*owner, stat, *ratio)?;
+            self.units[actor].modifiers.freeze_inheritance(stat, value);
+        }
+        self.units[actor].hp = 0.;
+        self.remove_ally(actor);
+        trace!(self, "memosprite_exit", actor, None, None, None, None);
+        Ok(())
+    }
+
+    pub(in crate::engine) fn remove_ally(&mut self, actor: usize) {
+        let unit = &mut self.units[actor];
+        unit.position = None;
+        self.field.members.retain(|&i| i != actor);
+        self.field.ally_count -= 1;
+        self.speed_targets.retain(|&i| i != actor);
+        self.hp_inheritance.retain(|link| link.sprite != actor);
+        self.pending.turns.retain(|p| p.actor != actor);
+        self.pending.direct_actions.retain(|p| p.actor != actor);
+        self.field.ultimates.retain(|op| op.actor != actor);
+        self.field.axes.retain(|&i| Some(i) != unit.axis);
+    }
+
+    /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。
+    pub(in crate::engine) fn retire_enemies(&mut self) {
+        self.field.members.retain(|&i| {
+            let unit = &mut self.units[i];
+            if unit.ally || unit.alive() {
+                return true;
+            }
+            unit.position = None;
+            false
+        });
+        self.field
+            .ultimates
+            .retain(|op| self.units[op.actor].position.is_some());
+        self.field.axes.retain(|&i| {
+            let axis = &self.axes[i];
+            !axis.is_enemy(&self.units) || axis.active(&self.units)
+        });
+    }
+
+    /// 完整动作与复活结算结束后才复用槽位。
+    pub(in crate::engine) fn refill_queue(&mut self) -> Result<(), String> {
+        if self.input.mechanics.queue_capacity.is_none() {
+            return Ok(());
+        }
+        let mut retired = false;
+        let previous = self.field.queue_next;
+        let queue = &self.input.waves[0];
+        for slot in 0..self.field.queue_slots.len() {
+            if self.field.queue_slots[slot].is_some_and(|i| self.units[i].alive()) {
+                continue;
+            }
+            if !retired && self.field.queue_slots[slot].is_some() {
+                self.retire_enemies();
+                retired = true;
+            }
+            self.field.queue_slots[slot] = None;
+            if self.field.queue_next == queue.len() {
+                continue;
+            }
+            let spec = &queue[self.field.queue_next];
+            let index = self.spawn_enemy(spec, slot)?;
+            self.field.queue_slots[slot] = Some(index);
+            self.field.queue_next += 1;
+            trace!(
+                self,
+                "queue_spawn",
+                index,
+                None,
+                None,
+                Some(slot as f64),
+                None
+            );
+        }
+        if self.field.queue_next != previous {
+            self.dispatch(BattleEvent::EnemyReinforced, None, None)?;
+            self.settle_enemy_phases()?;
+            self.refresh_control()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn living_queries_follow_death_and_return_without_changing_eligibility() {
+        let mut s = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        let mut red = s.allies[0].clone();
+        red.id = "red".into();
+        s.allies.push(red);
+        s.mechanics.ally_positions = vec![
+            BattlePosition::Line {
+                row: BattleRow::Front,
+                slot: 0,
+            },
+            BattlePosition::Line {
+                row: BattleRow::Back,
+                slot: 0,
+            },
+        ];
+        s.mechanics.roster_only.insert(1);
+        let mut state = State::new(&s, 1, StandardDamage, false).unwrap();
+        for hp in [0., 1.] {
+            state.units[0].hp = hp;
+            let expected = if hp > 0. { vec![0] } else { vec![] };
+            assert_eq!(state.living_participants().collect::<Vec<_>>(), expected);
+            assert_eq!(state.living_allies().collect::<Vec<_>>(), expected);
+            assert_eq!(state.allies_present(), hp > 0.);
+            assert!(s.is_participant(0));
+            assert!(!s.is_participant(1));
+        }
+    }
+
+    #[test]
+    fn later_ally_joins_its_side_without_renumbering_existing_actors_or_axes() {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        let mut second = scene.allies[0].clone();
+        second.id = "second".into();
+        scene.allies.push(second);
+        let mut guest = scene.allies[0].clone();
+        guest.id = "guest".into();
+        let mut state = State::new(&scene, 1, StandardDamage, false).unwrap();
+        let enemy = &scene.waves[0][0];
+        let actor = state.enter_unit(CombatUnit::new(
+            &guest,
+            true,
+            BattlePosition::Line {
+                row: BattleRow::Front,
+                slot: 2,
+            },
+            &scene.mechanics,
+        ));
+        assert_eq!(actor, 3);
+        assert_eq!(state.field.members(), &[0, 1, 3, 2]);
+        assert_eq!(state.field.side(true), &[0, 1, 3]);
+        assert_eq!(state.field.side(false), &[2]);
+        assert_eq!(state.field.axes(), &[0, 1, 2, 3, 4]);
+        assert_eq!(state.primary(2), 3);
+        assert_eq!(state.primary(actor), 4);
+        assert_eq!(
+            state
+                .targets(0, "check", Target::AllEnemies)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            [2]
+        );
+        assert_eq!(
+            state
+                .targets(2, "check", Target::AllEnemies)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            [0, 1, 3]
+        );
+
+        state.units[2].hp = 0.;
+        state.retire_enemies();
+        assert_eq!(state.spawn_enemy(enemy, 0).unwrap(), 4);
+        assert_eq!(state.field.members(), &[0, 1, 3, 4]);
+        assert_eq!(state.field.side(false), &[4]);
+        assert_eq!(state.field.axes(), &[0, 1, 2, 4, 5]);
+        assert_eq!(state.primary(actor), 4);
+        assert_eq!(state.units[2].position, None);
+        assert_eq!(state.units[4].spec.id, enemy.id);
+        assert_eq!(state.observed_actor_index(4), 4);
+        assert_eq!(state.runtime_actor_index(3), actor);
+    }
+}

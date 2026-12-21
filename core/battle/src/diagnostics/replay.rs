@@ -62,7 +62,7 @@ enum Choice {
         actor: String,
         /// 该单位的技能 ID。
         action: String,
-        /// Optional stable ID of the selected primary enemy.
+        /// Optional stable ID of the selected primary enemy or ally.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
     },
@@ -107,8 +107,15 @@ impl ExpectedEvent {
         {
             return Err(format!(
                 "event {} mismatch: expected {} actor {:?} action {:?} target {:?}, got {} actor {:?} action {:?} target {:?}",
-                actual.index, self.kind, self.actor, self.action, self.target,
-                actual.kind, actual.actor, actual.action, actual.target,
+                actual.index,
+                self.kind,
+                self.actor,
+                self.action,
+                self.target,
+                actual.kind,
+                actual.actor,
+                actual.action,
+                actual.target,
             ));
         }
         let Some(expected) = self.amount else {
@@ -176,6 +183,11 @@ impl ReplayReport<'_> {
     /// Borrow the result of the same session that produced the replay.
     pub fn battle_result(&self) -> &crate::model::BattleResult {
         &self.battle.result
+    }
+
+    /// Read the state immediately before each scripted decision, in replay order.
+    pub fn decision_observations(&self) -> impl Iterator<Item = &Observation> {
+        self.steps.iter().map(|step| &step.observation)
     }
 }
 

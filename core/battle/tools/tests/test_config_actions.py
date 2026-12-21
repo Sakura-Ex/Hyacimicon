@@ -36,6 +36,28 @@ class ConfigTests(unittest.TestCase):
         effects=self.compiler.tasks([{'$type':'RPG.GameCore.DamageByAttackProperty','TargetType':{'$type':'RPG.GameCore.TargetAlias','Alias':'AbilityTargetEntity'},'AttackProperty':{'$type':'RPG.GameCore.AttackData','DamageType':{'DamageType':'Quantum'},'DamagePercentage':{'Value':2.5},'SPHitRatio':{'Value':0.5}}}],'probe')
         self.assertEqual(effects[-1],{'type':'energy','amount':5.0,'target':'ability_target'})
 
+    def test_unknown_hit_energy_requires_an_explicit_zero_hit_ratio(self):
+        """Unknown base energy remains an error unless the attack contributes none."""
+        compiler = Compiler([], {}, [], None)
+        attack = {
+            '$type': 'RPG.GameCore.AttackData',
+            'DamageType': {'DamageType': 'Imaginary'},
+            'DamagePercentage': {'Value': 1},
+        }
+        task = {
+            '$type': 'RPG.GameCore.DamageByAttackProperty',
+            'TargetType': {'$type': 'RPG.GameCore.TargetAlias', 'Alias': 'AbilityTargetEntity'},
+            'AttackProperty': attack,
+        }
+        with self.assertRaisesRegex(Unsupported, 'probe/0/AttackProperty/SPHitRatio: nonzero hit ratio'):
+            compiler.tasks([task], 'probe')
+        attack['SPHitRatio'] = {'Value': 1}
+        with self.assertRaisesRegex(Unsupported, 'probe/0/AttackProperty/SPHitRatio: nonzero hit ratio'):
+            compiler.tasks([task], 'probe')
+        attack['SPHitRatio'] = {'Value': 0}
+        self.assertEqual(compiler.tasks([task], 'probe')[-1],
+                         {'type': 'energy', 'amount': 0.0, 'target': 'ability_target'})
+
     def test_explicit_unimplemented_last_kill_flag_rejects(self):
         """Do not silently accept false or nonboolean last-kill behavior."""
         for value in [False, 0, 1, None]:

@@ -4,6 +4,8 @@
 
 调用方将会话推进到下一个决策点，读取当前观测与合法操作，再提交选择。
 
+`Decision.legal` 供整场战斗的调用方使用，可包含敌方和后台动作。玩家排轴时要逐个动作确认控制权。例如敌方自然回合里，玩家仍可能插入我方终结技。配置依据和回放对照见[战斗选招与排轴](action-selection.md)。
+
 ---
 
 ## 1. 会话生命周期与调用流程
@@ -36,7 +38,7 @@ flowchart TD
 
 引擎在以下三个时机产出决策点：
 
-1. **`DecisionPoint::NormalTurn`**：单位常规行动回合。必须从 `legal` 动作列表中选取一个合法的操作（如普攻或战技），不可提交 `None`。
+1. **`DecisionPoint::NormalTurn`**。合法列表先列当前角色的普攻和战技，再列就绪的终结技。提交终结技后，下一次选招使用新的决策 ID。若前面已排有普通额外回合，终结技保留在队列中，当前角色继续选招。
 2. **`DecisionPoint::ExtraTurn`**：由机制赋予的额外行动回合。同样必须选取一个合法动作，执行后不消耗自然 AV 时间。
 3. **`DecisionPoint::Insert`**：行动间隙的终结技插入窗口。调用方可从就绪的终结技列表中提交预插队请求，或提交 `None` 放弃本次插入机会。
 
@@ -47,22 +49,30 @@ flowchart TD
 决策发生时，调用方可读取以下字段：
 
 - **时钟与轮次**：当前已流逝 AV (`now`)、当前 Cycle 索引、本轮剩余 AV 及对局总剩余 AV 预算。
+- **枷锁灵柩**：观测与最终结果的 `enemy_timeline_suspension.remaining_av` 表示剩余锁定时间，雪衣的 `dynamic_values["xueyi.shackle_coffin_uses"]` 记录本场已生效次数。倒计时的 `cycle_remaining_av` 和 `remaining_av` 单独报告原始额度。敌方 `waiting_av` 已含锁定等待时间。例如本轮剩余 60 AV，锁定 25 AV 后自然推进 10 AV，本轮仍余 60 AV，缓冲还剩 15 AV。
 - **战技点**：我方与敌方当前持有的共享战技点（Skill Points）。
 - **行动轴排序**：所有存活单位按行动顺序排列的 [`AxisPosition`](../../../core/battle/src/decision.rs) 列表（包含单位 ID、剩余行动距离、实时速度与等待 AV）。
 - **单位快照**：已入场单位的状态，包含阵亡记录，以及生命、护盾、能量、韧性、动态变量、Modifier 和自然/附加弱点。
 
-存活且在场的召唤物进入行动轴。单位快照和最终结果通过 `summon_owner` 标识召唤物的主人 ID，召唤物离场后仍保留记录，`alive` 为 `false`，`hp` 保留离场时的数值。
+在 `Observation.axis` 中，传统召唤物的 `id` 标识行动条，`summon_owner` 指向 `Observation.units` 里的主人 ID。主人离场后，对应行动条退出调度。最终结果的 `BattleResult.summon_axes` 保留各条记录，包括 `owner`、`speed`、`remaining_distance`、`modifiers` 和在场标记 `present`。原先从 `UnitResult.summon_owner` 查找召唤物的调用方应改读这些字段。
 
 `legal` 中的 `Operation` 由单位索引和动作索引组成。
 
-Use `legal_primary_targets(decision_id, &operation)` to list selectable enemy
-unit IDs for a legal action with an unconditional damage effect bound to
-`AbilityTarget`.
-Use `submit_targeted(decision_id, operation, target_id)` to submit the choice
-in a normal, extra or insert decision. Target selection applies to bound effects.
-All other selectors follow their configured behavior, including random or
-secondary effects in the same action. `submit` uses the existing default binding.
-Ambiguous IDs and illegal targets leave the current decision open.
+用 `legal_primary_targets(decision_id, &operation)` 查询当前操作可选的唯一单位 ID。使用 `submit_targeted(decision_id, operation, target_id)` 在普通回合、额外回合或插入窗口提交。传入重名或不可选的目标后，可以在原决策上重试。
+
+### 手选友方
+
+在场景 `mechanics` 中按我方单位 ID 列出需要选择队友的技能。例如施法者 `caster` 的 `aid` 可以配置成下列形式。
+
+```json
+{"ally_target_actions":{"caster":["aid"]}}
+```
+
+施法者和该单位的技能 ID 都要能唯一定位，技能可用普攻、战技或终结技。把治疗、护盾或回能的 `target` 写成 `"ability_target"`。选择 `support` 后，同一动作中的这些效果都会读取 `support`。回放脚本使用已有的 `{"kind":"action","actor":"caster","action":"aid","target":"support"}`。
+
+候选包括符合[站位规则](design.md#站位与目标选择)的自身、队友和后援。界外、已阵亡和被禁止指定的单位从候选中排除。自动战斗和省略目标的 `submit` 在动作开始时绑定当前生命比例最低的可选友方，比例相同时按队伍顺序。这个默认值是模拟策略。
+
+其他技能沿用敌方主目标规则。直接对 `AbilityTarget` 命中，或使用敌方 `Blast`、`Splash` 的技能可以手选敌人。独立的随机、群体和固定下标选人继续按各自配置执行。
 
 ---
 
@@ -70,15 +80,10 @@ Ambiguous IDs and illegal targets leave the current decision open.
 
 ### 3.1 终结技排队与能量扣减时机
 
-- 在 `Insert` 决策点提交终结技仅表示将该操作登记入待执行队列。
-- 当该终结技真正切入 Turn 获得执行权时，引擎会**二次核对单位存活性与能量资源**，并在触发 `TurnStart` 监听器前扣除能量。
-- 切入时若单位已阵亡或资源不足，引擎放弃该请求。
-
-A queued explicit target keeps its original runtime instance. If it is already
-invalid at turn entry, the request is cancelled before energy is paid. If a
-`TurnStart` listener invalidates it after payment, the turn ends without
-executing the action. Both paths record `request_target_invalid`. These
-dispatcher rules await comparison with the game.
+- 在 `Insert` 或 `NormalTurn` 提交终结技时登记请求。恢复自然回合选招时，使用最新的 `legal` 列表和 `legal_primary_targets` 查询结果。
+- 终结技与其他额外回合按提交顺序执行，均优先于待执行的追加攻击。若普通额外回合先入队，须先结束当前自然回合，再执行普通额外回合，最后执行终结技。
+- 终结技取得执行权时，引擎核对执行者、资源与原先选定的单位实例。校验通过后扣费一次并执行动作。执行者阵亡、资源不足或目标失效会取消请求并保留能量。目标失效时记录 `request_target_invalid`，补位的同名敌人也需要重新选定。
+- 额外回合期间保留按自然回合开始和结束计时的状态，详见[插入动作与回合优先级](design.md#22-插入动作与回合优先级)。
 
 ### 3.2 轮次耗尽与回合收尾次序
 

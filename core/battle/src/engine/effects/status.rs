@@ -1,0 +1,281 @@
+//! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
+use super::*;
+use crate::{expression::Expression, modifiers::ModifierDefinition};
+
+impl<'a, F: DamageFormula> State<'a, F> {
+    // 轴位监听器拥有自己的标记。固定动作产生的战斗效果归主人。
+    pub(super) fn modifier_summon(&self, target: Target) -> Option<SummonId> {
+        self.self_summon(target).filter(|_| self.event_depth > 0)
+    }
+
+    pub(super) fn effect_modifiers(
+        &mut self,
+        recipient: usize,
+        summon: Option<SummonId>,
+    ) -> &mut ModifierBook<'a> {
+        match summon {
+            Some(i) => &mut self.summons[i.0].modifiers,
+            None => &mut self.units[recipient].modifiers,
+        }
+    }
+
+    /// 实时转化在读取属性时求值，持续伤害在目标首次获得该来源的实例时取快照。
+    fn modifier_values(
+        &self,
+        actor: usize,
+        id: &str,
+        definition: &ModifierDefinition,
+    ) -> Result<Vec<(Property, f64)>, String> {
+        definition
+            .properties
+            .iter()
+            .filter(|p| !matches!(p.property, Property::Conversion { .. } | Property::Dot(_)))
+            .map(|property| {
+                let value = self.evaluate(actor, &property.value)?;
+                if matches!(
+                    property.property,
+                    Property::Restrict(_) | Property::Immunity(_)
+                ) && value != 1.0
+                {
+                    return Err(format!("permission and immunity markers require 1 in {id}"));
+                }
+                if property.property == Property::RecoverableHpReduction
+                    && !(0.0..=1.0).contains(&value)
+                {
+                    return Err(format!(
+                        "recoverable HP reduction in modifier {id:?} must be in [0, 1]"
+                    ));
+                }
+                if property.property == Property::DamageReduction && !(0.0..=1.0).contains(&value) {
+                    return Err(format!(
+                        "damage reduction per stack in modifier {id:?} must be in [0, 1]"
+                    ));
+                }
+                Ok((property.property, value))
+            })
+            .collect()
+    }
+
+    fn can_apply_modifier(
+        &mut self,
+        actor: usize,
+        action: &str,
+        _id: &str,
+        recipient: usize,
+        summon: Option<SummonId>,
+        rule: StatusRule,
+    ) -> Result<bool, String> {
+        let immune = match summon {
+            Some(_) => self.effect_modifiers(recipient, summon).immune(rule.kind),
+            None => self.status_immune(recipient, rule.kind),
+        };
+        if immune {
+            trace!(
+                self,
+                "effect_immune",
+                actor,
+                Some(recipient),
+                Some(_id),
+                None,
+                None
+            );
+            return Ok(false);
+        }
+        match rule.chance {
+            Some(chance) => self.check_chance(
+                actor,
+                action,
+                recipient,
+                chance,
+                rule.kind == StatusKind::Control,
+            ),
+            None => Ok(true),
+        }
+    }
+
+    pub(super) fn add_modifier(
+        &mut self,
+        actor: usize,
+        action: &str,
+        id: &str,
+        stacks: &Expression,
+        target: Target,
+    ) -> Result<(), String> {
+        let definition = self
+            .input
+            .mechanics
+            .modifier_definitions
+            .get(id)
+            .ok_or_else(|| format!("unknown modifier definition {id}"))?;
+        let count = self.evaluate(actor, stacks)?;
+        if count < 1.0 || count > 10_000.0 || count.fract() != 0.0 {
+            return Err("modifier stacks must be an integer in 1..10000".into());
+        }
+        let tracks_speed = definition.tracks_speed();
+        let tracks_hp = definition.tracks_hp();
+        let summon = self.modifier_summon(target);
+        if tracks_hp && summon.is_some() {
+            return Err("summon axis cannot own HP limits".into());
+        }
+        let mut values = self.modifier_values(actor, id, definition)?;
+        let source = self.units[actor].spec.id;
+        let dot = definition.dot_spec(id)?;
+        let rule = self.input.mechanics.status_rules.get(id);
+        #[cfg(feature = "diagnostics")]
+        let track_weakness =
+            self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
+        let mut recipients = self.state_targets(actor, action, target)?;
+        let recipients = recipients.as_mut_slice();
+        let linked = self.is_linked_actor(actor);
+        for (index, &recipient) in recipients.iter().enumerate() {
+            if linked && !self.can_act(actor) {
+                break;
+            }
+            if let Some(&rule) = rule {
+                if !self.can_apply_modifier(actor, action, id, recipient, summon, rule)? {
+                    continue;
+                }
+            }
+            // 最后一个目标接手原数组，单目标施加只分配一次。
+            let contributions = if index + 1 == recipients.len() {
+                std::mem::take(&mut values)
+            } else {
+                values.clone()
+            };
+            if tracks_speed {
+                if summon.is_some() {
+                    return Err("summon axis speed must use a direct speed effect".into());
+                }
+                self.prepare_speed(recipient, definition.uses_base_speed())?;
+            }
+            let snapshot = match dot {
+                Some((element, ratio)) => Some(
+                    match self
+                        .effect_modifiers(recipient, summon)
+                        .dot_snapshot(id, actor)
+                    {
+                        Some(snapshot) => snapshot.clone(),
+                        None => self.capture_dot(actor, element, self.evaluate(actor, ratio)?)?,
+                    },
+                ),
+                None => None,
+            };
+            #[cfg(feature = "diagnostics")]
+            let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
+            let _count = self.effect_modifiers(recipient, summon).apply(
+                id,
+                (actor, source),
+                count as u32,
+                definition,
+                contributions,
+                snapshot,
+            );
+            if self.has_status_links() && summon.is_none() {
+                self.update_status_links(recipient, id, Some(actor))?;
+            }
+            if tracks_hp {
+                self.refresh_modified_hp(recipient)?;
+            }
+            #[cfg(feature = "diagnostics")]
+            {
+                self.trace_modifier_change(
+                    "modifier_applied",
+                    actor,
+                    recipient,
+                    summon,
+                    id,
+                    Some(f64::from(_count)),
+                );
+                if let Some(before) = weakness_before {
+                    self.record_weakness_change(recipient, before, Some(id));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_modifier(
+        &mut self,
+        actor: usize,
+        action: &str,
+        id: &str,
+        from_any_source: bool,
+        target: Target,
+    ) -> Result<(), String> {
+        let summon = self.modifier_summon(target);
+        let source = (!from_any_source).then_some(actor);
+        // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
+        let recipients = if target == Target::AllAllies && self.clears_roster(actor, id) {
+            self.input
+                .participants()
+                .map(|(i, _)| i)
+                .collect::<Targets>()
+        } else {
+            self.targets(actor, action, target)?
+        };
+        self.remove_modifier_from_targets(actor, id, source, summon, recipients)
+    }
+
+    pub(super) fn remove_modifier_from_targets(
+        &mut self,
+        _actor: usize,
+        id: &str,
+        source: Option<usize>,
+        summon: Option<SummonId>,
+        recipients: Targets,
+    ) -> Result<(), String> {
+        #[cfg(feature = "diagnostics")]
+        let track_weakness =
+            self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
+        for recipient in recipients {
+            #[cfg(feature = "diagnostics")]
+            let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
+            let (removed, tracks_hp) = self.effect_modifiers(recipient, summon).remove(id, source);
+            if self.has_status_links() && removed != 0 && summon.is_none() {
+                self.update_status_links(recipient, id, None)?;
+            }
+            if tracks_hp {
+                self.refresh_modified_hp(recipient)?;
+            }
+            #[cfg(feature = "diagnostics")]
+            {
+                if self.trace {
+                    for _ in 0..removed {
+                        self.trace_modifier_change(
+                            "modifier_removed",
+                            _actor,
+                            recipient,
+                            summon,
+                            id,
+                            None,
+                        );
+                    }
+                }
+                if let Some(before) = weakness_before {
+                    self.record_weakness_change(recipient, before, Some(id));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn trace_modifier_change(
+        &mut self,
+        kind: &str,
+        actor: usize,
+        recipient: usize,
+        summon: Option<SummonId>,
+        id: &str,
+        stacks: Option<f64>,
+    ) {
+        self.emit(
+            kind,
+            self.trace_actor(actor, self.current_summon.filter(|_| self.event_depth > 0)),
+            Some(self.trace_actor(recipient, summon)),
+            Some(id),
+            stacks,
+            None,
+        );
+    }
+}

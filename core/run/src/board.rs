@@ -1,4 +1,16 @@
-use crate::{EquipmentBox, RunState, UnitId};
+pub(crate) use unit::Units;
+pub const FRONT_SLOTS: usize = 4;
+const MAX_FIELD_UNITS: usize = 13;
+mod character;
+pub use character::{
+    CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec, S2RoleError,
+};
+mod slots;
+pub(crate) use slots::Board;
+mod twin_dragons;
+mod unit;
+use crate::{EquipmentBox, RunState};
+pub use unit::{Unit, UnitId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Position {
@@ -13,6 +25,8 @@ pub enum PositionError {
     InvalidSlot,
     CharacterAlreadyFielded,
     PopulationFull,
+    MissingTwinDragon,
+    WaitingForDebut,
     LockedFieldSlot,
     BoxOnField,
     BoxIntoOverflow,
@@ -34,134 +48,57 @@ impl BenchOccupant {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct Board {
-    field: Box<[Option<UnitId>]>,
-    available_slots: usize,
-    initial_back: u8,
-    extra_population: u8,
-    bench: Box<[Option<BenchOccupant>]>,
-    overflow: Vec<Option<BenchOccupant>>,
-}
-
-impl Board {
-    pub(crate) fn empty(field: usize, bench: usize) -> Self {
-        Self {
-            overflow: Vec::new(),
-            available_slots: field.min(10),
-            initial_back: field.saturating_sub(4).min(6) as u8,
-            extra_population: 0,
-            field: vec![None; field].into(),
-            bench: vec![None; bench].into(),
-        }
-    }
-    pub(crate) fn position_of(&self, id: UnitId) -> Option<Position> {
-        let occupied = |slot: &Option<UnitId>| *slot == Some(id);
-        self.field
-            .iter()
-            .position(occupied)
-            .map(Position::Field)
-            .or_else(|| {
-                self.bench
-                    .iter()
-                    .position(|s| *s == Some(BenchOccupant::Unit(id)))
-                    .map(Position::Bench)
-            })
-            .or_else(|| {
-                self.overflow
-                    .iter()
-                    .position(|s| *s == Some(BenchOccupant::Unit(id)))
-                    .map(Position::Overflow)
-            })
-    }
-
-    pub(crate) fn reward_position(&mut self) -> Position {
-        if let Some(i) = self.bench.iter().position(Option::is_none) {
-            return Position::Bench(i);
-        }
-        if let Some(i) = self.overflow.iter().position(Option::is_none) {
-            return Position::Overflow(i);
-        }
-        self.overflow.push(None);
-        Position::Overflow(self.overflow.len() - 1)
-    }
-
-    pub(crate) fn occupant(&self, pos: Position) -> Option<BenchOccupant> {
-        match pos {
-            Position::Field(i) => self.field[i].map(BenchOccupant::Unit),
-            Position::Bench(i) => self.bench[i],
-            Position::Overflow(i) => self.overflow[i],
-        }
-    }
-
-    pub(crate) fn put(&mut self, pos: Position, occupant: Option<BenchOccupant>) {
-        match pos {
-            Position::Field(i) => {
-                self.field[i] = occupant.map(|entry| match entry {
-                    BenchOccupant::Unit(id) => id,
-                    BenchOccupant::Box(_) => unreachable!("box on field"),
-                })
-            }
-            Position::Bench(i) => self.bench[i] = occupant,
-            Position::Overflow(i) => self.overflow[i] = occupant,
-        }
-    }
-}
-
 impl RunState {
     pub fn field(&self) -> &[Option<UnitId>] {
-        &self.board.field
+        self.board.field()
     }
     pub fn front(&self) -> &[Option<UnitId>] {
-        &self.field()[..self.field().len().min(4)]
+        self.board.front()
     }
-
     pub fn back(&self) -> &[Option<UnitId>] {
-        &self.field()[self.front().len()..self.board.available_slots]
+        self.board.back()
+    }
+    pub fn bench(&self) -> &[Option<BenchOccupant>] {
+        self.board.bench()
+    }
+    pub fn overflow(&self) -> &[Option<BenchOccupant>] {
+        self.board.overflow()
     }
 
-    pub(crate) fn fits_shop_level(&self, level: u8) -> bool {
-        self.field().iter().flatten().count()
-            <= usize::from(level) + usize::from(self.board.extra_population)
+    // 商店 11 级的人口已经计入等级，额外开放一个后台格。
+    fn slot_bonus(level: u8, extra: u8, paired: bool) -> usize {
+        usize::from(level == 11) + usize::from(extra) + usize::from(paired)
+    }
+
+    fn limit(&self, level: u8, extra: u8, paired: bool) -> usize {
+        self.board
+            .capacity(Self::slot_bonus(level, extra, paired))
+            .min(usize::from(level) + usize::from(extra) + usize::from(paired))
     }
 
     pub fn population_limit(&self) -> usize {
-        self.board
-            .available_slots
-            .min(usize::from(self.shop_level()) + usize::from(self.board.extra_population))
+        self.limit(
+            self.shop_level(),
+            self.extra_population,
+            self.twin_dragons.is_some(),
+        )
     }
 
-    /// 设置额外人口和已开放的后台格数。缩容时先移走超额角色。
-    pub fn set_team_capacity(&mut self, extra_population: u8, back_slots: usize) -> bool {
-        if (self.field().len() < 4 && back_slots != 0)
-            || back_slots > 9
-            || back_slots < usize::from(self.board.initial_back)
-        {
+    pub(crate) fn resize_team(&mut self, level: u8, extra: u8) -> bool {
+        let paired = self.twin_dragons.is_some();
+        if self.board.fielded_units().count() > self.limit(level, extra, paired) {
             return false;
         }
-        let slots = self.front().len() + back_slots;
-        if self.field().iter().skip(slots).any(Option::is_some)
-            || self.field().iter().flatten().count()
-                > usize::from(self.shop_level()) + usize::from(extra_population)
-        {
+        self.board.resize(Self::slot_bonus(level, extra, paired))
+    }
+
+    /// 设置商店等级和随队角色之外的额外人口。每点同时增加一个后台格。
+    pub fn set_extra_population(&mut self, extra: u8) -> bool {
+        if !self.resize_team(self.shop_level(), extra) {
             return false;
         }
-        if slots > self.field().len() {
-            let mut field = std::mem::take(&mut self.board.field).into_vec();
-            field.resize(slots, None);
-            self.board.field = field.into_boxed_slice();
-        }
-        self.board.available_slots = slots;
-        self.board.extra_population = extra_population;
+        self.extra_population = extra;
         true
-    }
-
-    pub fn bench(&self) -> &[Option<BenchOccupant>] {
-        &self.board.bench
-    }
-
-    pub fn overflow(&self) -> &[Option<BenchOccupant>] {
-        &self.board.overflow
     }
 
     pub fn has_overflow_occupants(&self) -> bool {
@@ -174,9 +111,22 @@ impl RunState {
         position: Position,
         unit: Option<UnitId>,
     ) -> Result<(), PositionError> {
-        self.check_slot(position)?;
+        self.board.check_slot(position)?;
+        if unit.is_some_and(|id| !self.has_unit(id) || self.is_summoned(id))
+            || self
+                .board
+                .unit_at(position)
+                .is_some_and(|id| self.is_summoned(id))
+        {
+            return Err(PositionError::MovementLocked);
+        }
         if matches!(self.board.occupant(position), Some(BenchOccupant::Box(_))) {
             return Err(PositionError::BoxOccupied);
+        }
+        if let Some(id) = unit
+            && (self.board.unit_at(position).is_some() || self.board.position_of(id).is_some())
+        {
+            return Err(PositionError::MovementLocked);
         }
         if let (Position::Field(slot), Some(id)) = (position, unit) {
             self.check_field_entry(slot, id)?;
@@ -185,20 +135,29 @@ impl RunState {
         Ok(())
     }
 
-    fn check_slot(&self, pos: Position) -> Result<(), PositionError> {
-        match pos {
-            Position::Field(i) if i >= self.board.available_slots => {
-                Err(PositionError::LockedFieldSlot)
-            }
-            Position::Bench(i) if i >= self.bench().len() => Err(PositionError::InvalidSlot),
-            Position::Overflow(i) if i >= self.overflow().len() => Err(PositionError::InvalidSlot),
-            _ => Ok(()),
+    fn check_row(&self, slot: usize, id: UnitId) -> Result<(), PositionError> {
+        if slot < FRONT_SLOTS
+            && self
+                .catalog
+                .s2_role(self.unit(id).character)
+                .is_some_and(currency_wars_rules::requires_back_row)
+        {
+            return Err(PositionError::MovementLocked);
         }
+        Ok(())
     }
 
     fn check_field_entry(&self, field_slot: usize, incoming: UnitId) -> Result<(), PositionError> {
-        debug_assert!(field_slot < self.board.available_slots);
+        debug_assert!(field_slot < self.field().len());
+        self.check_row(field_slot, incoming)?;
+        if self
+            .hero_wait()
+            .is_some_and(|(id, remaining)| id == incoming && remaining > 0)
+        {
+            return Err(PositionError::WaitingForDebut);
+        }
         let character = self.unit(incoming).character;
+        self.check_twin_entry(field_slot, incoming)?;
         let mut others = 0;
         for (slot, occupant) in self.field().iter().enumerate() {
             if slot != field_slot
@@ -221,40 +180,47 @@ impl RunState {
         debug_assert!(
             !matches!((position, unit), (Position::Field(i), Some(id)) if self.check_field_entry(i, id).is_err())
         );
-        debug_assert!(unit.is_none_or(|id| {
-            self.has_unit(id)
-                && !self.field().contains(&Some(id))
-                && !self.bench().contains(&Some(crate::BenchOccupant::Unit(id)))
-                && !self
-                    .overflow()
-                    .contains(&Some(crate::BenchOccupant::Unit(id)))
-        }));
-        let old = self.board.occupant(position);
-        debug_assert!(unit.is_none() || old.is_none());
-        self.board.put(position, unit.map(BenchOccupant::Unit));
+        let old = self
+            .board
+            .place(position, unit)
+            .expect("validated unit placement");
         if matches!(position, Position::Field(_)) {
-            self.field_traits_changed(old.and_then(BenchOccupant::unit), unit);
+            self.field_traits_changed(old, unit);
         }
     }
 
+    pub(crate) fn reposition_field(&mut self, i: usize, j: usize) -> Result<(), PositionError> {
+        for (from, to) in [(i, j), (j, i)] {
+            if let Some(id) = *self
+                .field()
+                .get(from)
+                .ok_or(PositionError::LockedFieldSlot)?
+            {
+                self.check_row(to, id)?;
+            }
+        }
+        self.board.swap(Position::Field(i), Position::Field(j))
+    }
     pub fn swap_positions(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
-        self.check_slot(a)?;
-        self.check_slot(b)?;
+        if let (Position::Field(i), Position::Field(j)) = (a, b) {
+            self.reposition_field(i, j)?;
+            self.refresh_companion();
+            return Ok(());
+        }
+        self.board.check_slot(a)?;
+        self.board.check_slot(b)?;
         let first = self.board.occupant(a);
         let second = self.board.occupant(b);
-        if a != b
-            && (matches!(
-                (first, b),
-                (Some(BenchOccupant::Box(_)), Position::Overflow(_))
-            ) || matches!(
-                (second, a),
-                (Some(BenchOccupant::Box(_)), Position::Overflow(_))
-            ))
-        {
-            return Err(PositionError::BoxIntoOverflow);
+        for (occupant, destination) in [(first, b), (second, a)] {
+            if occupant
+                .and_then(BenchOccupant::unit)
+                .is_some_and(|id| self.is_summoned(id))
+                && !matches!(destination, Position::Field(i) if i >= FRONT_SLOTS)
+            {
+                return Err(PositionError::MovementLocked);
+            }
         }
         let field_change = match (a, b) {
-            (Position::Field(_), Position::Field(_)) => None,
             (Position::Field(i), _) => Some((i, first, second)),
             (_, Position::Field(i)) => Some((i, second, first)),
             _ => None,
@@ -263,8 +229,7 @@ impl RunState {
             let id = incoming.unit().ok_or(PositionError::BoxOnField)?;
             self.check_field_entry(slot, id)?;
         }
-        self.board.put(a, second);
-        self.board.put(b, first);
+        self.board.swap(a, b)?;
         if let Some((_, outgoing, incoming)) = field_change {
             self.field_traits_changed(
                 outgoing.and_then(BenchOccupant::unit),
@@ -290,8 +255,8 @@ mod tests {
             },
             crate::tests::fixtures(),
         );
-        assert!(run.set_team_capacity(0, 9));
-        assert!(run.set_team_capacity(0, 0));
+        assert!(run.set_extra_population(3));
+        assert!(run.set_extra_population(0));
         assert!(run.back().is_empty());
         assert!(run.set_shop_progress(3, 2));
         for i in 0..2 {
@@ -303,17 +268,17 @@ mod tests {
         }
         assert!(!run.set_shop_progress(1, 0));
         assert_eq!((run.shop_level(), run.shop_experience()), (3, 2));
-        assert!(run.set_team_capacity(1, 0));
+        assert!(run.set_extra_population(1));
         assert!(run.set_shop_progress(1, 0));
     }
 
     #[test]
     fn short_front_row_cannot_grow_by_requesting_back_slots() {
         let mut run = crate::tests::state();
-        assert!(!run.set_team_capacity(0, 1));
+        assert!(run.set_extra_population(1));
         assert_eq!(run.front().len(), 1);
         assert!(run.back().is_empty());
-        assert!(run.set_team_capacity(0, 0));
+        assert!(run.set_extra_population(0));
     }
 
     #[test]
@@ -328,12 +293,13 @@ mod tests {
         );
         crate::tests::place_front(&mut run);
         let front = run.front()[0];
-        assert!(run.set_team_capacity(0, 9));
+        assert!(run.set_extra_population(3));
         assert_eq!(run.back().len(), 9);
         assert_eq!(run.front()[0], front);
-        assert!(!run.set_team_capacity(0, 10));
-        assert!(!run.set_team_capacity(0, 5));
-        assert!(run.set_team_capacity(0, 6));
+        assert!(run.set_extra_population(4));
+        assert_eq!(run.back().len(), 9);
+
+        assert!(run.set_extra_population(0));
         assert_eq!(
             run.swap_positions(Position::Field(0), Position::Overflow(0)),
             Err(PositionError::InvalidSlot)

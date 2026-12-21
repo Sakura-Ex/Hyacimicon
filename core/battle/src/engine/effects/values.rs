@@ -1,0 +1,303 @@
+//! 写入动态变量，读取表达式与运行时条件。
+use crate::engine::*;
+use crate::expression::Expression;
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 常量和当前事件参数在本次写入中共用。属性、生命与变量都属于各自的接收者。
+    pub(super) fn set_dynamic_value(
+        &mut self,
+        actor: usize,
+        action: &str,
+        key: &str,
+        value: &Expression,
+        target: Target,
+    ) -> Result<(), String> {
+        let mut targets = self.state_targets(actor, action, target)?;
+        let recipients: &[usize] = targets.as_mut_slice();
+        match value {
+            Expression::Constant { .. } | Expression::Event { .. } => {
+                if let Some(&first) = recipients.first() {
+                    let amount = self.evaluate(first, value)?;
+                    for &recipient in recipients {
+                        self.write_dynamic_value(actor, recipient, key, amount);
+                    }
+                }
+            }
+            _ => {
+                for &recipient in recipients {
+                    let amount = self.evaluate(recipient, value)?;
+                    self.write_dynamic_value(actor, recipient, key, amount);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn write_dynamic_value(&mut self, _actor: usize, recipient: usize, key: &str, amount: f64) {
+        let values = &mut self.units[recipient].dynamic_values;
+        if let Some(slot) = values.get_mut(key) {
+            *slot = amount;
+        } else {
+            values.insert(key.to_owned(), amount);
+        }
+        trace!(
+            self,
+            "dynamic_value",
+            _actor,
+            Some(recipient),
+            Some(key),
+            Some(amount),
+            None,
+        );
+    }
+
+    fn team_damage_to_enemy(&self, actor: usize) -> bool {
+        let (Some(source), Some(target), Some(_)) =
+            (self.event.source, self.event.target, self.event.damage())
+        else {
+            return false;
+        };
+        let owner = match source {
+            Source::Unit(i) => i,
+            Source::Axis(i) => match self.axes[i].kind {
+                AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit.0,
+                AxisKind::Independent(_) | AxisKind::Countdown => return false,
+            },
+        };
+        let team = self.units[actor].ally;
+        !self.is_opening_event(owner)
+            && self.units[owner].ally == team
+            && self.units[target].ally != team
+    }
+
+    /// 读取当前动作和命中上下文，短路计算条件树。
+    pub(in crate::engine) fn condition(
+        &self,
+        actor: usize,
+        condition: &Condition,
+    ) -> Result<bool, String> {
+        Ok(match condition {
+            Condition::SkillTargetsSelf => self.skill_targets_ally(actor)?,
+            Condition::NoReadyEnemy => !self.active_axes().any(|(axis, a)| {
+                a.remaining == 0.
+                    && a.is_enemy(&self.units)
+                    && self.turn.map(state::NaturalTurn::axis) != Some(axis)
+            }),
+            Condition::EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
+            Condition::TeamDamageToEnemy => self.team_damage_to_enemy(actor),
+            Condition::AllyAttackHitEnemy => self.ally_attack_hit_enemy(actor),
+            Condition::EnemyAttackHitFront => {
+                matches!(self.reaction, Some(Reaction::FrontAttacked))
+                    && self.units[actor].ally
+                    && self.finished_hit_list().is_some()
+            }
+            Condition::AttackHitSelf => self
+                .finished_hit_list()
+                .is_some_and(|targets| targets.contains(&actor)),
+            Condition::DotElement { element } => {
+                self.event.damage().and_then(|d| d.dot_element) == Some(*element)
+            }
+            Condition::EventTargetHasDot { element } => self.event.target.is_some_and(|i| {
+                self.units[i].modifiers.instances.iter().any(|m| {
+                    m.dot
+                        .as_ref()
+                        .is_some_and(|d| d.snapshot.element == *element)
+                        || m.break_tick.as_ref().is_some_and(|tick| {
+                            tick.element.supports_dot() && tick.element == *element
+                        })
+                })
+            }),
+            Condition::EventSourceOnRow { row, roster_only } => {
+                self.event.source.and_then(Source::unit).is_some_and(|i| {
+                    (!*roster_only || self.is_participating_character(i))
+                        && self.units[i].on_row(*row)
+                })
+            }
+            Condition::EventTargetOnRow { row } => self
+                .event
+                .target
+                .is_some_and(|i| self.units[i].on_row(*row)),
+            Condition::CanFollowUp => {
+                self.can_act(actor) && !self.units[actor].modifiers.restricted(Permission::FollowUp)
+            }
+            Condition::EventSourceInTeam => {
+                self.event.source.and_then(Source::unit).is_some_and(|i| {
+                    !self.is_opening_event(i) && self.units[i].ally == self.units[actor].ally
+                })
+            }
+            Condition::EventSourceIsTeammate => self
+                .event
+                .source
+                .and_then(Source::unit)
+                .is_some_and(|i| i != actor && self.units[i].ally == self.units[actor].ally),
+            Condition::HasSelectableEnemy => self
+                .field
+                .side(!self.units[actor].ally)
+                .iter()
+                .any(|&i| self.is_primary_enemy(actor, i)),
+            Condition::ElationPromoted => self.elation_promoted(actor),
+            Condition::AbilityTargetHasWeakness { element } => {
+                self.target_has_weakness(self.bound_target, *element, "ability")?
+            }
+            Condition::ContextTargetHasWeakness { element } => {
+                let target = self
+                    .context_target
+                    .ok_or("context target weakness used outside a target scope")?;
+                self.target_has_weakness(Some(target), *element, "context")?
+            }
+            Condition::ToughnessBroken { target } => {
+                let index = match target {
+                    Target::SelfUnit => Some(actor),
+                    Target::OwnedMemosprite => self.owned_memosprite(actor),
+                    Target::MemospriteOwner => self.memosprite_owner(actor),
+                    Target::ActionCaster => self.action_caster(),
+                    Target::AbilityTarget => self.bound_target,
+                    Target::ContextTarget => Some(
+                        self.context_target
+                            .ok_or("context target toughness check used outside a target scope")?,
+                    ),
+                    Target::EventSource => self.event.source.and_then(Source::unit),
+                    Target::EventTarget => self.event.target,
+                    _ => return Err(format!("unsupported toughness_broken target {target:?}")),
+                };
+                index.is_some_and(|i| self.units[i].alive() && self.units[i].toughness_broken)
+            }
+            Condition::TeammateAttackHitModifier { id } => {
+                self.finished_hit_list().is_some()
+                    && self.attack.owner.is_some_and(|owner| {
+                        owner != actor && self.units[owner].ally == self.units[actor].ally
+                    })
+                    && self.attack.hit_modifiers.contains(&id.as_str())
+            }
+            Condition::FrontAttackHitModifier { id } => {
+                self.current_summon.is_none()
+                    && self
+                        .attack
+                        .owner
+                        .is_some_and(|owner| self.units[owner].on_row(BattleRow::Front))
+                    && self.finished_attack_recipients(actor).is_some()
+                    && self.attack.hit_modifiers.contains(&id.as_str())
+            }
+            Condition::PhasingEnemyHasModifier { id } => self.pending_phases.iter().any(|&i| {
+                let unit = &self.units[i];
+                unit.ally != self.units[actor].ally
+                    && unit.modifiers.instances.iter().any(|m| m.state.id == *id)
+            }),
+            Condition::HasModifier { id, target } => {
+                let context = if *target == Target::ContextTarget {
+                    Some(
+                        self.context_target
+                            .ok_or("context target modifier check used outside a target scope")?,
+                    )
+                } else {
+                    None
+                };
+                self.field.members().iter().any(|&i| {
+                    let u = &self.units[i];
+                    let selected = match target {
+                        Target::SelfUnit => i == actor,
+                        Target::OwnedMemosprite => Some(i) == self.owned_memosprite(actor),
+                        Target::MemospriteOwner => Some(i) == self.memosprite_owner(actor),
+                        Target::ActionCaster => Some(i) == self.action_caster(),
+                        Target::EventSource => Some(i) == self.event.source.and_then(Source::unit),
+                        Target::EventTarget => Some(i) == self.event.target,
+                        Target::AbilityTarget => Some(i) == self.bound_target,
+                        Target::ContextTarget => Some(i) == context,
+                        // 持有状态的存活队友即使暂时不可选，状态也仍然有效。
+                        Target::AllAllies => u.ally == self.units[actor].ally,
+                        Target::AllEnemies => self.is_primary_enemy(actor, i),
+                        _ => false,
+                    };
+                    selected && u.alive() && u.modifiers.instances.iter().any(|m| m.state.id == *id)
+                })
+            }
+            Condition::Compare {
+                left,
+                comparison,
+                right,
+            } => {
+                let l = self.evaluate(actor, left)?;
+                let r = self.evaluate(actor, right)?;
+                match comparison {
+                    Comparison::Equal => l == r,
+                    Comparison::NotEqual => l != r,
+                    Comparison::Greater => l > r,
+                    Comparison::GreaterEqual => l >= r,
+                    Comparison::Less => l < r,
+                    Comparison::LessEqual => l <= r,
+                }
+            }
+            Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
+            Condition::ExtraSkill => self
+                .current_action
+                .is_some_and(|a| a.mode == CastMode::ExtraSkill),
+            Condition::ShieldKey { key } => {
+                matches!(self.event.change, EventResult::Shield {key: Some(k),..} if k==*key)
+            }
+            Condition::EventHpBelow { fraction } => {
+                if !(0.0..=1.0).contains(fraction) {
+                    return Err("event HP threshold must be in [0, 1]".into());
+                }
+                let i = self
+                    .event
+                    .target
+                    .ok_or("HP threshold requires event target")?;
+                let unit = &self.units[i];
+                unit.hp < unit.health.max_hp * fraction
+            }
+            Condition::EventFlag { flag } => self.event.matches(actor, *flag),
+            Condition::HitAttackType { attack_type } => {
+                self.event.damage().and_then(|d| d.attack_type).is_some_and(
+                    |(original, regarded_as)| {
+                        original == *attack_type || regarded_as == Some(*attack_type)
+                    },
+                )
+            }
+            Condition::Not { condition } => !self.condition(actor, condition)?,
+            Condition::All { conditions } => {
+                let mut yes = true;
+                for c in conditions {
+                    if !self.condition(actor, c)? {
+                        yes = false;
+                        break;
+                    }
+                }
+                yes
+            }
+            Condition::Any { conditions } => {
+                let mut yes = false;
+                for c in conditions {
+                    if self.condition(actor, c)? {
+                        yes = true;
+                        break;
+                    }
+                }
+                yes
+            }
+        })
+    }
+
+    /// Read current weaknesses for a target that can still receive effects.
+    pub(super) fn target_has_weakness(
+        &self,
+        target: Option<usize>,
+        element: Element,
+        scope: &str,
+    ) -> Result<bool, String> {
+        let Some(target) = target.filter(|&index| self.units[index].alive()) else {
+            return Ok(false);
+        };
+        let natural = self
+            .input
+            .mechanics
+            .natural_weaknesses
+            .get(self.units[target].spec.id)
+            .ok_or_else(|| {
+                format!(
+                    "missing natural weaknesses for {scope} target {:?}",
+                    self.units[target].spec.id
+                )
+            })?;
+        Ok(natural.contains(&element) || self.attached_weaknesses(target).any(|e| e == element))
+    }
+}

@@ -1,0 +1,212 @@
+{
+  "schema_version": 1, "ruleset": "battle_v2",
+  "provenance": {
+    "game_version": "synthetic", "data_snapshot": "public-example-v1",
+    "description": "合成示例。后台守卫反击后，主人和忆灵连携攻击，观察者按命中名单选人并积攒专属资源。"
+  },
+  "max_av": 90, "max_actions": 10, "ally_skill_points": {"initial": 2, "maximum": 5},
+  "enemy_skill_points": {"initial": 0, "maximum": 5},
+  "allies": [
+    {
+      "id": "owner",
+      "stats": {
+        "level": 1, "max_hp": 100, "attack": 30, "defense": 0, "speed": 125, "taunt": 1, "crit_rate": 0,
+        "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
+        "resistance_penetration": 0, "vulnerability": 0, "damage_reduction": 0, "independent_multiplier": 1,
+        "toughness_broken": true, "healing_bonus": 0, "incoming_healing_bonus": 0, "shield_bonus": 0
+      },
+      "initial_hp": 100, "initial_energy": 20, "max_energy": 100,
+      "actions": [
+        {
+          "id": "joint", "kind": "skill", "sp_cost": 1, "sp_gain": 0, "energy_cost": 10, "energy_gain": 0,
+          "effects": [
+            {
+              "type": "attack_instance",
+              "effects": [
+                {
+                  "type": "damage", "scale": "attack", "ratio": 1, "flat": 0, "hits": 1, "can_crit": false,
+                  "target": "ability_target"
+                },
+                {
+                  "type": "with_targets",
+                  "selection": {"side": "opposing", "area": "splash"},
+                  "effects": [
+                    {
+                      "type": "damage", "scale": "attack", "ratio": 0, "flat": 5, "hits": 1,
+                      "can_crit": false, "target": "context_target"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "linked_attack_instance", "memosprite": "sprite",
+              "effects": [
+                {
+                  "type": "damage", "scale": "attack", "ratio": 1, "flat": 0, "hits": 1, "can_crit": false,
+                  "target": "ability_target"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "observer",
+      "stats": {
+        "level": 1, "max_hp": 100, "attack": 120, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
+        "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
+        "resistance_penetration": 0, "vulnerability": 0, "damage_reduction": 0, "independent_multiplier": 1,
+        "toughness_broken": true, "healing_bonus": 0, "incoming_healing_bonus": 0, "shield_bonus": 0
+      },
+      "initial_hp": 80, "initial_energy": 0, "max_energy": 100,
+      "actions": [
+        {
+          "id": "finish", "kind": "ultimate", "sp_cost": 0, "sp_gain": 0, "energy_cost": 0, "energy_gain": 0,
+          "effects": [
+            {
+              "type": "damage", "scale": "attack", "ratio": 1, "flat": 0, "hits": 1, "can_crit": false,
+              "target": "all_enemies"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guard",
+      "stats": {
+        "level": 1, "max_hp": 100, "attack": 20, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
+        "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
+        "resistance_penetration": 0, "vulnerability": 0, "damage_reduction": 0, "independent_multiplier": 1,
+        "toughness_broken": true, "healing_bonus": 0, "incoming_healing_bonus": 0, "shield_bonus": 0
+      },
+      "initial_hp": 100, "initial_energy": 0, "max_energy": 100,
+      "actions": [
+        {
+          "id": "counter", "kind": "follow_up", "sp_cost": 0, "sp_gain": 0, "energy_cost": 0,
+          "energy_gain": 0,
+          "effects": [
+            {
+              "type": "damage", "scale": "attack", "ratio": 1, "flat": 0, "hits": 1, "can_crit": false,
+              "target": "ability_target"
+            },
+            {"type": "regenerate_energy", "amount": {"op": "constant", "value": 100}, "target": "ally_lowest_hp"}
+          ]
+        }
+      ]
+    }
+  ],
+  "waves": [
+    [
+      {
+        "id": "raider",
+        "stats": {
+          "level": 1, "max_hp": 110, "attack": 10, "defense": 0, "speed": 200, "taunt": 1, "crit_rate": 0,
+          "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
+          "resistance_penetration": 0, "vulnerability": 0, "damage_reduction": 0, "independent_multiplier": 1,
+          "toughness_broken": true, "healing_bonus": 0, "incoming_healing_bonus": 0, "shield_bonus": 0
+        },
+        "initial_hp": 110, "initial_energy": 0, "max_energy": 100,
+        "actions": [
+          {
+            "id": "sweep", "kind": "basic", "sp_cost": 0, "sp_gain": 0, "energy_cost": 0, "energy_gain": 0,
+            "effects": [
+              {
+                "type": "with_targets",
+                "selection": {"side": "opposing", "area": {"row": "front"}},
+                "effects": [
+                  {
+                    "type": "damage", "scale": "attack", "ratio": 1, "flat": 0, "hits": 2, "can_crit": false,
+                    "target": "context_target"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "scout",
+        "stats": {
+          "level": 1, "max_hp": 100, "attack": 10, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
+          "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
+          "resistance_penetration": 0, "vulnerability": 0, "damage_reduction": 0, "independent_multiplier": 1,
+          "toughness_broken": true, "healing_bonus": 0, "incoming_healing_bonus": 0, "shield_bonus": 0
+        },
+        "initial_hp": 70, "initial_energy": 0, "max_energy": 100,
+        "actions": []
+      },
+      {
+        "id": "tower",
+        "stats": {
+          "level": 1, "max_hp": 120, "attack": 10, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
+          "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
+          "resistance_penetration": 0, "vulnerability": 0, "damage_reduction": 0, "independent_multiplier": 1,
+          "toughness_broken": true, "healing_bonus": 0, "incoming_healing_bonus": 0, "shield_bonus": 0
+        },
+        "initial_hp": 120, "initial_energy": 0, "max_energy": 100,
+        "actions": []
+      }
+    ]
+  ],
+  "mechanics": {
+    "assumptions": [
+      "数值和触发条件均为合成假设。守卫反击后给生命比例最低的队友回满普通能量。",
+      "守卫、主人、忆灵每次攻击分别为观察者积攒 1、0.5、0.5 点专属资源。主人与忆灵共用一次施放和费用。",
+      "主人指定 raider 为主目标。攻击后，本次命中名单中当前生命最高者获得 5 点普通能量作为标记。"
+    ],
+    "ally_positions": [
+      {"line": {"row": "front", "slot": 0}},
+      {"line": {"row": "front", "slot": 1}},
+      {"line": {"row": "back", "slot": 0}}
+    ],
+    "memosprites": [
+      {
+        "owner": "owner", "position": {"line": {"row": "back", "slot": 1}}, "dismiss_on_owner_death": true,
+        "unit": {
+          "id": "sprite",
+          "stats": {
+            "level": 1, "max_hp": 100, "attack": 10, "defense": 0, "speed": 1, "taunt": 1, "crit_rate": 0,
+            "crit_damage": 0, "damage_bonus": 0, "defense_reduction": 0, "defense_ignore": 0, "resistance": 0,
+            "resistance_penetration": 0, "vulnerability": 0, "damage_reduction": 0,
+            "independent_multiplier": 1, "toughness_broken": true, "healing_bonus": 0,
+            "incoming_healing_bonus": 0, "shield_bonus": 0
+          },
+          "initial_hp": 100, "initial_energy": 0, "max_energy": 100,
+          "actions": []
+        }
+      }
+    ],
+    "ultimate_resources": {"observer": {"initial": 4, "maximum": 12, "cost": 6}},
+    "triggers": [
+      {
+        "owner": "owner", "event": "battle_start", "uses": 0, "duration": 0,
+        "effects": [{"type": "summon_memosprite", "id": "sprite"}]
+      },
+      {
+        "owner": "guard", "event": "after_front_character_attacked", "uses": 0, "duration": 0,
+        "effects": [{"type": "request_counter_on_ally_attacked", "action": "counter", "on_invalid": "cancel"}]
+      },
+      {
+        "owner": "observer", "event": "after_attack", "subject": "guard", "uses": 0, "duration": 0,
+        "effects": [{"type": "ultimate_resource", "amount": {"op": "constant", "value": 1}, "target": "self_unit"}]
+      },
+      {
+        "owner": "observer", "event": "after_attack", "subject": "owner", "uses": 0, "duration": 0,
+        "effects": [
+          {"type": "ultimate_resource", "amount": {"op": "constant", "value": 0.5}, "target": "self_unit"},
+          {
+            "type": "with_targets",
+            "selection": {"side": "opposing", "area": "attack_targets", "order": "highest_hp", "count": 1},
+            "effects": [{"type": "energy", "amount": 5, "target": "context_target"}]
+          }
+        ]
+      },
+      {
+        "owner": "observer", "event": "after_attack", "subject": "sprite", "uses": 0, "duration": 0,
+        "effects": [{"type": "ultimate_resource", "amount": {"op": "constant", "value": 0.5}, "target": "self_unit"}]
+      }
+    ]
+  }
+}

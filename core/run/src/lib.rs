@@ -12,37 +12,42 @@
 //! assert_eq!(run.field(), &[Some(id)]);
 //! ```
 
-mod traits;
-mod wish;
-pub use traits::{
-    TargetRule, TraitDefinition, TraitId, TraitKind, TraitStatus, TraitThresholdChange,
-};
-pub use wish::WishProgress;
-mod character;
-pub use character::{CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec};
 use std::sync::Arc;
-mod board;
-mod crystal;
-pub use crystal::{CrystalDrop, CrystalId, CrystalQuality, CrystalReward, GrantedCrystalReward};
-mod economy;
-pub use economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
-mod items;
-mod opening;
-pub use opening::OpeningBonuses;
-mod pool;
-pub use pool::CardPool;
-mod shop;
-pub use shop::{BuyXpError, PurchaseError, SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
-mod supply;
-pub use supply::{SupplyOption, TakeSupplyError};
-mod unit;
 
-pub use board::{BenchOccupant, Position, PositionError};
-pub use items::{
-    Consumable, ConsumableId, ConsumableInstance, Equipment, EquipmentBox, EquipmentBoxKind,
-    EquipmentCatalog, EquipmentKind, EquipmentLocation, ProjectorKind, ReforgePool, ReforgeTarget,
+mod board;
+pub mod environment;
+pub use board::S2RoleError;
+pub use route::opening::{OpeningError, StandardOpening};
+mod items;
+pub use board::FRONT_SLOTS;
+pub mod route;
+mod sampling;
+mod shop;
+mod traits;
+
+pub use board::{
+    BenchOccupant, CharacterCatalog, CharacterDefinition, CharacterId, CharacterSpec, Position,
+    PositionError, Unit, UnitId,
 };
-pub use unit::{Unit, UnitId};
+pub use items::{
+    AhaEquipment, AhaEquipmentId, Consumable, ConsumableId, ConsumableInstance, CrystalDrop,
+    CrystalId, CrystalQuality, CrystalReward, Equipment, EquipmentBox, EquipmentBoxKind,
+    EquipmentCatalog, EquipmentKind, EquipmentLocation, GrantedCrystalReward, ProjectorKind,
+    ReforgePool, ReforgeTarget,
+};
+pub use route::economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
+pub use route::opening::OpeningBonuses;
+pub use route::session;
+pub use route::supply::{SupplyOption, TakeSupplyError};
+pub use shop::{
+    AhaProduct, AhaShopWeights, BuyXpError, CardPool, Miracle, PurchaseError, SHOP_REFRESH_PRICE,
+    SHOP_XP_PRICE, ShopEffects, ShopOffer,
+};
+pub use traits::{
+    Chimera, ChimeraId, ChimeraKind, Garden, MoonLordProgress, MoonLordRules, Recruitment,
+    SvarogProgress, TargetRule, TrailblazeOffer, TrailblazeProduct, TrailblazeShop,
+    TraitDefinition, TraitId, TraitKind, TraitStatus, TraitThresholdChange, WishProgress,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Health {
@@ -64,38 +69,48 @@ pub struct RunState {
     coins: u32,
     win_streak: u32,
     streak_bonuses: StreakBonuses,
+    battle_effects: route::BattleEffects,
+    recurring_recruits: Vec<CharacterId>,
     health: Health,
     long_campaign: bool,
     insurance_available: bool,
     investment_loss_multiplier: u8,
-    wish: Option<Box<wish::Wish>>,
+    environment: Option<environment::ActiveEnvironment>,
+    last_attempt: session::AttemptId,
     traits: traits::Traits,
-    units: unit::Units,
+    units: board::Units,
     shop: shop::Shop,
     board: board::Board,
+    extra_population: u8,
+    twin_dragons: Option<(UnitId, UnitId)>,
     items: items::Items,
-    crystals: crystal::Crystals,
+    crystals: items::Crystals,
 }
 
 impl RunState {
     pub fn empty(layout: Layout, catalog: Arc<CharacterCatalog>) -> Self {
         Self {
-            wish: None,
-            traits: traits::Traits::new(catalog.trait_count()),
+            traits: traits::Traits::new(&catalog),
             catalog,
             pool: None,
             coins: 0,
             win_streak: 0,
             streak_bonuses: StreakBonuses::default(),
+            battle_effects: route::BattleEffects::default(),
+            recurring_recruits: Vec::new(),
             health: Health::default(),
             long_campaign: false,
             insurance_available: false,
             investment_loss_multiplier: 1,
-            units: unit::Units::default(),
+            environment: None,
+            last_attempt: session::AttemptId::initial(None),
+            units: board::Units::default(),
             shop: shop::Shop::empty(layout.offers),
             board: board::Board::empty(layout.field, layout.bench),
+            extra_population: 0,
+            twin_dragons: None,
             items: items::Items::default(),
-            crystals: crystal::Crystals::default(),
+            crystals: items::Crystals::default(),
         }
     }
 
@@ -160,11 +175,6 @@ impl RunState {
 
 #[cfg(test)]
 mod tests;
-
-pub mod route;
-pub mod session;
-
-use battle_core::model::{BattleResult, Outcome};
 
 /// Effective rule parameters for an ordinary timed node with no threshold penalty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,18 +274,10 @@ pub enum TimedNodeHpSettlement {
     },
 }
 
-/// Calculate a squad HP preview using the 4.7 ordinary timed-node reference rule.
-///
-/// The caller supplies the effective rule, progress and recovery. The battle
-/// outcome only determines whether settlement has been reached. This function
-/// performs no write to the run or to the battle result.
-pub fn settle_ordinary_timed_node_hp(
-    battle: &BattleResult,
+/// 按已结算的普通计时节点进度与恢复量预览小队生命变化。
+pub fn preview_ordinary_timed_node_hp(
     input: TimedNodeHpInput,
 ) -> Result<TimedNodeHpSettlement, &'static str> {
-    if battle.outcome == Outcome::Incomplete {
-        return Ok(TimedNodeHpSettlement::Incomplete);
-    }
     if input.hp_cap == 0 || input.hp_before > input.hp_cap {
         return Err("squad HP must fit within a positive HP cap");
     }

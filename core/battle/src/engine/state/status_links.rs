@@ -1,0 +1,215 @@
+//! 忆灵状态传递按入场实例绑定，原状态由原持有者维护。
+use super::*;
+use crate::modifiers::ModifierDefinition;
+
+#[derive(Clone, Copy)]
+pub(super) struct ActiveLink<'a> {
+    owner: usize,
+    sprite: usize,
+    rule: &'a MemospriteStatusLink,
+    definition: &'a ModifierDefinition,
+}
+
+impl<'a> ActiveLink<'a> {
+    fn endpoints(self) -> (usize, usize) {
+        match self.rule.direction {
+            StatusLinkDirection::OwnerToSprite => (self.owner, self.sprite),
+            StatusLinkDirection::SpriteToOwner => (self.sprite, self.owner),
+        }
+    }
+
+    /// 初始友方的下标始终小于忆灵下标。
+    fn books<'u>(
+        self,
+        units: &'u mut [CombatUnit<'a>],
+    ) -> (&'u ModifierBook<'a>, &'u mut ModifierBook<'a>) {
+        let (before, after) = units.split_at_mut(self.sprite);
+        let owner = &mut before[self.owner].modifiers;
+        let sprite = &mut after[0].modifiers;
+        match self.rule.direction {
+            StatusLinkDirection::OwnerToSprite => (owner, sprite),
+            StatusLinkDirection::SpriteToOwner => (sprite, owner),
+        }
+    }
+
+    fn transfer<F: DamageFormula>(self, state: &mut State<'a, F>, source: Option<usize>) -> bool {
+        // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
+        let (_, target) = self.endpoints();
+        let rule = state.input.mechanics.status_rules.get(&self.rule.modifier);
+        if rule.is_some_and(|rule| state.status_immune(target, rule.kind)) {
+            return false;
+        }
+        let (original, recipient) = self.books(&mut state.units);
+        let mut changed = false;
+        for instance in &original.instances {
+            if instance.link.is_none()
+                && instance.state.id == self.rule.modifier
+                && source.is_none_or(|index| instance.source_index == index)
+            {
+                recipient.receive(self.rule, instance);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// 只更新或移除已接收的共享实例，免疫期间拒绝的实例不会随时钟补发。
+    fn sync(self, units: &mut [CombatUnit<'a>]) -> bool {
+        let (original, recipient) = self.books(units);
+        recipient.sync_shared(self.rule, Some(original))
+    }
+}
+
+impl<'a, F: DamageFormula> State<'a, F> {
+    pub(in crate::engine) fn has_status_links(&self) -> bool {
+        !self.status_links.is_empty()
+    }
+
+    pub(super) fn validate_status_links(m: &Mechanics) -> Result<(), String> {
+        for (i, link) in m.memosprite_status_links.iter().enumerate() {
+            if !m
+                .memosprites
+                .iter()
+                .any(|sprite| sprite.unit.id == link.memosprite)
+            {
+                return Err(format!(
+                    "unknown memosprite {:?} in status link",
+                    link.memosprite
+                ));
+            }
+            let definition = m.modifier_definitions.get(&link.modifier).ok_or_else(|| {
+                format!(
+                    "unknown modifier {:?} in memosprite status link",
+                    link.modifier
+                )
+            })?;
+            if definition.dot_spec(&link.modifier)?.is_some() {
+                return Err(format!(
+                    "memosprite status link cannot transfer DOT {:?}",
+                    link.modifier
+                ));
+            }
+            if m.memosprite_status_links[..i].iter().any(|other| {
+                other.memosprite == link.memosprite
+                    && other.modifier == link.modifier
+                    && other.direction == link.direction
+            }) {
+                return Err(format!(
+                    "duplicate memosprite status link for {} and {}",
+                    link.memosprite, link.modifier
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn bind_status_links(&mut self, sprite: usize, owner: usize) -> Result<(), String> {
+        let m = &self.input.mechanics;
+        let id = self.units[sprite].spec.id;
+        let mut hp = false;
+        for rule in &m.memosprite_status_links {
+            if rule.memosprite != id {
+                continue;
+            }
+            let definition = &m.modifier_definitions[&rule.modifier];
+            let link = ActiveLink {
+                owner,
+                sprite,
+                rule,
+                definition,
+            };
+            self.status_links.push(link);
+            if rule.direction == StatusLinkDirection::OwnerToSprite && link.transfer(self, None) {
+                hp |= definition.tracks_hp();
+                if definition.tracks_speed() {
+                    self.prepare_speed(sprite, definition.uses_base_speed())?;
+                }
+            }
+        }
+        if hp {
+            self.refresh_modified_hp(sprite)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn unbind_status_links(&mut self, sprite: usize) -> Result<(), String> {
+        let mut refresh = None;
+        let mut speed = false;
+        self.status_links.retain(|link| {
+            if link.sprite != sprite {
+                return true;
+            }
+            let (_, target) = link.endpoints();
+            if link.rule.mode == StatusLinkMode::Shared
+                && self.units[target].modifiers.sync_shared(link.rule, None)
+                && target != sprite
+            {
+                if link.definition.tracks_hp() {
+                    refresh = Some(target);
+                }
+                speed |= link.definition.tracks_speed();
+            }
+            false
+        });
+        if let Some(owner) = refresh {
+            self.refresh_modified_hp(owner)?;
+        }
+        if speed {
+            self.sync_speeds()?;
+        }
+        Ok(())
+    }
+
+    /// 只转发本地施加成功的状态。移除只同步共享实例，复制状态沿用接收方时钟。
+    pub(in crate::engine) fn update_status_links(
+        &mut self,
+        holder: usize,
+        id: &str,
+        applied_by: Option<usize>,
+    ) -> Result<(), String> {
+        for i in 0..self.status_links.len() {
+            let link = self.status_links[i];
+            let (from, to) = link.endpoints();
+            if from != holder || link.rule.modifier != id {
+                continue;
+            }
+            if let Some(source) = applied_by {
+                if !link.transfer(self, Some(source)) {
+                    continue;
+                }
+                if link.definition.tracks_speed() {
+                    self.prepare_speed(to, link.definition.uses_base_speed())?;
+                }
+            } else if link.rule.mode != StatusLinkMode::Shared || !link.sync(&mut self.units) {
+                continue;
+            }
+            if link.definition.tracks_hp() {
+                self.refresh_expired_hp(to)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn sync_status_clocks(
+        &mut self,
+        event: BattleEvent,
+        deferred_hp: &mut Vec<usize>,
+    ) {
+        for link in &self.status_links {
+            if link.rule.mode == StatusLinkMode::Shared
+                && link
+                    .definition
+                    .lifetime
+                    .as_ref()
+                    .is_some_and(|life| life.event == event)
+                && link.sync(&mut self.units)
+                && link.definition.tracks_hp()
+            {
+                let target = link.endpoints().1;
+                if !deferred_hp.contains(&target) {
+                    deferred_hp.push(target);
+                }
+            }
+        }
+    }
+}

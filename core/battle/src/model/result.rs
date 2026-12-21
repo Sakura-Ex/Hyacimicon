@@ -1,5 +1,22 @@
 //! 单局、单位与回放记录的输出格式。
 
+/// 敌方自然行动条和倒计时的暂停状态。
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
+pub struct EnemyTimelineSuspension {
+    /// 剩余锁定时间，单独列出，计量单位为 AV。
+    pub remaining_av: f64,
+}
+impl EnemyTimelineSuspension {
+    pub(crate) fn active(&self) -> bool {
+        self.remaining_av > 0.0
+    }
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn unused(&self) -> bool {
+        !self.active()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -22,6 +39,8 @@ pub enum Outcome {
 pub enum Termination {
     /// 全部敌人被击败。
     EnemiesDefeated,
+    /// 挑战进度达到降低后的上限，保留存活敌人和未入场波次。
+    ChallengeProgressReached,
     /// 我方全部被击败。
     AlliesDefeated,
     /// 双方均被击败。
@@ -34,10 +53,24 @@ pub enum Termination {
     Cancelled,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 供策略及最终结果共用的当前单位状态。
 pub struct UnitResult {
+    /// 暂离或已撤下的临时实体保留生命值。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub absent: bool,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub form_owner: Option<String>,
+    /// 直接伤害的综合减免，含基础、活动状态和货币战争面板。
+    #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "zero_reduction"))]
+    pub damage_reduction: f64,
     /// None means no natural-weakness input, not an empty natural weakness set.
     #[cfg_attr(
         feature = "diagnostics",
@@ -46,33 +79,59 @@ pub struct UnitResult {
     pub weaknesses: Option<crate::weakness::WeaknessState>,
     /// 所属对象的稳定标识。
     pub id: String,
+    /// 当前阶段从 1 开始，未配置后续阶段的单位始终为 1。
+    pub phase: u32,
     /// 是否属于我方。
     pub ally: bool,
     /// 当前生命值。
     pub hp: f64,
+    /// 当前参与倍率和阈值计算的生命上限。
+    pub max_hp: f64,
+    /// 当前生命可回复到的最高值。
+    pub recoverable_hp_cap: f64,
+    /// 自上次清零后实际损失的生命值。
+    pub accumulated_hp_loss: f64,
     /// 当前护盾容量。
     pub shield: f64,
     /// 当前能量。
     pub energy: f64,
-    /// Owner ID for a traditional summon. An absent summon remains in the snapshot.
+    /// 专属终结技资源的当前余额。未配置时为 None。
     #[cfg_attr(
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")
     )]
-    pub summon_owner: Option<String>,
+    pub ultimate_resource: Option<f64>,
     /// Whether the unit is alive and present for battle rules.
     pub alive: bool,
     /// 本场剩余即时复活次数。
     pub revivals_left: u8,
     /// 距下次普通行动的剩余距离。
     pub remaining_distance: f64,
-    /// 当前或入场速度，等待 AV 等于剩余距离除以速度。
+    /// 行动条速度。自然推进期间每 AV 扣除对应距离。
     pub speed: f64,
     /// 单位当前韧性或按单位关联的初始韧性。
     pub toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
     pub dynamic_values: std::collections::BTreeMap<String, f64>,
     /// 当前活动属性状态。
+    pub modifiers: Vec<crate::modifiers::ModifierState>,
+}
+
+/// 传统召唤物的行动条快照。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
+pub struct SummonAxisResult {
+    /// 轴位 ID。
+    pub id: String,
+    /// 执行动作的角色 ID。
+    pub owner: String,
+    /// 当前速度。
+    pub speed: f64,
+    /// 距下次行动的剩余距离。
+    pub remaining_distance: f64,
+    /// 主人仍在场时为真。
+    pub present: bool,
+    /// 轴位自身的标记。
     pub modifiers: Vec<crate::modifiers::ModifierState>,
 }
 
@@ -92,6 +151,9 @@ pub struct QueueResult {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 单场执行结果，交给局面运营层完成整局结算。
 pub struct BattleResult {
+    /// 传统召唤物的独立行动条，保留已离场的记录。
+    #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "Vec::is_empty"))]
+    pub summon_axes: Vec<SummonAxisResult>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")
@@ -108,6 +170,12 @@ pub struct BattleResult {
     pub cycle: usize,
     /// 当前轮剩余 AV。
     pub cycle_remaining_av: f64,
+    /// 敌方自然行动条和倒计时的剩余暂停时间。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "EnemyTimelineSuspension::unused")
+    )]
+    pub enemy_timeline_suspension: EnemyTimelineSuspension,
     /// 当前及后续轮次剩余 AV 的合计。
     pub remaining_av: f64,
     /// 实际扣除的复活罚时合计。
@@ -128,4 +196,9 @@ pub struct BattleResult {
     /// 诊断回放是否达到记录上限。
     #[cfg(feature = "diagnostics")]
     pub trace_truncated: bool,
+}
+
+#[cfg(feature = "diagnostics")]
+fn zero_reduction(value: &f64) -> bool {
+    *value == 0.0
 }

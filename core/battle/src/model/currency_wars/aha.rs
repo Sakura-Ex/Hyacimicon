@@ -1,0 +1,55 @@
+use crate::model::*;
+impl Scenario {
+    /// 4.7 前台星神★阿哈。调用方提供常规面板与动作，安装时写入图鉴基础前台强度。
+    pub fn add_aha(
+        &mut self,
+        owner: &str,
+        variant: u32,
+        stars: u8,
+        moment: AhaMoment,
+    ) -> Result<(), String> {
+        self.assemble_individual(|scene| scene.install_aha_front(owner, variant, stars, moment))
+    }
+
+    pub(in crate::model) fn install_aha_front(
+        &mut self,
+        owner: &str,
+        variant: u32,
+        stars: u8,
+        moment: AhaMoment,
+    ) -> Result<(), String> {
+        let kit = crate::currency_wars::characters::elation::aha::front(variant, stars)?;
+        if self.mechanics.currency_wars.len() != self.allies.len() {
+            return Err("missing currency wars panels".into());
+        }
+        let config = AhaStar {
+            full: None,
+            extended_manifold: true,
+            owner: owner.into(),
+            finale: kit.action.id.clone(),
+
+            emanator_elation: kit.elation,
+            emanator_crit_damage: kit.crit_damage,
+        };
+        let i = self.install_finale(moment, config, kit.action)?;
+        self.mechanics.currency_wars[i].row = BattleRow::Front;
+        self.mechanics.currency_wars[i].front.base = kit.strength;
+
+        Ok(())
+    }
+
+    /// 将试用角色的普通动作、专属资源、行迹及玩法替换技能一起安装。
+    /// 队友、面板和站位先就绪。一次性在副本上校验，失败保留原场景。
+    pub fn add_aha_full(
+        &mut self,
+        owner: &str,
+        variant: u32,
+        stars: u8,
+        moment: AhaMoment,
+        build: AhaBuild,
+    ) -> Result<(), String> {
+        self.assemble_individual(|scene| {
+            scene.install_aha_build(owner, moment, build, Some((variant, stars)), None)
+        })
+    }
+}
