@@ -445,6 +445,86 @@ fn front_kafka_and_back_ashveil_share_the_field_without_per_character_setup() {
 }
 
 #[test]
+fn forked_sessions_reject_foreign_attempts_before_callbacks_and_settlement() {
+    use run_core::route::FinishNodeError::StaleAttempt;
+    let mut a = ready();
+    let run = a.preparation().unwrap();
+    let unit = run.field()[0].unwrap();
+    let item = run.add_equipment(42);
+    assert!(run.equip_from_bag(item, unit));
+    let mut b = a.clone();
+    b.reposition(Field(0), Field(2)).unwrap();
+    let first = a.start_battle(|| 42).unwrap();
+    let other = b.start_battle(|| 43).unwrap();
+    for (game, foreign, own) in [(&mut a, other, first), (&mut b, first, other)] {
+        assert_eq!(game.battle_affixes(foreign.id), Err(StaleAttempt));
+        assert_eq!(
+            game.battle_roster(foreign.id).unwrap_err(),
+            "stale battle attempt"
+        );
+        let mut s = scene();
+        let before = serde_json::to_value(&s).unwrap();
+        let result = foreign.install_lineup_with_equipment(
+            game,
+            &mut s,
+            team(),
+            |_, _| panic!("foreign build"),
+            |_, _, _| panic!("foreign equipment"),
+        );
+        assert_eq!(result.unwrap_err(), "stale battle attempt");
+        assert_eq!(serde_json::to_value(&s).unwrap(), before);
+        assert_eq!(
+            game.finish_battle(
+                foreign.id,
+                run_core::NodeResult::Win,
+                100.,
+                &mut vec![],
+                |_| panic!("foreign settlement")
+            ),
+            Err(StaleAttempt)
+        );
+        game.battle_roster(own.id).unwrap();
+        let mut equipped = Vec::new();
+        own.install_lineup_with_equipment(
+            game,
+            &mut s,
+            team(),
+            |_, _| {},
+            |_, _, e| {
+                equipped.push(e.instance_id);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(equipped, [item]);
+    }
+}
+
+#[test]
+fn identical_inputs_do_not_share_new_attempts() {
+    let mut a = ready();
+    let mut b = a.clone();
+    let mut independent = ready();
+    let first = a.start_battle(|| 42).unwrap();
+    for game in [&mut b, &mut independent] {
+        let other = game.start_battle(|| 42).unwrap();
+        assert_ne!(first.id, other.id);
+        assert_eq!(first.seed, other.seed);
+    }
+    let mut fork = a.clone();
+    assert_ne!(
+        a.restart_battle().unwrap().id,
+        fork.restart_battle().unwrap().id
+    );
+    a.leave_battle().unwrap();
+    fork.leave_battle().unwrap();
+    assert_ne!(
+        a.reenter_battle(|| 42).unwrap().id,
+        fork.reenter_battle(|| 42).unwrap().id
+    );
+}
+
+#[test]
 fn failed_or_stale_attempt_leaves_the_scene_untouched() {
     let mut game = ready();
     let start = game.start_battle(|| 42).unwrap();

@@ -9,12 +9,22 @@ use crate::{
     environment::{EnvironmentAction, EnvironmentId, InvestmentChoiceError, InvestmentQuality},
 };
 use currency_wars_rules::{ImbibitorLunaePath, LineupTrait};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct AttemptId {
     // 确认动作、所选环境和实际生效环境共同标识开局。
     opening: Option<(EnvironmentAction, EnvironmentId, EnvironmentId)>,
     number: u64,
+}
+
+impl std::fmt::Debug for AttemptId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 隐藏进程内签发顺序，让相同局面的调试输出保持一致。
+        f.debug_struct("AttemptId")
+            .field("opening", &self.opening)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AttemptId {
@@ -237,9 +247,23 @@ impl MatchSession {
     }
 
     fn issue(&mut self, seed: u64) -> BattleStart {
-        // 尝试序号随局面保存，重新接管备战时不能再次签发旧编号。
+        // 克隆的局面共享上次编号。每次签发从进程内取唯一序号，0 留给开局。
+        // 序号仅用于身份校验，无需同步其他内存，也不参与战斗随机过程。
+        static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
         let id = &mut self.run.last_attempt;
-        id.number = id.number.checked_add(1).expect("attempt IDs exhausted");
+        let mut current = NEXT_ATTEMPT.load(Ordering::Relaxed);
+        id.number = loop {
+            let next = current.checked_add(1).expect("attempt IDs exhausted");
+            match NEXT_ATTEMPT.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(number) => break number,
+                Err(observed) => current = observed,
+            }
+        };
         let id = *id;
         self.route.sync_version(&self.run);
         self.last_seed = seed;
