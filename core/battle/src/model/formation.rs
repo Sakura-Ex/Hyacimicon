@@ -148,7 +148,7 @@ impl TargetSelection {
 }
 
 impl Scenario {
-    /// 完整阵容，含标红成员。下标与面板、站位和战果一致。
+    /// 完整阵容，包括已上阵但不参战的成员。下标与面板、站位和战果一致。
     pub fn roster(&self) -> impl Iterator<Item = (usize, &Unit)> {
         self.allies.iter().enumerate()
     }

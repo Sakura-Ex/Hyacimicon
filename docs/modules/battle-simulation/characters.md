@@ -13,13 +13,13 @@
 
 ## 统一组装
 
-### 实际站位与标红
+### 站位与参战资格
 
-玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。标红成员保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月标红时他与腾荒的关系仍然存在，腾荒和龙灵可以行动。
+玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
 已盘点 001 至 016。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣和砂金·戏浪。帕姆王与腾荒仅后台。翡翠、不死途和寒鸦有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃已有前后台两套行为。
 
-[翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及标红成员的受击与全灭行为。合成回归不能替代实战数值校准。
+[翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
 
 [CharacterBuild 与 TeamBuild](../../../core/battle/src/model/lineup.rs) 供基础战斗和货币战争共用。已有队员实例提供名称、等级和有效面板，角色配置按实例 ID 绑定。所有队员先准备阵位、资源和元素，再按场上顺序安装技能和队友效果。整队安装失败时保留原场景。
@@ -34,7 +34,7 @@ let builds: Vec<_> = roster.iter().map(|entry| {
 scene.install_lineup(&builds, team)?;
 ```
 
-- `install_lineup` 和 `install_lineup_with_equipment` 要求每位队员各提供一份配置，包含标红成员。可乱序传入，组装成功后不能追加或重复安装。对照试算从未组装的模板重新开始。手写陪练场景使用 `install_lineup_with_fixed_allies`，未列出配置的成员按已有动作随整队一起锁定。手写场景的单角色安装入口与整队入口互斥，不能在同一场景中混用。组队后仍可以安装全队词缀。
+- `install_lineup` 和 `install_lineup_with_equipment` 要求每位队员各提供一份配置，包包括已上阵但不参战的成员。可乱序传入，组装成功后不能追加或重复安装。对照试算从未组装的模板重新开始。手写陪练场景使用 `install_lineup_with_fixed_allies`，未列出配置的成员按已有动作随整队一起锁定。手写场景的单角色安装入口与整队入口互斥，不能在同一场景中混用。组队后仍可以安装全队词缀。
 - [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1314、1402、1504、1005、1107、1213、1214、1408、1215、1403、1409、1507，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302、141402、121402、140802、604202、121502、140302、140902、150702。110702、140802、140302、140902 和 150702 按已有站位选择前台或后台。131402、150402、121502 在前台分别采用本体 1314、1504、1215，在后台安装赋能。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
 - 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
@@ -69,7 +69,7 @@ scene.install_lineup(&builds, team)?;
 
 - [基础角色](../../../core/battle/src/characters/elation/aventurine_sp.rs)按量子欢愉注册，试用欢愉技默认 8 级。普攻选单体，战技与终结技群攻，有好活当赏时追加欢愉伤害。按攻击次数累计热意，普通触发保留热意，下一次阿哈时刻强化并按热意增加弹射。二魂提高上限并回补热意，六魂施放两次后持续强化，时刻外保留热意。参考 [TapTap 机制解析](https://www.taptap.cn/moment/847721370505708679)和[星魂说明](https://www.hsrarchive.cc/characters/1513/)。
 - 组队传入 `TeamBuild.moment`。`base_damage` 传等级基数，引擎按[笑点公式](https://news.17173.com/content/04012026/095051478.shtml)乘 `1 + 5n/(240+n)`。阿哈时刻使用本次消耗量，砂金时刻外欢愉技固定按 20 点，战技与终结技附伤看好活当赏。按[开局规则](https://news.17173.com/content/02132026/094321155.shtml)发放 20 点好活当赏，各批独立到期，砂金多持续一回合。首波和时刻结束按存活欢愉人数补笑点。指定 `bonus_source` 时，每次施放前重新读取来源面板。
-- [S2 前台](../../../core/battle/src/currency_wars/characters/elation/aventurine_sp.rs)四费，基础修正 +25%，一至三星前台强度 175、280、500。纵享骇浪使欢愉技兼算追击，全队欢愉度提高 20%、30%、40%，自身再提高 80%、160%、240%。一、二、三名欢愉时阿哈加速 100、50、25。三赌牌局暂按星神的 `extended_manifold` 区分两档。后台标红时保留运营羁绊。
+- [S2 前台](../../../core/battle/src/currency_wars/characters/elation/aventurine_sp.rs)四费，基础修正 +25%，一至三星前台强度 175、280、500。纵享骇浪使欢愉技兼算追击，全队欢愉度提高 20%、30%、40%，自身再提高 80%、160%、240%。一、二、三名欢愉时阿哈加速 100、50、25。三赌牌局暂按星神的 `extended_manifold` 区分两档。砂金放在后台时只贡献羁绊，不触发开战升星。
 - [苏乐达畅饮！](../../../core/battle/src/currency_wars/soulglad.rs)在角色安装前随机挑一名可升星的低费队员，仅本场提高一星，保持生命比例。无候选者或前台白厄转化砂金时跳过。已按 4.7 `TurnBasedGameData` 的 `dfdfe3337` 核对 38 名低费角色的 140 条星级数据。前 16 位尚无低费队友可供完整技能回放。
 - 数据依据为同版 `AvatarSkillConfig`、`AvatarSkillTreeConfig`、`AvatarRankConfig`、`Avatar_AventurineW_00_Ability`、`GridFightFrontSkill` 15130299xx、15130298xx、15130229xx 和 `GridFightRoleStar`。待实测项见[清理清单](cleanup.md#待处理清单)。
 

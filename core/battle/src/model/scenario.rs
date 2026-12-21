@@ -396,7 +396,7 @@ pub struct Mechanics {
     /// 手写场景可连续安装单角色，之后不能再整队组装。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub(super) individual_installed: bool,
-    /// 标红成员保留原阵容下标和面板，仅贡献运营已计入的羁绊。
+    /// 不参战的成员保留原阵容下标和面板，仅贡献运营已计入的羁绊。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")

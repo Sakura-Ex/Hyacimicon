@@ -157,7 +157,7 @@ fn trace_two_uses_participant_hp_without_renumbering_the_roster() {
     assert!(s.add_light_speed_propeller("a").is_err());
     s.add_light_speed_propeller("b").unwrap();
     let r = play(&s, &[U]);
-    // 缇宝与 b 各有 1000 生命，标红队友不计入 9% 转化。
+    // 缇宝与 b 各有 1000 生命，不参战的队友不计入 9% 转化。
     close(state(&r, "t").max_hp, 1180.);
 }
 
