@@ -121,6 +121,11 @@ pub(crate) struct Team {
     pub equipment_counts: BTreeMap<String, usize>,
 }
 
+enum LineupMode {
+    Complete,
+    WithFixedAllies,
+}
+
 impl Scenario {
     /// 仅在整次组装成功后替换原场景，单角色入口也共用这个事务边界。
     pub(super) fn assemble(
@@ -133,8 +138,7 @@ impl Scenario {
         Ok(())
     }
 
-    /// 先按已有阵容准备元素、站位和资源，再按 allies 的顺序安装规则。
-    /// 可只登记部分队员。前台白厄需要所有前台队友的编号和星级来计算薪火。
+    /// 每位队员提供一份配置，按 allies 的顺序一次安装全队规则。
     /// 直接组装时由调用方传入原阵容羁绊。整队共享一次时刻输入。
     pub fn install_lineup(
         &mut self,
@@ -144,13 +148,37 @@ impl Scenario {
         self.install_lineup_with_equipment(lineup, input, |_, _, _| Ok(()))
     }
 
-    /// 入场转化后、安装角色前，为每位留场者应用装备。依次传入战斗下标和原阵容下标。
+    /// 未列入 lineup 的队友沿用手写配置，随全队一起锁定。
+    /// 白厄转化的前台队友仍需提供编号和星级。
+    pub fn install_lineup_with_fixed_allies(
+        &mut self,
+        lineup: &[CharacterBuild],
+        input: TeamBuild,
+    ) -> Result<(), String> {
+        self.assemble_lineup(lineup, input, LineupMode::WithFixedAllies, |_, _, _| Ok(()))
+    }
+
+    /// 一次组装完整阵容。入场转化后、安装角色前，为每位留场者应用装备。
+    /// 回调依次接收场景、战斗下标和原阵容下标。
     pub fn install_lineup_with_equipment(
         &mut self,
         lineup: &[CharacterBuild],
         input: TeamBuild,
+        equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.assemble_lineup(lineup, input, LineupMode::Complete, equip)
+    }
+
+    fn assemble_lineup(
+        &mut self,
+        lineup: &[CharacterBuild],
+        input: TeamBuild,
+        mode: LineupMode,
         mut equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
+        if self.mechanics.lineup_installed || !self.mechanics.roster_only.is_empty() {
+            return Err("lineup already installed".into());
+        }
         let mut slots = vec![None; self.allies.len()];
         let mut team = Team {
             input,
@@ -188,9 +216,15 @@ impl Scenario {
             }
             build.validate()?;
         }
+        if let LineupMode::Complete = mode {
+            if let Some(i) = slots.iter().position(Option::is_none) {
+                return Err(format!("missing lineup build for {:?}", self.allies[i].id));
+            }
+        }
 
         self.assemble(|scene| {
             let m = &mut scene.mechanics;
+            m.lineup_installed = true;
             if !team.input.trait_status.is_empty() {
                 m.trait_status = std::mem::take(&mut team.input.trait_status);
             }
@@ -246,6 +280,11 @@ impl Scenario {
                             }
                             actions.clear();
                             scene.mechanics.roster_only.insert(i);
+                            team.input.scores.remove(&build.owner);
+                            if let Some(moment) = &mut team.input.moment {
+                                moment.elation.remove(&build.owner);
+                                moment.performers.retain(|p| p.owner != build.owner);
+                            }
                             continue;
                         }
                         (CharacterForm::Back, BattleRow::Front) => {
@@ -261,16 +300,6 @@ impl Scenario {
                     team.equipment_counts
                         .insert(build.owner.clone(), build.equipment_ids.len());
                     registered.push((i, build, reg));
-                }
-            }
-            for (i, unit) in scene.roster() {
-                if scene.is_participant(i) {
-                    continue;
-                }
-                team.input.scores.remove(&unit.id);
-                if let Some(moment) = &mut team.input.moment {
-                    moment.elation.remove(&unit.id);
-                    moment.performers.retain(|p| p.owner != unit.id);
                 }
             }
             for (index, original) in retained.into_iter().enumerate() {

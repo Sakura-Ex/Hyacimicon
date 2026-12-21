@@ -49,7 +49,8 @@ fn raw(war: bool, n: usize) -> Scenario {
 }
 fn base(b: CharacterBuild, n: usize) -> Scenario {
     let mut s = raw(false, n);
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     s
 }
 fn manual(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
@@ -140,7 +141,7 @@ fn war(stars: u8, eidolons: u8, energy: f64, n: usize) -> Scenario {
     b.stars = stars;
     b.eidolons = eidolons;
     b.initial_energy = Some(energy);
-    s.install_lineup(
+    s.install_lineup_with_fixed_allies(
         &[b],
         TeamBuild {
             level_base_attack: 100.,
@@ -354,7 +355,7 @@ fn backline_independent_bonus_and_talent_do_not_scale_stage_damage() {
 fn missing_stage_attack_cannot_silently_disable_the_payout() {
     let mut s = raw(true, 1);
     assert!(s
-        .install_lineup(&[build(121502)], TeamBuild::default())
+        .install_lineup_with_fixed_allies(&[build(121502)], TeamBuild::default())
         .is_err());
     assert_eq!(s.allies[0].max_energy, 100.);
 }
@@ -393,7 +394,7 @@ fn backline_ultimate_prefers_the_weighted_front_unit_and_buffs_attack() {
             ..Default::default()
         },
     );
-    s.install_lineup(&[b], team).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], team).unwrap();
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "b").speed, 33.);
     close(state(&r, "a").speed, 106.);
@@ -529,7 +530,7 @@ fn two_star_e2_haste_matches_the_public_200_speed_example() {
     b.stars = 2;
     b.eidolons = 2;
     b.initial_energy = Some(110.);
-    s.install_lineup(
+    s.install_lineup_with_fixed_allies(
         &[b],
         TeamBuild {
             level_base_attack: 100.,

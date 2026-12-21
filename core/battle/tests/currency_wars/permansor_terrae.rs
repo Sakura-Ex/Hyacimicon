@@ -38,7 +38,7 @@ fn scored(stars: u8, rank: u8, first: f64, second: f64) -> Scenario {
             ..Default::default()
         },
     );
-    s.install_lineup(&[b], team).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], team).unwrap();
     s
 }
 

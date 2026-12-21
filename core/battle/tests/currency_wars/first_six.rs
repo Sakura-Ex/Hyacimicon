@@ -96,7 +96,8 @@ fn two_back_row_team_bonuses_add_in_the_same_bucket() {
         b.initial_energy = Some(0.);
         b
     });
-    s.install_lineup(&builds, TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
+        .unwrap();
     s.allies[0].actions = vec![action("probe", vec![damage(100., Target::AllEnemies)])];
     // 翡翠 3% + 3%，克拉拉 2% + 2%。用两次不同基础伤害抵消固定附伤。
     let hp = |s: &Scenario| state(&simulate(s, 42).unwrap(), "f0").hp;
@@ -119,7 +120,7 @@ fn garmentmaker_name_collision_is_rejected_during_atomic_install() {
     });
     let before = format!("{s:?}");
     assert!(s
-        .install_lineup(&[CharacterBuild::new("a", 140202)], TeamBuild::default())
+        .install_lineup_with_fixed_allies(&[CharacterBuild::new("a", 140202)], TeamBuild::default())
         .is_err());
     assert_eq!(format!("{s:?}"), before);
 }
@@ -210,7 +211,8 @@ fn ashveil_rank_four_uses_base_attack_without_replacing_the_effective_panel() {
     let mut b = CharacterBuild::new("w", 150402);
     b.eidolons = 4;
     b.initial_energy = Some(150.);
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     for (base, expected) in [(6., 111.6), (10., 126.)] {
         s.mechanics.base_attack.insert("w".into(), base);
         let r = simulate(&s, 42).unwrap();
@@ -246,7 +248,8 @@ fn two_finish_markers_share_one_debt_payment_and_one_bait_reward() {
         let mut s = super::quantum_scene(vec![(unit("d", 1.), Back), (unit("a", 800.), Front)], 1);
         let mut b = CharacterBuild::new("d", id);
         b.initial_energy = Some(0.);
-        s.install_lineup(&[b], TeamBuild::default()).unwrap();
+        s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+            .unwrap();
         s.allies[1].actions = vec![action("manual", manual_group())];
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "a").hp, expected_hp);
@@ -272,7 +275,7 @@ fn team_bonus_expires_with_kafka_and_is_restored_once_on_revival() {
     for (victim, revive) in [(0, false), (0, true), (1, true)] {
         let mut s = super::quantum_scene(vec![(unit("k", 1.), Front), (unit("a", 1.), Front)], 1);
         s.mechanics.currency_wars.clear();
-        s.install_lineup(&[CharacterBuild::new("k", 1005)], TeamBuild::default())
+        s.install_lineup_with_fixed_allies(&[CharacterBuild::new("k", 1005)], TeamBuild::default())
             .unwrap();
         s.allies[victim].initial_hp = 1.;
         if revive {
@@ -304,7 +307,8 @@ fn back_clara_rank_two_and_jade_pawn_use_individual_white_attack() {
     b.eidolons = 2;
     b.initial_energy = Some(0.);
     s.mechanics.base_attack.insert("c".into(), 6.);
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     close(
         state(&simulate(&s, 42).unwrap(), "f0").hp,
         100000. - (10. + 6. * 0.3) * 1.6 * 4. * 2. * 3.45,

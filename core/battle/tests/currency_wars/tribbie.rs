@@ -45,7 +45,8 @@ fn scene(b: CharacterBuild, row: BattleRow, n: usize) -> Scenario {
     if b.id == 1403 {
         s.mechanics.currency_wars.clear();
     }
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     s
 }
 fn ult(rank: u8, n: usize) -> Scenario {
@@ -140,8 +141,11 @@ fn trace_two_uses_participant_hp_without_renumbering_the_roster() {
     let mut b = build(140302);
     b.traces.b2 = true;
     b.initial_energy = Some(120.);
-    s.install_lineup(&[b, CharacterBuild::new("a", 140202)], TeamBuild::default())
-        .unwrap();
+    s.install_lineup_with_fixed_allies(
+        &[b, CharacterBuild::new("a", 140202)],
+        TeamBuild::default(),
+    )
+    .unwrap();
     assert_eq!(
         s.roster()
             .map(|(i, u)| (i, u.id.as_str()))
@@ -310,7 +314,7 @@ fn extra_height_increases_the_teams_lucky_hit_damage() {
         let mut b = build(140302);
         b.extra_height = height;
         let mut s = raw(Front, 1);
-        s.install_lineup(
+        s.install_lineup_with_fixed_allies(
             &[b],
             TeamBuild {
                 trait_status: vec![LineupTrait {
@@ -491,7 +495,7 @@ fn front_ignores_backline_ultimate_for_follow_up_quota() {
     s.allies[1].actions.clear();
     s.mechanics.currency_wars[1].row = Back;
     give_ult(&mut s, 1);
-    s.install_lineup(&[build(140302)], TeamBuild::default())
+    s.install_lineup_with_fixed_allies(&[build(140302)], TeamBuild::default())
         .unwrap();
     s.max_actions = 2;
     let r = play(&s, &[(1, ActionKind::Ultimate, None), S]);

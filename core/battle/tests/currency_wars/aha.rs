@@ -28,7 +28,8 @@ fn marked_teammate_is_excluded_from_moment_and_team_affixes() {
         action: "inactive".into(),
         promoted_action: None,
     });
-    s.install_lineup(
+    let mut equipped = Vec::new();
+    s.install_lineup_with_equipment(
         &[
             CharacterBuild::new("aha", 151112),
             CharacterBuild::new("red", 140202),
@@ -37,8 +38,13 @@ fn marked_teammate_is_excluded_from_moment_and_team_affixes() {
             moment: Some(m),
             ..Default::default()
         },
+        |_, i, original| {
+            equipped.push((i, original));
+            Ok(())
+        },
     )
     .unwrap();
+    assert_eq!(equipped, [(0, 0)]);
     assert!(s
         .mechanics
         .aha_moment
@@ -54,11 +60,12 @@ fn marked_teammate_is_excluded_from_moment_and_team_affixes() {
 }
 
 #[test]
-fn later_aha_installation_skips_known_inactive_members_but_rejects_unknown_ones() {
+fn complete_aha_lineup_is_order_independent_and_rejects_partial_or_repeat_installs() {
     let mut s = quantum_scene(vec![(unit("aha", 1.), Front), (unit("red", 100.), Back)], 1);
-    s.install_lineup(&[CharacterBuild::new("red", 140202)], TeamBuild::default())
-        .unwrap();
-    let lineup = [CharacterBuild::new("aha", 151112)];
+    let mut lineup = [
+        CharacterBuild::new("aha", 151112),
+        CharacterBuild::new("red", 140202),
+    ];
     let team = |id: &str| {
         let mut m = moment();
         m.elation.insert(id.into(), 0.1);
@@ -74,6 +81,37 @@ fn later_aha_installation_skips_known_inactive_members_but_rejects_unknown_ones(
         }
     };
     let before = format!("{s:?}");
+    for (partial, missing) in [(&lineup[..1], "red"), (&lineup[1..], "aha")] {
+        assert_eq!(
+            s.install_lineup_with_equipment(partial, team("red"), |_, _, _| panic!(
+                "partial equipment"
+            ))
+            .unwrap_err(),
+            format!("missing lineup build for {missing:?}")
+        );
+        assert_eq!(format!("{s:?}"), before);
+    }
+    let mut fixed = s.clone();
+    fixed
+        .install_lineup_with_fixed_allies(
+            &lineup[..1],
+            TeamBuild {
+                moment: Some(moment()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        fixed
+            .install_lineup_with_fixed_allies(&lineup[1..], TeamBuild::default())
+            .unwrap_err(),
+        "lineup already installed"
+    );
+    assert_eq!(
+        fixed.install_lineup(&lineup, team("red")).unwrap_err(),
+        "lineup already installed"
+    );
+    let mut reversed = s.clone();
     let error = s.install_lineup(&lineup, team("unknown")).unwrap_err();
     assert_eq!(error, r#"expected unique Aha participant "unknown""#);
     assert_eq!(format!("{s:?}"), before);
@@ -81,6 +119,18 @@ fn later_aha_installation_skips_known_inactive_members_but_rejects_unknown_ones(
     let m = s.mechanics.aha_moment.as_ref().unwrap();
     assert!(!m.elation.contains_key("red"));
     assert!(m.performers.iter().all(|p| p.owner != "red"));
+    lineup.reverse();
+    reversed.install_lineup(&lineup, team("red")).unwrap();
+    assert_eq!(format!("{s:?}"), format!("{reversed:?}"));
+    let installed = format!("{s:?}");
+    assert_eq!(
+        s.install_lineup_with_equipment(&lineup, team("red"), |_, _, _| panic!(
+            "repeated equipment"
+        ))
+        .unwrap_err(),
+        "lineup already installed"
+    );
+    assert_eq!(format!("{s:?}"), installed);
     simulate(&s, 42).unwrap();
 }
 

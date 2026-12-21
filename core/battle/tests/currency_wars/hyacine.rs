@@ -46,7 +46,8 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
     if b.id == 1409 {
         s.mechanics.currency_wars.clear();
     }
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     s
 }
 fn base() -> Scenario {
@@ -329,7 +330,7 @@ fn summon_trait_records_only_the_specified_fraction_of_other_healers_overheal() 
                 target: Target::SelfUnit,
             }],
         )];
-        s.install_lineup(
+        s.install_lineup_with_fixed_allies(
             &[build(140902)],
             TeamBuild {
                 trait_status: vec![LineupTrait {

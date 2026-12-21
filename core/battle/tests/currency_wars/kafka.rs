@@ -32,7 +32,8 @@ fn scene(b: CharacterBuild, n: usize) -> Scenario {
         foe.stats.max_hp = 1e6;
         foe.initial_hp = 1e6;
     }
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     s
 }
 
@@ -572,7 +573,7 @@ fn wrong_or_duplicate_control_owners_fail_before_any_action() {
     );
     let before = format!("{s:?}");
     assert!(s
-        .install_lineup(
+        .install_lineup_with_fixed_allies(
             &[
                 CharacterBuild::new("a", 100502),
                 CharacterBuild::new("b", 100502)

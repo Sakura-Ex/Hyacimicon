@@ -548,7 +548,8 @@ fn paired(stars: u8, sp: u8, paths: Vec<ImbibitorLunaePath>, speed: f64) -> Scen
         twin_dragons: Some(pair()),
         ..Default::default()
     };
-    s.install_lineup(&[back, b], team).unwrap();
+    s.install_lineup_with_fixed_allies(&[back, b], team)
+        .unwrap();
     s
 }
 fn war(stars: u8, sp: u8, path: ImbibitorLunaePath) -> Scenario {
@@ -750,7 +751,7 @@ fn scene(b: CharacterBuild, sp: u8, team: TeamBuild) -> Scenario {
         s.mechanics.currency_wars.clear();
     }
     s.ally_skill_points.initial = sp;
-    s.install_lineup(&[b], team).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], team).unwrap();
     s
 }
 fn loss(r: &BattleResult, i: usize) -> f64 {

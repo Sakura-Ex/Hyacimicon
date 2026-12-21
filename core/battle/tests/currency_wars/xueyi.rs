@@ -45,7 +45,7 @@ fn scene(b: CharacterBuild, n: usize, weak: bool, team: TeamBuild) -> Scenario {
         );
     }
     s.ally_skill_points.initial = 1;
-    s.install_lineup(&[b], team).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], team).unwrap();
     s
 }
 fn cast(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
@@ -450,7 +450,7 @@ fn rear_xueyi_is_inactive_and_conflicting_front_karma_rolls_back() {
                 .or_default()
                 .insert("xueyi.karma".into(), 3.);
         }
-        let installed = s.install_lineup(&[build(121402)], TeamBuild::default());
+        let installed = s.install_lineup_with_fixed_allies(&[build(121402)], TeamBuild::default());
         if back {
             installed.unwrap();
             assert!(s.mechanics.roster_only.contains(&0));

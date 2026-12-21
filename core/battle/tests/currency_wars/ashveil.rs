@@ -16,7 +16,8 @@ fn party(n: usize, stars: u8, rank: u8, energy: f64) -> Scenario {
     build.stars = stars;
     build.eidolons = rank;
     build.initial_energy = Some(energy);
-    s.install_lineup(&[build], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[build], TeamBuild::default())
+        .unwrap();
     s
 }
 
@@ -373,7 +374,8 @@ fn thunder_break_uses_split_weights_and_skips_enemies_without_weakness() {
             stance_unit: 10.,
             break_effect: 0.,
         });
-        s.install_lineup(&[b], TeamBuild::default()).unwrap();
+        s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+            .unwrap();
         s.max_actions = actions;
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "f0").toughness, remaining);

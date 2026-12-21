@@ -20,7 +20,8 @@ fn party(n: usize, stars: u8, energy: Option<f64>) -> Scenario {
     let mut b = CharacterBuild::new("king", 604202);
     b.stars = stars;
     b.initial_energy = energy;
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     s
 }
 fn lost(r: &BattleResult, id: &str) -> f64 {
@@ -64,7 +65,10 @@ fn only_the_s2_backline_form_exists_and_invalid_rows_roll_back() {
     ];
     let before = format!("{s:?}");
     assert!(s
-        .install_lineup(&[CharacterBuild::new("king", 604202)], TeamBuild::default())
+        .install_lineup_with_fixed_allies(
+            &[CharacterBuild::new("king", 604202)],
+            TeamBuild::default()
+        )
         .is_err());
     assert_eq!(format!("{s:?}"), before);
 }
@@ -245,7 +249,8 @@ fn weakness_break_reduces_toughness_only_against_quantum_weakness() {
                 }],
             );
         }
-        s.install_lineup(&[b], TeamBuild::default()).unwrap();
+        s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+            .unwrap();
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "f0").toughness, 500. - loss);
         close(state(&r, "f1").toughness, 500.);
@@ -277,7 +282,8 @@ fn implant_adds_back_power_record_ratio_and_energy_after_each_action() {
         let mut b = CharacterBuild::new("king", 604202);
         b.initial_energy = Some(energy);
         b.equipment_ids = vec![353201];
-        s.install_lineup(&[b], TeamBuild::default()).unwrap();
+        s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+            .unwrap();
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "king").energy, expected_energy);
         close(lost(&r, "f0"), expected_loss);
@@ -309,7 +315,10 @@ fn duplicate_variable_is_rejected_without_mutating_the_original_scene() {
         .insert("king".into(), [("pam.record_damage".into(), 5.)].into());
     let before = format!("{s:?}");
     assert!(s
-        .install_lineup(&[CharacterBuild::new("king", 604202)], TeamBuild::default())
+        .install_lineup_with_fixed_allies(
+            &[CharacterBuild::new("king", 604202)],
+            TeamBuild::default()
+        )
         .is_err());
     assert_eq!(before, format!("{s:?}"));
 }

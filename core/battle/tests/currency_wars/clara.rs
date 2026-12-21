@@ -26,7 +26,7 @@ fn configured(b: CharacterBuild, row: BattleRow, upgrades: &[u32]) -> Scenario {
     }
     let mut team = TeamBuild::default();
     team.svarog.enhancements = upgrades.to_vec();
-    s.install_lineup(&[b], team).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], team).unwrap();
     s
 }
 fn slot(slot: usize) -> Effect {
@@ -257,7 +257,9 @@ fn unknown_or_repeated_unique_modifications_do_not_leave_a_partial_kit() {
         let before = format!("{s:?}");
         let mut team = TeamBuild::default();
         team.svarog.enhancements = upgrades;
-        assert!(s.install_lineup(&[build(110702)], team).is_err());
+        assert!(s
+            .install_lineup_with_fixed_allies(&[build(110702)], team)
+            .is_err());
         assert_eq!(before, format!("{s:?}"));
     }
 }

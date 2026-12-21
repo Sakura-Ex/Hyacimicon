@@ -52,7 +52,8 @@ fn raw(row: BattleRow, n: usize) -> Scenario {
 fn base(b: CharacterBuild, n: usize) -> Scenario {
     let mut s = raw(BattleRow::Front, n);
     s.mechanics.currency_wars.clear();
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     s
 }
 fn back(stars: u8, rank: u8, n: usize) -> Scenario {
@@ -60,7 +61,8 @@ fn back(stars: u8, rank: u8, n: usize) -> Scenario {
     b.stars = stars;
     b.eidolons = rank;
     let mut s = raw(BattleRow::Back, n);
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     s
 }
 fn loss(r: &BattleResult, i: usize) -> f64 {
@@ -121,7 +123,9 @@ fn fourth_star_is_not_a_global_relaxation() {
         let mut b = build(id);
         b.stars = stars;
         let mut s = raw(BattleRow::Front, 1);
-        assert!(s.install_lineup(&[b], TeamBuild::default()).is_err());
+        assert!(s
+            .install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+            .is_err());
         assert_eq!(s.allies.len(), 2);
         assert_eq!(s.allies[0].actions[0].id, "wait");
     }
@@ -240,7 +244,7 @@ fn thief_lowers_weighted_victory_threshold_without_a_kill() {
             let mut s = raw(BattleRow::Back, 2);
             let mut b = build(140802);
             b.eidolons = rank;
-            s.install_lineup(&[b], thief(10)).unwrap();
+            s.install_lineup_with_fixed_allies(&[b], thief(10)).unwrap();
             s.max_actions = 35;
             s.max_av = 2000.;
             s.waves[0][0].initial_hp = 1.;
@@ -479,7 +483,8 @@ fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
         if row == BattleRow::Front {
             builds.push(CharacterBuild::new("other", 140202));
         }
-        s.install_lineup(&builds, thief(10)).unwrap();
+        s.install_lineup_with_fixed_allies(&builds, thief(10))
+            .unwrap();
         let back = row == BattleRow::Back;
         assert_eq!(s.mechanics.controlled_summons["p.fire_thief"], back);
         close(
@@ -561,7 +566,8 @@ fn thief_with_partial_weights_is_rejected_and_inactive_trait_cannot_win() {
     let mut s = raw(BattleRow::Back, 2);
     let mut t = thief(10);
     t.trait_status[0].active_threshold = 0;
-    s.install_lineup(&[build(140802)], t).unwrap();
+    s.install_lineup_with_fixed_allies(&[build(140802)], t)
+        .unwrap();
     assert!(s.mechanics.traditional_summons.is_empty());
     close(s.mechanics.currency_wars[1].damage_bonus, 0.);
     s.mechanics.challenge_weights.insert("f0".into(), 99);
@@ -922,7 +928,7 @@ fn interrupting_an_ally_does_not_extend_sunshine_timed_by_hyacine() {
     let mut h = build(1409);
     h.owner = "h".into();
     h.initial_energy = Some(140.);
-    s.install_lineup(&[build(1408), h], TeamBuild::default())
+    s.install_lineup_with_fixed_allies(&[build(1408), h], TeamBuild::default())
         .unwrap();
     s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 15.;
     s.max_actions = 2;

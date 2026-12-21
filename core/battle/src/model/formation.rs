@@ -170,17 +170,6 @@ impl Mechanics {
         !self.roster_only.contains(&index)
     }
 
-    /// 入场转化压缩阵容时，按保留成员的原下标同步已有标红记录。
-    pub(crate) fn remap_roster_only(&mut self, retained: &[usize]) {
-        if !self.roster_only.is_empty() {
-            self.roster_only = retained
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &original)| (!self.participates(original)).then_some(i))
-                .collect();
-        }
-    }
-
     /// 后援和界外不占前后台格。仅未显式站位时按面板确定排。
     pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
         if !self.participates(index) {

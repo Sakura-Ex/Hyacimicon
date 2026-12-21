@@ -47,7 +47,8 @@ fn install(mut s: Scenario, b: CharacterBuild, actions: u32) -> Scenario {
     if b.id == 1507 {
         s.mechanics.currency_wars.clear();
     }
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     s.max_actions = actions;
     s
 }
@@ -299,7 +300,8 @@ fn holder(stars: u8, extra: bool, resist: f64, kill: bool) -> Scenario {
     let mut t = build(1403, 0.);
     t.owner = "a".into();
     t.equipment_ids = vec![1, 2];
-    s.install_lineup(&[t, m], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[t, m], TeamBuild::default())
+        .unwrap();
     s
 }
 #[test]
@@ -472,7 +474,8 @@ fn an_extra_nihility_changes_the_ultimate_bonus_and_e2_adds_follow_up_bonus() {
             k.owner = "b".into();
             lineup.push(k);
         }
-        s.install_lineup(&lineup, TeamBuild::default()).unwrap();
+        s.install_lineup_with_fixed_allies(&lineup, TeamBuild::default())
+            .unwrap();
         s.max_actions = 2;
         let r = play(&s, &[U, (1, ActionKind::Ultimate, None)]);
         close(loss(&r, "f0"), expected);
@@ -508,7 +511,7 @@ fn five_character_cleanup_replays_both_rows_independent_of_build_order() {
             if reverse {
                 builds.reverse();
             }
-            s.install_lineup(
+            s.install_lineup_with_fixed_allies(
                 &builds,
                 TeamBuild {
                     level_base_attack: 100.,
@@ -603,7 +606,8 @@ fn tied_equipment_prefers_formation_order_over_build_order() {
         if reverse {
             builds.reverse();
         }
-        s.install_lineup(&builds, TeamBuild::default()).unwrap();
+        s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
+            .unwrap();
         let r = play(&s, &[B]);
         let dmg = loss(&r, "f0");
         close(dmg, (500. + 1440.) * 1.6 * 1.75);

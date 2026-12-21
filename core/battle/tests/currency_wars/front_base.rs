@@ -21,7 +21,8 @@ fn setup(role: u32, energy: f64, eid: u8) -> Scenario {
     let mut b = CharacterBuild::new("main", role);
     b.eidolons = eid;
     b.initial_energy = Some(energy);
-    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
     s
 }
 
@@ -98,13 +99,9 @@ fn inactive_slots_do_not_act_receive_damage_or_trigger_defeat() {
         s.allies[1].actions = vec![action("hit", vec![damage(10., Target::AllEnemies)])];
         s.waves[0][0].stats.speed = 110.;
         s.waves[0][0].actions = vec![action("aoe", vec![damage(1., Target::AllEnemies)])];
-        s.install_lineup_with_equipment(
+        s.install_lineup_with_fixed_allies(
             &[CharacterBuild::new("red", role)],
             TeamBuild::default(),
-            |_, i, _| {
-                assert_ne!(i, 0);
-                Ok(())
-            },
         )
         .unwrap();
         assert!(s.mechanics.roster_only.contains(&0));
