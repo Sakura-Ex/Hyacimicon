@@ -1618,3 +1618,28 @@ fn serval_uses_front_panel_and_moves_to_roster_only_on_retry() {
     assert!(s.is_participant(0));
     simulate(&s, retry.seed).unwrap();
 }
+
+#[test]
+fn blade_reentry_replaces_front_cost_conversion_with_back_line_skill_set() {
+    let mut game = four_cost_session(120502, false);
+    let start = game.start_battle(|| 42).unwrap();
+    let mut s = scene();
+    start
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.mechanics.currency_wars[0].front.base, 175.);
+    assert_eq!(s.mechanics.currency_wars[0].base_correction, 0.5);
+    assert!(s.mechanics.support_costs.contains_key("left"));
+    simulate(&s, start.seed).unwrap();
+    game.leave_battle().unwrap();
+    game.reposition(Field(0), Field(4)).unwrap();
+    let retry = game.reenter_battle(|| 43).unwrap();
+    let mut s = scene();
+    retry
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    assert!(s.is_participant(1));
+    assert_eq!(s.mechanics.currency_wars[1].back.base, 175.);
+    assert!(!s.mechanics.support_costs.contains_key("right"));
+    simulate(&s, retry.seed).unwrap();
+}

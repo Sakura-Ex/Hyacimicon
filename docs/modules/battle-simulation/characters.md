@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 017。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪和希露瓦。帕姆王与腾荒仅后台。翡翠、不死途和寒鸦有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃已有前后台两套行为。
+已盘点 001 至 018。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪和希露瓦。帕姆王与腾荒仅后台。翡翠、不死途和寒鸦有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃和刃已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [017 希露瓦](#017-希露瓦)，下一位是 **018 刃**。下表的未确认项保留到第一版验收。
+当前已推进到 [018 刃](#018-刃)，下一位是 **019 藿藿**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -65,6 +65,15 @@ scene.install_lineup(&builds, team)?;
 | 015 千冶·刃 | 常规虚无 1507、货币战争前后台 150702，嘲讽、结界、强化攻击、充能追击、行迹、星魂与淬刀 | [战斗回归](../../../core/battle/tests/currency_wars/blade_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 战中装备变化未接入，持刀并列、退界和开场时序待核 |
 | 016 砂金·戏浪 | 常规欢愉 1513、货币战争前台 151302，热意、强化欢愉技、行迹、星魂与开战升星 | [战斗回归](../../../core/battle/tests/currency_wars/aventurine_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 低费角色已验证到安装前，待实跑升星后的技能与核对三赌牌局分档 |
 | 017 希露瓦 | 常规智识 1103、货币战争前台 110302，触电、天赋附伤、音阶弹射、电音摇滚、延期与引爆 | [战斗回归](../../../core/battle/tests/currency_wars/serval.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 音阶封顶、秘技入场天赋和替换战技的触电概率待实测 |
+| 018 刃 | 强化毁灭 1205、货币战争 120502 前后台，地狱变、累计失血、充能追击、低血回满和减伤转增伤 | [整队战斗](../../../core/battle/tests/currency_wars/blade_lineup.rs)、[双天赋样例](../../../core/battle/tests/currency_wars/blade.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 后台锁血记账与护盾吸收、前台两种追击的回能待实测 |
+
+### 018 刃
+
+- 新增 26 项战斗和 1 项整局回归，覆盖自然与额外回合续选、插入终结技、手动选人、各星级和星魂自动回放、满能后台与暂离换位。战斗集成测试默认 872 项、全特性 1171 项，整局 52 项，工作区默认 1565 项、全特性 1627 项通过。
+- [强化版刃](../../../core/battle/src/characters/destruction/blade.rs)以生命上限计算风伤。战技扣除 30% 生命并进入地狱变，本回合继续选招。无间剑树消耗 10% 生命，不能恢复战技点。大辟万死将当前生命调到一半，本次下降也计入伤害。无尽形寿保留一半计入上限后的失血值，吞忍百死将治疗量的四分之一计入终结技。参考[强化技能说明](https://m.ali213.net/news/gl2506/1670481.html)和[强化机制分析](https://www.taptap.cn/moment/689821978055410062)。
+- [S2 前台](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)终结技改为消耗 20% 生命，治疗和护盾按比例转为耗血。剑葬此身将减伤率转成增伤。低血回满后的免费追击使用专属被动倍率乘天赋倍率，满充能追击只使用天赋倍率。免费追击先耗血，满充能追击在伤害后清充能并耗血。见[前台回放与旧样例](design.md#刃的前台天赋)及[4.7 阵容攻略](https://www.miyoushe.com/dby/article/80151608)。
+- [S2 后台](../../../core/battle/src/currency_wars/characters/destruction/blade_back.rs)开场耗血一半，自动施放无间剑树。同一行动内先合计己方前台受击和主动耗血，再按比例扣血一次，上限为刃生命上限的 25%。低于 1% 时回满，为自己和前台一号位叠加增伤，并请求免费终结技。满能时也只能通过该机制施放。追击先耗血，伤害结算后清空充能。
+- 核对 4.7 `TurnBasedGameData@dfdfe3337` 中的 `AvatarSkillConfig` 11205xx、星魂和行迹、`GridFightRoleStar`、`GridFightFrontSkill`、`GridFightBackBESkillConfig`、`GridFightBackRoleRank` 以及 `Avatar_Advanced_Ren_00`、`Avatar_GridFight_S2_Ren_00`、`BattleEvent_GridFight_S2_Ren_00` 对应的技能执行配置。疑点见[清理清单](cleanup.md#待处理清单)。
 
 ### 017 希露瓦
 
@@ -196,15 +205,9 @@ scene.install_lineup(&builds, team)?;
 - [add_jade_back](../../../core/battle/src/model/currency_wars/jade.rs) 安装后台形态。可用 `add_jade_back_with_collector` 指定收债人复现战局，或用 `add_jade_back_with_scores` 传入技能标签权重和输出定位。以上均通过场景回归，运营棋盘装配已由 character_lineup 回归覆盖，实机对照待验。
 - 资料取自 4.7 S2 的 TurnBasedGameData 版本 `dfdfe3337`。核对 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、AvatarSkillConfig、AvatarSkillTreeConfig、SpecialAvatar，以及 Nihilux_10 的常规和玩法能力、BattleEvent_GridFight_S2_Jade_00_Ability 与 Avatar_Jade_00_ComplexSkillAI。图鉴顺序与文本来自快照 `encyclopedia-4.6.54-679438c4be1c` 的 characters-001、characters-002。
 
-### 已有角色
-
-| 角色 | 实现范围 | 回归 | 规则依据和缺口 |
-| --- | --- | --- | --- |
-| 刃（部分） | 4.7 前台一至三星「此身未尽」「倏忽恩赐」 | [刃](../../../core/battle/tests/currency_wars/blade.rs)、[安装与隔离](../../../core/battle/tests/currency_wars/installation.rs)，迁移回归通过 | [规则与录像](design.md#刃的前台天赋)。耗血和充能顺序按录像推断，恰好扣至零待复测。常规技能、后台和自动行为另需实现 |
-
 ## 组装入口
 
-[刃](../../../core/battle/src/characters/blade.rs)接收持有者 ID 和星级，返回追击动作、监听器、增伤状态、初始变量与转化参数。[组装端](../../../core/battle/src/model/currency_wars.rs)提供 `scene.add_blade_front_talents(owner, stars)?`，显式站位优先。调用前准备普通动作、生命上限和双方风属性面板。两种追击在耗血前占用本行动的充能次数，满充能追击在耗血后清空充能。
+整队使用[刃的注册入口](#018-刃)。[双天赋样例](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)接收持有者 ID 和星级，返回追击动作、监听器、增伤状态、初始变量与转化参数。[组装端](../../../core/battle/src/model/currency_wars.rs)提供 `scene.add_blade_front_talents(owner, stars)?`，显式站位优先。调用前准备普通动作、生命上限和双方风属性面板。两种追击在耗血前占用本行动的充能次数，满充能追击在耗血后清空充能。
 
 [词缀与状态](../../../core/battle/src/model/currency_wars/affix.rs)沿用 4.7 图鉴和[面板观察](design.md)。
 

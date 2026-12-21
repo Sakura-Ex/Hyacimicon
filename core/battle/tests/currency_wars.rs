@@ -3,6 +3,7 @@ mod aha;
 mod ashveil;
 mod aventurine_sp;
 mod blade;
+mod blade_lineup;
 mod blade_sp;
 mod clara;
 mod combo;

@@ -202,6 +202,20 @@ const PHAINON: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const BLADE: CharacterRegistration = CharacterRegistration {
+    id: 1205,
+    base_id: 1205,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::destruction::blade::install(scene, index, input, false)
+    },
+};
+
 const BLADE_SP: CharacterRegistration = CharacterRegistration {
     id: 1507,
     base_id: 1507,
@@ -257,6 +271,16 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
 };
 
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    BLADE,
+    CharacterRegistration {
+        id: 120502,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 65.,
+        install: |scene, index, input, _, _| {
+            crate::currency_wars::characters::destruction::blade::install(scene, index, input)
+        },
+        ..BLADE
+    },
     BLADE_SP,
     CharacterRegistration {
         id: 150702,

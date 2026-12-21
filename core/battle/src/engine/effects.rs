@@ -298,6 +298,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 effect,
                 Effect::AddModifier { .. }
                     | Effect::RemoveModifier { .. }
+                    | Effect::SetHpFraction { .. }
                     | Effect::ResetHpLoss { .. }
                     | Effect::Speed { .. }
                     | Effect::SetDynamicValue { .. }
@@ -1065,6 +1066,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let base = self.evaluate(actor, amount)?;
                 self.heal_targets(actor, action, target, base)?;
             }
+            Effect::SetHpFraction { fraction, target } => {
+                self.set_hp_fraction(actor, action, target, fraction)?;
+            }
             Effect::ConsumeHp {
                 ref cost,
                 minimum_hp,
@@ -1361,6 +1365,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     target,
                     Reduction::Imaginary(break_damage),
                 )?;
+            }
+            Effect::ContinueTurn => {
+                if self.action_caster() != Some(actor) {
+                    return Err("continue_turn requires the acting unit".into());
+                }
+                self.continue_turn = true;
             }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
             Effect::Request {

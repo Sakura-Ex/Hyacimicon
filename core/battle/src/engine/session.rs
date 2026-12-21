@@ -369,6 +369,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let finishing_turn = matches!(self.phase, Phase::AfterInsert)
             && self.state.cycle_av() == 0.0
             && matches!(self.state.turn, Some(NaturalTurn::Resolving(_)))
+            && self.state.continuations.is_empty()
             && !self.state.has_ready_request();
         if !finishing_turn
             && matches!(
@@ -592,13 +593,25 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.state
                 .act(op.actor, op.action, CastMode::Normal, primary_target)?;
-            if point == DecisionPoint::ExtraTurn {
-                self.finish_or_defer_inserted_turn(op.actor);
-            } else {
-                self.phase = Phase::Boundary;
-            }
+            self.finish_turn_action(point, op.actor);
         }
         Ok(())
+    }
+
+    fn finish_turn_action(&mut self, point: DecisionPoint, actor: usize) {
+        if std::mem::take(&mut self.state.continue_turn) {
+            let tier = if point == DecisionPoint::ExtraTurn {
+                self.state.extra_tier
+            } else {
+                self.state.normal_tier
+            };
+            self.state.continuations.push((point, actor, tier));
+            self.phase = Phase::Boundary;
+        } else if point == DecisionPoint::ExtraTurn {
+            self.finish_or_defer_inserted_turn(actor);
+        } else {
+            self.phase = Phase::Boundary;
+        }
     }
 
     fn is_automatic(&self, op: &Operation) -> bool {
@@ -898,6 +911,23 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::AfterInsert;
             return Ok(());
         }
+        // 续选仍属于已开始的回合，先处理插入窗口，避免在倒计时边界提前收尾。
+        if !self.state.continuations.is_empty() {
+            if self.stop_before_action(cancel) {
+                return Ok(());
+            }
+            self.state.refill_queue()?;
+            if self
+                .state
+                .legal_operations(DecisionPoint::Insert, None)
+                .next()
+                .is_some()
+            {
+                return self.decide_or_pause(DecisionPoint::Insert, None, automatic);
+            }
+            self.phase = Phase::AfterInsert;
+            return Ok(());
+        }
         // 插入动作可能改变存活单位、资源和队列。恢复选招时保留已完成的开始阶段。
         if let Some(NaturalTurn::Selecting(axis)) = self.state.turn {
             if self.state.can_act(self.state.axes[axis].unit()) {
@@ -966,6 +996,19 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     self.phase = Phase::Boundary;
                     if let Some(request) = self.state.pop_ready_request() {
                         self.execute_request(request, automatic)?;
+                    } else if let Some((point, actor, tier)) = self.state.continuations.pop() {
+                        if self.state.can_act(actor) {
+                            if point == DecisionPoint::NormalTurn {
+                                self.state.turn =
+                                    Some(NaturalTurn::Selecting(self.state.primary(actor)));
+                                self.state.normal_tier = tier;
+                            } else {
+                                self.state.extra_tier = tier;
+                            }
+                            self.decide_or_pause(point, Some(actor), automatic)?;
+                        } else if point == DecisionPoint::ExtraTurn {
+                            self.end_inserted_turn(actor);
+                        }
                     } else if let Some(turn) = self.state.turn {
                         match turn {
                             NaturalTurn::Selecting(axis) => self.decide_or_pause(

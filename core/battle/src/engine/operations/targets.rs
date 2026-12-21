@@ -296,8 +296,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 }
 
-/// A direct hit, status or chance gate with a bound target opts in. Effects exclusively behind a
-/// condition or retarget scope do not advertise a selectable primary enemy.
+/// 选招时条件尚未结算，两条分支都能使用主目标时才允许绑定。
 pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
     bound_enemy_hit(effects, depth, true)
 }
@@ -386,6 +385,14 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 target: Target::AbilityTarget,
                 ..
             } => true,
+            Effect::Conditional {
+                then_effects,
+                else_effects,
+                ..
+            } => {
+                bound_enemy_hit(then_effects, depth + 1, include_area)
+                    && bound_enemy_hit(else_effects, depth + 1, include_area)
+            }
             Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }

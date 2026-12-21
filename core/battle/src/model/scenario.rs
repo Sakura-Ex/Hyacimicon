@@ -433,6 +433,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub inactive_turns: std::collections::BTreeSet<String>,
+    /// 这些单位的终结技由效果请求施放，手动与自动选招均跳过。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub trigger_only_ultimates: std::collections::BTreeSet<String>,
     /// 这些单位取得额外回合时，先执行请求再开放终结技插入窗口。
     #[cfg_attr(
         feature = "diagnostics",
@@ -737,6 +743,7 @@ impl Default for Mechanics {
             strong_enemy_targets: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
+            trigger_only_ultimates: Default::default(),
             uninterruptible_extra_turns: Default::default(),
             turn_ticks_on_action: Default::default(),
             auto_skip_with_modifier: Default::default(),

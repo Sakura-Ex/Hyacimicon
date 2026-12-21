@@ -141,6 +141,10 @@ impl<F: DamageFormula> State<'_, F> {
                         && self.units[i].on_row(*row)
                 })
             }
+            Condition::EventTargetInTeam => self
+                .event
+                .target
+                .is_some_and(|i| self.units[i].ally == self.units[actor].ally),
             Condition::EventTargetOnRow { row } => self
                 .event
                 .target

@@ -1,5 +1,5 @@
-pub(crate) mod blade;
 pub(crate) mod destruction {
+    pub(crate) mod blade;
     pub(crate) mod clara;
     pub(crate) mod imbibitor_lunae;
     pub(crate) mod phainon;

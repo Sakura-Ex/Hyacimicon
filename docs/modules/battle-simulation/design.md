@@ -309,7 +309,7 @@ flowchart LR
 
 伤害扣血、主动耗血、开场扣血在派发 `HpLost` 前累计。护盾吸收、过量伤害和保底免付部分排除。恢复与复活保留累计值。技能可以用 `Minimum(AccumulatedHpLoss, MaxHp × 比例)` 限制本次读取值，结算完用 `ResetHpLoss` 清空指定目标的记录。不同实例独立记录。
 
-依据为货币战争 4.7 图鉴 `character_details.json` 中刃「大辟万死」和 `affixes-036`。[录像 00:13](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=13) 面板显示 25299，[00:42](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=42) 显示永久创伤降低 60%、噬命降低可回复上限 30%。2026-12-13 玩家确认永久创伤保留面板生命上限，反馈未注明版本。[合成测试](../../../core/battle/tests/effects/attributes/health.rs) 将两项削减相加，面板上限保持 25299，可回复上限为 2529.9，与血条显示 2529 相符。比例基数、最低保留值、上限变化时的血量调整、复活限制和累计清零时机待实测。[永久创伤](../../../core/battle/src/model/currency_wars/affix.rs)已支持通过 `Scenario::add_permanent_wound()` 给全队安装。每次 `HpLost` 累加实际损失的 20%，最多累加到入场上限的 60%。护盾吸收和上限截断的部分不计入。逐次损血达到封顶后，合成测试再施加 30% 的可回复上限削减，复现上述两个上限。「玄气噬身」命中后的噬命可由敌方动作施加，施法顺序、命中判定和刃的终结技仍待配置。
+依据为货币战争 4.7 图鉴 `character_details.json` 中刃「大辟万死」和 `affixes-036`。[录像 00:13](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=13) 面板显示 25299，[00:42](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=42) 显示永久创伤降低 60%、噬命降低可回复上限 30%。2026-12-13 玩家确认永久创伤保留面板生命上限，反馈未注明版本。[合成测试](../../../core/battle/tests/effects/attributes/health.rs) 将两项削减相加，面板上限保持 25299，可回复上限为 2529.9，与血条显示 2529 相符。比例基数、最低保留值、上限变化时的血量调整、复活限制和累计清零时机待实测。[永久创伤](../../../core/battle/src/model/currency_wars/affix.rs)已支持通过 `Scenario::add_permanent_wound()` 给全队安装。每次 `HpLost` 累加实际损失的 20%，最多累加到入场上限的 60%。护盾吸收和上限截断的部分不计入。逐次损血达到封顶后，合成测试再施加 30% 的可回复上限削减，复现上述两个上限。「玄气噬身」命中后的噬命可由敌方动作施加，施法顺序和命中判定待配置。刃的终结技见[角色实现](characters.md#018-刃)。
 
 生命暂时归零时，事件目标本人可通过 `SetDynamicValue` 和 `AddModifier` 对自身记录变量和状态。刃单次损失全部生命时，两种监听顺序均能记录创伤并恢复至削减后的可回复上限。实际游戏的监听顺序待复测。
 
@@ -487,9 +487,9 @@ flowchart LR
 
 ### 刃的前台天赋
 
-[前台刃](../../../core/battle/src/characters/blade.rs) 用 Rust 定义星级参数、变量、追击和监听器，安装与测试见[角色开发与进度](characters.md)。
+[前台刃](../../../core/battle/src/currency_wars/characters/destruction/blade.rs) 用 Rust 定义星级参数、变量、追击和监听器，安装与测试见[角色开发与进度](characters.md)。
 
-通过 [`Scenario::add_blade_front_talents(owner, stars)`](../../../core/battle/src/model/currency_wars.rs) 为前台队员组装「此身未尽」和「倏忽恩赐」。先提供最终开战生命上限、普通动作、刃的风属性增伤和敌人的风抗。每次转化与受击时按当前生命上限整千档计算转化率与易伤。常规技能、后台天赋和自动配队接入另行处理。
+通过 [`Scenario::add_blade_front_talents(owner, stars)`](../../../core/battle/src/model/currency_wars.rs) 为前台队员组装「此身未尽」和「倏忽恩赐」。先提供最终开战生命上限、普通动作、刃的风属性增伤和敌人的风抗。每次转化与受击时按当前生命上限整千档计算转化率与易伤。该入口用于复现早期双天赋场景，按固定倍率结算。完整战斗使用[整队入口](characters.md#018-刃)，传入星级和技能等级。以下两条描述旧样例。
 
 - 生命损失后严格低于 1% 时直接恢复并叠加增伤，归零也先尝试恢复。只有额外追击消耗 `blade.extra_remaining`，入队前扣次，开场和本人自然回合开始时设为 2。
 - `blade.charge` 记录充能。行动内首次损血加一层，达到五层排队一次。两种追击同时满足时，额外追击先入队。两种追击结束均消耗生命，普通追击随后清空充能。两次追击自身的收尾耗血均保留低血判定，暂按不再充能处理。行动外损血沿用 `Limited(Action)` 的限制，跳过充能。

@@ -116,6 +116,24 @@ impl<F: DamageFormula> State<'_, F> {
         self.formula(owner, value, None)
     }
 
+    // 玩法面板单独继承，仅在表达式读取时合并，避免忆灵重复继承。
+    fn expression_attribute(
+        &self,
+        actor: usize,
+        stat: Attribute,
+        read: Read,
+        path: Option<&Path<'_>>,
+    ) -> Result<f64, String> {
+        let value = self.attribute(actor, stat, read, path)?;
+        if stat == Attribute::DamageReduction {
+            let retention = self.formula.retention(actor);
+            if retention != 1.0 {
+                return Ok(1.0 - (1.0 - value) * retention);
+            }
+        }
+        Ok(value)
+    }
+
     fn formula(
         &self,
         owner: usize,
@@ -125,7 +143,7 @@ impl<F: DamageFormula> State<'_, F> {
         value.evaluate_in(
             &|key| self.units[owner].dynamic_values.get(key).copied(),
             &|scope, key| self.dynamic_scopes.get(owner, scope, key),
-            &|stat, read| self.attribute(owner, stat, read, path),
+            &|stat, read| self.expression_attribute(owner, stat, read, path),
             Some(self.units[owner].health),
             &|field| self.event.value(field, self.attack.snapshot.as_ref()),
             &|value| match value {
@@ -133,9 +151,12 @@ impl<F: DamageFormula> State<'_, F> {
                     let unit = &self.units[self.expression_target(owner, target)?];
                     Ok(unit.dynamic_values.get(key).copied().unwrap_or(default))
                 }
-                TargetValue::Attribute(target, stat, read) => {
-                    self.attribute(self.expression_target(owner, target)?, stat, read, path)
-                }
+                TargetValue::Attribute(target, stat, read) => self.expression_attribute(
+                    self.expression_target(owner, target)?,
+                    stat,
+                    read,
+                    path,
+                ),
                 TargetValue::Health(target, field) => {
                     let unit = &self.units[self.expression_target(owner, target)?];
                     Ok(match field {
@@ -287,6 +308,13 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(value)
+    }
+
+    pub(super) fn incoming_retention(&self, actor: usize) -> Result<f64, String> {
+        if self.units[actor].modifiers.reduction_disabled() {
+            return Ok(1.0);
+        }
+        self.damage_retention(actor)
     }
 
     /// 结算时直接使用承伤倍率，避免很小的倍率经两次相减后丢失。

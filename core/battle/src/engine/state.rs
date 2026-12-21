@@ -239,7 +239,7 @@ impl<'a> CombatUnit<'a> {
     #[cfg(feature = "diagnostics")]
     pub(super) fn request_balance(&self, kind: RequestKind) -> f64 {
         match (kind, self.ultimate_resource) {
-            (RequestKind::Ultimate, Some(balance)) => balance.amount,
+            (RequestKind::Ultimate | RequestKind::FreeUltimate, Some(balance)) => balance.amount,
             _ => self.energy,
         }
     }
@@ -495,7 +495,9 @@ pub(super) struct PendingQueue {
 impl PendingQueue {
     pub(super) fn push(&mut self, request: Pending) {
         match request.kind {
-            RequestKind::Ultimate | RequestKind::ExtraTurn => self.turns.push_back(request),
+            RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn => {
+                self.turns.push_back(request)
+            }
             RequestKind::FollowUp | RequestKind::ExtraSkill => {
                 self.direct_actions.push_back(request)
             }
@@ -531,6 +533,11 @@ impl PendingQueue {
                         (AllyCounter { attack: a, .. }, AllyCounter { attack: b, .. }) => a == b,
                         _ => false,
                     }
+            }),
+            _ if request.kind == RequestKind::FreeUltimate => self.turns.iter().any(|p| {
+                p.kind == RequestKind::FreeUltimate
+                    && p.actor == request.actor
+                    && p.action == request.action
             }),
             _ => request.kind == RequestKind::Ultimate && self.has_ultimate(request.actor),
         }
@@ -709,6 +716,10 @@ pub(super) struct State<'a, F> {
     // 额外回合可能插入尚未确认的自然回合，分别保留费用预览。
     pub(super) normal_tier: u8,
     pub(super) extra_tier: u8,
+    /// 当前动作是否要求在同一回合重新选招。
+    pub(super) continue_turn: bool,
+    /// 插队可能嵌套，按相反顺序恢复选招点、执行者和费用预览。
+    pub(super) continuations: Vec<(DecisionPoint, usize, u8)>,
     /// Turn owner during its opening effects, before selection or action.
     pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
@@ -812,7 +823,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Some(ReadyRequest::Turn(i));
         }
         let turns = &self.pending.turns;
-        let index = if self.enemy_timeline_suspension.active() {
+        // 同回合续选前可以插入终结技和追击，普通额外回合等本回合结束。
+        let index = if !self.continuations.is_empty() {
+            turns.iter().position(|p| {
+                matches!(p.kind, RequestKind::Ultimate | RequestKind::FreeUltimate)
+                    && (!self.enemy_timeline_suspension.active()
+                        || self.units[p.actor].ally
+                        || !self.units[p.actor].alive())
+            })
+        } else if self.enemy_timeline_suspension.active() {
             turns
                 .iter()
                 .position(|p| self.units[p.actor].ally || !self.units[p.actor].alive())
@@ -820,10 +839,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             (!turns.is_empty()).then_some(0)
         };
         if let Some(i) = index {
-            return (self.turn.is_none() || turns[i].kind == RequestKind::Ultimate)
-                .then_some(ReadyRequest::Turn(i));
+            return (self.turn.is_none()
+                || matches!(
+                    turns[i].kind,
+                    RequestKind::Ultimate | RequestKind::FreeUltimate
+                ))
+            .then_some(ReadyRequest::Turn(i));
         }
-        if matches!(self.turn, Some(NaturalTurn::Selecting(_))) {
+        if self.continuations.is_empty() && matches!(self.turn, Some(NaturalTurn::Selecting(_))) {
             return None;
         }
         (!self.pending.direct_actions.is_empty()).then_some(ReadyRequest::Action)
@@ -1060,6 +1083,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             turn: None,
             normal_tier: 0,
             extra_tier: 0,
+            continue_turn: false,
+            continuations: Vec::new(),
             opening_turn: None,
             hooks,
             by_event,
@@ -1582,8 +1607,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。
     pub(super) fn affordable(&self, actor: usize, action: &Action, mode: CastMode) -> bool {
         let unit = &self.units[actor];
-        let can_pay = action.energy_cost <= unit.energy
-            && self.sp_payment(actor, action, mode).0 <= self.sp[self.side(actor)];
+        let free = mode == CastMode::FreeUltimate && action.kind == ActionKind::Ultimate;
+        let can_pay = free
+            || action.energy_cost <= unit.energy
+                && self.sp_payment(actor, action, mode).0 <= self.sp[self.side(actor)];
         can_pay
             && self.character_allows(actor, action)
             && !self.mutual_controlled(actor)
@@ -1591,8 +1618,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ActionKind::Basic => true,
                 ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),
                 ActionKind::Ultimate => {
-                    unit.ultimate_resource
-                        .is_none_or(|balance| balance.amount >= balance.rule.cost)
+                    (free
+                        || unit
+                            .ultimate_resource
+                            .is_none_or(|balance| balance.amount >= balance.rule.cost))
                         && !unit.modifiers.restricted(Permission::Ultimate)
                 }
                 ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),

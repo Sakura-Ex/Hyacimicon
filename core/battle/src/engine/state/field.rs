@@ -19,7 +19,8 @@ impl Ultimate {
             .iter()
             .enumerate()
             .filter_map(move |(action, a)| {
-                if a.kind != ActionKind::Ultimate {
+                if a.kind != ActionKind::Ultimate || rules.trigger_only_ultimates.contains(unit.id)
+                {
                     return None;
                 }
                 // 先扩宽到 i64，反向排列时也能容纳 i32::MIN 的相反数。

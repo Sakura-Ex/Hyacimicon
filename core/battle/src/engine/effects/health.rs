@@ -9,6 +9,40 @@ fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn set_hp_fraction(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: Target,
+        fraction: f64,
+    ) -> Result<(), String> {
+        if !(0.0..=1.0).contains(&fraction) {
+            return Err("invalid HP fraction".into());
+        }
+        for recipient in self.state_targets(actor, action, target)? {
+            let unit = &mut self.units[recipient];
+            let hp = (unit.health.max_hp * fraction).min(unit.health.recoverable_hp_cap);
+            if hp < unit.hp {
+                let loss = unit.hp - hp;
+                self.pay_hp(actor, action, recipient, loss, hp)?;
+            } else if hp > unit.hp {
+                let _restored = hp - unit.hp;
+                unit.hp = hp;
+                unit.pending_zero = false;
+                trace!(
+                    self,
+                    "restore_hp",
+                    actor,
+                    Some(recipient),
+                    Some(action),
+                    Some(_restored),
+                    None
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn consume_hp(
         &mut self,
         actor: usize,

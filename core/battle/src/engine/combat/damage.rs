@@ -365,7 +365,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .ok_or("missing element resistance")?,
             None => defender.stats.resistance,
         };
-        let retention = self.damage_retention(victim)?;
+        let retention = self.incoming_retention(victim)?;
         let input = math::DamageInput {
             base_damage: base,
             attacker_level: attacker.level,
@@ -446,7 +446,7 @@ impl<F: DamageFormula> State<'_, F> {
         let (kind, broken, retention) = match phase {
             BreakPhase::Initial => (HitKind::Break, true, 1.),
             BreakPhase::Periodic => (HitKind::Break, unit.toughness_broken, 1.),
-            BreakPhase::Super(_) => (HitKind::SuperBreak, true, self.damage_retention(victim)?),
+            BreakPhase::Super(_) => (HitKind::SuperBreak, true, self.incoming_retention(victim)?),
         };
         let defense = self.effective_defense(victim)?;
         let mut vulnerability = self.target_vulnerability(victim, true)?;

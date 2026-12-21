@@ -1,0 +1,570 @@
+//! 018 刃。固定生命上限 1000，排除暴击、抗性、幸运一击，分别核对三种形态。
+use super::{play, quantum_scene};
+use crate::common::*;
+use battle_core::{elements::Element, engine::simulate, model::*};
+use ActionKind::{Basic, Skill, Ultimate};
+use BattleRow::{Back, Front};
+
+fn build(id: u32) -> CharacterBuild {
+    let mut b = CharacterBuild::new("blade", id);
+    b.initial_energy = Some(0.);
+    b.traces = Traces {
+        b1: false,
+        b2: false,
+        b3: false,
+    };
+    b.levels = SkillLevels {
+        basic: 6,
+        skill: 10,
+        ultimate: 10,
+        talent: 10,
+        ..Default::default()
+    };
+    b
+}
+fn draft(b: &CharacterBuild, row: BattleRow, n: usize) -> Scenario {
+    let mut s = quantum_scene(
+        vec![(unit("peer", 1.), Front), (unit("blade", 100.), row)],
+        n,
+    );
+    for p in s.mechanics.element_profiles.values_mut() {
+        p.damage_bonus.insert(Element::Wind, 0.);
+        p.resistance.insert(Element::Wind, 0.);
+    }
+    if b.id == 1205 {
+        s.mechanics.currency_wars.clear();
+    }
+    s.ally_skill_points.initial = 3;
+    s
+}
+fn scene(b: CharacterBuild, row: BattleRow, n: usize) -> Scenario {
+    let mut s = draft(&b, row, n);
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    s
+}
+fn loss(r: &BattleResult, i: usize) -> f64 {
+    100000. - state(r, &format!("f{i}")).hp
+}
+fn pay(ratio: f64) -> Effect {
+    Effect::ConsumeHp {
+        cost: HpCost::Max { ratio },
+        minimum_hp: 1.,
+        target: Target::SelfUnit,
+    }
+}
+fn peer(s: &mut Scenario, effects: Vec<Effect>) {
+    s.allies[0].stats.speed = 250.;
+    s.allies[0].actions = vec![action("peer_turn", effects)];
+}
+
+#[test]
+fn shard_sword_scales_from_hp_and_recovers_a_point() {
+    let mut s = scene(build(1205), Front, 2);
+    s.allies[1].stats.attack = 12345.;
+    let r = play(&s, &[(1, Basic, Some("f1"))]);
+    close(loss(&r, 0), 0.);
+    close(loss(&r, 1), 500.);
+    close(state(&r, "blade").energy, 20.);
+    close(state(&r, "blade").hp, 1000.);
+    assert_eq!(r.ally_skill_points, 4);
+}
+
+#[test]
+fn hellscape_keeps_the_turn_and_enhances_three_basics_only() {
+    for n in 1..=4 {
+        let mut s = scene(build(1205), Front, 4);
+        s.max_actions = n + 1;
+        let mut steps = vec![(1, Skill, None)];
+        steps.extend(vec![(1, Basic, Some("f1")); n as usize]);
+        let r = play(&s, &steps);
+        let enhanced = f64::from(n.min(3));
+        close(r.elapsed_av, f64::from(n) * 100.);
+        close(state(&r, "blade").hp, 700. - 100. * enhanced);
+        close(
+            state(&r, "blade").energy,
+            30. * enhanced + if n == 4 { 20. } else { 0. },
+        );
+        close(
+            loss(&r, 1),
+            enhanced * 1300. * 1.4 + if n == 4 { 500. } else { 0. },
+        );
+        close(loss(&r, 0), enhanced * 520. * 1.4);
+        close(loss(&r, 2), loss(&r, 0));
+        close(loss(&r, 3), 0.);
+        assert_eq!(r.ally_skill_points, if n == 4 { 3 } else { 2 });
+    }
+}
+
+#[test]
+fn low_health_costs_stop_at_one_and_only_count_actual_loss() {
+    let mut s = scene(build(1205), Front, 1);
+    s.allies[1].initial_hp = 125.;
+    s.max_actions = 2;
+    let r = play(&s, &[(1, Skill, None), (1, Basic, Some("f0"))]);
+    let u = state(&r, "blade");
+    close(u.hp, 1.);
+    close(u.accumulated_hp_loss, 124.);
+}
+
+#[test]
+fn ultimate_uses_its_own_cost_then_clears_the_ledger() {
+    for (id, stars, power, rate, cost) in [
+        (1205, 1, 1., 1., 500.),
+        (120502, 1, 1.75 * 1.5, 1., 200.),
+        (120502, 2, 2.45 * 1.5, 1.25, 200.),
+        (120502, 3, 4. * 1.5, 1.8, 200.),
+    ] {
+        let mut b = build(id);
+        b.initial_energy = Some(130.);
+        b.stars = stars;
+        let s = scene(b, Front, 4);
+        let r = play(&s, &[(1, Ultimate, Some("f1"))]);
+        let u = state(&r, "blade");
+        close(u.hp, 1000. - cost);
+        close(u.energy, 5.);
+        close(u.accumulated_hp_loss, 0.);
+        close(loss(&r, 1), (1500. + 1.2 * cost) * rate * power);
+        close(loss(&r, 0), (600. + 0.6 * cost) * rate * power);
+        close(loss(&r, 2), loss(&r, 0));
+        close(loss(&r, 3), 0.);
+    }
+}
+
+#[test]
+fn low_health_ultimate_sets_half_hp_without_adding_a_loss() {
+    let mut b = build(1205);
+    b.initial_energy = Some(130.);
+    let mut s = scene(b, Front, 1);
+    s.allies[1].initial_hp = 100.;
+    let r = play(&s, &[(1, Ultimate, Some("f0"))]);
+    close(state(&r, "blade").hp, 500.);
+    close(loss(&r, 0), 1500.);
+}
+
+#[test]
+fn five_separate_attacks_charge_one_follow_up_even_with_two_hits_each() {
+    let mut s = scene(build(1205), Front, 2);
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 600.;
+    foe.actions = vec![action(
+        "double",
+        vec![Effect::AttackInstance {
+            effects: vec![damage(40., Target::AllEnemies); 2],
+        }],
+    )];
+    s.max_actions = 5;
+    let before = simulate(&s, 42).unwrap();
+    close(loss(&before, 0), 0.);
+    close(state(&before, "blade").hp, 600.);
+    s.max_actions = 6;
+    let r = simulate(&s, 42).unwrap();
+    close(loss(&r, 0), 1300.);
+    close(loss(&r, 1), 1300.);
+    close(state(&r, "blade").hp, 850.);
+}
+
+#[test]
+fn front_turns_heal_and_shield_into_costs_with_a_per_effect_cap() {
+    let mut s = scene(build(120502), Front, 1);
+    peer(
+        &mut s,
+        vec![
+            Effect::Heal {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 200.,
+                target: Target::AllAllies,
+            },
+            Effect::Shield {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 800.,
+                max_total: 900.,
+                duration_turns: 3,
+                target: Target::AllAllies,
+            },
+        ],
+    );
+    let r = simulate(&s, 42).unwrap();
+    let u = state(&r, "blade");
+    close(u.shield, 0.);
+    close(u.hp, 650.);
+    close(u.dynamic_values["blade.charge"], 1.);
+    close(state(&r, "peer").shield, 800.);
+}
+
+#[test]
+fn front_converts_reduction_to_damage_without_mitigating_incoming_hits() {
+    let mut s = scene(build(120502), Front, 1);
+    s.allies[1].stats.damage_reduction = 0.25;
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 150.;
+    foe.actions = vec![action("strike", vec![damage(120., Target::AllEnemies)])];
+    let incoming = simulate(&s, 42).unwrap();
+    s.waves[0][0].stats.speed = 1.;
+    let r = play(&s, &[(1, Basic, Some("f0"))]);
+    close(state(&incoming, "blade").hp, 880.);
+    close(loss(&r, 0), 500. * 1.75 * 1.5 * 1.25);
+}
+
+#[test]
+fn back_opens_at_half_and_uses_enhanced_basic_without_spending_points() {
+    for (stars, power, main, near) in [
+        (1, 1.75, 1.7, 0.7),
+        (2, 2.45, 2.125, 0.875),
+        (3, 4., 3.06, 1.26),
+    ] {
+        let mut b = build(120502);
+        b.stars = stars;
+        let s = scene(b, Back, 2);
+        let r = simulate(&s, 42).unwrap();
+        let u = state(&r, "blade");
+        close(u.hp, 400.);
+        close(
+            loss(&r, 0) + loss(&r, 1),
+            1000. * power * 1.5 * 1.4 * (main + near),
+        );
+        assert_eq!(r.ally_skill_points, 3);
+    }
+}
+
+#[test]
+fn back_mirrors_once_per_action_with_a_quarter_hp_ceiling() {
+    for (ratio, hp) in [(0.1, 350.), (0.4, 250.)] {
+        let mut s = scene(build(120502), Back, 1);
+        peer(&mut s, vec![pay(ratio), pay(0.05)]);
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "blade").hp, hp);
+    }
+}
+
+#[test]
+fn automatic_fixed_seed_all_forms_and_eidolons() {
+    for (id, row) in [(1205, Front), (120502, Front), (120502, Back)] {
+        for stars in 1..=if id == 1205 { 1 } else { 3 } {
+            for rank in 0..=6 {
+                let mut b = CharacterBuild::new("blade", id);
+                b.eidolons = rank;
+                b.stars = stars;
+                let mut s = scene(b, row, 3);
+                s.max_actions = 16;
+                s.allies[0].stats.speed = 110.;
+                s.allies[0].actions = vec![action("pay", vec![pay(0.12)])];
+                for foe in &mut s.waves[0] {
+                    foe.initial_hp = 1e7;
+                    foe.stats.max_hp = 1e7;
+                }
+                let r = simulate(&s, 42).unwrap();
+                assert!(
+                    state(&r, "f0").hp + state(&r, "f1").hp + state(&r, "f2").hp < 3e7,
+                    "{id} {row:?} E{rank} {stars}"
+                );
+                assert_eq!(format!("{r:?}"), format!("{:?}", simulate(&s, 42).unwrap()));
+            }
+        }
+    }
+}
+
+#[test]
+fn first_eidolon_adds_lost_hp_to_the_primary_target_only() {
+    let mut b = build(1205);
+    b.eidolons = 1;
+    let mut s = scene(b, Front, 2);
+    s.max_actions = 2;
+    let r = play(&s, &[(1, Skill, None), (1, Basic, Some("f0"))]);
+    close(state(&r, "blade").accumulated_hp_loss, 400.);
+    close(loss(&r, 0), (1300. + 1.5 * 400.) * 1.4);
+    close(loss(&r, 1), 520. * 1.4);
+}
+
+#[test]
+fn technique_pays_once_and_hits_every_enemy_before_the_first_turn() {
+    let mut b = build(1205);
+    b.technique = true;
+    let mut s = scene(b, Front, 3);
+    s.max_av = 1.;
+    let r = simulate(&s, 42).unwrap();
+    for i in 0..3 {
+        close(loss(&r, i), 400.);
+    }
+    close(state(&r, "blade").hp, 800.);
+    close(state(&r, "blade").accumulated_hp_loss, 200.);
+}
+
+#[test]
+fn healing_trace_feeds_the_ultimate_without_lowering_current_hp() {
+    let mut b = build(1205);
+    b.traces.b2 = true;
+    b.initial_energy = Some(130.);
+    let mut s = scene(b, Front, 1);
+    s.allies[1].initial_hp = 200.;
+    peer(
+        &mut s,
+        vec![Effect::Heal {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 100.,
+            target: Target::AllAllies,
+        }],
+    );
+    let r = play(&s, &[(0, Basic, None)]);
+    close(state(&r, "blade").hp, 320.);
+    s.max_actions = 2;
+    let r = play(&s, &[(0, Basic, None), (1, Ultimate, Some("f0"))]);
+    close(loss(&r, 0), 1500. + 1.2 * 30.);
+    close(state(&r, "blade").hp, 500.);
+}
+
+#[test]
+fn back_low_hp_recovers_then_uses_a_free_ultimate_and_resets_loss() {
+    for energy in [0., 130.] {
+        let mut b = build(120502);
+        b.initial_energy = Some(energy);
+        let mut s = scene(b, Back, 1);
+        peer(&mut s, vec![pay(0.25)]);
+        s.allies[0].stats.speed = 500.;
+        s.max_actions = 3;
+        let r = simulate(&s, 42).unwrap();
+        let u = state(&r, "blade");
+        close(u.hp, 1000.);
+        close(u.accumulated_hp_loss, 0.);
+        close(loss(&r, 0), (2000. + 1.6 * 1000.) * 1.75 * 1.5 * 1.5);
+        close(u.energy, energy);
+    }
+}
+
+#[test]
+fn front_takes_the_full_hit_before_it_spends_a_free_recovery_attack() {
+    let mut s = scene(build(120502), Front, 1);
+    s.allies[1].stats.damage_reduction = 0.5;
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 200.;
+    foe.actions = vec![action("fatal", vec![damage(999., Target::AllEnemies)])];
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    let u = state(&r, "blade");
+    close(u.hp, 900.);
+    close(u.dynamic_values["blade.extra_remaining"], 1.);
+    close(u.dynamic_values["blade.charge"], 1.);
+    close(loss(&r, 0), 1300. * 1.3 * 1.75 * 1.5 * 1.6);
+}
+
+#[test]
+fn combined_reductions_convert_once_and_leave_team_defense_in_place() {
+    let mut s = scene(build(120502), Front, 1);
+    for i in 0..2 {
+        s.allies[i].stats.damage_reduction = 0.25;
+        s.mechanics.currency_wars[i].reductions = vec![0.2];
+    }
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 150.;
+    foe.actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
+    let incoming = simulate(&s, 42).unwrap();
+    s.waves[0][0].stats.speed = 1.;
+    let r = play(&s, &[(1, Basic, Some("f0"))]);
+    close(state(&incoming, "blade").hp, 900.);
+    close(state(&incoming, "peer").hp, 940.);
+    close(loss(&r, 0), 500. * 1.75 * 1.5 * 1.4);
+}
+
+#[test]
+fn free_ultimate_request_neither_spends_energy_nor_requires_a_full_bar() {
+    let mut s = quantum_scene(vec![(unit("caster", 100.), Front)], 1);
+    let mut ult = action("ult", vec![damage(55., Target::AllEnemies)]);
+    ult.kind = Ultimate;
+    ult.energy_cost = 100.;
+    ult.sp_cost = 2;
+    s.allies[0].actions.push(ult);
+    s.allies[0].initial_energy = 12.;
+    s.mechanics.triggers.push(Trigger {
+        owner: "caster".into(),
+        event: BattleEvent::BattleStart,
+        subject: None,
+        action: None,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Request {
+            kind: RequestKind::FreeUltimate,
+            action: Some("ult".into()),
+            target: Target::SelfUnit,
+        }],
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(loss(&r, 0), 55.);
+    close(state(&r, "caster").energy, 12.);
+    close(r.elapsed_av, 0.);
+    assert_eq!(r.ally_skill_points, 0);
+}
+
+#[test]
+fn sixth_eidolon_launches_after_four_hits_with_extra_damage() {
+    let mut b = build(1205);
+    b.eidolons = 6;
+    b.traces.b3 = true;
+    let mut s = scene(b, Front, 1);
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 500.;
+    foe.actions = vec![action("tap", vec![damage(10., Target::AllEnemies)])];
+    s.max_actions = 5;
+    let r = simulate(&s, 42).unwrap();
+    close(loss(&r, 0), (1430. + 500.) * 1.2);
+    close(r.elapsed_av, 80.);
+    close(state(&r, "blade").hp, 1000.);
+}
+
+#[test]
+fn skill_returns_to_the_same_decision_without_starting_another_turn() {
+    use battle_core::{
+        decision::DecisionPoint,
+        engine::{BattleSession, BattleStep},
+    };
+    for extra in [false, true] {
+        let mut s = scene(build(1205), Front, 1);
+        s.max_actions = 2;
+        if extra {
+            s.mechanics.triggers.push(Trigger {
+                owner: "blade".into(),
+                event: BattleEvent::BattleStart,
+                subject: None,
+                action: None,
+                uses: 1,
+                expires_on: None,
+                duration: 0,
+                effects: vec![Effect::Request {
+                    kind: RequestKind::ExtraTurn,
+                    action: None,
+                    target: Target::SelfUnit,
+                }],
+            });
+        }
+        s.mechanics.triggers.push(Trigger {
+            owner: "blade".into(),
+            event: BattleEvent::ExtraTurnStart,
+            subject: Some("blade".into()),
+            action: None,
+            uses: 0,
+            expires_on: None,
+            duration: 0,
+            effects: vec![damage(11., Target::AllEnemies)],
+        });
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let point = if extra {
+            DecisionPoint::ExtraTurn
+        } else {
+            DecisionPoint::NormalTurn
+        };
+        for kind in [Skill, Basic] {
+            let d = loop {
+                let BattleStep::Decision(d) = session.advance().unwrap() else {
+                    panic!("expected {kind:?}")
+                };
+                if d.point != DecisionPoint::Insert {
+                    break d.clone();
+                }
+                let id = d.id;
+                session.submit(id, None).unwrap();
+            };
+            assert_eq!(d.point, point);
+            let id = d.id;
+            let action_kind = |i: usize| s.allies[1].actions[i].kind;
+            if kind == Basic {
+                assert!(!d.legal.iter().any(|op| action_kind(op.action) == Skill));
+            }
+            let op = d
+                .legal
+                .iter()
+                .find(|op| op.actor == 1 && action_kind(op.action) == kind)
+                .unwrap()
+                .clone();
+            session.submit(id, Some(op)).unwrap();
+        }
+        assert!(!matches!(
+            session.advance().unwrap(),
+            BattleStep::Decision(_)
+        ));
+        let r = session.into_result().unwrap();
+        close(loss(&r, 0), 1820. + if extra { 11. } else { 0. });
+        close(r.elapsed_av, if extra { 0. } else { 100. });
+    }
+}
+
+#[test]
+fn first_trace_keeps_half_the_capped_loss_after_ultimate() {
+    let mut b = build(1205);
+    b.traces.b1 = true;
+    b.initial_energy = Some(130.);
+    let s = scene(b, Front, 1);
+    let r = play(&s, &[(1, Ultimate, Some("f0"))]);
+    close(state(&r, "blade").dynamic_values["blade.loss"], 250.);
+    close(state(&r, "blade").accumulated_hp_loss, 0.);
+}
+
+#[test]
+fn back_ultimate_requires_the_health_trigger_even_at_full_energy() {
+    let mut b = build(120502);
+    b.initial_energy = Some(130.);
+    let s = scene(b, Back, 1);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "blade").hp, 400.);
+    close(loss(&r, 0), 1700. * 1.75 * 1.5 * 1.4);
+}
+
+#[test]
+fn ready_ultimate_can_interrupt_hellscape_then_resume_enhanced_basic() {
+    let mut b = build(1205);
+    b.initial_energy = Some(130.);
+    let mut s = scene(b, Front, 1);
+    s.max_actions = 3;
+    let r = play(
+        &s,
+        &[
+            (1, Skill, None),
+            (1, Ultimate, Some("f0")),
+            (1, Basic, Some("f0")),
+        ],
+    );
+    close(r.elapsed_av, 100.);
+    close(state(&r, "blade").hp, 400.);
+    close(state(&r, "blade").energy, 35.);
+    close(loss(&r, 0), (1500. + 1.2 * 500. + 1300.) * 1.4);
+}
+
+#[test]
+fn fourth_rank_triggers_when_hp_reaches_half_from_above() {
+    let mut b = build(1205);
+    b.eidolons = 4;
+    b.initial_energy = Some(130.);
+    let s = scene(b, Front, 1);
+    let r = play(&s, &[(1, Ultimate, Some("f0"))]);
+    close(state(&r, "blade").max_hp, 1200.);
+}
+
+#[test]
+fn front_charged_attack_after_five_actions_costs_hp_and_cannot_charge_itself() {
+    let mut b = build(120502);
+    b.traces.b3 = true;
+    let mut s = scene(b, Front, 1);
+    s.waves[0][0].stats.speed = 600.;
+    s.waves[0][0].actions = vec![action("multi", vec![damage(5., Target::AllEnemies); 3])];
+    s.max_actions = 6;
+    let r = simulate(&s, 42).unwrap();
+    let u = state(&r, "blade");
+    close(u.hp, 825.);
+    close(u.dynamic_values["blade.charge"], 0.);
+    close(loss(&r, 0), 1300. * 1.75 * 1.5 * 1.2);
+}
+
+#[test]
+fn back_charge_counts_entry_and_four_enhanced_basics_then_follows_before_another_turn() {
+    let mut s = scene(build(120502), Back, 1);
+    s.max_actions = 5;
+    let r = simulate(&s, 42).unwrap();
+    let u = state(&r, "blade");
+    // 四次普攻后剩 100 生命，追击先耗血至 1，触发回满和增伤后才造成伤害。
+    close(u.hp, 1000.);
+    close(loss(&r, 0), (4. * 1700. * 1.4 + 1800. * 1.5) * 1.75 * 1.5);
+    close(u.dynamic_values["blade.charge"], 0.);
+    close(r.elapsed_av, 250.);
+}

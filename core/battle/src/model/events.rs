@@ -202,6 +202,8 @@ impl BattleEvent {
 pub enum RequestKind {
     /// 固定释放终结技的额外回合，取得执行权后付费。
     Ultimate,
+    /// 通过施放权限检查后免费施放指定终结技。
+    FreeUltimate,
     /// 额外回合，可预选动作或在取得执行权后选招。
     ExtraTurn,
     /// 复用本人的对敌战技与原主目标，免战技点，在动作边界直接执行。

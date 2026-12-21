@@ -370,7 +370,9 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
                 _ => panel.direct,
             };
         }
-        result.amount *= self.retention(hit.victim);
+        if !units[hit.victim].modifiers.reduction_disabled() {
+            result.amount *= self.retention(hit.victim);
+        }
         finite(result.amount, "currency wars damage")?;
         Ok(result)
     }

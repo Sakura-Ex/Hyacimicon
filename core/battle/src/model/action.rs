@@ -464,6 +464,11 @@ pub enum Effect {
     ResetHpLoss {
         target: Target,
     },
+    /// 按生命上限比例设置生命。下降触发耗血，上升直接恢复。
+    SetHpFraction {
+        fraction: f64,
+        target: Target,
+    },
     /// 绕过护盾和伤害倍率，最低保留 minimum_hp 点。设为零时允许归零。
     ConsumeHp {
         cost: HpCost,
@@ -614,6 +619,8 @@ pub enum Effect {
         /// 本次削韧的目标选择器。
         target: Target,
     },
+    /// 完成本次动作和插队后，在当前自然或额外回合重新选招。
+    ContinueTurn,
     /// 登记后续终结技、额外回合、额外战技或追击。
     Request {
         /// 本对象的动作、请求或记录类别。
@@ -733,6 +740,8 @@ pub enum Condition {
         row: BattleRow,
         roster_only: bool,
     },
+    /// 事件目标与监听者同阵营，包含本人和忆灵。
+    EventTargetInTeam,
     /// 按事件实际受影响单位的实时阵位筛选，包含忆灵。
     EventTargetOnRow {
         row: BattleRow,

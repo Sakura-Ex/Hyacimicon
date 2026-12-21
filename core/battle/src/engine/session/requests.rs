@@ -91,9 +91,13 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             RequestKind::Ultimate | RequestKind::ExtraTurn | RequestKind::FollowUp => {
                 CastMode::Normal
             }
+            RequestKind::FreeUltimate => CastMode::FreeUltimate,
             RequestKind::ExtraSkill => CastMode::ExtraSkill,
         };
         let skill = &self.state.units[actor].spec.actions[action];
+        if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {
+            return Err("free ultimate requires an ultimate action".into());
+        }
         if self
             .state
             .basic_enhancement(actor)
@@ -150,12 +154,17 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         }
-        let inserted = matches!(request.kind, RequestKind::Ultimate | RequestKind::ExtraTurn);
+        let inserted = matches!(
+            request.kind,
+            RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn
+        );
         if inserted {
-            mode = CastMode::Prepaid(self.state.pay(actor, skill, mode));
+            if mode != CastMode::FreeUltimate {
+                mode = CastMode::Prepaid(self.state.pay(actor, skill, mode));
+            }
             trace!(
                 self.state,
-                if request.kind == RequestKind::Ultimate {
+                if request.kind != RequestKind::ExtraTurn {
                     "ultimate_turn_start"
                 } else {
                     "extra_turn_start"
@@ -168,7 +177,10 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             );
         }
         self.state.act(actor, action, mode, primary)?;
-        if inserted {
+        if request.kind == RequestKind::ExtraTurn {
+            self.state.extra_tier = 0;
+            self.finish_turn_action(DecisionPoint::ExtraTurn, actor);
+        } else if inserted {
             self.finish_or_defer_inserted_turn(actor);
         }
         Ok(())

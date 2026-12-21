@@ -1,4 +1,6 @@
 pub(crate) mod destruction {
+    pub(crate) mod blade;
+    pub(crate) mod blade_back;
     pub(crate) mod clara_assembly;
     pub(crate) mod clara_back;
     pub(crate) mod clara_front;

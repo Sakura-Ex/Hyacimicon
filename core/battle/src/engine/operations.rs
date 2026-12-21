@@ -14,13 +14,14 @@ pub(super) enum CastMode {
     Controlled(usize),
     Moment,
     Prepaid(u8),
+    FreeUltimate,
     ExtraSkill,
 }
 
 impl CastMode {
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
-            Self::ExtraSkill | Self::Controlled(_) => 0,
+            Self::FreeUltimate | Self::ExtraSkill | Self::Controlled(_) => 0,
             Self::Normal | Self::Prepaid(_) | Self::Moment => action.sp_cost,
         }
     }
@@ -865,6 +866,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.bind_primary(actor, action, primary_target, summon.is_some())?
         };
+        self.continue_turn = false;
         // The event uses the follow-up queue without becoming a character follow-up.
         self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {
             actor,
@@ -876,7 +878,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.attack.owner = Some(actor);
         let spent = match mode {
             CastMode::Prepaid(points) => points,
-            CastMode::Controlled(_) => 0,
+            CastMode::FreeUltimate | CastMode::Controlled(_) => 0,
             _ => self.pay(actor, action, mode),
         };
         // 时刻中的连续施放共享一次独立轴行动预算。
@@ -895,13 +897,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             &action.id,
             f64::from(spent),
         )?;
-        self.resource_event(
-            BattleEvent::EnergySpent,
-            actor,
-            actor,
-            &action.id,
-            action.energy_cost,
-        )?;
+        if mode != CastMode::FreeUltimate {
+            self.resource_event(
+                BattleEvent::EnergySpent,
+                actor,
+                actor,
+                &action.id,
+                action.energy_cost,
+            )?;
+        }
         self.dispatch(BattleEvent::BeforeSkillUse, Some(actor), Some(&action.id))?;
         trace!(
             self,

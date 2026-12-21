@@ -95,6 +95,8 @@ pub enum Property {
     BreakVulnerability,
     /// Independently reduce incoming damage by this fraction per stack.
     DamageReduction,
+    /// 正值停用承伤减免，保留属性供读取和转化。
+    DisableDamageReduction,
     /// 货币战争专属乘区，按当前层数贡献。
     CurrencyWars(CurrencyWarsProperty),
     /// 仅在结算指定元素的伤害时加到通用抗性穿透上。
@@ -804,6 +806,15 @@ impl<'a> ModifierBook<'a> {
             }
         }
         Ok(grants)
+    }
+
+    pub(crate) fn reduction_disabled(&self) -> bool {
+        self.instances.iter().any(|m| {
+            m.state.stacks > 0
+                && m.values
+                    .iter()
+                    .any(|&(p, v)| p == Property::DisableDamageReduction && v > 0.0)
+        })
     }
 
     pub(crate) fn stack_retention(&self) -> f64 {
