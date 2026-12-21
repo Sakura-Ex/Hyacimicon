@@ -13,4 +13,7 @@ pub(crate) mod harmony {
 pub(crate) mod nihility {
     pub(crate) mod kafka;
 }
-pub(crate) mod remembrance;
+pub(crate) mod remembrance {
+    pub(crate) mod aglaea;
+    pub(crate) mod hyacine;
+}

@@ -914,31 +914,7 @@ fn tribbie_uses_the_same_catalog_entry_for_both_rows() {
         catalog
             .bind_s2_roles(&[100402, 111202, 140302, 140202])
             .unwrap();
-        let lineup = [
-            (catalog.character_id(5, 0), Field(0)),
-            (catalog.character_id(4, 0), Field(field)),
-            (catalog.character_id(1, 0), Bench(0)),
-            (catalog.character_id(1, 1), Bench(1)),
-        ];
-        let (mut run, mut route) = RunState::start_standard(
-            Layout {
-                field: 10,
-                bench: 9,
-                offers: 5,
-            },
-            catalog.into(),
-            100,
-            lineup,
-            |_| 0,
-        );
-        for _ in 0..2 {
-            let coins = run.coins();
-            route
-                .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
-                .unwrap();
-        }
-        route.complete_investment(&mut run, |_| 0).unwrap();
-        let mut game = MatchSession::new(run, route).unwrap();
+        let mut game = paired_with_aglaea(catalog, field);
         let start = game.start_battle(|| 42).unwrap();
         let mut s = scene();
         s.allies.truncate(2);
@@ -970,4 +946,87 @@ fn tribbie_uses_the_same_catalog_entry_for_both_rows() {
         let r = simulate(&s, start.seed).unwrap();
         assert_eq!(r.actions, 10);
     }
+}
+fn paired_with_aglaea(catalog: CharacterCatalog, field: usize) -> MatchSession {
+    let lineup = [
+        (catalog.character_id(5, 0), Field(0)),
+        (catalog.character_id(4, 0), Field(field)),
+        (catalog.character_id(1, 0), Bench(0)),
+        (catalog.character_id(1, 1), Bench(1)),
+    ];
+    let (mut run, mut route) = RunState::start_standard(
+        Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        catalog.into(),
+        100,
+        lineup,
+        |_| 0,
+    );
+    for _ in 0..2 {
+        let coins = run.coins();
+        route
+            .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
+            .unwrap();
+    }
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    MatchSession::new(run, route).unwrap()
+}
+
+#[test]
+fn hyacine_binds_two_styles_and_shares_the_field_with_garmentmaker() {
+    for (field, row) in [(1, BattleRow::Front), (5, BattleRow::Back)] {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 0, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        let other = catalog.define_trait(run_core::TraitKind::Style, [2]);
+        let summon = catalog.define_trait(run_core::TraitKind::Style, [2]);
+        let faction = catalog.define_trait(run_core::TraitKind::Faction, [2]);
+        catalog.bind_s2_trait(other, 201002).unwrap();
+        catalog.bind_s2_trait(summon, 200602).unwrap();
+        catalog.set_innate_traits(catalog.character_id(4, 0), [faction, other, summon]);
+        catalog.set_innate_traits(catalog.character_id(5, 0), [faction]);
+        catalog
+            .bind_s2_roles(&[100402, 111202, 140902, 140202])
+            .unwrap();
+        let mut game = paired_with_aglaea(catalog, field);
+        let start = game.start_battle(|| 42).unwrap();
+        let mut s = scene();
+        s.allies.truncate(2);
+        s.max_actions = 16;
+        start
+            .install_lineup_with(game.run(), &mut s, team(), |_, _| {})
+            .unwrap();
+        for (id, count) in [(100202, 2), (200602, 1), (201002, 1)] {
+            assert!(
+                s.mechanics
+                    .trait_status
+                    .iter()
+                    .any(|t| t.id == Some(id) && t.members == count)
+            );
+        }
+        assert_eq!(s.mechanics.currency_wars[1].row, row);
+        assert_eq!(
+            s.mechanics.automatic_allies.contains("right"),
+            row == BattleRow::Back
+        );
+        assert_eq!(s.allies[1].initial_energy, 70.);
+        assert_eq!(s.allies[1].max_energy, 140.);
+        assert_eq!(s.mechanics.memosprites.len(), 2);
+        let r = simulate(&s, start.seed).unwrap();
+        assert_eq!(r.actions, 16);
+    }
+}
+#[test]
+fn explicit_s2_style_bindings_reject_duplicate_or_mismatched_numbers() {
+    let mut c =
+        CharacterCatalog::new([1, 0, 0, 0, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let a = c.define_trait(run_core::TraitKind::Style, [2]);
+    let b = c.define_trait(run_core::TraitKind::Style, [2]);
+    assert!(c.bind_s2_trait(a, 100202).is_err());
+    c.bind_s2_trait(a, 200602).unwrap();
+    assert!(c.bind_s2_trait(a, 201002).is_err());
+    assert!(c.bind_s2_trait(b, 200602).is_err());
+    c.bind_s2_trait(b, 201002).unwrap();
 }

@@ -11,6 +11,28 @@ pub enum S2RoleError {
 }
 
 impl CharacterCatalog {
+    /// 按 GridFightTraitBasicInfo 绑定本地羁绊。一个角色可以有两个同类羁绊。
+    pub fn bind_s2_trait(&mut self, id: TraitId, number: u32) -> Result<(), String> {
+        let def = self.traits.get(id.index()).ok_or("unknown local trait")?;
+        let range = match def.kind {
+            TraitKind::Style => 200102..=201102,
+            TraitKind::Faction => 100102..=101202,
+            TraitKind::Unique => 300102..=300602,
+        };
+        if number % 100 != 2 || !range.contains(&number) {
+            return Err(format!("invalid S2 trait {number} for {:?}", def.kind));
+        }
+        if self
+            .s2_traits
+            .iter()
+            .any(|&(local, bound)| local == id || bound == number)
+        {
+            return Err(format!("duplicate S2 trait binding {id:?} -> {number}"));
+        }
+        self.s2_traits.push((id, number));
+        Ok(())
+    }
+
     /// 目录提供方在共享前按本地行顺序绑定一次。可取赛季子集，须覆盖当前目录。
     pub fn bind_s2_roles(&mut self, roles: &[u32]) -> Result<(), S2RoleError> {
         use S2RoleError::*;
@@ -60,7 +82,7 @@ impl CharacterCatalog {
     /// 4.7 GridFightRoleBasicInfo 中可按角色和固有羁绊类别确定的编号。
     /// 简化目录可能复用本地羁绊。编号有歧义时保留本地计数，留空赛季编号。
     pub(crate) fn s2_trait_ids(&self) -> impl Iterator<Item = (TraitId, u32)> + '_ {
-        let roles = [121402, 140302, 140802].map(|role| {
+        let roles = [121402, 140302, 140802, 140902].map(|role| {
             let traits = self
                 .s2_character(role)
                 .map(|ch| self.get(ch).innate_traits.as_ref())
@@ -72,6 +94,9 @@ impl CharacterCatalog {
             .enumerate()
             .filter_map(move |(index, def)| {
                 let id = TraitId::from_index(index);
+                if let Some(&binding) = self.s2_traits.iter().find(|&&(local, _)| local == id) {
+                    return Some(binding);
+                }
                 let mut number = None;
                 for (role, traits) in roles {
                     if !traits.contains(&id) {
@@ -84,6 +109,7 @@ impl CharacterCatalog {
                         (140302, TraitKind::Style) => 200102,
                         (140802, TraitKind::Faction) => 101202,
                         (140802, TraitKind::Unique) => 300202,
+                        (140902, TraitKind::Faction) => 100202,
                         _ => continue,
                     };
                     if number.is_some_and(|old| old != candidate)
@@ -95,7 +121,8 @@ impl CharacterCatalog {
                     }
                     number = Some(candidate);
                 }
-                Some((id, number?))
+                let number = number?;
+                (!self.s2_traits.iter().any(|&(_, bound)| bound == number)).then_some((id, number))
             })
     }
 }

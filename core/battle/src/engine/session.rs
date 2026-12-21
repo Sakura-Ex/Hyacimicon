@@ -880,6 +880,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Boundary;
             return self.state.finish_form();
         }
+        if self.state.uninterrupted_turn().is_some() {
+            if self.stop_before_action(cancel) {
+                return Ok(());
+            }
+            self.state.refill_queue()?;
+            self.phase = Phase::AfterInsert;
+            return Ok(());
+        }
         // 插入动作可能改变存活单位、资源和队列。恢复选招时保留已完成的开始阶段。
         if let Some(NaturalTurn::Selecting(axis)) = self.state.turn {
             if self.state.can_act(self.state.axes[axis].unit()) {

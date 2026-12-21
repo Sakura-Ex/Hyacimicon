@@ -62,6 +62,8 @@ pub enum BattleEvent {
     BeforeFrontCharacterDamage,
     /// 存活前台角色实际损血后，允许其他单位响应。
     FrontCharacterHpLost,
+    /// 我方单位实际损血后仍存活，含忆灵与主动耗血。
+    AllyHpLost,
     /// 以下护盾事件以持盾者为主体，来源为施加者。
     ShieldGained,
     ShieldBroken,

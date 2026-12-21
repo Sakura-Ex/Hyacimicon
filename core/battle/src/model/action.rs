@@ -19,6 +19,10 @@ pub enum Scale {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 效果取得存活目标的规则及绑定时机。
 pub enum Target {
+    /// 主人当前在场的存活忆灵。
+    OwnedMemosprite,
+    /// 当前忆灵所属的存活初始队员。
+    MemospriteOwner,
     /// 事件的实际来源或受影响单位。无对应存活单位时选中集合为空。
     EventSource,
     EventTarget,
@@ -708,6 +712,10 @@ pub enum Condition {
     EventSourceOnRow {
         row: BattleRow,
         roster_only: bool,
+    },
+    /// 按事件实际受影响单位的实时阵位筛选，包含忆灵。
+    EventTargetOnRow {
+        row: BattleRow,
     },
     /// 当前持有者具备发起追加攻击的权限。
     CanFollowUp,

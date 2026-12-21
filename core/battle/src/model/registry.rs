@@ -55,6 +55,19 @@ const AGLAEA: CharacterRegistration = CharacterRegistration {
     install: Scenario::lineup_aglaea,
 };
 
+const HYACINE: CharacterRegistration = CharacterRegistration {
+    id: 1409,
+    base_id: 1409,
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::remembrance::hyacine::install_front(scene, index, input)
+    },
+};
+
 const KAFKA: CharacterRegistration = CharacterRegistration {
     id: 1005,
     base_id: 1005,
@@ -170,6 +183,18 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         max_energy: 140.,
         initial_energy: 70.,
         install: Scenario::lineup_jade,
+    },
+    HYACINE,
+    CharacterRegistration {
+        id: 140902,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 70.,
+        install: |scene, index, input, reg, _| {
+            crate::currency_wars::characters::remembrance::hyacine::install(
+                scene, index, input, reg,
+            )
+        },
+        ..HYACINE
     },
     AGLAEA,
     CharacterRegistration {

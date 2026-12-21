@@ -207,6 +207,8 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Target::AbilityTarget => self.bound_target.filter(|&i| self.selectable(actor, i)),
             Target::SelfUnit => self.units[actor].alive().then_some(actor),
+            Target::OwnedMemosprite => self.owned_memosprite(actor),
+            Target::MemospriteOwner => self.memosprite_owner(actor),
             Target::AllyLowestHp => self.lowest_hp_target(actor, side),
             Target::EnemyLowestHp => self.lowest_hp_target(actor, !side),
             Target::AllAllies | Target::AllEnemies => {

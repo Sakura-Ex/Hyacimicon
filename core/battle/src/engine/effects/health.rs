@@ -126,8 +126,17 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         nonnegative(base, "base healing")?;
         let outgoing = self.total(actor, Attribute::HealingBonus)?;
+        let low_hp_bonus = self.units[actor]
+            .modifiers
+            .delta(Property::HealingBonusBelowHalf)?;
         self.for_each_effect_target(actor, action, target, |state, recipient| {
             let incoming = state.total(recipient, Attribute::IncomingHealingBonus)?;
+            let unit = &state.units[recipient];
+            let outgoing = if unit.hp <= unit.health.max_hp * 0.5 {
+                outgoing + low_hp_bonus
+            } else {
+                outgoing
+            };
             let raw = math::heal(base, outgoing, incoming)?;
             if state.convert_support(recipient, action, raw)? {
                 return Ok(());

@@ -423,6 +423,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub inactive_turns: std::collections::BTreeSet<String>,
+    /// 这些单位取得额外回合时，先执行请求再开放终结技插入窗口。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub uninterruptible_extra_turns: std::collections::BTreeSet<String>,
+    /// 指定动作结束时，施放者身上按自身自然回合计时的状态也扣一回合。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub turn_ticks_on_action: std::collections::BTreeSet<String>,
     /// 自动选招时，持有指定状态的队员跳过对应招式。手动操作仍可刷新。
     #[cfg_attr(
         feature = "diagnostics",
@@ -708,6 +720,8 @@ impl Default for Mechanics {
             strong_enemy_targets: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
+            uninterruptible_extra_turns: Default::default(),
+            turn_ticks_on_action: Default::default(),
             auto_skip_with_modifier: Default::default(),
             automatic_allies: Default::default(),
             triggers: vec![],

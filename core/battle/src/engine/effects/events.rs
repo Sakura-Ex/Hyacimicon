@@ -341,6 +341,9 @@ impl<F: DamageFormula> State<'_, F> {
             let mut expired = vec![];
             let mut any_expired = false;
             let mut deferred_hp = Vec::new();
+            let tick_turn = event == BattleEvent::ActionEnd
+                && action.is_some_and(|id| self.input.mechanics.turn_ticks_on_action.contains(id));
+            let turn_events = [BattleEvent::TurnStart, BattleEvent::TurnEnd];
             for owner in 0..self.units.len() {
                 let unit = &mut self.units[owner];
                 if unit.absent && !(event == BattleEvent::TurnEnd && subject == Some(owner)) {
@@ -348,13 +351,20 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let owner_is_subject = subject == Some(owner);
                 let before = unit.modifiers.instances.len();
+                let mut record = |_id: &str| {
+                    #[cfg(feature = "diagnostics")]
+                    if self.trace {
+                        expired.push((Source::Unit(owner), _id.to_owned()));
+                    }
+                };
                 unit.modifiers
-                    .tick(event, subject, owner_is_subject, |_id| {
-                        #[cfg(feature = "diagnostics")]
-                        if self.trace {
-                            expired.push((Source::Unit(owner), _id.to_owned()));
-                        }
-                    });
+                    .tick(event, subject, owner_is_subject, &mut record);
+                if tick_turn && owner_is_subject {
+                    // 不派发自然回合事件，空主体使按施加者计时的状态保持原寿命。
+                    for boundary in turn_events {
+                        unit.modifiers.tick(boundary, None, true, &mut record);
+                    }
+                }
                 if unit.modifiers.instances.len() != before {
                     any_expired = true;
                     if self.has_status_links() {
@@ -366,6 +376,11 @@ impl<F: DamageFormula> State<'_, F> {
             }
             if self.has_status_links() {
                 self.sync_status_clocks(event, &mut deferred_hp);
+                if tick_turn {
+                    for boundary in turn_events {
+                        self.sync_status_clocks(boundary, &mut deferred_hp);
+                    }
+                }
                 for owner in deferred_hp {
                     self.refresh_expired_hp(owner)?;
                 }
@@ -592,6 +607,19 @@ impl<F: DamageFormula> State<'_, F> {
         let hooks = self.by_event[BattleEvent::HpLost as usize];
         if loss > 0.
             && !zero
+            && self.units[target].ally
+            && self.by_event[BattleEvent::AllyHpLost as usize].active(self.hooks.len())
+        {
+            self.dispatch_event(
+                BattleEvent::AllyHpLost,
+                Some(target.into()),
+                Some(action),
+                None,
+                context,
+            )?;
+        }
+        if loss > 0.
+            && self.units[target].alive()
             && self.roster_index(target) < self.input.allies.len()
             && self.units[target].on_row(BattleRow::Front)
             && self.by_event[BattleEvent::FrontCharacterHpLost as usize].active(self.hooks.len())

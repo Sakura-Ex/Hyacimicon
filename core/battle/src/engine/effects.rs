@@ -78,6 +78,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         next: bool,
         _summon: Option<SummonId>,
     ) -> Result<(), String> {
+        if self.axes[axis].dormant && self.axes[axis].speed == 0. {
+            return Ok(());
+        }
         if next {
             self.axes[axis].next_shift += DISTANCE * fraction;
         } else if self.turn.map(state::NaturalTurn::axis) != Some(axis) {
@@ -1188,6 +1191,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     let Some(axis) = self.effect_axis(recipient, target) else {
                         continue;
                     };
+                    if self.axes[axis].dormant && self.units[recipient].spec.stats.speed == 0. {
+                        continue;
+                    }
                     self.check_enemy_spawn_axis(recipient, self.axes[axis].remaining, value)?;
                     let unit = &mut self.axes[axis];
                     if unit.summon().is_some() && (!value.is_finite() || value <= 0.0) {

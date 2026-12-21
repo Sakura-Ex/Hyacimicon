@@ -191,9 +191,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     *dest = finite(*dest + source * rule.ratio, "inherited element value")?;
                 }
             }
-            if !has_finite_wait(DISTANCE, u.stats.speed)
+            let inherited_only = u.stats.max_hp == 0.
+                && u.initial_hp == 0.
+                && m.memosprite_inheritance.get(id).is_some_and(|rules| {
+                    rules
+                        .iter()
+                        .any(|rule| rule.stat == InheritedStat::MaxHp && rule.ratio > 0.)
+                });
+            let fixed_zero_speed = u.stats.speed == 0. && m.inactive_turns.contains(id);
+            if !(fixed_zero_speed || has_finite_wait(DISTANCE, u.stats.speed))
                 || !u.stats.max_hp.is_finite()
-                || !(u.initial_hp > 0.0 && u.initial_hp <= u.stats.max_hp)
+                || !(inherited_only || (u.initial_hp > 0.0 && u.initial_hp <= u.stats.max_hp))
                 || !valid_initial_energy(u, max_energy)
             {
                 return Err(format!("invalid memosprite resources or speed for {id}"));
@@ -222,6 +230,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .copied()
             .find(|&i| self.units[i].spec.id == id)
+    }
+
+    pub(in crate::engine) fn owned_memosprite(&self, actor: usize) -> Option<usize> {
+        let owner = self.input.allies.get(actor)?;
+        self.input
+            .mechanics
+            .memosprites
+            .iter()
+            .filter(|s| s.owner == owner.id)
+            .filter_map(|s| self.sprite_on_field(&s.unit.id))
+            .find(|&i| self.units[i].alive())
+    }
+
+    pub(in crate::engine) fn memosprite_owner(&self, actor: usize) -> Option<usize> {
+        let id = self.units[actor].spec.id;
+        let sprite = self
+            .input
+            .mechanics
+            .memosprites
+            .iter()
+            .find(|s| s.unit.id == id)?;
+        self.input
+            .allies
+            .iter()
+            .position(|u| u.id == sprite.owner)
+            .filter(|&i| self.units[i].alive())
     }
 
     pub(in crate::engine) fn summon_memosprite(
@@ -256,7 +290,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         initial + self.units[owner].health.max_hp * rule.ratio,
                         "memosprite max HP",
                     )?;
-                    unit.hp = (unit.hp / initial) * maximum;
+                    if maximum <= 0. {
+                        return Err(format!("nonpositive inherited max HP for {id}"));
+                    }
+                    unit.hp = if initial == 0. {
+                        maximum
+                    } else {
+                        (unit.hp / initial) * maximum
+                    };
                     unit.hp_basis = maximum;
                     unit.health.initial_max_hp = maximum;
                     unit.health.max_hp = maximum;

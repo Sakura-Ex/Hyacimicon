@@ -9,6 +9,7 @@ mod damage;
 mod first_six;
 mod formation;
 mod hanya;
+mod hyacine;
 mod imbibitor_lunae;
 mod installation;
 mod jade;
@@ -63,4 +64,39 @@ fn quantum_scene(
         );
     }
     s
+}
+fn play(
+    s: &battle_core::model::Scenario,
+    steps: &[(usize, battle_core::model::ActionKind, Option<&str>)],
+) -> battle_core::model::BattleResult {
+    use battle_core::{
+        decision::DecisionPoint,
+        engine::{BattleSession, BattleStep},
+        model::ActionKind,
+    };
+    let mut session = BattleSession::new(s, 42).unwrap();
+    let mut commands = steps.iter().peekable();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert
+            && !matches!(commands.peek(), Some((_, ActionKind::Ultimate, _)))
+        {
+            session.submit(id, None).unwrap();
+            continue;
+        }
+        let &(actor, kind, target) = commands.next().expect("missing decision");
+        let op = d
+            .legal
+            .iter()
+            .find(|o| o.actor == actor && s.allies[actor].actions[o.action].kind == kind)
+            .unwrap()
+            .clone();
+        if let Some(t) = target {
+            session.submit_targeted(id, op, t).unwrap();
+        } else {
+            session.submit(id, Some(op)).unwrap();
+        }
+    }
+    assert!(commands.next().is_none());
+    session.into_result().unwrap()
 }

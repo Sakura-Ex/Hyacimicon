@@ -113,6 +113,10 @@ impl<F: DamageFormula> State<'_, F> {
                         && self.units[i].on_row(*row)
                 })
             }
+            Condition::EventTargetOnRow { row } => self
+                .event
+                .target
+                .is_some_and(|i| self.units[i].on_row(*row)),
             Condition::CanFollowUp => {
                 self.can_act(actor) && !self.units[actor].modifiers.restricted(Permission::FollowUp)
             }
@@ -144,6 +148,8 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::ToughnessBroken { target } => {
                 let index = match target {
                     Target::SelfUnit => Some(actor),
+                    Target::OwnedMemosprite => self.owned_memosprite(actor),
+                    Target::MemospriteOwner => self.memosprite_owner(actor),
                     Target::ActionCaster => self.action_caster(),
                     Target::AbilityTarget => self.bound_target,
                     Target::ContextTarget => Some(
@@ -178,6 +184,8 @@ impl<F: DamageFormula> State<'_, F> {
                     let u = &self.units[i];
                     let selected = match target {
                         Target::SelfUnit => i == actor,
+                        Target::OwnedMemosprite => Some(i) == self.owned_memosprite(actor),
+                        Target::MemospriteOwner => Some(i) == self.memosprite_owner(actor),
                         Target::ActionCaster => Some(i) == self.action_caster(),
                         Target::EventSource => Some(i) == self.event.source.and_then(Source::unit),
                         Target::EventTarget => Some(i) == self.event.target,

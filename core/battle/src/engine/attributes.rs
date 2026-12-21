@@ -16,12 +16,22 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let id = self.units[self.roster_index(recipient)].spec.id;
         let unit = &mut self.units[recipient];
+        if unit.spec.stats.speed == 0. && self.input.mechanics.inactive_turns.contains(id) {
+            return Ok(());
+        }
         if uses_base {
-            unit.modifiers.base_speed = *self
-                .input
-                .mechanics
+            let mechanics = &self.input.mechanics;
+            unit.modifiers.base_speed = mechanics
                 .base_speed
                 .get(id)
+                .copied()
+                .or_else(|| {
+                    mechanics
+                        .memosprites
+                        .iter()
+                        .find(|sprite| sprite.unit.id == id)
+                        .map(|sprite| sprite.unit.stats.speed)
+                })
                 .ok_or_else(|| format!("missing base_speed for {:?}", unit.spec.id))?;
         }
         unit.modifiers.speed_dirty = true;
@@ -49,6 +59,10 @@ impl<F: DamageFormula> State<'_, F> {
             let Some(axis) = self.units[actor].axis else {
                 continue;
             };
+            if self.axes[axis].dormant && self.units[actor].spec.stats.speed == 0. {
+                self.units[actor].modifiers.speed_dirty = false;
+                continue;
+            }
             self.check_enemy_spawn_axis(actor, self.axes[axis].remaining, speed)?;
             if !speed.is_finite() || speed <= 0.0 || !(DISTANCE / speed).is_finite() {
                 return Err(format!(
@@ -57,7 +71,9 @@ impl<F: DamageFormula> State<'_, F> {
                 ));
             }
             self.axes[axis].speed = speed;
-            self.units[actor].modifiers.update_speed_steps(speed);
+            if self.units[actor].modifiers.update_speed_steps(speed) {
+                self.refresh_modified_hp(actor)?;
+            }
         }
         Ok(())
     }
@@ -144,6 +160,12 @@ impl<F: DamageFormula> State<'_, F> {
     fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
         match target {
             Target::SelfUnit => Ok(owner),
+            Target::OwnedMemosprite => self
+                .owned_memosprite(owner)
+                .ok_or_else(|| "missing living memosprite".into()),
+            Target::MemospriteOwner => self
+                .memosprite_owner(owner)
+                .ok_or_else(|| "missing living memosprite owner".into()),
             Target::EventSource => self
                 .event
                 .source
@@ -215,6 +237,12 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<f64, String> {
         let unit = &self.units[actor];
         let stats = unit.spec.stats;
+        if stat == Attribute::Speed
+            && stats.speed == 0.
+            && self.input.mechanics.inactive_turns.contains(unit.spec.id)
+        {
+            return Ok(0.);
+        }
         let base = match stat {
             Attribute::Speed => unit.unmodified_speed,
             Attribute::Attack => stats.attack,

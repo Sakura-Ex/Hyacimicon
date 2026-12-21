@@ -341,11 +341,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let at = self.field.ultimates.partition_point(|other| other < &ult);
             self.field.ultimates.insert(at, ult);
         }
-        unit.axis = Some(self.append_axis(Axis::new(
+        let mut axis = Axis::new(
             unit.spec.id,
             unit.spec.stats.speed,
             AxisKind::Normal(UnitId(index)),
-        )));
+        );
+        axis.dormant = unit.ally && self.input.mechanics.inactive_turns.contains(unit.spec.id);
+        unit.axis = Some(self.append_axis(axis));
         self.units.push(unit);
         index
     }

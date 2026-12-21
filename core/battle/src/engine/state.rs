@@ -626,6 +626,9 @@ impl<'a> Hook<'a> {
             expiry: end,
             ticks_modifiers: false,
         }; BattleEvent::COUNT];
+        if !mechanics.turn_ticks_on_action.is_empty() {
+            by_event[BattleEvent::ActionEnd as usize].ticks_modifiers = true;
+        }
         for (id, definition) in &mechanics.modifier_definitions {
             let Some(life) = &definition.lifetime else {
                 continue;
@@ -788,8 +791,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && (unit.ally || !self.enemy_timeline_suspension.active())
     }
 
+    /// 插入终结技也能触发这类请求，先执行再恢复原选招。
+    pub(super) fn uninterrupted_turn(&self) -> Option<usize> {
+        let ids = &self.input.mechanics.uninterruptible_extra_turns;
+        if ids.is_empty() {
+            return None;
+        }
+        self.pending.turns.iter().position(|p| {
+            p.kind == RequestKind::ExtraTurn
+                && ids.contains(self.units[p.actor].spec.id)
+                && (self.units[p.actor].ally || !self.enemy_timeline_suspension.active())
+        })
+    }
+
     /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
     fn ready_request(&self) -> Option<ReadyRequest> {
+        if let Some(i) = self.uninterrupted_turn() {
+            return Some(ReadyRequest::Turn(i));
+        }
         let turns = &self.pending.turns;
         let index = if self.enemy_timeline_suspension.active() {
             turns

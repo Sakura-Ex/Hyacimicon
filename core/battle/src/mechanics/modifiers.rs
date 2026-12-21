@@ -35,6 +35,12 @@ pub enum Property {
     SuperBreakBonus,
     /// 对入场生命上限的加算比例，负值表示降低。
     MaxHpRatio,
+    /// 持有者当前速度严格超过阈值时生效。
+    MaxHpRatioAboveSpeed {
+        threshold: u16,
+    },
+    /// 治疗生命值不超过上限一半的目标时，加入治疗加成。
+    HealingBonusBelowHalf,
     /// 生命上限的固定增减量。
     MaxHpFlat,
     /// 将己方阵容角色未转化的生命上限总和按比例加给持有者。
@@ -257,6 +263,7 @@ impl ModifierDefinition {
             matches!(
                 p.property,
                 Property::MaxHpRatio
+                    | Property::MaxHpRatioAboveSpeed { .. }
                     | Property::MaxHpFlat
                     | Property::TeamMaxHpConversion
                     | Property::RecoverableHpReduction
@@ -273,6 +280,7 @@ impl ModifierDefinition {
     pub(crate) fn tracks_speed(&self) -> bool {
         self.properties.iter().any(|p| {
             p.property.attribute() == Some(Attribute::Speed)
+                || matches!(p.property, Property::MaxHpRatioAboveSpeed { .. })
                 || matches!(
                     p.property,
                     Property::CurrencyWars(
@@ -385,6 +393,7 @@ pub(crate) struct ModifierBook<'a> {
     pub(crate) speed_dirty: bool,
     live_speed: bool,
     pub(crate) speed_steps: f64,
+    current_speed: f64,
     /// 只有专属增幅变化时才需要重新计算该角色的倍率。
     pub(crate) currency_wars_revision: u64,
 }
@@ -394,13 +403,24 @@ impl<'a> ModifierBook<'a> {
         self.speed_dirty || self.live_speed
     }
 
-    pub(crate) fn update_speed_steps(&mut self, speed: f64) {
+    /// 返回速度变化是否改变了生命上限加成。
+    pub(crate) fn update_speed_steps(&mut self, speed: f64) -> bool {
         self.speed_dirty = false;
         let steps = (speed / 10.0).floor();
         if self.speed_steps != steps {
             self.speed_steps = steps;
             self.currency_wars_revision += 1;
         }
+        let previous = std::mem::replace(&mut self.current_speed, speed);
+        previous != speed
+            && self.instances.iter().any(|m| {
+                m.values.iter().any(|&(property, _)| match property {
+                    Property::MaxHpRatioAboveSpeed { threshold } => {
+                        (previous > f64::from(threshold)) != (speed > f64::from(threshold))
+                    }
+                    _ => false,
+                })
+            })
     }
 
     pub(crate) fn touches(&self, stat: Attribute) -> bool {
@@ -709,7 +729,11 @@ impl<'a> ModifierBook<'a> {
             .iter()
             .flat_map(|m| {
                 m.values.iter().filter_map(move |(p, v)| {
-                    (*p == property).then_some(v * f64::from(m.state.stacks))
+                    let active = *p == property
+                        || matches!((property, *p),
+                            (Property::MaxHpRatio, Property::MaxHpRatioAboveSpeed { threshold })
+                                if self.current_speed > f64::from(threshold));
+                    active.then_some(v * f64::from(m.state.stacks))
                 })
             })
             .sum();

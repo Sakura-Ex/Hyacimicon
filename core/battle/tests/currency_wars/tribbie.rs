@@ -1,7 +1,7 @@
 //! 4.7 缇宝。固定生命、关闭暴击和幸运一击，以手算结果检查时序。
+use super::play;
 use crate::common::*;
 use battle_core::{
-    decision::DecisionPoint,
     elements::Element,
     engine::{simulate, BattleSession, BattleStep},
     model::*,
@@ -53,33 +53,6 @@ fn ult(rank: u8, n: usize) -> Scenario {
     b.initial_energy = Some(120.);
     b.eidolons = rank;
     scene(b, Front, n)
-}
-fn play(s: &Scenario, steps: &[(usize, ActionKind, Option<&str>)]) -> BattleResult {
-    let mut session = BattleSession::new(s, 42).unwrap();
-    let mut commands = steps.iter().peekable();
-    while let BattleStep::Decision(d) = session.advance().unwrap() {
-        let id = d.id;
-        if d.point == DecisionPoint::Insert
-            && !matches!(commands.peek(), Some((_, ActionKind::Ultimate, _)))
-        {
-            session.submit(id, None).unwrap();
-            continue;
-        }
-        let &(actor, kind, target) = commands.next().expect("missing decision");
-        let op = d
-            .legal
-            .iter()
-            .find(|o| o.actor == actor && s.allies[actor].actions[o.action].kind == kind)
-            .unwrap()
-            .clone();
-        if let Some(t) = target {
-            session.submit_targeted(id, op, t).unwrap();
-        } else {
-            session.submit(id, Some(op)).unwrap();
-        }
-    }
-    assert!(commands.next().is_none());
-    session.into_result().unwrap()
 }
 fn loss(r: &BattleResult, id: &str) -> f64 {
     100000. - state(r, id).hp
