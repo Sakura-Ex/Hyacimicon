@@ -17,6 +17,10 @@ fn ready_with_back(back: u32) -> MatchSession {
 }
 
 fn ready_with_roles(front: u32, back: u32) -> MatchSession {
+    build_session(front, back, true)
+}
+
+fn build_session(front: u32, back: u32, with_traits: bool) -> MatchSession {
     let mut roles = vec![100402, 151112, back, front];
     if front == 121302 {
         roles.push(141402);
@@ -39,7 +43,7 @@ fn ready_with_roles(front: u32, back: u32) -> MatchSession {
             .unwrap();
         catalog.set_innate_traits(catalog.character_id(5, 1 - four), [unique]);
     }
-    if front == 121402 {
+    if front == 121402 && with_traits {
         use run_core::TraitKind::{Faction, Style};
         let break_style = catalog.define_s2_trait(200502, Style, [3]).unwrap();
         catalog.define_trait(Style, [2]);
@@ -663,6 +667,42 @@ fn svarog_moves_from_each_new_node_to_every_other_node() {
         let progress = game.run().svarog_progress();
         assert_eq!((progress.entered_nodes, progress.pending), (nodes, pending));
     }
+}
+
+#[test]
+fn empty_run_traits_replace_stale_template_counts_before_xueyi_installation() {
+    let mut game = build_session(121402, 131402, false);
+    let start = game.start_battle(|| 42).unwrap();
+    assert!(game.battle_roster(start.id).unwrap().traits.is_empty());
+    let mut clean = scene();
+    let mut stale = clean.clone();
+    stale.mechanics.trait_status.push(LineupTrait {
+        id: Some(200502),
+        members: 1,
+        active_threshold: 0,
+    });
+    let mut failed = stale.clone();
+    let before = serde_json::to_value(&failed).unwrap();
+    assert!(
+        start
+            .install_lineup_with(&game, &mut failed, team(), |_, b| b.levels.basic = 0)
+            .is_err()
+    );
+    assert_eq!(serde_json::to_value(&failed).unwrap(), before);
+    for s in [&mut clean, &mut stale] {
+        start
+            .install_lineup_with(&game, s, team(), |_, _| {})
+            .unwrap();
+        assert!(s.mechanics.trait_status.is_empty());
+    }
+    assert_eq!(
+        serde_json::to_value(&clean).unwrap(),
+        serde_json::to_value(&stale).unwrap()
+    );
+    assert_eq!(
+        format!("{:?}", simulate(&clean, start.seed).unwrap()),
+        format!("{:?}", simulate(&stale, start.seed).unwrap())
+    );
 }
 
 #[test]

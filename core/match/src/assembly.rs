@@ -120,6 +120,8 @@ impl BattleStartExt for BattleStart {
         // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
         let mut prepared = scene.clone();
         self.apply_to(game, &mut prepared.mechanics, &fields)?;
+        // 战斗层在羁绊列表为空时沿用模板，运营空列表表示本次没有羁绊。
+        prepared.mechanics.trait_status.clear();
         prepared.install_lineup_with_equipment(&lineup, team, |battle, index, original| {
             for &item in &members[original].equipment {
                 equip(battle, index, item)?;
