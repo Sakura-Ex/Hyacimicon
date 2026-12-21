@@ -47,6 +47,13 @@ pub enum Expression {
         id: String,
         target: Target,
     },
+    /// 当前货币战争面板的幸运一击率，含状态加成。
+    LuckyHitRate,
+    /// 同阵营存活且有护盾的目标数，每个目标只计一次。
+    ShieldedAllyCount {
+        exclude_self: bool,
+        front_only: bool,
+    },
     /// 读取已绑定目标的当前韧性，ratio 为真时返回其占韧性上限的比例。
     TargetToughness {
         target: Target,
@@ -175,6 +182,11 @@ pub(crate) enum TargetValue<'a> {
     Health(Target, TargetHealthField),
     Energy(Target),
     MaxEnergy(Target),
+    LuckyHitRate,
+    ShieldedAllyCount {
+        exclude_self: bool,
+        front_only: bool,
+    },
     ModifierStacks(Target, &'a str),
     Toughness(Target, bool),
     Context(TargetContextField),
@@ -237,6 +249,14 @@ impl Expression {
             Self::TargetHealth { target, field } => {
                 target_value(TargetValue::Health(*target, *field))?
             }
+            Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
+            Self::ShieldedAllyCount {
+                exclude_self,
+                front_only,
+            } => target_value(TargetValue::ShieldedAllyCount {
+                exclude_self: *exclude_self,
+                front_only: *front_only,
+            })?,
             Self::TargetEnergy { target } => target_value(TargetValue::Energy(*target))?,
             Self::TargetMaxEnergy { target } => target_value(TargetValue::MaxEnergy(*target))?,
             Self::ModifierStacks { id, target } => {

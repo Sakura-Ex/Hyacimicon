@@ -1673,3 +1673,48 @@ fn huohuo_keeps_her_identity_and_changes_skills_on_reentry() {
     assert!(s.mechanics.automatic_allies.contains("right"));
     simulate(&s, retry.seed).unwrap();
 }
+
+#[test]
+fn aventurine_moves_to_back_with_automatic_shields_and_no_basic() {
+    let mut game = four_cost_session(130402, false);
+    for (slot, name) in [(0, "left"), (1, "right")] {
+        let ticket = if slot == 0 {
+            game.start_battle(|| 42).unwrap()
+        } else {
+            game.leave_battle().unwrap();
+            game.reposition(Field(0), Field(4)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        };
+        let mut s = scene();
+        ticket
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
+            .unwrap();
+        assert!(s.is_participant(slot));
+        assert_eq!(s.mechanics.automatic_allies.contains(name), slot == 1);
+        assert_eq!(
+            s.allies[slot]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Basic),
+            slot == 0
+        );
+        assert_eq!(s.mechanics.currency_wars[slot].front.base, 175.);
+        let mut stale = scene();
+        stale.mechanics.trait_status.push(LineupTrait {
+            id: Some(100902),
+            members: 6,
+            active_threshold: 6,
+        });
+        ticket
+            .install_lineup_with(&game, &mut stale, team(), |_, _| {})
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&s).unwrap(),
+            serde_json::to_value(&stale).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(simulate(&s, ticket.seed).unwrap()).unwrap(),
+            serde_json::to_value(simulate(&stale, ticket.seed).unwrap()).unwrap()
+        );
+    }
+}

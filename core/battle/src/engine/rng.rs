@@ -150,6 +150,43 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(Element::ALL[(uniform(&mut self.elements) * Element::ALL.len() as f64) as usize])
     }
 
+    /// 从效果随机流等概率取闭区间整数。拒绝不能平分的尾段，避免取模偏差。
+    pub(super) fn draw_effect_integer(
+        &mut self,
+        _actor: usize,
+        _action: &str,
+        min: u32,
+        max: u32,
+    ) -> Result<u32, String> {
+        if min > max {
+            return Err("random integer requires min <= max".into());
+        }
+        if min == max {
+            return Ok(min);
+        }
+        #[cfg(feature = "diagnostics")]
+        if let Some(recorded) = self.recorded_random.as_mut() {
+            let actor = recorded_unit_id(&self.units, _actor, "actor")?;
+            let result = recorded.take("random_integer", actor, _action, None)?;
+            let super::recorded_rng::RecordedResult::RandomInteger { value } = result else {
+                return Err("expected recorded random integer".into());
+            };
+            if !(min..=max).contains(&value) {
+                return Err(format!("recorded integer {value} outside {min}..={max}"));
+            }
+            return Ok(value);
+        }
+        let width = u64::from(max - min) + 1;
+        let domain = 1_u64 << 32;
+        let limit = domain - domain % width;
+        loop {
+            let value = u64::from(self.effect_chances.next_u32());
+            if value < limit {
+                return Ok(min + (value % width) as u32);
+            }
+        }
+    }
+
     /// 概率为零或一时保留随机流位置。
     pub(super) fn roll_effect(
         &mut self,

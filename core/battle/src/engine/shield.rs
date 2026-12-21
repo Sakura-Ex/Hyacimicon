@@ -13,11 +13,21 @@ pub(super) struct Layer {
 pub(super) struct ShieldBook {
     pub opening: f64,
     layers: Vec<Layer>,
+    // 冷却独立于盾层存续，破盾后重新授盾不重置。
+    control_cooldowns: Vec<(usize, u32, u16)>,
 }
 
 impl ShieldBook {
     pub fn total(&self) -> f64 {
         self.layers.iter().fold(self.opening, |n, s| n + s.amount)
+    }
+
+    pub(super) fn keyed_layers(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        self.layers.iter().filter_map(|s| Some((s.source?, s.key?)))
+    }
+
+    pub(super) fn has(&self, source: usize, key: u32) -> bool {
+        self.keyed_layers().any(|pair| pair == (source, key))
     }
 
     fn grant(&mut self, mut layer: Layer, cap: f64, mode: ShieldMode) -> Result<f64, String> {
@@ -90,6 +100,10 @@ impl ShieldBook {
     }
 
     fn tick(&mut self) -> Vec<Layer> {
+        self.control_cooldowns.retain_mut(|(_, _, turns)| {
+            *turns -= 1;
+            *turns != 0
+        });
         let mut expired = vec![];
         self.layers.retain_mut(|s| {
             if s.turns == 0 {
@@ -106,6 +120,61 @@ impl ShieldBook {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    fn shield_bonuses(
+        &self,
+        recipient: usize,
+    ) -> impl Iterator<Item = (usize, u32, ShieldBonuses)> + '_ {
+        let rules = &self.input.mechanics.shield_bonuses;
+        self.units[recipient]
+            .shields
+            .keyed_layers()
+            .filter_map(move |(source, key)| {
+                let bonus = rules.get(self.units[source].spec.id)?.get(&key)?;
+                Some((source, key, *bonus))
+            })
+    }
+
+    pub(super) fn shield_attribute(&self, recipient: usize, stat: Attribute) -> f64 {
+        if !matches!(stat, Attribute::EffectRes | Attribute::CritDamage) {
+            return 0.;
+        }
+        self.shield_bonuses(recipient)
+            .map(|(_, _, bonus)| {
+                if stat == Attribute::EffectRes {
+                    bonus.effect_res
+                } else {
+                    bonus.crit_damage
+                }
+            })
+            .sum()
+    }
+
+    /// 仅在实际施加控制时消耗一次免疫，普通资格查询不消耗。
+    pub(super) fn block_status(&mut self, recipient: usize, kind: StatusKind) -> bool {
+        if self.status_immune(recipient, kind) {
+            return true;
+        }
+        if kind != StatusKind::Control {
+            return false;
+        }
+        let cooldowns = &self.units[recipient].shields.control_cooldowns;
+        let ready = self
+            .shield_bonuses(recipient)
+            .find(|&(source, key, bonus)| {
+                bonus.control_cooldown > 0
+                    && (!bonus.self_only_control || source == recipient)
+                    && !cooldowns.iter().any(|&(s, k, _)| (s, k) == (source, key))
+            });
+        let Some((source, key, bonus)) = ready else {
+            return false;
+        };
+        self.units[recipient]
+            .shields
+            .control_cooldowns
+            .push((source, key, bonus.control_cooldown));
+        true
+    }
+
     pub(super) fn shield_event(
         &mut self,
         event: BattleEvent,

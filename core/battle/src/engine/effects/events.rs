@@ -111,6 +111,24 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: usize,
         action: &str,
     ) -> Result<bool, String> {
+        // 先记录首次受击前的盾层，再执行本人受击响应和护卫。
+        if self
+            .attack
+            .segment_targets
+            .as_ref()
+            .is_some_and(|targets| !targets.iter().any(|&(i, _)| i == recipient))
+            && self
+                .attack
+                .owner
+                .is_some_and(|owner| self.units[owner].ally != self.units[recipient].ally)
+        {
+            self.attack.hit_shields.extend(
+                self.units[recipient]
+                    .shields
+                    .keyed_layers()
+                    .map(|(source, key)| (recipient, source, key)),
+            );
+        }
         let event = BattleEvent::BeforeBeingAttacked;
         if !self.by_event[event as usize].active(self.hooks.len()) {
             return Ok(true);

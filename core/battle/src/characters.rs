@@ -19,6 +19,9 @@ pub(crate) mod nihility {
     pub(crate) mod blade_sp;
     pub(crate) mod kafka;
 }
+pub(crate) mod preservation {
+    pub(crate) mod aventurine;
+}
 pub(crate) mod remembrance {
     pub(crate) mod aglaea;
     pub(crate) mod hyacine;

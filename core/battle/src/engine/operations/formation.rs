@@ -83,7 +83,10 @@ impl<F: DamageFormula> State<'_, F> {
             if q.side != TargetSide::Friendly
                 || matches!(
                     q.order,
-                    TargetOrder::Random | TargetOrder::HighestScore | TargetOrder::WeightedScore
+                    TargetOrder::Random
+                        | TargetOrder::HighestScore
+                        | TargetOrder::WeightedScore
+                        | TargetOrder::LowestShield
                 )
                 || !effects
                     .iter()
@@ -234,7 +237,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
             _ => self.field.side(ally),
         };
-        let targets = if q.order == O::HighestScore {
+        let targets = if matches!(q.order, O::HighestScore | O::LowestShield) {
             // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
             let all = TargetSelection {
                 count: None,
@@ -244,13 +247,20 @@ impl<F: DamageFormula> State<'_, F> {
             let mut pool = self.ordered_group(actor, all, indices, &frame)?;
             let ids = pool.as_mut_slice();
             let scores = &self.units[actor].dynamic_values;
-            let mut best = f64::NEG_INFINITY;
+            let mut best = (f64::NEG_INFINITY, f64::NEG_INFINITY);
             let mut tied = 0;
             for pos in 0..ids.len() {
                 let i = ids[pos];
-                let key = crate::model::target_score_key(self.units[i].spec.id);
-                let Some(&score) = scores.get(&key) else {
-                    continue;
+                let unit = &self.units[i];
+                let score = if q.order == O::LowestShield {
+                    let shield = unit.shields.total();
+                    (-shield, if shield == 0. { -unit.hp } else { 0. })
+                } else {
+                    let key = crate::model::target_score_key(unit.spec.id);
+                    let Some(&score) = scores.get(&key) else {
+                        continue;
+                    };
+                    (score, 0.)
                 };
                 if score > best {
                     best = score;
@@ -474,7 +484,7 @@ impl<F: DamageFormula> State<'_, F> {
             O::Fastest => -u
                 .axis
                 .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
-            O::Formation | O::Random | O::HighestScore | O::WeightedScore => 0.0,
+            O::Formation | O::Random | O::HighestScore | O::WeightedScore | O::LowestShield => 0.0,
         };
         let (row, slot) = match pos {
             P::Line { row, slot } => (u8::from(row == BattleRow::Back), slot),

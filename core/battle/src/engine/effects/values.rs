@@ -74,7 +74,7 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         actor: usize,
         target: &Target,
-        matches: impl Fn(&crate::modifiers::ModifierBook<'_>) -> bool,
+        matches: impl Fn(&state::CombatUnit<'_>) -> bool,
     ) -> Result<bool, String> {
         let context = if *target == Target::ContextTarget {
             Some(
@@ -100,7 +100,7 @@ impl<F: DamageFormula> State<'_, F> {
                 Target::AllEnemies => self.is_primary_enemy(actor, i),
                 _ => false,
             };
-            selected && u.alive() && matches(&u.modifiers)
+            selected && u.alive() && matches(u)
         }))
     }
 
@@ -146,8 +146,8 @@ impl<F: DamageFormula> State<'_, F> {
                 .target
                 .is_some_and(|i| self.is_participating_character(i)),
             Condition::HasDispellableDebuff { target } => {
-                self.any_status_target(actor, target, |book| {
-                    book.instances.iter().any(|m| {
+                self.any_status_target(actor, target, |unit| {
+                    unit.modifiers.instances.iter().any(|m| {
                         super::control::dispellable(
                             m,
                             StatusKind::Debuff,
@@ -232,13 +232,13 @@ impl<F: DamageFormula> State<'_, F> {
                     && unit.modifiers.instances.iter().any(|m| m.state.id == *id)
             }),
             Condition::HasModifier { id, target } => {
-                self.any_status_target(actor, target, |book| {
-                    book.instances.iter().any(|m| m.state.id == *id)
+                self.any_status_target(actor, target, |unit| {
+                    unit.modifiers.instances.iter().any(|m| m.state.id == *id)
                 })?
             }
             Condition::HasDot { element, target } => {
                 element.validate_dot()?;
-                self.any_status_target(actor, target, |book| book.has_dot(*element))?
+                self.any_status_target(actor, target, |unit| unit.modifiers.has_dot(*element))?
             }
             Condition::Compare {
                 left,
@@ -260,6 +260,16 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::ExtraSkill => self
                 .current_action
                 .is_some_and(|a| a.mode == CastMode::ExtraSkill),
+            Condition::HasShield { target, key } => {
+                self.any_status_target(actor, target, |unit| unit.shields.has(actor, *key))?
+            }
+            Condition::AttackedWithShield { key } => {
+                matches!(self.event.change, EventResult::Received(_, _))
+                    && self
+                        .event
+                        .target
+                        .is_some_and(|i| self.attack.hit_shields.contains(&(i, actor, *key)))
+            }
             Condition::ShieldKey { key } => {
                 matches!(self.event.change, EventResult::Shield {key: Some(k),..} if k==*key)
             }

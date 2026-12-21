@@ -43,6 +43,8 @@ pub struct CharacterRegistration {
     pub element: Element,
     /// 未指定场格或面板时使用的默认阵位。
     pub row: BattleRow,
+    /// 支持重复使用入战秘技的阵位，缺省时最多使用一次。
+    pub repeated_technique_row: Option<BattleRow>,
     pub(super) max_energy: f64,
     pub(super) initial_energy: f64,
     pub(super) install: Installer,
@@ -62,6 +64,7 @@ impl CharacterRegistration {
 const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
     id: 1513,
     base_id: 1513,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Elation),
     form: CharacterForm::Base,
     element: Element::Quantum,
@@ -73,6 +76,7 @@ const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
 const AHA: CharacterRegistration = CharacterRegistration {
     id: 1511,
     base_id: 1511,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Elation),
     form: CharacterForm::Base,
     element: Element::Quantum,
@@ -84,6 +88,7 @@ const AHA: CharacterRegistration = CharacterRegistration {
 const AGLAEA: CharacterRegistration = CharacterRegistration {
     id: 1402,
     base_id: 1402,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Remembrance),
     form: CharacterForm::Base,
     element: Element::Thunder,
@@ -96,6 +101,7 @@ const AGLAEA: CharacterRegistration = CharacterRegistration {
 const HYACINE: CharacterRegistration = CharacterRegistration {
     id: 1409,
     base_id: 1409,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Remembrance),
     form: CharacterForm::Base,
     element: Element::Wind,
@@ -110,6 +116,7 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
 const KAFKA: CharacterRegistration = CharacterRegistration {
     id: 1005,
     base_id: 1005,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Nihility),
     form: CharacterForm::Base,
     element: Element::Thunder,
@@ -122,6 +129,7 @@ const KAFKA: CharacterRegistration = CharacterRegistration {
 const CLARA: CharacterRegistration = CharacterRegistration {
     id: 1107,
     base_id: 1107,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
     form: CharacterForm::Base,
     element: Element::Physical,
@@ -136,6 +144,7 @@ const CLARA: CharacterRegistration = CharacterRegistration {
 const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
     id: 1213,
     base_id: 1213,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
     form: CharacterForm::Base,
     element: Element::Imaginary,
@@ -150,6 +159,7 @@ const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
 const XUEYI: CharacterRegistration = CharacterRegistration {
     id: 1214,
     base_id: 1214,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
     form: CharacterForm::Base,
     element: Element::Quantum,
@@ -164,6 +174,7 @@ const XUEYI: CharacterRegistration = CharacterRegistration {
 const HANYA: CharacterRegistration = CharacterRegistration {
     id: 1215,
     base_id: 1215,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Harmony),
     form: CharacterForm::Base,
     element: Element::Physical,
@@ -178,6 +189,7 @@ const HANYA: CharacterRegistration = CharacterRegistration {
 const TRIBBIE: CharacterRegistration = CharacterRegistration {
     id: 1403,
     base_id: 1403,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Harmony),
     form: CharacterForm::Base,
     element: Element::Quantum,
@@ -192,6 +204,7 @@ const TRIBBIE: CharacterRegistration = CharacterRegistration {
 const PHAINON: CharacterRegistration = CharacterRegistration {
     id: 1408,
     base_id: 1408,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
     form: CharacterForm::Base,
     element: Element::Physical,
@@ -203,9 +216,25 @@ const PHAINON: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const AVENTURINE: CharacterRegistration = CharacterRegistration {
+    id: 1304,
+    base_id: 1304,
+    repeated_technique_row: Some(BattleRow::Front),
+    path: Some(CharacterPath::Preservation),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 110.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::preservation::aventurine::install(scene, index, input)
+    },
+};
+
 const HUOHUO: CharacterRegistration = CharacterRegistration {
     id: 1217,
     base_id: 1217,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Abundance),
     form: CharacterForm::Base,
     element: Element::Wind,
@@ -220,6 +249,7 @@ const HUOHUO: CharacterRegistration = CharacterRegistration {
 const BLADE: CharacterRegistration = CharacterRegistration {
     id: 1205,
     base_id: 1205,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
     form: CharacterForm::Base,
     element: Element::Wind,
@@ -234,6 +264,7 @@ const BLADE: CharacterRegistration = CharacterRegistration {
 const BLADE_SP: CharacterRegistration = CharacterRegistration {
     id: 1507,
     base_id: 1507,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Nihility),
     form: CharacterForm::Base,
     element: Element::Fire,
@@ -246,6 +277,7 @@ const BLADE_SP: CharacterRegistration = CharacterRegistration {
 const SERVAL: CharacterRegistration = CharacterRegistration {
     id: 1103,
     base_id: 1103,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Erudition),
     form: CharacterForm::Base,
     element: Element::Thunder,
@@ -260,6 +292,7 @@ const SERVAL: CharacterRegistration = CharacterRegistration {
 const JADE: CharacterRegistration = CharacterRegistration {
     id: 1314,
     base_id: 1314,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Erudition),
     form: CharacterForm::Base,
     element: Element::Quantum,
@@ -274,6 +307,7 @@ const JADE: CharacterRegistration = CharacterRegistration {
 const ASHVEIL: CharacterRegistration = CharacterRegistration {
     id: 1504,
     base_id: 1504,
+    repeated_technique_row: None,
     path: Some(CharacterPath::Hunt),
     form: CharacterForm::Base,
     element: Element::Thunder,
@@ -286,6 +320,21 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
 };
 
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    AVENTURINE,
+    CharacterRegistration {
+        id: 130402,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 55.,
+        install: |scene, index, input, _, team| {
+            crate::currency_wars::characters::preservation::aventurine::install(
+                scene,
+                index,
+                input,
+                &team.input,
+            )
+        },
+        ..AVENTURINE
+    },
     HUOHUO,
     CharacterRegistration {
         id: 121702,
@@ -487,6 +536,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     CharacterRegistration {
         id: 604202,
         base_id: 6042,
+        repeated_technique_row: None,
         path: None,
         form: CharacterForm::Back,
         element: Element::Quantum,
@@ -500,6 +550,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     CharacterRegistration {
         id: 141402,
         base_id: 1414,
+        repeated_technique_row: None,
         path: Some(CharacterPath::Preservation),
         form: CharacterForm::Back,
         element: Element::Physical,

@@ -303,6 +303,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     | Effect::ResetHpLoss { .. }
                     | Effect::Speed { .. }
                     | Effect::SetDynamicValue { .. }
+                    | Effect::RandomInteger { .. }
                     | Effect::SetScopedDynamicValue { .. }
                     | Effect::WithDynamicScope { .. }
             )
@@ -588,6 +589,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,
             Effect::DismissMemosprite { ref id } => self.dismiss_memosprite(actor, id)?,
+            Effect::RandomInteger { ref key, min, max } => {
+                let value = f64::from(self.draw_effect_integer(actor, action, min, max)?);
+                self.set_dynamic_value(
+                    actor,
+                    action,
+                    key,
+                    &crate::expression::Expression::Constant { value },
+                    Target::SelfUnit,
+                )?;
+            }
+            Effect::DynamicChance {
+                ref probability,
+                ref effects,
+            } => {
+                let rate = self.evaluate(actor, probability)?.clamp(0., 1.);
+                if self.check_chance(actor, action, actor, Chance::Fixed(rate), false)? {
+                    self.apply_effects(actor, action, effects)?;
+                }
+            }
             Effect::Chance {
                 chance,
                 target,

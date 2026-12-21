@@ -80,6 +80,8 @@ pub(super) struct AttackFrame<'a> {
     pub(super) announced_targets: Vec<usize>,
     /// 有受击监听时按首次命中顺序累计各目标本组原伤害。
     pub(super) segment_targets: Option<Vec<(usize, f64)>>,
+    /// 本组首次受击前的（持盾者、施加者、盾编号），破盾不改写快照。
+    pub(super) hit_shields: Vec<(usize, usize, u32)>,
     /// 旧式手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
     pub(super) front_character_notified: bool,
     pub(super) insert_hit: bool,
@@ -118,6 +120,7 @@ impl AttackFrame<'_> {
         self.boundary = AttackBoundary::Action;
         self.targets.clear();
         self.announced_targets.clear();
+        self.hit_shields.clear();
         self.hit_modifiers.clear();
         self.prior_hit_modifiers.clear();
         if let Some(segment) = &mut self.segment_targets {

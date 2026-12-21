@@ -810,3 +810,37 @@ fn deterministic_branches_are_inferred_and_null_recordings_are_rejected() {
     )
     .is_err());
 }
+
+#[test]
+fn recorded_integers_respect_both_endpoints_and_reject_impossible_rolls() {
+    let s = input(vec![
+        Effect::RandomInteger {
+            key: "roll".into(),
+            min: 1,
+            max: 7,
+        },
+        Effect::SetDynamicValue {
+            key: "copy".into(),
+            value: Expression::Variable { key: "roll".into() },
+            target: Target::SelfUnit,
+        },
+    ]);
+    let script = |roll| {
+        normal_script(
+            None,
+            vec![draw(
+                Some(1),
+                "strike",
+                json!({"kind":"random_integer","value":roll}),
+            )],
+        )
+    };
+    for roll in [1, 7] {
+        let a = run(&s, script(roll), 1).unwrap();
+        let b = run(&s, script(roll), 123).unwrap();
+        assert_eq!(a["events"], b["events"]);
+    }
+    for roll in [0, 8] {
+        assert!(run(&s, script(roll), 42).unwrap_err().contains("outside"));
+    }
+}

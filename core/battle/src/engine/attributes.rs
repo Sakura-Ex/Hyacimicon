@@ -147,6 +147,32 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.units[owner].health),
             &|field| self.event.value(field, self.attack.snapshot.as_ref()),
             &|value| match value {
+                TargetValue::LuckyHitRate => {
+                    let panel = self
+                        .input
+                        .mechanics
+                        .currency_wars
+                        .get(self.roster_index(owner))
+                        .ok_or("lucky hit rate requires a currency wars panel")?;
+                    Ok(
+                        CurrencyWarsDamage::effective_panel(panel, &self.units[owner].modifiers)?
+                            .lucky_hit_rate,
+                    )
+                }
+                TargetValue::ShieldedAllyCount {
+                    exclude_self,
+                    front_only,
+                } => Ok(self
+                    .field
+                    .side(self.units[owner].ally)
+                    .iter()
+                    .filter(|&&i| {
+                        (!exclude_self || i != owner)
+                            && self.units[i].alive()
+                            && (!front_only || self.units[i].on_row(BattleRow::Front))
+                            && self.units[i].shields.total() > 0.
+                    })
+                    .count() as f64),
                 TargetValue::Variable(target, key, default) => {
                     let unit = &self.units[self.expression_target(owner, target)?];
                     Ok(unit.dynamic_values.get(key).copied().unwrap_or(default))
@@ -312,7 +338,8 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::IncomingHealingBonus => stats.incoming_healing_bonus,
             Attribute::ShieldBonus => stats.shield_bonus,
         };
-        let base = base + self.character_attribute(actor, stat);
+        let base =
+            base + self.character_attribute(actor, stat) + self.shield_attribute(actor, stat);
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
         if stat == Attribute::DamageReduction {
             let retained = unit.modifiers.damage_retention(value)?;

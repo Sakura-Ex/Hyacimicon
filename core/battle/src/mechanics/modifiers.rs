@@ -73,6 +73,8 @@ pub enum Property {
     },
     /// 对暴击伤害加成作加法贡献。
     CritDamage,
+    /// 暴击命中持有者时，与攻击者的暴击伤害加算。
+    CritDamageTaken,
     /// 追加攻击命中时额外计入暴击伤害。
     InsertCritDamage,
     /// 追加攻击命中时额外计入增伤。

@@ -71,7 +71,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<bool, String> {
         let immune = match summon {
             Some(_) => self.effect_modifiers(recipient, summon).immune(rule.kind),
-            None => self.status_immune(recipient, rule.kind),
+            None => self.block_status(recipient, rule.kind),
         };
         if immune {
             trace!(
@@ -239,7 +239,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         if let Some(rule) = self.input.mechanics.status_rules.get(id) {
-            if self.status_immune(to, rule.kind) {
+            if self.block_status(to, rule.kind) {
                 return Ok(());
             }
         }

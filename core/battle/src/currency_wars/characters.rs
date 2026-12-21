@@ -35,6 +35,7 @@ pub(crate) mod nihility {
 }
 pub(crate) mod pam;
 pub(crate) mod preservation {
+    pub(crate) mod aventurine;
     pub(crate) mod permansor_terrae;
 }
 pub(crate) mod remembrance {

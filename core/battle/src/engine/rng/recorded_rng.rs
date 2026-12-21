@@ -25,6 +25,9 @@ pub(in crate::engine) enum RecordedResult {
         target: String,
         critical: bool,
     },
+    RandomInteger {
+        value: u32,
+    },
     EffectChance {
         target: String,
         success: bool,
@@ -68,6 +71,7 @@ impl RecordedResult {
         match self {
             Self::DamageElement { .. } => "damage_element",
             Self::Critical { .. } => "critical",
+            Self::RandomInteger { .. } => "random_integer",
             Self::EffectChance { .. } => "effect_chance",
             Self::LuckyHit { .. } => "lucky_hit",
             Self::UniformEnemy { .. } => "uniform_enemy",
@@ -91,7 +95,9 @@ impl RecordedResult {
             | Self::HitRetarget { target }
             | Self::ReporterMark { target }
             | Self::ReporterDeathTarget { target } => Some(target),
-            Self::DamageElement { .. } | Self::EnemySpawnDelay { .. } => None,
+            Self::DamageElement { .. }
+            | Self::RandomInteger { .. }
+            | Self::EnemySpawnDelay { .. } => None,
         }
     }
 }

@@ -240,6 +240,13 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub opening_ally_shield_percent: Vec<u16>,
+    /// 按施加者 ID 与盾编号登记随盾生效的属性和控制抵抗。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub shield_bonuses:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<u32, ShieldBonuses>>,
     /// 新敌人初始行动距离的可选延迟比例，等概率抽取。空表沿用默认距离。
     #[cfg_attr(
         feature = "diagnostics",
@@ -707,6 +714,7 @@ impl Default for Mechanics {
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,
             opening_ally_shield_percent: Vec::new(),
+            shield_bonuses: Default::default(),
             enemy_spawn_delay_ratios: Vec::new(),
             memosprites: vec![],
             memosprite_status_links: vec![],

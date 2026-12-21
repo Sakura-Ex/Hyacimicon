@@ -25,6 +25,7 @@ fn can_extend_attack(effect: &Effect) -> bool {
             effect,
             Effect::AttackFinish
                 | Effect::Chance { .. }
+                | Effect::DynamicChance { .. }
                 | Effect::Limited { .. }
                 | Effect::WithDynamicScope { .. }
                 | Effect::WithAttackTypeAlias { .. }
@@ -345,6 +346,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             self.dispatch_front_attacks(actor, action, &segment)?;
             segment.clear();
+            self.attack.hit_shields.clear();
             self.attack.segment_targets = Some(segment);
         }
         Ok(())

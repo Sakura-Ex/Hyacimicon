@@ -64,6 +64,8 @@ pub struct CharacterBuild {
     pub levels: SkillLevels,
     pub traces: Traces,
     pub technique: bool,
+    /// 零沿用 technique，正数指定入战前使用秘技的次数。
+    pub technique_uses: u8,
     pub break_damage: Option<BreakDamage>,
     /// 优先于单位已有能量和玩法初始值，允许明确指定零。
     pub initial_energy: Option<f64>,
@@ -84,6 +86,7 @@ impl CharacterBuild {
                 .unwrap_or_default(),
             traces: Traces::default(),
             technique: false,
+            technique_uses: 0,
             break_damage: None,
             initial_energy: None,
         }
@@ -219,6 +222,14 @@ impl Scenario {
         mut equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
         self.require_unassembled()?;
+        // 让沿用布尔开关的角色也识别显式的一次秘技。常规组装直接借用输入。
+        let mut lineup = std::borrow::Cow::Borrowed(lineup);
+        if lineup.iter().any(|b| b.technique_uses > 0 && !b.technique) {
+            for b in lineup.to_mut() {
+                b.technique |= b.technique_uses > 0;
+            }
+        }
+        let lineup = lineup.as_ref();
         let mut slots = vec![None; self.allies.len()];
         let mut team = Team {
             input,
@@ -292,6 +303,15 @@ impl Scenario {
                 let row = m
                     .line_row(i)
                     .ok_or_else(|| format!("incompatible position for {:?}", build.owner))?;
+                if build.technique_uses > 1
+                    && character_registration(build.id).and_then(|reg| reg.repeated_technique_row)
+                        != Some(row)
+                {
+                    return Err(format!(
+                        "repeated technique unsupported for {:?}",
+                        build.owner
+                    ));
+                }
                 if row == BattleRow::Front && currency_wars_rules::requires_back_row(build.id) {
                     return Err(format!("back row required for {:?}", build.owner));
                 }

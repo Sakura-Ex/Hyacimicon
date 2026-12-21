@@ -67,6 +67,8 @@ pub enum TargetOrder {
     Formation,
     LowestHp,
     LowestHpRatio,
+    /// 优先选无盾且生命值最低者，否则选总护盾最低者。平局时随机取一人。
+    LowestShield,
     /// 按当前生命值的绝对点数从高到低排列。
     HighestHp,
     HighestMaxHp,
@@ -119,7 +121,7 @@ impl TargetSelection {
         if self.count == Some(0)
             || (matches!(
                 self.order,
-                TargetOrder::HighestScore | TargetOrder::WeightedScore
+                TargetOrder::HighestScore | TargetOrder::WeightedScore | TargetOrder::LowestShield
             ) && self.count != Some(1))
             || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
             || (friendly

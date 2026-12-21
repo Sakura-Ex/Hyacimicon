@@ -34,19 +34,18 @@ impl<'a> ActiveLink<'a> {
 
     fn transfer<F: DamageFormula>(self, state: &mut State<'a, F>, source: Option<usize>) -> bool {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
-        let (_, target) = self.endpoints();
+        let (from, target) = self.endpoints();
         let rule = state.input.mechanics.status_rules.get(&self.rule.modifier);
-        if rule.is_some_and(|rule| state.status_immune(target, rule.kind)) {
-            return false;
-        }
-        let (original, recipient) = self.books(&mut state.units);
         let mut changed = false;
-        for instance in &original.instances {
+        for i in 0..state.units[from].modifiers.instances.len() {
+            let instance = &state.units[from].modifiers.instances[i];
             if instance.link.is_none()
                 && instance.state.id == self.rule.modifier
                 && source.is_none_or(|index| instance.source_index == index)
+                && !rule.is_some_and(|rule| state.block_status(target, rule.kind))
             {
-                recipient.receive(self.rule, instance);
+                let (original, recipient) = self.books(&mut state.units);
+                recipient.receive(self.rule, &original.instances[i]);
                 changed = true;
             }
         }

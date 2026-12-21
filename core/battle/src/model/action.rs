@@ -1,6 +1,19 @@
 //! 动作、效果树与条件的输入定义。
 use super::*;
 
+/// 仅在对应盾层有效时提供。控制抵抗按持盾者的自然回合计时。
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct ShieldBonuses {
+    pub effect_res: f64,
+    pub crit_damage: f64,
+    /// 零表示该盾不提供控制免疫。
+    pub control_cooldown: u16,
+    /// 仅盾的施加者本人可消耗控制免疫。
+    pub self_only_control: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -205,6 +218,17 @@ pub enum Effect {
     /// 主人收回忆灵，或忆灵自行离场。
     DismissMemosprite {
         id: String,
+    },
+    /// 从闭区间等概率抽取一个整数，写入施放者的持久变量。
+    RandomInteger {
+        key: String,
+        min: u32,
+        max: u32,
+    },
+    /// 按施放者实时表达式进行一次固定概率判定，保留当前目标上下文。
+    DynamicChance {
+        probability: crate::expression::Expression,
+        effects: Vec<Effect>,
     },
     /// 对每个目标独立判定，成功时绑定 ContextTarget。
     Chance {
@@ -794,6 +818,15 @@ pub enum Condition {
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
     ElationPromoted,
     HasBanger,
+    /// 当前目标持有监听者施加的指定护盾。
+    HasShield {
+        target: Target,
+        key: u32,
+    },
+    /// UnitAttacked 对应的首次受击前仍有监听者施加的指定护盾。
+    AttackedWithShield {
+        key: u32,
+    },
     /// 当前护盾事件的来源内编号。
     ShieldKey {
         key: u32,

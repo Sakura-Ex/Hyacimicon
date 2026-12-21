@@ -382,7 +382,7 @@ impl<F: DamageFormula> State<'_, F> {
             toughness_broken: unit.toughness_broken,
             damage_reduction: 1.0 - retention,
             independent_multiplier: attacker.independent_multiplier,
-            crit_damage: attacker.crit_damage,
+            crit_damage: attacker.crit_damage + unit.modifiers.delta(Property::CritDamageTaken)?,
         };
         Ok((input, retention))
     }

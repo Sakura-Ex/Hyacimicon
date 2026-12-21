@@ -9,7 +9,7 @@
 3. 遇到无法正确表达的规则，先写一个能区分正确与错误结果的用例。已有功能缺少入口时补接口，缺少结算语义时再扩展引擎。回查此前受影响的角色，确认目标、时点和来源一致后再简化。
 4. 每完成一个角色，更新下表。按[规则验证](../../project/game-rules.md#规则验证)记录实现范围、回归结果、资料或实测依据和待核对项。已有“待实测”项也可凭充分的公开资料确认。
 
-每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015 的检查。020 交付时合并执行五人清理、十人校准与架构复查。
+每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020 的检查。025 交付时执行下一轮五人清理。
 
 ## 统一组装
 
@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 019。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪和希露瓦。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃和刃已有前后台两套行为。
+已盘点 001 至 020。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪和希露瓦。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃和砂金已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [019 藿藿](#019-藿藿)，下一位是 **020 砂金**，交付时同步清理、校准和复查架构。下表的未确认项保留到第一版验收。
+当前已推进到 [020 砂金](#020-砂金)，下一位是 **021 黄泉**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -67,6 +67,13 @@ scene.install_lineup(&builds, team)?;
 | 017 希露瓦 | 常规智识 1103、货币战争前台 110302，触电、天赋附伤、音阶弹射、电音摇滚、延期与引爆 | [战斗回归](../../../core/battle/tests/currency_wars/serval.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 音阶封顶、秘技入场天赋和替换战技的触电概率待实测 |
 | 018 刃 | 强化毁灭 1205、货币战争 120502 前后台，地狱变、累计失血、充能追击、低血回满和减伤转增伤 | [整队战斗](../../../core/battle/tests/currency_wars/blade_lineup.rs)、[双天赋样例](../../../core/battle/tests/currency_wars/blade.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 后台锁血记账与护盾吸收、前台两种追击的回能待实测 |
 | 019 藿藿 | 强化丰饶 1217、货币战争 121702，前台禳命、驱散与回能，后台灵灼、护灵符与群疗 | [专项回归](../../../core/battle/tests/currency_wars/huohuo.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 护灵符与二魂同时可用时的优先级、灵灼跨目标转移待实测 |
+| 020 砂金 | 存护 1304、S2 130402 前后台，坚垣筹码、盲注、惊惶、追加投注与胜者通杀 | [战斗专项及十人混编](../../../core/battle/tests/currency_wars/aventurine.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 秘技权重与保底、自动战技评分、免控时点、追加投注取整待校准 |
+
+### 020 砂金
+
+- [存护本体](../../../core/battle/src/characters/preservation/aventurine.rs)按 4.7 `TurnBasedGameData@dfdfe3337` 的 `AvatarSkillConfig` 130401 至 130404、130407、行迹 1304101 至 1304103、`AvatarRankConfig` 和 `Avatar_Aventurine_00_Ability` 实现。对照[砂金技能与星魂](https://wiki.biligame.com/sr/%E5%8D%A1%E5%8D%A1%E7%93%A6%E5%A4%8F)、[群攻受击计数分析](https://news.17173.com/content/04172024/141211458.shtml)及[追击说明](https://www.prydwen.gg/star-rail/characters/aventurine)。攻击前按施加者和盾编号记录资格，攻击收尾按存活受击者计数。四人全持盾时，一次敌方群攻给 5 点盲注，破盾和多段都不改变本次计数。满 7 点排队，执行时扣除，最多 10 点。四魂先按防御白值增防再打十段。终结技先挂惊惶，当前攻击的暴击就能受益。
+- [货币战争](../../../core/battle/src/currency_wars/characters/preservation/aventurine.rs)按 `GridFightRoleStar`、`GridFightFrontSkill`、`GridFightBackBESkillConfig`、`GridFightBackRoleRank` 及 S2 前后台 Ability 核对。[入画奇航专题](https://www.miyoushe.com/sr/wiki/content/8195/detail?bbs_presentation_style=no_header)可核对追加投注来源。前台按技能等级授盾，后台只护前台，开场两倍战技盾，前台每名持盾者受击加 2 点。两种形态叠盾上限均为战技盾的三倍。终结技和枪口以右分别投注，按实时幸运一击率抽取，未直接中奖时累计注金并排除上次普通点数。胜者通杀独立群攻，消耗十点或一次直接中奖，保留余数，胜者通杀本身不再投注。
+- `Mechanics.base_defense` 可传入防御白值，省略时沿用入场防御。`CharacterBuild.technique_uses` 为零时沿用 `technique`，正数表示入战前使用次数。砂金本体和前台多次使用取最高档。`LocalPlayer_Aventurine_00_Ability` 的三档权重和保底阈值来自动态参数，当前以 2∶3∶1 近似，保底未接通。自动战技按是否缺盾选择，尚缺战技点评分。其余疑点及本轮验证见[020 清理](cleanup.md#020-清理与架构复查)。
 
 ### 019 藿藿
 
