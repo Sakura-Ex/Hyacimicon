@@ -3,18 +3,7 @@ use crate::common::*;
 use battle_core::{engine::simulate, model::*};
 use BattleRow::{Back, Front};
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("c", id);
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels.basic = 6;
-    b.levels.skill = 10;
-    b.levels.talent = 10;
-    b.levels.ultimate = 10;
-    b
+    super::build_at("c", id, Some(0.))
 }
 fn scene(b: CharacterBuild, row: BattleRow) -> Scenario {
     configured(b, row, &[])

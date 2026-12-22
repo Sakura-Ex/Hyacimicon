@@ -1,4 +1,5 @@
 //! 018 刃。固定生命上限 1000，排除暴击、抗性、幸运一击，分别核对三种形态。
+use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
 use battle_core::{elements::Element, engine::simulate, model::*};
@@ -6,31 +7,14 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("blade", id);
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        ..Default::default()
-    };
-    b
+    super::build_at("blade", id, Some(0.))
 }
 fn draft(b: &CharacterBuild, row: BattleRow, n: usize) -> Scenario {
     let mut s = quantum_scene(
         vec![(unit("peer", 1.), Front), (unit("blade", 100.), row)],
         n,
     );
-    for p in s.mechanics.element_profiles.values_mut() {
-        p.damage_bonus.insert(Element::Wind, 0.);
-        p.resistance.insert(Element::Wind, 0.);
-    }
+    super::add_elements(&mut s, &[Element::Wind]);
     if b.id == 1205 {
         s.mechanics.currency_wars.clear();
     }
@@ -42,9 +26,6 @@ fn scene(b: CharacterBuild, row: BattleRow, n: usize) -> Scenario {
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
         .unwrap();
     s
-}
-fn loss(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
 }
 fn pay(ratio: f64) -> Effect {
     Effect::ConsumeHp {

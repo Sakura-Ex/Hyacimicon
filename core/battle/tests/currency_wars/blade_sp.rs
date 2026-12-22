@@ -1,5 +1,6 @@
 //! 千冶·刃。固定千点生命，无防御与抗性，显式指定行动数。
 use super::play;
+use super::target_loss as loss;
 use crate::common::*;
 use battle_core::{
     elements::Element,
@@ -13,18 +14,7 @@ const B: (usize, ActionKind, Option<&str>) = (0, ActionKind::Basic, Some("f0"));
 const S: (usize, ActionKind, Option<&str>) = (0, ActionKind::Skill, None);
 const A: (usize, ActionKind, Option<&str>) = (1, ActionKind::Basic, None);
 fn build(id: u32, energy: f64) -> CharacterBuild {
-    let mut b = CharacterBuild::new("m", id);
-    b.initial_energy = Some(energy);
-    b.levels.basic = 6;
-    b.levels.skill = 10;
-    b.levels.talent = 10;
-    b.levels.ultimate = 10;
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b
+    super::build_at("m", id, Some(energy))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut s = super::quantum_scene(
@@ -54,9 +44,6 @@ fn install(mut s: Scenario, b: CharacterBuild, actions: u32) -> Scenario {
 }
 fn base(actions: u32) -> Scenario {
     install(raw(Front, 1), build(1507, 160.), actions)
-}
-fn loss(r: &BattleResult, id: &str) -> f64 {
-    100000. - state(r, id).hp
 }
 #[test]
 fn basic_taunts_only_the_selected_target_and_restores_sp() {

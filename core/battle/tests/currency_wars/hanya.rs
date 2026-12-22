@@ -1,4 +1,5 @@
 //! 寒鸦 4.7。攻击10，关闭暴击和幸运一击，按实际施放次数核对承负。
+use super::target_loss as loss;
 use crate::common::*;
 use battle_core::{
     decision::DecisionPoint,
@@ -8,18 +9,7 @@ use battle_core::{
 };
 use BattleRow::{Back, Front};
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("h", id);
-    b.levels.basic = 6;
-    b.levels.skill = 10;
-    b.levels.ultimate = 10;
-    b.levels.talent = 10;
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b
+    super::build_at("h", id, Some(0.))
 }
 fn raw(war: bool, n: usize) -> Scenario {
     let row = if war { Back } else { Front };
@@ -86,9 +76,6 @@ fn manual(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
     }
     assert!(used);
     session.into_result().unwrap()
-}
-fn loss(r: &BattleResult, id: &str) -> f64 {
-    100000. - state(r, id).hp
 }
 #[test]
 fn basic_and_skill_hit_the_selected_target_and_pay_correct_resources() {

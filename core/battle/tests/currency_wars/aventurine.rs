@@ -1,25 +1,12 @@
 //! 020 砂金。防御 1000、无暴击无减免的普通形态用于手算，S2 独立检查站位。
+use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
 use battle_core::{elements::Element, engine::simulate, model::*};
 use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("av", id);
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        ..Default::default()
-    };
-    b
+    super::build_at("av", id, Some(0.))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut s = quantum_scene(
@@ -31,12 +18,7 @@ fn raw(row: BattleRow, n: usize) -> Scenario {
         ],
         n,
     );
-    for p in s.mechanics.element_profiles.values_mut() {
-        for e in [Element::Imaginary, Element::Wind] {
-            p.damage_bonus.insert(e, 0.);
-            p.resistance.insert(e, 0.);
-        }
-    }
+    super::add_elements(&mut s, &[Element::Imaginary, Element::Wind]);
     s.allies[3].stats.defense = 1000.;
     for u in &s.allies {
         s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
@@ -52,9 +34,6 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
         .unwrap();
     s
-}
-fn loss(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
 }
 fn blind(r: &BattleResult) -> f64 {
     state(r, "av")

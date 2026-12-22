@@ -1,4 +1,7 @@
 //! 022 昔涟。以固定生命、零抗性、已击破目标区分冰伤和真实伤害。
+use super::enemy_loss as lost;
+use super::next_decision as next;
+use super::observed;
 use super::{play, quantum_scene};
 use crate::common::*;
 use battle_core::{
@@ -11,21 +14,9 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::Front;
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("cy", id);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        memosprite_skill: 6,
-        memosprite_talent: 6,
-        ..Default::default()
-    };
+    let mut b = super::build_at("cy", id, None);
+    b.levels.memosprite_skill = 6;
+    b.levels.memosprite_talent = 6;
     b
 }
 fn raw(n: usize) -> Scenario {
@@ -34,17 +25,15 @@ fn raw(n: usize) -> Scenario {
         n,
     );
     s.ally_skill_points.initial = 3;
-    for p in s.mechanics.element_profiles.values_mut() {
-        for e in [
+    super::add_elements(
+        &mut s,
+        &[
             Element::Ice,
             Element::Physical,
             Element::Thunder,
             Element::Wind,
-        ] {
-            p.damage_bonus.insert(e, 0.);
-            p.resistance.insert(e, 0.);
-        }
-    }
+        ],
+    );
     s
 }
 fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
@@ -57,9 +46,6 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
 }
 fn charge(r: &BattleResult) -> f64 {
     state(r, "cy").ultimate_resource.unwrap()
-}
-fn lost(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
 }
 #[test]
 fn basic_scales_with_health_and_hits_only_the_selected_enemy() {
@@ -165,17 +151,6 @@ fn every_s2_star_uses_its_own_field_multiplier() {
     }
 }
 
-fn next(session: &mut BattleSession<'_>) -> Decision {
-    let BattleStep::Decision(d) = session.advance().unwrap() else {
-        panic!("expected decision")
-    };
-    let d = d.clone();
-    if d.point == DecisionPoint::Insert && d.legal.is_empty() {
-        session.submit(d.id, None).unwrap();
-        return next(session);
-    }
-    d
-}
 fn ready(mut s: Scenario, n: f64) -> Scenario {
     s.max_actions = 14;
     s.mechanics
@@ -196,9 +171,6 @@ fn start<'a>(s: &'a Scenario) -> BattleSession<'a> {
         .unwrap();
     session.submit(d.id, Some(op.clone())).unwrap();
     session
-}
-fn observed<'a>(d: &'a Decision, id: &str) -> &'a UnitResult {
-    d.observation.units.iter().find(|u| u.id == id).unwrap()
 }
 fn bless(session: &mut BattleSession<'_>, id: &str) -> Decision {
     let d = next(session);

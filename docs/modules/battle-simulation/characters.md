@@ -317,6 +317,12 @@ scene.install_lineup(&builds, team)?;
 
 ## 验证与基准
 
+[角色测试共用方法](../../../core/battle/tests/currency_wars.rs)负责养成、场景、操作和观测。新角色在自己的文件保留数值依据、触发条件、攻击顺序和断言。
+
+- 用 `build_at("owner", id, Some(0.))` 配置明确的零初始能量。传 `None` 沿用实际入口的默认值。额外能力默认关闭，技能等级按 6、10、10、10 设置，需要时单独覆盖。
+- 用 `quantum_scene` 建立固定站位和十万生命的靶子，`add_elements` 补充需要的元素。按编号用 `enemy_loss`、按实例名用 `target_loss` 查看靶子损血。改变初始生命的用例单独计算。
+- 用 `play` 传入每一步的施放者、技能类型和可选目标。需要控制诊断开关或种子时用 `play_steps`。逐段选人、取消、插入权限等用例通过 `next_decision` 和 `observed` 核对每次选择。需要检查空插入窗口时直接调用 `advance`。
+
 在仓库根目录运行以下命令。
 
 ```powershell

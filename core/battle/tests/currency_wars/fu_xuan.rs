@@ -6,21 +6,7 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("fx", id);
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        ..Default::default()
-    };
-    b
+    super::build_at("fx", id, Some(0.))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut team = vec![(unit("fx", 100.), row)];

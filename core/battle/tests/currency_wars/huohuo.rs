@@ -1,4 +1,5 @@
 //! 4.7 强化藿藿与 S2 后台。藿藿生命上限 1000，其他队员按用例调整。
+use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
 use battle_core::{elements::Element, engine::simulate, model::*};
@@ -6,21 +7,7 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("huo", id);
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        ..Default::default()
-    };
-    b
+    super::build_at("huo", id, Some(0.))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut s = quantum_scene(
@@ -32,10 +19,7 @@ fn raw(row: BattleRow, n: usize) -> Scenario {
         ],
         n,
     );
-    for p in s.mechanics.element_profiles.values_mut() {
-        p.damage_bonus.insert(Element::Wind, 0.);
-        p.resistance.insert(Element::Wind, 0.);
-    }
+    super::add_elements(&mut s, &[Element::Wind]);
     for u in &s.allies {
         s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
     }
@@ -52,9 +36,6 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
 }
 fn scene(b: CharacterBuild, row: BattleRow, n: usize) -> Scenario {
     install(raw(row, n), b)
-}
-fn loss(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
 }
 fn strike(s: &mut Scenario, speed: f64) {
     s.allies[0].stats.speed = speed;

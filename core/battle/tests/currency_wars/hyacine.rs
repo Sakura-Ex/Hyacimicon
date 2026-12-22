@@ -1,5 +1,6 @@
 //! 风堇 4.7。千点生命、技能满级、默认关闭行迹，按动作与受疗者核对。
 use super::play;
+use super::target_loss as loss;
 use crate::common::*;
 use battle_core::{elements::Element, engine::simulate, model::*};
 use BattleRow::{Back, Front};
@@ -8,19 +9,9 @@ const S: (usize, ActionKind, Option<&str>) = (0, ActionKind::Skill, None);
 const B: (usize, ActionKind, Option<&str>) = (0, ActionKind::Basic, Some("f0"));
 const A: (usize, ActionKind, Option<&str>) = (1, ActionKind::Basic, None);
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("h", id);
-    b.levels.basic = 6;
-    b.levels.skill = 10;
-    b.levels.ultimate = 10;
-    b.levels.talent = 10;
+    let mut b = super::build_at("h", id, Some(0.));
     b.levels.memosprite_skill = 6;
     b.levels.memosprite_talent = 6;
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
     b
 }
 fn raw(row: BattleRow) -> Scenario {
@@ -66,9 +57,6 @@ fn full(rank: u8) -> Scenario {
     b.initial_energy = Some(140.);
     b.eidolons = rank;
     install(raw(Front), b)
-}
-fn loss(r: &BattleResult, id: &str) -> f64 {
-    100000. - state(r, id).hp
 }
 
 #[test]

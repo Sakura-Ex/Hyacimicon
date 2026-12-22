@@ -1,4 +1,7 @@
 //! 024 镜流。强化本体与 S2 前后台分别组装，千点生命、零防零抗。
+use super::enemy_loss as lost;
+use super::next_decision as next;
+use super::observed as seen;
 use super::quantum_scene;
 use crate::common::*;
 use battle_core::{
@@ -11,36 +14,20 @@ use BattleRow::{Back, Front};
 const J: &str = "jl";
 const A: &str = "ally";
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new(J, id);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        ..Default::default()
-    };
-    b.initial_energy = Some(0.);
-    b
+    super::build_at(J, id, Some(0.))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut s = quantum_scene(vec![(unit(J, 100.), row), (unit(A, 1.), Front)], n);
     s.ally_skill_points.initial = 3;
-    for p in s.mechanics.element_profiles.values_mut() {
-        for e in [
+    super::add_elements(
+        &mut s,
+        &[
             Element::Ice,
             Element::Wind,
             Element::Physical,
             Element::Thunder,
-        ] {
-            p.damage_bonus.insert(e, 0.);
-            p.resistance.insert(e, 0.);
-        }
-    }
+        ],
+    );
     s
 }
 fn setup(mut s: Scenario, b: CharacterBuild) -> Scenario {
@@ -59,25 +46,6 @@ fn val(u: &UnitResult, k: &str) -> f64 {
 }
 fn active(u: &UnitResult) -> bool {
     u.modifiers.iter().any(|m| m.id == "jingliu.transmigration")
-}
-fn lost(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
-}
-fn seen<'a>(d: &'a Decision, id: &str) -> &'a UnitResult {
-    d.observation.units.iter().find(|u| u.id == id).unwrap()
-}
-fn next(session: &mut BattleSession<'_>) -> Decision {
-    loop {
-        let BattleStep::Decision(d) = session.advance().unwrap() else {
-            panic!("expected decision")
-        };
-        if d.point == DecisionPoint::Insert && d.legal.is_empty() {
-            let id = d.id;
-            session.submit(id, None).unwrap();
-            continue;
-        }
-        return d.clone();
-    }
 }
 fn choice(s: &Scenario, d: &Decision, name: &str) -> Operation {
     d.legal

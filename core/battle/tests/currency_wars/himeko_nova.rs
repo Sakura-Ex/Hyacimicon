@@ -1,4 +1,7 @@
 //! 023 姬子·启行。姬子攻击10，队友攻击97，单靶无防无抗无暴击。
+use super::enemy_loss as loss;
+use super::next_decision as next;
+use super::observed as seen;
 use super::quantum_scene;
 use crate::common::*;
 use battle_core::{
@@ -12,38 +15,22 @@ const H: &str = "nova";
 const A: &str = "friend";
 const PREFIX: &str = "himeko_departure.";
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new(H, id);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        ..Default::default()
-    };
-    b.initial_energy = Some(0.);
-    b
+    super::build_at(H, id, Some(0.))
 }
 fn raw(n: usize) -> Scenario {
     let mut ally = unit(A, 1.);
     ally.stats.attack = 97.;
     let mut s = quantum_scene(vec![(unit(H, 100.), Front), (ally, Front)], n);
     s.ally_skill_points.initial = 3;
-    for p in s.mechanics.element_profiles.values_mut() {
-        for e in [
+    super::add_elements(
+        &mut s,
+        &[
             Element::Fire,
             Element::Imaginary,
             Element::Physical,
             Element::Thunder,
-        ] {
-            p.damage_bonus.insert(e, 0.);
-            p.resistance.insert(e, 0.);
-        }
-    }
+        ],
+    );
     s
 }
 fn setup(mut s: Scenario, b: CharacterBuild) -> Scenario {
@@ -54,24 +41,8 @@ fn setup(mut s: Scenario, b: CharacterBuild) -> Scenario {
         .unwrap();
     s
 }
-fn loss(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
-}
 fn value(u: &UnitResult, key: &str) -> f64 {
     u.dynamic_values[&format!("{PREFIX}{key}")]
-}
-fn next(session: &mut BattleSession<'_>) -> Decision {
-    loop {
-        let BattleStep::Decision(d) = session.advance().unwrap() else {
-            panic!("expected decision")
-        };
-        if d.point == DecisionPoint::Insert && d.legal.is_empty() {
-            let id = d.id;
-            session.submit(id, None).unwrap();
-            continue;
-        }
-        return d.clone();
-    }
 }
 fn find(s: &Scenario, d: &Decision, name: &str) -> Option<Operation> {
     d.legal
@@ -93,9 +64,6 @@ fn run(s: &Scenario, moves: &[&str]) -> BattleResult {
         BattleStep::Finished(_)
     ));
     session.into_result().unwrap()
-}
-fn seen<'a>(d: &'a Decision, id: &str) -> &'a UnitResult {
-    d.observation.units.iter().find(|u| u.id == id).unwrap()
 }
 #[test]
 fn basic_hits_only_selected_enemy_and_refunds_one_point() {

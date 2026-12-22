@@ -1,4 +1,5 @@
 //! 4.7 砂金·戏浪。无防御量子靶，面板攻击 10，技能等级在星魂加级前指定。
+use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
 use battle_core::{engine::simulate, model::*};
@@ -6,22 +7,7 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("wave", id);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.initial_energy = Some(0.);
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        talent: 10,
-        ultimate: 10,
-        elation: 10,
-        ..Default::default()
-    };
-    b
+    super::elation_build("wave", id)
 }
 fn team(speed: f64) -> TeamBuild {
     TeamBuild {
@@ -42,9 +28,6 @@ fn solo(b: CharacterBuild, speed: f64) -> Scenario {
     }
     s.install_lineup(&[b], team(speed)).unwrap();
     s
-}
-fn loss(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
 }
 
 #[test]

@@ -1,4 +1,5 @@
 //! 4.7 希露瓦。攻击 10，无暴击、无抗性，单独检查直接伤害和持续伤害。
+use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
 use battle_core::{elements::Element, engine::simulate, model::*, modifiers::Property};
@@ -6,21 +7,7 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("srv", id);
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        talent: 10,
-        ultimate: 10,
-        ..Default::default()
-    };
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.initial_energy = Some(0.);
-    b
+    super::build_at("srv", id, Some(0.))
 }
 fn scene(b: CharacterBuild, n: usize) -> Scenario {
     let mut s = quantum_scene(
@@ -31,18 +18,10 @@ fn scene(b: CharacterBuild, n: usize) -> Scenario {
         s.mechanics.currency_wars.clear();
         s.ally_skill_points.initial = 1;
     }
-    for p in s.mechanics.element_profiles.values_mut() {
-        for e in [Element::Thunder, Element::Wind] {
-            p.damage_bonus.insert(e, 0.);
-            p.resistance.insert(e, 0.);
-        }
-    }
+    super::add_elements(&mut s, &[Element::Thunder, Element::Wind]);
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
         .unwrap();
     s
-}
-fn loss(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
 }
 fn opening(s: &mut Scenario, id: &str, property: Property, target: Target) {
     let e = timed_status(s, id, StatusKind::Buff, 3, &[property], None, target).unwrap();

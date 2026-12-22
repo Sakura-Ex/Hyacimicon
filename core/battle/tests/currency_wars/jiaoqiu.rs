@@ -5,21 +5,7 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("j", id);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.initial_energy = Some(0.);
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        talent: 10,
-        ultimate: 10,
-        ..Default::default()
-    };
-    b
+    super::build_at("j", id, Some(0.))
 }
 fn scene(b: CharacterBuild, n: usize) -> Scenario {
     let mut s = quantum_scene(vec![(unit("j", 100.), Front)], n);

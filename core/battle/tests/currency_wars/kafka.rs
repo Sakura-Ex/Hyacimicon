@@ -1,8 +1,7 @@
 //! 强化版卡芙卡和货币战争 S2 前台。固定攻击 10，关闭暴击与幸运一击。
 use crate::common::*;
 use battle_core::{
-    decision::DecisionPoint,
-    engine::{simulate, BattleSession, BattleStep},
+    engine::{simulate, BattleSession},
     model::*,
 };
 
@@ -38,30 +37,11 @@ fn scene(b: CharacterBuild, n: usize) -> Scenario {
 }
 
 fn cast(s: &Scenario, kind: ActionKind, primary: Option<&str>) -> BattleResult {
-    let mut session = BattleSession::new(s, 42).unwrap();
-    let mut used = false;
-    while let BattleStep::Decision(d) = session.advance().unwrap() {
-        let id = d.id;
-        let choice = d
-            .legal
-            .iter()
-            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == kind)
-            .cloned();
-        if let Some(op) = choice {
-            assert!(!used);
-            used = true;
-            if let Some(target) = primary {
-                session.submit_targeted(id, op, target).unwrap();
-            } else {
-                session.submit(id, Some(op)).unwrap();
-            }
-        } else {
-            assert_eq!(d.point, DecisionPoint::Insert);
-            session.submit(id, None).unwrap();
-        }
-    }
-    assert!(used);
-    session.into_result().unwrap()
+    super::play_steps(
+        s,
+        battle_core::engine::BattleSession::new(s, 42).unwrap(),
+        &[(0, kind, primary)],
+    )
 }
 
 fn ally_hit(s: &mut Scenario, speed: f64) {
@@ -290,10 +270,7 @@ fn opening(s: &mut Scenario, owner: &str, effect: Effect) {
 
 fn ally_dot(s: &mut Scenario) {
     use battle_core::{elements::Element, modifiers::Property};
-    for p in s.mechanics.element_profiles.values_mut() {
-        p.damage_bonus.insert(Element::Wind, 0.);
-        p.resistance.insert(Element::Wind, 0.);
-    }
+    super::add_elements(s, &[Element::Wind]);
     s.allies[1].stats.attack = 17.;
     let wind = timed_status(
         s,

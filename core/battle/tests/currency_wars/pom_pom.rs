@@ -1,4 +1,5 @@
 //! 4.7 S2 帕姆王。攻击 10，零防零抗，禁用暴击及幸运一击。
+use super::target_loss as lost;
 use crate::common::*;
 use battle_core::{
     elements::Element,
@@ -23,9 +24,6 @@ fn party(n: usize, stars: u8, energy: Option<f64>) -> Scenario {
     s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
         .unwrap();
     s
-}
-fn lost(r: &BattleResult, id: &str) -> f64 {
-    100000. - state(r, id).hp
 }
 fn record(r: &BattleResult) -> f64 {
     state(r, "king").dynamic_values["pam.record_damage"]

@@ -1,4 +1,5 @@
 //! 饮月。攻击力 10，远端靶区分扩散和全体攻击。
+use super::enemy_loss as loss;
 use crate::common::*;
 use battle_core::decision::{Decision, DecisionPoint, Operation};
 use battle_core::{
@@ -726,18 +727,7 @@ fn back_row_keeps_imbibitor_without_actions_or_skill_point_substitutes() {
 }
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("moon", id);
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels.basic = 6;
-    b.levels.skill = 10;
-    b.levels.talent = 10;
-    b.levels.ultimate = 10;
-    b
+    super::build_at("moon", id, Some(0.))
 }
 fn scene(b: CharacterBuild, sp: u8, team: TeamBuild) -> Scenario {
     let mut s = super::quantum_scene(
@@ -753,9 +743,6 @@ fn scene(b: CharacterBuild, sp: u8, team: TeamBuild) -> Scenario {
     s.ally_skill_points.initial = sp;
     s.install_lineup_with_fixed_allies(&[b], team).unwrap();
     s
-}
-fn loss(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
 }
 #[test]
 fn base_auto_uses_the_strongest_affordable_basic_and_caps_at_three() {

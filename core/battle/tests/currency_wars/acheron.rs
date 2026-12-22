@@ -1,4 +1,5 @@
 //! 021 黄泉。攻击 10，无防御、无暴击、无幸运一击，关闭未参与检验的行迹。
+use super::enemy_loss as loss;
 use super::{play, quantum_scene};
 use crate::common::*;
 use battle_core::{elements::Element, engine::simulate, model::*};
@@ -6,20 +7,7 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("ach", id);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        ..Default::default()
-    };
-    b
+    super::build_at("ach", id, None)
 }
 fn raw(n: usize) -> Scenario {
     let mut s = quantum_scene(
@@ -27,10 +15,7 @@ fn raw(n: usize) -> Scenario {
         n,
     );
     s.ally_skill_points.initial = 3;
-    for profile in s.mechanics.element_profiles.values_mut() {
-        profile.damage_bonus.insert(Element::Thunder, 0.);
-        profile.resistance.insert(Element::Thunder, 0.);
-    }
+    super::add_elements(&mut s, &[Element::Thunder]);
     s
 }
 fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
@@ -43,9 +28,6 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
 }
 fn dream(r: &BattleResult) -> f64 {
     state(r, "ach").ultimate_resource.unwrap()
-}
-fn loss(r: &BattleResult, i: usize) -> f64 {
-    100000. - state(r, &format!("f{i}")).hp
 }
 fn curse(s: &mut Scenario, name: &str, target: Target) -> Effect {
     timed_status(s, name, StatusKind::Debuff, 30, &[], None, target).unwrap()

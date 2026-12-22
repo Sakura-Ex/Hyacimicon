@@ -1,22 +1,9 @@
+use super::target_loss as lost;
 use crate::common::*;
-use battle_core::{
-    elements::Element,
-    engine::{simulate, BattleSession, BattleStep},
-    model::*,
-};
+use battle_core::{elements::Element, engine::simulate, model::*};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("x", id);
-    b.initial_energy = Some(0.);
-    b.levels.basic = 6;
-    b.levels.skill = 10;
-    b.levels.ultimate = 10;
-    b.levels.talent = 10;
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
+    let mut b = super::build_at("x", id, Some(0.));
     b.break_damage = Some(BreakDamage {
         level_multiplier: 100.,
         stance_unit: 10.,
@@ -49,31 +36,14 @@ fn scene(b: CharacterBuild, n: usize, weak: bool, team: TeamBuild) -> Scenario {
     s
 }
 fn cast(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
-    let mut session = BattleSession::new(s, 42).unwrap();
-    let mut used = false;
-    while let BattleStep::Decision(d) = session.advance().unwrap() {
-        let id = d.id;
-        let op = d
-            .legal
-            .iter()
-            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == kind)
-            .cloned();
-        if let Some(op) = op {
-            assert!(!used);
-            used = true;
-            session.submit_targeted(id, op, target).unwrap();
-        } else {
-            session.submit(id, None).unwrap();
-        }
-    }
-    assert!(used);
-    session.into_result().unwrap()
+    super::play_steps(
+        s,
+        battle_core::engine::BattleSession::new(s, 42).unwrap(),
+        &[(0, kind, Some(target))],
+    )
 }
 fn karma(r: &BattleResult) -> f64 {
     state(r, "x").dynamic_values["xueyi.karma"]
-}
-fn lost(r: &BattleResult, id: &str) -> f64 {
-    100000. - state(r, id).hp
 }
 #[test]
 fn basic_and_blast_use_real_targets_sp_energy_and_actual_toughness() {

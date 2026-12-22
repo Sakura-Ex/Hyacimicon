@@ -42,6 +42,73 @@ mod tribbie;
 mod xueyi;
 mod yao_guang;
 
+use battle_core::{
+    decision::{Decision, DecisionPoint},
+    elements::Element,
+    engine::{BattleSession, BattleStep},
+    model::{BattleResult, CharacterBuild, Scenario, SkillLevels, Traces, UnitResult},
+};
+
+/// 固定普攻 6 级、战技/终结技/天赋 10 级，关闭三条额外能力。
+/// None 沿用场景或注册表的能量，Some(0.) 验证明确的零能量。
+fn build_at(owner: &str, id: u32, initial_energy: Option<f64>) -> CharacterBuild {
+    let mut b = CharacterBuild::new(owner, id);
+    b.initial_energy = initial_energy;
+    b.traces = Traces {
+        b1: false,
+        b2: false,
+        b3: false,
+    };
+    b.levels = SkillLevels {
+        basic: 6,
+        skill: 10,
+        ultimate: 10,
+        talent: 10,
+        ..Default::default()
+    };
+    b
+}
+
+fn add_elements(s: &mut Scenario, elements: &[Element]) {
+    for profile in s.mechanics.element_profiles.values_mut() {
+        for &element in elements {
+            profile.damage_bonus.insert(element, 0.);
+            profile.resistance.insert(element, 0.);
+        }
+    }
+}
+
+const TARGET_HP: f64 = 100_000.;
+fn target_loss(r: &BattleResult, id: &str) -> f64 {
+    TARGET_HP - crate::common::state(r, id).hp
+}
+
+fn enemy_loss(r: &BattleResult, i: usize) -> f64 {
+    target_loss(r, &format!("f{i}"))
+}
+
+/// 跳过没有合法操作的插入窗口。需要主动放弃的窗口交给用例决定。
+fn next_decision(session: &mut BattleSession<'_>) -> Decision {
+    loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("expected decision")
+        };
+        if d.point != DecisionPoint::Insert || !d.legal.is_empty() {
+            return d.clone();
+        }
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    }
+}
+
+fn observed<'a>(d: &'a Decision, id: &str) -> &'a UnitResult {
+    d.observation
+        .units
+        .iter()
+        .find(|u| u.id == id)
+        .unwrap_or_else(|| panic!("missing {id} at {:?}", d.point))
+}
+
 /// 一组便于手算的量子伤害靶。取消随机幸运一击，保留引擎真实的行动和伤害结算。
 fn quantum_scene(
     party: Vec<(battle_core::model::Unit, battle_core::model::BattleRow)>,
@@ -56,7 +123,7 @@ fn quantum_scene(
     let foes = (0..enemies)
         .map(|i| {
             let mut foe = unit(&format!("f{i}"), 1.);
-            foe.stats.max_hp = 100_000.;
+            foe.stats.max_hp = TARGET_HP;
             foe.initial_hp = foe.stats.max_hp;
             foe
         })
@@ -86,15 +153,19 @@ fn play(
     s: &battle_core::model::Scenario,
     steps: &[(usize, battle_core::model::ActionKind, Option<&str>)],
 ) -> battle_core::model::BattleResult {
-    use battle_core::{
-        decision::DecisionPoint,
-        engine::{BattleSession, BattleStep},
-        model::ActionKind,
-    };
     #[cfg(feature = "diagnostics")]
-    let mut session = BattleSession::with_trace(s, 42, true).unwrap();
+    let session = BattleSession::with_trace(s, 42, true).unwrap();
     #[cfg(not(feature = "diagnostics"))]
-    let mut session = BattleSession::new(s, 42).unwrap();
+    let session = BattleSession::new(s, 42).unwrap();
+    play_steps(s, session, steps)
+}
+
+fn play_steps(
+    s: &Scenario,
+    mut session: BattleSession<'_>,
+    steps: &[(usize, battle_core::model::ActionKind, Option<&str>)],
+) -> BattleResult {
+    use battle_core::model::ActionKind;
     let mut commands = steps.iter().peekable();
     while let BattleStep::Decision(d) = session.advance().unwrap() {
         let id = d.id;
@@ -117,7 +188,7 @@ fn play(
             .legal
             .iter()
             .find(|o| o.actor == actor && s.allies[actor].actions[o.action].kind == kind)
-            .unwrap()
+            .unwrap_or_else(|| panic!("missing {actor} {kind:?} at {:?}: {:?}", d.point, d.legal))
             .clone();
         if let Some(t) = target {
             session.submit_targeted(id, op, t).unwrap();
@@ -134,7 +205,6 @@ fn elation_scene(
     foes: usize,
     base: bool,
 ) -> battle_core::model::Scenario {
-    use battle_core::elements::Element;
     let mut s = quantum_scene(party, foes);
     if base {
         s.mechanics.currency_wars.clear();
@@ -144,12 +214,7 @@ fn elation_scene(
         s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
         s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
     }
-    for profile in s.mechanics.element_profiles.values_mut() {
-        for element in [Element::Imaginary, Element::Physical] {
-            profile.damage_bonus.insert(element, 0.);
-            profile.resistance.insert(element, 0.);
-        }
-    }
+    add_elements(&mut s, &[Element::Imaginary, Element::Physical]);
     s
 }
 fn elation_team(speed: f64) -> battle_core::model::TeamBuild {
@@ -164,21 +229,7 @@ fn elation_team(speed: f64) -> battle_core::model::TeamBuild {
     }
 }
 fn elation_build(owner: &str, id: u32) -> battle_core::model::CharacterBuild {
-    use battle_core::model::*;
-    let mut b = CharacterBuild::new(owner, id);
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        elation: 10,
-        ..Default::default()
-    };
+    let mut b = build_at(owner, id, Some(0.));
+    b.levels.elation = 10;
     b
 }

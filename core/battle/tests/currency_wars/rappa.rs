@@ -1,8 +1,9 @@
 //! 026 乱破。固定削韧、击破倍率与合法选敌。
+use super::next_decision as next;
 use super::{play, quantum_scene};
 use crate::common::*;
 use battle_core::{
-    decision::{Decision, DecisionPoint},
+    decision::DecisionPoint,
     elements::Element,
     engine::{simulate, BattleSession, BattleStep},
     model::*,
@@ -11,20 +12,7 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("r", id);
-    b.initial_energy = Some(0.);
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b.levels = SkillLevels {
-        basic: 6,
-        skill: 10,
-        ultimate: 10,
-        talent: 10,
-        ..Default::default()
-    };
+    let mut b = super::build_at("r", id, Some(0.));
     b.break_damage = Some(BreakDamage {
         level_multiplier: 100.,
         stance_unit: 10.,
@@ -34,10 +22,7 @@ fn build(id: u32) -> CharacterBuild {
 }
 fn raw(row: BattleRow, n: usize, weak: bool) -> Scenario {
     let mut s = quantum_scene(vec![(unit("r", 100.), row), (unit("a", 1.), Front)], n);
-    for p in s.mechanics.element_profiles.values_mut() {
-        p.damage_bonus.insert(Element::Imaginary, 0.);
-        p.resistance.insert(Element::Imaginary, 0.);
-    }
+    super::add_elements(&mut s, &[Element::Imaginary]);
     for foe in &mut s.waves[0] {
         foe.stats.toughness_broken = false;
         s.mechanics.toughness.insert(foe.id.clone(), 500.);
@@ -67,19 +52,6 @@ fn setup(mut s: Scenario, b: CharacterBuild) -> Scenario {
 }
 fn value(r: &BattleResult, key: &str) -> f64 {
     state(r, "r").dynamic_values[key]
-}
-fn next(session: &mut BattleSession<'_>) -> Decision {
-    loop {
-        let BattleStep::Decision(d) = session.advance().unwrap() else {
-            panic!("missing decision")
-        };
-        if d.point == DecisionPoint::Insert && d.legal.is_empty() {
-            let id = d.id;
-            session.submit(id, None).unwrap();
-            continue;
-        }
-        return d.clone();
-    }
 }
 #[test]
 fn basic_is_single_target_and_skill_is_aoe() {

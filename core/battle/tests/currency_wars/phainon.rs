@@ -8,17 +8,7 @@ use battle_core::{
 };
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("p", id);
-    b.levels.basic = 6;
-    b.levels.skill = 10;
-    b.levels.ultimate = 10;
-    b.levels.talent = 10;
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b
+    super::build_at("p", id, None)
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut s = super::quantum_scene(

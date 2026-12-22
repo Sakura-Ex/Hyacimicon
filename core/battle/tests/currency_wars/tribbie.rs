@@ -1,5 +1,6 @@
 //! 4.7 缇宝。固定生命、关闭暴击和幸运一击，以手算结果检查时序。
 use super::play;
+use super::target_loss as loss;
 use crate::common::*;
 use battle_core::{
     elements::Element,
@@ -9,18 +10,7 @@ use battle_core::{
 use BattleRow::{Back, Front};
 
 fn build(id: u32) -> CharacterBuild {
-    let mut b = CharacterBuild::new("t", id);
-    b.initial_energy = Some(0.);
-    b.levels.basic = 6;
-    b.levels.skill = 10;
-    b.levels.talent = 10;
-    b.levels.ultimate = 10;
-    b.traces = Traces {
-        b1: false,
-        b2: false,
-        b3: false,
-    };
-    b
+    super::build_at("t", id, Some(0.))
 }
 fn raw(row: BattleRow, n: usize) -> Scenario {
     let mut s = super::quantum_scene(
@@ -54,9 +44,6 @@ fn ult(rank: u8, n: usize) -> Scenario {
     b.initial_energy = Some(120.);
     b.eidolons = rank;
     scene(b, Front, n)
-}
-fn loss(r: &BattleResult, id: &str) -> f64 {
-    100000. - state(r, id).hp
 }
 const U: (usize, ActionKind, Option<&str>) = (0, ActionKind::Ultimate, None);
 const A: (usize, ActionKind, Option<&str>) = (1, ActionKind::Basic, None);
