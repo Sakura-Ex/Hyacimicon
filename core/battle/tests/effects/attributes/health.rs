@@ -125,35 +125,46 @@ fn stacked_limits_refresh_on_removal_and_expiry_without_fabricating_loss() {
     close(b.accumulated_hp_loss, 170.0);
 }
 
+fn capped_health() -> Scenario {
+    let mut s = setup();
+    s.allies[0].initial_hp = 1000.0;
+    let wound = apply(&mut s, "wound", Property::MaxHpRatio, num(-0.6));
+    let cap = apply(&mut s, "cap", Property::RecoverableHpReduction, num(0.3));
+    s.allies[0].actions = vec![action(
+        "change",
+        vec![wound, cap, pay(0.1), fill(), pay(1.0)],
+    )];
+    s
+}
+
 #[test]
-fn recovery_and_revival_respect_cap_while_costs_use_maximum() {
-    for revive in [true, false] {
-        let mut s = setup();
-        s.allies[0].initial_hp = 1000.0;
-        let wound = apply(&mut s, "wound", Property::MaxHpRatio, num(-0.6));
-        let cap = apply(&mut s, "cap", Property::RecoverableHpReduction, num(0.3));
-        s.allies[0].actions = vec![action(
-            "change",
-            vec![wound, cap, pay(0.1), fill(), pay(1.0)],
-        )];
-        if revive {
-            s.allies[0].revival = Some(Revival {
-                charges: 1,
-                hp_fraction: 1.0,
-                av_penalty: 0.0,
-            });
-        } else {
-            s.add_blade_front_talents("hero", 1).unwrap();
-            // 转化队员跳过中途治疗，改用直接恢复验证阈值。
-            s.allies[0].actions[0].effects.remove(3);
-        }
-        let r = simulate(&s, 42).unwrap();
-        let b = state(&r, "hero");
-        close(b.max_hp, 400.0);
-        close(b.recoverable_hp_cap, 100.0);
-        close(b.hp, 100.0);
-        close(b.accumulated_hp_loss, if revive { 140.0 } else { 100.0 });
-    }
+fn revival_respects_cap_while_costs_use_maximum() {
+    let mut s = capped_health();
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.0,
+        av_penalty: 0.0,
+    });
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "hero");
+    close(b.max_hp, 400.0);
+    close(b.recoverable_hp_cap, 100.0);
+    close(b.hp, 100.0);
+    close(b.accumulated_hp_loss, 140.);
+}
+
+#[test]
+fn blade_recovery_respects_cap_while_costs_use_maximum() {
+    let mut s = capped_health();
+    s.add_blade_front_talents("hero", 1).unwrap();
+    // 转化队员跳过中途治疗，改用直接恢复验证阈值。
+    s.allies[0].actions[0].effects.remove(3);
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "hero");
+    close(b.max_hp, 400.0);
+    close(b.recoverable_hp_cap, 100.0);
+    close(b.hp, 100.0);
+    close(b.accumulated_hp_loss, 100.);
 }
 
 #[test]
