@@ -80,7 +80,8 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 分享给持有者时也只转化一次，沿当前属性路径检查循环。
+    /// 每次读取持有者当前的修饰器。刷新沿用同一份规则，移除后立即停止加成和分享。
+    /// 来源面板包含常驻和结界增量，分享给本人时也只转化一次。
     fn field_attribute(
         &self,
         actor: usize,
@@ -95,19 +96,21 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(0.);
         };
         for &(owner, field, share, rules) in entries {
-            if !self.units[owner].alive() {
+            let source = &self.units[owner];
+            if !source.alive() || !source.modifiers.contains(field) {
                 continue;
             }
-            let active = self.units[owner].modifiers.contains(field);
             let bonus = |i| {
-                rules.bonus(
-                    stat,
-                    self.performer_panel(i, owner, active),
-                    &self.performer_values(owner),
-                )
+                rules.map_or(0., |rule| {
+                    rule.bonus(
+                        stat,
+                        self.performer_panel(i, owner),
+                        &self.performer_values(owner),
+                    )
+                })
             };
             let mut value = bonus(actor);
-            if active && share != 0. {
+            if share != 0. {
                 let source = self.character_attribute(owner, stat)
                     + self.shield_attribute(owner, stat)
                     + bonus(owner);

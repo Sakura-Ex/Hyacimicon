@@ -51,14 +51,6 @@ pub(super) fn arm_firewall() -> Effect {
     set(ARMED, n(1.))
 }
 impl SilverWolf999 {
-    pub(crate) fn allows(id: &str, remaining: Option<f64>) -> bool {
-        match id {
-            ULT | SKILL | BASIC => !Self::transformed(remaining),
-            ENHANCED_BASIC => Self::transformed(remaining),
-            _ => true,
-        }
-    }
-
     pub(crate) fn score_rewards(&self) -> bool {
         self.rank >= 2
     }
@@ -108,14 +100,6 @@ impl SilverWolf999 {
     pub(crate) fn enhancement(self, score: f64) -> f64 {
         (score / 60.).floor().min(self.max_tier) * 0.15
     }
-    pub(crate) fn vulnerability(self, transformed: bool) -> f64 {
-        self.vulnerable
-            + if transformed && self.rank >= 1 {
-                0.2
-            } else {
-                0.
-            }
-    }
     pub(crate) fn on_punchlines(self, amount: f64, score: impl FnOnce() -> f64) -> Option<f64> {
         (amount > 0.).then(|| score() + amount)
     }
@@ -137,76 +121,6 @@ impl SilverWolf999 {
         } else {
             None
         }
-    }
-    pub(crate) fn transformed(remaining: Option<f64>) -> bool {
-        remaining.is_some_and(|n| n > 0.)
-    }
-    pub(crate) fn immune(kind: StatusKind, transformed: impl FnOnce() -> bool) -> bool {
-        kind == StatusKind::Control && transformed()
-    }
-    pub(crate) fn on_score(remaining: Option<f64>, old: f64, new: f64) -> Vec<Effect> {
-        if !Self::transformed(remaining) {
-            return vec![];
-        }
-        ((old / 120.).floor() as u32..(new / 120.).floor() as u32)
-            .flat_map(|_| extra())
-            .collect()
-    }
-    pub(super) fn enter(self) -> Vec<Effect> {
-        let mut effects = vec![set(REMAIN, n(3.)), reset()];
-        if self.score_rewards() {
-            for threshold in [120., 240., 360.] {
-                effects.push(at_least(SCORE, threshold, extra()));
-            }
-        }
-        if self.b3 {
-            effects.push(gain(20.));
-        }
-        effects.push(Effect::Advance {
-            fraction: 1.,
-            target: Target::SelfUnit,
-        });
-        effects
-    }
-    pub(crate) fn finish_basic(self, extra: bool) -> Vec<Effect> {
-        if self.war && extra {
-            return vec![];
-        }
-        vec![
-            add(REMAIN, -1.),
-            Effect::Conditional {
-                condition: Condition::Compare {
-                    left: var(REMAIN),
-                    comparison: Comparison::LessEqual,
-                    right: n(0.),
-                },
-                then_effects: vec![scale(SCORE, if self.rank >= 1 { 0.2 } else { 0. })],
-                else_effects: vec![],
-            },
-        ]
-    }
-    pub(crate) fn on_sp(self, sp: u8, own: bool, transformed: bool) -> Vec<Effect> {
-        if own || !transformed || sp == 0 {
-            return vec![];
-        }
-        vec![Effect::Conditional {
-            condition: Condition::HasBanger,
-            then_effects: vec![Effect::Repeat {
-                count: n(f64::from(sp)),
-                effects: vec![Effect::DynamicChance {
-                    probability: var(CHANCE),
-                    effects: vec![
-                        scale(CHANCE, 0.2),
-                        Effect::Request {
-                            kind: RequestKind::FollowUp,
-                            action: Some(BOX.into()),
-                            target: Target::SelfUnit,
-                        },
-                    ],
-                }],
-            }],
-            else_effects: vec![],
-        }]
     }
     pub(crate) fn box_kind(self, roll: f64, technique: bool, sp: f64, score: f64) -> u8 {
         if technique {
@@ -245,5 +159,76 @@ impl SilverWolf999 {
             3 => vec![Effect::GainPunchlines { amount: 3. }],
             _ => vec![],
         }
+    }
+}
+
+/// 变身的行为定义。剩余回合始终由持有者的 `REMAIN` 保存，场景初值和战斗写入共用该值。
+pub(super) struct Transformation;
+
+impl Transformation {
+    /// 每跨过一档隐藏分就延长一回合，并按原顺序请求额外回合。
+    pub(super) fn on_score(old: f64, new: f64) -> Vec<Effect> {
+        ((old / 120.).floor() as u32..(new / 120.).floor() as u32)
+            .flat_map(|_| extra())
+            .collect()
+    }
+    /// 先写入三回合，再结算已有隐藏分和行迹奖励。追加回合沿用同一个剩余回合变量。
+    pub(super) fn enter(kit: SilverWolf999) -> Vec<Effect> {
+        let mut effects = vec![set(REMAIN, n(3.)), reset()];
+        if kit.score_rewards() {
+            for threshold in [120., 240., 360.] {
+                effects.push(at_least(SCORE, threshold, extra()));
+            }
+        }
+        if kit.b3 {
+            effects.push(gain(20.));
+        }
+        effects.push(Effect::Advance {
+            fraction: 1.,
+            target: Target::SelfUnit,
+        });
+        effects
+    }
+    /// 完整弹幕结束后扣次，最后一次按星魂保留隐藏分。玩法额外回合不扣次。
+    pub(super) fn finish_basic(kit: SilverWolf999, extra: bool) -> Vec<Effect> {
+        if kit.war && extra {
+            return vec![];
+        }
+        vec![
+            add(REMAIN, -1.),
+            Effect::Conditional {
+                condition: Condition::Compare {
+                    left: var(REMAIN),
+                    comparison: Comparison::LessEqual,
+                    right: n(0.),
+                },
+                then_effects: vec![scale(SCORE, if kit.rank >= 1 { 0.2 } else { 0. })],
+                else_effects: vec![],
+            },
+        ]
+    }
+    /// 变身期间按队友实际消耗的战技点逐次判定盲盒。
+    pub(super) fn on_sp(sp: u8, own: bool) -> Vec<Effect> {
+        if own || sp == 0 {
+            return vec![];
+        }
+        vec![Effect::Conditional {
+            condition: Condition::HasBanger,
+            then_effects: vec![Effect::Repeat {
+                count: n(f64::from(sp)),
+                effects: vec![Effect::DynamicChance {
+                    probability: var(CHANCE),
+                    effects: vec![
+                        scale(CHANCE, 0.2),
+                        Effect::Request {
+                            kind: RequestKind::FollowUp,
+                            action: Some(BOX.into()),
+                            target: Target::SelfUnit,
+                        },
+                    ],
+                }],
+            }],
+            else_effects: vec![],
+        }]
     }
 }

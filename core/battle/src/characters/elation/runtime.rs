@@ -7,11 +7,10 @@ use crate::{
     model::{BreakDamage, Effect, Target},
 };
 
-/// 计算属性加成时的目标面板。`own` 表示目标是持有者，升格和结界状态取自持有者。
+/// 计算属性加成时的目标面板。`own` 表示目标是持有者，升格状态取自持有者。
 pub(crate) struct Panel {
     pub own: bool,
     pub enemy: bool,
-    pub field_active: bool,
     pub front: bool,
     pub speed: f64,
     pub base_speed: f64,
@@ -180,7 +179,7 @@ pub(crate) trait UnitContext: Values {
     /// 奖励执行失败会返回错误，之前的写入保留。
     fn write(&mut self, slot: ResourceId, value: f64) -> Result<(), String>;
     fn promoted(&self) -> bool;
-    /// 返回本次欢愉伤害采用的点数，已计入 欢愉点数规则 的修正。
+    /// 返回本次欢愉伤害采用的点数，已计入 [`registration::MomentPoints`] 的修正。
     fn points(&self) -> f64;
     /// 以本人为施放者，沿用当前动作 ID 顺序执行效果。未指定动作时使用基础欢愉技 ID。
     fn effects(&mut self, effects: &[Effect]) -> Result<(), String>;

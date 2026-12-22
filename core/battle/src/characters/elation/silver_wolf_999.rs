@@ -201,7 +201,7 @@ pub(crate) fn install(
             ActionKind::Basic,
             normal(Target::AbilityTarget, kit.basic),
         ),
-        action(ULT, ActionKind::Ultimate, kit.enter()),
+        action(ULT, ActionKind::Ultimate, rules::Transformation::enter(kit)),
         action(
             ENHANCED_BASIC,
             ActionKind::Basic,

@@ -258,3 +258,131 @@ fn another_counter_owner_cannot_dispatch_the_wolfs_attack_handlers() {
         assert!(error.contains("missing performer attack owner"), "{error}");
     }
 }
+
+#[test]
+fn transformation_changes_apply_to_the_next_hit_within_one_action() {
+    let mut s = elation_scene(
+        vec![(unit("other", 150.), Front), (unit("wolf", 100.), Front)],
+        1,
+        true,
+    );
+    let mut wolf = elation_build("wolf", 1506);
+    wolf.eidolons = 1;
+    s.install_lineup_with_fixed_allies(&[wolf], elation_team(1.))
+        .unwrap();
+    let mut effects = Vec::new();
+    // 依次进入、刷新、退出、重新进入。不同伤害让提前或延后一段生效都能被发现。
+    for (turns, amount) in [(1., 10.), (3., 20.), (0., 40.), (1., 80.)] {
+        effects.push(Effect::SetDynamicValue {
+            key: "silver_wolf_999/remain".into(),
+            target: Target::AllAllies,
+            value: E::Constant { value: turns },
+        });
+        effects.push(damage(amount, Target::AllEnemies));
+    }
+    s.allies[0].actions = vec![action("sequence", effects)];
+    let r = play(&s, &[(0, Basic, None)]);
+    close(super::enemy_loss(&r, 0), (10. + 20. + 80.) * 1.2 + 40.);
+}
+
+#[test]
+fn refreshing_a_field_extends_only_the_fork_that_recast_it() {
+    let mut s = elation_scene(vec![(unit("yao", 100.), Front)], 1, true);
+    let mut yao = elation_build("yao", 1502);
+    yao.eidolons = 2;
+    s.install_lineup(&[yao], elation_team(1.)).unwrap();
+    s.max_actions = 4;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let first = next_decision(&mut session);
+    let skill = first
+        .legal
+        .into_iter()
+        .find(|op| s.allies[0].actions[op.action].kind == Skill)
+        .unwrap();
+    session.submit(first.id, Some(skill)).unwrap();
+    let before = next_decision(&mut session);
+    close(observed(&before, "yao").speed, 112.);
+    let basic = (0, Basic, Some("f0"));
+    let refreshed = play_steps(
+        &s,
+        session.fork().unwrap(),
+        &[(0, Skill, None), basic, basic],
+    );
+    let expired = play_steps(&s, session, &[basic; 3]);
+    close(state(&refreshed, "yao").speed, 112.);
+    close(state(&expired, "yao").speed, 100.);
+}
+
+#[test]
+fn score_keeps_growing_after_exit_but_only_an_active_form_awards_turns() {
+    let mut s = elation_scene(vec![(unit("wolf", 100.), Front)], 1, true);
+    let mut wolf = elation_build("wolf", 1506);
+    wolf.eidolons = 2;
+    s.install_lineup(&[wolf], elation_team(1.)).unwrap();
+    let remaining = "silver_wolf_999/remain";
+    let write = |key: &str, value| Effect::SetDynamicValue {
+        key: key.into(),
+        target: Target::SelfUnit,
+        value: E::Constant { value },
+    };
+    for (turns, expected) in [(0., 0.), (1., 2.)] {
+        s.allies[0]
+            .actions
+            .iter_mut()
+            .find(|a| a.kind == Skill)
+            .unwrap()
+            .effects = vec![
+            write(remaining, 1.),
+            write(SCORE, 119.),
+            Effect::GainPunchlines { amount: 1. },
+            write(remaining, 0.),
+            write(SCORE, 239.),
+            write(remaining, turns),
+            Effect::GainPunchlines { amount: 1. },
+        ];
+        let r = play(&s, &[(0, Skill, None)]);
+        let vars = &state(&r, "wolf").dynamic_values;
+        close(vars[SCORE], 240.);
+        close(vars[remaining], expected);
+    }
+}
+
+#[test]
+fn only_a_new_transformation_extends_the_wolfs_existing_buffs() {
+    let mut s = elation_scene(
+        vec![(unit("wolf", 150.), Front), (unit("yao", 100.), Front)],
+        1,
+        true,
+    );
+    let mut wolf = elation_build("wolf", 1506);
+    wolf.eidolons = 2;
+    let mut yao = elation_build("yao", 1502);
+    yao.technique = true;
+    s.max_actions = 2;
+    s.install_lineup(&[wolf, yao], elation_team(1.)).unwrap();
+    // 爻光开场结界剩三次来源回合。刷新变身不延长，退出后再次进入才延长。
+    for (changes, expected) in [(&[1., 3.][..], 4), (&[1., 0., 3.][..], 5)] {
+        s.allies[0]
+            .actions
+            .iter_mut()
+            .find(|a| a.kind == Skill)
+            .unwrap()
+            .effects = changes
+            .iter()
+            .map(|&value| Effect::SetDynamicValue {
+                key: "silver_wolf_999/remain".into(),
+                target: Target::SelfUnit,
+                value: E::Constant { value },
+            })
+            .collect();
+        let r = play(&s, &[(0, Skill, None)]);
+        for (id, ticks) in [("wolf", expected), ("yao", 3)] {
+            let field = state(&r, id)
+                .modifiers
+                .iter()
+                .find(|m| m.id == "yao_guang/field")
+                .unwrap();
+            assert_eq!(field.remaining_ticks, Some(ticks));
+        }
+    }
+}

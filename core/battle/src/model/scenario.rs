@@ -190,7 +190,8 @@ pub(crate) struct DynamicValueRule {
     /// 此键必须绑定到持有者的终结技资源。
     pub ultimate_balance: bool,
     pub on_gain: Option<GainEffects>,
-    pub extend_buffs_on_activation: bool,
+    /// 用写入前后的实际值判断是否延长本人增益。初值绑定不触发写入。
+    pub extend_buffs: Option<fn(f64, f64) -> bool>,
     pub damage_bonus: bool,
 }
 

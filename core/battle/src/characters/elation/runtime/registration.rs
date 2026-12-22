@@ -98,8 +98,8 @@ pub(crate) type Continuation = fn(&dyn Values) -> Result<Option<(ResourceId, f64
 /// 建场声明按顺序消费。事件参数类型决定处理器能读取的内容。
 pub(crate) enum Rule<'a> {
     Attribute(Attribute, Scope, &'a dyn Bonus),
-    /// 结界键、目标属性、激活时分享的比例和自身增量。比例为零时跳过来源面板读取。
-    Field(&'static str, Attribute, f64, &'a dyn Bonus),
+    /// 持有者的结界存在时，先应用可选的团队增量，再按比例分享来源属性。
+    Field(&'static str, Attribute, f64, Option<&'a dyn Bonus>),
     AttackBonus(&'a dyn AttackBonus),
     TeamModifier(&'static Effect),
     Cast(&'a dyn OnAction<Cast>),

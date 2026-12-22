@@ -3,7 +3,7 @@ use super::{SilverWolf999, ENHANCED_BASIC};
 use crate::{
     elements::Element,
     mechanics::attributes::Attribute,
-    model::{ActionKind, Effect, Target},
+    model::{Effect, Target},
 };
 
 pub(crate) struct BarrageHit {
@@ -77,7 +77,7 @@ impl Barrage {
     }
 
     pub(crate) fn finish(self, kit: SilverWolf999) -> Vec<Effect> {
-        kit.finish_basic(self.extra)
+        super::rules::Transformation::finish_basic(kit, self.extra)
     }
 }
 
@@ -157,34 +157,13 @@ impl SilverWolf999 {
         enemy: bool,
         speed: impl FnOnce() -> f64,
         promoted: impl FnOnce() -> bool,
-        transformed: impl FnOnce() -> bool,
     ) -> f64 {
         match stat {
             Attribute::CritDamage if own && promoted() => 0.4,
             Attribute::Elation if own => self.speed_elation(speed()),
-            Attribute::Vulnerability if enemy => self.vulnerability(transformed()),
+            Attribute::Vulnerability if enemy => self.vulnerable,
             Attribute::DamageBonus if enemy => -self.weaken,
             _ => 0.,
-        }
-    }
-
-    pub(crate) fn moment_points(self, points: f64, enhanced: impl FnOnce() -> bool) -> f64 {
-        if self.rank >= 4 && enhanced() {
-            points * 6.
-        } else {
-            points
-        }
-    }
-
-    pub(crate) fn basic_merrymaking(
-        self,
-        kind: Option<ActionKind>,
-        transformed: impl FnOnce() -> bool,
-    ) -> f64 {
-        if self.rank >= 6 && kind == Some(ActionKind::Basic) && transformed() {
-            0.5
-        } else {
-            0.
         }
     }
 

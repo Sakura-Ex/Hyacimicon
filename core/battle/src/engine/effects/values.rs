@@ -108,7 +108,10 @@ impl<F: DamageFormula> State<'_, F> {
         if rule.damage_bonus {
             self.units[recipient].modifiers.currency_wars_revision += 1;
         }
-        if rule.extend_buffs_on_activation && old == 0. && amount > 0. {
+        if rule
+            .extend_buffs
+            .is_some_and(|trigger| trigger(old, amount))
+        {
             self.extend_buffs(recipient);
         }
         if let Some(on_gain) = rule.on_gain {

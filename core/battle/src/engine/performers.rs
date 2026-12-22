@@ -10,7 +10,7 @@ pub(super) type Reactions<'a, E> = Vec<(usize, &'static str, &'a dyn OnUnit<E>)>
 type Check = fn(&dyn Values) -> bool;
 type Permission = fn(&str, &dyn Values) -> bool;
 type Immunity = fn(StatusKind, &dyn Values) -> bool;
-type FieldBonus<'a> = (usize, ModifierId, f64, &'a dyn Bonus);
+type FieldBonus<'a> = (usize, ModifierId, f64, Option<&'a dyn Bonus>);
 
 /// 建场后只读。属性按查询键分组，个人规则按实例查找，团队规则按登记顺序执行。
 #[derive(Default)]
@@ -295,12 +295,11 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn performer_panel(&self, actor: usize, owner: usize, field_active: bool) -> Panel {
+    pub(super) fn performer_panel(&self, actor: usize, owner: usize) -> Panel {
         let u = &self.units[actor];
         Panel {
             own: actor == owner,
             enemy: !u.ally,
-            field_active,
             front: u.on_row(BattleRow::Front),
             speed: u.axis.map_or(u.unmodified_speed, |a| self.axes[a].speed),
             base_speed: self
@@ -338,7 +337,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if applies {
                     bonus += rule.bonus(
                         stat,
-                        self.performer_panel(actor, owner, false),
+                        self.performer_panel(actor, owner),
                         &self.performer_values(owner),
                     );
                 }

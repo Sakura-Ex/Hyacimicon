@@ -123,19 +123,55 @@ impl AttackBonus for YaoGuang {
     }
 }
 
+/// 结界的团队增益。刷新和移除由持有者身上的同名修饰器决定。
+struct DivinationField;
+
+impl DivinationField {
+    /// 普通模式二魂随结界生效。货币战争二魂常驻，结界只负责分享欢愉度。
+    fn register(kit: &YaoGuang, rules: &mut Vec<Rule<'_>>) {
+        let enhanced = kit.rank >= 2 && !kit.war;
+        let team = enhanced.then_some(&TeamBoost as &dyn Bonus);
+        rules.push(Rule::Field(
+            FIELD,
+            Attribute::Elation,
+            kit.field_share,
+            team,
+        ));
+        if enhanced {
+            rules.push(Rule::Field(FIELD, Attribute::Speed, 0., team));
+        }
+    }
+}
+
+/// 二魂团队增量。玩法改变其生效条件，两个模式共用相同的数值。
+struct TeamBoost;
+
+impl Bonus for TeamBoost {
+    fn bonus(&self, stat: Attribute, p: Panel, _: &dyn Values) -> f64 {
+        match stat {
+            Attribute::Speed => p.base_speed * 0.12,
+            Attribute::Elation => 0.16,
+            _ => 0.,
+        }
+    }
+}
+
 impl YaoGuang {
-    /// 结界与完整攻击附伤独立登记。星魂提供的支援在建场时确定。
+    /// 常驻面板、完整攻击附伤与结界分别登记。团队速度需要追踪到结界移除之后。
     pub(crate) fn register(&self) -> Registration<'_> {
         let mut rules = vec![
-            Rule::Field(FIELD, Attribute::Elation, self.field_share, self),
-            Rule::Field(FIELD, Attribute::CritDamage, 0., self),
+            Rule::Attribute(Attribute::CritDamage, Scope::Allies, self),
+            Rule::Attribute(Attribute::Elation, Scope::Allies, self),
             Rule::AttackBonus(self),
         ];
+        DivinationField::register(self, &mut rules);
         if self.rank >= 1 {
             rules.push(Rule::DefenseIgnore(0.2));
         }
         if self.rank >= 2 {
-            rules.push(Rule::Field(FIELD, Attribute::Speed, 0., self));
+            if self.war {
+                rules.push(Rule::Attribute(Attribute::Speed, Scope::Allies, &TeamBoost));
+            }
             rules.push(Rule::TeamSpeed);
         }
         if self.rank >= 4 {
@@ -152,20 +188,16 @@ impl YaoGuang {
     }
 }
 impl Bonus for YaoGuang {
-    fn bonus(&self, stat: Attribute, panel: Panel, _values: &dyn Values) -> f64 {
-        let Panel {
-            own,
-            speed,
-            base_speed,
-            field_active,
-            ..
-        } = panel;
-        let e2 = self.rank >= 2 && (field_active || self.war);
+    fn bonus(&self, stat: Attribute, panel: Panel, values: &dyn Values) -> f64 {
+        let Panel { own, speed, .. } = panel;
         match stat {
-            Attribute::Speed if e2 => base_speed * 0.12,
             Attribute::CritDamage if own => self.crit_damage,
             Attribute::Elation => {
-                let mut value = if e2 { 0.16 } else { 0. };
+                let mut value = if self.war && self.rank >= 2 {
+                    TeamBoost.bonus(stat, panel, values)
+                } else {
+                    0.
+                };
                 if own {
                     value += self.own_elation;
                     if self.speed_trace && speed >= 120. {
