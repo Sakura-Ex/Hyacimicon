@@ -48,6 +48,8 @@ Hyacimicon/
 
 Rust crate 在各自目录维护 `Cargo.toml`，并加入仓库根 `Cargo.toml` 的 workspace。共用包配置和依赖版本在根清单维护，Rust 依赖统一由根 `Cargo.lock` 锁定。`account-generator` 通过 `version.workspace = true` 继承根清单中的项目版本。
 
+The root workspace includes `core/account`, `core/battle`, `core/run`, and `research/account_generation`. `core/run` provides [squad HP previews for ordinary timed nodes](../modules/run/README.md). The battle crate uses edition 2021, and the other three use edition 2024. The root `Cargo.lock` and `rust-toolchain.toml` pin the dependencies and toolchain for builds from the root or a module directory. Planned modules such as `research/sim_native` join the workspace when their implementation is ready. See the [battle simulation module](../modules/battle-simulation/README.md) for commands and validation.
+
 Python 模拟扩展的规划构建配置位于 `research/sim_native/pyproject.toml`。各模块在使用说明中提供安装、运行和验证命令。
 
 ## 配套目录
