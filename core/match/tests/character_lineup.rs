@@ -1811,6 +1811,65 @@ fn himeko_nova_changes_participation_on_reentry_and_preserves_her_roster_slot() 
 }
 
 #[test]
+fn trailblaze_counts_each_roster_member_once_after_soulglad() {
+    use run_core::TraitKind::Faction;
+    let mut catalog =
+        CharacterCatalog::new([1, 0, 1, 2, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let trail = catalog.define_s2_trait(100502, Faction, [2]).unwrap();
+    let local = catalog.define_trait(Faction, [1]);
+    let himeko = catalog.character_id(4, 0);
+    let jiaoqiu = catalog.character_id(3, 0);
+    catalog.set_innate_traits(himeko, [trail, local]);
+    catalog
+        .bind_s2_roles(&[100402, 121802, 151002, 151302])
+        .unwrap();
+    let lineup = [
+        (himeko, Field(0)),
+        (catalog.character_id(4, 1), Field(1)),
+        (jiaoqiu, Field(5)),
+        (catalog.character_id(1, 0), Bench(0)),
+    ];
+    let (mut run, mut route) = RunState::start_standard(
+        Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        catalog.into(),
+        100,
+        lineup,
+        |_| 0,
+    );
+    run.add_extra_trait(himeko, trail);
+    run.add_extra_trait(jiaoqiu, trail);
+    for _ in 0..2 {
+        let coins = run.coins();
+        route
+            .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
+            .unwrap();
+    }
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    let mut game = MatchSession::new(run, route).unwrap();
+    let ticket = game.start_battle(|| 42).unwrap();
+    let roster = game.battle_roster(ticket.id).unwrap();
+    assert_eq!(roster.members[0].trait_ids, [100502]);
+    assert!(roster.members[1].trait_ids.is_empty());
+    assert_eq!(roster.members[2].trait_ids, [100502]);
+    assert_eq!(roster.traits[trail.index()].members, 2);
+    assert_eq!(roster.traits[local.index()].id, None);
+    assert_eq!(roster.traits[local.index()].members, 1);
+    let mut s = scene();
+    let (_, preview) = ticket.prepare_lineup(&game, &s).unwrap();
+    assert_eq!(preview[2].stars, 2);
+    ticket
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    assert!(!s.is_participant(2));
+    assert!((s.mechanics.currency_wars[0].front.bonus - 0.24).abs() < 1e-9);
+    assert_eq!(game.battle_roster(ticket.id).unwrap().members[2].stars, 1);
+}
+
+#[test]
 fn himeko_nova_uses_actual_trailblaze_members_and_discards_stale_template_totals() {
     for extra in [false, true] {
         let mut catalog =

@@ -102,6 +102,20 @@ impl Traits {
     }
 }
 
+// 固有列表和额外列表各自已去重。上下阵计数与开战名单共用同一份成员归属。
+fn member_traits<'a>(
+    catalog: &'a CharacterCatalog,
+    extra: &'a HashMap<CharacterId, Vec<TraitId>>,
+    character: CharacterId,
+) -> impl Iterator<Item = TraitId> + 'a {
+    let innate = &catalog.get(character).innate_traits;
+    let added = extra.get(&character).into_iter().flatten().copied();
+    innate
+        .iter()
+        .copied()
+        .chain(added.filter(move |id| !innate.contains(id)))
+}
+
 fn update_count(
     counts: &mut [TraitStatus],
     changes: &mut Vec<TraitThresholdChange>,
@@ -154,6 +168,12 @@ impl RunState {
 
     pub fn extra_traits(&self, character: CharacterId) -> &[TraitId] {
         self.traits.extra.get(&character).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn battle_trait_ids(&self, character: CharacterId) -> Vec<u32> {
+        member_traits(&self.catalog, &self.traits.extra, character)
+            .filter_map(|id| self.catalog.trait_definition(id).s2_id)
+            .collect()
     }
 
     /// 同一额外羁绊只登记一次。同一角色对一个羁绊最多贡献一人。
@@ -264,8 +284,7 @@ impl RunState {
         }
         for (character, add) in [(outgoing, false), (incoming, true)] {
             let Some(character) = character else { continue };
-            let native = &self.catalog.get(character).innate_traits;
-            for &id in native.iter() {
+            for id in member_traits(&self.catalog, &self.traits.extra, character) {
                 update_count(
                     &mut self.traits.counts,
                     &mut self.traits.changes,
@@ -273,19 +292,6 @@ impl RunState {
                     id,
                     add,
                 );
-            }
-            if let Some(extra) = self.traits.extra.get(&character) {
-                for &id in extra {
-                    if !native.contains(&id) {
-                        update_count(
-                            &mut self.traits.counts,
-                            &mut self.traits.changes,
-                            &self.catalog,
-                            id,
-                            add,
-                        );
-                    }
-                }
             }
         }
     }

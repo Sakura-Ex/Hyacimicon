@@ -88,6 +88,8 @@ pub struct BattleMember {
     pub field: usize,
     pub role: u32,
     pub stars: u8,
+    /// 本局固有与额外羁绊的 S2 编号，按固有在前去重，包含未激活项。
+    pub trait_ids: Vec<u32>,
     pub equipment: Vec<crate::Equipment>,
     pub extra_height: u32,
     pub silver_wolf_console: Vec<u32>,
@@ -127,6 +129,7 @@ impl MatchSession {
                 field,
                 role,
                 stars: unit.stars,
+                trait_ids: run.battle_trait_ids(unit.character),
                 equipment: run.battle_equipment(id),
                 silver_wolf_console: run.console_for(id).to_vec(),
                 extra_height: u32::try_from(height / 1_000_000).map_err(|_| "height overflow")?,
