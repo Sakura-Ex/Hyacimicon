@@ -265,6 +265,46 @@ fn gift_overflow_leaves_health_drops_and_the_final_attempt_untouched() {
 }
 
 #[test]
+fn final_gift_step_can_be_replayed_from_preparation_with_a_corrected_balance() {
+    let inputs = EnvironmentInputs {
+        gift_contents: Some([run_core::CrystalReward::Coins(50)].into()),
+        ..Default::default()
+    };
+    let mut game = start(134, &inputs);
+    while game.route().current().id != "1-7" {
+        advance(&mut game);
+    }
+    let win = |game: &mut MatchSession, id| {
+        game.finish_battle(id, NodeResult::Win, 99., &mut vec![], |_| 0)
+    };
+    let fight = game.start_battle(|| 57).unwrap();
+    win(&mut game, fight.id).unwrap();
+    assert_eq!(game.route().current().id, "1-8");
+    assert_eq!(game.run().gift_wait(), Some(1));
+
+    game.preparation().unwrap().set_coins(u32::MAX - 40);
+    let mut checkpoint = game.clone();
+    let fight = game.start_battle(|| 58).unwrap();
+    let overflow = Err(FinishNodeError::GiftBalanceOverflow);
+    assert_eq!(win(&mut game, fight.id), overflow);
+    let retry = game.restart_battle().unwrap();
+    assert_eq!(win(&mut game, retry.id), overflow);
+    game.leave_battle().unwrap();
+    let reentry = game.reenter_battle(|| 59).unwrap();
+    assert_eq!(win(&mut game, reentry.id), overflow);
+    assert_eq!(game.run().coins(), u32::MAX - 40);
+    assert_eq!(game.run().gift_wait(), Some(1));
+
+    checkpoint.preparation().unwrap().set_coins(30);
+    let replay = checkpoint.start_battle(|| 58).unwrap();
+    win(&mut checkpoint, replay.id).unwrap();
+    assert_eq!(checkpoint.route().current().id, "1-9");
+    assert_eq!(checkpoint.run().gift_wait(), Some(0));
+    // 1-8 保留四连胜，基础收入 5、利息 3、连胜 2，另发礼物 50。
+    assert_eq!(checkpoint.run().coins(), 30 + 5 + 3 + 2 + 50);
+}
+
+#[test]
 fn a_full_bench_does_not_block_the_automatic_gift() {
     use run_core::CrystalReward::{Box, Coins};
     let mut input = box_inputs();
