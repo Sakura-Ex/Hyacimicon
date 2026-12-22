@@ -66,7 +66,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actor: owner,
             summon: Some(summon),
             kind: RequestKind::FollowUp,
-            action: Some(0),
+            action: Some(ActionId(0)),
             primary_target: None,
             target_policy: state::TargetPolicy::Normal,
         })
@@ -1498,11 +1498,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .as_ref()
                         .map(|id| {
                             match summon {
-                                Some(i) => std::slice::from_ref(self.summons[i.0].action),
-                                None => self.units[recipient].spec.actions,
+                                Some(i) => {
+                                    (&self.summons[i.0].action.id == id).then_some(ActionId(0))
+                                }
+                                None => self.units[recipient].spec.actions.find(id, |_| true),
                             }
-                            .iter()
-                            .position(|a| &a.id == id)
                             .ok_or_else(|| format!("unknown requested action {id}"))
                         })
                         .transpose()?;
@@ -1581,9 +1581,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let selected = self.units[actor]
                     .spec
                     .actions
-                    .iter()
-                    .position(|action| {
-                        action.kind == ActionKind::FollowUp && action.id == *requested_action
+                    .find(requested_action, |action| {
+                        action.kind == ActionKind::FollowUp
                     })
                     .ok_or_else(|| format!("unknown counter follow-up {requested_action:?}"))?;
                 if self

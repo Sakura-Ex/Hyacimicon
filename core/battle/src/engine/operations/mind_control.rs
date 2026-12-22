@@ -41,7 +41,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Some((owner, c)))
     }
 
-    fn controlled_by(&self, actor: usize, owner: usize, id: &str) -> bool {
+    fn controlled_by(&self, actor: usize, owner: usize, id: ModifierId) -> bool {
         self.units[actor]
             .modifiers
             .instances
@@ -53,7 +53,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.control.is_some_and(|(owner, c)| {
             !self.units[actor].ally
                 && self.units[owner].alive()
-                && self.controlled_by(actor, owner, &c.mutual)
+                && self.controlled_by(actor, owner, self.modifier_index.known(&c.mutual))
         })
     }
 
@@ -81,12 +81,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         // 暂离暂停施加者的能力，保留尚未到期的控制状态。
         let active = self.units[owner].hp > 0.;
+        let mutual_id = self.modifier_index.known(&c.mutual);
+        let self_harm = self.modifier_index.known(&c.self_harm);
         for &i in self.field.side(false) {
             if !active || !self.units[i].alive() {
-                self.units[i].modifiers.remove(&c.mutual, Some(owner));
-                self.units[i].modifiers.remove(&c.self_harm, Some(owner));
-            } else if self.controlled_by(i, owner, &c.mutual)
-                || self.controlled_by(i, owner, &c.self_harm)
+                self.units[i].modifiers.remove(mutual_id, Some(owner));
+                self.units[i].modifiers.remove(self_harm, Some(owner));
+            } else if self.controlled_by(i, owner, mutual_id)
+                || self.controlled_by(i, owner, self_harm)
             {
                 return Ok(());
             }
@@ -146,7 +148,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         );
         self.bound_target = previous;
         result?;
-        if mutual && self.controlled_by(target, owner, id) {
+        if mutual && self.controlled_by(target, owner, mutual_id) {
             let axis = self.primary(target);
             self.axes[axis].remaining = 0.;
         }
@@ -161,7 +163,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.units[owner].alive() || !self.units[actor].alive() || self.units[actor].ally {
             return Ok(());
         }
-        let id = if self.controlled_by(actor, owner, &c.self_harm) {
+        let id = if self.controlled_by(actor, owner, self.modifier_index.known(&c.self_harm)) {
             &c.self_harm
         } else if self.mutual_controlled(actor) && self.charm_target(owner, actor).is_none() {
             &c.mutual

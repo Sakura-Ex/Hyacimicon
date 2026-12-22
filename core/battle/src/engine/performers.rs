@@ -15,7 +15,7 @@ pub(super) struct Binding<'a> {
     pub(super) owner: usize,
     pub(super) rules: LegacyPerformerRef<'a>,
     pub(super) attack_bonus: Option<&'a dyn AttackBonus>,
-    pub(super) field: Option<&'static str>,
+    pub(super) field: Option<ModifierId>,
     pub(super) support: Support,
     team_modifier: Option<&'static Effect>,
 }
@@ -45,6 +45,7 @@ fn validate_owner(s: &Scenario, owner: usize, base: &str) -> Result<(), String> 
 pub(super) fn bind<'a>(
     s: &'a Scenario,
     units: &mut [state::CombatUnit<'a>],
+    modifiers: &super::modifier_index::ModifierIndex<'_>,
 ) -> Result<Vec<Binding<'a>>, String> {
     let mut bindings = Vec::new();
     for (source, rules, support) in s.mechanics.performer_listeners() {
@@ -116,7 +117,7 @@ pub(super) fn bind<'a>(
             owner,
             rules,
             attack_bonus: rules.attack_bonus(),
-            field,
+            field: field.map(|name| modifiers.known(name)),
             support,
             team_modifier,
         });
@@ -292,10 +293,14 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     #[expect(deprecated, reason = "施放时检查旧欢愉技替换")]
-    pub(super) fn performance_index(&self, actor: usize, index: usize) -> Result<usize, String> {
+    pub(super) fn performance_index(
+        &self,
+        actor: usize,
+        index: ActionId,
+    ) -> Result<ActionId, String> {
         let unit = &self.units[actor];
         let actions = &unit.spec.actions;
-        if actions[index].kind != ActionKind::Elation {
+        if actions.get(index).kind != ActionKind::Elation {
             return Ok(index);
         }
         for binding in &self.performers {
@@ -303,13 +308,12 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             if let Some(id) = binding.rules.replacement(
-                &actions[index].id,
+                &actions.get(index).id,
                 &self.performer_values(binding),
                 self.independents.moment_damage.is_some(),
             ) {
                 return actions
-                    .iter()
-                    .position(|a| a.kind == ActionKind::Elation && a.id == id)
+                    .find(id, |a| a.kind == ActionKind::Elation)
                     .ok_or_else(|| "missing enhanced performance".into());
             }
         }
@@ -317,7 +321,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     #[expect(deprecated, reason = "检查砂金·戏浪的待施放次数")]
-    pub(super) fn pending_performance(&self) -> Result<Option<(usize, usize)>, String> {
+    pub(super) fn pending_performance(&self) -> Result<Option<(usize, ActionId)>, String> {
         for binding in &self.performers {
             let i = binding.owner;
             let unit = &self.units[i];
@@ -330,8 +334,7 @@ impl<F: DamageFormula> State<'_, F> {
             let index = unit
                 .spec
                 .actions
-                .iter()
-                .position(|a| a.kind == ActionKind::Elation && a.id == binding.rules.base())
+                .find(binding.rules.base(), |a| a.kind == ActionKind::Elation)
                 .ok_or("missing threshold performance")?;
             // 替换后检查权限。受限的请求保留到实际施放，继续检查后续持有者。
             if let Some(action) = self.moment_action(i, index)? {

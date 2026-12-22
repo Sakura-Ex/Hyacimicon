@@ -319,7 +319,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     #[cfg(feature = "diagnostics")]
     fn operation_names(&self, op: &Operation) -> (&str, &str) {
         let unit = &self.state.units[self.state.runtime_actor_index(op.actor)].spec;
-        (unit.id, &unit.actions[op.action].id)
+        (unit.id, &unit.actions.get(ActionId(op.action)).id)
     }
 
     #[cfg(feature = "diagnostics")]
@@ -498,7 +498,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(Vec::new());
         }
         let mut names = std::collections::BTreeMap::new();
-        for (_, name) in self.state.primary_candidates(actor, choice.action)? {
+        for (_, name) in self
+            .state
+            .primary_candidates(actor, ActionId(choice.action))?
+        {
             names
                 .entry(name)
                 .and_modify(|unique| *unique = false)
@@ -552,10 +555,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let primary_target = if let Some(target) = target {
             let op = choice.as_ref().ok_or("target requires an operation")?;
             let actor = self.state.runtime_actor_index(op.actor);
-            let action = &self.state.units[actor].spec.actions[op.action];
+            let action = self.state.units[actor]
+                .spec
+                .actions
+                .get(ActionId(op.action));
             let mut matches = self
                 .state
-                .primary_candidates(actor, op.action)?
+                .primary_candidates(actor, ActionId(op.action))?
                 .filter(|(_, name)| *name == target);
             let (index, _) = matches.next().ok_or_else(|| {
                 let side = if self.state.targets_allies(actor, action) {
@@ -577,7 +583,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.buffers = DecisionBuffers::take(decision);
         }
         // 手动放弃插入时，仍执行同一窗口中已就绪的自动终结技。
-        let choice = choice.or_else(|| self.state.forced_insert());
+        let choice = choice
+            .map(BoundOperation::from)
+            .or_else(|| self.state.forced_insert());
         let result = self.execute_choice(point, choice, primary_target);
         if let Err(error) = result {
             self.phase = Phase::Failed(error.clone());
@@ -599,19 +607,19 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn execute_choice(
         &mut self,
         point: DecisionPoint,
-        choice: Option<Operation>,
+        choice: Option<BoundOperation>,
         primary_target: Option<usize>,
     ) -> Result<(), String> {
         if point == DecisionPoint::SegmentTarget {
             return self.continue_segment(choice, primary_target);
         }
-        let choice = choice.map(|op| Operation {
+        let choice = choice.map(|op| BoundOperation {
             actor: self.state.runtime_actor_index(op.actor),
             ..op
         });
         let interrupt = point == DecisionPoint::NormalTurn
             && choice.as_ref().is_some_and(|op| {
-                self.state.units[op.actor].spec.actions[op.action].kind == ActionKind::Ultimate
+                self.state.units[op.actor].spec.actions.get(op.action).kind == ActionKind::Ultimate
             });
         if point == DecisionPoint::Insert || interrupt {
             if let Some(op) = choice {
@@ -626,7 +634,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.phase = Phase::AfterInsert;
         } else if let Some(op) = choice {
-            let action = &self.state.units[op.actor].spec.actions[op.action];
+            let action = self.state.units[op.actor].spec.actions.get(op.action);
             if let Some(rule) = self
                 .state
                 .basic_enhancement(op.actor)
@@ -689,7 +697,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     fn continue_segment(
         &mut self,
-        choice: Option<Operation>,
+        choice: Option<BoundOperation>,
         target: Option<usize>,
     ) -> Result<(), String> {
         let segment = self.state.segment.ok_or("missing target segment")?;

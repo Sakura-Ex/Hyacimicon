@@ -40,8 +40,8 @@ impl<F: DamageFormula> State<'_, F> {
             && victims.iter().any(|&i| {
                 self.units[i].modifiers.instances.iter().any(|m| {
                     self.units[m.source_index].alive()
-                        && (rules.damage_shares.contains_key(&m.state.id)
-                            || rules.team_damage_shares.contains_key(&m.state.id))
+                        && (self.modifier_index[m.state.id].share.is_some()
+                            || self.modifier_index[m.state.id].team_share.is_some())
                 })
             });
         DamageBatch {

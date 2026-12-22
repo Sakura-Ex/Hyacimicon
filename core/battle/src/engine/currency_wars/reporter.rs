@@ -17,7 +17,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .get(id)
                     .and_then(|phases| phases.iter().rev().find_map(|p| p.actions.as_deref()))
                     .unwrap_or(&unit.actions);
-                Self::death_rattle_action_index(actions, photo)
+                Self::death_rattle_action_index(&ActionTable::new(actions), photo)
                     .map_err(|error| format!("reporter_photos[{id:?}]: {error}"))?;
             }
         }

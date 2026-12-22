@@ -164,7 +164,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             if let Some(dot) = &m.dot {
-                scheduled.push((m.state.id.clone(), dot.serial));
+                scheduled.push((m.state.id, dot.serial));
             } else if let (Some(_), Some(tick)) = (detonation, &m.break_tick) {
                 breaks.push(tick.serial);
             }
@@ -188,7 +188,8 @@ impl<F: DamageFormula> State<'_, F> {
                 breaks.retain(|_| flags.next() == Some(true));
             }
         }
-        for (id, serial) in scheduled {
+        for (key, serial) in scheduled {
+            let id = self.modifier_index[key].name;
             if !self.units[victim].alive() || self.units[victim].revivals_left != lives {
                 return Ok(());
             }
@@ -206,7 +207,7 @@ impl<F: DamageFormula> State<'_, F> {
                     let before = self.dispatch_event(
                         event,
                         Some(victim.into()),
-                        Some(&id),
+                        Some(id),
                         None,
                         EventContext {
                             source: Some(source.into()),
@@ -232,7 +233,7 @@ impl<F: DamageFormula> State<'_, F> {
                     dot.ticked = true;
                 }
             }
-            self.deal_dot(dot.source, victim, &id, &dot, ratio * f64::from(stacks))?;
+            self.deal_dot(dot.source, victim, id, &dot, ratio * f64::from(stacks))?;
         }
         if !breaks.is_empty()
             && self.units[victim].alive()

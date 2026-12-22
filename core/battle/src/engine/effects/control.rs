@@ -16,13 +16,13 @@ pub(super) enum DispelOrder {
 pub(super) fn dispellable(
     m: &crate::modifiers::ModifierInstance<'_>,
     kind: StatusKind,
-    rules: &std::collections::BTreeMap<String, StatusRule>,
+    rules: &crate::engine::modifier_index::ModifierIndex<'_>,
 ) -> bool {
     !m.shared()
         && match &m.break_tick {
             Some(tick) => kind.includes(super::breaks::status_kind(tick.element)),
-            None => rules
-                .get(&m.state.id)
+            None => rules[m.state.id]
+                .status
                 .is_some_and(|r| r.dispellable && kind.includes(r.kind)),
         }
 }
@@ -34,24 +34,23 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: usize,
         death: bool,
     ) -> Result<Option<(Vec<usize>, DeathProtection)>, String> {
-        let rules = &self.input.mechanics;
         let Some((id, source, ratio)) =
             self.units[recipient]
                 .modifiers
                 .instances
                 .iter()
                 .find_map(|m| {
-                    let id = &m.state.id;
+                    let id = m.state.id;
                     let source = m.source_index;
                     if !self.units[source].alive() && !self.units[source].pending_zero {
                         return None;
                     }
                     let ratio = if death {
-                        *rules.death_guards.get(id)?
+                        self.modifier_index[id].death_guard?
                     } else {
-                        rules.control_resists.contains(id).then_some(1.)?
+                        self.modifier_index[id].control_resist.then_some(1.)?
                     };
-                    Some((id.clone(), source, ratio))
+                    Some((id, source, ratio))
                 })
         else {
             return Ok(None);
@@ -70,14 +69,14 @@ impl<F: DamageFormula> State<'_, F> {
             .collect();
         self.remove_modifier_from_targets(
             source,
-            &id,
+            id,
             Some(source),
             None,
             holders.iter().copied().collect(),
         )?;
         let protection = DeathProtection {
             fraction: ratio,
-            heal_first: death && self.input.mechanics.heal_first_death_guards.contains(&id),
+            heal_first: death && self.modifier_index[id].heal_first,
         };
         if death {
             self.spent_death_guards.push((source, id));
@@ -195,10 +194,13 @@ impl<F: DamageFormula> State<'_, F> {
         kind: StatusKind,
         order: DispelOrder,
     ) -> Result<(), String> {
-        let rules = &self.input.mechanics.status_rules;
         let mut ids = Vec::new();
         let summon = self.modifier_summon(target);
-        let mut instances = self.effect_modifiers(recipient, summon).instances.iter();
+        let book = match summon {
+            Some(i) => &self.summons[i.0].modifiers,
+            None => &self.units[recipient].modifiers,
+        };
+        let mut instances = book.instances.iter();
         let count = match order {
             DispelOrder::Oldest(count) => count,
             DispelOrder::Latest => Some(1),
@@ -207,21 +209,20 @@ impl<F: DamageFormula> State<'_, F> {
             DispelOrder::Oldest(_) => instances.next(),
             DispelOrder::Latest => instances.next_back(),
         } {
-            let id = &m.state.id;
-            if dispellable(m, kind, rules) && !ids.contains(id) {
+            let id = m.state.id;
+            if dispellable(m, kind, &self.modifier_index) && !ids.contains(&id) {
                 if matches!(order, DispelOrder::Latest) {
                     let source = m.source_index;
-                    let id = id.clone();
                     self.remove_modifier_from_targets(
                         actor,
-                        &id,
+                        id,
                         Some(source),
                         summon,
                         Targets::One(Some(recipient)),
                     )?;
                     return self.sync_speeds();
                 }
-                ids.push(id.clone());
+                ids.push(id);
                 if count.is_some_and(|n| ids.len() == usize::from(n)) {
                     break;
                 }
@@ -230,7 +231,7 @@ impl<F: DamageFormula> State<'_, F> {
         for id in ids {
             self.remove_modifier_from_targets(
                 actor,
-                &id,
+                id,
                 None,
                 summon,
                 Targets::One(Some(recipient)),

@@ -1,0 +1,102 @@
+//! 技能定义、决策槽位与事件来源名称的绑定。
+use super::{Action, Operation};
+use std::{collections::HashMap, sync::Arc};
+
+type Names<'a> = HashMap<&'a str, Vec<ActionId>>;
+
+/// 当前执行者动作表中的下标。与单位实例或召唤轴一起使用，换阶段时清理旧请求。
+/// 沿用切片的索引宽度，外部操作可无损往返。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ActionId(pub(super) usize);
+
+/// 以场景声明顺序保存同名候选，调用方按规则取首项或检查唯一性。
+#[derive(Clone)]
+pub(super) struct ActionTable<'a> {
+    definitions: &'a [Action],
+    names: Option<Arc<Names<'a>>>,
+}
+
+impl<'a> ActionTable<'a> {
+    pub(super) fn new(definitions: &'a [Action]) -> Self {
+        let mut names = HashMap::<&str, Vec<ActionId>>::new();
+        for (index, action) in definitions.iter().enumerate() {
+            names.entry(&action.id).or_default().push(ActionId(index));
+        }
+        Self {
+            definitions,
+            names: (!names.is_empty()).then(|| Arc::new(names)),
+        }
+    }
+
+    pub(super) fn get(&self, id: ActionId) -> &'a Action {
+        &self.definitions[id.0]
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'a, Action> {
+        self.definitions.iter()
+    }
+
+    pub(super) fn entries(&self) -> impl Iterator<Item = (ActionId, &'a Action)> {
+        self.iter().enumerate().map(|(i, a)| (ActionId(i), a))
+    }
+
+    pub(super) fn named(&self, name: &str) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
+        let ids = self.names.as_ref().and_then(|names| names.get(name));
+        ids.map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|&id| (id, self.get(id)))
+    }
+
+    pub(super) fn find(
+        &self,
+        name: &str,
+        mut accepts: impl FnMut(&Action) -> bool,
+    ) -> Option<ActionId> {
+        self.named(name)
+            .find_map(|(id, action)| accepts(action).then_some(id))
+    }
+}
+
+/// 引擎生成的合法操作，或已通过当前决策窗口校验的手动选择。
+#[derive(Clone, Copy)]
+pub(super) struct BoundOperation {
+    pub(super) actor: usize,
+    pub(super) action: ActionId,
+}
+
+impl From<BoundOperation> for Operation {
+    fn from(op: BoundOperation) -> Self {
+        Self {
+            actor: op.actor,
+            action: op.action.0,
+        }
+    }
+}
+
+impl From<Operation> for BoundOperation {
+    fn from(op: Operation) -> Self {
+        Self {
+            actor: op.actor,
+            action: ActionId(op.action),
+        }
+    }
+}
+
+/// 监听器按全场名称匹配，覆盖不同单位的同名技能及状态、独立事件等来源。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct EventNameId(usize);
+
+#[derive(Clone, Default)]
+pub(super) struct EventNames<'a>(Option<Arc<HashMap<&'a str, EventNameId>>>);
+
+impl<'a> EventNames<'a> {
+    pub(super) fn bind(&mut self, name: &'a str) -> EventNameId {
+        let names = Arc::make_mut(self.0.get_or_insert_with(Arc::default));
+        let next = EventNameId(names.len());
+        *names.entry(name).or_insert(next)
+    }
+
+    pub(super) fn lookup(&self, name: &str) -> Option<EventNameId> {
+        self.0.as_ref()?.get(name).copied()
+    }
+}

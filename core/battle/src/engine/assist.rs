@@ -14,7 +14,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         user: usize,
         tier: u8,
-    ) -> impl Iterator<Item = Operation> + '_ {
+    ) -> impl Iterator<Item = BoundOperation> + '_ {
         self.input
             .mechanics
             .assist_skills
@@ -47,12 +47,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 {
                     return None;
                 }
-                let action = caster.spec.actions.iter().position(|a| {
-                    a.id == rule.action
-                        && a.kind == ActionKind::Skill
-                        && self.affordable(owner, a, CastMode::Normal)
+                let action = caster.spec.actions.find(&rule.action, |a| {
+                    a.kind == ActionKind::Skill && self.affordable(owner, a, CastMode::Normal)
                 })?;
-                Some(Operation {
+                Some(BoundOperation {
                     actor: self.observed_actor_index(owner),
                     action,
                 })
@@ -78,8 +76,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || !caster
                 .spec
                 .actions
-                .iter()
-                .any(|a| a.id == rule.refresh_action && self.affordable(owner, a, CastMode::Normal))
+                .named(&rule.refresh_action)
+                .any(|(_, a)| self.affordable(owner, a, CastMode::Normal))
     }
 
     pub(super) fn mark_assist(&mut self, owner: usize, user: usize, rule: &AssistSkill) -> bool {
@@ -99,7 +97,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn cast_assist(
         &mut self,
         user: usize,
-        op: &Operation,
+        op: &BoundOperation,
         rule: &'a AssistSkill,
         primary: Option<usize>,
         repeat: bool,

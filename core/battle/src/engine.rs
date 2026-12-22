@@ -5,7 +5,7 @@ use crate::{
     engine::timeline::{Timeline, DISTANCE},
     math,
     model::*,
-    modifiers::{InheritedValue, ModifierBook, Property},
+    modifiers::{InheritedValue, ModifierBook, ModifierId, Property},
 };
 use rand_chacha::ChaCha8Rng;
 
@@ -18,6 +18,8 @@ macro_rules! trace {
 }
 
 use crate::mechanics::attributes::{Attribute, Read};
+mod action;
+use action::{ActionId, ActionTable, BoundOperation, EventNameId, EventNames};
 mod aglaea;
 mod assist;
 mod attributes;
@@ -27,6 +29,7 @@ mod effects;
 mod elation;
 mod independent;
 use independent::{IndependentAction, IndependentId, Independents};
+mod modifier_index;
 mod operations;
 mod performers;
 mod resources;

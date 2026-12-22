@@ -305,16 +305,16 @@ impl<F: DamageFormula> State<'_, F> {
         }
         for m in &self.units[victim].modifiers.instances {
             let source = m.source_index;
-            let id = &m.state.id;
+            let id = m.state.id;
             if !self.units[source].alive() {
                 continue;
             }
-            if let Some(&ratio) = rules.damage_shares.get(id) {
+            if let Some(ratio) = self.modifier_index[id].share {
                 if victim != source {
                     return vec![(source, ratio)];
                 }
             }
-            let Some(&priority) = rules.team_damage_shares.get(id) else {
+            let Some(priority) = self.modifier_index[id].team_share else {
                 continue;
             };
             if !self.units[victim].on_row(BattleRow::Front) {
@@ -332,7 +332,7 @@ impl<F: DamageFormula> State<'_, F> {
                             .modifiers
                             .instances
                             .iter()
-                            .any(|other| other.source_index == source && other.state.id == *id)
+                            .any(|other| other.source_index == source && other.state.id == id)
                 })
                 .map(|(i, _)| (i, 0.))
                 .collect();
@@ -464,14 +464,9 @@ impl<F: DamageFormula> State<'_, F> {
             && !self.units[victim].ally
         {
             for m in &self.units[victim].modifiers.instances {
-                if self.attack.hit_modifiers.contains(&m.state.id.as_str()) {
-                    continue;
-                }
-                if let Some((id, _)) = self
-                    .input
-                    .mechanics
-                    .modifier_definitions
-                    .get_key_value(&m.state.id)
+                let id = m.state.id;
+                if self.modifier_index[id].definition.is_some()
+                    && !self.attack.hit_modifiers.contains(&id)
                 {
                     self.attack.hit_modifiers.push(id);
                 }

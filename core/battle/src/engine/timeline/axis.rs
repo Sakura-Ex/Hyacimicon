@@ -212,7 +212,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     speed: axis.speed,
                     remaining_distance: axis.remaining,
                     present: axis.active(&self.units),
-                    modifiers: summon.modifiers.states(),
+                    modifiers: self.modifier_index.states(&summon.modifiers),
                 }
             })
             .collect()

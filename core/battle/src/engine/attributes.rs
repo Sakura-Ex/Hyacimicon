@@ -101,11 +101,7 @@ impl<F: DamageFormula> State<'_, F> {
             if !rules.affects(stat) || !self.units[owner].alive() {
                 continue;
             }
-            let active = self.units[owner]
-                .modifiers
-                .instances
-                .iter()
-                .any(|m| m.state.id == field);
+            let active = self.units[owner].modifiers.contains(field);
             let bonus = |i| {
                 rules.bonus(
                     stat,
@@ -244,6 +240,9 @@ impl<F: DamageFormula> State<'_, F> {
                 .max_energy),
                 TargetValue::ModifierStacks(target, id) => {
                     let unit = &self.units[self.expression_target(owner, target)?];
+                    let Some(id) = self.modifier_index.resolve(id) else {
+                        return Ok(0.);
+                    };
                     Ok(unit
                         .modifiers
                         .instances

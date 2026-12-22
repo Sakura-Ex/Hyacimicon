@@ -1,5 +1,10 @@
 //! 独立倒计时仅推进变身回合。普通行动轴保留原有进度。
 use super::*;
+use std::{collections::BTreeMap, sync::Arc};
+
+/// 建场时按变身持有者绑定临时实体动作，重复变身和分支模拟共享同一份定义。
+pub(in crate::engine) type FormActions<'a> =
+    Option<Arc<BTreeMap<&'a str, (ActionTable<'a>, ActionId)>>>;
 
 #[derive(Clone)]
 pub(in crate::engine) struct Form<'a> {
@@ -11,7 +16,7 @@ pub(in crate::engine) struct Form<'a> {
     pub(in crate::engine) remaining: u8,
     pub(in crate::engine) lethal: bool,
     pub(in crate::engine) selecting: bool,
-    finisher: usize,
+    finisher: ActionId,
     started_at: f64,
 }
 
@@ -23,7 +28,10 @@ impl state::CombatUnit<'_> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(in crate::engine) fn validate_transformations(s: &Scenario) -> Result<(), String> {
+    pub(in crate::engine) fn bind_transformations(
+        s: &'a Scenario,
+    ) -> Result<FormActions<'a>, String> {
+        let mut bindings = BTreeMap::new();
         let mut entity_ids = std::collections::BTreeSet::new();
         for (owner, rule) in &s.mechanics.transformations {
             let mut actions = std::collections::BTreeSet::new();
@@ -70,14 +78,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err(format!("unknown transformation skill {owner:?}/{id:?}"));
                 }
             }
-            Self::follow_up_index(
-                &rule.entity_actions,
-                &rule.entity_id,
-                &rule.finisher,
-                "finisher",
-            )?;
+            let table = ActionTable::new(&rule.entity_actions);
+            let finisher =
+                Self::follow_up_index(&table, &rule.entity_id, &rule.finisher, "finisher")?;
+            bindings.insert(owner.as_str(), (table, finisher));
         }
-        Ok(())
+        Ok((!bindings.is_empty()).then(|| Arc::new(bindings)))
     }
 
     fn active_form(&self, actor: usize) -> Option<&Form<'a>> {
@@ -130,13 +136,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         actor: usize,
         point: DecisionPoint,
-    ) -> Result<Operation, String> {
+    ) -> Result<BoundOperation, String> {
         let form = self.form.as_ref().ok_or("missing active transformation")?;
         for (id, checks) in &form.rule.actions {
-            let Some(op) = self
-                .turn_actions(actor, point)
-                .find(|op| self.units[actor].spec.actions[op.action].id == *id)
-            else {
+            let action = self.units[actor].spec.actions.find(id, |_| true);
+            let Some(op) = self.turn_actions(actor, point).find(|op| {
+                op.actor == self.observed_actor_index(actor) && Some(op.action) == action
+            }) else {
                 continue;
             };
             let mut allowed = true;
@@ -164,12 +170,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.form.is_some() {
             return Err("invalid transformation".into());
         }
-        let finisher = Self::follow_up_index(
-            &rule.entity_actions,
-            &rule.entity_id,
-            &rule.finisher,
-            "finisher",
-        )?;
+        let (actions, finisher) = self
+            .form_actions
+            .as_ref()
+            .and_then(|forms| forms.get(owner.spec.id))
+            .cloned()
+            .ok_or("missing transformation action binding")?;
         if let Some(turn) = self.turn {
             let axis = turn.axis();
             let current = self.axes[axis].unit();
@@ -178,11 +184,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     // TurnStart 已结算，仅补回本次 TurnEnd 将扣除的增益寿命。
                     for m in &mut self.units[current].modifiers.instances {
                         if !m.ticks_on(BattleEvent::TurnEnd, Some(current), true)
-                            || self
-                                .input
-                                .mechanics
-                                .status_rules
-                                .get(&m.state.id)
+                            || self.modifier_index[m.state.id]
+                                .status
                                 .is_some_and(|s| s.kind != StatusKind::Buff)
                             || m.dot.is_some()
                             || m.break_tick.is_some()
@@ -201,7 +204,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let spec = state::UnitSpec {
             id: &rule.entity_id,
             stats: owner.spec.stats,
-            actions: &rule.entity_actions,
+            actions,
             max_energy: 0.,
             revival: None,
         };
@@ -222,11 +225,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         unit.modifiers.instances.retain(|m| {
             m.dot.is_none()
                 && m.break_tick.is_none()
-                && self
-                    .input
-                    .mechanics
-                    .status_rules
-                    .get(&m.state.id)
+                && self.modifier_index[m.state.id]
+                    .status
                     .is_none_or(|s| s.kind == StatusKind::Buff)
         });
         unit.unmodified_speed = owner.unmodified_speed;

@@ -6,6 +6,7 @@ use crate::modifiers::ModifierDefinition;
 pub(super) struct ActiveLink<'a> {
     owner: usize,
     sprite: usize,
+    key: ModifierId,
     rule: &'a MemospriteStatusLink,
     definition: &'a ModifierDefinition,
 }
@@ -39,7 +40,7 @@ impl<'a> ActiveLink<'a> {
     ) -> Result<bool, String> {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
         let (from, target) = self.endpoints();
-        let rule = state.input.mechanics.status_rules.get(&self.rule.modifier);
+        let rule = state.modifier_index[self.key].status;
         let mut changed = false;
         // 免控会移除两侧的共享状态，先固定待传递实例，避免依赖移除前的下标。
         let instances: Vec<_> = state.units[from]
@@ -48,7 +49,7 @@ impl<'a> ActiveLink<'a> {
             .iter()
             .filter(|instance| {
                 instance.link.is_none()
-                    && instance.state.id == self.rule.modifier
+                    && instance.state.id == self.key
                     && source.is_none_or(|index| instance.source_index == index)
             })
             .cloned()
@@ -123,8 +124,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if rule.memosprite != id {
                 continue;
             }
+            let key = self.modifier_index.known(&rule.modifier);
             let definition = &m.modifier_definitions[&rule.modifier];
             let link = ActiveLink {
+                key,
                 owner,
                 sprite,
                 rule,
@@ -176,13 +179,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn update_status_links(
         &mut self,
         holder: usize,
-        id: &str,
+        id: ModifierId,
         applied_by: Option<usize>,
     ) -> Result<(), String> {
         for i in 0..self.status_links.len() {
             let link = self.status_links[i];
             let (from, to) = link.endpoints();
-            if from != holder || link.rule.modifier != id {
+            if from != holder || link.key != id {
                 continue;
             }
             if let Some(source) = applied_by {

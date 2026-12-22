@@ -82,7 +82,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
         };
         if let Some(i) = request.summon {
-            debug_assert_eq!(action, 0);
+            debug_assert_eq!(action, ActionId(0));
             return self.state.act_summon(i);
         }
         let mut mode = match request.kind {
@@ -109,7 +109,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                         ..request
                     });
                 }
-                let heal = &caster.spec.actions[action];
+                let heal = caster.spec.actions.get(action);
                 let Some(target) = request
                     .primary_target
                     .or_else(|| self.state.lowest_front_ally(actor))
@@ -123,7 +123,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return result;
             }
         };
-        let skill = &self.state.units[actor].spec.actions[action];
+        let skill = self.state.units[actor].spec.actions.get(action);
         if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {
             return Err("free ultimate requires an ultimate action".into());
         }
@@ -269,7 +269,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 source,
             } = request;
             #[cfg(feature = "diagnostics")]
-            let action_id = &self.state.units[owner].spec.actions[action].id;
+            let action_id = &self.state.units[owner].spec.actions.get(action).id;
             if !self.state.is_primary_enemy(owner, source) {
                 trace!(
                     self.state,

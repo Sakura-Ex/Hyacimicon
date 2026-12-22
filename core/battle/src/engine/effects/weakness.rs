@@ -41,17 +41,14 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(super) fn attached_weaknesses(&self, owner: usize) -> impl Iterator<Item = Element> + '_ {
-        let mechanics = &self.input.mechanics;
         self.units[owner]
             .modifiers
             .instances
             .iter()
             .flat_map(move |instance| {
-                mechanics
-                    .modifier_weaknesses
-                    .get(&instance.state.id)
-                    .into_iter()
-                    .flatten()
+                self.modifier_index[instance.state.id]
+                    .weaknesses
+                    .iter()
                     .copied()
             })
             .chain(
@@ -86,7 +83,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 到期记录按单位下标连续写入。一次计时只移除状态，仍有来源的元素保持不变。
     pub(super) fn record_expired_weaknesses(
         &mut self,
-        expired: &[(Source, String)],
+        expired: &[(Source, ModifierId)],
         action: Option<&str>,
     ) {
         let sources = &self.input.mechanics.modifier_weaknesses;
@@ -100,8 +97,7 @@ impl<F: DamageFormula> State<'_, F> {
             let removed = element_mask(
                 group
                     .iter()
-                    .filter_map(|(_, id)| sources.get(id))
-                    .flatten()
+                    .flat_map(|(_, id)| self.modifier_index[*id].weaknesses)
                     .copied(),
             );
             if removed != 0 {

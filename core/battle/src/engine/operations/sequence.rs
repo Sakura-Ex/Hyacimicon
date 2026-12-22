@@ -13,9 +13,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn charge_sequence(
         &self,
         actor: usize,
-        action: usize,
+        action: ActionId,
     ) -> Option<&'a ChargeSequence> {
-        self.sequence_rule(actor, &self.units[actor].spec.actions[action])
+        self.sequence_rule(actor, self.units[actor].spec.actions.get(action))
     }
 
     pub(in crate::engine) fn choosing_sequence(&self) -> bool {
@@ -31,12 +31,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .unwrap_or_default()
     }
 
-    fn sequence_action(&self, actor: usize, id: &str) -> Result<usize, String> {
+    fn sequence_action(&self, actor: usize, id: &str) -> Result<ActionId, String> {
         self.units[actor]
             .spec
             .actions
-            .iter()
-            .position(|skill| skill.id == id)
+            .find(id, |_| true)
             .ok_or_else(|| format!("missing sequence action {id}"))
     }
 
@@ -49,12 +48,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = self.observed_actor_index(segment.actor);
         legal.push(Operation {
             actor,
-            action: self.sequence_action(segment.actor, &rule.charge)?,
+            action: self.sequence_action(segment.actor, &rule.charge)?.0,
         });
         if self.sequence_value(segment.actor, &rule.resource) > 0. {
             legal.push(Operation {
                 actor,
-                action: self.sequence_action(segment.actor, &rule.release)?,
+                action: self.sequence_action(segment.actor, &rule.release)?.0,
             });
         }
         Ok(())
@@ -63,10 +62,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn start_sequence(
         &mut self,
         actor: usize,
-        action: usize,
+        action: ActionId,
         mode: CastMode,
     ) -> Result<(), String> {
-        let skill = &self.units[actor].spec.actions[action];
+        let skill = self.units[actor].spec.actions.get(action);
         self.begin_action(actor, skill, None, mode, None)?;
         self.apply_effects(actor, &skill.id, &skill.effects)?;
         self.advance_sequence(Segment {
@@ -80,7 +79,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(in crate::engine) fn resume_sequence(
         &mut self,
-        choice: Option<usize>,
+        choice: Option<ActionId>,
     ) -> Result<(), String> {
         let mut segment = self.segment.take().ok_or("missing sequence")?;
         let actor = segment.actor;
@@ -95,7 +94,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             None => self.sequence_action(actor, &rule.charge)?,
         };
-        let child = &self.units[actor].spec.actions[index];
+        let child = self.units[actor].spec.actions.get(index);
         let key = if child.id == rule.charge {
             &rule.remaining
         } else {
@@ -115,7 +114,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let rule = self
             .charge_sequence(actor, segment.action)
             .ok_or("missing sequence rule")?;
-        let skill = &self.units[actor].spec.actions[segment.action];
+        let skill = self.units[actor].spec.actions.get(segment.action);
         if self.units[actor].alive() && self.has_segment_target(actor) {
             if self.sequence_value(actor, &rule.remaining) > 0. {
                 self.segment = Some(segment);
@@ -123,7 +122,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if self.sequence_value(actor, &rule.resource) > 0. {
                 let release = self.sequence_action(actor, &rule.release)?;
-                let effects = &self.units[actor].spec.actions[release].effects;
+                let effects = &self.units[actor].spec.actions.get(release).effects;
                 self.apply_effects(actor, &skill.id, effects)?;
             }
         }

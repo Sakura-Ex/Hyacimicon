@@ -335,16 +335,29 @@ pub struct ModifierState {
     pub remaining_ticks: Option<u32>,
 }
 
+/// 单场战斗内的状态种类编号。来源、传递链接与周期伤害序号独立区分实例。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ModifierId(pub(crate) usize);
+
+/// 活动状态仅保留编号和来源名称的借用，导出时再生成外部状态。
+#[derive(Clone, Copy)]
+pub(crate) struct ActiveModifier<'a> {
+    pub(crate) id: ModifierId,
+    pub(crate) source: &'a str,
+    pub(crate) stacks: u32,
+    pub(crate) remaining_ticks: Option<u32>,
+}
+
 /// 状态定义与施加或刷新时求值的属性快照。
 #[derive(Clone)]
 pub(crate) struct ModifierInstance<'a> {
     /// 所属对象的当前运行状态。
-    pub state: ModifierState,
+    pub state: ActiveModifier<'a>,
     /// 独立区分本地状态和不同传递规则的同名状态。
     pub(crate) link: Option<&'a MemospriteStatusLink>,
     /// Exact applying instance for recipient event lifetimes.
     pub(crate) source_index: usize,
-    /// 施加时使用的状态规则副本。
+    /// 借用施加时选定的共享规则。
     pub definition: &'a ModifierDefinition,
     // Values are evaluated at application/stack time and replaced on refresh.
     /// 施加或刷新时求值的每层属性贡献快照。
@@ -523,8 +536,8 @@ impl<'a> ModifierBook<'a> {
     /// 按 ID、来源和叠层规则施加状态，返回最终层数。
     pub fn apply(
         &mut self,
-        id: &str,
-        source: (usize, &str),
+        id: ModifierId,
+        source: (usize, &'a str),
         stacks: u32,
         definition: &'a ModifierDefinition,
         values: Vec<(Property, f64)>,
@@ -562,9 +575,9 @@ impl<'a> ModifierBook<'a> {
         });
         let instance = ModifierInstance {
             link: None,
-            state: ModifierState {
-                id: id.into(),
-                source: source.into(),
+            state: ActiveModifier {
+                id,
+                source,
                 stacks,
                 remaining_ticks: definition.lifetime.as_ref().map(|l| l.ticks),
             },
@@ -614,7 +627,7 @@ impl<'a> ModifierBook<'a> {
             position,
             ModifierInstance {
                 link: Some(rule),
-                state: source.state.clone(),
+                state: source.state,
                 source_index: source.source_index,
                 definition: source.definition,
                 values: source.values.clone(),
@@ -638,7 +651,7 @@ impl<'a> ModifierBook<'a> {
             if let Some(original) = source.and_then(|book| {
                 book.instances.iter().find(|other| {
                     other.link.is_none()
-                        && other.state.id == rule.modifier
+                        && other.state.id == m.state.id
                         && other.source_index == m.source_index
                 })
             }) {
@@ -656,7 +669,7 @@ impl<'a> ModifierBook<'a> {
 
     pub(crate) fn attach_break_tick(
         &mut self,
-        id: &str,
+        id: ModifierId,
         source: usize,
         element: crate::elements::Element,
         per_stack: f64,
@@ -678,8 +691,8 @@ impl<'a> ModifierBook<'a> {
         Ok(())
     }
 
-    /// Look up the active dot by status ID and source instance.
-    pub fn dot_snapshot(&self, id: &str, source: usize) -> Option<&DotSnapshot> {
+    /// 按状态编号和施加者实例查找持续伤害快照。
+    pub fn dot_snapshot(&self, id: ModifierId, source: usize) -> Option<&DotSnapshot> {
         self.instances
             .iter()
             .filter(|instance| instance.state.id == id)
@@ -705,7 +718,7 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 按 ID 和可选来源移除状态，返回移除数量和是否需要刷新生命上限。
-    pub fn remove(&mut self, id: &str, source: Option<usize>) -> (usize, bool) {
+    pub fn remove(&mut self, id: ModifierId, source: Option<usize>) -> (usize, bool) {
         let before = self.instances.len();
         let mut tracks_hp = false;
         self.instances.retain(|m| {
@@ -729,7 +742,7 @@ impl<'a> ModifierBook<'a> {
         event: BattleEvent,
         subject: Option<usize>,
         owner_is_subject: bool,
-        mut on_expire: impl FnMut(&str),
+        mut on_expire: impl FnMut(ModifierId),
     ) {
         self.instances.retain_mut(|m| {
             if m.ticks_on(event, subject, owner_is_subject) {
@@ -753,7 +766,7 @@ impl<'a> ModifierBook<'a> {
                     if m.has_currency_wars() {
                         self.currency_wars_revision += 1;
                     }
-                    on_expire(&m.state.id);
+                    on_expire(m.state.id);
                     return false;
                 }
             }
@@ -865,8 +878,8 @@ impl<'a> ModifierBook<'a> {
         Ok(crate::math::damage_retention(base)? * self.stack_retention())
     }
 
-    /// 导出当前活动状态的来源、层数和余寿命。
-    pub fn states(&self) -> Vec<ModifierState> {
-        self.instances.iter().map(|m| m.state.clone()).collect()
+    /// 按种类查询任一来源的活动状态。
+    pub(crate) fn contains(&self, id: ModifierId) -> bool {
+        self.instances.iter().any(|m| m.state.id == id)
     }
 }

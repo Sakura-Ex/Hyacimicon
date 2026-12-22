@@ -2,7 +2,7 @@
 //! 手动决策和自动执行共享可选名单。这里不另存角色状态。
 use super::*;
 mod transformation;
-pub(super) use transformation::Form;
+pub(super) use transformation::{Form, FormActions};
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn open_characters(&mut self) -> Result<(), String> {
@@ -78,9 +78,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .action_modifier_requirements
             .get(unit.spec.id)
             .and_then(|actions| actions.get(&action.id))
-            .is_none_or(|(id, required)| {
-                unit.modifiers.instances.iter().any(|m| m.state.id == *id) == *required
-            })
+            .is_none_or(|(id, required)| self.modifier_index.has(&unit.modifiers, id) == *required)
     }
 
     #[expect(deprecated, reason = "检查银狼变身期间的动作权限")]
@@ -105,19 +103,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn moment_action(
         &self,
         actor: usize,
-        index: usize,
-    ) -> Result<Option<usize>, String> {
+        index: ActionId,
+    ) -> Result<Option<ActionId>, String> {
         let index = self.performance_index(actor, index)?;
         let actions = &self.units[actor].spec.actions;
         Ok(self
-            .action_modifier_allows(actor, &actions[index])
+            .action_modifier_allows(actor, actions.get(index))
             .then_some(index))
     }
 
-    pub(super) fn automatic_choice(&self, user: Option<usize>, op: &Operation) -> bool {
+    pub(super) fn automatic_choice(&self, user: Option<usize>, op: &BoundOperation) -> bool {
         let actor = self.runtime_actor_index(op.actor);
         let unit = &self.units[actor];
-        let action = &unit.spec.actions[op.action];
+        let action = unit.spec.actions.get(op.action);
         if self
             .basic_enhancement(actor)
             .is_some_and(|rule| action.id == rule.cancel)
@@ -132,7 +130,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .get(unit.spec.id)
             .and_then(|actions| actions.get(&action.id))
         {
-            if unit.modifiers.instances.iter().any(|m| m.state.id == *id) {
+            if self.modifier_index.has(&unit.modifiers, id) {
                 return false;
             }
         }

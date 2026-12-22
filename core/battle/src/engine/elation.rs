@@ -224,17 +224,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.living_allies().any(|i| {
             let unit = &self.units[i];
             unit.spec.id == owner
-                && status.is_none_or(|id| unit.modifiers.instances.iter().any(|m| m.state.id == id))
+                && status.is_none_or(|id| self.modifier_index.has(&unit.modifiers, id))
         })
     }
 
     pub(in crate::engine) fn emanator(&self) -> Option<usize> {
         self.living_allies().find(|&i| {
-            self.units[i]
-                .modifiers
-                .instances
-                .iter()
-                .any(|m| m.state.id == AHA_EMANATOR)
+            self.modifier_index
+                .has(&self.units[i].modifiers, AHA_EMANATOR)
         })
     }
 
@@ -480,8 +477,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let action = self.units[actor]
             .spec
             .actions
-            .iter()
-            .position(|a| a.id == id)
+            .find(id, |_| true)
             .ok_or_else(|| format!("missing elation skill {id}"))?;
         if let Some(index) = self.moment_action(actor, action)? {
             self.act(actor, index, CastMode::Moment, None)?;
@@ -513,7 +509,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let active = moment
             .emanator_status
             .as_ref()
-            .is_some_and(|id| unit.modifiers.instances.iter().any(|m| m.state.id == *id))
+            .is_some_and(|id| self.modifier_index.has(&unit.modifiers, id))
             && self.living_holder(&star.owner, None);
         let speed = unit
             .axis

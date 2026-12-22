@@ -131,11 +131,8 @@ impl<F: DamageFormula> State<'_, F> {
         for m in &mut self.units[i].modifiers.instances {
             if m.dot.is_some()
                 || m.break_tick.is_some()
-                || self
-                    .input
-                    .mechanics
-                    .status_rules
-                    .get(&m.state.id)
+                || self.modifier_index[m.state.id]
+                    .status
                     .is_some_and(|s| s.kind != StatusKind::Buff)
             {
                 continue;
@@ -257,11 +254,7 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::HasDispellableDebuff { target } => {
                 self.any_status_target(actor, target, |unit| {
                     unit.modifiers.instances.iter().any(|m| {
-                        super::control::dispellable(
-                            m,
-                            StatusKind::Debuff,
-                            &self.input.mechanics.status_rules,
-                        )
+                        super::control::dispellable(m, StatusKind::Debuff, &self.modifier_index)
                     })
                 })?
             }
@@ -338,7 +331,10 @@ impl<F: DamageFormula> State<'_, F> {
                     && self.attack.owner.is_some_and(|owner| {
                         owner != actor && self.units[owner].ally == self.units[actor].ally
                     })
-                    && self.attack.hit_modifiers.contains(&id.as_str())
+                    && self
+                        .modifier_index
+                        .resolve(id)
+                        .is_some_and(|key| self.attack.hit_modifiers.contains(&key))
             }
             Condition::FrontAttackHitModifier { id } => {
                 self.current_summon.is_none()
@@ -347,16 +343,23 @@ impl<F: DamageFormula> State<'_, F> {
                         .owner
                         .is_some_and(|owner| self.units[owner].on_row(BattleRow::Front))
                     && self.finished_attack_recipients(actor).is_some()
-                    && self.attack.hit_modifiers.contains(&id.as_str())
+                    && self
+                        .modifier_index
+                        .resolve(id)
+                        .is_some_and(|key| self.attack.hit_modifiers.contains(&key))
             }
-            Condition::PhasingEnemyHasModifier { id } => self.pending_phases.iter().any(|&i| {
-                let unit = &self.units[i];
-                unit.ally != self.units[actor].ally
-                    && unit.modifiers.instances.iter().any(|m| m.state.id == *id)
-            }),
+            Condition::PhasingEnemyHasModifier { id } => {
+                self.modifier_index.resolve(id).is_some_and(|key| {
+                    self.pending_phases.iter().any(|&i| {
+                        let unit = &self.units[i];
+                        unit.ally != self.units[actor].ally && unit.modifiers.contains(key)
+                    })
+                })
+            }
             Condition::HasModifier { id, target } => {
+                let key = self.modifier_index.resolve(id);
                 self.any_status_target(actor, target, |unit| {
-                    unit.modifiers.instances.iter().any(|m| m.state.id == *id)
+                    key.is_some_and(|id| unit.modifiers.contains(id))
                 })?
             }
             Condition::HasDot { element, target } => {

@@ -402,10 +402,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let owner_is_subject = subject == Some(owner);
                 let before = unit.modifiers.instances.len();
-                let mut record = |_id: &str| {
+                let mut record = |_id: ModifierId| {
                     #[cfg(feature = "diagnostics")]
                     if self.trace {
-                        expired.push((Source::Unit(owner), _id.to_owned()));
+                        expired.push((Source::Unit(owner), _id));
                     }
                 };
                 unit.modifiers
@@ -446,7 +446,7 @@ impl<F: DamageFormula> State<'_, F> {
                         .tick(event, subject, subject_axis == Some(s.axis), |_id| {
                             #[cfg(feature = "diagnostics")]
                             if self.trace {
-                                expired.push((TraceAxis(s.axis), _id.to_owned()));
+                                expired.push((TraceAxis(s.axis), _id));
                             }
                         });
                 }
@@ -458,7 +458,7 @@ impl<F: DamageFormula> State<'_, F> {
                         "modifier_expired",
                         *owner,
                         Some(*owner),
-                        Some(id),
+                        Some(self.modifier_index[*id].name),
                         None,
                         None,
                     );
@@ -491,6 +491,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         // 游标保存在当前调用栈，嵌套事件可以独立遍历同一条链。
+        let source_name = action.and_then(|name| self.event_names.lookup(name));
         let mut next = entry.first;
         while let Some(t) = self.hooks.get(next) {
             let index = next;
@@ -500,7 +501,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .subject
                     .as_deref()
                     .is_some_and(|id| Some(id) != subject_id)
-                || t.spec.action.as_deref().is_some_and(|a| Some(a) != action)
+                || t.source_name.is_some_and(|id| Some(id) != source_name)
             {
                 continue;
             }

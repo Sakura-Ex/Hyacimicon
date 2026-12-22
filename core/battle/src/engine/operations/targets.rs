@@ -78,11 +78,8 @@ impl<F: DamageFormula> State<'_, F> {
             .iter()
             .filter(|m| {
                 m.break_tick.is_some()
-                    || self
-                        .input
-                        .mechanics
-                        .status_rules
-                        .get(&m.state.id)
+                    || self.modifier_index[m.state.id]
+                        .status
                         .map_or(m.dot.is_some(), |r| StatusKind::Debuff.includes(r.kind))
             })
             .count()
@@ -192,12 +189,12 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn primary_candidates(
         &self,
         actor: usize,
-        action: usize,
+        action: ActionId,
     ) -> Result<impl Iterator<Item = (usize, &str)> + '_, String> {
         let selecting_segment = self
             .segment
             .is_some_and(|s| s.actor == actor && s.action == action);
-        let action = &self.units[actor].spec.actions[action];
+        let action = self.units[actor].spec.actions.get(action);
         if !selecting_segment && action.next_target_segment(0).is_some() {
             return Err("segmented ultimate selects targets after launch".into());
         }
@@ -265,18 +262,15 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Option<usize> {
         let mechanics = &self.input.mechanics;
         let owner = self.units[actor].spec.id;
-        let marked = |i: usize, id: &str| {
-            self.units[i]
-                .modifiers
-                .instances
-                .iter()
-                .any(|m| m.state.id == id)
+        let marked = |i: usize, id: Option<ModifierId>| {
+            id.is_some_and(|key| self.units[i].modifiers.contains(key))
         };
         if let Some(id) = mechanics
             .strong_enemy_targets
             .get(owner)
             .and_then(|a| a.get(&action.id))
         {
+            let id = self.modifier_index.resolve(id);
             return self.candidates(actor, false).min_by_key(|&i| {
                 let enemy = self.units[i].spec.id;
                 (
@@ -290,7 +284,9 @@ impl<F: DamageFormula> State<'_, F> {
             .enemy_target_modifiers
             .get(owner)?
             .get(&action.id)?;
-        self.candidates(actor, false).find(|&i| marked(i, id))
+        let id = self.modifier_index.resolve(id)?;
+        self.candidates(actor, false)
+            .find(|&i| self.units[i].modifiers.contains(id))
     }
 
     pub(in crate::engine) fn lowest_front_ally(&self, actor: usize) -> Option<usize> {

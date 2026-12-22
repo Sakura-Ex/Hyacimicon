@@ -454,6 +454,7 @@ impl<F: DamageFormula> State<'_, F> {
         let element = s.element;
         let kind = status_kind(element);
         let id = status_id(element);
+        let key = self.modifier_index.known(id);
         let axis = self.units[victim].axis;
         if let Some(i) = axis {
             self.shift_axis(actor, action, i, -0.25, false, None)?;
@@ -500,14 +501,14 @@ impl<F: DamageFormula> State<'_, F> {
         let source = self.units[actor].spec.id;
         let book = &mut self.units[victim].modifiers;
         let _stacks = book.apply(
-            id,
+            key,
             (actor, source),
             s.stacks,
             definition(element),
             values,
             None,
         );
-        book.attach_break_tick(id, actor, element, s.per_stack, self.actions)?;
+        book.attach_break_tick(key, actor, element, s.per_stack, self.actions)?;
         self.has_normal_turn_start_end = true;
         self.by_event[BattleEvent::NormalTurnStartEnd as usize].ticks_modifiers = true;
         if element == Element::Imaginary {
@@ -553,7 +554,7 @@ impl<F: DamageFormula> State<'_, F> {
             if !unit.alive() || unit.revivals_left != lives {
                 break;
             }
-            let Some((actor, element, id, base)) =
+            let Some((actor, element, key, base)) =
                 unit.modifiers.instances.iter_mut().find_map(|m| {
                     let tick = m.break_tick.as_mut()?;
                     if tick.serial != serial {
@@ -565,7 +566,7 @@ impl<F: DamageFormula> State<'_, F> {
                     Some((
                         m.source_index,
                         tick.element,
-                        m.state.id.clone(),
+                        m.state.id,
                         tick.per_stack * f64::from(m.state.stacks) * detonation.unwrap_or(1.),
                     ))
                 })
@@ -575,13 +576,14 @@ impl<F: DamageFormula> State<'_, F> {
             if element == Element::Imaginary {
                 continue;
             }
+            let id = self.modifier_index[key].name;
             let amount =
-                self.break_amount(actor, victim, &id, element, base, BreakPhase::Periodic)?;
+                self.break_amount(actor, victim, id, element, base, BreakPhase::Periodic)?;
             let (mut report, broken) = self.apply_damage(
                 HitKind::Break,
                 actor.into(),
                 victim,
-                &id,
+                id,
                 DamageResult::plain(amount),
             )?;
             report.dot_element = element.supports_dot().then_some(element);
@@ -590,13 +592,13 @@ impl<F: DamageFormula> State<'_, F> {
                 target: Some(victim),
                 change: EventResult::Damage(report),
             };
-            self.settle_hp_loss(victim, context, &id, &broken)?;
+            self.settle_hp_loss(victim, context, id, &broken)?;
             if element == Element::Ice
                 && self.units[victim].alive()
                 && self.units[victim].revivals_left == lives
             {
                 frozen = true;
-                self.shift_axis(actor, &id, self.primary(victim), 0.5, true, None)?;
+                self.shift_axis(actor, id, self.primary(victim), 0.5, true, None)?;
             }
         }
         Ok(frozen)

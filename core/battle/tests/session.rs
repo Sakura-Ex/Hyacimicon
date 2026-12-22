@@ -4,6 +4,7 @@ mod engine;
 mod fork;
 #[cfg(feature = "diagnostics")]
 mod full_battle;
+mod identifiers;
 #[cfg(feature = "diagnostics")]
 mod manual_primary_target;
 #[cfg(feature = "diagnostics")]

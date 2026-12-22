@@ -342,11 +342,16 @@ impl<F: DamageFormula> State<'_, F> {
             .mechanics
             .ultimate_forms
             .get(self.units[source].spec.id);
+        let Some(key) = self.modifier_index.resolve(blessings::WEAVING) else {
+            return false;
+        };
         blessings::grants_weaving(action, form)
             && self.owned_memosprite(source) == Some(actor)
-            && recipient.modifiers.instances.iter().any(|m| {
-                m.link.is_none() && m.source_index == actor && m.state.id == blessings::WEAVING
-            })
+            && recipient
+                .modifiers
+                .instances
+                .iter()
+                .any(|m| m.link.is_none() && m.source_index == actor && m.state.id == key)
     }
 
     pub(super) fn weaving_end(

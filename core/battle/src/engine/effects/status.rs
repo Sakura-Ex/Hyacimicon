@@ -138,16 +138,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         stacks: &Expression,
         target: Target,
     ) -> Result<(), String> {
-        let definition = self
-            .input
-            .mechanics
-            .modifier_definitions
-            .get(id)
+        let key = self
+            .modifier_index
+            .resolve(id)
+            .ok_or_else(|| format!("unknown modifier definition {id}"))?;
+        let entry = self.modifier_index[key];
+        let definition = entry
+            .definition
             .ok_or_else(|| format!("unknown modifier definition {id}"))?;
         if self
             .spent_death_guards
             .iter()
-            .any(|(source, key)| *source == actor && key == id)
+            .any(|&(source, spent)| source == actor && spent == key)
         {
             return Ok(());
         }
@@ -164,10 +166,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut values = self.modifier_values(actor, id, definition)?;
         let source = self.units[actor].spec.id;
         let dot = definition.dot_spec(id)?;
-        let rule = self.input.mechanics.status_rules.get(id);
+        let rule = entry.status;
         #[cfg(feature = "diagnostics")]
-        let track_weakness =
-            self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
+        let track_weakness = self.trace && !self.modifier_index[key].weaknesses.is_empty();
         let mut recipients = if target == Target::EnemyAuraRecipients {
             self.enemy_aura_recipients(actor)
         } else if target == Target::ParticipantRoster {
@@ -205,7 +206,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some((element, ratio)) => Some(
                     match self
                         .effect_modifiers(recipient, summon)
-                        .dot_snapshot(id, actor)
+                        .dot_snapshot(key, actor)
                     {
                         Some(snapshot) => snapshot.clone(),
                         None => self.capture_dot(actor, element, self.evaluate(actor, ratio)?)?,
@@ -216,7 +217,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
             let _count = self.effect_modifiers(recipient, summon).apply(
-                id,
+                key,
                 (actor, source),
                 count as u32,
                 definition,
@@ -224,7 +225,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 snapshot,
             );
             if self.has_status_links() && summon.is_none() {
-                self.update_status_links(recipient, id, Some(actor))?;
+                self.update_status_links(recipient, key, Some(actor))?;
             }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
@@ -267,11 +268,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .event
             .target
             .ok_or("transfer requires an event target")?;
+        let Some(key) = self.modifier_index.resolve(id) else {
+            return Ok(());
+        };
         let Some(instance) = self.units[from]
             .modifiers
             .instances
             .iter()
-            .find(|m| m.state.id == id && m.source_index == actor && m.link.is_none())
+            .find(|m| m.state.id == key && m.source_index == actor && m.link.is_none())
             .cloned()
         else {
             return Ok(());
@@ -286,16 +290,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if targets.next().is_some() {
             return Err("modifier transfer requires a single recipient".into());
         }
-        if from == to
-            || self.units[to]
-                .modifiers
-                .instances
-                .iter()
-                .any(|m| m.state.id == id)
-        {
+        if from == to || self.units[to].modifiers.contains(key) {
             return Ok(());
         }
-        if let Some(rule) = self.input.mechanics.status_rules.get(id) {
+        if let Some(rule) = self.modifier_index[key].status {
             if self.block_incoming_status(actor, to, rule.kind)? {
                 return Ok(());
             }
@@ -304,12 +302,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if definition.tracks_speed() {
             self.prepare_speed(to, definition.uses_base_speed())?;
         }
-        self.remove_modifier_from_targets(actor, id, Some(actor), None, Targets::One(Some(from)))?;
+        self.remove_modifier_from_targets(actor, key, Some(actor), None, Targets::One(Some(from)))?;
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
         self.units[to].modifiers.install(None, instance);
         if self.has_status_links() {
-            self.update_status_links(to, id, Some(actor))?;
+            self.update_status_links(to, key, Some(actor))?;
         }
         if definition.tracks_hp() {
             self.refresh_modified_hp(to)?;
@@ -323,11 +321,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             id,
             Some(f64::from(stacks)),
         );
-        if self
-            .input
-            .mechanics
-            .status_rules
-            .get(id)
+        if self.modifier_index[key]
+            .status
             .is_some_and(|r| r.kind == StatusKind::Control)
         {
             self.control_applied(actor, to, action)?;
@@ -363,32 +358,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 self.targets(actor, action, target)?
             };
-        self.remove_modifier_from_targets(actor, id, source, summon, recipients)
+        let Some(key) = self.modifier_index.resolve(id) else {
+            return Ok(());
+        };
+        self.remove_modifier_from_targets(actor, key, source, summon, recipients)
     }
 
+    /// 以本场编号移除选定来源的状态，按需同步链接、生命上限和诊断记录。
     pub(super) fn remove_modifier_from_targets(
         &mut self,
         _actor: usize,
-        id: &str,
+        key: ModifierId,
         source: Option<usize>,
         summon: Option<SummonId>,
         recipients: Targets,
     ) -> Result<(), String> {
         #[cfg(feature = "diagnostics")]
-        let track_weakness =
-            self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
+        let track_weakness = self.trace && !self.modifier_index[key].weaknesses.is_empty();
         for recipient in recipients {
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
-            let (removed, tracks_hp) = self.effect_modifiers(recipient, summon).remove(id, source);
+            let (removed, tracks_hp) = self.effect_modifiers(recipient, summon).remove(key, source);
             if self.has_status_links() && removed != 0 && summon.is_none() {
-                self.update_status_links(recipient, id, None)?;
+                self.update_status_links(recipient, key, None)?;
             }
             if tracks_hp {
                 self.refresh_modified_hp(recipient)?;
             }
             #[cfg(feature = "diagnostics")]
             {
+                let id = self.modifier_index[key].name;
                 if self.trace {
                     for _ in 0..removed {
                         self.trace_modifier_change(

@@ -6,7 +6,7 @@ use super::*;
 pub(in crate::engine) struct Ultimate {
     priority: i64,
     pub(in crate::engine) actor: usize,
-    pub(in crate::engine) action: usize,
+    pub(in crate::engine) action: ActionId,
 }
 
 impl Ultimate {
@@ -15,26 +15,22 @@ impl Ultimate {
         unit: &'a UnitSpec<'_>,
         rules: &'a Mechanics,
     ) -> impl Iterator<Item = Self> + 'a {
-        unit.actions
-            .iter()
-            .enumerate()
-            .filter_map(move |(action, a)| {
-                if a.kind != ActionKind::Ultimate || rules.trigger_only_ultimates.contains(unit.id)
-                {
-                    return None;
-                }
-                // 先扩宽到 i64，反向排列时也能容纳 i32::MIN 的相反数。
-                let priority = i64::from(*rules.ultimate_priority.get(unit.id).unwrap_or(&0));
-                Some(Self {
-                    priority: if rules.larger_priority_first {
-                        -priority
-                    } else {
-                        priority
-                    },
-                    actor,
-                    action,
-                })
+        unit.actions.entries().filter_map(move |(action, a)| {
+            if a.kind != ActionKind::Ultimate || rules.trigger_only_ultimates.contains(unit.id) {
+                return None;
+            }
+            // 先扩宽到 i64，反向排列时也能容纳 i32::MIN 的相反数。
+            let priority = i64::from(*rules.ultimate_priority.get(unit.id).unwrap_or(&0));
+            Some(Self {
+                priority: if rules.larger_priority_first {
+                    -priority
+                } else {
+                    priority
+                },
+                actor,
+                action,
             })
+        })
     }
 }
 
@@ -247,7 +243,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .retain(|p| p.actor != index || p.summon.is_some() || p.action.is_none());
 
         self.field.ultimates.retain(|op| op.actor != index);
-        self.units[index].spec.actions = actions;
+        self.units[index].spec.actions = ActionTable::new(actions);
 
         for ult in Ultimate::for_unit(index, &self.units[index].spec, &self.input.mechanics) {
             let at = self.field.ultimates.partition_point(|other| other < &ult);
@@ -341,6 +337,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 历史实例和轴只向末尾追加，阵营分区只调整场上名单。
     pub(in crate::engine) fn enter_unit(&mut self, mut unit: CombatUnit<'a>) -> usize {
+        unit.bind_form_modifier(&self.modifier_index);
         let index = self.units.len();
         self.field.register(index, unit.ally);
         for ult in Ultimate::for_unit(index, &unit.spec, &self.input.mechanics) {
