@@ -48,23 +48,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 .dispatch_turn(BattleEvent::NormalTurnStartEnd, axis)?;
         }
 
-        self.state.settle_enemy_phases()?;
-
-        // 开始阶段的亡语先于全灭检查。回合主人阵亡时，补位和收尾留给公共边界。
-        let had_rattles = !self.state.death_rattles.is_empty();
-        if had_rattles && self.drain_death_rattles(cancel)? {
+        if !self.settle_turn_start(actor, cancel)? {
             return Ok(());
-        }
-        // 回合开始的持续伤害可能清空血条，新阶段可能清除控制。选招前重新检查。
-        self.state.refresh_control()?;
-        if self.settle_elimination() != FieldStatus::Active {
-            return Ok(());
-        }
-        if had_rattles && self.state.units[actor].alive() {
-            if self.stop_before_action(cancel) {
-                return Ok(());
-            }
-            self.state.refill_queue()?;
         }
         if frozen || !self.state.can_act(actor) {
             return Ok(());

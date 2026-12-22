@@ -582,25 +582,10 @@ enum ReadyRequest {
 pub(super) struct PendingQueue {
     turns: std::collections::VecDeque<Pending>,
     direct_actions: std::collections::VecDeque<Pending>,
-    /// 急救等插入只执行效果。跨选招暂停和 fork 保留同一时刻的出队计数。
-    progress: (u32, f64),
-    requests: usize,
 }
 
 impl PendingQueue {
     pub(super) const LIMIT: usize = 10_000;
-
-    fn begin_request(&mut self, actions: u32, now: f64) -> Result<(), String> {
-        if self.progress != (actions, now) {
-            self.progress = (actions, now);
-            self.requests = 0;
-        }
-        if self.requests >= Self::LIMIT {
-            return Err("runtime request budget exceeded".into());
-        }
-        self.requests += 1;
-        Ok(())
-    }
 
     pub(super) fn push(&mut self, request: Pending) {
         match request.kind {
@@ -1001,16 +986,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Some(actor)
     }
 
-    pub(super) fn pop_ready_request(&mut self) -> Result<Option<Pending>, String> {
-        let Some(request) = self.ready_request() else {
-            return Ok(None);
-        };
-        self.pending
-            .begin_request(self.actions, self.timeline.now())?;
-        Ok(match request {
+    pub(super) fn pop_ready_request(&mut self) -> Option<Pending> {
+        match self.ready_request()? {
             ReadyRequest::Turn(i) => self.pending.turns.remove(i),
             ReadyRequest::Action => self.pending.direct_actions.pop_front(),
-        })
+        }
     }
 
     /// Read the actor's current stat for a damage, heal, or shield effect.
@@ -1071,6 +1051,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .waves
             .first()
             .ok_or("scenario requires at least one wave")?;
+        if s.waves.iter().any(Vec::is_empty) {
+            return Err("each wave requires at least one enemy".into());
+        }
         if let Some(capacity) = s.mechanics.queue_capacity {
             if capacity == 0 || s.waves.len() != 1 {
                 return Err(

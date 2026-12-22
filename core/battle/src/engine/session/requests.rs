@@ -16,7 +16,11 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         self.state
             .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
         // 回合开始触发的反击先出队，行动后再恢复选招或收尾。
-        if self.state.has_ready_request() || !self.state.death_rattles.is_empty() {
+        if self.state.has_ready_request()
+            || !self.state.death_rattles.is_empty()
+            || !self.state.pending_phases.is_empty()
+            || self.state.refill_queue()?
+        {
             return Ok(());
         }
         self.resume_form_turn(automatic)
@@ -43,6 +47,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         &mut self,
         request: Pending,
         automatic: bool,
+        cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
         let actor = request.actor;
         if !self.state.can_execute_request(actor) {
@@ -65,6 +70,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             );
             self.state
                 .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
+            if !self.settle_turn_start(actor, cancel)? {
+                return Ok(());
+            }
             if !self.state.can_execute_request(actor) {
                 self.end_inserted_turn(actor);
                 return Ok(());
@@ -157,8 +165,13 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         // 额外回合开始可以补充代付资源，须在支付检查和随机改选之前结算。
         if request.kind == RequestKind::ExtraTurn {
+            let phase = self.state.units[actor].phase;
             self.state
                 .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
+            // 敌方切换动作表后，旧下标可能已指向另一招。
+            if !self.settle_turn_start(actor, cancel)? || self.state.units[actor].phase != phase {
+                return Ok(());
+            }
         }
         if !self.state.can_execute_request(actor) || !self.state.affordable(actor, skill, mode) {
             trace!(self.state, "request_invalid", actor, None, None, None, None);

@@ -875,12 +875,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             return self.automatic_form_action(i, point).map(Some);
         }
-        let mut operations = self.legal_operations(point, actor).peekable();
-        if operations.peek().is_none() {
-            return Ok(None);
-        }
-        let choice = operations.find(|op| self.automatic_choice(actor, op));
-        if choice.is_none() && point != DecisionPoint::Insert {
+        let choice = self
+            .legal_operations(point, actor)
+            .find(|op| self.automatic_choice(actor, op));
+        if choice.is_none() && actor.is_some_and(|i| self.turn_actions(i, point).next().is_some()) {
             return Err("turn policy declined all legal actions".into());
         }
         Ok(choice)
@@ -1010,6 +1008,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             enemy_skill_points: self.sp[1],
             axis,
             units: self.unit_snapshots(units)?,
+        };
+        // 回合操作总排在终结技之前。只剩终结技时允许手动放弃插入。
+        let point = if point == DecisionPoint::NormalTurn
+            && legal.first().is_some_and(|op| {
+                let actor = self.runtime_actor_index(op.actor);
+                self.units[actor].spec.actions.get(ActionId(op.action)).kind == ActionKind::Ultimate
+            }) {
+            DecisionPoint::Insert
+        } else {
+            point
         };
         Ok(Decision {
             id,
