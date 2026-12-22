@@ -1,11 +1,7 @@
 //! GridFightRoleStar 150202、GridFightBackBESkillConfig 150202xx 与 GridFightBackRoleRank。
 use crate::{characters::elation::yao_guang::assembly, model::*};
 
-impl YaoGuang {
-    pub(crate) fn moment_energy(&self) -> Option<f64> {
-        self.war.then_some(20.)
-    }
-}
+pub(crate) const AFTER_MOMENT_ENERGY: f64 = 20.;
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,

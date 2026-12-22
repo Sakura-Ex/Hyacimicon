@@ -1,5 +1,6 @@
 //! 4.7 AvatarSkillConfig 150201–04、150207、150220、150229 与 Avatar_YaoGuang_00_Ability。
 pub(crate) mod assembly;
+use super::runtime::{Additional, AttackBonus, Panel, Performer, Support};
 use crate::{
     characters::{attack_damage, attack_toughness, n, skill_growth_steps as growth},
     elements::Element,
@@ -17,24 +18,6 @@ pub(crate) const FIELD: &str = "yao_guang/field";
 pub(crate) const WHISPER: &str = "yao_guang/whisper";
 pub(crate) const FORTUNE: &str = "yao_guang/fortune";
 const PEN: &str = "yao_guang/penetration";
-
-/// 大吉大利在整次攻击结束时确定次数和倍率，每次触发再选目标、读欢愉度。
-pub(crate) struct Fortune {
-    pub(crate) repeats: u8,
-    pub(crate) element: Element,
-    all_targets: bool,
-    ratio: f64,
-}
-
-impl Fortune {
-    pub(crate) fn needs_draw(&self, targets: usize) -> bool {
-        !self.all_targets && targets > 1
-    }
-
-    pub(crate) fn damage(&self, level: f64, multiplier: f64, attacker: f64, owner: f64) -> f64 {
-        level * self.ratio * multiplier * (1. + attacker.max(owner))
-    }
-}
 
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(
@@ -105,18 +88,22 @@ impl YaoGuang {
             aha_speed_bonus: self.axis_speed,
         }
     }
+}
 
-    pub(crate) fn fortune(
+/// 大吉大利按完整攻击触发，消耗战技点时的第二次附伤沿用同一倍率。
+impl AttackBonus for YaoGuang {
+    fn additional(
         &self,
         attacker: &str,
         banger: f64,
         spent_sp: bool,
-        promoted: impl FnOnce() -> bool,
-    ) -> Option<Fortune> {
+        promoted: &dyn Fn() -> bool,
+    ) -> Option<Additional> {
         if banger <= 0. {
             return None;
         }
-        Some(Fortune {
+        Some(Additional {
+            action: FORTUNE,
             element: *self.ally_elements.get(attacker)?,
             ratio: self.talent * if promoted() { 1.2 } else { 1. },
             repeats: 1 + u8::from(!self.war && spent_sp),
@@ -124,63 +111,66 @@ impl YaoGuang {
         })
     }
 
-    pub(crate) fn elation_defense_ignore(&self, base: f64) -> f64 {
-        if self.rank >= 1 {
-            base + 0.2
-        } else {
-            base
-        }
+    fn damage(
+        &self,
+        hit: &Additional,
+        level: f64,
+        multiplier: f64,
+        attacker: f64,
+        owner: f64,
+    ) -> f64 {
+        level * hit.ratio * multiplier * (1. + attacker.max(owner))
+    }
+}
+
+impl Performer for YaoGuang {
+    fn base(&self) -> &'static str {
+        ELATION
     }
 
-    pub(crate) fn grants_team_speed(&self) -> bool {
-        self.rank >= 2
+    fn field(&self) -> Option<&'static str> {
+        Some(FIELD)
     }
 
-    pub(crate) fn extra_moment_multiplier(&self, kind: Option<ActionKind>, attack: bool) -> f64 {
-        if self.rank >= 4 && kind == Some(ActionKind::Elation) && attack {
-            1.5
-        } else {
-            1.
-        }
-    }
-
-    pub(crate) fn team_merrymaking(&self) -> f64 {
-        if self.rank >= 6 {
-            0.25
+    fn field_share(&self, stat: Attribute, active: bool) -> f64 {
+        if active && stat == Attribute::Elation {
+            self.field_share
         } else {
             0.
         }
     }
 
-    pub(crate) fn with_field_share(
-        &self,
-        stat: Attribute,
-        field: bool,
-        own: f64,
-        source_elation: impl FnOnce() -> Result<f64, String>,
-    ) -> Result<f64, String> {
-        if !field || stat != Attribute::Elation || self.field_share == 0. {
-            return Ok(own);
-        }
-        Ok(own + self.field_share * source_elation()?)
+    fn attack_bonus(&self) -> Option<&dyn AttackBonus> {
+        Some(self)
     }
 
-    pub(crate) fn affects(stat: Attribute) -> bool {
+    fn support(&self) -> Support {
+        Support {
+            grants_team_speed: self.rank >= 2,
+            elation_defense_ignore: if self.rank >= 1 { 0.2 } else { 0. },
+            extra_moment_multiplier: if self.rank >= 4 { 1.5 } else { 1. },
+            team_merrymaking: if self.rank >= 6 { 0.25 } else { 0. },
+            ..Support::default()
+        }
+    }
+
+    fn affects(&self, stat: Attribute) -> bool {
         matches!(
             stat,
             Attribute::Speed | Attribute::CritDamage | Attribute::Elation
         )
     }
 
-    pub(crate) fn bonus(
-        &self,
-        stat: Attribute,
-        own: bool,
-        speed: f64,
-        base_speed: f64,
-        field: bool,
-    ) -> f64 {
-        let e2 = self.grants_team_speed() && (field || self.war);
+    fn bonus(&self, stat: Attribute, panel: Panel) -> f64 {
+        let Panel {
+            own,
+            speed,
+            base_speed,
+            field_active,
+            grants_team_speed,
+            ..
+        } = panel;
+        let e2 = grants_team_speed && (field_active || self.war);
         match stat {
             Attribute::Speed if e2 => base_speed * 0.12,
             Attribute::CritDamage if own => self.crit_damage,

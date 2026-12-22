@@ -2,8 +2,6 @@
 use super::*;
 use crate::expression::{Expression, TargetContextField, TargetHealthField, TargetValue};
 
-mod yao_guang;
-
 struct Path<'a> {
     key: (usize, Attribute, Read),
     parent: Option<&'a Path<'a>>,
@@ -80,6 +78,46 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(())
+    }
+
+    /// 分享给持有者时也只转化一次，沿当前属性路径检查循环。
+    fn field_attribute(
+        &self,
+        actor: usize,
+        stat: Attribute,
+        parent: Option<&Path<'_>>,
+    ) -> Result<f64, String> {
+        if !self.units[actor].ally {
+            return Ok(0.);
+        }
+        let mut total = 0.;
+        for binding in &self.performers {
+            let owner = binding.owner;
+            let rules = binding.rules;
+            let Some(field) = binding.field else {
+                continue;
+            };
+            if !rules.affects(stat) || !self.units[owner].alive() {
+                continue;
+            }
+            let active = self.units[owner]
+                .modifiers
+                .instances
+                .iter()
+                .any(|m| m.state.id == field);
+            let bonus = |i| rules.bonus(stat, self.performer_panel(i, binding, active));
+            let mut value = bonus(actor);
+            let share = rules.field_share(stat, active);
+            if share != 0. {
+                let source = self.character_attribute(owner, stat)
+                    + self.shield_attribute(owner, stat)
+                    + bonus(owner);
+                value +=
+                    share * self.modified_attribute(owner, stat, Read::Total, parent, source)?;
+            }
+            total += value;
+        }
+        Ok(total)
     }
 
     /// 倍率只传递相对中性值的变化量，避免重复累加 1。
@@ -346,7 +384,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let base =
             base + self.character_attribute(actor, stat) + self.shield_attribute(actor, stat);
-        let base = base + self.yao_attribute(actor, stat, parent)?;
+        let base = base + self.field_attribute(actor, stat, parent)?;
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
         if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
             if let Some(kit) = self.wolf_kit(actor) {

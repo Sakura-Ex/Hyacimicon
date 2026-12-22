@@ -134,3 +134,17 @@
 - [专项回归](../../../core/battle/tests/currency_wars/aventurine_sp.rs)让克拉拉受三段群攻后反击一次。关闭旧梦时热意为 1，开启时为 3。另查两段追击附伤是否计入命中，以及隔离场景中两名监听者能否同时收到本组追击标记。
 - 在迁移结果上单独修复命中判断后，原 1,500 项中仅[第二组十人混编](../../../core/battle/tests/currency_wars/aventurine.rs)的事件、随机数和战果改变。首次差异为[刃的追击](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)后出现 `aventurine_sp/crit`。两种阵型、三个种子、两种登记顺序共 12 份战果均受影响，各组正反顺序及快照往返仍一致。
 - 战斗默认 1,201 项、全特性 1,508 项，整局 64 项，工作区默认 1,916 项、全特性 1,978 项通过。格式检查和四个相关包全目标 Clippy 通过。以上为代码与配置对照。
+
+## 爻光的运行时迁移
+
+[爻光](../../../core/battle/src/characters/elation/yao_guang.rs)和砂金·戏浪共用[登记入口](../../../core/battle/src/model/scenario.rs)、[持有者绑定和权限检查](../../../core/battle/src/engine/performers.rs)。两人直接共用 Performer 原有的 base、affects、bonus。爻光沿用其余五个方法的默认行为，无需计数器、团队修饰写入、事件回调、技能替换或待执行标记。
+
+[运行时接口](../../../core/battle/src/characters/elation/runtime.rs)从 8 个方法增至 12 个。新增四项目前仅爻光使用，后续角色按实际需要复用。
+
+- field 和 field_share 声明结界及分享比例。引擎读取来源当前属性，向自身分享时也只计算一次。
+- attack_bonus 提供大吉大利的触发条件和伤害算法。[攻击结算](../../../core/battle/src/engine/effects/attack/performers.rs)保存本次攻击命中的目标，每次附伤前复核存活。砂金·戏浪按攻击组计数，爻光按完整攻击触发。
+- support 汇总星魂效果。登记时从[货币战争配置](../../../core/battle/src/currency_wars/characters/elation/yao_guang.rs)补入后台回能。引擎在结算时检查来源存活、结界状态、时刻类型和伤害类型。Context 和 Values 的权限保持原样。
+
+[专项测试](../../../core/battle/tests/currency_wars/yao_guang.rs)新增 10 项，共 17 项。隔离对照 d62f9fc5 的 1,508 项测试，输入摘要、事件类型与动作、数值、暴击、随机数及战果均一致。另取前台本体与后台三档星级，各配零至六魂，和砂金·戏浪混编。28 份旧场景均能读取并与新组装的配置一致。种子 1、42、123 共 84 次回放，记录项及顺序一致。实战待核项见[清理清单](cleanup.md)。
+
+战斗默认 1,209 项、全特性 1,518 项，整局 64 项，工作区默认 1,926 项、全特性 1,988 项通过。格式检查和四个相关包全目标 Clippy 通过。

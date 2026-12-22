@@ -1,12 +1,17 @@
 //! 建场绑定参演实例，分派时检查存活与行动权限。
 use super::*;
 pub(super) use crate::characters::elation::runtime::Event;
-use crate::characters::elation::runtime::{Context, Panel, Performer, Values};
+use crate::characters::elation::runtime::{
+    AttackBonus, Context, Panel, Performer, Support, Values,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Binding<'a> {
-    owner: usize,
-    rules: &'a dyn Performer,
+    pub(super) owner: usize,
+    pub(super) rules: &'a dyn Performer,
+    pub(super) attack_bonus: Option<&'a dyn AttackBonus>,
+    pub(super) field: Option<&'static str>,
+    pub(super) support: Support,
     keys: &'static [&'static str],
     team_modifier: Option<&'static Effect>,
 }
@@ -37,12 +42,18 @@ pub(super) fn bind<'a>(
     units: &[state::CombatUnit<'_>],
 ) -> Result<Vec<Binding<'a>>, String> {
     let mut bindings = Vec::new();
-    for (id, rules) in s.mechanics.performer_listeners() {
+    for (id, rules, support) in s.mechanics.performer_listeners() {
         let (owner, _) = s
             .participants()
             .find(|(_, u)| u.id == id)
             .ok_or_else(|| format!("invalid performer owner {id:?}"))?;
         validate_owner(s, owner, rules.base())?;
+        let field = rules.field();
+        if let Some(key) = field {
+            if !s.mechanics.modifier_definitions.contains_key(key) {
+                return Err(format!("missing performer field {id:?}/{key}"));
+            }
+        }
         let team_modifier = rules.team_modifier();
         if let Some(effect) = team_modifier {
             match effect {
@@ -63,6 +74,9 @@ pub(super) fn bind<'a>(
         bindings.push(Binding {
             owner,
             rules,
+            attack_bonus: rules.attack_bonus(),
+            field,
+            support,
             keys,
             team_modifier,
         });
@@ -143,36 +157,51 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(super) fn performer_attribute(&self, actor: usize, stat: Attribute) -> f64 {
+    pub(super) fn performer_panel(
+        &self,
+        actor: usize,
+        binding: &Binding<'_>,
+        field_active: bool,
+    ) -> Panel {
+        let owner = binding.owner;
         let u = &self.units[actor];
-        if !u.ally {
+        Panel {
+            own: actor == owner,
+            field_active,
+            grants_team_speed: binding.support.grants_team_speed,
+            front: u.on_row(BattleRow::Front),
+            speed: u.axis.map_or(u.unmodified_speed, |a| self.axes[a].speed),
+            base_speed: self
+                .input
+                .mechanics
+                .base_speed
+                .get(u.spec.id)
+                .copied()
+                .unwrap_or(u.spec.stats.speed),
+            promoted: self.elation_promoted(owner),
+            enhanced: self
+                .input
+                .mechanics
+                .aha
+                .as_ref()
+                .is_some_and(|s| s.extended_manifold),
+        }
+    }
+
+    pub(super) fn performer_attribute(&self, actor: usize, stat: Attribute) -> f64 {
+        if !self.units[actor].ally {
             return 0.;
         }
         let mut bonus = 0.;
-        for &Binding { owner, rules, .. } in &self.performers {
-            if rules.affects(stat) && self.units[owner].alive() {
-                bonus += rules.bonus(
-                    stat,
-                    Panel {
-                        own: actor == owner,
-                        front: u.on_row(BattleRow::Front),
-                        speed: u.axis.map_or(u.unmodified_speed, |a| self.axes[a].speed),
-                        base_speed: self
-                            .input
-                            .mechanics
-                            .base_speed
-                            .get(u.spec.id)
-                            .copied()
-                            .unwrap_or(u.spec.stats.speed),
-                        promoted: self.elation_promoted(owner),
-                        enhanced: self
-                            .input
-                            .mechanics
-                            .aha
-                            .as_ref()
-                            .is_some_and(|s| s.extended_manifold),
-                    },
-                );
+        for binding in &self.performers {
+            // 结界在护盾属性之后单独读取，分享来源只计入分享前的加成。
+            if binding.field.is_none()
+                && binding.rules.affects(stat)
+                && self.units[binding.owner].alive()
+            {
+                bonus += binding
+                    .rules
+                    .bonus(stat, self.performer_panel(actor, binding, false));
             }
         }
         bonus

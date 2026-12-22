@@ -171,3 +171,242 @@ fn mixed_finale_lineup_is_independent_of_build_order_and_uses_one_axis() {
         assert!(state(&r, "f0").hp < 100000.);
     }
 }
+
+#[test]
+fn field_shares_the_owners_speed_conversion_once_including_to_herself() {
+    for (speed, elation) in [(119., 0.), (120., 0.30), (150., 0.60), (350., 2.30)] {
+        for field in [false, true] {
+            let mut s = elation_scene(vec![(unit("yao", speed), Front)], 1, true);
+            let mut b = elation_build("yao", 1502);
+            b.traces.b1 = true;
+            b.technique = field;
+            s.install_lineup(&[b], elation_team(1.)).unwrap();
+            s.max_actions = if field { 2 } else { 1 };
+            let r = play(&s, &[(0, Basic, Some("f0"))]);
+            let shared = if field { 0.2 * elation } else { 0. };
+            close(
+                super::enemy_loss(&r, 0),
+                9. + 20. * (1. + 100. / 260.) * (1. + elation + shared),
+            );
+        }
+    }
+}
+
+#[test]
+fn two_groups_reward_waveflair_twice_but_fortune_only_once() {
+    for reverse in [false, true] {
+        let mut party = vec![
+            (unit("yao", 1.), Front),
+            (unit("wave", 1.), Front),
+            (unit("c", 100.), Front),
+        ];
+        if reverse {
+            party.swap(0, 1);
+        }
+        let mut s = elation_scene(party, 1, true);
+        s.install_lineup(
+            &[
+                elation_build("wave", 1513),
+                elation_build("yao", 1502),
+                elation_build("c", 1107),
+            ],
+            elation_team(1.),
+        )
+        .unwrap();
+        let group = vec![
+            damage(1., Target::AllEnemies),
+            damage(1., Target::AllEnemies),
+            Effect::AttackFinish,
+        ];
+        s.allies[2].actions = vec![action("double", [group.clone(), group].concat())];
+        let r = play(&s, &[(2, Basic, None)]);
+        close(state(&r, "wave").dynamic_values["aventurine_sp/heat"], 2.);
+        close(super::enemy_loss(&r, 0), 4. + 20. * (1. + 100. / 260.));
+    }
+}
+
+#[test]
+fn a_paid_attack_reselects_after_the_first_fortune_kills_a_target() {
+    let mut s = elation_scene(
+        vec![(unit("wave", 130.), Front), (unit("yao", 90.), Front)],
+        2,
+        true,
+    );
+    s.install_lineup(
+        &[elation_build("wave", 1513), elation_build("yao", 1502)],
+        elation_team(1.),
+    )
+    .unwrap();
+    let paid = s.allies[0]
+        .actions
+        .iter_mut()
+        .find(|a| a.kind == Skill)
+        .unwrap();
+    assert_eq!(paid.sp_cost, 1);
+    paid.effects = vec![damage(1., Target::AllEnemies)];
+    for foe in &mut s.waves[0] {
+        foe.initial_hp = 20.;
+    }
+    let r = play(&s, &[(0, Skill, None)]);
+    assert!(!state(&r, "f0").alive && !state(&r, "f1").alive);
+}
+
+#[test]
+fn backline_moment_refunds_energy_once_per_axis_not_per_performer() {
+    for stars in 1..=3 {
+        let mut b = elation_build("yao", 150202);
+        b.stars = stars;
+        let mut s = elation_scene(
+            vec![(unit("yao", 50.), Back), (unit("wave", 50.), Front)],
+            1,
+            false,
+        );
+        s.install_lineup(&[b, elation_build("wave", 151302)], elation_team(200.))
+            .unwrap();
+        for (actions, energy) in [(1, 30.), (2, 55.)] {
+            s.max_actions = actions;
+            let r = simulate(&s, 42).unwrap();
+            close(state(&r, "yao").energy, energy);
+        }
+    }
+}
+
+#[test]
+fn waveflair_and_field_share_only_the_pre_share_bonus_in_either_order() {
+    for reverse in [false, true] {
+        let mut party = vec![(unit("yao", 150.), Front), (unit("wave", 200.), Front)];
+        if reverse {
+            party.reverse();
+        }
+        let mut s = elation_scene(party, 1, true);
+        let mut y = elation_build("yao", 1502);
+        y.traces.b1 = true;
+        y.technique = true;
+        let mut w = elation_build("wave", 1513);
+        w.traces.b2 = true;
+        s.install_lineup(&[w, y], elation_team(1.)).unwrap();
+        s.max_actions = 2;
+        let r = play(&s, &[(usize::from(!reverse), Basic, Some("f0"))]);
+        // 爻光分享前为 0.6 + 0.2，砂金本人为 0.8 + 0.2。附伤取分享后较高的一方。
+        close(
+            super::enemy_loss(&r, 0),
+            10. + 20. * (1. + 100. / 260.) * (1. + 1. + 0.8 * 0.2),
+        );
+    }
+}
+
+#[test]
+fn losing_the_field_owner_removes_the_teams_speed_bonus_and_fortune() {
+    let mut s = elation_scene(
+        vec![(unit("yao", 1.), Front), (unit("wave", 100.), Front)],
+        1,
+        true,
+    );
+    let mut b = elation_build("yao", 1502);
+    b.eidolons = 2;
+    b.technique = true;
+    s.allies[0].initial_hp = 1.;
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 150.;
+    foe.actions = vec![action("strike", vec![damage(10., Target::EnemyLowestHp)])];
+    s.install_lineup(&[b, elation_build("wave", 1513)], elation_team(1.))
+        .unwrap();
+    s.max_actions = 3;
+    let r = play(&s, &[(1, Basic, Some("f0"))]);
+    assert!(!state(&r, "yao").alive);
+    close(state(&r, "wave").speed, 100.);
+    close(super::enemy_loss(&r, 0), 10.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn extra_moment_and_team_multipliers_separate_direct_and_additional_damage() {
+    let damage = |rank| {
+        let mut b = elation_build("yao", 1502);
+        b.eidolons = rank;
+        b.initial_energy = Some(180.);
+        let mut s = base(b, 200.);
+        s.max_actions = 3;
+        let r = play(&s, &[(0, Ultimate, None)]);
+        let mut amounts = [[0.; 2]; 2];
+        let mut moment = 0;
+        for e in &r.events {
+            if e.kind == "aha_moment_start" {
+                moment += 1;
+            }
+            if e.kind == "damage" {
+                let which = match e.action.as_deref() {
+                    Some("yao_guang/elation") => 0,
+                    Some("yao_guang/fortune") => 1,
+                    _ => continue,
+                };
+                amounts[moment - 1][which] += e.amount.unwrap();
+            }
+        }
+        assert_eq!(moment, 2);
+        assert!(amounts.iter().flatten().all(|&v| v > 0.));
+        amounts
+    };
+    let before = damage(3);
+    let after = damage(4);
+    close(after[0][0], 1.5 * before[0][0]);
+    close(after[0][1], before[0][1]);
+    close(after[1][0], before[1][0]);
+    close(after[1][1], before[1][1]);
+    let fifth = damage(5);
+    let sixth = damage(6);
+    for i in 0..2 {
+        // 六魂令欢愉技自身倍率翻倍，所有欢愉伤害再提高 25%。
+        close(sixth[i][0], 2.5 * fifth[i][0]);
+        close(sixth[i][1], 1.25 * fifth[i][1]);
+    }
+}
+
+#[test]
+fn first_eidolon_ignores_defense_only_for_elation_damage() {
+    for (rank, divisor) in [(0, 2.), (1, 1.8)] {
+        let mut y = elation_build("yao", 1502);
+        y.eidolons = rank;
+        let mut s = base(y, 1.);
+        // 等级 1 的防御常数与目标防御均为 210。普攻伤害始终减半。
+        for foe in &mut s.waves[0] {
+            foe.stats.defense = 210.;
+        }
+        let r = play(&s, &[(0, Basic, Some("f0"))]);
+        let total = super::enemy_loss(&r, 0) + super::enemy_loss(&r, 1);
+        let fortune = 20. * (1. + 100. / 260.);
+        close(total, 6. + fortune / divisor);
+    }
+}
+
+#[test]
+fn missing_field_definition_fails_during_binding() {
+    use battle_core::engine::BattleSession;
+    let mut s = base(elation_build("yao", 1502), 1.);
+    s.mechanics.modifier_definitions.remove("yao_guang/field");
+    assert!(
+        matches!(BattleSession::new(&s,42), Err(e) if e.contains("missing performer field") && e.contains("yao_guang/field"))
+    );
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn a_snapshot_cannot_move_the_field_to_another_performer() {
+    use battle_core::engine::BattleSession;
+    let mut s = elation_scene(
+        vec![(unit("yao", 100.), Front), (unit("wave", 120.), Front)],
+        1,
+        true,
+    );
+    s.install_lineup(
+        &[elation_build("yao", 1502), elation_build("wave", 1513)],
+        elation_team(1.),
+    )
+    .unwrap();
+    let mut json = serde_json::to_value(&s).unwrap();
+    json["mechanics"]["yao_guang"]["owner"] = "wave".into();
+    let other: Scenario = serde_json::from_value(json).unwrap();
+    assert!(
+        matches!(BattleSession::new(&other,42), Err(e) if e.contains("does not own and perform") && e.contains("yao_guang/elation"))
+    );
+}

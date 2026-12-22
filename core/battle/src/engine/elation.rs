@@ -1,6 +1,6 @@
 //! 独立行动轴连续施放已登记的欢愉技。按一次轴行动计入场景预算，
 //! 每个施放者各自触发动作、攻击、受击与收尾事件，排队请求在轴结束后处理。
-use crate::characters::elation::moment;
+use crate::characters::elation::{moment, runtime::Support};
 use crate::engine::*;
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -100,8 +100,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.gain_banger(self.independents.performers[i], consumed)?;
         }
         self.independents.performers.clear();
-        if let Some((owner, kit)) = self.yao_guang() {
-            if let Some(energy) = kit.moment_energy() {
+        for index in 0..self.performers.len() {
+            let binding = &self.performers[index];
+            let owner = binding.owner;
+            if !self.units[owner].alive() {
+                continue;
+            }
+            if let Some(energy) = binding.support.after_moment_energy {
                 self.change_energy(
                     owner,
                     owner,
@@ -248,17 +253,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Some((source, element)))
     }
 
-    pub(super) fn yao_guang(&self) -> Option<(usize, &'a YaoGuang)> {
-        let kit = self.input.mechanics.yao_guang.as_ref()?;
-        let owner = self.participant(&kit.owner).ok()?;
-        self.units.get(owner)?.alive().then_some((owner, kit))
+    fn living_support(&self) -> impl Iterator<Item = &Support> + '_ {
+        self.performers
+            .iter()
+            .filter(move |binding| self.units[binding.owner].alive())
+            .map(|binding| &binding.support)
     }
 
     /// 每次命中单独读取，保留视为追加攻击取得的暴伤。
     pub(super) fn elation_hit_stats(&self, attacker: &mut Stats) {
         attacker.damage_bonus = 0.;
-        if let Some((_, kit)) = self.yao_guang() {
-            attacker.defense_ignore = kit.elation_defense_ignore(attacker.defense_ignore);
+        for support in self.living_support() {
+            attacker.defense_ignore += support.elation_defense_ignore;
         }
     }
 
@@ -268,25 +274,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: usize,
         sequence: combat::DamageSequence,
     ) -> f64 {
-        if self.independents.extra_points.is_none() || self.action_caster() != Some(actor) {
+        if self.independents.extra_points.is_none()
+            || self.action_caster() != Some(actor)
+            || !self
+                .current_action
+                .is_some_and(|a| a.kind == ActionKind::Elation)
+            || !matches!(sequence, combat::DamageSequence::Attack(_))
+        {
             return 1.;
         }
-        self.yao_guang().map_or(1., |(_, kit)| {
-            kit.extra_moment_multiplier(
-                self.current_action.map(|a| a.kind),
-                matches!(sequence, combat::DamageSequence::Attack(_)),
-            )
-        })
+        self.living_support()
+            .map(|support| support.extra_moment_multiplier)
+            .product()
     }
 
     pub(super) fn tracks_elation_speed(&self, actor: usize) -> bool {
         let mechanics = &self.input.mechanics;
         let unit = &self.units[actor];
         // 按安装时的星魂登记，结界到期或来源退场时仍需撤销速度加成。
-        let team_speed = mechanics
-            .yao_guang
-            .as_ref()
-            .is_some_and(YaoGuang::grants_team_speed);
+        let team_speed = self
+            .performers
+            .iter()
+            .any(|binding| binding.support.grants_team_speed);
         unit.ally
             && ((team_speed && (unit.on_row(BattleRow::Front) || unit.on_row(BattleRow::Back)))
                 || (mechanics.aha.is_some()
@@ -382,8 +391,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn elation_multiplier(&self, actor: usize, points: f64) -> f64 {
         let extra = self
-            .yao_guang()
-            .map_or(0., |(_, kit)| kit.team_merrymaking());
+            .living_support()
+            .fold(0., |sum, support| sum + support.team_merrymaking);
         let wolf = self.wolf_kit(actor).map_or(0., |kit| {
             let kind = self
                 .current_action

@@ -2,7 +2,7 @@
 use super::*;
 use state::{AttackBoundary, AttackFrame};
 
-mod yao_guang;
+mod performers;
 
 pub(super) fn starts_attack(effect: &Effect) -> bool {
     matches!(
@@ -278,7 +278,10 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         effects: &[Effect],
     ) -> Result<(), String> {
-        if self.input.mechanics.yao_guang.is_none()
+        if !self
+            .performers
+            .iter()
+            .any(|binding| binding.attack_bonus.is_some())
             && !self.has_attack_listener(BattleEvent::AttackCompleted)
         {
             return self.apply_effects(actor, action, effects);
@@ -305,7 +308,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 一次完整攻击共用命中名单。先结算附伤，再让完成事件看到各组命中过的状态。
     fn complete_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
-        self.yao_attack_completed(actor, action)?;
+        self.performer_attack_completed(actor, action)?;
         if !self.has_attack_listener(BattleEvent::AttackCompleted) {
             return Ok(());
         }

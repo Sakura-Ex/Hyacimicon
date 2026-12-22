@@ -79,7 +79,7 @@ scene.install_lineup(&builds, team)?;
 | 024 镜流 | 毁灭 1212、S2 前后台 121202，转魄、朔望、月色与炼魄伏魔 | [战斗专项](../../../core/battle/tests/currency_wars/jingliu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 六魂上限、连击与插大同窗见[清理清单](cleanup.md) |
 | 025 符玄 | 存护 1208、S2 120802，穷观阵、分摊、抵控、回天 | [战斗专项与五人清理](../../../core/battle/tests/currency_wars/fu_xuan.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 特殊伤害及多人回天见[清理清单](cleanup.md) |
 | 026 乱破 | 智识 1317、S2 131702，结印、分段选敌、附加击破与超击破 | [战斗专项](../../../core/battle/tests/currency_wars/rappa.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 后台充能与削韧见[清理清单](cleanup.md) |
-| 027 爻光 | 欢愉 1502、S2 150202，结界、大吉大利、固定笑点额外时刻 | [战斗专项](../../../core/battle/tests/currency_wars/yao_guang.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 后台回能、附伤归属见[清理清单](cleanup.md) |
+| 027 爻光 | [共用欢愉运行时](architecture-review-030.md#爻光的运行时迁移)，欢愉 1502、S2 150202，结界、大吉大利、固定笑点额外时刻 | [战斗专项](../../../core/battle/tests/currency_wars/yao_guang.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 后台回能、附伤归属见[清理清单](cleanup.md) |
 | 028 银狼 LV.999 | 欢愉 1506、S2 150602，隐藏分、变身、跨波弹射与控制台 | [战斗专项](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)、[运营选择](../../../core/run/tests/roster.rs)、[整局传递](../../../core/match/tests/character_lineup.rs) | 盲盒、改件与扑满见[清理清单](cleanup.md) |
 | 029 罗刹 | 丰饶 1203、S2 120302，白花之芽、急救、结界与净化 | [战斗专项](../../../core/battle/tests/currency_wars/luocha.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 自动评分见[清理清单](cleanup.md) |
 | 030 椒丘 | 虚无 1218、S2 121802，烬煨、结界、额外结算持续伤害 | [战斗专项与混编](../../../core/battle/tests/currency_wars/jiaoqiu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 抽取、互妨归属见[清理清单](cleanup.md) |

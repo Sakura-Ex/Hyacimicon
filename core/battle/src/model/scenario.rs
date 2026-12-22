@@ -1,5 +1,6 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
+use crate::characters::elation::runtime::{Performer, Support};
 use std::collections::BTreeMap;
 
 /// 终结技内部反复选择充能或释放。子动作借用原动作的事件、费用和执行者。
@@ -702,11 +703,19 @@ impl Mechanics {
 
     pub(crate) fn performer_listeners(
         &self,
-    ) -> impl Iterator<Item = (&str, &dyn crate::characters::elation::runtime::Performer)> {
-        use crate::characters::elation::runtime::Performer;
+    ) -> impl Iterator<Item = (&str, &dyn Performer, Support)> {
+        use crate::currency_wars::characters::elation::yao_guang::AFTER_MOMENT_ENERGY;
+
         self.aventurine_sp
             .iter()
-            .map(|(owner, kit)| (owner.as_str(), kit as &dyn Performer))
+            .map(|(owner, kit)| (owner.as_str(), kit as &dyn Performer, kit.support()))
+            .chain(self.yao_guang.iter().map(|kit| {
+                let mut support = kit.support();
+                if kit.war {
+                    support.after_moment_energy = Some(AFTER_MOMENT_ENERGY);
+                }
+                (kit.owner.as_str(), kit as &dyn Performer, support)
+            }))
     }
 
     pub(crate) fn unit_rules(&self) -> impl Iterator<Item = UnitRules> + '_ {
