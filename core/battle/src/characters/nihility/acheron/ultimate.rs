@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     elements::{DamageElement, Element},
-    expression::Expression as Expr,
+    expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::Attribute,
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
@@ -164,17 +164,26 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
     }
     effects.push(set(AllEnemies, KNOT, n(0.)));
     effects.push(remove(KNOT));
+    // 三斩结束后自动返渡。中途退场仍需清理集真赤与减抗。
+    let mut finisher = Vec::new();
     for part in [0.1, 0.9] {
-        effects.push(area(hit(n(rate * part), 5. * part)));
+        finisher.push(area(hit(n(rate * part), 5. * part)));
     }
     if input.traces.b3 {
-        effects.push(Effect::DynamicBounce {
+        finisher.push(Effect::DynamicBounce {
             hits: n(6.),
             selection: BounceSelection::Random,
             repeat_factor: 1.,
             effects: hit(n(0.25 * abyss), 0.),
         });
     }
+    effects.push(when_positive(
+        Expr::TargetHealth {
+            target: SelfUnit,
+            field: TargetHealthField::Hp,
+        },
+        finisher,
+    ));
     effects.push(remove(RES));
     effects.extend(resources::finish());
     Action {

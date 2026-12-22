@@ -65,7 +65,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: RequestKind::FollowUp,
             action: Some(0),
             primary_target: None,
-            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::Normal,
         })
     }
@@ -261,7 +260,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 为新选中的目标建立独立序号。
-    fn apply_to_context_target(
+    pub(in crate::engine) fn apply_to_context_target(
         &mut self,
         actor: usize,
         action: &str,
@@ -1455,7 +1454,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         kind,
                         action: selected,
                         primary_target: None,
-                        segment_targets: Default::default(),
                         target_policy: state::TargetPolicy::Normal,
                     })?;
                 }
@@ -1540,7 +1538,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         kind: RequestKind::FollowUp,
                         action: Some(selected),
                         primary_target: Some(attacker),
-                        segment_targets: Default::default(),
                         target_policy: state::TargetPolicy::Counter,
                     })?;
                 }

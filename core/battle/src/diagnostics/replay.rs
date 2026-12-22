@@ -141,6 +141,9 @@ struct NamedOperation {
     actor: String,
     /// 技能 ID。
     action: String,
+    /// 分段选人时，记录本次提交前可手选的目标 ID。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary_targets: Option<Vec<String>>,
 }
 
 /// 单次决策的输入、提交前的观测与对应回放范围。
@@ -233,7 +236,8 @@ pub fn replay<'a>(
         }
         let event_start = session.replay_trace()?.len();
         let wave = session.replay_wave();
-        let legal = named_operations(&session, &decision);
+        let legal =
+            named_operations(&session, &decision).map_err(|error| format!("{context}: {error}"))?;
         let choice = resolve_choice(&entry.choice, &decision.legal, &legal)
             .map_err(|error| format!("{context}: {error}"))?;
         session.set_random_step(index);
@@ -321,16 +325,26 @@ fn advance(session: &mut BattleSession<'_>) -> Result<Option<Decision>, String> 
 }
 
 /// 用当前在场单位读取合法操作的名字，保留合法列表顺序。
-fn named_operations(session: &BattleSession<'_>, decision: &Decision) -> Vec<NamedOperation> {
+fn named_operations(
+    session: &BattleSession<'_>,
+    decision: &Decision,
+) -> Result<Vec<NamedOperation>, String> {
     decision
         .legal
         .iter()
         .map(|op| {
             let (actor, action) = session.operation_names(op);
-            NamedOperation {
+            let primary_targets = if decision.point == DecisionPoint::SegmentTarget {
+                let targets = session.legal_primary_targets(decision.id, op)?;
+                Some(targets.into_iter().map(str::to_owned).collect())
+            } else {
+                None
+            };
+            Ok(NamedOperation {
                 actor: actor.into(),
                 action: action.into(),
-            }
+                primary_targets,
+            })
         })
         .collect()
 }

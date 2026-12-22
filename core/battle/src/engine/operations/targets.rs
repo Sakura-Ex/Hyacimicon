@@ -92,11 +92,7 @@ impl<F: DamageFormula> State<'_, F> {
         manual: bool,
     ) -> Result<Option<usize>, String> {
         if manual && self.event_depth == 0 && self.action_caster() == Some(actor) {
-            let selected = self.segment_targets.pop_front();
-            if let Some(i) = self
-                .active_taunt_source(actor)
-                .or_else(|| selected.filter(|&i| self.is_primary_enemy(actor, i)))
-            {
+            if let Some(i) = self.active_taunt_source(actor) {
                 return Ok(Some(i));
             }
         }
@@ -182,13 +178,25 @@ impl<F: DamageFormula> State<'_, F> {
         self.taunt_source(actor)
     }
 
+    pub(super) fn has_segment_target(&self, actor: usize) -> bool {
+        self.candidates(actor, !self.units[actor].ally)
+            .next()
+            .is_some()
+    }
+
     /// Return selectable runtime instances for an already validated operation.
     pub(in crate::engine) fn primary_candidates(
         &self,
         actor: usize,
         action: usize,
     ) -> Result<impl Iterator<Item = (usize, &str)> + '_, String> {
+        let selecting_segment = self
+            .segment
+            .is_some_and(|s| s.actor == actor && s.action == action);
         let action = &self.units[actor].spec.actions[action];
+        if !selecting_segment && action.next_target_segment(0).is_some() {
+            return Err("segmented ultimate selects targets after launch".into());
+        }
         let friendly = self.targets_allies(actor, action);
         if !friendly && !has_bound_enemy_hit(&action.effects, 0) {
             return Err("action does not accept a primary enemy target".into());

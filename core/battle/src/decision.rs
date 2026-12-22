@@ -22,6 +22,8 @@ pub enum DecisionPoint {
     NormalTurn,
     /// 未指定动作的额外回合取得执行权后选招。
     ExtraTurn,
+    /// 当前终结技独占的单段选敌窗口。
+    SegmentTarget,
 }
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
@@ -46,6 +48,12 @@ pub struct AxisPosition {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 当前可供策略读取的资源、行动轴和已入场单位状态。
 pub struct Observation {
+    /// 当前待选目标的段号，从 1 开始。其他决策窗口为空。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub segment_index: Option<usize>,
     /// 实际推进的 AV 时钟。
     pub now: f64,
     /// 当前倒计时轮次，内部从零、对外从一开始。

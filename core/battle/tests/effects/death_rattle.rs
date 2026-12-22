@@ -146,6 +146,7 @@ fn photo_follows_lethal_actions_and_only_natural_turns_trigger_turn_end() {
             ..listener("hero", BattleEvent::TurnEnd, vec![shield(50.0)])
         });
         match entry {
+            DecisionPoint::SegmentTarget => panic!("unexpected segment target during death rattle"),
             DecisionPoint::NormalTurn => {}
             DecisionPoint::ExtraTurn => input.mechanics.triggers.push(listener(
                 "hero",
@@ -290,6 +291,7 @@ fn opening_rattle_case(entry: DecisionPoint) -> Scenario {
         )
     });
     match entry {
+        DecisionPoint::SegmentTarget => panic!("unexpected segment target during death rattle"),
         DecisionPoint::NormalTurn => {}
         DecisionPoint::ExtraTurn => input.mechanics.triggers.push(listener(
             "hero",

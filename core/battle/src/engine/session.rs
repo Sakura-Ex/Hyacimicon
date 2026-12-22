@@ -30,6 +30,8 @@ enum Phase {
     Boundary,
     /// 插入选择提交后恢复排队请求或普通行动。
     AfterInsert,
+    /// 只允许当前执行者继续本次施放。
+    Segment,
     /// 仅改变选档，同一回合继续选择，不重入调度边界。
     Selecting(DecisionPoint, usize),
     /// 插入动作触发了亡语，结算后再结束这个回合。
@@ -203,7 +205,8 @@ impl<'input> BattleSession<'input> {
     ///
     /// 普攻或战技执行一个完整动作。选招期间或插入窗口选择终结技时先排队，
     /// 下一次推进在其实际入Turn时支付能量。`None`仅用于放弃插入机会。
-    /// 执行中的错误使会话进入失败状态，调用方应重新建立会话。
+    /// 分段终结技启动时不传目标。每次 SegmentTarget 提交同一招自动选敌，
+    /// 或用 submit_targeted 指定本段目标。执行错误会终止会话。
     pub fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
         dispatch!(&mut self.inner, submit(decision_id, choice))
     }
@@ -229,23 +232,6 @@ impl<'input> BattleSession<'input> {
         dispatch!(
             &mut self.inner,
             submit_targeted(decision_id, choice, target)
-        )
-    }
-
-    /// 按顺序指定前若干段的目标，单个 ID 等价于 submit_targeted。
-    /// 未指定或执行时失效的分段目标按当时状态重选。校验失败保留决策。
-    pub fn submit_target_sequence(
-        &mut self,
-        decision_id: u64,
-        choice: Operation,
-        targets: &[&str],
-    ) -> Result<(), String> {
-        if targets.is_empty() {
-            return Err("empty target sequence".into());
-        }
-        dispatch!(
-            &mut self.inner,
-            submit_choice(decision_id, Some(choice), targets)
         )
     }
 
@@ -435,6 +421,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             Phase::Failed(error) => Err(error.clone()),
             Phase::Boundary
             | Phase::AfterInsert
+            | Phase::Segment
             | Phase::Selecting(..)
             | Phase::EndInsertedTurn(_) => {
                 unreachable!("advance_inner returns only at a decision or result")
@@ -443,7 +430,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     }
 
     fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
-        self.submit_choice(decision_id, choice, &[])
+        self.submit_choice(decision_id, choice, None)
     }
 
     fn legal_primary_targets(
@@ -475,7 +462,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         choice: Operation,
         target: &str,
     ) -> Result<(), String> {
-        self.submit_choice(decision_id, Some(choice), &[target])
+        self.submit_choice(decision_id, Some(choice), Some(target))
     }
 
     fn awaiting_decision(&self, decision_id: u64) -> Result<&Decision, String> {
@@ -492,7 +479,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &mut self,
         decision_id: u64,
         choice: Option<Operation>,
-        targets: &[&str],
+        target: Option<&str>,
     ) -> Result<(), String> {
         let decision = self.awaiting_decision(decision_id)?;
         if choice
@@ -505,43 +492,29 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Err("turn policy declined all legal actions".into());
         }
         let point = decision.point;
-        let mut segment_targets = std::collections::VecDeque::new();
-        let mut primary_target = None;
-        if !targets.is_empty() {
+        let primary_target = if let Some(target) = target {
             let op = choice.as_ref().ok_or("target requires an operation")?;
             let actor = self.state.runtime_actor_index(op.actor);
             let action = &self.state.units[actor].spec.actions[op.action];
-            // 仅动作顶层确定执行的手选段占用名额，条件和监听器内的重选不占用。
-            let slots = action
-                .effects
-                .iter()
-                .filter(|e| matches!(e, Effect::WithScoredEnemy { manual: true, .. }))
-                .count();
-            if targets.len() > slots.max(1) {
-                return Err(format!("too many targets for action {:?}", action.id));
+            let mut matches = self
+                .state
+                .primary_candidates(actor, op.action)?
+                .filter(|(_, name)| *name == target);
+            let (index, _) = matches.next().ok_or_else(|| {
+                let side = if self.state.targets_allies(actor, action) {
+                    "ally"
+                } else {
+                    "enemy"
+                };
+                format!("primary target {target:?} is not an active living {side}")
+            })?;
+            if matches.next().is_some() {
+                return Err(format!("ambiguous primary target {target:?}"));
             }
-            for &target in targets {
-                let mut matches = self
-                    .state
-                    .primary_candidates(actor, op.action)?
-                    .filter(|(_, name)| *name == target);
-                let (index, _) = matches.next().ok_or_else(|| {
-                    let side = if self.state.targets_allies(actor, action) {
-                        "ally"
-                    } else {
-                        "enemy"
-                    };
-                    format!("primary target {target:?} is not an active living {side}")
-                })?;
-                if matches.next().is_some() {
-                    return Err(format!("ambiguous primary target {target:?}"));
-                }
-                primary_target.get_or_insert(index);
-                if slots > 0 {
-                    segment_targets.push_back(index);
-                }
-            }
-        }
+            Some(index)
+        } else {
+            None
+        };
         // 在选择和主目标都通过校验后回收，失败重试仍能读取原决策。
         if let Phase::Awaiting(decision) = &mut self.phase {
             self.buffers = DecisionBuffers::take(decision);
@@ -555,7 +528,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 .legal_operations(point, None)
                 .find(|op| self.is_automatic(op))
         });
-        let result = self.execute_choice(point, choice, primary_target, segment_targets);
+        let result = self.execute_choice(point, choice, primary_target);
         if let Err(error) = result {
             self.phase = Phase::Failed(error.clone());
             return Err(error);
@@ -578,8 +551,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         point: DecisionPoint,
         choice: Option<Operation>,
         primary_target: Option<usize>,
-        segment_targets: std::collections::VecDeque<usize>,
     ) -> Result<(), String> {
+        if point == DecisionPoint::SegmentTarget {
+            return self.continue_segment(primary_target);
+        }
         let choice = choice.map(|op| Operation {
             actor: self.state.runtime_actor_index(op.actor),
             ..op
@@ -596,7 +571,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     kind: RequestKind::Ultimate,
                     action: Some(op.action),
                     primary_target,
-                    segment_targets,
                     target_policy: state::TargetPolicy::Normal,
                 })?;
             }
@@ -625,10 +599,31 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 );
                 self.state.turn = Some(NaturalTurn::Resolving(axis));
             }
-            self.state.segment_targets = segment_targets;
             self.state
                 .act(op.actor, op.action, CastMode::Normal, primary_target)?;
             self.finish_turn_action(point, op.actor);
+        }
+        Ok(())
+    }
+
+    fn new_decision(
+        &mut self,
+        point: DecisionPoint,
+        actor: Option<usize>,
+    ) -> Result<Decision, String> {
+        let id = self.next_decision_id;
+        self.next_decision_id = id.checked_add(1).ok_or("decision sequence exhausted")?;
+        self.state
+            .decision(point, actor, id, std::mem::take(&mut self.buffers))
+    }
+
+    fn continue_segment(&mut self, target: Option<usize>) -> Result<(), String> {
+        let actor = self.state.segment.ok_or("missing target segment")?.actor;
+        self.state.resume_segment(target)?;
+        if self.state.segment.is_some() {
+            self.phase = Phase::Segment;
+        } else {
+            self.finish_or_defer_inserted_turn(actor);
         }
         Ok(())
     }
@@ -700,7 +695,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         {
             if let Some(i) = actor.filter(|&i| self.state.transformed(i)) {
                 let op = self.state.automatic_form_action(i, point)?;
-                return self.execute_choice(point, Some(op), None, Default::default());
+                return self.execute_choice(point, Some(op), None);
             }
             let choice = self.state.legal_operations(point, actor).find(|op| {
                 let i = self.state.runtime_actor_index(op.actor);
@@ -713,7 +708,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if choice.is_none() && point != DecisionPoint::Insert {
                 return Err("turn policy declined all legal actions".into());
             }
-            return self.execute_choice(point, choice, None, Default::default());
+            return self.execute_choice(point, choice, None);
         }
         if !forced.is_empty() {
             // 插入窗口沿用已有优先级。排在自动终结技之前的手动招式仍可选择。
@@ -726,15 +721,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
             };
             if choice.is_some() {
-                return self.execute_choice(point, choice, None, Default::default());
+                return self.execute_choice(point, choice, None);
             }
         }
-        let id = self.next_decision_id;
-        self.next_decision_id = id.checked_add(1).ok_or("decision sequence exhausted")?;
-        let mut decision =
-            self.state
-                .decision(point, actor, id, std::mem::take(&mut self.buffers))?;
-        if !forced.is_empty() {
+        let mut decision = self.new_decision(point, actor)?;
+        if !self.state.input.mechanics.automatic_allies.is_empty() {
             decision.legal.retain(|op| !self.is_automatic(op));
         }
         self.phase = Phase::Awaiting(decision);
@@ -1026,6 +1017,17 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
                 Phase::Selecting(point, actor) => {
                     self.decide_or_pause(point, Some(actor), automatic)?
+                }
+                Phase::Segment => {
+                    let segment = self.state.segment.ok_or("missing target segment")?;
+                    let op = segment.operation(self.state.observed_actor_index(segment.actor));
+                    if automatic || self.is_automatic(&op) || !self.state.units[segment.actor].ally
+                    {
+                        self.continue_segment(None)?;
+                    } else {
+                        self.phase =
+                            Phase::Awaiting(self.new_decision(DecisionPoint::SegmentTarget, None)?);
+                    }
                 }
                 Phase::AfterInsert => {
                     self.phase = Phase::Boundary;

@@ -36,11 +36,12 @@ flowchart TD
 
 ### 2.1 决策点类型 ([`DecisionPoint`](../../../core/battle/src/decision.rs))
 
-引擎在以下三个时机产出决策点：
+引擎在以下四个时机产出决策点：
 
 1. **`DecisionPoint::NormalTurn`**。合法列表先列当前角色的普攻和战技，再列就绪的终结技。提交终结技后，下一次选招使用新的决策 ID。若前面已排有普通额外回合，终结技保留在队列中，当前角色继续选招。
 2. **`DecisionPoint::ExtraTurn`**：由机制赋予的额外行动回合。同样必须选取一个合法动作，执行后不消耗自然 AV 时间。
 3. **`DecisionPoint::Insert`**：行动间隙的终结技插入窗口。调用方可从就绪的终结技列表中提交预插队请求，或提交 `None` 放弃本次插入机会。
+4. **`DecisionPoint::SegmentTarget`**。当前行动等待本段的目标。观测中的 `segment_index` 从 1 开始，其他窗口为 `None`。
 
 召唤物在 `advance` 中自动执行自然回合的配置动作。调度器提供 `Insert` 窗口时，调用方可按该窗口的合法列表选择终结技。回合收尾与中断见[传统召唤物回合](design.md#23-传统召唤物回合)。
 
@@ -59,6 +60,12 @@ flowchart TD
 `legal` 中的 `Operation` 由单位索引和动作索引组成。
 
 用 `legal_primary_targets(decision_id, &operation)` 查询当前操作可选的唯一单位 ID。使用 `submit_targeted(decision_id, operation, target_id)` 在普通回合、额外回合或插入窗口提交。传入重名或不可选的目标后，可以在原决策上重试。
+
+### 分段选人
+
+黄泉启动终结技时提交 `submit(id, Some(op))`。轮到终结技执行后，每斩产生新的决策 ID，合法操作只有正在执行的终结技。用 `legal_primary_targets` 查询当前目标，调用 `submit_targeted` 选择这一斩的敌人，或用 `submit(id, Some(op))` 让引擎按当前局面选人。提交无效目标后可在同一决策重试。
+
+每次 `advance` 都能看到上一斩结算后的状态。三斩期间时间轴暂停，其他技能等待。清场后跳过剩余选人。诊断回放按顺序记录每次 `segment_target` 决策，`legal[].primary_targets` 列出该斩可选目标。
 
 ### 手选友方
 

@@ -385,7 +385,15 @@ fn full(mut s: Scenario, b: CharacterBuild) -> Scenario {
 #[test]
 fn full_ultimate_on_one_enemy_spends_nine_and_gets_its_own_resistance_reduction() {
     let s = full(raw(1), build(1308));
-    let r = play(&s, &[(0, Ultimate, Some("f0"))]);
+    let r = play(
+        &s,
+        &[
+            (0, Ultimate, None),
+            (0, Ultimate, Some("f0")),
+            (0, Ultimate, Some("f0")),
+            (0, Ultimate, Some("f0")),
+        ],
+    );
     close(loss(&r, 0), 37.2 * 1.2);
     close(dream(&r), 0.);
     close(knots(&r, "f0"), 0.);
@@ -396,7 +404,15 @@ fn overcap_is_limited_to_three_and_replenished_only_after_the_ultimate() {
     let mut b = build(1308);
     b.traces.b1 = true;
     let s = full(raw(1), b);
-    let r = play(&s, &[(0, Ultimate, Some("f0"))]);
+    let r = play(
+        &s,
+        &[
+            (0, Ultimate, None),
+            (0, Ultimate, Some("f0")),
+            (0, Ultimate, Some("f0")),
+            (0, Ultimate, Some("f0")),
+        ],
+    );
     close(dream(&r), 3.);
     close(knots(&r, "f0"), 3.);
     close(state(&r, "ach").dynamic_values["acheron.overflow"], 0.);
@@ -474,38 +490,351 @@ fn samidare_cannot_skip_the_next_boss_phase() {
     assert!(changed);
 }
 
-#[test]
-fn three_slashes_accept_separate_targets_and_invalid_sequences_can_be_retried() {
-    use battle_core::engine::{BattleSession, BattleStep};
-    let s = full(raw(3), build(1308));
-    let mut battle = BattleSession::new(&s, 42).unwrap();
-    let BattleStep::Decision(d) = battle.advance().unwrap() else {
-        panic!("expected ultimate window")
+mod slashes {
+    use super::*;
+    use battle_core::{
+        decision::{Decision, DecisionPoint, Operation},
+        engine::{BattleSession, BattleStep},
     };
-    let id = d.id;
-    let op = d
-        .legal
-        .iter()
-        .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
-        .unwrap()
-        .clone();
-    for invalid in [&[][..], &["f0", "ally"], &["f0", "f1", "f2", "f0"]] {
-        assert!(battle
-            .submit_target_sequence(id, op.clone(), invalid)
-            .is_err());
+
+    fn next(session: &mut BattleSession<'_>) -> Decision {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missing decision")
+        };
+        d.clone()
     }
-    battle
-        .submit_target_sequence(id, op, &["f0", "f1", "f2"])
-        .unwrap();
-    assert!(!matches!(
-        battle.advance().unwrap(),
-        BattleStep::Decision(_)
-    ));
-    let r = battle.into_result().unwrap();
-    for i in 0..3 {
-        close(loss(&r, i), (2.4 + 6. + 12.) * 1.2);
+    fn launch(session: &mut BattleSession<'_>, s: &Scenario) -> u64 {
+        let d = next(session);
+        assert_eq!(d.point, DecisionPoint::Insert);
+        let op = d
+            .legal
+            .iter()
+            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
+            .unwrap()
+            .clone();
+        assert!(session.submit_targeted(d.id, op.clone(), "f0").is_err());
+        session.submit(d.id, Some(op)).unwrap();
+        d.id
     }
-    close(dream(&r), 0.);
+    fn slash(session: &mut BattleSession<'_>, ordinal: usize) -> (Decision, Operation) {
+        let d = next(session);
+        assert_eq!(d.point, DecisionPoint::SegmentTarget);
+        assert_eq!(d.observation.segment_index, Some(ordinal));
+        assert_eq!(d.legal.len(), 1);
+        let op = d.legal[0].clone();
+        assert_eq!(op.actor, 0);
+        close(d.observation.now, 0.);
+        assert_eq!(d.observation.ally_skill_points, 3);
+        assert_eq!(d.observation.units[0].ultimate_resource, Some(0.));
+        (d, op)
+    }
+    fn finish(mut session: BattleSession<'_>) -> BattleResult {
+        assert!(matches!(
+            session.advance().unwrap(),
+            BattleStep::Finished(_)
+        ));
+        let r = session.into_result().unwrap();
+        assert_eq!(r.actions, 1);
+        close(r.elapsed_av, 0.);
+        r
+    }
+    #[test]
+    fn one_launch_three_observations_then_automatic_finisher() {
+        let s = full(raw(3), build(1308));
+        let mut battle = BattleSession::new(&s, 42).unwrap();
+        let mut previous = launch(&mut battle, &s);
+        let mut old_hp = 100000.;
+        for (i, target) in ["f0", "f1", "f2"].into_iter().enumerate() {
+            let (d, op) = slash(&mut battle, i + 1);
+            assert!(d.id > previous);
+            let current = d
+                .observation
+                .units
+                .iter()
+                .find(|u| u.id == "f0")
+                .unwrap()
+                .hp;
+            if i == 0 {
+                close(current, old_hp);
+            } else if i == 1 {
+                assert!(current < old_hp);
+            }
+            old_hp = current;
+            assert_eq!(
+                battle.legal_primary_targets(d.id, &op).unwrap(),
+                ["f0", "f1", "f2"]
+            );
+            assert!(battle.submit(d.id, None).is_err());
+            assert!(battle.submit(previous, Some(op.clone())).is_err());
+            assert!(battle.submit_targeted(d.id, op.clone(), "ally").is_err());
+            assert!(battle.submit_targeted(d.id, op.clone(), "unknown").is_err());
+            assert!(battle
+                .submit(
+                    d.id,
+                    Some(Operation {
+                        actor: 1,
+                        action: 0
+                    })
+                )
+                .is_err());
+            let retry = next(&mut battle);
+            assert_eq!(retry.id, d.id);
+            assert_eq!(format!("{retry:?}"), format!("{d:?}"));
+            battle.submit_targeted(d.id, op, target).unwrap();
+            previous = d.id;
+        }
+        let r = finish(battle);
+        for i in 0..3 {
+            close(loss(&r, i), (2.4 + 6. + 12.) * 1.2);
+        }
+        close(dream(&r), 0.);
+    }
+    #[test]
+    fn second_slash_can_follow_the_six_transferred_knots_and_reject_a_dead_target() {
+        let mut s = raw(3);
+        s.waves[0][0].initial_hp = 1.;
+        s.mechanics.elite_enemies.insert("f0".into());
+        let s = full(s, build(1308));
+        let mut battle = BattleSession::new(&s, 42).unwrap();
+        launch(&mut battle, &s);
+        let (d, op) = slash(&mut battle, 1);
+        let target = d
+            .observation
+            .units
+            .iter()
+            .find(|u| u.dynamic_values.get("acheron.knot") == Some(&9.))
+            .unwrap();
+        assert_eq!(target.id, "f0");
+        battle.submit_targeted(d.id, op, &target.id).unwrap();
+        let (d, op) = slash(&mut battle, 2);
+        assert!(
+            !d.observation
+                .units
+                .iter()
+                .find(|u| u.id == "f0")
+                .unwrap()
+                .alive
+        );
+        assert_eq!(
+            battle.legal_primary_targets(d.id, &op).unwrap(),
+            ["f1", "f2"]
+        );
+        assert!(battle.submit_targeted(d.id, op.clone(), "f0").is_err());
+        let survivor = d
+            .observation
+            .units
+            .iter()
+            .find(|u| u.alive && u.dynamic_values.get("acheron.knot") == Some(&6.))
+            .unwrap();
+        battle.submit_targeted(d.id, op, &survivor.id).unwrap();
+        let (d, op) = slash(&mut battle, 3);
+        let struck = d
+            .observation
+            .units
+            .iter()
+            .find(|u| u.id == survivor.id)
+            .unwrap();
+        close(struck.dynamic_values["acheron.knot"], 3.);
+        assert!(struck.hp < survivor.hp);
+        battle.submit(d.id, Some(op)).unwrap();
+        let r = finish(battle);
+        close(knots(&r, &survivor.id), 0.);
+    }
+    #[test]
+    fn last_kill_does_not_wait_for_targets_or_spend_extra_actions() {
+        let mut s = raw(1);
+        s.waves[0][0].initial_hp = 1.;
+        let s = full(s, build(1308));
+        let mut battle = BattleSession::new(&s, 42).unwrap();
+        launch(&mut battle, &s);
+        let (d, op) = slash(&mut battle, 1);
+        battle.submit_targeted(d.id, op, "f0").unwrap();
+        let r = finish(battle);
+        assert!(!state(&r, "f0").alive);
+        close(dream(&r), 0.);
+    }
+    #[test]
+    fn automatic_targeting_and_three_default_choices_agree() {
+        let s = full(raw(3), build(1308));
+        let mut battle = BattleSession::new(&s, 42).unwrap();
+        launch(&mut battle, &s);
+        for i in 1..=3 {
+            let (d, op) = slash(&mut battle, i);
+            battle.submit(d.id, Some(op)).unwrap();
+        }
+        let manual = finish(battle);
+        assert_eq!(
+            format!("{manual:?}"),
+            format!("{:?}", simulate(&s, 42).unwrap())
+        );
+    }
+
+    #[test]
+    fn four_remaining_knots_join_two_existing_ones_instead_of_an_unmarked_enemy() {
+        let mut s = raw(3);
+        s.mechanics.elite_enemies.insert("f0".into());
+        s.waves[0][0].initial_hp = 1.;
+        let mut b = build(1308);
+        b.initial_energy = Some(7.);
+        s.max_actions = 3;
+        let s = install(s, b);
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let mut casts = 0;
+        loop {
+            let d = next(&mut session);
+            if let Some(op) = d
+                .legal
+                .iter()
+                .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
+            {
+                session.submit(d.id, Some(op.clone())).unwrap();
+                break;
+            }
+            if d.point == DecisionPoint::Insert {
+                session.submit(d.id, None).unwrap();
+                continue;
+            }
+            let skill = d
+                .legal
+                .iter()
+                .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Skill)
+                .unwrap();
+            session.submit_targeted(d.id, skill.clone(), "f2").unwrap();
+            casts += 1;
+        }
+        assert_eq!(casts, 2);
+        let read = |d: &Decision, id: &str| {
+            d.observation
+                .units
+                .iter()
+                .find(|u| u.id == id)
+                .unwrap()
+                .dynamic_values
+                .get("acheron.knot")
+                .copied()
+                .unwrap_or(0.)
+        };
+        for (index, target) in [(1, "f0"), (2, "f2"), (3, "f2")] {
+            let d = next(&mut session);
+            assert_eq!(d.point, DecisionPoint::SegmentTarget);
+            let expected = match index {
+                1 => [7., 0., 2.],
+                2 => [0., 0., 6.],
+                _ => [0., 0., 3.],
+            };
+            for (id, n) in ["f0", "f1", "f2"].into_iter().zip(expected) {
+                close(read(&d, id), n);
+            }
+            session
+                .submit_targeted(d.id, d.legal[0].clone(), target)
+                .unwrap();
+        }
+        assert!(matches!(
+            session.advance().unwrap(),
+            BattleStep::Finished(_)
+        ));
+        let r = session.into_result().unwrap();
+        assert_eq!(r.actions, 3);
+        close(dream(&r), 0.);
+    }
+
+    #[test]
+    fn other_ultimates_stay_out_until_the_finisher_has_resolved() {
+        let mut s = raw(1);
+        let mut ult = action("peer_ult", vec![damage(100., Target::AllEnemies)]);
+        ult.kind = Ultimate;
+        ult.energy_cost = 100.;
+        s.allies[1].actions.push(ult);
+        s.allies[1].initial_energy = 100.;
+        s.max_actions = 2;
+        let s = full(s, build(1308));
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = next(&mut session);
+        let other = d.legal.iter().find(|op| op.actor == 1).unwrap().clone();
+        launch(&mut session, &s);
+        for i in 1..=3 {
+            let (d, op) = slash(&mut session, i);
+            assert!(session.submit(d.id, Some(other.clone())).is_err());
+            session.submit_targeted(d.id, op, "f0").unwrap();
+        }
+        let d = next(&mut session);
+        assert!(d.legal.contains(&other));
+        close(
+            d.observation
+                .units
+                .iter()
+                .find(|u| u.id == "f0")
+                .unwrap()
+                .hp,
+            100000. - 37.2 * 1.2,
+        );
+        session.submit(d.id, Some(other)).unwrap();
+        assert!(matches!(
+            session.advance().unwrap(),
+            BattleStep::Finished(_)
+        ));
+        close(loss(&session.into_result().unwrap(), 0), 37.2 * 1.2 + 100.);
+    }
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn replay_keeps_each_choice_and_current_targets_but_only_one_action_and_payment() {
+        use battle_core::diagnostics::{
+            replay::{replay, ReplayScript},
+            ScenarioFile,
+        };
+        use serde_json::json;
+        let mut s = raw(2);
+        s.waves[0][0].initial_hp = 1.;
+        s.mechanics.elite_enemies.insert("f0".into());
+        let file =
+            ScenarioFile::from_slice(&serde_json::to_vec(&full(s, build(1308))).unwrap()).unwrap();
+        let step = |point: &str, target: Option<&str>| {
+            let mut choice = json!({"kind":"action","actor":"ach","action":"acheron.ultimate"});
+            if let Some(id) = target {
+                choice["target"] = json!(id);
+            }
+            json!({"point":point,"choice":choice})
+        };
+        let mut steps = vec![
+            step("insert", None),
+            step("segment_target", Some("f0")),
+            step("segment_target", Some("f1")),
+            step("segment_target", None),
+        ];
+        let run = |steps: &[serde_json::Value]| {
+            let script: ReplayScript =
+                serde_json::from_value(json!({"schema_version":1,"steps":steps})).unwrap();
+            replay(&file, 42, &script).map(|r| serde_json::to_value(r).unwrap())
+        };
+        let report = run(&steps).unwrap();
+        for i in 1..=3 {
+            let entry = &report["steps"][i];
+            assert_eq!(
+                entry["legal"][0]["primary_targets"],
+                if i == 1 {
+                    json!(["f0", "f1"])
+                } else {
+                    json!(["f1"])
+                }
+            );
+            assert!(entry["event_end"].as_u64().unwrap() > entry["event_start"].as_u64().unwrap());
+        }
+        for kind in ["ultimate_resource_cost", "action", "action_end"] {
+            assert_eq!(
+                report["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|e| e["kind"] == kind)
+                    .count(),
+                1,
+                "{kind}"
+            );
+        }
+        assert!(run(&steps[..3]).is_err());
+        steps[2] = step("segment_target", Some("f0"));
+        assert!(run(&steps).is_err());
+    }
 }
 #[test]
 fn six_eidolons_convert_the_basic_to_ultimate_damage_without_unlocking_ex_rank() {

@@ -360,7 +360,7 @@ pub enum Effect {
         selection: TargetSelection,
         effects: Vec<Effect>,
     },
-    /// 按敌方动态值最高者绑定 ContextTarget。手选失效时重新评分。
+    /// 按敌方动态值最高者绑定 ContextTarget。终结技顶层 manual 段在执行前独占选敌。
     WithScoredEnemy {
         key: String,
         manual: bool,
@@ -999,6 +999,18 @@ pub struct Action {
     pub energy_gain: f64,
     /// 依次执行的子效果。
     pub effects: Vec<Effect>,
+}
+
+impl Action {
+    pub(crate) fn next_target_segment(&self, from: usize) -> Option<usize> {
+        if self.kind != ActionKind::Ultimate {
+            return None;
+        }
+        self.effects[from..]
+            .iter()
+            .position(|e| matches!(e, Effect::WithScoredEnemy { manual: true, .. }))
+            .map(|offset| from + offset)
+    }
 }
 
 // 兼容旧回放里直接写成数值的固定上限。

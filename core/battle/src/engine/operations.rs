@@ -46,6 +46,23 @@ impl ActiveAction<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Segment {
+    pub(super) actor: usize,
+    pub(super) action: usize,
+    offset: usize,
+    index: usize,
+}
+
+impl Segment {
+    pub(super) fn operation(self, actor: usize) -> Operation {
+        Operation {
+            actor,
+            action: self.action,
+        }
+    }
+}
+
 /// 提交成功后保留容器，下一次暂停时按当前状态完整重写。
 #[derive(Default)]
 pub(super) struct DecisionBuffers {
@@ -275,7 +292,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target: Some(primary),
-            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::EnemyOrRandom,
         })
     }
@@ -328,7 +344,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target: None,
-            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::Normal,
         })
     }
@@ -382,7 +397,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target,
-            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::EnemyOrRandom,
         })
     }
@@ -430,7 +444,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target: Some(attacker),
-            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::AllyCounter {
                 attack: attack.id,
                 on_invalid,
@@ -583,7 +596,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: RequestKind::FollowUp,
             action: Some(index),
             primary_target: None,
-            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::Normal,
         })
     }
@@ -758,7 +770,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units,
         } = buffers;
         legal.clear();
-        legal.extend(self.legal_operations(point, actor));
+        if let Some(segment) = self.segment {
+            debug_assert_eq!(point, DecisionPoint::SegmentTarget);
+            legal.push(segment.operation(self.observed_actor_index(segment.actor)));
+        } else {
+            legal.extend(self.legal_operations(point, actor));
+        }
         // 上次的排列仅用于复用字符串容量，先按本次入场顺序写入，再稳定排序。
         let mut count = 0;
         for (_, u) in self.active_axes() {
@@ -793,6 +810,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.project_countdowns(&mut axis);
         axis.sort_by(|a, b| a.waiting_av.total_cmp(&b.waiting_av));
         let observation = Observation {
+            segment_index: self.segment.map(|s| s.index),
             now: self.timeline.now,
             cycle: self.timeline.cycle + 1,
             cycle_remaining_av: self.cycle_av(),
@@ -849,6 +867,97 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<usize>,
     ) -> Result<(), String> {
+        self.begin_action(actor, action, summon, mode, primary_target)?;
+        match mode {
+            CastMode::Controlled(_) if primary_target == Some(actor) => {}
+            CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
+            _ => self.apply_attack_effects(actor, &action.id, &action.effects)?,
+        }
+        self.finish_action(actor, action, summon)
+    }
+
+    /// 与普通施放共用一次付费、事件与攻击帧。续行只推进效果下标。
+    pub(super) fn start_segments(
+        &mut self,
+        actor: usize,
+        action: usize,
+        mode: CastMode,
+        first: usize,
+    ) -> Result<(), String> {
+        let skill = &self.units[actor].spec.actions[action];
+        self.begin_action(actor, skill, None, mode, None)?;
+        self.advance_segments(
+            Segment {
+                actor,
+                action,
+                offset: first,
+                index: 1,
+            },
+            0,
+        )
+    }
+
+    pub(super) fn resume_segment(&mut self, target: Option<usize>) -> Result<(), String> {
+        let segment = self.segment.take().ok_or("missing target segment")?;
+        let Segment {
+            actor,
+            action,
+            offset,
+            index,
+        } = segment;
+        let skill = &self.units[actor].spec.actions[action];
+        let Effect::WithScoredEnemy { key, effects, .. } = &skill.effects[offset] else {
+            return Err("invalid target segment".into());
+        };
+        let selected = match target {
+            Some(i) => Some(i),
+            None => self.scored_enemy(actor, &skill.id, key, true)?,
+        };
+        if let Some(i) = selected {
+            self.apply_to_context_target(actor, &skill.id, i, 1, effects)?;
+        }
+        let from = offset + 1;
+        let next = skill
+            .next_target_segment(from)
+            .unwrap_or(skill.effects.len());
+        self.advance_segments(
+            Segment {
+                offset: next,
+                index: index + 1,
+                ..segment
+            },
+            from,
+        )
+    }
+
+    fn advance_segments(&mut self, mut segment: Segment, mut from: usize) -> Result<(), String> {
+        let actor = segment.actor;
+        let skill = &self.units[actor].spec.actions[segment.action];
+        while segment.offset < skill.effects.len() {
+            self.apply_effects(actor, &skill.id, &skill.effects[from..segment.offset])?;
+            if self.units[actor].alive() && self.has_segment_target(actor) {
+                self.segment = Some(segment);
+                return Ok(());
+            }
+            // 无人可选时跳过该段，仍执行后续清理和动作结束事件。
+            from = segment.offset + 1;
+            segment.offset = skill
+                .next_target_segment(from)
+                .unwrap_or(skill.effects.len());
+            segment.index += 1;
+        }
+        self.apply_attack_effects(actor, &skill.id, &skill.effects[from..])?;
+        self.finish_action(actor, skill, None)
+    }
+
+    fn begin_action(
+        &mut self,
+        actor: usize,
+        action: &'a Action,
+        summon: Option<SummonId>,
+        mode: CastMode,
+        primary_target: Option<usize>,
+    ) -> Result<(), String> {
         if (action.kind == ActionKind::Elation) != (mode == CastMode::Moment)
             || (mode == CastMode::Moment
                 && self.independents.moment_damage.is_none()
@@ -862,16 +971,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // 群体额外战技没有主目标，跳过默认选敌。
-        let primary_target = if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
+        let segmented = action.next_target_segment(0).is_some();
+        let primary_target = if segmented {
+            None
+        } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
             self.forced_primary(actor, action).or(primary_target)
         } else {
             primary_target
         };
-        self.bound_target = if mode == CastMode::ExtraSkill && primary_target.is_none() {
-            None
-        } else {
-            self.bind_primary(actor, action, primary_target, summon.is_some())?
-        };
+        self.bound_target =
+            if segmented || (mode == CastMode::ExtraSkill && primary_target.is_none()) {
+                None
+            } else {
+                self.bind_primary(actor, action, primary_target, summon.is_some())?
+            };
         self.continue_turn = false;
         // The event uses the follow-up queue without becoming a character follow-up.
         self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {
@@ -924,11 +1037,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         );
         self.current_summon = summon;
         self.character_cast(actor, action)?;
-        match mode {
-            CastMode::Controlled(_) if primary_target == Some(actor) => {}
-            CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
-            _ => self.apply_attack_effects(actor, &action.id, &action.effects)?,
-        }
+        Ok(())
+    }
+
+    fn finish_action(
+        &mut self,
+        actor: usize,
+        action: &'a Action,
+        summon: Option<SummonId>,
+    ) -> Result<(), String> {
         if self.attack.snapshot.is_some() && self.attack.boundary == state::AttackBoundary::Action {
             self.finish_attack(actor, &action.id)?;
         }
@@ -961,7 +1078,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
             None
         );
-        self.segment_targets.clear();
         self.bound_target = None;
         self.current_action = None;
         self.attack.clear_action();

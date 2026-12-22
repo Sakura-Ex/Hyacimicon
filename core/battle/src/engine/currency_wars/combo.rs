@@ -48,7 +48,6 @@ impl<F: DamageFormula> State<'_, F> {
                 summon: None,
                 action: None,
                 primary_target: None,
-                segment_targets: Default::default(),
                 target_policy: TargetPolicy::Normal,
             })?;
         }
