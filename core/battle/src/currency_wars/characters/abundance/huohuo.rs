@@ -231,10 +231,9 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Huohuo panel")?;
-    panel.front.base = [100., 140., 400.][i];
-    panel.back.base = [175., 245., 400.][i];
-    panel.base_correction = 1.;
-    panel.correction_per_eidolon = 0.;
+    let front_base = [100., 140., 400.][i];
+    let back_base = [175., 245., 400.][i];
+    panel.set_base(Some(front_base), Some(back_base), 1., 0.);
     if m.ally_row(index) == BattleRow::Front {
         return crate::characters::abundance::huohuo::install_front(scene, index, input);
     }

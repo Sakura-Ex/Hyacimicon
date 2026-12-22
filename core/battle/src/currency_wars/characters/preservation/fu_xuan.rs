@@ -196,10 +196,9 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Fu Xuan panel")?;
-    panel.front.base = [100., 140., 180.][i];
-    panel.back.base = [150., 210., 270.][i];
-    panel.base_correction = 1.;
-    panel.correction_per_eidolon = 0.;
+    let front_base = [100., 140., 180.][i];
+    let back_base = [150., 210., 270.][i];
+    panel.set_base(Some(front_base), Some(back_base), 1., 0.);
     if m.ally_row(index) == BattleRow::Front {
         return base::install(scene, index, input);
     }

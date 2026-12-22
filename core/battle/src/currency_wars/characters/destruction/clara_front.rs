@@ -25,9 +25,7 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Clara front panel")?;
-    panel.front.base = strength;
-    panel.base_correction = 2.25;
-    panel.correction_per_eidolon = 0.1;
+    panel.set_base(Some(strength), None, 2.25, 0.1);
     let upgrades = Upgrades::new(svarog);
     upgrades.register(scene)?;
     let p = Parameters {

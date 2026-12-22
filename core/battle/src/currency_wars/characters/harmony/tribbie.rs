@@ -110,10 +110,8 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Tribbie panel")?;
-    panel.front.base = [175., 245., 400.][i];
-    panel.back.base = panel.front.base;
-    panel.base_correction = 0.5;
-    panel.correction_per_eidolon = 0.;
+    let base_strength = [175., 245., 400.][i];
+    panel.set_base(Some(base_strength), Some(base_strength), 0.5, 0.);
 
     let mut rules = base_rules(input);
     rules.back = back;

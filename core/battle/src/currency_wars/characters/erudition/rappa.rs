@@ -32,10 +32,9 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Rappa panel")?;
-    panel.front.base = [100., 160., 220.][i];
-    panel.back.base = [150., 240., 330.][i];
-    panel.base_correction = 0.75;
-    panel.correction_per_eidolon = 0.05;
+    let front_base = [100., 160., 220.][i];
+    let back_base = [150., 240., 330.][i];
+    panel.set_base(Some(front_base), Some(back_base), 0.75, 0.05);
     if m.ally_row(index) != BattleRow::Back {
         return base::install(scene, index, b);
     }

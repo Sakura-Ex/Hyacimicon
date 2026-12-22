@@ -327,10 +327,8 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Blade panel")?;
-    panel.front.base = [175., 245., 400.][i];
-    panel.back.base = panel.front.base;
-    panel.base_correction = 0.5;
-    panel.correction_per_eidolon = 0.05;
+    let base_strength = [175., 245., 400.][i];
+    panel.set_base(Some(base_strength), Some(base_strength), 0.5, 0.05);
     let rank4 = input.eidolons >= 4;
     let cap = if input.eidolons >= 6 { 4. } else { 5. };
     let vars = m.dynamic_values.entry(owner.clone()).or_default();

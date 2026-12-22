@@ -368,9 +368,9 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(back)
         .ok_or("missing Permansor Terrae panel")?;
-    panel.front.base = [100., 160., 220.][star];
-    panel.back.base = [200., 320., 2000.][star];
-    panel.base_correction = 0.5;
+    let front_base = [100., 160., 220.][star];
+    let back_base = [200., 320., 2000.][star];
+    panel.set_base(Some(front_base), Some(back_base), 0.5, 0.);
     if healing {
         // 输入速度已含星级。治疗与星级加速相加，再乘后台倍率。
         let speed = &mut scene.allies[back].stats.speed;

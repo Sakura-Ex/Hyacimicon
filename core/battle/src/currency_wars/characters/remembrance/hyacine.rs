@@ -285,12 +285,10 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Hyacine panel")?;
-    panel.front.base = [175., 245., 400.][i];
-    panel.back.base = panel.front.base;
+    let base_strength = [175., 245., 400.][i];
+    panel.set_base(Some(base_strength), Some(base_strength), 0.25, 0.);
     panel.front.bonus += strength;
     panel.back.bonus += strength;
-    panel.base_correction = 0.25;
-    panel.correction_per_eidolon = 0.;
     if healing > 0. {
         for panel in &mut m.currency_wars {
             panel.reductions.push(0.12);

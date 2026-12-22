@@ -346,9 +346,7 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Blade front panel")?;
-    panel.front.base = strength;
-    panel.base_correction = 0.5;
-    panel.correction_per_eidolon = 0.05;
+    panel.set_base(Some(strength), None, 0.5, 0.05);
     m.triggers.push(Trigger {
         owner: owner.clone(),
         event: BattleEvent::AfterBeingAttacked,

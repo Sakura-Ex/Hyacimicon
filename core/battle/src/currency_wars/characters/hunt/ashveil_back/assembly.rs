@@ -26,10 +26,7 @@ pub(crate) fn install(
         return Err(format!("conflicting Ashveil rules for {owner:?}"));
     }
     let panel = &mut m.currency_wars[index];
-    panel.front.base = kit.front;
-    panel.back.base = kit.back;
-    panel.base_correction = 0.5;
-    panel.correction_per_eidolon = 0.;
+    panel.set_base(Some(kit.front), Some(kit.back), 0.5, 0.);
     m.automatic_allies.insert(owner.clone());
     m.enemy_target_modifiers
         .insert(owner.clone(), kit.priorities);

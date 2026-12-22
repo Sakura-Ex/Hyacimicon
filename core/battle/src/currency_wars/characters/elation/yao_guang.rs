@@ -16,10 +16,9 @@ pub(crate) fn back(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Yao Guang back panel")?;
-    panel.front.base = [100., 160., 220.][i];
-    panel.back.base = [150., 240., 330.][i];
-    panel.base_correction = 0.;
-    panel.correction_per_eidolon = 0.;
+    let front_base = [100., 160., 220.][i];
+    let back_base = [150., 240., 330.][i];
+    panel.set_base(Some(front_base), Some(back_base), 0., 0.);
     let ranks = u8::from(kit.rank >= 3) + u8::from(kit.rank >= 5);
     for panel in &mut m.currency_wars {
         panel.independent_multiplier += 0.03 * f64::from(ranks);

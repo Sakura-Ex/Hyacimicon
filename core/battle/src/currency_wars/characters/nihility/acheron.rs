@@ -66,9 +66,7 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Acheron panel")?;
-    panel.front.base = strength;
-    panel.base_correction = 0.5;
-    panel.correction_per_eidolon = 0.;
+    panel.set_base(Some(strength), None, 0.5, 0.);
 
     if m.modifier_definitions.contains_key(EXECUTED) || m.status_rules.contains_key(EXECUTED) {
         return Err(format!("conflicting Acheron modifier {EXECUTED}"));

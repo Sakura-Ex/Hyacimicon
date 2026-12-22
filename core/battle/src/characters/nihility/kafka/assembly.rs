@@ -33,9 +33,7 @@ pub(crate) fn install(
             .currency_wars
             .get_mut(index)
             .ok_or("missing Kafka panel")?;
-        panel.front.base = front.strength;
-        panel.base_correction = front.correction;
-        panel.correction_per_eidolon = 0.1;
+        panel.set_base(Some(front.strength), None, front.correction, 0.1);
     }
     m.dynamic_values
         .entry(owner.clone())

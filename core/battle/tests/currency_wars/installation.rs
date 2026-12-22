@@ -162,3 +162,54 @@ fn invalid_recovery_reductions_leave_both_status_maps_unchanged() {
         assert_eq!(s.mechanics.modifier_definitions.len(), 1);
     }
 }
+
+#[test]
+fn role_panels_overwrite_only_their_base_values_and_keep_equipment() {
+    use BattleRow::{Back, Front};
+    for (id, row, front, back, correction, per_rank) in [
+        (151112, Front, 280., 23., 0., 0.),
+        (141402, Back, 160., 320., 0.5, 0.),
+        (121802, Front, 240., 23., 1., 0.1),
+        (131702, Front, 160., 240., 0.75, 0.05),
+        (131702, Back, 160., 240., 0.75, 0.05),
+        (120302, Front, 240., 240., 0.5, 0.),
+        (120302, Back, 240., 240., 0.5, 0.),
+    ] {
+        let mut s = super::quantum_scene(
+            vec![(unit("role", 100.), row), (unit("ally", 1.), Front)],
+            1,
+        );
+        let p = &mut s.mechanics.currency_wars[0];
+        p.front.base = 17.;
+        p.back.base = 23.;
+        p.front.bonus = 0.18;
+        p.back.bonus = 0.28;
+        p.base_correction = 1.25;
+        p.correction_per_eidolon = 0.75;
+        p.independent_multiplier = 1.25;
+        for u in &s.allies {
+            s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+            s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+        }
+        let mut b = super::build_at("role", id, Some(0.));
+        b.stars = 2;
+        b.eidolons = 1;
+        s.install_lineup_with_fixed_allies(&[b], super::elation_team(1.))
+            .unwrap_or_else(|e| panic!("{id} {row:?}: {e}"));
+        let panel = &s.mechanics.currency_wars[0];
+        assert_eq!(
+            (
+                panel.front.base,
+                panel.back.base,
+                panel.base_correction,
+                panel.correction_per_eidolon
+            ),
+            (front, back, correction, per_rank),
+            "{id} {row:?}"
+        );
+        assert_eq!((panel.row, panel.eidolons), (row, 1));
+        close(panel.front.bonus, 0.18);
+        close(panel.back.bonus, 0.28);
+        close(panel.independent_multiplier, 1.25);
+    }
+}

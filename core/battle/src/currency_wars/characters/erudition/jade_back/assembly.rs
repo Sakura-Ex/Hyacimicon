@@ -1,6 +1,19 @@
 use crate::model::*;
 use std::collections::BTreeMap;
 
+pub(crate) fn set_panel_base(
+    panel: &mut CurrencyWarsPanel,
+    stars: u8,
+    eidolons: u8,
+) -> Result<(), String> {
+    if eidolons > 6 {
+        return Err("Jade requires 0 to 6 eidolons".into());
+    }
+    let (front, back) = super::strength(stars)?;
+    panel.set_base(Some(front), Some(back), 0.75, 0.05);
+    Ok(())
+}
+
 pub(crate) fn install(
     scene: &mut Scenario,
     i: usize,
@@ -8,12 +21,8 @@ pub(crate) fn install(
     _: &CharacterRegistration,
     team: &mut Team,
 ) -> Result<(), String> {
-    let panel = jade_back_panel(input.stars, input.eidolons)?;
-    let target = &mut scene.mechanics.currency_wars[i];
-    target.front.base = panel.front.base;
-    target.back.base = panel.back.base;
-    target.base_correction = panel.base_correction;
-    target.correction_per_eidolon = panel.correction_per_eidolon;
+    let panel = &mut scene.mechanics.currency_wars[i];
+    set_panel_base(panel, input.stars, input.eidolons)?;
     let scores = scene
         .allies
         .iter()

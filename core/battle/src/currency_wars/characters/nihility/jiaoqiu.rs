@@ -24,9 +24,7 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Jiaoqiu panel")?;
-    panel.front.base = strength;
-    panel.base_correction = 1.;
-    panel.correction_per_eidolon = 0.1;
+    panel.set_base(Some(strength), None, 1., 0.1);
 
     // Debuff_Ultra.OnPhase1 先检查持续伤害，再进行一次整组概率判定。
     let target = Target::EventSource;

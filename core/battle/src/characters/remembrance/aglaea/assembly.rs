@@ -54,9 +54,6 @@ pub(crate) fn install_build(
     {
         return Err(format!("incompatible Aglaea configuration for {owner}"));
     }
-    let panel = stars
-        .map(|s| crate::currency_wars::characters::remembrance::aglaea::panel(s, e))
-        .transpose()?;
     let (actions, skill) = super::actions(build, &id, unit.max_energy);
     let (hp_ratio, flat_hp) = build.sprite_hp();
     let mut stats = unit.stats.clone();
@@ -104,7 +101,7 @@ pub(crate) fn install_build(
         .map_or(scene.allies.len().max(8), |n| {
             scene.allies.len().max(n.saturating_add(1))
         });
-    if let Some(panel) = panel {
+    if let Some(stars) = stars {
         if m.currency_wars.is_empty() {
             m.currency_wars = (0..scene.allies.len())
                 .map(|index| CurrencyWarsPanel {
@@ -113,12 +110,10 @@ pub(crate) fn install_build(
                 })
                 .collect();
         }
-        let p = m.currency_wars.get_mut(i).ok_or("missing Aglaea panel")?;
-        p.front.base = panel.front.base;
-        p.row = BattleRow::Front;
-        p.eidolons = e;
-        p.base_correction = panel.base_correction;
-        p.correction_per_eidolon = panel.correction_per_eidolon;
+        let panel = m.currency_wars.get_mut(i).ok_or("missing Aglaea panel")?;
+        crate::currency_wars::characters::remembrance::aglaea::set_panel_base(panel, stars, e)?;
+        panel.row = BattleRow::Front;
+        panel.eidolons = e;
     }
     if prepared.is_none() {
         scene.prepare_element(i, crate::elements::Element::Thunder);

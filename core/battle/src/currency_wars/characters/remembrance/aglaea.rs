@@ -35,25 +35,17 @@ impl Rates {
     }
 }
 
-pub(crate) fn strength(stars: u8) -> Result<(f64, f64), String> {
-    let front = Rates::at(stars)?.front;
-    Ok((front, CurrencyWarsPanel::default().back.base))
-}
-
 /// 生命、速度增幅与初始能量由组装方计入单位。连击率取自同星级剑舞。
-pub(crate) fn panel(stars: u8, eidolons: u8) -> Result<CurrencyWarsPanel, String> {
+pub(crate) fn set_panel_base(
+    panel: &mut CurrencyWarsPanel,
+    stars: u8,
+    eidolons: u8,
+) -> Result<(), String> {
     if eidolons > 6 {
         return Err("Aglaea requires 0 to 6 eidolons".into());
     }
-    let (front, back) = strength(stars)?;
-    let mut panel = CurrencyWarsPanel {
-        eidolons,
-        base_correction: 0.25,
-        ..Default::default()
-    };
-    panel.front.base = front;
-    panel.back.base = back;
-    Ok(panel)
+    panel.set_base(Some(Rates::at(stars)?.front), None, 0.25, 0.);
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -83,10 +83,8 @@ pub(crate) fn install(
         crate::characters::nihility::blade_sp::install(scene, index, input, reg, team)?;
     }
     let panel = &mut scene.mechanics.currency_wars[index];
-    panel.front.base = [175., 245., 400.][star];
-    panel.back.base = panel.front.base;
-    panel.base_correction = 0.;
-    panel.correction_per_eidolon = 0.;
+    let base_strength = [175., 245., 400.][star];
+    panel.set_base(Some(base_strength), Some(base_strength), 0., 0.);
     forge(scene, index, input, team, star)?;
     if back {
         install_back(scene, index, input, star)?;

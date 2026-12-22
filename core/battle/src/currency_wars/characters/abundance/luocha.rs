@@ -17,10 +17,8 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Luocha panel")?;
-    panel.front.base = [150., 240., 330.][i];
-    panel.back.base = panel.front.base;
-    panel.base_correction = 0.5;
-    panel.correction_per_eidolon = 0.;
+    let base_strength = [150., 240., 330.][i];
+    panel.set_base(Some(base_strength), Some(base_strength), 0.5, 0.);
     let damage = [0.3, 0.6, 1.2][i];
     if m.ally_row(index) == BattleRow::Front {
         return front(b, [1., 1.5, 2.][i], [1., 1.25, 1.8][i], Some(damage))

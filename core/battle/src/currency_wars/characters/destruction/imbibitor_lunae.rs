@@ -59,9 +59,7 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Imbibitor Lunae panel")?;
-    panel.front.base = [200., 320., 2000.][i];
-    panel.base_correction = 2.25;
-    panel.correction_per_eidolon = 0.1;
+    panel.set_base(Some([200., 320., 2000.][i]), None, 2.25, 0.1);
     let owner = &input.owner;
     let maximum = &mut scene.ally_skill_points.maximum;
     let mut natural = vec![];

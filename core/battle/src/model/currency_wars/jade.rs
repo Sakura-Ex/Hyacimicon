@@ -1,4 +1,6 @@
-use crate::currency_wars::characters::erudition::jade_back::assembly::install_back;
+use crate::currency_wars::characters::erudition::jade_back::assembly::{
+    install_back, set_panel_base,
+};
 use crate::model::{BattleRow, CurrencyWarsPanel, Scenario};
 use std::collections::BTreeMap;
 
@@ -16,19 +18,12 @@ pub struct JadeTargetScore {
 
 /// 按 4.7 图鉴新建基础面板，之后再叠加装备等增幅。生命、速度和能量由 Unit 提供。
 pub fn jade_back_panel(stars: u8, eidolons: u8) -> Result<CurrencyWarsPanel, String> {
-    if eidolons > 6 {
-        return Err("Jade requires 0 to 6 eidolons".into());
-    }
-    let (front, back) = crate::currency_wars::characters::erudition::jade_back::strength(stars)?;
     let mut panel = CurrencyWarsPanel {
         row: BattleRow::Back,
         eidolons,
-        base_correction: 0.75,
-        correction_per_eidolon: 0.05,
         ..Default::default()
     };
-    panel.front.base = front;
-    panel.back.base = back;
+    set_panel_base(&mut panel, stars, eidolons)?;
     Ok(panel)
 }
 

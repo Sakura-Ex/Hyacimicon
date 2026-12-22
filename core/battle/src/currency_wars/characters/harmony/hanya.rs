@@ -123,10 +123,9 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Hanya panel")?;
-    panel.front.base = [100., 160., 220.][i];
-    panel.back.base = [175., 280., 500.][i];
-    panel.base_correction = 2.;
-    panel.correction_per_eidolon = 0.;
+    let front_base = [100., 160., 220.][i];
+    let back_base = [175., 280., 500.][i];
+    panel.set_base(Some(front_base), Some(back_base), 2., 0.);
     m.automatic_allies.insert(input.owner.clone());
     m.dynamic_values
         .entry(input.owner.clone())

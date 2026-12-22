@@ -60,9 +60,7 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Xueyi panel")?;
-    panel.front.base = [200., 320., 2000.][i];
-    panel.base_correction = 1.25;
-    panel.correction_per_eidolon = 0.;
+    panel.set_base(Some([200., 320., 2000.][i]), None, 1.25, 0.);
     let members = |id| {
         scene
             .mechanics

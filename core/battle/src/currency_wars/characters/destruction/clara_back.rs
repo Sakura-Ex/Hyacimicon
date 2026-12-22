@@ -264,10 +264,8 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Clara panel")?;
-    panel.front.base = [200., 320., 2000.][i];
-    panel.back.base = panel.front.base;
-    panel.base_correction = 2.25;
-    panel.correction_per_eidolon = 0.1;
+    let base_strength = [200., 320., 2000.][i];
+    panel.set_base(Some(base_strength), Some(base_strength), 2.25, 0.1);
     let variables = m.dynamic_values.entry(owner.clone()).or_default();
     if m.ultimate_resources.contains_key(owner) || variables.contains_key(CHARGE) {
         return Err(format!("conflicting Clara resources for {owner:?}"));

@@ -32,8 +32,9 @@ impl Scenario {
             emanator_crit_damage: kit.crit_damage,
         };
         let i = self.install_finale(moment, config, kit.action)?;
-        self.mechanics.currency_wars[i].row = BattleRow::Front;
-        self.mechanics.currency_wars[i].front.base = kit.strength;
+        let panel = &mut self.mechanics.currency_wars[i];
+        panel.row = BattleRow::Front;
+        panel.set_base(Some(kit.strength), None, 0., 0.);
 
         Ok(())
     }

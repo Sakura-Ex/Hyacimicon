@@ -12,14 +12,13 @@ pub(crate) fn front(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Silver Wolf LV.999 panel")?;
-    panel.front.base = match stars {
+    let strength = match stars {
         1 => 150.,
         2 => 240.,
         3 => 330.,
         _ => return Err("invalid Silver Wolf LV.999 stars".into()),
     };
-    panel.base_correction = 0.;
-    panel.correction_per_eidolon = 0.;
+    panel.set_base(Some(strength), None, 0., 0.);
     kit.war = true;
     kit.borrow = 0.5 + 0.1 * f64::from(stars);
     kit.tier = 0.1 + 0.05 * f64::from(stars);

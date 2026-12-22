@@ -374,10 +374,8 @@ pub(crate) fn install(
         .get_mut(index)
         .ok_or("missing Jingliu panel")?;
 
-    panel.front.base = [150., 210., 270.][i];
-    panel.back.base = panel.front.base;
-    panel.base_correction = 1.;
-    panel.correction_per_eidolon = 0.05;
+    let base_strength = [150., 210., 270.][i];
+    panel.set_base(Some(base_strength), Some(base_strength), 1., 0.05);
 
     let vars = m.dynamic_values.entry(owner.clone()).or_default();
 

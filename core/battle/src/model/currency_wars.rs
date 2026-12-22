@@ -82,6 +82,24 @@ impl Default for CurrencyWarsPanel {
 }
 
 impl CurrencyWarsPanel {
+    /// 按当前星级覆盖指定行的基础强度和两项修正。未指定的行与已有增幅保持原值。
+    pub(crate) fn set_base(
+        &mut self,
+        front: Option<f64>,
+        back: Option<f64>,
+        base_correction: f64,
+        correction_per_eidolon: f64,
+    ) {
+        if let Some(base) = front {
+            self.front.base = base;
+        }
+        if let Some(base) = back {
+            self.back.base = base;
+        }
+        self.base_correction = base_correction;
+        self.correction_per_eidolon = correction_per_eidolon;
+    }
+
     pub fn strength(&self) -> f64 {
         let stat = match self.row {
             BattleRow::Front => self.front,

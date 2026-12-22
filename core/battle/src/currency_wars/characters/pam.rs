@@ -185,10 +185,9 @@ pub(crate) fn install(
     let m = &mut scene.mechanics;
     let panel = m.currency_wars.get_mut(index).ok_or("missing Pam panel")?;
     // 星级生命、速度由有效面板提供。RankAttachment 各星魂均无额外修正。
-    panel.front.base = [100., 160., 220.][i];
-    panel.back.base = [200., 320., 2000.][i];
-    panel.base_correction = 0.25;
-    panel.correction_per_eidolon = 0.;
+    let front_base = [100., 160., 220.][i];
+    let back_base = [200., 320., 2000.][i];
+    panel.set_base(Some(front_base), Some(back_base), 0.25, 0.);
     // 两件植入物都提供 ExtraBackPowerAddedRatio1。353202 的临时换装由运营完成。
     let enhanced_record = input.equipment_ids.contains(&353201);
     for &id in &input.equipment_ids {

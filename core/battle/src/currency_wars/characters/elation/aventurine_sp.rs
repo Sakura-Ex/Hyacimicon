@@ -19,9 +19,7 @@ pub(crate) fn front(
         3 => (500., 0.4, 2.4, 4., 2.),
         _ => return Err("invalid Aventurine SP stars".into()),
     };
-    panel.front.base = strength;
-    panel.base_correction = 0.25;
-    panel.correction_per_eidolon = 0.;
+    panel.set_base(Some(strength), None, 0.25, 0.);
     kit.war = true;
     kit.team_elation = team;
     kit.own_elation = own;

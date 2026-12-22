@@ -181,9 +181,7 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Serval panel")?;
-    panel.front.base = strength;
-    panel.base_correction = 4.;
-    panel.correction_per_eidolon = 0.;
+    panel.set_base(Some(strength), None, 4., 0.);
     m.dynamic_values
         .entry(input.owner.clone())
         .or_default()

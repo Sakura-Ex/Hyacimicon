@@ -203,10 +203,8 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Cyrene panel")?;
-    panel.front.base = [175., 245., 400.][i];
+    panel.set_base(Some([175., 245., 400.][i]), None, 0., 0.);
     panel.front.bonus += strength;
-    panel.base_correction = 0.;
-    panel.correction_per_eidolon = 0.;
     // GridFightTraitLayer 200602 只提高羁绊成员自身的强度与生命。
     if power > 0. {
         let m = &mut scene.mechanics;

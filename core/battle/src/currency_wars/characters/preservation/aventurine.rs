@@ -341,10 +341,8 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Aventurine panel")?;
-    panel.front.base = [175., 280., 500.][i];
-    panel.back.base = panel.front.base;
-    panel.base_correction = 2.;
-    panel.correction_per_eidolon = 0.1;
+    let base_strength = [175., 280., 500.][i];
+    panel.set_base(Some(base_strength), Some(base_strength), 2., 0.1);
     // PC01 前台的第一个参数未绑定防御属性。幸运一击率由 GridFightRoleGlobalModifier 提供。
     let luck = [0.1, 0.15, 0.25][i];
     panel.lucky_hit_rate += luck;

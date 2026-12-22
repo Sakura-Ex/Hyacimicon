@@ -38,9 +38,7 @@ pub(crate) fn install(
         .currency_wars
         .get_mut(index)
         .ok_or("missing Himeko Departure panel")?;
-    panel.front.base = base;
-    panel.base_correction = 0.25;
-    panel.correction_per_eidolon = 0.;
+    panel.set_base(Some(base), None, 0.25, 0.);
     if m.trait_status
         .iter()
         .any(|t| t.id == Some(100502) && t.active_threshold > 0)

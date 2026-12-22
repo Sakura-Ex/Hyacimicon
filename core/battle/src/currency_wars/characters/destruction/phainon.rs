@@ -21,10 +21,8 @@ pub(crate) fn install(
         .get_mut(index)
         .ok_or("missing Phainon panel")?;
     // 星级生命和速度沿用组队方提供的有效面板。
-    panel.front.base = [200., 320., 2000., 10000.][i];
-    panel.back.base = panel.front.base;
-    panel.base_correction = 1.;
-    panel.correction_per_eidolon = 0.;
+    let base_strength = [200., 320., 2000., 10000.][i];
+    panel.set_base(Some(base_strength), Some(base_strength), 1., 0.);
     let back = panel.row == BattleRow::Back;
     let mut flame = f64::from(team.phainon_flame);
     if back && input.eidolons >= 6 {
