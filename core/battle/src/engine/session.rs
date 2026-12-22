@@ -232,6 +232,23 @@ impl<'input> BattleSession<'input> {
         )
     }
 
+    /// 按顺序指定前若干段的目标，单个 ID 等价于 submit_targeted。
+    /// 未指定或执行时失效的分段目标按当时状态重选。校验失败保留决策。
+    pub fn submit_target_sequence(
+        &mut self,
+        decision_id: u64,
+        choice: Operation,
+        targets: &[&str],
+    ) -> Result<(), String> {
+        if targets.is_empty() {
+            return Err("empty target sequence".into());
+        }
+        dispatch!(
+            &mut self.inner,
+            submit_choice(decision_id, Some(choice), targets)
+        )
+    }
+
     /// 取出完成结果。尚在运行或等待决策时返回错误；失败返回原始原因。
     pub fn into_result(self) -> Result<BattleResult, String> {
         dispatch!(self.inner, into_result())
@@ -426,7 +443,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     }
 
     fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
-        self.submit_choice(decision_id, choice, None)
+        self.submit_choice(decision_id, choice, &[])
     }
 
     fn legal_primary_targets(
@@ -458,7 +475,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         choice: Operation,
         target: &str,
     ) -> Result<(), String> {
-        self.submit_choice(decision_id, Some(choice), Some(target))
+        self.submit_choice(decision_id, Some(choice), &[target])
     }
 
     fn awaiting_decision(&self, decision_id: u64) -> Result<&Decision, String> {
@@ -475,7 +492,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         &mut self,
         decision_id: u64,
         choice: Option<Operation>,
-        target: Option<&str>,
+        targets: &[&str],
     ) -> Result<(), String> {
         let decision = self.awaiting_decision(decision_id)?;
         if choice
@@ -488,28 +505,43 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Err("turn policy declined all legal actions".into());
         }
         let point = decision.point;
-        let primary_target = if let (Some(op), Some(target)) = (&choice, target) {
+        let mut segment_targets = std::collections::VecDeque::new();
+        let mut primary_target = None;
+        if !targets.is_empty() {
+            let op = choice.as_ref().ok_or("target requires an operation")?;
             let actor = self.state.runtime_actor_index(op.actor);
-            let mut matches = self
-                .state
-                .primary_candidates(actor, op.action)?
-                .filter(|(_, name)| *name == target);
-            let (index, _) = matches.next().ok_or_else(|| {
-                let action = &self.state.units[actor].spec.actions[op.action];
-                let side = if self.state.targets_allies(actor, action) {
-                    "ally"
-                } else {
-                    "enemy"
-                };
-                format!("primary target {target:?} is not an active living {side}")
-            })?;
-            if matches.next().is_some() {
-                return Err(format!("ambiguous primary target {target:?}"));
+            let action = &self.state.units[actor].spec.actions[op.action];
+            // 仅动作顶层确定执行的手选段占用名额，条件和监听器内的重选不占用。
+            let slots = action
+                .effects
+                .iter()
+                .filter(|e| matches!(e, Effect::WithScoredEnemy { manual: true, .. }))
+                .count();
+            if targets.len() > slots.max(1) {
+                return Err(format!("too many targets for action {:?}", action.id));
             }
-            Some(index)
-        } else {
-            None
-        };
+            for &target in targets {
+                let mut matches = self
+                    .state
+                    .primary_candidates(actor, op.action)?
+                    .filter(|(_, name)| *name == target);
+                let (index, _) = matches.next().ok_or_else(|| {
+                    let side = if self.state.targets_allies(actor, action) {
+                        "ally"
+                    } else {
+                        "enemy"
+                    };
+                    format!("primary target {target:?} is not an active living {side}")
+                })?;
+                if matches.next().is_some() {
+                    return Err(format!("ambiguous primary target {target:?}"));
+                }
+                primary_target.get_or_insert(index);
+                if slots > 0 {
+                    segment_targets.push_back(index);
+                }
+            }
+        }
         // 在选择和主目标都通过校验后回收，失败重试仍能读取原决策。
         if let Phase::Awaiting(decision) = &mut self.phase {
             self.buffers = DecisionBuffers::take(decision);
@@ -523,7 +555,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 .legal_operations(point, None)
                 .find(|op| self.is_automatic(op))
         });
-        let result = self.execute_choice(point, choice, primary_target);
+        let result = self.execute_choice(point, choice, primary_target, segment_targets);
         if let Err(error) = result {
             self.phase = Phase::Failed(error.clone());
             return Err(error);
@@ -546,6 +578,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         point: DecisionPoint,
         choice: Option<Operation>,
         primary_target: Option<usize>,
+        segment_targets: std::collections::VecDeque<usize>,
     ) -> Result<(), String> {
         let choice = choice.map(|op| Operation {
             actor: self.state.runtime_actor_index(op.actor),
@@ -563,6 +596,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     kind: RequestKind::Ultimate,
                     action: Some(op.action),
                     primary_target,
+                    segment_targets,
                     target_policy: state::TargetPolicy::Normal,
                 })?;
             }
@@ -591,6 +625,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 );
                 self.state.turn = Some(NaturalTurn::Resolving(axis));
             }
+            self.state.segment_targets = segment_targets;
             self.state
                 .act(op.actor, op.action, CastMode::Normal, primary_target)?;
             self.finish_turn_action(point, op.actor);
@@ -665,7 +700,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         {
             if let Some(i) = actor.filter(|&i| self.state.transformed(i)) {
                 let op = self.state.automatic_form_action(i, point)?;
-                return self.execute_choice(point, Some(op), None);
+                return self.execute_choice(point, Some(op), None, Default::default());
             }
             let choice = self.state.legal_operations(point, actor).find(|op| {
                 let i = self.state.runtime_actor_index(op.actor);
@@ -678,7 +713,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if choice.is_none() && point != DecisionPoint::Insert {
                 return Err("turn policy declined all legal actions".into());
             }
-            return self.execute_choice(point, choice, None);
+            return self.execute_choice(point, choice, None, Default::default());
         }
         if !forced.is_empty() {
             // 插入窗口沿用已有优先级。排在自动终结技之前的手动招式仍可选择。
@@ -691,7 +726,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
             };
             if choice.is_some() {
-                return self.execute_choice(point, choice, None);
+                return self.execute_choice(point, choice, None, Default::default());
             }
         }
         let id = self.next_decision_id;

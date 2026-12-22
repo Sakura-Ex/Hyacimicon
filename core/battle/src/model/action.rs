@@ -166,6 +166,10 @@ pub enum Effect {
         amount: crate::expression::Expression,
         target: Target,
     },
+    /// 按结算前当前生命值造成真实伤害。
+    FixedDamage {
+        target: Target,
+    },
     /// 对目标造成按其当前生命上限计算的真实伤害。
     MaxHpTrueDamage {
         ratio: f64,
@@ -354,6 +358,12 @@ pub enum Effect {
     /// 固定候选列表，按顺序绑定 ContextTarget 并逐个执行。
     WithTargets {
         selection: TargetSelection,
+        effects: Vec<Effect>,
+    },
+    /// 按敌方动态值最高者绑定 ContextTarget。手选失效时重新评分。
+    WithScoredEnemy {
+        key: String,
+        manual: bool,
         effects: Vec<Effect>,
     },
     /// Execute one effect sequence per selected opponent with the same context target.
@@ -781,6 +791,12 @@ pub enum Condition {
     EventTargetInTeam,
     /// 事件目标是参战阵容中的角色，含正在结算致命伤的角色。
     EventTargetIsCharacter,
+    /// 当前正执行一个完整动作，包括其事件回调。
+    InAction,
+    /// 普通敌方单位，排除精英和多阶段首领。
+    IsNormalEnemy {
+        target: Target,
+    },
     /// 目标身上存在可解除的负面状态，含控制和击破。
     HasDispellableDebuff {
         target: Target,

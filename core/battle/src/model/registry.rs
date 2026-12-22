@@ -261,6 +261,19 @@ const BLADE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const ACHERON: CharacterRegistration = CharacterRegistration {
+    id: 1308,
+    base_id: 1308,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 9.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::acheron::install,
+};
+
 const BLADE_SP: CharacterRegistration = CharacterRegistration {
     id: 1507,
     base_id: 1507,
@@ -360,6 +373,13 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             crate::currency_wars::characters::destruction::blade::install(scene, index, input)
         },
         ..BLADE
+    },
+    ACHERON,
+    CharacterRegistration {
+        id: 130802,
+        form: CharacterForm::FrontTalent,
+        install: crate::currency_wars::characters::nihility::acheron::install,
+        ..ACHERON
     },
     BLADE_SP,
     CharacterRegistration {

@@ -144,6 +144,7 @@ impl<F: DamageFormula> State<'_, F> {
             | Effect::ElementalDamage { target, .. }
             | Effect::ElationDamage { target, .. }
             | Effect::TraitDamage { target, .. }
+            | Effect::FixedDamage { target }
             | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
             _ => None,
         };

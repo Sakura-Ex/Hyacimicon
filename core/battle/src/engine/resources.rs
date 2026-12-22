@@ -89,6 +89,9 @@ impl<F: DamageFormula> State<'_, F> {
         };
         finite(amount, "energy change")?;
         let unit = &mut self.units[recipient];
+        if unit.spec.max_energy == 0. && unit.ultimate_resource.is_some() {
+            return Ok(());
+        }
         let before = unit.energy;
         let overflow = (amount - (unit.spec.max_energy - before)).max(0.0);
         unit.energy = (before + amount).clamp(0.0, unit.spec.max_energy);

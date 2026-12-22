@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 020。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪和希露瓦。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃和砂金已有前后台两套行为。
+已盘点 001 至 021。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦和黄泉。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃和砂金已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [020 砂金](#020-砂金)，下一位是 **021 黄泉**。下表的未确认项保留到第一版验收。
+当前已推进到 [021 黄泉](#021-黄泉)，下一位是 **022 昔涟**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -68,6 +68,16 @@ scene.install_lineup(&builds, team)?;
 | 018 刃 | 强化毁灭 1205、货币战争 120502 前后台，地狱变、累计失血、充能追击、低血回满和减伤转增伤 | [整队战斗](../../../core/battle/tests/currency_wars/blade_lineup.rs)、[双天赋样例](../../../core/battle/tests/currency_wars/blade.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 后台锁血记账与护盾吸收、前台两种追击的回能待实测 |
 | 019 藿藿 | 强化丰饶 1217、货币战争 121702，前台禳命、驱散与回能，后台灵灼、护灵符与群疗 | [专项回归](../../../core/battle/tests/currency_wars/huohuo.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 护灵符与二魂同时可用时的优先级、灵灼跨目标转移待实测 |
 | 020 砂金 | 存护 1304、S2 130402 前后台，坚垣筹码、盲注、惊惶、追加投注与胜者通杀 | [战斗专项及十人混编](../../../core/battle/tests/currency_wars/aventurine.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 秘技权重与保底、自动战技评分、免控时点、追加投注取整待校准 |
+| 021 黄泉 | 虚无 1308、S2 前台 130802，残梦、集真赤、三斩选人、独立奇缘星魂、五月雨 | [专项与混编](../../../core/battle/tests/currency_wars/acheron.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 五月雨品级与抽取时点、手动逐斩改选待校准 |
+
+### 021 黄泉
+
+- [本体](../../../core/battle/src/characters/nihility/acheron.rs)参照 4.7 `TurnBasedGameData@dfdfe3337` 的 `AvatarSkillConfig` 130801 至 130804、130814 至 130817、`AvatarRankConfig`、`AvatarSkillTreeConfig` 与 `Avatar_Acheron_00_Ability`。普攻、战技、秘技、行迹与六个星魂对照[角色资料](https://wiki.biligame.com/sr/%E9%BB%84%E6%B3%89)和[机制分析](https://hsr.keqingmains.com/acheron/)。常规能量上限为零，`initial_energy` 在组装时作为初始残梦输入，运行时从 `ultimate_resource` 读取余额。
+- [残梦和集真赤](../../../core/battle/src/characters/nihility/acheron/resources.rs)按一次技能成功施加负面计一次，优先给受影响敌人中集真赤最多者。持有者阵亡后转移，清场时保留到下一波。四魂普通入场易伤不充能，参考[入场与行动中召唤的区别](https://www.reddit.com/r/AcheronMainsHSR/comments/1tzr75h/psa_misconception_with_mortenax_blade_zone/)。残梦达到九点可施放终结技，开启对应行迹后最多保留三点溢出。
+- [终结技](../../../core/battle/src/characters/nihility/acheron/ultimate.rs)在一次行动内依次结算三斩和返渡。`BattleSession::submit_target_sequence` 可预先指定一至三个敌方实例 ID，未指定或已退场的目标按当前层数重选。非法序列可用原决策重试。暂不支持观察上一斩结果后再提交下一斩。
+- `CharacterBuild.ex_rank` 单独控制奇缘星魂。`AvatarExRankConfig` 130801 与[4.7 奇缘星魂解析](https://www.taptap.cn/moment/869481077134066931?group_id=311675)对应。队友攻击带集真赤的目标后触发一次群攻和六次弹射，追击按终结技伤害处理，黄泉回合开始重置次数。
+- [货币战争](../../../core/battle/src/currency_wars/characters/nihility/acheron.rs)采用 `GridFightRoleStar` 的 210、420、900 前台强度。奈落计入实际参战的后台虚无角色。五月雨按 `GridFightFrontSkill` 1308029901 至 1308029903 和 S2 SkillPC01 的命中回调判定。旧图鉴 `characters-021` 明确三星才包含精英及以上，4.7 判定字段混淆，暂沿用该限制，详见[清理清单](cleanup.md)。
+- 30 项专项含卡芙卡、藿藿混编、反向组装、固定种子重放和多阶段首领，另测整局换位。战斗默认 953 项、全特性 1254 项，整局 55 项，工作区默认 1651 项、全特性 1713 项通过。格式与 Clippy 通过。
 
 ### 020 砂金
 

@@ -106,6 +106,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return Err("a selection control cannot be a requested action".into());
         }
         let mut primary = request.primary_target;
+        // 插入动作排队期间首段目标可能退场。分段选择保留原顺序，执行时逐段重选。
+        if !request.segment_targets.is_empty()
+            && primary.is_some_and(|i| !self.state.selectable(actor, i))
+        {
+            primary = None;
+        }
         let reselect = matches!(
             request.target_policy,
             state::TargetPolicy::EnemyOrRandom
@@ -176,6 +182,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None
             );
         }
+        self.state.segment_targets = request.segment_targets;
         self.state.act(actor, action, mode, primary)?;
         if request.kind == RequestKind::ExtraTurn {
             self.state.extra_tier = 0;

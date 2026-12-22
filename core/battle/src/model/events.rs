@@ -16,6 +16,8 @@ pub enum BattleEvent {
     EnemyPhaseChanged,
     /// 敌方单位死亡且未即时复活。同实例转阶段不触发。
     EnemyDefeated,
+    /// 每次负面或控制状态成功施加或刷新后分派，主体为接收者。
+    DebuffApplied,
     /// 自然回合开始，选招或执行技能前分派。
     TurnStart,
     /// End of the natural turn's opening phase, after periodic damage.

@@ -101,7 +101,8 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
                     },
                 ..
             } => true,
-            Effect::Repeat { effects, .. }
+            Effect::WithScoredEnemy { effects, .. }
+            | Effect::Repeat { effects, .. }
             | Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }
@@ -274,6 +275,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target: Some(primary),
+            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::EnemyOrRandom,
         })
     }
@@ -326,6 +328,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target: None,
+            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::Normal,
         })
     }
@@ -379,6 +382,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target,
+            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::EnemyOrRandom,
         })
     }
@@ -426,6 +430,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             summon: None,
             action: Some(index),
             primary_target: Some(attacker),
+            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::AllyCounter {
                 attack: attack.id,
                 on_invalid,
@@ -578,6 +583,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: RequestKind::FollowUp,
             action: Some(index),
             primary_target: None,
+            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::Normal,
         })
     }
@@ -955,6 +961,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
             None
         );
+        self.segment_targets.clear();
         self.bound_target = None;
         self.current_action = None;
         self.attack.clear_action();

@@ -81,6 +81,9 @@ pub enum Property {
     InsertDamageBonus,
     /// 终结技命中时额外计入增伤。
     UltimateDamageBonus,
+    UltimateVulnerability,
+    UltimateResistancePenetration,
+    CritRateAgainstDebuffed,
     /// 正值使终结技命中同时视为追加攻击。
     UltimateAsFollowUp,
     /// 持有者受击时，与攻击者提供的减防比例加算。

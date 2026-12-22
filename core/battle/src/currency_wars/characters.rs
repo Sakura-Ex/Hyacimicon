@@ -29,6 +29,7 @@ pub(crate) mod hunt {
     pub(crate) mod ashveil_back;
 }
 pub(crate) mod nihility {
+    pub(crate) mod acheron;
     pub(crate) mod blade_sp;
     pub(crate) mod kafka;
     pub(crate) mod kafka_control;

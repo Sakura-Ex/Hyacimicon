@@ -62,6 +62,69 @@ impl Iterator for Targets {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn elite_or_boss(&self, id: &str) -> bool {
+        let m = &self.input.mechanics;
+        m.elite_enemies.contains(id) || m.enemy_phases.contains_key(id)
+    }
+
+    pub(in crate::engine) fn debuff_count(&self, i: usize) -> usize {
+        self.units[i]
+            .modifiers
+            .instances
+            .iter()
+            .filter(|m| {
+                m.break_tick.is_some()
+                    || self
+                        .input
+                        .mechanics
+                        .status_rules
+                        .get(&m.state.id)
+                        .map_or(m.dot.is_some(), |r| StatusKind::Debuff.includes(r.kind))
+            })
+            .count()
+    }
+
+    pub(in crate::engine) fn scored_enemy(
+        &mut self,
+        actor: usize,
+        action: &str,
+        key: &str,
+        manual: bool,
+    ) -> Result<Option<usize>, String> {
+        if manual && self.event_depth == 0 && self.action_caster() == Some(actor) {
+            let selected = self.segment_targets.pop_front();
+            if let Some(i) = self
+                .active_taunt_source(actor)
+                .or_else(|| selected.filter(|&i| self.is_primary_enemy(actor, i)))
+            {
+                return Ok(Some(i));
+            }
+        }
+        let mut best = None;
+        let mut tied = Vec::new();
+        for i in self.candidates(actor, !self.units[actor].ally) {
+            let u = &self.units[i];
+            let score = (
+                u.dynamic_values.get(key).copied().unwrap_or_default(),
+                !manual && self.elite_or_boss(u.spec.id),
+                if manual { 0 } else { self.debuff_count(i) },
+            );
+            if best.is_none_or(|old| score > old) {
+                best = Some(score);
+                tied.clear();
+            }
+            if best == Some(score) {
+                tied.push(i);
+            }
+        }
+        if manual || tied.len() < 2 {
+            Ok(tied.first().copied())
+        } else {
+            self.draw_target(actor, action, &tied, rng::TargetDraw::UniformEnemy)
+                .map(Some)
+        }
+    }
+
     /// Only living regular opponents may be selected as primary enemies.
     pub(in crate::engine) fn is_primary_enemy(&self, actor: usize, index: usize) -> bool {
         let unit = &self.units[index];
@@ -304,6 +367,7 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
 fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool {
     depth < 64
         && effects.iter().any(|effect| match effect {
+            Effect::WithScoredEnemy { manual: true, .. } => true,
             Effect::Bounce { hits: 1.., .. }
             | Effect::DynamicBounce {
                 selection: BounceSelection::BoundFirst | BounceSelection::PreferUnhit,

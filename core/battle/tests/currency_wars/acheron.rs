@@ -1,0 +1,582 @@
+//! 021 黄泉。攻击 10，无防御、无暴击、无幸运一击，关闭未参与检验的行迹。
+use super::{play, quantum_scene};
+use crate::common::*;
+use battle_core::{elements::Element, engine::simulate, model::*};
+use ActionKind::{Basic, Skill, Ultimate};
+use BattleRow::{Back, Front};
+
+fn build(id: u32) -> CharacterBuild {
+    let mut b = CharacterBuild::new("ach", id);
+    b.traces = Traces {
+        b1: false,
+        b2: false,
+        b3: false,
+    };
+    b.levels = SkillLevels {
+        basic: 6,
+        skill: 10,
+        ultimate: 10,
+        talent: 10,
+        ..Default::default()
+    };
+    b
+}
+fn raw(n: usize) -> Scenario {
+    let mut s = quantum_scene(
+        vec![(unit("ach", 100.), Front), (unit("ally", 1.), Front)],
+        n,
+    );
+    s.ally_skill_points.initial = 3;
+    for profile in s.mechanics.element_profiles.values_mut() {
+        profile.damage_bonus.insert(Element::Thunder, 0.);
+        profile.resistance.insert(Element::Thunder, 0.);
+    }
+    s
+}
+fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
+    if b.id == 1308 {
+        s.mechanics.currency_wars.clear();
+    }
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    s
+}
+fn dream(r: &BattleResult) -> f64 {
+    state(r, "ach").ultimate_resource.unwrap()
+}
+fn loss(r: &BattleResult, i: usize) -> f64 {
+    100000. - state(r, &format!("f{i}")).hp
+}
+fn curse(s: &mut Scenario, name: &str, target: Target) -> Effect {
+    timed_status(s, name, StatusKind::Debuff, 30, &[], None, target).unwrap()
+}
+#[test]
+fn basic_preserves_dream_and_skill_builds_one_with_blast() {
+    let s = install(raw(3), build(1308));
+    let r = play(&s, &[(0, Basic, Some("f2"))]);
+    close(loss(&r, 2), 10.);
+    close(loss(&r, 1), 0.);
+    close(dream(&r), 0.);
+    assert_eq!(r.ally_skill_points, 4);
+    let r = play(&s, &[(0, Skill, Some("f1"))]);
+    for (i, d) in [6., 16., 6.].into_iter().enumerate() {
+        close(loss(&r, i), d);
+    }
+    close(dream(&r), 1.);
+    assert_eq!(r.ally_skill_points, 2);
+}
+#[test]
+fn ordinary_energy_is_not_a_source_of_dream() {
+    let mut s = raw(1);
+    s.allies[1].stats.speed = 150.;
+    s.allies[1].actions = vec![action(
+        "battery",
+        vec![Effect::Energy {
+            amount: 100.,
+            target: Target::AllAllies,
+        }],
+    )];
+    let r = simulate(&install(s, build(1308)), 42).unwrap();
+    close(dream(&r), 0.);
+}
+#[test]
+fn one_skill_with_two_teamwide_debuffs_gives_one_point_even_on_reapplication() {
+    let mut s = raw(4);
+    s.allies[1].stats.speed = 450.;
+    let a = curse(&mut s, "first", Target::AllEnemies);
+    let b = curse(&mut s, "second", Target::AllEnemies);
+    s.allies[1].actions = vec![action("hex", vec![a, b])];
+    let mut s = install(s, build(1308));
+    for turns in 1..=4 {
+        s.max_actions = turns;
+        let r = simulate(&s, 42).unwrap();
+        close(dream(&r), f64::from(turns));
+    }
+}
+#[test]
+fn immune_targets_cannot_charge_acheron() {
+    use battle_core::modifiers::Property;
+    let mut s = raw(1);
+    let guard = timed_status(
+        &mut s,
+        "ward",
+        StatusKind::Buff,
+        2,
+        &[Property::Immunity(StatusKind::Debuff)],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.waves[0][0].stats.speed = 300.;
+    s.waves[0][0].actions = vec![action("ward", vec![guard])];
+    s.allies[1].stats.speed = 200.;
+    let hex = curse(&mut s, "hex", Target::AllEnemies);
+    s.allies[1].actions = vec![action("inflict", vec![hex])];
+    s.max_actions = 2;
+    let r = simulate(&install(s, build(1308)), 42).unwrap();
+    close(dream(&r), 0.);
+}
+#[test]
+fn only_e2_and_opening_trace_contribute_on_first_basic() {
+    for rank in [0, 1, 2, 6] {
+        for trace in [true, false] {
+            let mut b = build(1308);
+            b.eidolons = rank;
+            b.traces.b1 = trace;
+            let r = play(&install(raw(1), b), &[(0, Basic, Some("f0"))]);
+            close(
+                dream(&r),
+                if trace { 5. } else { 0. } + if rank >= 2 { 1. } else { 0. },
+            );
+        }
+    }
+}
+#[test]
+fn ex_rank_is_independent_of_regular_eidolons_and_requires_an_existing_knot() {
+    for (rank, extra, marked) in [
+        (0, true, true),
+        (0, false, true),
+        (6, false, true),
+        (0, true, false),
+    ] {
+        let mut b = build(1308);
+        b.eidolons = rank;
+        b.ex_rank = extra;
+        b.traces.b1 = marked;
+        let mut s = raw(1);
+        s.allies[1].stats.speed = 400.;
+        s.allies[1].actions = vec![action("hit", vec![damage(1., Target::AllEnemies); 2])];
+        s.max_actions = 3;
+        let r = simulate(&install(s, b), 42).unwrap();
+        let follow = extra && marked;
+        if rank == 0 {
+            close(loss(&r, 0), if follow { 82. } else { 6. });
+        }
+        close(
+            dream(&r),
+            if marked { 5. } else { 0. } + if follow { 1. } else { 0. },
+        );
+    }
+}
+#[test]
+fn ex_rank_rearms_only_on_acheron_s_own_turn() {
+    let mut b = build(1308);
+    b.ex_rank = true;
+    b.traces.b1 = true;
+    let mut s = raw(1);
+    s.allies[1].stats.speed = 250.;
+    s.allies[1].actions = vec![action("hit", vec![damage(1., Target::AllEnemies)])];
+    s.ally_skill_points.initial = 0;
+    let mut s = install(s, b);
+    for (actions, points, damage) in [(3, 6., 80.), (6, 7., 169.)] {
+        s.max_actions = actions;
+        let r = simulate(&s, 42).unwrap();
+        close(dream(&r), points);
+        close(loss(&r, 0), damage);
+    }
+}
+#[test]
+fn trial_strength_is_per_star_and_backline_is_inactive() {
+    for (stars, power) in [(1, 210.), (2, 420.), (3, 900.)] {
+        let mut b = build(130802);
+        b.stars = stars;
+        let s = install(raw(1), b.clone());
+        close(s.mechanics.currency_wars[0].front.base, power);
+        close(s.mechanics.currency_wars[0].base_correction, 0.5);
+        let r = play(&s, &[(0, Basic, Some("f0"))]);
+        close(loss(&r, 0), 10. * 1.5 * power / 100.);
+        let mut s = raw(1);
+        s.mechanics.currency_wars[0].row = Back;
+        let s = install(s, b);
+        assert!(!s.is_participant(0));
+        let r = simulate(&s, 42).unwrap();
+        close(loss(&r, 0), 0.);
+    }
+}
+#[test]
+fn abyss_counts_only_other_nihility_members_and_e2_lowers_requirement() {
+    for (rank, others, expected) in [(0, 0, 10.), (0, 1, 11.5), (0, 2, 16.), (2, 1, 16.)] {
+        let mut b = build(1308);
+        b.traces.b2 = true;
+        b.eidolons = rank;
+        let mut s = raw(1);
+        s.mechanics.currency_wars.clear();
+        let mut builds = vec![b];
+        if others > 0 {
+            builds.push(CharacterBuild::new("ally", 1005));
+        }
+        if others > 1 {
+            s.allies.push(unit("extra", 1.));
+            s.mechanics
+                .element_profiles
+                .insert("extra".into(), s.mechanics.element_profiles["ally"].clone());
+            builds.push(CharacterBuild::new("extra", 1507));
+        }
+        s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
+            .unwrap();
+        let r = play(&s, &[(0, Basic, Some("f0"))]);
+        close(loss(&r, 0), expected);
+    }
+}
+
+#[test]
+fn a_single_ally_skill_can_charge_and_an_enemy_can_charge_itself() {
+    let mut s = raw(1);
+    s.waves[0][0].stats.speed = 200.;
+    let self_debuff = curse(&mut s, "penalty", Target::SelfUnit);
+    s.waves[0][0].actions = vec![action("penalty", vec![self_debuff])];
+    let r = simulate(&install(s, build(1308)), 42).unwrap();
+    close(dream(&r), 1.);
+}
+#[test]
+fn a_positive_buff_never_counts_as_a_debuff() {
+    let mut s = raw(1);
+    s.allies[1].stats.speed = 200.;
+    let buff = timed_status(
+        &mut s,
+        "buff",
+        StatusKind::Buff,
+        2,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    s.allies[1].actions = vec![action("buff", vec![buff])];
+    close(dream(&simulate(&install(s, build(1308)), 42).unwrap()), 0.);
+}
+#[test]
+fn abyss_counts_a_backline_nihility_but_not_an_inactive_kafka() {
+    for (ally, ratio) in [(150702, 1.15), (100502, 1.)] {
+        let mut b = build(130802);
+        b.traces.b2 = true;
+        let mut s = raw(1);
+        s.mechanics.currency_wars[1].row = Back;
+        s.allies[0].stats.speed = 300.;
+        s.install_lineup(
+            &[b, CharacterBuild::new("ally", ally)],
+            TeamBuild::default(),
+        )
+        .unwrap();
+        // 保留命途和站位，隔离千冶·刃的开场增益和攻击后附伤。
+        s.mechanics.triggers.retain(|t| t.owner != "ally");
+        let r = play(&s, &[(0, Basic, Some("f0"))]);
+        close(loss(&r, 0), 10. * 2.1 * 1.5 * ratio);
+    }
+}
+#[test]
+fn technique_attacks_each_wave_and_only_once_per_wave() {
+    let mut b = build(1308);
+    b.technique = true;
+    let mut s = raw(1);
+    let mut second = s.waves[0][0].clone();
+    second.id = "next".into();
+    s.mechanics
+        .element_profiles
+        .insert("next".into(), s.mechanics.element_profiles["f0"].clone());
+    s.waves.push(vec![second]);
+    s.waves[0][0].initial_hp = 10.;
+    s.ally_skill_points.initial = 0;
+    let r = simulate(&install(s, b), 42).unwrap();
+    assert!(!state(&r, "f0").alive);
+    close(state(&r, "next").hp, 99970.);
+}
+#[test]
+fn second_eidolon_and_ex_rank_stack_without_changing_each_others_unlocks() {
+    let mut b = build(1308);
+    b.eidolons = 2;
+    b.ex_rank = true;
+    let mut s = raw(1);
+    s.allies[1].stats.speed = 90.;
+    s.allies[1].actions = vec![action("hit", vec![damage(1., Target::AllEnemies)])];
+    s.max_actions = 3;
+    let r = play(&install(s, b), &[(0, Basic, Some("f0")), (1, Basic, None)]);
+    close(dream(&r), 2.);
+}
+#[test]
+fn many_hits_from_one_skill_charge_once_even_if_the_first_enemy_dies() {
+    let mut s = raw(3);
+    s.allies[1].stats.speed = 200.;
+    let first = curse(&mut s, "one", Target::AllEnemies);
+    let second = curse(&mut s, "two", Target::AllEnemies);
+    s.waves[0][0].initial_hp = 10.;
+    s.allies[1].actions = vec![action(
+        "combo",
+        vec![first, damage(11., Target::AllEnemies), second],
+    )];
+    let r = simulate(&install(s, build(1308)), 42).unwrap();
+    close(dream(&r), 1.);
+}
+#[test]
+fn seeded_runs_cover_all_eidolons_ex_rank_and_stars() {
+    for id in [1308, 130802] {
+        for stars in 1..=if id == 1308 { 1 } else { 3 } {
+            for rank in 0..=6 {
+                for ex in [false, true] {
+                    let mut b = CharacterBuild::new("ach", id);
+                    b.eidolons = rank;
+                    b.ex_rank = ex;
+                    b.stars = stars;
+                    let mut s = raw(3);
+                    s.allies[1].stats.speed = 145.;
+                    let hex = curse(&mut s, "debuff", Target::AllEnemies);
+                    s.allies[1].actions =
+                        vec![action("hit", vec![damage(1., Target::AllEnemies), hex])];
+                    s.max_actions = 32;
+                    let s = install(s, b);
+                    let r = simulate(&s, 42).unwrap();
+                    assert!(r.actions >= 5);
+                    assert!((0. ..=12.).contains(&dream(&r)));
+                    assert_eq!(format!("{r:?}"), format!("{:?}", simulate(&s, 42).unwrap()));
+                }
+            }
+        }
+    }
+}
+
+fn knots(r: &BattleResult, id: &str) -> f64 {
+    state(r, id)
+        .dynamic_values
+        .get("acheron.knot")
+        .copied()
+        .unwrap_or(0.)
+}
+#[test]
+fn multi_target_debuff_prefers_the_marked_enemy_over_the_first_enemy() {
+    let mut s = raw(3);
+    s.allies[1].stats.speed = 90.;
+    s.max_actions = 2;
+    let hex = curse(&mut s, "aoe", Target::AllEnemies);
+    s.allies[1].actions = vec![action("debuff", vec![hex])];
+    let r = play(
+        &install(s, build(1308)),
+        &[(0, Skill, Some("f2")), (1, Basic, None)],
+    );
+    close(dream(&r), 2.);
+    close(knots(&r, "f2"), 2.);
+    close(knots(&r, "f0"), 0.);
+}
+#[test]
+fn killing_a_holder_preserves_the_knots_without_generating_dream() {
+    let mut s = raw(2);
+    s.allies[1].stats.speed = 90.;
+    s.max_actions = 2;
+    s.allies[1].actions = vec![action(
+        "finish",
+        vec![damage(200000., Target::AbilityTarget)],
+    )];
+    let r = play(
+        &install(s, build(1308)),
+        &[(0, Skill, Some("f1")), (1, Basic, Some("f1"))],
+    );
+    assert!(!state(&r, "f1").alive);
+    close(dream(&r), 1.);
+    close(knots(&r, "f0"), 1.);
+}
+fn full(mut s: Scenario, b: CharacterBuild) -> Scenario {
+    s = install(s, b);
+    s.mechanics
+        .ultimate_resources
+        .get_mut("ach")
+        .unwrap()
+        .initial = 9.;
+    s
+}
+#[test]
+fn full_ultimate_on_one_enemy_spends_nine_and_gets_its_own_resistance_reduction() {
+    let s = full(raw(1), build(1308));
+    let r = play(&s, &[(0, Ultimate, Some("f0"))]);
+    close(loss(&r, 0), 37.2 * 1.2);
+    close(dream(&r), 0.);
+    close(knots(&r, "f0"), 0.);
+    close(r.elapsed_av, 0.);
+}
+#[test]
+fn overcap_is_limited_to_three_and_replenished_only_after_the_ultimate() {
+    let mut b = build(1308);
+    b.traces.b1 = true;
+    let s = full(raw(1), b);
+    let r = play(&s, &[(0, Ultimate, Some("f0"))]);
+    close(dream(&r), 3.);
+    close(knots(&r, "f0"), 3.);
+    close(state(&r, "ach").dynamic_values["acheron.overflow"], 0.);
+}
+#[test]
+fn technique_leaves_one_charge_after_the_ultimate() {
+    let mut b = build(1308);
+    b.technique = true;
+    let s = full(raw(1), b);
+    let r = simulate(&s, 42).unwrap();
+    close(dream(&r), 1.);
+    close(knots(&r, "f0"), 1.);
+}
+#[test]
+fn ordinary_attacks_do_not_execute_enemies_even_with_the_third_star() {
+    let mut b = build(130802);
+    b.stars = 3;
+    let mut s = install(raw(1), b);
+    s.ally_skill_points.initial = 0;
+    for seed in 1..=30 {
+        let r = simulate(&s, seed).unwrap();
+        close(loss(&r, 0), 135.);
+    }
+}
+
+#[test]
+fn samidare_rolls_on_ordinary_targets_and_respects_elite_eligibility() {
+    for stars in 1..=3 {
+        for elite in [false, true] {
+            let mut b = build(130802);
+            b.stars = stars;
+            let mut s = raw(1);
+            if elite {
+                s.mechanics.elite_enemies.insert("f0".into());
+            }
+            let s = full(s, b);
+            let mut kills = 0;
+            for seed in 1..=120 {
+                let r = simulate(&s, seed).unwrap();
+                if !state(&r, "f0").alive {
+                    kills += 1;
+                }
+            }
+            if stars < 3 && elite {
+                assert_eq!(kills, 0);
+            } else {
+                assert!(kills > 0 && kills < 120, "{stars}, {elite}, {kills}");
+            }
+        }
+    }
+}
+#[test]
+fn samidare_cannot_skip_the_next_boss_phase() {
+    let mut b = build(130802);
+    b.stars = 3;
+    let mut s = raw(1);
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 12345.,
+            ..Default::default()
+        }],
+    );
+    let s = full(s, b);
+    let mut changed = false;
+    for seed in 1..=48 {
+        let r = simulate(&s, seed).unwrap();
+        let boss = state(&r, "f0");
+        assert!(boss.alive);
+        if boss.hp <= 12345. {
+            close(boss.hp, 12345.);
+            changed = true;
+        }
+    }
+    assert!(changed);
+}
+
+#[test]
+fn three_slashes_accept_separate_targets_and_invalid_sequences_can_be_retried() {
+    use battle_core::engine::{BattleSession, BattleStep};
+    let s = full(raw(3), build(1308));
+    let mut battle = BattleSession::new(&s, 42).unwrap();
+    let BattleStep::Decision(d) = battle.advance().unwrap() else {
+        panic!("expected ultimate window")
+    };
+    let id = d.id;
+    let op = d
+        .legal
+        .iter()
+        .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
+        .unwrap()
+        .clone();
+    for invalid in [&[][..], &["f0", "ally"], &["f0", "f1", "f2", "f0"]] {
+        assert!(battle
+            .submit_target_sequence(id, op.clone(), invalid)
+            .is_err());
+    }
+    battle
+        .submit_target_sequence(id, op, &["f0", "f1", "f2"])
+        .unwrap();
+    assert!(!matches!(
+        battle.advance().unwrap(),
+        BattleStep::Decision(_)
+    ));
+    let r = battle.into_result().unwrap();
+    for i in 0..3 {
+        close(loss(&r, i), (2.4 + 6. + 12.) * 1.2);
+    }
+    close(dream(&r), 0.);
+}
+#[test]
+fn six_eidolons_convert_the_basic_to_ultimate_damage_without_unlocking_ex_rank() {
+    let mut b = build(1308);
+    b.eidolons = 6;
+    let mut s = raw(1);
+    s.allies[0].stats.crit_damage = 0.;
+    let r = play(&install(s, b), &[(0, Basic, Some("f0"))]);
+    close(loss(&r, 0), 11. * 1.2 * 1.08);
+}
+#[test]
+fn fourth_rank_does_not_charge_on_wave_entry_for_any_number_of_enemies() {
+    let mut b = build(1308);
+    b.eidolons = 4;
+    let r = play(&install(raw(5), b), &[(0, Basic, Some("f0"))]);
+    close(dream(&r), 1.);
+}
+#[test]
+fn full_ultimate_has_three_detonations_and_falls_back_to_the_most_knots() {
+    let s = full(raw(3), build(1308));
+    let r = simulate(&s, 42).unwrap();
+    let mut losses = [loss(&r, 0), loss(&r, 1), loss(&r, 2)];
+    losses.sort_by(f64::total_cmp);
+    for (v, ratio) in losses.into_iter().zip([3., 3., 3.72]) {
+        close(v, 10. * ratio * 1.2);
+    }
+}
+
+#[test]
+fn kafkas_teamwide_shock_and_acherons_ex_followup_are_distinct_sources() {
+    for reverse in [false, true] {
+        for extra in [false, true] {
+            let mut b = build(1308);
+            b.traces.b1 = true;
+            b.ex_rank = extra;
+            let mut peer = CharacterBuild::new("ally", 1005);
+            peer.initial_energy = Some(120.);
+            peer.traces = Traces {
+                b1: false,
+                b2: false,
+                b3: false,
+            };
+            let mut builds = [b, peer];
+            if reverse {
+                builds.reverse();
+            }
+            let mut s = raw(3);
+            s.mechanics.currency_wars.clear();
+            s.max_actions = if extra { 2 } else { 1 };
+            s.install_lineup(&builds, TeamBuild::default()).unwrap();
+            let r = play(&s, &[(1, Ultimate, None)]);
+            let total = if extra { 7. } else { 6. };
+            close(dream(&r), total);
+            close(
+                ["f0", "f1", "f2"].into_iter().map(|id| knots(&r, id)).sum(),
+                total,
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_energy_from_huohuo_cannot_fill_either_slot() {
+    let mut b = build(1308);
+    b.traces.b1 = true;
+    let mut peer = CharacterBuild::new("ally", 1217);
+    peer.initial_energy = Some(140.);
+    let mut s = raw(1);
+    s.mechanics.currency_wars.clear();
+    s.install_lineup(&[b, peer], TeamBuild::default()).unwrap();
+    let r = play(&s, &[(1, Ultimate, None)]);
+    close(dream(&r), 5.);
+    close(state(&r, "ach").energy, 0.);
+}

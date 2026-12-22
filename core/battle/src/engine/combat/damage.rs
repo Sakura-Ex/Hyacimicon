@@ -125,12 +125,8 @@ impl<F: DamageFormula> State<'_, F> {
                     self.record_attack_recipient(actor, victim);
                 }
                 let mut attacker = self.attack_stats(actor, self.damage_element)?;
-                let mechanics = &self.input.mechanics;
                 let victim_id = self.units[victim].spec.id;
-                if !self.units[victim].ally
-                    && (mechanics.elite_enemies.contains(victim_id)
-                        || mechanics.enemy_phases.contains_key(victim_id))
-                {
+                if !self.units[victim].ally && self.elite_or_boss(victim_id) {
                     attacker.damage_bonus += self.units[actor]
                         .modifiers
                         .delta(Property::DamageBonusAgainstElite)?;
@@ -150,7 +146,17 @@ impl<F: DamageFormula> State<'_, F> {
                 let modifiers = &self.units[actor].modifiers;
                 attacker.damage_bonus +=
                     modifiers.bonus_against_dot(&self.units[victim].modifiers)?;
-                if attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate) {
+                let ultimate =
+                    attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate);
+                if can_crit {
+                    let bonus = modifiers.delta(Property::CritRateAgainstDebuffed)?;
+                    if bonus != 0. && self.debuff_count(victim) > 0 {
+                        attacker.crit_rate += bonus;
+                    }
+                }
+                if ultimate {
+                    attacker.resistance_penetration +=
+                        modifiers.delta(Property::UltimateResistancePenetration)?;
                     attacker.damage_bonus += modifiers.delta(Property::UltimateDamageBonus)?;
                 }
                 if attack_type == AttackType::Insert || regarded == Some(AttackType::Insert) {
@@ -164,8 +170,13 @@ impl<F: DamageFormula> State<'_, F> {
                 if attack_type == AttackType::Elation {
                     attacker.damage_bonus = 0.;
                 }
-                let (input, retention) =
+                let (mut input, retention) =
                     self.hit_input(victim, base, &attacker, self.damage_element)?;
+                if ultimate {
+                    input.vulnerability += self.units[victim]
+                        .modifiers
+                        .delta(Property::UltimateVulnerability)?;
+                }
                 let result = self.calculate_damage(HitContext {
                     actor,
                     victim,

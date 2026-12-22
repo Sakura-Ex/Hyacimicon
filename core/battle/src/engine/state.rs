@@ -466,6 +466,7 @@ pub(super) struct Pending {
     pub(super) action: Option<usize>,
     /// 登记时的主目标实例，可能已经退场。
     pub(super) primary_target: Option<usize>,
+    pub(super) segment_targets: std::collections::VecDeque<usize>,
     pub(super) target_policy: TargetPolicy,
 }
 
@@ -744,6 +745,7 @@ pub(super) struct State<'a, F> {
     /// 最终 Cycle 已结束且额度耗尽的标记。
     pub(super) exhausted: bool,
     /// Action 入口绑定的技能目标。
+    pub(super) segment_targets: std::collections::VecDeque<usize>,
     pub(super) bound_target: Option<usize>,
     /// 临时重选作用域中的目标。
     pub(super) context_target: Option<usize>,
@@ -1106,6 +1108,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             effect_steps: 0,
             current_action: None,
             exhausted: false,
+            segment_targets: Default::default(),
             bound_target: None,
             context_target: None,
             target_frame: None,
@@ -1366,6 +1369,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: RequestKind::FollowUp,
             action: Some(0),
             primary_target: None,
+            segment_targets: Default::default(),
             target_policy: TargetPolicy::Normal,
         })
     }

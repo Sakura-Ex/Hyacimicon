@@ -34,6 +34,10 @@ pub enum Expression {
         target: Target,
         field: TargetHealthField,
     },
+    /// 已绑定单位的专属终结技资源。
+    TargetUltimateResource {
+        target: Target,
+    },
     /// 读取已绑定单位当前的普通能量。
     TargetEnergy {
         target: Target,
@@ -180,6 +184,7 @@ pub(crate) enum TargetValue<'a> {
     Variable(Target, &'a str, f64),
     Attribute(Target, Attribute, Read),
     Health(Target, TargetHealthField),
+    UltimateResource(Target),
     Energy(Target),
     MaxEnergy(Target),
     LuckyHitRate,
@@ -257,6 +262,9 @@ impl Expression {
                 exclude_self: *exclude_self,
                 front_only: *front_only,
             })?,
+            Self::TargetUltimateResource { target } => {
+                target_value(TargetValue::UltimateResource(*target))?
+            }
             Self::TargetEnergy { target } => target_value(TargetValue::Energy(*target))?,
             Self::TargetMaxEnergy { target } => target_value(TargetValue::MaxEnergy(*target))?,
             Self::ModifierStacks { id, target } => {

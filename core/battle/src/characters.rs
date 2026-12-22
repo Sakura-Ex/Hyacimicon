@@ -16,6 +16,7 @@ pub(crate) mod harmony {
     pub(crate) mod tribbie;
 }
 pub(crate) mod nihility {
+    pub(crate) mod acheron;
     pub(crate) mod blade_sp;
     pub(crate) mod kafka;
 }

@@ -3,6 +3,25 @@ use super::*;
 use crate::{expression::Expression, modifiers::ModifierDefinition};
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    pub(super) fn dispatch_debuff(
+        &mut self,
+        actor: usize,
+        action: &str,
+        recipient: usize,
+    ) -> Result<(), String> {
+        self.dispatch_event(
+            BattleEvent::DebuffApplied,
+            Some(recipient.into()),
+            Some(action),
+            None,
+            EventContext {
+                source: Some(actor.into()),
+                target: Some(recipient),
+                change: EventResult::None,
+            },
+        )
+    }
+
     // 轴位监听器拥有自己的标记。固定动作产生的战斗效果归主人。
     pub(super) fn modifier_summon(&self, target: Target) -> Option<SummonId> {
         self.self_summon(target).filter(|_| self.event_depth > 0)
@@ -193,6 +212,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if let Some(before) = weakness_before {
                     self.record_weakness_change(recipient, before, Some(id));
                 }
+            }
+            if summon.is_none()
+                && rule.map_or(dot.is_some(), |r| StatusKind::Debuff.includes(r.kind))
+            {
+                self.dispatch_debuff(actor, action, recipient)?;
             }
         }
         Ok(())

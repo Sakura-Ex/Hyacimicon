@@ -459,7 +459,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(f64::from(_stacks)),
             None
         );
-        Ok(())
+        self.dispatch_debuff(actor, action, victim)
     }
 
     /// 先结算回合开始伤害，再由 NormalTurnStartEnd 统一扣除寿命。

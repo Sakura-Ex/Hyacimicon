@@ -12,6 +12,14 @@ impl<F: DamageFormula> State<'_, F> {
         value: &Expression,
         target: Target,
     ) -> Result<(), String> {
+        // 退场回调仍可清理已死亡实例上的变量。
+        if target == Target::EventTarget {
+            if let Some(i) = self.event.target.filter(|&i| !self.units[i].alive()) {
+                let amount = self.evaluate(i, value)?;
+                self.write_dynamic_value(actor, i, key, amount);
+                return Ok(());
+            }
+        }
         let mut targets = self.state_targets(actor, action, target)?;
         let recipients: &[usize] = targets.as_mut_slice();
         match value {
@@ -145,6 +153,12 @@ impl<F: DamageFormula> State<'_, F> {
                 .event
                 .target
                 .is_some_and(|i| self.is_participating_character(i)),
+            Condition::InAction => self.current_action.is_some(),
+            Condition::IsNormalEnemy { target } => {
+                self.any_status_target(actor, target, |unit| {
+                    !unit.ally && !self.elite_or_boss(unit.spec.id)
+                })?
+            }
             Condition::HasDispellableDebuff { target } => {
                 self.any_status_target(actor, target, |unit| {
                     unit.modifiers.instances.iter().any(|m| {

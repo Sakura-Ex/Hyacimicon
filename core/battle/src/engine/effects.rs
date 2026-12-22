@@ -65,6 +65,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: RequestKind::FollowUp,
             action: Some(0),
             primary_target: None,
+            segment_targets: Default::default(),
             target_policy: state::TargetPolicy::Normal,
         })
     }
@@ -396,7 +397,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }
                 }
             }
-            Effect::MaxHpTrueDamage { ratio, target } => {
+            Effect::MaxHpTrueDamage { target, .. } | Effect::FixedDamage { target } => {
+                let ratio = match *effect {
+                    Effect::MaxHpTrueDamage { ratio, .. } => ratio,
+                    _ => 0.,
+                };
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid max HP damage ratio".into());
                 }
@@ -416,8 +421,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         if guard == Some(victim) {
                             self.offer_attack_guard(actor, action, victim)?;
                         }
-                        let amount =
-                            finite(self.units[victim].health.max_hp * ratio, "true damage")?;
+                        let amount = if matches!(effect, Effect::FixedDamage { .. }) {
+                            self.units[victim].hp
+                        } else {
+                            finite(self.units[victim].health.max_hp * ratio, "true damage")?
+                        };
                         self.record_attack_recipient(actor, victim);
                         let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
                         let result =
@@ -891,6 +899,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 let (targets, frame) = self.select_group(actor, action, selection)?;
                 self.apply_selected_targets(actor, action, targets, frame, effects)?;
+            }
+            Effect::WithScoredEnemy {
+                ref key,
+                manual,
+                ref effects,
+            } => {
+                if let Some(i) = self.scored_enemy(actor, action, key, manual)? {
+                    self.apply_to_context_target(actor, action, i, 1, effects)?;
+                }
             }
             Effect::WithEnemyTargets {
                 selection,
@@ -1438,6 +1455,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         kind,
                         action: selected,
                         primary_target: None,
+                        segment_targets: Default::default(),
                         target_policy: state::TargetPolicy::Normal,
                     })?;
                 }
@@ -1522,6 +1540,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         kind: RequestKind::FollowUp,
                         action: Some(selected),
                         primary_target: Some(attacker),
+                        segment_targets: Default::default(),
                         target_policy: state::TargetPolicy::Counter,
                     })?;
                 }

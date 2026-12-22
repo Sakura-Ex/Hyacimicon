@@ -6,6 +6,7 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::Damage { .. }
+            | Effect::FixedDamage { .. }
             | Effect::MaxHpTrueDamage { .. }
             | Effect::ElationDamage { .. }
             | Effect::DynamicDamage { .. }
@@ -31,6 +32,7 @@ fn can_extend_attack(effect: &Effect) -> bool {
                 | Effect::WithAttackTypeAlias { .. }
                 | Effect::ForEachAttackTarget { .. }
                 | Effect::WithTargets { .. }
+                | Effect::WithScoredEnemy { .. }
                 | Effect::WithEnemyTargets { .. }
                 | Effect::RetargetAttackRandom { .. }
                 | Effect::Conditional { .. }
