@@ -385,6 +385,26 @@ impl<F: DamageFormula> State<'_, F> {
     }
 }
 
+/// 选招与攻击预告共用能直接确定落点的攻击类型。
+pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
+    match effect {
+        Effect::Damage {
+            hits: 1.., target, ..
+        }
+        | Effect::DynamicDamage {
+            hits: 1.., target, ..
+        }
+        | Effect::DynamicElementalDamage {
+            hits: 1.., target, ..
+        }
+        | Effect::ElementalDamage { target, .. }
+        | Effect::TraitDamage { target, .. }
+        | Effect::FixedDamage { target }
+        | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
+        _ => None,
+    }
+}
+
 /// 选招时条件尚未结算，两条分支都能使用主目标时才允许绑定。
 pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
     bound_enemy_hit(effects, depth, true)
@@ -415,16 +435,6 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 target: Target::AbilityTarget,
                 ..
             }
-            | Effect::DynamicDamage {
-                hits: 1..,
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::DynamicElementalDamage {
-                hits: 1..,
-                target: Target::AbilityTarget,
-                ..
-            }
             | Effect::DynamicToughness {
                 target: Target::AbilityTarget,
                 ..
@@ -434,11 +444,6 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 ..
             }
             | Effect::DynamicElementalToughness {
-                hits: 1..,
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::Damage {
                 hits: 1..,
                 target: Target::AbilityTarget,
                 ..
@@ -470,15 +475,8 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
             | Effect::AdditionalDamage {
                 target: Target::AbilityTarget,
                 ..
-            }
-            | Effect::TraitDamage {
-                target: Target::AbilityTarget,
-                ..
-            }
-            | Effect::ElementalDamage {
-                target: Target::AbilityTarget,
-                ..
             } => true,
+            effect if direct_attack_target(effect) == Some(Target::AbilityTarget) => true,
             Effect::Conditional {
                 then_effects,
                 else_effects,

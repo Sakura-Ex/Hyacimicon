@@ -30,6 +30,9 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 ## 规则与验证
 
 - [引擎](../../../core/battle/src/engine.rs)推进时间轴、选招、状态与事件。[共用机制](../../../core/battle/src/mechanics.rs)提供属性、表达式和效果计算。[共用规则](../rules/README.md)维护需要与运营一致的输入类型。
+- 场景至少提供一波敌人。启用有限队列时，把所有敌人按入场顺序放进同一波，`queue_capacity` 指定正数个槽位。首波、换波和补位都遵循 `inactive_turns`。
+- 普通回合和额外回合没有合法操作时直接收尾。插入窗口允许跳过。自动策略与手动选招共用可用资源和主目标检查，示例见[会话边界测试](../../../core/battle/tests/session/boundary_cases.rs)。
+- 急救执行效果，保留原有动作计数。动作数和时间均未推进时，连续出队超过 10,000 次会返回错误，便于定位反复请求自身的效果。
 - 终结技资源按实例存入 `mechanics.resources`。固定费用用 `ResourceDefinition::paid`，不同的施放门槛和实付费用分别填 `threshold` 与 `cost`。旧 JSON 中 `ultimate_resources` 的费用会同时用作门槛和实付值。同一实例重复声明余额会报错。
 - 新机制先在[战斗测试](../../../core/battle/tests/battle.rs)中用可手算的单位复现。检查临界值、触发顺序、目标变化和分支独立性。涉及随机行为时记录场景、种子和操作序列。
 - 伤害、治疗、护盾和行动值以 [HSR_Nous 的固定版本](https://github.com/pzc2004/HSR_Nous/tree/f8935ddb407b297732fbd3c624d55897e3e648b9)为参考。随模块保留 [MIT 许可声明](../../../core/battle/HSR_NOUS_LICENSE)。本项目使用 [GPL-3.0-only](../../../LICENSE)。

@@ -785,8 +785,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
         }
         if automatic || actor.is_some_and(|i| self.state.is_automatic_actor(i)) {
-            let choice = self.state.automatic_operation(point, actor)?;
-            return self.execute_choice(point, choice, None);
+            let Some(choice) = self.state.automatic_operation(point, actor)? else {
+                self.skip_window(point, actor);
+                return Ok(());
+            };
+            return self.execute_choice(point, Some(choice), None);
         }
         match self
             .state
@@ -1074,7 +1077,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                         self.state
                             .dispatch(BattleEvent::ExtraTurnEnd, Some(actor), None)?;
                     }
-                    if let Some(request) = self.state.pop_ready_request() {
+                    if let Some(request) = self.state.pop_ready_request()? {
                         self.execute_request(request, automatic)?;
                     } else if let Some((point, actor, tier, assist)) =
                         self.state.continuations.pop()

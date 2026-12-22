@@ -269,7 +269,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.pending.duplicate(&request) {
             return Ok(false);
         }
-        if self.pending.len() + self.death_rattles.len() >= 10000 {
+        if self.pending.len() + self.death_rattles.len() >= state::PendingQueue::LIMIT {
             return Err("pending action limit exceeded".into());
         }
         trace!(
@@ -738,7 +738,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        if self.pending.len() + self.death_rattles.len() >= 10000 {
+        if self.pending.len() + self.death_rattles.len() >= state::PendingQueue::LIMIT {
             return Err("pending action limit exceeded".into());
         }
         trace!(
@@ -870,11 +870,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: Option<usize>,
     ) -> Result<Option<BoundOperation>, String> {
         if let Some(i) = actor.filter(|&i| self.transformed(i)) {
+            if self.turn_actions(i, point).next().is_none() {
+                return Ok(None);
+            }
             return self.automatic_form_action(i, point).map(Some);
         }
-        let choice = self
-            .legal_operations(point, actor)
-            .find(|op| self.automatic_choice(actor, op));
+        let mut operations = self.legal_operations(point, actor).peekable();
+        if operations.peek().is_none() {
+            return Ok(None);
+        }
+        let choice = operations.find(|op| self.automatic_choice(actor, op));
         if choice.is_none() && point != DecisionPoint::Insert {
             return Err("turn policy declined all legal actions".into());
         }
@@ -899,22 +904,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let legal = &mut buffers.legal;
         legal.clear();
         let operations = self.legal_operations(point, actor);
+        let mut skipped = false;
         if self.input.mechanics.automatic_allies.is_empty() {
             legal.extend(operations.map(Operation::from));
-            return ManualWindow::Await;
-        }
-        let mut skipped = false;
-        for op in operations {
-            if !self.is_forced_operation(&op) {
-                legal.push(op.into());
-            } else if !self.automatic_choice(actor, &op) {
-                skipped = true;
-            } else if point != DecisionPoint::Insert || legal.is_empty() {
-                return ManualWindow::Forced(op);
+        } else {
+            for op in operations {
+                if !self.is_forced_operation(&op) {
+                    legal.push(op.into());
+                } else if !self.automatic_choice(actor, &op) {
+                    skipped = true;
+                } else if point != DecisionPoint::Insert || legal.is_empty() {
+                    return ManualWindow::Forced(op);
+                }
             }
         }
-        // 保留原本就为空的插入观测。只有自动项且全部跳过时，无需手动决策。
-        if skipped && legal.is_empty() {
+        // 保留原本就为空的插入观测。普通回合和额外回合无招可选时直接收尾。
+        if legal.is_empty() && (skipped || point != DecisionPoint::Insert) {
             ManualWindow::Pass
         } else {
             ManualWindow::Await
