@@ -64,3 +64,35 @@ fn supplied_catalog_must_match_the_snapshot_and_character_tree() {
         .max_level = 2;
     assert!(load(&catalog).unwrap_err().to_string().contains("999991"));
 }
+
+#[test]
+fn skips_incomplete_versions_and_rejects_misclassified_nodes() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reference");
+    let mut catalog: account_core::reference::TraceCatalog = serde_json::from_str(
+        r#"{
+        "snapshot_id":"synthetic-traces","characters":[{"character_id":"999991","ability_version":2,
+        "skills":{"basic":{"node_id":"999991001","max_level":1,"skill_ids":["999991101"]}},
+        "nodes":{},"rank_bonuses":{}},{"character_id":"999991","ability_version":3,
+        "skills":{},"nodes":{},"rank_bonuses":{}}]}"#,
+    )
+    .unwrap();
+    let mut overrides = ReferenceOverrides::default();
+    let reference = AccountReference::from_dir(&root, Some(&catalog), &overrides).unwrap();
+    let generated = generate_account(
+        &AccountRequest::new("versions", 1),
+        &reference,
+        &mut ChaCha8Rng::seed_from_u64(42),
+    )
+    .unwrap();
+    assert_eq!(generated.account.characters[0].ability_version, Some(2));
+    overrides.ability_versions.insert("999991".into(), 3);
+    assert!(AccountReference::from_dir(&root, Some(&catalog), &overrides).is_err());
+    catalog.characters[1]
+        .nodes
+        .insert("bonus".into(), "999991001".into());
+    assert!(AccountReference::from_dir(&root, Some(&catalog), &overrides).is_err());
+    catalog.characters[1].ability_version = 2;
+    assert!(
+        AccountReference::from_dir(&root, Some(&catalog), &ReferenceOverrides::default()).is_err()
+    );
+}

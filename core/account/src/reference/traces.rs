@@ -54,6 +54,15 @@ impl TraceCatalog {
                 self.snapshot_id
             ));
         }
+        let mut seen = std::collections::BTreeSet::new();
+        for binding in &self.characters {
+            if !seen.insert((&binding.character_id, binding.ability_version)) {
+                return Err(format!(
+                    "角色 {} 的能力版本 {} 重复",
+                    binding.character_id, binding.ability_version
+                ));
+            }
+        }
         Ok(())
     }
 

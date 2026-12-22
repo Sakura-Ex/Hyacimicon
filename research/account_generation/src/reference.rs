@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
-use account_core::{RelicMainStat, RelicSubStat, TraceConfig, reference::traces::TraceCatalog};
+use account_core::{
+    RelicMainStat, RelicSubStat, TraceConfig,
+    reference::traces::{TraceBinding, TraceCatalog},
+};
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{CharacterSpec, GenerationError, GoldCategory};
@@ -187,6 +190,40 @@ struct TraceLevel {
     pre_point: Vec<u32>,
 }
 
+/// 每个节点恰好绑定一次，技能和一次性节点的分类与生成账号时一致。
+fn matches_trace_tree(binding: &TraceBinding, traces: &BTreeMap<String, TraceLevels>) -> bool {
+    let mut remaining = traces
+        .iter()
+        .map(|(id, levels)| (id.as_str(), levels))
+        .collect::<BTreeMap<_, _>>();
+    for skill in binding.skills.values() {
+        let Some(levels) = remaining.remove(skill.node_id.as_str()) else {
+            return false;
+        };
+        let ids = &levels[&1].level_up_skill_id;
+        if ids.is_empty()
+            || !ids
+                .iter()
+                .map(u32::to_string)
+                .eq(skill.skill_ids.iter().cloned())
+            || levels
+                .last_key_value()
+                .is_none_or(|(&level, _)| level != skill.max_level)
+        {
+            return false;
+        }
+    }
+    for node in binding.nodes.values() {
+        if remaining
+            .remove(node.as_str())
+            .is_none_or(|levels| !levels[&1].level_up_skill_id.is_empty())
+        {
+            return false;
+        }
+    }
+    remaining.is_empty()
+}
+
 /// 创建外部的生成参考资料。
 impl AccountReference {
     /// 加载外部资料目录。调用方可提供配套行迹资料以识别能力版本。
@@ -288,20 +325,7 @@ impl AccountReference {
                         binding.character_id == id
                             && requested.is_none_or(|v| v == binding.ability_version)
                     })
-                    .filter(|binding| {
-                        binding.skills.values().all(|skill| {
-                            traces.get(&skill.node_id).is_some_and(|levels| {
-                                levels[&1]
-                                    .level_up_skill_id
-                                    .iter()
-                                    .map(u32::to_string)
-                                    .eq(skill.skill_ids.iter().cloned())
-                                    && levels
-                                        .last_key_value()
-                                        .is_some_and(|(&level, _)| level == skill.max_level)
-                            })
-                        }) && binding.nodes.values().all(|node| traces.contains_key(node))
-                    })
+                    .filter(|binding| matches_trace_tree(binding, &traces))
                     .map(|binding| binding.ability_version)
                     .max()
                     .ok_or_else(|| error(format!("角色 {id} 没有匹配的行迹能力版本")))?;
