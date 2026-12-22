@@ -1,6 +1,7 @@
 //! 动作权限、计分和弹幕编排均以当前绑定的实例为准。
 use super::damage::Barrage;
 use super::*;
+#[expect(deprecated, reason = "银狼沿用旧欢愉监听接口")]
 use crate::characters::elation::runtime::{
     AttackContext, Panel, Performer, SkillAttack, SkillRules, Support, UnitContext, UnitEvent,
     Values,
@@ -69,6 +70,7 @@ pub(super) fn variables() -> impl Iterator<Item = (&'static str, f64)> {
     })
 }
 
+#[expect(deprecated, reason = "银狼保留既有欢愉监听实现")]
 impl Performer for SilverWolf999 {
     fn base(&self) -> &'static str {
         ELATION
@@ -129,6 +131,7 @@ impl Performer for SilverWolf999 {
     }
 }
 
+#[expect(deprecated, reason = "银狼保留既有变身与弹幕规则")]
 impl SkillRules for SilverWolf999 {
     fn allows_action(&self, id: &str, values: &dyn Values) -> bool {
         Self::allows(id, Some(values.value(TURNS)), || Some(values.value(POINTS)))

@@ -149,6 +149,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             return Ok(());
         }
+        #[expect(deprecated, reason = "激活银狼终结技时补足隐藏分")]
         if let Some((key, threshold)) = self
             .input
             .mechanics

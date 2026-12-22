@@ -24,6 +24,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.performer_attribute(actor, stat, bonus)
     }
 
+    #[expect(deprecated, reason = "检查银狼变身期间的控制免疫")]
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
         self.units[actor].modifiers.immune(kind)
             || self.weaving_immune(actor, kind)
@@ -82,6 +83,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             })
     }
 
+    #[expect(deprecated, reason = "检查银狼的隐藏分和变身权限")]
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
         self.action_modifier_allows(actor, action)
             && self.form_allows(actor, action)

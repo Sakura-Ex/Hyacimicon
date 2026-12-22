@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lints.rust]
+deprecated = "deny"
+unfulfilled_lint_expectations = "deny"
+
 [dependencies]
 run-core = { path = "../run" }
 battle-core = { path = "../battle" }

@@ -36,6 +36,7 @@ impl Weaving {
                     .next()
                     .filter(|_| owners.next().is_none())
                     .ok_or_else(|| format!("Aglaea requires a unique owner {id:?}"))?;
+                #[expect(deprecated, reason = "阿格莱雅装配校验排除专属终结技余额")]
                 if id.is_empty()
                     || !Aglaea::valid_owner(
                         m.line_row(index),
@@ -335,6 +336,7 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(source) = self.memosprite_owner(actor) else {
             return false;
         };
+        #[expect(deprecated, reason = "核对昔涟形态对应的终结技")]
         let form = self
             .input
             .mechanics

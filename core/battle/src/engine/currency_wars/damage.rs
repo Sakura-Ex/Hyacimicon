@@ -202,6 +202,7 @@ impl CurrencyWarsDamage<'_> {
         Factors::effective(base, book)
     }
 
+    #[expect(deprecated, reason = "叠加银狼隐藏分的分档增伤")]
     fn source_factors(
         &mut self,
         actor: usize,

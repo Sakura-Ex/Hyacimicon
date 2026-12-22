@@ -368,6 +368,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         });
     }
 
+    #[expect(deprecated, reason = "计算银狼强化欢愉技的点数")]
     pub(super) fn elation_points(&self, actor: usize) -> f64 {
         let own_moment = || {
             self.action_caster() == Some(actor)
@@ -390,6 +391,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             })
     }
 
+    #[expect(deprecated, reason = "结算银狼强化普攻的欢愉修正")]
     pub(super) fn elation_multiplier(&self, actor: usize, points: f64) -> f64 {
         let extra = self
             .living_support()

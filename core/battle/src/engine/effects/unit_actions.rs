@@ -1,5 +1,6 @@
 //! 按建场时检查过的队员下标绑定动作。角色只接收本人的变量和当前命中操作。
 use super::*;
+#[expect(deprecated, reason = "银狼沿用旧技能接口")]
 use crate::characters::elation::runtime::{AttackContext, SkillRules, UnitContext, Values};
 pub(in crate::engine) use crate::characters::elation::runtime::{SkillAttack, UnitEvent};
 use crate::engine::performers::Slots;
@@ -168,6 +169,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    #[expect(deprecated, reason = "取得银狼的技能与持有者变量")]
     pub(in crate::engine) fn action_runtime(
         &self,
         actor: usize,
@@ -186,6 +188,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .find_map(|b| b.support.all_weaknesses)
     }
 
+    #[expect(deprecated, reason = "向银狼派发原技能来源和事件")]
     pub(in crate::engine) fn unit_event(
         &mut self,
         action: Option<&str>,
@@ -237,6 +240,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
+    #[expect(deprecated, reason = "执行银狼的盲盒与弹幕")]
     pub(super) fn unit_attack(
         &mut self,
         actor: usize,
@@ -263,6 +267,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
+    #[expect(deprecated, reason = "补位后恢复银狼弹幕")]
     pub(in crate::engine) fn resume_unit_actions(&mut self) -> Result<(), String> {
         for index in 0..self.performers.len() {
             let binding = &self.performers[index];

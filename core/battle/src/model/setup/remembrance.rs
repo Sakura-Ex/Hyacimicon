@@ -52,6 +52,10 @@ impl CharacterSetup<'_> {
             .insert(self.allies[self.index].id.clone(), (build, stars));
     }
 
+    #[deprecated(
+        note = "仅维护昔涟的旧终结技形态。按状态限制动作请用 CharacterSetup::require_action_modifier"
+    )]
+    #[expect(deprecated, reason = "登记昔涟变身前的终结技门槛")]
     pub(crate) fn set_ultimate_form(&mut self, form: UltimateForm) {
         self.mechanics
             .ultimate_forms

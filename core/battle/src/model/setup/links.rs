@@ -141,6 +141,7 @@ impl Scenario {
             m.base_defense.remove(id);
             m.dynamic_values.remove(id);
             m.automatic_allies.remove(id);
+            #[expect(deprecated, reason = "移除离场队员的旧终结技余额")]
             m.ultimate_resources.remove(id);
             m.ultimate_priority.remove(id);
             m.support_costs.remove(id);

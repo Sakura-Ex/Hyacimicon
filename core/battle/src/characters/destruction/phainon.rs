@@ -166,6 +166,7 @@ pub(crate) fn install(
             return Err(format!("conflicting Phainon variable {key:?}"));
         }
     }
+    #[expect(deprecated, reason = "白厄沿用专属终结技余额")]
     scene.set_ultimate_resource(UltimateResource {
         initial: scene.unit().initial_energy,
         maximum: if input.eidolons >= 6 { f64::MAX } else { 15. },

@@ -26,6 +26,7 @@ fn scene(effects: Vec<Effect>) -> Scenario {
     s
 }
 
+#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn with_ultimate(initial: f64, effects: Vec<Effect>) -> Scenario {
     let mut s = scene(effects);
     s.ally_skill_points.initial = 2;
@@ -142,6 +143,7 @@ fn replay_pays_the_ultimate_resource_once_from_either_decision_window() {
 }
 
 #[test]
+#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn ultimate_resource_requires_a_unique_owner_valid_limits_and_one_payment_source() {
     let base = with_ultimate(0., vec![]);
     for (initial, maximum, cost) in [

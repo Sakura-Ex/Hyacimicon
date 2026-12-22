@@ -297,6 +297,7 @@ fn nested_score_rewards_are_local_and_only_cross_new_thresholds() {
 }
 
 #[test]
+#[expect(deprecated, reason = "验证银狼规则与实际持有者一致")]
 fn score_rules_reject_out_of_range_and_absent_owners_before_battle() {
     use battle_core::engine::BattleSession;
     for (owner, reason) in [(2, "out of bounds"), (1, "not a participant")] {
@@ -457,6 +458,7 @@ fn moment_checks_the_modifier_required_by_the_actual_skill() {
 }
 
 #[test]
+#[expect(deprecated, reason = "验证银狼规则与实际持有者一致")]
 fn a_valid_participant_cannot_take_over_another_units_score_rules() {
     use battle_core::engine::BattleSession;
     for id in [1506, 150602] {

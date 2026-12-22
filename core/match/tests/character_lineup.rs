@@ -1744,6 +1744,7 @@ fn aventurine_moves_to_back_with_automatic_shields_and_no_basic() {
 }
 
 #[test]
+#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn acheron_changes_participation_on_reentry_and_preserves_her_roster_slot() {
     let mut game = four_cost_session(130802, false);
     for (slot, id) in [(0, "left"), (1, "right")] {
@@ -1776,6 +1777,7 @@ fn acheron_changes_participation_on_reentry_and_preserves_her_roster_slot() {
 }
 
 #[test]
+#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn cyrene_changes_participation_on_reentry_and_preserves_her_roster_slot() {
     let mut game = four_cost_session(141502, false);
     for (slot, id) in [(0, "left"), (1, "right")] {

@@ -144,6 +144,7 @@ impl CharacterSetup<'_> {
             .retain(|a| matches!(a.kind, ActionKind::FollowUp | ActionKind::Elation));
         unit.actions.extend(kit.actions);
         self.set_ally_target(AHA_SKILL, None);
+        #[expect(deprecated, reason = "阿哈沿用专属终结技余额")]
         self.set_ultimate_resource(UltimateResource {
             initial: build.initial_wish,
             maximum: 10.,

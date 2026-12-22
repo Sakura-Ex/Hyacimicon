@@ -1,5 +1,6 @@
 //! 4.7 AvatarSkillConfig 150201–04、150207、150220、150229 与 Avatar_YaoGuang_00_Ability。
 pub(crate) mod assembly;
+#[expect(deprecated, reason = "爻光沿用旧欢愉监听接口")]
 use super::runtime::{Additional, AttackBonus, Panel, Performer, Support, Values};
 use crate::{
     characters::{attack_damage, attack_toughness, n, skill_growth_steps as growth},
@@ -123,6 +124,7 @@ impl AttackBonus for YaoGuang {
     }
 }
 
+#[expect(deprecated, reason = "爻光保留既有欢愉监听实现")]
 impl Performer for YaoGuang {
     fn base(&self) -> &'static str {
         ELATION

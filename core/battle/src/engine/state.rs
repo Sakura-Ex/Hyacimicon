@@ -267,15 +267,18 @@ impl<'a> CombatUnit<'a> {
             unit.initial_energy,
             mechanics,
         );
-        instance.ultimate_resource =
-            mechanics
-                .ultimate_resources
-                .get(&unit.id)
-                .map(|rule| UltimateBalance {
-                    rule,
-                    form: mechanics.ultimate_forms.get(&unit.id),
-                    amount: rule.initial,
-                });
+        #[expect(deprecated, reason = "建场时绑定旧终结技余额及昔涟形态")]
+        {
+            instance.ultimate_resource =
+                mechanics
+                    .ultimate_resources
+                    .get(&unit.id)
+                    .map(|rule| UltimateBalance {
+                        rule,
+                        form: mechanics.ultimate_forms.get(&unit.id),
+                        amount: rule.initial,
+                    });
+        }
         instance
     }
 

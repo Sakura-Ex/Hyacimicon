@@ -1,5 +1,6 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
+#[expect(deprecated, reason = "汇集三个旧欢愉监听器")]
 use crate::characters::elation::runtime::{Performer, Support, Values};
 use std::collections::BTreeMap;
 
@@ -182,10 +183,13 @@ pub(crate) enum PerformerOwner<'a> {
     Index(usize),
 }
 
+#[expect(deprecated, reason = "仅隔离旧绑定的 Clone 派生引用")]
+type LegacySkillRef<'a> = &'a dyn crate::characters::elation::runtime::SkillRules;
+
 /// 建场时按参战实例一次绑定，变量和动作共用持有者。
 #[derive(Clone, Copy)]
 pub(crate) struct UnitRules<'a> {
-    pub skills: &'a dyn crate::characters::elation::runtime::SkillRules,
+    pub skills: LegacySkillRef<'a>,
     pub values: &'static [DynamicValueRule],
 }
 
@@ -382,15 +386,24 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
+    #[deprecated(
+        note = "仅维护砂金·戏浪的旧绑定。欢愉技用 register_elation_skill 和 register_performer 登记"
+    )]
     pub aventurine_sp: Option<(String, AventurineSp)>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
+    #[deprecated(
+        note = "仅维护爻光的旧绑定。欢愉技用 register_elation_skill 和 register_performer 登记"
+    )]
     pub yao_guang: Option<crate::characters::elation::yao_guang::YaoGuang>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    #[deprecated(
+        note = "仅维护银狼 LV.999 的旧绑定。欢愉技用 register_elation_skill 和 register_performer 登记"
     )]
     pub silver_wolf_999: Option<(
         usize,
@@ -647,17 +660,26 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
+    #[deprecated(
+        note = "仅维护白厄、黄泉、昔涟和阿哈的旧终结技资源。普通能量费用使用 Action::energy_cost"
+    )]
     pub ultimate_resources: std::collections::BTreeMap<String, UltimateResource>,
     /// 终结技激活时按单位 ID 补足指定动态变量，施放权限仍由角色检查。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
+    #[deprecated(
+        note = "仅用于激活银狼 LV.999 终结技时补足隐藏分。按状态限制动作请用 require_action_modifier"
+    )]
     pub dynamic_ultimate_thresholds: std::collections::BTreeMap<String, (String, f64)>,
     /// 指定变身前的终结技门槛，变身后替换普攻并停用战技。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    #[deprecated(
+        note = "仅维护昔涟的旧终结技形态。按状态限制动作请用 CharacterSetup::require_action_modifier"
     )]
     pub ultimate_forms: std::collections::BTreeMap<String, UltimateForm>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
@@ -693,6 +715,7 @@ impl Mechanics {
         Ok(())
     }
 
+    #[expect(deprecated, reason = "绑定砂金·戏浪、爻光和银狼的旧监听器")]
     pub(crate) fn performer_listeners(
         &self,
     ) -> impl Iterator<Item = (PerformerOwner<'_>, &dyn Performer, Support)> {
@@ -769,6 +792,7 @@ impl Scenario {
         Ok(())
     }
 
+    #[expect(deprecated, reason = "校验旧终结技余额、形态与隐藏分门槛的互斥条件")]
     pub(crate) fn validate_ultimate_resources(&self) -> Result<(), String> {
         for (id, (key, threshold)) in &self.mechanics.dynamic_ultimate_thresholds {
             if key.trim().is_empty()
@@ -952,6 +976,7 @@ impl HpOccupation {
     }
 }
 
+#[expect(deprecated, reason = "初始化旧场景的空角色配置与终结技资源")]
 impl Default for Mechanics {
     /// 创建所属类型的默认配置或空运行集合。
     fn default() -> Self {

@@ -2,10 +2,15 @@ use super::*;
 use std::collections::BTreeMap;
 
 impl CharacterSetup<'_> {
+    #[expect(deprecated, reason = "检查已有专属余额以避免重复登记")]
     pub(crate) fn has_ultimate_resource(&self) -> bool {
         self.mechanics.ultimate_resources.contains_key(self.owner())
     }
 
+    #[deprecated(
+        note = "仅维护白厄、黄泉、昔涟和阿哈的旧终结技资源。普通能量费用使用 Action::energy_cost"
+    )]
+    #[expect(deprecated, reason = "旧终结技资源写入口只登记当前持有者")]
     pub(crate) fn set_ultimate_resource(&mut self, resource: UltimateResource) {
         self.mechanics
             .ultimate_resources

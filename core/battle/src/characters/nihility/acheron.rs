@@ -324,6 +324,7 @@ pub(crate) fn install_with_rules(
         ));
     }
     // 注册表允许组装时指定初始残梦。安装后普通能量槽为空，终结技由专属资源付款。
+    #[expect(deprecated, reason = "黄泉沿用专属终结技余额")]
     scene.set_ultimate_resource(UltimateResource {
         initial: b.initial_energy.unwrap_or(0.),
         maximum: 9.,

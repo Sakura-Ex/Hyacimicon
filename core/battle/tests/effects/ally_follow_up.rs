@@ -298,6 +298,7 @@ fn standalone_dot_and_additional_damage_do_not_request_a_chase() {
 }
 
 #[test]
+#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn feixiao_counts_attacks_by_row_and_excludes_her_ultimate() {
     use BattleEvent::AfterAttack;
     use BattlePosition::Line;

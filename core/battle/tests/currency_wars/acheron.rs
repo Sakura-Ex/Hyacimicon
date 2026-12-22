@@ -355,6 +355,7 @@ fn killing_a_holder_preserves_the_knots_without_generating_dream() {
     close(dream(&r), 1.);
     close(knots(&r, "f0"), 1.);
 }
+#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn full(mut s: Scenario, b: CharacterBuild) -> Scenario {
     s = install(s, b);
     s.mechanics

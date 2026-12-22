@@ -81,6 +81,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 分享给持有者时也只转化一次，沿当前属性路径检查循环。
+    #[expect(deprecated, reason = "计算爻光结界的动态共享")]
     fn field_attribute(
         &self,
         actor: usize,
@@ -394,6 +395,7 @@ impl<F: DamageFormula> State<'_, F> {
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
         if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
             if let Some((skills, values)) = self.action_runtime(actor) {
+                #[expect(deprecated, reason = "结算银狼隐藏分的暴击溢出转换")]
                 return skills.crit(stat, value, &values, &|| {
                     let crit = Attribute::CritRate;
                     let raw = stats.crit_rate

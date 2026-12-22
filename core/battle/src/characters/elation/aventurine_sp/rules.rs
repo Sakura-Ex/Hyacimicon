@@ -1,5 +1,6 @@
 //! 151304, PointB1..3, Rank01..06. Counters belong to one combatant.
 use super::*;
+#[expect(deprecated, reason = "砂金·戏浪沿用旧欢愉监听接口")]
 use crate::characters::elation::runtime::{Context, Event, Panel, Performer, Values};
 
 #[derive(Default)]
@@ -97,6 +98,7 @@ impl AventurineSp {
     }
 }
 
+#[expect(deprecated, reason = "砂金·戏浪保留既有欢愉监听实现")]
 impl Performer for AventurineSp {
     fn base(&self) -> &'static str {
         ELATION

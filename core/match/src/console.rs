@@ -34,9 +34,12 @@ fn clear_enemy(mechanics: &mut Mechanics, id: &str) {
     mechanics.auto_skip_with_modifier.remove(id);
     mechanics.action_modifier_requirements.remove(id);
     mechanics.request_only_actions.remove(id);
-    mechanics.ultimate_resources.remove(id);
-    mechanics.dynamic_ultimate_thresholds.remove(id);
-    mechanics.ultimate_forms.remove(id);
+    #[expect(deprecated, reason = "替换敌人时清除原实例的旧终结技配置")]
+    {
+        mechanics.ultimate_resources.remove(id);
+        mechanics.dynamic_ultimate_thresholds.remove(id);
+        mechanics.ultimate_forms.remove(id);
+    }
     mechanics.ultimate_priority.remove(id);
     mechanics.triggers.retain(|trigger| trigger.owner != id);
     if let Some(rule) = &mut mechanics.hp_occupation {

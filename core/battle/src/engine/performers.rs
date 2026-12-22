@@ -1,14 +1,18 @@
 //! 建场绑定参演实例，分派时检查存活与行动权限。
 use super::*;
 pub(super) use crate::characters::elation::runtime::Event;
+#[expect(deprecated, reason = "绑定与分派三个旧欢愉监听器")]
 use crate::characters::elation::runtime::{
     AttackBonus, Context, Panel, Performer, Support, Values,
 };
 
+#[expect(deprecated, reason = "仅隔离旧绑定的 Clone 派生引用")]
+type LegacyPerformerRef<'a> = &'a dyn Performer;
+
 #[derive(Clone, Copy)]
 pub(super) struct Binding<'a> {
     pub(super) owner: usize,
-    pub(super) rules: &'a dyn Performer,
+    pub(super) rules: LegacyPerformerRef<'a>,
     pub(super) attack_bonus: Option<&'a dyn AttackBonus>,
     pub(super) field: Option<&'static str>,
     pub(super) support: Support,
@@ -37,6 +41,7 @@ fn validate_owner(s: &Scenario, owner: usize, base: &str) -> Result<(), String> 
     Ok(())
 }
 
+#[expect(deprecated, reason = "建场校验旧监听器的动作、状态与变量")]
 pub(super) fn bind<'a>(
     s: &'a Scenario,
     units: &mut [state::CombatUnit<'a>],
@@ -218,6 +223,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
+    #[expect(deprecated, reason = "读取旧监听器的面板加成")]
     pub(super) fn performer_attribute(&self, actor: usize, stat: Attribute, mut bonus: f64) -> f64 {
         for binding in &self.performers {
             let owner = binding.owner;
@@ -239,6 +245,7 @@ impl<F: DamageFormula> State<'_, F> {
         bonus
     }
 
+    #[expect(deprecated, reason = "分派旧欢愉事件")]
     pub(super) fn performer_event(
         &mut self,
         actor: usize,
@@ -269,6 +276,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
+    #[expect(deprecated, reason = "施放时检查旧欢愉技替换")]
     pub(super) fn performance_index(&self, actor: usize, index: usize) -> Result<usize, String> {
         let unit = &self.units[actor];
         let actions = &unit.spec.actions;
@@ -293,6 +301,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(index)
     }
 
+    #[expect(deprecated, reason = "检查砂金·戏浪的待施放次数")]
     pub(super) fn pending_performance(&self) -> Result<Option<(usize, usize)>, String> {
         for binding in &self.performers {
             let i = binding.owner;

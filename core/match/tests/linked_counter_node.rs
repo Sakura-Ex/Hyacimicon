@@ -123,6 +123,7 @@ fn owner_row_changes_clear_time_when_sprite_attacks_count() {
     let game = preparation();
     let fixture = include_bytes!("../../battle/examples/linked-counter.json");
     let mut scene = ScenarioFile::from_slice(fixture).unwrap().battle;
+    #[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
     let resources = &mut scene.mechanics.ultimate_resources;
     resources.get_mut("observer").unwrap().initial = 3.5;
     scene.waves[0][1].initial_hp = 40.0; // 自动选中 scout，主人和忆灵合计造成 30 + 10。
