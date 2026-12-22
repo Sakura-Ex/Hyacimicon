@@ -1,4 +1,5 @@
 //! 4.7 AvatarSkillConfig 151301..04, 151307, 151320..21 and Avatar_AventurineW_00_Ability.
+pub(crate) mod assembly;
 use crate::{
     characters::{n, skill_growth_steps as steps, var},
     elements::{DamageElement, Element},

@@ -2,6 +2,7 @@
 //! AvatarEnhancedSkill、AvatarSkillConfig 1100501–04/07、
 //! AvatarRankConfig 1100501–06、AvatarSkillTreeConfig 11005101–03。
 //! 行号对应 Avatar_Advanced_Kafka_00_Ability.json。
+pub(crate) mod assembly;
 use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},

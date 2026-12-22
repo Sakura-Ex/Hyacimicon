@@ -72,7 +72,7 @@ const YAO_GUANG: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 180.,
     initial_energy: 0.,
-    install: Scenario::lineup_yao_guang,
+    install: crate::characters::elation::yao_guang::assembly::install,
 };
 const SILVER_WOLF_999: CharacterRegistration = CharacterRegistration {
     id: 1506,
@@ -84,7 +84,7 @@ const SILVER_WOLF_999: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 60.,
     initial_energy: 0.,
-    install: Scenario::lineup_silver_wolf_999,
+    install: crate::characters::elation::silver_wolf_999::assembly::install,
 };
 const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
     id: 1513,
@@ -96,7 +96,7 @@ const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 130.,
     initial_energy: 0.,
-    install: Scenario::lineup_aventurine_sp,
+    install: crate::characters::elation::aventurine_sp::assembly::install,
 };
 const AHA: CharacterRegistration = CharacterRegistration {
     id: 1511,
@@ -108,7 +108,7 @@ const AHA: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 0.,
     initial_energy: 0.,
-    install: Scenario::lineup_aha,
+    install: crate::characters::elation::aha::assembly::install,
 };
 const AGLAEA: CharacterRegistration = CharacterRegistration {
     id: 1402,
@@ -120,7 +120,7 @@ const AGLAEA: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 350.,
     initial_energy: 0.,
-    install: Scenario::lineup_aglaea,
+    install: crate::characters::remembrance::aglaea::assembly::install,
 };
 
 const HIMEKO_DEPARTURE: CharacterRegistration = CharacterRegistration {
@@ -187,7 +187,7 @@ const KAFKA: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 120.,
     initial_energy: 0.,
-    install: Scenario::lineup_kafka,
+    install: crate::characters::nihility::kafka::assembly::install,
 };
 
 const CLARA: CharacterRegistration = CharacterRegistration {
@@ -631,7 +631,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::Back,
         row: BattleRow::Back,
         initial_energy: 70.,
-        install: Scenario::lineup_jade,
+        install: crate::currency_wars::characters::erudition::jade_back::assembly::install,
         ..JADE
     },
     HIMEKO_DEPARTURE,
@@ -682,7 +682,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::Back,
         row: BattleRow::Back,
         initial_energy: 75.,
-        install: Scenario::lineup_ashveil,
+        install: crate::currency_wars::characters::hunt::ashveil_back::assembly::install,
         ..ASHVEIL
     },
     KAFKA,

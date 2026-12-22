@@ -1,6 +1,7 @@
 //! 4.7 S2 后台 150402。dfdfe3337 GridFightBackBESkillConfig、GridFightRoleStar、
 //! GridFightBackRoleRank 和 GridFightRankSkillModify。行号对应
 //! BattleEvent_GridFight_S2_Ashveil_00_Ability.json，动态参数由同名 Config 绑定。
+pub(crate) mod assembly;
 use crate::{
     characters::hunt::ashveil::{
         action, apply, bonus, can_spend, energy, mark, record_spent, repeat, reset_spent, scope,

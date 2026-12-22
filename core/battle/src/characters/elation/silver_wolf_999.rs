@@ -1,4 +1,5 @@
 //! AvatarSkillConfig 150601..29, Avatar_SilverWolf999_00_Ability (4.7).
+pub(crate) mod assembly;
 use crate::{
     characters::{n, skill_growth_steps as steps},
     elements::{DamageElement, Element},

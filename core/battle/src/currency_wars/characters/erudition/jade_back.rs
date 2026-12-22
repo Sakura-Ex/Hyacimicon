@@ -3,6 +3,7 @@
 //! 监听和伤害顺序据 TurnBasedGameData dfdfe3337 的
 //! BattleEvent_GridFight_S2_Jade_00_Ability.json，行号均对应该版本。
 //! 星级面板、行迹、光锥与每魂基础修正由组装方提供。未实测的时序见各处注释。
+pub(crate) mod assembly;
 use crate::{
     elements::{DamageElement, Element},
     expression::Expression as Expr,

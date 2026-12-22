@@ -273,3 +273,32 @@ fn revival_clears_the_expired_field_and_attack_bonus() {
     close(luo.dynamic_values["luocha.field_turns"], 0.);
     assert!(!luo.modifiers.iter().any(|m| m.id == "luocha.field"));
 }
+
+#[test]
+fn failed_second_definition_preserves_the_template_for_retry() {
+    let mut s = raw(Front, 1);
+    let mut b = build(120302);
+    b.eidolons = 2;
+    let reference = install(s.clone(), b.clone());
+    let conflict = reference.mechanics.modifier_definitions["luocha.healing"].clone();
+    s.mechanics
+        .modifier_definitions
+        .insert("luocha.healing".into(), conflict);
+    let failure = s
+        .install_lineup_with_fixed_allies(std::slice::from_ref(&b), TeamBuild::default())
+        .unwrap_err();
+    assert!(failure.contains("luocha.healing"), "{failure}");
+    assert_eq!(s.mechanics.modifier_definitions.len(), 1);
+    assert!(!s.mechanics.status_rules.contains_key("luocha.field"));
+    assert!(s.mechanics.triggers.is_empty());
+    assert_eq!(s.allies[2].actions[0].id, "wait");
+    s.mechanics.modifier_definitions.remove("luocha.healing");
+    let retry = install(s, b);
+    let baseline = simulate(&reference, 42).unwrap();
+    let result = simulate(&retry, 42).unwrap();
+    assert_eq!(
+        state(&result, "luo").dynamic_values,
+        state(&baseline, "luo").dynamic_values
+    );
+    close(state(&result, "f0").hp, state(&baseline, "f0").hp);
+}

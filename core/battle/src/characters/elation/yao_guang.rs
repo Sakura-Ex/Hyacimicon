@@ -1,4 +1,5 @@
 //! 4.7 AvatarSkillConfig 150201–04、150207、150220、150229 与 Avatar_YaoGuang_00_Ability。
+pub(crate) mod assembly;
 use crate::{
     characters::{n, skill_growth_steps as growth},
     elements::{DamageElement, Element},

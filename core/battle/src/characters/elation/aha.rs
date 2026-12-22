@@ -1,6 +1,7 @@
 //! 4.7.0 dfdfe3337，AvatarSkillConfig 151101..104、151129，AvatarSkillTreeConfig
 //! 1511101..103，Avatar_Nihilux_10_Ability 的 Skill21、PointB2 和 PointB3。
 //! GridFight 覆写保留普通招式。151121 用作 Skill21 独立追击的本地动作 ID。
+pub(crate) mod assembly;
 use crate::{
     elements::Element,
     expression::Expression as Expr,
