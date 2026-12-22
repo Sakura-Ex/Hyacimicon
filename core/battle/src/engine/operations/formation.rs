@@ -135,7 +135,7 @@ impl<F: DamageFormula> State<'_, F> {
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
         let direct = |effect: &Effect| match effect {
-            Effect::WolfBox { .. } => Some(Target::AllEnemies),
+            Effect::PerformerArea { .. } => Some(Target::AllEnemies),
             Effect::Damage {
                 hits: 1.., target, ..
             }

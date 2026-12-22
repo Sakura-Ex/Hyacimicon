@@ -153,7 +153,6 @@ struct Entry<'a> {
 
 /// 按运行时下标缓存专属乘区。模板基准值在入场时复制，活动状态各自更新。
 pub(in crate::engine) struct CurrencyWarsDamage<'a> {
-    mechanics: &'a Mechanics,
     factors: Vec<Option<Entry<'a>>>,
     sprites: Vec<(&'a CurrencyWarsPanel, Factors)>,
 }
@@ -188,11 +187,7 @@ impl<'a> CurrencyWarsDamage<'a> {
                 Ok::<_, String>((p, Factors::new(p)?))
             })
             .collect::<Result<_, _>>()?;
-        Ok(Self {
-            factors,
-            sprites,
-            mechanics: &input.mechanics,
-        })
+        Ok(Self { factors, sprites })
     }
 }
 
@@ -234,14 +229,10 @@ impl CurrencyWarsDamage<'_> {
             }
             Factors::effective(entry.base, book)?
         };
-        for rule in units[actor].value_rules {
-            if let Some(bonus) = rule.damage_bonus {
-                let value = units[actor]
-                    .dynamic_values
-                    .get(rule.key)
-                    .copied()
-                    .unwrap_or_default();
-                panel.damage_bonus += bonus(self.mechanics, value);
+        if let Some(rules) = units[actor].unit_rules {
+            for rule in rules.values.iter().filter(|r| r.damage_bonus) {
+                let value = units[actor].dynamic_values[rule.key];
+                panel.damage_bonus += rules.skills.damage_bonus(value);
             }
         }
         if let Some(b) = &units[actor].borrowed {

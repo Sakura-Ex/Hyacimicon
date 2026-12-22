@@ -495,3 +495,340 @@ fn a_valid_participant_cannot_take_over_another_units_score_rules() {
         BattleSession::new(&s, 42).unwrap();
     }
 }
+
+fn set_counter(s: &mut Scenario, name: &str, value: f64) {
+    s.mechanics
+        .dynamic_values
+        .get_mut("wolf")
+        .unwrap()
+        .insert(format!("silver_wolf_999/{name}"), value);
+}
+
+#[test]
+fn an_extra_barrage_resumes_across_two_waves_with_its_original_cost() {
+    for (id, initial, remaining) in [(1506, 119., 3.), (150602, 59., 4.)] {
+        let mut b = elation_build("wolf", id);
+        b.eidolons = 2;
+        let mut s = elation_scene(vec![(unit("wolf", 100.), Front)], 3, id == 1506);
+        s.install_lineup(&[b], elation_team(1.)).unwrap();
+        set_counter(&mut s, "score", initial);
+        let mut foes = s.waves.remove(0);
+        for foe in &mut foes[..2] {
+            foe.initial_hp = 0.01;
+        }
+        s.waves = foes.into_iter().map(|foe| vec![foe]).collect();
+        s.max_actions = 4;
+        let r = play(
+            &s,
+            &[
+                (0, Ultimate, None),
+                (0, Basic, None),
+                (0, Basic, None),
+                (0, Basic, None),
+            ],
+        );
+        close(r.elapsed_av, 0.);
+        assert_eq!(r.waves_cleared, 2);
+        let values = &state(&r, "wolf").dynamic_values;
+        close(values["silver_wolf_999/remain"], remaining);
+        for key in ["hits", "boxes", "resume"] {
+            close(values[&format!("silver_wolf_999/{key}")], 0.);
+        }
+        assert!(super::enemy_loss(&r, 2) > 0.);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn killing_with_the_last_bullet_leaves_only_the_final_hit() {
+    let mut s = scene(elation_build("wolf", 150602), 1.);
+    let next = s.waves[0].pop().unwrap();
+    s.max_actions = 2;
+    let steps = [(0, Ultimate, None), (0, Basic, None), (0, Basic, None)];
+    let control = play(&s, &steps[..2]);
+    let damage: Vec<_> = control
+        .events
+        .iter()
+        .filter(|e| e.kind == "damage" && e.actor == "wolf")
+        .map(|e| e.amount.unwrap())
+        .collect();
+    assert!(damage.len() >= 104);
+    let (&last, shots) = damage.split_last().unwrap();
+    s.waves[0][0].initial_hp = shots.iter().sum::<f64>() - 0.001;
+    s.waves.push(vec![next]);
+    let r = play(&s, &steps[..2]);
+    let values = &state(&r, "wolf").dynamic_values;
+    close(values["silver_wolf_999/hits"], 0.);
+    close(values["silver_wolf_999/boxes"], 0.);
+    close(values["silver_wolf_999/remain"], 3.);
+    assert!(values["silver_wolf_999/resume"] > 0.);
+    s.max_actions = 3;
+    let r = play(&s, &steps);
+    close(super::enemy_loss(&r, 1), last);
+    close(
+        state(&r, "wolf").dynamic_values["silver_wolf_999/remain"],
+        2.,
+    );
+    close(
+        state(&r, "wolf").dynamic_values["silver_wolf_999/resume"],
+        0.,
+    );
+}
+
+#[test]
+fn sixth_eidolon_adjusts_positive_zero_and_negative_enemy_resistance() {
+    use battle_core::elements::Element;
+    for (rank, ratios) in [(5, [0.6, 1., 1.3]), (6, [1., 1.2, 1.3])] {
+        let mut b = elation_build("wolf", 1506);
+        b.eidolons = rank;
+        let mut s = scene(b, 1.);
+        let mut hits = Vec::new();
+        for resistance in [0.4, 0., -0.3] {
+            s.mechanics
+                .element_profiles
+                .get_mut("f0")
+                .unwrap()
+                .resistance
+                .insert(Element::Imaginary, resistance);
+            hits.push(super::enemy_loss(&play(&s, &[(0, Basic, Some("f0"))]), 0));
+        }
+        assert!(hits[0] > 0.);
+        for (hit, ratio) in hits.iter().zip(ratios) {
+            close(*hit, hits[0] / ratios[0] * ratio);
+        }
+    }
+}
+
+#[test]
+fn only_the_transformed_owner_grants_first_eidolon_vulnerability_to_teammates() {
+    let mut s = elation_scene(
+        vec![(unit("other", 200.), Front), (unit("wolf", 100.), Front)],
+        1,
+        true,
+    );
+    let mut b = elation_build("wolf", 1506);
+    b.eidolons = 1;
+    s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
+        .unwrap();
+    s.allies[0].actions[0].effects = vec![damage(100., Target::AllEnemies)];
+    let kind = s.allies[0].actions[0].kind;
+    s.mechanics
+        .dynamic_values
+        .entry("other".into())
+        .or_default()
+        .insert("silver_wolf_999/remain".into(), 2.);
+    let hit = |s: &Scenario| super::enemy_loss(&play(s, &[(0, kind, None)]), 0);
+    let normal = hit(&s);
+    assert!(normal > 0.);
+    set_counter(&mut s, "remain", 1.);
+    close(hit(&s), normal * 1.2);
+}
+
+#[test]
+fn only_a_successful_control_activates_the_firewall() {
+    for transformed in [false, true] {
+        let mut s = scene(elation_build("wolf", 1506), 1.);
+        if transformed {
+            set_counter(&mut s, "remain", 1.);
+        }
+        let locks = ["first", "second"]
+            .map(|id| restrict_turn(&mut s, id, Permission::Action, Target::AllEnemies, None));
+        s.waves[0][0].stats.speed = 200.;
+        s.waves[0][0].actions = vec![action("lock", locks.to_vec())];
+        let r = simulate(&s, 42).unwrap();
+        let wolf = state(&r, "wolf");
+        let has = |id: &str| wolf.modifiers.iter().any(|m| m.id == id);
+        assert_eq!(has("cw/status/first"), !transformed);
+        assert!(!has("cw/status/second"));
+        assert_eq!(has("silver_wolf_999/firewall"), !transformed);
+        close(
+            wolf.dynamic_values["silver_wolf_999/firewall_ready"],
+            if transformed { 1. } else { 0. },
+        );
+    }
+}
+
+#[test]
+fn punchlines_from_a_teammate_cross_score_thresholds_through_the_normal_write_path() {
+    let mut s = elation_scene(
+        vec![(unit("other", 200.), Front), (unit("wolf", 100.), Front)],
+        1,
+        true,
+    );
+    let mut b = elation_build("wolf", 1506);
+    b.eidolons = 2;
+    s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
+        .unwrap();
+    set_counter(&mut s, "score", 118.);
+    set_counter(&mut s, "remain", 1.);
+    s.allies[0].actions = vec![action(
+        "cheer",
+        vec![
+            Effect::GainPunchlines { amount: 1. },
+            Effect::GainPunchlines { amount: 200. },
+        ],
+    )];
+    let r = play(&s, &[(0, s.allies[0].actions[0].kind, None)]);
+    close(score(&r), 300.);
+    close(
+        state(&r, "wolf").dynamic_values["silver_wolf_999/remain"],
+        3.,
+    );
+}
+
+#[test]
+fn a_mixed_moment_reads_each_performers_own_state_in_either_registration_order() {
+    let run = |reverse: bool| {
+        let mut s = elation_scene(
+            vec![
+                (unit("wave", 140.), Front),
+                (unit("wolf", 165.), Front),
+                (unit("yao", 155.), Front),
+            ],
+            2,
+            false,
+        );
+        let mut b = elation_build("wolf", 150602);
+        b.eidolons = 4;
+        b.traces.b2 = true;
+        let mut builds = [
+            elation_build("yao", 150202),
+            b,
+            elation_build("wave", 151302),
+        ];
+        if reverse {
+            builds.reverse();
+        }
+        s.install_lineup(&builds, elation_team(220.)).unwrap();
+        set_counter(&mut s, "remain", 2.);
+        s.max_actions = 4;
+        simulate(&s, 42).unwrap()
+    };
+    let a = run(false);
+    let b = run(true);
+    assert!(score(&a) > 61.);
+    for id in ["wolf", "wave", "yao", "f0", "f1"] {
+        let (left, right) = (state(&a, id), state(&b, id));
+        assert_eq!(left.dynamic_values, right.dynamic_values);
+        close(left.hp, right.hp);
+        close(left.energy, right.energy);
+        if id != "wolf" {
+            assert!(!left.dynamic_values.contains_key("silver_wolf_999/score"));
+        }
+    }
+    close(a.elapsed_av, b.elapsed_av);
+    assert_eq!(a.ally_skill_points, b.ally_skill_points);
+}
+
+#[test]
+fn spending_before_or_after_the_first_moment_can_open_a_box_only_in_form() {
+    for (transformed, moment) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut s = elation_scene(
+            vec![(unit("other", 160.), Front), (unit("wolf", 100.), Front)],
+            1,
+            true,
+        );
+        let b = elation_build("wolf", 1506);
+        s.install_lineup_with_fixed_allies(&[b], elation_team(if moment { 200. } else { 1. }))
+            .unwrap();
+        if transformed {
+            set_counter(&mut s, "remain", 1.);
+        }
+        let mut skill = action("paid", vec![damage(1., Target::AllEnemies)]);
+        skill.kind = Skill;
+        skill.sp_cost = 1;
+        s.allies[0].actions = vec![skill];
+        s.max_actions = if moment { 2 } else { 1 };
+        // 开场已有好活当赏，首次阿哈时刻之前就可触发。
+        let r = play(&s, &[(0, Skill, None)]);
+        close(
+            state(&r, "wolf").dynamic_values["silver_wolf_999/chance"],
+            if transformed { 0.2 } else { 1. },
+        );
+    }
+}
+
+#[test]
+fn losing_the_source_removes_vulnerability_before_a_teammates_next_attack() {
+    let mut s = elation_scene(
+        vec![(unit("wolf", 100.), Front), (unit("other", 150.), Front)],
+        1,
+        true,
+    );
+    let mut b = elation_build("wolf", 1506);
+    b.eidolons = 6;
+    s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
+        .unwrap();
+    set_counter(&mut s, "remain", 1.);
+    s.allies[1].actions = vec![action("shot", vec![damage(100., Target::AllEnemies)])];
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(10., Target::AllEnemies)])];
+    s.max_actions = 2;
+    let shoot = |s: &Scenario| play(s, &[(1, s.allies[1].actions[0].kind, None)]);
+    let alive = shoot(&s);
+    s.allies[0].initial_hp = 1.;
+    let dead = shoot(&s);
+    assert!(!state(&dead, "wolf").alive);
+    close(
+        super::enemy_loss(&alive, 0),
+        super::enemy_loss(&dead, 0) * 1.2,
+    );
+}
+
+#[test]
+fn incomplete_owner_counters_are_rejected_before_the_first_action() {
+    use battle_core::engine::BattleSession;
+    let s = scene(elation_build("wolf", 150602), 1.);
+    for name in [
+        "score",
+        "remain",
+        "hits",
+        "boxes",
+        "resume",
+        "chance",
+        "firewall_ready",
+    ] {
+        let mut incomplete = s.clone();
+        let key = format!("silver_wolf_999/{name}");
+        assert!(incomplete
+            .mechanics
+            .dynamic_values
+            .get_mut("wolf")
+            .unwrap()
+            .remove(&key)
+            .is_some());
+        let Err(reason) = BattleSession::new(&incomplete, 42) else {
+            panic!("accepted missing {key}");
+        };
+        assert!(
+            reason.contains(&key)
+                || (name == "score" && reason.contains("dynamic ultimate threshold")),
+            "{key}: {reason}"
+        );
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn saved_attack_tags_still_load_and_execute_the_same_barrage() {
+    let mut b = elation_build("wolf", 150602);
+    b.technique = true;
+    let mut s = scene(b, 1.);
+    s.max_actions = 3;
+    let json = serde_json::to_string(&s).unwrap();
+    for tag in ["wolf_box", "wolf_barrage"] {
+        assert!(json.contains(&format!(r#""type":"{tag}""#)));
+    }
+    let restored: Scenario = serde_json::from_str(&json).unwrap();
+    let steps = [(0, Ultimate, None), (0, Basic, None)];
+    let expected = play(&s, &steps);
+    let actual = play(&restored, &steps);
+    assert_eq!(
+        serde_json::to_value(&expected).unwrap(),
+        serde_json::to_value(&actual).unwrap()
+    );
+    close(
+        state(&actual, "wolf").dynamic_values["silver_wolf_999/remain"],
+        2.,
+    );
+}

@@ -11,7 +11,7 @@
 | A 模块权限 | 91 个文件中没有直接引用 `engine::`，但 64 个接受 `&mut Scenario`，49 个提到 `modifier_definitions`。罗刹和椒丘分别处理定义与状态注册，建议集中预检 | D 要求先在真实装队入口制造第二项重名，再复用场景重试。若外层已回滚，保留普通去重函数即可。运行时继续由 `engine/state.rs` 隔离 |
 | B 资源与缓存 | 40 个文件构造 `SetDynamicValue`。`engine/effects/values.rs` 对每次写入调用 `wolf_limit` 和 `wolf_value`。建议按持有者与键处理上限、跨档奖励及属性刷新 | A 提醒把分支移进全局回调仍然会耦合。先用银狼证明写入次序，再决定是否需要通用接口。白厄的持有者切换与退出回写另看 `engine/session.rs` 和 `engine/runtime/transformation.rs` |
 | C 伤害与事件 | `engine/combat/damage.rs` 和 `engine/effects/hits.rs` 处理阿格莱雅、爻光的专属奖励和星魂。参考砂金·戏浪的静态函数，把数值计算放回角色 | F 要求保留 `engine/effects/attack.rs` 中攻击组结束与完整攻击结束的差别。命中前读值和命中后累计分开测，核对追加攻击触发次数 |
-| D 行动与换招 | 镜流、乱破已使用 `action_modifier_requirements`。银狼在 `engine/effects/silver_wolf_999.rs` 另判技能与欢愉技。建议复用现有动作条件并集中自动选招 | E 指出手动可选的技能可能被自动跳过。优先让角色声明替换条件，引擎继续在出队时复核。偏好独立保留。白厄替换阵容、银狼原位换招、黄泉独占分段操作各保留自己的生命周期 |
+| D 行动与换招 | 镜流、乱破已使用 `action_modifier_requirements`。复查时银狼在引擎内另判技能与欢愉技，现已[迁回角色](#银狼的运行时迁移)。建议复用现有动作条件并集中自动选招 | E 指出手动可选的技能可能被自动跳过。优先让角色声明替换条件，引擎继续在出队时复核。偏好独立保留。白厄替换阵容、银狼原位换招、黄泉独占分段操作各保留自己的生命周期 |
 | E 运营与装队 | 27 个文件直接赋值 `base_correction`。建议把基础值与修正写入放回面板。另有 `core/match/src/assembly.rs` 为姬子·启行重查羁绊归属，建议由运营提供成员归属 | B 要求先核对固有与额外羁绊去重、仅贡献羁绊成员、开场升星和旧模板。保持开战时确定的归属，变身和召唤不重算。面板更新须保留装备增幅 |
 | F 重复构造 | 40 处元素伤害和 37 处元素削韧。不死途 `characters/hunt/ashveil.rs` 第 71–234 行与 `currency_wars/characters/hunt/ashveil_back.rs` 第 47–210 行有 163 行逐行相同 | C 要求先核对击杀转火、回能与追击。只合并一致的构造段，保留前后台分歧。普通攻击辅助函数要允许椒丘秘技不削韧，生命倍率和无视弱点另行处理 |
 
@@ -148,3 +148,15 @@
 [专项测试](../../../core/battle/tests/currency_wars/yao_guang.rs)新增 10 项，共 17 项。隔离对照 d62f9fc5 的 1,508 项测试，输入摘要、事件类型与动作、数值、暴击、随机数及战果均一致。另取前台本体与后台三档星级，各配零至六魂，和砂金·戏浪混编。28 份旧场景均能读取并与新组装的配置一致。种子 1、42、123 共 84 次回放，记录项及顺序一致。实战待核项见[清理清单](cleanup.md)。
 
 战斗默认 1,209 项、全特性 1,518 项，整局 64 项，工作区默认 1,926 项、全特性 1,988 项通过。格式检查和四个相关包全目标 Clippy 通过。
+
+## 银狼的运行时迁移
+
+[银狼 LV.999](../../../core/battle/src/characters/elation/silver_wolf_999/runtime.rs)与砂金·戏浪、爻光共用[持有者绑定](../../../core/battle/src/engine/performers.rs)。沿用 Performer 原有的 base、counters、support、affects、bonus 和 replacement。bonus 增加只读变量参数。Support 新增普攻借用比例和全弱点抗性修正。变身后以实际欢愉技复核施放条件。
+
+[共用接口](../../../core/battle/src/characters/elation/runtime.rs)从 12 个方法增至 14 个。applies 负责判断属性影响对象和来源存活条件，unit_rules 按需登记技能规则。银狼的七个变量在建场时校验。选招与分数奖励通过本人槽位读取，写入经过封顶、面板刷新和跨档奖励。伤害加成回调读取本人的配置与分数。
+
+银狼决定百弹、盲盒、尾击和中断进度。[引擎](../../../core/battle/src/engine/effects/unit_actions.rs)负责随机数、目标作用域、命中、削韧与续打排队。续打沿用最初回合的扣次资格。SkillRules、UnitContext 和 AttackContext 目前只有银狼使用，后续遇到独立需求再判断哪些操作可共用。Rust 枚举 WolfBox、WolfBarrage 改为 PerformerArea、PerformerSequence。场景保留 wolf_box、wolf_barrage 标签。
+
+[专项测试](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)新增 11 项，共 30 项。隔离对照 72e9670a 的 1,518 项测试，输入摘要、事件类型与动作、数值、暴击、随机数及战果均一致。另将银狼与爻光、砂金·戏浪混编，取本体、S2 无改件和 21 个改件各自的合法组合，分别遍历零至六魂。161 份旧场景均能读取且与新组装配置一致。种子 1、42、123 共 483 次回放，记录项及顺序一致。盲盒与跨波实战核对见[清理清单](cleanup.md)。
+
+战斗默认 1,218 项、全特性 1,529 项，整局 64 项，工作区默认 1,937 项、全特性 1,999 项通过。格式和四个相关包全目标 Clippy 检查通过。

@@ -119,7 +119,7 @@ impl Performer for AventurineSp {
                 | Attribute::ResistancePenetration
         )
     }
-    fn bonus(&self, stat: Attribute, p: Panel) -> f64 {
+    fn bonus(&self, stat: Attribute, p: Panel, _values: &dyn Values) -> f64 {
         match stat {
             Attribute::Elation => {
                 let team = if self.war || p.front {

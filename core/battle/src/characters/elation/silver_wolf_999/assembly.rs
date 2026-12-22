@@ -23,7 +23,7 @@ pub(crate) fn register_rules(
     scene: &mut CharacterSetup<'_>,
     kit: SilverWolf999,
 ) -> Result<(), String> {
-    for (key, value) in kit.variables() {
+    for (key, value) in super::runtime::variables() {
         if scene.set_value(key.into(), value).is_some() {
             return Err(format!("duplicate variable {key}"));
         }

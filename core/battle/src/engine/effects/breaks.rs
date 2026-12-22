@@ -524,7 +524,7 @@ impl<F: DamageFormula> State<'_, F> {
         );
         self.dispatch_debuff(actor, action, victim)?;
         if kind == StatusKind::Control {
-            self.wolf_firewall(actor, victim, action)?;
+            self.control_applied(actor, victim, action)?;
         }
         Ok(())
     }

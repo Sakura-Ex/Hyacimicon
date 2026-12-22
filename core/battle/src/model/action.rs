@@ -194,10 +194,12 @@ pub enum Effect {
         active: bool,
         immediate: bool,
     },
-    WolfBox {
+    #[cfg_attr(feature = "diagnostics", serde(rename = "wolf_box"))]
+    PerformerArea {
         technique: bool,
     },
-    WolfBarrage,
+    #[cfg_attr(feature = "diagnostics", serde(rename = "wolf_barrage"))]
+    PerformerSequence,
     /// 共享笑点。在万相期间同一余额按爽点使用。
     GainPunchlines {
         amount: f64,

@@ -1,6 +1,6 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
-use crate::characters::elation::runtime::{Performer, Support};
+use crate::characters::elation::runtime::{Performer, Support, Values};
 use std::collections::BTreeMap;
 
 /// 终结技内部反复选择充能或释放。子动作借用原动作的事件、费用和执行者。
@@ -175,13 +175,18 @@ pub struct EnemyPhase {
     pub clear_modifiers: bool,
 }
 
-type GainEffects = fn(&BTreeMap<String, f64>, f64, f64) -> Vec<Effect>;
+type GainEffects = fn(&dyn Values, f64, f64) -> Vec<Effect>;
+
+pub(crate) enum PerformerOwner<'a> {
+    Id(&'a str),
+    Index(usize),
+}
 
 /// 建场时按参战实例一次绑定，变量和动作共用持有者。
-pub(crate) struct UnitRules {
-    pub owner: usize,
+#[derive(Clone, Copy)]
+pub(crate) struct UnitRules<'a> {
+    pub skills: &'a dyn crate::characters::elation::runtime::SkillRules,
     pub values: &'static [DynamicValueRule],
-    pub actions: Option<&'static ActionRules>,
 }
 
 /// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
@@ -191,20 +196,7 @@ pub(crate) struct DynamicValueRule {
     pub limit: Option<fn(f64, bool) -> f64>,
     pub on_gain: Option<GainEffects>,
     pub extend_buffs_on_activation: bool,
-    pub damage_bonus: Option<fn(&Mechanics, f64) -> f64>,
-}
-
-/// 选招和出队检查当前权限，欢愉技在实际施放时才确定替换。
-pub(crate) struct ActionRules {
-    pub allows: fn(&str, &BTreeMap<String, f64>) -> bool,
-    pub moment: Option<&'static MomentReplacement>,
-}
-
-pub(crate) struct MomentReplacement {
-    pub base: &'static str,
-    pub enhanced: &'static str,
-    pub when: fn(&BTreeMap<String, f64>) -> bool,
-    pub missing: &'static str,
+    pub damage_bonus: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -703,27 +695,36 @@ impl Mechanics {
 
     pub(crate) fn performer_listeners(
         &self,
-    ) -> impl Iterator<Item = (&str, &dyn Performer, Support)> {
+    ) -> impl Iterator<Item = (PerformerOwner<'_>, &dyn Performer, Support)> {
         use crate::currency_wars::characters::elation::yao_guang::AFTER_MOMENT_ENERGY;
 
         self.aventurine_sp
             .iter()
-            .map(|(owner, kit)| (owner.as_str(), kit as &dyn Performer, kit.support()))
+            .map(|(owner, kit)| {
+                (
+                    PerformerOwner::Id(owner),
+                    kit as &dyn Performer,
+                    kit.support(),
+                )
+            })
             .chain(self.yao_guang.iter().map(|kit| {
                 let mut support = kit.support();
                 if kit.war {
                     support.after_moment_energy = Some(AFTER_MOMENT_ENERGY);
                 }
-                (kit.owner.as_str(), kit as &dyn Performer, support)
+                (
+                    PerformerOwner::Id(&kit.owner),
+                    kit as &dyn Performer,
+                    support,
+                )
             }))
-    }
-
-    pub(crate) fn unit_rules(&self) -> impl Iterator<Item = UnitRules> + '_ {
-        self.silver_wolf_999.iter().map(|(owner, kit)| UnitRules {
-            owner: *owner,
-            values: kit.value_rules(),
-            actions: Some(&SilverWolf999::ACTION_RULES),
-        })
+            .chain(self.silver_wolf_999.iter().map(|(owner, kit)| {
+                (
+                    PerformerOwner::Index(*owner),
+                    kit as &dyn Performer,
+                    kit.support(),
+                )
+            }))
     }
 }
 

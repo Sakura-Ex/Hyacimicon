@@ -12,11 +12,11 @@ pub(super) struct Binding<'a> {
     pub(super) attack_bonus: Option<&'a dyn AttackBonus>,
     pub(super) field: Option<&'static str>,
     pub(super) support: Support,
-    keys: &'static [&'static str],
+    pub(super) keys: &'static [&'static str],
     team_modifier: Option<&'static Effect>,
 }
 
-pub(super) fn validate_owner(s: &Scenario, owner: usize, base: &str) -> Result<(), String> {
+fn validate_owner(s: &Scenario, owner: usize, base: &str) -> Result<(), String> {
     let unit = &s.allies[owner];
     let has_skill = unit
         .actions
@@ -39,14 +39,29 @@ pub(super) fn validate_owner(s: &Scenario, owner: usize, base: &str) -> Result<(
 
 pub(super) fn bind<'a>(
     s: &'a Scenario,
-    units: &[state::CombatUnit<'_>],
+    units: &mut [state::CombatUnit<'a>],
 ) -> Result<Vec<Binding<'a>>, String> {
     let mut bindings = Vec::new();
-    for (id, rules, support) in s.mechanics.performer_listeners() {
-        let (owner, _) = s
-            .participants()
-            .find(|(_, u)| u.id == id)
-            .ok_or_else(|| format!("invalid performer owner {id:?}"))?;
+    for (source, rules, support) in s.mechanics.performer_listeners() {
+        let owner = match source {
+            PerformerOwner::Id(id) => s
+                .participants()
+                .find_map(|(i, u)| (u.id == id).then_some(i))
+                .ok_or_else(|| format!("invalid performer owner {id:?}"))?,
+            PerformerOwner::Index(i) => i,
+        };
+        let unit = units.get_mut(owner).ok_or_else(|| {
+            format!(
+                "invalid dynamic value rule owner {owner}: out of bounds for {} allies",
+                s.allies.len()
+            )
+        })?;
+        let id = unit.spec.id;
+        if unit.absent {
+            return Err(format!(
+                "invalid dynamic value rule owner {owner}: {id:?} is not a participant"
+            ));
+        }
         validate_owner(s, owner, rules.base())?;
         let field = rules.field();
         if let Some(key) = field {
@@ -67,9 +82,16 @@ pub(super) fn bind<'a>(
         }
         let keys = rules.counters();
         for &key in keys {
-            if !units[owner].dynamic_values.contains_key(key) {
+            if !unit.dynamic_values.contains_key(key) {
                 return Err(format!("missing performer counter {id:?}/{key}"));
             }
+        }
+        if let Some(config) = rules.unit_rules() {
+            // 开战面板尚未计入变量，初值已封顶时首击也要重算。
+            if config.values.iter().any(|rule| rule.damage_bonus) {
+                unit.modifiers.currency_wars_revision += 1;
+            }
+            unit.unit_rules = Some(config);
         }
         bindings.push(Binding {
             owner,
@@ -84,13 +106,13 @@ pub(super) fn bind<'a>(
     Ok(bindings)
 }
 
-struct Slots<'a> {
-    binding: Binding<'a>,
-    unit: &'a state::CombatUnit<'a>,
+pub(super) struct Slots<'a> {
+    pub(super) keys: &'static [&'static str],
+    pub(super) unit: &'a state::CombatUnit<'a>,
 }
 impl Values for Slots<'_> {
     fn value(&self, slot: usize) -> f64 {
-        self.unit.dynamic_values[self.binding.keys[slot]]
+        self.unit.dynamic_values[self.keys[slot]]
     }
 }
 
@@ -167,6 +189,7 @@ impl<F: DamageFormula> State<'_, F> {
         let u = &self.units[actor];
         Panel {
             own: actor == owner,
+            enemy: !u.ally,
             field_active,
             grants_team_speed: binding.support.grants_team_speed,
             front: u.on_row(BattleRow::Front),
@@ -188,20 +211,29 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(super) fn performer_attribute(&self, actor: usize, stat: Attribute) -> f64 {
-        if !self.units[actor].ally {
-            return 0.;
+    pub(super) fn performer_values(&self, binding: &Binding<'_>) -> Slots<'_> {
+        Slots {
+            keys: binding.keys,
+            unit: &self.units[binding.owner],
         }
-        let mut bonus = 0.;
+    }
+
+    pub(super) fn performer_attribute(&self, actor: usize, stat: Attribute, mut bonus: f64) -> f64 {
         for binding in &self.performers {
-            // 结界在护盾属性之后单独读取，分享来源只计入分享前的加成。
+            let owner = binding.owner;
             if binding.field.is_none()
                 && binding.rules.affects(stat)
-                && self.units[binding.owner].alive()
+                && binding.rules.applies(
+                    actor == owner,
+                    !self.units[actor].ally,
+                    self.units[owner].alive(),
+                )
             {
-                bonus += binding
-                    .rules
-                    .bonus(stat, self.performer_panel(actor, binding, false));
+                bonus += binding.rules.bonus(
+                    stat,
+                    self.performer_panel(actor, binding, false),
+                    &self.performer_values(binding),
+                );
             }
         }
         bonus
@@ -243,13 +275,13 @@ impl<F: DamageFormula> State<'_, F> {
         if actions[index].kind != ActionKind::Elation {
             return Ok(index);
         }
-        for &binding in &self.performers {
+        for binding in &self.performers {
             if binding.owner != actor || !unit.alive() {
                 continue;
             }
             if let Some(id) = binding.rules.replacement(
                 &actions[index].id,
-                &Slots { binding, unit },
+                &self.performer_values(binding),
                 self.independents.moment_damage.is_some(),
             ) {
                 return actions
@@ -262,10 +294,12 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(super) fn pending_performance(&self) -> Result<Option<(usize, usize)>, String> {
-        for &binding in &self.performers {
+        for binding in &self.performers {
             let i = binding.owner;
             let unit = &self.units[i];
-            if !unit.alive() || !binding.rules.pending(&Slots { binding, unit }) || !self.can_act(i)
+            if !unit.alive()
+                || !binding.rules.pending(&self.performer_values(binding))
+                || !self.can_act(i)
             {
                 continue;
             }

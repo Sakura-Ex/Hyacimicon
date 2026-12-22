@@ -9,7 +9,7 @@ use crate::{
 pub(crate) struct BarrageHit {
     pub(crate) target: Target,
     pub(crate) ratio: f64,
-    stance: f64,
+    pub(super) stance: f64,
 }
 
 /// 续打沿用最初的回合类型。弹数为零时仍有尾击，盲盒在对应弹数之后开启。
@@ -105,18 +105,6 @@ impl BarrageHit {
         }
         Ok(Some(attack()? * self.ratio))
     }
-
-    pub(crate) fn toughness(&self, kit: SilverWolf999) -> Option<Effect> {
-        Some(Effect::ElementalToughness {
-            amount: self.stance,
-            element: SilverWolf999::BARRAGE_ELEMENT,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage: kit.break_damage?,
-            target: self.target,
-        })
-    }
 }
 
 impl SilverWolf999 {
@@ -172,17 +160,6 @@ impl SilverWolf999 {
 
     pub(crate) fn box_true_damage(kind: u8, total: f64) -> Option<f64> {
         (kind == 1 && total > 0.).then_some(total * 0.2)
-    }
-
-    pub(crate) fn box_target(
-        targets: impl Iterator<Item = usize>,
-        hp: impl Fn(usize) -> f64,
-    ) -> Option<usize> {
-        targets.max_by(|&a, &b| hp(a).total_cmp(&hp(b)).then(b.cmp(&a)))
-    }
-
-    pub(crate) fn adds_all_weaknesses(self, ally: bool) -> bool {
-        self.rank >= 6 && !ally
     }
 
     pub(crate) fn attribute(

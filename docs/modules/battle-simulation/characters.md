@@ -97,6 +97,8 @@ scene.install_lineup(&builds, team)?;
 
 ### 028 银狼 LV.999
 
+[运行时迁移与对照](architecture-review-030.md#银狼的运行时迁移)覆盖三人混编、隐藏分跨档、防火墙、二魂连续跨波和最后一弹清场后补尾击。
+
 - [本体](../../../core/battle/src/characters/elation/silver_wolf_999.rs)按 4.7 `TurnBasedGameData@dfdfe3337` 的 1506 技能、行迹、星魂和角色能力配置实现，参考 [Prydwen](https://www.prydwen.gg/star-rail/characters/silver-wolf-lv-999)。隐藏分独立存储，60 分开放终结技。进入无敌玩家后立即行动，普通欢愉技改为六次弹射。强化普攻按百弹、三次盲盒及尾击结算。清场时保存剩余弹数、盲盒和原回合类型，下一批敌人到场后续打，完成时统一扣次。
 - [S2 前台](../../../core/battle/src/currency_wars/characters/elation/silver_wolf_999.rs)按 GridFightFrontSkill 15060297 至 99 和 GridFightRoleStar 150602 开场加 60 分，额外回合强化普攻免扣次。普攻按星级借用 60%、70%、80%，欢愉技借用 100%。[公开页面](https://wiki.biligame.com/sr/货币战争/银狼LV.999)混有旧赛季升费和不同三星数值，当前采用 4.7 的 1506029703 和 GridFightSPSilverWolfChoose。上阵和升星由[运营选择改件](../run/README.md#银狼-lv999-控制台)。后台只计入阵容。
 - [专项测试](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)覆盖 21 个改件逐项安装及速度、非法组合回滚、变身退出、二魂额外回合和阿哈属性借用。第 25 弹清场时保留 75 弹和 3 个盲盒，续打先开盒。触发位置仍需对照游戏。

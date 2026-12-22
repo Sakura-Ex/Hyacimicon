@@ -1,6 +1,6 @@
 //! 4.7 AvatarSkillConfig 150201–04、150207、150220、150229 与 Avatar_YaoGuang_00_Ability。
 pub(crate) mod assembly;
-use super::runtime::{Additional, AttackBonus, Panel, Performer, Support};
+use super::runtime::{Additional, AttackBonus, Panel, Performer, Support, Values};
 use crate::{
     characters::{attack_damage, attack_toughness, n, skill_growth_steps as growth},
     elements::Element,
@@ -161,7 +161,7 @@ impl Performer for YaoGuang {
         )
     }
 
-    fn bonus(&self, stat: Attribute, panel: Panel) -> f64 {
+    fn bonus(&self, stat: Attribute, panel: Panel, _values: &dyn Values) -> f64 {
         let Panel {
             own,
             speed,

@@ -1289,7 +1289,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             f64::from(spent),
         )?;
         if spent > 0 && acting_unit.is_some() && self.units[actor].ally {
-            self.wolf_sp(actor, &action.id, spent)?;
+            self.unit_event(
+                Some(&action.id),
+                effects::UnitEvent::Spent(spent),
+                Some(actor),
+            )?;
         }
         if mode != CastMode::FreeUltimate {
             self.resource_event(

@@ -936,7 +936,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Boundary;
             return self.state.act(actor, index, CastMode::Moment, None);
         }
-        self.state.resume_wolf_barrage()?;
+        self.state.resume_unit_actions()?;
         if self.state.uninterrupted_turn().is_some() {
             if self.stop_before_action(cancel) {
                 return Ok(());

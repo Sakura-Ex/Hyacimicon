@@ -248,7 +248,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 self.dispatch_debuff(actor, action, recipient)?;
                 if rule.is_some_and(|r| r.kind == StatusKind::Control) {
-                    self.wolf_firewall(actor, recipient, action)?;
+                    self.control_applied(actor, recipient, action)?;
                 }
             }
         }
@@ -330,7 +330,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .get(id)
             .is_some_and(|r| r.kind == StatusKind::Control)
         {
-            self.wolf_firewall(actor, to, action)?;
+            self.control_applied(actor, to, action)?;
         }
         Ok(())
     }

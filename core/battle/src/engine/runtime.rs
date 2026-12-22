@@ -21,13 +21,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if matches!(stat, Attribute::CritDamage | Attribute::Elation) {
             bonus += self.emanator_bonus(actor, stat);
         }
-        bonus + self.performer_attribute(actor, stat) + self.wolf_attribute(actor, stat)
+        self.performer_attribute(actor, stat, bonus)
     }
 
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
         self.units[actor].modifiers.immune(kind)
             || self.weaving_immune(actor, kind)
-            || SilverWolf999::immune(kind, || self.wolf_transformed(actor))
+            || self
+                .action_runtime(actor)
+                .is_some_and(|(skills, values)| skills.immune(kind, &values))
             || (kind == StatusKind::Control && self.transformed(actor))
     }
 
@@ -81,12 +83,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
-        let unit = &self.units[actor];
         self.action_modifier_allows(actor, action)
             && self.form_allows(actor, action)
-            && unit
-                .action_rules
-                .is_none_or(|rules| (rules.allows)(&action.id, &unit.dynamic_values))
+            && self
+                .action_runtime(actor)
+                .is_none_or(|(skills, values)| skills.allows_action(&action.id, &values))
             && self
                 .weaving
                 .iter()
@@ -105,20 +106,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         index: usize,
     ) -> Result<Option<usize>, String> {
         let index = self.performance_index(actor, index)?;
-        let unit = &self.units[actor];
-        let actions = &unit.spec.actions;
-        let replacement = unit.action_rules.and_then(|r| r.moment).filter(|rule| {
-            actions[index].kind == ActionKind::Elation
-                && actions[index].id == rule.base
-                && (rule.when)(&unit.dynamic_values)
-        });
-        let index = match replacement {
-            Some(rule) => actions
-                .iter()
-                .position(|a| a.kind == ActionKind::Elation && a.id == rule.enhanced)
-                .ok_or(rule.missing)?,
-            None => index,
-        };
+        let actions = &self.units[actor].spec.actions;
         Ok(self
             .action_modifier_allows(actor, &actions[index])
             .then_some(index))
@@ -198,7 +186,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 &action.id,
                 super::performers::Event::Cast(action.kind),
             )?;
-            self.wolf_cast(actor, action)?;
+            self.unit_event(
+                Some(&action.id),
+                effects::UnitEvent::Cast(action.kind),
+                Some(actor),
+            )?;
         }
         if !self.weaving.is_empty() && self.current_summon.is_none() {
             self.weaving_cast(actor, action)?;

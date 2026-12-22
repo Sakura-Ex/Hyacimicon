@@ -11,8 +11,8 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::FixedDamage { .. }
             | Effect::MaxHpTrueDamage { .. }
             | Effect::ElationDamage { .. }
-            | Effect::WolfBarrage
-            | Effect::WolfBox { .. }
+            | Effect::PerformerSequence
+            | Effect::PerformerArea { .. }
             | Effect::DynamicDamage { .. }
             | Effect::ElementalDamage { .. }
             | Effect::TraitDamage { .. }

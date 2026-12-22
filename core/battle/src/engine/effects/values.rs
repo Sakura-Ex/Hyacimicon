@@ -49,9 +49,8 @@ impl<F: DamageFormula> State<'_, F> {
         amount: f64,
     ) -> Result<(), String> {
         let rule = self.units[recipient]
-            .value_rules
-            .iter()
-            .find(|rule| rule.key == key)
+            .unit_rules
+            .and_then(|rules| rules.values.iter().find(|rule| rule.key == key))
             .copied();
         let amount = match rule.and_then(|rule| rule.limit) {
             Some(limit) => limit(amount, self.elation_promoted(recipient)),
@@ -77,7 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         };
         // 奖励可再次写入变量或造成伤害，先让嵌套效果看到本次写入和新面板。
-        if rule.damage_bonus.is_some() {
+        if rule.damage_bonus {
             self.units[recipient].modifiers.currency_wars_revision += 1;
         }
         if rule.extend_buffs_on_activation && old == 0. && amount > 0. {
@@ -86,7 +85,10 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(on_gain) = rule.on_gain {
             let unit = &self.units[recipient];
             if amount > old && unit.alive() {
-                let effects = on_gain(&unit.dynamic_values, old, amount);
+                let (_, values) = self
+                    .action_runtime(recipient)
+                    .ok_or("missing variable owner")?;
+                let effects = on_gain(&values, old, amount);
                 self.apply_effects(recipient, key, &effects)?;
             }
         }
@@ -415,7 +417,7 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(target) = target.filter(|&index| self.units[index].alive()) else {
             return Ok(false);
         };
-        if self.wolf_weakness(target) {
+        if self.weakness_override(target).is_some() {
             return Ok(true);
         }
         let natural = self

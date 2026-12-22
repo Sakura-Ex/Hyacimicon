@@ -9,7 +9,7 @@ use crate::{
 };
 mod damage;
 mod rules;
-pub(crate) use damage::Barrage;
+mod runtime;
 pub(crate) const BASIC: &str = "silver_wolf_999/basic";
 pub(crate) const SKILL: &str = "silver_wolf_999/skill";
 pub(crate) const ULT: &str = "silver_wolf_999/ultimate";
@@ -194,7 +194,11 @@ pub(crate) fn install(
             normal(Target::AbilityTarget, kit.basic),
         ),
         action(ULT, ActionKind::Ultimate, kit.enter()),
-        action(ENHANCED_BASIC, ActionKind::Basic, vec![Effect::WolfBarrage]),
+        action(
+            ENHANCED_BASIC,
+            ActionKind::Basic,
+            vec![Effect::PerformerSequence],
+        ),
         action(ELATION, ActionKind::Elation, vec![rules::gain(15.)]),
         action(
             ENHANCED_ELATION,
@@ -213,14 +217,14 @@ pub(crate) fn install(
         action(
             BOX,
             ActionKind::FollowUp,
-            vec![Effect::WolfBox { technique: false }],
+            vec![Effect::PerformerArea { technique: false }],
         ),
     ];
     if b.technique {
         actions.push(action(
             TECH,
             ActionKind::FollowUp,
-            vec![Effect::WolfBox { technique: true }],
+            vec![Effect::PerformerArea { technique: true }],
         ));
         scene.add_trigger(trigger(
             BattleEvent::WaveStart,

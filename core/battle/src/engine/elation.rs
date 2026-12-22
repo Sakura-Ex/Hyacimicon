@@ -167,7 +167,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let config = self.input.mechanics.aha.as_ref();
         let total = finite(self.independents.punchlines + amount, "punchlines")?;
         self.independents.punchlines = total;
-        self.wolf_punchlines(amount)?;
+        self.unit_event(Some(action), effects::UnitEvent::Punchlines(amount), None)?;
         let Some(config) = config else {
             #[cfg(feature = "diagnostics")]
             if let Some(axis) = self.axes.iter().position(|a| a.id == MOMENT_AXIS) {
@@ -355,7 +355,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.independents.bangers.push((actor, amount, turns));
         }
         trace!(self, "banger", actor, None, None, Some(_total), None);
-        self.wolf_banger(actor, amount)?;
+        self.unit_event(None, effects::UnitEvent::Banger(amount), Some(actor))?;
         Ok(())
     }
 
@@ -384,24 +384,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.banger(actor)
         };
-        self.wolf_kit(actor).map_or(points, |kit| {
-            kit.moment_points(points, || own_moment() && self.wolf_transformed(actor))
-        })
+        self.action_runtime(actor)
+            .map_or(points, |(skills, values)| {
+                skills.moment_points(points, own_moment(), &values)
+            })
     }
 
     pub(super) fn elation_multiplier(&self, actor: usize, points: f64) -> f64 {
         let extra = self
             .living_support()
             .fold(0., |sum, support| sum + support.team_merrymaking);
-        let wolf = self.wolf_kit(actor).map_or(0., |kit| {
+        let personal = self.action_runtime(actor).map_or(0., |(skills, values)| {
             let kind = self
                 .current_action
                 .filter(|_| self.action_caster() == Some(actor))
                 .map(|a| a.kind);
-            kit.basic_merrymaking(kind, || self.wolf_transformed(actor))
+            skills.merrymaking(kind, &values)
         });
         self.elation_rules(actor)
-            .damage_multiplier(points, extra, wolf)
+            .damage_multiplier(points, extra, personal)
     }
 
     /// 以欢愉技为采样边界。同一技能的各段共用快照，下一位重新读取。
@@ -413,7 +414,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let m = &self.input.mechanics;
         let ratio = if kind == ActionKind::Basic {
-            self.wolf_kit(actor).map_or(0., |kit| kit.basic_borrow())
+            self.performers
+                .iter()
+                .find(|b| b.owner == actor)
+                .map_or(0., |b| b.support.basic_borrow)
         } else if mode != CastMode::Moment {
             return Ok(());
         } else {

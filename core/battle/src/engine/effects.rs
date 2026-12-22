@@ -11,7 +11,8 @@ mod hits;
 mod status;
 pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
-mod silver_wolf_999;
+mod unit_actions;
+pub(super) use unit_actions::{SkillAttack, UnitEvent};
 mod values;
 mod weakness;
 pub(super) use events::Source;
@@ -497,8 +498,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     );
                 }
             }
-            Effect::WolfBox { technique } => self.wolf_box(actor, action, technique)?,
-            Effect::WolfBarrage => self.wolf_hits(actor, action)?,
+            Effect::PerformerArea { technique } => {
+                self.unit_attack(actor, action, SkillAttack::Area { technique })?
+            }
+            Effect::PerformerSequence => self.unit_attack(actor, action, SkillAttack::Sequence)?,
             Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
             Effect::ExtraMoment { punchlines } => {
                 if !punchlines.is_finite()

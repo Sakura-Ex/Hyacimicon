@@ -105,7 +105,13 @@ impl<F: DamageFormula> State<'_, F> {
                 .instances
                 .iter()
                 .any(|m| m.state.id == field);
-            let bonus = |i| rules.bonus(stat, self.performer_panel(i, binding, active));
+            let bonus = |i| {
+                rules.bonus(
+                    stat,
+                    self.performer_panel(i, binding, active),
+                    &self.performer_values(binding),
+                )
+            };
             let mut value = bonus(actor);
             let share = rules.field_share(stat, active);
             if share != 0. {
@@ -387,8 +393,8 @@ impl<F: DamageFormula> State<'_, F> {
         let base = base + self.field_attribute(actor, stat, parent)?;
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
         if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
-            if let Some(kit) = self.wolf_kit(actor) {
-                return kit.crit_attribute(stat, value, self.wolf_score(actor), || {
+            if let Some((skills, values)) = self.action_runtime(actor) {
+                return skills.crit(stat, value, &values, &|| {
                     let crit = Attribute::CritRate;
                     let raw = stats.crit_rate
                         + self.character_attribute(actor, crit)
@@ -428,11 +434,9 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 元素面板替换基础抗性，通用抗性增减和继承仍然生效。
     pub(super) fn resistance(&self, actor: usize, base: f64) -> Result<f64, String> {
-        let base = if self.wolf_weakness(actor) {
-            SilverWolf999::weakness_resistance(base)
-        } else {
-            base
-        };
+        let base = self
+            .weakness_override(actor)
+            .map_or(base, |adjust| adjust(base));
         self.modified_attribute(actor, Attribute::Resistance, Read::Total, None, base)
     }
 

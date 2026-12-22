@@ -46,7 +46,7 @@ fn at_least(key: &str, value: f64, effects: Vec<Effect>) -> Effect {
         else_effects: vec![],
     }
 }
-const ARMED: &str = "silver_wolf_999/firewall_ready";
+pub(super) const ARMED: &str = "silver_wolf_999/firewall_ready";
 pub(super) fn arm_firewall() -> Effect {
     set(ARMED, n(1.))
 }
@@ -89,17 +89,6 @@ impl SilverWolf999 {
             ],
         ))
     }
-    pub(crate) fn variables(self) -> Vec<(&'static str, f64)> {
-        vec![
-            (SCORE, 0.),
-            (ARMED, 1.),
-            (REMAIN, 0.),
-            (CHANCE, 1.),
-            (HITS, 0.),
-            (BOXES, 0.),
-            (RESUME, 0.),
-        ]
-    }
     pub(crate) fn elation_rules(self) -> ElationSkillRules {
         ElationSkillRules {
             extra_banger_turns: 0,
@@ -113,9 +102,6 @@ impl SilverWolf999 {
         let per = self.talent * 0.01;
         let bonus = (score * per).min((1. - rate).max(0.));
         (bonus, 2. * (score * per - bonus))
-    }
-    pub(crate) fn basic_borrow(self) -> f64 {
-        self.borrow
     }
     pub(crate) fn speed_elation(self, speed: f64) -> f64 {
         self.elation
@@ -144,12 +130,8 @@ impl SilverWolf999 {
     }
 
     /// 即使施放强化欢愉技，获得「好活当赏」的奖励仍归于原欢愉技。
-    pub(crate) fn banger_action(
-        self,
-        amount: f64,
-        promoted: bool,
-    ) -> Option<(&'static str, Effect)> {
-        promoted.then(|| (ELATION, gain(amount * 0.2)))
+    pub(crate) fn banger_reward(self, amount: f64, promoted: bool) -> Option<Effect> {
+        promoted.then(|| gain(amount * 0.2))
     }
 
     pub(crate) fn on_cast(self, kind: ActionKind, points: impl FnOnce() -> f64) -> Option<Effect> {

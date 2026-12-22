@@ -29,7 +29,7 @@ impl<F: DamageFormula> State<'_, F> {
             .natural_weaknesses
             .get(self.units[owner].spec.id)
             .map(|elements| elements.as_slice())
-            .or_else(|| self.wolf_weakness(owner).then_some(&[][..]))?;
+            .or_else(|| self.weakness_override(owner).is_some().then_some(&[][..]))?;
         Some(WeaknessState::compose(
             natural,
             self.attached_weaknesses(owner),
@@ -64,7 +64,7 @@ impl<F: DamageFormula> State<'_, F> {
                 Element::ALL
                     .iter()
                     .copied()
-                    .filter(move |_| self.wolf_weakness(owner)),
+                    .filter(move |_| self.weakness_override(owner).is_some()),
             )
     }
 }
