@@ -817,7 +817,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.assist_operations(actor, tier).chain(own)
     }
 
-    /// 自动选择和倒计时检查只取首项，外部决策收集同一顺序的完整列表。
+    /// 回合操作在前，就绪终结技在后。自动和手动从同一顺序选招。
     pub(super) fn legal_operations(
         &self,
         point: DecisionPoint,
@@ -846,11 +846,79 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }))
     }
 
-    /// 生成决策数据；该步骤只读当前状态，选招由调用方单独完成。
-    pub(super) fn decision(
+    pub(super) fn is_automatic_actor(&self, actor: usize) -> bool {
+        self.input
+            .mechanics
+            .automatic_allies
+            .contains(self.units[self.roster_index(actor)].spec.id)
+    }
+
+    /// 助战的操作权归当前回合的队员，即使登记者由系统控制也能手选。
+    pub(super) fn is_forced_operation(&self, op: &Operation) -> bool {
+        let actor = self.runtime_actor_index(op.actor);
+        self.assist_rule(actor, &self.units[actor].spec.actions[op.action].id)
+            .is_none()
+            && self.is_automatic_actor(actor)
+    }
+
+    pub(super) fn automatic_operation(
         &self,
         point: DecisionPoint,
         actor: Option<usize>,
+    ) -> Result<Option<Operation>, String> {
+        if let Some(i) = actor.filter(|&i| self.transformed(i)) {
+            return self.automatic_form_action(i, point).map(Some);
+        }
+        let choice = self.legal_operations(point, actor).find(|op| {
+            let i = self.runtime_actor_index(op.actor);
+            let action = &self.units[i].spec.actions[op.action];
+            self.basic_enhancement(i)
+                .is_none_or(|rule| action.id != rule.cancel)
+                && self.auto_assist(actor, i, action)
+                && self.automatic_choice(op)
+        });
+        if choice.is_none() && point != DecisionPoint::Insert {
+            return Err("turn policy declined all legal actions".into());
+        }
+        Ok(choice)
+    }
+
+    /// 插入窗口仅队首的自动终结技可抢先执行。其余自动项留到手动放弃后重查。
+    pub(super) fn prepare_manual_operations(
+        &self,
+        point: DecisionPoint,
+        actor: Option<usize>,
+        buffers: &mut DecisionBuffers,
+    ) -> Option<Operation> {
+        let legal = &mut buffers.legal;
+        legal.clear();
+        let operations = self.legal_operations(point, actor);
+        if self.input.mechanics.automatic_allies.is_empty() {
+            legal.extend(operations);
+            return None;
+        }
+        for op in operations {
+            if !self.is_forced_operation(&op) {
+                legal.push(op);
+            } else if point != DecisionPoint::Insert || legal.is_empty() {
+                return Some(op);
+            }
+        }
+        None
+    }
+
+    pub(super) fn forced_insert(&self) -> Option<Operation> {
+        if self.input.mechanics.automatic_allies.is_empty() {
+            return None;
+        }
+        self.legal_operations(DecisionPoint::Insert, None)
+            .find(|op| self.is_forced_operation(op))
+    }
+
+    /// 普通窗口沿用刚筛出的手动列表。分段操作独占窗口，按当前段生成选项。
+    pub(super) fn decision(
+        &self,
+        point: DecisionPoint,
         id: u64,
         buffers: DecisionBuffers,
     ) -> Result<Decision, String> {
@@ -859,16 +927,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             mut axis,
             units,
         } = buffers;
-        legal.clear();
         if let Some(segment) = self.segment {
             debug_assert_eq!(point, DecisionPoint::SegmentTarget);
+            legal.clear();
             if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
                 self.sequence_choices(segment, rule, &mut legal)?;
             } else {
                 legal.push(segment.operation(self.observed_actor_index(segment.actor)));
             }
-        } else {
-            legal.extend(self.legal_operations(point, actor));
         }
         // 上次的排列仅用于复用字符串容量，先按本次入场顺序写入，再稳定排序。
         let mut count = 0;

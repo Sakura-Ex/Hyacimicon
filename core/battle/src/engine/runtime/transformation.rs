@@ -14,6 +14,13 @@ pub(in crate::engine) struct Form<'a> {
     started_at: f64,
 }
 
+impl state::CombatUnit<'_> {
+    fn set_form_remaining(&mut self, rule: &Transformation, remaining: u8) {
+        self.dynamic_values
+            .insert(rule.remaining_resource.clone(), f64::from(remaining));
+    }
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn validate_transformations(s: &Scenario) -> Result<(), String> {
         let mut entity_ids = std::collections::BTreeSet::new();
@@ -72,12 +79,43 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    fn active_form(&self, actor: usize) -> Option<&Form<'a>> {
+        self.form.as_ref().filter(|form| form.entity == actor)
+    }
+
     pub(in crate::engine) fn transformed(&self, actor: usize) -> bool {
-        self.form.as_ref().is_some_and(|f| f.entity == actor)
+        self.active_form(actor).is_some()
+    }
+
+    /// 只有约定归队时交还的变量在变身期间改由临时实体持有。
+    pub(in crate::engine) fn ally_value(&self, owner: &str, key: &str) -> Option<f64> {
+        let holder = if let Some(form) = self.form.as_ref().filter(|form| {
+            self.units[form.owner].spec.id == owner
+                && form.rule.returned_values.iter().any(|k| k == key)
+        }) {
+            &self.units[form.entity]
+        } else {
+            self.units.iter().find(|u| u.ally && u.spec.id == owner)?
+        };
+        holder.dynamic_values.get(key).copied()
+    }
+
+    /// 归队交还最终值，保留退场实例的快照，避免重复触发资源变化事件。
+    fn return_form_values(&mut self, form: &Form<'_>) -> Result<(), String> {
+        for key in &form.rule.returned_values {
+            let value = *self.units[form.entity]
+                .dynamic_values
+                .get(key)
+                .ok_or_else(|| format!("missing returned variable {key:?}"))?;
+            self.units[form.owner]
+                .dynamic_values
+                .insert(key.clone(), value);
+        }
+        Ok(())
     }
 
     pub(super) fn form_allows(&self, actor: usize, action: &Action) -> bool {
-        let Some(form) = self.form.as_ref().filter(|f| f.entity == actor) else {
+        let Some(form) = self.active_form(actor) else {
             return true;
         };
         form.rule.required.get(&action.id).is_none_or(|checks| {
@@ -176,8 +214,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         );
         unit.form_owner = Some(actor);
         unit.dynamic_values.extend(owner.dynamic_values.clone());
-        unit.dynamic_values
-            .insert(rule.remaining_resource.clone(), f64::from(rule.turns));
+        unit.set_form_remaining(rule, rule.turns);
         unit.modifiers = owner.modifiers.clone();
         unit.modifiers.instances.retain(|m| {
             m.dot.is_none()
@@ -283,6 +320,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
+    pub(in crate::engine) fn begin_form_turn(&mut self) -> Result<usize, String> {
+        let form = self.form.as_mut().ok_or("missing form countdown")?;
+        form.remaining = form
+            .remaining
+            .checked_sub(1)
+            .ok_or("exhausted form countdown")?;
+        form.distance = DISTANCE;
+        self.units[form.entity].set_form_remaining(form.rule, form.remaining);
+        form.selecting = true;
+        Ok(form.entity)
+    }
+
     pub(in crate::engine) fn finish_form(&mut self) -> Result<(), String> {
         let form = self.form.as_ref().ok_or("missing transformation")?;
         let entity = form.entity;
@@ -300,9 +349,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut form = self.form.take().ok_or("missing transformation")?;
         if renew {
             form.remaining = rule.turns;
-            self.units[entity]
-                .dynamic_values
-                .insert(rule.remaining_resource.clone(), f64::from(rule.turns));
+            self.units[entity].set_form_remaining(rule, form.remaining);
             self.form = Some(form);
             trace!(
                 self,
@@ -319,16 +366,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.transfer_controlled_summons(entity, owner);
         self.remove_ally(entity);
         self.units[entity].absent = true;
-        for i in form.away {
+        for &i in &form.away {
             self.units[i].absent = false;
         }
-        for key in &rule.returned_values {
-            let value = *self.units[entity]
-                .dynamic_values
-                .get(key)
-                .ok_or_else(|| format!("missing returned variable {key:?}"))?;
-            self.units[owner].dynamic_values.insert(key.clone(), value);
-        }
+        self.return_form_values(&form)?;
         trace!(
             self,
             "form_exit",

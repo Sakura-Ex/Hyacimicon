@@ -1109,3 +1109,43 @@ fn declining_the_last_insert_finishes_the_expired_turn_before_new_cancellation()
     }
     assert_eq!(polls, 0);
 }
+
+#[test]
+fn automatic_ultimate_respects_insert_order_and_rechecks_after_a_pass() {
+    for forced_first in [true, false] {
+        let ready = |id: &str| {
+            let mut u = unit(id, 100.);
+            u.initial_energy = 100.;
+            u.actions.push(Action {
+                kind: ActionKind::Ultimate,
+                energy_cost: 100.,
+                ..action("ult", vec![damage(15., Target::AllEnemies)])
+            });
+            u
+        };
+        let mut s = scenario(
+            vec![ready("manual"), ready("forced")],
+            vec![vec![unit("enemy", 1.)]],
+        );
+        s.mechanics.automatic_allies.insert("forced".into());
+        s.mechanics.larger_priority_first = forced_first;
+        s.mechanics.ultimate_priority = [("manual".into(), 1), ("forced".into(), 2)].into();
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let first = decision(&mut session);
+        assert_eq!(first.point, DecisionPoint::Insert);
+        assert_eq!(first.legal.len(), 1);
+        assert_eq!(first.legal[0].actor, 0);
+        if !forced_first {
+            close(first.observation.units[1].energy, 100.);
+            close(first.observation.units[2].hp, 1000.);
+            session.submit(first.id, None).unwrap();
+        }
+        let after = decision(&mut session);
+        assert_eq!(after.id, first.id + u64::from(!forced_first));
+        assert_eq!(after.point, DecisionPoint::Insert);
+        assert_eq!(after.legal, first.legal);
+        close(after.observation.units[0].energy, 100.);
+        close(after.observation.units[1].energy, 0.);
+        close(after.observation.units[2].hp, 985.);
+    }
+}

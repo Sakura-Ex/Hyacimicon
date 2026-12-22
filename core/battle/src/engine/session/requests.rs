@@ -3,18 +3,7 @@ use super::*;
 
 impl<F: DamageFormula> SessionCore<'_, F> {
     pub(super) fn start_form_turn(&mut self, automatic: bool) -> Result<(), String> {
-        let form = self.state.form.as_mut().ok_or("missing form countdown")?;
-        let actor = form.entity;
-        form.remaining = form
-            .remaining
-            .checked_sub(1)
-            .ok_or("exhausted form countdown")?;
-        form.distance = DISTANCE;
-        self.state.units[actor].dynamic_values.insert(
-            form.rule.remaining_resource.clone(),
-            f64::from(form.remaining),
-        );
-        form.selecting = true;
+        let actor = self.state.begin_form_turn()?;
         trace!(
             self.state,
             "extra_turn_start",

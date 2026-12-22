@@ -531,14 +531,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.buffers = DecisionBuffers::take(decision);
         }
         // 手动放弃插入时，仍执行同一窗口中已就绪的自动终结技。
-        let choice = choice.or_else(|| {
-            if self.state.input.mechanics.automatic_allies.is_empty() {
-                return None;
-            }
-            self.state
-                .legal_operations(point, None)
-                .find(|op| self.is_automatic(op))
-        });
+        let choice = choice.or_else(|| self.state.forced_insert());
         let result = self.execute_choice(point, choice, primary_target);
         if let Err(error) = result {
             self.phase = Phase::Failed(error.clone());
@@ -641,15 +634,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(())
     }
 
-    fn new_decision(
-        &mut self,
-        point: DecisionPoint,
-        actor: Option<usize>,
-    ) -> Result<Decision, String> {
+    fn new_decision(&mut self, point: DecisionPoint) -> Result<Decision, String> {
         let id = self.next_decision_id;
         self.next_decision_id = id.checked_add(1).ok_or("decision sequence exhausted")?;
         self.state
-            .decision(point, actor, id, std::mem::take(&mut self.buffers))
+            .decision(point, id, std::mem::take(&mut self.buffers))
     }
 
     fn continue_segment(
@@ -697,23 +686,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
     }
 
-    fn is_automatic(&self, op: &Operation) -> bool {
-        let i = self.state.runtime_actor_index(op.actor);
-        if self
-            .state
-            .assist_rule(i, &self.state.units[i].spec.actions[op.action].id)
-            .is_some()
-        {
-            // 自动队员的整个回合在生成手动列表前已处理。
-            return false;
-        }
-        self.state
-            .input
-            .mechanics
-            .automatic_allies
-            .contains(self.state.units[self.state.roster_index(i)].spec.id)
-    }
-
     /// 自动选招只读取合法操作。外部调用者在同一位置取得完整观测。
     fn decide_or_pause(
         &mut self,
@@ -752,49 +724,17 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
         }
-        let forced = &self.state.input.mechanics.automatic_allies;
-        if automatic
-            || actor.is_some_and(|i| {
-                forced.contains(self.state.units[self.state.roster_index(i)].spec.id)
-            })
-        {
-            if let Some(i) = actor.filter(|&i| self.state.transformed(i)) {
-                let op = self.state.automatic_form_action(i, point)?;
-                return self.execute_choice(point, Some(op), None);
-            }
-            let choice = self.state.legal_operations(point, actor).find(|op| {
-                let i = self.state.runtime_actor_index(op.actor);
-                let action = &self.state.units[i].spec.actions[op.action];
-                self.state
-                    .basic_enhancement(i)
-                    .is_none_or(|rule| action.id != rule.cancel)
-                    && self.state.auto_assist(actor, i, action)
-                    && self.state.automatic_choice(op)
-            });
-            if choice.is_none() && point != DecisionPoint::Insert {
-                return Err("turn policy declined all legal actions".into());
-            }
+        if automatic || actor.is_some_and(|i| self.state.is_automatic_actor(i)) {
+            let choice = self.state.automatic_operation(point, actor)?;
             return self.execute_choice(point, choice, None);
         }
-        if !forced.is_empty() {
-            // 插入窗口沿用已有优先级。排在自动终结技之前的手动招式仍可选择。
-            let choice = {
-                let mut legal = self.state.legal_operations(point, actor);
-                if point == DecisionPoint::Insert {
-                    legal.next().filter(|op| self.is_automatic(op))
-                } else {
-                    legal.find(|op| self.is_automatic(op))
-                }
-            };
-            if choice.is_some() {
-                return self.execute_choice(point, choice, None);
-            }
+        if let Some(op) = self
+            .state
+            .prepare_manual_operations(point, actor, &mut self.buffers)
+        {
+            return self.execute_choice(point, Some(op), None);
         }
-        let mut decision = self.new_decision(point, actor)?;
-        if !self.state.input.mechanics.automatic_allies.is_empty() {
-            decision.legal.retain(|op| !self.is_automatic(op));
-        }
-        self.phase = Phase::Awaiting(decision);
+        self.phase = Phase::Awaiting(self.new_decision(point)?);
         Ok(())
     }
 
@@ -832,23 +772,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let Some((owner, key)) = &input.mechanics.challenge_reduction else {
             return false;
         };
-        let Some(&reduction) = self
-            .state
-            .form
-            .as_ref()
-            .filter(|f| {
-                self.state.units[f.owner].spec.id == owner.as_str()
-                    && f.rule.returned_values.contains(key)
-            })
-            .map(|f| &self.state.units[f.entity])
-            .or_else(|| {
-                self.state
-                    .units
-                    .iter()
-                    .find(|u| u.ally && u.spec.id == owner.as_str())
-            })
-            .and_then(|u| u.dynamic_values.get(key))
-        else {
+        let Some(reduction) = self.state.ally_value(owner, key) else {
             return false;
         };
         if !(0. < reduction && reduction <= 100.) {
@@ -1095,12 +1019,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 Phase::Segment => {
                     let segment = self.state.segment.ok_or("missing target segment")?;
                     let op = segment.operation(self.state.observed_actor_index(segment.actor));
-                    if automatic || self.is_automatic(&op) || !self.state.units[segment.actor].ally
+                    if automatic
+                        || self.state.is_forced_operation(&op)
+                        || !self.state.units[segment.actor].ally
                     {
                         self.continue_segment(None, None)?;
                     } else {
                         self.phase =
-                            Phase::Awaiting(self.new_decision(DecisionPoint::SegmentTarget, None)?);
+                            Phase::Awaiting(self.new_decision(DecisionPoint::SegmentTarget)?);
                     }
                 }
                 Phase::AfterInsert => {
