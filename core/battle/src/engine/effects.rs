@@ -5,6 +5,7 @@ pub(super) use breaks::status_id as break_status_id;
 use breaks::Reduction;
 mod context;
 mod control;
+pub(super) use control::DeathProtection;
 mod health;
 mod hits;
 mod status;
@@ -830,18 +831,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
                     let segment = state.begin_segment();
                     let run = |state: &mut Self| {
-                        state.hit_targets::<true>(actor, action, target, hit, |state| {
+                        state.hit_targets::<true>(actor, action, target, hit, |state, batch| {
                             let (ratio, flat) = state.damage_coefficients(actor, ratio, flat)?;
                             let base =
                                 finite(state.scale(actor, scale)? * ratio + flat, "base damage")?;
-                            state.damage_hits(
-                                actor,
-                                action,
-                                base,
-                                DamageSequence::Attack(1),
-                                can_crit,
-                                Target::ContextTarget,
-                            )
+                            state.dynamic_hit_in_batch(actor, action, base, can_crit, batch)
                         })
                     };
                     if let Some((element, kind)) = elemental {
@@ -1296,7 +1290,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 if self.ensure_attack(actor, action)? {
                     let segment = self.begin_segment();
-                    self.hit_targets::<true>(actor, action, target, 1, |state| {
+                    self.hit_targets::<true>(actor, action, target, 1, |state, batch| {
                         let victim = state.context_target.ok_or("missing DOT attack target")?;
                         if !state.before_being_attacked(actor.into(), victim, action)? {
                             return Ok(());
@@ -1306,7 +1300,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         }
                         state.record_attack_recipient(actor, victim);
                         let snapshot = state.capture_dot(actor, element, ratio)?;
-                        state.instant_dot(victim, action, &snapshot)
+                        state.instant_dot(batch, victim, action, &snapshot)
                     })?;
                     self.end_segment(actor, action, segment)?;
                 }
@@ -1317,9 +1311,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let snapshot = self.capture_dot(actor, element, ratio)?;
-                self.for_each_effect_target(actor, action, target, |state, victim| {
-                    state.instant_dot(victim, action, &snapshot)
+                let mut victims = self.targets(actor, action, target)?;
+                let mut batch = self.damage_batch(victims.as_mut_slice());
+                self.for_each_active(actor, victims, |state, victim| {
+                    if state.units[victim].alive() {
+                        state.instant_dot(&mut batch, victim, action, &snapshot)?;
+                    }
+                    Ok(())
                 })?;
+                self.finish_damage_batch(action, batch)?;
             }
             Effect::ExtendDot {
                 element,
@@ -1356,7 +1356,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::DynamicToughness { ref amount, target } => {
-                self.hit_targets::<false>(actor, action, target, 1, |state| {
+                self.hit_targets::<false>(actor, action, target, 1, |state, _| {
                     let amount = state.evaluate(actor, amount)?;
                     state.reduce_toughness(
                         actor,
@@ -1373,7 +1373,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 break_damage,
                 target,
             } => {
-                self.hit_targets::<false>(actor, action, target, 1, |state| {
+                self.hit_targets::<false>(actor, action, target, 1, |state, _| {
                     let victim = state.context_target.ok_or("missing break damage target")?;
                     let ratio = state.evaluate(actor, ratio)?;
                     state.additional_break_damage(
@@ -1404,7 +1404,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     break_damage,
                 )?;
                 self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
-                    state.hit_targets::<false>(actor, action, target, hit, |state| {
+                    state.hit_targets::<false>(actor, action, target, hit, |state, _| {
                         let amount = state.evaluate(actor, amount)?;
                         state.reduce_toughness(actor, action, amount, Target::ContextTarget, mode)
                     })

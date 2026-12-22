@@ -85,6 +85,8 @@ scene.install_lineup(&builds, team)?;
 
 - [本体](../../../core/battle/src/characters/preservation/fu_xuan.rs)按 4.7 `TurnBasedGameData@dfdfe3337` 的 1208 技能、行迹、星魂及 Avatar_FuXuan_00 配置。穷观阵先分摊，再按承伤者分别计算减伤和护盾。控制抵抗覆盖同一敌方行动，二魂每场一次，在触发行动内保护多人。参考 [KQM](https://hsr.keqingmains.com/fu-xuan/) 与[续阵时点说明](https://m.hupu.com/bbs/62180827.html)。自动战技后接两次普攻，最后一回合续阵仍享受额外回能，未刷新则在回合结束撤阵。
 - [S2](../../../core/battle/src/currency_wars/characters/preservation/fu_xuan.rs)前台调用本体。后台依据 GridFightBackBESkillConfig 12080299xx、98xx、97xx、03xx 和 BattleEvent_GridFight_S2_FuXuan_00 配置。[公开图鉴](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E7%AC%A6%E7%8E%84)的击杀翻转与该快照不同。按 4.7 的穷观万界分摊，反击羁绊 200802 激活时前台一号位承担 60%，其他前台均分余量。分摊损血不重复触发受击回能。回天选择生命比例最低且低于 40% 的前台，治疗本人和邻位。终结技补回天并治疗全前台。
+- 二魂按[分摊段结算](design.md#伤害分摊与死亡时点)。同段多人归零都可获救。4.7 前台 `Avatar_FuXuan_00_Rank02_Insert` 先驱散再按生命上限 70% 回复。后台调用 `StageAbility_61255101_Camera`，先按 100% 回复再驱散。回归给目标挂可驱散的受治疗量降低 50% 与控制，前台最终为 70%，后台为 50%，控制均解除。
+- 同一行动内各目标可在不同段首次获救。当前模拟让已获救者后续致命段保留至多 1 点生命，个人天赋仍可触发。无所属动作的开波伤害在本段结束时清理保护。续阵不会恢复本场已使用的二魂。跨段保底值的实战核验见[清理清单](cleanup.md)。
 
 ### 024 镜流
 

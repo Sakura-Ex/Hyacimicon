@@ -1,4 +1,5 @@
 //! 技能持续伤害和提前结算共用来源快照及目标实时面板。
+use super::DamageBatch;
 use crate::engine::*;
 use crate::modifiers::DotSnapshot;
 
@@ -58,11 +59,12 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn instant_dot(
         &mut self,
+        batch: &mut DamageBatch,
         victim: usize,
         action: &str,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
-        self.instant_dot_from(dot.source, victim, action, dot)
+        self.stage_dot(batch, dot.source, victim, action, dot, 1.)
     }
 
     /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
@@ -78,6 +80,20 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn deal_dot(
         &mut self,
+        source: usize,
+        victim: usize,
+        id: &str,
+        dot: &DotSnapshot,
+        multiplier: f64,
+    ) -> Result<(), String> {
+        let mut batch = self.damage_batch(&[victim]);
+        self.stage_dot(&mut batch, source, victim, id, dot, multiplier)?;
+        self.finish_damage_batch(id, batch)
+    }
+
+    fn stage_dot(
+        &mut self,
+        batch: &mut DamageBatch,
         source: usize,
         victim: usize,
         id: &str,
@@ -102,10 +118,10 @@ impl<F: DamageFormula> State<'_, F> {
         let previous_type = self.damage_attack_type.replace(AttackType::Dot);
         let previous_element = self.damage_element.replace(dot.element);
         let result = self
-            .split_hit(source, victim, id, &mut hit, |state, target, _| {
+            .split_hit(batch, source, victim, id, &mut hit, |state, target, _| {
                 Ok(calculate(state, target)?.amount)
             })
-            .and_then(|()| self.resolve_hit(source.into(), victim, id, hit));
+            .and_then(|()| self.direct_hit(batch, source.into(), victim, id, hit));
         self.damage_element = previous_element;
         self.damage_attack_type = previous_type;
         result

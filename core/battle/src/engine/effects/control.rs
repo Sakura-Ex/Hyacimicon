@@ -1,6 +1,12 @@
 //! 状态判定、免疫与可驱散状态选择。
 use super::*;
 
+#[derive(PartialEq, Debug, Clone, Copy)]
+pub(in crate::engine) struct DeathProtection {
+    fraction: f64,
+    heal_first: bool,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum DispelOrder {
     Oldest(Option<u16>),
@@ -27,7 +33,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         recipient: usize,
         death: bool,
-    ) -> Result<Option<(Vec<usize>, f64)>, String> {
+    ) -> Result<Option<(Vec<usize>, DeathProtection)>, String> {
         let rules = &self.input.mechanics;
         let Some((id, source, ratio)) =
             self.units[recipient]
@@ -69,10 +75,14 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             holders.iter().copied().collect(),
         )?;
+        let protection = DeathProtection {
+            fraction: ratio,
+            heal_first: death && self.input.mechanics.heal_first_death_guards.contains(&id),
+        };
         if death {
             self.spent_death_guards.push((source, id));
         }
-        Ok(Some((holders, ratio)))
+        Ok(Some((holders, protection)))
     }
 
     pub(in crate::engine) fn block_incoming_status(
@@ -111,22 +121,24 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         if !self.protected_allies.iter().any(|&(i, _)| i == recipient) {
-            let Some((holders, ratio)) = self.consume_protection(recipient, true)? else {
+            let Some((holders, protection)) = self.consume_protection(recipient, true)? else {
                 return Ok(());
             };
             self.protected_allies
-                .extend(holders.into_iter().map(|i| (i, Some(ratio))));
+                .extend(holders.into_iter().map(|i| (i, Some(protection))));
         }
         let heal = self
             .protected_allies
             .iter_mut()
             .find(|(i, _)| *i == recipient)
-            .and_then(|(_, ratio)| ratio.take());
-        if let Some(ratio) = heal {
-            if self.current_action.is_none() {
-                self.protected_allies.clear();
-            }
-            self.revive_with_heal(recipient, action, ratio)?;
+            .and_then(|(_, protection)| protection.take());
+        if let Some(protection) = heal {
+            self.revive_with_heal(
+                recipient,
+                action,
+                protection.fraction,
+                protection.heal_first,
+            )?;
         }
         Ok(())
     }

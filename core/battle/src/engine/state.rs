@@ -782,7 +782,7 @@ pub(super) struct State<'a, F> {
     /// 触发后保护同一行动内的持有者，按控制来源区分嵌套攻击。
     pub(super) resisted_controls: Vec<(usize, usize)>,
     /// 本行动受保护的单位。首次免死取走治疗比例，余下各段保留生命下限。
-    pub(super) protected_allies: Vec<(usize, Option<f64>)>,
+    pub(super) protected_allies: Vec<(usize, Option<super::effects::DeathProtection>)>,
     pub(super) spent_death_guards: Vec<(usize, String)>,
     /// 从 ActionStart 到 ActionEnd 保留施放者、动作定义和执行方式。
     pub(super) current_action: Option<operations::ActiveAction<'a>>,
@@ -1048,6 +1048,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             if !rules.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown protection modifier {id}"));
+            }
+        }
+        for id in &rules.heal_first_death_guards {
+            if !rules.death_guards.contains_key(id) {
+                return Err(format!("heal-first order for unknown death guard {id}"));
             }
         }
         for (id, rule) in &s.mechanics.status_rules {

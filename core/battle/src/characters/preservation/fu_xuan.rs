@@ -140,6 +140,9 @@ pub(crate) fn passives(m: &mut Mechanics, b: &CharacterBuild, back: bool) -> Res
         define(m, GUARD, vec![], 0)?;
         m.death_guards
             .insert(GUARD.into(), if back { 1. } else { 0.7 });
+        if back {
+            m.heal_first_death_guards.insert(GUARD.into());
+        }
     }
     if back || b.eidolons >= 4 {
         let mut conditions = vec![Condition::EventTargetInTeam, has(MATRIX, EventTarget)];

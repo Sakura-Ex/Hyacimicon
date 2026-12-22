@@ -419,6 +419,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub death_guards: std::collections::BTreeMap<String, f64>,
+    /// 先治疗再驱散负面的免死状态。其余免死状态先驱散再治疗。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub heal_first_death_guards: std::collections::BTreeSet<String>,
     /// 按实例 ID 指定攻击白值，缺省使用入场面板 Stats.attack。
     #[cfg_attr(
         feature = "diagnostics",
@@ -863,6 +869,7 @@ impl Default for Mechanics {
             team_damage_shares: Default::default(),
             control_resists: Default::default(),
             death_guards: Default::default(),
+            heal_first_death_guards: Default::default(),
             base_attack: Default::default(),
             base_speed: Default::default(),
             base_defense: Default::default(),

@@ -44,6 +44,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let segment = state.begin_segment();
                 let mut victims = state.targets(actor, action, target)?;
                 state.before_attack_hits(actor, action, victims.as_mut_slice())?;
+                let mut batch = state.damage_batch(victims.as_mut_slice());
                 for victim in victims {
                     if !state.units[victim].alive()
                         || !state.before_being_attacked(actor.into(), victim, action)?
@@ -55,13 +56,21 @@ impl<F: DamageFormula> State<'_, F> {
                         state.hit_input(victim, amount, &attacker, Some(element))?;
                     let damage = math::damage_with_retention(&input, false, retention)?;
                     let mut hit = DamageResult::plain(damage);
-                    state.split_hit(actor, victim, action, &mut hit, |state, target, _| {
-                        let (input, retention) =
-                            state.hit_input(target, amount, &attacker, Some(element))?;
-                        math::damage_with_retention(&input, false, retention)
-                    })?;
-                    state.resolve_hit(actor.into(), victim, action, hit)?;
+                    state.split_hit(
+                        &mut batch,
+                        actor,
+                        victim,
+                        action,
+                        &mut hit,
+                        |state, target, _| {
+                            let (input, retention) =
+                                state.hit_input(target, amount, &attacker, Some(element))?;
+                            math::damage_with_retention(&input, false, retention)
+                        },
+                    )?;
+                    state.direct_hit(&mut batch, actor.into(), victim, action, hit)?;
                 }
+                state.finish_damage_batch(action, batch)?;
                 state.end_segment(actor, action, segment)
             },
         )
@@ -277,22 +286,28 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         target: Target,
         hit_index: usize,
-        run: impl Fn(&mut Self) -> Result<(), String>,
+        run: impl Fn(&mut Self, &mut combat::DamageBatch) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut victims = self.targets(actor, action, target)?;
         let saved = self.attack.guard_candidate;
-        if DAMAGE {
+        let mut batch = if DAMAGE {
             self.before_attack_hits(actor, action, victims.as_mut_slice())?;
             self.attack.guard_candidate =
                 self.guard_candidate(actor, target, victims.as_mut_slice());
-        }
+            self.damage_batch(victims.as_mut_slice())
+        } else {
+            combat::DamageBatch::default()
+        };
         let result = self.for_each_active(actor, victims.enumerate(), |state, (index, victim)| {
             if state.units[victim].alive() {
-                state.with_hit_context(target, victim, index + 1, hit_index, &run)?;
+                state.with_hit_context(target, victim, index + 1, hit_index, |state| {
+                    run(state, &mut batch)
+                })?;
             }
             Ok(())
         });
         self.attack.guard_candidate = saved;
-        result
+        result?;
+        self.finish_damage_batch(action, batch)
     }
 }

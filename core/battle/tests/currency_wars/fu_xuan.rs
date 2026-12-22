@@ -483,3 +483,307 @@ fn second_rank_cannot_be_rearmed_by_recasting_matrix() {
     let r = session.into_result().unwrap();
     assert_eq!(r.outcome, Outcome::Defeat);
 }
+
+#[test]
+fn segment_caster_death_does_not_cancel_other_shares() {
+    for caster_last in [false, true] {
+        let mut s = raw(Front, 2);
+        if caster_last {
+            s.allies.rotate_left(1);
+        }
+        let mut b = build(1208);
+        b.technique = true;
+        enemy(&mut s, 1500., Target::AllEnemies);
+        let r = simulate(&setup(s, b), 42).unwrap();
+        close(state(&r, "fx").hp, 0.);
+        for id in ["a", "b"] {
+            close(loss(&r, id), 1500. * 0.82 * 0.35);
+        }
+    }
+}
+#[test]
+fn segment_all_shares_before_e2_healing() {
+    for (id, row, amount) in [(1208, Front, 0.7), (120802, Back, 1.)] {
+        let mut s = raw(row, 3);
+        let mut b = build(id);
+        b.technique = id == 1208;
+        b.eidolons = 2;
+        enemy(&mut s, 10000., Target::AllEnemies);
+        let r = simulate(&setup(s, b), 42).unwrap();
+        for name in ["a", "b", "c"] {
+            let u = state(&r, name);
+            close(u.hp, u.max_hp * amount);
+            close(loss(&r, name), 1000.);
+        }
+        if row == Front {
+            let fx = state(&r, "fx");
+            close(fx.hp, fx.max_hp * amount);
+        }
+    }
+}
+#[test]
+fn segment_dead_front_stays_in_divisor_until_all_targets_are_hit() {
+    for low in 1..=3 {
+        let mut s = raw(Back, 3);
+        s.allies[low].initial_hp = 450.;
+        enemy(&mut s, 800., Target::AllEnemies);
+        let r = simulate(&setup(s, build(120802)), 42).unwrap();
+        for (index, id) in ["a", "b", "c"].into_iter().enumerate() {
+            close(loss(&r, id), if index + 1 == low { 450. } else { 720. });
+        }
+    }
+}
+#[test]
+fn segment_next_hit_uses_surviving_team() {
+    for packed in [false, true] {
+        let mut s = raw(Front, 2);
+        let mut b = build(1208);
+        b.technique = true;
+        enemy(&mut s, 600., Target::AllEnemies);
+        let effects = &mut s.waves[0][0].actions[0].effects;
+        if packed {
+            if let Effect::Damage { hits, .. } = &mut effects[0] {
+                *hits = 2;
+            }
+        } else {
+            effects.push(damage(600., Target::AllEnemies));
+        }
+        let r = simulate(&setup(s, b), 42).unwrap();
+        close(state(&r, "fx").hp, 0.);
+        for id in ["a", "b"] {
+            close(loss(&r, id), 600. * 0.82 * 0.35 + 600.);
+        }
+    }
+}
+
+#[test]
+fn segment_death_listener_cannot_shield_an_unsettled_teammate() {
+    let mut s = raw(Front, 1);
+    let mut b = build(1208);
+    b.technique = true;
+    enemy(&mut s, 1500., Target::AllEnemies);
+    s.mechanics.triggers.push(Trigger {
+        owner: "a".into(),
+        subject: Some("fx".into()),
+        action: None,
+        event: BattleEvent::Death,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Shield {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 600.,
+            max_total: 600.,
+            duration_turns: 1,
+            target: Target::SelfUnit,
+        }],
+    });
+    let r = simulate(&setup(s, b), 42).unwrap();
+    close(state(&r, "a").shield, 600.);
+    close(loss(&r, "a"), 430.5);
+}
+#[test]
+fn segment_e2_front_cleanses_before_heal_and_back_after_heal() {
+    use battle_core::{
+        expression::Expression, mechanics::attributes::Attribute, modifiers::Property,
+    };
+    for (id, row, fraction) in [(1208, Front, 0.7), (120802, Back, 0.5)] {
+        let mut s = raw(row, 2);
+        let mut b = build(id);
+        b.technique = id == 1208;
+        b.eidolons = 2;
+        let weak = timed_status(
+            &mut s,
+            "reduced_healing",
+            StatusKind::Debuff,
+            5,
+            &[Property::Bonus(Attribute::IncomingHealingBonus)],
+            Some(Chance::Fixed(1.)),
+            Target::AllEnemies,
+        )
+        .unwrap();
+        let Effect::AddModifier { id: ref key, .. } = weak else {
+            panic!("missing status")
+        };
+        s.mechanics
+            .modifier_definitions
+            .get_mut(key)
+            .unwrap()
+            .properties[0]
+            .value = Expression::Constant { value: -0.5 };
+        let cc = timed_status(
+            &mut s,
+            "fear",
+            StatusKind::Control,
+            5,
+            &[],
+            Some(Chance::Fixed(1.)),
+            Target::AllEnemies,
+        )
+        .unwrap();
+        enemy(&mut s, 10000., Target::AllEnemies);
+        s.waves[0][0].actions[0].effects.splice(0..0, [weak, cc]);
+        let r = simulate(&setup(s, b), 42).unwrap();
+        for name in ["a", "b"] {
+            let u = state(&r, name);
+            close(u.hp, u.max_hp * fraction);
+            assert!(!u
+                .modifiers
+                .iter()
+                .any(|m| m.id.ends_with("fear") || m.id.ends_with("reduced_healing")));
+        }
+    }
+}
+#[test]
+fn segment_e2_only_heals_once_even_across_separate_hits() {
+    for (id, row) in [(1208, Front), (120802, Back)] {
+        let mut s = raw(row, 2);
+        let mut b = build(id);
+        b.technique = id == 1208;
+        b.eidolons = 2;
+        enemy(&mut s, 10000., Target::AllEnemies);
+        s.waves[0][0].actions[0]
+            .effects
+            .push(damage(10000., Target::AllEnemies));
+        let r = simulate(&setup(s, b), 42).unwrap();
+        for name in ["a", "b"] {
+            let u = state(&r, name);
+            close(u.hp, 1.);
+            close(
+                loss(&r, name),
+                1000. + u.max_hp * if row == Front { 0.7 } else { 1. } - 1.,
+            );
+        }
+    }
+}
+
+#[test]
+fn segment_opening_without_an_action_still_protects_everyone_once() {
+    let s = raw(Front, 2);
+    let mut b = build(1208);
+    b.technique = true;
+    b.eidolons = 2;
+    let mut s = setup(s, b);
+    s.mechanics.triggers.push(Trigger {
+        owner: "f0".into(),
+        subject: None,
+        action: None,
+        event: BattleEvent::WaveStart,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![damage(10000., Target::AllEnemies)],
+    });
+    enemy(&mut s, 100., Target::AllEnemies);
+    let r = simulate(&s, 42).unwrap();
+    for id in ["a", "b"] {
+        close(state(&r, id).hp, 742. - 28.7);
+    }
+}
+#[test]
+fn segment_dynamic_and_dot_aoe_keep_matrix_until_the_end() {
+    use battle_core::{elements::Element, expression::Expression};
+    for effect in [
+        Effect::DynamicDamage {
+            scale: Scale::Attack,
+            ratio: Expression::Constant { value: 0. },
+            flat: Expression::Constant { value: 1500. },
+            hits: 1,
+            can_crit: false,
+            target: Target::AllEnemies,
+        },
+        Effect::DotAttack {
+            element: Element::Fire,
+            ratio: 150.,
+            target: Target::AllEnemies,
+        },
+        Effect::InstantDot {
+            element: Element::Fire,
+            ratio: 150.,
+            target: Target::AllEnemies,
+        },
+    ] {
+        let mut s = raw(Front, 2);
+        for p in s.mechanics.element_profiles.values_mut() {
+            p.damage_bonus.insert(Element::Fire, 0.);
+            p.resistance.insert(Element::Fire, 0.);
+        }
+        let mut b = build(1208);
+        b.technique = true;
+        enemy(&mut s, 0., Target::AllEnemies);
+        s.waves[0][0].actions[0].effects = vec![effect];
+        let r = simulate(&setup(s, b), 42).unwrap();
+        for id in ["a", "b"] {
+            close(loss(&r, id), 430.5);
+        }
+    }
+}
+
+#[test]
+fn segment_opening_protection_never_leaks_into_the_first_action() {
+    let mut b = build(1208);
+    b.technique = true;
+    b.eidolons = 2;
+    let mut s = setup(raw(Front, 2), b);
+    s.mechanics.triggers.push(Trigger {
+        owner: "f0".into(),
+        subject: None,
+        action: None,
+        event: BattleEvent::WaveStart,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![damage(10000., Target::AllEnemies)],
+    });
+    enemy(&mut s, 10000., Target::AllEnemies);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 1);
+    assert_eq!(r.outcome, Outcome::Defeat);
+}
+
+#[test]
+fn segment_e2_second_target_can_first_become_lethal_on_later_hit() {
+    let mut b = build(1208);
+    b.technique = true;
+    b.eidolons = 2;
+    let mut s = raw(Front, 1);
+    enemy(&mut s, 1500., Target::AllEnemies);
+    // 首段只救符玄，次段首次救队友。两段的保护都来自同一行动。
+    s.waves[0][0].actions[0]
+        .effects
+        .push(damage(3000., Target::AllEnemies));
+    let r = simulate(&setup(s, b), 42).unwrap();
+    // 二魂已为符玄触发过，次段锁至 1 后，天赋按已损生命翻转一次。
+    close(points(&r), 0.);
+    close(state(&r, "fx").hp, 1. + 1059. * 0.9);
+    close(state(&r, "a").hp, 742.);
+}
+#[test]
+fn segment_lethal_report_occurs_once_per_target() {
+    let mut b = build(1208);
+    b.technique = true;
+    let mut s = raw(Front, 2);
+    enemy(&mut s, 10000., Target::AllEnemies);
+    s.mechanics.triggers.push(Trigger {
+        owner: "f0".into(),
+        subject: None,
+        action: None,
+        event: BattleEvent::DamageResolved,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Conditional {
+            condition: Condition::EventFlag {
+                flag: EventFlag::Lethal,
+            },
+            then_effects: vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+            else_effects: vec![],
+        }],
+    });
+    let r = simulate(&setup(s, b), 42).unwrap();
+    close(state(&r, "f0").energy, 3.);
+}

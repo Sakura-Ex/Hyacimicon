@@ -2,6 +2,8 @@
 use super::DamageSequence;
 use crate::engine::*;
 mod dots;
+mod segment;
+pub(in crate::engine) use segment::DamageBatch;
 
 enum DamageOrigin {
     Direct,
@@ -50,18 +52,42 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
     ) -> Result<(), String> {
         match sequence {
-            DamageSequence::Attack(hits) => {
-                self.damage_sequence::<false>(actor, action, base, (hits, false), can_crit, target)
-            }
+            DamageSequence::Attack(hits) => self.damage_sequence::<false>(
+                actor,
+                action,
+                base,
+                (hits, false, None),
+                can_crit,
+                target,
+            ),
             DamageSequence::Additional { counts_as_hit } => self.damage_sequence::<true>(
                 actor,
                 action,
                 base,
-                (1, counts_as_hit),
+                (1, counts_as_hit, None),
                 can_crit,
                 target,
             ),
         }
+    }
+
+    /// 动态段已在外层选好全部目标，逐人求值后交给同一段结算。
+    pub(in crate::engine) fn dynamic_hit_in_batch(
+        &mut self,
+        actor: usize,
+        action: &str,
+        base: f64,
+        can_crit: bool,
+        batch: &mut DamageBatch,
+    ) -> Result<(), String> {
+        self.damage_sequence::<false>(
+            actor,
+            action,
+            base,
+            (1, false, Some(batch)),
+            can_crit,
+            Target::ContextTarget,
+        )
     }
 
     // 在循环前选定结算路径，普通伤害沿用原有的段和目标记录。
@@ -70,7 +96,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
         base: f64,
-        hits: (u8, bool),
+        hits: (u8, bool, Option<&mut DamageBatch>),
         can_crit: bool,
         target: Target,
     ) -> Result<(), String> {
@@ -86,7 +112,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
         base: f64,
-        (hits, counts_as_hit): (u8, bool),
+        (hits, counts_as_hit, mut outer): (u8, bool, Option<&mut DamageBatch>),
         can_crit: bool,
         target: Target,
     ) -> Result<(), String> {
@@ -106,6 +132,14 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 self.before_attack_hits(actor, action, victims.as_mut_slice())?;
                 self.guard_candidate(actor, target, victims.as_mut_slice())
+            };
+            let mut local = DamageBatch::default();
+            let batch = match outer.as_deref_mut() {
+                Some(batch) => batch,
+                None => {
+                    local = self.damage_batch(victims.as_mut_slice());
+                    &mut local
+                }
             };
             for victim in victims {
                 if LINKED && !self.can_act(actor) {
@@ -207,37 +241,45 @@ impl<F: DamageFormula> State<'_, F> {
                     factor,
                     crit_rate: can_crit.then_some(attacker.crit_rate),
                 })?;
-                self.split_hit(actor, victim, action, &mut result, |state, target, hit| {
-                    let (mut input, retention) =
-                        state.hit_input(target, base, &attacker, state.damage_element)?;
-                    if ultimate {
-                        input.vulnerability += state.units[target]
-                            .modifiers
-                            .delta(Property::UltimateVulnerability)?;
-                    }
-                    // 同一命中共用暴击和幸运判定，各承伤者单独结算防御与减伤。
-                    let crit = if hit.critical {
-                        1. + input.crit_damage
-                    } else {
-                        1.
-                    };
-                    let shared = state.calculate_damage(HitContext {
-                        actor,
-                        victim: target,
-                        action,
-                        kind: HitKind::Attack(attack_type),
-                        basic,
-                        input,
-                        retention,
-                        factor: factor * crit * hit.lucky_multiplier.unwrap_or(1.),
-                        crit_rate: None,
-                    })?;
-                    Ok(shared.amount)
-                })?;
+                self.split_hit(
+                    batch,
+                    actor,
+                    victim,
+                    action,
+                    &mut result,
+                    |state, target, hit| {
+                        let (mut input, retention) =
+                            state.hit_input(target, base, &attacker, state.damage_element)?;
+                        if ultimate {
+                            input.vulnerability += state.units[target]
+                                .modifiers
+                                .delta(Property::UltimateVulnerability)?;
+                        }
+                        // 同一命中共用暴击和幸运判定，各承伤者单独结算防御与减伤。
+                        let crit = if hit.critical {
+                            1. + input.crit_damage
+                        } else {
+                            1.
+                        };
+                        let shared = state.calculate_damage(HitContext {
+                            actor,
+                            victim: target,
+                            action,
+                            kind: HitKind::Attack(attack_type),
+                            basic,
+                            input,
+                            retention,
+                            factor: factor * crit * hit.lucky_multiplier.unwrap_or(1.),
+                            crit_rate: None,
+                        })?;
+                        Ok(shared.amount)
+                    },
+                )?;
                 if let Some(index) = record {
                     self.character_record_hit(index, victim, result.amount);
                 }
-                self.resolve_damage(
+                self.stage_hit(
+                    batch,
                     actor.into(),
                     victim,
                     action,
@@ -249,6 +291,7 @@ impl<F: DamageFormula> State<'_, F> {
                     },
                 )?;
             }
+            self.finish_damage_batch(action, local)?;
             self.end_segment(actor, action, segment)?;
         }
         Ok(())
@@ -316,6 +359,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 分摊产生独立扣盾与损血事件，保留原攻击来源，不增加命中和选中次数。
     pub(in crate::engine) fn split_hit(
         &mut self,
+        batch: &mut DamageBatch,
         source: usize,
         victim: usize,
         action: &str,
@@ -337,7 +381,8 @@ impl<F: DamageFormula> State<'_, F> {
         hit.amount *= remaining.max(0.);
         for (target, amount) in shares {
             if amount > 0. && self.units[target].alive() {
-                self.resolve_damage(
+                self.stage_hit(
+                    batch,
                     source.into(),
                     target,
                     action,
@@ -562,6 +607,23 @@ impl<F: DamageFormula> State<'_, F> {
         hit: DamageResult,
         origin: DamageOrigin,
     ) -> Result<(), String> {
+        let (context, broken) = self.apply_hit(actor, victim, action, hit, origin)?;
+        let active_element = self.damage_element.take();
+        let active_attack_type = self.damage_attack_type.take();
+        let result = self.settle_hp_loss(victim, context, action, &broken);
+        self.damage_element = active_element;
+        self.damage_attack_type = active_attack_type;
+        result
+    }
+
+    fn apply_hit(
+        &mut self,
+        actor: Source,
+        victim: usize,
+        action: &str,
+        hit: DamageResult,
+        origin: DamageOrigin,
+    ) -> Result<(EventContext, Vec<shield::Layer>), String> {
         let (mut report, broken) = self.apply_damage(
             HitKind::Attack(self.source_attack_type(actor)),
             actor,
@@ -584,13 +646,7 @@ impl<F: DamageFormula> State<'_, F> {
             target: Some(victim),
             change: EventResult::Damage(report),
         };
-        let active_element = self.damage_element.take();
-        let active_attack_type = self.damage_attack_type.take();
-        let result = self.settle_hp_loss(victim, context, action, &broken);
-        self.damage_element = active_element;
-        self.damage_attack_type = active_attack_type;
-
-        result
+        Ok((context, broken))
     }
 
     /// 击破和后续状态共用防御、抗性、易伤与货币战争击破增幅。
@@ -725,7 +781,8 @@ impl<F: DamageFormula> State<'_, F> {
             target.hp -= loss;
             loss
         };
-        let died = target.hp == 0.0;
+        // 同段余下的分摊份额不会再次触发致命伤害。
+        let died = hp_loss > 0. && target.hp == 0.0;
         trace!(
             self,
             match kind {

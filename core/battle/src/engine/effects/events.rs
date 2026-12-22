@@ -638,6 +638,23 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         broken: &[shield::Layer],
     ) -> Result<(), String> {
+        let zero = self.prepare_loss(target, context)?;
+        self.notify_loss(target, context, action, broken, zero)?;
+        if zero {
+            self.intercept_loss(target, context, action)?;
+            self.guard_loss(target, action)?;
+            self.finish_guard_window();
+            self.finish_loss(target, context, action)?;
+        }
+        Ok(())
+    }
+
+    /// 紧接每次实际扣血登记。一个目标在同段内可能收到多份伤害。
+    pub(in crate::engine) fn prepare_loss(
+        &mut self,
+        target: usize,
+        context: EventContext,
+    ) -> Result<bool, String> {
         self.sync_sprite_hp(target);
         let loss = context.value(EventValue::HpLoss, None)?;
         if loss > 0.0 {
@@ -654,6 +671,18 @@ impl<F: DamageFormula> State<'_, F> {
         if zero {
             self.units[target].pending_zero = true;
         }
+        Ok(zero)
+    }
+
+    pub(in crate::engine) fn notify_loss(
+        &mut self,
+        target: usize,
+        context: EventContext,
+        action: &str,
+        broken: &[shield::Layer],
+        zero: bool,
+    ) -> Result<(), String> {
+        let loss = context.value(EventValue::HpLoss, None)?;
         let hooks = self.by_event[BattleEvent::HpLost as usize];
         let event = BattleEvent::AllyHpLostOncePerAttack;
         if loss > 0.
@@ -743,7 +772,16 @@ impl<F: DamageFormula> State<'_, F> {
         for &layer in broken {
             self.shield_event(BattleEvent::ShieldBroken, target, layer, Some(action))?;
         }
-        if zero && self.units[target].pending_zero {
+        Ok(())
+    }
+
+    pub(in crate::engine) fn intercept_loss(
+        &mut self,
+        target: usize,
+        context: EventContext,
+        action: &str,
+    ) -> Result<(), String> {
+        if self.units[target].pending_zero {
             self.dispatch_event(
                 BattleEvent::BeforeIncapacitation,
                 Some(target.into()),
@@ -754,25 +792,49 @@ impl<F: DamageFormula> State<'_, F> {
                 }),
                 context,
             )?;
-            if self.units[target].pending_zero {
-                self.shared_death_guard(target, action)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn guard_loss(
+        &mut self,
+        target: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        if self.units[target].pending_zero {
+            self.shared_death_guard(target, action)?;
+        }
+        Ok(())
+    }
+
+    /// 没有所属动作的波次与场地伤害，共享免死只持续到本段所有人处理完。
+    pub(in crate::engine) fn finish_guard_window(&mut self) {
+        if self.current_action.is_none() {
+            self.protected_allies.clear();
+        }
+    }
+
+    pub(in crate::engine) fn finish_loss(
+        &mut self,
+        target: usize,
+        context: EventContext,
+        action: &str,
+    ) -> Result<(), String> {
+        if std::mem::take(&mut self.units[target].pending_zero) && self.units[target].hp == 0. {
+            let unit = &self.units[target];
+            let next = self
+                .input
+                .mechanics
+                .enemy_phases
+                .get(unit.spec.id)
+                .and_then(|phases| phases.get(unit.phase as usize - 1));
+            if !unit.ally && next.is_some() {
+                self.pending_phases.push(target);
+                return Ok(());
             }
-            if std::mem::take(&mut self.units[target].pending_zero) && self.units[target].hp == 0. {
-                let unit = &self.units[target];
-                let next = self
-                    .input
-                    .mechanics
-                    .enemy_phases
-                    .get(unit.spec.id)
-                    .and_then(|phases| phases.get(unit.phase as usize - 1));
-                if !unit.ally && next.is_some() {
-                    self.pending_phases.push(target);
-                    return Ok(());
-                }
-                self.resolve_death(target, context, action)?;
-                if self.units[target].ally && !self.units[target].alive() {
-                    self.retire_after_death(target)?;
-                }
+            self.resolve_death(target, context, action)?;
+            if self.units[target].ally && !self.units[target].alive() {
+                self.retire_after_death(target)?;
             }
         }
         Ok(())

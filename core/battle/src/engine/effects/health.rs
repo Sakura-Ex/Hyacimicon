@@ -182,7 +182,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.units[recipient].pending_zero {
             return Ok(());
         }
-        self.revive_with_heal(recipient, action, fraction)
+        self.revive_with_heal(recipient, action, fraction, false)
     }
 
     pub(super) fn revive_with_heal(
@@ -190,17 +190,29 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: usize,
         action: &str,
         fraction: f64,
+        heal_first: bool,
     ) -> Result<(), String> {
-        // 濒死者不在普通选人名单内，直接对本实例解除负面并结算自治疗。
+        // StageAbility_61255101_Camera 先治疗，Avatar_FuXuan_00_Rank02_Insert 先驱散。
+        if !heal_first {
+            self.dispel_on_revival(recipient)?;
+        }
+        let base = self.units[recipient].health.max_hp * fraction;
+        self.heal_one(recipient, action, recipient, base)?;
+        if heal_first {
+            self.dispel_on_revival(recipient)?;
+        }
+        Ok(())
+    }
+
+    fn dispel_on_revival(&mut self, recipient: usize) -> Result<(), String> {
+        // 濒死者不在普通选人名单内，直接对本实例解除负面。
         self.dispel(
             recipient,
             recipient,
             Target::EventTarget,
             StatusKind::Debuff,
             super::control::DispelOrder::Oldest(None),
-        )?;
-        let base = self.units[recipient].health.max_hp * fraction;
-        self.heal_one(recipient, action, recipient, base)
+        )
     }
 
     fn heal_one(

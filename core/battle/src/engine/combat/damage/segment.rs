@@ -1,0 +1,173 @@
+//! 分摊段先固定份额，再扣盾扣血，最后统一分派事件和处理退场。
+use super::{DamageOrigin, *};
+
+#[derive(Clone, Copy)]
+struct HitScope {
+    target: Option<usize>,
+    frame: Option<state::TargetFrame>,
+}
+
+struct PlannedHit {
+    actor: Source,
+    victim: usize,
+    hit: DamageResult,
+    origin: DamageOrigin,
+    scope: HitScope,
+    element: Option<Element>,
+    attack_type: Option<AttackType>,
+    attack: Option<state::AttackSnapshot>,
+}
+
+struct AppliedHit {
+    victim: usize,
+    context: EventContext,
+    broken: Vec<shield::Layer>,
+    zero: bool,
+    scope: HitScope,
+}
+
+#[derive(Default)]
+pub(in crate::engine) struct DamageBatch {
+    shared: bool,
+    hits: Vec<PlannedHit>,
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 连分摊者本人也可能排在首位，选定整段名单时就检查所有目标。
+    pub(in crate::engine) fn damage_batch(&self, victims: &[usize]) -> DamageBatch {
+        let rules = &self.input.mechanics;
+        let shared = (!rules.damage_shares.is_empty() || !rules.team_damage_shares.is_empty())
+            && victims.iter().any(|&i| {
+                self.units[i].modifiers.instances.iter().any(|m| {
+                    self.units[m.source_index].alive()
+                        && (rules.damage_shares.contains_key(&m.state.id)
+                            || rules.team_damage_shares.contains_key(&m.state.id))
+                })
+            });
+        DamageBatch {
+            shared,
+            hits: Vec::new(),
+        }
+    }
+
+    fn hit_scope(&self) -> HitScope {
+        HitScope {
+            target: self.context_target,
+            frame: self.target_frame,
+        }
+    }
+
+    fn restore_hit_scope(&mut self, scope: HitScope) {
+        self.context_target = scope.target;
+        self.target_frame = scope.frame;
+    }
+
+    pub(in crate::engine) fn direct_hit(
+        &mut self,
+        batch: &mut DamageBatch,
+        actor: Source,
+        victim: usize,
+        action: &str,
+        hit: DamageResult,
+    ) -> Result<(), String> {
+        self.stage_hit(batch, actor, victim, action, hit, DamageOrigin::Direct)
+    }
+
+    pub(super) fn stage_hit(
+        &mut self,
+        batch: &mut DamageBatch,
+        actor: Source,
+        victim: usize,
+        action: &str,
+        hit: DamageResult,
+        origin: DamageOrigin,
+    ) -> Result<(), String> {
+        // 受击前回调也可能刚刚安装分摊。
+        if matches!(origin, DamageOrigin::Shared) {
+            batch.shared = true;
+        }
+        if !batch.shared {
+            return self.resolve_damage(actor, victim, action, hit, origin);
+        }
+        batch.hits.push(PlannedHit {
+            actor,
+            victim,
+            hit,
+            origin,
+            scope: self.hit_scope(),
+            element: self.damage_element,
+            attack_type: self.damage_attack_type,
+            attack: self.attack_snapshot(),
+        });
+        Ok(())
+    }
+
+    pub(in crate::engine) fn finish_damage_batch(
+        &mut self,
+        action: &str,
+        batch: DamageBatch,
+    ) -> Result<(), String> {
+        if batch.hits.is_empty() {
+            return Ok(());
+        }
+        let scope = self.hit_scope();
+        let element = self.damage_element;
+        let attack_type = self.damage_attack_type;
+        let result = self.apply_planned_hits(action, batch.hits);
+        self.restore_hit_scope(scope);
+        self.damage_element = element;
+        self.damage_attack_type = attack_type;
+        result
+    }
+
+    fn apply_planned_hits(&mut self, action: &str, hits: Vec<PlannedHit>) -> Result<(), String> {
+        let mut applied = Vec::with_capacity(hits.len());
+        for plan in hits {
+            self.restore_hit_scope(plan.scope);
+            self.damage_element = plan.element;
+            self.damage_attack_type = plan.attack_type;
+            let (mut context, broken) =
+                self.apply_hit(plan.actor, plan.victim, action, plan.hit, plan.origin)?;
+            // 总伤害取实际扣血时的累计值，命中序号取选中该目标时的值。
+            if let (Some(snapshot), EventResult::Damage(report)) =
+                (plan.attack, &mut context.change)
+            {
+                if let Some(current) = &mut report.attack {
+                    current.hit_index = snapshot.hit_index;
+                    current.target_count = snapshot.target_count;
+                }
+            }
+            let zero = self.prepare_loss(plan.victim, context)?;
+            applied.push(AppliedHit {
+                victim: plan.victim,
+                context,
+                broken,
+                zero,
+                scope: plan.scope,
+            });
+        }
+
+        self.damage_element = None;
+        self.damage_attack_type = None;
+        for hit in &applied {
+            self.restore_hit_scope(hit.scope);
+            self.notify_loss(hit.victim, hit.context, action, &hit.broken, hit.zero)?;
+        }
+        // 同段已扣至零的目标仍可收到后续直接命中的 Hit，但只判一次濒死。
+        let lethal = || applied.iter().filter(|hit| hit.zero);
+        for hit in lethal() {
+            self.restore_hit_scope(hit.scope);
+            self.intercept_loss(hit.victim, hit.context, action)?;
+        }
+        for hit in lethal() {
+            self.restore_hit_scope(hit.scope);
+            self.guard_loss(hit.victim, action)?;
+        }
+        self.finish_guard_window();
+        for hit in lethal() {
+            self.restore_hit_scope(hit.scope);
+            self.finish_loss(hit.victim, hit.context, action)?;
+        }
+        Ok(())
+    }
+}
