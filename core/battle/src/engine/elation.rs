@@ -124,9 +124,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|c| extra.is_none() && c.full.is_some())
         {
             let owner = self.participant(&star.owner)?;
-            if let Some(used) = self.units[owner].dynamic_values.get_mut(AHA_THRESHOLD) {
-                *used = 0.;
-            }
+            self.units[owner]
+                .dynamic_values
+                .update(AHA_THRESHOLD, |_| 0.);
             if let Some(refund) = star.refund(consumed, self.elation_promoted(owner)) {
                 trace!(
                     self,
@@ -201,10 +201,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         if let Some(effects) = reward {
-            *self.units[owner]
+            self.units[owner]
                 .dynamic_values
-                .entry(AHA_THRESHOLD.into())
-                .or_default() = 1.;
+                .insert(AHA_THRESHOLD.into(), 1.);
             self.apply_effects(owner, action, &effects)?;
         }
         Ok(())

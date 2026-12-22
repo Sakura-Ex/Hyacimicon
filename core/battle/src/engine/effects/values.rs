@@ -1,4 +1,5 @@
 //! 写入动态变量，读取表达式与运行时条件。
+use crate::characters::elation::runtime::ResourceId;
 use crate::engine::*;
 use crate::expression::Expression;
 
@@ -48,10 +49,9 @@ impl<F: DamageFormula> State<'_, F> {
         key: &str,
         amount: f64,
     ) -> Result<(), String> {
-        let rule = self.units[recipient]
-            .unit_rules
-            .and_then(|rules| rules.values.iter().find(|rule| rule.key == key))
-            .copied();
+        if let Some(id) = self.units[recipient].dynamic_values.resolve(key) {
+            return self.write_resource(_actor, recipient, id, amount);
+        }
         let amount = match self.units[recipient].ultimate_resource {
             Some(balance) if balance.dynamic_key() == Some(key) => {
                 balance.clamp(amount, || self.elation_promoted(recipient))
@@ -59,10 +59,7 @@ impl<F: DamageFormula> State<'_, F> {
             _ => amount,
         };
         let values = &mut self.units[recipient].dynamic_values;
-        let old = values.get(key).copied().unwrap_or_default();
-        if let Some(slot) = values.get_mut(key) {
-            *slot = amount;
-        } else {
+        if values.update(key, |_| amount).is_none() {
             values.insert(key.to_owned(), amount);
         }
         trace!(
@@ -73,6 +70,39 @@ impl<F: DamageFormula> State<'_, F> {
             Some(key),
             Some(amount),
             None,
+        );
+        Ok(())
+    }
+
+    /// 付款、角色事件和场景效果共用的写入顺序。仅诊断和奖励动作需要资源名称。
+    pub(in crate::engine) fn write_resource(
+        &mut self,
+        _actor: usize,
+        recipient: usize,
+        id: ResourceId,
+        amount: f64,
+    ) -> Result<(), String> {
+        let unit = &self.units[recipient];
+        let rule = unit
+            .unit_rules
+            .and_then(|rules| rules.values.iter().find(|rule| rule.id == id))
+            .copied();
+        let amount = match unit.ultimate_resource {
+            Some(balance) if matches!(balance.storage, state::BalanceStorage::Bound(resource) if resource == id) => {
+                balance.clamp(amount, || self.elation_promoted(recipient))
+            }
+            _ => amount,
+        };
+        let values = &mut self.units[recipient].dynamic_values;
+        let old = values.replace(id, amount);
+        trace!(
+            self,
+            "dynamic_value",
+            _actor,
+            Some(recipient),
+            Some(self.units[recipient].dynamic_values.name(id)),
+            Some(amount),
+            None
         );
         let Some(rule) = rule.filter(|_| old != amount) else {
             return Ok(());
@@ -91,7 +121,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .action_runtime(recipient)
                     .ok_or("missing variable owner")?;
                 let effects = on_gain(&values, old, amount);
-                self.apply_effects(recipient, key, &effects)?;
+                self.apply_effects(recipient, unit.dynamic_values.name(id), &effects)?;
             }
         }
         Ok(())

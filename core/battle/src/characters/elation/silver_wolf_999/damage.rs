@@ -17,42 +17,34 @@ pub(crate) struct Barrage {
     hits: u32,
     boxes: u32,
     extra: bool,
-    resume: f64,
+    resumed: bool,
 }
 
 impl Barrage {
     const BOX_INTERVAL: u32 = 25;
 
-    // 0 为新施放，1 / 2 为自然 / 额外回合续打，3 / 4 为等待补位。
-    pub(crate) fn queued(pending: f64) -> Option<f64> {
-        if pending < 3. {
-            None
-        } else {
-            Some(pending - 2.)
-        }
-    }
-
-    pub(crate) fn start(
-        resume: f64,
-        extra: bool,
-        remaining: impl FnOnce() -> (f64, f64),
-    ) -> Result<Self, String> {
+    /// 恢复前先检查余弹、余盒均为范围内的整数，再核对开盒间隔。
+    pub(crate) fn start(extra: bool, remaining: Option<(f64, f64)>) -> Result<Self, String> {
         const HITS: u32 = 100;
         const BOXES: u32 = 3;
-        let (hits, boxes, extra) = if resume > 0. {
-            let (hits, boxes) = remaining();
-            (hits as u32, boxes as u32, resume == 2. || resume == 4.)
+        let (hits, boxes) = if let Some((hits, boxes)) = remaining {
+            if !(0.0..=f64::from(HITS)).contains(&hits)
+                || hits.fract() != 0.
+                || !(0.0..=f64::from(BOXES)).contains(&boxes)
+                || boxes.fract() != 0.
+                || boxes * f64::from(Self::BOX_INTERVAL) > hits
+            {
+                return Err("invalid remaining Silver Wolf barrage".into());
+            }
+            (hits as u32, boxes as u32)
         } else {
-            (HITS, BOXES, extra)
+            (HITS, BOXES)
         };
-        if hits > HITS || boxes > BOXES || boxes * Self::BOX_INTERVAL > hits {
-            return Err("invalid remaining Silver Wolf barrage".into());
-        }
         Ok(Self {
             hits,
             boxes,
             extra,
-            resume,
+            resumed: remaining.is_some(),
         })
     }
 
@@ -73,19 +65,15 @@ impl Barrage {
     }
 
     pub(crate) fn extend_buffs(&self) -> bool {
-        self.resume == 0.
+        !self.resumed
     }
 
-    pub(crate) fn pending(&self) -> (f64, f64, f64) {
-        (
-            f64::from(self.hits),
-            f64::from(self.boxes),
-            if self.extra { 4. } else { 3. },
-        )
+    pub(crate) fn pending(&self) -> (f64, f64, bool) {
+        (f64::from(self.hits), f64::from(self.boxes), self.extra)
     }
 
     pub(crate) fn resumed(&self) -> bool {
-        self.resume > 0.
+        self.resumed
     }
 
     pub(crate) fn finish(self, kit: SilverWolf999) -> Vec<Effect> {

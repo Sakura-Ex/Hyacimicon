@@ -214,7 +214,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             &self.input.mechanics,
         );
         unit.form_owner = Some(actor);
-        unit.dynamic_values.extend(owner.dynamic_values.clone());
+        for (key, value) in owner.dynamic_values.clone().into_map() {
+            unit.dynamic_values.insert(key, value);
+        }
         unit.set_form_remaining(rule, rule.turns);
         unit.modifiers = owner.modifiers.clone();
         unit.modifiers.instances.retain(|m| {

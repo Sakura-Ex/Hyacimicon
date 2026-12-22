@@ -1,7 +1,7 @@
 //! 定义砂金·戏浪、爻光和银狼 LV.999 的专属战斗规则接口。
 //!
 //! 建场时引擎按参战实例绑定 [`Performer`]，银狼另绑定 [`SkillRules`]。
-//! 事件可来自队友，所有槽位始终指向规则持有者的动态变量。
+//! 事件可来自队友，所有资源编号始终指向规则持有者的动态变量。
 use crate::{
     elements::Element,
     mechanics::attributes::Attribute,
@@ -32,21 +32,99 @@ pub(crate) enum Event {
     ActionEnd(ActionKind),
 }
 
-/// 按 [`Performer::counters`] 声明的顺序读取持有者的实时变量。
-///
-/// 槽位从零开始，读写时使用越界下标会触发 panic。
-pub(crate) trait Values {
-    fn value(&self, slot: usize) -> f64;
+/// 持有者内部的资源编号。角色按登记顺序定义编号，同一编号可在不同实例中复用。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ResourceId(u8);
+
+impl ResourceId {
+    pub(crate) const fn new(index: u8) -> Self {
+        Self(index)
+    }
+
+    pub(crate) const fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    /// 将场景中的变量名解析到当前持有者的资源表。
+    pub(crate) fn resolve(keys: &[&str], key: &str) -> Option<Self> {
+        let index = keys.iter().position(|&name| name == key)?;
+        u8::try_from(index).ok().map(Self)
+    }
 }
 
-/// 供砂金·戏浪响应 [`Performer::on_event`] 时读写计数和发放奖励。
+/// 每个参演实例独享一份资源与角色状态。字段的含义和场景数值的转换由角色定义。
+#[derive(Clone)]
+pub(crate) enum Counters {
+    Wolf(super::silver_wolf_999::WolfState),
+    Wave(super::aventurine_sp::WaveState),
+}
+
+impl Counters {
+    pub(crate) fn keys(&self) -> &'static [&'static str] {
+        match self {
+            Self::Wolf(_) => super::silver_wolf_999::WolfState::KEYS,
+            Self::Wave(_) => super::aventurine_sp::WaveState::KEYS,
+        }
+    }
+
+    pub(crate) fn get(&self, id: ResourceId) -> &f64 {
+        match self {
+            Self::Wolf(s) => s.get(id),
+            Self::Wave(s) => s.get(id),
+        }
+    }
+
+    pub(crate) fn set(&mut self, id: ResourceId, value: f64) {
+        match self {
+            Self::Wolf(s) => s.set(id, value),
+            Self::Wave(s) => s.set(id, value),
+        }
+    }
+}
+
+/// 场景通常用 0 和 1 表示开关。自定义效果写入的其他数值原样保留，判定阈值由角色决定。
+#[derive(Clone, Copy, Default)]
+pub(super) enum Flag {
+    #[default]
+    Off,
+    On,
+    Custom(f64),
+}
+
+impl Flag {
+    pub(super) fn from_value(value: f64) -> Self {
+        match value {
+            0. if value.is_sign_positive() => Self::Off,
+            1. => Self::On,
+            _ => Self::Custom(value),
+        }
+    }
+
+    pub(super) fn value(&self) -> &f64 {
+        match self {
+            Self::Off => &0.,
+            Self::On => &1.,
+            Self::Custom(v) => v,
+        }
+    }
+}
+
+/// 按持有者读取当前资源。未登记资源的参演者返回空。
+pub(crate) trait Values {
+    fn counters(&self) -> Option<&Counters>;
+
+    fn value(&self, id: ResourceId) -> f64 {
+        *self.counters().expect("bound performer").get(id)
+    }
+}
+
+/// 砂金·戏浪响应动作时更新自己的状态，再向持有者或队伍发放奖励。
 ///
 /// [`Self::own`] 判断行动者是否为持有者，[`Self::front`] 判断行动者是否在前台。
 /// 升格和「好活当赏」归持有者，笑点和阿哈时刻的速度由全队共享。
 /// 增加「好活当赏」、笑点或时刻速度时，传入的增量须为有限非负数。
 pub(crate) trait Context: Values {
-    /// 直接覆盖已绑定的计数，跳过 [`UnitContext::write`] 的校验和写入规则。调用方负责限幅。
-    fn set_value(&mut self, slot: usize, value: f64);
+    fn counters_mut(&mut self) -> &mut Counters;
     fn own(&self) -> bool;
     fn front(&self) -> bool;
     fn in_moment(&self) -> bool;
@@ -134,9 +212,9 @@ impl Default for Support {
 pub(crate) trait Performer: Sync {
     /// 返回持有者动作表和阿哈时刻参演记录共用的基础欢愉技 ID。
     fn base(&self) -> &'static str;
-    /// 按槽位顺序列出持有者在装配时初始化的变量键。建场时缺少任一键都会报错。
-    fn counters(&self) -> &'static [&'static str] {
-        &[]
+    /// 创建持有者的资源与私有状态。建场时缺少任一键都会报错。
+    fn counters(&self) -> Option<Counters> {
+        None
     }
     /// 返回持有者身上的结界修饰器 ID。声明结界后，引擎仅在持有者存活时计算我方加成。
     fn field(&self) -> Option<&'static str> {
@@ -232,10 +310,10 @@ pub(crate) trait SkillRules: Sync {
     fn merrymaking(&self, kind: Option<ActionKind>, values: &dyn Values) -> f64;
     /// 响应已按来源和存活条件筛选的事件，更新本人变量或执行效果。
     fn react(&self, event: UnitEvent, ctx: &mut dyn UnitContext) -> Result<(), String>;
-    /// 若弹幕等待续打，返回进度槽位和待写入的新值。
+    /// 若弹幕等待续打，校验剩余进度后返回资源编号和待写入的新值。非法进度返回错误。
     ///
     /// 引擎确认本人能行动且有可选敌人后，先写入新值，再将额外回合入队。
-    fn continuation(&self, values: &dyn Values) -> Option<(usize, f64)>;
+    fn continuation(&self, values: &dyn Values) -> Result<Option<(ResourceId, f64)>, String>;
     /// 在当前攻击内依次结算技能各段，弹幕中途清场时将剩余进度写入本人变量。
     fn attack(
         &self,
@@ -257,12 +335,12 @@ pub(crate) enum SkillAttack {
 pub(crate) trait UnitContext: Values {
     /// 判断引擎指定的行动者是否为本人。团队笑点和控制事件未指定行动者，返回 `false`。
     fn own(&self) -> bool;
-    /// 将 `value` 作为持有者指定槽位的新值写入，非有限值会在写入前返回错误。
+    /// 将 `value` 作为持有者指定资源编号的新值写入，非有限值会在写入前返回错误。
     ///
     /// 引擎先按变量规则限幅再写入。实际值变化时，按规则使伤害面板缓存失效，
     /// 或在变量从零转正时延长增益。持有者存活且数值增加时，最后结算已登记的奖励。
     /// 奖励执行失败会返回错误，之前的写入保留。
-    fn write(&mut self, slot: usize, value: f64) -> Result<(), String>;
+    fn write(&mut self, slot: ResourceId, value: f64) -> Result<(), String>;
     fn promoted(&self) -> bool;
     /// 返回本次欢愉伤害采用的点数，已计入 [`SkillRules::moment_points`] 的修正。
     fn points(&self) -> f64;

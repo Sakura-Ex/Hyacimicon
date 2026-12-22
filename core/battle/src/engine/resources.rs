@@ -170,6 +170,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err(format!("missing ultimate resource for {:?}", unit.spec.id));
         };
         let _before = match balance.storage {
+            BalanceStorage::Bound(id) => return self.write_resource(actor, recipient, id, value),
             BalanceStorage::Dynamic(key) => {
                 return self.write_dynamic_value(actor, recipient, key, value);
             }

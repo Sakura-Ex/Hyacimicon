@@ -1,7 +1,7 @@
 //! 比较在同一自然回合选招点创建分支与从开局回放的耗时。
 //!
 //! 固定种子 42，手动回放默认提交首个合法操作。`turn` 按自然回合选招窗口计数，
-//! `team-waves` 取第 1、3 次，`silver-wolf` 取第 2 次。
+//! `team-waves` 取第 1、3 次，`silver-wolf` 和 `aventurine-sp` 取第 2 次。
 //! `fork` 复制等待提交的会话，`replay` 从头重建到同一窗口。
 //! `fork_and_advance` 创建分支后提交首项，再推进到下一决策或战斗结束。
 //! `auto` 从开局运行自动战斗，计入模拟期间的会话销毁。
@@ -21,7 +21,7 @@ use std::{hint::black_box, time::Instant};
 
 const SEED: u64 = 42;
 
-fn wolf() -> Scenario {
+fn performer(id: u32, element: Element) -> Scenario {
     let mut s = ScenarioFile::from_slice(include_bytes!("duel.json"))
         .unwrap()
         .battle;
@@ -34,8 +34,8 @@ fn wolf() -> Scenario {
         s.mechanics.element_profiles.insert(
             unit.id.clone(),
             ElementProfile {
-                damage_bonus: [(Element::Imaginary, 0.)].into(),
-                resistance: [(Element::Imaginary, 0.)].into(),
+                damage_bonus: [(element, 0.)].into(),
+                resistance: [(element, 0.)].into(),
             },
         );
     }
@@ -43,8 +43,11 @@ fn wolf() -> Scenario {
         row: BattleRow::Front,
         ..Default::default()
     });
-    let mut b = CharacterBuild::new("hero", 150602);
+    let mut b = CharacterBuild::new("hero", id);
     b.initial_energy = Some(0.);
+    s.mechanics
+        .base_speed
+        .insert("hero".into(), s.allies[0].stats.speed);
     s.install_lineup(
         &[b],
         TeamBuild {
@@ -127,8 +130,10 @@ fn main() {
     let team = ScenarioFile::from_slice(include_bytes!("team-waves.json"))
         .unwrap()
         .battle;
-    let wolf = wolf();
+    let wolf = performer(150602, Element::Imaginary);
+    let wave = performer(151302, Element::Quantum);
     measure("team-waves", &team, 1);
     measure("team-waves", &team, 3);
     measure("silver-wolf", &wolf, 2);
+    measure("aventurine-sp", &wave, 2);
 }

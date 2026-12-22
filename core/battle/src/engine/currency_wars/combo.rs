@@ -38,9 +38,7 @@ impl<F: DamageFormula> State<'_, F> {
             .unwrap_or_default();
         let rate = (dance_rate + base_rate + bonus).min(1.);
         if rate > 0. && self.roll_effect(actor, &action.id, actor, rate)? {
-            if let Some(extra) = self.units[actor].dynamic_values.get_mut(key) {
-                *extra = 0.;
-            }
+            self.units[actor].dynamic_values.update(key, |_| 0.);
             // 插入时重新选招，按实际选择支付战技点。
             self.enqueue(Pending {
                 actor,

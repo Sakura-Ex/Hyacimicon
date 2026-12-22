@@ -1,5 +1,7 @@
 //! 战斗拥有的可变状态、运行时实例和开场初始化。
+mod dynamic;
 mod field;
+use crate::characters::elation::runtime::ResourceId;
 mod memosprites;
 mod status_links;
 use super::*;
@@ -164,11 +166,12 @@ pub(super) struct UnitSpec<'a> {
     pub(super) revival: Option<&'a Revival>,
 }
 
-/// 动态余额只保存键，数值由当前实例的变量表持有。
+/// 建场时将参演者的动态余额绑定到本人资源编号，其他动态余额沿用场景键。
 #[derive(Clone, Copy)]
 pub(super) enum BalanceStorage<'a> {
     Direct(f64),
     Dynamic(&'a str),
+    Bound(ResourceId),
 }
 
 /// 入场时绑定施放条件。动作权限、表达式和观测均从同一存储位置读取余额。
@@ -185,7 +188,7 @@ pub(super) struct UltimateBalance<'a> {
 impl<'a> UltimateBalance<'a> {
     pub(super) fn dynamic_key(&self) -> Option<&'a str> {
         match self.storage {
-            BalanceStorage::Direct(_) => None,
+            BalanceStorage::Direct(_) | BalanceStorage::Bound(_) => None,
             BalanceStorage::Dynamic(key) => Some(key),
         }
     }
@@ -193,7 +196,12 @@ impl<'a> UltimateBalance<'a> {
     pub(super) fn amount(&self, unit: &CombatUnit<'_>) -> f64 {
         match self.storage {
             BalanceStorage::Direct(value) => value,
-            BalanceStorage::Dynamic(key) => unit.dynamic_values[key],
+            BalanceStorage::Dynamic(key) => unit
+                .dynamic_values
+                .get(key)
+                .copied()
+                .expect("validated resource"),
+            BalanceStorage::Bound(id) => unit.dynamic_values[id],
         }
     }
 
@@ -276,7 +284,7 @@ pub(super) struct CombatUnit<'a> {
     /// 单位当前韧性或按单位关联的初始韧性。
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
-    pub(super) dynamic_values: std::collections::BTreeMap<String, f64>,
+    pub(super) dynamic_values: dynamic::DynamicValues,
     /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
     pub(super) unit_rules: Option<UnitRules<'a>>,
     /// 当前施放期间借用的专属面板。
@@ -426,7 +434,8 @@ impl<'a> CombatUnit<'a> {
                 .dynamic_values
                 .get(spec.id)
                 .cloned()
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into(),
             unit_rules: None,
             borrowed: None,
             modifiers: ModifierBook::default(),
@@ -510,18 +519,7 @@ impl<'a> CombatUnit<'a> {
 
     // 复用上一轮的键和字符串，数值、层数和剩余时间始终按当前实例重写。
     fn refresh_snapshot_lists(&self, previous: &mut UnitResult) {
-        let values = &mut previous.dynamic_values;
-        if !values.is_empty() || !self.dynamic_values.is_empty() {
-            if values.len() == self.dynamic_values.len()
-                && values.keys().eq(self.dynamic_values.keys())
-            {
-                for (old, current) in values.values_mut().zip(self.dynamic_values.values()) {
-                    *old = *current;
-                }
-            } else {
-                values.clone_from(&self.dynamic_values);
-            }
-        }
+        self.dynamic_values.snapshot(&mut previous.dynamic_values);
         let active = &self.modifiers.instances;
         let states = &mut previous.modifiers;
         if active.is_empty() {
@@ -1737,7 +1735,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         self.refresh_unit_snapshot(index, &mut out)?;
         if !FINAL {
-            out.dynamic_values = unit.dynamic_values.clone();
+            unit.dynamic_values.snapshot(&mut out.dynamic_values);
             out.modifiers = unit.modifiers.states();
         }
         Ok(out)
@@ -1781,7 +1779,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for (i, snapshot) in snapshots.iter_mut().enumerate() {
             let index = self.runtime_actor_index(i);
             let unit = &mut self.units[index];
-            snapshot.dynamic_values = std::mem::take(&mut unit.dynamic_values);
+            snapshot.dynamic_values = std::mem::take(&mut unit.dynamic_values).into_map();
             snapshot.modifiers = std::mem::take(&mut unit.modifiers.instances)
                 .into_iter()
                 .map(|modifier| modifier.state)

@@ -2,20 +2,20 @@
 use super::*;
 #[expect(deprecated, reason = "银狼沿用旧技能接口")]
 use crate::characters::elation::runtime::{AttackContext, SkillRules, UnitContext, Values};
+use crate::characters::elation::runtime::{Counters, ResourceId};
 pub(in crate::engine) use crate::characters::elation::runtime::{SkillAttack, UnitEvent};
 use crate::engine::performers::Slots;
 
 struct ActionContext<'s, 'a, F> {
     state: &'s mut State<'a, F>,
     owner: usize,
-    keys: &'static [&'static str],
     action: &'s str,
     own: bool,
 }
 
 impl<F> Values for ActionContext<'_, '_, F> {
-    fn value(&self, slot: usize) -> f64 {
-        self.state.units[self.owner].dynamic_values[self.keys[slot]]
+    fn counters(&self) -> Option<&Counters> {
+        self.state.units[self.owner].dynamic_values.bound.as_deref()
     }
 }
 
@@ -23,11 +23,15 @@ impl<F: DamageFormula> UnitContext for ActionContext<'_, '_, F> {
     fn own(&self) -> bool {
         self.own
     }
-    fn write(&mut self, slot: usize, value: f64) -> Result<(), String> {
+    fn write(&mut self, slot: ResourceId, value: f64) -> Result<(), String> {
         let i = self.owner;
-        let key = self.keys[slot];
-        self.state
-            .write_dynamic_value(i, i, key, finite(value, key)?)
+        if !value.is_finite() {
+            return Err(format!(
+                "nonfinite {}",
+                self.state.units[i].dynamic_values.name(slot)
+            ));
+        }
+        self.state.write_resource(i, i, slot, value)
     }
     fn promoted(&self) -> bool {
         self.state.elation_promoted(self.owner)
@@ -80,7 +84,6 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         &mut self,
         hit: &mut dyn FnMut(&mut dyn AttackContext) -> Result<(), String>,
     ) -> Result<(), String> {
-        let keys = self.keys;
         let action = self.action;
         let i = self.owner;
         let target = self
@@ -94,7 +97,6 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
             hit(&mut ActionContext {
                 state,
                 owner: i,
-                keys,
                 action,
                 own: true,
             })
@@ -174,9 +176,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         actor: usize,
     ) -> Option<(&'a dyn SkillRules, Slots<'_>)> {
-        let skills = self.units[actor].unit_rules?.skills;
-        let binding = self.performers.iter().find(|b| b.owner == actor)?;
-        Some((skills, self.performer_values(binding)))
+        let unit = &self.units[actor];
+        Some((unit.unit_rules?.skills, Slots { unit }))
     }
 
     pub(in crate::engine) fn weakness_override(&self, target: usize) -> Option<fn(f64) -> f64> {
@@ -208,14 +209,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 _ if !self.units[owner].alive() => continue,
                 _ => {}
             }
-            let keys = binding.keys;
             let action = action.unwrap_or_else(|| binding.rules.base());
             rules.skills.react(
                 event,
                 &mut ActionContext {
                     state: self,
                     owner,
-                    keys,
                     action,
                     own,
                 },
@@ -247,10 +246,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         attack: SkillAttack,
     ) -> Result<(), String> {
-        let (skills, values) = self
+        let (skills, _) = self
             .action_runtime(actor)
             .ok_or("missing performer attack owner")?;
-        let keys = values.keys;
         if !self.ensure_attack(actor, action)? {
             return Ok(());
         }
@@ -258,7 +256,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             &mut ActionContext {
                 state: self,
                 owner: actor,
-                keys,
                 action,
                 own: true,
             },
@@ -275,11 +272,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let Some(rules) = self.units[i].unit_rules else {
                 continue;
             };
-            let Some((slot, next)) = rules.skills.continuation(&self.performer_values(binding))
+            let Some((slot, next)) = rules.skills.continuation(&self.performer_values(binding))?
             else {
                 continue;
             };
-            let key = binding.keys[slot];
             if !self.can_act(i) {
                 continue;
             }
@@ -297,7 +293,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .iter()
                 .any(|&j| self.is_primary_enemy(i, j))
             {
-                self.write_dynamic_value(i, i, key, next)?;
+                self.write_resource(i, i, slot, next)?;
                 self.enqueue(Pending {
                     actor: i,
                     summon: None,

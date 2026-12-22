@@ -107,11 +107,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let owner = op.actor;
         let partner = self.mark_assist(owner, user, rule);
         if user != owner || !rule.self_free {
-            let charges = self.units[owner]
+            self.units[owner]
                 .dynamic_values
-                .get_mut(&rule.charges)
+                .update(&rule.charges, |charges| charges - 1.)
                 .ok_or("missing assist charges")?;
-            *charges -= 1.;
         }
         trace!(
             self,

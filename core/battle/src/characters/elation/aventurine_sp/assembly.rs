@@ -1,5 +1,3 @@
-#[expect(deprecated, reason = "砂金·戏浪沿用旧计数声明")]
-use crate::characters::elation::runtime::Performer;
 use crate::model::*;
 
 pub(crate) fn install(
@@ -32,8 +30,7 @@ pub(crate) fn install_with(
     kit: AventurineSp,
 ) -> Result<(), String> {
     super::install(scene, input, kit)?;
-    #[expect(deprecated, reason = "登记砂金·戏浪的旧计数槽")]
-    for &key in kit.counters() {
+    for &key in super::WaveState::KEYS {
         if scene.set_value(key.into(), 0.).is_some() {
             return Err(format!("duplicate variable {key}"));
         }

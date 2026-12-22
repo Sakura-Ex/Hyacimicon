@@ -1,5 +1,6 @@
 //! 建场绑定参演实例，分派时检查存活与行动权限。
 use super::*;
+use crate::characters::elation::runtime::Counters;
 pub(super) use crate::characters::elation::runtime::Event;
 #[expect(deprecated, reason = "绑定与分派三个旧欢愉监听器")]
 use crate::characters::elation::runtime::{
@@ -16,7 +17,6 @@ pub(super) struct Binding<'a> {
     pub(super) attack_bonus: Option<&'a dyn AttackBonus>,
     pub(super) field: Option<&'static str>,
     pub(super) support: Support,
-    pub(super) keys: &'static [&'static str],
     team_modifier: Option<&'static Effect>,
 }
 
@@ -85,22 +85,24 @@ pub(super) fn bind<'a>(
                 _ => return Err(format!("invalid performer team modifier for {id:?}")),
             }
         }
-        let keys = rules.counters();
-        for &key in keys {
-            if !unit.dynamic_values.contains_key(key) {
-                return Err(format!("missing performer counter {id:?}/{key}"));
+        if let Some(state) = rules.counters() {
+            unit.dynamic_values.bind(id, state)?;
+        }
+        if let Some(balance) = &mut unit.ultimate_resource {
+            if let Some(resource) = balance
+                .dynamic_key()
+                .and_then(|key| unit.dynamic_values.resolve(key))
+            {
+                balance.storage = state::BalanceStorage::Bound(resource);
             }
         }
         if let Some(config) = rules.unit_rules() {
             for rule in config.values.iter().filter(|rule| rule.ultimate_balance) {
-                if unit
-                    .ultimate_resource
-                    .and_then(|balance| balance.dynamic_key())
-                    != Some(rule.key)
+                if !matches!(unit.ultimate_resource.map(|b| b.storage), Some(state::BalanceStorage::Bound(resource)) if resource == rule.id)
                 {
                     return Err(format!(
                         "invalid dynamic value rule owner {owner}: missing resource {id:?}/{}",
-                        rule.key
+                        unit.dynamic_values.name(rule.id)
                     ));
                 }
             }
@@ -116,7 +118,6 @@ pub(super) fn bind<'a>(
             attack_bonus: rules.attack_bonus(),
             field,
             support,
-            keys,
             team_modifier,
         });
     }
@@ -124,12 +125,11 @@ pub(super) fn bind<'a>(
 }
 
 pub(super) struct Slots<'a> {
-    pub(super) keys: &'static [&'static str],
     pub(super) unit: &'a state::CombatUnit<'a>,
 }
 impl Values for Slots<'_> {
-    fn value(&self, slot: usize) -> f64 {
-        self.unit.dynamic_values[self.keys[slot]]
+    fn counters(&self) -> Option<&Counters> {
+        self.unit.dynamic_values.bound.as_deref()
     }
 }
 
@@ -141,17 +141,21 @@ struct Dispatch<'s, 'a, F> {
 }
 
 impl<F> Values for Dispatch<'_, '_, F> {
-    fn value(&self, slot: usize) -> f64 {
-        self.state.units[self.binding.owner].dynamic_values[self.binding.keys[slot]]
+    fn counters(&self) -> Option<&Counters> {
+        self.state.units[self.binding.owner]
+            .dynamic_values
+            .bound
+            .as_deref()
     }
 }
 
 impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
-    fn set_value(&mut self, slot: usize, value: f64) {
-        let values = &mut self.state.units[self.binding.owner].dynamic_values;
-        *values
-            .get_mut(self.binding.keys[slot])
-            .expect("bound performer counter") = value;
+    fn counters_mut(&mut self) -> &mut Counters {
+        self.state.units[self.binding.owner]
+            .dynamic_values
+            .bound
+            .as_deref_mut()
+            .expect("bound performer")
     }
     fn own(&self) -> bool {
         self.actor == self.binding.owner
@@ -230,7 +234,6 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn performer_values(&self, binding: &Binding<'_>) -> Slots<'_> {
         Slots {
-            keys: binding.keys,
             unit: &self.units[binding.owner],
         }
     }

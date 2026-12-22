@@ -2,6 +2,7 @@
 use super::*;
 #[expect(deprecated, reason = "砂金·戏浪沿用旧欢愉监听接口")]
 use crate::characters::elation::runtime::{Context, Event, Panel, Performer, Values};
+use crate::characters::elation::runtime::{Counters, Flag, ResourceId};
 
 #[derive(Default)]
 struct Reward {
@@ -48,41 +49,98 @@ impl Promotion {
         }
     }
 }
-// 组装与建场按同一顺序登记。角色只通过槽位访问本人的计数。
-const HEAT: usize = 0;
-const PENDING: usize = 1;
-const CASTS: usize = 2;
-const READY: usize = 3;
-const SPENT: usize = 4;
-const USED: usize = 5;
+const HEAT: ResourceId = ResourceId::new(0);
+const SPENT: ResourceId = ResourceId::new(1);
+const CASTS: ResourceId = ResourceId::new(2);
+const USED: ResourceId = ResourceId::new(3);
+const PENDING: ResourceId = ResourceId::new(4);
+const READY: ResourceId = ResourceId::new(5);
 
 const KEYS: [&str; 6] = {
     let mut keys = [""; 6];
-    keys[HEAT] = "aventurine_sp/heat";
-    keys[PENDING] = "aventurine_sp/pending";
-    keys[CASTS] = "aventurine_sp/casts";
-    keys[READY] = "aventurine_sp/ready";
-    keys[SPENT] = "aventurine_sp/spent";
-    keys[USED] = "aventurine_sp/old_dream";
+    keys[HEAT.index()] = "aventurine_sp/heat";
+    keys[PENDING.index()] = "aventurine_sp/pending";
+    keys[CASTS.index()] = "aventurine_sp/casts";
+    keys[READY.index()] = "aventurine_sp/ready";
+    keys[SPENT.index()] = "aventurine_sp/spent";
+    keys[USED.index()] = "aventurine_sp/old_dream";
     keys
 };
-pub(super) const SPENT_KEY: &str = KEYS[SPENT];
+pub(super) const SPENT_KEY: &str = KEYS[SPENT.index()];
 
-impl AventurineSp {
-    fn heat(self, c: &mut dyn Context, amount: f64) {
-        let before = c.value(HEAT);
-        let after = (before + amount).min(self.cap());
-        c.set_value(HEAT, after);
-        c.set_value(
-            PENDING,
-            c.value(PENDING) + self.thresholds(after) - self.thresholds(before),
-        );
+/// 时刻外待施放次数。场景效果可以写入小数，扣次后最低为零。
+#[derive(Clone, Default)]
+struct PendingCasts(f64);
+
+impl PendingCasts {
+    fn consume(&mut self) {
+        self.0 = (self.0 - 1.).max(0.);
+    }
+}
+
+/// 热度、已消耗热度、施放次数和旧梦次数连续存放。待施放与时刻内强化资格独立变化。
+#[derive(Clone, Default)]
+pub(crate) struct WaveState {
+    resources: [f64; 4],
+    pending: PendingCasts,
+    ready: Flag,
+}
+
+impl WaveState {
+    pub(in crate::characters::elation) const KEYS: &'static [&'static str] = &KEYS;
+
+    pub(in crate::characters::elation) fn get(&self, id: ResourceId) -> &f64 {
+        match id {
+            PENDING => &self.pending.0,
+            READY => self.ready.value(),
+            _ => &self.resources[id.index()],
+        }
     }
 
+    pub(in crate::characters::elation) fn set(&mut self, id: ResourceId, value: f64) {
+        match id {
+            PENDING => self.pending = PendingCasts(value),
+            READY => self.ready = Flag::from_value(value),
+            _ => self.resources[id.index()] = value,
+        }
+    }
+
+    fn read(values: &dyn Values) -> &Self {
+        let Some(Counters::Wave(state)) = values.counters() else {
+            unreachable!("bound wave state")
+        };
+        state
+    }
+
+    fn edit(ctx: &mut dyn Context) -> &mut Self {
+        let Counters::Wave(state) = ctx.counters_mut() else {
+            unreachable!("bound wave state")
+        };
+        state
+    }
+
+    fn gain_heat(&mut self, kit: AventurineSp, amount: f64) {
+        let before = self.resources[HEAT.index()];
+        let after = (before + amount).min(kit.cap());
+        self.resources[HEAT.index()] = after;
+        self.pending.0 = self.pending.0 + kit.thresholds(after) - kit.thresholds(before);
+    }
+
+    fn all_in(&mut self, consume: bool) {
+        self.resources[SPENT.index()] = self.resources[HEAT.index()];
+        if consume {
+            self.resources[HEAT.index()] = 0.;
+            self.ready = Flag::Off;
+        }
+    }
+}
+
+impl AventurineSp {
     fn dream(self, c: &mut dyn Context, reward: &mut Reward) {
-        if self.dream && c.value(USED) < 6. {
-            c.set_value(USED, c.value(USED) + 1.);
-            self.heat(c, 2.);
+        let state = WaveState::edit(c);
+        if self.dream && state.resources[USED.index()] < 6. {
+            state.resources[USED.index()] += 1.;
+            state.gain_heat(self, 2.);
             reward.crit = true;
         }
     }
@@ -103,8 +161,8 @@ impl Performer for AventurineSp {
     fn base(&self) -> &'static str {
         ELATION
     }
-    fn counters(&self) -> &'static [&'static str] {
-        &KEYS
+    fn counters(&self) -> Option<Counters> {
+        Some(Counters::Wave(WaveState::default()))
     }
     fn team_modifier(&self) -> Option<&'static Effect> {
         static DREAM: std::sync::LazyLock<Effect> =
@@ -165,12 +223,13 @@ impl Performer for AventurineSp {
     }
 
     fn pending(&self, values: &dyn Values) -> bool {
-        values.value(PENDING) > 0.
+        WaveState::read(values).pending.0 > 0.
     }
 
     fn replacement(&self, action: &str, c: &dyn Values, in_moment: bool) -> Option<&'static str> {
         (action == ELATION
-            && ((self.rank >= 6 && c.value(CASTS) >= 2.) || (in_moment && c.value(READY) > 0.)))
+            && ((self.rank >= 6 && c.value(CASTS) >= 2.)
+                || (in_moment && *WaveState::read(c).ready.value() > 0.)))
             .then_some(ALL_IN)
     }
 }
@@ -192,7 +251,7 @@ impl AventurineSp {
         if !own && front {
             let promoted = self.promotion(p.active);
             let amount = 1. + if promoted { p.values().1 } else { 0. };
-            self.heat(c, amount);
+            WaveState::edit(c).gain_heat(self, amount);
             r.points += amount;
             if !self.war && (self.solo || promoted) {
                 r.banger += 2.;
@@ -206,18 +265,15 @@ impl AventurineSp {
         r
     }
     fn cast(self, c: &mut dyn Context, action: &str, kind: ActionKind, in_moment: bool) {
+        let state = WaveState::edit(c);
         if action == SKILL {
-            c.set_value(USED, 0.);
+            state.resources[USED.index()] = 0.;
         }
         if kind == ActionKind::Elation && !in_moment {
-            c.set_value(PENDING, (c.value(PENDING) - 1.).max(0.));
+            state.pending.consume();
         }
         if action == ALL_IN {
-            c.set_value(SPENT, c.value(HEAT));
-            if in_moment || self.rank < 6 {
-                c.set_value(HEAT, 0.);
-                c.set_value(READY, 0.);
-            }
+            state.all_in(in_moment || self.rank < 6);
         }
     }
     fn finish(
@@ -233,25 +289,26 @@ impl AventurineSp {
         if own {
             match action {
                 SKILL => {
-                    self.heat(c, 4.);
+                    WaveState::edit(c).gain_heat(self, 4.);
                     r.points = 4.;
                 }
                 ULT => {
-                    self.heat(c, 8.);
+                    WaveState::edit(c).gain_heat(self, 8.);
                     r.points = 6.;
                 }
                 TECH => {
-                    self.heat(c, 2.);
+                    WaveState::edit(c).gain_heat(self, 2.);
                     r.banger = 20.;
                 }
                 ELATION | ALL_IN => {
-                    c.set_value(CASTS, c.value(CASTS) + 1.);
-                    c.set_value(SPENT, 0.);
+                    let state = WaveState::edit(c);
+                    state.resources[CASTS.index()] += 1.;
+                    state.resources[SPENT.index()] = 0.;
                     if !in_moment {
-                        c.set_value(READY, 1.);
+                        state.ready = Flag::On;
                     }
                     if self.rank >= 2 {
-                        self.heat(c, 4.);
+                        WaveState::edit(c).gain_heat(self, 4.);
                     }
                 }
                 _ => {}

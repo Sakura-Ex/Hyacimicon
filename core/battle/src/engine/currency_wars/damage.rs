@@ -235,7 +235,7 @@ impl CurrencyWarsDamage<'_> {
         };
         if let Some(rules) = units[actor].unit_rules {
             for rule in rules.values.iter().filter(|r| r.damage_bonus) {
-                let value = units[actor].dynamic_values[rule.key];
+                let value = units[actor].dynamic_values[rule.id];
                 panel.damage_bonus += rules.skills.damage_bonus(value);
             }
         }

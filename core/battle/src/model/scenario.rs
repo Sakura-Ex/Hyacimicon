@@ -196,7 +196,7 @@ pub(crate) struct UnitRules<'a> {
 /// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
 #[derive(Clone, Copy)]
 pub(crate) struct DynamicValueRule {
-    pub key: &'static str,
+    pub id: crate::characters::elation::runtime::ResourceId,
     /// 此键必须绑定到持有者的终结技资源。
     pub ultimate_balance: bool,
     pub on_gain: Option<GainEffects>,

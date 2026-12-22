@@ -6,12 +6,13 @@ use crate::characters::elation::runtime::{
     AttackContext, Panel, Performer, SkillAttack, SkillRules, Support, UnitContext, UnitEvent,
     Values,
 };
+use crate::characters::elation::runtime::{Counters, Flag, ResourceId};
 use crate::mechanics::attributes::Attribute;
 
 impl SilverWolf999 {
     fn value_rules(&self) -> &'static [DynamicValueRule] {
         const SCORE_RULE: DynamicValueRule = DynamicValueRule {
-            key: SCORE,
+            id: POINTS,
             ultimate_balance: true,
             on_gain: None,
             extend_buffs_on_activation: false,
@@ -25,7 +26,7 @@ impl SilverWolf999 {
                 ..SCORE_RULE
             },
             DynamicValueRule {
-                key: REMAIN,
+                id: TURNS,
                 ultimate_balance: false,
                 on_gain: None,
                 extend_buffs_on_activation: true,
@@ -40,28 +41,114 @@ impl SilverWolf999 {
     }
 }
 
-const POINTS: usize = 0;
-const ARMED: usize = 1;
-const TURNS: usize = 2;
-const PROBABILITY: usize = 3;
-const BULLETS: usize = 4;
-const REWARDS: usize = 5;
-const CONTINUE: usize = 6;
+const POINTS: ResourceId = ResourceId::new(0);
+const TURNS: ResourceId = ResourceId::new(1);
+const PROBABILITY: ResourceId = ResourceId::new(2);
+const BULLETS: ResourceId = ResourceId::new(3);
+const REWARDS: ResourceId = ResourceId::new(4);
+const ARMED: ResourceId = ResourceId::new(5);
+const CONTINUE: ResourceId = ResourceId::new(6);
+
+/// 续打保留原回合类型。外部写入非法编号时保留原值，在排队或施放时报告错误。
+#[derive(Clone, Copy, Default)]
+enum Resume {
+    #[default]
+    Fresh,
+    Queued {
+        extra: bool,
+    },
+    Waiting {
+        extra: bool,
+    },
+    Invalid(f64),
+}
+
+impl Resume {
+    fn decode(value: f64) -> Self {
+        match value {
+            0. => Self::Fresh,
+            1. | 2. => Self::Queued { extra: value == 2. },
+            3. | 4. => Self::Waiting { extra: value == 4. },
+            _ => Self::Invalid(value),
+        }
+    }
+
+    fn value(&self) -> &f64 {
+        match self {
+            Self::Fresh => &0.,
+            Self::Queued { extra: false } => &1.,
+            Self::Queued { extra: true } => &2.,
+            Self::Waiting { extra: false } => &3.,
+            Self::Waiting { extra: true } => &4.,
+            Self::Invalid(value) => value,
+        }
+    }
+}
+
+/// 隐藏分、变身回合、概率、余弹和余盒连续存放。防火墙与续打阶段按各自规则转换。
+#[derive(Clone, Default)]
+pub(crate) struct WolfState {
+    resources: [f64; 5],
+    firewall: Flag,
+    resume: Resume,
+}
+
+impl WolfState {
+    pub(in crate::characters::elation) const KEYS: &'static [&'static str] = &KEYS;
+
+    pub(in crate::characters::elation) fn get(&self, id: ResourceId) -> &f64 {
+        match id {
+            ARMED => self.firewall.value(),
+            CONTINUE => self.resume.value(),
+            _ => &self.resources[id.index()],
+        }
+    }
+
+    pub(in crate::characters::elation) fn set(&mut self, id: ResourceId, value: f64) {
+        match id {
+            ARMED => self.firewall = Flag::from_value(value),
+            CONTINUE => self.resume = Resume::decode(value),
+            _ => self.resources[id.index()] = value,
+        }
+    }
+
+    fn read(values: &dyn Values) -> &Self {
+        let Some(Counters::Wolf(state)) = values.counters() else {
+            unreachable!("bound wolf state")
+        };
+        state
+    }
+
+    fn barrage(&self, extra: bool) -> Result<Barrage, String> {
+        match self.resume {
+            Resume::Fresh => Barrage::start(extra, None),
+            Resume::Invalid(_) => Err("invalid remaining Silver Wolf barrage".into()),
+            Resume::Queued { extra } | Resume::Waiting { extra } => Barrage::start(
+                extra,
+                Some((
+                    self.resources[BULLETS.index()],
+                    self.resources[REWARDS.index()],
+                )),
+            ),
+        }
+    }
+}
+
 const KEYS: [&str; 7] = {
     let mut keys = [""; 7];
-    keys[POINTS] = SCORE;
-    keys[TURNS] = REMAIN;
-    keys[BULLETS] = HITS;
-    keys[REWARDS] = BOXES;
-    keys[CONTINUE] = RESUME;
-    keys[PROBABILITY] = CHANCE;
-    keys[ARMED] = rules::ARMED;
+    keys[POINTS.index()] = SCORE;
+    keys[TURNS.index()] = REMAIN;
+    keys[BULLETS.index()] = HITS;
+    keys[REWARDS.index()] = BOXES;
+    keys[CONTINUE.index()] = RESUME;
+    keys[PROBABILITY.index()] = CHANCE;
+    keys[ARMED.index()] = rules::ARMED;
     keys
 };
 
 pub(super) fn variables() -> impl Iterator<Item = (&'static str, f64)> {
     KEYS.into_iter().enumerate().map(|(slot, key)| {
-        let initial = if matches!(slot, PROBABILITY | ARMED) {
+        let initial = if slot == PROBABILITY.index() || slot == ARMED.index() {
             1.
         } else {
             0.
@@ -91,8 +178,8 @@ impl Performer for SilverWolf999 {
         })
     }
 
-    fn counters(&self) -> &'static [&'static str] {
-        &KEYS
+    fn counters(&self) -> Option<Counters> {
+        Some(Counters::Wolf(WolfState::default()))
     }
 
     fn replacement(
@@ -199,8 +286,16 @@ impl SkillRules for SilverWolf999 {
         Ok(())
     }
 
-    fn continuation(&self, values: &dyn Values) -> Option<(usize, f64)> {
-        Barrage::queued(values.value(CONTINUE)).map(|next| (CONTINUE, next))
+    fn continuation(&self, values: &dyn Values) -> Result<Option<(ResourceId, f64)>, String> {
+        let state = WolfState::read(values);
+        match state.resume {
+            Resume::Waiting { extra } => {
+                state.barrage(extra)?;
+                Ok(Some((CONTINUE, *Resume::Queued { extra }.value())))
+            }
+            Resume::Invalid(_) => Err("invalid remaining Silver Wolf barrage".into()),
+            _ => Ok(None),
+        }
     }
 
     fn attack(
@@ -264,19 +359,17 @@ impl SilverWolf999 {
     }
 
     fn barrage(self, ctx: &mut dyn AttackContext, action: &str) -> Result<(), String> {
-        let mut barrage = Barrage::start(ctx.value(CONTINUE), ctx.extra_turn(), || {
-            (ctx.value(BULLETS), ctx.value(REWARDS))
-        })?;
+        let mut barrage = WolfState::read(ctx).barrage(ctx.extra_turn())?;
         while ctx.alive() {
             let count = ctx.enemy_count()?;
             if count == 0 {
                 if barrage.extend_buffs() {
                     ctx.extend_buffs();
                 }
-                let (hits, boxes, pending) = barrage.pending();
+                let (hits, boxes, extra) = barrage.pending();
                 ctx.write(BULLETS, hits)?;
                 ctx.write(REWARDS, boxes)?;
-                return ctx.write(CONTINUE, pending);
+                return ctx.write(CONTINUE, *Resume::Waiting { extra }.value());
             }
             if barrage.open_box() {
                 self.open_box(ctx, action, false)?;

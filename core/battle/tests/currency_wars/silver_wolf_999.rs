@@ -943,3 +943,32 @@ fn score_binding_rejects_missing_keys_duplicate_initial_values_and_invalid_caps(
         );
     }
 }
+
+#[test]
+fn barrage_resume_requires_a_valid_phase_and_whole_counts() {
+    for (hits, boxes, phase) in [
+        (75.5, 3., 1.),
+        (75., 2.5, 1.),
+        (-1., 0., 1.),
+        (75., -1., 1.),
+        (75., 3., 1.5),
+        (75., 3., 5.),
+        (74., 3., 1.),
+        (101., 3., 2.),
+    ] {
+        let mut s = scene(elation_build("wolf", 1506), 1.);
+        for (name, value) in [
+            ("remain", 2.),
+            ("hits", hits),
+            ("boxes", boxes),
+            ("resume", phase),
+        ] {
+            set_counter(&mut s, name, value);
+        }
+        let error = simulate(&s, 42).unwrap_err();
+        assert!(
+            error.contains("invalid remaining Silver Wolf barrage"),
+            "hits={hits} boxes={boxes} phase={phase}: {error}"
+        );
+    }
+}
