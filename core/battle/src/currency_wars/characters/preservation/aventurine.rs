@@ -301,10 +301,14 @@ fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Resu
 
 fn rules(input: &CharacterBuild, i: usize, back: bool) -> Rules {
     let mut r = Rules::new(input);
-    r.back = back;
     r.cap = 3.;
     r.crit_taken = [0.4, 0.6, 1.][i];
     if back {
+        r.shield_row = Some(BattleRow::Front);
+        r.follow_shield = true;
+        r.self_hit_bonus = 0.;
+        r.self_only_control = false;
+        r.hit_energy = 0.;
         r.opening_factor = 2.;
         r.shield_ratio = [0.36, 0.54, 0.72][i];
         r.shield_flat = [480., 720., 960.][i];
@@ -352,7 +356,19 @@ pub(crate) fn install(
         back_passives(scene, input)?;
     }
     // 终结技和追击都先下注，原攻击及补盾结束后再检查兑奖。
-    base::install_with_rules(scene, input, rules(input, i, back), |mut action| {
+    let skills = if back {
+        scene.set_automatic();
+        base::Skills {
+            basic: None,
+            skill_cost: 0,
+            technique_uses: None,
+            opening_shield: true,
+            defense_crit: false,
+        }
+    } else {
+        base::Skills::new(input)
+    };
+    base::install_with_rules(scene, input, rules(input, i, back), skills, |mut action| {
         action.effects.splice(0..0, wager(back));
         action.effects.push(request_win());
         action

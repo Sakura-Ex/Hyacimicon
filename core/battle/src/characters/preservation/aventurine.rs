@@ -24,7 +24,11 @@ const HOLD: &str = "aventurine.hold_skill";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Rules {
-    pub(crate) back: bool,
+    pub(crate) shield_row: Option<BattleRow>,
+    pub(crate) follow_shield: bool,
+    pub(crate) self_hit_bonus: f64,
+    pub(crate) self_only_control: bool,
+    pub(crate) hit_energy: f64,
     pub(crate) shield_ratio: f64,
     pub(crate) shield_flat: f64,
     pub(crate) cap: f64,
@@ -54,7 +58,11 @@ impl Rules {
             0.25, 0.275, 0.3, 0.325, 0.35, 0.375, 0.40625, 0.4375, 0.46875, 0.5, 0.525, 0.55,
         ][t];
         Self {
-            back: false,
+            shield_row: None,
+            follow_shield: b.traces.b3,
+            self_hit_bonus: 1.,
+            self_only_control: true,
+            hit_energy: 1.,
             shield_ratio: [
                 0.16, 0.17, 0.18, 0.19, 0.2, 0.208, 0.216, 0.224, 0.232, 0.24, 0.248, 0.256,
             ][s],
@@ -73,17 +81,16 @@ impl Rules {
             ally_points: 1.,
             skill_energy: 30.,
             ult_energy: 5.,
-            follow_energy: 1.,
+            follow_energy: 0.,
         }
+    }
+    fn shield_area(self) -> TargetArea {
+        self.shield_row.map_or(TargetArea::All, TargetArea::Row)
     }
     fn group(self, effects: Vec<Effect>) -> Effect {
         Effect::WithTargets {
             selection: TargetSelection {
-                area: if self.back {
-                    TargetArea::Row(BattleRow::Front)
-                } else {
-                    TargetArea::All
-                },
+                area: self.shield_area(),
                 ..TargetSelection::new(TargetSide::Friendly)
             },
             effects,
@@ -109,7 +116,7 @@ impl Rules {
         }
     }
     fn team_shield(self, small: bool, factor: f64) -> Effect {
-        if self.back {
+        if self.shield_row.is_some() {
             self.group(vec![self.shield(small, ContextTarget, factor)])
         } else {
             self.shield(small, AllAllies, factor)
@@ -296,9 +303,9 @@ fn follow(b: &CharacterBuild, r: Rules) -> Action {
         effects.push(apply(DEF, SelfUnit));
     }
     let mut segment = hit(b, ContextTarget, r.follow, AttackType::Insert, 10. / 3.);
-    if !r.back {
+    if r.hit_energy > 0. {
         segment.push(Effect::RegenerateEnergy {
-            amount: n(r.follow_energy),
+            amount: n(r.hit_energy),
             target: SelfUnit,
         });
     }
@@ -308,16 +315,12 @@ fn follow(b: &CharacterBuild, r: Rules) -> Action {
         repeat_factor: 1.,
         effects: segment,
     });
-    if b.traces.b3 || r.back {
+    if r.follow_shield {
         effects.push(Effect::AttackFinish);
         // 先按补盾前的盾量选人，避免全体补盾到上限后改变平局。
         effects.push(Effect::WithTargets {
             selection: TargetSelection {
-                area: if r.back {
-                    TargetArea::Row(BattleRow::Front)
-                } else {
-                    TargetArea::All
-                },
+                area: r.shield_area(),
                 order: TargetOrder::LowestShield,
                 count: Some(1),
                 ..TargetSelection::new(TargetSide::Friendly)
@@ -331,7 +334,7 @@ fn follow(b: &CharacterBuild, r: Rules) -> Action {
         sp_cost: 0,
         sp_gain: 0,
         energy_cost: 0.,
-        energy_gain: if r.back { r.follow_energy } else { 0. },
+        energy_gain: r.follow_energy,
         effects,
     }
 }
@@ -385,10 +388,11 @@ fn passives(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     r: Rules,
+    skills: &Skills,
 ) -> Result<Vec<Effect>, String> {
     let mut opening = vec![set(POINTS, n(0.))];
     debuff(scene, CRIT, prop(Property::CritDamageTaken, r.crit_taken))?;
-    if b.eidolons >= 2 && !r.back {
+    if b.eidolons >= 2 && skills.basic.is_some() {
         debuff(
             scene,
             RES,
@@ -405,7 +409,7 @@ fn passives(
         )?;
     }
     let mut properties = vec![];
-    if b.traces.b1 && !r.back {
+    if skills.defense_crit {
         // SkillTree01 先扣除防御转化区，再按完整的百点防御计算。
         let excess = add(
             Expr::Attribute {
@@ -435,8 +439,8 @@ fn passives(
             value: cap(
                 mul(
                     Expr::ShieldedAllyCount {
-                        exclude_self: !r.back,
-                        front_only: r.back,
+                        exclude_self: r.shield_row.is_none(),
+                        front_only: r.shield_row == Some(BattleRow::Front),
                     },
                     n(0.5),
                 ),
@@ -460,30 +464,28 @@ fn passives(
             effect_res: r.eff_res,
             crit_damage: if b.eidolons >= 1 { 0.2 } else { 0. },
             control_cooldown: 2,
-            self_only_control: !r.back,
+            self_only_control: r.self_only_control,
         },
     );
     Ok(opening)
 }
 
-fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, r: Rules) {
+fn talent(scene: &mut CharacterSetup<'_>, r: Rules) {
     let mut conditions = vec![
         Condition::EventTargetInTeam,
         Condition::AttackedWithShield { key: SHIELD },
     ];
-    if r.back {
-        conditions.push(Condition::EventTargetOnRow {
-            row: BattleRow::Front,
-        });
+    if let Some(row) = r.shield_row {
+        conditions.push(Condition::EventTargetOnRow { row });
     }
-    let received = if r.back {
+    let received = if r.self_hit_bonus == 0. {
         gain(n(r.hit_points))
     } else {
         vec![Effect::Conditional {
             condition: Condition::EventFlag {
                 flag: EventFlag::TargetIsSelf,
             },
-            then_effects: gain(n(r.hit_points + 1.)),
+            then_effects: gain(n(r.hit_points + r.self_hit_bonus)),
             else_effects: gain(n(r.hit_points)),
         }]
     };
@@ -493,7 +495,7 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, r: Rules) {
         false,
         vec![when(conditions, received)],
     );
-    if b.traces.b3 || r.back {
+    if r.follow_shield {
         // 每次追击只计一次，按实际命中类型识别转为追加攻击的其他招式。
         let mut checks = vec![
             Condition::EventSourceIsTeammate,
@@ -513,9 +515,9 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, r: Rules) {
             },
             cond(ALLY_COUNT, Comparison::Less, 3.),
         ];
-        if r.back {
+        if let Some(row) = r.shield_row {
             checks.push(Condition::EventSourceOnRow {
-                row: BattleRow::Front,
+                row,
                 roster_only: false,
             });
         }
@@ -567,10 +569,6 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, r: Rules) {
 }
 
 fn automatic(scene: &mut CharacterSetup<'_>, r: Rules) -> Result<(), String> {
-    if r.back {
-        scene.set_automatic();
-        return Ok(());
-    }
     define(scene, HOLD, vec![], 0, None)?;
     scene.auto_skip_with_modifier(SKILL, HOLD);
     listen(
@@ -594,41 +592,69 @@ fn automatic(scene: &mut CharacterSetup<'_>, r: Rules) -> Result<(), String> {
     listen(scene, BattleEvent::TurnEnd, true, vec![remove(HOLD)]);
     Ok(())
 }
+/// 入口决定携带的动作、行迹与开场效果。相同攻击由两个形态共用。
+pub(crate) struct Skills {
+    pub basic: Option<Action>,
+    pub skill_cost: u8,
+    pub technique_uses: Option<u8>,
+    pub opening_shield: bool,
+    pub defense_crit: bool,
+}
+
+impl Skills {
+    pub(crate) fn new(b: &CharacterBuild) -> Self {
+        Self {
+            basic: Some(basic(b)),
+            skill_cost: 1,
+            technique_uses: b.technique.then_some(b.technique_uses.max(1)),
+            opening_shield: b.traces.b2,
+            defense_crit: b.traces.b1,
+        }
+    }
+}
+
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
-    install_with_rules(scene, b, Rules::new(b), std::convert::identity)
+    install_with_rules(
+        scene,
+        b,
+        Rules::new(b),
+        Skills::new(b),
+        std::convert::identity,
+    )
 }
 pub(crate) fn install_with_rules(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     r: Rules,
+    skills: Skills,
     wrap_attack: impl Fn(Action) -> Action,
 ) -> Result<(), String> {
-    if b.eidolons >= 4 || b.technique && !r.back {
+    if b.eidolons >= 4 || skills.technique_uses.is_some() {
         scene.prepare_ally_defenses();
     }
-    let mut opening = passives(scene, b, r)?;
-    if b.technique && !r.back {
-        opening.extend(technique(scene, b.technique_uses.max(1))?);
+    let mut opening = passives(scene, b, r, &skills)?;
+    if let Some(uses) = skills.technique_uses {
+        opening.extend(technique(scene, uses)?);
     }
-    if b.traces.b2 || r.back {
+    if skills.opening_shield {
         opening.push(r.team_shield(false, r.opening_factor));
     }
     listen(scene, BattleEvent::BattleStart, false, opening);
-    talent(scene, b, r);
-    automatic(scene, r)?;
+    talent(scene, r);
+    if skills.basic.is_some() {
+        automatic(scene, r)?;
+    }
     scene.prefer_strong_enemy(ULT, CRIT);
     let mut actions = vec![Action {
         id: SKILL.into(),
         kind: ActionKind::Skill,
-        sp_cost: if r.back { 0 } else { 1 },
+        sp_cost: skills.skill_cost,
         sp_gain: 0,
         energy_cost: 0.,
         energy_gain: r.skill_energy,
         effects: vec![r.team_shield(false, 1.)],
     }];
-    if !r.back {
-        actions.push(basic(b));
-    }
+    actions.extend(skills.basic);
     actions.extend([wrap_attack(ultimate(b, r)), wrap_attack(follow(b, r))]);
     scene.set_actions(actions);
     Ok(())
