@@ -25,6 +25,7 @@ pub(crate) mod harmony {
     pub(crate) mod hanya;
     pub(crate) mod tribbie;
 }
+pub(crate) mod himeko_departure;
 pub(crate) mod hunt {
     pub(crate) mod ashveil_back;
 }

@@ -476,6 +476,8 @@ impl<'a> CombatUnit<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TargetPolicy {
     Normal,
+    /// 交权者获得的可插入额外回合，恢复选招时保留来源。
+    AssistTurn,
     /// 同一反击在队列中去重，原攻击者失效时取消。
     Counter,
     /// 同一代反击按攻击实例去重，保留同一动作内的不同攻击。
@@ -755,7 +757,7 @@ pub(super) struct State<'a, F> {
     /// 当前动作是否要求在同一回合重新选招。
     pub(super) continue_turn: bool,
     /// 插队可能嵌套，按相反顺序恢复选招点、执行者和费用预览。
-    pub(super) continuations: Vec<(DecisionPoint, usize, u8)>,
+    pub(super) continuations: Vec<(DecisionPoint, usize, u8, bool)>,
     /// Turn owner during its opening effects, before selection or action.
     pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。

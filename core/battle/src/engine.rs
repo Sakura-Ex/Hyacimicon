@@ -19,6 +19,7 @@ macro_rules! trace {
 
 use crate::mechanics::attributes::{Attribute, Read};
 mod aglaea;
+mod assist;
 mod attributes;
 mod aventurine_sp;
 mod combat;

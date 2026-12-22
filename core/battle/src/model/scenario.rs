@@ -2,6 +2,43 @@
 use super::*;
 use std::collections::BTreeMap;
 
+/// 终结技内部反复选择充能或释放。子动作借用原动作的事件、费用和执行者。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct ChargeSequence {
+    pub ultimate: String,
+    pub charge: String,
+    pub release: String,
+    pub remaining: String,
+    pub resource: String,
+    pub release_at: u8,
+    pub finish: Vec<Effect>,
+}
+
+/// 回合所有者交出本次行动，登记者以自身属性施放指定战技。
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct AssistSkill {
+    pub action: String,
+    pub refresh_action: String,
+    /// 以下键均指向登记者的动态变量。
+    pub charges: String,
+    pub flag_turns: String,
+    pub self_use: String,
+    /// 名单下标从 1 开始，0 表示未匹配。
+    pub partner_index: String,
+    pub partners: Vec<String>,
+    pub self_free: bool,
+    pub extra_turn: bool,
+    pub all_extra: bool,
+    pub user_energy: f64,
+    pub self_effects: Vec<Effect>,
+    pub other_effects: Vec<Effect>,
+    pub partner_effects: Vec<Effect>,
+}
+
 /// 终结技展开的独立回合序列，最后一次固定执行收尾动作。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -142,6 +179,18 @@ pub struct EnemyPhase {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
 pub struct Mechanics {
+    /// 按施放者实例登记独占操控的终结技。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub charge_sequences: BTreeMap<String, ChargeSequence>,
+    /// 按实际施放者 ID 登记的共享助战技。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub assist_skills: BTreeMap<String, AssistSkill>,
     /// 按完整敌方阵容配置击败权重。空表按每个实例一份计算。
     #[cfg_attr(
         feature = "diagnostics",
@@ -746,6 +795,7 @@ impl Default for Mechanics {
             skill_point_substitutes: Default::default(),
             basic_enhancements: Default::default(),
             trait_status: Vec::new(),
+            charge_sequences: BTreeMap::new(),
             challenge_weights: Default::default(),
             challenge_reduction: None,
             controlled_summons: Default::default(),
@@ -796,6 +846,7 @@ impl Default for Mechanics {
             uninterruptible_extra_turns: Default::default(),
             turn_ticks_on_action: Default::default(),
             auto_skip_with_modifier: Default::default(),
+            assist_skills: Default::default(),
             automatic_allies: Default::default(),
             triggers: vec![],
             toughness: Default::default(),

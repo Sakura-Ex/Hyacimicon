@@ -111,6 +111,8 @@ pub struct TeamBuild {
     pub phainon_flame: u32,
     /// 按当前运营目录的羁绊下标排列，含未激活的条目。
     pub trait_status: Vec<LineupTrait>,
+    /// 开场升星后、转化前开拓银轨成员的总星级，含运营追加的羁绊。
+    pub trailblaze_stars: Option<u32>,
     pub imbibitor_lunae: Vec<ImbibitorLunaePath>,
     pub twin_dragons: Option<TwinDragonsBuild>,
     pub svarog: SvarogBuild,

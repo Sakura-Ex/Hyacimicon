@@ -209,6 +209,29 @@ impl Mechanics {
             }
             Ok::<_, String>(unit)
         };
+        for (owner, rule) in &self.assist_skills {
+            let unit = resolve(owner)?;
+            let mut actions = unit.actions.iter().filter(|a| a.id == rule.action);
+            if rule.action.is_empty()
+                || !actions.next().is_some_and(|a| a.kind == ActionKind::Skill)
+                || actions.next().is_some()
+                || !rule.user_energy.is_finite()
+                || rule.user_energy < 0.
+            {
+                return Err(format!("invalid assist skill for {owner:?}"));
+            }
+            let keys = [
+                &rule.charges,
+                &rule.self_use,
+                &rule.partner_index,
+                &rule.flag_turns,
+            ];
+            for (i, key) in keys.iter().enumerate() {
+                if key.is_empty() || keys[..i].contains(key) {
+                    return Err(format!("invalid assist variable for {owner:?}"));
+                }
+            }
+        }
         for (owner, ids) in &self.request_only_actions {
             let unit = resolve(owner)?;
             for id in ids {

@@ -81,6 +81,15 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
             self.state.extra_tier = 0;
+            if request.target_policy == state::TargetPolicy::AssistTurn {
+                // 沿用续选窗口，终结技可以先插入，恢复时不重复触发回合开始。
+                self.state
+                    .continuations
+                    .push((DecisionPoint::ExtraTurn, actor, 0, true));
+                self.phase = Phase::Boundary;
+                return Ok(());
+            }
+            self.assist_turn = false;
             return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
         };
         if let Some(i) = request.summon {
@@ -176,7 +185,17 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None
             );
         }
-        if let Some(first) = skill.next_target_segment(0).filter(|_| {
+        if matches!(
+            request.kind,
+            RequestKind::Ultimate | RequestKind::FreeUltimate
+        ) && self.state.charge_sequence(actor, action).is_some()
+        {
+            self.state.start_sequence(actor, action, mode)?;
+            if self.state.segment.is_some() {
+                self.phase = Phase::Segment;
+                return Ok(());
+            }
+        } else if let Some(first) = skill.next_target_segment(0).filter(|_| {
             matches!(
                 request.kind,
                 RequestKind::Ultimate | RequestKind::FreeUltimate

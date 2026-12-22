@@ -246,6 +246,9 @@ struct SessionCore<'input, F> {
     state: State<'input, F>,
     /// 下一个会话内递增决策编号。
     next_decision_id: u64,
+    /// 助战操作以施放者为索引，回合收尾仍归选择操作的队员。
+    selecting_unit: Option<usize>,
+    assist_turn: bool,
     /// 当前互斥推进阶段。
     phase: Phase,
     buffers: DecisionBuffers,
@@ -354,6 +357,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(Self {
             state,
             next_decision_id: 0,
+            selecting_unit: None,
+            assist_turn: false,
             phase: Phase::Boundary,
             buffers: DecisionBuffers::default(),
         })
@@ -443,6 +448,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Err("policy returned an illegal operation".into());
         }
         let actor = self.state.runtime_actor_index(choice.actor);
+        if self.state.choosing_sequence() {
+            return Ok(Vec::new());
+        }
         let mut names = std::collections::BTreeMap::new();
         for (_, name) in self.state.primary_candidates(actor, choice.action)? {
             names
@@ -492,6 +500,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Err("turn policy declined all legal actions".into());
         }
         let point = decision.point;
+        if target.is_some() && self.state.choosing_sequence() {
+            return Err("sequence choices do not accept a primary target".into());
+        }
         let primary_target = if let Some(target) = target {
             let op = choice.as_ref().ok_or("target requires an operation")?;
             let actor = self.state.runtime_actor_index(op.actor);
@@ -553,7 +564,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         primary_target: Option<usize>,
     ) -> Result<(), String> {
         if point == DecisionPoint::SegmentTarget {
-            return self.continue_segment(primary_target);
+            return self.continue_segment(choice, primary_target);
         }
         let choice = choice.map(|op| Operation {
             actor: self.state.runtime_actor_index(op.actor),
@@ -592,16 +603,25 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 self.phase = Phase::Selecting(point, op.actor);
                 return Ok(());
             }
+            let user = self
+                .selecting_unit
+                .ok_or("turn choice without a turn owner")?;
             if point == DecisionPoint::NormalTurn {
-                let axis = self.state.primary(op.actor);
+                let axis = self.state.primary(user);
                 debug_assert!(
                     matches!(self.state.turn, Some(NaturalTurn::Selecting(i)) if i == axis)
                 );
                 self.state.turn = Some(NaturalTurn::Resolving(axis));
             }
-            self.state
-                .act(op.actor, op.action, CastMode::Normal, primary_target)?;
-            self.finish_turn_action(point, op.actor);
+            if let Some(rule) = self.state.assist_rule(op.actor, &action.id) {
+                let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
+                self.state
+                    .cast_assist(user, &op, rule, primary_target, repeat)?;
+            } else {
+                self.state
+                    .act(op.actor, op.action, CastMode::Normal, primary_target)?;
+            }
+            self.finish_turn_action(point, user);
         }
         Ok(())
     }
@@ -617,9 +637,17 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .decision(point, actor, id, std::mem::take(&mut self.buffers))
     }
 
-    fn continue_segment(&mut self, target: Option<usize>) -> Result<(), String> {
+    fn continue_segment(
+        &mut self,
+        choice: Option<Operation>,
+        target: Option<usize>,
+    ) -> Result<(), String> {
         let actor = self.state.segment.ok_or("missing target segment")?.actor;
-        self.state.resume_segment(target)?;
+        if self.state.choosing_sequence() {
+            self.state.resume_sequence(choice.map(|op| op.action))?;
+        } else {
+            self.state.resume_segment(target)?;
+        }
         if self.state.segment.is_some() {
             self.phase = Phase::Segment;
         } else {
@@ -635,7 +663,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             } else {
                 self.state.normal_tier
             };
-            self.state.continuations.push((point, actor, tier));
+            self.state
+                .continuations
+                .push((point, actor, tier, self.assist_turn));
             self.phase = Phase::Boundary;
         } else if point == DecisionPoint::ExtraTurn {
             self.finish_or_defer_inserted_turn(actor);
@@ -646,6 +676,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     fn is_automatic(&self, op: &Operation) -> bool {
         let i = self.state.runtime_actor_index(op.actor);
+        if self
+            .state
+            .assist_rule(i, &self.state.units[i].spec.actions[op.action].id)
+            .is_some()
+        {
+            // 自动队员的整个回合在生成手动列表前已处理。
+            return false;
+        }
         self.state
             .input
             .mechanics
@@ -660,6 +698,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         actor: Option<usize>,
         automatic: bool,
     ) -> Result<(), String> {
+        self.selecting_unit = actor;
+        if point == DecisionPoint::NormalTurn {
+            self.assist_turn = false;
+        }
         if let Some(i) = actor {
             // 自然回合开始、插入后恢复和额外回合出队时都已检查行动权限。
             debug_assert!(self.state.can_act(i));
@@ -703,6 +745,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 self.state
                     .basic_enhancement(i)
                     .is_none_or(|rule| action.id != rule.cancel)
+                    && self.state.auto_assist(actor, i, action)
                     && self.state.automatic_choice(op)
             });
             if choice.is_none() && point != DecisionPoint::Insert {
@@ -1023,7 +1066,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     let op = segment.operation(self.state.observed_actor_index(segment.actor));
                     if automatic || self.is_automatic(&op) || !self.state.units[segment.actor].ally
                     {
-                        self.continue_segment(None)?;
+                        self.continue_segment(None, None)?;
                     } else {
                         self.phase =
                             Phase::Awaiting(self.new_decision(DecisionPoint::SegmentTarget, None)?);
@@ -1033,7 +1076,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     self.phase = Phase::Boundary;
                     if let Some(request) = self.state.pop_ready_request() {
                         self.execute_request(request, automatic)?;
-                    } else if let Some((point, actor, tier)) = self.state.continuations.pop() {
+                    } else if let Some((point, actor, tier, assist)) =
+                        self.state.continuations.pop()
+                    {
+                        self.assist_turn = assist;
                         if self.state.can_act(actor) {
                             if point == DecisionPoint::NormalTurn {
                                 self.state.turn =

@@ -16,6 +16,7 @@ mod first_six;
 mod formation;
 mod front_base;
 mod hanya;
+mod himeko_nova;
 mod huohuo;
 mod hyacine;
 mod imbibitor_lunae;

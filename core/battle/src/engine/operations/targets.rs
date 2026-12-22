@@ -307,6 +307,9 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<Targets, String> {
         let side = self.units[actor].ally;
         let selected = match target {
+            Target::ParticipantRoster => {
+                return Err("participant_roster requires a modifier effect".into());
+            }
             Target::EventSource => self
                 .event
                 .source

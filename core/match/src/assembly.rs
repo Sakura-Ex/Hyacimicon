@@ -80,6 +80,28 @@ impl BattleStartExt for BattleStart {
         let (mut prepared, lineup) = prepare(self, game, scene, members, configure)?;
         merge_svarog(&roster.svarog, &mut team.svarog)?;
         team.trait_status = roster.traits;
+        // 取本次开场升星后的星级。固有和额外羁绊重合时同一成员只计一次。
+        let run = game.run();
+        team.trailblaze_stars = team
+            .trait_status
+            .iter()
+            .find(|t| t.id == Some(100502) && t.active_threshold > 0)
+            .map(|_| {
+                members
+                    .iter()
+                    .zip(&lineup)
+                    .filter(|(member, _)| {
+                        let character = run.unit(member.unit).character;
+                        run.catalog()
+                            .get(character)
+                            .innate_traits
+                            .iter()
+                            .chain(run.extra_traits(character))
+                            .any(|&id| run.catalog().trait_definition(id).s2_id == Some(100502))
+                    })
+                    .map(|(_, build)| u32::from(build.stars))
+                    .sum()
+            });
         team.phainon_flame = roster.phainon_flame;
         team.level_base_attack = f64::from(self.level_base_attack);
         team.imbibitor_lunae = roster.imbibitor_paths;

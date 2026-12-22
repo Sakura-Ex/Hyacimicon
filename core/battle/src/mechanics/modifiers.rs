@@ -77,6 +77,8 @@ pub enum Property {
     CritDamageTaken,
     /// 追加攻击命中时额外计入暴击伤害。
     InsertCritDamage,
+    /// 战技直接命中的暴击伤害加成。
+    SkillCritDamage,
     /// 追加攻击命中时额外计入增伤。
     InsertDamageBonus,
     /// 终结技命中时额外计入增伤。

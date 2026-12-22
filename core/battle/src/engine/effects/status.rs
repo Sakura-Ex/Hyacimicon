@@ -147,7 +147,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         let track_weakness =
             self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
-        let mut recipients = self.state_targets(actor, action, target)?;
+        let mut recipients = if target == Target::ParticipantRoster {
+            self.input
+                .participants()
+                .map(|(i, _)| i)
+                .collect::<Targets>()
+        } else {
+            self.state_targets(actor, action, target)?
+        };
         let recipients = recipients.as_mut_slice();
         let linked = self.is_linked_actor(actor);
         for (index, &recipient) in recipients.iter().enumerate() {
@@ -304,7 +311,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let summon = self.modifier_summon(target);
         let source = (!from_any_source).then_some(actor);
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
-        let recipients = if target == Target::AllAllies && self.clears_roster(actor, id) {
+        let recipients = if target == Target::ParticipantRoster
+            || target == Target::AllAllies && self.clears_roster(actor, id)
+        {
             self.input
                 .participants()
                 .map(|(i, _)| i)

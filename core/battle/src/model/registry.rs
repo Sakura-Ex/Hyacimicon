@@ -98,6 +98,19 @@ const AGLAEA: CharacterRegistration = CharacterRegistration {
     install: Scenario::lineup_aglaea,
 };
 
+const HIMEKO_DEPARTURE: CharacterRegistration = CharacterRegistration {
+    id: 1510,
+    base_id: 1510,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 150.,
+    initial_energy: 0.,
+    install: crate::characters::erudition::himeko_departure::install,
+};
+
 const CYRENE: CharacterRegistration = CharacterRegistration {
     id: 1415,
     base_id: 1415,
@@ -453,6 +466,13 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 70.,
         install: Scenario::lineup_jade,
         ..JADE
+    },
+    HIMEKO_DEPARTURE,
+    CharacterRegistration {
+        id: 151002,
+        form: CharacterForm::FrontTalent,
+        initial_energy: 75.,
+        ..HIMEKO_DEPARTURE
     },
     CYRENE,
     CharacterRegistration {

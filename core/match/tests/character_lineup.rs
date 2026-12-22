@@ -1778,3 +1778,63 @@ fn cyrene_changes_participation_on_reentry_and_preserves_her_roster_slot() {
         }
     }
 }
+
+#[test]
+fn himeko_nova_changes_participation_on_reentry_and_preserves_her_roster_slot() {
+    let mut game = four_cost_session(151002, false);
+    for (slot, id) in [(0, "left"), (1, "right")] {
+        let ticket = if slot == 0 {
+            game.start_battle(|| 42).unwrap()
+        } else {
+            game.leave_battle().unwrap();
+            game.reposition(Field(0), Field(4)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        };
+        let mut s = scene();
+        ticket
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
+            .unwrap();
+        assert_eq!(s.allies[slot].id, id);
+        assert_eq!(s.is_participant(slot), slot == 0);
+        assert_eq!(s.allies[slot].max_energy == 150., slot == 0);
+        if slot == 0 {
+            assert_eq!(s.mechanics.currency_wars[slot].front.base, 175.);
+        }
+        let r = simulate(&s, ticket.seed).unwrap();
+        if slot == 1 {
+            assert_eq!(r.units[slot].speed, 0.);
+        }
+    }
+}
+
+#[test]
+fn himeko_nova_uses_actual_trailblaze_members_and_discards_stale_template_totals() {
+    for extra in [false, true] {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 0, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        let trail = catalog
+            .define_s2_trait(100502, run_core::TraitKind::Faction, [2])
+            .unwrap();
+        let h = catalog.character_id(4, 0);
+        let other = catalog.character_id(5, 0);
+        catalog.set_innate_traits(h, [trail]);
+        catalog
+            .bind_s2_roles(&[100402, 111202, 151002, 140202])
+            .unwrap();
+        let mut game = paired_with_aglaea(catalog, 1);
+        if extra {
+            game.preparation().unwrap().add_extra_trait(other, trail);
+        }
+        let start = game.start_battle(|| 42).unwrap();
+        let mut s = scene();
+        s.allies.truncate(2);
+        let mut t = team();
+        t.trailblaze_stars = Some(99);
+        start
+            .install_lineup_with(&game, &mut s, t, |_, _| {})
+            .unwrap();
+        assert!(
+            (s.mechanics.currency_wars[1].front.bonus - if extra { 0.16 } else { 0. }).abs() < 1e-9
+        );
+    }
+}

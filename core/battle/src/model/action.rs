@@ -57,6 +57,8 @@ pub enum Target {
     AllyLowestHp,
     /// 选择全部存活友方，包含自身。
     AllAllies,
+    /// 仅用于添加和移除状态，覆盖初始参战队员，包含不可选及倒下者。
+    ParticipantRoster,
     /// 选择当前效果执行者自身。
     SelfUnit,
 }

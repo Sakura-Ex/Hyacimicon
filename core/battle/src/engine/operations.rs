@@ -1,6 +1,7 @@
 //! 合法操作、策略选择与动作入口的资源结算。
 mod formation;
 mod mind_control;
+mod sequence;
 mod targets;
 pub(super) use targets::Targets;
 
@@ -266,6 +267,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
         requested: Option<&str>,
         target: Target,
     ) -> Result<(), String> {
+        if let Some(id) = requested.filter(|id| self.assist_rule(actor, id).is_some()) {
+            if target != Target::SelfUnit {
+                return Err("assist requires self_unit".into());
+            }
+            if !self.units[actor].alive()
+                || self
+                    .current_action
+                    .is_some_and(|a| a.actor == actor && a.mode == CastMode::ExtraSkill)
+            {
+                return Ok(());
+            }
+            let index = self.units[actor]
+                .spec
+                .actions
+                .iter()
+                .position(|a| a.id == id && a.kind == ActionKind::Skill)
+                .ok_or("missing assist skill")?;
+            return self.enqueue(Pending {
+                actor,
+                kind: RequestKind::ExtraSkill,
+                summon: None,
+                action: Some(index),
+                primary_target: None,
+                target_policy: state::TargetPolicy::Normal,
+            });
+        }
         if target != Target::SelfUnit || self.current_summon.is_some() {
             return Err("extra_skill requires a unit's self_unit request".into());
         }
@@ -710,13 +737,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .request_only_actions
             .get(self.units[actor].spec.id);
         let visible = self.observed_actor_index(actor);
-        self.units[actor]
+        let own = self.units[actor]
             .spec
             .actions
             .iter()
             .enumerate()
             .filter_map(move |(action, a)| {
-                if request_only.is_some_and(|ids| ids.contains(&a.id)) {
+                if request_only.is_some_and(|ids| ids.contains(&a.id))
+                    || self.assist_rule(actor, &a.id).is_some()
+                {
                     return None;
                 }
                 let legal = match rule {
@@ -732,7 +761,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     actor: visible,
                     action,
                 })
-            })
+            });
+        self.assist_operations(actor, tier).chain(own)
     }
 
     /// 自动选择和倒计时检查只取首项，外部决策收集同一顺序的完整列表。
@@ -780,7 +810,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         legal.clear();
         if let Some(segment) = self.segment {
             debug_assert_eq!(point, DecisionPoint::SegmentTarget);
-            legal.push(segment.operation(self.observed_actor_index(segment.actor)));
+            if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
+                self.sequence_choices(segment, rule, &mut legal)?;
+            } else {
+                legal.push(segment.operation(self.observed_actor_index(segment.actor)));
+            }
         } else {
             legal.extend(self.legal_operations(point, actor));
         }
@@ -846,6 +880,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary_target: Option<usize>,
     ) -> Result<(), String> {
         let index = self.performance_index(actor, action_index, mode)?;
+        if mode == CastMode::ExtraSkill {
+            if let Some(rule) = self.assist_rule(actor, &self.units[actor].spec.actions[index].id) {
+                self.mark_assist(actor, actor, rule);
+            }
+        }
         self.begin_elation_borrow(actor, mode)?;
         let result = self.execute_action(
             actor,
@@ -966,6 +1005,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<usize>,
     ) -> Result<(), String> {
+        if action.kind == ActionKind::FollowUp
+            && self
+                .input
+                .mechanics
+                .charge_sequences
+                .get(self.units[actor].spec.id)
+                .is_some_and(|rule| action.id == rule.charge || action.id == rule.release)
+        {
+            return Err("sequence choices require an active ultimate".into());
+        }
         if (action.kind == ActionKind::Elation) != (mode == CastMode::Moment)
             || (mode == CastMode::Moment
                 && self.independents.moment_damage.is_none()
@@ -979,7 +1028,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // 群体额外战技没有主目标，跳过默认选敌。
-        let segmented = action.next_target_segment(0).is_some();
+        let segmented =
+            action.next_target_segment(0).is_some() || self.sequence_rule(actor, action).is_some();
         let primary_target = if segmented {
             None
         } else if summon.is_none() && !matches!(mode, CastMode::Controlled(_)) {
@@ -987,12 +1037,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             primary_target
         };
-        self.bound_target =
-            if segmented || (mode == CastMode::ExtraSkill && primary_target.is_none()) {
-                None
-            } else {
-                self.bind_primary(actor, action, primary_target, summon.is_some())?
-            };
+        self.bound_target = if segmented
+            || (mode == CastMode::ExtraSkill && primary_target.is_none())
+            || (self.assist_rule(actor, &action.id).is_some()
+                && !targets::has_bound_enemy_hit(&action.effects, 0))
+        {
+            None
+        } else {
+            self.bind_primary(actor, action, primary_target, summon.is_some())?
+        };
         self.continue_turn = false;
         // The event uses the follow-up queue without becoming a character follow-up.
         self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {

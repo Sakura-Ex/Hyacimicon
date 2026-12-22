@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 022。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉和昔涟。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃和砂金已有前后台两套行为。
+已盘点 001 至 023。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟和姬子·启行。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃和砂金已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [022 昔涟](#022-昔涟)，下一位是 **023 姬子•启行**。下表的未确认项保留到第一版验收。
+当前已推进到 [023 姬子·启行](#023-姬子启行)，下一位是 **024 镜流**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -70,6 +70,17 @@ scene.install_lineup(&builds, team)?;
 | 020 砂金 | 存护 1304、S2 130402 前后台，坚垣筹码、盲注、惊惶、追加投注与胜者通杀 | [战斗专项及十人混编](../../../core/battle/tests/currency_wars/aventurine.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 秘技权重与保底、自动战技评分、免控时点、追加投注取整待校准 |
 | 021 黄泉 | 虚无 1308、S2 前台 130802，残梦、集真赤、三斩选人、独立奇缘星魂、五月雨 | [专项与混编](../../../core/battle/tests/currency_wars/acheron.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 五月雨品级与抽取时点待校准 |
 | 022 昔涟 | 记忆 1415、S2 前台 141502，追忆、结界、德谬歌、黄金裔祝福与召唤羁绊 | [专项与混编](../../../core/battle/tests/currency_wars/cyrene.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 未接入角色的专属祝福、自动选人和实战判定见[清理清单](cleanup.md) |
+| 023 姬子·启行 | 智识 1510、S2 前台 151002，助战技、同行协议、拓星者、开拓银轨 | [战斗专项](../../../core/battle/tests/currency_wars/himeko_nova.rs)、[整局换位与羁绊](../../../core/match/tests/character_lineup.rs) | 歼破真实组队、自动发射和特殊锁血见[清理清单](cleanup.md) |
+
+### 023 姬子·启行
+
+- [本体](../../../core/battle/src/characters/erudition/himeko_departure.rs)依据 4.7 `TurnBasedGameData@dfdfe3337` 的 `AvatarSkillConfig`、`AvatarRankConfig`、`AvatarSkillTreeConfig`、`GameCoreConstValue` 和 `Avatar_HimekoNova_00_Ability`。中英文对照[技能与行迹](https://www.hsrarchive.cc/characters/1510/)、[Prydwen 技能表](https://www.prydwen.gg/star-rail/characters/himeko-nova)、[助战回能说明](https://a.4399.cn/gl/53435201_359324.html)及[实战轮转分析](https://hsr.dev/showcases/himeko-nova)。
+- [助战](../../../core/battle/src/engine/assist.rs)消耗使用者的回合，攻击与战技事件归姬子。姬子恢复 18 点能量，交出回合的队友另回 4 点。开场共享 1 次，战技补满，领航旗语持续 3 个姬子回合。二魂提高次数上限。秘技按每波入场施放战技处理。行迹提供的额外回合允许插入终结技，不能再次触发同一额外回合。
+- 4.7 脚本 6195–6282 和 13214–13347 行显示，三种助战技命中前安装 `CoDrive_Base`。暴伤、穿透、无视弱点削韧从第一次助战起生效，姬子阵亡后移除。裁决按队友施放终结技计数，歼破按攻击命中的不同目标数计数。共享的额外助战次数在姬子终结技结束后刷新。
+- [拓星者](../../../core/battle/src/characters/erudition/himeko_departure/ultimate.rs)每次操作都能选光束，有源能时还能选脉冲。脉冲消耗全部源能，群攻一次，消耗至少 2 点时每点追加一次随机弹射。光束耗尽自动结算脉冲和最后三击。自动模拟按源能满时优先发射脉冲处理。操作方式见[分段操作](stepping.md#分段操作)。
+- [S2](../../../core/battle/src/currency_wars/characters/himeko_departure.rs)依据 `GridFightRoleStar`、`GridFightFrontSkill` 15100204xx、15100299xx、15100298xx 和 `Avatar_GridFight_S2_HimekoNova_00_Ability`。队友助战为本轮增加光束，合计最多 12 次，姬子回合开始重置。后台同行可助战，含帕姆王。同行助战固定进入裁决，战技伤害兼具终结技标签。全队暴伤按脚本的非本人助战条件处理。
+- [整局组装](../../../core/match/src/assembly.rs)根据开场星级和本次运营提供的固有及额外羁绊计算开拓银轨成员总星级。直接构造启用 100502 的姬子阵容时传入 `TeamBuild.trailblaze_stars`。每星前台强度加成按姬子星级分别为 8%、15%、30%。
+- 37 项战斗专项和 2 项整局专项通过。战斗默认 1022 项、全特性 1325 项，整局 58 项，工作区默认 1725 项、全特性 1787 项通过。格式与 Clippy 通过。
 
 ### 022 昔涟
 
