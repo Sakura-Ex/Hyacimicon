@@ -479,13 +479,31 @@ impl Mechanics {
             .damage_bonus
             .entry(element)
             .or_insert(0.);
+        // 先比较缺省值再写面板，避免把第一个实例的抗性当成显式共享配置。
+        let mut defaults = BTreeMap::new();
         for foe in waves.iter().flatten() {
-            profiles
-                .entry(foe.id.clone())
-                .or_insert_with(blank)
-                .resistance
-                .entry(element)
-                .or_insert(foe.stats.resistance);
+            if profiles
+                .get(&foe.id)
+                .is_some_and(|profile| profile.resistance.contains_key(&element))
+            {
+                continue;
+            }
+            let value = Some(foe.stats.resistance);
+            let shared = defaults.entry(foe.id.as_str()).or_insert(value);
+            if *shared != value {
+                *shared = None;
+            }
+        }
+        for (id, shared) in defaults {
+            let profile = profiles.entry(id.into()).or_insert_with(blank);
+            if let Some(resistance) = shared {
+                profile.resistance.insert(element, resistance);
+            } else {
+                self.instance_resistance_elements
+                    .entry(id.into())
+                    .or_default()
+                    .insert(element);
+            }
         }
     }
 }

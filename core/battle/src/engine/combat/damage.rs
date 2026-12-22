@@ -548,6 +548,36 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(stats)
     }
 
+    /// 显式元素抗性优先。击破允许省略整张防御面板，已有面板则逐元素检查。
+    fn element_resistance(
+        &self,
+        victim: usize,
+        element: Element,
+        is_break: bool,
+    ) -> Result<f64, String> {
+        let target = &self.units[victim];
+        let id = self.units[self.roster_index(victim)].spec.id;
+        let Some(profile) = self.element_profiles.get(id) else {
+            if is_break {
+                return Ok(target.spec.stats.resistance);
+            }
+            return Err("missing defense element panel".into());
+        };
+        if let Some(&value) = profile.resistance.get(&element) {
+            return Ok(value);
+        }
+        if !target.ally && self.input.mechanics.uses_instance_resistance(id, element) {
+            return Ok(target.spec.stats.resistance);
+        }
+        if is_break {
+            return Err(format!(
+                "missing {} resistance for break target",
+                element.name()
+            ));
+        }
+        Err("missing element resistance".into())
+    }
+
     /// Combine source inputs with the target's state and retained damage factor.
     pub(in crate::engine) fn hit_input(
         &self,
@@ -557,16 +587,9 @@ impl<F: DamageFormula> State<'_, F> {
         element: Option<Element>,
     ) -> Result<(math::DamageInput, f64), String> {
         let unit = &self.units[victim];
-        let defender = &unit.spec;
         let resistance = match element {
-            Some(element) => *self
-                .element_profiles
-                .get(self.units[self.roster_index(victim)].spec.id)
-                .ok_or("missing defense element panel")?
-                .resistance
-                .get(&element)
-                .ok_or("missing element resistance")?,
-            None => defender.stats.resistance,
+            Some(element) => self.element_resistance(victim, element, false)?,
+            None => unit.spec.stats.resistance,
         };
         let retention = self.incoming_retention(victim)?;
         let input = math::DamageInput {
@@ -677,19 +700,8 @@ impl<F: DamageFormula> State<'_, F> {
         if matches!(phase, BreakPhase::Periodic) && element.supports_dot() {
             vulnerability += unit.modifiers.delta(Property::DotVulnerability)?;
         }
-        let target = &self.units[victim].spec;
         let attacker = self.units[actor].spec.stats;
-        let defender = target.stats;
-        let resistance = match self
-            .element_profiles
-            .get(self.units[self.roster_index(victim)].spec.id)
-        {
-            Some(panel) => *panel
-                .resistance
-                .get(&element)
-                .ok_or_else(|| format!("missing {} resistance for break target", element.name()))?,
-            None => defender.resistance,
-        };
+        let resistance = self.element_resistance(victim, element, true)?;
         let input = math::DamageInput {
             base_damage: base,
             attacker_level: attacker.level,

@@ -396,3 +396,101 @@ fn a_shock_from_kafka_is_extended_without_replacing_its_source() {
     assert_eq!(layers(&r, 0, 4), 0);
     close(state(&r, "srv").energy, 9.);
 }
+
+#[test]
+fn repeated_enemy_ids_keep_instance_resistance_unless_a_shared_profile_was_supplied() {
+    use battle_core::elements::ElementProfile;
+    for shared in [true, false] {
+        for explicit in [None, Some(0.), Some(0.2)] {
+            let mut first = unit("mob", 1.);
+            first.initial_hp = 1.;
+            let mut second = unit(if shared { "mob" } else { "next" }, 1.);
+            second.stats.resistance = 0.5;
+            let mut s = scenario(vec![unit("srv", 100.)], vec![vec![first], vec![second]]);
+            s.max_actions = 2;
+            if let Some(value) = explicit {
+                s.mechanics.element_profiles.insert(
+                    s.waves[1][0].id.clone(),
+                    ElementProfile {
+                        damage_bonus: Default::default(),
+                        resistance: [(Element::Thunder, value)].into(),
+                    },
+                );
+            }
+            s.install_lineup(&[build(1103)], TeamBuild::default())
+                .unwrap();
+            let r = play(&s, &[(0, Basic, None), (0, Basic, None)]);
+            let survivor = r.units.iter().find(|u| !u.ally && u.alive).unwrap();
+            close(1000. - survivor.hp, 10. * (1. - explicit.unwrap_or(0.5)));
+        }
+    }
+}
+
+#[test]
+fn a_repeated_enemy_uses_its_own_resistance_for_breaks_and_requires_unprepared_elements() {
+    use battle_core::{elements::DamageElement, expression::Expression};
+    let mut first = unit("mob", 1.);
+    first.initial_hp = 1.;
+    let mut second = unit("mob", 1.);
+    second.stats.resistance = 0.5;
+    second.stats.toughness_broken = false;
+    let mut s = scenario(vec![unit("srv", 100.)], vec![vec![first], vec![second]]);
+    s.max_actions = 2;
+    let mut b = build(1103);
+    b.break_damage = Some(BreakDamage {
+        level_multiplier: 100.,
+        stance_unit: 10.,
+        break_effect: 0.,
+    });
+    s.mechanics.toughness.insert("mob".into(), 10.);
+    s.mechanics.max_toughness.insert("mob".into(), 10.);
+    s.mechanics
+        .natural_weaknesses
+        .insert("mob".into(), vec![Element::Thunder]);
+    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+
+    let loss = |s: &Scenario| {
+        let r = play(s, &[(0, Basic, None), (0, Basic, None)]);
+        let survivor = r.units.iter().find(|u| !u.ally && u.alive).unwrap();
+        close(survivor.toughness, 0.);
+        1000. - survivor.hp
+    };
+    let resisted = loss(&s);
+    assert!(resisted > 5.);
+    #[cfg(feature = "diagnostics")]
+    {
+        let restored: Scenario = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        close(loss(&restored), resisted);
+    }
+    s.mechanics
+        .element_profiles
+        .get_mut("mob")
+        .unwrap()
+        .resistance
+        .insert(Element::Thunder, 0.);
+    close(loss(&s), 2. * resisted);
+
+    s.mechanics
+        .element_profiles
+        .get_mut("srv")
+        .unwrap()
+        .damage_bonus
+        .insert(Element::Ice, 0.);
+    s.allies[0].actions = vec![action(
+        "ice",
+        vec![Effect::ElementalDamage {
+            scale: Scale::Attack,
+            ratio: Expression::Constant { value: 1. },
+            flat: Expression::Constant { value: 0. },
+            element: DamageElement::Fixed {
+                element: Element::Ice,
+            },
+            attack_type: AttackType::Direct,
+            can_crit: false,
+            target: Target::AllEnemies,
+        }],
+    )];
+    assert!(simulate(&s, 42)
+        .unwrap_err()
+        .contains("missing element resistance"));
+}

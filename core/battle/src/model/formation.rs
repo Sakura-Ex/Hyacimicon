@@ -190,6 +190,16 @@ impl Scenario {
 }
 
 impl Mechanics {
+    pub(crate) fn uses_instance_resistance(
+        &self,
+        enemy: &str,
+        element: crate::elements::Element,
+    ) -> bool {
+        self.instance_resistance_elements
+            .get(enemy)
+            .is_some_and(|elements| elements.contains(&element))
+    }
+
     pub(super) fn participants<'a>(
         &'a self,
         allies: &'a [Unit],

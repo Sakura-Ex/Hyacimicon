@@ -430,6 +430,13 @@ pub struct Mechanics {
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的七元素面板。
     pub element_profiles: std::collections::BTreeMap<String, crate::elements::ElementProfile>,
+    /// 同名敌人的基础抗性不一致时，记录装配中需按入场实例取值的缺省元素。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub(super) instance_resistance_elements:
+        BTreeMap<String, std::collections::BTreeSet<crate::elements::Element>>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 本场共用的属性状态规则，按状态 ID 关联。
     pub modifier_definitions:
@@ -961,6 +968,7 @@ impl Default for Mechanics {
             natural_weaknesses: Default::default(),
             modifier_weaknesses: Default::default(),
             element_profiles: Default::default(),
+            instance_resistance_elements: Default::default(),
             modifier_definitions: Default::default(),
             status_rules: Default::default(),
             damage_shares: Default::default(),
