@@ -390,3 +390,27 @@ fn blocked_out_of_turn_performance_waits_for_permission_without_stalling() {
     );
     assert!(loss(&resumed, 0) > 40.);
 }
+
+#[test]
+fn team_attacks_only_change_the_registered_owners_heat() {
+    let mut s = partner(build(1513), 18., 557.);
+    for id in ["wave", "peer"] {
+        let values = s.mechanics.dynamic_values.entry(id.into()).or_default();
+        values.insert("untouched".into(), 37.);
+        if id == "peer" {
+            values.insert("aventurine_sp/heat".into(), 16.);
+        }
+    }
+    for (av, expected) in [(501., 10.), (557., 0.)] {
+        s.max_av = av;
+        let result = simulate(&s, 42).unwrap();
+        close(heat(&result), expected);
+        close(
+            state(&result, "peer").dynamic_values["aventurine_sp/heat"],
+            16.,
+        );
+        for id in ["wave", "peer"] {
+            close(state(&result, id).dynamic_values["untouched"], 37.);
+        }
+    }
+}

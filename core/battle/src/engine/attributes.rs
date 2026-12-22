@@ -350,17 +350,13 @@ impl<F: DamageFormula> State<'_, F> {
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
         if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
             if let Some(kit) = self.wolf_kit(actor) {
-                let rate = if stat == Attribute::CritRate {
-                    value
-                } else {
-                    // 暴伤只读隐藏分生效前的暴击率，避免重复转换溢出部分。
+                return kit.crit_attribute(stat, value, self.wolf_score(actor), || {
                     let crit = Attribute::CritRate;
                     let raw = stats.crit_rate
                         + self.character_attribute(actor, crit)
                         + self.shield_attribute(actor, crit);
-                    self.modified_attribute(actor, crit, read, parent, raw)?
-                };
-                return Ok(value + kit.crit_bonus(stat, self.wolf_score(actor), rate));
+                    self.modified_attribute(actor, crit, read, parent, raw)
+                });
             }
         }
         if stat == Attribute::DamageReduction {

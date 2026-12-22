@@ -10,12 +10,7 @@ impl<F: DamageFormula> State<'_, F> {
         parent: Option<&Path<'_>>,
     ) -> Result<f64, String> {
         let unit = &self.units[actor];
-        if !unit.ally
-            || !matches!(
-                stat,
-                Attribute::Speed | Attribute::CritDamage | Attribute::Elation
-            )
-        {
+        if !unit.ally || !YaoGuang::affects(stat) {
             return Ok(0.);
         }
         let Some((owner, kit)) = self.yao_guang() else {
@@ -38,14 +33,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .get(u.spec.id)
                 .copied()
                 .unwrap_or(u.spec.stats.speed);
-            kit.bonus(
-                stat,
-                i == owner,
-                speed,
-                base,
-                field,
-                self.elation_promoted(owner),
-            )
+            kit.bonus(stat, i == owner, speed, base, field)
         };
         kit.with_field_share(stat, field, bonus(actor), || {
             // 只读分享前的爻光面板，保留当前转化路径的循环检查。

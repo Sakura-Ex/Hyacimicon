@@ -2,6 +2,21 @@
 use super::*;
 use crate::characters::elation::aventurine_sp::*;
 
+impl Counters for state::CombatUnit<'_> {
+    fn get(&self, counter: Counter) -> f64 {
+        self.dynamic_values
+            .get(counter.key())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn set(&mut self, counter: Counter, value: f64) {
+        if let Some(slot) = self.dynamic_values.get_mut(counter.key()) {
+            *slot = value;
+        }
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     fn wave(&self) -> Option<(usize, AventurineSp)> {
         let (owner, kit) = self.input.mechanics.aventurine_sp.as_ref()?;
@@ -10,18 +25,14 @@ impl<F: DamageFormula> State<'_, F> {
             .find_map(|(i, u)| (u.id == *owner && self.units[i].alive()).then_some((i, *kit)))
     }
     fn wave_promotion(&self, i: usize) -> Promotion {
-        Promotion::new(self.elation_promoted(i), self.input.mechanics.aha.as_ref())
+        let star = self.input.mechanics.aha.as_ref();
+        Promotion::new(
+            self.elation_promoted(i),
+            star.is_some_and(|s| s.extended_manifold),
+        )
     }
     pub(super) fn wave_attribute(&self, actor: usize, stat: Attribute) -> f64 {
-        if !self.units[actor].ally
-            || !matches!(
-                stat,
-                Attribute::Speed
-                    | Attribute::Elation
-                    | Attribute::CritDamage
-                    | Attribute::ResistancePenetration
-            )
-        {
+        if !self.units[actor].ally || !AventurineSp::affects(stat) {
             return 0.;
         }
         let Some((i, kit)) = self.wave() else {
@@ -55,8 +66,8 @@ impl<F: DamageFormula> State<'_, F> {
         if r.points > 0. {
             self.gain_punchlines(action, r.points)?;
         }
-        if r.crit {
-            self.apply_effects(i, action, &[dream_buff()])?;
+        if let Some(effect) = r.dream_effect() {
+            self.apply_effects(i, action, &[effect])?;
         }
         Ok(())
     }
@@ -73,21 +84,17 @@ impl<F: DamageFormula> State<'_, F> {
         let Some((i, kit)) = self.wave() else {
             return Ok(());
         };
-        let peer = actor != i && self.units[actor].on_row(BattleRow::Front);
+        let front = self.units[actor].on_row(BattleRow::Front);
         let promoted = self.wave_promotion(i);
-        let r = kit.attack(
-            Counters(&mut self.units[i].dynamic_values),
-            peer,
-            promoted,
-            insert_hit,
-        );
+        let r = kit.attack(&mut self.units[i], actor == i, front, promoted, insert_hit);
         self.wave_reward(i, action, r)
     }
     pub(super) fn wave_cast(&mut self, actor: usize, action: &Action) {
         if let Some((i, kit)) = self.wave().filter(|(i, _)| *i == actor) {
             kit.cast(
-                Counters(&mut self.units[i].dynamic_values),
-                action,
+                &mut self.units[i],
+                &action.id,
+                action.kind,
                 self.independents.moment_damage.is_some(),
             );
         }
@@ -101,8 +108,9 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let front = self.units[actor].on_row(BattleRow::Front);
         let r = kit.finish(
-            Counters(&mut self.units[i].dynamic_values),
-            action,
+            &mut self.units[i],
+            &action.id,
+            action.kind,
             i == actor,
             front,
             self.independents.moment_damage.is_some(),
@@ -110,20 +118,18 @@ impl<F: DamageFormula> State<'_, F> {
         self.wave_reward(i, &action.id, r)
     }
     pub(super) fn performance_index(&self, actor: usize, index: usize) -> Result<usize, String> {
-        let Some((i, kit)) = self.wave() else {
+        let Some((i, kit)) = self.wave().filter(|(i, _)| *i == actor) else {
             return Ok(index);
         };
         let actions = &self.units[actor].spec.actions;
-        if i == actor
-            && actions[index].id == ELATION
-            && kit.enhanced(
-                &self.units[i].dynamic_values,
-                self.independents.moment_damage.is_some(),
-            )
-        {
+        if let Some(id) = kit.replacement(
+            &actions[index].id,
+            &self.units[i],
+            self.independents.moment_damage.is_some(),
+        ) {
             return actions
                 .iter()
-                .position(|a| a.id == ALL_IN)
+                .position(|a| a.id == id)
                 .ok_or_else(|| "missing enhanced performance".into());
         }
         Ok(index)
@@ -132,17 +138,15 @@ impl<F: DamageFormula> State<'_, F> {
         let Some((i, _)) = self.wave() else {
             return Ok(None);
         };
-        if self.units[i]
-            .dynamic_values
-            .get(PENDING)
-            .is_some_and(|n| *n > 0.)
-            && self.can_act(i)
+        if let Some(id) = self.units[i]
+            .pending_performance()
+            .filter(|_| self.can_act(i))
         {
             let index = self.units[i]
                 .spec
                 .actions
                 .iter()
-                .position(|a| a.id == ELATION)
+                .position(|a| a.id == id)
                 .ok_or("missing threshold performance")?;
             // 待施放次数由实际施放扣减。受限时让调度继续，状态变化后再查。
             return Ok(self.moment_action(i, index)?.map(|action| (i, action)));

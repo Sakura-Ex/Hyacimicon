@@ -21,6 +21,7 @@ const PEN: &str = "yao_guang/penetration";
 /// 大吉大利在整次攻击结束时确定次数和倍率，每次触发再选目标、读欢愉度。
 pub(crate) struct Fortune {
     pub(crate) repeats: u8,
+    pub(crate) element: Element,
     all_targets: bool,
     ratio: f64,
 }
@@ -105,12 +106,22 @@ impl YaoGuang {
         }
     }
 
-    pub(crate) fn fortune(&self, promoted: bool, spent_sp: bool) -> Fortune {
-        Fortune {
-            ratio: self.talent * if promoted { 1.2 } else { 1. },
+    pub(crate) fn fortune(
+        &self,
+        attacker: &str,
+        banger: f64,
+        spent_sp: bool,
+        promoted: impl FnOnce() -> bool,
+    ) -> Option<Fortune> {
+        if banger <= 0. {
+            return None;
+        }
+        Some(Fortune {
+            element: *self.ally_elements.get(attacker)?,
+            ratio: self.talent * if promoted() { 1.2 } else { 1. },
             repeats: 1 + u8::from(!self.war && spent_sp),
             all_targets: self.war,
-        }
+        })
     }
 
     pub(crate) fn elation_defense_ignore(&self, base: f64) -> f64 {
@@ -125,8 +136,8 @@ impl YaoGuang {
         self.rank >= 2
     }
 
-    pub(crate) fn extra_moment_multiplier(&self) -> f64 {
-        if self.rank >= 4 {
+    pub(crate) fn extra_moment_multiplier(&self, kind: Option<ActionKind>, attack: bool) -> f64 {
+        if self.rank >= 4 && kind == Some(ActionKind::Elation) && attack {
             1.5
         } else {
             1.
@@ -154,6 +165,13 @@ impl YaoGuang {
         Ok(own + self.field_share * source_elation()?)
     }
 
+    pub(crate) fn affects(stat: Attribute) -> bool {
+        matches!(
+            stat,
+            Attribute::Speed | Attribute::CritDamage | Attribute::Elation
+        )
+    }
+
     pub(crate) fn bonus(
         &self,
         stat: Attribute,
@@ -161,7 +179,6 @@ impl YaoGuang {
         speed: f64,
         base_speed: f64,
         field: bool,
-        _promoted: bool,
     ) -> f64 {
         let e2 = self.grants_team_speed() && (field || self.war);
         match stat {

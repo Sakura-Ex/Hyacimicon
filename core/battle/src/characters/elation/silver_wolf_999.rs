@@ -9,6 +9,7 @@ use crate::{
 };
 mod damage;
 mod rules;
+pub(crate) use damage::Barrage;
 pub(crate) const BASIC: &str = "silver_wolf_999/basic";
 pub(crate) const SKILL: &str = "silver_wolf_999/skill";
 pub(crate) const ULT: &str = "silver_wolf_999/ultimate";
@@ -23,6 +24,7 @@ pub(crate) const REMAIN: &str = "silver_wolf_999/remain";
 pub(crate) const CHANCE: &str = "silver_wolf_999/chance";
 pub(crate) const HITS: &str = "silver_wolf_999/hits";
 pub(crate) const BOXES: &str = "silver_wolf_999/boxes";
+pub(crate) const RESUME: &str = "silver_wolf_999/resume";
 pub(crate) const FIREWALL: &str = "silver_wolf_999/firewall";
 const SPEED: &str = "silver_wolf_999/speed";
 
@@ -60,31 +62,6 @@ pub struct SilverWolf999 {
     pub(crate) takeover: bool,
 }
 impl SilverWolf999 {
-    pub(crate) const ACTION_RULES: ActionRules = ActionRules {
-        allows: |id, values| match id {
-            ULT => {
-                !Self::transformed(values)
-                    && values
-                        .get(SCORE)
-                        .is_some_and(|&score| score >= ULT_THRESHOLD)
-            }
-            BASIC | SKILL => !Self::transformed(values),
-            ENHANCED_BASIC => Self::transformed(values),
-            _ => true,
-        },
-        moment: Some(&MomentReplacement {
-            base: ELATION,
-            enhanced: ENHANCED_ELATION,
-            when: Self::transformed,
-            missing: "missing enhanced Silver Wolf performance",
-        }),
-    };
-
-    /// 即使施放强化欢愉技，获得「好活当赏」的奖励仍归于原欢愉技。
-    pub(crate) fn banger_action(self, amount: f64) -> (&'static str, Vec<Effect>) {
-        (ELATION, self.on_banger(amount))
-    }
-
     pub(crate) fn base(b: &CharacterBuild) -> Self {
         let l = b.levels;
         let e3 = u8::from(b.eidolons >= 3);

@@ -27,7 +27,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
         self.units[actor].modifiers.immune(kind)
             || self.weaving_immune(actor, kind)
-            || (kind == StatusKind::Control && self.wolf_transformed(actor))
+            || SilverWolf999::immune(kind, || self.wolf_transformed(actor))
             || (kind == StatusKind::Control && self.transformed(actor))
     }
 
@@ -87,7 +87,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && unit
                 .action_rules
                 .is_none_or(|rules| (rules.allows)(&action.id, &unit.dynamic_values))
-            && self.weaving.iter().all(|w| w.base.allows(actor, action))
+            && self
+                .weaving
+                .iter()
+                .all(|w| w.base.allows(actor, &action.id))
             && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
             && (self.front_weights(actor, action).is_none()
                 || self
@@ -237,14 +240,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             });
         }
         for w in &self.weaving {
-            if self.units[w.base.owner].absent {
+            let owner = w.base.owner();
+            if self.units[owner].absent {
                 continue;
             }
-            if let Some(end) = w.base.deadline {
-                let waiting_av = (end - self.timeline.now).max(0.);
-                let speed = w.base.countdown_speed();
+            if let Some((waiting_av, speed)) = w.base.countdown(self.timeline.now) {
                 axis.push(AxisPosition {
-                    id: format!("{}/countdown", self.units[w.base.owner].spec.id),
+                    id: format!("{}/countdown", self.units[owner].spec.id),
                     summon_owner: None,
                     remaining_distance: waiting_av * speed,
                     speed,

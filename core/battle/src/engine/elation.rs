@@ -162,7 +162,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let config = self.input.mechanics.aha.as_ref();
         let total = finite(self.independents.punchlines + amount, "punchlines")?;
         self.independents.punchlines = total;
-        self.wolf_punchlines(action, amount)?;
+        self.wolf_punchlines(amount)?;
         let Some(config) = config else {
             #[cfg(feature = "diagnostics")]
             if let Some(axis) = self.axes.iter().position(|a| a.id == MOMENT_AXIS) {
@@ -268,18 +268,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: usize,
         sequence: combat::DamageSequence,
     ) -> f64 {
-        if self.independents.extra_points.is_some()
-            && matches!(sequence, combat::DamageSequence::Attack(_))
-            && self.action_caster() == Some(actor)
-            && self
-                .current_action
-                .is_some_and(|a| a.kind == ActionKind::Elation)
-        {
-            self.yao_guang()
-                .map_or(1., |(_, kit)| kit.extra_moment_multiplier())
-        } else {
-            1.
+        if self.independents.extra_points.is_none() || self.action_caster() != Some(actor) {
+            return 1.;
         }
+        self.yao_guang().map_or(1., |(_, kit)| {
+            kit.extra_moment_multiplier(
+                self.current_action.map(|a| a.kind),
+                matches!(sequence, combat::DamageSequence::Attack(_)),
+            )
+        })
     }
 
     pub(super) fn tracks_elation_speed(&self, actor: usize) -> bool {
@@ -388,13 +385,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .yao_guang()
             .map_or(0., |(_, kit)| kit.team_merrymaking());
         let wolf = self.wolf_kit(actor).map_or(0., |kit| {
-            kit.basic_merrymaking(|| {
-                self.action_caster() == Some(actor)
-                    && self
-                        .current_action
-                        .is_some_and(|a| a.kind == ActionKind::Basic)
-                    && self.wolf_transformed(actor)
-            })
+            let kind = self
+                .current_action
+                .filter(|_| self.action_caster() == Some(actor))
+                .map(|a| a.kind);
+            kit.basic_merrymaking(kind, || self.wolf_transformed(actor))
         });
         self.elation_rules(actor)
             .damage_multiplier(points, extra, wolf)

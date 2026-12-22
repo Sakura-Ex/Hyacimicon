@@ -1,14 +1,20 @@
 //! 阿格莱雅与当前衣匠的战斗规则。单位索引只在本场有效，重新召唤时绑定新实例。
-use crate::{mechanics::attributes::Attribute, model::*};
+use crate::{characters::n, elements::Element, mechanics::attributes::Attribute, model::*};
 
 const COUNTDOWN_SPEED: f64 = 100.;
+const ACTIONS: [(&str, ActionKind); 4] = [
+    (AGLAEA_BASIC, ActionKind::Basic),
+    (AGLAEA_SKILL, ActionKind::Skill),
+    (AGLAEA_ENHANCED_BASIC, ActionKind::Basic),
+    (AGLAEA_ULTIMATE, ActionKind::Ultimate),
+];
 
 pub(crate) struct Aglaea {
-    pub owner: usize,
-    pub sprite: Option<usize>,
-    pub deadline: Option<f64>,
-    pub mark: Option<usize>,
-    pub speed_stacks: u8,
+    owner: usize,
+    sprite: Option<usize>,
+    deadline: Option<f64>,
+    mark: Option<usize>,
+    speed_stacks: u8,
     build: AglaeaBuild,
     pierce: u8,
 }
@@ -16,10 +22,72 @@ pub(crate) struct Aglaea {
 pub(crate) struct AttackGroupOutcome {
     pub energy: f64,
     pub thread: Option<usize>,
-    pub stack: bool,
+    stack: bool,
 }
 
 impl Aglaea {
+    pub(crate) const ELEMENT: Element = Element::Thunder;
+    pub(crate) const TRACE: &str = "aglaea.trace";
+    pub(crate) const TECHNIQUE: &str = "aglaea.technique";
+    pub(crate) const EXIT: &str = "garmentmaker.exit";
+    pub(crate) const WEAVE: &str = "cyrene.weave";
+
+    pub(crate) fn sprite_id(owner: &str) -> String {
+        format!("{owner}/garmentmaker")
+    }
+
+    pub(crate) fn owner_action(action: &Action) -> bool {
+        ACTIONS.iter().any(|&(id, _)| action.id == id)
+    }
+
+    pub(crate) fn sprite_action(action: &Action) -> bool {
+        action.id == GARMENTMAKER_SKILL
+    }
+
+    pub(crate) fn valid_actions(owner: &[Action], sprite: &[Action]) -> bool {
+        owner.len() == ACTIONS.len()
+            && ACTIONS
+                .iter()
+                .all(|&(id, kind)| owner.iter().any(|a| a.id == id && a.kind == kind))
+            && matches!(sprite, [a] if Self::sprite_action(a) && a.kind == ActionKind::Skill)
+    }
+
+    pub(crate) fn valid_owner(row: Option<BattleRow>, energy: f64, custom_resource: bool) -> bool {
+        row == Some(BattleRow::Front) && energy == 350. && !custom_resource
+    }
+
+    pub(crate) fn valid_sprite(
+        &self,
+        sprite: &Memosprite,
+        automatic: bool,
+        inheritance: &[MemospriteInheritance],
+    ) -> bool {
+        let (hp_ratio, hp) = self.build.sprite_hp();
+        sprite.dismiss_on_owner_death
+            && automatic
+            && matches!(
+                sprite.position,
+                BattlePosition::Line {
+                    row: BattleRow::Front,
+                    ..
+                }
+            )
+            && sprite.unit.stats.max_hp == hp
+            && sprite.unit.initial_hp == hp
+            && sprite.unit.stats.attack == 0.
+            && sprite.unit.max_energy == 0.
+            && [
+                (InheritedStat::MaxHp, hp_ratio),
+                (InheritedStat::Attack, 1.),
+            ]
+            .iter()
+            .all(|&(stat, ratio)| {
+                inheritance.iter().any(|r| {
+                    r.stat == stat && r.mode == InheritanceMode::Dynamic && r.ratio == ratio
+                })
+            })
+    }
+
     pub(crate) fn new(owner: usize, build: AglaeaBuild) -> Self {
         Self {
             owner,
@@ -32,6 +100,22 @@ impl Aglaea {
         }
     }
 
+    pub(crate) fn owner(&self) -> usize {
+        self.owner
+    }
+
+    pub(crate) fn sprite(&self) -> Option<usize> {
+        self.sprite
+    }
+
+    pub(crate) fn marked(&self, target: usize) -> bool {
+        self.mark == Some(target)
+    }
+
+    pub(crate) fn speed_stacks(&self) -> u8 {
+        self.speed_stacks
+    }
+
     pub(crate) fn member(&self, i: usize) -> bool {
         self.owner == i || self.sprite == Some(i)
     }
@@ -40,9 +124,9 @@ impl Aglaea {
         self.deadline.is_some()
     }
 
-    pub(crate) fn allows(&self, actor: usize, action: &Action) -> bool {
+    pub(crate) fn allows(&self, actor: usize, action: &str) -> bool {
         actor != self.owner
-            || match action.id.as_str() {
+            || match action {
                 AGLAEA_ENHANCED_BASIC => self.supreme(),
                 AGLAEA_BASIC | AGLAEA_SKILL => !self.supreme(),
                 _ => true,
@@ -57,15 +141,20 @@ impl Aglaea {
         }
     }
 
-    pub(crate) fn technique(&self) -> Option<(f64, Effect)> {
+    pub(crate) fn technique(&self) -> Option<(f64, Effect, Target)> {
         self.build.technique.then(|| {
             (
                 30.,
                 Effect::AttackInstance {
                     effects: self.build.technique_effects(),
                 },
+                Target::EnemyRandomUniform,
             )
         })
+    }
+
+    pub(crate) fn mark_after_technique(&mut self, target: Option<usize>) {
+        self.mark = target;
     }
 
     pub(crate) fn before_action(&mut self, actor: Option<usize>) {
@@ -136,8 +225,26 @@ impl Aglaea {
         }
     }
 
-    pub(crate) fn countdown_speed(&self) -> f64 {
-        COUNTDOWN_SPEED
+    pub(crate) fn heal(ratio: f64, max_hp: f64) -> Effect {
+        Effect::DynamicHeal {
+            amount: n(ratio * max_hp),
+            target: Target::AbilityTarget,
+        }
+    }
+
+    pub(crate) fn resume_countdown(&mut self, elapsed: f64) {
+        if let Some(end) = &mut self.deadline {
+            *end += elapsed;
+        }
+    }
+
+    pub(crate) fn countdown(&self, now: f64) -> Option<(f64, f64)> {
+        Some(((self.deadline? - now).max(0.), COUNTDOWN_SPEED))
+    }
+
+    pub(crate) fn expired_sprite(&self, now: f64) -> Option<usize> {
+        self.sprite
+            .filter(|_| self.deadline.is_some_and(|end| end <= now))
     }
 
     pub(crate) fn after_cast(&mut self, action: &str, summoned: bool, now: f64) -> bool {
@@ -240,9 +347,12 @@ impl Aglaea {
         self.speed_stacks = self.stack_cap();
     }
 
-    pub(crate) fn stack(&mut self) {
+    /// 织线结算可能改变在场实例，叠层时再取当前衣匠。
+    pub(crate) fn stack_after_group(&mut self, group: &AttackGroupOutcome) -> Option<usize> {
+        let sprite = self.sprite.filter(|_| group.stack)?;
         let cap = self.stack_cap();
         self.speed_stacks = (self.speed_stacks + 1).min(cap);
+        Some(sprite)
     }
 
     pub(crate) fn pair_bonus(

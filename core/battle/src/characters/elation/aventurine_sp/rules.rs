@@ -1,13 +1,17 @@
 //! 151304, PointB1..3, Rank01..06. Counters belong to one combatant.
 use super::*;
-use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(crate) struct Reward {
     pub points: f64,
     pub banger: f64,
     pub speed: f64,
-    pub crit: bool,
+    crit: bool,
+}
+impl Reward {
+    pub(crate) fn dream_effect(&self) -> Option<Effect> {
+        self.crit.then(dream_buff)
+    }
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Promotion {
@@ -15,11 +19,8 @@ pub(crate) struct Promotion {
     pub enhanced: bool,
 }
 impl Promotion {
-    pub(crate) fn new(active: bool, star: Option<&AhaStar>) -> Self {
-        Self {
-            active,
-            enhanced: star.is_some_and(|s| s.extended_manifold),
-        }
+    pub(crate) fn new(active: bool, enhanced: bool) -> Self {
+        Self { active, enhanced }
     }
 
     fn values(self) -> (f64, f64) {
@@ -40,31 +41,51 @@ pub(crate) struct Panel {
     pub promotion: Promotion,
 }
 
-pub(crate) struct Counters<'a>(pub &'a mut BTreeMap<String, f64>);
-impl Counters<'_> {
-    fn set(&mut self, key: &str, value: f64) {
-        if let Some(v) = self.0.get_mut(key) {
-            *v = value;
+pub(crate) enum Counter {
+    Heat,
+    Pending,
+    Casts,
+    Ready,
+    Spent,
+    Used,
+}
+impl Counter {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Heat => HEAT,
+            Self::Pending => PENDING,
+            Self::Casts => CASTS,
+            Self::Ready => READY,
+            Self::Spent => SPENT,
+            Self::Used => USED,
         }
     }
-    fn get(&self, key: &str) -> f64 {
-        self.0.get(key).copied().unwrap_or_default()
-    }
+}
+
+/// 引擎绑定当前持有者。角色只能逐项访问自身登记的计数器。
+pub(crate) trait Counters {
+    fn get(&self, counter: Counter) -> f64;
+    fn set(&mut self, counter: Counter, value: f64);
+
     fn heat(&mut self, kit: AventurineSp, amount: f64) {
-        let before = self.get(HEAT);
+        let before = self.get(Counter::Heat);
         let after = (before + amount).min(kit.cap());
-        self.set(HEAT, after);
+        self.set(Counter::Heat, after);
         self.set(
-            PENDING,
-            self.get(PENDING) + kit.thresholds(after) - kit.thresholds(before),
+            Counter::Pending,
+            self.get(Counter::Pending) + kit.thresholds(after) - kit.thresholds(before),
         );
     }
     fn dream(&mut self, kit: AventurineSp, reward: &mut Reward) {
-        if kit.dream && self.get(USED) < 6. {
-            self.set(USED, self.get(USED) + 1.);
+        if kit.dream && self.get(Counter::Used) < 6. {
+            self.set(Counter::Used, self.get(Counter::Used) + 1.);
             self.heat(kit, 2.);
             reward.crit = true;
         }
+    }
+
+    fn pending_performance(&self) -> Option<&'static str> {
+        (self.get(Counter::Pending) > 0.).then_some(ELATION)
     }
 }
 
@@ -77,6 +98,15 @@ impl AventurineSp {
             merrymaking: if self.rank >= 6 { 0.25 } else { 0. },
             aha_speed_bonus: self.axis_speed,
         }
+    }
+    pub(crate) fn affects(stat: Attribute) -> bool {
+        matches!(
+            stat,
+            Attribute::Speed
+                | Attribute::Elation
+                | Attribute::CritDamage
+                | Attribute::ResistancePenetration
+        )
     }
     pub(crate) fn bonus(self, stat: Attribute, p: Panel) -> f64 {
         match stat {
@@ -102,8 +132,9 @@ impl AventurineSp {
     }
     pub(crate) fn attack(
         self,
-        mut c: Counters<'_>,
-        peer: bool,
+        c: &mut impl Counters,
+        own: bool,
+        front: bool,
         p: Promotion,
         insert_hit: bool,
     ) -> Reward {
@@ -112,7 +143,7 @@ impl AventurineSp {
             banger: self.banger,
             ..Default::default()
         };
-        if peer {
+        if !own && front {
             let promoted = self.promotion(p.active);
             let amount = 1. + if promoted { p.values().1 } else { 0. };
             c.heat(self, amount);
@@ -128,32 +159,39 @@ impl AventurineSp {
         }
         r
     }
-    pub(crate) fn cast(self, mut c: Counters<'_>, action: &Action, in_moment: bool) {
-        if action.id == SKILL {
-            c.set(USED, 0.);
+    pub(crate) fn cast(
+        self,
+        c: &mut impl Counters,
+        action: &str,
+        kind: ActionKind,
+        in_moment: bool,
+    ) {
+        if action == SKILL {
+            c.set(Counter::Used, 0.);
         }
-        if action.kind == ActionKind::Elation && !in_moment {
-            c.set(PENDING, (c.get(PENDING) - 1.).max(0.));
+        if kind == ActionKind::Elation && !in_moment {
+            c.set(Counter::Pending, (c.get(Counter::Pending) - 1.).max(0.));
         }
-        if action.id == ALL_IN {
-            c.set(SPENT, c.get(HEAT));
+        if action == ALL_IN {
+            c.set(Counter::Spent, c.get(Counter::Heat));
             if in_moment || self.rank < 6 {
-                c.set(HEAT, 0.);
-                c.set(READY, 0.);
+                c.set(Counter::Heat, 0.);
+                c.set(Counter::Ready, 0.);
             }
         }
     }
     pub(crate) fn finish(
         self,
-        mut c: Counters<'_>,
-        action: &Action,
+        c: &mut impl Counters,
+        action: &str,
+        kind: ActionKind,
         own: bool,
         front: bool,
         in_moment: bool,
     ) -> Reward {
         let mut r = Reward::default();
         if own {
-            match action.id.as_str() {
+            match action {
                 SKILL => {
                     c.heat(self, 4.);
                     r.points = 4.;
@@ -167,10 +205,10 @@ impl AventurineSp {
                     r.banger = 20.;
                 }
                 ELATION | ALL_IN => {
-                    c.set(CASTS, c.get(CASTS) + 1.);
-                    c.set(SPENT, 0.);
+                    c.set(Counter::Casts, c.get(Counter::Casts) + 1.);
+                    c.set(Counter::Spent, 0.);
                     if !in_moment {
-                        c.set(READY, 1.);
+                        c.set(Counter::Ready, 1.);
                     }
                     if self.rank >= 2 {
                         c.heat(self, 4.);
@@ -180,7 +218,7 @@ impl AventurineSp {
             }
         } else if front
             && matches!(
-                action.kind,
+                kind,
                 ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
             )
         {
@@ -188,8 +226,15 @@ impl AventurineSp {
         }
         r
     }
-    pub(crate) fn enhanced(self, v: &BTreeMap<String, f64>, in_moment: bool) -> bool {
-        (self.rank >= 6 && v.get(CASTS).is_some_and(|n| *n >= 2.))
-            || (in_moment && v.get(READY).is_some_and(|n| *n > 0.))
+    pub(crate) fn replacement(
+        self,
+        action: &str,
+        c: &impl Counters,
+        in_moment: bool,
+    ) -> Option<&'static str> {
+        (action == ELATION
+            && ((self.rank >= 6 && c.get(Counter::Casts) >= 2.)
+                || (in_moment && c.get(Counter::Ready) > 0.)))
+            .then_some(ALL_IN)
     }
 }

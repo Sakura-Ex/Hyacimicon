@@ -1,6 +1,5 @@
 use super::*;
 use crate::characters::{set, var};
-use std::collections::BTreeMap;
 
 fn add(key: &str, amount: f64) -> Effect {
     set(
@@ -52,39 +51,32 @@ pub(super) fn arm_firewall() -> Effect {
     set(ARMED, n(1.))
 }
 impl SilverWolf999 {
-    pub(crate) fn value_rules(&self) -> &'static [DynamicValueRule] {
-        const SCORE_RULE: DynamicValueRule = DynamicValueRule {
-            key: SCORE,
-            limit: Some(|value, promoted| value.clamp(0., if promoted { 360. } else { 300. })),
-            on_gain: None,
-            extend_buffs_on_activation: false,
-            damage_bonus: Some(|m, value| {
-                m.silver_wolf_999
-                    .map_or(0., |(_, kit)| kit.amplification(value))
-            }),
-        };
-        const E2_RULES: &[DynamicValueRule] = &[
-            DynamicValueRule {
-                on_gain: Some(SilverWolf999::on_score),
-                ..SCORE_RULE
-            },
-            DynamicValueRule {
-                key: REMAIN,
-                limit: None,
-                on_gain: None,
-                extend_buffs_on_activation: true,
-                damage_bonus: None,
-            },
-        ];
-        if self.rank >= 2 {
-            E2_RULES
-        } else {
-            &[SCORE_RULE]
+    pub(crate) fn allows(
+        id: &str,
+        remaining: Option<f64>,
+        score: impl FnOnce() -> Option<f64>,
+    ) -> bool {
+        match id {
+            ULT => !Self::transformed(remaining) && score().is_some_and(|n| n >= ULT_THRESHOLD),
+            BASIC | SKILL => !Self::transformed(remaining),
+            ENHANCED_BASIC => Self::transformed(remaining),
+            _ => true,
         }
     }
 
-    pub(crate) fn firewall(self) -> Vec<Effect> {
-        vec![at_least(
+    pub(crate) fn limit_score(value: f64, promoted: bool) -> f64 {
+        value.clamp(0., if promoted { 360. } else { 300. })
+    }
+
+    pub(crate) fn score_rewards(&self) -> bool {
+        self.rank >= 2
+    }
+
+    pub(crate) fn firewall(self, source_ally: bool, target_ally: bool) -> Option<Effect> {
+        if source_ally || !target_ally {
+            return None;
+        }
+        Some(at_least(
             ARMED,
             1.,
             vec![
@@ -95,7 +87,7 @@ impl SilverWolf999 {
                     target: Target::AllAllies,
                 },
             ],
-        )]
+        ))
     }
     pub(crate) fn variables(self) -> Vec<(&'static str, f64)> {
         vec![
@@ -105,7 +97,7 @@ impl SilverWolf999 {
             (CHANCE, 1.),
             (HITS, 0.),
             (BOXES, 0.),
-            ("silver_wolf_999/resume", 0.),
+            (RESUME, 0.),
         ]
     }
     pub(crate) fn elation_rules(self) -> ElationSkillRules {
@@ -133,7 +125,7 @@ impl SilverWolf999 {
                 0.
             }
     }
-    fn amplification(self, score: f64) -> f64 {
+    pub(crate) fn amplification(self, score: f64) -> f64 {
         ((score / 60.).floor().min(self.max_tier) - 2.).max(0.) * self.tier
     }
     pub(crate) fn enhancement(self, score: f64) -> f64 {
@@ -147,30 +139,40 @@ impl SilverWolf999 {
                 0.
             }
     }
-    pub(crate) fn on_banger(self, amount: f64) -> Vec<Effect> {
-        vec![gain(amount * 0.2)]
+    pub(crate) fn on_punchlines(self, amount: f64, score: impl FnOnce() -> f64) -> Option<f64> {
+        (amount > 0.).then(|| score() + amount)
     }
-    pub(crate) fn on_elation(self, points: f64) -> Vec<Effect> {
-        let mut score = 0.;
-        if self.b2 {
-            if points >= 20. {
-                score += 20.;
-            }
-            if points >= 40. {
-                score += 20.;
-            }
+
+    /// 即使施放强化欢愉技，获得「好活当赏」的奖励仍归于原欢愉技。
+    pub(crate) fn banger_action(
+        self,
+        amount: f64,
+        promoted: bool,
+    ) -> Option<(&'static str, Effect)> {
+        promoted.then(|| (ELATION, gain(amount * 0.2)))
+    }
+
+    pub(crate) fn on_cast(self, kind: ActionKind, points: impl FnOnce() -> f64) -> Option<Effect> {
+        if kind != ActionKind::Elation || !self.b2 {
+            return None;
         }
-        if score > 0. {
-            vec![gain(score)]
+        let points = points();
+        if points >= 40. {
+            Some(gain(40.))
+        } else if points >= 20. {
+            Some(gain(20.))
         } else {
-            vec![]
+            None
         }
     }
-    pub(crate) fn transformed(values: &BTreeMap<String, f64>) -> bool {
-        values.get(REMAIN).is_some_and(|&remaining| remaining > 0.)
+    pub(crate) fn transformed(remaining: Option<f64>) -> bool {
+        remaining.is_some_and(|n| n > 0.)
     }
-    fn on_score(values: &BTreeMap<String, f64>, old: f64, new: f64) -> Vec<Effect> {
-        if !Self::transformed(values) {
+    pub(crate) fn immune(kind: StatusKind, transformed: impl FnOnce() -> bool) -> bool {
+        kind == StatusKind::Control && transformed()
+    }
+    pub(crate) fn on_score(remaining: Option<f64>, old: f64, new: f64) -> Vec<Effect> {
+        if !Self::transformed(remaining) {
             return vec![];
         }
         ((old / 120.).floor() as u32..(new / 120.).floor() as u32)
@@ -179,7 +181,7 @@ impl SilverWolf999 {
     }
     pub(super) fn enter(self) -> Vec<Effect> {
         let mut effects = vec![set(REMAIN, n(3.)), reset()];
-        if self.rank >= 2 {
+        if self.score_rewards() {
             for threshold in [120., 240., 360.] {
                 effects.push(at_least(SCORE, threshold, extra()));
             }

@@ -1,16 +1,15 @@
 use super::*;
-
-// 0 表示新施放，1 和 2 分别记录自然回合和额外回合开始的续打。
-// 3 和 4 表示尚在等待下一批敌人。弹数为零时仍可能留有最后一击。
-const RESUME: &str = "silver_wolf_999/resume";
+use wolf::{Barrage, RESUME};
 
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn resume_wolf_barrage(&mut self) -> Result<(), String> {
         let Some((i, _)) = self.input.mechanics.silver_wolf_999 else {
             return Ok(());
         };
-        let pending = self.wolf_var(i, RESUME);
-        if pending < 3. || !self.can_act(i) {
+        let Some(resume) = Barrage::queued(self.wolf_var(i, RESUME)) else {
+            return Ok(());
+        };
+        if !self.can_act(i) {
             return Ok(());
         }
         if !self
@@ -27,7 +26,7 @@ impl<F: DamageFormula> State<'_, F> {
             .iter()
             .any(|&j| self.is_primary_enemy(i, j))
         {
-            self.write_dynamic_value(i, i, RESUME, pending - 2.)?;
+            self.write_dynamic_value(i, i, RESUME, resume)?;
             self.enqueue(Pending {
                 actor: i,
                 summon: None,
@@ -138,37 +137,23 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.ensure_attack(i, action)? {
             return Ok(());
         }
-        let resume = self.wolf_var(i, RESUME);
-        let extra = if resume > 0. {
-            resume == 2. || resume == 4.
-        } else {
-            self.in_extra_turn(i)
-        };
-        let (mut hits, mut boxes) = if resume > 0. {
-            (
-                self.wolf_var(i, wolf::HITS) as u32,
-                self.wolf_var(i, wolf::BOXES) as u32,
-            )
-        } else {
-            SilverWolf999::BARRAGE
-        };
-        if !SilverWolf999::valid_barrage(hits, boxes) {
-            return Err("invalid remaining Silver Wolf barrage".into());
-        }
+        let mut barrage = Barrage::start(self.wolf_var(i, RESUME), self.in_extra_turn(i), || {
+            (self.wolf_var(i, wolf::HITS), self.wolf_var(i, wolf::BOXES))
+        })?;
         while self.units[i].alive() {
             let count = self.targets(i, action, Target::AllEnemies)?.count();
             if count == 0 {
-                if resume == 0. {
+                if barrage.extend_buffs() {
                     self.extend_buffs(i);
                 }
-                self.write_dynamic_value(i, i, wolf::HITS, f64::from(hits))?;
-                self.write_dynamic_value(i, i, wolf::BOXES, f64::from(boxes))?;
-                return self.write_dynamic_value(i, i, RESUME, if extra { 4. } else { 3. });
+                let (hits, boxes, pending) = barrage.pending();
+                self.write_dynamic_value(i, i, wolf::HITS, hits)?;
+                self.write_dynamic_value(i, i, wolf::BOXES, boxes)?;
+                return self.write_dynamic_value(i, i, RESUME, pending);
             }
-            if SilverWolf999::opens_box(hits, boxes) {
+            if barrage.open_box() {
                 self.wolf_box(i, action, false)?;
-                boxes -= 1;
-            } else if hits > 0 {
+            } else if barrage.fire_bullet() {
                 let target = self
                     .targets(i, action, Target::EnemyRandomUniform)?
                     .next()
@@ -178,15 +163,14 @@ impl<F: DamageFormula> State<'_, F> {
                     s.wolf_bullet(i, action, kit, 0)
                 })?;
                 self.end_segment_at(i, action, segment, Some(target))?;
-                hits -= 1;
             } else {
                 self.wolf_bullet(i, action, kit, count)?;
-                if resume > 0. {
+                if barrage.resumed() {
                     for key in [wolf::HITS, wolf::BOXES, RESUME] {
                         self.write_dynamic_value(i, i, key, 0.)?;
                     }
                 }
-                return self.apply_effects(i, action, &kit.finish_basic(extra));
+                return self.apply_effects(i, action, &barrage.finish(kit));
             }
         }
         Ok(())

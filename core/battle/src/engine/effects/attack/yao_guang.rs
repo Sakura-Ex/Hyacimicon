@@ -15,16 +15,12 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         };
         let points = self.banger(owner);
-        if points <= 0. {
-            return Ok(());
-        }
         let id = self.units[self.roster_index(actor)].spec.id;
-        let Some(&element) = kit.ally_elements.get(id) else {
-            return Ok(());
-        };
         let spent =
             self.action_caster() == Some(actor) && self.current_action.is_some_and(|a| a.spent_sp);
-        let fortune = kit.fortune(self.elation_promoted(owner), spent);
+        let Some(fortune) = kit.fortune(id, points, spent, || self.elation_promoted(owner)) else {
+            return Ok(());
+        };
         let level = self
             .input
             .mechanics
@@ -67,7 +63,9 @@ impl<F: DamageFormula> State<'_, F> {
                     state.with_damage_element(
                         actor,
                         FORTUNE,
-                        DamageElement::Fixed { element },
+                        DamageElement::Fixed {
+                            element: fortune.element,
+                        },
                         AttackType::Elation,
                         |state| {
                             state.damage_hits(

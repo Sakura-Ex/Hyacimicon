@@ -22,7 +22,7 @@ impl<F: DamageFormula> State<'_, F> {
         let dance_rate = self
             .weaving
             .iter()
-            .find(|w| w.base.owner == actor)
+            .find(|w| w.base.owner() == actor)
             .and_then(|w| w.dance.as_ref())
             .map_or(0., |dance| dance.combo_rate());
         let base_rate = self.units[actor]

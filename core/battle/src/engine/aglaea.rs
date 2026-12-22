@@ -15,23 +15,12 @@ impl Weaving {
     pub(super) fn prepare(scene: &Scenario) -> Result<Vec<Self>, String> {
         let m = &scene.mechanics;
         for unit in &scene.allies {
-            if !m.aglaea.contains_key(&unit.id)
-                && unit.actions.iter().any(|a| {
-                    matches!(
-                        a.id.as_str(),
-                        AGLAEA_BASIC | AGLAEA_ENHANCED_BASIC | AGLAEA_SKILL | AGLAEA_ULTIMATE
-                    )
-                })
-            {
+            if !m.aglaea.contains_key(&unit.id) && unit.actions.iter().any(Aglaea::owner_action) {
                 return Err(format!("missing Aglaea build for {:?}", unit.id));
             }
         }
         for sprite in &m.memosprites {
-            if sprite
-                .unit
-                .actions
-                .iter()
-                .any(|a| a.id == GARMENTMAKER_SKILL)
+            if sprite.unit.actions.iter().any(Aglaea::sprite_action)
                 && !m.aglaea.contains_key(&sprite.owner)
             {
                 return Err(format!("missing Aglaea build for {:?}", sprite.owner));
@@ -47,9 +36,11 @@ impl Weaving {
                     .filter(|_| owners.next().is_none())
                     .ok_or_else(|| format!("Aglaea requires a unique owner {id:?}"))?;
                 if id.is_empty()
-                    || m.line_row(index) != Some(BattleRow::Front)
-                    || unit.max_energy != 350.
-                    || m.ultimate_resources.contains_key(id)
+                    || !Aglaea::valid_owner(
+                        m.line_row(index),
+                        unit.max_energy,
+                        m.ultimate_resources.contains_key(id),
+                    )
                     || (stars.is_some()
                         && m.currency_wars
                             .get(index)
@@ -57,11 +48,11 @@ impl Weaving {
                 {
                     return Err(format!("invalid Aglaea owner {id:?}"));
                 }
-                let expected = format!("{id}/garmentmaker");
+                let expected = Aglaea::sprite_id(id);
                 for source in [id, &expected] {
                     if !m.element_profiles.get(source).is_some_and(|p| {
                         p.damage_bonus
-                            .get(&Element::Thunder)
+                            .get(&Aglaea::ELEMENT)
                             .is_some_and(|v| v.is_finite())
                     }) {
                         return Err(format!("missing or invalid Thunder panel for {source:?}"));
@@ -72,60 +63,24 @@ impl Weaving {
                     .next()
                     .filter(|s| s.unit.id == expected && partners.next().is_none())
                     .ok_or_else(|| format!("missing or conflicting Garmentmaker {expected:?}"))?;
-                let (hp_ratio, hp) = build.sprite_hp();
-                if !sprite.dismiss_on_owner_death
-                    || !m.automatic_allies.contains(&expected)
-                    || !matches!(
-                        sprite.position,
-                        BattlePosition::Line {
-                            row: BattleRow::Front,
-                            ..
-                        }
-                    )
-                    || sprite.unit.stats.max_hp != hp
-                    || sprite.unit.initial_hp != hp
-                    || sprite.unit.stats.attack != 0.
-                    || sprite.unit.max_energy != 0.
-                    || sprite.currency_wars.is_some() == m.currency_wars.is_empty()
+                let base = Aglaea::new(index, build);
+                if sprite.currency_wars.is_some() == m.currency_wars.is_empty()
                     || !m
                         .memosprite_inheritance
                         .get(&expected)
                         .is_some_and(|rules| {
-                            [
-                                (InheritedStat::MaxHp, hp_ratio),
-                                (InheritedStat::Attack, 1.),
-                            ]
-                            .iter()
-                            .all(|&(stat, ratio)| {
-                                rules.iter().any(|r| {
-                                    r.stat == stat
-                                        && r.mode == InheritanceMode::Dynamic
-                                        && r.ratio == ratio
-                                })
-                            })
+                            base.valid_sprite(sprite, m.automatic_allies.contains(&expected), rules)
                         })
                 {
                     return Err(format!("invalid Garmentmaker template {expected:?}"));
                 }
-                let required = [
-                    (AGLAEA_BASIC, ActionKind::Basic),
-                    (AGLAEA_SKILL, ActionKind::Skill),
-                    (AGLAEA_ENHANCED_BASIC, ActionKind::Basic),
-                    (AGLAEA_ULTIMATE, ActionKind::Ultimate),
-                ];
-                if unit.actions.len() != required.len()
-                    || required.iter().any(|&(id, kind)| {
-                        !unit.actions.iter().any(|a| a.id == id && a.kind == kind)
-                    })
-                    || !matches!(sprite.unit.actions.as_slice(), [a]
-                        if a.id == GARMENTMAKER_SKILL && a.kind == ActionKind::Skill)
-                {
+                if !Aglaea::valid_actions(&unit.actions, &sprite.unit.actions) {
                     return Err(format!(
                         "Aglaea or Garmentmaker actions disagree with build for {id:?}"
                     ));
                 }
                 Ok(Self {
-                    base: Aglaea::new(index, build),
+                    base,
                     dance: stars.map(SwordDance::new).transpose()?,
                     pair_hits: PairHits::default(),
                 })
@@ -136,7 +91,7 @@ impl Weaving {
     pub(super) fn before(&mut self, actor: Option<usize>, ally: bool) {
         self.base.before_action(actor);
         if let Some(dance) = &mut self.dance {
-            let own = actor == Some(self.base.owner);
+            let own = actor == Some(self.base.owner());
             dance.before_action(self.base.supreme(), own, ally && actor.is_some() && !own);
         }
     }
@@ -156,13 +111,13 @@ impl<F: DamageFormula> State<'_, F> {
                     && self
                         .weaving
                         .iter()
-                        .any(|w| w.base.mark == Some(i) && self.units[w.base.owner].alive());
+                        .any(|w| w.base.marked(i) && self.units[w.base.owner()].alive());
                 values.insert(AGLAEA_THREAD.into(), f64::from(u8::from(marked)));
                 continue;
             }
             if let Some(w) = self.weaving.iter().find(|w| w.base.member(i)) {
-                values.insert(AGLAEA_SPEED_STACKS.into(), f64::from(w.base.speed_stacks));
-                if w.base.owner == i {
+                values.insert(AGLAEA_SPEED_STACKS.into(), f64::from(w.base.speed_stacks()));
+                if w.base.owner() == i {
                     if let Some(d) = &w.dance {
                         values.insert(AGLAEA_EDGE.into(), f64::from(d.edge()));
                         values.insert(AGLAEA_LAYERS.into(), f64::from(d.layers()));
@@ -173,7 +128,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
     pub(super) fn weaving_open(&mut self) -> Result<(), String> {
         for index in 0..self.weaving.len() {
-            let owner = self.weaving[index].base.owner;
+            let owner = self.weaving[index].base.owner();
             let unit = &self.units[owner];
             if !unit.alive() {
                 continue;
@@ -182,18 +137,16 @@ impl<F: DamageFormula> State<'_, F> {
             let energy = base.opening_energy(unit.energy, unit.spec.max_energy);
             let technique = base.technique();
             if energy > 0. {
-                self.change_energy(owner, owner, "aglaea.trace", energy, FixedEffect)?;
+                self.change_energy(owner, owner, Aglaea::TRACE, energy, FixedEffect)?;
             }
-            if let Some((energy, attack)) = technique {
-                let id = format!("{}/garmentmaker", self.units[owner].spec.id);
+            if let Some((energy, attack, target)) = technique {
+                let id = Aglaea::sprite_id(self.units[owner].spec.id);
                 self.summon_memosprite(owner, &id)?;
-                let name = "aglaea.technique";
+                let name = Aglaea::TECHNIQUE;
                 self.change_energy(owner, owner, name, energy, RegularEffect)?;
                 self.apply_effects(owner, name, &[attack])?;
-                let mark = self
-                    .targets(owner, name, Target::EnemyRandomUniform)?
-                    .next();
-                self.weaving[index].base.mark = mark;
+                let mark = self.targets(owner, name, target)?.next();
+                self.weaving[index].base.mark_after_technique(mark);
             }
         }
         Ok(())
@@ -218,7 +171,7 @@ impl<F: DamageFormula> State<'_, F> {
             return;
         }
         let speed = self.axes[self.primary(owner)].speed;
-        let Some(w) = self.weaving.iter_mut().find(|w| w.base.owner == owner) else {
+        let Some(w) = self.weaving.iter_mut().find(|w| w.base.owner() == owner) else {
             return;
         };
         self.units[actor].unmodified_speed = w.base.enter(actor, speed);
@@ -230,16 +183,16 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(w) = self
             .weaving
             .iter_mut()
-            .find(|w| w.base.sprite == Some(actor))
+            .find(|w| w.base.sprite() == Some(actor))
         else {
             return Ok(());
         };
-        let owner = w.base.owner;
+        let owner = w.base.owner();
         let energy = w.base.exit();
         self.prepare_speed(owner, false)?;
         self.sync_speeds()?;
         if self.units[owner].alive() {
-            self.change_energy(actor, owner, "garmentmaker.exit", energy, RegularEffect)?;
+            self.change_energy(actor, owner, Aglaea::EXIT, energy, RegularEffect)?;
         }
         Ok(())
     }
@@ -256,23 +209,15 @@ impl<F: DamageFormula> State<'_, F> {
         else {
             return Ok(());
         };
-        let existing = self.weaving[index].base.sprite;
+        let existing = self.weaving[index].base.sprite();
         if let Some(i) = existing {
             let saved = self.bound_target.replace(i);
-            let result = self.apply_effects(
-                actor,
-                &a.id,
-                &[Effect::DynamicHeal {
-                    amount: crate::expression::Expression::Constant {
-                        value: ratio * self.units[i].health.max_hp,
-                    },
-                    target: Target::AbilityTarget,
-                }],
-            );
+            let heal = Aglaea::heal(ratio, self.units[i].health.max_hp);
+            let result = self.apply_effects(actor, &a.id, &[heal]);
             self.bound_target = saved;
             result?;
         } else {
-            let id = format!("{}/garmentmaker", self.units[actor].spec.id);
+            let id = Aglaea::sprite_id(self.units[actor].spec.id);
             self.summon_memosprite(actor, &id)?;
         }
         let base = &mut self.weaving[index].base;
@@ -295,7 +240,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.weaving
             .iter()
             .map(|w| {
-                let owner = &self.units[w.base.owner];
+                let owner = &self.units[w.base.owner()];
                 w.base.attribute(
                     i,
                     stat,
@@ -336,7 +281,7 @@ impl<F: DamageFormula> State<'_, F> {
         }) else {
             return Ok(());
         };
-        let owner = self.weaving[index].base.owner;
+        let owner = self.weaving[index].base.owner();
         if outcome.energy > 0. {
             self.change_energy(actor, owner, action, outcome.energy, RegularEffect)?;
         }
@@ -346,13 +291,10 @@ impl<F: DamageFormula> State<'_, F> {
             self.bound_target = saved;
             result?;
         }
-        if outcome.stack {
-            if let Some(sprite) = self.weaving[index].base.sprite {
-                self.weaving[index].base.stack();
-                self.prepare_speed(sprite, false)?;
-                self.prepare_speed(owner, false)?;
-                self.sync_speeds()?;
-            }
+        if let Some(sprite) = self.weaving[index].base.stack_after_group(&outcome) {
+            self.prepare_speed(sprite, false)?;
+            self.prepare_speed(owner, false)?;
+            self.sync_speeds()?;
         }
         Ok(())
     }
@@ -388,7 +330,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         for index in 0..self.weaving.len() {
             let w = &self.weaving[index];
-            let owner = w.base.owner;
+            let owner = w.base.owner();
             if unit_action {
                 if let Some(energy) = w.base.sprite_energy(actor, &a.id) {
                     self.change_energy(actor, owner, &a.id, energy, RegularEffect)?;
@@ -396,11 +338,11 @@ impl<F: DamageFormula> State<'_, F> {
             }
             if self.units[owner]
                 .dynamic_values
-                .remove("cyrene.weave")
+                .remove(Aglaea::WEAVE)
                 .is_some()
             {
                 self.weaving[index].base.maximize_stacks();
-                if let Some(sprite) = self.weaving[index].base.sprite {
+                if let Some(sprite) = self.weaving[index].base.sprite() {
                     self.prepare_speed(sprite, false)?;
                 }
                 self.prepare_speed(owner, false)?;
@@ -443,10 +385,8 @@ impl<F: DamageFormula> State<'_, F> {
     /// 暂离期间的绝对时间不计入队友的角色倒计时。
     pub(super) fn resume_character_countdowns(&mut self, elapsed: f64) {
         for w in &mut self.weaving {
-            if self.units[w.base.owner].absent {
-                if let Some(end) = &mut w.base.deadline {
-                    *end += elapsed;
-                }
+            if self.units[w.base.owner()].absent {
+                w.base.resume_countdown(elapsed);
             }
         }
     }
@@ -454,20 +394,19 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn character_wait(&self, delta: f64) -> Option<f64> {
         self.weaving
             .iter()
-            .filter(|w| !self.units[w.base.owner].absent)
-            .filter_map(|w| w.base.deadline)
-            .map(|end| (end - self.timeline.now).max(0.))
+            .filter(|w| !self.units[w.base.owner()].absent)
+            .filter_map(|w| w.base.countdown(self.timeline.now))
+            .map(|(wait, _)| wait)
             .filter(|&wait| wait <= delta)
             .min_by(f64::total_cmp)
     }
     pub(super) fn expire_characters(&mut self) -> Result<(), String> {
         for index in 0..self.weaving.len() {
             let w = &self.weaving[index];
-            if !self.units[w.base.owner].absent
-                && w.base.deadline.is_some_and(|end| end <= self.timeline.now)
-            {
-                if let Some(sprite) = w.base.sprite {
-                    self.dismiss_memosprite(w.base.owner, self.units[sprite].spec.id)?;
+            let owner = w.base.owner();
+            if !self.units[owner].absent {
+                if let Some(sprite) = w.base.expired_sprite(self.timeline.now) {
+                    self.dismiss_memosprite(owner, self.units[sprite].spec.id)?;
                 }
             }
         }
