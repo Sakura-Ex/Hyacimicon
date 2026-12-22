@@ -415,3 +415,43 @@ fn enhanced_performance_uses_form_at_cast_and_last_basic_restores_normal_options
         .collect();
     assert_eq!(ids, ["silver_wolf_999/skill", "silver_wolf_999/basic"]);
 }
+
+#[test]
+fn moment_after_the_last_enhanced_basic_uses_the_restored_skill() {
+    let mut s = scene(elation_build("wolf", 1506), 75.);
+    let vars = s.mechanics.dynamic_values.get_mut("wolf").unwrap();
+    vars.insert("silver_wolf_999/remain".into(), 1.);
+    vars.insert("silver_wolf_999/score".into(), 120.);
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    close(
+        state(&r, "wolf").dynamic_values["silver_wolf_999/remain"],
+        0.,
+    );
+    close(score(&r), 16.);
+}
+#[test]
+fn moment_checks_the_modifier_required_by_the_actual_skill() {
+    for (required, can_attack) in [(true, false), (false, true)] {
+        let mut s = scene(elation_build("wolf", 1506), 200.);
+        s.mechanics
+            .dynamic_values
+            .get_mut("wolf")
+            .unwrap()
+            .insert("silver_wolf_999/remain".into(), 1.);
+        let _ = damage_mark(&mut s, "permission", 0.);
+        s.mechanics.action_modifier_requirements.insert(
+            "wolf".into(),
+            [(
+                "silver_wolf_999/enhanced_elation".into(),
+                ("permission".into(), required),
+            )]
+            .into(),
+        );
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(
+            super::enemy_loss(&r, 0) + super::enemy_loss(&r, 1) > 0.,
+            can_attack
+        );
+    }
+}

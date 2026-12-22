@@ -357,3 +357,36 @@ fn sixth_rank_third_cast_adds_thirty_bounces_outside_the_moment() {
         first_two / 2. * (1. + 10. * 0.30 + 30. * 0.35) / (1. + 10. * 0.30),
     );
 }
+
+#[test]
+fn blocked_out_of_turn_performance_waits_for_permission_without_stalling() {
+    let mut b = build(1513);
+    b.eidolons = 1;
+    let mut s = partner(b, 1., 1001.);
+    let mut permission = damage_mark(&mut s, "permission", 0.);
+    s.mechanics.action_modifier_requirements.insert(
+        "wave".into(),
+        [("aventurine_sp/elation".into(), ("permission".into(), true))].into(),
+    );
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.termination, Termination::AvBudgetExhausted);
+    close(loss(&r, 0), 40.);
+    close(
+        state(&r, "wave").dynamic_values["aventurine_sp/pending"],
+        2.,
+    );
+
+    // 第二十次攻击之后才获得施放许可，补完此前等待的两次欢愉技。
+    if let Effect::AddModifier { target, .. } = &mut permission {
+        *target = Target::AllEnemies;
+    }
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 10000. / 1000.5;
+    foe.actions = vec![action("grant", vec![permission])];
+    let resumed = simulate(&s, 42).unwrap();
+    close(
+        state(&resumed, "wave").dynamic_values["aventurine_sp/pending"],
+        0.,
+    );
+    assert!(loss(&resumed, 0) > 40.);
+}

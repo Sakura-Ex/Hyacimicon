@@ -3,7 +3,7 @@ mod natural;
 mod requests;
 
 use super::*;
-use operations::DecisionBuffers;
+use operations::{DecisionBuffers, ManualWindow};
 use result::BattleSummary;
 use state::NaturalTurn;
 
@@ -686,6 +686,18 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
     }
 
+    /// 插入窗口放弃后继续处理队列，回合无招可用时直接收尾。
+    fn skip_window(&mut self, point: DecisionPoint, actor: Option<usize>) {
+        match actor {
+            None => self.phase = Phase::AfterInsert,
+            Some(i) if point == DecisionPoint::ExtraTurn => self.end_inserted_turn(i),
+            Some(i) => {
+                self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
+                self.phase = Phase::Boundary;
+            }
+        }
+    }
+
     /// 自动选招只读取合法操作。外部调用者在同一位置取得完整观测。
     fn decide_or_pause(
         &mut self,
@@ -715,12 +727,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if self.state.units[i].modifiers.restricted(Permission::Skill)
                 && self.state.turn_actions(i, point).next().is_none()
             {
-                if point == DecisionPoint::ExtraTurn {
-                    self.end_inserted_turn(i);
-                } else {
-                    self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
-                    self.phase = Phase::Boundary;
-                }
+                self.skip_window(point, actor);
                 return Ok(());
             }
         }
@@ -728,13 +735,16 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             let choice = self.state.automatic_operation(point, actor)?;
             return self.execute_choice(point, choice, None);
         }
-        if let Some(op) = self
+        match self
             .state
             .prepare_manual_operations(point, actor, &mut self.buffers)
         {
-            return self.execute_choice(point, Some(op), None);
+            ManualWindow::Forced(op) => return self.execute_choice(point, Some(op), None),
+            ManualWindow::Pass => self.skip_window(point, actor),
+            ManualWindow::Await => {
+                self.phase = Phase::Awaiting(self.new_decision(point)?);
+            }
         }
-        self.phase = Phase::Awaiting(self.new_decision(point)?);
         Ok(())
     }
 
@@ -941,12 +951,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
             self.state.refill_queue()?;
-            if self
-                .state
-                .legal_operations(DecisionPoint::Insert, None)
-                .next()
-                .is_some()
-            {
+            if self.state.has_insert_choice(automatic) {
                 return self.decide_or_pause(DecisionPoint::Insert, None, automatic);
             }
             self.phase = Phase::AfterInsert;
@@ -971,12 +976,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 // 先补位，新入场单位的终结技可以排在回合结束之前。
                 self.state.refill_queue()?;
                 let insert_first = input.mechanics.unit_before_cycle
-                    && (self.state.has_ready_request()
-                        || self
-                            .state
-                            .legal_operations(DecisionPoint::Insert, None)
-                            .next()
-                            .is_some());
+                    && (self.state.has_ready_request() || self.state.has_insert_choice(automatic));
                 if !insert_first {
                     return self.end_normal_turn(axis);
                 }

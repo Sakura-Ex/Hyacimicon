@@ -68,20 +68,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .map(|i| (i, self.units[i].spec.id))
     }
 
-    pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
+    fn action_modifier_allows(&self, actor: usize, action: &Action) -> bool {
         let unit = &self.units[actor];
-        if let Some((id, required)) = self
-            .input
+        self.input
             .mechanics
             .action_modifier_requirements
             .get(unit.spec.id)
             .and_then(|actions| actions.get(&action.id))
-        {
-            if unit.modifiers.instances.iter().any(|m| m.state.id == *id) != *required {
-                return false;
-            }
-        }
-        self.form_allows(actor, action)
+            .is_none_or(|(id, required)| {
+                unit.modifiers.instances.iter().any(|m| m.state.id == *id) == *required
+            })
+    }
+
+    pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
+        let unit = &self.units[actor];
+        self.action_modifier_allows(actor, action)
+            && self.form_allows(actor, action)
             && unit
                 .action_rules
                 .is_none_or(|rules| (rules.allows)(&action.id, &unit.dynamic_values))
@@ -93,25 +95,42 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .any(|i| self.accepts_primary(actor, action, i)))
     }
 
-    pub(super) fn moment_action(&self, actor: usize, index: usize) -> Result<usize, String> {
+    /// 时刻内外都按实际欢愉技检查状态，普通选招的目标和资源条件由各自窗口处理。
+    pub(super) fn moment_action(
+        &self,
+        actor: usize,
+        index: usize,
+    ) -> Result<Option<usize>, String> {
+        let index = self.performance_index(actor, index)?;
         let unit = &self.units[actor];
-        let Some(rule) = unit.action_rules.and_then(|r| r.moment) else {
-            return Ok(index);
-        };
         let actions = &unit.spec.actions;
-        if actions[index].id != rule.base || !(rule.when)(&unit.dynamic_values) {
-            return Ok(index);
-        }
-        actions
-            .iter()
-            .position(|a| a.id == rule.enhanced)
-            .ok_or_else(|| rule.missing.into())
+        let replacement = unit
+            .action_rules
+            .and_then(|r| r.moment)
+            .filter(|rule| actions[index].id == rule.base && (rule.when)(&unit.dynamic_values));
+        let index = match replacement {
+            Some(rule) => actions
+                .iter()
+                .position(|a| a.id == rule.enhanced)
+                .ok_or(rule.missing)?,
+            None => index,
+        };
+        Ok(self
+            .action_modifier_allows(actor, &actions[index])
+            .then_some(index))
     }
 
-    pub(super) fn automatic_choice(&self, op: &Operation) -> bool {
+    pub(super) fn automatic_choice(&self, user: Option<usize>, op: &Operation) -> bool {
         let actor = self.runtime_actor_index(op.actor);
-        let action = &self.units[actor].spec.actions[op.action];
         let unit = &self.units[actor];
+        let action = &unit.spec.actions[op.action];
+        if self
+            .basic_enhancement(actor)
+            .is_some_and(|rule| action.id == rule.cancel)
+            || !self.auto_assist(user, actor, action)
+        {
+            return false;
+        }
         if let Some(id) = self
             .input
             .mechanics

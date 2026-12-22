@@ -109,15 +109,7 @@ impl<F: DamageFormula> State<'_, F> {
         );
         self.wave_reward(i, &action.id, r)
     }
-    pub(super) fn performance_index(
-        &self,
-        actor: usize,
-        index: usize,
-        mode: CastMode,
-    ) -> Result<usize, String> {
-        if mode != CastMode::Moment {
-            return Ok(index);
-        }
+    pub(super) fn performance_index(&self, actor: usize, index: usize) -> Result<usize, String> {
         let Some((i, kit)) = self.wave() else {
             return Ok(index);
         };
@@ -152,7 +144,8 @@ impl<F: DamageFormula> State<'_, F> {
                 .iter()
                 .position(|a| a.id == ELATION)
                 .ok_or("missing threshold performance")?;
-            return Ok(Some((i, index)));
+            // 待施放次数由实际施放扣减。受限时让调度继续，状态变化后再查。
+            return Ok(self.moment_action(i, index)?.map(|action| (i, action)));
         }
         Ok(None)
     }

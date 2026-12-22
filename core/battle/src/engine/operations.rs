@@ -74,6 +74,12 @@ impl Segment {
     }
 }
 
+pub(super) enum ManualWindow {
+    Await,
+    Forced(Operation),
+    Pass,
+}
+
 /// 提交成功后保留容器，下一次暂停时按当前状态完整重写。
 #[derive(Default)]
 pub(super) struct DecisionBuffers {
@@ -869,18 +875,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(i) = actor.filter(|&i| self.transformed(i)) {
             return self.automatic_form_action(i, point).map(Some);
         }
-        let choice = self.legal_operations(point, actor).find(|op| {
-            let i = self.runtime_actor_index(op.actor);
-            let action = &self.units[i].spec.actions[op.action];
-            self.basic_enhancement(i)
-                .is_none_or(|rule| action.id != rule.cancel)
-                && self.auto_assist(actor, i, action)
-                && self.automatic_choice(op)
-        });
+        let choice = self
+            .legal_operations(point, actor)
+            .find(|op| self.automatic_choice(actor, op));
         if choice.is_none() && point != DecisionPoint::Insert {
             return Err("turn policy declined all legal actions".into());
         }
         Ok(choice)
+    }
+
+    /// 续选和到期回合只为可实际选择的终结技保留插入窗口。
+    pub(super) fn has_insert_choice(&self, automatic: bool) -> bool {
+        self.legal_operations(DecisionPoint::Insert, None)
+            .any(|op| {
+                (!automatic && !self.is_forced_operation(&op)) || self.automatic_choice(None, &op)
+            })
     }
 
     /// 插入窗口仅队首的自动终结技可抢先执行。其余自动项留到手动放弃后重查。
@@ -889,22 +898,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
         point: DecisionPoint,
         actor: Option<usize>,
         buffers: &mut DecisionBuffers,
-    ) -> Option<Operation> {
+    ) -> ManualWindow {
         let legal = &mut buffers.legal;
         legal.clear();
         let operations = self.legal_operations(point, actor);
         if self.input.mechanics.automatic_allies.is_empty() {
             legal.extend(operations);
-            return None;
+            return ManualWindow::Await;
         }
+        let mut skipped = false;
         for op in operations {
             if !self.is_forced_operation(&op) {
                 legal.push(op);
+            } else if !self.automatic_choice(actor, &op) {
+                skipped = true;
             } else if point != DecisionPoint::Insert || legal.is_empty() {
-                return Some(op);
+                return ManualWindow::Forced(op);
             }
         }
-        None
+        // 保留原本就为空的插入观测。只有自动项且全部跳过时，无需手动决策。
+        if skipped && legal.is_empty() {
+            ManualWindow::Pass
+        } else {
+            ManualWindow::Await
+        }
     }
 
     pub(super) fn forced_insert(&self) -> Option<Operation> {
@@ -912,7 +929,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return None;
         }
         self.legal_operations(DecisionPoint::Insert, None)
-            .find(|op| self.is_forced_operation(op))
+            .find(|op| self.is_forced_operation(op) && self.automatic_choice(None, op))
     }
 
     /// 普通窗口沿用刚筛出的手动列表。分段操作独占窗口，按当前段生成选项。
@@ -993,21 +1010,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn act(
         &mut self,
         actor: usize,
-        action_index: usize,
+        index: usize,
         mode: CastMode,
         primary_target: Option<usize>,
     ) -> Result<(), String> {
-        let index = self.performance_index(actor, action_index, mode)?;
         if mode == CastMode::ExtraSkill {
             if let Some(rule) = self.assist_rule(actor, &self.units[actor].spec.actions[index].id) {
                 self.mark_assist(actor, actor, rule);
             }
         }
-        let index = if mode == CastMode::Moment {
-            self.moment_action(actor, index)?
-        } else {
-            index
-        };
         self.begin_elation_borrow(actor, mode, self.units[actor].spec.actions[index].kind)?;
         let result = self.execute_action(
             actor,

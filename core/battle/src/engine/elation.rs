@@ -474,8 +474,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .position(|a| a.id == id)
             .ok_or_else(|| format!("missing elation skill {id}"))?;
-        self.act(actor, action, CastMode::Moment, None)?;
-        self.independents.performers.push(actor);
+        if let Some(index) = self.moment_action(actor, action)? {
+            self.act(actor, index, CastMode::Moment, None)?;
+            self.independents.performers.push(actor);
+        }
         Ok(())
     }
 

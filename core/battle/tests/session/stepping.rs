@@ -1110,26 +1110,31 @@ fn declining_the_last_insert_finishes_the_expired_turn_before_new_cancellation()
     assert_eq!(polls, 0);
 }
 
+fn mixed_ultimate_scene(forced_first: bool) -> Scenario {
+    let ready = |id: &str| {
+        let mut u = unit(id, 100.);
+        u.initial_energy = 100.;
+        u.actions.push(Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action("ult", vec![damage(15., Target::AllEnemies)])
+        });
+        u
+    };
+    let mut s = scenario(
+        vec![ready("manual"), ready("forced")],
+        vec![vec![unit("enemy", 1.)]],
+    );
+    s.mechanics.automatic_allies.insert("forced".into());
+    s.mechanics.larger_priority_first = forced_first;
+    s.mechanics.ultimate_priority = [("manual".into(), 1), ("forced".into(), 2)].into();
+    s
+}
+
 #[test]
 fn automatic_ultimate_respects_insert_order_and_rechecks_after_a_pass() {
     for forced_first in [true, false] {
-        let ready = |id: &str| {
-            let mut u = unit(id, 100.);
-            u.initial_energy = 100.;
-            u.actions.push(Action {
-                kind: ActionKind::Ultimate,
-                energy_cost: 100.,
-                ..action("ult", vec![damage(15., Target::AllEnemies)])
-            });
-            u
-        };
-        let mut s = scenario(
-            vec![ready("manual"), ready("forced")],
-            vec![vec![unit("enemy", 1.)]],
-        );
-        s.mechanics.automatic_allies.insert("forced".into());
-        s.mechanics.larger_priority_first = forced_first;
-        s.mechanics.ultimate_priority = [("manual".into(), 1), ("forced".into(), 2)].into();
+        let s = mixed_ultimate_scene(forced_first);
         let mut session = BattleSession::new(&s, 42).unwrap();
         let first = decision(&mut session);
         assert_eq!(first.point, DecisionPoint::Insert);
@@ -1147,5 +1152,48 @@ fn automatic_ultimate_respects_insert_order_and_rechecks_after_a_pass() {
         close(after.observation.units[0].energy, 100.);
         close(after.observation.units[1].energy, 0.);
         close(after.observation.units[2].hp, 985.);
+    }
+}
+
+#[test]
+fn automatic_skip_is_respected_at_the_head_and_after_passing() {
+    for forced_first in [true, false] {
+        let mut s = mixed_ultimate_scene(forced_first);
+        s.allies[1].stats.speed = 50.;
+        s.max_actions = 1;
+        let mut hold = damage_mark(&mut s, "hold", 0.);
+        if let Effect::AddModifier { target, .. } = &mut hold {
+            *target = Target::AllAllies;
+        }
+        let mut start = hook("manual", BattleEvent::BattleStart, vec![hold]);
+        start.subject = None;
+        s.mechanics.triggers.push(start);
+        for u in &s.allies {
+            s.mechanics
+                .auto_skip_with_modifier
+                .insert(u.id.clone(), [("ult".into(), "hold".into())].into());
+        }
+        let automatic = simulate(&s, 42, true).unwrap();
+        close(state(&automatic, "forced").energy, 100.);
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = decision(&mut session);
+        assert_eq!(d.point, DecisionPoint::Insert);
+        assert_eq!(d.legal.len(), 1);
+        assert_eq!(d.legal[0].actor, 0);
+        close(d.observation.units[1].energy, 100.);
+        session.submit(d.id, None).unwrap();
+        let d = decision(&mut session);
+        assert_eq!(d.point, DecisionPoint::NormalTurn);
+        close(d.observation.units[1].energy, 100.);
+        close(d.observation.units[2].hp, 1000.);
+
+        // 若唯一可插入的自动项也跳过，直接进入正常选招。
+        s.allies[0].initial_energy = 0.;
+        let mut only = BattleSession::new(&s, 42).unwrap();
+        let turn = decision(&mut only);
+        assert_eq!(turn.point, DecisionPoint::NormalTurn);
+        assert!(!turn.legal.is_empty());
+        assert!(turn.legal.iter().all(|op| op.actor == 0));
+        close(turn.observation.units[1].energy, 100.);
     }
 }
