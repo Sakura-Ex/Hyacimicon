@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
-use account_core::{RelicMainStat, RelicSubStat, TraceConfig, reference::traces::TraceCatalog};
+use account_core::{
+    RelicMainStat, RelicSubStat, TraceConfig,
+    reference::traces::{TraceBinding, TraceCatalog},
+};
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{CharacterSpec, GenerationError, GoldCategory};
@@ -51,7 +54,7 @@ pub(crate) struct Profile {
     pub path: String,
     /// 金数预算类别。
     pub category: GoldCategory,
-    /// 显式覆盖的能力版本，或与角色行迹匹配的最高 4.7 绑定版本。无匹配时为空。
+    /// 显式覆盖的能力版本，或与角色行迹匹配的最高版本。两种来源均未提供时为空。
     pub ability_version: Option<u32>,
     /// 专锥覆盖指定的 ID，未指定时取推荐列表中的首个同命途五星光锥。
     pub signature: Option<String>,
@@ -109,6 +112,8 @@ struct Manifest {
     version: String,
     /// 生成账号需保留的图鉴快照 ID。
     catalog_snapshot: Option<String>,
+    /// 传入行迹资料时用于校验的快照 ID。
+    trace_snapshot_id: Option<String>,
 }
 
 /// 上游光锥 JSON 中生成所需的字段。
@@ -185,6 +190,40 @@ struct TraceLevel {
     pre_point: Vec<u32>,
 }
 
+/// 每个节点恰好绑定一次，技能和一次性节点的分类与生成账号时一致。
+fn matches_trace_tree(binding: &TraceBinding, traces: &BTreeMap<String, TraceLevels>) -> bool {
+    let mut remaining = traces
+        .iter()
+        .map(|(id, levels)| (id.as_str(), levels))
+        .collect::<BTreeMap<_, _>>();
+    for skill in binding.skills.values() {
+        let Some(levels) = remaining.remove(skill.node_id.as_str()) else {
+            return false;
+        };
+        let ids = &levels[&1].level_up_skill_id;
+        if ids.is_empty()
+            || !ids
+                .iter()
+                .map(u32::to_string)
+                .eq(skill.skill_ids.iter().cloned())
+            || levels
+                .last_key_value()
+                .is_none_or(|(&level, _)| level != skill.max_level)
+        {
+            return false;
+        }
+    }
+    for node in binding.nodes.values() {
+        if remaining
+            .remove(node.as_str())
+            .is_none_or(|levels| !levels[&1].level_up_skill_id.is_empty())
+        {
+            return false;
+        }
+    }
+    remaining.is_empty()
+}
+
 /// 创建外部的生成参考资料。
 impl AccountReference {
     /// 返回当前参考快照支持的角色 ID。
@@ -236,6 +275,11 @@ impl AccountReference {
         overrides: &ReferenceOverrides,
     ) -> Result<Self, GenerationError> {
         let manifest: Manifest = parse(manifest, "source-manifest.json")?;
+        if let Some(traces) = trace_catalog {
+            traces
+                .validate_snapshot(&manifest.version, manifest.trace_snapshot_id.as_deref())
+                .map_err(error)?;
+        }
         let catalog: BTreeMap<String, serde::de::IgnoredAny> = parse(characters, "character.json")?;
         let cones: BTreeMap<String, ConeSource> = parse(cones, "lightcone.json")?;
         let mut light_cones = BTreeMap::new();
@@ -282,28 +326,23 @@ impl AccountReference {
                 }
             }
             // 推荐资料可能保留旧版行迹。用实际节点确定原始配置的能力版本。
-            let ability_version = overrides.ability_versions.get(&id).copied().or_else(|| {
-                trace_catalog?
+            let requested = overrides.ability_versions.get(&id).copied();
+            let ability_version = if let Some(bindings) = trace_catalog {
+                let version = bindings
                     .characters
                     .iter()
-                    .filter(|binding| binding.character_id == id)
                     .filter(|binding| {
-                        binding.skills.values().all(|skill| {
-                            traces.get(&skill.node_id).is_some_and(|levels| {
-                                levels[&1]
-                                    .level_up_skill_id
-                                    .iter()
-                                    .map(u32::to_string)
-                                    .eq(skill.skill_ids.iter().cloned())
-                                    && levels
-                                        .last_key_value()
-                                        .is_some_and(|(&level, _)| level == skill.max_level)
-                            })
-                        }) && binding.nodes.values().all(|node| traces.contains_key(node))
+                        binding.character_id == id
+                            && requested.is_none_or(|v| v == binding.ability_version)
                     })
-                    .max_by_key(|binding| binding.ability_version)
+                    .filter(|binding| matches_trace_tree(binding, &traces))
                     .map(|binding| binding.ability_version)
-            });
+                    .max()
+                    .ok_or_else(|| error(format!("角色 {id} 没有匹配的行迹能力版本")))?;
+                Some(version)
+            } else {
+                requested
+            };
             let recommended: Vec<_> = ids(source.lightcones)
                 .into_iter()
                 .filter(|cone_id| {
@@ -792,4 +831,22 @@ mod tests {
         );
         assert_eq!(result.account.light_cones[0].light_cone_id, "23004");
     }
+}
+
+/// 两名角色竞争唯一光锥，另外两名使用不同命途的普通光锥。
+#[cfg(all(test, not(feature = "private-data-tests")))]
+pub(crate) fn allocation_reference() -> AccountReference {
+    AccountReference::load(
+        r#"{"version":"test"}"#,
+        r#"{"1004":null,"1005":null,"1103":null,"8009":null}"#,
+        r#"{"24003":{"rank":"Rank4","baseType":"Warrior"},"21006":{"rank":"Rank4","baseType":"Mage"}}"#,
+        |id| {
+            let mut profile: ProfileSource = parse(include_str!("../tests/fixtures/reference/character/999991.json"),"synthetic")?;
+            let unique = matches!(id,"1004"|"1005");
+            profile.base_type = if unique {"Warrior"} else {"Mage"}.into();
+            profile.lightcones = vec![if unique { 24003 } else { 21006 }];
+            Ok(profile)
+        },
+        None, &ReferenceOverrides::default()
+    ).unwrap()
 }
