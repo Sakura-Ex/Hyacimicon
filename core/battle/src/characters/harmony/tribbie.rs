@@ -22,6 +22,19 @@ const QUANTUM: DamageElement = DamageElement::Fixed {
     element: Element::Quantum,
 };
 
+pub(crate) enum RankFour {
+    Revelation,
+    Aura,
+    None,
+}
+
+/// 有自然回合的施放者按自己的回合扣除结界寿命，常驻结界在开场施放。
+#[derive(Clone, Copy)]
+pub(crate) struct Durations {
+    pub revelation: u32,
+    pub zone: u32,
+}
+
 pub(crate) struct Rules {
     pub(crate) penetration: f64,
     pub(crate) skill_extra: Vec<PropertyChange>,
@@ -31,7 +44,12 @@ pub(crate) struct Rules {
     pub(crate) ultimate_ratio: f64,
     pub(crate) vulnerability: f64,
     pub(crate) additional_ratio: f64,
-    pub(crate) back: bool,
+    pub(crate) durations: Option<Durations>,
+    pub(crate) rank_four: RankFour,
+    pub(crate) attack_energy: Option<Expr>,
+    pub(crate) attack_row: Option<BattleRow>,
+    pub(crate) hp_conversion: Option<f64>,
+    pub(crate) follow_bonus: bool,
 }
 
 fn growth(level: u8) -> f64 {
@@ -51,7 +69,15 @@ pub(crate) fn base_rules(input: &CharacterBuild) -> Rules {
         ultimate_ratio: 0.15 * ult,
         vulnerability: 0.15 * ult,
         additional_ratio: 0.06 * ult,
-        back: false,
+        durations: Some(Durations {
+            revelation: 3,
+            zone: 2,
+        }),
+        rank_four: RankFour::Revelation,
+        attack_energy: input.traces.b3.then(|| mul(count(), 1.5)),
+        attack_row: None,
+        hp_conversion: input.traces.b2.then_some(0.09),
+        follow_bonus: input.traces.b1,
     }
 }
 
@@ -64,7 +90,7 @@ fn mul(left: Expr, factor: f64) -> Expr {
         right: n(factor).into(),
     }
 }
-fn add(left: Expr, amount: f64) -> Expr {
+pub(crate) fn add(left: Expr, amount: f64) -> Expr {
     Expr::Add {
         left: left.into(),
         right: n(amount).into(),
@@ -198,7 +224,7 @@ fn basic(input: &CharacterBuild) -> Action {
     }
 }
 
-fn count() -> Expr {
+pub(crate) fn count() -> Expr {
     Expr::Event {
         field: EventValue::TargetCount,
     }
@@ -327,20 +353,16 @@ fn talent(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), 
 fn attack_listener(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    back: bool,
+    energy: Option<Expr>,
+    source_row: Option<BattleRow>,
     additional_ratio: f64,
 ) {
     let mut effects = vec![zone_damage(input, additional_ratio)];
-    if back || input.traces.b3 {
-        let amount = if back {
-            add(count(), 2.)
-        } else {
-            mul(count(), 1.5)
-        };
+    if let Some(amount) = energy {
         let mut conditions = vec![Condition::AllyAttackHitEnemy];
-        if input.id != 1403 {
+        if let Some(row) = source_row {
             conditions.push(Condition::EventSourceOnRow {
-                row: BattleRow::Front,
+                row,
                 roster_only: false,
             });
         }
@@ -366,7 +388,6 @@ pub(crate) fn common(
     _team: &TeamBuild,
     rules: Rules,
 ) -> Result<(), String> {
-    let back = rules.back;
     let mut properties = rules.skill_extra;
     properties.push(bonus(
         Property::Bonus(Attribute::ResistancePenetration),
@@ -384,22 +405,28 @@ pub(crate) fn common(
     )];
     if input.eidolons >= 4 {
         let ignore = bonus(Property::Bonus(Attribute::DefenseIgnore), 0.18);
-        if back {
-            // S2 Rank04_Aura 由被动直接安装，覆盖前后台，不依赖入场战技。
-            status(scene, E4, vec![ignore], None, 1)?;
-            opening.push(apply(E4, AllAllies));
-            entering.push(apply(E4, AllAllies));
-            cleanup.push(remove(E4, AllAllies));
-        } else if input.id == 1403 {
-            // S2 前台替换的 DivineRevelation 没有常规 SKL02_Buff 的四魂子状态。
-            properties.push(ignore);
+        match rules.rank_four {
+            RankFour::Aura => {
+                status(scene, E4, vec![ignore], None, 1)?;
+                opening.push(apply(E4, AllAllies));
+                entering.push(apply(E4, AllAllies));
+                cleanup.push(remove(E4, AllAllies));
+            }
+            RankFour::Revelation => properties.push(ignore),
+            RankFour::None => {}
         }
     }
-    status(scene, REVELATION, vec![], (!back).then_some(3), 1)?;
+    status(
+        scene,
+        REVELATION,
+        vec![],
+        rules.durations.map(|d| d.revelation),
+        1,
+    )?;
     status(scene, TEAM, properties, None, 1)?;
     let mut zone = vec![];
-    if !back && input.traces.b2 {
-        zone.push(bonus(Property::TeamMaxHpConversion, 0.09));
+    if let Some(ratio) = rules.hp_conversion {
+        zone.push(bonus(Property::TeamMaxHpConversion, ratio));
     }
     if input.eidolons >= 6 {
         status(
@@ -410,7 +437,7 @@ pub(crate) fn common(
             1,
         )?;
     }
-    status(scene, ZONE, zone, (!back).then_some(2), 1)?;
+    status(scene, ZONE, zone, rules.durations.map(|d| d.zone), 1)?;
     status(
         scene,
         VULNERABLE,
@@ -419,7 +446,13 @@ pub(crate) fn common(
         1,
     )?;
     talent(scene, input)?;
-    attack_listener(scene, input, back, rules.additional_ratio);
+    attack_listener(
+        scene,
+        input,
+        rules.attack_energy,
+        rules.attack_row,
+        rules.additional_ratio,
+    );
     // 光环新成员沿用施放者的剩余时长，统一由施放者回合开始移除。
     for event in [
         BattleEvent::WaveStart,
@@ -444,11 +477,12 @@ pub(crate) fn common(
     ));
     listen(scene, BattleEvent::Revive, false, entering);
     let skill = vec![apply(REVELATION, SelfUnit), apply(TEAM, AllAllies)];
-    if back {
+    let (skill_cost, normal) = if rules.durations.is_none() {
         scene.set_inactive_turns();
         opening.push(Effect::RequestAreaSkill {
             action: SKILL.into(),
         });
+        (0, None)
     } else {
         scene.auto_skip_with_modifier(SKILL, REVELATION);
         listen(
@@ -479,7 +513,8 @@ pub(crate) fn common(
                 target: SelfUnit,
             });
         }
-    }
+        (1, Some(basic(input)))
+    };
     if input.eidolons >= 6 {
         opening.push(apply("tribbie.e6", SelfUnit));
     }
@@ -509,7 +544,7 @@ pub(crate) fn common(
     );
     follow.extend(rules.follow_extra);
     follow.push(Effect::AttackFinish);
-    if !back && input.traces.b1 {
+    if rules.follow_bonus {
         status(
             scene,
             DAMAGE,
@@ -522,15 +557,13 @@ pub(crate) fn common(
     let mut actions = vec![Action {
         id: SKILL.into(),
         kind: ActionKind::Skill,
-        sp_cost: u8::from(!back),
+        sp_cost: skill_cost,
         sp_gain: 0,
         energy_cost: 0.,
         energy_gain: 30.,
         effects: skill,
     }];
-    if !back {
-        actions.push(basic(input));
-    }
+    actions.extend(normal);
     actions.extend([
         Action {
             id: ULT.into(),

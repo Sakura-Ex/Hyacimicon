@@ -89,7 +89,7 @@ fn gain(amount: Expr, cap: f64, b3: bool) -> Vec<Effect> {
     effects
 }
 
-fn on_attack(rules: Option<&Rules>, cap: f64, b3: bool) -> (Effect, Effect) {
+fn on_attack(rules: &Rules, cap: f64, b3: bool) -> (Effect, Effect) {
     let loss = Expr::Event {
         field: EventValue::ToughnessLoss,
     };
@@ -112,8 +112,10 @@ fn on_attack(rules: Option<&Rules>, cap: f64, b3: bool) -> (Effect, Effect) {
     };
     let ally = Effect::Conditional {
         condition: reduced.clone(),
-        then_effects: gain(n(if rules.is_some() { 2. } else { 1. }), cap, b3),
-        else_effects: rules.map_or_else(Vec::new, |_| gain(n(1.), cap, b3)),
+        then_effects: gain(n(rules.ally_toughness_gain), cap, b3),
+        else_effects: rules
+            .ally_hit_gain
+            .map_or_else(Vec::new, |value| gain(n(value), cap, b3)),
     };
     let teammate = Condition::All {
         conditions: vec![
@@ -127,7 +129,7 @@ fn on_attack(rules: Option<&Rules>, cap: f64, b3: bool) -> (Effect, Effect) {
     )
 }
 
-fn follow_up(input: &CharacterBuild, rules: Option<&Rules>, cap: f64) -> Action {
+fn follow_up(input: &CharacterBuild, rules: &Rules, cap: f64) -> Action {
     // AvatarSkillConfig 121404。
     let level = input.levels.talent + 2 * u8::from(input.eidolons >= 5);
     let factor = 1. + 0.1 * growth(level);
@@ -140,14 +142,14 @@ fn follow_up(input: &CharacterBuild, rules: Option<&Rules>, cap: f64) -> Action 
         )];
         if let Some(break_damage) = input.break_damage {
             effects.push(Effect::ElementalToughness {
-                amount: rules.map_or(5., |r| r.follow_up_toughness),
+                amount: rules.follow_up_toughness,
                 element: Element::Quantum,
                 ignore_weakness: if input.eidolons >= 2 {
                     1.
                 } else {
-                    rules.map_or(0., |r| r.ignore_weakness)
+                    rules.ignore_weakness
                 },
-                efficiency: rules.map_or(0., |r| r.follow_up_efficiency),
+                efficiency: rules.follow_up_efficiency,
                 super_break: None,
                 break_damage,
                 target,
@@ -173,16 +175,13 @@ fn follow_up(input: &CharacterBuild, rules: Option<&Rules>, cap: f64) -> Action 
         effects.push(apply(E1));
     }
     let mut attack = vec![Effect::DynamicBounce {
-        hits: n(rules.map_or(3., |r| f64::from(r.bounce_hits))),
+        hits: n(f64::from(rules.bounce_hits)),
         selection: BounceSelection::Random,
         repeat_factor: 1.,
-        effects: hit(ContextTarget, rules.map_or(0.45, |r| r.bounce_ratio)),
+        effects: hit(ContextTarget, rules.bounce_ratio),
     }];
-    if let Some(r) = rules {
-        attack.push(when(
-            Condition::HasSelectableEnemy,
-            hit(AllEnemies, r.finisher_ratio),
-        ));
+    if let Some(ratio) = rules.finisher_ratio {
+        attack.push(when(Condition::HasSelectableEnemy, hit(AllEnemies, ratio)));
     }
     effects.push(Effect::AttackInstance { effects: attack });
     if input.eidolons >= 1 {
@@ -205,7 +204,7 @@ fn follow_up(input: &CharacterBuild, rules: Option<&Rules>, cap: f64) -> Action 
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    rules: Option<&Rules>,
+    rules: &Rules,
 ) -> Result<(), String> {
     let cap = if input.eidolons >= 6 { 6. } else { 8. };
     let action = follow_up(input, rules, cap);

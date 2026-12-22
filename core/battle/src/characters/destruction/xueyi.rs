@@ -23,16 +23,19 @@ const TECHNIQUE: &str = "xueyi.technique";
 
 pub(crate) struct Rules {
     pub bounce_ratio: f64,
-    pub finisher_ratio: f64,
+    pub finisher_ratio: Option<f64>,
     pub follow_up_efficiency: f64,
     pub follow_up_toughness: f64,
     pub bounce_hits: u8,
-    pub break_bonus: f64,
+    pub break_bonus: Option<f64>,
     pub ignore_weakness: f64,
     pub ultimate_base: f64,
     pub ultimate_step: f64,
     pub bonus_multiplier: f64,
-    pub after_ultimate: Effect,
+    pub after_ultimate: Vec<Effect>,
+    pub ally_toughness_gain: f64,
+    pub ally_hit_gain: Option<f64>,
+    pub prioritize_unbroken: bool,
 }
 
 fn n(value: f64) -> Expr {
@@ -105,8 +108,8 @@ fn area(area: TargetArea, effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn actions(input: &CharacterBuild, rules: Option<&Rules>) -> Vec<Action> {
-    let ignore = rules.map_or(0., |r| r.ignore_weakness);
+fn actions(input: &CharacterBuild, rules: &Rules) -> Vec<Action> {
+    let ignore = rules.ignore_weakness;
     let basic_level = input.levels.basic + u8::from(input.eidolons >= 3);
     let basic = 0.4 + 0.1 * f64::from(basic_level);
     let mut normal = vec![];
@@ -197,7 +200,7 @@ fn projected_loss() -> Expr {
     }
 }
 
-fn ultimate(input: &CharacterBuild, rules: Option<&Rules>, growth: f64) -> Action {
+fn ultimate(input: &CharacterBuild, rules: &Rules, growth: f64) -> Action {
     let mut effects = vec![];
     if input.eidolons >= 4 {
         effects.push(apply(E4));
@@ -221,9 +224,7 @@ fn ultimate(input: &CharacterBuild, rules: Option<&Rules>, growth: f64) -> Actio
             BONUS,
         ));
     }
-    let ratio = rules.map_or(1.5 + 0.1 * growth, |r| {
-        r.ultimate_base + r.ultimate_step * growth
-    });
+    let ratio = rules.ultimate_base + rules.ultimate_step * growth;
     effects.extend(hit(
         input,
         AbilityTarget,
@@ -233,9 +234,7 @@ fn ultimate(input: &CharacterBuild, rules: Option<&Rules>, growth: f64) -> Actio
         1.,
     ));
     effects.push(Effect::AttackFinish);
-    if let Some(rules) = rules {
-        effects.push(rules.after_ultimate.clone());
-    }
+    effects.extend(rules.after_ultimate.iter().cloned());
     if input.traces.b2 {
         effects.push(remove(TRACE));
     }
@@ -256,7 +255,30 @@ fn ultimate(input: &CharacterBuild, rules: Option<&Rules>, growth: f64) -> Actio
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    rules: Option<&Rules>,
+) -> Result<(), String> {
+    let rules = Rules {
+        bounce_ratio: 0.45,
+        finisher_ratio: None,
+        follow_up_efficiency: 0.,
+        follow_up_toughness: 5.,
+        bounce_hits: 3,
+        break_bonus: None,
+        ignore_weakness: 0.,
+        ultimate_base: 1.5,
+        ultimate_step: 0.1,
+        bonus_multiplier: 1.,
+        after_ultimate: vec![],
+        ally_toughness_gain: 1.,
+        ally_hit_gain: None,
+        prioritize_unbroken: true,
+    };
+    install_with(scene, input, &rules)
+}
+
+pub(crate) fn install_with(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    rules: &Rules,
 ) -> Result<(), String> {
     let growth = growth(input.levels.ultimate + 2 * u8::from(input.eidolons >= 5));
     let mut register = |id: &str, property, value, turns: Option<u32>| -> Result<(), String> {
@@ -279,11 +301,11 @@ pub(crate) fn install(
             .map_err(|id| format!("conflicting Xueyi modifier {id:?}"))
     };
     let mut opening = vec![];
-    if let Some(r) = rules {
+    if let Some(bonus) = rules.break_bonus {
         register(
             PASSIVE,
             Property::Bonus(Attribute::BreakEffect),
-            n(r.break_bonus),
+            n(bonus),
             None,
         )?;
         opening.push(apply(PASSIVE));
@@ -318,7 +340,7 @@ pub(crate) fn install(
         register(TRACE, Property::DamageBonus, n(0.1), None)?;
     }
     if input.break_damage.is_some() {
-        let step = (0.09 + 0.006 * growth) * rules.map_or(1., |r| r.bonus_multiplier);
+        let step = (0.09 + 0.006 * growth) * rules.bonus_multiplier;
         let units = Expr::Maximum {
             left: Box::new(n(1.)),
             right: Box::new(Expr::Divide {
@@ -370,7 +392,7 @@ pub(crate) fn install(
     let mut attacks = actions(input, rules);
     attacks.push(ultimate(input, rules, growth));
     scene.set_actions(attacks);
-    if rules.is_none() {
+    if rules.prioritize_unbroken {
         targeting::install(scene, input)?;
     }
     karma::install(scene, input, rules)

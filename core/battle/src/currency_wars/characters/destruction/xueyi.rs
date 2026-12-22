@@ -69,17 +69,20 @@ pub(crate) fn install(
     };
     let rules = Rules {
         bounce_ratio: [0.6, 0.75, 6.][i] * damage,
-        finisher_ratio: [0.5, 0.625, 5.][i] * damage,
+        finisher_ratio: Some([0.5, 0.625, 5.][i] * damage),
         follow_up_efficiency: efficiency,
         follow_up_toughness: 10. / 3.,
         bounce_hits: 6,
-        break_bonus: [1., 2., 5.][i],
+        break_bonus: Some([1., 2., 5.][i]),
         ignore_weakness: 0.5,
         // 二星终结技采用 10% 成长，其他两档每级增加初始倍率的 1/15。
         ultimate_base: [1.5, 1.5625, 15.][i],
         ultimate_step: [0.1, 0.15625, 1.][i],
         bonus_multiplier: [1., 1.5, 2.][i],
-        after_ultimate,
+        after_ultimate: vec![after_ultimate],
+        ally_toughness_gain: 2.,
+        ally_hit_gain: Some(1.),
+        prioritize_unbroken: false,
     };
-    xueyi::install(scene, input, Some(&rules))
+    xueyi::install_with(scene, input, &rules)
 }

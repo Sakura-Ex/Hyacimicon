@@ -1,6 +1,6 @@
 //! 4.7 GridFightRoleStar 140302、GridFightFrontSkill、GridFightBackBESkillConfig。
 use crate::{
-    characters::harmony::tribbie::{base_rules, common, hit, FOLLOW},
+    characters::harmony::tribbie::{add, base_rules, common, count, hit, RankFour, FOLLOW},
     currency_wars::height,
     expression::Expression as Expr,
     model::*,
@@ -106,7 +106,9 @@ pub(crate) fn install(
         .map_err(|_| "missing Tribbie panel")?;
 
     let mut rules = base_rules(input);
-    rules.back = back;
+    // S2 前台战技去掉四魂子状态，后台由常驻光环覆盖全队。
+    rules.rank_four = if back { RankFour::Aura } else { RankFour::None };
+    rules.attack_row = Some(BattleRow::Front);
     rules.penetration = [0.24, 0.30, 0.45][i];
     rules.skill_extra.push(PropertyChange {
         property: Property::CurrencyWars(CurrencyWarsProperty::LuckyHitDamage),
@@ -115,6 +117,10 @@ pub(crate) fn install(
     let base = [0.09, 0.1125, 0.162][i];
     let missile = if back {
         back_passives(scene, input)?;
+        rules.durations = None;
+        rules.hp_conversion = None;
+        rules.follow_bonus = false;
+        rules.attack_energy = Some(add(count(), 2.));
         rules.ultimate_ratio = [0.30, 0.375, 0.54][i];
         rules.vulnerability = 0.30;
         rules.additional_ratio = [0.12, 0.15, 0.216][i];

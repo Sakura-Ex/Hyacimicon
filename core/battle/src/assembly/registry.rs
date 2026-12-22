@@ -226,9 +226,7 @@ const XUEYI: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 120.,
     initial_energy: 0.,
-    install: |scene, input, _, _| {
-        crate::characters::destruction::xueyi::install(scene, input, None)
-    },
+    install: |scene, input, _, _| crate::characters::destruction::xueyi::install(scene, input),
 };
 
 const HANYA: CharacterRegistration = CharacterRegistration {
