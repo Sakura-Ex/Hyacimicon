@@ -1,6 +1,6 @@
 # 桌面原型归档
 
-桌面开发暂停。当前工作区保留账号导入与校验、账号生成和[对局接口参考](../match-interface/README.md)。开发和测试 Rust 核心时可直接使用根目录的 Cargo 工作区，数据配置见[运行数据说明](../../development/runtime-data.md)。
+桌面开发暂停。`apps/src/` 保留[会话类型声明](../../../apps/src/match-session-contract.ts)，供已有规则快照按原路径查阅。当前工作区保留账号导入与校验、账号生成和[对局接口参考](../match-interface/README.md)。开发和测试 Rust 核心时可直接使用根目录的 Cargo 工作区，数据配置见[运行数据说明](../../development/runtime-data.md)。
 
 玩家版面向真实对局，记录玩家可见的局面并展示建议。研究版支持生成账号、模拟对局与观战。恢复开发前，先对照当前运营和战斗接口核对原型中的动作、状态和结算字段。
 
