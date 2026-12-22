@@ -685,7 +685,7 @@ impl<'a> Hook<'a> {
             expiry: end,
             ticks_modifiers: false,
         }; BattleEvent::COUNT];
-        if !mechanics.turn_ticks_on_action.is_empty() {
+        if !mechanics.turn_ticks_on_action.is_empty() || !mechanics.turn_ticks_on_actor.is_empty() {
             by_event[BattleEvent::ActionEnd as usize].ticks_modifiers = true;
         }
         for (id, definition) in &mechanics.modifier_definitions {
@@ -1039,6 +1039,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let rules = &s.mechanics;
+        for id in &rules.turn_ticks_on_actor {
+            if id.trim().is_empty()
+                || !(rules.memosprites.iter().any(|m| m.unit.id == *id)
+                    || s.allies
+                        .iter()
+                        .chain(s.waves.iter().flatten())
+                        .any(|u| u.id == *id)
+                    || rules.transformations.values().any(|r| r.entity_id == *id))
+            {
+                return Err(format!("turn_ticks_on_actor for unknown unit {id:?}"));
+            }
+        }
         for (id, ratio) in rules.damage_shares.iter().chain(&rules.death_guards).chain(
             rules
                 .team_damage_shares

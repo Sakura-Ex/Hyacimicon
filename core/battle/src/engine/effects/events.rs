@@ -313,13 +313,16 @@ impl<F: DamageFormula> State<'_, F> {
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
-        if !self.independents.bangers.is_empty()
-            && (event == BattleEvent::TurnEnd
-                || (event == BattleEvent::ActionEnd
-                    && action
-                        .is_some_and(|id| self.input.mechanics.turn_ticks_on_action.contains(id))))
-        {
-            if let Some(Source::Unit(actor)) = subject {
+        let unit = subject.and_then(Source::unit);
+        let rules = &self.input.mechanics;
+        let tick_turn = event == BattleEvent::ActionEnd
+            && (action.is_some_and(|id| rules.turn_ticks_on_action.contains(id))
+                || unit.is_some_and(|i| {
+                    self.acting_unit() == Some(i)
+                        && rules.turn_ticks_on_actor.contains(self.units[i].spec.id)
+                }));
+        if !self.independents.bangers.is_empty() && (event == BattleEvent::TurnEnd || tick_turn) {
+            if let Some(actor) = unit {
                 self.tick_bangers(actor);
             }
         }
@@ -339,7 +342,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.limits.boundary(event);
         }
         let result = self
-            .run_listeners(event, subject.and_then(Source::unit), action, subject_axis)
+            .run_listeners(event, unit, action, subject_axis, tick_turn)
             .and_then(|()| {
                 // 保命请求在本次事件的监听器执行完后兑现，旁观者也能收到濒死通知。
                 if let Some(Reaction::Prevention {
@@ -373,6 +376,7 @@ impl<F: DamageFormula> State<'_, F> {
         subject: Option<usize>,
         action: Option<&str>,
         subject_axis: Option<usize>,
+        tick_turn: bool,
     ) -> Result<(), String> {
         let entry = self.by_event[event as usize];
         let subject_id = subject_axis
@@ -390,8 +394,6 @@ impl<F: DamageFormula> State<'_, F> {
             let mut expired = vec![];
             let mut any_expired = false;
             let mut deferred_hp = Vec::new();
-            let tick_turn = event == BattleEvent::ActionEnd
-                && action.is_some_and(|id| self.input.mechanics.turn_ticks_on_action.contains(id));
             let turn_events = [BattleEvent::TurnStart, BattleEvent::TurnEnd];
             for owner in 0..self.units.len() {
                 let unit = &mut self.units[owner];

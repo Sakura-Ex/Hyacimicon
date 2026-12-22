@@ -30,7 +30,7 @@ fn clear_enemy(mechanics: &mut Mechanics, id: &str) {
     mechanics.inactive_turns.remove(id);
     mechanics.trigger_only_ultimates.remove(id);
     mechanics.uninterruptible_extra_turns.remove(id);
-    mechanics.turn_ticks_on_action.remove(id);
+    mechanics.turn_ticks_on_actor.remove(id);
     mechanics.auto_skip_with_modifier.remove(id);
     mechanics.action_modifier_requirements.remove(id);
     mechanics.request_only_actions.remove(id);

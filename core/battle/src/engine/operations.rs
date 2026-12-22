@@ -34,6 +34,7 @@ impl CastMode {
 pub(super) struct ActiveAction<'a> {
     pub(super) spent_sp: bool,
     actor: usize,
+    by_summon: bool,
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
     definition: &'a Action,
@@ -156,6 +157,13 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn action_caster(&self) -> Option<usize> {
         self.current_action.map(|a| a.actor)
+    }
+
+    /// 传统召唤物借用主人索引派发事件，直到动作结束都要区分实际执行者。
+    pub(super) fn acting_unit(&self) -> Option<usize> {
+        self.current_action
+            .filter(|a| !a.by_summon)
+            .map(|a| a.actor)
     }
 
     /// 普攻从自身状态抵扣，返回实际战技点费用和抵扣状态的位置。
@@ -1250,6 +1258,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {
             spent_sp: false,
             actor,
+            by_summon: summon.is_some(),
             kind: action.kind,
             mode,
             definition: action,
@@ -1268,8 +1277,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if mode != CastMode::Moment || self.independents.moment_damage.is_none() {
             self.actions += 1;
         }
-        // 传统召唤物借用主人索引，战斗事件借用友方单位，两者均不属于角色行动。
-        let acting_unit = (summon.is_none() && !self.is_opening_event(actor)).then_some(actor);
+        let acting_unit = self.acting_unit();
         self.character_before(acting_unit, self.units[actor].ally);
         self.dispatch(BattleEvent::ActionStart, Some(actor), Some(&action.id))?;
         // 普通动作和插入动作在同一个动作边界通知已支付的费用。

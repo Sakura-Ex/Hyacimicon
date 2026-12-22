@@ -557,3 +557,58 @@ fn backline_ultimate_restores_rainbows_up_to_four() {
         close(state(&r, "h").dynamic_values["hyacine.rainbow"], 4.);
     }
 }
+
+#[test]
+fn sprite_action_names_do_not_shorten_another_actors_buff() {
+    for (id, skill) in [(1409, "ica.skill"), (1415, "cyrene.memo_skill")] {
+        for (name, legacy) in [(skill, false), ("ordinary", false), (skill, true)] {
+            for (cap, ticks) in [(1, 2), (6, 1)] {
+                let mut s = scenario(
+                    vec![unit("ally", 110.), unit("owner", 100.)],
+                    vec![vec![unit("enemy", 1.)]],
+                );
+                s.max_av = 95.;
+                s.max_actions = cap;
+                let buff = timed_status(
+                    &mut s,
+                    "clock",
+                    StatusKind::Buff,
+                    2,
+                    &[],
+                    None,
+                    Target::SelfUnit,
+                )
+                .unwrap();
+                s.allies[0].actions = vec![action(name, vec![buff])];
+                if legacy {
+                    s.mechanics.turn_ticks_on_action.insert(name.into());
+                }
+                let mut owner = CharacterBuild::new("owner", id);
+                owner.initial_energy = Some(0.);
+                s.install_lineup_with_fixed_allies(&[owner], TeamBuild::default())
+                    .unwrap();
+                assert!(s.mechanics.memosprites[0]
+                    .unit
+                    .actions
+                    .iter()
+                    .any(|a| a.id == skill));
+                let r = simulate(&s, 42).unwrap();
+                assert_eq!(r.actions, 1);
+                let remaining = state(&r, "ally")
+                    .modifiers
+                    .iter()
+                    .find(|m| m.id == "cw/status/clock")
+                    .and_then(|m| m.remaining_ticks);
+                let expected = if legacy {
+                    (ticks == 2).then_some(1)
+                } else {
+                    Some(ticks)
+                };
+                assert_eq!(
+                    remaining, expected,
+                    "role {id} action {name} explicit {legacy} cap {cap}"
+                );
+            }
+        }
+    }
+}

@@ -717,3 +717,42 @@ fn departed_summon_keeps_its_last_modifier_state() {
     assert!(!summon.present);
     assert_eq!(summon.modifiers[0].remaining_ticks, Some(1));
 }
+
+#[test]
+fn action_ticks_distinguish_the_owner_from_a_summon_using_the_same_name() {
+    let mut s = opening_summon();
+    let buff = timed_status(
+        &mut s,
+        "clock",
+        StatusKind::Buff,
+        4,
+        &[],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.allies[0].actions = vec![action("summon_strike", vec![buff])];
+    s.mechanics.turn_ticks_on_actor.insert("owner".into());
+    for (legacy, expected) in [(false, 2), (true, 1)] {
+        if legacy {
+            s.mechanics
+                .turn_ticks_on_action
+                .insert("summon_strike".into());
+        }
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 2);
+        let m = state(&r, "owner")
+            .modifiers
+            .iter()
+            .find(|m| m.id == "cw/status/clock")
+            .unwrap();
+        // 主人行动、自然回合各扣一次。只有显式全场规则会匹配借用主人索引的召唤物。
+        assert_eq!(m.remaining_ticks, Some(expected), "legacy={legacy}");
+    }
+    for invalid in ["", "missing", "summon"] {
+        s.mechanics.turn_ticks_on_actor = [invalid.into()].into();
+        assert!(simulate(&s, 42)
+            .unwrap_err()
+            .contains("turn_ticks_on_actor"));
+    }
+}

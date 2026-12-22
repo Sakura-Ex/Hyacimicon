@@ -589,12 +589,18 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub uninterruptible_extra_turns: std::collections::BTreeSet<String>,
-    /// 指定动作结束时，施放者身上按自身自然回合计时的状态也扣一回合。
+    /// 全场按动作 ID 匹配。指定动作结束时，施放者按自身自然回合计时的状态也扣一回合。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub turn_ticks_on_action: std::collections::BTreeSet<String>,
+    /// 指定单位每次行动结束时也扣自身回合。与动作 ID 同时命中时只扣一次。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub turn_ticks_on_actor: std::collections::BTreeSet<String>,
     /// 自动选招时，持有指定状态的队员跳过对应招式。手动操作仍可刷新。
     #[cfg_attr(
         feature = "diagnostics",
@@ -998,6 +1004,7 @@ impl Default for Mechanics {
             trigger_only_ultimates: Default::default(),
             uninterruptible_extra_turns: Default::default(),
             turn_ticks_on_action: Default::default(),
+            turn_ticks_on_actor: Default::default(),
             auto_skip_with_modifier: Default::default(),
             action_modifier_requirements: Default::default(),
             assist_skills: Default::default(),

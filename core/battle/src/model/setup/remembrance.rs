@@ -246,11 +246,10 @@ impl MemospriteSetup<'_> {
 
     pub(crate) fn extra_turns_only(&mut self) {
         let m = &mut self.mechanics;
-        let sprite = &m.memosprites[self.index].unit;
-        m.inactive_turns.insert(sprite.id.clone());
-        m.uninterruptible_extra_turns.insert(sprite.id.clone());
-        m.turn_ticks_on_action
-            .extend(sprite.actions.iter().map(|a| a.id.clone()));
+        let id = &m.memosprites[self.index].unit.id;
+        m.inactive_turns.insert(id.clone());
+        m.uninterruptible_extra_turns.insert(id.clone());
+        m.turn_ticks_on_actor.insert(id.clone());
     }
 
     pub(crate) fn set_blessing_actions(
