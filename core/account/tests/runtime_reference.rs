@@ -78,3 +78,28 @@ fn imports_using_the_supplied_catalog_and_rejects_unknown_bindings() {
     unknown["characters"][0]["id"] = serde_json::json!("999992");
     assert!(import_reliquary_archive(&unknown.to_string(), "test", &catalog).is_err());
 }
+
+#[test]
+fn rejects_a_valid_but_unrelated_trace_file() {
+    let file = root().join("other-traces.json");
+    let err = PlayableData::from_dir(&root(), &file).unwrap_err();
+    assert_eq!(err.path, file);
+    assert!(err.to_string().contains("synthetic-traces"));
+    assert!(err.to_string().contains("other-traces"));
+}
+
+#[test]
+fn legacy_catalog_pairing_is_limited_to_the_original_release() {
+    let traces = TraceCatalog {
+        snapshot_id: "reliquary-traces-4.7-dfdfe3337bcf".into(),
+        characters: vec![],
+    };
+    traces.validate_snapshot("4.7", None).unwrap();
+    assert!(traces.validate_snapshot("4.6", None).is_err());
+    assert!(traces.validate_snapshot("4.7", Some("")).is_err());
+    assert!(
+        traces
+            .validate_snapshot("4.7", Some("another-revision"))
+            .is_err()
+    );
+}

@@ -51,7 +51,7 @@ pub(crate) struct Profile {
     pub path: String,
     /// 金数预算类别。
     pub category: GoldCategory,
-    /// 显式覆盖的能力版本，或与角色行迹匹配的最高 4.7 绑定版本。无匹配时为空。
+    /// 显式覆盖的能力版本，或与角色行迹匹配的最高版本。两种来源均未提供时为空。
     pub ability_version: Option<u32>,
     /// 专锥覆盖指定的 ID，未指定时取推荐列表中的首个同命途五星光锥。
     pub signature: Option<String>,
@@ -109,6 +109,8 @@ struct Manifest {
     version: String,
     /// 生成账号需保留的图鉴快照 ID。
     catalog_snapshot: Option<String>,
+    /// 传入行迹资料时用于校验的快照 ID。
+    trace_snapshot_id: Option<String>,
 }
 
 /// 上游光锥 JSON 中生成所需的字段。
@@ -226,6 +228,11 @@ impl AccountReference {
         overrides: &ReferenceOverrides,
     ) -> Result<Self, GenerationError> {
         let manifest: Manifest = parse(manifest, "source-manifest.json")?;
+        if let Some(traces) = trace_catalog {
+            traces
+                .validate_snapshot(&manifest.version, manifest.trace_snapshot_id.as_deref())
+                .map_err(error)?;
+        }
         let catalog: BTreeMap<String, serde::de::IgnoredAny> = parse(characters, "character.json")?;
         let cones: BTreeMap<String, ConeSource> = parse(cones, "lightcone.json")?;
         let mut light_cones = BTreeMap::new();
@@ -272,11 +279,15 @@ impl AccountReference {
                 }
             }
             // 推荐资料可能保留旧版行迹。用实际节点确定原始配置的能力版本。
-            let ability_version = overrides.ability_versions.get(&id).copied().or_else(|| {
-                trace_catalog?
+            let requested = overrides.ability_versions.get(&id).copied();
+            let ability_version = if let Some(bindings) = trace_catalog {
+                let version = bindings
                     .characters
                     .iter()
-                    .filter(|binding| binding.character_id == id)
+                    .filter(|binding| {
+                        binding.character_id == id
+                            && requested.is_none_or(|v| v == binding.ability_version)
+                    })
                     .filter(|binding| {
                         binding.skills.values().all(|skill| {
                             traces.get(&skill.node_id).is_some_and(|levels| {
@@ -291,9 +302,13 @@ impl AccountReference {
                             })
                         }) && binding.nodes.values().all(|node| traces.contains_key(node))
                     })
-                    .max_by_key(|binding| binding.ability_version)
                     .map(|binding| binding.ability_version)
-            });
+                    .max()
+                    .ok_or_else(|| error(format!("角色 {id} 没有匹配的行迹能力版本")))?;
+                Some(version)
+            } else {
+                requested
+            };
             let recommended: Vec<_> = ids(source.lightcones)
                 .into_iter()
                 .filter(|cone_id| {
