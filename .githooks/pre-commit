@@ -7,21 +7,55 @@ changes=$(git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=
 
 [ -n "$changes" ] || exit 0
 printf '%s\n' "$changes" | awk '
+    pending {
+        if ($0 !~ /^\+/ || function_head(substr($0, 2)) != owner) reject(pending)
+        pending = 0
+    }
     /^\+\+\+ / { file = substr($0, 7); next }
-    /^@@ / { split($3, pos, ","); line = substr(pos[1], 2); next }
+    /^@@ / {
+        split($3, pos, ","); line = substr(pos[1], 2)
+        single = ($2 ~ /^-[0-9]+$/ && $3 ~ /^[+][0-9]+$/)
+        old = owner = ""; removed = added = 0
+        next
+    }
+    # 仅识别单行外部属性，保留缩进。混合改动要求属性紧接着修饰同名函数。
+    function attribute(s) {
+        if (sub(/#\[expect\(deprecated, reason = "[^"]+"\)\]$/, "#", s) && s ~ /^[[:blank:]]*#$/) return s
+        return ""
+    }
+    function function_head(s) {
+        if (match(s, /^[[:blank:]]*(pub(\(crate\))? )?fn [[:alnum:]_]+\(/))
+            return substr(s, 1, RLENGTH)
+        return ""
+    }
+    function reject(n) {
+        print file ":" n ": 禁止新增 deprecated 豁免，请按编译器提示使用现有入口"
+        failed = 1
+    }
+    file ~ /\.rs$/ && /^-/ && !/^--- / {
+        if ($0 ~ /^-[[:blank:]]*\/\//) next
+        removed++
+        if (removed == 1) old = substr($0, 2)
+        if (removed == 2) owner = function_head(substr($0, 2))
+    }
     file ~ /Cargo\.toml$/ && /^-[[:space:]]*(deprecated|unfulfilled_lint_expectations)[[:space:]]*=[[:space:]]*"deny"/ {
         print file ": 请保留旧接口的 deny 配置"
         failed = 1
     }
     file ~ /\.rs$/ && /^\+/ {
         if ($0 ~ /^\+[[:space:]]*\/\//) { line++; next }
+        added++
+        attr = substr($0, 2)
+        if (added == 1 && old != attr && attribute(old) != "" && attribute(old) == attribute(attr)) {
+            if (single) { line++; next }
+            if (owner != "") { pending = line; line++; next }
+        }
         # rustfmt 可能把 lint 名单拆到多行。
         if ($0 ~ /^\+([[:space:]]*|.*#!?[[:space:]]*\[.*)(allow|expect|warn)[[:space:]]*\([^)]*(deprecated|unfulfilled_lint_expectations)([^[:alnum:]_]|$)/ ||
             $0 ~ /^\+[[:space:]]*([[:alnum:]_]+[[:space:]]*,[[:space:]]*)*(deprecated|unfulfilled_lint_expectations)[[:space:]]*[,)]/) {
-            print file ":" line ": 禁止新增 deprecated 豁免，请按编译器提示使用现有入口"
-            failed = 1
+            reject(line)
         }
         line++
     }
-    END { exit failed }
+    END { if (pending) reject(pending); exit failed }
 ' >&2
