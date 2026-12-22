@@ -1,6 +1,6 @@
 //! BattleEvent_GridFight_S2_Hyacine_00_Ability 与同名 Config 的 SkillParam 映射。
 use super::*;
-use base::{Back, HYACINE_SKILL};
+use base::{IcaTalent, HYACINE_SKILL};
 
 const POINT: &str = "hyacine.back.point";
 const RANK4: &str = "hyacine.back.rank4";
@@ -124,7 +124,18 @@ fn passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<()
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
     let bonus = 0.03 * f64::from(ranks);
     scene.add_team_multiplier(bonus, bonus);
-    base::eidolons(scene, input, true)
+    // 1126、1429 和 6261 都限定前台，包含小伊卡。
+    let row = BattleRow::Front;
+    base::eidolons(
+        scene,
+        input,
+        Condition::EventSourceOnRow {
+            row,
+            roster_only: false,
+        },
+        Some(row),
+        |effects| each(TargetArea::Row(row), effects),
+    )
 }
 
 pub(super) fn install(
@@ -143,13 +154,17 @@ pub(super) fn install(
         scene,
         input,
         attack,
-        Some(Back {
+        IcaTalent {
+            // 5894、6021、6072 和 6164 只记录并恢复前台目标。晴天常驻。
+            recovery_row: Some(BattleRow::Front),
+            healing_below_half: None,
+            extra_condition: None,
             heal_ratio: [0.02, 0.04, 0.08][i],
             heal_flat: [20., 40., 80.][i],
             cost: 0.04,
             damage_bonus: 0.5,
             stacks: 3,
             ticks: 2,
-        }),
+        },
     )
 }

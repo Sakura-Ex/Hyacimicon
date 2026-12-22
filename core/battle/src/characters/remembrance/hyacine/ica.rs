@@ -3,13 +3,26 @@ use super::*;
 const DAMAGE: &str = "hyacine.damage";
 const LOST: &str = "hyacine.lost";
 
-pub(crate) struct Back {
+pub(crate) struct IcaTalent {
+    pub recovery_row: Option<BattleRow>,
+    pub healing_below_half: Option<f64>,
+    /// 额外群疗和行动后的追加攻击共用同一触发条件。
+    pub extra_condition: Option<Condition>,
     pub heal_ratio: f64,
     pub heal_flat: f64,
     pub cost: f64,
     pub damage_bonus: f64,
     pub stacks: u32,
     pub ticks: u32,
+}
+
+impl IcaTalent {
+    fn extra(&self, effect: Effect) -> Effect {
+        match &self.extra_condition {
+            Some(condition) => when(condition.clone(), vec![effect]),
+            None => effect,
+        }
+    }
 }
 
 fn recorded() -> Expr {
@@ -59,7 +72,7 @@ pub(crate) fn install_ica(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     action: Action,
-    back: Option<Back>,
+    talent: IcaTalent,
 ) -> Result<(), String> {
     let owner = scene.owner();
     if scene.memosprite_conflict(&format!("{owner}/ica")) {
@@ -110,8 +123,8 @@ pub(crate) fn install_ica(
         row: BattleRow::Front,
         slot: scene.next_memosprite_slot(),
     };
-    // 后台风堇的小伊卡仍占前台格，装配时按忆灵站位复制面板。
-    let triggers = common(scene, input, back)?;
+    // 小伊卡始终占前台格，装配时按忆灵站位复制面板。
+    let triggers = common(scene, input, talent)?;
     let mut sprite =
         scene.register_memosprite("ica", stats, vec![action], position, rules, triggers)?;
     sprite.set_automatic();
@@ -119,12 +132,15 @@ pub(crate) fn install_ica(
     Ok(())
 }
 
-fn talent(input: &CharacterBuild) -> Back {
+pub(super) fn talent(input: &CharacterBuild) -> IcaTalent {
     let e5 = u8::from(input.eidolons >= 5);
     let level = f64::from(4 + input.levels.memosprite_talent + e5);
     let index = usize::from(input.levels.talent + 2 * e5 - 1);
 
-    Back {
+    IcaTalent {
+        recovery_row: None,
+        healing_below_half: input.traces.b1.then_some(0.25),
+        extra_condition: Some(has(SUNNY, MemospriteOwner)),
         heal_ratio: 0.002 * level,
         heal_flat: 2. * level,
         cost: 0.04,
@@ -136,7 +152,7 @@ fn talent(input: &CharacterBuild) -> Back {
     }
 }
 
-fn recovery(rule: &Back, back: bool) -> Effect {
+fn recovery(rule: &IcaTalent) -> Effect {
     let heal = |target| Effect::DynamicHeal {
         target,
         amount: add(
@@ -151,19 +167,23 @@ fn recovery(rule: &Back, back: bool) -> Effect {
         ),
     };
 
-    // 4.7 后台配置 6021、6072、6164 均选择 AllLightTeam。
-    // 标记写入时已限定阵位，后台失血不会触发本次耗血。
+    // 标记写入时和恢复时检查相同的阵位范围。
     let marked = vec![when(
         has(LOST, ContextTarget),
         vec![remove(LOST, ContextTarget), heal(ContextTarget)],
     )];
-    let (targeted, extra) = if back {
-        (front(marked), front(vec![heal(ContextTarget)]))
-    } else {
-        (
-            each(marked),
-            when(has(SUNNY, MemospriteOwner), vec![heal(AllAllies)]),
-        )
+    let (targeted, extra) = match rule.recovery_row {
+        Some(row) => {
+            let group = |effects| Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::Row(row),
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects,
+            };
+            (group(marked), group(vec![heal(ContextTarget)]))
+        }
+        None => (each(marked), heal(AllAllies)),
     };
 
     // 一次检查只消耗一次生命，随后依次结算失血目标和额外群疗。
@@ -176,7 +196,7 @@ fn recovery(rule: &Back, back: bool) -> Effect {
                 target: SelfUnit,
             },
             targeted,
-            extra,
+            rule.extra(extra),
         ],
     )
 }
@@ -184,17 +204,15 @@ fn recovery(rule: &Back, back: bool) -> Effect {
 fn common(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    back: Option<Back>,
+    rule: IcaTalent,
 ) -> Result<Vec<Trigger>, String> {
     let owner = &input.owner;
     let id = format!("{owner}/ica");
-    let permanent = back.is_some();
-    let rule = back.unwrap_or_else(|| talent(input));
 
     let mut properties = vec![change(Property::Immunity(StatusKind::Debuff), 1.)];
 
-    if !permanent && input.traces.b1 {
-        properties.push(change(Property::HealingBonusBelowHalf, 0.25));
+    if let Some(bonus) = rule.healing_below_half {
+        properties.push(change(Property::HealingBonusBelowHalf, bonus));
     }
 
     status(scene, ICA, properties, 1, None)?;
@@ -309,7 +327,7 @@ fn common(
         listen(owner, BattleEvent::Heal, Some(source), effects);
     }
 
-    // 后台配置 5894 排除战斗事件。小伊卡自身耗血也不产生补疗标记。
+    // 小伊卡自身耗血不产生补疗标记。
     listen(
         &id,
         BattleEvent::AllyHpLost,
@@ -321,12 +339,12 @@ fn common(
                 }
                 .into(),
             },
-            vec![on_ally_loss(permanent, apply(LOST, EventTarget))],
+            vec![on_ally_loss(rule.recovery_row, apply(LOST, EventTarget))],
         )],
     );
 
     for event in [BattleEvent::TurnStart, BattleEvent::ActionEnd] {
-        listen(&id, event, None, vec![recovery(&rule, permanent)]);
+        listen(&id, event, None, vec![recovery(&rule)]);
     }
 
     let request = Effect::Request {
@@ -339,11 +357,7 @@ fn common(
         &id,
         BattleEvent::ActionEnd,
         Some(owner),
-        vec![if permanent {
-            request
-        } else {
-            when(has(SUNNY, MemospriteOwner), vec![request])
-        }],
+        vec![rule.extra(request)],
     );
 
     Ok(triggers)

@@ -323,7 +323,7 @@ pub(crate) fn install(
     if back {
         back::install(scene, input, i)?;
     } else {
-        base::install_front(scene, input)?;
+        base::install(scene, input)?;
     }
     Ok(())
 }

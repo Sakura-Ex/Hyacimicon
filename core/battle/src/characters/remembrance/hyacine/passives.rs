@@ -98,23 +98,14 @@ pub(super) fn traces(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> 
 pub(crate) fn eidolons(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    back: bool,
+    eligible: Condition,
+    loss_row: Option<BattleRow>,
+    penetration: impl FnOnce(Vec<Effect>) -> Effect,
 ) -> Result<(), String> {
     let owner = &input.owner;
 
     if input.eidolons >= 1 {
         let effect = heal(EventSource, 0.08, 0.);
-
-        // 后台配置 1126 的 OnListenAfterAttack 仅匹配 AllLightTeam。
-        // 保留前台忆灵，排除后台角色和敌方攻击者。
-        let eligible = if back {
-            Condition::EventSourceOnRow {
-                row: BattleRow::Front,
-                roster_only: false,
-            }
-        } else {
-            has(SUNNY, SelfUnit)
-        };
 
         listen(
             scene,
@@ -146,8 +137,7 @@ pub(crate) fn eidolons(
             scene,
             BattleEvent::AllyHpLost,
             None,
-            // 后台配置 1429 的 OnListenHPChange 同样限定 AllLightTeam。
-            vec![on_ally_loss(back, apply(SPEED, EventTarget))],
+            vec![on_ally_loss(loss_row, apply(SPEED, EventTarget))],
         );
     }
 
@@ -165,13 +155,7 @@ pub(crate) fn eidolons(
             None,
         )?;
 
-        // 后台配置 6261 的光环排除战斗事件，直接覆盖前台及小伊卡。
-        // 前台风堇自身获得穿透，小伊卡通过动态继承获得同一份加成。
-        let grant = if back {
-            front(vec![apply(PEN, ContextTarget)])
-        } else {
-            others(vec![apply(PEN, ContextTarget)])
-        };
+        let grant = penetration(vec![apply(PEN, ContextTarget)]);
 
         listen(scene, BattleEvent::MemospriteEnter, Some(&id), vec![grant]);
 

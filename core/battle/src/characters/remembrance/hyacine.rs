@@ -3,7 +3,7 @@
 mod ica;
 mod passives;
 
-pub(crate) use ica::{ica_skill, install_ica, Back};
+pub(crate) use ica::{ica_skill, install_ica, IcaTalent};
 pub(crate) use passives::eidolons;
 
 use crate::{
@@ -84,28 +84,11 @@ fn each(effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn front(effects: Vec<Effect>) -> Effect {
-    Effect::WithTargets {
-        selection: TargetSelection {
-            area: TargetArea::Row(BattleRow::Front),
-            ..TargetSelection::new(TargetSide::Friendly)
-        },
-        effects,
-    }
-}
-
-// 4.7 后台风堇的失血监听排除后台战斗事件，保留前台忆灵。
-// AllyHpLost 的事件来源可能是敌人，阵位应读取失血目标。
-fn on_ally_loss(back: bool, effect: Effect) -> Effect {
-    if back {
-        when(
-            Condition::EventTargetOnRow {
-                row: BattleRow::Front,
-            },
-            vec![effect],
-        )
-    } else {
-        effect
+// 失血来源可能是敌人，阵位限制须检查失血目标。
+fn on_ally_loss(row: Option<BattleRow>, effect: Effect) -> Effect {
+    match row {
+        Some(row) => when(Condition::EventTargetOnRow { row }, vec![effect]),
+        None => effect,
     }
 }
 
@@ -274,7 +257,7 @@ fn cast(input: &CharacterBuild, ultimate: bool) -> Action {
     }
 }
 
-pub(crate) fn install_front(
+pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
 ) -> Result<(), String> {
@@ -300,9 +283,14 @@ pub(crate) fn install_front(
     let ratio = 0.02 * f64::from(4 + input.levels.memosprite_skill + e3);
     let clear = if input.eidolons >= 6 { 0.12 } else { 0.5 };
 
-    install_ica(scene, input, ica_skill(input, ratio, clear), None)?;
+    install_ica(
+        scene,
+        input,
+        ica_skill(input, ratio, clear),
+        ica::talent(input),
+    )?;
     passives::traces(scene, input)?;
-    eidolons(scene, input, false)?;
+    eidolons(scene, input, has(SUNNY, SelfUnit), None, others)?;
 
     let level = usize::from(input.levels.ultimate + 2 * e3 - 1);
 

@@ -170,9 +170,7 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 140.,
     initial_energy: 0.,
-    install: |scene, input, _, _| {
-        crate::characters::remembrance::hyacine::install_front(scene, input)
-    },
+    install: |scene, input, _, _| crate::characters::remembrance::hyacine::install(scene, input),
 };
 
 const KAFKA: CharacterRegistration = CharacterRegistration {
