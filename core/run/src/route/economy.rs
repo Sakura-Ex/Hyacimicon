@@ -3,6 +3,9 @@ use crate::{
     route::{NodeKind, RouteNode},
 };
 
+/// 1-1 和 1-2 之后，推进倒计时的节点都发放这笔基础金币。
+pub(crate) const STANDARD_BASE_GOLD: u32 = 5;
+
 /// 已确认解锁的两项连胜金币加成。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StreakBonuses {
@@ -62,18 +65,18 @@ impl CompletedNode {
         bonuses: StreakBonuses,
     ) -> NodeSettlement {
         let (base, shop_xp, streak_after) = match self {
-            Self::Battle(NodeResult::Win) => (5, 2, streak_before + 1),
-            Self::Battle(NodeResult::Loss) => (5, 2, 0),
+            Self::Battle(NodeResult::Win) => (STANDARD_BASE_GOLD, 2, streak_before + 1),
+            Self::Battle(NodeResult::Loss) => (STANDARD_BASE_GOLD, 2, 0),
             Self::Reward(node) => {
                 debug_assert_eq!(node.kind, NodeKind::Reward);
                 let base = match node.id {
                     "1-1" => 3,
                     "1-2" => 4,
-                    _ => 5,
+                    _ => STANDARD_BASE_GOLD,
                 };
                 (base, 2, streak_before)
             }
-            Self::TeaBreak => (5, 0, streak_before),
+            Self::TeaBreak => (STANDARD_BASE_GOLD, 0, streak_before),
             Self::Supply => {
                 return NodeSettlement {
                     gold: NodeGold {

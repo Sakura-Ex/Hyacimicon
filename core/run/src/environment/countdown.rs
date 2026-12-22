@@ -7,15 +7,32 @@ pub(super) fn valid_gift(
     characters: &CharacterCatalog,
     equipment: &EquipmentCatalog,
 ) -> bool {
+    // 12 步倒计时每个节点最多推进两步，到期时必已越过 1-1 和 1-2。
+    valid_contents(
+        contents,
+        characters,
+        equipment,
+        crate::route::economy::STANDARD_BASE_GOLD,
+    )
+}
+
+fn valid_contents(
+    contents: &[CrystalReward],
+    characters: &CharacterCatalog,
+    equipment: &EquipmentCatalog,
+    mandatory_income: u32,
+) -> bool {
     !contents.is_empty()
-        && crate::items::crystal::reward_balance(0, contents).is_some()
+        && crate::items::crystal::reward_balance(mandatory_income, contents).is_some()
         && contents.iter().all(|reward| match reward {
             CrystalReward::Character(id) => id.index() < characters.tier_range(4).end,
             CrystalReward::Equipment(id) => equipment.kind(*id).is_some(),
             CrystalReward::Box(kind) => equipment.can_offer_box(*kind),
             CrystalReward::Coins(amount) => *amount > 0,
             CrystalReward::Item(_) => true,
-            CrystalReward::Crystal(drop) => valid_gift(&drop.contents, characters, equipment),
+            CrystalReward::Crystal(drop) => {
+                valid_contents(&drop.contents, characters, equipment, 0)
+            }
         })
 }
 

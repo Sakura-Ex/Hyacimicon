@@ -139,6 +139,8 @@ fn gift_rejects_unresolved_or_invalid_contents_without_closing_selection() {
     for invalid in [
         vec![],
         vec![Coins(0)],
+        vec![Coins(u32::MAX)],
+        vec![Coins(u32::MAX - 5), Coins(1)],
         vec![Coins(1), Coins(u32::MAX)],
         vec![Character(other)],
         vec![Equipment(9001)],
@@ -157,6 +159,23 @@ fn gift_rejects_unresolved_or_invalid_contents_without_closing_selection() {
         );
         assert_eq!(choice.revision(), 0);
     }
+}
+
+#[test]
+fn gift_reserves_only_mandatory_income_and_keeps_nested_coins_separate() {
+    use run_core::{CrystalDrop, CrystalReward::*};
+    let mut inputs = box_inputs();
+    inputs.gift_contents = Some(
+        [
+            Coins(u32::MAX - 5),
+            Crystal(CrystalDrop {
+                quality: CrystalQuality::Gold,
+                contents: [Coins(u32::MAX)].into(),
+            }),
+        ]
+        .into(),
+    );
+    assert_eq!(start(134, &inputs).run().gift_wait(), Some(12));
 }
 
 #[test]
