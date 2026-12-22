@@ -361,7 +361,7 @@ pub(crate) fn install(
     let back = scene.row() == BattleRow::Back;
 
     if !back {
-        base::install_front(scene, input, drain(), gain(input))?;
+        base::install_ultimate(scene, input, drain(), gain(input))?;
     }
 
     let owner = scene.owner().to_owned();

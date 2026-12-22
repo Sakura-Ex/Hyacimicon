@@ -222,6 +222,9 @@ fn extra(break_damage: BreakDamage, target: Target, ratio: Expr) -> Effect {
 pub(crate) struct Petalblade {
     pub ratio: f64,
     pub main: f64,
+    pub main_efficiency: f64,
+    pub segment_energy: f64,
+    pub energy_gain: f64,
     pub splash: f64,
     pub super_break: Option<f64>,
     pub base: f64,
@@ -234,7 +237,7 @@ pub(crate) fn spent() -> Expr {
     var(SPENT)
 }
 
-pub(crate) fn enhanced(b: &CharacterBuild, spec: Petalblade, back: bool) -> Action {
+pub(crate) fn enhanced(b: &CharacterBuild, spec: Petalblade) -> Action {
     let mut effects = Vec::new();
     for segment in 0..2 {
         if segment == 1 {
@@ -245,14 +248,12 @@ pub(crate) fn enhanced(b: &CharacterBuild, spec: Petalblade, back: bool) -> Acti
         effects.push(damage(AbilityTarget, spec.ratio));
         let mut splash = vec![damage(ContextTarget, spec.ratio * 0.5)];
         if let Some(profile) = b.break_damage {
-            // 本体二魂乘 StanceValue，后台 Rank02_StanceUp 加到本击的击破效率。
-            let main = spec.main * if !back && b.eidolons >= 2 { 1.5 } else { 1. };
             effects.push(toughness(
                 profile,
                 AbilityTarget,
-                n(main),
+                n(spec.main),
                 0.5,
-                if back && b.eidolons >= 2 { 0.5 } else { 0. },
+                spec.main_efficiency,
                 spec.super_break,
             ));
             splash.push(toughness(
@@ -265,8 +266,8 @@ pub(crate) fn enhanced(b: &CharacterBuild, spec: Petalblade, back: bool) -> Acti
             ));
         }
         effects.push(area(TargetArea::Splash, splash));
-        if !back {
-            effects.push(energy(5.));
+        if spec.segment_energy > 0. {
+            effects.push(energy(spec.segment_energy));
         }
     }
     // Skill12 收尾锁定本次倍率。Skill13 自身造成的击破留给下一次。
@@ -304,7 +305,7 @@ pub(crate) fn enhanced(b: &CharacterBuild, spec: Petalblade, back: bool) -> Acti
         sp_gain: 0,
         sp_cost: 0,
         energy_cost: 0.,
-        energy_gain: if back { 0. } else { 10. },
+        energy_gain: spec.energy_gain,
         effects,
     }
 }
@@ -455,7 +456,11 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         b,
         Petalblade {
             ratio: 0.6 + 0.08 * basic,
-            main: 10.,
+            // 本体二魂直接提高主目标的削韧量。
+            main: if b.eidolons >= 2 { 15. } else { 10. },
+            main_efficiency: 0.,
+            segment_energy: 5.,
+            energy_gain: 10.,
             splash: 5.,
             super_break: b.traces.b2.then_some(0.6),
             base: 0.3 + 0.03 * talent,
@@ -463,7 +468,6 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             extra_stance: add(n(2.), spent()),
             reset,
         },
-        false,
     );
     scene.set_actions(vec![
         ordinary(b, true, 0.6 + 0.06 * skill),

@@ -137,24 +137,34 @@ pub(crate) fn define(
         .map_err(conflict)
 }
 
+/// 命中回复、死亡保护和六魂失血统计各自指定范围。
+pub(crate) struct Protection {
+    pub fraction: f64,
+    pub heal_first: bool,
+    pub attack_energy: f64,
+    pub include_self: bool,
+    pub loss_condition: Condition,
+}
+
 pub(crate) fn passives(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
-    back: bool,
+    rules: Protection,
 ) -> Result<(), String> {
     if b.eidolons >= 2 {
         scene
             .register_death_guard(
                 GUARD,
                 definition(vec![], 0),
-                if back { 1. } else { 0.7 },
-                back,
+                rules.fraction,
+                rules.heal_first,
             )
             .map_err(conflict)?;
     }
-    if back || b.eidolons >= 4 {
+    let amount = rules.attack_energy + if b.eidolons >= 4 { 5. } else { 0. };
+    if amount > 0. {
         let mut conditions = vec![Condition::EventTargetInTeam, has(MATRIX, EventTarget)];
-        if !back {
+        if !rules.include_self {
             conditions.push(Condition::Not {
                 condition: Condition::EventFlag {
                     flag: EventFlag::TargetIsSelf,
@@ -162,7 +172,6 @@ pub(crate) fn passives(
                 .into(),
             });
         }
-        let amount = if back { 6. } else { 0. } + if b.eidolons >= 4 { 5. } else { 0. };
         listen(
             scene,
             BattleEvent::UnitAttacked,
@@ -177,14 +186,7 @@ pub(crate) fn passives(
         );
     }
     if b.eidolons >= 6 {
-        let mut conditions = vec![Condition::EventTargetInTeam];
-        if back {
-            conditions.push(Condition::EventTargetOnRow {
-                row: BattleRow::Front,
-            });
-        } else {
-            conditions.push(has(MATRIX, SelfUnit));
-        }
+        let conditions = vec![Condition::EventTargetInTeam, rules.loss_condition];
         let loss = Expr::Event {
             field: EventValue::HpLoss,
         };
@@ -251,10 +253,10 @@ pub(crate) fn ultimate(
     b: &CharacterBuild,
     ratio: f64,
     cap: f64,
-    back: bool,
+    toughness: f64,
     after: Vec<Effect>,
 ) -> Action {
-    let mut effects = hit(b, AllEnemies, ratio, if back { 0. } else { 20. }, true);
+    let mut effects = hit(b, AllEnemies, ratio, toughness, true);
     effects.push(Effect::AttackFinish);
     if b.eidolons >= 6 {
         effects.push(set(LOSS, n(0.)));
@@ -445,7 +447,17 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         vec![prop(Property::DamageReduction, reduction)],
         0,
     )?;
-    passives(scene, b, false)?;
+    passives(
+        scene,
+        b,
+        Protection {
+            fraction: 0.7,
+            heal_first: false,
+            attack_energy: 0.,
+            include_self: false,
+            loss_condition: has(MATRIX, SelfUnit),
+        },
+    )?;
     field(scene, b, ratio)?;
     let mut opening = vec![set(POINTS, n(1.)), apply(AURA, AllAllies)];
     if b.technique || b.technique_uses > 0 {
@@ -506,7 +518,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
                 false,
             ),
         },
-        ultimate(b, damage, 2., false, after),
+        ultimate(b, damage, 2., 20., after),
     ]);
     Ok(())
 }

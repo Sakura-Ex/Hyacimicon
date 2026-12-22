@@ -204,7 +204,19 @@ pub(crate) fn install(
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
     let bonus = 0.03 * f64::from(ranks);
     scene.add_team_multiplier(bonus, bonus);
-    base::passives(scene, input, true)?;
+    base::passives(
+        scene,
+        input,
+        base::Protection {
+            fraction: 1.,
+            heal_first: true,
+            attack_energy: 6.,
+            include_self: true,
+            loss_condition: Condition::EventTargetOnRow {
+                row: BattleRow::Front,
+            },
+        },
+    )?;
     let insert = rescue(scene, i)?;
     let shield = [70., 80., 90.][i] * (1. + scene.unit().stats.shield_bonus);
     opening(scene, input, i, shield)?;
@@ -216,13 +228,7 @@ pub(crate) fn install(
         target: ContextTarget,
     }]);
     scene.set_actions(vec![
-        base::ultimate(
-            input,
-            [1.2, 1.5, 2.16][i],
-            [4., 4., 5.][i],
-            true,
-            vec![heal],
-        ),
+        base::ultimate(input, [1.2, 1.5, 2.16][i], [4., 4., 5.][i], 0., vec![heal]),
         insert,
     ]);
     Ok(())

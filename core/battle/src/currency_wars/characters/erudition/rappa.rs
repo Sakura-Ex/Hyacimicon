@@ -96,7 +96,11 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         b,
         Petalblade {
             ratio: [1.6, 2., 2.88][i],
+            // 后台二魂的 Rank02_StanceUp 计入本击的击破效率。
             main: 20.,
+            main_efficiency: if b.eidolons >= 2 { 0.5 } else { 0. },
+            segment_energy: 0.,
+            energy_gain: 0.,
             splash: 10.,
             super_break: Some([0.5, 0.75, 1.][i]),
             base: [2., 2.5, 3.6][i],
@@ -104,7 +108,6 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             extra_stance: n(5.),
             reset: vec![gain(initial), apply(SPEED, SelfUnit)],
         },
-        true,
     );
     scene.set_automatic();
     scene.set_actions(vec![blade]);

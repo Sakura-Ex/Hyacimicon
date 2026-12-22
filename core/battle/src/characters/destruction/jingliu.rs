@@ -173,21 +173,14 @@ fn gain(b: &CharacterBuild) -> Vec<Effect> {
     }]
 }
 
-fn loss(b: &CharacterBuild, front: bool) -> Vec<Effect> {
+fn loss(extra: Vec<Effect>) -> Vec<Effect> {
     let mut effects = vec![when(
         Condition::All {
             conditions: vec![has(FORM, SelfUnit), check(MOON, Comparison::Less, 5.)],
         },
         vec![change(MOON, 1.), add(MOON)],
     )];
-    if !front {
-        let mut award = vec![set(COUNT, n(0.))];
-        award.extend(gain(b));
-        effects.extend([
-            change(COUNT, 1.),
-            when(check(COUNT, Comparison::GreaterEqual, 20.), award),
-        ]);
-    }
+    effects.extend(extra);
     vec![when(Condition::EventTargetInTeam, effects)]
 }
 
@@ -377,12 +370,11 @@ fn ultimate(b: &CharacterBuild, mut effects: Vec<Effect>, award: Vec<Effect>) ->
     }
 }
 
-fn common(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, front: bool) -> Result<(), String> {
-    let keys: &[&str] = if front {
-        &[MOON]
-    } else {
-        &[MOON, COUNT, SYZYGY, TURN]
-    };
+fn common(
+    scene: &mut CharacterSetup<'_>,
+    keys: &[&str],
+    on_loss: Vec<Effect>,
+) -> Result<(), String> {
     for &key in keys {
         if scene.value(key).is_some() {
             return Err(format!("conflicting Jingliu variable {key:?}"));
@@ -403,18 +395,18 @@ fn common(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, front: bool) -> Re
         scene,
         BattleEvent::AllyHpLostOncePerAttack,
         false,
-        loss(b, front),
+        loss(on_loss),
     );
     Ok(())
 }
 
-pub(crate) fn install_front(
+pub(crate) fn install_ultimate(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     consumption: Vec<Effect>,
     award: Vec<Effect>,
 ) -> Result<(), String> {
-    common(scene, b, true)?;
+    common(scene, &[MOON], vec![])?;
     scene.set_actions(vec![ultimate(b, consumption, award)]);
     Ok(())
 }
@@ -473,7 +465,13 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
 }
 
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
-    common(scene, b, false)?;
+    let mut award = vec![set(COUNT, n(0.))];
+    award.extend(gain(b));
+    let on_loss = vec![
+        change(COUNT, 1.),
+        when(check(COUNT, Comparison::GreaterEqual, 20.), award),
+    ];
+    common(scene, &[MOON, COUNT, SYZYGY, TURN], on_loss)?;
     let level = growth(b.levels.talent + 2 * u8::from(b.eidolons >= 3));
     let mut form = vec![prop(
         Property::Bonus(Attribute::CritRate),
