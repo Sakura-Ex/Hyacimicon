@@ -1188,6 +1188,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     unit.spec.id
                 ));
             }
+            // 下标可能指向另一名参战者。用本人持有并登记的基础欢愉技核对归属。
+            if let Some(replacement) = rules.actions.and_then(|actions| actions.moment) {
+                let base = replacement.base;
+                let has_skill = unit
+                    .spec
+                    .actions
+                    .iter()
+                    .any(|a| a.kind == ActionKind::Elation && a.id == base);
+                let registered = s.mechanics.aha_moment.as_ref().is_some_and(|moment| {
+                    moment
+                        .performers
+                        .iter()
+                        .any(|p| p.owner == unit.spec.id && p.action == base)
+                });
+                if !has_skill || !registered {
+                    return Err(format!(
+                        "invalid dynamic value rule owner {owner}: {:?} does not own and perform {base:?}",
+                        unit.spec.id
+                    ));
+                }
+            }
             unit.value_rules = rules.values;
             unit.action_rules = rules.actions;
             // 开战面板尚未计入变量。初值已封顶且之后只发生同值写入时，首击也要重算。

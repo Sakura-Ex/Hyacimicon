@@ -615,3 +615,19 @@ fn auto_heal_decision_changes_across_half_sprite_hp() {
         assert_eq!(r.ally_skill_points, points);
     }
 }
+
+#[test]
+fn an_unrelated_value_cannot_grant_cyrenes_speed_stacks() {
+    for value in [0., 1., 2.] {
+        let mut s = base(0., 0, 1);
+        s.waves[0][0].stats.speed = 500.;
+        s.mechanics
+            .dynamic_values
+            .entry(OWNER.into())
+            .or_default()
+            .insert("cyrene.weave".into(), value);
+        let r = simulate(&s, 42).unwrap();
+        let values = &state(&r, OWNER).dynamic_values;
+        close(values[AGLAEA_SPEED_STACKS], 0.);
+    }
+}

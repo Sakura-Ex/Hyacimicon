@@ -455,3 +455,43 @@ fn moment_checks_the_modifier_required_by_the_actual_skill() {
         );
     }
 }
+
+#[test]
+fn a_valid_participant_cannot_take_over_another_units_score_rules() {
+    use battle_core::engine::BattleSession;
+    for id in [1506, 150602] {
+        let mut s = elation_scene(
+            vec![(unit("wolf", 100.), Front), (unit("peer", 90.), Front)],
+            1,
+            id == 1506,
+        );
+        s.install_lineup_with_fixed_allies(&[elation_build("wolf", id)], elation_team(120.))
+            .unwrap();
+        BattleSession::new(&s, 42).unwrap();
+        s.mechanics.silver_wolf_999.as_mut().unwrap().0 = 1;
+        assert!(
+            BattleSession::new(&s, 42).is_err(),
+            "accepted peer as the score owner for {id}"
+        );
+        // 同名分数和技能并不授予队友银狼的参演资格。
+        let mut lookalike = s.clone();
+        let skill = lookalike.allies[0]
+            .actions
+            .iter()
+            .find(|a| a.kind == ActionKind::Elation)
+            .unwrap()
+            .clone();
+        lookalike.allies[1].actions.push(skill);
+        lookalike
+            .mechanics
+            .dynamic_values
+            .entry("peer".into())
+            .or_default()
+            .insert("silver_wolf_999/score".into(), 100.);
+        assert!(
+            matches!(BattleSession::new(&lookalike, 42), Err(e) if e.contains("invalid dynamic value rule owner"))
+        );
+        s.mechanics.silver_wolf_999.as_mut().unwrap().0 = 0;
+        BattleSession::new(&s, 42).unwrap();
+    }
+}

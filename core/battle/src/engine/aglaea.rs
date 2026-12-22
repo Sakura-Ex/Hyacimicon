@@ -1,6 +1,6 @@
 //! 仅处理场景已登记的阿格莱雅和她当前的衣匠实例。
 use super::*;
-use crate::characters::remembrance::aglaea::Aglaea;
+use crate::characters::remembrance::{aglaea::Aglaea, cyrene::blessings};
 use crate::currency_wars::characters::remembrance::aglaea::{PairHits, SwordDance};
 use resources::ResourceOrigin::{FixedEffect, RegularEffect};
 
@@ -322,6 +322,30 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn character_record_hit(&mut self, index: usize, target: usize, amount: f64) {
         self.weaving[index].pair_hits.record(target, amount);
     }
+
+    // 德谬歌施放祝福时先给主目标施加状态，再写入一次性满层标记。
+    fn received_weaving(&self, owner: usize, actor: usize, action: &Action) -> bool {
+        let recipient = &self.units[owner];
+        if self.bound_target != Some(owner)
+            || recipient.dynamic_values.get(blessings::WEAVE) != Some(&1.)
+        {
+            return false;
+        }
+        let Some(source) = self.memosprite_owner(actor) else {
+            return false;
+        };
+        let form = self
+            .input
+            .mechanics
+            .ultimate_forms
+            .get(self.units[source].spec.id);
+        blessings::grants_weaving(action, form)
+            && self.owned_memosprite(source) == Some(actor)
+            && recipient.modifiers.instances.iter().any(|m| {
+                m.link.is_none() && m.source_index == actor && m.state.id == blessings::WEAVING
+            })
+    }
+
     pub(super) fn weaving_end(
         &mut self,
         actor: usize,
@@ -336,11 +360,8 @@ impl<F: DamageFormula> State<'_, F> {
                     self.change_energy(actor, owner, &a.id, energy, RegularEffect)?;
                 }
             }
-            if self.units[owner]
-                .dynamic_values
-                .remove(Aglaea::WEAVE)
-                .is_some()
-            {
+            if unit_action && self.received_weaving(owner, actor, a) {
+                self.units[owner].dynamic_values.remove(blessings::WEAVE);
                 self.weaving[index].base.maximize_stacks();
                 if let Some(sprite) = self.weaving[index].base.sprite() {
                     self.prepare_speed(sprite, false)?;

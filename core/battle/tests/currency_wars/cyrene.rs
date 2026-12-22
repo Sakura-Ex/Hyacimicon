@@ -438,6 +438,10 @@ fn tribbie_and_aglaea_get_their_own_poems_instead_of_generic_damage() {
         let d = next(&mut session);
         let a = observed(&d, "ally");
         assert!(a.modifiers.iter().any(|m| m.id == modifier));
+        if id == 1402 {
+            close(a.dynamic_values[AGLAEA_SPEED_STACKS], 6.);
+            assert!(!a.dynamic_values.contains_key("cyrene.weave"));
+        }
         assert!(!a.modifiers.iter().any(|m| m.id == "cyrene.normal"));
     }
 }

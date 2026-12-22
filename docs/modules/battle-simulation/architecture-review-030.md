@@ -96,3 +96,8 @@
 小伊卡、德谬歌的额外回合按实际施放者登记到 `turn_ticks_on_actor`。同名队员动作不代扣，借用主人下标的传统召唤物也不代扣。显式配置的 `turn_ticks_on_action` 延续全场按动作名匹配的语义。两条规则同时命中时只扣一次，状态寿命和欢愉计时共用判断。整局控制台替换敌人时清理原实例的计时配置，保留同名的全场动作规则。
 
 [风堇专项](../../../core/battle/tests/currency_wars/hyacine.rs)对比同名技能和普通动作。[传统召唤物](../../../core/battle/tests/timeline/traditional_summons.rs)覆盖本人、召唤物、双重命中和不存在的持有者。[整局回归](../../../core/match/tests/character_lineup.rs)覆盖敌人替换。旧快照缺少实例字段时按原有配置执行。需要按实例计时的场景从装配前的输入重建。
+
+## 030 运行时归属复核
+
+- [银狼 LV.999](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)的分数与替换规则在建场时核对持有者的欢愉技和本人参演登记。指向另一名合法队员时拒绝，给队友复制同名分数和技能也无法通过。
+- 昔涟给阿格莱雅补满速度层数时，核对在场的德谬歌、实际祝福动作、主目标、状态来源和本次授予的标记。单独预置 `cyrene.weave` 为 0、1、2 都不再触发。正常施放仍给满 6 层并消费标记。见[阿格莱雅反例](../../../core/battle/tests/currency_wars/aglaea.rs)和[昔涟正例](../../../core/battle/tests/currency_wars/cyrene.rs)。

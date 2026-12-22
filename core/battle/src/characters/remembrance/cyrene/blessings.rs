@@ -10,7 +10,8 @@ use Target::{ContextTarget, SelfUnit};
 
 const NORMAL: &str = "cyrene.normal";
 const ROMANCE: &str = "cyrene.romance";
-const WEAVING: &str = "cyrene.weaving";
+pub(crate) const WEAVING: &str = "cyrene.weaving";
+pub(crate) const WEAVE: &str = "cyrene.weave";
 const TRIBBIE: &str = "cyrene.tribbie";
 const EARTH: &str = "cyrene.earth";
 
@@ -104,6 +105,14 @@ pub(crate) fn is_heir(id: u32) -> bool {
 
 pub(crate) fn is_front_phainon(id: u32, row: Option<BattleRow>) -> bool {
     id == 1408 && row == Some(BattleRow::Front)
+}
+
+pub(crate) fn grants_weaving(action: &Action, owner_form: Option<&UltimateForm>) -> bool {
+    action.kind == ActionKind::Skill
+        && action.id == super::MEMO_SKILL
+        && owner_form.is_some_and(|form| {
+            form.modifier == super::RIPPLE && form.enhanced_basic == super::ENHANCED_BASIC
+        })
 }
 
 // 角色身份由组装方提供。每个实例独立标记，避免按名字或技能猜测实际目标。
@@ -277,7 +286,7 @@ pub(super) fn grant(
             1402 => vec![
                 apply(ROMANCE, target),
                 apply(WEAVING, target),
-                set("cyrene.weave", 1., target),
+                set(WEAVE, 1., target),
             ],
             1403 => vec![apply(TRIBBIE, target)],
             _ if is_front_phainon(id, scene.line_row(i)) => vec![

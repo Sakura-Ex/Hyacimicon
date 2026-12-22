@@ -30,7 +30,6 @@ impl Aglaea {
     pub(crate) const TRACE: &str = "aglaea.trace";
     pub(crate) const TECHNIQUE: &str = "aglaea.technique";
     pub(crate) const EXIT: &str = "garmentmaker.exit";
-    pub(crate) const WEAVE: &str = "cyrene.weave";
 
     pub(crate) fn sprite_id(owner: &str) -> String {
         format!("{owner}/garmentmaker")
