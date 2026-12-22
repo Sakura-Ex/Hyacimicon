@@ -31,8 +31,11 @@ fn build_session(front: u32, back: u32, with_traits: bool) -> MatchSession {
             .map(|n| vec![CharacterSpec { max_stars: 3 }; n]),
     );
     let paths = (front == 121302).then(|| {
-        let options =
-            std::array::from_fn(|_| catalog.define_trait(run_core::TraitKind::Style, [1]));
+        let options = [200602, 200402, 201002, 200802].map(|id| {
+            catalog
+                .define_s2_trait(id, run_core::TraitKind::Style, [1])
+                .unwrap()
+        });
         let companion = catalog.character_id(5, 2);
         catalog.set_innate_traits(companion, [options[2]]);
         (catalog.character_id(5, 1), options)
@@ -312,6 +315,24 @@ fn imbibitor_lunae_from_the_board_keeps_the_account_and_back_row_bindings() {
     assert_eq!(run.trait_status(healing).members, 1);
     let count = run.units().count();
     let start = game.start_battle(|| 42).unwrap();
+    let roster = game.battle_roster(start.id).unwrap();
+    let traits = |owner| {
+        &roster
+            .members
+            .iter()
+            .find(|m| m.unit == owner)
+            .unwrap()
+            .trait_ids
+    };
+    assert_eq!(*traits(moon), [200402]);
+    assert_eq!(*traits(terra), [201002]);
+    assert_eq!(roster.imbibitor_paths, [ImbibitorLunaePath::Combo]);
+    assert!(
+        roster
+            .traits
+            .iter()
+            .any(|t| t.id == Some(200402) && t.members == 1)
+    );
     assert_eq!(start.level_base_attack, 5600);
     let mut incomplete = scene();
     let before = format!("{incomplete:?}");

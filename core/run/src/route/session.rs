@@ -88,7 +88,7 @@ pub struct BattleMember {
     pub field: usize,
     pub role: u32,
     pub stars: u8,
-    /// 本局固有与额外羁绊的 S2 编号，按固有在前去重，包含未激活项。
+    /// 本局贡献的羁绊 S2 编号，按固有、额外、个人选择的顺序保留首次出现的编号，包含未激活项。
     pub trait_ids: Vec<u32>,
     pub equipment: Vec<crate::Equipment>,
     pub extra_height: u32,

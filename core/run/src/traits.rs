@@ -171,9 +171,18 @@ impl RunState {
     }
 
     pub(crate) fn battle_trait_ids(&self, character: CharacterId) -> Vec<u32> {
-        member_traits(&self.catalog, &self.traits.extra, character)
+        let mut ids: Vec<_> = member_traits(&self.catalog, &self.traits.extra, character)
             .filter_map(|id| self.catalog.trait_definition(id).s2_id)
-            .collect()
+            .collect();
+        for &id in self.imbibitor_traits() {
+            if self.imbibitor_contributes(character, id)
+                && let Some(number) = self.catalog.trait_definition(id).s2_id
+                && !ids.contains(&number)
+            {
+                ids.push(number);
+            }
+        }
+        ids
     }
 
     /// 同一额外羁绊只登记一次。同一角色对一个羁绊最多贡献一人。

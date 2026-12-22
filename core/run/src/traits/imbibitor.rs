@@ -162,7 +162,9 @@ mod tests {
         ]);
         catalog.bind_s2_roles(&[121302, 141402]).unwrap();
         let character = catalog.character_id(5, 0);
-        let options = std::array::from_fn(|_| catalog.define_trait(TraitKind::Style, [1]));
+        let trait_ids = [200602, 200402, 201002, 200802];
+        let options =
+            trait_ids.map(|id| catalog.define_s2_trait(id, TraitKind::Style, [1]).unwrap());
         let mut run = RunState::empty(
             Layout {
                 field: 5,
@@ -180,13 +182,17 @@ mod tests {
         assert!(run.imbibitor_traits().is_empty());
         assert!(options.iter().all(|&id| run.trait_status(id).members == 0));
         assert!(run.choose_imbibitor_trait(options[0]));
+        assert_eq!(run.battle_trait_ids(character), [200602]);
         run.add_extra_trait(character, options[0]);
+        assert_eq!(run.battle_trait_ids(character), [200602]);
         assert_eq!(run.trait_status(options[0]).members, 1);
         assert!(run.choose_imbibitor_trait(options[1]));
+        assert_eq!(run.battle_trait_ids(character), [200602, 200402]);
         assert_eq!(run.trait_status(options[0]).members, 1);
         run.remove_extra_trait(character, options[0]);
         assert_eq!(run.trait_status(options[0]).members, 0);
         assert_eq!(run.imbibitor_traits(), [options[1]]);
+        assert_eq!(run.battle_trait_ids(character), [200402]);
         let (source, companion) = run.twin_dragons().unwrap();
         assert_eq!(run.unit(companion).stars, 2);
         let item = run.add_equipment(42);
@@ -201,6 +207,11 @@ mod tests {
         assert_eq!(run.battle_equipment(promoted)[0].instance_id, item);
         assert_eq!(run.imbibitor_paths().unwrap().len(), 4);
         assert_eq!(run.imbibitor_traits(), options);
+        assert_eq!(run.battle_trait_ids(character), trait_ids);
+        assert!(
+            run.battle_trait_ids(run.unit(companion).character)
+                .is_empty()
+        );
         assert!(run.imbibitor_options().is_empty());
         assert!(!run.choose_imbibitor_trait(options[2]));
         assert!(options.iter().all(|&id| run.trait_status(id).members == 1));
@@ -211,8 +222,10 @@ mod tests {
         run.set_position(Bench(0), Some(spare)).unwrap();
         run.swap_positions(Field(0), Bench(0)).unwrap();
         assert_eq!(options.map(|id| run.trait_status(id).members), [0, 1, 0, 0]);
+        assert_eq!(run.battle_trait_ids(character), [200402]);
         run.swap_positions(Field(0), Bench(0)).unwrap();
         run.sell_unit(promoted);
+        assert!(run.battle_trait_ids(character).is_empty());
         assert!(run.twin_dragons().is_none());
         assert!(run.back()[0].is_none());
         assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
