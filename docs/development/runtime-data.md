@@ -38,7 +38,7 @@ runtime/
 cargo test --workspace --locked
 ```
 
-公开测试使用自建样例，检查文件加载、错误路径、数据转换及数据无关的算法。拥有数据权限时，在设置上述环境变量后额外运行所有历史快照回归：
+默认测试通过合成行迹和角色资料覆盖快照错配、导入字段错误、库存引用、面板溢出、队友分配与配装回溯。拥有数据权限时，在设置上述环境变量后额外运行所有历史快照回归：
 
 ```powershell
 cargo test --workspace --locked --features account-generator/private-data-tests

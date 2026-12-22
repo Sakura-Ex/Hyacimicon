@@ -798,3 +798,21 @@ mod tests {
         assert_eq!(result.account.light_cones[0].light_cone_id, "23004");
     }
 }
+
+/// 两名角色竞争唯一光锥，另外两名使用不同命途的普通光锥。
+#[cfg(all(test, not(feature = "private-data-tests")))]
+pub(crate) fn allocation_reference() -> AccountReference {
+    AccountReference::load(
+        r#"{"version":"test"}"#,
+        r#"{"1004":null,"1005":null,"1103":null,"8009":null}"#,
+        r#"{"24003":{"rank":"Rank4","baseType":"Warrior"},"21006":{"rank":"Rank4","baseType":"Mage"}}"#,
+        |id| {
+            let mut profile: ProfileSource = parse(include_str!("../tests/fixtures/reference/character/999991.json"),"synthetic")?;
+            let unique = matches!(id,"1004"|"1005");
+            profile.base_type = if unique {"Warrior"} else {"Mage"}.into();
+            profile.lightcones = vec![if unique { 24003 } else { 21006 }];
+            Ok(profile)
+        },
+        None, &ReferenceOverrides::default()
+    ).unwrap()
+}

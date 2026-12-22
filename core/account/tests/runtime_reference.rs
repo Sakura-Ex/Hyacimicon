@@ -103,3 +103,28 @@ fn legacy_catalog_pairing_is_limited_to_the_original_release() {
             .is_err()
     );
 }
+
+#[test]
+fn rejects_overflow_in_scaled_bonuses_and_panel_totals() {
+    use account_core::playable::attributes::Attribute;
+    let root = root();
+    let mut data = PlayableData::from_dir(&root, &root.join("traces.json")).unwrap();
+    let raw: RawAccount = serde_json::from_value(serde_json::json!({
+        "schema_version": RAW_ACCOUNT_SCHEMA_VERSION, "config_id":"overflow",
+        "characters":[], "light_cones":[], "relics":[]
+    }))
+    .unwrap();
+    let request = ConversionRequest {
+        config_id: "test".into(),
+        character_aliases: BTreeMap::new(),
+    };
+    for (base, bonus) in [(20.0, 1e308), (1e308, 1.0)] {
+        data.characters[0].base.attack = base;
+        data.trials[0]
+            .relics
+            .stats
+            .insert(Attribute::AttackPercent, bonus);
+        let err = convert_playable_account(&raw, &data, &request).unwrap_err();
+        assert!(err.0.contains("非有限"), "{}", err.0);
+    }
+}
