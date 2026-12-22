@@ -13,4 +13,6 @@ git fetch origin tag archive/desktop-prototype-v1
 git worktree add --detach ../hyacimicon-desktop-v1 archive/desktop-prototype-v1
 ```
 
+后续在 [7022e815 的桌面源码和测试](https://github.com/Sakura-Ex/Hyacimicon/tree/7022e8157addc72d08ce9f213e9360aa8533554c/apps)中补充了暂离期间的调位限制、开战与重进时的前台检查。恢复这些行为时可用上述命令另建工作树，指定该提交并换用新目录。
+
 原型的 Windows 界面操作和安装包仍待人工验收。
