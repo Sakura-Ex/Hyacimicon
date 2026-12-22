@@ -1,6 +1,6 @@
 # 对局会话接口设计
 
-状态：归档原型的接口参考，正式服务接入待实现。原型设计对应玩家界面和运营模拟，覆盖从开局到整局结算。浏览器、Tauri 和模型客户端可以按同一份 [类型声明](match-session-contract.ts) 对照数据。路线、数值、已实测和待核对规则见[对局规则资料](../../game-data/match.md)。后续扩展另见[冻结草案参考](../../game-data/match-contract-draft.d.ts)及[详细设计记录](../../game-data/match-contract-notes.md)。
+状态：归档原型的接口参考，正式服务接入待实现。原型设计对应玩家界面和运营模拟，覆盖从开局到整局结算。浏览器、Tauri 和模型客户端可以按同一份 [类型声明](../../../apps/src/match-session-contract.ts) 对照数据。路线、数值、已实测和待核对规则见[对局规则资料](../../game-data/match.md)。后续扩展另见[冻结草案参考](../../game-data/match-contract-draft.d.ts)及[详细设计记录](../../game-data/match-contract-notes.md)。
 
 ## 调用入口
 

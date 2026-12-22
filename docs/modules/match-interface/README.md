@@ -5,7 +5,7 @@
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [会话接口](contract.md) | 原型行为与正式服务的设计目标 | 接口参考 |
-| [原型类型声明](match-session-contract.ts) | 请求、快照、动作、订阅、战斗交接 | 已用于桌面演示 |
+| [原型类型声明](../../../apps/src/match-session-contract.ts) | 请求、快照、动作、订阅、战斗交接 | 已用于桌面演示 |
 | [后续接口草案参考](../../game-data/match-contract-draft.d.ts) | 遭遇、溢出格、光环重选、多选机制、结算字段 | 冻结参考，按需接入 |
 | [整局规则](../../game-data/match.md) | 开局、节点、备战、资源及结算 | 规则资料 |
 | [优势布局](../../game-data/advantage-layout.md) | 常驻和赛季解锁 | 规则资料 |
