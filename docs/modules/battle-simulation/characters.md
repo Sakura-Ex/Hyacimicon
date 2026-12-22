@@ -15,6 +15,21 @@
 
 [`assembly`](../../../core/battle/src/assembly.rs) 按[注册表](../../../core/battle/src/assembly/registry.rs)选择本体或玩法形态，集中处理养成、站位与组装校验。调用方继续通过 `battle_core::model` 访问 `CharacterBuild`、`TeamBuild` 和阵容安装入口。组装完成后，引擎按场景中的动作、效果与规则推进。
 
+### 本体与货币战争形态
+
+同一角色的本体和货币战争形态分别注册，沿用同一个 `battle-core`。本体技能按命途放进 [`characters`](../../../core/battle/src/characters.rs)。玩法替换与专属形态放进 [`currency_wars/characters`](../../../core/battle/src/currency_wars/characters.rs)，有对应命途的角色沿用本体的目录名。注册表用 `id` 选择入口，用 `base_id` 关联同一角色。
+
+| 变化 | 写法 | 例子 |
+| --- | --- | --- |
+| 技能完全相同 | 玩法入口处理面板和羁绊后调用本体安装函数 | [风堇前台](../../../core/battle/src/currency_wars/characters/remembrance/hyacine.rs) |
+| 范围、数值或时机改变 | 在玩法入口指定具体参数或触发条件 | [爻光](../../../core/battle/src/currency_wars/characters/elation/yao_guang.rs)和[砂金](../../../core/battle/src/currency_wars/characters/preservation/aventurine.rs) |
+| 部分动作增加效果 | 先构造本体动作，补上玩法效果后统一安装一次 | [飞霄](../../../core/battle/src/currency_wars/characters/hunt/feixiao.rs)按施放时的战勋计算段数、扩散和倍率 |
+| 整招替换 | 玩法侧构造独立动作，复用本体提供的治疗、驱散等效果 | [罗刹后台](../../../core/battle/src/currency_wars/characters/abundance/luocha.rs) |
+
+本体用 `CharacterSetup` 登记动作、资源与监听。队友技能和忆灵全部登记后，`after_install` 按登记顺序完成联动。战斗运行时从场景读取动作和规则，技能生效条件按当时的状态求值。
+
+[形态注册测试](../../../core/battle/tests/characters/registration.rs)检查编号、角色关联和技能复用。飞霄的[本体回归](../../../core/battle/tests/characters/hunt/feixiao.rs)验证飞黄、天赋、连击和分段选择，[玩法回归](../../../core/battle/tests/currency_wars/feixiao.rs)验证战勋、星级赠送、扩散及连续施放。两组通过[同一套场景工具](../../../core/battle/tests/support/lineup.rs)选招和核对战果。
+
 ### 站位与参战资格
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
@@ -340,7 +355,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 验证与基准
 
-[角色测试共用方法](../../../core/battle/tests/currency_wars.rs)负责养成、场景、操作和观测。新角色在自己的文件保留数值依据、触发条件、攻击顺序和断言。
+[角色测试共用方法](../../../core/battle/tests/support/lineup.rs)负责养成、场景、操作和观测。新角色在自己的文件保留数值依据、触发条件、攻击顺序和断言。
 
 - 用 `build_at("owner", id, Some(0.))` 配置明确的零初始能量。传 `None` 沿用实际入口的默认值。额外能力默认关闭，技能等级按 6、10、10、10 设置，需要时单独覆盖。
 - 用 `quantum_scene` 建立固定站位和十万生命的靶子，`add_elements` 补充需要的元素。按编号用 `enemy_loss`、按实例名用 `target_loss` 查看靶子损血。改变初始生命的用例单独计算。
@@ -351,6 +366,7 @@ scene.install_lineup(&builds, team)?;
 在仓库根目录运行以下命令。
 
 ```powershell
+cargo test --locked -p battle-core --all-features characters::
 cargo test --locked -p battle-core currency_wars
 cargo run --release --locked -p battle-core --features diagnostics --example benchmark_talents
 ```
