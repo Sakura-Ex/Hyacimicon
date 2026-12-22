@@ -768,14 +768,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         row: BattleRow::Back,
         max_energy: 135.,
         initial_energy: 67.5,
-        install: |scene, input, _, team| {
-            crate::currency_wars::characters::preservation::permansor_terrae::install(
-                scene,
-                input,
-                &team.input,
-                &team.elements,
-            )
-        },
+        install: crate::currency_wars::characters::preservation::permansor_terrae::install,
     },
 ];
 

@@ -7,7 +7,6 @@ use crate::{
     model::*,
     modifiers::{CurrencyWarsProperty, ModifierDefinition, Property, PropertyChange, StackMode},
 };
-use std::collections::BTreeMap;
 use Target::{AllEnemies, ContextTarget, SelfUnit};
 
 const SKILL: &str = "twin_dragons.skill";
@@ -59,23 +58,22 @@ fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
         effects,
     }
 }
-fn listen(
-    scene: &mut CharacterSetup<'_>,
+fn listener(
     event: BattleEvent,
-    own: bool,
+    subject: Option<&str>,
     action: Option<&str>,
     effects: Vec<Effect>,
-) {
-    scene.add_trigger(Trigger {
-        owner: scene.owner().into(),
+) -> Trigger {
+    Trigger {
+        owner: String::new(),
         event,
-        subject: own.then(|| scene.owner().into()),
+        subject: subject.map(String::from),
         action: action.map(String::from),
         uses: 0,
         effects,
         expires_on: None,
         duration: 0,
-    });
+    }
 }
 fn advance(fraction: f64) -> Effect {
     Effect::AdvanceAxes {
@@ -324,8 +322,8 @@ fn spirit(
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    team: &TeamBuild,
-    elements: &BTreeMap<String, Element>,
+    _: &CharacterRegistration,
+    team: &Team,
 ) -> Result<(), String> {
     let duplicate = "duplicate Permansor Terrae spirit or bond";
     let star = usize::from(input.stars - 1);
@@ -334,7 +332,10 @@ pub(crate) fn install(
     scene
         .register_modifier(BOND, bond, None)
         .map_err(|_| duplicate)?;
-    let healing = team.imbibitor_lunae.contains(&ImbibitorLunaePath::Healing);
+    let healing = team
+        .input
+        .imbibitor_lunae
+        .contains(&ImbibitorLunaePath::Healing);
     let front_base = [100., 160., 220.][star];
     let back_base = [200., 320., 2000.][star];
     scene
@@ -343,13 +344,12 @@ pub(crate) fn install(
     if healing {
         // 输入速度已含星级。治疗与星级加速相加，再乘后台倍率。
         let multiplier = [1.6, 2., 2.4][star];
-        let base = scene.base_speed().unwrap_or_else(|| {
-            scene.unit().stats.speed / (1. + [0.45, 0.6, 3.][star]) / multiplier
-        });
+        let inferred = scene.unit().stats.speed / (1. + [0.45, 0.6, 3.][star]) / multiplier;
+        let base = scene.ensure_base_speed(inferred);
         scene.add_speed(base * [0.5, 0.8, 2.][star] * multiplier);
     }
     // 附伤使用同袍面板，补齐各前台对应的属性与各波敌人的抗性。
-    let front_elements = scene.prepare_front_elements(elements, Element::Imaginary);
+    let front_elements = scene.prepare_front_elements(&team.elements, Element::Imaginary);
     for element in Element::ALL {
         scene.prepare_element_with_resistance(element);
     }
@@ -394,7 +394,7 @@ pub(crate) fn install(
     let spirit_action = spirit(&front_elements, spirit_shield, [1., 2., 4.][star], input);
     scene.add_action(skill(
         shield(amount(skill_ratio, skill_flat)),
-        !team.scores.is_empty(),
+        !team.input.scores.is_empty(),
     ));
     scene.set_automatic();
     scene
@@ -406,7 +406,7 @@ pub(crate) fn install(
         })
         .map_err(|_| duplicate)?;
     // Base_Tingyun_CompareDPT 的标签默认值为 0.1，DamageCarry 指数为 2。
-    for (id, score) in &team.scores {
+    for (id, score) in &team.input.scores {
         let weight = score.damage_carry.max(0.).powi(2) * score.damage_need_attack.unwrap_or(0.1);
         if !weight.is_finite() {
             return Err("invalid comrade weight".into());
@@ -415,38 +415,38 @@ pub(crate) fn install(
     }
 
     scene.set_value(DEPLOYED.into(), 0.);
-    listen(
-        scene,
+    scene.add_trigger(listener(
         BattleEvent::ActionEnd,
-        true,
+        Some(scene.owner()),
         Some(SPIRIT),
         vec![deploy()],
-    );
-    listen(
-        scene,
+    ));
+    scene.add_trigger(listener(
         BattleEvent::AttackStart,
-        false,
+        None,
         None,
         vec![when(has_bond(Target::EventSource), vec![advance(0.15)])],
-    );
+    ));
 
-    // PassiveSkill01 监听饮月的终结技，与是否激活双龙吟无关。
-    for (minimum, event, effect) in [
-        (
-            1,
+    // PassiveSkill01 按参战饮月的实例监听，本体和 S2 均生效，与双龙吟无关。
+    for (subject, &base_id) in team.base_ids() {
+        if base_id != 1213 || rank == 0 {
+            continue;
+        }
+        let ultimate = Some("imbibitor_lunae.ultimate");
+        scene.add_trigger(listener(
             BattleEvent::BeforeSkillUse,
-            Effect::SkillPoints { amount: n(1.) },
-        ),
-        (2, BattleEvent::ActionEnd, advance(1.)),
-    ] {
-        if rank >= minimum {
-            listen(
-                scene,
-                event,
-                false,
-                Some("imbibitor_lunae.ultimate"),
-                vec![effect],
-            );
+            Some(subject),
+            ultimate,
+            vec![Effect::SkillPoints { amount: n(1.) }],
+        ));
+        if rank >= 2 {
+            scene.add_trigger(listener(
+                BattleEvent::ActionEnd,
+                Some(subject),
+                ultimate,
+                vec![advance(1.)],
+            ));
         }
     }
     install_ranks(scene, rank)
@@ -467,17 +467,16 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String>
                     None,
                 )
                 .map_err(conflict)?;
-            listen(
-                scene,
+            scene.add_trigger(listener(
                 BattleEvent::BattleStart,
-                false,
+                None,
                 None,
                 vec![Effect::AddModifier {
                     id,
                     stacks: n(1.),
                     target: Target::AllAllies,
                 }],
-            );
+            ));
         }
     }
     if rank < 6 {
@@ -512,7 +511,12 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String>
             )]),
         ]
     };
-    listen(scene, BattleEvent::ActionEnd, true, Some(SKILL), refresh());
+    scene.add_trigger(listener(
+        BattleEvent::ActionEnd,
+        Some(scene.owner()),
+        Some(SKILL),
+        refresh(),
+    ));
     for event in [
         BattleEvent::WaveStart,
         BattleEvent::EnemyReinforced,
@@ -520,7 +524,7 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String>
         BattleEvent::Death,
         BattleEvent::Revive,
     ] {
-        listen(scene, event, false, None, refresh());
+        scene.add_trigger(listener(event, None, None, refresh()));
     }
     Ok(())
 }

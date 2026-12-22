@@ -159,6 +159,7 @@ impl Scenario {
             blessings::is_front_phainon(id, self.mechanics.line_row(i)).then_some(unit.id.as_str())
         });
         TeamLinkSetup {
+            allies: &self.allies,
             mechanics: &mut self.mechanics,
             front_phainon,
         }
@@ -194,13 +195,26 @@ fn listener(executor: &str, event: BattleEvent, subject: &str, effects: Vec<Effe
     }
 }
 
-/// 由装配端在全队完成后创建。联动只能追加关联规则或登记尚未占用的变量。
+/// 装配端在全队完成后创建，供联动追加规则和补齐缺省值。
 pub(crate) struct TeamLinkSetup<'a> {
+    allies: &'a [Unit],
     mechanics: &'a mut Mechanics,
     front_phainon: Option<&'a str>,
 }
 
 impl TeamLinkSetup<'_> {
+    /// 显式输入和角色自行确定的白值优先，多个速度光环可以共用同一份补全结果。
+    pub(super) fn fill_ally_speeds(&mut self, positive_only: bool) {
+        for unit in self.allies {
+            if !positive_only || unit.stats.speed > 0. {
+                self.mechanics
+                    .base_speed
+                    .entry(unit.id.clone())
+                    .or_insert(unit.stats.speed);
+            }
+        }
+    }
+
     pub(crate) fn has_modifier(&self, id: &str) -> bool {
         self.mechanics.modifier_definitions.contains_key(id)
     }

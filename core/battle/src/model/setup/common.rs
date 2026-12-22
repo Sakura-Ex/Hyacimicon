@@ -107,15 +107,23 @@ impl CharacterSetup<'_> {
         unit.stats.speed *= factor;
     }
 
+    /// 本人可能马上按白值计算后台倍率。队友先按各自的规则确定白值，最后统一补缺。
     pub(crate) fn prepare_ally_speeds(&mut self, positive_only: bool) {
-        for unit in self.allies.iter() {
-            if !positive_only || unit.stats.speed > 0. {
-                self.mechanics
-                    .base_speed
-                    .entry(unit.id.clone())
-                    .or_insert(unit.stats.speed);
-            }
+        let speed = self.unit().stats.speed;
+        if !positive_only || speed > 0. {
+            self.ensure_base_speed(speed);
         }
+        self.after_install.push(if positive_only {
+            |links| {
+                links.fill_ally_speeds(true);
+                Ok(())
+            }
+        } else {
+            |links| {
+                links.fill_ally_speeds(false);
+                Ok(())
+            }
+        });
     }
 
     /// 按队员区分本人和其余成员的独立增幅，保留每项来源的加算顺序。

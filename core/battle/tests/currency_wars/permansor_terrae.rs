@@ -303,3 +303,85 @@ fn auto_target_is_weighted_not_locked_to_the_top_scorer() {
     let count = (0..128).filter(|&seed| chosen(seed)).count();
     assert!((80..120).contains(&count), "carry selected {count} times");
 }
+
+#[test]
+fn a_named_enemy_or_fixed_ally_cannot_refund_points_for_imbibitor_lunae() {
+    for enemy in [true, false] {
+        let mut s = solo(1, 2);
+        let actor = if enemy {
+            &mut s.waves[0][0]
+        } else {
+            &mut s.allies[0]
+        };
+        actor.stats.speed = 400.;
+        actor.actions = vec![action("imbibitor_lunae.ultimate", vec![])];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 0);
+        assert!(s.mechanics.triggers.iter().all(|t| {
+            t.owner != "terra" || t.action.as_deref() != Some("imbibitor_lunae.ultimate")
+        }));
+    }
+}
+
+#[test]
+fn both_refund_listeners_bind_to_each_real_imbibitor_without_an_active_bond() {
+    use BattleRow::{Back, Front};
+    for id in [1213, 121302] {
+        let mut s = super::quantum_scene(
+            vec![(unit("terra", 1.), Back), (unit("moon", 100.), Front)],
+            1,
+        );
+        let mut terra = CharacterBuild::new("terra", 141402);
+        terra.eidolons = 2;
+        let mut moon = CharacterBuild::new("moon", id);
+        moon.initial_energy = Some(0.);
+        s.install_lineup(&[moon, terra], TeamBuild::default())
+            .unwrap();
+        let listeners: Vec<_> = s
+            .mechanics
+            .triggers
+            .iter()
+            .filter(|t| {
+                t.owner == "terra" && t.action.as_deref() == Some("imbibitor_lunae.ultimate")
+            })
+            .map(|t| (t.event, t.subject.as_deref()))
+            .collect();
+        assert_eq!(
+            listeners,
+            [
+                (BattleEvent::BeforeSkillUse, Some("moon")),
+                (BattleEvent::ActionEnd, Some("moon")),
+            ]
+        );
+    }
+}
+
+#[test]
+fn healing_path_speed_uses_the_supplied_or_inferred_base_in_either_field_order() {
+    use BattleRow::{Back, Front};
+    for white in [None, Some(1.5)] {
+        for hyacine_first in [true, false] {
+            let mut party = vec![(unit("h", 100.), Front), (unit("terra", 9.6), Back)];
+            if !hyacine_first {
+                party.reverse();
+            }
+            let mut s = super::quantum_scene(party, 1);
+            if let Some(speed) = white {
+                s.mechanics.base_speed.insert("terra".into(), speed);
+            }
+            let mut terra = CharacterBuild::new("terra", 141402);
+            terra.stars = 3;
+            let team = TeamBuild {
+                imbibitor_lunae: vec![ImbibitorLunaePath::Healing],
+                ..Default::default()
+            };
+            s.install_lineup(&[terra, CharacterBuild::new("h", 140902)], team)
+                .unwrap();
+            let terra = s.allies.iter().find(|u| u.id == "terra").unwrap();
+            // 初始速度 9.6 已含三星的 300% 增幅和后台 2.4 倍，缺省白值为 1。
+            let base = white.unwrap_or(1.);
+            close(terra.stats.speed, 9.6 + base * 2. * 2.4);
+            close(s.mechanics.base_speed["terra"], base);
+        }
+    }
+}
