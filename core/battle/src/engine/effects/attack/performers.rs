@@ -1,6 +1,6 @@
 //! 完整攻击附伤沿用原攻击者，点数取自登记的持有者。
 use super::*;
-use crate::characters::elation::runtime::AttackBonus;
+use crate::model::performers::AttackBonus;
 
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn performer_attack_completed(

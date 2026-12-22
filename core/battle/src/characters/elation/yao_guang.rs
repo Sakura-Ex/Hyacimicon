@@ -1,6 +1,6 @@
 //! 4.7 AvatarSkillConfig 150201–04、150207、150220、150229 与 Avatar_YaoGuang_00_Ability。
 pub(crate) mod assembly;
-use super::runtime::{registration::*, Additional, AttackBonus, Panel, Values};
+use crate::model::performers::{registration::*, Additional, AttackBonus, Panel, Values};
 use crate::{
     characters::{attack_damage, attack_toughness, n, skill_growth_steps as growth},
     elements::Element,

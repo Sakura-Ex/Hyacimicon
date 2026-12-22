@@ -1,9 +1,9 @@
 //! 按建场时检查过的队员下标绑定动作。角色只接收本人的变量和当前命中操作。
 use super::*;
-pub(in crate::engine) use crate::characters::elation::runtime::SkillAttack;
-use crate::characters::elation::runtime::{AttackContext, UnitContext, Values};
-use crate::characters::elation::runtime::{Counters, ResourceId};
 use crate::engine::performers::{Banger, Cast, Control, Index, Punchlines, Reactions, Spent};
+pub(in crate::engine) use crate::model::performers::SkillAttack;
+use crate::model::performers::{AttackContext, UnitContext, Values};
+use crate::model::performers::{Counters, ResourceId};
 /// 事件来源和存活要求由引擎控制，角色处理器只能操作登记实例。
 pub(in crate::engine) enum Audience {
     Caster,
@@ -57,7 +57,7 @@ struct ActionContext<'s, 'a, F> {
 
 impl<F> Values for ActionContext<'_, '_, F> {
     fn counters(&self) -> Option<&Counters> {
-        self.state.units[self.owner].dynamic_values.bound.as_deref()
+        self.state.units[self.owner].dynamic_values.bound.as_ref()
     }
 }
 

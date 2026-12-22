@@ -30,7 +30,7 @@ pub(crate) fn install_with(
     kit: AventurineSp,
 ) -> Result<(), String> {
     super::install(scene, input, kit)?;
-    for &key in super::WaveState::KEYS {
+    for &key in &super::rules::KEYS {
         if scene.set_value(key.into(), 0.).is_some() {
             return Err(format!("duplicate variable {key}"));
         }

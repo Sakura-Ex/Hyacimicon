@@ -1,7 +1,7 @@
 //! 独立行动轴连续施放已登记的欢愉技。按一次轴行动计入场景预算，
 //! 每个施放者各自触发动作、攻击、受击与收尾事件，排队请求在轴结束后处理。
-use crate::characters::elation::moment;
 use crate::engine::*;
+use crate::model::moment;
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn spawn_moment(&mut self) -> Result<(), String> {

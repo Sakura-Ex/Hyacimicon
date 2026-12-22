@@ -1,14 +1,13 @@
 //! 欢愉命途与基础角色。
 pub(crate) mod aha;
 pub(crate) mod aventurine_sp;
-pub(crate) mod moment;
-pub(crate) mod runtime;
 pub(crate) mod silver_wolf_999;
 pub(crate) mod yao_guang;
 
 #[cfg(test)]
 mod registration_tests {
-    use super::{runtime::registration::Rule, silver_wolf_999::SilverWolf999, yao_guang::YaoGuang};
+    use super::{silver_wolf_999::SilverWolf999, yao_guang::YaoGuang};
+    use crate::model::performers::registration::Rule;
     use crate::model::CharacterBuild;
 
     #[test]

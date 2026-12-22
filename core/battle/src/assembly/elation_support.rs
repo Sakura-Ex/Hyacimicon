@@ -39,15 +39,15 @@ impl CharacterRules {
     ) -> impl Iterator<
         Item = (
             RuleOwner<'_>,
-            crate::characters::elation::runtime::registration::Registration<'_>,
+            crate::model::performers::registration::Registration<'_>,
         ),
     > {
         self.aventurine_sp
             .iter()
             .map(|(id, kit)| (RuleOwner::Id(id), kit.register()))
             .chain(self.yao_guang.iter().map(|kit| {
-                use crate::characters::elation::runtime::registration::Rule;
                 use crate::currency_wars::characters::elation::yao_guang::AFTER_MOMENT_ENERGY;
+                use crate::model::performers::registration::Rule;
                 let mut registration = kit.register();
                 if kit.war {
                     registration

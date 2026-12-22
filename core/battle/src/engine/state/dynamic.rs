@@ -1,6 +1,6 @@
 //! 场景和快照使用变量名，参演实例按本地编号访问资源。
 use super::ResourceId;
-use crate::characters::elation::runtime::Counters;
+use crate::model::performers::Counters;
 use std::collections::BTreeMap;
 use std::ops::Index;
 
@@ -10,7 +10,7 @@ type Named = BTreeMap<String, f64>;
 #[derive(Clone, Default)]
 pub(in crate::engine) struct DynamicValues {
     named: Named,
-    pub(in crate::engine) bound: Option<Box<Counters>>,
+    pub(in crate::engine) bound: Option<Counters>,
 }
 
 impl From<Named> for DynamicValues {
@@ -22,7 +22,7 @@ impl From<Named> for DynamicValues {
 impl Index<ResourceId> for DynamicValues {
     type Output = f64;
     fn index(&self, id: ResourceId) -> &f64 {
-        self.bound.as_ref().expect("bound resource").get(id)
+        &self.bound.as_ref().expect("bound resource")[id]
     }
 }
 
@@ -49,12 +49,12 @@ impl DynamicValues {
                 .named
                 .remove(key)
                 .ok_or_else(|| format!("missing performer counter {owner:?}/{key}"))?;
-            state.set(ResourceId::new(id), value);
+            state[ResourceId::new(id)] = value;
         }
         if self.named.is_empty() {
             self.named = Named::new();
         }
-        self.bound = Some(Box::new(state));
+        self.bound = Some(state);
         Ok(())
     }
 
@@ -68,9 +68,7 @@ impl DynamicValues {
 
     pub(in crate::engine) fn replace(&mut self, id: ResourceId, value: f64) -> f64 {
         let state = self.bound.as_mut().expect("bound resource");
-        let old = *state.get(id);
-        state.set(id, value);
-        old
+        std::mem::replace(&mut state[id], value)
     }
 
     pub(in crate::engine) fn get(&self, key: &str) -> Option<&f64> {
@@ -108,7 +106,7 @@ impl DynamicValues {
 
     fn project(state: &Counters, out: &mut Named) {
         for (id, &key) in (0..=u8::MAX).zip(state.keys()) {
-            out.insert(key.to_owned(), *state.get(ResourceId::new(id)));
+            out.insert(key.to_owned(), state[ResourceId::new(id)]);
         }
     }
 
@@ -144,5 +142,38 @@ impl DynamicValues {
             Self::project(&state, &mut self.named);
         }
         self.named
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registered_counters_keep_local_order_and_clone_independently() {
+        let mut values = DynamicValues::from(Named::from([
+            ("late".into(), 1.25),
+            ("early".into(), -0.),
+            ("ordinary".into(), 3.),
+        ]));
+        values
+            .bind("actor", Counters::new(&["late", "early"]))
+            .unwrap();
+        let first = ResourceId::new(0);
+        assert_eq!(values[first], 1.25);
+        assert_eq!(values.resolve("early"), Some(ResourceId::new(1)));
+        assert!(values[ResourceId::new(1)].is_sign_negative());
+        let mut branch = values.clone();
+        assert_eq!(branch.replace(first, 0.5), 1.25);
+        let mut snapshot = Named::new();
+        values.snapshot(&mut snapshot);
+        assert_eq!(snapshot["late"], 1.25);
+        branch.snapshot(&mut snapshot);
+        assert_eq!(snapshot["late"], 0.5);
+        assert_eq!(snapshot["ordinary"], 3.);
+        assert_eq!(snapshot, branch.into_map());
+        assert!(values
+            .bind("actor", Counters::new(&["early", "late"]))
+            .is_err());
     }
 }

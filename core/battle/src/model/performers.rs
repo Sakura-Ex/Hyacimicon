@@ -1,4 +1,4 @@
-//! 定义砂金·戏浪、爻光和银狼 LV.999 的专属战斗规则接口。
+//! 定义欢愉参演者的战斗规则接口。
 //!
 //! 建场时按参战实例收集 [`registration::Rule`]，按属性和事件分别登记。
 //! 事件可来自队友，所有资源编号始终指向规则持有者的动态变量。
@@ -40,60 +40,36 @@ impl ResourceId {
     }
 }
 
-/// 每个参演实例独享一份资源与角色状态。字段的含义和场景数值的转换由角色定义。
+/// 参演实例各自持有一组连续数值。场景名称按角色声明的顺序对应本地编号。
 #[derive(Clone)]
-pub(crate) enum Counters {
-    Wolf(super::silver_wolf_999::WolfState),
-    Wave(super::aventurine_sp::WaveState),
+pub(crate) struct Counters {
+    keys: &'static [&'static str],
+    values: Box<[f64]>,
 }
 
 impl Counters {
+    pub(crate) fn new(keys: &'static [&'static str]) -> Self {
+        Self {
+            keys,
+            values: vec![0.; keys.len()].into_boxed_slice(),
+        }
+    }
     pub(crate) fn keys(&self) -> &'static [&'static str] {
-        match self {
-            Self::Wolf(_) => super::silver_wolf_999::WolfState::KEYS,
-            Self::Wave(_) => super::aventurine_sp::WaveState::KEYS,
-        }
-    }
-
-    pub(crate) fn get(&self, id: ResourceId) -> &f64 {
-        match self {
-            Self::Wolf(s) => s.get(id),
-            Self::Wave(s) => s.get(id),
-        }
-    }
-
-    pub(crate) fn set(&mut self, id: ResourceId, value: f64) {
-        match self {
-            Self::Wolf(s) => s.set(id, value),
-            Self::Wave(s) => s.set(id, value),
-        }
+        self.keys
     }
 }
 
-/// 场景通常用 0 和 1 表示开关。自定义效果写入的其他数值原样保留，判定阈值由角色决定。
-#[derive(Clone, Copy, Default)]
-pub(super) enum Flag {
-    #[default]
-    Off,
-    On,
-    Custom(f64),
+impl std::ops::Index<ResourceId> for Counters {
+    type Output = f64;
+
+    fn index(&self, id: ResourceId) -> &Self::Output {
+        &self.values[id.index()]
+    }
 }
 
-impl Flag {
-    pub(super) fn from_value(value: f64) -> Self {
-        match value {
-            0. if value.is_sign_positive() => Self::Off,
-            1. => Self::On,
-            _ => Self::Custom(value),
-        }
-    }
-
-    pub(super) fn value(&self) -> &f64 {
-        match self {
-            Self::Off => &0.,
-            Self::On => &1.,
-            Self::Custom(v) => v,
-        }
+impl std::ops::IndexMut<ResourceId> for Counters {
+    fn index_mut(&mut self, id: ResourceId) -> &mut Self::Output {
+        &mut self.values[id.index()]
     }
 }
 
@@ -102,11 +78,11 @@ pub(crate) trait Values {
     fn counters(&self) -> Option<&Counters>;
 
     fn value(&self, id: ResourceId) -> f64 {
-        *self.counters().expect("bound performer").get(id)
+        self.counters().expect("bound performer")[id]
     }
 }
 
-/// 砂金·戏浪响应动作时更新自己的状态，再向持有者或队伍发放奖励。
+/// 参演者响应动作时更新自己的状态，再向持有者或队伍发放奖励。
 ///
 /// [`Self::own`] 判断行动者是否为持有者，[`Self::front`] 判断行动者是否在前台。
 /// 升格和「好活当赏」归持有者，笑点和阿哈时刻的速度由全队共享。
@@ -138,9 +114,9 @@ pub(crate) struct Additional {
     pub ratio: f64,
 }
 
-/// 爻光的「大吉大利」附伤规则。伤害来源沿用原攻击者。
+/// 攻击后附伤规则。伤害来源沿用原攻击者。
 pub(crate) trait AttackBonus: Sync {
-    /// 根据攻击者的阵容实例 ID、爻光的「好活当赏」、本次耗点情况和爻光的升格状态决定附伤。
+    /// 根据攻击者的阵容实例 ID、持有者的「好活当赏」、本次耗点情况和持有者的升格状态决定附伤。
     fn additional(
         &self,
         attacker: &str,
@@ -160,15 +136,15 @@ pub(crate) trait AttackBonus: Sync {
     ) -> f64;
 }
 
-/// 银狼 LV.999 的攻击效果。`Area` 结算盲盒群攻，`Sequence` 结算强化普攻的弹幕。
+/// 参演者的攻击效果。`Area` 结算盲盒群攻，`Sequence` 结算强化普攻的弹幕。
 pub(crate) enum SkillAttack {
     Area { technique: bool },
     Sequence,
 }
 
-/// 银狼 LV.999 处理事件和攻击时共用的变量与效果操作。
+/// 参演者处理事件和攻击时共用的变量与效果操作。
 ///
-/// 引擎固定持有者和动作 ID。事件来自队友时，变量读写和效果施放仍归银狼本人。
+/// 引擎固定持有者和动作 ID。事件来自队友时，变量读写和效果施放仍归持有者。
 pub(crate) trait UnitContext: Values {
     /// 判断引擎指定的行动者是否为本人。团队笑点和控制事件未指定行动者，返回 `false`。
     fn own(&self) -> bool;
@@ -185,7 +161,7 @@ pub(crate) trait UnitContext: Values {
     fn effects(&mut self, effects: &[Effect]) -> Result<(), String>;
 }
 
-/// 供银狼 LV.999 在一次攻击中查询实时状态、抽取落点并逐段结算命中。
+/// 供参演者在一次攻击中查询实时状态、抽取落点并逐段结算命中。
 ///
 /// 角色决定各段顺序，引擎维护随机流、目标作用域和伤害累计值。
 pub(crate) trait AttackContext: UnitContext {

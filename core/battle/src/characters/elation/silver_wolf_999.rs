@@ -246,5 +246,3 @@ pub(crate) fn install(
     scene.set_actions(actions);
     scene.register_performer(ELATION)
 }
-
-pub(super) use runtime::WolfState;

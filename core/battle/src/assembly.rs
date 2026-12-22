@@ -20,8 +20,8 @@ mod rules;
 pub use rules::CharacterRules;
 mod setup;
 
+pub use crate::characters::elation::aha::*;
 pub use crate::characters::elation::aventurine_sp::AventurineSp;
-pub use crate::characters::elation::{aha::*, moment::*};
 pub use crate::characters::elation::{silver_wolf_999::SilverWolf999, yao_guang::YaoGuang};
 pub use crate::currency_wars::twin_dragons::TwinDragonsBuild;
 pub use aglaea::*;

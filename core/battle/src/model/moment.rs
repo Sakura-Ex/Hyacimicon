@@ -1,5 +1,5 @@
 //! 欢愉角色共享一个时刻，参演顺序和升格选择由命途维护。
-use super::aha::AhaStar;
+use super::AhaStar;
 use std::collections::BTreeMap;
 pub(crate) const MOMENT_AXIS: &str = "elation/aha_moment";
 pub(crate) const OPENING_BANGER: f64 = 20.;

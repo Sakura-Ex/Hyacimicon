@@ -1,7 +1,7 @@
 //! 写入动态变量，读取表达式与运行时条件。
-use crate::characters::elation::runtime::ResourceId;
 use crate::engine::*;
 use crate::expression::Expression;
+use crate::model::performers::ResourceId;
 
 impl<F: DamageFormula> State<'_, F> {
     /// 常量和当前事件参数在本次写入中共用。属性、生命与变量都属于各自的接收者。

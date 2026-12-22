@@ -286,5 +286,3 @@ pub(crate) fn install(
     scene.set_actions(actions);
     Ok(())
 }
-
-pub(super) use rules::WaveState;

@@ -2,11 +2,11 @@
 use super::damage::Barrage;
 use super::rules::Transformation;
 use super::*;
-use crate::characters::elation::runtime::{
+use crate::mechanics::attributes::Attribute;
+use crate::model::performers::{
     registration::*, AttackContext, Panel, SkillAttack, UnitContext, Values,
 };
-use crate::characters::elation::runtime::{Counters, Flag, ResourceId};
-use crate::mechanics::attributes::Attribute;
+use crate::model::performers::{Counters, ResourceId};
 
 /// 隐藏分始终参与终结技余额和增伤。二魂的延长与跨档奖励由变身登记。
 const SCORE_RULE: DynamicValueRule = DynamicValueRule {
@@ -112,53 +112,14 @@ impl Resume {
             Self::Invalid(value) => value,
         }
     }
-}
 
-/// 隐藏分、变身回合、概率、余弹和余盒连续存放。防火墙与续打阶段按各自规则转换。
-#[derive(Clone, Default)]
-pub(crate) struct WolfState {
-    resources: [f64; 5],
-    firewall: Flag,
-    resume: Resume,
-}
-
-impl WolfState {
-    pub(in crate::characters::elation) const KEYS: &'static [&'static str] = &KEYS;
-
-    pub(in crate::characters::elation) fn get(&self, id: ResourceId) -> &f64 {
-        match id {
-            ARMED => self.firewall.value(),
-            CONTINUE => self.resume.value(),
-            _ => &self.resources[id.index()],
-        }
-    }
-
-    pub(in crate::characters::elation) fn set(&mut self, id: ResourceId, value: f64) {
-        match id {
-            ARMED => self.firewall = Flag::from_value(value),
-            CONTINUE => self.resume = Resume::decode(value),
-            _ => self.resources[id.index()] = value,
-        }
-    }
-
-    fn read(values: &dyn Values) -> &Self {
-        let Some(Counters::Wolf(state)) = values.counters() else {
-            unreachable!("bound wolf state")
-        };
-        state
-    }
-
-    fn barrage(&self, extra: bool) -> Result<Barrage, String> {
-        match self.resume {
+    fn barrage(self, values: &(impl Values + ?Sized), extra: bool) -> Result<Barrage, String> {
+        match self {
             Resume::Fresh => Barrage::start(extra, None),
             Resume::Invalid(_) => Err("invalid remaining Silver Wolf barrage".into()),
-            Resume::Queued { extra } | Resume::Waiting { extra } => Barrage::start(
-                extra,
-                Some((
-                    self.resources[BULLETS.index()],
-                    self.resources[REWARDS.index()],
-                )),
-            ),
+            Resume::Queued { extra } | Resume::Waiting { extra } => {
+                Barrage::start(extra, Some((values.value(BULLETS), values.value(REWARDS))))
+            }
         }
     }
 }
@@ -235,7 +196,7 @@ impl SilverWolf999 {
         Transformation::register(self, &mut rules);
         Registration {
             base: ELATION,
-            counters: Some(Counters::Wolf(WolfState::default())),
+            counters: Some(Counters::new(&KEYS)),
             rules,
         }
     }
@@ -355,10 +316,10 @@ impl OnUnit<Control> for SilverWolf999 {
 impl SilverWolf999 {
     /// 先校验剩余进度，引擎确认有目标后才写入排队标记。
     fn continuation(values: &dyn Values) -> Result<Option<(ResourceId, f64)>, String> {
-        let state = WolfState::read(values);
-        match state.resume {
+        let resume = Resume::decode(values.value(CONTINUE));
+        match resume {
             Resume::Waiting { extra } => {
-                state.barrage(extra)?;
+                resume.barrage(values, extra)?;
                 Ok(Some((CONTINUE, *Resume::Queued { extra }.value())))
             }
             Resume::Invalid(_) => Err("invalid remaining Silver Wolf barrage".into()),
@@ -428,7 +389,7 @@ impl SilverWolf999 {
     }
 
     fn barrage(self, ctx: &mut dyn AttackContext, action: &str) -> Result<(), String> {
-        let mut barrage = WolfState::read(ctx).barrage(ctx.extra_turn())?;
+        let mut barrage = Resume::decode(ctx.value(CONTINUE)).barrage(ctx, ctx.extra_turn())?;
         while ctx.alive() {
             let count = ctx.enemy_count()?;
             if count == 0 {

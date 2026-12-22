@@ -1,7 +1,7 @@
 //! 战斗拥有的可变状态、运行时实例和开场初始化。
 mod dynamic;
 mod field;
-use crate::characters::elation::runtime::ResourceId;
+use crate::model::performers::ResourceId;
 mod memosprites;
 mod status_links;
 use super::*;
@@ -289,8 +289,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) dynamic_values: dynamic::DynamicValues,
     /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
     pub(super) value_rules: &'static [DynamicValueRule],
-    pub(super) amplification:
-        Option<&'a dyn crate::characters::elation::runtime::registration::Amplification>,
+    pub(super) amplification: Option<&'a dyn crate::model::performers::registration::Amplification>,
     /// 当前施放期间借用的专属面板。
     pub(super) borrowed: Option<Box<AhaBonuses>>,
     /// 当前活动属性状态。

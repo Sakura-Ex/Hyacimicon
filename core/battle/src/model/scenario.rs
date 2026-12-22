@@ -1,6 +1,6 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
-use crate::characters::elation::runtime::Values;
+use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
 /// 终结技内部反复选择充能或释放。子动作借用原动作的事件、费用和执行者。
@@ -205,7 +205,7 @@ pub(crate) enum RuleOwner<'a> {
 /// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
 #[derive(Clone, Copy)]
 pub(crate) struct DynamicValueRule {
-    pub id: crate::characters::elation::runtime::ResourceId,
+    pub id: crate::model::performers::ResourceId,
     /// 此键必须绑定到持有者的终结技资源。
     pub ultimate_balance: bool,
     pub on_gain: Option<GainEffects>,

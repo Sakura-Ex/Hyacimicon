@@ -1,7 +1,7 @@
 //! 建场绑定参演实例，分派时检查存活与行动权限。
 use super::*;
-pub(super) use crate::characters::elation::runtime::registration::*;
-use crate::characters::elation::runtime::{AttackBonus, Context, Counters, Panel, Values};
+pub(super) use crate::model::performers::registration::*;
+use crate::model::performers::{AttackBonus, Context, Counters, Panel, Values};
 use std::collections::BTreeMap;
 
 /// 每个事件保留登记顺序。回调前复制持有者和只读引用，允许效果嵌套派发。
@@ -227,7 +227,7 @@ pub(super) struct Slots<'a> {
 }
 impl Values for Slots<'_> {
     fn counters(&self) -> Option<&Counters> {
-        self.unit.dynamic_values.bound.as_deref()
+        self.unit.dynamic_values.bound.as_ref()
     }
 }
 
@@ -240,7 +240,7 @@ struct Dispatch<'s, 'a, F> {
 
 impl<F> Values for Dispatch<'_, '_, F> {
     fn counters(&self) -> Option<&Counters> {
-        self.state.units[self.owner].dynamic_values.bound.as_deref()
+        self.state.units[self.owner].dynamic_values.bound.as_ref()
     }
 }
 
@@ -249,7 +249,7 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
         self.state.units[self.owner]
             .dynamic_values
             .bound
-            .as_deref_mut()
+            .as_mut()
             .expect("bound performer")
     }
     fn own(&self) -> bool {

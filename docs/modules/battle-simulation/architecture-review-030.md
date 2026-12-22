@@ -121,7 +121,7 @@
 
 ## 砂金·戏浪的运行时迁移
 
-[角色规则](../../../core/battle/src/characters/elation/aventurine_sp/rules.rs)决定热意变化、旧梦、奖励顺序、属性增量、技能替换与待施放条件。[欢愉接口](../../../core/battle/src/characters/elation/runtime.rs)把读写限定到本人声明的计数槽和已登记的全队增益。[引擎](../../../core/battle/src/engine/performers.rs)建场时校验持有者、本人技能、参演登记、计数和增益，战斗中检查存活、施放许可并结算资源。
+[角色规则](../../../core/battle/src/characters/elation/aventurine_sp/rules.rs)决定热意变化、旧梦、奖励顺序、属性增量、技能替换与待施放条件。[欢愉接口](../../../core/battle/src/model/performers.rs)把读写限定到本人声明的计数槽和已登记的全队增益。[引擎](../../../core/battle/src/engine/performers.rs)建场时校验持有者、本人技能、参演登记、计数和增益，战斗中检查存活、施放许可并结算资源。
 
 - 施放、攻击组结束和行动结束分别通知。一次行动分两组、每组两段时，普通攻击奖励两次，按行动结算的旧梦一次。传统召唤物借用队友索引时不代触发。查询待施放动作不扣次数，替换后再检查实际技能的权限。
 - 同类角色实现 `Performer`，在 [Mechanics::performer_listeners](../../../core/battle/src/model/scenario.rs) 返回实例与规则。隔离副本额外接入一个测试角色，砂金受限时第二人仍可累计自己的计数、替换欢愉技并施放，砂金保留待施放次数。实验未修改引擎文件。
@@ -139,7 +139,7 @@
 
 [爻光](../../../core/battle/src/characters/elation/yao_guang.rs)和砂金·戏浪共用[登记入口](../../../core/battle/src/model/scenario.rs)、[持有者绑定和权限检查](../../../core/battle/src/engine/performers.rs)。两人直接共用 Performer 原有的 base、affects、bonus。爻光沿用其余五个方法的默认行为，无需计数器、团队修饰写入、事件回调、技能替换或待执行标记。
 
-[运行时接口](../../../core/battle/src/characters/elation/runtime.rs)从 8 个方法增至 12 个。新增四项目前仅爻光使用，后续角色按实际需要复用。
+[运行时接口](../../../core/battle/src/model/performers.rs)从 8 个方法增至 12 个。新增四项目前仅爻光使用，后续角色按实际需要复用。
 
 - field 和 field_share 声明结界及分享比例。引擎读取来源当前属性，向自身分享时也只计算一次。
 - attack_bonus 提供大吉大利的触发条件和伤害算法。[攻击结算](../../../core/battle/src/engine/effects/attack/performers.rs)保存本次攻击命中的目标，每次附伤前复核存活。砂金·戏浪按攻击组计数，爻光按完整攻击触发。
@@ -153,7 +153,7 @@
 
 [银狼 LV.999](../../../core/battle/src/characters/elation/silver_wolf_999/runtime.rs)与砂金·戏浪、爻光共用[持有者绑定](../../../core/battle/src/engine/performers.rs)。沿用 Performer 原有的 base、counters、support、affects、bonus 和 replacement。bonus 增加只读变量参数。Support 新增普攻借用比例和全弱点抗性修正。变身后以实际欢愉技复核施放条件。
 
-[共用接口](../../../core/battle/src/characters/elation/runtime.rs)从 12 个方法增至 14 个。applies 负责判断属性影响对象和来源存活条件，unit_rules 按需登记技能规则。银狼的七个变量在建场时校验。选招与分数奖励通过本人槽位读取，写入经过封顶、面板刷新和跨档奖励。伤害加成回调读取本人的配置与分数。
+[共用接口](../../../core/battle/src/model/performers.rs)从 12 个方法增至 14 个。applies 负责判断属性影响对象和来源存活条件，unit_rules 按需登记技能规则。银狼的七个变量在建场时校验。选招与分数奖励通过本人槽位读取，写入经过封顶、面板刷新和跨档奖励。伤害加成回调读取本人的配置与分数。
 
 银狼决定百弹、盲盒、尾击和中断进度。[引擎](../../../core/battle/src/engine/effects/unit_actions.rs)负责随机数、目标作用域、命中、削韧与续打排队。续打沿用最初回合的扣次资格。SkillRules、UnitContext 和 AttackContext 目前只有银狼使用，后续遇到独立需求再判断哪些操作可共用。Rust 枚举 WolfBox、WolfBarrage 改为 PerformerArea、PerformerSequence。场景保留 wolf_box、wolf_barrage 标签。
 
