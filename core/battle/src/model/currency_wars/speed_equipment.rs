@@ -47,12 +47,7 @@ impl Scenario {
             return Err(format!("missing currency_wars ally {owner:?}"));
         }
         let id = format!("cw/{item}/{owner}/{}", self.mechanics.triggers.len());
-        let std::collections::btree_map::Entry::Vacant(entry) =
-            self.mechanics.modifier_definitions.entry(id.clone())
-        else {
-            return Err(format!("modifier id already used: {id}"));
-        };
-        entry.insert(ModifierDefinition {
+        let definition = ModifierDefinition {
             stack_mode: StackMode::AddBySource,
             max_stacks: u32::MAX,
             lifetime: None,
@@ -64,7 +59,10 @@ impl Scenario {
                     value: Expression::Constant { value },
                 })
                 .collect(),
-        });
+        };
+        self.mechanics
+            .register_modifier(&id, definition, None)
+            .map_err(|id| format!("modifier id already used: {id}"))?;
         self.mechanics.triggers.push(Trigger {
             owner: owner.into(),
             event,

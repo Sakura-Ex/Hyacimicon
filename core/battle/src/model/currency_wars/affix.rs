@@ -25,7 +25,7 @@ impl Scenario {
         }
         let id = format!("cw/status/{id}");
         let m = &mut self.mechanics;
-        if m.modifier_definitions.contains_key(&id) || m.status_rules.contains_key(&id) {
+        if m.modifier_id_in_use(&id) {
             return Err(format!("duplicate status {id}"));
         }
         if let Some(chance) = rule.chance {
@@ -124,7 +124,7 @@ impl Scenario {
                 return Err(format!("duplicate ally {owner:?}"));
             }
             let id = format!("cw/permanent_wound/{owner}/wound");
-            if m.modifier_definitions.contains_key(&id)
+            if m.modifier_id_in_use(&id)
                 || m.dynamic_values
                     .get(owner)
                     .is_some_and(|values| values.contains_key(REDUCTION))

@@ -666,6 +666,27 @@ pub struct Mechanics {
 }
 
 impl Mechanics {
+    pub(crate) fn modifier_id_in_use(&self, id: &str) -> bool {
+        self.modifier_definitions.contains_key(id) || self.status_rules.contains_key(id)
+    }
+
+    /// 定义与可选的状态规则共用一个 ID。重名时保留原配置，由调用方报告冲突。
+    pub(crate) fn register_modifier<'a>(
+        &mut self,
+        id: &'a str,
+        definition: crate::modifiers::ModifierDefinition,
+        status: Option<StatusRule>,
+    ) -> Result<(), &'a str> {
+        if self.modifier_id_in_use(id) {
+            return Err(id);
+        }
+        self.modifier_definitions.insert(id.into(), definition);
+        if let Some(rule) = status {
+            self.status_rules.insert(id.into(), rule);
+        }
+        Ok(())
+    }
+
     pub(crate) fn unit_rules(&self) -> impl Iterator<Item = UnitRules> + '_ {
         self.silver_wolf_999.iter().map(|(owner, kit)| UnitRules {
             owner: *owner,

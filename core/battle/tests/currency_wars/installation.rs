@@ -213,3 +213,70 @@ fn role_panels_overwrite_only_their_base_values_and_keep_equipment() {
         close(panel.independent_multiplier, 1.25);
     }
 }
+
+/// 同一个安装入口应同时保护定义表和状态规则。冲突后允许清除残留并重试。
+fn check_modifier_conflicts(
+    template: Scenario,
+    keys: &[&str],
+    install: impl Fn(&mut Scenario) -> Result<(), String>,
+) {
+    let mut clean = template.clone();
+    install(&mut clean).unwrap();
+    for &key in keys {
+        assert!(
+            clean.mechanics.modifier_definitions.contains_key(key),
+            "{key}"
+        );
+        for only_status in [false, true] {
+            let mut scene = template.clone();
+            if only_status {
+                scene.mechanics.status_rules.insert(
+                    key.into(),
+                    StatusRule {
+                        kind: StatusKind::Debuff,
+                        dispellable: true,
+                        chance: None,
+                    },
+                );
+            } else {
+                let _ = damage_mark(&mut scene, key, 0.25);
+            }
+            let before = format!("{scene:?}");
+            assert!(
+                install(&mut scene).is_err(),
+                "accepted {key}, status only = {only_status}"
+            );
+            assert_eq!(format!("{scene:?}"), before, "changed template for {key}");
+            scene.mechanics.status_rules.remove(key);
+            scene.mechanics.modifier_definitions.remove(key);
+            install(&mut scene).unwrap();
+            assert_eq!(format!("{scene:?}"), format!("{clean:?}"), "retry {key}");
+        }
+    }
+}
+
+#[test]
+fn permanent_wound_checks_all_members_before_installing_the_first() {
+    let s = scenario(
+        vec![unit("a", 100.), unit("b", 90.)],
+        vec![vec![unit("enemy", 1.)]],
+    );
+    check_modifier_conflicts(
+        s,
+        &["cw/permanent_wound/a/wound", "cw/permanent_wound/b/wound"],
+        Scenario::add_permanent_wound,
+    );
+}
+
+#[test]
+fn speed_equipment_preserves_existing_rules_and_trigger_indices() {
+    let mut s = scenario(vec![unit("hero", 135.)], vec![vec![unit("enemy", 1.)]]);
+    s.mechanics.currency_wars.push(CurrencyWarsPanel::default());
+    s.mechanics.base_speed.insert("hero".into(), 100.);
+    check_modifier_conflicts(s.clone(), &["cw/items-009/hero/0"], |s| {
+        s.add_anti_gravity_boots("hero")
+    });
+    check_modifier_conflicts(s, &["cw/items-015/hero/0"], |s| {
+        s.add_light_speed_propeller("hero")
+    });
+}
