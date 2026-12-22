@@ -1,9 +1,9 @@
-#![cfg(feature = "private-data-tests")]
-
 //! 来源适配的固定预期、库存关系和错误路径。
 
+#[cfg(feature = "private-data-tests")]
+use account_core::{RAW_ACCOUNT_SCHEMA_VERSION, RelicMainStat, RelicSlot};
 use account_core::{
-    RAW_ACCOUNT_SCHEMA_VERSION, RelicMainStat, RelicSlot, RelicSubStat,
+    RelicSubStat,
     import::reliquary::{ImportError, ReliquaryImport, import_reliquary_archive},
 };
 use serde_json::{Value, json};
@@ -31,6 +31,7 @@ fn assert_field_error(value: Value, path: &str, reason: &str) {
     }
 }
 
+#[cfg(feature = "private-data-tests")]
 #[test]
 fn imports_complete_inventory_and_keeps_source_fields_separate() {
     let imported = import_with_catalog(EXPORT, "fixture").unwrap();
@@ -85,6 +86,7 @@ fn imports_complete_inventory_and_keeps_source_fields_separate() {
     assert!(imported.report.warnings.is_empty());
 }
 
+#[cfg(feature = "private-data-tests")]
 #[test]
 fn binds_ability_versions_special_skills_and_all_trace_labels() {
     let imported = import_with_catalog(EXPORT, "fixture").unwrap();
@@ -108,6 +110,7 @@ fn binds_ability_versions_special_skills_and_all_trace_labels() {
     );
 }
 
+#[cfg(feature = "private-data-tests")]
 #[test]
 fn preserves_missing_trace_data_as_unknown_with_paths() {
     let mut value = fixture();
@@ -322,7 +325,93 @@ fn reports_unknown_extension_paths_without_retaining_source_values() {
     assert!(imported.report.warnings[0].message.contains("待适配"));
 }
 
+#[cfg(feature = "private-data-tests")]
 mod support;
+
+#[cfg(feature = "private-data-tests")]
 fn import_with_catalog(input: &str, id: &str) -> Result<ReliquaryImport, ImportError> {
     import_reliquary_archive(input, id, &support::trace_catalog())
+}
+
+// 为公开样例分配虚构节点。绑定取自未经测试修改的原始样例。
+#[cfg(not(feature = "private-data-tests"))]
+fn import_with_catalog(input: &str, id: &str) -> Result<ReliquaryImport, ImportError> {
+    use account_core::reference::{TraceBinding, TraceCatalog, TraceNode};
+    let characters = fixture()["characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|raw| {
+            let mut skills = raw["skills"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>();
+            if let Some(extra) = raw["memosprite"].as_object() {
+                skills.extend(extra.keys().map(|s| format!("memosprite.{s}")));
+            }
+            TraceBinding {
+                character_id: raw["id"].as_str().unwrap().into(),
+                ability_version: serde_json::from_value(raw["ability_version"].clone()).unwrap(),
+                skills: skills
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        (
+                            name,
+                            TraceNode {
+                                node_id: (100 + i).to_string(),
+                                max_level: 10,
+                                skill_ids: vec![],
+                            },
+                        )
+                    })
+                    .collect(),
+                nodes: raw["traces"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .filter(|(key, v)| key.as_str() != "special" || v.as_bool() == Some(true))
+                    .enumerate()
+                    .map(|(i, (key, _))| (key.clone(), (200 + i).to_string()))
+                    .collect(),
+                rank_bonuses: Default::default(),
+            }
+        })
+        .collect();
+    import_reliquary_archive(
+        input,
+        id,
+        &TraceCatalog {
+            snapshot_id: "synthetic".into(),
+            characters,
+        },
+    )
+}
+
+#[test]
+fn conversion_rechecks_inventory_after_import() {
+    use account_core::{
+        playable::conversion::{ConversionRequest, convert_playable_account},
+        reference::PlayableData,
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reference");
+    let data = PlayableData::from_dir(&dir, &dir.join("traces.json")).unwrap();
+    let request = ConversionRequest {
+        config_id: "inventory".into(),
+        character_aliases: Default::default(),
+    };
+    let mut raw = import_with_catalog(EXPORT, "fixture").unwrap().account;
+    let convert =
+        |account: &account_core::RawAccount| convert_playable_account(account, &data, &request);
+    convert(&raw).unwrap();
+    raw.characters.push(raw.characters[0].clone());
+    assert!(convert(&raw).unwrap_err().0.contains("1004 重复"));
+    raw.characters.pop();
+    raw.relics.push(raw.relics[0].clone());
+    assert!(convert(&raw).unwrap_err().0.contains("遗器实例 ID"));
+    raw.relics.pop();
+    raw.relics.clear();
+    assert!(convert(&raw).unwrap_err().0.contains("不存在"));
 }

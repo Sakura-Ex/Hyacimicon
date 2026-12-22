@@ -41,6 +41,31 @@ pub struct TraceCatalog {
 }
 
 impl TraceCatalog {
+    /// 核对调用方选定的行迹文件与清单。首版 4.7 快照发布时尚无配套字段。
+    pub fn validate_snapshot(&self, version: &str, declared: Option<&str>) -> Result<(), String> {
+        let expected = match declared {
+            Some(id) if !id.trim().is_empty() => id,
+            None if version == "4.7" => "reliquary-traces-4.7-dfdfe3337bcf",
+            _ => return Err(format!("版本 {version} 的清单缺少有效的 trace_snapshot_id")),
+        };
+        if expected != self.snapshot_id {
+            return Err(format!(
+                "版本 {version} 需要行迹快照 {expected}，实际为 {}",
+                self.snapshot_id
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for binding in &self.characters {
+            if !seen.insert((&binding.character_id, binding.ability_version)) {
+                return Err(format!(
+                    "角色 {} 的能力版本 {} 重复",
+                    binding.character_id, binding.ability_version
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// 读取调用者指定的行迹资料。
     pub fn from_path(path: &Path) -> Result<Self, super::ReferenceLoadError> {
         super::read_json(path)
