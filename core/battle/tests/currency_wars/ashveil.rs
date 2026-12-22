@@ -617,3 +617,31 @@ fn an_empowered_attack_still_finishes_on_survivors_while_bait_is_changing_phase(
     close(state(&r, "f0").hp, 1000.);
     close(state(&r, "f1").hp, 100000. - 90. - 180. - 180.);
 }
+
+#[test]
+fn follow_up_bonus_belongs_to_front_trace_or_back_kit() {
+    for (row, b2, boosted) in [
+        (Front, false, false),
+        (Front, true, true),
+        (Back, false, true),
+        (Back, true, true),
+    ] {
+        let mut s = quantum_scene(
+            vec![(unit("wolf", 100.), row), (unit("front", 10.), Front)],
+            1,
+        );
+        let mut b = super::build_at("wolf", 150402, Some(0.));
+        b.traces.b2 = b2;
+        s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+            .unwrap();
+        attack(&mut s);
+        s.max_actions = 2;
+        let r = simulate(&s, 42).unwrap();
+        let u = state(&r, "wolf");
+        assert_eq!(
+            u.modifiers.iter().any(|m| m.id == "ashveil.follow_bonus"),
+            boosted
+        );
+        assert!(state(&r, "f0").hp < 100000. - 3.);
+    }
+}
