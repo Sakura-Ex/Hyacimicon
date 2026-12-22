@@ -2053,20 +2053,39 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
     let mut s = scene();
     s.allies.truncate(2);
     let original = s.waves[0][0].id.clone();
-    let drops = ConsoleTrotters::prepare(
-        &game,
-        &ticket,
-        &mut s,
-        |_| 14,
-        |enemy| {
-            let mut t = enemy.clone();
-            t.stats.max_hp = 100.;
-            t.initial_hp = 0.01;
-            t.stats.speed = 10.;
-            t
-        },
-    )
-    .unwrap();
+    s.mechanics.elite_enemies.insert(original.clone());
+    s.mechanics.toughness.insert(original.clone(), 90.);
+    s.mechanics.max_toughness.insert(original.clone(), 120.);
+    let mut preview = s.clone();
+    let prepare = |game: &MatchSession, ticket: &match_core::BattleStart, s: &mut Scenario| {
+        ConsoleTrotters::prepare(
+            game,
+            ticket,
+            s,
+            |_| 14,
+            |enemy| {
+                let mut t = enemy.clone();
+                t.stats.max_hp = 100.;
+                t.initial_hp = 0.01;
+                t.stats.speed = 10.;
+                t
+            },
+        )
+        .unwrap()
+    };
+    let empty = prepare(&game, &ticket, &mut preview.clone());
+    assert!(
+        empty
+            .drops(&mut game, &[], |_| panic!())
+            .unwrap()
+            .is_empty()
+    );
+    let duplicate = prepare(&game, &ticket, &mut preview.clone());
+    let stale = prepare(&game, &ticket, &mut preview.clone());
+    let drops = prepare(&game, &ticket, &mut s);
+    assert!(!s.mechanics.elite_enemies.contains(&original));
+    assert!(!s.mechanics.toughness.contains_key(&original));
+    assert!(!s.mechanics.max_toughness.contains_key(&original));
     assert_eq!(drops.ids(), [original]);
     ticket
         .install_lineup_with(&game, &mut s, team(), |_, _| {})
@@ -2074,13 +2093,24 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
     assert_eq!(s.waves[0][0].stats.max_hp, 84.);
     assert_eq!(s.waves[0][0].stats.speed, 8.4);
     let r = simulate(&s, ticket.seed).unwrap();
-    let rewards = drops
-        .drops(&game, &r.units, |_| CrystalDrop {
-            quality: CrystalQuality::White,
-            contents: Box::new([CrystalReward::Coins(1)]),
-        })
-        .unwrap();
-    assert_eq!(rewards.len(), 1);
-    game.restart_battle().unwrap();
+    let reward = |_: &str| CrystalDrop {
+        quality: CrystalQuality::White,
+        contents: Box::new([CrystalReward::Coins(1)]),
+    };
+    let mut trial = game.clone();
+    let trial_drops = prepare(&trial, &ticket, &mut preview.clone());
+    assert_eq!(
+        trial_drops
+            .drops(&mut trial, &r.units, reward)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(drops.drops(&mut game, &r.units, reward).unwrap().len(), 1);
+    assert!(duplicate.drops(&mut game, &r.units, |_| panic!()).is_err());
+    let retry = game.restart_battle().unwrap();
+    assert!(stale.drops(&mut game, &r.units, |_| panic!()).is_err());
+    let after = prepare(&game, &retry, &mut preview);
+    assert_eq!(after.drops(&mut game, &r.units, reward).unwrap().len(), 1);
     assert!(ConsoleTrotters::prepare(&game, &ticket, &mut s, |_| panic!(), |_| panic!()).is_err());
 }

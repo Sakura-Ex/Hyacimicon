@@ -143,7 +143,7 @@ let result = simulate(&scene, start.seed)?;
 
 - 上阵后用 `pending_silver_wolf_star()` 查询尚未选择的星级，按顺序调用 `choose_silver_wolf_console(id)`。连升时可依次补选。按 4.7 GridFightSPSilverWolfChoose 校验传入的改件。当前由调用方提供已选编号，稀有选项出现条件待核。
 - [运营状态](../../../core/run/src/traits/silver_wolf.rs)保留选择。下场撤销羁绊加成，再次上阵按当前星级恢复。获得角色后的概率复制用 `resolve_silver_wolf_copies` 传入随机源，剩余抽取在结算时处理。完成节点后累计参战场数，重开沿用原选择。
-- [整局组装](../../../core/match/src/assembly.rs)按节点弱化降低敌人生命、伤害和速度，按参战成员传递改件。需要扑满替换时，先用 [ConsoleTrotters::prepare](../../../core/match/src/console.rs) 传入随机源和单位模板，再安装阵容。结算前用 `drops` 核对本次凭证和击杀结果，传入奖励并合并至结算掉落。
+- [整局组装](../../../core/match/src/assembly.rs)按节点弱化降低敌人生命、伤害和速度，按参战成员传递改件。需要扑满替换时，先用 [ConsoleTrotters::prepare](../../../core/match/src/console.rs) 传入随机源和单位模板，再安装阵容。结算前用 `drops` 核对本次凭证和击杀结果，传入奖励并合并至结算掉落。替换时保留敌人实例编号和节点进度权重，清除原敌人的品级、韧性和特有规则。可反复预览，同一会话的同一次尝试仅能领取一次有效扑满掉落。试算副本独立核销，重开后旧凭证失效。
 
 ## 对局内存状态
 

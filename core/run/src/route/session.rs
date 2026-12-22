@@ -164,6 +164,7 @@ pub struct MatchSession {
     run: RunState,
     route: RouteProgress,
     last_seed: u64,
+    trotter_drops_claimed: bool,
 }
 
 impl MatchSession {
@@ -175,6 +176,7 @@ impl MatchSession {
             run,
             route,
             last_seed: 0,
+            trotter_drops_claimed: false,
         })
     }
 
@@ -269,6 +271,7 @@ impl MatchSession {
         let id = *id;
         self.route.sync_version(&self.run);
         self.last_seed = seed;
+        self.trotter_drops_claimed = false;
         BattleStart {
             id,
             seed,
@@ -328,6 +331,17 @@ impl MatchSession {
         if self.route.stage() != RouteStage::BattleStarted || id != self.run.last_attempt {
             return Err(FinishNodeError::StaleAttempt);
         }
+        Ok(())
+    }
+
+    /// 在生成奖励前核销本次尝试的整批扑满掉落。
+    pub fn claim_trotter_drops(&mut self, id: AttemptId) -> Result<(), &'static str> {
+        self.require_attempt(id)
+            .map_err(|_| "stale battle attempt")?;
+        if self.trotter_drops_claimed {
+            return Err("trotter drops already claimed");
+        }
+        self.trotter_drops_claimed = true;
         Ok(())
     }
 
