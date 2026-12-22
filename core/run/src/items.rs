@@ -60,6 +60,20 @@ pub(crate) struct Items {
 }
 
 impl Items {
+    pub(crate) fn add_equipment(&mut self, definition_id: u32) -> u32 {
+        let instance_id = self
+            .last_instance_id
+            .checked_add(1)
+            .expect("equipment instance IDs exhausted");
+        self.equipment.push(Equipment {
+            instance_id,
+            definition_id,
+            location: EquipmentLocation::Bag,
+        });
+        self.last_instance_id = instance_id;
+        instance_id
+    }
+
     fn bag_index(&self, instance_id: u32) -> Option<usize> {
         self.equipment.iter().position(|item| {
             item.instance_id == instance_id && item.location == EquipmentLocation::Bag
@@ -169,18 +183,7 @@ impl RunState {
 
     /// 在部品栏创建装备，返回本局签发的稳定实例 ID。
     pub fn add_equipment(&mut self, definition_id: u32) -> u32 {
-        let instance_id = self
-            .items
-            .last_instance_id
-            .checked_add(1)
-            .expect("equipment instance IDs exhausted");
-        self.items.equipment.push(Equipment {
-            instance_id,
-            definition_id,
-            location: EquipmentLocation::Bag,
-        });
-        self.items.last_instance_id = instance_id;
-        instance_id
+        self.items.add_equipment(definition_id)
     }
 
     /// 用两件部品栏装备的实例 ID 合成，产物沿用第一件的 ID。

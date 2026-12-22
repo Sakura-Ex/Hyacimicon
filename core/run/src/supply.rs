@@ -11,6 +11,12 @@ pub struct SupplyOption<'a> {
 pub enum TakeSupplyError {
     WrongStage(WrongRouteStage),
     InvalidChoice,
+    UnknownCharacter(CharacterId),
+    InvalidEquipmentCount {
+        index: usize,
+        expected: usize,
+        actual: usize,
+    },
 }
 
 impl SupplyOption<'_> {
