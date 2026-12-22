@@ -53,6 +53,34 @@ fn coin_crystals_wait_to_open_and_never_replace_the_blessing() {
 }
 
 #[test]
+fn session_diagnostics_hide_future_crystal_qualities() {
+    use CrystalQuality::*;
+    let mut inputs = EnvironmentInputs {
+        crystal_qualities: Some([Blue, Gold, Rainbow]),
+        ..Default::default()
+    };
+    let first = start(103, &inputs);
+    inputs.crystal_qualities = Some([Blue, White, White]);
+    let second = start(103, &inputs);
+    assert_eq!(format!("{first:?}"), format!("{second:?}"));
+    assert_eq!(format!("{first:#?}"), format!("{second:#?}"));
+
+    let pending = |game: &MatchSession| {
+        game.run()
+            .pending_crystals()
+            .map(|(_, quality)| quality)
+            .collect::<Vec<_>>()
+    };
+    for (mut game, next) in [(first, Gold), (second, White)] {
+        assert_eq!(pending(&game), [Blue]);
+        while game.route().current().id != "2-1" {
+            advance(&mut game);
+        }
+        assert_eq!(pending(&game), [Blue, next]);
+    }
+}
+
+#[test]
 fn experience_follows_the_next_three_formal_entries_including_the_one_after_level_up() {
     let mut game = start(138, &Default::default());
     assert!(game.preparation().unwrap().set_shop_progress(7, 50));
