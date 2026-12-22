@@ -1,6 +1,7 @@
 //! 4.7 S2 帕姆王。62560 绑定 BattleEvent_GridFight_Origin_100502_00。
 use crate::{
-    elements::{DamageElement, Element},
+    characters::attack_hit,
+    elements::Element,
     expression::{Expression as Expr, TargetContextField},
     mechanics::attributes::{Attribute, Layer, Read},
     model::*,
@@ -43,29 +44,14 @@ fn attack(input: &CharacterBuild, i: usize, ultimate: bool, debuff: &str) -> Act
         ([8., 10., 80.][i], 20., AttackType::Direct, 5., 0.15, 0.25)
     };
     let hit = |share: f64| {
-        let mut effects = vec![Effect::ElementalDamage {
-            scale: Scale::Attack,
-            ratio: n(ratio * share),
-            flat: n(0.),
-            element: DamageElement::Fixed {
-                element: Element::Quantum,
-            },
-            attack_type: kind,
-            can_crit: true,
-            target: Target::AllEnemies,
-        }];
-        if let Some(break_damage) = input.break_damage {
-            effects.push(Effect::ElementalToughness {
-                amount: stance * share,
-                element: Element::Quantum,
-                ignore_weakness: 0.,
-                efficiency: 0.,
-                super_break: None,
-                break_damage,
-                target: Target::AllEnemies,
-            });
-        }
-        effects
+        attack_hit(
+            Element::Quantum,
+            Target::AllEnemies,
+            kind,
+            n(ratio * share),
+            stance * share,
+            input.break_damage,
+        )
     };
     let mut effects = vec![Effect::Repeat {
         count: n(repeats),

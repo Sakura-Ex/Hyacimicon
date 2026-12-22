@@ -1,5 +1,6 @@
 //! 4.7 S2 后台腾荒。动作与同袍沿用旧 ID，兼容已有回放。
 use crate::{
+    characters::attack_hit,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -221,29 +222,15 @@ fn spirit(
     input: &CharacterBuild,
 ) -> Action {
     let rank = input.eidolons;
-    let mut segment = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio * 0.25),
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Physical,
-        },
-        attack_type: AttackType::Insert,
-        can_crit: true,
-        target: AllEnemies,
-    }];
-    if let Some(break_damage) = input.break_damage {
-        segment.push(Effect::ElementalToughness {
-            // SkillP01 的 StanceDamageDisplay 为 20，四段各占 25%。
-            amount: 5.,
-            element: Element::Physical,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target: AllEnemies,
-        });
-    }
+    // SkillP01 的 StanceDamageDisplay 为 20，四段各占 25%。
+    let segment = attack_hit(
+        Element::Physical,
+        AllEnemies,
+        AttackType::Insert,
+        n(ratio * 0.25),
+        5.,
+        input.break_damage,
+    );
     let mut attack = vec![Effect::Repeat {
         count: n(4.),
         effects: segment,

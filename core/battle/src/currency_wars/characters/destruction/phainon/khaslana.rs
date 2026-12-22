@@ -1,6 +1,7 @@
 //! 后台卡厄斯兰那常驻原阵容槽，使用独立技能和团队被动。
 use crate::{
-    elements::{DamageElement, Element},
+    characters::attack_hit,
+    elements::Element,
     expression::{Expression as Expr, TargetContextField},
     mechanics::attributes::{Attribute, Layer, Read},
     model::*,
@@ -28,29 +29,14 @@ fn set(key: &str, value: Expr) -> Effect {
 }
 
 fn hit(input: &CharacterBuild, ratio: Expr, stance: f64, target: Target) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio,
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Physical,
-        },
-        attack_type: AttackType::Direct,
-        can_crit: true,
+    attack_hit(
+        Element::Physical,
         target,
-    }];
-    if let Some(break_damage) = input.break_damage {
-        effects.push(Effect::ElementalToughness {
-            amount: stance,
-            element: Element::Physical,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
-    }
-    effects
+        AttackType::Direct,
+        ratio,
+        stance,
+        input.break_damage,
+    )
 }
 
 fn skill(input: &CharacterBuild, i: usize) -> Action {

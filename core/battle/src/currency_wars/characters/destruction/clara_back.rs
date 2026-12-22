@@ -3,7 +3,8 @@
 //! 行号对应 BattleEvent_GridFight_S2_Klara_00_Ability.json，参数由同名 Config 绑定。
 use super::clara_front::Upgrades;
 use crate::{
-    elements::{DamageElement, Element},
+    characters::attack_hit,
+    elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
     model::*,
@@ -99,29 +100,14 @@ fn hit(
     attack_type: AttackType,
     target: Target,
 ) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Physical,
-        },
-        attack_type,
-        can_crit: true,
+    attack_hit(
+        Element::Physical,
         target,
-    }];
-    if let Some(break_damage) = input.break_damage.filter(|_| stance > 0.) {
-        effects.push(Effect::ElementalToughness {
-            amount: stance,
-            element: Element::Physical,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
-    }
-    effects
+        attack_type,
+        n(ratio),
+        stance,
+        input.break_damage.filter(|_| stance > 0.),
+    )
 }
 
 fn group(area: TargetArea, effects: Vec<Effect>) -> Effect {

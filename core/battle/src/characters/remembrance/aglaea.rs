@@ -6,6 +6,7 @@ pub(crate) use runtime::Aglaea;
 
 use crate::model::*;
 use crate::{
+    characters::attack_hit,
     elements::{DamageElement, Element},
     expression::Expression,
 };
@@ -76,27 +77,14 @@ impl AglaeaBuild {
         target: Target,
         attack_type: AttackType,
     ) -> Vec<Effect> {
-        let mut effects = vec![Effect::ElementalDamage {
-            scale: Scale::Attack,
-            ratio: n(ratio),
-            flat: n(0.),
-            element: THUNDER,
-            attack_type,
-            can_crit: true,
+        attack_hit(
+            Element::Thunder,
             target,
-        }];
-        if let Some(break_damage) = self.break_damage {
-            effects.push(Effect::ElementalToughness {
-                amount,
-                element: Element::Thunder,
-                ignore_weakness: 0.,
-                efficiency: 0.,
-                super_break: None,
-                break_damage,
-                target,
-            });
-        }
-        effects
+            attack_type,
+            n(ratio),
+            amount,
+            self.break_damage,
+        )
     }
 }
 

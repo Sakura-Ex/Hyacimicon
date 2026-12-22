@@ -5,6 +5,7 @@
 //! 星级面板、行迹、光锥与每魂基础修正由组装方提供。未实测的时序见各处注释。
 pub(crate) mod assembly;
 use crate::{
+    characters::attack_damage,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -140,15 +141,7 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
     }
 }
 fn damage(ratio: f64, attack_type: AttackType, target: Target) -> Effect {
-    Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: QUANTUM,
-        attack_type,
-        can_crit: true,
-        target,
-    }
+    attack_damage(Element::Quantum, target, attack_type, n(ratio))
 }
 fn group(side: TargetSide, area: TargetArea, effects: Vec<Effect>) -> Effect {
     Effect::WithTargets {

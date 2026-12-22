@@ -1,8 +1,8 @@
 //! AvatarSkillConfig 150601..29, Avatar_SilverWolf999_00_Ability (4.7).
 pub(crate) mod assembly;
 use crate::{
-    characters::{n, skill_growth_steps as steps},
-    elements::{DamageElement, Element},
+    characters::{attack_damage, attack_toughness, n, skill_growth_steps as steps},
+    elements::Element,
     expression::Expression as Expr,
     model::*,
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
@@ -128,26 +128,10 @@ fn hit(b: &CharacterBuild, target: Target, ratio: f64, stance: f64, elation: boo
             target,
         }
     } else {
-        Effect::ElementalDamage {
-            scale: Scale::Attack,
-            ratio: n(ratio),
-            flat: n(0.),
-            element: DamageElement::Fixed { element },
-            attack_type: AttackType::Direct,
-            can_crit: true,
-            target,
-        }
+        attack_damage(element, target, AttackType::Direct, n(ratio))
     }];
     if let Some(break_damage) = b.break_damage.filter(|_| stance > 0.) {
-        effects.push(Effect::ElementalToughness {
-            amount: stance,
-            element,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
+        effects.push(attack_toughness(element, target, stance, break_damage));
     }
     effects
 }

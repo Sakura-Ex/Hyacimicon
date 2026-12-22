@@ -1,8 +1,8 @@
 //! 4.7 AvatarSkillConfig 151301..04, 151307, 151320..21 and Avatar_AventurineW_00_Ability.
 pub(crate) mod assembly;
 use crate::{
-    characters::{n, skill_growth_steps as steps, var},
-    elements::{DamageElement, Element},
+    characters::{attack_damage, attack_toughness, n, skill_growth_steps as steps, var},
+    elements::Element,
     mechanics::attributes::Attribute,
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
@@ -140,26 +140,10 @@ fn hit(
             target,
         }
     } else {
-        Effect::ElementalDamage {
-            scale: Scale::Attack,
-            ratio: n(ratio),
-            flat: n(0.),
-            element: DamageElement::Fixed { element },
-            attack_type: kind,
-            can_crit: true,
-            target,
-        }
+        attack_damage(element, target, kind, n(ratio))
     }];
     if let Some(break_damage) = b.break_damage.filter(|_| stance > 0.) {
-        hits.push(Effect::ElementalToughness {
-            amount: stance,
-            element,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
+        hits.push(attack_toughness(element, target, stance, break_damage));
     }
     hits
 }

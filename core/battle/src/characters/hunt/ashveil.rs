@@ -1,9 +1,9 @@
 //! 本体 1504。TurnBasedGameData@dfdfe3337 的 AvatarSkillConfig、AvatarRankConfig、
 //! AvatarSkillTreeConfig 和 Avatar_Ashveil_00_Ability。技能等级由组装入口校验。
 use crate::{
-    characters::{n, set, var},
+    characters::{attack_hit, n, set, var},
     dynamic_scope::DynamicScope,
-    elements::{DamageElement, Element},
+    elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
     model::*,
@@ -230,29 +230,14 @@ impl Rules<'_> {
         attack_type: AttackType,
         target: Target,
     ) -> Vec<Effect> {
-        let mut effects = vec![Effect::ElementalDamage {
-            scale: Scale::Attack,
-            ratio: n(ratio),
-            flat: n(0.),
-            element: DamageElement::Fixed {
-                element: Element::Thunder,
-            },
-            attack_type,
-            can_crit: true,
+        attack_hit(
+            Element::Thunder,
             target,
-        }];
-        if let Some(break_damage) = self.input.break_damage.filter(|_| stance > 0.) {
-            effects.push(Effect::ElementalToughness {
-                amount: stance,
-                element: Element::Thunder,
-                ignore_weakness: 0.,
-                efficiency: 0.,
-                super_break: None,
-                break_damage,
-                target,
-            });
-        }
-        effects
+            attack_type,
+            n(ratio),
+            stance,
+            self.input.break_damage.filter(|_| stance > 0.),
+        )
     }
 
     // 上限只限制现有层数。六魂按每次获得量累计，消耗时保留。
