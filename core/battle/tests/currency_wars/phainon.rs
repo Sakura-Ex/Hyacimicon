@@ -343,6 +343,19 @@ fn first_ten_mixed_rosters_replay_with_reversed_registration() {
         };
         let original = make(false);
         let reversed = make(true);
+        if guest.1 == 140202 {
+            // 后台白厄的五枚火种给全队增伤，衣匠也应获得同一份增幅。
+            for scene in [&original, &reversed] {
+                let sprite = scene
+                    .mechanics
+                    .memosprites
+                    .iter()
+                    .find(|m| m.owner == "aglaea")
+                    .unwrap();
+                close(scene.mechanics.currency_wars[1].damage_bonus, 0.15);
+                close(sprite.currency_wars.as_ref().unwrap().damage_bonus, 0.15);
+            }
+        }
         let restored: Scenario =
             serde_json::from_slice(&serde_json::to_vec(&reversed).unwrap()).unwrap();
         for seed in [1, 42, 123] {

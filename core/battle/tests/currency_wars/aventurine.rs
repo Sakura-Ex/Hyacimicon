@@ -669,3 +669,34 @@ fn repeated_techniques_reject_unsupported_forms_before_install() {
         assert_eq!(before, format!("{s:?}"));
     }
 }
+
+#[test]
+fn an_opening_defense_aura_reaches_the_garmentmaker_in_both_field_orders() {
+    for aventurine_first in [true, false] {
+        let mut s = raw(Front, 1);
+        s.mechanics.currency_wars.clear();
+        s.allies[0].stats.defense = 400.;
+        s.mechanics.base_defense.insert("a".into(), 100.);
+        if aventurine_first {
+            s.allies.swap(0, 3);
+        }
+        let mut av = build(1304);
+        av.technique = true;
+        av.traces.b2 = true;
+        let mut aglaea = CharacterBuild::new("a", 1402);
+        aglaea.technique = true;
+        aglaea.initial_energy = Some(0.);
+        s.mechanics.base_defense.insert("av".into(), 500.);
+        s.install_lineup_with_fixed_allies(&[av, aglaea], TeamBuild::default())
+            .unwrap();
+        slam(&mut s, 100., 1);
+        s.max_actions = 2;
+        s.max_av = 25.;
+        let r = simulate(&s, 42).unwrap();
+        assert!(state(&r, "a/garmentmaker").alive);
+        assert!(state(&r, "a/garmentmaker").shield > 0.);
+        close(s.mechanics.base_defense["a/garmentmaker"], 0.);
+        close(state(&r, "a/garmentmaker").shield, state(&r, "a").shield);
+        close(s.mechanics.base_defense["av"], 500.);
+    }
+}

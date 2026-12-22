@@ -617,6 +617,36 @@ fn auto_heal_decision_changes_across_half_sprite_hp() {
 }
 
 #[test]
+fn garmentmaker_inherits_the_final_team_bonus_in_either_field_order() {
+    use BattleRow::{Back, Front};
+    let mut results = Vec::new();
+    for owner_first in [true, false] {
+        let mut units = vec![(unit(OWNER, 100.), Front), (unit("luo", 1.), Back)];
+        if !owner_first {
+            units.reverse();
+        }
+        let mut s = quantum_scene(units, 2);
+        let mut aglaea = CharacterBuild::new(OWNER, 140202);
+        aglaea.technique = true;
+        aglaea.initial_energy = Some(0.);
+        let mut luo = CharacterBuild::new("luo", 120302);
+        luo.eidolons = 3;
+        s.install_lineup(&[aglaea, luo], TeamBuild::default())
+            .unwrap();
+        let i = s.allies.iter().position(|u| u.id == OWNER).unwrap();
+        let panel = s.mechanics.memosprites[0].currency_wars.as_ref().unwrap();
+        close(s.mechanics.currency_wars[i].independent_multiplier, 1.03);
+        close(panel.independent_multiplier, 1.03);
+        assert_eq!(panel.row, Front);
+        let r = simulate(&s, 42).unwrap();
+        let loss = super::enemy_loss(&r, 0) + super::enemy_loss(&r, 1);
+        assert!(loss > 0.);
+        results.push(loss);
+    }
+    close(results[0], results[1]);
+}
+
+#[test]
 fn an_unrelated_value_cannot_grant_cyrenes_speed_stacks() {
     for value in [0., 1., 2.] {
         let mut s = base(0., 0, 1);

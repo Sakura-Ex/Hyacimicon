@@ -612,3 +612,40 @@ fn sprite_action_names_do_not_shorten_another_actors_buff() {
         }
     }
 }
+
+#[test]
+fn a_backline_hyacine_keeps_icas_own_row_and_a_preexisting_sprite_keeps_its_panel() {
+    let mut s = raw(Back);
+    s.mechanics.currency_wars[0].independent_multiplier = 1.13;
+    s.mechanics.memosprites.push(Memosprite {
+        owner: s.allies[1].id.clone(),
+        unit: unit("guest", 1.),
+        position: BattlePosition::Line {
+            row: Front,
+            slot: 8,
+        },
+        dismiss_on_owner_death: true,
+        currency_wars: Some(CurrencyWarsPanel {
+            independent_multiplier: 1.75,
+            row: Front,
+            ..Default::default()
+        }),
+    });
+    let s = install(s, build(140902));
+    let sprites = &s.mechanics.memosprites;
+    assert_eq!(sprites.len(), 2);
+    close(
+        sprites[0]
+            .currency_wars
+            .as_ref()
+            .unwrap()
+            .independent_multiplier,
+        1.75,
+    );
+    assert_eq!(sprites[1].owner, "h");
+    let ica = sprites[1].currency_wars.as_ref().unwrap();
+    assert_eq!(s.mechanics.currency_wars[0].row, Back);
+    assert_eq!(ica.row, Front);
+    close(ica.independent_multiplier, 1.13);
+    simulate(&s, 42).unwrap();
+}

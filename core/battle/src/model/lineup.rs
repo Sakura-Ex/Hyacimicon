@@ -155,10 +155,32 @@ impl Scenario {
         }
         self.validate_opposing_ids()?;
         self.assemble(|scene| {
+            let first_sprite = scene.mechanics.memosprites.len();
             install(&mut scene.character_setup(owner, &mut None, &mut Vec::new())?)?;
+            scene.finish_memosprite_panels(first_sprite);
             scene.mechanics.individual_installed = true;
             Ok(())
         })
+    }
+
+    /// 全队增益落定后，仅为本次角色安装新增的忆灵复制一次主人面板。
+    fn finish_memosprite_panels(&mut self, first: usize) {
+        let m = &mut self.mechanics;
+        for sprite in &mut m.memosprites[first..] {
+            let Some((_, source)) = self
+                .allies
+                .iter()
+                .zip(&m.currency_wars)
+                .find(|(unit, _)| unit.id == sprite.owner)
+            else {
+                continue;
+            };
+            let mut panel = source.clone();
+            if let BattlePosition::Line { row, .. } = sprite.position {
+                panel.row = row;
+            }
+            sprite.currency_wars = Some(panel);
+        }
     }
 
     /// 仅在整次组装成功后替换原场景，单角色入口也共用这个事务边界。
@@ -416,6 +438,7 @@ impl Scenario {
             scene.mechanics.validate_positions(slots.len())?;
             let mut moment = team.input.moment.take();
             let mut after_install = Vec::new();
+            let first_sprite = scene.mechanics.memosprites.len();
             for (_, build, reg) in registered {
                 let mut setup =
                     scene.character_setup(&build.owner, &mut moment, &mut after_install)?;
@@ -428,7 +451,9 @@ impl Scenario {
             if let Some(pair) = &team.input.twin_dragons {
                 links.bind_twin_dragons(lineup, pair, &team.input.imbibitor_lunae)?;
             }
-            scene.install_team_moment(moment)
+            scene.install_team_moment(moment)?;
+            scene.finish_memosprite_panels(first_sprite);
+            Ok(())
         })
     }
 }

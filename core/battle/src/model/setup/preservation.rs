@@ -60,9 +60,13 @@ impl CharacterSetup<'_> {
     }
 
     pub(crate) fn prepare_ally_defenses(&mut self) {
-        for unit in self.allies.iter() {
-            self.mechanics
-                .base_defense
+        let m = &mut *self.mechanics;
+        for unit in self
+            .allies
+            .iter()
+            .chain(m.memosprites.iter().map(|sprite| &sprite.unit))
+        {
+            m.base_defense
                 .entry(unit.id.clone())
                 .or_insert(unit.stats.defense);
         }

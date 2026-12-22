@@ -201,11 +201,9 @@ impl CharacterSetup<'_> {
             .get(owner)
             .ok_or_else(|| format!("missing element profile for {owner:?}"))?
             .clone();
-        let mut panel = m.currency_wars.get(self.index).cloned();
-        if let (Some(panel), BattlePosition::Line { row, .. }) = (&mut panel, position) {
-            panel.row = row;
-        }
         m.element_profiles.insert(id.clone(), profile);
+        // 主人的防御由继承规则计入，忆灵自身的百分比加成按模板白值计算。
+        m.base_defense.entry(id.clone()).or_insert(stats.defense);
         m.memosprite_inheritance.insert(id.clone(), inheritance);
         m.triggers.extend(triggers);
         let index = m.memosprites.len();
@@ -222,7 +220,7 @@ impl CharacterSetup<'_> {
             },
             position,
             dismiss_on_owner_death: true,
-            currency_wars: panel,
+            currency_wars: None,
         });
         Ok(MemospriteSetup {
             index,
