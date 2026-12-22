@@ -1,6 +1,6 @@
 //! 4.7 S2 dfdfe3337，GridFightFrontSkill 1513029901..=1513029903。
 //! 费用和星级档位取自 GridFightRoleBasicInfo、GridFightRoleStar。
-use crate::model::{BattleRow, CharacterBuild, CurrencyWarsPanel, Scenario};
+use crate::model::{BattleRow, CharacterBuild, CharacterSetup, CurrencyWarsPanel};
 use currency_wars_rules::PHAINON_ROLE;
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
@@ -60,16 +60,16 @@ pub(crate) fn max_stars(role: u32) -> u8 {
 }
 
 pub(crate) fn apply(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     lineup: &mut [CharacterBuild],
     seed: u64,
 ) -> Result<bool, String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     if lineup.len() != scene.allies.len()
         || (!m.ally_positions.is_empty() && m.ally_positions.len() != lineup.len())
         || lineup
             .iter()
-            .zip(&scene.allies)
+            .zip(scene.allies.iter())
             .any(|(b, a)| b.owner != a.id)
         || (!m.currency_wars.is_empty() && m.currency_wars.len() != lineup.len())
     {

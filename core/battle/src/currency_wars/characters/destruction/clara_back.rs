@@ -234,7 +234,7 @@ fn counter(input: &CharacterBuild, upgrades: &Upgrades, ratio: f64) -> Action {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     svarog: &SvarogBuild,
@@ -244,7 +244,7 @@ pub(crate) fn install(
         _ => return Err("Clara requires 1 to 3 stars".into()),
     };
     let unit = &mut scene.allies[index];
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let owner = &unit.id;
     let panel = m
         .currency_wars

@@ -2,7 +2,7 @@
 use crate::model::*;
 
 pub(crate) fn front(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     stars: u8,
     count: usize,

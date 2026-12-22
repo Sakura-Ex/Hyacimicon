@@ -215,7 +215,7 @@ fn skill(shield: Effect, scored: bool) -> Action {
 }
 
 fn spirit(
-    scene: &Scenario,
+    scene: &CharacterSetup<'_>,
     elements: &BTreeMap<String, Element>,
     shield: Effect,
     ratio: f64,
@@ -330,7 +330,7 @@ fn spirit(
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     back: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
@@ -437,7 +437,7 @@ pub(crate) fn install(
         shield(skill_ratio, skill_flat),
         !team.scores.is_empty(),
     ));
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     m.automatic_allies.insert(owner.into());
     m.traditional_summons.push(TraditionalSummon {
         id: SPIRIT.into(),
@@ -502,8 +502,8 @@ pub(crate) fn install(
     Ok(())
 }
 
-fn install_ranks(scene: &mut Scenario, owner: &str, rank: u8) {
-    let m = &mut scene.mechanics;
+fn install_ranks(scene: &mut CharacterSetup<'_>, owner: &str, rank: u8) {
+    let m = &mut *scene.mechanics;
     let global = |event, effects| Trigger {
         subject: None,
         ..listen(owner, event, owner, None, effects)

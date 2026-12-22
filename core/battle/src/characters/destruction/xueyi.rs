@@ -254,13 +254,13 @@ fn ultimate(input: &CharacterBuild, rules: Option<&Rules>, growth: f64) -> Actio
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     rules: Option<&Rules>,
 ) -> Result<(), String> {
     let growth = growth(input.levels.ultimate + 2 * u8::from(input.eidolons >= 5));
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let mut register = |id: &str, property, value, turns: Option<u32>| -> Result<(), String> {
         if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
             return Err(format!("conflicting Xueyi modifier {id:?}"));

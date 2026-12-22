@@ -107,7 +107,7 @@ fn ultimate(i: usize, eidolons: u8) -> Action {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
@@ -118,7 +118,7 @@ pub(crate) fn install(
     if !payout.is_finite() || payout <= 0. {
         return Err("backline Hanya requires a positive finite level_base_attack".into());
     }
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m
         .currency_wars
         .get_mut(index)

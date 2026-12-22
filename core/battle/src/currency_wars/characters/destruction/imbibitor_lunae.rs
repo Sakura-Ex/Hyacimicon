@@ -45,7 +45,7 @@ fn listen(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
@@ -61,13 +61,13 @@ pub(crate) fn install(
         .ok_or("missing Imbibitor Lunae panel")?;
     panel.set_base(Some([200., 320., 2000.][i]), None, 2.25, 0.1);
     let owner = &input.owner;
-    let maximum = &mut scene.ally_skill_points.maximum;
+    let extra = if input.stars == 3 { 5 } else { 0 };
+    let maximum = scene.increase_skill_point_maximum(extra)?;
     let mut natural = vec![];
-    if input.stars == 3 {
-        *maximum = maximum
-            .checked_add(5)
-            .ok_or("skill point maximum overflow")?;
-        natural.push(Effect::SkillPoints { amount: n(5.) });
+    if extra > 0 {
+        natural.push(Effect::SkillPoints {
+            amount: n(f64::from(extra)),
+        });
     }
     natural.push(gain_scales([2., 2., 3.][i]));
     let mut triggers = vec![

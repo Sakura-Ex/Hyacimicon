@@ -312,7 +312,7 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
@@ -322,7 +322,7 @@ pub(crate) fn install(
     };
     let unit = &mut scene.allies[index];
     let owner = &unit.id;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m
         .currency_wars
         .get_mut(index)

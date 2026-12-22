@@ -328,13 +328,13 @@ fn rules(input: &CharacterBuild, i: usize, back: bool) -> Rules {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     _team: &TeamBuild,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let back = m.ally_row(index) == BattleRow::Back;
     define(m, GROUP, vec![])?;
     let panel = m

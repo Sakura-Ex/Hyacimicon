@@ -49,7 +49,7 @@ pub(crate) fn shackle_coffin(stars: u8) -> Result<Effect, String> {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {

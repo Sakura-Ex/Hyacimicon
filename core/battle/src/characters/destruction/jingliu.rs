@@ -414,13 +414,13 @@ fn common(m: &mut Mechanics, b: &CharacterBuild, front: bool) -> Result<(), Stri
 }
 
 pub(crate) fn install_front(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     consumption: Vec<Effect>,
     award: Vec<Effect>,
 ) -> Result<(), String> {
-    common(&mut scene.mechanics, b, true)?;
+    common(scene.mechanics, b, true)?;
     scene.allies[index].actions = vec![ultimate(b, consumption, award)];
     Ok(())
 }
@@ -489,11 +489,11 @@ fn technique(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     common(m, b, false)?;
     let level = growth(b.levels.talent + 2 * u8::from(b.eidolons >= 3));
     let mut form = vec![prop(

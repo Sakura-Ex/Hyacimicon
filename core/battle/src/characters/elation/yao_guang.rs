@@ -362,12 +362,12 @@ fn statuses(m: &mut Mechanics, kit: &YaoGuang) -> Result<(), String> {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     i: usize,
     b: &CharacterBuild,
     kit: &YaoGuang,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     m.base_speed.entry(b.owner.clone()).or_insert(101.);
     statuses(m, kit)?;
     let mut actions = vec![];

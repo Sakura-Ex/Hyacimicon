@@ -45,7 +45,7 @@ fn samidare(stars: u8, probability: f64) -> Effect {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     reg: &CharacterRegistration,
@@ -61,7 +61,7 @@ pub(crate) fn install(
     let on_damage = [samidare(input.stars, probability)];
     base::install_with_rules(scene, index, input, reg, team, &on_damage, true)?;
 
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m
         .currency_wars
         .get_mut(index)

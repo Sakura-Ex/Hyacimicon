@@ -1,7 +1,7 @@
 use crate::model::*;
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     i: usize,
     input: &CharacterBuild,
     reg: &CharacterRegistration,
@@ -18,14 +18,14 @@ pub(crate) fn install(
 }
 
 pub(crate) fn install_build(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     owner: &str,
     stars: Option<u8>,
     build: AglaeaBuild,
     prepared: Option<usize>,
 ) -> Result<(), String> {
     build.validate()?;
-    let m = &mut scene.mechanics;
+    let m = &*scene.mechanics;
     let i = prepared
         .or_else(|| scene.allies.iter().position(|u| u.id == owner))
         .ok_or("missing Aglaea")?;
@@ -45,11 +45,7 @@ pub(crate) fn install_build(
         || m.starskiff.as_ref().is_some_and(|s| s.id == id)
         || m.memosprite_inheritance.contains_key(&id)
         || m.element_profiles.contains_key(&id)
-        || scene
-            .allies
-            .iter()
-            .chain(scene.waves.iter().flatten())
-            .any(|u| u.id == id)
+        || scene.has_unit_id(&id)
         || !(unit.actions.is_empty() || waiting(&unit.actions))
     {
         return Err(format!("incompatible Aglaea configuration for {owner}"));
@@ -102,6 +98,7 @@ pub(crate) fn install_build(
             scene.allies.len().max(n.saturating_add(1))
         });
     if let Some(stars) = stars {
+        let m = &mut *scene.mechanics;
         if m.currency_wars.is_empty() {
             m.currency_wars = (0..scene.allies.len())
                 .map(|index| CurrencyWarsPanel {
@@ -121,7 +118,7 @@ pub(crate) fn install_build(
             scene.allies[i].initial_energy = 330.;
         }
     }
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let sprite_profile = m.element_profiles[owner].clone();
     m.element_profiles.insert(id.clone(), sprite_profile);
     m.memosprite_inheritance.insert(id.clone(), rules);

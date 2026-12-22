@@ -6,13 +6,13 @@ use crate::{
 };
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     _team: &TeamBuild,
 ) -> Result<(), String> {
     let i = usize::from(b.stars - 1);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m
         .currency_wars
         .get_mut(index)

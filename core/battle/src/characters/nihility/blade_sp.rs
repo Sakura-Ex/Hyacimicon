@@ -513,14 +513,14 @@ fn countdown(m: &mut Mechanics, b: &CharacterBuild) {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     _reg: &CharacterRegistration,
     team: &mut Team,
 ) -> Result<(), String> {
     let level = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3));
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let mut start = vec![apply(LOCK, SelfUnit)];
     status(
         m,

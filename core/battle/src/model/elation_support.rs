@@ -1,6 +1,6 @@
 use super::*;
 
-impl Scenario {
+impl CharacterSetup<'_> {
     pub(crate) fn register_performer(
         &mut self,
         team: &mut Team,
@@ -33,7 +33,7 @@ impl Scenario {
             moment.performers.sort_by_key(|p| p.number);
         }
         if let Some(moment) = &self.mechanics.aha_moment {
-            moment.validate(self, self.mechanics.aha.as_ref(), true)?;
+            moment.validate_setup(self, self.mechanics.aha.as_ref(), true)?;
         }
         Ok(())
     }

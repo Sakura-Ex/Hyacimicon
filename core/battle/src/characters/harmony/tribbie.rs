@@ -366,13 +366,13 @@ fn attack_listener(m: &mut Mechanics, input: &CharacterBuild, rules: &Rules) {
 }
 
 pub(crate) fn common(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     _team: &TeamBuild,
     mut rules: Rules,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let back = rules.back;
     let mut properties = std::mem::take(&mut rules.skill_extra);
     properties.push(bonus(
@@ -574,7 +574,7 @@ pub(crate) fn common(
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,

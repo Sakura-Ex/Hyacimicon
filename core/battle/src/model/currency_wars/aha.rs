@@ -10,7 +10,9 @@ impl Scenario {
     ) -> Result<(), String> {
         self.assemble_individual(|scene| scene.install_aha_front(owner, variant, stars, moment))
     }
+}
 
+impl CharacterSetup<'_> {
     pub(in crate::model) fn install_aha_front(
         &mut self,
         owner: &str,
@@ -38,7 +40,9 @@ impl Scenario {
 
         Ok(())
     }
+}
 
+impl Scenario {
     /// 将试用角色的普通动作、专属资源、行迹及玩法替换技能一起安装。
     /// 队友、面板和站位先就绪。一次性在副本上校验，失败保留原场景。
     pub fn add_aha_full(

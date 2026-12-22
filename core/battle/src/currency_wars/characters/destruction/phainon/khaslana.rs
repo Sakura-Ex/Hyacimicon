@@ -81,7 +81,7 @@ fn skill(input: &CharacterBuild, i: usize) -> Action {
 }
 
 pub(super) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     i: usize,
@@ -91,7 +91,7 @@ pub(super) fn install(
     unit.initial_energy = 0.;
     unit.actions.push(skill(input, i));
     let owner = &unit.id;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     m.automatic_allies.insert(owner.clone());
     let bonus = |property, value| PropertyChange {
         property,

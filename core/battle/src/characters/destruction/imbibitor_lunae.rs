@@ -339,7 +339,7 @@ fn ex_attack(input: &CharacterBuild) -> Action {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
@@ -347,13 +347,13 @@ pub(crate) fn install(
 }
 
 pub(crate) fn install_with(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     mut rules: Rules,
 ) -> Result<(), String> {
     let owner = &input.owner;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     if m.skill_point_substitutes.contains_key(owner)
         || m.ultimate_resources.contains_key(owner)
         || m.basic_enhancements.contains_key(owner)

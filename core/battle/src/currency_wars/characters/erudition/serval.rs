@@ -144,7 +144,7 @@ fn ultimate(input: &CharacterBuild, base: f64, detonate: f64) -> Action {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
@@ -167,7 +167,7 @@ pub(crate) fn install(
             9 => 4.6,
             _ => 5.2 + 0.26 * f64::from(level - 10),
         };
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     if [SHOCK, ROCK]
         .iter()
         .any(|&id| m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id))

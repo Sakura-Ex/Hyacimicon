@@ -41,7 +41,7 @@ fn action(id: &str, effects: Vec<Effect>) -> Action {
 }
 
 pub(super) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     build: &CharacterBuild,
 ) -> Result<(), String> {

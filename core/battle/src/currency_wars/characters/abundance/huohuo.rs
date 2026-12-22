@@ -220,13 +220,13 @@ fn burn(m: &mut Mechanics, input: &CharacterBuild, i: usize) -> Result<(), Strin
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m
         .currency_wars
         .get_mut(index)

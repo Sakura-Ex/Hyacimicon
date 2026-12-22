@@ -328,7 +328,7 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     form: CharacterForm,
@@ -347,7 +347,7 @@ pub(crate) fn install(
             let ratio = [
                 0.4, 0.44, 0.48, 0.52, 0.56, 0.62, 0.7, 0.8, 0.92, 1.04, 1.092, 1.144,
             ][usize::from(level - 1)];
-            dot(&mut scene.mechanics, SHOCK, ratio, 2, None)?;
+            dot(scene.mechanics, SHOCK, ratio, 2, None)?;
             scene.allies[index].actions = vec![skill(input, level), ultimate(input)];
         }
         CharacterForm::FrontReplacement => {
@@ -356,5 +356,5 @@ pub(crate) fn install(
         _ => return Err("unsupported Serval form".into()),
     }
     scene.allies[index].actions.push(basic(input));
-    passive(&mut scene.mechanics, input)
+    passive(scene.mechanics, input)
 }

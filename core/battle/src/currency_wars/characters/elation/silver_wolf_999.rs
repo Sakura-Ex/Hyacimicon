@@ -1,8 +1,8 @@
 //! GridFightRoleStar 150602, GridFightFrontSkill 15060297..99, GridFightEquipment 353xxx.
-use crate::{characters::elation::silver_wolf_999::SilverWolf999, model::Scenario};
+use crate::{characters::elation::silver_wolf_999::SilverWolf999, model::CharacterSetup};
 
 pub(crate) fn front(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     stars: u8,
     kit: &mut SilverWolf999,
@@ -77,7 +77,7 @@ pub(crate) fn console(
     }
     Ok(())
 }
-pub(crate) fn apply(scene: &mut Scenario, index: usize, kit: SilverWolf999) {
+pub(crate) fn apply(scene: &mut CharacterSetup<'_>, index: usize, kit: SilverWolf999) {
     let panel = &mut scene.mechanics.currency_wars[index];
     panel.front.bonus += kit.front;
     panel.damage_bonus += kit.damage;

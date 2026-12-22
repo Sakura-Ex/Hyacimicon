@@ -124,7 +124,7 @@ fn charge(points: f64, damage: f64, shield: f64) -> Vec<Effect> {
 }
 
 pub(crate) fn bind(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     lineup: &[CharacterBuild],
     build: &TwinDragonsBuild,
     team: &TeamBuild,
@@ -144,7 +144,7 @@ pub(crate) fn bind(
     if !damage.is_finite() || damage <= 0. {
         return Err("invalid twin dragons level base attack".into());
     }
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let vars = m.dynamic_values.entry(owner.into()).or_default();
     if vars.insert(CHARGE.into(), 8.).is_some() {
         return Err("conflicting twin dragons charge".into());

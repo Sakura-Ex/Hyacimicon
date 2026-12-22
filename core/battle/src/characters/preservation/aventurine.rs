@@ -600,21 +600,21 @@ fn automatic(m: &mut Mechanics, b: &CharacterBuild, r: Rules) -> Result<(), Stri
     Ok(())
 }
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
 ) -> Result<(), String> {
     install_with_rules(scene, index, b, Rules::new(b))
 }
 pub(crate) fn install_with_rules(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     r: Rules,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     if b.eidolons >= 4 || b.technique && !r.back {
-        for unit in &scene.allies {
+        for unit in scene.allies.iter() {
             m.base_defense
                 .entry(unit.id.clone())
                 .or_insert(unit.stats.defense);

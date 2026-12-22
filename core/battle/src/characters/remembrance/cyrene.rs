@@ -292,7 +292,7 @@ pub(crate) struct Field {
 }
 
 pub(crate) fn install_front(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     i: usize,
     input: &CharacterBuild,
     ids: &BTreeMap<String, u32>,
@@ -321,7 +321,7 @@ pub(crate) fn install_front(
         action(ENHANCED_BASIC, ActionKind::Basic, enhanced),
         ultimate(input),
     ];
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     if m.ultimate_resources.contains_key(owner) {
         return Err(format!("conflicting Cyrene resource for {owner}"));
     }
@@ -349,6 +349,6 @@ pub(crate) fn install_front(
     demiurge::install(scene, i, input, ids)
 }
 
-pub(crate) fn link_sprites(scene: &mut Scenario) {
+pub(crate) fn link_sprites(scene: &mut CharacterSetup<'_>) {
     blessings::link_sprites(scene);
 }

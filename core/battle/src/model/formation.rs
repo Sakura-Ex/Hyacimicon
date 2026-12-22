@@ -168,13 +168,23 @@ impl Scenario {
 
     /// 按原下标遍历参战队员，保留后援和界外单位。
     pub fn participants(&self) -> impl Iterator<Item = (usize, &Unit)> {
-        self.roster().filter(move |&(i, _)| self.is_participant(i))
+        self.mechanics.participants(&self.allies)
     }
 }
 
 impl Mechanics {
+    pub(super) fn participants<'a>(
+        &'a self,
+        allies: &'a [Unit],
+    ) -> impl Iterator<Item = (usize, &'a Unit)> {
+        allies
+            .iter()
+            .enumerate()
+            .filter(move |&(i, _)| self.participates(i))
+    }
+
     /// 调用方提供有效的阵容下标。
-    fn participates(&self, index: usize) -> bool {
+    pub(super) fn participates(&self, index: usize) -> bool {
         !self.roster_only.contains(&index)
     }
 

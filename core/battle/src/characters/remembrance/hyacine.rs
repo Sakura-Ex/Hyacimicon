@@ -269,7 +269,7 @@ fn cast(input: &CharacterBuild, ultimate: bool) -> Action {
 }
 
 pub(crate) fn install_front(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     i: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
@@ -297,7 +297,7 @@ pub(crate) fn install_front(
 
     install_ica(scene, i, input, ica_skill(input, ratio, clear), 0.5)?;
 
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
 
     common(m, input, None)?;
     passives::traces(m, input)?;

@@ -294,6 +294,11 @@ fn late_failure_after_installing_aha_and_jade_is_atomic() {
     assert!(s.mechanics.automatic_allies.is_empty());
     assert!(s.allies.iter().all(|u| u.actions.is_empty()));
     s.waves[0][0].id = "f".into();
+    s.waves.push(vec![unit("p2/garmentmaker", 1.)]);
+    let before = format!("{s:?}");
+    assert!(s.install_lineup(&team(), settings()).is_err());
+    assert_eq!(format!("{s:?}"), before);
+    s.waves.pop();
     s.install_lineup(&team(), settings()).unwrap();
     simulate(&s, 42).unwrap();
 }

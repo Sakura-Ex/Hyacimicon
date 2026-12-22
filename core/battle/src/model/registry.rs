@@ -3,7 +3,7 @@ use super::*;
 use crate::elements::Element;
 
 type Installer = fn(
-    &mut Scenario,
+    &mut CharacterSetup<'_>,
     usize,
     &CharacterBuild,
     &CharacterRegistration,

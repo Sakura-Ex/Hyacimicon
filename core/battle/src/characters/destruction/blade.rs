@@ -399,13 +399,13 @@ fn register(
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     replacement: bool,
 ) -> Result<(), String> {
     let owner = &input.owner;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let values = m.dynamic_values.entry(owner.clone()).or_default();
     if values.contains_key(LOSS)
         || (!replacement && (values.contains_key(CHARGE) || values.contains_key(CHARGED)))

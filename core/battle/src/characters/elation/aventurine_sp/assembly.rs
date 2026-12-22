@@ -3,7 +3,7 @@ use crate::currency_wars::characters::elation::aventurine_sp as war;
 use crate::model::*;
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     reg: &CharacterRegistration,
@@ -22,7 +22,7 @@ pub(crate) fn install(
         war::front(scene, index, input.stars, count, &mut kit)?;
     }
     super::install(scene, index, input, kit)?;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let owner = &input.owner;
     let vars = m.dynamic_values.entry(owner.clone()).or_default();
     for key in [HEAT, PENDING, CASTS, READY, SPENT, USED] {

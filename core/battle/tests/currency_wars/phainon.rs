@@ -533,15 +533,25 @@ fn conversion_keeps_terra_and_trait_counts_without_recreating_moon() {
         members: 2,
         active_threshold: 2,
     });
-    s.install_lineup(
+    let mut equipped = Vec::new();
+    s.install_lineup_with_equipment(
         &[
             build(140802),
             CharacterBuild::new("moon", 121302),
             CharacterBuild::new("terra", 141402),
         ],
         t,
+        |scene, current, original| {
+            equipped.push((scene.allies[current].id.clone(), current, original));
+            Ok(())
+        },
     )
     .unwrap();
+    assert_eq!(
+        equipped,
+        [("p".to_owned(), 0, 1), ("terra".to_owned(), 1, 2)]
+    );
+    assert_eq!(s.allies[0].id, "p");
     assert_eq!(s.mechanics.trait_status[1].members, 2);
     assert_eq!(s.allies.len(), 2);
     assert_eq!(s.allies[1].id, "terra");

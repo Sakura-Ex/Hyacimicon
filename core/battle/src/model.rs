@@ -36,6 +36,8 @@ mod registry;
 pub use registry::*;
 mod result;
 mod scenario;
+mod setup;
+pub(crate) use setup::CharacterSetup;
 mod unit;
 
 pub use action::*;

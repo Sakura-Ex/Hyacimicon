@@ -19,7 +19,7 @@ fn gain(amount: f64) -> Effect {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
 ) -> Result<(), String> {
@@ -27,7 +27,7 @@ pub(crate) fn install(
         1..=3 => usize::from(b.stars - 1),
         _ => return Err("Rappa requires 1 to 3 stars".into()),
     };
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m
         .currency_wars
         .get_mut(index)

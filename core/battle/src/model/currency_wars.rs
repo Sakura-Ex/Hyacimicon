@@ -125,7 +125,9 @@ impl super::Scenario {
             scene.install_blade_front_talents(owner, blade::front(owner, stars)?)
         })
     }
+}
 
+impl super::CharacterSetup<'_> {
     pub(crate) fn install_blade_front_talents(
         &mut self,
         owner: &str,
@@ -137,7 +139,7 @@ impl super::Scenario {
             .position(|u| u.id == owner)
             .ok_or_else(|| format!("missing Blade ally {owner:?}"))?;
         let unit = &mut self.allies[index];
-        let m = &mut self.mechanics;
+        let m = &mut *self.mechanics;
         if m.ally_row(index) != BattleRow::Front
             || m.support_costs.contains_key(owner)
             || m.modifier_definitions.contains_key(&kit.damage_id)

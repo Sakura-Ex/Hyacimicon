@@ -175,7 +175,7 @@ fn release(ice_ratio: f64) -> Action {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     ids: &std::collections::BTreeMap<String, u32>,
@@ -207,7 +207,7 @@ pub(crate) fn install(
     panel.front.bonus += strength;
     // GridFightTraitLayer 200602 只提高羁绊成员自身的强度与生命。
     if power > 0. {
-        let m = &mut scene.mechanics;
+        let m = &mut *scene.mechanics;
         if m.modifier_definitions.contains_key(SUMMON_HP) || m.status_rules.contains_key(SUMMON_HP)
         {
             return Err(format!("conflicting Cyrene modifier {SUMMON_HP}"));

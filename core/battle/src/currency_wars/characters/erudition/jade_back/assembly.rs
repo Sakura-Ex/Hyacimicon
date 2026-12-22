@@ -15,7 +15,7 @@ pub(crate) fn set_panel_base(
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     i: usize,
     input: &CharacterBuild,
     _: &CharacterRegistration,
@@ -43,13 +43,13 @@ pub(crate) fn install(
 }
 
 pub(crate) fn install_back(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     owner: &str,
     stars: u8,
     collector: Option<&str>,
     scores: &BTreeMap<String, JadeTargetScore>,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let index = scene
         .allies
         .iter()

@@ -589,8 +589,12 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) {
     );
 }
 
-fn targeting(scene: &mut Scenario, input: &CharacterBuild, team: &TeamBuild) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+fn targeting(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    team: &TeamBuild,
+) -> Result<(), String> {
+    let m = &mut *scene.mechanics;
     let mut weights = std::collections::BTreeMap::new();
     for (index, unit) in scene.allies.iter().enumerate() {
         if m.line_row(index) != Some(BattleRow::Front) {
@@ -635,7 +639,7 @@ fn targeting(scene: &mut Scenario, input: &CharacterBuild, team: &TeamBuild) -> 
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
@@ -644,7 +648,7 @@ pub(crate) fn install(
     let talent = growth(input.levels.talent + e3);
     let skill = 0.05 + 0.1 * growth(input.levels.skill + e3);
     targeting(scene, input, team)?;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let values = m.dynamic_values.entry(input.owner.clone()).or_default();
     for key in [CHARGE, ENHANCED, PAWN] {
         if values.insert(key.into(), 0.).is_some() {

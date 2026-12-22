@@ -554,7 +554,7 @@ impl Rules<'_> {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
@@ -572,7 +572,7 @@ pub(crate) fn install(
         follow_bonus: input.traces.b2.then_some((0.8, 0.1)),
         insert_crit: input.traces.b3.then_some(0.8),
     };
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let unit = &mut scene.allies[index];
     let owner = &input.owner;
     let mut modifiers = r.modifiers(skill * 0.2);

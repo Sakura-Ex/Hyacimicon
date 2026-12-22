@@ -56,13 +56,13 @@ pub(crate) fn ica_skill(input: &CharacterBuild, ratio: f64, clear: f64) -> Actio
 }
 
 pub(crate) fn install_ica(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     action: Action,
     hp_ratio: f64,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let owner = &input.owner;
     let id = format!("{owner}/ica");
 

@@ -201,7 +201,7 @@ fn performance(b: &CharacterBuild, kit: AventurineSp, ratio: f64, enhanced: bool
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     i: usize,
     b: &CharacterBuild,
     kit: AventurineSp,
@@ -214,7 +214,7 @@ pub(crate) fn install(
     let ult = steps(l.ultimate + 2 * e5);
     let talent = 0.2 + 0.02 * steps(l.talent + 2 * e3);
     let elation = 0.3 + 0.03 * steps(l.elation + e3 + e5);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     m.base_speed.entry(b.owner.clone()).or_insert(107.);
     for (id, def) in [
         (

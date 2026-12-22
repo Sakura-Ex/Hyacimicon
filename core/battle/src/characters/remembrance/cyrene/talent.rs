@@ -63,12 +63,12 @@ fn future() -> Effect {
 }
 
 pub(super) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     ids: &BTreeMap<String, u32>,
     rules: Field,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let owner = &input.owner;
     let e3 = u8::from(input.eidolons >= 3) * 2;
     let e5 = u8::from(input.eidolons >= 5);

@@ -421,11 +421,11 @@ fn restore(ratio: f64) -> Effect {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let e3 = 2 * u8::from(b.eidolons >= 3);
     let e5 = u8::from(b.eidolons >= 5);
     let s = usize::from(b.levels.skill + e3 - 1);

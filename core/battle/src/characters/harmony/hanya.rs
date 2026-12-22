@@ -389,12 +389,12 @@ pub(crate) fn common(
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let e3 = u8::from(input.eidolons >= 3);
     let e5 = 2 * u8::from(input.eidolons >= 5);
     let ult = growth(input.levels.ultimate + e5);

@@ -536,14 +536,14 @@ fn triggers(b: &CharacterBuild, talent: Talent, ultimate: f64) -> Vec<Trigger> {
 }
 
 pub(crate) fn install_talent(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     talent: Talent,
 ) -> Result<(), String> {
     let ultimate = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 5));
     let defs = definitions(b, &talent, ultimate);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     for &(id, _) in &defs {
         if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
             return Err(format!("conflicting Jiaoqiu modifier {id}"));
@@ -565,7 +565,7 @@ pub(crate) fn install_talent(
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     _reg: &CharacterRegistration,

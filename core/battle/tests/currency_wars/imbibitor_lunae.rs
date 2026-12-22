@@ -511,6 +511,30 @@ fn missing_companion_is_rejected_instead_of_synthesized() {
 }
 
 #[test]
+fn skill_point_limit_overflow_leaves_the_lineup_reusable() {
+    let mut s = super::quantum_scene(vec![(unit("moon", 100.), BattleRow::Front)], 1);
+    let mut moon = build(121302);
+    moon.stars = 3;
+    let roster = [moon];
+    // 三星先给五点上限，强化层数还要容纳八层逆鳞。
+    for (limit, error) in [
+        (u8::MAX - 4, "skill point maximum overflow"),
+        (u8::MAX - 5, "too many enhanced basic tiers"),
+    ] {
+        s.ally_skill_points.maximum = limit;
+        let before = format!("{s:?}");
+        assert_eq!(
+            s.install_lineup(&roster, TeamBuild::default()).unwrap_err(),
+            error
+        );
+        assert_eq!(format!("{s:?}"), before);
+    }
+    s.ally_skill_points.maximum = 5;
+    s.install_lineup(&roster, TeamBuild::default()).unwrap();
+    assert_eq!(s.ally_skill_points.maximum, 10);
+}
+
+#[test]
 fn two_roster_members_without_an_active_bond_do_not_gain_joint_charge() {
     let mut s = super::quantum_scene(
         vec![
@@ -621,6 +645,11 @@ fn legal_costs_include_start_of_turn_scales_but_only_real_points_leave_the_pool(
     ] {
         let s = war(stars, sp, ImbibitorLunaePath::Counter);
         assert_eq!(s.ally_skill_points.maximum, if stars == 3 { 10 } else { 5 });
+        assert_eq!(s.ally_skill_points.initial, sp);
+        assert_eq!(
+            (s.enemy_skill_points.initial, s.enemy_skill_points.maximum),
+            (0, 5)
+        );
         let mut session = BattleSession::new(&s, 42).unwrap();
         let d = enhance(&s, &mut session, chosen, DecisionPoint::NormalTurn);
         assert_eq!(

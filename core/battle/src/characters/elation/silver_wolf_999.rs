@@ -136,7 +136,7 @@ fn hit(b: &CharacterBuild, target: Target, ratio: f64, stance: f64, elation: boo
     effects
 }
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     kit: SilverWolf999,
@@ -144,7 +144,7 @@ pub(crate) fn install(
     if kit.war {
         crate::currency_wars::characters::elation::silver_wolf_999::apply(scene, index, kit);
     }
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     m.silver_wolf_999 = Some((index, kit));
     m.dynamic_ultimate_thresholds
         .insert(b.owner.clone(), (SCORE.into(), ULT_THRESHOLD));

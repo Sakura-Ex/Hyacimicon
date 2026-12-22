@@ -71,7 +71,7 @@ fn listen(
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     reg: &CharacterRegistration,
@@ -93,7 +93,7 @@ pub(crate) fn install(
 }
 
 fn forge(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     team: &Team,
@@ -113,7 +113,7 @@ fn forge(
         .get(&id)
         .ok_or("missing tempered blade element")?;
     scene.prepare_element(index, element);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let owner = &input.owner;
     let factor = 1. + 0.1 * count;
     let sword = status(
@@ -290,13 +290,13 @@ fn ultimate(input: &CharacterBuild, star: usize) -> Action {
 
 // GridFightBackRoleRank 和 GridFightRankSkillModify 按 150702xx 核对。
 fn install_back(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     star: usize,
 ) -> Result<(), String> {
     let owner = &input.owner;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     m.automatic_allies.insert(owner.clone());
     let rank = input.eidolons;
     let ranks = f64::from(u8::from(rank >= 3) + u8::from(rank >= 5));

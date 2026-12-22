@@ -124,7 +124,7 @@ pub struct TeamBuild {
 
 pub(crate) struct Team {
     pub base_ids: BTreeMap<String, u32>,
-    pub after_install: Vec<fn(&mut Scenario)>,
+    pub after_install: Vec<fn(&mut CharacterSetup<'_>)>,
     pub input: TeamBuild,
     pub elements: BTreeMap<String, Element>,
     pub paths: BTreeMap<String, CharacterPath>,
@@ -141,13 +141,13 @@ enum LineupMode {
 impl Scenario {
     pub(super) fn assemble_individual(
         &mut self,
-        install: impl FnOnce(&mut Self) -> Result<(), String>,
+        install: impl FnOnce(&mut CharacterSetup<'_>) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.mechanics.lineup_installed {
             return Err("lineup already installed".into());
         }
         self.assemble(|scene| {
-            install(scene)?;
+            install(&mut scene.character_setup())?;
             scene.mechanics.individual_installed = true;
             Ok(())
         })
@@ -215,7 +215,7 @@ impl Scenario {
         if self.mechanics.soulglad_applied {
             return Err("Soulglad promotion already applied".into());
         }
-        if crate::currency_wars::soulglad::apply(self, lineup, seed)? {
+        if crate::currency_wars::soulglad::apply(&mut self.character_setup(), lineup, seed)? {
             self.mechanics.soulglad_applied = true;
         }
         Ok(())
@@ -330,7 +330,13 @@ impl Scenario {
                     panel.eidolons = build.eidolons;
                 }
             }
-            let retained = phainon::enter(scene, &mut slots, &mut team.input)?;
+            let mut retained: Vec<_> = (0..slots.len()).collect();
+            let converted = phainon::enter(&mut scene.character_setup(), &slots, &mut team.input)?;
+            for i in converted.into_iter().rev() {
+                scene.allies.remove(i);
+                slots.remove(i);
+                retained.remove(i);
+            }
             let mut registered = Vec::new();
             for (i, entry) in slots.iter().enumerate() {
                 if let Some(build) = *entry {
@@ -382,26 +388,29 @@ impl Scenario {
             if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
                 return Err("currency wars panels must match allies".into());
             }
+            let mut setup = scene.character_setup();
             for &(i, build, reg) in &registered {
-                if scene.is_participant(i) {
+                if setup.mechanics.participates(i) {
                     team.base_ids.insert(build.owner.clone(), reg.base_id);
                 }
-                scene.prepare_character(i, build, reg)?;
+                setup.prepare_character(i, build, reg)?;
             }
-            scene.mechanics.validate_positions(slots.len())?;
+            setup.mechanics.validate_positions(slots.len())?;
             for (i, build, reg) in registered {
-                (reg.install)(scene, i, build, reg, &mut team)?;
+                (reg.install)(&mut setup, i, build, reg, &mut team)?;
             }
             for link in team.after_install {
-                link(scene);
+                link(&mut setup);
             }
             if let Some(pair) = &team.input.twin_dragons {
-                crate::currency_wars::twin_dragons::bind(scene, lineup, pair, &team.input)?;
+                crate::currency_wars::twin_dragons::bind(&mut setup, lineup, pair, &team.input)?;
             }
             scene.install_team_moment(team.input.moment)
         })
     }
+}
 
+impl CharacterSetup<'_> {
     fn prepare_character(
         &mut self,
         i: usize,

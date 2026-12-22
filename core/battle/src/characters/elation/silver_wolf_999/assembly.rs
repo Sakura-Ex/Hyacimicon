@@ -2,7 +2,7 @@ use crate::currency_wars::characters::elation::silver_wolf_999 as war;
 use crate::model::*;
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     reg: &CharacterRegistration,

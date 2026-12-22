@@ -50,7 +50,7 @@ fn dance(input: &CharacterBuild, story: bool, mut effects: Vec<Effect>) -> Actio
 }
 
 pub(super) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     ids: &BTreeMap<String, u32>,
@@ -95,7 +95,7 @@ pub(super) fn install(
         dance(input, false, cast.clone()),
         dance(input, true, cast),
     ];
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     if m.memosprites
         .iter()
         .any(|s| s.owner == *owner || s.unit.id == id)

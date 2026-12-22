@@ -139,13 +139,13 @@ fn install_hound(m: &mut Mechanics, owner: &str, stats: &Stats, ultra: bool) {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     svarog: &SvarogBuild,
 ) -> Result<(), String> {
     let unit = scene.allies.get(index).ok_or("missing Svarog owner")?;
     let owner = &unit.id;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let ultra = svarog.has(5001);
     for (id, key) in [(3005, BEETLE), (3006, HOUND)] {
         if svarog.has(id) {

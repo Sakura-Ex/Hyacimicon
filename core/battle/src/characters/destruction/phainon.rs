@@ -137,12 +137,12 @@ fn growth(level: u8) -> f64 {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     war: bool,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let owner = &input.owner;
     // 变身结束的团队加速按每位接受者自己的速度白值计算。
     let base = *m.base_speed.entry(owner.clone()).or_insert(94.);

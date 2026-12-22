@@ -9,7 +9,9 @@ impl Scenario {
     ) -> Result<(), String> {
         self.assemble_individual(|scene| scene.install_aha_build(owner, moment, build, None, None))
     }
+}
 
+impl CharacterSetup<'_> {
     pub(crate) fn install_finale(
         &mut self,
         mut moment: AhaMoment,
@@ -18,7 +20,7 @@ impl Scenario {
     ) -> Result<usize, String> {
         moment.performers.sort_by_key(|p| p.number);
         let i = moment
-            .validate(self, Some(&config), false)?
+            .validate_setup(self, Some(&config), false)?
             .ok_or("missing Aha owner")?;
         self.allies[i].actions.push(action);
         self.mechanics.aha = Some(config);
@@ -77,7 +79,7 @@ impl Scenario {
             }
         }
         let kit = crate::characters::elation::aha::base(owner, &build)?;
-        let m = &mut self.mechanics;
+        let m = &mut *self.mechanics;
         for (id, definition) in kit.modifiers {
             if m.modifier_definitions
                 .insert(id.clone(), definition)
@@ -155,13 +157,37 @@ impl AhaMoment {
         star: Option<&AhaStar>,
         installed: bool,
     ) -> Result<Option<usize>, String> {
-        let m = &scene.mechanics;
+        self.validate_parts(
+            &scene.allies,
+            &scene.mechanics,
+            &scene.waves,
+            star,
+            installed,
+        )
+    }
+
+    pub(super) fn validate_setup(
+        &self,
+        setup: &CharacterSetup<'_>,
+        star: Option<&AhaStar>,
+        installed: bool,
+    ) -> Result<Option<usize>, String> {
+        self.validate_parts(setup.allies, setup.mechanics, setup.waves, star, installed)
+    }
+
+    fn validate_parts(
+        &self,
+        allies: &[Unit],
+        m: &Mechanics,
+        waves: &[Vec<Unit>],
+        star: Option<&AhaStar>,
+        installed: bool,
+    ) -> Result<Option<usize>, String> {
         let moment = self;
         let b = &moment.bonuses;
         if m.aha_moment.is_some() != installed
             || m.aha.is_some() != (installed && star.is_some())
-            || (star.is_some_and(|s| s.extended_manifold)
-                && m.currency_wars.len() != scene.allies.len())
+            || (star.is_some_and(|s| s.extended_manifold) && m.currency_wars.len() != allies.len())
             || (star.is_none() && moment.performers.is_empty())
             || moment.speed <= 0.
             || !moment.speed.is_finite()
@@ -181,10 +207,9 @@ impl AhaMoment {
             ]
             .into_iter()
             .any(|v| !v.is_finite() || v < 0.)
-            || scene
-                .allies
+            || allies
                 .iter()
-                .chain(scene.waves.iter().flatten())
+                .chain(waves.iter().flatten())
                 .any(|u| u.id == MOMENT_AXIS)
             || m.memosprites.iter().any(|s| s.unit.id == MOMENT_AXIS)
             || m.traditional_summons.iter().any(|s| s.id == MOMENT_AXIS)
@@ -206,7 +231,7 @@ impl AhaMoment {
             }
         }
         let ally = |id: &str| {
-            let mut found = scene.participants().filter(|(_, u)| u.id == id);
+            let mut found = m.participants(allies).filter(|(_, u)| u.id == id);
             found
                 .next()
                 .filter(|_| !id.is_empty() && found.next().is_none())

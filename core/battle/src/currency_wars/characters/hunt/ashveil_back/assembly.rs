@@ -1,16 +1,16 @@
 use crate::model::*;
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     _: &CharacterRegistration,
     _: &mut Team,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let enemies = scene.max_wave_size();
+    let m = &mut *scene.mechanics;
     let unit = &mut scene.allies[index];
     let owner = &unit.id;
-    let enemies = scene.waves.iter().map(Vec::len).max().unwrap_or(0);
     let enemies = u32::try_from(enemies).map_err(|_| "enemy count exceeds u32")?;
     let kit = super::back(input, unit.max_energy, enemies)?;
     if m.ultimate_resources.contains_key(owner)

@@ -8,7 +8,7 @@ impl YaoGuang {
 }
 
 pub(crate) fn back(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     stars: u8,
     kit: &mut YaoGuang,
@@ -17,7 +17,7 @@ pub(crate) fn back(
         return Err("invalid Yao Guang stars".into());
     }
     let i = usize::from(stars - 1);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m
         .currency_wars
         .get_mut(index)

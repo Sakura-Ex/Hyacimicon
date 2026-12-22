@@ -203,14 +203,14 @@ fn follow_up(input: &CharacterBuild, rules: Option<&Rules>, cap: f64) -> Action 
 }
 
 pub(super) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     rules: Option<&Rules>,
 ) -> Result<(), String> {
     let cap = if input.eidolons >= 6 { 6. } else { 8. };
     let action = follow_up(input, rules, cap);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let values = m.dynamic_values.entry(input.owner.clone()).or_default();
     if values.contains_key(KARMA) || values.contains_key(OVERFLOW) {
         return Err(format!("conflicting Xueyi resources for {:?}", input.owner));

@@ -2,7 +2,7 @@ use crate::currency_wars::characters::nihility::kafka as wars;
 use crate::model::*;
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     registration: &CharacterRegistration,
@@ -16,7 +16,7 @@ pub(crate) fn install(
     let unit = &mut scene.allies[index];
     let owner = &unit.id;
     let kit = super::build(input, replacement.map(|front| front.talent));
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     if m.ultimate_resources.contains_key(owner)
         || m.dynamic_values
             .get(owner)

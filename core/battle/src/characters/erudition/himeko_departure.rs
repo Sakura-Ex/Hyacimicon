@@ -503,7 +503,7 @@ fn turns(m: &mut Mechanics, b: &CharacterBuild, cap: f64) {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     reg: &CharacterRegistration,
@@ -515,7 +515,7 @@ pub(crate) fn install(
     let talent = growth(b.levels.talent + bonus);
     let skill = growth(b.levels.skill + bonus);
     let basic = b.levels.basic + u8::from(b.eidolons >= 3);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     passives(m, b, 1. + 0.1 * talent, 1. + 0.1 * skill)?;
     turns(m, b, cap);
     if s2 {

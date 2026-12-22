@@ -49,12 +49,12 @@ fn attack(flame: f64, cap: f64) -> Action {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     build: &CharacterBuild,
     team: &TeamBuild,
     flame: f64,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let traits = if m.trait_status.is_empty() {
         &team.trait_status
     } else {

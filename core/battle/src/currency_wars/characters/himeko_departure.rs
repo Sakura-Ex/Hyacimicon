@@ -17,7 +17,7 @@ fn partners(team: &Team) -> Vec<String> {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     build: &CharacterBuild,
     team: &Team,
     partner_effects: Vec<Effect>,
@@ -33,7 +33,7 @@ pub(crate) fn install(
         .iter()
         .position(|unit| unit.id == build.owner)
         .ok_or("missing Himeko Departure owner")?;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m
         .currency_wars
         .get_mut(index)

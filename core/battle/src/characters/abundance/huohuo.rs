@@ -534,13 +534,13 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
 }
 
 pub(crate) fn install_front(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     if b.eidolons >= 1 {
-        for unit in &scene.allies {
+        for unit in scene.allies.iter() {
             m.base_speed
                 .entry(unit.id.clone())
                 .or_insert(unit.stats.speed);

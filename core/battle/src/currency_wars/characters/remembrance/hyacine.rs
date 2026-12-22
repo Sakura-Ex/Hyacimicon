@@ -258,13 +258,13 @@ fn sky(
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     _reg: &CharacterRegistration,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let back = m.ally_row(index) == BattleRow::Back;
     let (strength, power) = match threshold(m, 200602) {
         0 => (0., 0.),
@@ -297,7 +297,7 @@ pub(crate) fn install(
             }
         }
     }
-    for unit in &scene.allies {
+    for unit in scene.allies.iter() {
         m.base_speed
             .entry(unit.id.clone())
             .or_insert(unit.stats.speed);

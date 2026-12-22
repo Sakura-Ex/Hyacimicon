@@ -158,7 +158,7 @@ fn record(rate: f64) -> Effect {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
@@ -168,7 +168,7 @@ pub(crate) fn install(
     };
     let unit = &mut scene.allies[index];
     let owner = &unit.id;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m.currency_wars.get_mut(index).ok_or("missing Pam panel")?;
     // 星级生命、速度由有效面板提供。RankAttachment 各星魂均无额外修正。
     let front_base = [100., 160., 220.][i];

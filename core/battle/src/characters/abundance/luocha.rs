@@ -151,7 +151,7 @@ pub(crate) struct Kit {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     _team: &TeamBuild,
@@ -478,11 +478,11 @@ impl Kit {
     }
     pub(crate) fn attach(
         &self,
-        scene: &mut Scenario,
+        scene: &mut CharacterSetup<'_>,
         index: usize,
         b: &CharacterBuild,
     ) -> Result<(), String> {
-        let m = &mut scene.mechanics;
+        let m = &mut *scene.mechanics;
         let mut opening = vec![];
         if self.permanent || b.eidolons >= 1 {
             let mut props = vec![];

@@ -8,8 +8,8 @@ use crate::{
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
     model::{
-        Action, ActionKind, AttackType, BattleEvent, BattleRow, CharacterBuild, Comparison,
-        Condition, Effect, HpCost, HpStepBonus, LimitScope, RequestKind, Scale, Scenario,
+        Action, ActionKind, AttackType, BattleEvent, BattleRow, CharacterBuild, CharacterSetup,
+        Comparison, Condition, Effect, HpCost, HpStepBonus, LimitScope, RequestKind, Scale,
         SupportCost, Target, Trigger,
     },
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
@@ -319,7 +319,7 @@ fn ultimate(input: &CharacterBuild, multiplier: f64) -> Action {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
@@ -341,7 +341,7 @@ pub(crate) fn install(
     scene.allies[index]
         .actions
         .push(ultimate(input, multiplier));
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let panel = m
         .currency_wars
         .get_mut(index)
@@ -360,8 +360,8 @@ pub(crate) fn install(
     Ok(())
 }
 
-fn install_reduction(scene: &mut Scenario, owner: &str) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+fn install_reduction(scene: &mut CharacterSetup<'_>, owner: &str) -> Result<(), String> {
+    let m = &mut *scene.mechanics;
     let id = format!("cw/blade/{owner}/reduction");
     if m.modifier_definitions.contains_key(&id) || m.status_rules.contains_key(&id) {
         return Err(format!("conflicting Blade modifier {id}"));

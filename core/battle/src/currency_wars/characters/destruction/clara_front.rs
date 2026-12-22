@@ -2,14 +2,14 @@
 use crate::{
     characters::destruction::clara::{apply, change, install_with, status, Parameters},
     expression::Expression,
-    model::{CharacterBuild, Effect, Scenario, SvarogBuild, Target},
+    model::{CharacterBuild, CharacterSetup, Effect, SvarogBuild, Target},
     modifiers::{CurrencyWarsProperty, ModifierDefinition, Property, StackMode},
 };
 
 pub(crate) use crate::characters::destruction::clara::Upgrades;
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     svarog: &SvarogBuild,
@@ -91,8 +91,8 @@ impl Upgrades {
         }
     }
 
-    fn register(&self, scene: &mut Scenario) -> Result<(), String> {
-        let m = &mut scene.mechanics;
+    fn register(&self, scene: &mut CharacterSetup<'_>) -> Result<(), String> {
+        let m = &mut *scene.mechanics;
         let mut register = |id: &str, definition: ModifierDefinition| {
             if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
                 return Err(format!("conflicting Clara modifier {id:?}"));

@@ -1,7 +1,7 @@
 use crate::model::*;
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     _: usize,
     input: &CharacterBuild,
     reg: &CharacterRegistration,

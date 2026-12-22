@@ -4,7 +4,7 @@ use crate::model::*;
 use crate::modifiers::{ModifierDefinition, Property, PropertyChange, StackMode};
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     svarog: &SvarogBuild,
@@ -28,7 +28,7 @@ pub(crate) fn install(
     if svarog.has(1004) {
         let owner = &scene.allies[index].id;
         let id = format!("clara.elite/{owner}");
-        let m = &mut scene.mechanics;
+        let m = &mut *scene.mechanics;
         if m.modifier_definitions.contains_key(&id) || m.status_rules.contains_key(&id) {
             return Err(format!("conflicting Clara modifier {id}"));
         }

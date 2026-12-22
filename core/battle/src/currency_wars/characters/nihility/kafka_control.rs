@@ -5,7 +5,7 @@ use crate::{
     modifiers::{Lifetime, ModifierDefinition, StackMode, TickUnit},
 };
 
-impl Scenario {
+impl CharacterSetup<'_> {
     pub(crate) fn install_kafka_control(&mut self, index: usize, stars: u8) -> Result<(), String> {
         let (damage, detonation) = match stars {
             1 => (8., 4.),
@@ -13,7 +13,7 @@ impl Scenario {
             3 => (80., 10.),
             _ => return Err("Kafka control requires 1 to 3 stars".into()),
         };
-        let rules = &mut self.mechanics;
+        let rules = &mut *self.mechanics;
         let states = [
             (KAFKA_MIND_CONTROL, StatusKind::Control),
             (KAFKA_MIND_BOMB, StatusKind::Debuff),

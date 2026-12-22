@@ -279,7 +279,7 @@ fn reactions(input: &CharacterBuild) -> Vec<Effect> {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
@@ -297,14 +297,14 @@ pub(crate) fn install(
 }
 
 pub(crate) fn install_with(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     p: &Parameters,
     upgrades: &Upgrades,
 ) -> Result<(), String> {
     let unit = &mut scene.allies[index];
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let owner = &input.owner;
     let values = m.dynamic_values.entry(owner.clone()).or_default();
     if values.contains_key(CHARGE) || m.ultimate_resources.contains_key(owner) {

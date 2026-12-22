@@ -376,11 +376,11 @@ fn technique(profile: BreakDamage) -> Vec<Effect> {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
 ) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let e6 = b.eidolons >= 6;
     let cap = if e6 { 15. } else { 10. };
     let gain = |amount| {

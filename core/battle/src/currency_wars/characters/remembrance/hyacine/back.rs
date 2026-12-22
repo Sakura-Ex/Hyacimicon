@@ -130,7 +130,7 @@ fn passives(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
 }
 
 pub(super) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     i: usize,
@@ -139,7 +139,7 @@ pub(super) fn install(
     let stage = [1.6, 2., 2.4][i];
     unit.stats.speed *= stage;
     unit.actions = vec![action(input, i, false), action(input, i, true)];
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     *m.base_speed
         .get_mut(&input.owner)
         .ok_or("missing Hyacine base speed")? *= stage;
@@ -161,7 +161,7 @@ pub(super) fn install(
         .ok_or("missing Ica currency wars panel")?;
     panel.row = BattleRow::Front;
     base::common(
-        &mut scene.mechanics,
+        scene.mechanics,
         input,
         Some(Back {
             heal_ratio: [0.02, 0.04, 0.08][i],

@@ -101,13 +101,13 @@ fn action(id: &str, effects: Vec<Effect>) -> Action {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     build: &SvarogBuild,
 ) -> Result<(), String> {
     let snap = Snap::new(build);
     let owner = &scene.allies[index].id;
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let mut effects = Vec::new();
     if snap.layers > 0 {
         let buff = format!("svarog.damage/{owner}");
@@ -169,8 +169,12 @@ pub(crate) fn install(
 
 // 110000051 在前台扣血后严格比较 30%。将已触发标记写在克拉拉身上，
 // 同一段群攻的后续受击者也能看到它。响指由克拉拉执行，沿用同一增伤来源。
-fn emergency(scene: &mut Scenario, index: usize, effects: Vec<Effect>) -> Result<(), String> {
-    let m = &mut scene.mechanics;
+fn emergency(
+    scene: &mut CharacterSetup<'_>,
+    index: usize,
+    effects: Vec<Effect>,
+) -> Result<(), String> {
+    let m = &mut *scene.mechanics;
     let marker = format!("svarog.emergency/{}", scene.allies[index].id);
     register(m, &marker, 1, vec![])?;
     let mut activate = vec![

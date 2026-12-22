@@ -163,7 +163,7 @@ fn pursuit(m: &mut Mechanics, b: &CharacterBuild, abyss: f64) -> Action {
     action(FOLLOW, ActionKind::FollowUp, effects)
 }
 
-fn abyss(scene: &Scenario, team: &Team, b: &CharacterBuild, include_back: bool) -> f64 {
+fn abyss(scene: &CharacterSetup<'_>, team: &Team, b: &CharacterBuild, include_back: bool) -> f64 {
     if !b.traces.b2 {
         return 1.;
     }
@@ -293,7 +293,7 @@ fn technique(m: &mut Mechanics, b: &CharacterBuild, ult: &mut Action) {
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     reg: &CharacterRegistration,
@@ -303,7 +303,7 @@ pub(crate) fn install(
 }
 
 pub(crate) fn install_with_rules(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     b: &CharacterBuild,
     _reg: &CharacterRegistration,
@@ -313,7 +313,7 @@ pub(crate) fn install_with_rules(
 ) -> Result<(), String> {
     let multiplier = abyss(scene, team, b, include_back);
     let unit = &mut scene.allies[index];
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     if m.ultimate_resources.contains_key(&b.owner) {
         return Err(format!("conflicting Acheron resource for {:?}", b.owner));
     }

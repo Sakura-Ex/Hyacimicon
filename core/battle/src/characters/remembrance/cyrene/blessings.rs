@@ -119,7 +119,10 @@ fn listen(
 
 // 角色身份由组装方提供。每个实例独立标记，避免按名字或技能猜测实际目标。
 type Ids = std::collections::BTreeMap<String, u32>;
-fn heirs<'a>(scene: &'a Scenario, ids: &'a Ids) -> impl Iterator<Item = (usize, u32)> + 'a {
+fn heirs<'a>(
+    scene: &'a CharacterSetup<'_>,
+    ids: &'a Ids,
+) -> impl Iterator<Item = (usize, u32)> + 'a {
     scene.participants().filter_map(move |(i, unit)| {
         let id = *ids.get(&unit.id)?;
         matches!(id, 1402..=1410 | 1412..=1415 | 8007 | 8008).then_some((i, id))
@@ -130,7 +133,7 @@ fn marker(i: usize) -> String {
 }
 
 pub(super) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     _: usize,
     input: &CharacterBuild,
     ids: &Ids,
@@ -149,7 +152,7 @@ pub(super) fn install(
             scene.prepare_element(i, crate::elements::Element::Fire);
         }
     }
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     status(
         m,
         NORMAL,
@@ -211,8 +214,8 @@ pub(super) fn install(
     Ok(())
 }
 
-pub(crate) fn link_sprites(scene: &mut Scenario) {
-    let m = &mut scene.mechanics;
+pub(crate) fn link_sprites(scene: &mut CharacterSetup<'_>) {
+    let m = &mut *scene.mechanics;
     if !m.modifier_definitions.contains_key(NORMAL) {
         return;
     }
@@ -261,7 +264,11 @@ pub(crate) fn link_sprites(scene: &mut Scenario) {
     }
 }
 
-pub(super) fn on_cast(scene: &Scenario, input: &CharacterBuild, ids: &Ids) -> Vec<Effect> {
+pub(super) fn on_cast(
+    scene: &CharacterSetup<'_>,
+    input: &CharacterBuild,
+    ids: &Ids,
+) -> Vec<Effect> {
     let scale = growth(input);
     let mut effects = vec![];
     for (i, id) in heirs(scene, ids) {
@@ -303,7 +310,7 @@ pub(super) fn on_cast(scene: &Scenario, input: &CharacterBuild, ids: &Ids) -> Ve
 }
 
 pub(super) fn grant(
-    scene: &Scenario,
+    scene: &CharacterSetup<'_>,
     input: &CharacterBuild,
     target: Target,
     ids: &Ids,

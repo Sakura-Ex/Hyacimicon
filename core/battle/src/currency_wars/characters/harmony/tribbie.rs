@@ -98,13 +98,13 @@ fn back_passives(m: &mut Mechanics, index: usize, input: &CharacterBuild) -> Res
 }
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
-    let m = &mut scene.mechanics;
+    let m = &mut *scene.mechanics;
     let back = m.ally_row(index) == BattleRow::Back;
     let panel = m
         .currency_wars

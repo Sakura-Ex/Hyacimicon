@@ -2,7 +2,7 @@ use crate::currency_wars::characters::elation::yao_guang as war;
 use crate::model::*;
 
 pub(crate) fn install(
-    scene: &mut Scenario,
+    scene: &mut CharacterSetup<'_>,
     index: usize,
     input: &CharacterBuild,
     reg: &CharacterRegistration,
