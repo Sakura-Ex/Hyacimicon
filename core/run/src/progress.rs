@@ -28,6 +28,13 @@ pub struct DefeatProgress {
     pub percent: u8,
 }
 
+impl DefeatProgress {
+    /// 战斗结算按原始权重计算，整数 percent 仅供展示。
+    pub fn exact_percent(&self) -> f64 {
+        100.0 * self.defeated_weight as f64 / self.total_weight as f64
+    }
+}
+
 /// Checked weights for a scene whose ordinary progress is based on enemy defeats.
 #[derive(Debug)]
 pub struct DefeatProgressPlan<'a> {

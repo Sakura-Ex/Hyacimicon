@@ -23,7 +23,7 @@ struct NodeContext {
     hp_cap: u32,
     base_loss: u32,
     progress_loss_coefficient: u32,
-    progress_percent: Option<u8>,
+    progress_percent: Option<f64>,
     post_battle_healing: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     defeat_progress_weights: Option<Vec<EnemyDefeatWeight>>,
@@ -154,7 +154,7 @@ fn preview(
             input.progress_percent = checkpoints
                 .last()
                 .and_then(|checkpoint| checkpoint.progress.as_ref())
-                .map(|progress| progress.percent);
+                .map(DefeatProgress::exact_percent);
         }
         progress = Some(json!({
             "checkpoints": checkpoints,
@@ -257,7 +257,7 @@ mod tests {
         let report = preview(&scenario, 42, &script, node).unwrap();
         assert_eq!(
             report["ordinary_defeat_progress"]["effective_progress_percent"],
-            json!(0)
+            json!(0.0)
         );
         assert_eq!(
             report["ordinary_defeat_progress"]["checkpoints"]

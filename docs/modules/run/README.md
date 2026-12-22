@@ -4,9 +4,9 @@
 
 ## Inputs and rules
 
-Use this interface for ordinary timed nodes without an additional threshold penalty. Supply the effective base loss and progress loss coefficient, the squad's current HP and cap, the effective whole-number progress percentage after node adjustments, and the resolved recovery amount.
+Use this interface for ordinary timed nodes without an additional threshold penalty. Supply the effective base loss and progress loss coefficient, the squad's current HP and cap, the actual progress percentage after node adjustments (including fractional values), and the resolved recovery amount.
 
-The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss coefficient of 10. The March7thHoney 4.7 reference calculation waives both losses at 100% progress. Below 100%, apply the base loss first, then round `(100 - effective progress) × coefficient / 100` down and apply the progress loss. A squad at zero HP skips recovery. Otherwise, recovery is limited by the HP cap. The preview reports the requested and applied amount for each step. [4.7 penalty table](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPenaltyRule.json#L823-L956) · [4.7 reference settlement](https://github.com/Mar7thDev/March7thHoney/blob/d729daba9604e1e183e52519d0bc5590cb6f2bef/GameServer/Game/GridFight/GridFightSession.cs#L1835-L1883)
+The 4.7 rules `90013` and `90017` specify a base loss of 5 and a progress loss coefficient of 10. At 100% progress both losses are zero. Below 100%, apply the base loss first, then round `(100 - effective progress) × coefficient / 100` to the nearest integer, with ties rounded up. This follows the [project settlement rules](../../game-data/match.md#战斗血量结算). The March7thHoney example linked below uses truncation. A squad at zero HP skips recovery. Otherwise, recovery is limited by the HP cap. The preview reports the requested and applied amount for each step. [4.7 penalty table](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPenaltyRule.json#L823-L956) · [4.7 reference settlement](https://github.com/Mar7thDev/March7thHoney/blob/d729daba9604e1e183e52519d0bc5590cb6f2bef/GameServer/Game/GridFight/GridFightSession.cs#L1835-L1883)
 
 `Incomplete` means the battle has yet to reach settlement. `ProgressUnknown` means the effective progress is missing. `RecoveryUnknown` retains the two loss components and the HP after applying them. Pass `Some(0)` when the caller has established that no recovery applies. The caller resolves effective progress and talent activation. Verifying them against a complete in-game settlement remains separate from the reference calculation.
 
@@ -49,7 +49,7 @@ For an ordinary defeat-only node, the caller can use `defeat_progress_weights` i
 }
 ```
 
-The optional `ordinary_defeat_progress` section shows changes at decision or terminal boundaries and the resulting settlement percent. The code derives earned weight from the retained, permanently defeated enemy instances. An enemy alive after immediate revival earns no score. Future or unspawned instances remain in the denominator. An ambiguous retirement leaves that snapshot's progress unknown, and an incomplete battle has no effective settlement progress. For a node with HP-based, escape-based, or other progress adjustments, supply a separately resolved effective progress value. This example's defeat-weight calculation rounds down and is covered by a fixed A5 replay with caller-supplied weights. Native scoring and the actual complete encounter roster require their own evidence.
+The optional `ordinary_defeat_progress` section shows changes at decision or terminal boundaries and the resulting settlement percent. The code derives earned weight from the retained, permanently defeated enemy instances. An enemy alive after immediate revival earns no score. Future or unspawned instances remain in the denominator. An ambiguous retirement leaves that snapshot's progress unknown, and an incomplete battle has no effective settlement progress. For a node with HP-based, escape-based, or other progress adjustments, supply a separately resolved effective progress value. Checkpoints retain the rounded-down `percent` for display. Settlement uses `exact_percent()` from the original weights. With 3 of 17 points earned and a coefficient of 20, the display reads 17% and the progress loss is 16. Native scoring and the actual complete encounter roster require their own evidence.
 
 ## Validation
 
@@ -59,4 +59,4 @@ Run `cargo test -p run-core --locked` from the repository root. The tests run th
 
 `run_core::route` 保存 4.7 S2 的路线配置和阶段推进，区分补给、投资待选、正式节点进入和结束。该规则原型来自 `f6a56916`，保留其完整路线及错误阶段回归测试；正式运营接入应复用此路线或由同一版本规则数据生成路线，避免重复维护。早期独立 `match-session` crate 的向上取整结算不再接入。
 
-普通计时节点 HP 预览仍按当前参考实现进行整数截断；早期玩家观察记录中的四舍五入、门槛、回血及保底顺序尚需核对，正式结算不得将两种算法视为已统一。详见[整局规则](../../game-data/match.md)及[观察记录](../../game-data/match-observations.md)。
+普通计时节点预览采用项目在 2026-12-10 确认的四舍五入规则。Rust 调用方用 `Option<f64>` 传入实际进度。第一位面系数为 10 时，65% 的进度失血为 4 点，65.01% 为 3 点，另计基础失血。此预览仍按血量下限限制扣血，归零后跳过回血。遭遇和首领门槛、投资倍率及保险留给整局结算处理。详见[整局规则](../../game-data/match.md)及[观察记录](../../game-data/match-observations.md)。
