@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 023。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟和姬子·启行。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃和砂金已有前后台两套行为。
+已盘点 001 至 024。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟和姬子·启行。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金和镜流已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [023 姬子·启行](#023-姬子启行)，下一位是 **024 镜流**。下表的未确认项保留到第一版验收。
+当前已推进到 [024 镜流](#024-镜流)，下一位是 **025 符玄**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -71,6 +71,14 @@ scene.install_lineup(&builds, team)?;
 | 021 黄泉 | 虚无 1308、S2 前台 130802，残梦、集真赤、三斩选人、独立奇缘星魂、五月雨 | [专项与混编](../../../core/battle/tests/currency_wars/acheron.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 五月雨品级与抽取时点待校准 |
 | 022 昔涟 | 记忆 1415、S2 前台 141502，追忆、结界、德谬歌、黄金裔祝福与召唤羁绊 | [专项与混编](../../../core/battle/tests/currency_wars/cyrene.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 未接入角色的专属祝福、自动选人和实战判定见[清理清单](cleanup.md) |
 | 023 姬子·启行 | 智识 1510、S2 前台 151002，助战技、同行协议、拓星者、开拓银轨 | [战斗专项](../../../core/battle/tests/currency_wars/himeko_nova.rs)、[整局换位与羁绊](../../../core/match/tests/character_lineup.rs) | 歼破真实组队、自动发射和特殊锁血见[清理清单](cleanup.md) |
+| 024 镜流 | 毁灭 1212、S2 前后台 121202，转魄、朔望、月色与炼魄伏魔 | [战斗专项](../../../core/battle/tests/currency_wars/jingliu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 六魂上限、连击与插大同窗见[清理清单](cleanup.md) |
+
+### 024 镜流
+
+- [本体](../../../core/battle/src/characters/destruction/jingliu.rs)采用 4.7 `TurnBasedGameData@dfdfe3337` 中 `AvatarEnhancedSkill` 对应的 11212xx 生命倍率、行迹和六个常规星魂，核对 `Avatar_Advanced_Jingliu_00_Ability`。秘技进场回能与朔望只发一次，每波判定冻结。参照 [KQM 强化镜流](https://hsr.keqingmains.com/e/jingliu/)、[TapTap 强化机制解析](https://www.taptap.cn/moment/689744460501747869)和 [Prydwen](https://www.prydwen.gg/star-rail/characters/jingliu)。
+- 本体累计 20 次实际失血补 1 层朔望，同一次攻击按每个失血目标计一次，护盾全吸收不计。达到 2 层后进入转魄并提前行动。强化战技消耗最后一层时，插入终结技可保留转魄与月色。放弃插入后，回合结束时退出。
+- [S2 前后台](../../../core/battle/src/currency_wars/characters/destruction/jingliu.rs)核对 `GridFightRoleStar`、`GridFightFrontSkill`、`GridFightBackBESkillConfig`、`GridFightBackRoleRank`、两套 S2 Skill21 和[入画奇航图鉴](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E9%95%9C%E6%B5%81)。首次转魄拉条，重入时补朔望、刷新队伍增伤。前台能手动选中心和插大，统计全队失血。后台自动行动，只统计前台失血。两者均按其他前台队员各自实际耗血的 80% 发起治疗，刃会将治疗转成耗血。
+- 前后台清空加成均在原五段主目标和邻位公式内结算。每次连击重新判定耗层和耗血。29 项战斗专项覆盖三档星级、零至六魂重放、数值、续转魄、跨波冻结、连击与刃混编。整局验证同一角色暂离换位后重装。战斗默认 1051 项、全特性 1354 项，整局 59 项，工作区默认 1755 项、全特性 1817 项通过。
 
 ### 023 姬子·启行
 

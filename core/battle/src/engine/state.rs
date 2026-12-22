@@ -76,6 +76,8 @@ pub(super) struct AttackFrame<'a> {
     pub(super) boundary: AttackBoundary,
     /// 首次命中顺序。收尾回调仅能在末尾追加，恢复时截去临时追加的部分。
     pub(super) targets: Vec<usize>,
+    /// 破盾之前可能已经命中，首次实际损血单独记录。
+    pub(super) hp_loss_targets: Vec<usize>,
     /// 动作直接攻击已通知的目标。实际受击前可能退场，故与命中名单分开。
     pub(super) announced_targets: Vec<usize>,
     /// 有受击监听时按首次命中顺序累计各目标本组原伤害。
@@ -119,6 +121,7 @@ impl AttackFrame<'_> {
         self.guarded_target = None;
         self.boundary = AttackBoundary::Action;
         self.targets.clear();
+        self.hp_loss_targets.clear();
         self.announced_targets.clear();
         self.hit_shields.clear();
         self.hit_modifiers.clear();
@@ -758,6 +761,8 @@ pub(super) struct State<'a, F> {
     pub(super) continue_turn: bool,
     /// 插队可能嵌套，按相反顺序恢复选招点、执行者和费用预览。
     pub(super) continuations: Vec<(DecisionPoint, usize, u8, bool)>,
+    /// 完成选招和动作后，等待终结技插入窗口关闭的额外回合主人。
+    pub(super) closing_extra_turn: Option<usize>,
     /// Turn owner during its opening effects, before selection or action.
     pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
@@ -894,6 +899,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn has_ready_request(&self) -> bool {
         self.ready_request().is_some()
     }
+
+    pub(super) fn take_ending_extra_turn(&mut self) -> Option<usize> {
+        let actor = self.closing_extra_turn?;
+        if let Some(ReadyRequest::Turn(i)) = self.ready_request() {
+            if matches!(
+                self.pending.turns[i].kind,
+                RequestKind::Ultimate | RequestKind::FreeUltimate
+            ) {
+                return None;
+            }
+        }
+        self.closing_extra_turn = None;
+        Some(actor)
+    }
+
     pub(super) fn pop_ready_request(&mut self) -> Option<Pending> {
         match self.ready_request()? {
             ReadyRequest::Turn(i) => self.pending.turns.remove(i),
@@ -1135,6 +1155,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             extra_tier: 0,
             continue_turn: false,
             continuations: Vec::new(),
+            closing_extra_turn: None,
             opening_turn: None,
             hooks,
             by_event,

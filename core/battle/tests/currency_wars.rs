@@ -22,6 +22,7 @@ mod hyacine;
 mod imbibitor_lunae;
 mod installation;
 mod jade;
+mod jingliu;
 mod kafka;
 mod lineup;
 mod permansor_terrae;

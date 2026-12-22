@@ -285,6 +285,21 @@ const HUOHUO: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const JINGLIU: CharacterRegistration = CharacterRegistration {
+    id: 1212,
+    base_id: 1212,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Ice,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::destruction::jingliu::install(scene, index, input)
+    },
+};
+
 const BLADE: CharacterRegistration = CharacterRegistration {
     id: 1205,
     base_id: 1205,
@@ -402,6 +417,16 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             )
         },
         ..HUOHUO
+    },
+    JINGLIU,
+    CharacterRegistration {
+        id: 121202,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 70.,
+        install: |scene, index, input, _, _| {
+            crate::currency_wars::characters::destruction::jingliu::install(scene, index, input)
+        },
+        ..JINGLIU
     },
     BLADE,
     CharacterRegistration {

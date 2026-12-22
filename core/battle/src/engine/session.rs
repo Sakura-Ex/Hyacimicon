@@ -668,6 +668,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 .push((point, actor, tier, self.assist_turn));
             self.phase = Phase::Boundary;
         } else if point == DecisionPoint::ExtraTurn {
+            if self.state.by_event[BattleEvent::ExtraTurnEnd as usize]
+                .active(self.state.hooks.len())
+            {
+                self.state.closing_extra_turn = Some(actor);
+            }
             self.finish_or_defer_inserted_turn(actor);
         } else {
             self.phase = Phase::Boundary;
@@ -1074,6 +1079,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
                 Phase::AfterInsert => {
                     self.phase = Phase::Boundary;
+                    // 已插入的终结技可以补回回合资源。队首普通额外回合仍按原顺序执行。
+                    if let Some(actor) = self.state.take_ending_extra_turn() {
+                        self.state
+                            .dispatch(BattleEvent::ExtraTurnEnd, Some(actor), None)?;
+                    }
                     if let Some(request) = self.state.pop_ready_request() {
                         self.execute_request(request, automatic)?;
                     } else if let Some((point, actor, tier, assist)) =

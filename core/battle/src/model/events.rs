@@ -70,6 +70,8 @@ pub enum BattleEvent {
     FrontCharacterHpLost,
     /// 我方单位实际损血后仍存活，含忆灵与主动耗血。
     AllyHpLost,
+    /// 我方实际损血，同一次攻击对同一目标仅通知一次。主动耗血逐次通知。
+    AllyHpLostOncePerAttack,
     /// 以下护盾事件以持盾者为主体，来源为施加者。
     ShieldGained,
     ShieldBroken,
@@ -105,6 +107,8 @@ pub enum BattleEvent {
     CycleStart,
     /// 额外回合取得行动权后、重新选招前。终结技插入不计。
     ExtraTurnStart,
+    /// 额外回合动作完成，插入终结技结算完毕，下一额外回合尚未开始。
+    ExtraTurnEnd,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }

@@ -1195,9 +1195,12 @@ fn tribbie_uses_the_same_catalog_entry_for_both_rows() {
     }
 }
 fn paired_with_aglaea(catalog: CharacterCatalog, field: usize) -> MatchSession {
+    paired_at_cost(catalog, field, 4)
+}
+fn paired_at_cost(catalog: CharacterCatalog, field: usize, cost: u8) -> MatchSession {
     let lineup = [
         (catalog.character_id(5, 0), Field(0)),
-        (catalog.character_id(4, 0), Field(field)),
+        (catalog.character_id(cost, 0), Field(field)),
         (catalog.character_id(1, 0), Bench(0)),
         (catalog.character_id(1, 1), Bench(1)),
     ];
@@ -1836,5 +1839,49 @@ fn himeko_nova_uses_actual_trailblaze_members_and_discards_stale_template_totals
         assert!(
             (s.mechanics.currency_wars[1].front.bonus - if extra { 0.16 } else { 0. }).abs() < 1e-9
         );
+    }
+}
+
+#[test]
+fn jingliu_changes_kit_when_repositioned_and_reuses_her_account() {
+    let mut catalog =
+        CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 121202, 140202])
+        .unwrap();
+    let mut game = paired_at_cost(catalog, 1, 3);
+    for back in [false, true] {
+        let ticket = if back {
+            game.leave_battle().unwrap();
+            game.reposition(Field(1), Field(5)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        } else {
+            game.start_battle(|| 42).unwrap()
+        };
+        let mut s = scene();
+        s.allies.truncate(2);
+        let (_, roster) = ticket.prepare_lineup(&game, &s).unwrap();
+        assert_eq!(roster[1].id, 121202);
+        ticket
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
+            .unwrap();
+        assert!(s.is_participant(1));
+        assert_eq!(
+            s.mechanics.currency_wars[1].row,
+            if back {
+                BattleRow::Back
+            } else {
+                BattleRow::Front
+            }
+        );
+        assert_eq!(
+            s.allies[1]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Ultimate),
+            !back
+        );
+        let r = simulate(&s, ticket.seed).unwrap();
+        assert!(r.actions >= 2);
     }
 }

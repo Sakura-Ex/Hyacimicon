@@ -68,6 +68,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
+        let unit = &self.units[actor];
+        if let Some((id, required)) = self
+            .input
+            .mechanics
+            .action_modifier_requirements
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&action.id))
+        {
+            if unit.modifiers.instances.iter().any(|m| m.state.id == *id) != *required {
+                return false;
+            }
+        }
         self.form_allows(actor, action)
             && self.weaving.iter().all(|w| w.base.allows(actor, action))
             && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())

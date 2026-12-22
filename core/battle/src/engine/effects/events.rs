@@ -655,6 +655,21 @@ impl<F: DamageFormula> State<'_, F> {
             self.units[target].pending_zero = true;
         }
         let hooks = self.by_event[BattleEvent::HpLost as usize];
+        let event = BattleEvent::AllyHpLostOncePerAttack;
+        if loss > 0.
+            && self.units[target].ally
+            && self.by_event[event as usize].active(self.hooks.len())
+        {
+            let in_attack = context
+                .attack_snapshot()
+                .is_some_and(|hit| self.attack.snapshot.is_some_and(|frame| frame.id == hit.id));
+            if !in_attack || !self.attack.hp_loss_targets.contains(&target) {
+                if in_attack {
+                    self.attack.hp_loss_targets.push(target);
+                }
+                self.dispatch_event(event, Some(target.into()), Some(action), None, context)?;
+            }
+        }
         if loss > 0.
             && !zero
             && self.units[target].ally

@@ -519,6 +519,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub auto_skip_with_modifier: BTreeMap<String, BTreeMap<String, String>>,
+    /// 按单位和动作指定所需状态。true 要求持有，false 要求未持有。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub action_modifier_requirements: BTreeMap<String, BTreeMap<String, (String, bool)>>,
     /// 这些队员在外部决策模式下也自动行动和插入终结技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -846,6 +852,7 @@ impl Default for Mechanics {
             uninterruptible_extra_turns: Default::default(),
             turn_ticks_on_action: Default::default(),
             auto_skip_with_modifier: Default::default(),
+            action_modifier_requirements: Default::default(),
             assist_skills: Default::default(),
             automatic_allies: Default::default(),
             triggers: vec![],

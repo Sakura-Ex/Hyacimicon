@@ -39,7 +39,7 @@ flowchart TD
 引擎在以下四个时机产出决策点：
 
 1. **`DecisionPoint::NormalTurn`**。合法列表先列当前角色的普攻和战技，再列就绪的终结技。提交终结技后，下一次选招使用新的决策 ID。若前面已排有普通额外回合，终结技保留在队列中，当前角色继续选招。
-2. **`DecisionPoint::ExtraTurn`**：由机制赋予的额外行动回合。同样必须选取一个合法动作，执行后不消耗自然 AV 时间。
+2. **`DecisionPoint::ExtraTurn`**：由机制赋予的额外行动回合。同样必须选取一个合法动作，执行后不消耗自然 AV 时间。 队首已插入的终结技结算后派发 `ExtraTurnEnd`，再开始下一次额外回合。镜流在这里判断朔望是否仍为零。
 3. **`DecisionPoint::Insert`**：行动间隙的终结技插入窗口。调用方可从就绪的终结技列表中提交预插队请求，或提交 `None` 放弃本次插入机会。
 4. **`DecisionPoint::SegmentTarget`**。当前行动等待本段的目标或操作。观测中的 `segment_index` 从 1 开始，其他窗口为 `None`。
 
