@@ -50,7 +50,7 @@ impl FieldIndex {
         s: &'a Scenario,
         units: &mut [CombatUnit<'a>],
         budget: f64,
-    ) -> (Self, Vec<Axis<'a>>) {
+    ) -> Result<(Self, Vec<Axis<'a>>), String> {
         let mut axes = Vec::with_capacity(
             1 + units.len() + s.mechanics.traditional_summons.len() + Independents::capacity_for(s),
         );
@@ -59,15 +59,20 @@ impl FieldIndex {
             ..Axis::new("$countdown", 1.0, AxisKind::Countdown)
         });
         let initial_count = units.len() - s.allies.len();
+        let capacity = s.mechanics.queue_capacity.unwrap_or(0);
+        let mut queue_slots = Vec::new();
+        queue_slots
+            .try_reserve_exact(capacity)
+            .map_err(|_| "queue_capacity is too large")?;
+        queue_slots
+            .extend((0..capacity).map(|i| (i < initial_count).then_some(s.allies.len() + i)));
         let mut field = Self {
             members: Vec::with_capacity(units.len()),
             ally_count: 0,
             axes: vec![0],
             ultimates: Vec::new(),
             queue_next: initial_count,
-            queue_slots: (0..s.mechanics.queue_capacity.unwrap_or(0))
-                .map(|i| (i < initial_count).then_some(s.allies.len() + i))
-                .collect(),
+            queue_slots,
         };
         for (owner, unit) in units.iter_mut().enumerate() {
             if unit.absent {
@@ -88,7 +93,7 @@ impl FieldIndex {
             axes.push(axis);
         }
         field.ultimates.sort_unstable();
-        (field, axes)
+        Ok((field, axes))
     }
 
     fn register(&mut self, actor: usize, ally: bool) {
@@ -349,7 +354,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.spec.stats.speed,
             AxisKind::Normal(UnitId(index)),
         );
-        axis.dormant = unit.ally && self.input.mechanics.inactive_turns.contains(unit.spec.id);
+        axis.dormant = self.input.mechanics.inactive_turns.contains(unit.spec.id);
         unit.axis = Some(self.append_axis(axis));
         self.units.push(unit);
         index

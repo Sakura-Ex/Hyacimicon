@@ -134,24 +134,6 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
-        let direct = |effect: &Effect| match effect {
-            Effect::PerformerArea { .. } => Some(Target::AllEnemies),
-            Effect::Damage {
-                hits: 1.., target, ..
-            }
-            | Effect::DynamicDamage {
-                hits: 1.., target, ..
-            }
-            | Effect::DynamicElementalDamage {
-                hits: 1.., target, ..
-            }
-            | Effect::ElementalDamage { target, .. }
-            | Effect::ElationDamage { target, .. }
-            | Effect::TraitDamage { target, .. }
-            | Effect::FixedDamage { target }
-            | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
-            _ => None,
-        };
         let Some(effects) = explicit.or_else(|| {
             self.current_action
                 .filter(|active| {
@@ -179,7 +161,7 @@ impl<F: DamageFormula> State<'_, F> {
                     || selection.order != TargetOrder::Formation
                     || !effects
                         .iter()
-                        .any(|e| direct(e) == Some(Target::ContextTarget))
+                        .any(|e| targets::direct_attack_target(e) == Some(Target::ContextTarget))
                 {
                     continue;
                 }
@@ -188,7 +170,7 @@ impl<F: DamageFormula> State<'_, F> {
                 // 顶层弹射按可选范围预告，段数求值和落点抽取留给实际执行。
                 self.targets(actor, action, Target::AllEnemies)?
             } else if let Some(target @ (Target::AbilityTarget | Target::AllEnemies)) =
-                direct(effect)
+                targets::direct_attack_target(effect)
             {
                 self.targets(actor, action, target)?
             } else {

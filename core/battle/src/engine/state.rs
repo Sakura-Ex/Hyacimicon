@@ -600,9 +600,26 @@ enum ReadyRequest {
 pub(super) struct PendingQueue {
     turns: std::collections::VecDeque<Pending>,
     direct_actions: std::collections::VecDeque<Pending>,
+    /// 急救等插入只执行效果。跨选招暂停和 fork 保留同一时刻的出队计数。
+    progress: (u32, f64),
+    requests: usize,
 }
 
 impl PendingQueue {
+    pub(super) const LIMIT: usize = 10_000;
+
+    fn begin_request(&mut self, actions: u32, now: f64) -> Result<(), String> {
+        if self.progress != (actions, now) {
+            self.progress = (actions, now);
+            self.requests = 0;
+        }
+        if self.requests >= Self::LIMIT {
+            return Err("runtime request budget exceeded".into());
+        }
+        self.requests += 1;
+        Ok(())
+    }
+
     pub(super) fn push(&mut self, request: Pending) {
         match request.kind {
             RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn => {
@@ -1004,11 +1021,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Some(actor)
     }
 
-    pub(super) fn pop_ready_request(&mut self) -> Option<Pending> {
-        match self.ready_request()? {
+    pub(super) fn pop_ready_request(&mut self) -> Result<Option<Pending>, String> {
+        let Some(request) = self.ready_request() else {
+            return Ok(None);
+        };
+        self.pending
+            .begin_request(self.actions, self.timeline.now())?;
+        Ok(match request {
             ReadyRequest::Turn(i) => self.pending.turns.remove(i),
             ReadyRequest::Action => self.pending.direct_actions.pop_front(),
-        }
+        })
     }
 
     /// Read the actor's current stat for a damage, heal, or shield effect.
@@ -1065,6 +1087,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")] trace: bool,
     ) -> Result<Self, String> {
         let s = input;
+        let first_wave = s
+            .waves
+            .first()
+            .ok_or("scenario requires at least one wave")?;
+        if let Some(capacity) = s.mechanics.queue_capacity {
+            if capacity == 0 || s.waves.len() != 1 {
+                return Err(
+                    "queue_capacity requires positive capacity and exactly one wave".into(),
+                );
+            }
+        }
         s.validate_opposing_ids()?;
         s.mechanics.validate_positions(s.allies.len())?;
         s.mechanics.validate_action_targets(&s.allies)?;
@@ -1231,8 +1264,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let initial_count = s
             .mechanics
             .queue_capacity
-            .unwrap_or(s.waves[0].len())
-            .min(s.waves[0].len());
+            .unwrap_or(first_wave.len())
+            .min(first_wave.len());
         let mut units = Vec::with_capacity(s.allies.len() + initial_count);
         let mut next_slot = [0; 2];
         for (i, ally) in s.roster() {
@@ -1255,7 +1288,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let performers =
             std::sync::Arc::new(super::performers::bind(s, &mut units, &modifier_index)?);
         let element_profiles = Self::prepare_memosprites(s, &units)?;
-        for (slot, enemy) in s.waves[0].iter().take(initial_count).enumerate() {
+        for (slot, enemy) in first_wave.iter().take(initial_count).enumerate() {
             let mut unit = CombatUnit::enemy(enemy, slot, &s.mechanics);
             if let Some(rule) = &s.mechanics.hp_occupation {
                 unit.initialize_occupation(rule, &units)?;
@@ -1265,7 +1298,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for unit in &mut units {
             unit.bind_form_modifier(&modifier_index);
         }
-        let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget());
+        let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
         let end = hooks.len();
         let observes = |event: BattleEvent| by_event[event as usize].active(end);
         Ok(Self {

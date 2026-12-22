@@ -279,7 +279,7 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub skill_point_substitutes: std::collections::BTreeMap<String, String>,
-    /// Some enables a finite queue in `waves[0]`; remaining waves must be absent.
+    /// 有限敌人队列的在场槽位数。启用时容量须为正，所有敌人按顺序列在唯一一波中。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -813,7 +813,18 @@ impl Scenario {
                 .iter()
                 .filter(|a| a.kind == ActionKind::Ultimate)
                 .peekable();
-            if ultimates.peek().is_none() {
+            // 后续阶段可以替换整张动作表，其费用由 validate_enemy_phases 按阶段校验。
+            if ultimates.peek().is_none()
+                && !self
+                    .mechanics
+                    .enemy_phases
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|phase| phase.actions.as_ref())
+                    .flatten()
+                    .any(|a| a.kind == ActionKind::Ultimate)
+            {
                 return Err(format!("ultimate resource for {id:?} requires an ultimate"));
             }
             if let Some(action) = ultimates.find(|a| a.energy_cost != 0.0) {

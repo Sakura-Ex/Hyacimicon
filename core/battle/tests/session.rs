@@ -1,3 +1,4 @@
+mod boundary_cases;
 mod core;
 #[cfg(feature = "diagnostics")]
 mod engine;
