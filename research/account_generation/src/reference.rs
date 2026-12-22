@@ -1,12 +1,12 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
-use account_core::{RelicMainStat, RelicSubStat, TraceConfig, reference::traces::TraceCatalog};
+use account_core::{
+    RelicMainStat, RelicSubStat, TraceConfig,
+    reference::traces::{TraceBinding, TraceCatalog},
+};
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{CharacterSpec, GenerationError, GoldCategory};
-
-/// 由构建脚本生成的内置角色 ID 与 JSON 文本索引。
-const BUNDLED_PROFILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/profiles.rs"));
 
 /// 可复用的同版本生成资料，包含角色、光锥、推荐配装和行迹条件。
 ///
@@ -54,7 +54,7 @@ pub(crate) struct Profile {
     pub path: String,
     /// 金数预算类别。
     pub category: GoldCategory,
-    /// 显式覆盖的能力版本，或与角色行迹匹配的最高 4.7 绑定版本。无匹配时为空。
+    /// 显式覆盖的能力版本，或与角色行迹匹配的最高版本。两种来源均未提供时为空。
     pub ability_version: Option<u32>,
     /// 专锥覆盖指定的 ID，未指定时取推荐列表中的首个同命途五星光锥。
     pub signature: Option<String>,
@@ -112,6 +112,8 @@ struct Manifest {
     version: String,
     /// 生成账号需保留的图鉴快照 ID。
     catalog_snapshot: Option<String>,
+    /// 传入行迹资料时用于校验的快照 ID。
+    trace_snapshot_id: Option<String>,
 }
 
 /// 上游光锥 JSON 中生成所需的字段。
@@ -188,37 +190,53 @@ struct TraceLevel {
     pre_point: Vec<u32>,
 }
 
-/// 创建内置或外部的生成参考资料。
+/// 每个节点恰好绑定一次，技能和一次性节点的分类与生成账号时一致。
+fn matches_trace_tree(binding: &TraceBinding, traces: &BTreeMap<String, TraceLevels>) -> bool {
+    let mut remaining = traces
+        .iter()
+        .map(|(id, levels)| (id.as_str(), levels))
+        .collect::<BTreeMap<_, _>>();
+    for skill in binding.skills.values() {
+        let Some(levels) = remaining.remove(skill.node_id.as_str()) else {
+            return false;
+        };
+        let ids = &levels[&1].level_up_skill_id;
+        if ids.is_empty()
+            || !ids
+                .iter()
+                .map(u32::to_string)
+                .eq(skill.skill_ids.iter().cloned())
+            || levels
+                .last_key_value()
+                .is_none_or(|(&level, _)| level != skill.max_level)
+        {
+            return false;
+        }
+    }
+    for node in binding.nodes.values() {
+        if remaining
+            .remove(node.as_str())
+            .is_none_or(|levels| !levels[&1].level_up_skill_id.is_empty())
+        {
+            return false;
+        }
+    }
+    remaining.is_empty()
+}
+
+/// 创建外部的生成参考资料。
 impl AccountReference {
-    /// 加载随程序提供的 4.7 生成资料，采用资料中的分类、推荐光锥及行迹。
-    pub fn bundled() -> Result<Self, GenerationError> {
-        Self::bundled_with(&ReferenceOverrides::default())
-    }
-
-    /// 加载内置 4.7 资料并应用指定的金数类别、专锥和能力版本。
-    pub fn bundled_with(overrides: &ReferenceOverrides) -> Result<Self, GenerationError> {
-        Self::load(
-            include_str!("../data/source-manifest.json"),
-            include_str!("../data/character.json"),
-            include_str!("../data/lightcone.json"),
-            |id| {
-                BUNDLED_PROFILES
-                    .iter()
-                    .find(|(key, _)| *key == id)
-                    .ok_or_else(|| error(format!("缺少角色 {id} 的内置生成资料")))
-                    .and_then(|(_, source)| parse(source, id))
-            },
-            overrides,
-        )
-    }
-
-    /// 加载外部资料目录，文件格式与内置资料相同。
+    /// 加载外部资料目录。调用方可提供配套行迹资料以识别能力版本。
     ///
     /// 目录需包含 `source-manifest.json`、`character.json`、`character/<角色 ID>.json`
     /// 和 `lightcone.json`。清单版本决定游戏版本标记；清单中的 `catalog_snapshot`
     /// 会保留到生成的原始账号。角色资料须覆盖目录列出的角色，并为每个行迹节点
     /// 提供一级 `pre_point`；缺少前置节点或存在循环依赖时加载失败。
-    pub fn from_dir(path: &Path, overrides: &ReferenceOverrides) -> Result<Self, GenerationError> {
+    pub fn from_dir(
+        path: &Path,
+        trace_catalog: Option<&TraceCatalog>,
+        overrides: &ReferenceOverrides,
+    ) -> Result<Self, GenerationError> {
         Self::load(
             &read(&path.join("source-manifest.json"))?,
             &read(&path.join("character.json"))?,
@@ -232,6 +250,7 @@ impl AccountReference {
                     id,
                 )
             },
+            trace_catalog,
             overrides,
         )
     }
@@ -242,9 +261,15 @@ impl AccountReference {
         characters: &str,
         cones: &str,
         profile: impl Fn(&str) -> Result<ProfileSource, GenerationError>,
+        trace_catalog: Option<&TraceCatalog>,
         overrides: &ReferenceOverrides,
     ) -> Result<Self, GenerationError> {
         let manifest: Manifest = parse(manifest, "source-manifest.json")?;
+        if let Some(traces) = trace_catalog {
+            traces
+                .validate_snapshot(&manifest.version, manifest.trace_snapshot_id.as_deref())
+                .map_err(error)?;
+        }
         let catalog: BTreeMap<String, serde::de::IgnoredAny> = parse(characters, "character.json")?;
         let cones: BTreeMap<String, ConeSource> = parse(cones, "lightcone.json")?;
         let mut light_cones = BTreeMap::new();
@@ -270,11 +295,6 @@ impl AccountReference {
                 },
             );
         }
-        let trace_catalog = if manifest.version == "4.7" {
-            Some(TraceCatalog::bundled().map_err(|cause| error(cause.to_string()))?)
-        } else {
-            None
-        };
         let mut characters = BTreeMap::new();
         for id in catalog.into_keys() {
             let source = profile(&id)?;
@@ -296,29 +316,23 @@ impl AccountReference {
                 }
             }
             // 推荐资料可能保留旧版行迹。用实际节点确定原始配置的能力版本。
-            let ability_version = overrides.ability_versions.get(&id).copied().or_else(|| {
-                trace_catalog
-                    .as_ref()?
+            let requested = overrides.ability_versions.get(&id).copied();
+            let ability_version = if let Some(bindings) = trace_catalog {
+                let version = bindings
                     .characters
                     .iter()
-                    .filter(|binding| binding.character_id == id)
                     .filter(|binding| {
-                        binding.skills.values().all(|skill| {
-                            traces.get(&skill.node_id).is_some_and(|levels| {
-                                levels[&1]
-                                    .level_up_skill_id
-                                    .iter()
-                                    .map(u32::to_string)
-                                    .eq(skill.skill_ids.iter().cloned())
-                                    && levels
-                                        .last_key_value()
-                                        .is_some_and(|(&level, _)| level == skill.max_level)
-                            })
-                        }) && binding.nodes.values().all(|node| traces.contains_key(node))
+                        binding.character_id == id
+                            && requested.is_none_or(|v| v == binding.ability_version)
                     })
-                    .max_by_key(|binding| binding.ability_version)
+                    .filter(|binding| matches_trace_tree(binding, &traces))
                     .map(|binding| binding.ability_version)
-            });
+                    .max()
+                    .ok_or_else(|| error(format!("角色 {id} 没有匹配的行迹能力版本")))?;
+                Some(version)
+            } else {
+                requested
+            };
             let recommended: Vec<_> = ids(source.lightcones)
                 .into_iter()
                 .filter(|cone_id| {
@@ -617,7 +631,7 @@ fn error(message: impl Into<String>) -> GenerationError {
 }
 
 /// 覆盖参考资料解析、校验和外部快照传递的单元测试。
-#[cfg(test)]
+#[cfg(all(test, feature = "private-data-tests"))]
 mod tests {
     use super::*;
     use crate::{AccountRequest, ChaCha8Rng, SeedableRng, generate_account};
@@ -626,8 +640,10 @@ mod tests {
     /// 验证非法推荐主词条、套装和未知属性会在随机选择前被拒绝。
     #[test]
     fn loading_rejects_invalid_recommendations_before_random_selection() {
-        let original: Value =
-            serde_json::from_str(include_str!("../data/character/1310.json")).unwrap();
+        let original: Value = serde_json::from_str(&crate::private_test_data::read_reference(
+            "character/1310.json",
+        ))
+        .unwrap();
         for (field, candidates, message) in [
             ("set4_id_list", json!([101, 999]), "1310 的推荐套装 999"),
             ("set2_id_list", json!([301, 101]), "1310 的推荐套装 101"),
@@ -645,10 +661,11 @@ mod tests {
             let mut profile = original.clone();
             profile["relics"][field] = candidates;
             let result = AccountReference::load(
-                include_str!("../data/source-manifest.json"),
+                &crate::private_test_data::read_reference("source-manifest.json"),
                 r#"{"1310":null}"#,
-                include_str!("../data/lightcone.json"),
+                &crate::private_test_data::read_reference("lightcone.json"),
                 |_| Ok(serde_json::from_value(profile.clone()).unwrap()),
+                Some(&crate::private_test_data::trace_catalog()),
                 &ReferenceOverrides::default(),
             );
             assert!(
@@ -660,8 +677,10 @@ mod tests {
     /// 验证分类冲突、无效专锥、缺失前置和循环前置均导致加载失败。
     #[test]
     fn edited_references_reject_inconsistent_categories_signatures_and_prerequisites() {
-        let original: Value =
-            serde_json::from_str(include_str!("../data/character/1310.json")).unwrap();
+        let original: Value = serde_json::from_str(&crate::private_test_data::read_reference(
+            "character/1310.json",
+        ))
+        .unwrap();
         for (profile, overrides, expected) in [
             (
                 original.clone(),
@@ -714,10 +733,11 @@ mod tests {
             ),
         ] {
             let loaded = AccountReference::load(
-                include_str!("../data/source-manifest.json"),
+                &crate::private_test_data::read_reference("source-manifest.json"),
                 r#"{"1310":null}"#,
-                include_str!("../data/lightcone.json"),
+                &crate::private_test_data::read_reference("lightcone.json"),
                 |_| Ok(serde_json::from_value(profile.clone()).unwrap()),
+                Some(&crate::private_test_data::trace_catalog()),
                 &overrides,
             );
             assert!(
@@ -730,15 +750,18 @@ mod tests {
     /// 验证统一五星配装从推荐列表筛选五星光锥并拒绝无效专锥覆盖。
     #[test]
     fn uniform_welt_build_uses_a_five_star_cone_when_a_four_star_is_recommended_first() {
-        let mut profile: Value =
-            serde_json::from_str(include_str!("../data/character/1004.json")).unwrap();
+        let mut profile: Value = serde_json::from_str(&crate::private_test_data::read_reference(
+            "character/1004.json",
+        ))
+        .unwrap();
         profile["lightcones"] = json!([21001, 23004]);
         let load = |overrides: &ReferenceOverrides| {
             AccountReference::load(
-                include_str!("../data/source-manifest.json"),
+                &crate::private_test_data::read_reference("source-manifest.json"),
                 r#"{"1004":null}"#,
-                include_str!("../data/lightcone.json"),
+                &crate::private_test_data::read_reference("lightcone.json"),
                 |_| Ok(serde_json::from_value(profile.clone()).unwrap()),
+                Some(&crate::private_test_data::trace_catalog()),
                 overrides,
             )
         };
@@ -763,15 +786,18 @@ mod tests {
     /// 验证外部快照标识会写入 RawAccount，且专锥覆盖可补齐缺失推荐。
     #[test]
     fn external_snapshot_retains_its_id_and_can_provide_a_missing_signature() {
-        let mut profile: Value =
-            serde_json::from_str(include_str!("../data/character/1004.json")).unwrap();
+        let mut profile: Value = serde_json::from_str(&crate::private_test_data::read_reference(
+            "character/1004.json",
+        ))
+        .unwrap();
         profile["lightcones"] = json!([]);
         let load = |overrides: &ReferenceOverrides| {
             AccountReference::load(
                 r#"{"version":"4.7","catalog_snapshot":"test-snapshot"}"#,
                 r#"{"1004":null}"#,
-                include_str!("../data/lightcone.json"),
+                &crate::private_test_data::read_reference("lightcone.json"),
                 |_| Ok(serde_json::from_value(profile.clone()).unwrap()),
+                Some(&crate::private_test_data::trace_catalog()),
                 overrides,
             )
         };
@@ -795,4 +821,22 @@ mod tests {
         );
         assert_eq!(result.account.light_cones[0].light_cone_id, "23004");
     }
+}
+
+/// 两名角色竞争唯一光锥，另外两名使用不同命途的普通光锥。
+#[cfg(all(test, not(feature = "private-data-tests")))]
+pub(crate) fn allocation_reference() -> AccountReference {
+    AccountReference::load(
+        r#"{"version":"test"}"#,
+        r#"{"1004":null,"1005":null,"1103":null,"8009":null}"#,
+        r#"{"24003":{"rank":"Rank4","baseType":"Warrior"},"21006":{"rank":"Rank4","baseType":"Mage"}}"#,
+        |id| {
+            let mut profile: ProfileSource = parse(include_str!("../tests/fixtures/reference/character/999991.json"),"synthetic")?;
+            let unique = matches!(id,"1004"|"1005");
+            profile.base_type = if unique {"Warrior"} else {"Mage"}.into();
+            profile.lightcones = vec![if unique { 24003 } else { 21006 }];
+            Ok(profile)
+        },
+        None, &ReferenceOverrides::default()
+    ).unwrap()
 }
