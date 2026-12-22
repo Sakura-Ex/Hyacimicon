@@ -9,6 +9,8 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::FixedDamage { .. }
             | Effect::MaxHpTrueDamage { .. }
             | Effect::ElationDamage { .. }
+            | Effect::WolfBarrage
+            | Effect::WolfBox { .. }
             | Effect::DynamicDamage { .. }
             | Effect::ElementalDamage { .. }
             | Effect::TraitDamage { .. }
@@ -270,7 +272,9 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         effects: &[Effect],
     ) -> Result<(), String> {
-        if !self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len()) {
+        if self.input.mechanics.yao_guang.is_none()
+            && !self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len())
+        {
             return self.apply_effects(actor, action, effects);
         }
         let Some(last) = effects.iter().rposition(can_extend_attack) else {
@@ -294,6 +298,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn complete_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
+        self.yao_additional(actor, action)?;
         if !self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len()) {
             return Ok(());
         }

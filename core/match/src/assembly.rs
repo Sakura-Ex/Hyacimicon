@@ -198,12 +198,33 @@ fn prepare(
     // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
     let mut prepared = scene.clone();
     start.apply_to(game, &mut prepared.mechanics, &fields)?;
+    let weakening = game.run().silver_wolf_weakening(game.route().current().id);
+    if weakening != 0 {
+        let factor = 1.0 - f64::from(weakening) / 100.0;
+        for enemy in prepared.waves.iter_mut().flatten() {
+            enemy.stats.max_hp *= factor;
+            enemy.initial_hp *= factor;
+            enemy.stats.independent_multiplier *= factor;
+            enemy.stats.speed *= factor;
+            if let Some(speed) = prepared.mechanics.base_speed.get_mut(&enemy.id) {
+                *speed *= factor;
+            }
+            if let Some(phases) = prepared.mechanics.enemy_phases.get_mut(&enemy.id) {
+                for phase in phases {
+                    phase.max_hp *= factor;
+                }
+            }
+        }
+    }
     // 战斗层在羁绊列表为空时沿用模板，运营空列表表示本次没有羁绊。
     prepared.mechanics.trait_status.clear();
     prepared.apply_soulglad(&mut lineup, start.seed)?;
     for ((member, build), ally) in members.iter().zip(&mut lineup).zip(&prepared.allies) {
         let stars = build.stars;
         configure(member.unit, build);
+        build
+            .silver_wolf_console
+            .clone_from(&member.silver_wolf_console);
         build.extra_height = build
             .extra_height
             .checked_add(member.extra_height)

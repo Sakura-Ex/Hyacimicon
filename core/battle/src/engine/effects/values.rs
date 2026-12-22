@@ -16,7 +16,7 @@ impl<F: DamageFormula> State<'_, F> {
         if target == Target::EventTarget {
             if let Some(i) = self.event.target.filter(|&i| !self.units[i].alive()) {
                 let amount = self.evaluate(i, value)?;
-                self.write_dynamic_value(actor, i, key, amount);
+                self.write_dynamic_value(actor, i, key, amount)?;
                 return Ok(());
             }
         }
@@ -27,22 +27,30 @@ impl<F: DamageFormula> State<'_, F> {
                 if let Some(&first) = recipients.first() {
                     let amount = self.evaluate(first, value)?;
                     for &recipient in recipients {
-                        self.write_dynamic_value(actor, recipient, key, amount);
+                        self.write_dynamic_value(actor, recipient, key, amount)?;
                     }
                 }
             }
             _ => {
                 for &recipient in recipients {
                     let amount = self.evaluate(recipient, value)?;
-                    self.write_dynamic_value(actor, recipient, key, amount);
+                    self.write_dynamic_value(actor, recipient, key, amount)?;
                 }
             }
         }
         Ok(())
     }
 
-    fn write_dynamic_value(&mut self, _actor: usize, recipient: usize, key: &str, amount: f64) {
+    pub(super) fn write_dynamic_value(
+        &mut self,
+        _actor: usize,
+        recipient: usize,
+        key: &str,
+        amount: f64,
+    ) -> Result<(), String> {
+        let amount = self.wolf_limit(recipient, key, amount);
         let values = &mut self.units[recipient].dynamic_values;
+        let old = values.get(key).copied().unwrap_or_default();
         if let Some(slot) = values.get_mut(key) {
             *slot = amount;
         } else {
@@ -57,6 +65,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(amount),
             None,
         );
+        self.wolf_value(recipient, key, old, amount)
     }
 
     fn team_damage_to_enemy(&self, actor: usize) -> bool {
@@ -205,6 +214,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .iter()
                 .any(|&i| self.is_primary_enemy(actor, i)),
             Condition::ElationPromoted => self.elation_promoted(actor),
+            Condition::ExtraTurn => self.in_extra_turn(actor),
             Condition::HasBanger => self.banger(actor) > 0.,
             Condition::AbilityTargetHasWeakness { element } => {
                 self.target_has_weakness(self.bound_target, *element, "ability")?
@@ -348,6 +358,9 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(target) = target.filter(|&index| self.units[index].alive()) else {
             return Ok(false);
         };
+        if self.wolf_weakness(target) {
+            return Ok(true);
+        }
         let natural = self
             .input
             .mechanics

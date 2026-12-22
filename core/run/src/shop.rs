@@ -219,6 +219,7 @@ impl RunState {
         if let Some(pool) = &mut self.pool {
             pool.acquire_reserved(character, count * offer.copies());
         }
+        self.record_console_acquisition(character, count);
         self.promote_unit(promoted);
         Ok((self.finish_promotion(promoted, character), count))
     }

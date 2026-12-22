@@ -9,6 +9,7 @@ pub use garden::{Chimera, ChimeraId, ChimeraKind, Garden, Recruitment};
 mod wish;
 pub use wish::WishProgress;
 mod phainon;
+mod silver_wolf;
 mod svarog;
 pub use svarog::SvarogProgress;
 mod imbibitor;
@@ -68,6 +69,7 @@ pub(crate) struct Traits {
     garden: Option<Box<Garden>>,
     wish: Option<Box<wish::Wish>>,
     svarog: SvarogProgress,
+    console: silver_wolf::Console,
     phainon: phainon::Phainon,
     imbibitor: Option<imbibitor::Choice>,
     targets: Vec<targets::Selection>,
@@ -89,6 +91,7 @@ impl Traits {
             garden: catalog.garden.as_ref().map(Garden::new),
             wish: None,
             svarog: SvarogProgress::default(),
+            console: Default::default(),
             phainon: phainon::Phainon::default(),
             imbibitor: None,
             targets: Vec::new(),
@@ -223,6 +226,7 @@ impl RunState {
             self.unit_mut(back).stars = self.unit(source).stars;
         }
         self.update_imbibitor(None, Some(unit));
+        self.sync_console_trait();
         if self.unit(unit).stars == 3 {
             self.sync_trait_effects();
         } else {
@@ -238,6 +242,7 @@ impl RunState {
         self.update_field_traits(outgoing, incoming);
         self.sync_twin_dragons(outgoing, incoming);
         self.sync_svarog();
+        self.sync_console_trait();
         self.sync_trait_effects();
     }
 

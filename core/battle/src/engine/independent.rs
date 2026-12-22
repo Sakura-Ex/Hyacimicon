@@ -19,6 +19,8 @@ pub(super) struct Independents {
     pub(super) performers: Vec<usize>,
     pub(super) bangers: Vec<(usize, f64, u8)>,
     pub(super) moment_damage: Option<f64>,
+    pub(super) extra_moments: std::collections::VecDeque<f64>,
+    pub(super) extra_points: Option<f64>,
 }
 
 impl Independents {

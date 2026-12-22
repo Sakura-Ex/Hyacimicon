@@ -139,6 +139,12 @@ let result = simulate(&scene, start.seed)?;
 - 353201 增加 20 个百分点的记录比例，行动后回能 10。已启用开拓商店的对局中，穿戴者在场上进入新节点，按一至三星获得 10、20、100 开拓力。重开沿用本节点的奖励记录。
 - 353202 按装备槽顺序临时升级首件进阶装备，跳过垃圾袋。优先使用注入的特权映射，缺省时使用赛季映射。战斗接收替换后的定义，棋盘和背包保留原实例和原定义。升级后装备的具体战斗效果由装备回调安装。
 
+## 银狼 LV.999 控制台
+
+- 上阵后用 `pending_silver_wolf_star()` 查询尚未选择的星级，按顺序调用 `choose_silver_wolf_console(id)`。连升时可依次补选。按 4.7 GridFightSPSilverWolfChoose 校验传入的改件。当前由调用方提供已选编号，稀有选项出现条件待核。
+- [运营状态](../../../core/run/src/traits/silver_wolf.rs)保留选择。下场撤销羁绊加成，再次上阵按当前星级恢复。获得角色后的概率复制用 `resolve_silver_wolf_copies` 传入随机源，剩余抽取在结算时处理。完成节点后累计参战场数，重开沿用原选择。
+- [整局组装](../../../core/match/src/assembly.rs)按节点弱化降低敌人生命、伤害和速度，按参战成员传递改件。需要扑满替换时，先用 [ConsoleTrotters::prepare](../../../core/match/src/console.rs) 传入随机源和单位模板，再安装阵容。结算前用 `drops` 核对本次凭证和击杀结果，传入奖励并合并至结算掉落。
+
 ## 对局内存状态
 
 源码位于 [core/run/src](../../../core/run/src)。`lib.rs` 组装对局状态并导出公共接口。模块入口使用模块名作为文件名，子模块放在同名目录中。例如，`traits.rs` 组织各项羁绊，`traits/garden.rs` 实现奇兽花园，`traits/garden/tests.rs` 存放对应测试。

@@ -11,6 +11,7 @@ mod hits;
 mod status;
 pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
+mod silver_wolf_999;
 mod values;
 mod weakness;
 pub(super) use events::Source;
@@ -496,7 +497,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     );
                 }
             }
+            Effect::WolfBox { technique } => self.wolf_box(actor, action, technique)?,
+            Effect::WolfBarrage => self.wolf_hits(actor, action)?,
             Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
+            Effect::ExtraMoment { punchlines } => {
+                if !punchlines.is_finite()
+                    || punchlines < 0.
+                    || self.input.mechanics.aha_moment.is_none()
+                {
+                    return Err("invalid extra moment".into());
+                }
+                self.independents.extra_moments.push_back(punchlines);
+            }
             Effect::GainBanger { amount } => self.gain_banger(actor, amount)?,
             Effect::BoostMomentSpeed { amount } => self.boost_moment_speed(amount)?,
             Effect::AdvanceMoment { fraction } => {

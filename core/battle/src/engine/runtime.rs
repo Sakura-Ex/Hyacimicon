@@ -21,12 +21,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if matches!(stat, Attribute::CritDamage | Attribute::Elation) {
             bonus += self.emanator_bonus(actor, stat);
         }
-        bonus + self.wave_attribute(actor, stat)
+        bonus + self.wave_attribute(actor, stat) + self.wolf_attribute(actor, stat)
     }
 
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
         self.units[actor].modifiers.immune(kind)
             || self.weaving_immune(actor, kind)
+            || (kind == StatusKind::Control && self.wolf_transformed(actor))
             || (kind == StatusKind::Control && self.transformed(actor))
     }
 
@@ -81,6 +82,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         self.form_allows(actor, action)
+            && self.wolf_allows(actor, action)
             && self.weaving.iter().all(|w| w.base.allows(actor, action))
             && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
             && (self.front_weights(actor, action).is_none()
@@ -152,6 +154,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn character_cast(&mut self, actor: usize, action: &Action) -> Result<(), String> {
         if self.current_summon.is_none() {
             self.wave_cast(actor, action);
+            self.wolf_cast(actor, action)?;
         }
         if !self.weaving.is_empty() && self.current_summon.is_none() {
             self.weaving_cast(actor, action)?;

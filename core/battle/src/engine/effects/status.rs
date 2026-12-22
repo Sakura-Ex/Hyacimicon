@@ -231,6 +231,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && rule.map_or(dot.is_some(), |r| StatusKind::Debuff.includes(r.kind))
             {
                 self.dispatch_debuff(actor, action, recipient)?;
+                if rule.is_some_and(|r| r.kind == StatusKind::Control) {
+                    self.wolf_firewall(actor, recipient, action)?;
+                }
             }
         }
         Ok(())
@@ -304,6 +307,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             id,
             Some(f64::from(stacks)),
         );
+        if self
+            .input
+            .mechanics
+            .status_rules
+            .get(id)
+            .is_some_and(|r| r.kind == StatusKind::Control)
+        {
+            self.wolf_firewall(actor, to, action)?;
+        }
         Ok(())
     }
 

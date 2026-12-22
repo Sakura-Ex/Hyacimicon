@@ -522,7 +522,11 @@ impl<F: DamageFormula> State<'_, F> {
             Some(f64::from(_stacks)),
             None
         );
-        self.dispatch_debuff(actor, action, victim)
+        self.dispatch_debuff(actor, action, victim)?;
+        if kind == StatusKind::Control {
+            self.wolf_firewall(actor, victim, action)?;
+        }
+        Ok(())
     }
 
     /// 先结算回合开始伤害，再由 NormalTurnStartEnd 统一扣除寿命。

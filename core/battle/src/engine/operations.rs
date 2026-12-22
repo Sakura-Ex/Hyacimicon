@@ -15,6 +15,7 @@ pub(super) enum CastMode {
     Controlled(usize),
     Moment,
     Prepaid(u8),
+    ExtraTurn(Option<u8>),
     FreeUltimate,
     ExtraSkill,
 }
@@ -23,7 +24,7 @@ impl CastMode {
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
             Self::FreeUltimate | Self::ExtraSkill | Self::Controlled(_) => 0,
-            Self::Normal | Self::Prepaid(_) | Self::Moment => action.sp_cost,
+            Self::Normal | Self::Prepaid(_) | Self::ExtraTurn(_) | Self::Moment => action.sp_cost,
         }
     }
 }
@@ -31,6 +32,7 @@ impl CastMode {
 /// 嵌套攻击和监听器可以改变攻击来源，完整动作仍归原施放者。
 #[derive(Clone, Copy)]
 pub(super) struct ActiveAction<'a> {
+    pub(super) spent_sp: bool,
     actor: usize,
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
@@ -44,6 +46,13 @@ impl ActiveAction<'_> {
         *self
             .accepts_primary
             .get_or_insert_with(|| targets::has_bound_enemy_hit(&self.definition.effects, 0))
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn in_extra_turn(&self, actor: usize) -> bool {
+        self.current_action
+            .is_some_and(|a| a.actor == actor && matches!(a.mode, CastMode::ExtraTurn(_)))
     }
 }
 
@@ -886,7 +895,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.mark_assist(actor, actor, rule);
             }
         }
-        self.begin_elation_borrow(actor, mode)?;
+        let index = self.wolf_performance(actor, index, mode)?;
+        self.begin_elation_borrow(actor, mode, self.units[actor].spec.actions[index].kind)?;
         let result = self.execute_action(
             actor,
             &self.units[actor].spec.actions[index],
@@ -894,7 +904,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             mode,
             primary_target,
         );
-        self.end_elation_borrow(actor, mode);
+        self.end_elation_borrow(actor);
         result
     }
     pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
@@ -955,7 +965,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary: Option<usize>,
     ) -> Result<(), String> {
         let skill = &self.units[actor].spec.actions[action];
-        self.begin_action(actor, skill, None, CastMode::Normal, primary)?;
+        let mode = if point == DecisionPoint::ExtraTurn {
+            CastMode::ExtraTurn(None)
+        } else {
+            CastMode::Normal
+        };
+        self.begin_action(actor, skill, None, mode, primary)?;
         self.advance_turn_segments(
             Segment {
                 actor,
@@ -1110,6 +1125,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.continue_turn = false;
         // The event uses the follow-up queue without becoming a character follow-up.
         self.current_action = (!self.is_opening_event(actor)).then_some(ActiveAction {
+            spent_sp: false,
             actor,
             kind: action.kind,
             mode,
@@ -1118,10 +1134,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         });
         self.attack.owner = Some(actor);
         let spent = match mode {
-            CastMode::Prepaid(points) => points,
+            CastMode::Prepaid(points) | CastMode::ExtraTurn(Some(points)) => points,
             CastMode::FreeUltimate | CastMode::Controlled(_) => 0,
             _ => self.pay(actor, action, mode),
         };
+        if let Some(active) = &mut self.current_action {
+            active.spent_sp = spent > 0;
+        }
         // 时刻中的连续施放共享一次独立轴行动预算。
         if mode != CastMode::Moment || self.independents.moment_damage.is_none() {
             self.actions += 1;
@@ -1138,6 +1157,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             &action.id,
             f64::from(spent),
         )?;
+        if spent > 0 && acting_unit.is_some() && self.units[actor].ally {
+            self.wolf_sp(actor, &action.id, spent)?;
+        }
         if mode != CastMode::FreeUltimate {
             self.resource_event(
                 BattleEvent::EnergySpent,

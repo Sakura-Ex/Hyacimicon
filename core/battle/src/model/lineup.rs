@@ -57,6 +57,7 @@ pub struct CharacterBuild {
     pub eidolons: u8,
     /// 运营确定的本场实际穿戴装备编号，包含临时替换结果。
     pub equipment_ids: Vec<u32>,
+    pub silver_wolf_console: Vec<u32>,
     /// 运营提供的个人 ExtraHeight，不含羁绊档位。
     pub extra_height: u32,
     /// 独立于常规星魂的额外星魂开关。
@@ -79,6 +80,7 @@ impl CharacterBuild {
             stars: 1,
             eidolons: 0,
             equipment_ids: Vec::new(),
+            silver_wolf_console: Vec::new(),
             extra_height: 0,
             ex_rank: false,
             levels: character_registration(id)
@@ -127,6 +129,7 @@ pub(crate) struct Team {
     pub elements: BTreeMap<String, Element>,
     pub paths: BTreeMap<String, CharacterPath>,
     /// 入场转化后按留场队员统计，保留同编号装备的实际件数。
+    pub equipment_ids: Vec<u32>,
     pub equipment_counts: BTreeMap<String, usize>,
 }
 
@@ -241,6 +244,7 @@ impl Scenario {
             input,
             elements: BTreeMap::new(),
             paths: BTreeMap::new(),
+            equipment_ids: Vec::new(),
             equipment_counts: BTreeMap::new(),
         };
         if !team.input.level_base_attack.is_finite() || team.input.level_base_attack < 0. {
@@ -363,6 +367,7 @@ impl Scenario {
                     if let Some(path) = reg.path {
                         team.paths.insert(build.owner.clone(), path);
                     }
+                    team.equipment_ids.extend_from_slice(&build.equipment_ids);
                     team.equipment_counts
                         .insert(build.owner.clone(), build.equipment_ids.len());
                     registered.push((i, build, reg));
@@ -465,6 +470,7 @@ impl CharacterBuild {
         } else {
             crate::currency_wars::soulglad::max_stars(self.id)
         };
+        crate::currency_wars::characters::elation::silver_wolf_999::validate_console(self)?;
         if !(1..=max_stars).contains(&self.stars)
             || self.eidolons > 6
             || [l.basic, l.memosprite_skill, l.memosprite_talent]

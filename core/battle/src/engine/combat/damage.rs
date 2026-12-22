@@ -217,6 +217,9 @@ impl<F: DamageFormula> State<'_, F> {
                 // 欢愉伤害可视为追加攻击并获得暴伤，仍不参与常规增伤。
                 if attack_type == AttackType::Elation {
                     attacker.damage_bonus = 0.;
+                    if self.yao_rank() >= 1 {
+                        attacker.defense_ignore += 0.2;
+                    }
                 }
                 let (mut input, retention) =
                     self.hit_input(victim, base, &attacker, self.damage_element)?;

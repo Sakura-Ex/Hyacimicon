@@ -345,3 +345,44 @@ fn shrinking_a_full_back_row_preserves_shop_and_units_until_space_opens() {
     assert_eq!(run.field()[5], before[10]);
     assert_eq!(run.back().len(), 6);
 }
+
+#[test]
+fn silver_wolf_console_follows_unlocks_and_removes_bonus_when_benched() {
+    use run_core::{TraitKind, Unit};
+    let mut catalog =
+        CharacterCatalog::new([0, 0, 1, 0, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog.bind_s2_roles(&[150602]).unwrap();
+    let elation = catalog
+        .define_s2_trait(200702, TraitKind::Style, [2])
+        .unwrap();
+    let character = catalog.character_id(3, 0);
+    let mut run = RunState::empty(
+        Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        catalog.into(),
+    );
+    let wolf = run.insert_unit(Unit {
+        character,
+        stars: 3,
+    });
+    run.set_position(Bench(0), Some(wolf)).unwrap();
+    assert!(run.choose_silver_wolf_console(353301).is_err());
+    run.swap_positions(Bench(0), Field(1)).unwrap();
+    assert!(run.choose_silver_wolf_console(353401).is_err());
+    run.choose_silver_wolf_console(353301).unwrap();
+    assert!(run.choose_silver_wolf_console(353301).is_err());
+    run.choose_silver_wolf_console(353404).unwrap();
+    run.add_extra_trait(character, elation);
+    assert_eq!(run.trait_status(elation).members, 1);
+    run.choose_silver_wolf_console(353506).unwrap();
+    assert_eq!(run.trait_status(elation).active_threshold, 2);
+    assert!(run.choose_silver_wolf_console(353601).is_err());
+    run.swap_positions(Field(1), Bench(0)).unwrap();
+    assert_eq!(run.trait_status(elation).members, 0);
+    run.swap_positions(Field(2), Bench(0)).unwrap();
+    assert_eq!(run.silver_wolf_console(), [353301, 353404, 353506]);
+    assert_eq!(run.trait_status(elation).members, 2);
+}

@@ -77,7 +77,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 欢愉技和借用队友面板的附伤共享基础量、欢愉度和元素命中流程。
-    pub(super) fn elation_hit(
+    pub(in crate::engine) fn elation_hit(
         &mut self,
         actor: usize,
         action: &str,
@@ -95,7 +95,19 @@ impl<F: DamageFormula> State<'_, F> {
         let base = finite(
             moment.base_damage
                 * ratio
-                * self.elation_multiplier(actor)
+                * self.elation_multiplier(actor, self.elation_points(actor))
+                * if self.independents.extra_points.is_some()
+                    && matches!(sequence, DamageSequence::Attack(_))
+                    && self.action_caster() == Some(actor)
+                    && self
+                        .current_action
+                        .is_some_and(|a| a.kind == ActionKind::Elation)
+                    && self.yao_rank() >= 4
+                {
+                    1.5
+                } else {
+                    1.
+                }
                 * (1. + self.total(actor, Attribute::Elation)?),
             "elation damage",
         )?;
@@ -106,6 +118,83 @@ impl<F: DamageFormula> State<'_, F> {
             AttackType::Elation,
             |state| state.damage_hits(actor, action, base, sequence, true, target),
         )
+    }
+
+    pub(super) fn yao_additional(&mut self, actor: usize, action: &str) -> Result<(), String> {
+        if !self.units[actor].ally || !self.units[actor].alive() || self.is_opening_event(actor) {
+            return Ok(());
+        }
+        let Some((owner, kit)) = self.yao_guang() else {
+            return Ok(());
+        };
+        let points = self.banger(owner);
+        if points <= 0. {
+            return Ok(());
+        }
+        let id = self.units[self.roster_index(actor)].spec.id;
+        let Some(&element) = kit.ally_elements.get(id) else {
+            return Ok(());
+        };
+        let spent =
+            self.action_caster() == Some(actor) && self.current_action.is_some_and(|a| a.spent_sp);
+        let (ratio, repeats) = kit.bonus_ratio(self.elation_promoted(owner), spent);
+        let level = self
+            .input
+            .mechanics
+            .aha_moment
+            .as_ref()
+            .ok_or("missing elation base")?
+            .base_damage;
+        const FORTUNE: &str = "yao_guang/fortune";
+        let mut targets = self.attack.targets.clone();
+        for _ in 0..repeats {
+            targets.retain(|&i| !self.units[i].ally && self.units[i].alive());
+            if targets.is_empty() {
+                break;
+            }
+            let chosen = if kit.war || targets.len() == 1 {
+                None
+            } else {
+                Some(self.draw_target(actor, action, &targets, rng::TargetDraw::UniformEnemy)?)
+            };
+            let victims = chosen
+                .as_ref()
+                .map_or(targets.as_slice(), std::slice::from_ref);
+            let elation = self
+                .total(actor, Attribute::Elation)?
+                .max(self.total(owner, Attribute::Elation)?);
+            let base = finite(
+                level * ratio * self.elation_multiplier(actor, points) * (1. + elation),
+                "yao guang additional damage",
+            )?;
+            for (index, &victim) in victims.iter().enumerate() {
+                if !self.units[victim].alive() {
+                    continue;
+                }
+                let frame = self.target_scope(self.bound_target, index + 1);
+                self.with_target_scope(victim, frame, |state| {
+                    state.with_damage_element(
+                        actor,
+                        FORTUNE,
+                        DamageElement::Fixed { element },
+                        AttackType::Elation,
+                        |state| {
+                            state.damage_hits(
+                                actor,
+                                FORTUNE,
+                                base,
+                                DamageSequence::Additional {
+                                    counts_as_hit: false,
+                                },
+                                true,
+                                Target::ContextTarget,
+                            )
+                        },
+                    )
+                })?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn damage_coefficients(

@@ -9,7 +9,6 @@ use crate::{
 
 mod rules;
 pub(crate) use rules::*;
-pub(crate) const TRIAL_ELATION: u8 = 8;
 pub(crate) const HEAT: &str = "aventurine_sp/heat";
 pub(crate) const USED: &str = "aventurine_sp/old_dream";
 pub(crate) const CASTS: &str = "aventurine_sp/casts";

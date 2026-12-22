@@ -1,5 +1,15 @@
 //! 运营与战斗共用的货币战争规则和输入类型。
 
+/// 4.7 GridFightSPSilverWolfChoose 按解锁星级分组。
+pub fn silver_wolf_console_star(id: u32) -> Option<u8> {
+    match id {
+        353301..=353304 => Some(1),
+        353401..=353408 => Some(2),
+        353501..=353508 | 353601 => Some(3),
+        _ => None,
+    }
+}
+
 /// 单名角色造成、承受的最终伤害百分比。100 表示原伤害。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]

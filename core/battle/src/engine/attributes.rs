@@ -46,13 +46,11 @@ impl<F: DamageFormula> State<'_, F> {
         for i in (0..self.speed_targets.len()).rev() {
             let actor = self.speed_targets[i];
             let book = &self.units[actor].modifiers;
-            let promoted_speed = self.tracks_promoted_speed()
-                && self.units[actor].ally
-                && self.units[actor].on_row(BattleRow::Front);
-            if !promoted_speed && !book.needs_speed_update() {
+            let elation_speed = self.tracks_elation_speed(actor);
+            if !elation_speed && !book.needs_speed_update() {
                 continue;
             }
-            if !promoted_speed
+            if !elation_speed
                 && book.speed_dirty
                 && book.inherited(Attribute::Speed).is_none()
                 && !book.instances.iter().any(|m| m.definition.tracks_speed())
@@ -346,7 +344,23 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let base =
             base + self.character_attribute(actor, stat) + self.shield_attribute(actor, stat);
+        let base = base + self.yao_attribute(actor, stat, parent)?;
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
+        if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
+            if let Some(kit) = self.wolf_kit(actor) {
+                let rate = if stat == Attribute::CritRate {
+                    value
+                } else {
+                    let crit = Attribute::CritRate;
+                    let raw = stats.crit_rate
+                        + self.character_attribute(actor, crit)
+                        + self.shield_attribute(actor, crit);
+                    self.modified_attribute(actor, crit, read, parent, raw)?
+                };
+                let (cr, cd) = kit.crit(self.wolf_score(actor), rate);
+                return Ok(value + if stat == Attribute::CritRate { cr } else { cd });
+            }
+        }
         if stat == Attribute::DamageReduction {
             let retained = unit.modifiers.damage_retention(value)?;
             if retained != 1.0 - value {
@@ -354,6 +368,62 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(value)
+    }
+
+    fn yao_attribute(
+        &self,
+        actor: usize,
+        stat: Attribute,
+        parent: Option<&Path<'_>>,
+    ) -> Result<f64, String> {
+        let unit = &self.units[actor];
+        if !unit.ally
+            || !matches!(
+                stat,
+                Attribute::Speed | Attribute::CritDamage | Attribute::Elation
+            )
+        {
+            return Ok(0.);
+        }
+        let Some((owner, kit)) = self.yao_guang() else {
+            return Ok(0.);
+        };
+        let field = self.units[owner]
+            .modifiers
+            .instances
+            .iter()
+            .any(|m| m.state.id == crate::characters::elation::yao_guang::FIELD);
+        let bonus = |i: usize| {
+            let u = &self.units[i];
+            let speed = u
+                .axis
+                .map_or(u.unmodified_speed, |axis| self.axes[axis].speed);
+            let base = self
+                .input
+                .mechanics
+                .base_speed
+                .get(u.spec.id)
+                .copied()
+                .unwrap_or(u.spec.stats.speed);
+            kit.bonus(
+                stat,
+                i == owner,
+                speed,
+                base,
+                field,
+                self.elation_promoted(owner),
+            )
+        };
+        let own = bonus(actor);
+        if !field || stat != Attribute::Elation || kit.field_share == 0. {
+            return Ok(own);
+        }
+        // 读取结界加成前的爻光面板，避免把分享给自己的部分再次转化。
+        let source = self.character_attribute(owner, stat)
+            + self.shield_attribute(owner, stat)
+            + bonus(owner);
+        let elation = self.modified_attribute(owner, stat, Read::Total, parent, source)?;
+        Ok(own + kit.field_share * elation)
     }
 
     pub(super) fn incoming_retention(&self, actor: usize) -> Result<f64, String> {
@@ -378,6 +448,17 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 元素面板替换基础抗性，通用抗性增减和继承仍然生效。
     pub(super) fn resistance(&self, actor: usize, base: f64) -> Result<f64, String> {
+        let base = if self.wolf_weakness(actor) {
+            if base > 0. {
+                0.
+            } else if base == 0. {
+                -0.2
+            } else {
+                base
+            }
+        } else {
+            base
+        };
         self.modified_attribute(actor, Attribute::Resistance, Read::Total, None, base)
     }
 

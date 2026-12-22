@@ -629,8 +629,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     return Ok(());
                 }
             } else {
-                self.state
-                    .act(op.actor, op.action, CastMode::Normal, primary_target)?;
+                let mode = if point == DecisionPoint::ExtraTurn {
+                    CastMode::ExtraTurn(None)
+                } else {
+                    CastMode::Normal
+                };
+                self.state.act(op.actor, op.action, mode, primary_target)?;
             }
             self.finish_turn_action(point, user);
         }
@@ -984,6 +988,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Boundary;
             return self.state.finish_form();
         }
+        if !self.state.independents.extra_moments.is_empty() {
+            if self.stop_before_action(cancel) {
+                return Ok(());
+            }
+            self.phase = Phase::Boundary;
+            return self.state.act_extra_moment();
+        }
         if let Some((actor, index)) = self.state.pending_performance()? {
             if self.stop_before_action(cancel) {
                 return Ok(());
@@ -991,6 +1002,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Boundary;
             return self.state.act(actor, index, CastMode::Moment, None);
         }
+        self.state.resume_wolf_barrage()?;
         if self.state.uninterrupted_turn().is_some() {
             if self.stop_before_action(cancel) {
                 return Ok(());

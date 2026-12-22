@@ -395,7 +395,7 @@ impl RouteProgress {
         run: &mut RunState,
         outcome: NodeOutcome,
         drops: &mut Vec<crate::CrystalDrop>,
-        below: impl FnMut(usize) -> usize,
+        mut below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_current(run)
             .map_err(FinishNodeError::WrongStage)?;
@@ -462,6 +462,12 @@ impl RouteProgress {
         let gift = run.advance_environment_countdown(steps, settlement.gold.total())?;
         if let Some(loss) = health_loss {
             run.settle_combat_health(loss);
+        }
+        if matches!(
+            outcome,
+            NodeOutcome::Combat { .. } | NodeOutcome::RewardBattle { .. }
+        ) {
+            run.settle_console(self.index, &mut below);
         }
         run.apply_settlement(event, settlement, perfect);
         for drop in drops.drain(..) {

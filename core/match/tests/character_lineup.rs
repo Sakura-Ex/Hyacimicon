@@ -1977,3 +1977,110 @@ fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
         }
     }
 }
+
+#[test]
+fn yao_guang_and_silver_wolf_rebuild_performers_on_reentry() {
+    for role in [150202, 150602] {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        catalog
+            .bind_s2_roles(&[100402, 111202, role, 140202])
+            .unwrap();
+        let mut game = paired_at_cost(catalog, 1, 3);
+        if role == 150602 {
+            let prep = game.preparation().unwrap();
+            prep.choose_silver_wolf_console(353302).unwrap();
+            assert!(prep.choose_silver_wolf_console(353401).is_err());
+        }
+        for back in [false, true] {
+            let ticket = if back {
+                game.leave_battle().unwrap();
+                game.reposition(Field(1), Field(5)).unwrap();
+                game.reenter_battle(|| 43).unwrap()
+            } else {
+                game.start_battle(|| 42).unwrap()
+            };
+            let mut s = scene();
+            s.allies.truncate(2);
+            let (_, roster) = ticket.prepare_lineup(&game, &s).unwrap();
+            if role == 150602 {
+                assert_eq!(roster[1].silver_wolf_console, [353302]);
+                assert!(roster[0].silver_wolf_console.is_empty());
+            }
+            ticket
+                .install_lineup_with(&game, &mut s, team(), |_, _| {})
+                .unwrap();
+            let participant = role == 150202 || !back;
+            assert_eq!(s.is_participant(1), participant);
+            assert_eq!(s.mechanics.aha_moment.is_some(), participant);
+            if let Some(m) = &s.mechanics.aha_moment {
+                assert_eq!(m.performers.len(), 1);
+                assert_eq!(m.performers[0].owner, s.allies[1].id);
+            }
+            if role == 150202 {
+                assert_eq!(s.mechanics.automatic_allies.contains(&s.allies[1].id), back);
+            }
+            let restored: Scenario =
+                serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+            let r = simulate(&restored, ticket.seed).unwrap();
+            assert!(r.actions >= 2);
+        }
+    }
+}
+
+#[test]
+fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
+    use match_core::ConsoleTrotters;
+    use run_core::{CrystalDrop, CrystalQuality, CrystalReward};
+    let mut catalog =
+        CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 150602, 140202])
+        .unwrap();
+    let character = catalog.character_id(3, 0);
+    let mut game = paired_at_cost(catalog, 1, 3);
+    let prep = game.preparation().unwrap();
+    prep.swap_positions(Field(1), Bench(2)).unwrap();
+    let wolf = prep.insert_unit(run_core::Unit {
+        character,
+        stars: 3,
+    });
+    prep.set_position(Field(1), Some(wolf)).unwrap();
+    for choice in [353301, 353405, 353503] {
+        prep.choose_silver_wolf_console(choice).unwrap();
+    }
+    let ticket = game.start_battle(|| 17).unwrap();
+    let mut s = scene();
+    s.allies.truncate(2);
+    let original = s.waves[0][0].id.clone();
+    let drops = ConsoleTrotters::prepare(
+        &game,
+        &ticket,
+        &mut s,
+        |_| 14,
+        |enemy| {
+            let mut t = enemy.clone();
+            t.stats.max_hp = 100.;
+            t.initial_hp = 0.01;
+            t.stats.speed = 10.;
+            t
+        },
+    )
+    .unwrap();
+    assert_eq!(drops.ids(), [original]);
+    ticket
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    assert_eq!(s.waves[0][0].stats.max_hp, 84.);
+    assert_eq!(s.waves[0][0].stats.speed, 8.4);
+    let r = simulate(&s, ticket.seed).unwrap();
+    let rewards = drops
+        .drops(&game, &r.units, |_| CrystalDrop {
+            quality: CrystalQuality::White,
+            contents: Box::new([CrystalReward::Coins(1)]),
+        })
+        .unwrap();
+    assert_eq!(rewards.len(), 1);
+    game.restart_battle().unwrap();
+    assert!(ConsoleTrotters::prepare(&game, &ticket, &mut s, |_| panic!(), |_| panic!()).is_err());
+}

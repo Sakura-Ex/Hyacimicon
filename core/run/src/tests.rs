@@ -361,3 +361,35 @@ fn two_runs_share_definitions_and_trade_from_separate_pools() {
     assert_eq!(run.coins(), 5);
     assert_eq!(run.card_pool().unwrap().remaining(id), 25);
 }
+
+#[test]
+fn silver_wolf_only_first_tier_weakening_stops_after_two_nodes() {
+    let mut catalog =
+        CharacterCatalog::new([0, 0, 1, 0, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog.bind_s2_roles(&[150602]).unwrap();
+    let character = catalog.character_id(3, 0);
+    let mut run = RunState::empty(
+        Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        catalog.into(),
+    );
+    let wolf = run.insert_unit(Unit {
+        character,
+        stars: 2,
+    });
+    run.set_position(Position::Field(0), Some(wolf)).unwrap();
+    run.choose_silver_wolf_console(353303).unwrap();
+    run.choose_silver_wolf_console(353403).unwrap();
+    for node in [2, 3, 5, 6, 8, 9] {
+        run.settle_console(node, &mut |_| 0);
+    }
+    let values: Vec<_> = route::ROUTE
+        .iter()
+        .map(|n| run.silver_wolf_weakening(n.id))
+        .filter(|v| *v > 0)
+        .collect();
+    assert_eq!(values, [8, 12, 8, 12, 12]);
+}

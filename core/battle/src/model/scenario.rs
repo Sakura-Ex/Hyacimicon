@@ -358,6 +358,19 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub aventurine_sp: Option<(String, AventurineSp)>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub yao_guang: Option<crate::characters::elation::yao_guang::YaoGuang>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub silver_wolf_999: Option<(
+        usize,
+        crate::characters::elation::silver_wolf_999::SilverWolf999,
+    )>,
     /// 友方伤害按实际损血占据敌人的可回复生命。
     #[cfg_attr(
         feature = "diagnostics",
@@ -858,6 +871,8 @@ impl Default for Mechanics {
             elation_skills: BTreeMap::new(),
             aha: None,
             aventurine_sp: None,
+            yao_guang: None,
+            silver_wolf_999: None,
             hp_occupation: None,
             reporter_photos: Default::default(),
             natural_weaknesses: Default::default(),

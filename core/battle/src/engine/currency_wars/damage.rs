@@ -153,6 +153,10 @@ struct Entry<'a> {
 
 /// 按运行时下标缓存专属乘区。模板基准值在入场时复制，活动状态各自更新。
 pub(in crate::engine) struct CurrencyWarsDamage<'a> {
+    wolf: Option<&'a (
+        usize,
+        crate::characters::elation::silver_wolf_999::SilverWolf999,
+    )>,
     factors: Vec<Option<Entry<'a>>>,
     sprites: Vec<(&'a CurrencyWarsPanel, Factors)>,
 }
@@ -187,7 +191,11 @@ impl<'a> CurrencyWarsDamage<'a> {
                 Ok::<_, String>((p, Factors::new(p)?))
             })
             .collect::<Result<_, _>>()?;
-        Ok(Self { factors, sprites })
+        Ok(Self {
+            factors,
+            sprites,
+            wolf: input.mechanics.silver_wolf_999.as_ref(),
+        })
     }
 }
 
@@ -229,6 +237,14 @@ impl CurrencyWarsDamage<'_> {
             }
             Factors::effective(entry.base, book)?
         };
+        if let Some((_, kit)) = self.wolf.filter(|(i, _)| *i == actor) {
+            let score = units[actor]
+                .dynamic_values
+                .get(crate::characters::elation::silver_wolf_999::SCORE)
+                .copied()
+                .unwrap_or_default();
+            panel.damage_bonus += kit.amplification(score);
+        }
         if let Some(b) = &units[actor].borrowed {
             panel.front.bonus += b.front_strength;
             panel.back.bonus += b.back_strength;

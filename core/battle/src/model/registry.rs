@@ -54,13 +54,38 @@ pub struct CharacterRegistration {
 impl CharacterRegistration {
     pub(super) fn trial_levels(&self) -> SkillLevels {
         let mut levels = SkillLevels::default();
-        if self.base_id == AVENTURINE_SP.base_id {
-            levels.elation = crate::characters::elation::aventurine_sp::TRIAL_ELATION;
+        // 4.7 试用欢愉角色按 8 级参演。星神的压轴沿用独立等级。
+        if self.path == Some(CharacterPath::Elation) && self.base_id != AHA.base_id {
+            levels.elation = 8;
         }
         levels
     }
 }
 
+const YAO_GUANG: CharacterRegistration = CharacterRegistration {
+    id: 1502,
+    base_id: 1502,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 180.,
+    initial_energy: 0.,
+    install: Scenario::lineup_yao_guang,
+};
+const SILVER_WOLF_999: CharacterRegistration = CharacterRegistration {
+    id: 1506,
+    base_id: 1506,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 60.,
+    initial_energy: 0.,
+    install: Scenario::lineup_silver_wolf_999,
+};
 const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
     id: 1513,
     base_id: 1513,
@@ -504,6 +529,22 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 80.,
         install: crate::currency_wars::characters::nihility::blade_sp::install,
         ..BLADE_SP
+    },
+    YAO_GUANG,
+    CharacterRegistration {
+        id: 150202,
+        form: CharacterForm::Back,
+        row: BattleRow::Back,
+        initial_energy: 90.,
+        ..YAO_GUANG
+    },
+    SILVER_WOLF_999,
+    CharacterRegistration {
+        id: 150602,
+        form: CharacterForm::FrontTalent,
+        row: BattleRow::Front,
+        initial_energy: 30.,
+        ..SILVER_WOLF_999
     },
     AVENTURINE_SP,
     CharacterRegistration {

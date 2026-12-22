@@ -72,6 +72,7 @@ impl RunState {
         }
         let id = self.allocate_unit(unit);
         self.track_moon_lord(unit.character, id);
+        self.record_console_acquisition(unit.character, 1);
         id
     }
 

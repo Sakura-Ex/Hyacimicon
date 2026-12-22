@@ -1,8 +1,10 @@
 //! 整局会话的运营与战斗衔接。
 mod assembly;
+mod console;
 pub mod progress;
 pub use assembly::BattleStartExt;
 use battle_core::model::{BattleResult, Outcome};
+pub use console::ConsoleTrotters;
 pub use run_core::session::{BattleStart, MatchSession};
 use run_core::{TimedNodeHpInput, TimedNodeHpSettlement};
 

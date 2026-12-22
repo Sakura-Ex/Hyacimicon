@@ -190,9 +190,17 @@ pub enum Effect {
         active: bool,
         immediate: bool,
     },
+    WolfBox {
+        technique: bool,
+    },
+    WolfBarrage,
     /// 共享笑点。在万相期间同一余额按爽点使用。
     GainPunchlines {
         amount: f64,
+    },
+    /// 当前动作结束后以指定笑点发动额外时刻，保留共享余额和常规轴进度。
+    ExtraMoment {
+        punchlines: f64,
     },
     GainBanger {
         amount: f64,
@@ -854,6 +862,7 @@ pub enum Condition {
     HasSelectableEnemy,
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
     ElationPromoted,
+    ExtraTurn,
     HasBanger,
     /// 当前目标持有监听者施加的指定护盾。
     HasShield {

@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 026。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟和姬子·启行。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄和乱破有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金和镜流已有前后台两套行为。
+已盘点 001 至 028。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行和银狼 LV.999。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破和爻光有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金和镜流已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [026 乱破](#026-乱破)，下一位是 **027 爻光**。下表的未确认项保留到第一版验收。
+当前已推进到 [028 银狼 LV.999](#028-银狼-lv999)，下一位是 **029 罗刹**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -74,6 +74,20 @@ scene.install_lineup(&builds, team)?;
 | 024 镜流 | 毁灭 1212、S2 前后台 121202，转魄、朔望、月色与炼魄伏魔 | [战斗专项](../../../core/battle/tests/currency_wars/jingliu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 六魂上限、连击与插大同窗见[清理清单](cleanup.md) |
 | 025 符玄 | 存护 1208、S2 120802，穷观阵、分摊、抵控、回天 | [战斗专项与五人清理](../../../core/battle/tests/currency_wars/fu_xuan.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 特殊伤害及多人回天见[清理清单](cleanup.md) |
 | 026 乱破 | 智识 1317、S2 131702，结印、分段选敌、附加击破与超击破 | [战斗专项](../../../core/battle/tests/currency_wars/rappa.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 后台充能与削韧见[清理清单](cleanup.md) |
+| 027 爻光 | 欢愉 1502、S2 150202，结界、大吉大利、固定笑点额外时刻 | [战斗专项](../../../core/battle/tests/currency_wars/yao_guang.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 后台回能、附伤归属见[清理清单](cleanup.md) |
+| 028 银狼 LV.999 | 欢愉 1506、S2 150602，隐藏分、变身、跨波弹射与控制台 | [战斗专项](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)、[运营选择](../../../core/run/tests/roster.rs)、[整局传递](../../../core/match/tests/character_lineup.rs) | 盲盒、改件与扑满见[清理清单](cleanup.md) |
+
+### 028 银狼 LV.999
+
+- [本体](../../../core/battle/src/characters/elation/silver_wolf_999.rs)按 4.7 `TurnBasedGameData@dfdfe3337` 的 1506 技能、行迹、星魂和角色能力配置实现，参考 [Prydwen](https://www.prydwen.gg/star-rail/characters/silver-wolf-lv-999)。隐藏分独立存储，60 分开放终结技。进入无敌玩家后立即行动，普通欢愉技改为六次弹射。强化普攻按百弹、三次盲盒及尾击结算。清场时保存剩余弹数、盲盒和原回合类型，下一批敌人到场后续打，完成时统一扣次。
+- [S2 前台](../../../core/battle/src/currency_wars/characters/elation/silver_wolf_999.rs)按 GridFightFrontSkill 15060297 至 99 和 GridFightRoleStar 150602 开场加 60 分，额外回合强化普攻免扣次。普攻按星级借用 60%、70%、80%，欢愉技借用 100%。[公开页面](https://wiki.biligame.com/sr/货币战争/银狼LV.999)混有旧赛季升费和不同三星数值，当前采用 4.7 的 1506029703 和 GridFightSPSilverWolfChoose。上阵和升星由[运营选择改件](../run/README.md#银狼-lv999-控制台)。后台只计入阵容。
+- [专项测试](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)覆盖 21 个改件逐项安装及速度、非法组合回滚、变身退出、二魂额外回合和阿哈属性借用。第 25 弹清场时保留 75 弹和 3 个盲盒，续打先开盒。触发位置仍需对照游戏。
+
+### 027 爻光
+
+- [本体](../../../core/battle/src/characters/elation/yao_guang.rs)按同一 4.7 快照的 1502 技能、行迹、星魂与 StageAbility_Elation 实现，参考 [Prydwen](https://www.prydwen.gg/star-rail/characters/yao-guang)。普攻四段扩散，秘技开场免费施放战技。结界动态分享欢愉度。大吉大利随机选一个命中目标，耗点攻击再触发一次，使用攻击者与爻光中较高的欢愉度。
+- [S2 后台](../../../core/battle/src/currency_wars/characters/elation/yao_guang.rs)按 GridFightBackBESkillConfig 150202、GridFightBackRoleRank 和[玩法资料](https://wiki.biligame.com/sr/货币战争/爻光)开场施放结界。大吉大利按命中名单去重，欢愉技借用阿哈属性。前台沿用本体。
+- 终结技在当前动作结束后插入完整阿哈时刻。参演者按顺序施放，压轴最后，结束时按固定笑点发放好活当赏并按存活人数补点。常规行动条继续推进。[回归](../../../core/battle/tests/currency_wars/yao_guang.rs)中零魂单人开场有 1 点，终结技加 5 点，额外时刻按 20 点结算，结束补 1 点，速度 200 的常规时刻在 50 AV 读取 7 点。
 
 ### 026 乱破
 

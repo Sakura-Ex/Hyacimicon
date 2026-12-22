@@ -90,6 +90,7 @@ pub struct BattleMember {
     pub stars: u8,
     pub equipment: Vec<crate::Equipment>,
     pub extra_height: u32,
+    pub silver_wolf_console: Vec<u32>,
 }
 
 #[derive(Debug)]
@@ -127,6 +128,7 @@ impl MatchSession {
                 role,
                 stars: unit.stars,
                 equipment: run.battle_equipment(id),
+                silver_wolf_console: run.console_for(id).to_vec(),
                 extra_height: u32::try_from(height / 1_000_000).map_err(|_| "height overflow")?,
             });
         }
