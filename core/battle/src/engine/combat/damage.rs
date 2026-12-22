@@ -173,7 +173,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let direct = !ADDITIONAL && self.event_depth == 0;
                 let record = if direct {
-                    self.character_hit_bonus(actor, action, &mut attacker.damage_bonus)
+                    self.character_before_hit(actor, action, &mut attacker.damage_bonus)
                 } else {
                     None
                 };
@@ -214,12 +214,8 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
                     attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
                 }
-                // 欢愉伤害可视为追加攻击并获得暴伤，仍不参与常规增伤。
                 if attack_type == AttackType::Elation {
-                    attacker.damage_bonus = 0.;
-                    if self.yao_rank() >= 1 {
-                        attacker.defense_ignore += 0.2;
-                    }
+                    self.elation_hit_stats(&mut attacker);
                 }
                 let (mut input, retention) =
                     self.hit_input(victim, base, &attacker, self.damage_element)?;
@@ -278,6 +274,7 @@ impl<F: DamageFormula> State<'_, F> {
                         Ok(shared.amount)
                     },
                 )?;
+                // 原目标分摊后的伤害在扣盾扣血、派发受击和死亡事件前入账。
                 if let Some(index) = record {
                     self.character_record_hit(index, victim, result.amount);
                 }
@@ -458,8 +455,8 @@ impl<F: DamageFormula> State<'_, F> {
         if self.attack.owner != Some(actor) {
             return;
         }
-        if (self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len())
-            || self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len()))
+        if (self.has_attack_listener(BattleEvent::AfterAttack)
+            || self.has_attack_listener(BattleEvent::AttackCompleted))
             && self.attack.finished_len.is_none()
             && self.units[actor].ally
             && !self.is_opening_event(actor)

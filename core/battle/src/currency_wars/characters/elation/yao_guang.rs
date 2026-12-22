@@ -1,6 +1,12 @@
 //! GridFightRoleStar 150202、GridFightBackBESkillConfig 150202xx 与 GridFightBackRoleRank。
 use crate::model::*;
 
+impl YaoGuang {
+    pub(crate) fn moment_energy(&self) -> Option<f64> {
+        self.war.then_some(20.)
+    }
+}
+
 pub(crate) fn back(
     scene: &mut Scenario,
     index: usize,

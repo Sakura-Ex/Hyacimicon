@@ -15,7 +15,25 @@ pub(crate) const ULT: &str = "yao_guang/ultimate";
 pub(crate) const ELATION: &str = "yao_guang/elation";
 pub(crate) const FIELD: &str = "yao_guang/field";
 pub(crate) const WHISPER: &str = "yao_guang/whisper";
+pub(crate) const FORTUNE: &str = "yao_guang/fortune";
 const PEN: &str = "yao_guang/penetration";
+
+/// 大吉大利在整次攻击结束时确定次数和倍率，每次触发再选目标、读欢愉度。
+pub(crate) struct Fortune {
+    pub(crate) repeats: u8,
+    all_targets: bool,
+    ratio: f64,
+}
+
+impl Fortune {
+    pub(crate) fn needs_draw(&self, targets: usize) -> bool {
+        !self.all_targets && targets > 1
+    }
+
+    pub(crate) fn damage(&self, level: f64, multiplier: f64, attacker: f64, owner: f64) -> f64 {
+        level * self.ratio * multiplier * (1. + attacker.max(owner))
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(
@@ -87,11 +105,53 @@ impl YaoGuang {
         }
     }
 
-    pub(crate) fn bonus_ratio(&self, promoted: bool, spent_sp: bool) -> (f64, u8) {
-        (
-            self.talent * if promoted { 1.2 } else { 1. },
-            1 + u8::from(!self.war && spent_sp),
-        )
+    pub(crate) fn fortune(&self, promoted: bool, spent_sp: bool) -> Fortune {
+        Fortune {
+            ratio: self.talent * if promoted { 1.2 } else { 1. },
+            repeats: 1 + u8::from(!self.war && spent_sp),
+            all_targets: self.war,
+        }
+    }
+
+    pub(crate) fn elation_defense_ignore(&self, base: f64) -> f64 {
+        if self.rank >= 1 {
+            base + 0.2
+        } else {
+            base
+        }
+    }
+
+    pub(crate) fn grants_team_speed(&self) -> bool {
+        self.rank >= 2
+    }
+
+    pub(crate) fn extra_moment_multiplier(&self) -> f64 {
+        if self.rank >= 4 {
+            1.5
+        } else {
+            1.
+        }
+    }
+
+    pub(crate) fn team_merrymaking(&self) -> f64 {
+        if self.rank >= 6 {
+            0.25
+        } else {
+            0.
+        }
+    }
+
+    pub(crate) fn with_field_share(
+        &self,
+        stat: Attribute,
+        field: bool,
+        own: f64,
+        source_elation: impl FnOnce() -> Result<f64, String>,
+    ) -> Result<f64, String> {
+        if !field || stat != Attribute::Elation || self.field_share == 0. {
+            return Ok(own);
+        }
+        Ok(own + self.field_share * source_elation()?)
     }
 
     pub(crate) fn bonus(
@@ -103,7 +163,7 @@ impl YaoGuang {
         field: bool,
         _promoted: bool,
     ) -> f64 {
-        let e2 = self.rank >= 2 && (field || self.war);
+        let e2 = self.grants_team_speed() && (field || self.war);
         match stat {
             Attribute::Speed if e2 => base_speed * 0.12,
             Attribute::CritDamage if own => self.crit_damage,

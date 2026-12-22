@@ -1,13 +1,13 @@
 //! 仅处理场景已登记的阿格莱雅和她当前的衣匠实例。
 use super::*;
 use crate::characters::remembrance::aglaea::Aglaea;
-use crate::currency_wars::characters::remembrance::aglaea::SwordDance;
+use crate::currency_wars::characters::remembrance::aglaea::{PairHits, SwordDance};
 use resources::ResourceOrigin::{FixedEffect, RegularEffect};
 
 pub(crate) struct Weaving {
     pub(super) base: Aglaea,
     pub(super) dance: Option<SwordDance>,
-    pair_hits: Vec<(usize, f64)>,
+    pair_hits: PairHits,
 }
 
 impl Weaving {
@@ -127,7 +127,7 @@ impl Weaving {
                 Ok(Self {
                     base: Aglaea::new(index, build),
                     dance: stars.map(SwordDance::new).transpose()?,
-                    pair_hits: Vec::new(),
+                    pair_hits: PairHits::default(),
                 })
             })
             .collect()
@@ -321,7 +321,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(super) fn character_attack_end(
+    pub(super) fn character_attack_group_end(
         &mut self,
         actor: usize,
         action: &str,
@@ -331,7 +331,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let Some((index, outcome)) = self.weaving.iter().enumerate().find_map(|(i, w)| {
             w.base
-                .after_attack(actor, action, &self.attack.targets)
+                .after_attack_group(actor, action, &self.attack.targets)
                 .map(|outcome| (i, outcome))
         }) else {
             return Ok(());
@@ -356,19 +356,21 @@ impl<F: DamageFormula> State<'_, F> {
         }
         Ok(())
     }
-    // 同一次命中只定位一次，结算后用返回的下标累计实际伤害。
-    pub(super) fn character_hit_bonus(
+    /// 命中前按当前速度和剑舞强化计算增伤，只有装了剑舞才需要记录本次结果。
+    pub(super) fn character_before_hit(
         &self,
         actor: usize,
         action: &str,
         bonus: &mut f64,
     ) -> Option<usize> {
         for (index, w) in self.weaving.iter().enumerate() {
-            if let Some(extra) = w
-                .base
-                .pair_bonus(actor, action, || self.axes[self.primary(actor)].speed)
-            {
-                *bonus += extra + w.dance.as_ref().map_or(0., SwordDance::pair_bonus);
+            if let Some(extra) = w.base.pair_bonus(
+                actor,
+                action,
+                || self.axes[self.primary(actor)].speed,
+                || w.dance.as_ref().map_or(0., SwordDance::pair_bonus),
+            ) {
+                *bonus += extra;
                 return w.dance.map(|_| index);
             }
         }
@@ -376,12 +378,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(super) fn character_record_hit(&mut self, index: usize, target: usize, amount: f64) {
-        let hits = &mut self.weaving[index].pair_hits;
-        if let Some((_, sum)) = hits.iter_mut().find(|(i, _)| *i == target) {
-            *sum += amount;
-        } else {
-            hits.push((target, amount));
-        }
+        self.weaving[index].pair_hits.record(target, amount);
     }
     pub(super) fn weaving_end(
         &mut self,
@@ -413,11 +410,9 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             };
             if unit_action && owner == actor {
-                if a.id == AGLAEA_ULTIMATE {
-                    dance.after_ultimate();
-                }
-                if a.id == AGLAEA_ENHANCED_BASIC && !self.weaving[index].pair_hits.is_empty() {
-                    let hits = std::mem::take(&mut self.weaving[index].pair_hits);
+                if let Some(hits) =
+                    dance.owner_action_end(&a.id, &mut self.weaving[index].pair_hits)
+                {
                     let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
                     for (target, total) in hits {
                         let amount = dance.true_damage(total);

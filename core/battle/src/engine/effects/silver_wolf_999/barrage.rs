@@ -40,32 +40,6 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    fn wolf_toughness(
-        &mut self,
-        i: usize,
-        action: &str,
-        amount: f64,
-        target: Target,
-        kit: SilverWolf999,
-    ) -> Result<(), String> {
-        if let Some(break_damage) = kit.break_damage {
-            self.apply_effect(
-                i,
-                action,
-                &Effect::ElementalToughness {
-                    amount,
-                    element: Element::Imaginary,
-                    ignore_weakness: 0.,
-                    efficiency: 0.,
-                    super_break: None,
-                    break_damage,
-                    target,
-                },
-            )?;
-        }
-        Ok(())
-    }
-
     pub(in crate::engine::effects) fn wolf_box(
         &mut self,
         i: usize,
@@ -81,42 +55,37 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let before = self.attack.snapshot.map_or(0., |s| s.damage_total);
-        let mut ratio = kit.box_ratio / count as f64;
-        if technique {
-            ratio *= self.elation_multiplier(i, 99.)
-                / self.elation_multiplier(i, self.elation_points(i));
-        } else if action == wolf::ENHANCED_BASIC {
-            ratio *= 1. + kit.enhancement(self.wolf_score(i));
-        }
+        let hit = kit.box_hit(
+            count,
+            technique,
+            action,
+            |points| self.elation_multiplier(i, points),
+            || self.elation_points(i),
+            || self.wolf_score(i),
+        );
         self.elation_hit(
             i,
             action,
-            Element::Imaginary,
-            ratio,
+            SilverWolf999::BARRAGE_ELEMENT,
+            hit.ratio,
             DamageSequence::Attack(1),
-            Target::AllEnemies,
+            hit.target,
         )?;
+        // 先取本次盲盒伤害的增量，再削韧。抽奖使用削韧后的战技点和隐藏分。
         let total = self.attack.snapshot.map_or(0., |s| s.damage_total) - before;
-        self.wolf_toughness(i, action, 10., Target::AllEnemies, kit)?;
-        let roll = if technique {
-            0.
-        } else {
-            f64::from(self.draw_effect_integer(i, action, 0, 999_999)?) / 1_000_000.
-        };
+        if let Some(reduction) = hit.toughness(kit) {
+            self.apply_effect(i, action, &reduction)?;
+        }
+        let roll = SilverWolf999::box_roll(technique, |min, max| {
+            self.draw_effect_integer(i, action, min, max)
+        })?;
         let kind = kit.box_kind(roll, technique, f64::from(self.sp[0]), self.wolf_score(i));
-        if kind == 1 && total > 0. {
-            let victim = self
-                .targets(i, action, Target::AllEnemies)?
-                .max_by(|&a, &b| {
-                    self.units[a]
-                        .hp
-                        .total_cmp(&self.units[b].hp)
-                        .then(b.cmp(&a))
-                });
-            if let Some(victim) = victim {
+        if let Some(amount) = SilverWolf999::box_true_damage(kind, total) {
+            let targets = self.targets(i, action, Target::AllEnemies)?;
+            if let Some(victim) = SilverWolf999::box_target(targets, |j| self.units[j].hp) {
                 let previous = self.damage_attack_type.replace(AttackType::TrueDamage);
                 let result =
-                    self.resolve_hit(i.into(), victim, action, DamageResult::plain(total * 0.2));
+                    self.resolve_hit(i.into(), victim, action, DamageResult::plain(amount));
                 self.damage_attack_type = previous;
                 result?;
             }
@@ -131,34 +100,31 @@ impl<F: DamageFormula> State<'_, F> {
         kit: SilverWolf999,
         count: usize,
     ) -> Result<(), String> {
-        let (target, ratio, stance) = if count == 0 {
-            (Target::ContextTarget, kit.hit_ratio, 0.1)
-        } else {
-            (Target::AllEnemies, kit.final_ratio / count as f64, 10.)
-        };
-        let ratio = ratio * (1. + kit.enhancement(self.wolf_score(i)));
-        if self.banger(i) > 0. {
-            self.elation_hit(
-                i,
-                action,
-                Element::Imaginary,
-                ratio,
-                DamageSequence::Attack(1),
-                target,
-            )?;
-        } else {
-            let base = self.total(i, Attribute::Attack)? * ratio;
+        let hit = kit.bullet(count, self.wolf_score(i));
+        if let Some(base) = hit.direct_base(self.banger(i), || self.total(i, Attribute::Attack))? {
             self.with_damage_element(
                 i,
                 action,
                 DamageElement::Fixed {
-                    element: Element::Imaginary,
+                    element: SilverWolf999::BARRAGE_ELEMENT,
                 },
                 AttackType::Direct,
-                |s| s.damage_hits(i, action, base, DamageSequence::Attack(1), true, target),
+                |s| s.damage_hits(i, action, base, DamageSequence::Attack(1), true, hit.target),
+            )?;
+        } else {
+            self.elation_hit(
+                i,
+                action,
+                SilverWolf999::BARRAGE_ELEMENT,
+                hit.ratio,
+                DamageSequence::Attack(1),
+                hit.target,
             )?;
         }
-        self.wolf_toughness(i, action, stance, target, kit)
+        if let Some(reduction) = hit.toughness(kit) {
+            self.apply_effect(i, action, &reduction)?;
+        }
+        Ok(())
     }
 
     pub(in crate::engine::effects) fn wolf_hits(
@@ -184,22 +150,22 @@ impl<F: DamageFormula> State<'_, F> {
                 self.wolf_var(i, wolf::BOXES) as u32,
             )
         } else {
-            (100, 3)
+            SilverWolf999::BARRAGE
         };
-        if hits > 100 || boxes > 3 || boxes * 25 > hits {
+        if !SilverWolf999::valid_barrage(hits, boxes) {
             return Err("invalid remaining Silver Wolf barrage".into());
         }
         while self.units[i].alive() {
             let count = self.targets(i, action, Target::AllEnemies)?.count();
             if count == 0 {
                 if resume == 0. {
-                    self.wolf_extend(i);
+                    self.extend_buffs(i);
                 }
                 self.write_dynamic_value(i, i, wolf::HITS, f64::from(hits))?;
                 self.write_dynamic_value(i, i, wolf::BOXES, f64::from(boxes))?;
                 return self.write_dynamic_value(i, i, RESUME, if extra { 4. } else { 3. });
             }
-            if boxes > 0 && hits == boxes * 25 {
+            if SilverWolf999::opens_box(hits, boxes) {
                 self.wolf_box(i, action, false)?;
                 boxes -= 1;
             } else if hits > 0 {

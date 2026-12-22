@@ -1,7 +1,7 @@
 //! 4.7 S2 前台 140202「金玫之剑舞」。TurnBasedGameData dfdfe3337，
 //! GridFightRoleStar、GridFightFrontSkill 1402029901..=1402029903。
 //! 下方行号对应 Avatar_GridFight_S2_Aglaea_00_Ability.json。
-use crate::model::CurrencyWarsPanel;
+use crate::model::{CurrencyWarsPanel, AGLAEA_ENHANCED_BASIC, AGLAEA_ULTIMATE};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rates {
@@ -46,6 +46,20 @@ pub(crate) fn set_panel_base(
     }
     panel.set_base(Some(Rates::at(stars)?.front), None, 0.25, 0.);
     Ok(())
+}
+
+/// 主人和衣匠共用一份连携记录，保留每个目标首次命中的顺序。
+#[derive(Default)]
+pub(crate) struct PairHits(Vec<(usize, f64)>);
+
+impl PairHits {
+    pub(crate) fn record(&mut self, target: usize, amount: f64) {
+        if let Some((_, sum)) = self.0.iter_mut().find(|(i, _)| *i == target) {
+            *sum += amount;
+        } else {
+            self.0.push((target, amount));
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,6 +122,18 @@ impl SwordDance {
     /// 244–298。每次 Skill03 施放后触发，包括刷新姿态。
     pub(crate) fn after_ultimate(&mut self) {
         self.gain(self.rates.ultimate);
+    }
+
+    /// 主人收招时取走双方的命中。真伤逐层结算完才消耗强化和兑换剑锋。
+    pub(crate) fn owner_action_end(
+        &mut self,
+        action: &str,
+        hits: &mut PairHits,
+    ) -> Option<Vec<(usize, f64)>> {
+        if action == AGLAEA_ULTIMATE {
+            self.after_ultimate();
+        }
+        (action == AGLAEA_ENHANCED_BASIC && !hits.0.is_empty()).then(|| std::mem::take(&mut hits.0))
     }
 
     /// 3356–3618。行动后至多兑换一次。升至四层时余量已至多 100。

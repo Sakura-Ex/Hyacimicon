@@ -275,7 +275,7 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
         ActionKind::FollowUp,
         vec![Effect::WithAttackTypeAlias {
             original: AttackType::Elation,
-            regarded_as: AttackType::Insert,
+            regarded_as: AhaStar::EMANATOR_ALIAS,
             effects: hit,
         }],
     );

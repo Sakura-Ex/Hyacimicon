@@ -22,30 +22,16 @@ impl<F: DamageFormula> State<'_, F> {
         self.wolf_var(actor, wolf::SCORE)
     }
 
-    pub(super) fn wolf_limit(&self, actor: usize, key: &str, amount: f64) -> f64 {
-        if key == wolf::SCORE && self.wolf_kit(actor).is_some() {
-            amount.clamp(
-                0.,
-                if self.elation_promoted(actor) {
-                    360.
-                } else {
-                    300.
-                },
-            )
-        } else {
-            amount
-        }
-    }
-
     pub(in crate::engine) fn wolf_transformed(&self, actor: usize) -> bool {
-        self.wolf_kit(actor).is_some() && self.wolf_var(actor, wolf::REMAIN) > 0.
+        self.wolf_kit(actor).is_some()
+            && SilverWolf999::transformed(&self.units[actor].dynamic_values)
     }
 
     pub(in crate::engine) fn wolf_weakness(&self, target: usize) -> bool {
         self.input
             .mechanics
             .silver_wolf_999
-            .is_some_and(|(_, k)| k.rank >= 6)
+            .is_some_and(|(_, kit)| kit.adds_all_weaknesses())
             && !self.units[target].ally
     }
 
@@ -55,7 +41,9 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let unit = &self.units[actor];
         match stat {
-            Attribute::CritDamage if actor == i && self.elation_promoted(i) => 0.4,
+            Attribute::CritDamage if actor == i => {
+                SilverWolf999::promotion_crit_damage(self.elation_promoted(i))
+            }
             Attribute::Elation if actor == i => {
                 let speed = unit
                     .axis
@@ -65,7 +53,9 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::Vulnerability if !unit.ally && self.units[i].alive() => {
                 kit.vulnerability(self.wolf_transformed(i))
             }
-            Attribute::DamageBonus if !unit.ally && self.units[i].alive() => -kit.weaken,
+            Attribute::DamageBonus if !unit.ally && self.units[i].alive() => {
+                kit.enemy_damage_bonus()
+            }
             _ => 0.,
         }
     }
@@ -154,29 +144,6 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    pub(super) fn wolf_value(
-        &mut self,
-        i: usize,
-        key: &str,
-        old: f64,
-        new: f64,
-    ) -> Result<(), String> {
-        let Some(kit) = self.wolf_kit(i) else {
-            return Ok(());
-        };
-        if key == wolf::SCORE && old != new {
-            self.units[i].modifiers.currency_wars_revision += 1;
-            if new > old && self.units[i].alive() {
-                let effects = kit.on_score(old, new, self.wolf_transformed(i));
-                self.apply_effects(i, wolf::SCORE, &effects)?;
-            }
-        }
-        if key == wolf::REMAIN && old == 0. && new > 0. && kit.rank >= 2 {
-            self.wolf_extend(i);
-        }
-        Ok(())
-    }
-
     pub(super) fn wolf_firewall(
         &mut self,
         source: usize,
@@ -189,24 +156,5 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(())
-    }
-
-    fn wolf_extend(&mut self, i: usize) {
-        for m in &mut self.units[i].modifiers.instances {
-            if m.dot.is_some()
-                || m.break_tick.is_some()
-                || self
-                    .input
-                    .mechanics
-                    .status_rules
-                    .get(&m.state.id)
-                    .is_some_and(|s| s.kind != StatusKind::Buff)
-            {
-                continue;
-            }
-            if let Some(left) = &mut m.state.remaining_ticks {
-                *left = left.saturating_add(1);
-            }
-        }
     }
 }

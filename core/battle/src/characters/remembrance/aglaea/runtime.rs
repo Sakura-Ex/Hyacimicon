@@ -13,7 +13,7 @@ pub(crate) struct Aglaea {
     pierce: u8,
 }
 
-pub(crate) struct AttackOutcome {
+pub(crate) struct AttackGroupOutcome {
     pub energy: f64,
     pub thread: Option<usize>,
     pub stack: bool,
@@ -192,12 +192,12 @@ impl Aglaea {
         }
     }
 
-    pub(crate) fn after_attack(
+    pub(crate) fn after_attack_group(
         &self,
         actor: usize,
         action: &str,
         targets: &[usize],
-    ) -> Option<AttackOutcome> {
+    ) -> Option<AttackGroupOutcome> {
         if self.sprite.is_none()
             || !self.member(actor)
             || !matches!(
@@ -209,7 +209,7 @@ impl Aglaea {
         }
         let marked = self.mark.filter(|i| targets.contains(i));
         let own = actor == self.owner;
-        Some(AttackOutcome {
+        Some(AttackGroupOutcome {
             energy: if marked.is_some() && self.build.eidolons >= 1 {
                 20.
             } else {
@@ -250,12 +250,13 @@ impl Aglaea {
         actor: usize,
         action: &str,
         speed: impl FnOnce() -> f64,
+        extra: impl FnOnce() -> f64,
     ) -> Option<f64> {
         if action != AGLAEA_ENHANCED_BASIC || !self.member(actor) || !self.supreme() {
             return None;
         }
         let speed = speed();
-        Some(if self.build.eidolons < 6 {
+        let speed_bonus = if self.build.eidolons < 6 {
             0.
         } else if speed > 320. {
             0.6
@@ -265,7 +266,8 @@ impl Aglaea {
             0.1
         } else {
             0.
-        })
+        };
+        Some(speed_bonus + extra())
     }
 
     pub(crate) fn sprite_energy(&self, actor: usize, action: &str) -> Option<f64> {

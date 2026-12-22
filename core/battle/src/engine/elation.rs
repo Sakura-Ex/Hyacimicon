@@ -15,7 +15,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     speed + self.elation_rules(actor).aha_speed_bonus,
                     "moment speed",
                 )?;
-                self.gain_banger(actor, 20.)?;
+                self.gain_banger(actor, moment::OPENING_BANGER)?;
             }
             self.independents.moment_speed = speed;
             self.register_independent(MOMENT_AXIS, speed, IndependentAction::Moment);
@@ -101,12 +101,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.independents.performers.clear();
         if let Some((owner, kit)) = self.yao_guang() {
-            if kit.war {
+            if let Some(energy) = kit.moment_energy() {
                 self.change_energy(
                     owner,
                     owner,
                     MOMENT_AXIS,
-                    20.,
+                    energy,
                     resources::ResourceOrigin::RegularEffect,
                 )?;
             }
@@ -243,20 +243,43 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .mechanics
             .aha
             .as_ref()
-            .and_then(|c| c.full.as_ref())
-            .and_then(|b| b.ally_elements.get(self.units[source].spec.id))
+            .and_then(|star| star.emanator_element(self.units[source].spec.id))
             .ok_or("missing emanator element")?;
-        Ok(Some((source, *element)))
+        Ok(Some((source, element)))
     }
 
-    pub(super) fn yao_guang(&self) -> Option<(usize, &'a crate::model::YaoGuang)> {
+    pub(super) fn yao_guang(&self) -> Option<(usize, &'a YaoGuang)> {
         let kit = self.input.mechanics.yao_guang.as_ref()?;
         let owner = self.participant(&kit.owner).ok()?;
         self.units.get(owner)?.alive().then_some((owner, kit))
     }
 
-    pub(super) fn yao_rank(&self) -> u8 {
-        self.yao_guang().map_or(0, |(_, kit)| kit.rank)
+    /// 每次命中单独读取，保留视为追加攻击取得的暴伤。
+    pub(super) fn elation_hit_stats(&self, attacker: &mut Stats) {
+        attacker.damage_bonus = 0.;
+        if let Some((_, kit)) = self.yao_guang() {
+            attacker.defense_ignore = kit.elation_defense_ignore(attacker.defense_ignore);
+        }
+    }
+
+    /// 额外时刻中只修正施放者欢愉技的直接伤害。
+    pub(super) fn extra_moment_multiplier(
+        &self,
+        actor: usize,
+        sequence: combat::DamageSequence,
+    ) -> f64 {
+        if self.independents.extra_points.is_some()
+            && matches!(sequence, combat::DamageSequence::Attack(_))
+            && self.action_caster() == Some(actor)
+            && self
+                .current_action
+                .is_some_and(|a| a.kind == ActionKind::Elation)
+        {
+            self.yao_guang()
+                .map_or(1., |(_, kit)| kit.extra_moment_multiplier())
+        } else {
+            1.
+        }
     }
 
     pub(super) fn tracks_elation_speed(&self, actor: usize) -> bool {
@@ -266,7 +289,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let team_speed = mechanics
             .yao_guang
             .as_ref()
-            .is_some_and(|kit| kit.rank >= 2);
+            .is_some_and(YaoGuang::grants_team_speed);
         unit.ally
             && ((team_speed && (unit.on_row(BattleRow::Front) || unit.on_row(BattleRow::Back)))
                 || (mechanics.aha.is_some()
@@ -313,7 +336,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         let _total = finite(self.banger(actor) + amount, "banger")?;
-        let turns = 2 + self.elation_rules(actor).extra_banger_turns;
+        let turns = self.elation_rules(actor).banger_turns();
         // 同一角色、相同剩余寿命的点数可以合并。其他批次照常独立到期。
         if let Some((_, points, _)) = self
             .independents
@@ -340,47 +363,41 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn elation_points(&self, actor: usize) -> f64 {
+        let own_moment = || {
+            self.action_caster() == Some(actor)
+                && self
+                    .current_action
+                    .is_some_and(|a| a.mode == CastMode::Moment)
+        };
         let points = if self.independents.moment_damage.is_some() {
             self.independents
                 .extra_points
                 .unwrap_or(self.independents.punchlines)
-        } else if self.action_caster() == Some(actor)
-            && self
-                .current_action
-                .is_some_and(|a| a.mode == CastMode::Moment)
-        {
+        } else if own_moment() {
             self.elation_rules(actor).fixed_punchlines
         } else {
             self.banger(actor)
         };
-        if self.wolf_kit(actor).is_some_and(|k| k.rank >= 4)
-            && self.action_caster() == Some(actor)
-            && self
-                .current_action
-                .is_some_and(|a| a.mode == CastMode::Moment)
-            && self.wolf_transformed(actor)
-        {
-            points * 6.
-        } else {
-            points
-        }
+        self.wolf_kit(actor).map_or(points, |kit| {
+            kit.moment_points(points, || own_moment() && self.wolf_transformed(actor))
+        })
     }
 
     pub(super) fn elation_multiplier(&self, actor: usize, points: f64) -> f64 {
-        let extra = if self.yao_rank() >= 6 { 0.25 } else { 0. };
-        let wolf = if self.wolf_kit(actor).is_some_and(|k| k.rank >= 6)
-            && self.action_caster() == Some(actor)
-            && self
-                .current_action
-                .is_some_and(|a| a.kind == ActionKind::Basic)
-            && self.wolf_transformed(actor)
-        {
-            0.5
-        } else {
-            0.
-        };
-        moment::punchline_multiplier(points)
-            * (1. + self.elation_rules(actor).merrymaking + extra + wolf)
+        let extra = self
+            .yao_guang()
+            .map_or(0., |(_, kit)| kit.team_merrymaking());
+        let wolf = self.wolf_kit(actor).map_or(0., |kit| {
+            kit.basic_merrymaking(|| {
+                self.action_caster() == Some(actor)
+                    && self
+                        .current_action
+                        .is_some_and(|a| a.kind == ActionKind::Basic)
+                    && self.wolf_transformed(actor)
+            })
+        });
+        self.elation_rules(actor)
+            .damage_multiplier(points, extra, wolf)
     }
 
     /// 以欢愉技为采样边界。同一技能的各段共用快照，下一位重新读取。
@@ -395,14 +412,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.wolf_kit(actor).map_or(0., |kit| kit.basic_borrow())
         } else if mode != CastMode::Moment {
             return Ok(());
-        } else if m
-            .aha
-            .as_ref()
-            .is_some_and(|s| s.extended_manifold && s.owner == self.units[actor].spec.id)
-        {
-            1.
         } else {
-            self.elation_rules(actor).borrow
+            m.aha
+                .as_ref()
+                .and_then(|star| star.moment_borrow(self.units[actor].spec.id))
+                .unwrap_or_else(|| self.elation_rules(actor).borrow)
         };
         if ratio == 0. {
             return Ok(());
@@ -426,15 +440,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             moment.bonuses.clone()
         };
-        self.units[actor].borrowed = Some(Box::new(AhaBonuses {
-            front_strength: b.front_strength * ratio,
-            back_strength: b.back_strength * ratio,
-            damage_bonus: b.damage_bonus * ratio,
-            lucky_hit_rate: b.lucky_hit_rate * ratio,
-            lucky_hit_damage: b.lucky_hit_damage * ratio,
-            break_efficiency: b.break_efficiency * ratio,
-            break_effect: b.break_effect * ratio,
-        }));
+        self.units[actor].borrowed = Some(Box::new(b.scaled(ratio)));
         self.units[actor].modifiers.currency_wars_revision += 1;
         Ok(())
     }

@@ -325,3 +325,61 @@ fn back_clara_rank_two_and_jade_pawn_use_individual_white_attack() {
         100000. - 3. * 17. - 6. * (10. + 6. * 0.05) * 1.32,
     );
 }
+
+#[test]
+fn manual_groups_see_their_own_marks_but_completion_remembers_the_whole_attack() {
+    for groups in [false, true] {
+        let mut s = super::quantum_scene(
+            vec![(unit("watch", 1.), Back), (unit("attacker", 100.), Front)],
+            1,
+        );
+        let mut mark = damage_mark(&mut s, "first", 0.);
+        if let Effect::AddModifier { target, .. } = &mut mark {
+            *target = Target::AllEnemies;
+        }
+        s.allies[1].actions = vec![action(
+            "double",
+            vec![
+                mark,
+                damage(1., Target::AllEnemies),
+                Effect::AttackFinish,
+                Effect::RemoveModifier {
+                    id: "first".into(),
+                    from_any_source: true,
+                    target: Target::AllEnemies,
+                },
+                damage(1., Target::AllEnemies),
+                Effect::AttackFinish,
+            ],
+        )];
+        for (event, amount) in [
+            (BattleEvent::AfterAttack, 1.),
+            (BattleEvent::AttackCompleted, 10.),
+        ] {
+            if !groups && event == BattleEvent::AfterAttack {
+                continue;
+            }
+            s.mechanics.triggers.push(Trigger {
+                owner: "watch".into(),
+                event,
+                subject: Some("attacker".into()),
+                action: None,
+                uses: 0,
+                duration: 0,
+                expires_on: None,
+                effects: vec![Effect::Conditional {
+                    condition: Condition::TeammateAttackHitModifier { id: "first".into() },
+                    else_effects: vec![],
+                    then_effects: vec![Effect::Energy {
+                        amount,
+                        target: Target::SelfUnit,
+                    }],
+                }],
+            });
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "watch").energy, if groups { 11. } else { 10. });
+        close(super::enemy_loss(&r, 0), 2.);
+        assert!(state(&r, "f0").modifiers.is_empty());
+    }
+}

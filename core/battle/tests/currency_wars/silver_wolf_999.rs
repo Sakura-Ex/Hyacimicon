@@ -211,3 +211,140 @@ fn a_kill_on_bullet_twenty_five_keeps_the_first_box() {
         .unwrap();
     assert!(first.amount.unwrap() > hits[0] * 10.);
 }
+
+fn set_var(key: &str, value: f64, target: Target) -> Effect {
+    Effect::SetDynamicValue {
+        key: key.into(),
+        target,
+        value: battle_core::expression::Expression::Constant { value },
+    }
+}
+
+#[test]
+fn capped_initial_score_and_runtime_crossings_refresh_damage_before_the_hit() {
+    // 一星面板 150%，第三档多 15%。开场和战技起手共增加 61 分。
+    for (initial, first) in [
+        (0., 150.),
+        (118., 150.),
+        (119., 172.5),
+        (299., 172.5),
+        (300., 172.5),
+    ] {
+        let mut s = scene(elation_build("wolf", 150602), 1.);
+        s.mechanics
+            .dynamic_values
+            .get_mut("wolf")
+            .unwrap()
+            .insert("silver_wolf_999/score".into(), initial);
+        let skill = s.allies[0]
+            .actions
+            .iter_mut()
+            .find(|a| a.kind == Skill)
+            .unwrap();
+        skill.effects = vec![
+            damage(100., Target::AllEnemies),
+            set_var("silver_wolf_999/score", 0., Target::SelfUnit),
+            damage(100., Target::AllEnemies),
+            set_var("silver_wolf_999/score", 180., Target::SelfUnit),
+            damage(100., Target::AllEnemies),
+        ];
+        let r = play(&s, &[(0, Skill, None)]);
+        close(score(&r), 180.);
+        close(super::enemy_loss(&r, 0), first + 150. + 172.5);
+        #[cfg(feature = "diagnostics")]
+        {
+            let saved = battle_core::diagnostics::ScenarioFile::from_slice(
+                &serde_json::to_vec(&s).unwrap(),
+            )
+            .unwrap()
+            .battle;
+            let replay = play(&saved, &[(0, Skill, None)]);
+            close(super::enemy_loss(&replay, 1), first + 150. + 172.5);
+        }
+    }
+}
+
+#[test]
+fn nested_score_rewards_are_local_and_only_cross_new_thresholds() {
+    let mut s = elation_scene(
+        vec![(unit("wolf", 100.), Front), (unit("other", 1.), Front)],
+        1,
+        false,
+    );
+    let mut b = elation_build("wolf", 150602);
+    b.eidolons = 2;
+    s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
+        .unwrap();
+    let key = "silver_wolf_999/score";
+    let remain = "silver_wolf_999/remain";
+    let skill = s.allies[0]
+        .actions
+        .iter_mut()
+        .find(|a| a.kind == Skill)
+        .unwrap();
+    skill.effects = vec![
+        set_var(remain, 3., Target::SelfUnit),
+        set_var(key, 999., Target::AllAllies),
+        set_var(key, 999., Target::AllAllies),
+        set_var(key, 119., Target::SelfUnit),
+        set_var(key, 120., Target::SelfUnit),
+    ];
+    let r = play(&s, &[(0, Skill, None)]);
+    close(state(&r, "other").dynamic_values[key], 999.);
+    close(score(&r), 120.);
+    // 首次跨 120/240 两档，再次封顶不叠加。跌回 119 后重新跨过 120。
+    close(state(&r, "wolf").dynamic_values[remain], 6.);
+}
+
+#[test]
+fn score_rules_reject_out_of_range_and_absent_owners_before_battle() {
+    use battle_core::engine::BattleSession;
+    for (owner, reason) in [(2, "out of bounds"), (1, "not a participant")] {
+        let mut s = elation_scene(
+            vec![
+                (unit("wolf", 100.), Front),
+                (unit("idle", 1.), BattleRow::Back),
+            ],
+            1,
+            false,
+        );
+        s.install_lineup(
+            &[
+                elation_build("wolf", 150602),
+                CharacterBuild::new("idle", 121802),
+            ],
+            elation_team(1.),
+        )
+        .unwrap();
+        s.mechanics.silver_wolf_999.as_mut().unwrap().0 = owner;
+        let Err(error) = BattleSession::new(&s, 42) else {
+            panic!("accepted owner {owner}")
+        };
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn score_converts_only_crit_rate_overflow_into_crit_damage() {
+    // 天赋 10 级，每分提供 0.4% 暴击率。61 分中先补满缺口，余量按两倍增加暴伤。
+    for rate in [0.99, 1.] {
+        let mut s = scene(elation_build("wolf", 150602), 1.);
+        s.allies[0].stats.crit_rate = rate;
+        let mut hit = damage(100., Target::AllEnemies);
+        if let Effect::Damage { can_crit, .. } = &mut hit {
+            *can_crit = true;
+        }
+        s.allies[0]
+            .actions
+            .iter_mut()
+            .find(|a| a.kind == Skill)
+            .unwrap()
+            .effects = vec![hit];
+        let r = play(&s, &[(0, Skill, None)]);
+        close(score(&r), 61.);
+        close(
+            super::enemy_loss(&r, 0),
+            150. * (2. + 2. * (0.244 - (1. - rate))),
+        );
+    }
+}

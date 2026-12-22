@@ -2,6 +2,8 @@
 use super::*;
 use crate::expression::{Expression, TargetContextField, TargetHealthField, TargetValue};
 
+mod yao_guang;
+
 struct Path<'a> {
     key: (usize, Attribute, Read),
     parent: Option<&'a Path<'a>>,
@@ -351,14 +353,14 @@ impl<F: DamageFormula> State<'_, F> {
                 let rate = if stat == Attribute::CritRate {
                     value
                 } else {
+                    // 暴伤只读隐藏分生效前的暴击率，避免重复转换溢出部分。
                     let crit = Attribute::CritRate;
                     let raw = stats.crit_rate
                         + self.character_attribute(actor, crit)
                         + self.shield_attribute(actor, crit);
                     self.modified_attribute(actor, crit, read, parent, raw)?
                 };
-                let (cr, cd) = kit.crit(self.wolf_score(actor), rate);
-                return Ok(value + if stat == Attribute::CritRate { cr } else { cd });
+                return Ok(value + kit.crit_bonus(stat, self.wolf_score(actor), rate));
             }
         }
         if stat == Attribute::DamageReduction {
@@ -368,62 +370,6 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(value)
-    }
-
-    fn yao_attribute(
-        &self,
-        actor: usize,
-        stat: Attribute,
-        parent: Option<&Path<'_>>,
-    ) -> Result<f64, String> {
-        let unit = &self.units[actor];
-        if !unit.ally
-            || !matches!(
-                stat,
-                Attribute::Speed | Attribute::CritDamage | Attribute::Elation
-            )
-        {
-            return Ok(0.);
-        }
-        let Some((owner, kit)) = self.yao_guang() else {
-            return Ok(0.);
-        };
-        let field = self.units[owner]
-            .modifiers
-            .instances
-            .iter()
-            .any(|m| m.state.id == crate::characters::elation::yao_guang::FIELD);
-        let bonus = |i: usize| {
-            let u = &self.units[i];
-            let speed = u
-                .axis
-                .map_or(u.unmodified_speed, |axis| self.axes[axis].speed);
-            let base = self
-                .input
-                .mechanics
-                .base_speed
-                .get(u.spec.id)
-                .copied()
-                .unwrap_or(u.spec.stats.speed);
-            kit.bonus(
-                stat,
-                i == owner,
-                speed,
-                base,
-                field,
-                self.elation_promoted(owner),
-            )
-        };
-        let own = bonus(actor);
-        if !field || stat != Attribute::Elation || kit.field_share == 0. {
-            return Ok(own);
-        }
-        // 读取结界加成前的爻光面板，避免把分享给自己的部分再次转化。
-        let source = self.character_attribute(owner, stat)
-            + self.shield_attribute(owner, stat)
-            + bonus(owner);
-        let elation = self.modified_attribute(owner, stat, Read::Total, parent, source)?;
-        Ok(own + kit.field_share * elation)
     }
 
     pub(super) fn incoming_retention(&self, actor: usize) -> Result<f64, String> {
@@ -449,13 +395,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 元素面板替换基础抗性，通用抗性增减和继承仍然生效。
     pub(super) fn resistance(&self, actor: usize, base: f64) -> Result<f64, String> {
         let base = if self.wolf_weakness(actor) {
-            if base > 0. {
-                0.
-            } else if base == 0. {
-                -0.2
-            } else {
-                base
-            }
+            SilverWolf999::weakness_resistance(base)
         } else {
             base
         };

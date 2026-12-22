@@ -15,6 +15,13 @@ pub(crate) struct Promotion {
     pub enhanced: bool,
 }
 impl Promotion {
+    pub(crate) fn new(active: bool, star: Option<&AhaStar>) -> Self {
+        Self {
+            active,
+            enhanced: star.is_some_and(|s| s.extended_manifold),
+        }
+    }
+
     fn values(self) -> (f64, f64) {
         if !self.active {
             (0., 0.)

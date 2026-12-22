@@ -153,10 +153,7 @@ struct Entry<'a> {
 
 /// 按运行时下标缓存专属乘区。模板基准值在入场时复制，活动状态各自更新。
 pub(in crate::engine) struct CurrencyWarsDamage<'a> {
-    wolf: Option<&'a (
-        usize,
-        crate::characters::elation::silver_wolf_999::SilverWolf999,
-    )>,
+    mechanics: &'a Mechanics,
     factors: Vec<Option<Entry<'a>>>,
     sprites: Vec<(&'a CurrencyWarsPanel, Factors)>,
 }
@@ -170,10 +167,10 @@ impl<'a> CurrencyWarsDamage<'a> {
         let factors = panels
             .iter()
             .map(|p| {
-                Factors::new(p).map(|f| {
+                Factors::new(p).map(|factors| {
                     Some(Entry {
                         base: p,
-                        factors: f,
+                        factors,
                         inherited: None,
                     })
                 })
@@ -194,7 +191,7 @@ impl<'a> CurrencyWarsDamage<'a> {
         Ok(Self {
             factors,
             sprites,
-            wolf: input.mechanics.silver_wolf_999.as_ref(),
+            mechanics: &input.mechanics,
         })
     }
 }
@@ -237,13 +234,15 @@ impl CurrencyWarsDamage<'_> {
             }
             Factors::effective(entry.base, book)?
         };
-        if let Some((_, kit)) = self.wolf.filter(|(i, _)| *i == actor) {
-            let score = units[actor]
-                .dynamic_values
-                .get(crate::characters::elation::silver_wolf_999::SCORE)
-                .copied()
-                .unwrap_or_default();
-            panel.damage_bonus += kit.amplification(score);
+        for rule in units[actor].value_rules {
+            if let Some(bonus) = rule.damage_bonus {
+                let value = units[actor]
+                    .dynamic_values
+                    .get(rule.key)
+                    .copied()
+                    .unwrap_or_default();
+                panel.damage_bonus += bonus(self.mechanics, value);
+            }
         }
         if let Some(b) = &units[actor].borrowed {
             panel.front.bonus += b.front_strength;

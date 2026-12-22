@@ -174,6 +174,18 @@ pub struct EnemyPhase {
     pub clear_modifiers: bool,
 }
 
+type GainEffects = fn(&BTreeMap<String, f64>, f64, f64) -> Vec<Effect>;
+
+/// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
+#[derive(Clone, Copy)]
+pub(crate) struct DynamicValueRule {
+    pub key: &'static str,
+    pub limit: Option<fn(f64, bool) -> f64>,
+    pub on_gain: Option<GainEffects>,
+    pub extend_buffs_on_activation: bool,
+    pub damage_bonus: Option<fn(&Mechanics, f64) -> f64>,
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -631,6 +643,17 @@ pub struct Mechanics {
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 是否先处理同刻的单位行动及即时插入。
     pub unit_before_cycle: bool,
+}
+
+impl Mechanics {
+    /// 在创建战斗实例时从已安装的角色配置绑定规则。
+    pub(crate) fn value_rules(
+        &self,
+    ) -> impl Iterator<Item = (usize, &'static [DynamicValueRule])> + '_ {
+        self.silver_wolf_999
+            .iter()
+            .map(|(owner, kit)| (*owner, kit.value_rules()))
+    }
 }
 
 #[cfg(feature = "diagnostics")]

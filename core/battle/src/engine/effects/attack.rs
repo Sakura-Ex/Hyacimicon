@@ -2,6 +2,8 @@
 use super::*;
 use state::{AttackBoundary, AttackFrame};
 
+mod yao_guang;
+
 pub(super) fn starts_attack(effect: &Effect) -> bool {
     matches!(
         effect,
@@ -112,6 +114,10 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(|_| self.attack.depth == self.event_depth)
     }
 
+    pub(in crate::engine) fn has_attack_listener(&self, event: BattleEvent) -> bool {
+        self.by_event[event as usize].active(self.hooks.len())
+    }
+
     /// 同一段先通知所有新目标，再逐人结算。动态段展开后的单体伤害复用本次通知。
     pub(in crate::engine) fn before_attack_hits(
         &mut self,
@@ -120,7 +126,7 @@ impl<F: DamageFormula> State<'_, F> {
         victims: &[usize],
     ) -> Result<(), String> {
         let event = BattleEvent::BeforeAttackHit;
-        if !self.by_event[event as usize].active(self.hooks.len())
+        if !self.has_attack_listener(event)
             || self.event_depth != 0
             || self.attack.owner != Some(actor)
         {
@@ -145,7 +151,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         target: Option<usize>,
     ) -> Result<(), String> {
-        if !self.by_event[event as usize].active(self.hooks.len()) {
+        if !self.has_attack_listener(event) {
             return Ok(());
         }
         let source = Some(self.attack_source(actor));
@@ -185,7 +191,7 @@ impl<F: DamageFormula> State<'_, F> {
             ..Default::default()
         });
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)?;
-        if self.by_event[BattleEvent::BeforeAttackHit as usize].active(self.hooks.len())
+        if self.has_attack_listener(BattleEvent::BeforeAttackHit)
             && self.event_depth == 0
             && self.attack.boundary != AttackBoundary::Legacy
         {
@@ -273,7 +279,7 @@ impl<F: DamageFormula> State<'_, F> {
         effects: &[Effect],
     ) -> Result<(), String> {
         if self.input.mechanics.yao_guang.is_none()
-            && !self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len())
+            && !self.has_attack_listener(BattleEvent::AttackCompleted)
         {
             return self.apply_effects(actor, action, effects);
         }
@@ -297,9 +303,10 @@ impl<F: DamageFormula> State<'_, F> {
         self.complete_attack(actor, action)
     }
 
+    /// 一次完整攻击共用命中名单。先结算附伤，再让完成事件看到各组命中过的状态。
     fn complete_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
-        self.yao_additional(actor, action)?;
-        if !self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len()) {
+        self.yao_attack_completed(actor, action)?;
+        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
             return Ok(());
         }
         self.attack
@@ -323,24 +330,17 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    /// 每个手动标记各结算一组。先结算角色奖励，再通知 AfterAttack 和本组受击者。
     fn finish_attack_group(&mut self, actor: usize, action: &str) -> Result<(), String> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
-        self.character_attack_end(actor, action)?;
+        self.character_attack_group_end(actor, action)?;
         let insert_hit = std::mem::take(&mut self.attack.insert_hit);
         self.wave_attack_end(actor, action, insert_hit)?;
-        if self.by_event[BattleEvent::AfterAttack as usize].active(self.hooks.len()) {
+        if self.has_attack_listener(BattleEvent::AfterAttack) {
             self.dispatch_attack_finish(BattleEvent::AfterAttack, actor, action)?;
-            if self.attack.boundary == AttackBoundary::Manual
-                && self.by_event[BattleEvent::AttackCompleted as usize].active(self.hooks.len())
-            {
-                for id in self.attack.hit_modifiers.drain(..) {
-                    if !self.attack.prior_hit_modifiers.contains(&id) {
-                        self.attack.prior_hit_modifiers.push(id);
-                    }
-                }
-            } else if self.attack.boundary == AttackBoundary::Manual {
-                self.attack.hit_modifiers.clear();
+            if self.attack.boundary == AttackBoundary::Manual {
+                self.finish_group_modifiers();
             }
         }
         if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
@@ -357,6 +357,19 @@ impl<F: DamageFormula> State<'_, F> {
             self.attack.segment_targets = Some(segment);
         }
         Ok(())
+    }
+
+    /// 下一组只看新命中的状态，完整攻击还要看到各组曾命中过的状态。
+    fn finish_group_modifiers(&mut self) {
+        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
+            self.attack.hit_modifiers.clear();
+            return;
+        }
+        for id in self.attack.hit_modifiers.drain(..) {
+            if !self.attack.prior_hit_modifiers.contains(&id) {
+                self.attack.prior_hit_modifiers.push(id);
+            }
+        }
     }
 
     pub(super) fn attack_scope(

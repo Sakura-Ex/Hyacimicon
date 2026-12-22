@@ -232,6 +232,8 @@ pub(super) struct CombatUnit<'a> {
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
     pub(super) dynamic_values: std::collections::BTreeMap<String, f64>,
+    /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
+    pub(super) value_rules: &'static [DynamicValueRule],
     /// 当前施放期间借用的专属面板。
     pub(super) borrowed: Option<Box<AhaBonuses>>,
     /// 当前活动属性状态。
@@ -359,6 +361,7 @@ impl<'a> CombatUnit<'a> {
                 .get(spec.id)
                 .cloned()
                 .unwrap_or_default(),
+            value_rules: &[],
             borrowed: None,
             modifiers: ModifierBook::default(),
             revivals_left: spec.revival.map_or(0, |r| r.charges),
@@ -1155,6 +1158,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let mut unit = CombatUnit::new(ally, true, pos, &s.mechanics);
             unit.absent = !s.is_participant(i);
             units.push(unit);
+        }
+        for (owner, rules) in s.mechanics.value_rules() {
+            let unit = units.get_mut(owner).ok_or_else(|| {
+                format!(
+                    "invalid dynamic value rule owner {owner}: out of bounds for {} allies",
+                    s.allies.len()
+                )
+            })?;
+            if unit.absent {
+                return Err(format!(
+                    "invalid dynamic value rule owner {owner}: {:?} is not a participant",
+                    unit.spec.id
+                ));
+            }
+            unit.value_rules = rules;
+            // 开战面板尚未计入变量。初值已封顶且之后只发生同值写入时，首击也要重算。
+            if rules.iter().any(|rule| rule.damage_bonus.is_some()) {
+                unit.modifiers.currency_wars_revision += 1;
+            }
         }
         let element_profiles = Self::prepare_memosprites(s, &units)?;
         for (slot, enemy) in s.waves[0].iter().take(initial_count).enumerate() {

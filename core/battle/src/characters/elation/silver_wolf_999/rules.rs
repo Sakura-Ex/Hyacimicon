@@ -1,5 +1,6 @@
 use super::*;
 use crate::characters::{set, var};
+use std::collections::BTreeMap;
 
 fn add(key: &str, amount: f64) -> Effect {
     set(
@@ -51,6 +52,37 @@ pub(super) fn arm_firewall() -> Effect {
     set(ARMED, n(1.))
 }
 impl SilverWolf999 {
+    pub(crate) fn value_rules(&self) -> &'static [DynamicValueRule] {
+        const SCORE_RULE: DynamicValueRule = DynamicValueRule {
+            key: SCORE,
+            limit: Some(|value, promoted| value.clamp(0., if promoted { 360. } else { 300. })),
+            on_gain: None,
+            extend_buffs_on_activation: false,
+            damage_bonus: Some(|m, value| {
+                m.silver_wolf_999
+                    .map_or(0., |(_, kit)| kit.amplification(value))
+            }),
+        };
+        const E2_RULES: &[DynamicValueRule] = &[
+            DynamicValueRule {
+                on_gain: Some(SilverWolf999::on_score),
+                ..SCORE_RULE
+            },
+            DynamicValueRule {
+                key: REMAIN,
+                limit: None,
+                on_gain: None,
+                extend_buffs_on_activation: true,
+                damage_bonus: None,
+            },
+        ];
+        if self.rank >= 2 {
+            E2_RULES
+        } else {
+            &[SCORE_RULE]
+        }
+    }
+
     pub(crate) fn firewall(self) -> Vec<Effect> {
         vec![at_least(
             ARMED,
@@ -101,7 +133,7 @@ impl SilverWolf999 {
                 0.
             }
     }
-    pub(crate) fn amplification(self, score: f64) -> f64 {
+    fn amplification(self, score: f64) -> f64 {
         ((score / 60.).floor().min(self.max_tier) - 2.).max(0.) * self.tier
     }
     pub(crate) fn enhancement(self, score: f64) -> f64 {
@@ -134,8 +166,11 @@ impl SilverWolf999 {
             vec![]
         }
     }
-    pub(crate) fn on_score(self, old: f64, new: f64, transformed: bool) -> Vec<Effect> {
-        if !transformed || self.rank < 2 {
+    pub(crate) fn transformed(values: &BTreeMap<String, f64>) -> bool {
+        values.get(REMAIN).is_some_and(|&remaining| remaining > 0.)
+    }
+    fn on_score(values: &BTreeMap<String, f64>, old: f64, new: f64) -> Vec<Effect> {
+        if !Self::transformed(values) {
             return vec![];
         }
         ((old / 120.).floor() as u32..(new / 120.).floor() as u32)

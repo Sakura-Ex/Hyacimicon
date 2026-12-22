@@ -544,7 +544,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.attack_type_aliases.push((
                         source,
                         AttackType::Elation,
-                        AttackType::Insert,
+                        AhaStar::EMANATOR_ALIAS,
                     ));
                     let result = self.elation_hit(
                         source,
@@ -589,8 +589,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 let mut targets = self.targets(actor, action, Target::AllEnemies)?;
                 let count = targets.as_mut_slice().len();
-                if count > 0 && total > 0. && ratio > 0. {
-                    let amount = finite(total * ratio / count as f64, "moment share")?;
+                if let Some(share) = AhaMoment::split_damage(total, ratio, count) {
+                    let amount = finite(share, "moment share")?;
                     let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
                     let result = targets.try_for_each(|victim| {
                         if self.units[victim].alive() {

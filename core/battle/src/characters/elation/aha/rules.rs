@@ -3,6 +3,17 @@
 use super::*;
 
 impl AhaStar {
+    pub(crate) const EMANATOR_ALIAS: AttackType = AttackType::Insert;
+
+    /// 扩展万相仅覆盖阿哈本人终演的借用比例，其余参演者沿用各自登记值。
+    pub(crate) fn moment_borrow(&self, actor: &str) -> Option<f64> {
+        (self.extended_manifold && self.owner == actor).then_some(1.)
+    }
+
+    pub(crate) fn emanator_element(&self, actor: &str) -> Option<Element> {
+        self.full.as_ref()?.ally_elements.get(actor).copied()
+    }
+
     pub(crate) fn promotes(&self, id: &str, row: BattleRow, moment: &AhaMoment) -> bool {
         (self.extended_manifold || row == BattleRow::Front)
             && (id == self.owner || moment.performers.iter().any(|p| p.owner == id))

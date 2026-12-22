@@ -10,15 +10,7 @@ impl<F: DamageFormula> State<'_, F> {
             .find_map(|(i, u)| (u.id == *owner && self.units[i].alive()).then_some((i, *kit)))
     }
     fn wave_promotion(&self, i: usize) -> Promotion {
-        Promotion {
-            active: self.elation_promoted(i),
-            enhanced: self
-                .input
-                .mechanics
-                .aha
-                .as_ref()
-                .is_some_and(|a| a.extended_manifold),
-        }
+        Promotion::new(self.elation_promoted(i), self.input.mechanics.aha.as_ref())
     }
     pub(super) fn wave_attribute(&self, actor: usize, stat: Attribute) -> f64 {
         if !self.units[actor].ally

@@ -2,6 +2,7 @@
 use super::aha::AhaStar;
 use std::collections::BTreeMap;
 pub(crate) const MOMENT_AXIS: &str = "elation/aha_moment";
+pub(crate) const OPENING_BANGER: f64 = 20.;
 
 /// 羁绊阿哈在施放时提供的增量。所有比例均用小数，零值表示没有贡献。
 #[derive(Clone, Debug, Default)]
@@ -18,6 +19,20 @@ pub struct AhaBonuses {
     pub lucky_hit_damage: f64,
     pub break_efficiency: f64,
     pub break_effect: f64,
+}
+
+impl AhaBonuses {
+    pub(crate) fn scaled(self, ratio: f64) -> Self {
+        Self {
+            front_strength: self.front_strength * ratio,
+            back_strength: self.back_strength * ratio,
+            damage_bonus: self.damage_bonus * ratio,
+            lucky_hit_rate: self.lucky_hit_rate * ratio,
+            lucky_hit_damage: self.lucky_hit_damage * ratio,
+            break_efficiency: self.break_efficiency * ratio,
+            break_effect: self.break_effect * ratio,
+        }
+    }
 }
 
 /// 参演者的欢愉技须已装入其动作表。升格后使用可选的替代动作。
@@ -49,6 +64,16 @@ pub struct ElationSkillRules {
     pub aha_speed_bonus: f64,
 }
 
+impl ElationSkillRules {
+    pub(crate) fn banger_turns(self) -> u8 {
+        2 + self.extra_banger_turns
+    }
+
+    pub(crate) fn damage_multiplier(self, points: f64, team: f64, action: f64) -> f64 {
+        punchline_multiplier(points) * (1. + self.merrymaking + team + action)
+    }
+}
+
 /// 欢愉伤害的笑点乘区，参照 cowaii.io/HonkaiSR/StatsInfo 的 Elation 公式。
 /// 零点时仍有完整的等级基础量。
 pub(crate) fn punchline_multiplier(points: f64) -> f64 {
@@ -74,6 +99,16 @@ pub struct AhaMoment {
     /// 已登记增益的完整 ID，例如 cw/status/emanator。
     pub emanator_status: Option<String>,
     pub performers: Vec<AhaPerformer>,
+}
+
+impl AhaMoment {
+    pub(crate) fn hit_base(&self, ratio: f64, multiplier: f64, extra: f64, elation: f64) -> f64 {
+        self.base_damage * ratio * multiplier * extra * (1. + elation)
+    }
+
+    pub(crate) fn split_damage(total: f64, ratio: f64, count: usize) -> Option<f64> {
+        (count > 0 && total > 0. && ratio > 0.).then(|| total * ratio / count as f64)
+    }
 }
 
 /// 整个回合只允许顺序施放，不向参演者暴露调度队列。

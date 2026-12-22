@@ -48,7 +48,15 @@ impl<F: DamageFormula> State<'_, F> {
         key: &str,
         amount: f64,
     ) -> Result<(), String> {
-        let amount = self.wolf_limit(recipient, key, amount);
+        let rule = self.units[recipient]
+            .value_rules
+            .iter()
+            .find(|rule| rule.key == key)
+            .copied();
+        let amount = match rule.and_then(|rule| rule.limit) {
+            Some(limit) => limit(amount, self.elation_promoted(recipient)),
+            None => amount,
+        };
         let values = &mut self.units[recipient].dynamic_values;
         let old = values.get(key).copied().unwrap_or_default();
         if let Some(slot) = values.get_mut(key) {
@@ -65,7 +73,43 @@ impl<F: DamageFormula> State<'_, F> {
             Some(amount),
             None,
         );
-        self.wolf_value(recipient, key, old, amount)
+        let Some(rule) = rule.filter(|_| old != amount) else {
+            return Ok(());
+        };
+        // 奖励可再次写入变量或造成伤害，先让嵌套效果看到本次写入和新面板。
+        if rule.damage_bonus.is_some() {
+            self.units[recipient].modifiers.currency_wars_revision += 1;
+        }
+        if rule.extend_buffs_on_activation && old == 0. && amount > 0. {
+            self.extend_buffs(recipient);
+        }
+        if let Some(on_gain) = rule.on_gain {
+            let unit = &self.units[recipient];
+            if amount > old && unit.alive() {
+                let effects = on_gain(&unit.dynamic_values, old, amount);
+                self.apply_effects(recipient, key, &effects)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn extend_buffs(&mut self, i: usize) {
+        for m in &mut self.units[i].modifiers.instances {
+            if m.dot.is_some()
+                || m.break_tick.is_some()
+                || self
+                    .input
+                    .mechanics
+                    .status_rules
+                    .get(&m.state.id)
+                    .is_some_and(|s| s.kind != StatusKind::Buff)
+            {
+                continue;
+            }
+            if let Some(left) = &mut m.state.remaining_ticks {
+                *left = left.saturating_add(1);
+            }
+        }
     }
 
     fn team_damage_to_enemy(&self, actor: usize) -> bool {

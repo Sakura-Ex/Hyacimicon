@@ -7,6 +7,7 @@ use crate::{
     model::*,
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
+mod damage;
 mod rules;
 pub(crate) const BASIC: &str = "silver_wolf_999/basic";
 pub(crate) const SKILL: &str = "silver_wolf_999/skill";
