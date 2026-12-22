@@ -22,6 +22,7 @@ pub(crate) mod elation {
     pub(crate) mod yao_guang;
 }
 pub(crate) mod erudition {
+    pub(crate) mod himeko_departure;
     pub(crate) mod jade_back;
     pub(crate) mod rappa;
     pub(crate) mod serval;
@@ -30,7 +31,6 @@ pub(crate) mod harmony {
     pub(crate) mod hanya;
     pub(crate) mod tribbie;
 }
-pub(crate) mod himeko_departure;
 pub(crate) mod hunt {
     pub(crate) mod ashveil_back;
     pub(crate) mod feixiao;

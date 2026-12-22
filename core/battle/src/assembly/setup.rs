@@ -22,7 +22,7 @@ pub(crate) struct CharacterSetup<'a> {
     pub(super) waves: &'a [Vec<Unit>],
     skill_point_maximum: &'a mut u8,
     pub(super) moment: &'a mut Option<AhaMoment>,
-    pub(super) after_install: &'a mut Vec<TeamLink>,
+    after_install: &'a mut Vec<TeamLink>,
 }
 
 impl Scenario {
@@ -56,6 +56,11 @@ impl Scenario {
 }
 
 impl CharacterSetup<'_> {
+    /// 所有角色完成技能和召唤物登记后，按注册顺序绑定队友效果。
+    pub(crate) fn after_install(&mut self, link: TeamLink) {
+        self.after_install.push(link);
+    }
+
     pub(crate) fn index(&self) -> usize {
         self.index
     }

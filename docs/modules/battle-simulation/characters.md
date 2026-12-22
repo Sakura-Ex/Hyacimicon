@@ -149,7 +149,7 @@ scene.install_lineup(&builds, team)?;
 - [助战](../../../core/battle/src/engine/assist.rs)消耗使用者的回合，攻击与战技事件归姬子。姬子恢复 18 点能量，交出回合的队友另回 4 点。开场共享 1 次，战技补满，领航旗语持续 3 个姬子回合。二魂提高次数上限。秘技按每波入场施放战技处理。行迹提供的额外回合允许插入终结技，不能再次触发同一额外回合。
 - 4.7 脚本 6195–6282 和 13214–13347 行显示，三种助战技命中前安装 `CoDrive_Base`。暴伤、穿透、无视弱点削韧从第一次助战起生效，姬子阵亡后移除。裁决按队友施放终结技计数，歼破按攻击命中的不同目标数计数。共享的额外助战次数在姬子终结技结束后刷新。
 - [拓星者](../../../core/battle/src/characters/erudition/himeko_departure/ultimate.rs)每次操作都能选光束，有源能时还能选脉冲。脉冲消耗全部源能，群攻一次，消耗至少 2 点时每点追加一次随机弹射。光束耗尽自动结算脉冲和最后三击。自动模拟按源能满时优先发射脉冲处理。操作方式见[分段操作](stepping.md#分段操作)。
-- [S2](../../../core/battle/src/currency_wars/characters/himeko_departure.rs)依据 `GridFightRoleStar`、`GridFightFrontSkill` 15100204xx、15100299xx、15100298xx 和 `Avatar_GridFight_S2_HimekoNova_00_Ability`。队友助战为本轮增加光束，合计最多 12 次，姬子回合开始重置。后台同行可助战，含帕姆王。同行助战固定进入裁决，战技伤害兼具终结技标签。全队暴伤按脚本的非本人助战条件处理。
+- [S2](../../../core/battle/src/currency_wars/characters/erudition/himeko_departure.rs)依据 `GridFightRoleStar`、`GridFightFrontSkill` 15100204xx、15100299xx、15100298xx 和 `Avatar_GridFight_S2_HimekoNova_00_Ability`。队友助战为本轮增加光束，合计最多 12 次，姬子回合开始重置。后台同行可助战，含帕姆王。同行助战固定进入裁决，战技伤害兼具终结技标签。全队暴伤按脚本的非本人助战条件处理。
 - [整局组装](../../../core/match/src/assembly.rs)根据开场星级和本次运营提供的固有及额外羁绊计算开拓银轨成员总星级。直接构造启用 100502 的姬子阵容时传入 `TeamBuild.trailblaze_stars`。每星前台强度加成按姬子星级分别为 8%、15%、30%。
 - 37 项战斗专项和 2 项整局专项通过。战斗默认 1022 项、全特性 1325 项，整局 58 项，工作区默认 1725 项、全特性 1787 项通过。格式与 Clippy 通过。
 

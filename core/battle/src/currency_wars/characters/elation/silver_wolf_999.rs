@@ -98,11 +98,7 @@ fn console(
 
 pub(crate) fn validate_console(build: &CharacterBuild) -> Result<(), String> {
     let ids = &build.silver_wolf_console;
-    if ids.is_empty() {
-        return Ok(());
-    }
-    if build.id != 150602
-        || ids.len() > usize::from(build.stars)
+    if ids.len() > usize::from(build.stars)
         || ids.iter().enumerate().any(|(slot, &id)| {
             currency_wars_rules::silver_wolf_console_star(id).map(usize::from) != Some(slot + 1)
         })

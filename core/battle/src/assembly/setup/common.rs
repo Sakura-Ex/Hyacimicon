@@ -128,7 +128,7 @@ impl CharacterSetup<'_> {
         if !positive_only || speed > 0. {
             self.ensure_base_speed(speed);
         }
-        self.after_install.push(if positive_only {
+        self.after_install(if positive_only {
             |links| {
                 links.fill_ally_speeds(true);
                 Ok(())

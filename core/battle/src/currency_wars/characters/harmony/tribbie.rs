@@ -98,6 +98,12 @@ pub(crate) fn install(
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
+    if input.initial_energy.is_none() && scene.unit().initial_energy == 0. {
+        scene.set_initial_energy(match scene.row() {
+            BattleRow::Front => 60.,
+            BattleRow::Back => 90.,
+        });
+    }
     let i = usize::from(input.stars - 1);
     let back = scene.row() == BattleRow::Back;
     let base_strength = [175., 245., 400.][i];

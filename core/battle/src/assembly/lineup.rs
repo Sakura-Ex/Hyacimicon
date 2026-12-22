@@ -1,6 +1,5 @@
 //! 从已有队员实例组装战斗。角色编号只用于查表，存档仍保存已装好的规则。
 use super::*;
-use crate::currency_wars::characters::destruction::phainon::entry as phainon;
 use crate::elements::{Element, ElementProfile};
 use std::collections::BTreeMap;
 
@@ -545,12 +544,17 @@ pub(crate) fn waiting(actions: &[Action]) -> bool {
 impl CharacterBuild {
     fn validate(&self) -> Result<(), String> {
         let l = self.levels;
-        let max_stars = if self.id == phainon::ROLE {
-            4
-        } else {
-            crate::currency_wars::soulglad::max_stars(self.id)
-        };
-        crate::currency_wars::characters::elation::silver_wolf_999::validate_console(self)?;
+        // 前台转化可能消耗尚未实现技能的队员，仍须校验其养成。
+        let growth = character_registration(self.id).map_or(registry::STANDARD, |r| r.growth);
+        let max_stars = growth
+            .max_stars
+            .unwrap_or_else(|| crate::currency_wars::soulglad::max_stars(self.id));
+        if !self.silver_wolf_console.is_empty() {
+            let validate = growth
+                .console
+                .ok_or_else(|| format!("invalid console for {:?}", self.owner))?;
+            validate(self)?;
+        }
         if !(1..=max_stars).contains(&self.stars)
             || self.eidolons > 6
             || [l.basic, l.memosprite_skill, l.memosprite_talent]

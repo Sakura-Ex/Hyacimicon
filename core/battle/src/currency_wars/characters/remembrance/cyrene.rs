@@ -236,7 +236,7 @@ pub(crate) fn install(
             });
         }
     }
-    base::install_front(
+    base::install_with_field(
         scene,
         input,
         team,

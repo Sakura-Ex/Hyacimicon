@@ -2,6 +2,8 @@ use super::lineup::Team;
 use super::*;
 use crate::elements::Element;
 
+type ConsoleValidator = fn(&CharacterBuild) -> Result<(), String>;
+
 type Installer = fn(
     &mut CharacterSetup<'_>,
     &CharacterBuild,
@@ -44,18 +46,35 @@ pub struct CharacterRegistration {
     pub row: BattleRow,
     /// 支持重复使用入战秘技的阵位，缺省时最多使用一次。
     pub repeated_technique_row: Option<BattleRow>,
+    pub(super) growth: Growth,
     pub(super) max_energy: f64,
     pub(super) initial_energy: f64,
     pub(super) install: Installer,
 }
 
-// 同一角色各玩法继承基础属性，只有实际可安装的形态进入注册表。
+/// 形态继承本体的试用等级。玩法可单独指定星级上限和额外养成选项。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Growth {
+    trial_elation: Option<u8>,
+    pub(super) max_stars: Option<u8>,
+    pub(super) console: Option<ConsoleValidator>,
+}
+
+pub(super) const STANDARD: Growth = Growth {
+    trial_elation: None,
+    max_stars: None,
+    console: None,
+};
+const PERFORMER: Growth = Growth {
+    trial_elation: Some(8),
+    ..STANDARD
+};
+
 impl CharacterRegistration {
     pub(super) fn trial_levels(&self) -> SkillLevels {
         let mut levels = SkillLevels::default();
-        // 4.7 试用欢愉角色按 8 级参演。星神的压轴沿用独立等级。
-        if self.path == Some(CharacterPath::Elation) && self.base_id != AHA.base_id {
-            levels.elation = 8;
+        if let Some(level) = self.growth.trial_elation {
+            levels.elation = level;
         }
         levels
     }
@@ -63,6 +82,7 @@ impl CharacterRegistration {
 
 const YAO_GUANG: CharacterRegistration = CharacterRegistration {
     id: 1502,
+    growth: PERFORMER,
     base_id: 1502,
     repeated_technique_row: None,
     path: Some(CharacterPath::Elation),
@@ -75,6 +95,7 @@ const YAO_GUANG: CharacterRegistration = CharacterRegistration {
 };
 const SILVER_WOLF_999: CharacterRegistration = CharacterRegistration {
     id: 1506,
+    growth: PERFORMER,
     base_id: 1506,
     repeated_technique_row: None,
     path: Some(CharacterPath::Elation),
@@ -87,6 +108,7 @@ const SILVER_WOLF_999: CharacterRegistration = CharacterRegistration {
 };
 const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
     id: 1513,
+    growth: PERFORMER,
     base_id: 1513,
     repeated_technique_row: None,
     path: Some(CharacterPath::Elation),
@@ -99,6 +121,7 @@ const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
 };
 const AHA: CharacterRegistration = CharacterRegistration {
     id: 1511,
+    growth: STANDARD,
     base_id: 1511,
     repeated_technique_row: None,
     path: Some(CharacterPath::Elation),
@@ -111,6 +134,7 @@ const AHA: CharacterRegistration = CharacterRegistration {
 };
 const AGLAEA: CharacterRegistration = CharacterRegistration {
     id: 1402,
+    growth: STANDARD,
     base_id: 1402,
     repeated_technique_row: None,
     path: Some(CharacterPath::Remembrance),
@@ -124,6 +148,7 @@ const AGLAEA: CharacterRegistration = CharacterRegistration {
 
 const HIMEKO_DEPARTURE: CharacterRegistration = CharacterRegistration {
     id: 1510,
+    growth: STANDARD,
     base_id: 1510,
     repeated_technique_row: None,
     path: Some(CharacterPath::Erudition),
@@ -137,6 +162,7 @@ const HIMEKO_DEPARTURE: CharacterRegistration = CharacterRegistration {
 
 const CYRENE: CharacterRegistration = CharacterRegistration {
     id: 1415,
+    growth: STANDARD,
     base_id: 1415,
     repeated_technique_row: None,
     path: Some(CharacterPath::Remembrance),
@@ -146,22 +172,13 @@ const CYRENE: CharacterRegistration = CharacterRegistration {
     max_energy: 27.,
     initial_energy: 0.,
     install: |scene, input, _, team| {
-        use crate::characters::remembrance::cyrene;
-        scene.after_install.push(cyrene::link_sprites);
-        cyrene::install_front(
-            scene,
-            input,
-            team,
-            cyrene::Field {
-                base_ratio: 0.12,
-                include_back: false,
-            },
-        )
+        crate::characters::remembrance::cyrene::install(scene, input, team)
     },
 };
 
 const HYACINE: CharacterRegistration = CharacterRegistration {
     id: 1409,
+    growth: STANDARD,
     base_id: 1409,
     repeated_technique_row: None,
     path: Some(CharacterPath::Remembrance),
@@ -175,6 +192,7 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
 
 const KAFKA: CharacterRegistration = CharacterRegistration {
     id: 1005,
+    growth: STANDARD,
     base_id: 1005,
     repeated_technique_row: None,
     path: Some(CharacterPath::Nihility),
@@ -188,6 +206,7 @@ const KAFKA: CharacterRegistration = CharacterRegistration {
 
 const CLARA: CharacterRegistration = CharacterRegistration {
     id: 1107,
+    growth: STANDARD,
     base_id: 1107,
     repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
@@ -201,6 +220,7 @@ const CLARA: CharacterRegistration = CharacterRegistration {
 
 const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
     id: 1213,
+    growth: STANDARD,
     base_id: 1213,
     repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
@@ -216,6 +236,7 @@ const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
 
 const XUEYI: CharacterRegistration = CharacterRegistration {
     id: 1214,
+    growth: STANDARD,
     base_id: 1214,
     repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
@@ -229,6 +250,7 @@ const XUEYI: CharacterRegistration = CharacterRegistration {
 
 const HANYA: CharacterRegistration = CharacterRegistration {
     id: 1215,
+    growth: STANDARD,
     base_id: 1215,
     repeated_technique_row: None,
     path: Some(CharacterPath::Harmony),
@@ -244,6 +266,7 @@ const HANYA: CharacterRegistration = CharacterRegistration {
 
 const TRIBBIE: CharacterRegistration = CharacterRegistration {
     id: 1403,
+    growth: STANDARD,
     base_id: 1403,
     repeated_technique_row: None,
     path: Some(CharacterPath::Harmony),
@@ -259,6 +282,7 @@ const TRIBBIE: CharacterRegistration = CharacterRegistration {
 
 const PHAINON: CharacterRegistration = CharacterRegistration {
     id: 1408,
+    growth: STANDARD,
     base_id: 1408,
     repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
@@ -274,6 +298,7 @@ const PHAINON: CharacterRegistration = CharacterRegistration {
 
 const AVENTURINE: CharacterRegistration = CharacterRegistration {
     id: 1304,
+    growth: STANDARD,
     base_id: 1304,
     repeated_technique_row: Some(BattleRow::Front),
     path: Some(CharacterPath::Preservation),
@@ -289,6 +314,7 @@ const AVENTURINE: CharacterRegistration = CharacterRegistration {
 
 const LUOCHA: CharacterRegistration = CharacterRegistration {
     id: 1203,
+    growth: STANDARD,
     base_id: 1203,
     repeated_technique_row: None,
     path: Some(CharacterPath::Abundance),
@@ -303,6 +329,7 @@ const LUOCHA: CharacterRegistration = CharacterRegistration {
 };
 const FEIXIAO: CharacterRegistration = CharacterRegistration {
     id: 1220,
+    growth: STANDARD,
     base_id: 1220,
     repeated_technique_row: None,
     path: Some(CharacterPath::Hunt),
@@ -317,6 +344,7 @@ const FEIXIAO: CharacterRegistration = CharacterRegistration {
 };
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
     id: 1218,
+    growth: STANDARD,
     base_id: 1218,
     repeated_technique_row: None,
     path: Some(CharacterPath::Nihility),
@@ -329,6 +357,7 @@ const JIAOQIU: CharacterRegistration = CharacterRegistration {
 };
 const HUOHUO: CharacterRegistration = CharacterRegistration {
     id: 1217,
+    growth: STANDARD,
     base_id: 1217,
     repeated_technique_row: None,
     path: Some(CharacterPath::Abundance),
@@ -342,6 +371,7 @@ const HUOHUO: CharacterRegistration = CharacterRegistration {
 
 const FU_XUAN: CharacterRegistration = CharacterRegistration {
     id: 1208,
+    growth: STANDARD,
     base_id: 1208,
     repeated_technique_row: None,
     path: Some(CharacterPath::Preservation),
@@ -355,6 +385,7 @@ const FU_XUAN: CharacterRegistration = CharacterRegistration {
 
 const RAPPA: CharacterRegistration = CharacterRegistration {
     id: 1317,
+    growth: STANDARD,
     base_id: 1317,
     repeated_technique_row: None,
     path: Some(CharacterPath::Erudition),
@@ -368,6 +399,7 @@ const RAPPA: CharacterRegistration = CharacterRegistration {
 
 const JINGLIU: CharacterRegistration = CharacterRegistration {
     id: 1212,
+    growth: STANDARD,
     base_id: 1212,
     repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
@@ -381,6 +413,7 @@ const JINGLIU: CharacterRegistration = CharacterRegistration {
 
 const BLADE: CharacterRegistration = CharacterRegistration {
     id: 1205,
+    growth: STANDARD,
     base_id: 1205,
     repeated_technique_row: None,
     path: Some(CharacterPath::Destruction),
@@ -396,6 +429,7 @@ const BLADE: CharacterRegistration = CharacterRegistration {
 
 const ACHERON: CharacterRegistration = CharacterRegistration {
     id: 1308,
+    growth: STANDARD,
     base_id: 1308,
     repeated_technique_row: None,
     path: Some(CharacterPath::Nihility),
@@ -409,6 +443,7 @@ const ACHERON: CharacterRegistration = CharacterRegistration {
 
 const BLADE_SP: CharacterRegistration = CharacterRegistration {
     id: 1507,
+    growth: STANDARD,
     base_id: 1507,
     repeated_technique_row: None,
     path: Some(CharacterPath::Nihility),
@@ -422,6 +457,7 @@ const BLADE_SP: CharacterRegistration = CharacterRegistration {
 
 const SERVAL: CharacterRegistration = CharacterRegistration {
     id: 1103,
+    growth: STANDARD,
     base_id: 1103,
     repeated_technique_row: None,
     path: Some(CharacterPath::Erudition),
@@ -435,6 +471,7 @@ const SERVAL: CharacterRegistration = CharacterRegistration {
 
 const JADE: CharacterRegistration = CharacterRegistration {
     id: 1314,
+    growth: STANDARD,
     base_id: 1314,
     repeated_technique_row: None,
     path: Some(CharacterPath::Erudition),
@@ -450,6 +487,7 @@ const JADE: CharacterRegistration = CharacterRegistration {
 
 const ASHVEIL: CharacterRegistration = CharacterRegistration {
     id: 1504,
+    growth: STANDARD,
     base_id: 1504,
     repeated_technique_row: None,
     path: Some(CharacterPath::Hunt),
@@ -581,6 +619,12 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     SILVER_WOLF_999,
     CharacterRegistration {
         id: 150602,
+        growth: Growth {
+            console: Some(
+                crate::currency_wars::characters::elation::silver_wolf_999::validate_console,
+            ),
+            ..SILVER_WOLF_999.growth
+        },
         form: CharacterForm::FrontTalent,
         row: BattleRow::Front,
         initial_energy: 30.,
@@ -636,7 +680,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 151002,
         form: CharacterForm::FrontTalent,
         initial_energy: 75.,
-        install: crate::currency_wars::characters::himeko_departure::install,
+        install: crate::currency_wars::characters::erudition::himeko_departure::install,
         ..HIMEKO_DEPARTURE
     },
     CYRENE,
@@ -644,9 +688,6 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 141502,
         form: CharacterForm::FrontTalent,
         install: |scene, input, _, team| {
-            scene
-                .after_install
-                .push(crate::characters::remembrance::cyrene::link_sprites);
             crate::currency_wars::characters::remembrance::cyrene::install(scene, input, team)
         },
         ..CYRENE
@@ -740,12 +781,6 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 140302,
         form: CharacterForm::FrontOrBack,
         install: |scene, input, _, team| {
-            if input.initial_energy.is_none() && scene.unit().initial_energy == 0. {
-                scene.set_initial_energy(match scene.row() {
-                    BattleRow::Front => 60.,
-                    BattleRow::Back => 90.,
-                });
-            }
             crate::currency_wars::characters::harmony::tribbie::install(scene, input, &team.input)
         },
         ..TRIBBIE
@@ -753,6 +788,10 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     PHAINON,
     CharacterRegistration {
         id: currency_wars_rules::PHAINON_ROLE,
+        growth: Growth {
+            max_stars: Some(4),
+            ..PHAINON.growth
+        },
         form: CharacterForm::FrontOrBack,
         install: |scene, input, _, team| {
             crate::currency_wars::characters::destruction::phainon::install(
@@ -765,6 +804,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     },
     CharacterRegistration {
         id: 604202,
+        growth: STANDARD,
         base_id: 6042,
         repeated_technique_row: None,
         path: None,
@@ -777,6 +817,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     },
     CharacterRegistration {
         id: 141402,
+        growth: STANDARD,
         base_id: 1414,
         repeated_technique_row: None,
         path: Some(CharacterPath::Preservation),

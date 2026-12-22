@@ -290,12 +290,29 @@ pub(crate) struct Field {
     pub include_back: bool,
 }
 
-pub(crate) fn install_front(
+pub(crate) fn install(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    team: &Team,
+) -> Result<(), String> {
+    install_with_field(
+        scene,
+        input,
+        team,
+        Field {
+            base_ratio: 0.12,
+            include_back: false,
+        },
+    )
+}
+
+pub(crate) fn install_with_field(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     team: &Team,
     field: Field,
 ) -> Result<(), String> {
+    scene.after_install(blessings::link_sprites);
     let level = f64::from(4 + input.levels.basic + u8::from(input.eidolons >= 5));
     let mut basic = gain(1.);
     basic.extend(hit(input, AbilityTarget, n(0.05 * level), 10.));
@@ -335,8 +352,4 @@ pub(crate) fn install_front(
     talent::install(scene, input, team.base_ids(), field)?;
     blessings::install(scene, input, team)?;
     demiurge::install(scene, input, team.base_ids())
-}
-
-pub(crate) fn link_sprites(links: &mut TeamLinkSetup<'_>) -> Result<(), String> {
-    blessings::link_sprites(links)
 }
