@@ -336,7 +336,13 @@ impl<F: DamageFormula> State<'_, F> {
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
         self.character_attack_group_end(actor, action)?;
         let insert_hit = std::mem::take(&mut self.attack.insert_hit);
-        self.wave_attack_end(actor, action, insert_hit)?;
+        if self.current_summon.is_none() {
+            self.performer_event(
+                actor,
+                action,
+                crate::engine::performers::Event::AttackEnd { insert_hit },
+            )?;
+        }
         if self.has_attack_listener(BattleEvent::AfterAttack) {
             self.dispatch_attack_finish(BattleEvent::AfterAttack, actor, action)?;
             if self.attack.boundary == AttackBoundary::Manual {

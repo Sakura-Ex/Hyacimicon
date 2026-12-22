@@ -414,3 +414,133 @@ fn team_attacks_only_change_the_registered_owners_heat() {
         }
     }
 }
+
+#[test]
+fn a_fixed_ally_cannot_inherit_the_performers_runtime_by_copying_its_counters() {
+    use battle_core::engine::BattleSession;
+    let mut s = partner(build(1513), 1., 51.);
+    let counters = s.mechanics.dynamic_values["wave"].clone();
+    s.mechanics.dynamic_values.insert("peer".into(), counters);
+    let skill = s.allies[0]
+        .actions
+        .iter()
+        .find(|a| a.id == "aventurine_sp/elation")
+        .unwrap()
+        .clone();
+    s.allies[1].actions.push(skill);
+    BattleSession::new(&s, 42).unwrap();
+    for (owner, expected) in [
+        ("peer", "does not own and perform"),
+        ("unknown", "invalid performer owner"),
+    ] {
+        s.mechanics.aventurine_sp.as_mut().unwrap().0 = owner.into();
+        assert!(
+            matches!(BattleSession::new(&s, 42), Err(e) if e.contains(expected) && e.contains(owner)),
+            "unexpected binding for {owner}"
+        );
+    }
+}
+
+#[test]
+fn a_blocked_enhanced_performance_keeps_its_pending_cast() {
+    let mut b = build(1513);
+    b.eidolons = 6;
+    let mut s = partner(b, 1., 1101.);
+    let _ = damage_mark(&mut s, "permission", 0.);
+    for (blocked, casts, pending) in [(true, 2., 1.), (false, 3., 0.)] {
+        s.mechanics.action_modifier_requirements.insert(
+            "wave".into(),
+            [(
+                "aventurine_sp/all_in".into(),
+                ("permission".into(), blocked),
+            )]
+            .into(),
+        );
+        let r = simulate(&s, 42).unwrap();
+        let values = &state(&r, "wave").dynamic_values;
+        close(values["aventurine_sp/casts"], casts);
+        close(values["aventurine_sp/pending"], pending);
+        close(heat(&r), 22. + 4. * casts);
+    }
+}
+
+#[test]
+fn a_summon_using_a_frontline_ally_as_its_source_does_not_build_heat() {
+    let mut s = partner(build(1513), 1., 51.);
+    s.mechanics.traditional_summons.push(TraditionalSummon {
+        id: "guest".into(),
+        owner: "peer".into(),
+        stats: unit("unused", 300.).stats,
+        action: Action {
+            kind: ActionKind::FollowUp,
+            ..action("double", vec![damage(3., Target::AllEnemies)])
+        },
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(loss(&r, 0), 5.);
+    close(heat(&r), 1.);
+}
+
+#[test]
+fn a_teammate_using_the_ultimate_name_only_counts_as_a_teammate_attack_while_the_owner_lives() {
+    let mut s = partner(build(1513), 1., 51.);
+    s.allies[1].actions[0].id = "aventurine_sp/ultimate".into();
+    s.allies[0].initial_hp = 1.;
+    for (foe_speed, alive, expected) in [(1., true, 1.), (300., false, 0.)] {
+        let foe = &mut s.waves[0][0];
+        foe.stats.speed = foe_speed;
+        foe.actions = vec![action("strike", vec![damage(50., Target::EnemyLowestHp)])];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(state(&r, "wave").alive, alive);
+        close(loss(&r, 0), 2.);
+        close(heat(&r), expected);
+    }
+}
+
+#[test]
+fn two_attack_groups_give_heat_twice_and_old_dream_once() {
+    let mut b = build(1513);
+    b.traces.b3 = true;
+    let mut s = partner(b, 1., 51.);
+    let attack = &mut s.allies[1].actions[0];
+    attack.effects.push(Effect::AttackFinish);
+    attack.effects.extend_from_within(..);
+    let r = simulate(&s, 42).unwrap();
+    close(loss(&r, 0), 4.);
+    close(heat(&r), 4.);
+    close(
+        state(&r, "wave").dynamic_values["aventurine_sp/old_dream"],
+        1.,
+    );
+}
+
+#[test]
+fn missing_performer_counters_and_team_buff_are_rejected_before_the_first_action() {
+    use battle_core::engine::BattleSession;
+    let mut s = partner(build(1513), 1., 51.);
+    for key in ["heat", "pending", "casts", "ready", "spent", "old_dream"] {
+        let key = format!("aventurine_sp/{key}");
+        let v = s
+            .mechanics
+            .dynamic_values
+            .get_mut("wave")
+            .unwrap()
+            .remove(&key)
+            .unwrap();
+        assert!(
+            matches!(BattleSession::new(&s, 42), Err(e) if e.contains("missing performer counter") && e.contains(&key)),
+            "unexpected binding without {key}"
+        );
+        s.mechanics
+            .dynamic_values
+            .get_mut("wave")
+            .unwrap()
+            .insert(key, v);
+    }
+    s.mechanics
+        .modifier_definitions
+        .remove("aventurine_sp/crit");
+    assert!(
+        matches!(BattleSession::new(&s, 42), Err(e) if e.contains("invalid performer team modifier") && e.contains("wave"))
+    );
+}

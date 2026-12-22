@@ -21,7 +21,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if matches!(stat, Attribute::CritDamage | Attribute::Elation) {
             bonus += self.emanator_bonus(actor, stat);
         }
-        bonus + self.wave_attribute(actor, stat) + self.wolf_attribute(actor, stat)
+        bonus + self.performer_attribute(actor, stat) + self.wolf_attribute(actor, stat)
     }
 
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
@@ -107,14 +107,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let index = self.performance_index(actor, index)?;
         let unit = &self.units[actor];
         let actions = &unit.spec.actions;
-        let replacement = unit
-            .action_rules
-            .and_then(|r| r.moment)
-            .filter(|rule| actions[index].id == rule.base && (rule.when)(&unit.dynamic_values));
+        let replacement = unit.action_rules.and_then(|r| r.moment).filter(|rule| {
+            actions[index].kind == ActionKind::Elation
+                && actions[index].id == rule.base
+                && (rule.when)(&unit.dynamic_values)
+        });
         let index = match replacement {
             Some(rule) => actions
                 .iter()
-                .position(|a| a.id == rule.enhanced)
+                .position(|a| a.kind == ActionKind::Elation && a.id == rule.enhanced)
                 .ok_or(rule.missing)?,
             None => index,
         };
@@ -192,7 +193,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn character_cast(&mut self, actor: usize, action: &Action) -> Result<(), String> {
         if self.current_summon.is_none() {
-            self.wave_cast(actor, action);
+            self.performer_event(
+                actor,
+                &action.id,
+                super::performers::Event::Cast(action.kind),
+            )?;
             self.wolf_cast(actor, action)?;
         }
         if !self.weaving.is_empty() && self.current_summon.is_none() {
@@ -211,7 +216,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             self.weaving_end(actor, action, unit)?;
             if unit {
-                self.wave_action_end(actor, action)?;
+                self.performer_event(
+                    actor,
+                    &action.id,
+                    super::performers::Event::ActionEnd(action.kind),
+                )?;
             }
             if unit && !self.input.mechanics.currency_wars.is_empty() {
                 self.try_currency_wars_combo(actor, action)?;

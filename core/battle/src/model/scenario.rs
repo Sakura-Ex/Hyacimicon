@@ -700,6 +700,15 @@ impl Mechanics {
         Ok(())
     }
 
+    pub(crate) fn performer_listeners(
+        &self,
+    ) -> impl Iterator<Item = (&str, &dyn crate::characters::elation::runtime::Performer)> {
+        use crate::characters::elation::runtime::Performer;
+        self.aventurine_sp
+            .iter()
+            .map(|(owner, kit)| (owner.as_str(), kit as &dyn Performer))
+    }
+
     pub(crate) fn unit_rules(&self) -> impl Iterator<Item = UnitRules> + '_ {
         self.silver_wolf_999.iter().map(|(owner, kit)| UnitRules {
             owner: *owner,

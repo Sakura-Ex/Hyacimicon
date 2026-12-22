@@ -9,13 +9,6 @@ use crate::{
 };
 
 mod rules;
-pub(crate) use rules::*;
-pub(crate) const HEAT: &str = "aventurine_sp/heat";
-pub(crate) const USED: &str = "aventurine_sp/old_dream";
-pub(crate) const CASTS: &str = "aventurine_sp/casts";
-pub(crate) const READY: &str = "aventurine_sp/ready";
-pub(crate) const PENDING: &str = "aventurine_sp/pending";
-pub(crate) const SPENT: &str = "aventurine_sp/spent";
 pub(crate) const SKILL: &str = "aventurine_sp/skill";
 pub(crate) const ULT: &str = "aventurine_sp/ultimate";
 pub(crate) const ELATION: &str = "aventurine_sp/elation";
@@ -107,9 +100,6 @@ fn apply(id: &str, target: Target) -> Effect {
         target,
     }
 }
-pub(crate) fn dream_buff() -> Effect {
-    apply(CRIT, Target::AllAllies)
-}
 fn action(id: &str, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
@@ -173,7 +163,7 @@ fn performance(b: &CharacterBuild, kit: AventurineSp, ratio: f64, enhanced: bool
     let mut effects = group.clone();
     effects.push(bounce(n(10.), 0.3, if enhanced { 5. } else { 10. / 3. }));
     if enhanced {
-        effects.push(bounce(var(SPENT), 0.35, 0.));
+        effects.push(bounce(var(rules::SPENT_KEY), 0.35, 0.));
     }
     for _ in 1..parts {
         effects.extend(group.clone());

@@ -736,6 +736,7 @@ pub(super) struct State<'a, F> {
     pub(super) form: Option<super::runtime::Form<'a>>,
     pub(super) defeated_enemies: u32,
     pub(super) weaving: Vec<super::aglaea::Weaving>,
+    pub(super) performers: Vec<super::performers::Binding<'a>>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
     pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
@@ -1174,6 +1175,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.absent = !s.is_participant(i);
             units.push(unit);
         }
+        let performers = super::performers::bind(s, &units)?;
         for rules in s.mechanics.unit_rules() {
             let owner = rules.owner;
             let unit = units.get_mut(owner).ok_or_else(|| {
@@ -1190,24 +1192,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             // 下标可能指向另一名参战者。用本人持有并登记的基础欢愉技核对归属。
             if let Some(replacement) = rules.actions.and_then(|actions| actions.moment) {
-                let base = replacement.base;
-                let has_skill = unit
-                    .spec
-                    .actions
-                    .iter()
-                    .any(|a| a.kind == ActionKind::Elation && a.id == base);
-                let registered = s.mechanics.aha_moment.as_ref().is_some_and(|moment| {
-                    moment
-                        .performers
-                        .iter()
-                        .any(|p| p.owner == unit.spec.id && p.action == base)
-                });
-                if !has_skill || !registered {
-                    return Err(format!(
-                        "invalid dynamic value rule owner {owner}: {:?} does not own and perform {base:?}",
-                        unit.spec.id
-                    ));
-                }
+                super::performers::validate_owner(s, owner, replacement.base)?;
             }
             unit.value_rules = rules.values;
             unit.action_rules = rules.actions;
@@ -1247,6 +1232,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             form: None,
             defeated_enemies: 0,
             weaving,
+            performers,
             pending: Default::default(),
             death_rattles: Default::default(),
             pending_phases: Vec::new(),

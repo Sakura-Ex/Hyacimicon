@@ -1,4 +1,4 @@
-use super::{CASTS, HEAT, PENDING, READY, SPENT, USED};
+use crate::characters::elation::runtime::Performer;
 use crate::model::*;
 
 pub(crate) fn install(
@@ -31,7 +31,7 @@ pub(crate) fn install_with(
     kit: AventurineSp,
 ) -> Result<(), String> {
     super::install(scene, input, kit)?;
-    for key in [HEAT, PENDING, CASTS, READY, SPENT, USED] {
+    for &key in kit.counters() {
         if scene.set_value(key.into(), 0.).is_some() {
             return Err(format!("duplicate variable {key}"));
         }

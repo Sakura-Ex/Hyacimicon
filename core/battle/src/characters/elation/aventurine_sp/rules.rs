@@ -1,25 +1,39 @@
 //! 151304, PointB1..3, Rank01..06. Counters belong to one combatant.
 use super::*;
+use crate::characters::elation::runtime::{Context, Event, Panel, Performer, Values};
 
 #[derive(Default)]
-pub(crate) struct Reward {
-    pub points: f64,
-    pub banger: f64,
-    pub speed: f64,
+struct Reward {
+    points: f64,
+    banger: f64,
+    speed: f64,
     crit: bool,
 }
 impl Reward {
-    pub(crate) fn dream_effect(&self) -> Option<Effect> {
-        self.crit.then(dream_buff)
+    fn apply(self, ctx: &mut dyn Context) -> Result<(), String> {
+        if self.banger > 0. {
+            ctx.gain_banger(self.banger)?;
+        }
+        if self.speed > 0. {
+            ctx.boost_moment_speed(self.speed)?;
+        }
+        if self.points > 0. {
+            ctx.gain_punchlines(self.points)?;
+        }
+        if self.crit {
+            ctx.add_team_modifier()?;
+        }
+        Ok(())
     }
 }
+
 #[derive(Clone, Copy)]
-pub(crate) struct Promotion {
-    pub active: bool,
-    pub enhanced: bool,
+struct Promotion {
+    active: bool,
+    enhanced: bool,
 }
 impl Promotion {
-    pub(crate) fn new(active: bool, enhanced: bool) -> Self {
+    fn new(active: bool, enhanced: bool) -> Self {
         Self { active, enhanced }
     }
 
@@ -33,63 +47,45 @@ impl Promotion {
         }
     }
 }
-pub(crate) struct Panel {
-    pub own: bool,
-    pub front: bool,
-    pub speed: f64,
-    pub base_speed: f64,
-    pub promotion: Promotion,
-}
+// 组装与建场按同一顺序登记。角色只通过槽位访问本人的计数。
+const HEAT: usize = 0;
+const PENDING: usize = 1;
+const CASTS: usize = 2;
+const READY: usize = 3;
+const SPENT: usize = 4;
+const USED: usize = 5;
 
-pub(crate) enum Counter {
-    Heat,
-    Pending,
-    Casts,
-    Ready,
-    Spent,
-    Used,
-}
-impl Counter {
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            Self::Heat => HEAT,
-            Self::Pending => PENDING,
-            Self::Casts => CASTS,
-            Self::Ready => READY,
-            Self::Spent => SPENT,
-            Self::Used => USED,
-        }
-    }
-}
+const KEYS: [&str; 6] = {
+    let mut keys = [""; 6];
+    keys[HEAT] = "aventurine_sp/heat";
+    keys[PENDING] = "aventurine_sp/pending";
+    keys[CASTS] = "aventurine_sp/casts";
+    keys[READY] = "aventurine_sp/ready";
+    keys[SPENT] = "aventurine_sp/spent";
+    keys[USED] = "aventurine_sp/old_dream";
+    keys
+};
+pub(super) const SPENT_KEY: &str = KEYS[SPENT];
 
-/// 引擎绑定当前持有者。角色只能逐项访问自身登记的计数器。
-pub(crate) trait Counters {
-    fn get(&self, counter: Counter) -> f64;
-    fn set(&mut self, counter: Counter, value: f64);
-
-    fn heat(&mut self, kit: AventurineSp, amount: f64) {
-        let before = self.get(Counter::Heat);
-        let after = (before + amount).min(kit.cap());
-        self.set(Counter::Heat, after);
-        self.set(
-            Counter::Pending,
-            self.get(Counter::Pending) + kit.thresholds(after) - kit.thresholds(before),
+impl AventurineSp {
+    fn heat(self, c: &mut dyn Context, amount: f64) {
+        let before = c.value(HEAT);
+        let after = (before + amount).min(self.cap());
+        c.set_value(HEAT, after);
+        c.set_value(
+            PENDING,
+            c.value(PENDING) + self.thresholds(after) - self.thresholds(before),
         );
     }
-    fn dream(&mut self, kit: AventurineSp, reward: &mut Reward) {
-        if kit.dream && self.get(Counter::Used) < 6. {
-            self.set(Counter::Used, self.get(Counter::Used) + 1.);
-            self.heat(kit, 2.);
+
+    fn dream(self, c: &mut dyn Context, reward: &mut Reward) {
+        if self.dream && c.value(USED) < 6. {
+            c.set_value(USED, c.value(USED) + 1.);
+            self.heat(c, 2.);
             reward.crit = true;
         }
     }
 
-    fn pending_performance(&self) -> Option<&'static str> {
-        (self.get(Counter::Pending) > 0.).then_some(ELATION)
-    }
-}
-
-impl AventurineSp {
     pub(crate) fn elation_rules(self) -> ElationSkillRules {
         ElationSkillRules {
             extra_banger_turns: 1,
@@ -99,7 +95,22 @@ impl AventurineSp {
             aha_speed_bonus: self.axis_speed,
         }
     }
-    pub(crate) fn affects(stat: Attribute) -> bool {
+}
+
+impl Performer for AventurineSp {
+    fn base(&self) -> &'static str {
+        ELATION
+    }
+    fn counters(&self) -> &'static [&'static str] {
+        &KEYS
+    }
+    fn team_modifier(&self) -> Option<&'static Effect> {
+        static DREAM: std::sync::LazyLock<Effect> =
+            std::sync::LazyLock::new(|| apply(CRIT, Target::AllAllies));
+        Some(&DREAM)
+    }
+
+    fn affects(&self, stat: Attribute) -> bool {
         matches!(
             stat,
             Attribute::Speed
@@ -108,7 +119,7 @@ impl AventurineSp {
                 | Attribute::ResistancePenetration
         )
     }
-    pub(crate) fn bonus(self, stat: Attribute, p: Panel) -> f64 {
+    fn bonus(&self, stat: Attribute, p: Panel) -> f64 {
         match stat {
             Attribute::Elation => {
                 let team = if self.war || p.front {
@@ -124,15 +135,48 @@ impl AventurineSp {
             }
             Attribute::CritDamage if p.own && self.dream => 0.48,
             Attribute::ResistancePenetration if p.own && self.rank >= 1 => 0.24,
-            Attribute::Speed if p.front && self.promotion(p.promotion.active) => {
-                p.base_speed * p.promotion.values().0
+            Attribute::Speed if p.front && self.promotion(p.promoted) => {
+                p.base_speed * Promotion::new(p.promoted, p.enhanced).values().0
             }
             _ => 0.,
         }
     }
-    pub(crate) fn attack(
+    fn on_event(&self, ctx: &mut dyn Context, action: &str, event: Event) -> Result<(), String> {
+        let own = ctx.own();
+        let front = ctx.front();
+        let reward = match event {
+            Event::Cast(kind) => {
+                let in_moment = ctx.in_moment();
+                self.cast(ctx, action, kind, in_moment);
+                return Ok(());
+            }
+            Event::AttackEnd { insert_hit } => {
+                let promotion = Promotion::new(ctx.promoted(), ctx.enhanced());
+                self.attack(ctx, own, front, promotion, insert_hit)
+            }
+            Event::ActionEnd(kind) => {
+                let in_moment = ctx.in_moment();
+                self.finish(ctx, action, kind, own, front, in_moment)
+            }
+        };
+        reward.apply(ctx)
+    }
+
+    fn pending(&self, values: &dyn Values) -> bool {
+        values.value(PENDING) > 0.
+    }
+
+    fn replacement(&self, action: &str, c: &dyn Values, in_moment: bool) -> Option<&'static str> {
+        (action == ELATION
+            && ((self.rank >= 6 && c.value(CASTS) >= 2.) || (in_moment && c.value(READY) > 0.)))
+            .then_some(ALL_IN)
+    }
+}
+
+impl AventurineSp {
+    fn attack(
         self,
-        c: &mut impl Counters,
+        c: &mut dyn Context,
         own: bool,
         front: bool,
         p: Promotion,
@@ -146,7 +190,7 @@ impl AventurineSp {
         if !own && front {
             let promoted = self.promotion(p.active);
             let amount = 1. + if promoted { p.values().1 } else { 0. };
-            c.heat(self, amount);
+            self.heat(c, amount);
             r.points += amount;
             if !self.war && (self.solo || promoted) {
                 r.banger += 2.;
@@ -154,35 +198,29 @@ impl AventurineSp {
                 r.points += 1.;
             }
             if insert_hit {
-                c.dream(self, &mut r);
+                self.dream(c, &mut r);
             }
         }
         r
     }
-    pub(crate) fn cast(
-        self,
-        c: &mut impl Counters,
-        action: &str,
-        kind: ActionKind,
-        in_moment: bool,
-    ) {
+    fn cast(self, c: &mut dyn Context, action: &str, kind: ActionKind, in_moment: bool) {
         if action == SKILL {
-            c.set(Counter::Used, 0.);
+            c.set_value(USED, 0.);
         }
         if kind == ActionKind::Elation && !in_moment {
-            c.set(Counter::Pending, (c.get(Counter::Pending) - 1.).max(0.));
+            c.set_value(PENDING, (c.value(PENDING) - 1.).max(0.));
         }
         if action == ALL_IN {
-            c.set(Counter::Spent, c.get(Counter::Heat));
+            c.set_value(SPENT, c.value(HEAT));
             if in_moment || self.rank < 6 {
-                c.set(Counter::Heat, 0.);
-                c.set(Counter::Ready, 0.);
+                c.set_value(HEAT, 0.);
+                c.set_value(READY, 0.);
             }
         }
     }
-    pub(crate) fn finish(
+    fn finish(
         self,
-        c: &mut impl Counters,
+        c: &mut dyn Context,
         action: &str,
         kind: ActionKind,
         own: bool,
@@ -193,25 +231,25 @@ impl AventurineSp {
         if own {
             match action {
                 SKILL => {
-                    c.heat(self, 4.);
+                    self.heat(c, 4.);
                     r.points = 4.;
                 }
                 ULT => {
-                    c.heat(self, 8.);
+                    self.heat(c, 8.);
                     r.points = 6.;
                 }
                 TECH => {
-                    c.heat(self, 2.);
+                    self.heat(c, 2.);
                     r.banger = 20.;
                 }
                 ELATION | ALL_IN => {
-                    c.set(Counter::Casts, c.get(Counter::Casts) + 1.);
-                    c.set(Counter::Spent, 0.);
+                    c.set_value(CASTS, c.value(CASTS) + 1.);
+                    c.set_value(SPENT, 0.);
                     if !in_moment {
-                        c.set(Counter::Ready, 1.);
+                        c.set_value(READY, 1.);
                     }
                     if self.rank >= 2 {
-                        c.heat(self, 4.);
+                        self.heat(c, 4.);
                     }
                 }
                 _ => {}
@@ -222,19 +260,8 @@ impl AventurineSp {
                 ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
             )
         {
-            c.dream(self, &mut r);
+            self.dream(c, &mut r);
         }
         r
-    }
-    pub(crate) fn replacement(
-        self,
-        action: &str,
-        c: &impl Counters,
-        in_moment: bool,
-    ) -> Option<&'static str> {
-        (action == ELATION
-            && ((self.rank >= 6 && c.get(Counter::Casts) >= 2.)
-                || (in_moment && c.get(Counter::Ready) > 0.)))
-            .then_some(ALL_IN)
     }
 }

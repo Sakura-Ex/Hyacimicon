@@ -1,0 +1,256 @@
+//! 建场绑定参演实例，分派时检查存活与行动权限。
+use super::*;
+pub(super) use crate::characters::elation::runtime::Event;
+use crate::characters::elation::runtime::{Context, Panel, Performer, Values};
+
+#[derive(Clone, Copy)]
+pub(super) struct Binding<'a> {
+    owner: usize,
+    rules: &'a dyn Performer,
+    keys: &'static [&'static str],
+    team_modifier: Option<&'static Effect>,
+}
+
+pub(super) fn validate_owner(s: &Scenario, owner: usize, base: &str) -> Result<(), String> {
+    let unit = &s.allies[owner];
+    let has_skill = unit
+        .actions
+        .iter()
+        .any(|a| a.kind == ActionKind::Elation && a.id == base);
+    let registered = s.mechanics.aha_moment.as_ref().is_some_and(|moment| {
+        moment
+            .performers
+            .iter()
+            .any(|p| p.owner == unit.id && p.action == base)
+    });
+    if !has_skill || !registered {
+        return Err(format!(
+            "invalid dynamic value rule owner {owner}: {:?} does not own and perform {base:?}",
+            unit.id
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn bind<'a>(
+    s: &'a Scenario,
+    units: &[state::CombatUnit<'_>],
+) -> Result<Vec<Binding<'a>>, String> {
+    let mut bindings = Vec::new();
+    for (id, rules) in s.mechanics.performer_listeners() {
+        let (owner, _) = s
+            .participants()
+            .find(|(_, u)| u.id == id)
+            .ok_or_else(|| format!("invalid performer owner {id:?}"))?;
+        validate_owner(s, owner, rules.base())?;
+        let team_modifier = rules.team_modifier();
+        if let Some(effect) = team_modifier {
+            match effect {
+                Effect::AddModifier {
+                    id,
+                    stacks: crate::expression::Expression::Constant { value },
+                    target: Target::AllAllies,
+                } if *value == 1. && s.mechanics.modifier_definitions.contains_key(id) => {}
+                _ => return Err(format!("invalid performer team modifier for {id:?}")),
+            }
+        }
+        let keys = rules.counters();
+        for &key in keys {
+            if !units[owner].dynamic_values.contains_key(key) {
+                return Err(format!("missing performer counter {id:?}/{key}"));
+            }
+        }
+        bindings.push(Binding {
+            owner,
+            rules,
+            keys,
+            team_modifier,
+        });
+    }
+    Ok(bindings)
+}
+
+struct Slots<'a> {
+    binding: Binding<'a>,
+    unit: &'a state::CombatUnit<'a>,
+}
+impl Values for Slots<'_> {
+    fn value(&self, slot: usize) -> f64 {
+        self.unit.dynamic_values[self.binding.keys[slot]]
+    }
+}
+
+struct Dispatch<'s, 'a, F> {
+    state: &'s mut State<'a, F>,
+    binding: Binding<'a>,
+    actor: usize,
+    action: &'s str,
+}
+
+impl<F> Values for Dispatch<'_, '_, F> {
+    fn value(&self, slot: usize) -> f64 {
+        self.state.units[self.binding.owner].dynamic_values[self.binding.keys[slot]]
+    }
+}
+
+impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
+    fn set_value(&mut self, slot: usize, value: f64) {
+        let values = &mut self.state.units[self.binding.owner].dynamic_values;
+        *values
+            .get_mut(self.binding.keys[slot])
+            .expect("bound performer counter") = value;
+    }
+    fn own(&self) -> bool {
+        self.actor == self.binding.owner
+    }
+    fn front(&self) -> bool {
+        self.state.units[self.actor].on_row(BattleRow::Front)
+    }
+    fn in_moment(&self) -> bool {
+        self.state.independents.moment_damage.is_some()
+    }
+    fn promoted(&self) -> bool {
+        self.state.elation_promoted(self.binding.owner)
+    }
+    fn enhanced(&self) -> bool {
+        self.state
+            .input
+            .mechanics
+            .aha
+            .as_ref()
+            .is_some_and(|s| s.extended_manifold)
+    }
+    fn gain_banger(&mut self, amount: f64) -> Result<(), String> {
+        self.state.gain_banger(self.binding.owner, amount)
+    }
+    fn boost_moment_speed(&mut self, amount: f64) -> Result<(), String> {
+        self.state.boost_moment_speed(amount)
+    }
+    fn gain_punchlines(&mut self, amount: f64) -> Result<(), String> {
+        self.state.gain_punchlines(self.action, amount)
+    }
+    fn add_team_modifier(&mut self) -> Result<(), String> {
+        let effect = self
+            .binding
+            .team_modifier
+            .ok_or("undeclared performer modifier")?;
+        self.state.apply_effects(
+            self.binding.owner,
+            self.action,
+            std::slice::from_ref(effect),
+        )
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn performer_attribute(&self, actor: usize, stat: Attribute) -> f64 {
+        let u = &self.units[actor];
+        if !u.ally {
+            return 0.;
+        }
+        let mut bonus = 0.;
+        for &Binding { owner, rules, .. } in &self.performers {
+            if rules.affects(stat) && self.units[owner].alive() {
+                bonus += rules.bonus(
+                    stat,
+                    Panel {
+                        own: actor == owner,
+                        front: u.on_row(BattleRow::Front),
+                        speed: u.axis.map_or(u.unmodified_speed, |a| self.axes[a].speed),
+                        base_speed: self
+                            .input
+                            .mechanics
+                            .base_speed
+                            .get(u.spec.id)
+                            .copied()
+                            .unwrap_or(u.spec.stats.speed),
+                        promoted: self.elation_promoted(owner),
+                        enhanced: self
+                            .input
+                            .mechanics
+                            .aha
+                            .as_ref()
+                            .is_some_and(|s| s.extended_manifold),
+                    },
+                );
+            }
+        }
+        bonus
+    }
+
+    pub(super) fn performer_event(
+        &mut self,
+        actor: usize,
+        action: &str,
+        event: Event,
+    ) -> Result<(), String> {
+        if !self.units[actor].ally || self.is_opening_event(actor) {
+            return Ok(());
+        }
+        for index in 0..self.performers.len() {
+            let binding = self.performers[index];
+            if !self.units[binding.owner].alive()
+                || (matches!(event, Event::Cast(_)) && actor != binding.owner)
+            {
+                continue;
+            }
+            binding.rules.on_event(
+                &mut Dispatch {
+                    state: self,
+                    binding,
+                    actor,
+                    action,
+                },
+                action,
+                event,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn performance_index(&self, actor: usize, index: usize) -> Result<usize, String> {
+        let unit = &self.units[actor];
+        let actions = &unit.spec.actions;
+        if actions[index].kind != ActionKind::Elation {
+            return Ok(index);
+        }
+        for &binding in &self.performers {
+            if binding.owner != actor || !unit.alive() {
+                continue;
+            }
+            if let Some(id) = binding.rules.replacement(
+                &actions[index].id,
+                &Slots { binding, unit },
+                self.independents.moment_damage.is_some(),
+            ) {
+                return actions
+                    .iter()
+                    .position(|a| a.kind == ActionKind::Elation && a.id == id)
+                    .ok_or_else(|| "missing enhanced performance".into());
+            }
+        }
+        Ok(index)
+    }
+
+    pub(super) fn pending_performance(&self) -> Result<Option<(usize, usize)>, String> {
+        for &binding in &self.performers {
+            let i = binding.owner;
+            let unit = &self.units[i];
+            if !unit.alive() || !binding.rules.pending(&Slots { binding, unit }) || !self.can_act(i)
+            {
+                continue;
+            }
+            let index = unit
+                .spec
+                .actions
+                .iter()
+                .position(|a| a.kind == ActionKind::Elation && a.id == binding.rules.base())
+                .ok_or("missing threshold performance")?;
+            // 替换后检查权限。受限的请求保留到实际施放，继续检查后续持有者。
+            if let Some(action) = self.moment_action(i, index)? {
+                return Ok(Some((i, action)));
+            }
+        }
+        Ok(None)
+    }
+}
