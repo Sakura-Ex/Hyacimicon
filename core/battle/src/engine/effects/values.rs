@@ -209,6 +209,17 @@ impl<F: DamageFormula> State<'_, F> {
             }),
             Condition::EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
             Condition::TeamDamageToEnemy => self.team_damage_to_enemy(actor),
+            Condition::TeamAttackHitEnemy => {
+                self.finished_attack_recipients(actor)
+                    .is_some_and(|targets| {
+                        targets
+                            .iter()
+                            .any(|&i| self.units[i].ally != self.units[actor].ally)
+                    })
+            }
+            Condition::AttackIncludesFollowUp => {
+                self.finished_hit_list().is_some() && self.attack.any_insert_hit
+            }
             Condition::AllyAttackHitEnemy => self.ally_attack_hit_enemy(actor),
             Condition::EnemyAttackHitFront => {
                 matches!(self.reaction, Some(Reaction::FrontAttacked))

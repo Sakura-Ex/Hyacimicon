@@ -13,6 +13,7 @@ mod control;
 mod cyrene;
 mod damage;
 mod elation_state;
+mod feixiao;
 mod first_six;
 mod formation;
 mod front_base;

@@ -33,6 +33,7 @@ pub(crate) mod harmony {
 pub(crate) mod himeko_departure;
 pub(crate) mod hunt {
     pub(crate) mod ashveil_back;
+    pub(crate) mod feixiao;
 }
 pub(crate) mod nihility {
     pub(crate) mod acheron;

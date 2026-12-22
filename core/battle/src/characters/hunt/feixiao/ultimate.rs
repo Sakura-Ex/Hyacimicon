@@ -1,0 +1,123 @@
+//! 凿破大荒。每段在首击前判定击破状态，尾击与连击共用同一攻击和主目标。
+use super::*;
+const BLADE: &str = "feixiao/blade";
+const AXE: &str = "feixiao/axe";
+/// 当前终结技尚可选择的连击段数。
+pub(crate) const LEFT: &str = "feixiao/remaining";
+const STACKS: &str = "feixiao/ultimate_stacks";
+
+fn broken() -> Condition {
+    Condition::ToughnessBroken {
+        target: AbilityTarget,
+    }
+}
+
+/// 一魂在每段结束后叠层，最多五层，尾击仍读取本次终结技的层数。
+pub(crate) fn scaled(ratio: E) -> E {
+    times(ratio, add(n(1.), times(n(0.1), var(STACKS))))
+}
+
+/// 每次命中都按当前目标状态结算削韧，终结技无视属性弱点。
+fn hit(b: &CharacterBuild, ratio: E, part: f64, stance: f64) -> Vec<Effect> {
+    let mut hits = vec![crate::characters::attack_damage(
+        Wind,
+        AbilityTarget,
+        AttackType::Ultimate,
+        times(scaled(ratio), n(part)),
+    )];
+    if let Some(break_damage) = b.break_damage.filter(|_| stance > 0.) {
+        let drain = |efficiency| Effect::ElementalToughness {
+            amount: stance * part,
+            element: Wind,
+            ignore_weakness: 1.,
+            efficiency,
+            super_break: None,
+            break_damage,
+            target: AbilityTarget,
+        };
+        hits.push(branch(broken(), vec![drain(0.)], vec![drain(1.)]));
+    }
+    hits
+}
+
+/// 二行迹让终结技命中同时参与追击类增益与队友计数。
+fn classify(b: &CharacterBuild, effects: Vec<Effect>) -> Vec<Effect> {
+    if b.traces.b2 {
+        vec![Effect::WithAttackTypeAlias {
+            original: AttackType::Ultimate,
+            regarded_as: AttackType::Insert,
+            effects,
+        }]
+    } else {
+        effects
+    }
+}
+
+/// 闪裂刃舞分两次命中，钺贯天冲一次命中。选招与击破状态相符时追加倍率。
+fn choice(b: &CharacterBuild, war: Option<&War>, blade: bool, steps: f64) -> Action {
+    let scale = war.map_or(1., |w| w.scale);
+    let damage = |matched: bool| {
+        let ratio =
+            (0.36 + 0.024 * steps + if matched { 0.15 + 0.015 * steps } else { 0. }) * scale;
+        let value = add(n(ratio), war.map_or(n(0.), |w| w.extra.clone()));
+        if blade {
+            let mut hits = hit(b, value.clone(), 0.1, 5.);
+            hits.extend(hit(b, value, 0.9, 5.));
+            hits
+        } else {
+            hit(b, value, 1., 5.)
+        }
+    };
+    let mut effects = vec![branch(broken(), damage(blade), damage(!blade))];
+    if let Some(w) = war {
+        effects.extend(w.spread.clone());
+    }
+    if b.eidolons >= 1 {
+        effects.push(set(
+            STACKS,
+            E::Minimum {
+                left: add(var(STACKS), n(1.)).into(),
+                right: n(5.).into(),
+            },
+        ));
+    }
+    effects.push(set(LEFT, add(var(LEFT), n(-1.))));
+    action(
+        if blade { BLADE } else { AXE },
+        ActionKind::FollowUp,
+        classify(b, effects),
+    )
+}
+
+/// 本次段数由施放前的勋阶决定。主目标提前退场时也要清理本次计数。
+pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, war: Option<War>) {
+    let steps = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3));
+    let mut opening = vec![set(LEFT, n(6.)), set(STACKS, n(0.))];
+    let mut cleanup = vec![set(LEFT, n(0.)), set(STACKS, n(0.))];
+    let mut last = n(0.96 + 0.064 * steps);
+    if let Some(w) = &war {
+        opening.extend(w.opening.clone());
+        last = add(times(last, n(w.scale)), w.extra.clone());
+        cleanup.push(w.on_finish.clone());
+    }
+    let mut finish = hit(b, last, 1., 0.);
+    if let Some(w) = &war {
+        finish.extend(w.finish_spread.clone());
+    }
+    scene.add_action(action(ULT, ActionKind::Ultimate, opening));
+    scene.add_action(choice(b, war.as_ref(), true, steps));
+    scene.add_action(choice(b, war.as_ref(), false, steps));
+    scene.set_combo_sequence(ComboSequence {
+        ultimate: ULT.into(),
+        broken: BLADE.into(),
+        intact: AXE.into(),
+        remaining: LEFT.into(),
+        finish: classify(b, finish),
+    });
+    scene.add_trigger(hook(
+        BattleEvent::ActionEnd,
+        Some(&b.owner),
+        Some(ULT),
+        cleanup,
+    ));
+}

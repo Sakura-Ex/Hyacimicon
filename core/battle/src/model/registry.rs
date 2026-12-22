@@ -305,6 +305,18 @@ const LUOCHA: CharacterRegistration = CharacterRegistration {
         crate::characters::abundance::luocha::install(scene, input, &team.input)
     },
 };
+const FEIXIAO: CharacterRegistration = CharacterRegistration {
+    id: 1220,
+    base_id: 1220,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Hunt),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 12.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| crate::characters::hunt::feixiao::install(scene, input, None),
+};
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
     id: 1218,
     base_id: 1218,
@@ -475,6 +487,13 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             crate::currency_wars::characters::abundance::luocha::install(scene, input, &team.input)
         },
         ..LUOCHA
+    },
+    FEIXIAO,
+    CharacterRegistration {
+        id: 122002,
+        form: CharacterForm::FrontReplacement,
+        install: crate::currency_wars::characters::hunt::feixiao::install,
+        ..FEIXIAO
     },
     JIAOQIU,
     CharacterRegistration {

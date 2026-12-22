@@ -1,9 +1,10 @@
 use battle_core::model::{
-    BattlePosition, BattleRow, CharacterBuild, Mechanics, Scenario, SvarogBuild, TeamBuild,
-    TwinDragonsBuild,
+    BattlePosition, BattleResult, BattleRow, CharacterBuild, Mechanics, Outcome, Scenario,
+    SvarogBuild, TeamBuild, TwinDragonsBuild,
 };
 use run_core::{
-    FRONT_SLOTS,
+    CrystalDrop, FRONT_SLOTS, NodeResult, NodeSettlement,
+    route::{FinishNodeError, RouteChange},
     session::{BattleMember, BattleStart, MatchSession},
 };
 pub trait BattleStartExt {
@@ -34,6 +35,19 @@ pub trait BattleStartExt {
         configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
         equip: impl FnMut(&mut Scenario, usize, run_core::Equipment) -> Result<(), String>,
     ) -> Result<(), String>;
+    /// 用当前尝试安装后的场景和最终战果结算节点，进度取本节点的实际计分结果。
+    ///
+    /// 胜利和失败均计入战勋。平局、中断、过期回执和非法战勋会在发放掉落前返回错误。
+    /// 飞霄参战时，场景和战果各须有唯一的本人实例及战勋值。下一场自动装入已结算总数。
+    fn finish_battle(
+        &self,
+        game: &mut MatchSession,
+        scene: &Scenario,
+        battle: &BattleResult,
+        progress: f64,
+        drops: &mut Vec<CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError>;
     /// 按 allies 顺序传入场格下标。重用场景时覆盖上次的倍率与开场效果。
     fn apply_to(
         &self,
@@ -95,6 +109,7 @@ impl BattleStartExt for BattleStart {
                     .sum()
             });
         team.phainon_flame = roster.phainon_flame;
+        team.feixiao_merit = roster.feixiao_merit;
         team.level_base_attack = f64::from(self.level_base_attack);
         team.imbibitor_lunae = roster.imbibitor_paths;
         team.twin_dragons = if let Some((moon, companion)) = roster.twin_dragons {
@@ -121,6 +136,25 @@ impl BattleStartExt for BattleStart {
         })?;
         *scene = prepared;
         Ok(())
+    }
+
+    fn finish_battle(
+        &self,
+        game: &mut MatchSession,
+        scene: &Scenario,
+        battle: &BattleResult,
+        progress: f64,
+        drops: &mut Vec<CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        game.require_attempt(self.id)?;
+        let result = match battle.outcome {
+            Outcome::Victory => NodeResult::Win,
+            Outcome::Defeat => NodeResult::Loss,
+            Outcome::Draw | Outcome::Incomplete => return Err(FinishNodeError::InvalidOutcome),
+        };
+        let merit = settled_merit(game.run(), scene, battle)?;
+        game.finish_battle_with_merit(self.id, result, progress, merit, drops, below)
     }
 
     fn apply_to(
@@ -234,6 +268,62 @@ fn prepare(
         }
     }
     Ok((prepared, lineup))
+}
+
+/// 按原场格定位飞霄，再按实例 ID 核对战果。阵亡仍计入本场施放，星级赠送只影响战斗内勋阶。
+fn settled_merit(
+    run: &run_core::RunState,
+    scene: &Scenario,
+    battle: &BattleResult,
+) -> Result<u32, FinishNodeError> {
+    use FinishNodeError::InvalidOutcome;
+
+    const MERIT: &str = "feixiao/merit";
+    let previous = run.feixiao_merit();
+    let Some(field) = run.feixiao_field() else {
+        return Ok(previous);
+    };
+    let positions = &scene.mechanics.ally_positions;
+    let mut indices = positions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &pos)| (pos == position(field)).then_some(index));
+    let index = indices.next().ok_or(InvalidOutcome)?;
+    let owner = scene.allies.get(index).ok_or(InvalidOutcome)?;
+    if positions.len() != scene.allies.len()
+        || indices.next().is_some()
+        || !scene.is_participant(index)
+        || owner.id.trim().is_empty()
+        || scene
+            .allies
+            .iter()
+            .filter(|unit| unit.id == owner.id)
+            .count()
+            != 1
+        || scene.waves.iter().flatten().any(|unit| unit.id == owner.id)
+    {
+        return Err(InvalidOutcome);
+    }
+    let initial = f64::from(previous);
+    if scene
+        .mechanics
+        .dynamic_values
+        .get(&owner.id)
+        .and_then(|values| values.get(MERIT))
+        != Some(&initial)
+    {
+        return Err(InvalidOutcome);
+    }
+    let mut results = battle.units.iter().filter(|unit| unit.id == owner.id);
+    let unit = results.next().ok_or(InvalidOutcome)?;
+    if results.next().is_some() || !unit.ally || unit.absent {
+        return Err(InvalidOutcome);
+    }
+    let &total = unit.dynamic_values.get(MERIT).ok_or(InvalidOutcome)?;
+    if !(initial..=f64::from(u32::MAX)).contains(&total) || total.fract() != 0. {
+        return Err(InvalidOutcome);
+    }
+    Ok(total as u32)
 }
 
 fn position(field: usize) -> BattlePosition {

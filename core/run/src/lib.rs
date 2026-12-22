@@ -70,6 +70,7 @@ pub struct RunState {
     win_streak: u32,
     streak_bonuses: StreakBonuses,
     battle_effects: route::BattleEffects,
+    feixiao_merit: u32,
     recurring_recruits: Vec<CharacterId>,
     health: Health,
     long_campaign: bool,
@@ -88,6 +89,25 @@ pub struct RunState {
 }
 
 impl RunState {
+    /// 本局已结算的飞霄战勋总数。换位、离场和重试都保留这份记录。
+    pub fn feixiao_merit(&self) -> u32 {
+        self.feixiao_merit
+    }
+
+    /// 预期实际参战的 S2 飞霄所占原场格。前台白厄会在装配时转化其他前台成员。
+    pub fn feixiao_field(&self) -> Option<usize> {
+        let mut field = None;
+        for (index, slot) in self.front().iter().enumerate() {
+            let Some(id) = *slot else { continue };
+            match self.battle_role(self.unit(id).character) {
+                Some(currency_wars_rules::PHAINON_ROLE) => return None,
+                Some(122002) => field = Some(index),
+                _ => {}
+            }
+        }
+        field
+    }
+
     pub fn empty(layout: Layout, catalog: Arc<CharacterCatalog>) -> Self {
         Self {
             traits: traits::Traits::new(&catalog),
@@ -97,6 +117,7 @@ impl RunState {
             win_streak: 0,
             streak_bonuses: StreakBonuses::default(),
             battle_effects: route::BattleEffects::default(),
+            feixiao_merit: 0,
             recurring_recruits: Vec::new(),
             health: Health::default(),
             long_campaign: false,

@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 030。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999 和椒丘。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破和爻光有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流和罗刹已有前后台两套行为。
+已盘点 001 至 031。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破和爻光有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流和罗刹已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -47,9 +47,9 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [030 椒丘](#030-椒丘)，下一位是 **031 飞霄**。下表的未确认项保留到第一版验收。
+当前已推进到 [031 飞霄](#031-飞霄)，下一位是 **032 大丽花**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 030 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 031 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
@@ -83,6 +83,14 @@ scene.install_lineup(&builds, team)?;
 | 028 银狼 LV.999 | 欢愉 1506、S2 150602，隐藏分、变身、跨波弹射与控制台 | [战斗专项](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)、[运营选择](../../../core/run/tests/roster.rs)、[整局传递](../../../core/match/tests/character_lineup.rs) | 盲盒、改件与扑满见[清理清单](cleanup.md) |
 | 029 罗刹 | 丰饶 1203、S2 120302，白花之芽、急救、结界与净化 | [战斗专项](../../../core/battle/tests/currency_wars/luocha.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 自动评分见[清理清单](cleanup.md) |
 | 030 椒丘 | 虚无 1218、S2 121802，烬煨、结界、额外结算持续伤害 | [战斗专项与混编](../../../core/battle/tests/currency_wars/jiaoqiu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 抽取、互妨归属见[清理清单](cleanup.md) |
+| 031 飞霄 | 巡猎 1220、S2 前台 122002，飞黄、追击、锁定选招、战勋 | [战斗专项](../../../core/battle/tests/currency_wars/feixiao.rs)、[整局结算](../../../core/match/tests/character_lineup.rs) | 星级赠送、天将增幅与提前击杀时点见下 |
+
+### 031 飞霄
+
+- [本体](../../../core/battle/src/characters/hunt/feixiao.rs)与[逐段终结技](../../../core/battle/src/characters/hunt/feixiao/ultimate.rs)采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的 AvatarSkillConfig、角色行迹与星魂配置。对照[中文机制解析](https://news.17173.com/z/xqtd/content/09042024/234548125.shtml)、[追击换目标](https://news.17173.com/z/xqtd/content/09222024/191857296.shtml)、[削韧数据](https://news.17173.com/content/09062024/163019755.shtml)和 [KQM](https://hsr.keqingmains.com/q/feixiao-quickguide/)。完整攻击计一次，战技自带追击独立结算。满 12 点额外保留半点进度。二魂每回合前六次符合条件的追击各提供一点。秘技牵引数由场景变量 `feixiao/dragged` 提供，缺省为一。
+- 终结技启动时选择主目标并支付六点。手动在每次 `SegmentTarget` 选择闪裂刃舞或钺贯天冲，自动按每段开始时的击破状态选择。目标退场或等待转阶段时结束本次连击，保留原目标绑定。专项覆盖手动分叉、击破后换招、跨波追击、三档星级与零至六魂混编回放。
+- [S2](../../../core/battle/src/currency_wars/characters/hunt/feixiao.rs)依据 GridFightRoleStar、GridFightRankAttachment、GridFightFrontSkill、GridFightRoleGlobalModifier 的 122002 条目及[入画奇航图鉴](https://wiki.biligame.com/sr/货币战争/飞霄)。前台每两次、后台每一次攻击提供一点飞黄。执旗、飞骑、云麾、天将从有效战勋 0、20、60、120 起生效，分别攻击 6、9、9、15 段后收尾。前两档扩散，后两档覆盖其他敌人。
+- [整局入口](../../../core/match/src/assembly.rs)通过 `BattleStartExt::finish_battle` 从胜负已定的战果写回 `feixiao/merit`。重试、暂离、过期尝试与无效结果不累计。纯运营模拟沿用原有战勋。当前按一至三星分别加 0、10、30 点计算勋阶，赠送与实际累计分开。本次施放结束后加一战勋，天将每多两点对各段和尾击追加倍率。升星后再降星、刚好跨档、主目标提前死亡时的剩余扩散，以及后台追击与二魂叠加仍需同版本录像校准。
 
 ### 030 椒丘
 

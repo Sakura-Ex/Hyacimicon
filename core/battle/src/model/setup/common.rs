@@ -2,6 +2,13 @@ use super::*;
 use std::collections::BTreeMap;
 
 impl CharacterSetup<'_> {
+    /// 将逐段选招绑定到当前实例的终结技。子动作只在连续操作中开放。
+    pub(crate) fn set_combo_sequence(&mut self, rule: ComboSequence) {
+        self.mechanics
+            .combo_sequences
+            .insert(self.allies[self.index].id.clone(), rule);
+    }
+
     #[expect(deprecated, reason = "检查已有专属余额以避免重复登记")]
     pub(crate) fn has_ultimate_resource(&self) -> bool {
         self.mechanics.resources.contains_key(self.owner())

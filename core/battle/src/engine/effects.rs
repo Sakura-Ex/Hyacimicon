@@ -1532,6 +1532,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref memosprite,
                 action: ref requested_action,
             } => self.request_linked_follow_up(actor, memosprite, requested_action)?,
+            Effect::RequestFollowUpOnOwnAttack { action: ref id } => {
+                if self.attack.owner == Some(actor)
+                    && self
+                        .finished_attack_recipients(actor)
+                        .is_some_and(|targets| {
+                            targets
+                                .iter()
+                                .any(|&i| self.units[i].ally != self.units[actor].ally)
+                        })
+                {
+                    self.request_follow_up_on_ally_attack(actor, id, false)?;
+                }
+            }
             Effect::RequestFollowUpOnAllyAttack {
                 action: ref requested_action,
             } => {

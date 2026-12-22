@@ -2283,3 +2283,127 @@ fn luocha_and_jiaoqiu_reentry_uses_current_positions_and_clears_template_traits(
         }
     }
 }
+
+fn feixiao_session() -> MatchSession {
+    let mut catalog =
+        CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 122002, 140202])
+        .unwrap();
+    paired_at_cost(catalog, 1, 3)
+}
+
+#[test]
+fn feixiao_merit_is_committed_once_by_the_completed_attempt_and_restored_next_battle() {
+    use run_core::route::FinishNodeError::{InvalidOutcome, StaleAttempt};
+    const MERIT: &str = "feixiao/merit";
+    let mut game = feixiao_session();
+    let make_scene = |start: &match_core::BattleStart, game: &MatchSession| {
+        let mut s = scene();
+        s.allies.truncate(2);
+        s.max_actions = 200;
+        s.waves[0][0].initial_hp = 20000.;
+        let mut t = team();
+        t.feixiao_merit = 999;
+        start
+            .install_lineup_with(game, &mut s, t, |_, b| {
+                if b.id == 122002 {
+                    b.initial_energy = Some(6.);
+                }
+            })
+            .unwrap();
+        s
+    };
+    let first = game.start_battle(|| 42).unwrap();
+    let old = make_scene(&first, &game);
+    assert_eq!(old.mechanics.dynamic_values["right"][MERIT], 0.);
+    let abandoned = simulate(&old, first.seed).unwrap();
+    let retry = game.restart_battle().unwrap();
+    assert!(matches!(
+        first.finish_battle(&mut game, &old, &abandoned, 100., &mut vec![], |_| 0),
+        Err(StaleAttempt)
+    ));
+    assert_eq!(game.run().feixiao_merit(), 0);
+    let s = make_scene(&retry, &game);
+    let mut r = simulate(&s, retry.seed).unwrap();
+    assert_eq!(r.outcome, Outcome::Victory);
+    let owner = r.units.iter().position(|u| u.id == "right").unwrap();
+    let total = r.units[owner].dynamic_values[MERIT];
+    assert!(total >= 1.);
+    for invalid in [Some(-1.), Some(0.5), Some(f64::NAN), None] {
+        let values = &mut r.units[owner].dynamic_values;
+        if let Some(value) = invalid {
+            values.insert(MERIT.into(), value);
+        } else {
+            values.remove(MERIT);
+        }
+        assert!(matches!(
+            retry.finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0),
+            Err(InvalidOutcome)
+        ));
+        assert_eq!(game.run().feixiao_merit(), 0);
+    }
+    r.units[owner].dynamic_values.insert(MERIT.into(), total);
+    retry
+        .finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(f64::from(game.run().feixiao_merit()), total);
+    assert!(
+        retry
+            .finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0)
+            .is_err()
+    );
+    let next = game.start_battle(|| 43).unwrap();
+    let s = make_scene(&next, &game);
+    assert_eq!(s.mechanics.dynamic_values["right"][MERIT], total);
+}
+
+#[test]
+fn feixiao_reentry_checks_active_position_and_settlement_before_saving_merit() {
+    use run_core::{
+        NodeResult,
+        route::FinishNodeError::{InvalidOutcome, InvalidProgress},
+    };
+    let mut game = feixiao_session();
+    let start = game.start_battle(|| 42).unwrap();
+    assert_eq!(game.run().feixiao_field(), Some(1));
+    assert!(matches!(
+        game.finish_battle_with_merit(start.id, NodeResult::Win, 101., 7, &mut vec![], |_| 0),
+        Err(InvalidProgress)
+    ));
+    assert_eq!(game.run().feixiao_merit(), 0);
+    game.leave_battle().unwrap();
+    game.reposition(Field(1), Field(5)).unwrap();
+    let back = game.reenter_battle(|| 43).unwrap();
+    assert_eq!(game.run().feixiao_field(), None);
+    assert!(matches!(
+        game.finish_battle_with_merit(back.id, NodeResult::Win, 100., 7, &mut vec![], |_| 0),
+        Err(InvalidOutcome)
+    ));
+    game.leave_battle().unwrap();
+    game.reposition(Field(5), Field(2)).unwrap();
+    let front = game.reenter_battle(|| 44).unwrap();
+    assert_eq!(game.run().feixiao_field(), Some(2));
+    game.finish_battle_with_merit(front.id, NodeResult::Loss, 50., 7, &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(game.run().feixiao_merit(), 7);
+}
+
+#[test]
+fn feixiao_abstract_node_without_a_battle_log_preserves_recorded_merit() {
+    let mut game = feixiao_session();
+    let first = game.start_battle(|| 42).unwrap();
+    game.finish_battle_with_merit(
+        first.id,
+        run_core::NodeResult::Win,
+        100.,
+        5,
+        &mut vec![],
+        |_| 0,
+    )
+    .unwrap();
+    let next = game.start_battle(|| 43).unwrap();
+    game.finish_battle(next.id, run_core::NodeResult::Win, 100., &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(game.run().feixiao_merit(), 5);
+}

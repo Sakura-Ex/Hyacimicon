@@ -194,12 +194,13 @@ impl<F: DamageFormula> State<'_, F> {
         let selecting_segment = self
             .segment
             .is_some_and(|s| s.actor == actor && s.action == action);
+        let combo = self.combo(actor, action).is_some();
         let action = self.units[actor].spec.actions.get(action);
         if !selecting_segment && action.next_target_segment(0).is_some() {
             return Err("segmented ultimate selects targets after launch".into());
         }
         let friendly = self.targets_allies(actor, action);
-        if !friendly && !has_bound_enemy_hit(&action.effects, 0) {
+        if !friendly && !combo && !has_bound_enemy_hit(&action.effects, 0) {
             return Err("action does not accept a primary enemy target".into());
         }
         let forced = self.forced_primary(actor, action);

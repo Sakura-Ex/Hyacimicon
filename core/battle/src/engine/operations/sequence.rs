@@ -2,6 +2,18 @@
 use super::*;
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 返回当前终结技的定目标连击配置，普通动作与独立追击不进入子动作选择。
+    pub(in crate::engine) fn combo(
+        &self,
+        actor: usize,
+        action: ActionId,
+    ) -> Option<&'a ComboSequence> {
+        let unit = &self.units[actor];
+        let rule = self.input.mechanics.combo_sequences.get(unit.spec.id)?;
+        let skill = unit.spec.actions.get(action);
+        (skill.kind == ActionKind::Ultimate && skill.id == rule.ultimate).then_some(rule)
+    }
+
     pub(super) fn sequence_rule(&self, actor: usize, skill: &Action) -> Option<&'a ChargeSequence> {
         self.input
             .mechanics
@@ -19,8 +31,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn choosing_sequence(&self) -> bool {
-        self.segment
-            .is_some_and(|s| self.charge_sequence(s.actor, s.action).is_some())
+        self.segment.is_some_and(|s| {
+            self.charge_sequence(s.actor, s.action).is_some()
+                || self.combo(s.actor, s.action).is_some()
+        })
     }
 
     fn sequence_value(&self, actor: usize, key: &str) -> f64 {
@@ -31,7 +45,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .unwrap_or_default()
     }
 
-    fn sequence_action(&self, actor: usize, id: &str) -> Result<ActionId, String> {
+    pub(super) fn sequence_action(&self, actor: usize, id: &str) -> Result<ActionId, String> {
         self.units[actor]
             .spec
             .actions
@@ -82,6 +96,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         choice: Option<ActionId>,
     ) -> Result<(), String> {
         let mut segment = self.segment.take().ok_or("missing sequence")?;
+        if let Some(rule) = self.combo(segment.actor, segment.action) {
+            let actor = segment.actor;
+            let id = if let Some(id) = choice {
+                id
+            } else {
+                let broken = self
+                    .bound_target
+                    .is_some_and(|i| self.units[i].toughness_broken);
+                self.sequence_action(actor, if broken { &rule.broken } else { &rule.intact })?
+            };
+            let child = self.units[actor].spec.actions.get(id);
+            let before = self.sequence_value(actor, &rule.remaining);
+            self.combo_segment(actor, &rule.ultimate, &child.effects)?;
+            if self.sequence_value(actor, &rule.remaining) >= before {
+                return Err(format!("combo action {} consumed no segment", child.id));
+            }
+            segment.index += 1;
+            return self.advance_combo(segment, rule);
+        }
         let actor = segment.actor;
         let rule = self
             .charge_sequence(actor, segment.action)
@@ -107,6 +140,65 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         segment.index += 1;
         self.advance_sequence(segment)
+    }
+
+    /// 施放时完成一次扣费与目标绑定，所有子动作共用外层动作和攻击帧。
+    pub(in crate::engine) fn start_combo(
+        &mut self,
+        actor: usize,
+        action: ActionId,
+        mode: CastMode,
+        primary: Option<usize>,
+        rule: &ComboSequence,
+    ) -> Result<(), String> {
+        let skill = self.units[actor].spec.actions.get(action);
+        self.begin_action(actor, skill, None, mode, primary)?;
+        // 连击的命中定义在子动作中，队友追击沿用外层动作自动选定的敌人。
+        if let Some(active) = &mut self.current_action {
+            active.accepts_primary = Some(self.bound_target.is_some());
+        }
+        self.apply_effects(actor, &skill.id, &skill.effects)?;
+        self.advance_combo(
+            Segment {
+                actor,
+                action,
+                offset: 0,
+                index: 1,
+                turn: None,
+            },
+            rule,
+        )
+    }
+
+    /// 同一段的多次命中与扩散共用段号，完整攻击在外层动作收尾时通知一次。
+    fn combo_segment(
+        &mut self,
+        actor: usize,
+        action: &str,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        self.ensure_attack(actor, action)?;
+        let opened = self.begin_segment();
+        self.apply_effects(actor, action, effects)?;
+        self.end_segment(actor, action, opened)
+    }
+
+    /// 主目标退场时保留原绑定，不把剩余攻击移给下一位敌人。
+    fn advance_combo(&mut self, segment: Segment, rule: &ComboSequence) -> Result<(), String> {
+        let actor = segment.actor;
+        let skill = self.units[actor].spec.actions.get(segment.action);
+        if self.units[actor].alive()
+            && self
+                .bound_target
+                .is_some_and(|i| self.is_primary_enemy(actor, i))
+        {
+            if self.sequence_value(actor, &rule.remaining) > 0. {
+                self.segment = Some(segment);
+                return Ok(());
+            }
+            self.combo_segment(actor, &skill.id, &rule.finish)?;
+        }
+        self.finish_action(actor, skill, None)
     }
 
     fn advance_sequence(&mut self, segment: Segment) -> Result<(), String> {

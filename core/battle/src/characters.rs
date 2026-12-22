@@ -45,7 +45,8 @@ pub(crate) fn skill_growth_steps(level: u8) -> f64 {
     f64::from(steps) + 0.25 * f64::from(steps.saturating_sub(5).min(4))
 }
 
-fn n(value: f64) -> Expr {
+/// 构造技能和玩法共用的常量表达式。
+pub(crate) fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
@@ -99,11 +100,13 @@ pub(crate) fn attack_hit(
     effects
 }
 
-fn var(key: &str) -> Expr {
+/// 读取当前施放者的动态变量。
+pub(crate) fn var(key: &str) -> Expr {
     Expr::Variable { key: key.into() }
 }
 
-fn set(key: &str, value: Expr) -> Effect {
+/// 计算表达式并将结果写入本人变量。
+pub(crate) fn set(key: &str, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         value,

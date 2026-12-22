@@ -89,6 +89,8 @@ pub(super) struct AttackFrame {
     /// 旧式手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
     pub(super) front_character_notified: bool,
     pub(super) insert_hit: bool,
+    /// 已结束各组的追击标记，供完整攻击监听器读取。
+    pub(super) any_insert_hit: bool,
     pub(super) front_target_notified: bool,
     /// 逐人展开选人组时保留最低生命比例候选。独立攻击使用自己的名单。
     pub(super) guard_candidate: Option<usize>,
@@ -117,6 +119,7 @@ impl AttackFrame {
         self.owner = None;
         self.snapshot = None;
         self.insert_hit = false;
+        self.any_insert_hit = false;
         self.opening_toughness_loss = 0.;
         self.guard_candidate = None;
         self.guard_offered = false;

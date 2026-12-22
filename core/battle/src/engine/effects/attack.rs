@@ -201,7 +201,11 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 隐式攻击的开始回调可能召回连携搭档，须在抽取属性与后续目标前检查。
-    pub(super) fn ensure_attack(&mut self, actor: usize, action: &str) -> Result<bool, String> {
+    pub(in crate::engine) fn ensure_attack(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<bool, String> {
         if self.attack.snapshot.is_some() {
             return Ok(true);
         }
@@ -336,6 +340,7 @@ impl<F: DamageFormula> State<'_, F> {
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
         self.character_attack_group_end(actor, action)?;
         let insert_hit = std::mem::take(&mut self.attack.insert_hit);
+        self.attack.any_insert_hit |= insert_hit;
         if self.current_summon.is_none() {
             self.performer_event(
                 actor,

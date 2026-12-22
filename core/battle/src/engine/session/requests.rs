@@ -210,7 +210,18 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None
             );
         }
-        if matches!(
+        if let Some(rule) = self.state.combo(actor, action).filter(|_| {
+            matches!(
+                request.kind,
+                RequestKind::Ultimate | RequestKind::FreeUltimate
+            )
+        }) {
+            self.state.start_combo(actor, action, mode, primary, rule)?;
+            if self.state.segment.is_some() {
+                self.phase = Phase::Segment;
+                return Ok(());
+            }
+        } else if matches!(
             request.kind,
             RequestKind::Ultimate | RequestKind::FreeUltimate
         ) && self.state.charge_sequence(actor, action).is_some()

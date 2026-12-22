@@ -735,6 +735,10 @@ pub enum Effect {
     RequestFollowUpOnAllyAttack {
         action: String,
     },
+    /// 本人完整攻击命中后继承其主目标追击，出队时目标失效则随机改选。
+    RequestFollowUpOnOwnAttack {
+        action: String,
+    },
     /// 前台受击收尾时由后台角色登记对攻击者的反击。
     RequestCounterOnAllyAttacked {
         action: String,
@@ -860,6 +864,10 @@ pub enum Condition {
     TeamDamageToEnemy,
     /// 队友本次攻击命中过敌人，含在本次攻击中退场的目标。
     AllyAttackHitEnemy,
+    /// 完整攻击内至少一组命中过敌人，包含当前监听者自己的攻击。
+    TeamAttackHitEnemy,
+    /// 本次攻击至少一次命中计作追击，跨攻击组保留到完整收尾。
+    AttackIncludesFollowUp,
     /// 敌方整次攻击命中了存活的前台目标，包含忆灵。
     EnemyAttackHitFront,
     /// 当前收尾事件的实际命中名单包含监听者。

@@ -226,8 +226,8 @@ impl<'input> BattleSession<'input> {
     ///
     /// 普攻或战技执行一个完整动作。选招期间或插入窗口选择终结技时先排队，
     /// 下一次推进在其实际入Turn时支付能量。`None`仅用于放弃插入机会。
-    /// 分段终结技启动时不传目标。每次 SegmentTarget 提交同一招自动选敌，
-    /// 或用 submit_targeted 指定本段目标。执行错误会终止会话。
+    /// 逐段选敌的终结技在启动后才选择目标，每段可用 `submit_targeted` 指定敌人。
+    /// 锁定目标的连击在启动时选敌，后续每段从合法子动作中选招。执行错误会终止会话。
     pub fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
         dispatch!(&mut self.inner, submit(decision_id, choice))
     }

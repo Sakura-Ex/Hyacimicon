@@ -100,6 +100,8 @@ pub struct BattleRoster {
     pub members: Vec<BattleMember>,
     pub traits: Vec<LineupTrait>,
     pub phainon_flame: u32,
+    /// 本次尝试开始前已结算的飞霄战勋。
+    pub feixiao_merit: u32,
     pub imbibitor_paths: Vec<ImbibitorLunaePath>,
     pub twin_dragons: Option<(crate::UnitId, crate::UnitId)>,
     pub svarog: Vec<u32>,
@@ -152,6 +154,7 @@ impl MatchSession {
             members,
             traits,
             phainon_flame: run.phainon_flame(),
+            feixiao_merit: run.feixiao_merit(),
             imbibitor_paths: run.imbibitor_paths()?,
             twin_dragons: run.twin_dragons(),
             svarog: if upgrades.active {
@@ -354,7 +357,34 @@ impl MatchSession {
         Ok(self.run.enemy_affixes())
     }
 
-    /// 回执编号只在本局有效。掉落由最终尝试提供，失败或过期时保留原列表。
+    /// 结算携带飞霄战勋的最终尝试。`merit` 为此前累计值加本场终结技次数，星级赠送由战斗另算。
+    ///
+    /// 先核对回执和累计值，再沿用节点的进度、掉落与路线校验。结算成功后记录一次总数。
+    pub fn finish_battle_with_merit(
+        &mut self,
+        id: AttemptId,
+        result: NodeResult,
+        progress: f64,
+        merit: u32,
+        drops: &mut Vec<CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        self.require_attempt(id)?;
+        let previous = self.run.feixiao_merit();
+        if merit < previous || (merit > previous && self.run.feixiao_field().is_none()) {
+            return Err(FinishNodeError::InvalidOutcome);
+        }
+        let settled = self
+            .route
+            .finish_attempt(&mut self.run, result, progress, drops, below)?;
+        self.run.feixiao_merit = merit;
+        self.run.refresh_companion();
+        Ok(settled)
+    }
+
+    /// 纯运营模拟按胜负和进度结算，沿用本局已记录的飞霄战勋。
+    /// 录入实际战果时使用 `match_core::BattleStartExt::finish_battle`，由该入口核对并写回战勋。
+    /// 掉落由最终尝试提供，失败或过期时保留原列表。
     pub fn finish_battle(
         &mut self,
         id: AttemptId,
@@ -363,12 +393,7 @@ impl MatchSession {
         drops: &mut Vec<CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.require_attempt(id)?;
-        let settled = self
-            .route
-            .finish_attempt(&mut self.run, result, progress, drops, below)?;
-        self.run.refresh_companion();
-        Ok(settled)
+        self.finish_battle_with_merit(id, result, progress, self.run.feixiao_merit(), drops, below)
     }
 }
 

@@ -945,7 +945,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(segment) = self.segment {
             debug_assert_eq!(point, DecisionPoint::SegmentTarget);
             legal.clear();
-            if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
+            if let Some(rule) = self.combo(segment.actor, segment.action) {
+                for id in [&rule.broken, &rule.intact] {
+                    legal.push(Operation {
+                        actor: self.observed_actor_index(segment.actor),
+                        action: self.sequence_action(segment.actor, id)?.0,
+                    });
+                }
+            } else if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
                 self.sequence_choices(segment, rule, &mut legal)?;
             } else {
                 legal.push(
@@ -1209,12 +1216,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary_target: Option<usize>,
     ) -> Result<(), String> {
         if action.kind == ActionKind::FollowUp
-            && self
+            && (self
                 .input
                 .mechanics
-                .charge_sequences
+                .combo_sequences
                 .get(self.units[actor].spec.id)
-                .is_some_and(|rule| action.id == rule.charge || action.id == rule.release)
+                .is_some_and(|r| action.id == r.broken || action.id == r.intact)
+                || self
+                    .input
+                    .mechanics
+                    .charge_sequences
+                    .get(self.units[actor].spec.id)
+                    .is_some_and(|rule| action.id == rule.charge || action.id == rule.release))
         {
             return Err("sequence choices require an active ultimate".into());
         }

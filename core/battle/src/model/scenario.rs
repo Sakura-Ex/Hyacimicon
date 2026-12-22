@@ -17,6 +17,19 @@ pub struct ChargeSequence {
     pub finish: Vec<Effect>,
 }
 
+/// 一次终结技锁定首选敌人，两种子动作各消耗一段，耗尽后自动执行尾击。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct ComboSequence {
+    pub ultimate: String,
+    /// 自动操作按每段开始时的击破状态选择子动作。
+    pub broken: String,
+    pub intact: String,
+    pub remaining: String,
+    pub finish: Vec<Effect>,
+}
+
 /// 回合所有者交出本次行动，登记者以自身属性施放指定战技。
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -206,6 +219,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub charge_sequences: BTreeMap<String, ChargeSequence>,
+    /// 以持有者实例登记锁定同一目标的连续攻击。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub combo_sequences: BTreeMap<String, ComboSequence>,
     /// 按实际施放者 ID 登记的共享助战技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1025,6 +1044,7 @@ impl Default for Mechanics {
             basic_enhancements: Default::default(),
             trait_status: Vec::new(),
             charge_sequences: BTreeMap::new(),
+            combo_sequences: BTreeMap::new(),
             challenge_weights: Default::default(),
             challenge_reduction: None,
             controlled_summons: Default::default(),

@@ -111,6 +111,8 @@ pub struct TeamBuild {
     pub level_base_attack: f64,
     /// 输入备战永久薪火。角色安装时已加上本场临时薪火。
     pub phainon_flame: u32,
+    /// S2 飞霄入战前的累计战勋。战后从本人 `feixiao/merit` 读取含初值的总数。
+    pub feixiao_merit: u32,
     /// 按当前运营目录的羁绊下标排列，含未激活的条目。
     pub trait_status: Vec<LineupTrait>,
     /// 开场升星后、转化前开拓银轨成员的总星级，含运营追加的羁绊。
