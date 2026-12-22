@@ -779,6 +779,11 @@ pub(super) struct State<'a, F> {
     has_team_hp_conversion: bool,
     hp_inheritance: Vec<HpInheritance>,
     status_links: Vec<status_links::ActiveLink<'a>>,
+    /// 触发后保护同一行动内的持有者，按控制来源区分嵌套攻击。
+    pub(super) resisted_controls: Vec<(usize, usize)>,
+    /// 本行动受保护的单位。首次免死取走治疗比例，余下各段保留生命下限。
+    pub(super) protected_allies: Vec<(usize, Option<f64>)>,
+    pub(super) spent_death_guards: Vec<(usize, String)>,
     /// 从 ActionStart 到 ActionEnd 保留施放者、动作定义和执行方式。
     pub(super) current_action: Option<operations::ActiveAction<'a>>,
     /// 最终 Cycle 已结束且额度耗尽的标记。
@@ -1023,6 +1028,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Err(format!("reserved break status ID: {id}"));
             }
         }
+        let rules = &s.mechanics;
+        for (id, ratio) in rules.damage_shares.iter().chain(&rules.death_guards).chain(
+            rules
+                .team_damage_shares
+                .iter()
+                .filter_map(|(id, r)| r.as_ref().map(|ratio| (id, ratio))),
+        ) {
+            if !(0.0 < *ratio && *ratio <= 1.0) {
+                return Err(format!("invalid protection ratio for {id}"));
+            }
+        }
+        for id in rules
+            .damage_shares
+            .keys()
+            .chain(rules.team_damage_shares.keys())
+            .chain(&rules.control_resists)
+            .chain(rules.death_guards.keys())
+        {
+            if !rules.modifier_definitions.contains_key(id) {
+                return Err(format!("unknown protection modifier {id}"));
+            }
+        }
         for (id, rule) in &s.mechanics.status_rules {
             if !s.mechanics.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown status rule {id}"));
@@ -1172,6 +1199,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             hp_inheritance: Vec::new(),
             status_links: Vec::new(),
             effect_steps: 0,
+            resisted_controls: Vec::new(),
+            protected_allies: Vec::new(),
+            spent_death_guards: Vec::new(),
             current_action: None,
             exhausted: false,
             segment: None,

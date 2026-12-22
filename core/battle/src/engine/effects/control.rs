@@ -22,6 +22,115 @@ pub(super) fn dispellable(
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 记录触发时的持有者，按施加者消耗整组状态，避免误删其他来源。
+    fn consume_protection(
+        &mut self,
+        recipient: usize,
+        death: bool,
+    ) -> Result<Option<(Vec<usize>, f64)>, String> {
+        let rules = &self.input.mechanics;
+        let Some((id, source, ratio)) =
+            self.units[recipient]
+                .modifiers
+                .instances
+                .iter()
+                .find_map(|m| {
+                    let id = &m.state.id;
+                    let source = m.source_index;
+                    if !self.units[source].alive() && !self.units[source].pending_zero {
+                        return None;
+                    }
+                    let ratio = if death {
+                        *rules.death_guards.get(id)?
+                    } else {
+                        rules.control_resists.contains(id).then_some(1.)?
+                    };
+                    Some((id.clone(), source, ratio))
+                })
+        else {
+            return Ok(None);
+        };
+        let holders: Vec<_> = self
+            .units
+            .iter()
+            .enumerate()
+            .filter_map(|(i, unit)| {
+                unit.modifiers
+                    .instances
+                    .iter()
+                    .any(|m| m.source_index == source && m.state.id == id)
+                    .then_some(i)
+            })
+            .collect();
+        self.remove_modifier_from_targets(
+            source,
+            &id,
+            Some(source),
+            None,
+            holders.iter().copied().collect(),
+        )?;
+        if death {
+            self.spent_death_guards.push((source, id));
+        }
+        Ok(Some((holders, ratio)))
+    }
+
+    pub(in crate::engine) fn block_incoming_status(
+        &mut self,
+        actor: usize,
+        recipient: usize,
+        kind: StatusKind,
+    ) -> Result<bool, String> {
+        if (kind == StatusKind::Control && self.resisted_controls.contains(&(actor, recipient)))
+            || self.block_status(recipient, kind)
+        {
+            return Ok(true);
+        }
+        if kind != StatusKind::Control
+            || self.input.mechanics.control_resists.is_empty()
+            || self.units[actor].ally == self.units[recipient].ally
+        {
+            return Ok(false);
+        }
+        let Some((holders, _)) = self.consume_protection(recipient, false)? else {
+            return Ok(false);
+        };
+        if self.current_action.is_some() {
+            self.resisted_controls
+                .extend(holders.into_iter().map(|i| (actor, i)));
+        }
+        Ok(true)
+    }
+
+    pub(super) fn shared_death_guard(
+        &mut self,
+        recipient: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        if self.input.mechanics.death_guards.is_empty() {
+            return Ok(());
+        }
+        if !self.protected_allies.iter().any(|&(i, _)| i == recipient) {
+            let Some((holders, ratio)) = self.consume_protection(recipient, true)? else {
+                return Ok(());
+            };
+            self.protected_allies
+                .extend(holders.into_iter().map(|i| (i, Some(ratio))));
+        }
+        let heal = self
+            .protected_allies
+            .iter_mut()
+            .find(|(i, _)| *i == recipient)
+            .and_then(|(_, ratio)| ratio.take());
+        if let Some(ratio) = heal {
+            if self.current_action.is_none() {
+                self.protected_allies.clear();
+            }
+            self.revive_with_heal(recipient, action, ratio)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn check_chance(
         &mut self,
         actor: usize,

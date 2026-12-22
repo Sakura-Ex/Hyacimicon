@@ -958,6 +958,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     effects,
                 )?;
             }
+            Effect::SelectNextEnemy { target } => {
+                if !matches!(
+                    target,
+                    Target::EnemyLowestHp | Target::EnemyRandomUniform | Target::EnemyRandomTaunt
+                ) {
+                    return Err("expected a single enemy selector for the next segment".into());
+                }
+                self.bound_target = self.targets(actor, action, target)?.next();
+            }
             Effect::RetargetAttackRandom {
                 ref effects,
                 ref empty_effects,
@@ -1355,6 +1364,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         amount,
                         Target::ContextTarget,
                         Reduction::Raw,
+                    )
+                })?;
+            }
+            Effect::AdditionalBreakDamage {
+                element,
+                ref ratio,
+                break_damage,
+                target,
+            } => {
+                self.hit_targets::<false>(actor, action, target, 1, |state| {
+                    let victim = state.context_target.ok_or("missing break damage target")?;
+                    let ratio = state.evaluate(actor, ratio)?;
+                    state.additional_break_damage(
+                        actor,
+                        victim,
+                        action,
+                        element,
+                        ratio,
+                        break_damage,
                     )
                 })?;
             }

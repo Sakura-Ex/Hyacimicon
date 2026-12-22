@@ -20,6 +20,7 @@ pub(crate) mod elation {
 }
 pub(crate) mod erudition {
     pub(crate) mod jade_back;
+    pub(crate) mod rappa;
     pub(crate) mod serval;
 }
 pub(crate) mod harmony {
@@ -39,6 +40,7 @@ pub(crate) mod nihility {
 pub(crate) mod pam;
 pub(crate) mod preservation {
     pub(crate) mod aventurine;
+    pub(crate) mod fu_xuan;
     pub(crate) mod permansor_terrae;
 }
 pub(crate) mod remembrance {

@@ -53,6 +53,7 @@ pub(super) struct Segment {
     pub(super) action: usize,
     offset: usize,
     index: usize,
+    pub(super) turn: Option<DecisionPoint>,
 }
 
 impl Segment {
@@ -939,9 +940,54 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action,
                 offset: first,
                 index: 1,
+                turn: None,
             },
             0,
         )
+    }
+
+    /// 回合选招已经绑定第一段。后续段共用动作、付费和攻击记录。
+    pub(super) fn start_turn_segments(
+        &mut self,
+        actor: usize,
+        action: usize,
+        point: DecisionPoint,
+        primary: Option<usize>,
+    ) -> Result<(), String> {
+        let skill = &self.units[actor].spec.actions[action];
+        self.begin_action(actor, skill, None, CastMode::Normal, primary)?;
+        self.advance_turn_segments(
+            Segment {
+                actor,
+                action,
+                offset: 0,
+                index: 2,
+                turn: Some(point),
+            },
+            0,
+        )
+    }
+
+    fn advance_turn_segments(&mut self, mut segment: Segment, from: usize) -> Result<(), String> {
+        let actor = segment.actor;
+        let skill = &self.units[actor].spec.actions[segment.action];
+        let remaining = &skill.effects[from..];
+        if let Some(next) = remaining
+            .iter()
+            .position(|e| matches!(e, Effect::SelectNextEnemy { .. }))
+        {
+            self.apply_effects(actor, &skill.id, &remaining[..next])?;
+            if self.units[actor].alive() && self.has_segment_target(actor) {
+                segment.offset = from + next;
+                self.segment = Some(segment);
+                return Ok(());
+            }
+            // 无可选目标时仍执行尾段的资源和状态清理。
+            self.apply_attack_effects(actor, &skill.id, &remaining[next..])?;
+        } else {
+            self.apply_attack_effects(actor, &skill.id, remaining)?;
+        }
+        self.finish_action(actor, skill, None)
     }
 
     pub(super) fn resume_segment(&mut self, target: Option<usize>) -> Result<(), String> {
@@ -951,8 +997,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action,
             offset,
             index,
+            turn,
         } = segment;
         let skill = &self.units[actor].spec.actions[action];
+        if turn.is_some() {
+            if let Some(i) = target {
+                self.bound_target = Some(i);
+            } else {
+                self.apply_effects(actor, &skill.id, &skill.effects[offset..=offset])?;
+            }
+            return self.advance_turn_segments(
+                Segment {
+                    index: index + 1,
+                    ..segment
+                },
+                offset + 1,
+            );
+        }
         let Effect::WithScoredEnemy { key, effects, .. } = &skill.effects[offset] else {
             return Err("invalid target segment".into());
         };
@@ -1140,6 +1201,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         self.bound_target = None;
+        self.resisted_controls.clear();
+        self.protected_allies.clear();
         self.current_action = None;
         self.attack.clear_action();
         self.settle_enemy_phases()

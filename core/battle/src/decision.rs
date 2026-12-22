@@ -22,7 +22,7 @@ pub enum DecisionPoint {
     NormalTurn,
     /// 未指定动作的额外回合取得执行权后选招。
     ExtraTurn,
-    /// 当前终结技独占的单段选敌窗口。
+    /// 当前动作独占的分段选敌或选招窗口。
     SegmentTarget,
 }
 #[derive(Clone, Debug)]

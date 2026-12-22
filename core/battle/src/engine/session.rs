@@ -617,6 +617,17 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
                 self.state
                     .cast_assist(user, &op, rule, primary_target, repeat)?;
+            } else if action
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::SelectNextEnemy { .. }))
+            {
+                self.state
+                    .start_turn_segments(op.actor, op.action, point, primary_target)?;
+                if self.state.segment.is_some() {
+                    self.phase = Phase::Segment;
+                    return Ok(());
+                }
             } else {
                 self.state
                     .act(op.actor, op.action, CastMode::Normal, primary_target)?;
@@ -642,7 +653,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         choice: Option<Operation>,
         target: Option<usize>,
     ) -> Result<(), String> {
-        let actor = self.state.segment.ok_or("missing target segment")?.actor;
+        let segment = self.state.segment.ok_or("missing target segment")?;
+        let actor = segment.actor;
         if self.state.choosing_sequence() {
             self.state.resume_sequence(choice.map(|op| op.action))?;
         } else {
@@ -650,6 +662,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         if self.state.segment.is_some() {
             self.phase = Phase::Segment;
+        } else if let Some(point) = segment.turn {
+            self.finish_turn_action(point, actor);
         } else {
             self.finish_or_defer_inserted_turn(actor);
         }

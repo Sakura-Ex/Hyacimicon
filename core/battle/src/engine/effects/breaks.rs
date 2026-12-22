@@ -193,6 +193,24 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
 
+            if self.by_event[BattleEvent::BeforeBreak as usize].active(self.hooks.len()) {
+                let lives = self.units[recipient].revivals_left;
+                self.dispatch_event(
+                    BattleEvent::BeforeBreak,
+                    Some(recipient.into()),
+                    Some(action),
+                    None,
+                    EventContext {
+                        source: Some(actor.into()),
+                        target: Some(recipient),
+                        change: EventResult::None,
+                    },
+                )?;
+                let unit = &self.units[recipient];
+                if !unit.alive() || unit.revivals_left != lives || unit.toughness_broken {
+                    continue;
+                }
+            }
             let damage = if let Some((element, p)) = profile {
                 let id = self.units[recipient].spec.id;
                 let max = maximum.ok_or_else(|| {
@@ -261,6 +279,51 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(())
+    }
+
+    /// 独立的击破伤害沿用元素系数和最大韧性，只结算伤害与生命变化。
+    pub(super) fn additional_break_damage(
+        &mut self,
+        actor: usize,
+        victim: usize,
+        action: &str,
+        element: Element,
+        ratio: f64,
+        profile: BreakDamage,
+    ) -> Result<(), String> {
+        if !ratio.is_finite() || ratio < 0. {
+            return Err("additional break damage ratio must be finite and non-negative".into());
+        }
+        if ratio == 0. {
+            return Ok(());
+        }
+        profile.validate(element.name())?;
+        let unit = &self.units[victim];
+        let max = self
+            .checked_gauge(victim, unit.toughness, element.name())?
+            .ok_or_else(|| format!("missing max_toughness for break target {}", unit.spec.id))?;
+        let snapshot = self.break_snapshot(actor, victim, element, max, profile)?;
+        let amount = self.break_amount(
+            actor,
+            victim,
+            action,
+            element,
+            finite(snapshot.immediate * ratio, "additional break damage")?,
+            BreakPhase::Additional,
+        )?;
+        let (report, broken) = self.apply_damage(
+            HitKind::Break,
+            actor.into(),
+            victim,
+            action,
+            DamageResult::plain(amount),
+        )?;
+        let context = EventContext {
+            source: Some(actor.into()),
+            target: Some(victim),
+            change: EventResult::Damage(report),
+        };
+        self.settle_hp_loss(victim, context, action, &broken)
     }
 
     fn effective_reduction(
@@ -357,7 +420,7 @@ impl<F: DamageFormula> State<'_, F> {
         let level = p.level_multiplier;
         let base = level * (2. + max / p.stance_unit) / 4.;
         let unit = &self.units[victim];
-        let elite = self.input.mechanics.elite_enemies.contains(unit.spec.id);
+        let elite = self.elite_or_boss(unit.spec.id);
         let (coef, tick, stacks, delay) = match element {
             Physical => (
                 2.,
@@ -395,7 +458,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(i) = axis {
             self.shift_axis(actor, action, i, -0.25, false, None)?;
         }
-        if self.block_status(victim, kind) {
+        if self.block_incoming_status(actor, victim, kind)? {
             trace!(
                 self,
                 "effect_immune",

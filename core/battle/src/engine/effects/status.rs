@@ -90,7 +90,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<bool, String> {
         let immune = match summon {
             Some(_) => self.effect_modifiers(recipient, summon).immune(rule.kind),
-            None => self.block_status(recipient, rule.kind),
+            None => self.block_incoming_status(actor, recipient, rule.kind)?,
         };
         if immune {
             trace!(
@@ -130,6 +130,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .modifier_definitions
             .get(id)
             .ok_or_else(|| format!("unknown modifier definition {id}"))?;
+        if self
+            .spent_death_guards
+            .iter()
+            .any(|(source, key)| *source == actor && key == id)
+        {
+            return Ok(());
+        }
         let count = self.evaluate(actor, stacks)?;
         if count < 1.0 || count > 10_000.0 || count.fract() != 0.0 {
             return Err("modifier stacks must be an integer in 1..10000".into());
@@ -270,7 +277,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         if let Some(rule) = self.input.mechanics.status_rules.get(id) {
-            if self.block_status(to, rule.kind) {
+            if self.block_incoming_status(actor, to, rule.kind)? {
                 return Ok(());
             }
         }

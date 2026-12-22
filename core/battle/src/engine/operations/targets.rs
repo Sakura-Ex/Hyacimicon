@@ -63,8 +63,12 @@ impl Iterator for Targets {
 
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn elite_or_boss(&self, id: &str) -> bool {
+        self.input.mechanics.elite_enemies.contains(id) || self.is_boss(id)
+    }
+
+    pub(in crate::engine) fn is_boss(&self, id: &str) -> bool {
         let m = &self.input.mechanics;
-        m.elite_enemies.contains(id) || m.enemy_phases.contains_key(id)
+        m.boss_enemies.contains(id) || m.enemy_phases.contains_key(id)
     }
 
     pub(in crate::engine) fn debuff_count(&self, i: usize) -> usize {
@@ -276,8 +280,8 @@ impl<F: DamageFormula> State<'_, F> {
             return self.candidates(actor, false).min_by_key(|&i| {
                 let enemy = self.units[i].spec.id;
                 (
-                    !mechanics.enemy_phases.contains_key(enemy),
-                    !mechanics.elite_enemies.contains(enemy),
+                    !self.is_boss(enemy),
+                    !self.elite_or_boss(enemy),
                     !marked(i, id),
                 )
             });
@@ -411,6 +415,10 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 ..
             }
             | Effect::DynamicToughness {
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::AdditionalBreakDamage {
                 target: Target::AbilityTarget,
                 ..
             }

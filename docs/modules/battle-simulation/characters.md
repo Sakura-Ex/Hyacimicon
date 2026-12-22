@@ -9,7 +9,7 @@
 3. 遇到无法正确表达的规则，先写一个能区分正确与错误结果的用例。已有功能缺少入口时补接口，缺少结算语义时再扩展引擎。回查此前受影响的角色，确认目标、时点和来源一致后再简化。
 4. 每完成一个角色，更新下表。按[规则验证](../../project/game-rules.md#规则验证)记录实现范围、回归结果、资料或实测依据和待核对项。已有“待实测”项也可凭充分的公开资料确认。
 
-每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020 的检查。025 交付时执行下一轮五人清理。
+每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025 的检查。030 交付时合并执行五人和十人检查。
 
 ## 统一组装
 
@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 024。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟和姬子·启行。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金和镜流已有前后台两套行为。
+已盘点 001 至 026。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟和姬子·启行。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄和乱破有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金和镜流已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [024 镜流](#024-镜流)，下一位是 **025 符玄**。下表的未确认项保留到第一版验收。
+当前已推进到 [026 乱破](#026-乱破)，下一位是 **027 爻光**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -72,6 +72,19 @@ scene.install_lineup(&builds, team)?;
 | 022 昔涟 | 记忆 1415、S2 前台 141502，追忆、结界、德谬歌、黄金裔祝福与召唤羁绊 | [专项与混编](../../../core/battle/tests/currency_wars/cyrene.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 未接入角色的专属祝福、自动选人和实战判定见[清理清单](cleanup.md) |
 | 023 姬子·启行 | 智识 1510、S2 前台 151002，助战技、同行协议、拓星者、开拓银轨 | [战斗专项](../../../core/battle/tests/currency_wars/himeko_nova.rs)、[整局换位与羁绊](../../../core/match/tests/character_lineup.rs) | 歼破真实组队、自动发射和特殊锁血见[清理清单](cleanup.md) |
 | 024 镜流 | 毁灭 1212、S2 前后台 121202，转魄、朔望、月色与炼魄伏魔 | [战斗专项](../../../core/battle/tests/currency_wars/jingliu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 六魂上限、连击与插大同窗见[清理清单](cleanup.md) |
+| 025 符玄 | 存护 1208、S2 120802，穷观阵、分摊、抵控、回天 | [战斗专项与五人清理](../../../core/battle/tests/currency_wars/fu_xuan.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 特殊伤害及多人回天见[清理清单](cleanup.md) |
+| 026 乱破 | 智识 1317、S2 131702，结印、分段选敌、附加击破与超击破 | [战斗专项](../../../core/battle/tests/currency_wars/rappa.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 后台充能与削韧见[清理清单](cleanup.md) |
+
+### 026 乱破
+
+- [本体](../../../core/battle/src/characters/erudition/rappa.rs)用 4.7 `TurnBasedGameData@dfdfe3337` 的 1317 技能、行迹、星魂和 Avatar_Rappa_00 配置。参考 [Prydwen](https://www.prydwen.gg/star-rail/characters/rappa) 和[分段操作说明](https://xin.18183.com/cn/wiki/4451407.html)。终结技给予额外回合和 3 点彩墨。前两段分别选择中心进行扩散，末段自动群攻，整次消耗 1 点彩墨。第二段后锁定充能，末段新击破所得留到下次。具体接口见[分段操作](stepping.md#分段操作)。
+- [S2](../../../core/battle/src/currency_wars/characters/erudition/rappa.rs)前台调用本体。后台按 GridFightRoleStar、GridFightBackBESkillConfig 13170218xx、04xx、99xx 和 BattleEvent_GridFight_S2_Rappa_00 的 Skill14 处理。永久结印，每点充能固定加速 2。首领击破额外加 4 点。无额外增益、同一主目标、有虚数弱点且韧性充足时，一次后台强化普攻主目标、邻位、其余分别削韧 75、45、15。二魂提高前两段主目标的击破效率。
+- 组装方提供 `CharacterBuild.break_damage`、敌人当前及最大韧性和弱点。单阶段首领写入 `Mechanics.boss_enemies`，多阶段首领由引擎识别。缺少击破面板时沿用普通伤害路径，评估击破阵容时须补齐输入。独立附加击破伤害可作用于未破韧目标。本体行迹在本次击破计算前施加易伤，后台在击破后施加。
+
+### 025 符玄
+
+- [本体](../../../core/battle/src/characters/preservation/fu_xuan.rs)按 4.7 `TurnBasedGameData@dfdfe3337` 的 1208 技能、行迹、星魂及 Avatar_FuXuan_00 配置。穷观阵先分摊，再按承伤者分别计算减伤和护盾。控制抵抗覆盖同一敌方行动，二魂每场一次，在触发行动内保护多人。参考 [KQM](https://hsr.keqingmains.com/fu-xuan/) 与[续阵时点说明](https://m.hupu.com/bbs/62180827.html)。自动战技后接两次普攻，最后一回合续阵仍享受额外回能，未刷新则在回合结束撤阵。
+- [S2](../../../core/battle/src/currency_wars/characters/preservation/fu_xuan.rs)前台调用本体。后台依据 GridFightBackBESkillConfig 12080299xx、98xx、97xx、03xx 和 BattleEvent_GridFight_S2_FuXuan_00 配置。[公开图鉴](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E7%AC%A6%E7%8E%84)的击杀翻转与该快照不同。按 4.7 的穷观万界分摊，反击羁绊 200802 激活时前台一号位承担 60%，其他前台均分余量。分摊损血不重复触发受击回能。回天选择生命比例最低且低于 40% 的前台，治疗本人和邻位。终结技补回天并治疗全前台。
 
 ### 024 镜流
 

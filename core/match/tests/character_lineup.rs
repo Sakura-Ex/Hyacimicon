@@ -1885,3 +1885,95 @@ fn jingliu_changes_kit_when_repositioned_and_reuses_her_account() {
         assert!(r.actions >= 2);
     }
 }
+
+#[test]
+fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
+    for role in [120802, 131702] {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        catalog
+            .bind_s2_roles(&[100402, 111202, role, 140202])
+            .unwrap();
+        let mut game = paired_at_cost(catalog, 1, 3);
+        for back in [false, true] {
+            let ticket = if back {
+                game.leave_battle().unwrap();
+                game.reposition(Field(1), Field(5)).unwrap();
+                game.reenter_battle(|| 43).unwrap()
+            } else {
+                game.start_battle(|| 42).unwrap()
+            };
+            let prepare = |stale: bool| {
+                let mut s = scene();
+                s.allies.truncate(2);
+                if stale {
+                    s.mechanics.trait_status.push(LineupTrait {
+                        id: Some(200802),
+                        members: 6,
+                        active_threshold: 6,
+                    });
+                }
+                let (_, roster) = ticket.prepare_lineup(&game, &s).unwrap();
+                assert_eq!(roster[1].id, role);
+                if role == 131702 {
+                    for foe in &mut s.waves[0] {
+                        foe.stats.toughness_broken = false;
+                        s.mechanics.natural_weaknesses.insert(
+                            foe.id.clone(),
+                            vec![battle_core::elements::Element::Imaginary],
+                        );
+                        s.mechanics.toughness.insert(foe.id.clone(), 500.);
+                        s.mechanics.max_toughness.insert(foe.id.clone(), 500.);
+                    }
+                }
+                ticket
+                    .install_lineup_with(&game, &mut s, team(), |_, b| {
+                        if b.id == 131702 {
+                            b.break_damage = Some(BreakDamage {
+                                level_multiplier: 100.,
+                                stance_unit: 10.,
+                                break_effect: 0.,
+                            });
+                        }
+                    })
+                    .unwrap();
+                s
+            };
+            let s = prepare(false);
+            let stale = prepare(true);
+            assert_eq!(
+                serde_json::to_value(&s).unwrap(),
+                serde_json::to_value(&stale).unwrap()
+            );
+            assert!(s.is_participant(1));
+            assert_eq!(
+                s.mechanics.currency_wars[1].row,
+                if back {
+                    BattleRow::Back
+                } else {
+                    BattleRow::Front
+                }
+            );
+            assert_eq!(
+                s.allies[1]
+                    .actions
+                    .iter()
+                    .any(|a| a.kind == ActionKind::Skill),
+                !back
+            );
+            let r = simulate(&s, ticket.seed).unwrap();
+            assert!(r.actions >= 2);
+            if role == 131702 {
+                assert!(
+                    r.units
+                        .iter()
+                        .any(|u| u.id == s.waves[0][0].id && u.toughness < 500.)
+                );
+            }
+            assert_eq!(
+                serde_json::to_value(r).unwrap(),
+                serde_json::to_value(simulate(&stale, ticket.seed).unwrap()).unwrap()
+            );
+        }
+    }
+}

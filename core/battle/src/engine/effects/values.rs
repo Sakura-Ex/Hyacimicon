@@ -153,6 +153,14 @@ impl<F: DamageFormula> State<'_, F> {
                 .event
                 .target
                 .is_some_and(|i| self.is_participating_character(i)),
+            Condition::EventTargetElite => self.event.target.is_some_and(|i| {
+                let unit = &self.units[i];
+                !unit.ally && self.elite_or_boss(unit.spec.id)
+            }),
+            Condition::EventTargetBoss => self.event.target.is_some_and(|i| {
+                let unit = &self.units[i];
+                !unit.ally && self.is_boss(unit.spec.id)
+            }),
             Condition::InAction => self.current_action.is_some(),
             Condition::IsNormalEnemy { target } => {
                 self.any_status_target(actor, target, |unit| {

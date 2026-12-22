@@ -39,6 +39,8 @@ pub enum TargetArea {
     Ally(usize),
     /// 指定队员及其同排左右各一格。选中后援时只作用于本人。
     AllyBlast(usize),
+    /// 以当前选中的友方为中心，包含本人及同排左右各一格。
+    ContextAllyBlast,
     Support,
     /// 明确指定界外单位的间接效果。
     Beyond,
@@ -140,6 +142,7 @@ impl TargetSelection {
                         TargetArea::Ally(_)
                             | TargetArea::RosterRow(_)
                             | TargetArea::AllyBlast(_)
+                            | TargetArea::ContextAllyBlast
                             | TargetArea::Neighbors
                             | TargetArea::AbilitySplash
                             | TargetArea::Support

@@ -32,24 +32,37 @@ impl<'a> ActiveLink<'a> {
         }
     }
 
-    fn transfer<F: DamageFormula>(self, state: &mut State<'a, F>, source: Option<usize>) -> bool {
+    fn transfer<F: DamageFormula>(
+        self,
+        state: &mut State<'a, F>,
+        source: Option<usize>,
+    ) -> Result<bool, String> {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
         let (from, target) = self.endpoints();
         let rule = state.input.mechanics.status_rules.get(&self.rule.modifier);
         let mut changed = false;
-        for i in 0..state.units[from].modifiers.instances.len() {
-            let instance = &state.units[from].modifiers.instances[i];
-            if instance.link.is_none()
-                && instance.state.id == self.rule.modifier
-                && source.is_none_or(|index| instance.source_index == index)
-                && !rule.is_some_and(|rule| state.block_status(target, rule.kind))
-            {
-                let (original, recipient) = self.books(&mut state.units);
-                recipient.receive(self.rule, &original.instances[i]);
-                changed = true;
+        // 免控会移除两侧的共享状态，先固定待传递实例，避免依赖移除前的下标。
+        let instances: Vec<_> = state.units[from]
+            .modifiers
+            .instances
+            .iter()
+            .filter(|instance| {
+                instance.link.is_none()
+                    && instance.state.id == self.rule.modifier
+                    && source.is_none_or(|index| instance.source_index == index)
+            })
+            .cloned()
+            .collect();
+        for instance in instances {
+            if let Some(rule) = rule {
+                if state.block_incoming_status(instance.source_index, target, rule.kind)? {
+                    continue;
+                }
             }
+            state.units[target].modifiers.receive(self.rule, &instance);
+            changed = true;
         }
-        changed
+        Ok(changed)
     }
 
     /// 只更新或移除已接收的共享实例，免疫期间拒绝的实例不会随时钟补发。
@@ -118,7 +131,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 definition,
             };
             self.status_links.push(link);
-            if rule.direction == StatusLinkDirection::OwnerToSprite && link.transfer(self, None) {
+            if rule.direction == StatusLinkDirection::OwnerToSprite && link.transfer(self, None)? {
                 hp |= definition.tracks_hp();
                 if definition.tracks_speed() {
                     self.prepare_speed(sprite, definition.uses_base_speed())?;
@@ -173,7 +186,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             if let Some(source) = applied_by {
-                if !link.transfer(self, Some(source)) {
+                if !link.transfer(self, Some(source))? {
                     continue;
                 }
                 if link.definition.tracks_speed() {

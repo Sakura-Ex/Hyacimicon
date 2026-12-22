@@ -3,6 +3,12 @@ use super::DamageSequence;
 use crate::engine::*;
 mod dots;
 
+enum DamageOrigin {
+    Direct,
+    Additional { counts_as_hit: bool },
+    Shared,
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 将目标面板与当前状态合成同一个易伤乘区。
     fn target_vulnerability(&self, victim: usize, is_break: bool) -> Result<f64, String> {
@@ -185,33 +191,164 @@ impl<F: DamageFormula> State<'_, F> {
                         .modifiers
                         .delta(Property::UltimateVulnerability)?;
                 }
-                let result = self.calculate_damage(HitContext {
+                let basic = direct
+                    && self.attack.owner == Some(actor)
+                    && self
+                        .current_action
+                        .is_some_and(|a| a.kind == ActionKind::Basic);
+                let mut result = self.calculate_damage(HitContext {
                     actor,
                     victim,
                     action,
                     kind: HitKind::Attack(attack_type),
-                    basic: direct
-                        && self.attack.owner == Some(actor)
-                        && self
-                            .current_action
-                            .is_some_and(|a| a.kind == ActionKind::Basic),
+                    basic,
                     input,
                     retention,
                     factor,
                     crit_rate: can_crit.then_some(attacker.crit_rate),
                 })?;
+                self.split_hit(actor, victim, action, &mut result, |state, target, hit| {
+                    let (mut input, retention) =
+                        state.hit_input(target, base, &attacker, state.damage_element)?;
+                    if ultimate {
+                        input.vulnerability += state.units[target]
+                            .modifiers
+                            .delta(Property::UltimateVulnerability)?;
+                    }
+                    // 同一命中共用暴击和幸运判定，各承伤者单独结算防御与减伤。
+                    let crit = if hit.critical {
+                        1. + input.crit_damage
+                    } else {
+                        1.
+                    };
+                    let shared = state.calculate_damage(HitContext {
+                        actor,
+                        victim: target,
+                        action,
+                        kind: HitKind::Attack(attack_type),
+                        basic,
+                        input,
+                        retention,
+                        factor: factor * crit * hit.lucky_multiplier.unwrap_or(1.),
+                        crit_rate: None,
+                    })?;
+                    Ok(shared.amount)
+                })?;
                 if let Some(index) = record {
                     self.character_record_hit(index, victim, result.amount);
                 }
-                self.resolve_damage::<ADDITIONAL>(
+                self.resolve_damage(
                     actor.into(),
                     victim,
                     action,
                     result,
-                    counts_as_hit,
+                    if ADDITIONAL {
+                        DamageOrigin::Additional { counts_as_hit }
+                    } else {
+                        DamageOrigin::Direct
+                    },
                 )?;
             }
             self.end_segment(actor, action, segment)?;
+        }
+        Ok(())
+    }
+
+    fn damage_distribution(&self, victim: usize) -> Vec<(usize, f64)> {
+        let rules = &self.input.mechanics;
+        if rules.damage_shares.is_empty() && rules.team_damage_shares.is_empty() {
+            return Vec::new();
+        }
+        for m in &self.units[victim].modifiers.instances {
+            let source = m.source_index;
+            let id = &m.state.id;
+            if !self.units[source].alive() {
+                continue;
+            }
+            if let Some(&ratio) = rules.damage_shares.get(id) {
+                if victim != source {
+                    return vec![(source, ratio)];
+                }
+            }
+            let Some(&priority) = rules.team_damage_shares.get(id) else {
+                continue;
+            };
+            if !self.units[victim].on_row(BattleRow::Front) {
+                continue;
+            }
+            let mut team: Vec<_> = self
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(i, unit)| {
+                    *i != victim
+                        && unit.alive()
+                        && unit.on_row(BattleRow::Front)
+                        && unit
+                            .modifiers
+                            .instances
+                            .iter()
+                            .any(|other| other.source_index == source && other.state.id == *id)
+                })
+                .map(|(i, _)| (i, 0.))
+                .collect();
+            let first = |i: usize| {
+                matches!(
+                    self.units[i].position,
+                    Some(BattlePosition::Line { slot: 0, .. })
+                )
+            };
+            let count = team.len() as f64;
+            let priority =
+                priority.filter(|_| first(victim) || team.iter().any(|&(i, _)| first(i)));
+            for (i, ratio) in &mut team {
+                *ratio = match priority {
+                    Some(weight) if first(*i) => weight,
+                    Some(weight) => (1. - weight) / count,
+                    None => 1. / (count + 1.),
+                };
+            }
+            return team;
+        }
+        Vec::new()
+    }
+
+    /// 分摊产生独立扣盾与损血事件，保留原攻击来源，不增加命中和选中次数。
+    pub(in crate::engine) fn split_hit(
+        &mut self,
+        source: usize,
+        victim: usize,
+        action: &str,
+        hit: &mut DamageResult,
+        mut recalculate: impl FnMut(&mut Self, usize, &DamageResult) -> Result<f64, String>,
+    ) -> Result<(), String> {
+        if self.attack.guarded_target == Some(victim)
+            && self.attack_snapshot().is_some()
+            && self.attack.owner == Some(source)
+        {
+            return Ok(());
+        }
+        let mut shares = self.damage_distribution(victim);
+        let mut remaining = 1.0_f64;
+        for (target, ratio) in &mut shares {
+            remaining -= *ratio;
+            *ratio *= recalculate(self, *target, hit)?;
+        }
+        hit.amount *= remaining.max(0.);
+        for (target, amount) in shares {
+            if amount > 0. && self.units[target].alive() {
+                self.resolve_damage(
+                    source.into(),
+                    target,
+                    action,
+                    DamageResult {
+                        amount,
+                        critical: hit.critical,
+                        lucky_multiplier: hit.lucky_multiplier,
+                    },
+                    DamageOrigin::Shared,
+                )?;
+            }
         }
         Ok(())
     }
@@ -414,16 +551,16 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         hit: DamageResult,
     ) -> Result<(), String> {
-        self.resolve_damage::<false>(actor, victim, action, hit, false)
+        self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct)
     }
 
-    fn resolve_damage<const ADDITIONAL: bool>(
+    fn resolve_damage(
         &mut self,
         actor: Source,
         victim: usize,
         action: &str,
         hit: DamageResult,
-        counts_as_hit: bool,
+        origin: DamageOrigin,
     ) -> Result<(), String> {
         let (mut report, broken) = self.apply_damage(
             HitKind::Attack(self.source_attack_type(actor)),
@@ -432,11 +569,15 @@ impl<F: DamageFormula> State<'_, F> {
             action,
             hit,
         )?;
-        if ADDITIONAL {
-            // 收尾等监听器处于更深的事件层，父攻击由触发事件携带。
-            report.attack = report.attack.or_else(|| self.event.attack_snapshot());
-            report.additional = true;
-            report.counts_as_hit = counts_as_hit;
+        match origin {
+            DamageOrigin::Direct => {}
+            DamageOrigin::Shared => report.counts_as_hit = false,
+            DamageOrigin::Additional { counts_as_hit } => {
+                // 收尾等监听器处于更深的事件层，父攻击由触发事件携带。
+                report.attack = report.attack.or_else(|| self.event.attack_snapshot());
+                report.additional = true;
+                report.counts_as_hit = counts_as_hit;
+            }
         }
         let context = EventContext {
             source: Some(actor),
@@ -466,6 +607,11 @@ impl<F: DamageFormula> State<'_, F> {
         let unit = &self.units[victim];
         let (kind, broken, retention) = match phase {
             BreakPhase::Initial => (HitKind::Break, true, 1.),
+            BreakPhase::Additional => (
+                HitKind::Break,
+                unit.toughness_broken,
+                self.incoming_retention(victim)?,
+            ),
             BreakPhase::Periodic => (HitKind::Break, unit.toughness_broken, 1.),
             BreakPhase::Super(_) => (HitKind::SuperBreak, true, self.incoming_retention(victim)?),
         };
@@ -568,8 +714,17 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let target = &mut self.units[victim];
         let (absorbed, broken) = target.shields.absorb(amount);
-        let hp_loss = (amount - absorbed).min(target.hp);
-        target.hp -= hp_loss;
+        let incoming = amount - absorbed;
+        let hp_loss = if incoming >= target.hp && self.protected_allies.contains(&(victim, None)) {
+            // 同一行动内已免死一次，后续致死段保留一点生命，不重复治疗。
+            let before = target.hp;
+            target.hp = before.min(1.);
+            before - target.hp
+        } else {
+            let loss = incoming.min(target.hp);
+            target.hp -= loss;
+            loss
+        };
         let died = target.hp == 0.0;
         trace!(
             self,

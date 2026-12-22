@@ -754,6 +754,9 @@ impl<F: DamageFormula> State<'_, F> {
                 }),
                 context,
             )?;
+            if self.units[target].pending_zero {
+                self.shared_death_guard(target, action)?;
+            }
             if std::mem::take(&mut self.units[target].pending_zero) && self.units[target].hp == 0. {
                 let unit = &self.units[target];
                 let next = self

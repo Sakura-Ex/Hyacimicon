@@ -395,6 +395,30 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub status_rules: std::collections::BTreeMap<String, StatusRule>,
+    /// 由状态施加者承担的伤害比例。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub damage_shares: std::collections::BTreeMap<String, f64>,
+    /// 同源状态持有者均摊伤害，可指定前排首位承担的比例。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub team_damage_shares: std::collections::BTreeMap<String, Option<f64>>,
+    /// 同源持有者共享一次行动的控制抵抗。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub control_resists: std::collections::BTreeSet<String>,
+    /// 同源持有者共享一次行动的免死及生命恢复比例。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub death_guards: std::collections::BTreeMap<String, f64>,
     /// 按实例 ID 指定攻击白值，缺省使用入场面板 Stats.attack。
     #[cfg_attr(
         feature = "diagnostics",
@@ -549,6 +573,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub elite_enemies: std::collections::BTreeSet<String>,
+    /// 明确标记的首领，包含没有阶段切换的首领。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub boss_enemies: std::collections::BTreeSet<String>,
     /// Enemies that restore their main gauge during a natural turn opening.
     #[cfg_attr(
         feature = "diagnostics",
@@ -829,6 +859,10 @@ impl Default for Mechanics {
             element_profiles: Default::default(),
             modifier_definitions: Default::default(),
             status_rules: Default::default(),
+            damage_shares: Default::default(),
+            team_damage_shares: Default::default(),
+            control_resists: Default::default(),
+            death_guards: Default::default(),
             base_attack: Default::default(),
             base_speed: Default::default(),
             base_defense: Default::default(),
@@ -859,6 +893,7 @@ impl Default for Mechanics {
             toughness: Default::default(),
             max_toughness: Default::default(),
             elite_enemies: Default::default(),
+            boss_enemies: Default::default(),
             toughness_recovery: Default::default(),
             ultimate_resources: Default::default(),
             ultimate_forms: Default::default(),

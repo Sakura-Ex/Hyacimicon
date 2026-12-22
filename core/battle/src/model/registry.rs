@@ -285,6 +285,36 @@ const HUOHUO: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const FU_XUAN: CharacterRegistration = CharacterRegistration {
+    id: 1208,
+    base_id: 1208,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Preservation),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 135.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::preservation::fu_xuan::install(scene, index, input)
+    },
+};
+
+const RAPPA: CharacterRegistration = CharacterRegistration {
+    id: 1317,
+    base_id: 1317,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, _| {
+        crate::characters::erudition::rappa::install(scene, index, input)
+    },
+};
+
 const JINGLIU: CharacterRegistration = CharacterRegistration {
     id: 1212,
     base_id: 1212,
@@ -417,6 +447,28 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             )
         },
         ..HUOHUO
+    },
+    FU_XUAN,
+    CharacterRegistration {
+        id: 120802,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 67.5,
+        install: |scene, index, input, _, _| {
+            crate::currency_wars::characters::preservation::fu_xuan::install(scene, index, input)
+        },
+        ..FU_XUAN
+    },
+    RAPPA,
+    CharacterRegistration {
+        id: 131702,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 70.0,
+        install: |scene, index, input, _, _| {
+            crate::currency_wars::characters::erudition::rappa::install(scene, index, input)
+        },
+        ..RAPPA
     },
     JINGLIU,
     CharacterRegistration {

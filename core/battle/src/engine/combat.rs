@@ -12,6 +12,7 @@ pub(super) enum DamageSequence {
 /// 首次伤害在写入破韧标记前计算，后续跳伤读取当前韧性状态。
 pub(super) enum BreakPhase {
     Initial,
+    Additional,
     Periodic,
     Super(f64),
 }

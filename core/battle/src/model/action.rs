@@ -390,6 +390,10 @@ pub enum Effect {
         repeat_factor: f64,
         effects: Vec<Effect>,
     },
+    /// 回合动作顶层的分段选敌点。手动提交新主目标，自动按指定选择器重选。
+    SelectNextEnemy {
+        target: Target,
+    },
     /// 从存活的命中目标中随机绑定一个。队友在 AfterAttack 中使用收尾时的名单，
     /// 攻击者还可选取自己在收尾回调中追加命中的目标。
     RetargetAttackRandom {
@@ -627,6 +631,13 @@ pub enum Effect {
         amount: crate::expression::Expression,
         target: Target,
     },
+    /// 逐目标按当前韧性状态结算指定倍率的击破伤害，削韧由单独的效果决定。
+    AdditionalBreakDamage {
+        element: crate::elements::Element,
+        ratio: crate::expression::Expression,
+        break_damage: BreakDamage,
+        target: Target,
+    },
     /// 每段按目标计算基础削韧量，再结算弱点、效率及击破。
     DynamicElementalToughness {
         amount: crate::expression::Expression,
@@ -799,7 +810,11 @@ pub enum Condition {
     EventTargetIsCharacter,
     /// 当前正执行一个完整动作，包括其事件回调。
     InAction,
-    /// 普通敌方单位，排除精英和多阶段首领。
+    /// 事件目标是精英或首领。
+    EventTargetElite,
+    /// 事件目标是首领。
+    EventTargetBoss,
+    /// 普通敌方单位，排除精英和首领。
     IsNormalEnemy {
         target: Target,
     },

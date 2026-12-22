@@ -63,6 +63,8 @@ flowchart TD
 
 ### 分段操作
 
+乱破在自然回合或额外回合提交 `rappa_enhanced_basic` 时用 `submit_targeted` 指定第一段中心。随后在 `SegmentTarget`（`segment_index = 2`）重新查询合法敌人，用新决策 ID 和同一动作提交第二段中心。第三段自动群攻，清场后跳过后续选人。整次强化普攻计一次行动，完成后回到发起动作的回合流程。
+
 姬子·启行的终结技启动后，按 `SegmentTarget` 当前给出的合法列表选择 `himeko_departure.beam` 或 `himeko_departure.pulse`，通过 `submit(id, Some(op))` 提交。两者均无手选目标。回放逐次使用 `segment_target` 和对应的动作 ID。整段只计一次行动，期间不插入其他技能。
 
 队友回合选择助战时，`Operation.actor` 指向实际施放战技的姬子。诊断事件 `assist` 记录交出回合的角色和姬子。引擎结算原角色的回合，追加回合需要重新选招。

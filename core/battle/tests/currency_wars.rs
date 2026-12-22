@@ -15,6 +15,7 @@ mod damage;
 mod first_six;
 mod formation;
 mod front_base;
+mod fu_xuan;
 mod hanya;
 mod himeko_nova;
 mod huohuo;
@@ -28,6 +29,7 @@ mod lineup;
 mod permansor_terrae;
 mod phainon;
 mod pom_pom;
+mod rappa;
 #[cfg(feature = "diagnostics")]
 mod reporter_photos;
 mod serval;

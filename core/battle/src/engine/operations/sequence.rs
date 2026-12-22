@@ -74,6 +74,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action,
             offset: 0,
             index: 1,
+            turn: None,
         })
     }
 

@@ -96,6 +96,12 @@ impl<F: DamageFormula> State<'_, F> {
         minimum_hp: f64,
     ) -> Result<(), String> {
         let unit = &mut self.units[recipient];
+        let minimum_hp =
+            if requested >= unit.hp && self.protected_allies.contains(&(recipient, None)) {
+                minimum_hp.max(1.)
+            } else {
+                minimum_hp
+            };
         let remaining = (unit.hp - requested).max(minimum_hp).min(unit.hp);
         let actual = unit.hp - remaining;
         if actual == 0.0 {
@@ -176,6 +182,15 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.units[recipient].pending_zero {
             return Ok(());
         }
+        self.revive_with_heal(recipient, action, fraction)
+    }
+
+    pub(super) fn revive_with_heal(
+        &mut self,
+        recipient: usize,
+        action: &str,
+        fraction: f64,
+    ) -> Result<(), String> {
         // 濒死者不在普通选人名单内，直接对本实例解除负面并结算自治疗。
         self.dispel(
             recipient,

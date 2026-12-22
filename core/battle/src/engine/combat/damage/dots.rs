@@ -73,22 +73,21 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         dot: &DotSnapshot,
     ) -> Result<(), String> {
-        let input = self.dot_input(victim, dot, 1.)?;
-        self.deal_dot(dot.source, source, victim, action, dot.element, input)
+        self.deal_dot(source, victim, action, dot, 1.)
     }
 
     fn deal_dot(
         &mut self,
-        panel: usize,
         source: usize,
         victim: usize,
         id: &str,
-        element: Element,
-        (input, retention): (math::DamageInput, f64),
+        dot: &DotSnapshot,
+        multiplier: f64,
     ) -> Result<(), String> {
-        let amount = self
-            .calculate_damage(HitContext {
-                actor: panel,
+        let calculate = |state: &mut Self, victim| {
+            let (input, retention) = state.dot_input(victim, dot, multiplier)?;
+            state.calculate_damage(HitContext {
+                actor: dot.source,
                 victim,
                 action: id,
                 kind: HitKind::Attack(AttackType::Dot),
@@ -97,11 +96,16 @@ impl<F: DamageFormula> State<'_, F> {
                 retention,
                 factor: 1.,
                 crit_rate: None,
-            })?
-            .amount;
+            })
+        };
+        let mut hit = calculate(self, victim)?;
         let previous_type = self.damage_attack_type.replace(AttackType::Dot);
-        let previous_element = self.damage_element.replace(element);
-        let result = self.resolve_hit(source.into(), victim, id, DamageResult::plain(amount));
+        let previous_element = self.damage_element.replace(dot.element);
+        let result = self
+            .split_hit(source, victim, id, &mut hit, |state, target, _| {
+                Ok(calculate(state, target)?.amount)
+            })
+            .and_then(|()| self.resolve_hit(source.into(), victim, id, hit));
         self.damage_element = previous_element;
         self.damage_attack_type = previous_type;
         result
@@ -168,15 +172,13 @@ impl<F: DamageFormula> State<'_, F> {
             else {
                 continue;
             };
-            let source = dot.source;
-            let element = dot.element;
-            let input = self.dot_input(victim, dot, ratio * f64::from(stacks))?;
+            let dot = dot.clone();
             if detonation.is_none() {
                 if let Some(dot) = &mut self.units[victim].modifiers.instances[position].dot {
                     dot.ticked = true;
                 }
             }
-            self.deal_dot(source, source, victim, &id, element, input)?;
+            self.deal_dot(dot.source, victim, &id, &dot, ratio * f64::from(stacks))?;
         }
         if !breaks.is_empty()
             && self.units[victim].alive()

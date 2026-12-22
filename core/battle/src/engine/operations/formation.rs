@@ -109,6 +109,8 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     Some(i)
                 }
+                // 施放前不能预判内层选人。实际展开时由外层 ContextTarget 定位。
+                TargetArea::ContextAllyBlast => continue,
                 TargetArea::Neighbors => Some(caster),
                 _ => self.bound_target,
             };
@@ -159,6 +161,10 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         };
         for effect in effects {
+            // 之后的主目标尚未提交，后续段实际命中时再通知。
+            if matches!(effect, Effect::SelectNextEnemy { .. }) {
+                break;
+            }
             let mut victims = if let Effect::WithTargets { selection, effects } = effect {
                 if selection.side != TargetSide::Opposing
                     || !matches!(
@@ -226,6 +232,13 @@ impl<F: DamageFormula> State<'_, F> {
                 frame
             }
             A::Blast | A::Splash => self.target_scope(self.bound_target.filter(opposing), 1),
+            A::ContextAllyBlast => {
+                let center = self
+                    .context_target
+                    .filter(|i| !opposing(i))
+                    .ok_or("context ally blast requires a friendly context target")?;
+                self.target_scope(Some(center), 1)
+            }
             A::AllyBlast(index) => self.target_scope(Some(index), 1),
             A::Neighbors => self.target_scope(Some(actor), 1),
             A::AbilitySplash => self.target_scope(self.bound_target.filter(|i| !opposing(i)), 1),
@@ -410,14 +423,13 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let center = frame.primary;
-        if let A::AllyBlast(index) = q.area {
-            if !self.selectable(actor, index) {
-                return Ok(());
-            }
+        let ally_blast = matches!(q.area, A::AllyBlast(_) | A::ContextAllyBlast);
+        if ally_blast && !center.is_some_and(|i| self.selectable(actor, i)) {
+            return Ok(());
         }
         let anchor = frame.anchor;
         let direct = matches!(q.area, A::Slot { .. } | A::Ally(_));
-        let centered = matches!(q.area, A::Blast | A::ContextBlast | A::AllyBlast(_));
+        let centered = ally_blast || matches!(q.area, A::Blast | A::ContextBlast);
         for &i in indices {
             let u = &self.units[i];
             if (q.exclude_self && i == actor) || !u.alive() {
@@ -435,14 +447,18 @@ impl<F: DamageFormula> State<'_, F> {
                 A::Row(row) => matches!(pos, P::Line { row: r, .. } if r == row),
                 A::RosterRow(row) => self.is_participating_character(i) && u.on_row(row),
                 A::Slot { row, slot } => pos == P::Line { row, slot },
-                A::AllyBlast(index) if i == index => true,
-                A::Blast | A::ContextBlast if center == Some(i) => true,
+                A::Blast | A::ContextBlast | A::AllyBlast(_) | A::ContextAllyBlast
+                    if center == Some(i) =>
+                {
+                    true
+                }
                 A::Blast
                 | A::Splash
                 | A::ContextBlast
                 | A::ContextSplash
                 | A::Neighbors
                 | A::AbilitySplash
+                | A::ContextAllyBlast
                 | A::AllyBlast(_) => match (pos, anchor) {
                     (
                         P::Line { row, slot },

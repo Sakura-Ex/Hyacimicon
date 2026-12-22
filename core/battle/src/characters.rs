@@ -23,6 +23,7 @@ pub(crate) mod nihility {
 }
 pub(crate) mod preservation {
     pub(crate) mod aventurine;
+    pub(crate) mod fu_xuan;
 }
 pub(crate) mod remembrance {
     pub(crate) mod aglaea;
