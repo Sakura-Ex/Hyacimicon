@@ -202,7 +202,6 @@ impl CurrencyWarsDamage<'_> {
         Factors::effective(base, book)
     }
 
-    #[expect(deprecated, reason = "叠加银狼隐藏分的分档增伤")]
     fn source_factors(
         &mut self,
         actor: usize,
@@ -233,10 +232,10 @@ impl CurrencyWarsDamage<'_> {
             }
             Factors::effective(entry.base, book)?
         };
-        if let Some(rules) = units[actor].unit_rules {
-            for rule in rules.values.iter().filter(|r| r.damage_bonus) {
+        if let Some(rule_bonus) = units[actor].amplification {
+            for rule in units[actor].value_rules.iter().filter(|r| r.damage_bonus) {
                 let value = units[actor].dynamic_values[rule.id];
-                panel.damage_bonus += rules.skills.damage_bonus(value);
+                panel.damage_bonus += rule_bonus.damage_bonus(value);
             }
         }
         if let Some(b) = &units[actor].borrowed {

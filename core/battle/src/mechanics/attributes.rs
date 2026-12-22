@@ -1,5 +1,5 @@
 //! 属性读写约定。基本区含开战面板和普通增益，与角色白值分开。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum Attribute {

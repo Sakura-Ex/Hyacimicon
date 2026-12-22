@@ -1,7 +1,6 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
-#[expect(deprecated, reason = "汇集三个旧欢愉监听器")]
-use crate::characters::elation::runtime::{Performer, Support, Values};
+use crate::characters::elation::runtime::Values;
 use std::collections::BTreeMap;
 
 /// 终结技内部反复选择充能或释放。子动作借用原动作的事件、费用和执行者。
@@ -178,19 +177,10 @@ pub struct EnemyPhase {
 
 type GainEffects = fn(&dyn Values, f64, f64) -> Vec<Effect>;
 
-pub(crate) enum PerformerOwner<'a> {
+/// 旧场景分别以实例名和队员下标保存持有者，建场时统一解析。
+pub(crate) enum RuleOwner<'a> {
     Id(&'a str),
     Index(usize),
-}
-
-#[expect(deprecated, reason = "仅隔离旧绑定的 Clone 派生引用")]
-type LegacySkillRef<'a> = &'a dyn crate::characters::elation::runtime::SkillRules;
-
-/// 建场时按参战实例一次绑定，变量和动作共用持有者。
-#[derive(Clone, Copy)]
-pub(crate) struct UnitRules<'a> {
-    pub skills: LegacySkillRef<'a>,
-    pub values: &'static [DynamicValueRule],
 }
 
 /// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
@@ -713,39 +703,36 @@ impl Mechanics {
         Ok(())
     }
 
+    /// 按砂金·戏浪、爻光、银狼的顺序读取旧场景配置，生成各实例的规则声明。
+    /// 货币战争的时刻后回能在此追加，基础角色保持独立。
     #[expect(deprecated, reason = "绑定砂金·戏浪、爻光和银狼的旧监听器")]
     pub(crate) fn performer_listeners(
         &self,
-    ) -> impl Iterator<Item = (PerformerOwner<'_>, &dyn Performer, Support)> {
-        use crate::currency_wars::characters::elation::yao_guang::AFTER_MOMENT_ENERGY;
-
+    ) -> impl Iterator<
+        Item = (
+            RuleOwner<'_>,
+            crate::characters::elation::runtime::registration::Registration<'_>,
+        ),
+    > {
         self.aventurine_sp
             .iter()
-            .map(|(owner, kit)| {
-                (
-                    PerformerOwner::Id(owner),
-                    kit as &dyn Performer,
-                    kit.support(),
-                )
-            })
+            .map(|(id, kit)| (RuleOwner::Id(id), kit.register()))
             .chain(self.yao_guang.iter().map(|kit| {
-                let mut support = kit.support();
+                use crate::characters::elation::runtime::registration::Rule;
+                use crate::currency_wars::characters::elation::yao_guang::AFTER_MOMENT_ENERGY;
+                let mut registration = kit.register();
                 if kit.war {
-                    support.after_moment_energy = Some(AFTER_MOMENT_ENERGY);
+                    registration
+                        .rules
+                        .push(Rule::AfterMoment(AFTER_MOMENT_ENERGY));
                 }
-                (
-                    PerformerOwner::Id(&kit.owner),
-                    kit as &dyn Performer,
-                    support,
-                )
+                (RuleOwner::Id(&kit.owner), registration)
             }))
-            .chain(self.silver_wolf_999.iter().map(|(owner, kit)| {
-                (
-                    PerformerOwner::Index(*owner),
-                    kit as &dyn Performer,
-                    kit.support(),
-                )
-            }))
+            .chain(
+                self.silver_wolf_999
+                    .iter()
+                    .map(|(i, kit)| (RuleOwner::Index(*i), kit.register())),
+            )
     }
 }
 

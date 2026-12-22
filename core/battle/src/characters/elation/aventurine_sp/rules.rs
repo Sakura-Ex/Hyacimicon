@@ -1,7 +1,6 @@
 //! 151304, PointB1..3, Rank01..06. Counters belong to one combatant.
 use super::*;
-#[expect(deprecated, reason = "砂金·戏浪沿用旧欢愉监听接口")]
-use crate::characters::elation::runtime::{Context, Event, Panel, Performer, Values};
+use crate::characters::elation::runtime::{registration::*, Context, Panel, Values};
 use crate::characters::elation::runtime::{Counters, Flag, ResourceId};
 
 #[derive(Default)]
@@ -156,29 +155,39 @@ impl AventurineSp {
     }
 }
 
-#[expect(deprecated, reason = "砂金·戏浪保留既有欢愉监听实现")]
-impl Performer for AventurineSp {
-    fn base(&self) -> &'static str {
-        ELATION
-    }
-    fn counters(&self) -> Option<Counters> {
-        Some(Counters::Wave(WaveState::default()))
-    }
-    fn team_modifier(&self) -> Option<&'static Effect> {
+impl AventurineSp {
+    /// 登记热度、梦境奖励和待施放次数。升格随战斗变化，速度规则始终保留。
+    pub(crate) fn register(&self) -> Registration<'_> {
         static DREAM: std::sync::LazyLock<Effect> =
             std::sync::LazyLock::new(|| apply(CRIT, Target::AllAllies));
-        Some(&DREAM)
+        let mut rules = vec![
+            Rule::TeamModifier(&DREAM),
+            Rule::Attribute(Attribute::Speed, Scope::Allies, self),
+            Rule::Attribute(Attribute::Elation, Scope::Allies, self),
+            Rule::Cast(self),
+            Rule::AttackEnd(self),
+            Rule::ActionEnd(self),
+            Rule::Pending(|v| WaveState::read(v).pending.0 > 0.),
+            Rule::Replace(self),
+        ];
+        if self.dream {
+            rules.push(Rule::Attribute(Attribute::CritDamage, Scope::Allies, self));
+        }
+        if self.rank >= 1 {
+            rules.push(Rule::Attribute(
+                Attribute::ResistancePenetration,
+                Scope::Allies,
+                self,
+            ));
+        }
+        Registration {
+            base: ELATION,
+            counters: Some(Counters::Wave(WaveState::default())),
+            rules,
+        }
     }
-
-    fn affects(&self, stat: Attribute) -> bool {
-        matches!(
-            stat,
-            Attribute::Speed
-                | Attribute::Elation
-                | Attribute::CritDamage
-                | Attribute::ResistancePenetration
-        )
-    }
+}
+impl Bonus for AventurineSp {
     fn bonus(&self, stat: Attribute, p: Panel, _values: &dyn Values) -> f64 {
         match stat {
             Attribute::Elation => {
@@ -201,31 +210,40 @@ impl Performer for AventurineSp {
             _ => 0.,
         }
     }
-    fn on_event(&self, ctx: &mut dyn Context, action: &str, event: Event) -> Result<(), String> {
-        let own = ctx.own();
-        let front = ctx.front();
-        let reward = match event {
-            Event::Cast(kind) => {
-                let in_moment = ctx.in_moment();
-                self.cast(ctx, action, kind, in_moment);
-                return Ok(());
-            }
-            Event::AttackEnd { insert_hit } => {
-                let promotion = Promotion::new(ctx.promoted(), ctx.enhanced());
-                self.attack(ctx, own, front, promotion, insert_hit)
-            }
-            Event::ActionEnd(kind) => {
-                let in_moment = ctx.in_moment();
-                self.finish(ctx, action, kind, own, front, in_moment)
-            }
-        };
-        reward.apply(ctx)
+}
+impl OnAction<Cast> for AventurineSp {
+    fn handle(&self, ctx: &mut dyn Context, action: &str, Cast(kind): Cast) -> Result<(), String> {
+        let moment = ctx.in_moment();
+        self.cast(ctx, action, kind, moment);
+        Ok(())
     }
-
-    fn pending(&self, values: &dyn Values) -> bool {
-        WaveState::read(values).pending.0 > 0.
+}
+impl OnAction<AttackEnd> for AventurineSp {
+    fn handle(
+        &self,
+        ctx: &mut dyn Context,
+        _: &str,
+        AttackEnd(insert_hit): AttackEnd,
+    ) -> Result<(), String> {
+        let (own, front) = (ctx.own(), ctx.front());
+        let promotion = Promotion::new(ctx.promoted(), ctx.enhanced());
+        self.attack(ctx, own, front, promotion, insert_hit)
+            .apply(ctx)
     }
-
+}
+impl OnAction<ActionEnd> for AventurineSp {
+    fn handle(
+        &self,
+        ctx: &mut dyn Context,
+        action: &str,
+        ActionEnd(kind): ActionEnd,
+    ) -> Result<(), String> {
+        let (own, front, moment) = (ctx.own(), ctx.front(), ctx.in_moment());
+        self.finish(ctx, action, kind, own, front, moment)
+            .apply(ctx)
+    }
+}
+impl Replacement for AventurineSp {
     fn replacement(&self, action: &str, c: &dyn Values, in_moment: bool) -> Option<&'static str> {
         (action == ELATION
             && ((self.rank >= 6 && c.value(CASTS) >= 2.)

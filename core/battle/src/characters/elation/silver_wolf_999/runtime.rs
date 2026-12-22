@@ -1,10 +1,8 @@
 //! 动作权限、计分和弹幕编排均以当前绑定的实例为准。
 use super::damage::Barrage;
 use super::*;
-#[expect(deprecated, reason = "银狼沿用旧欢愉监听接口")]
 use crate::characters::elation::runtime::{
-    AttackContext, Panel, Performer, SkillAttack, SkillRules, Support, UnitContext, UnitEvent,
-    Values,
+    registration::*, AttackContext, Panel, SkillAttack, UnitContext, Values,
 };
 use crate::characters::elation::runtime::{Counters, Flag, ResourceId};
 use crate::mechanics::attributes::Attribute;
@@ -157,31 +155,50 @@ pub(super) fn variables() -> impl Iterator<Item = (&'static str, f64)> {
     })
 }
 
-#[expect(deprecated, reason = "银狼保留既有欢愉监听实现")]
-impl Performer for SilverWolf999 {
-    fn base(&self) -> &'static str {
-        ELATION
-    }
-
-    fn support(&self) -> Support {
-        Support {
-            basic_borrow: self.borrow,
-            all_weaknesses: (self.rank >= 6).then_some(Self::weakness_resistance),
-            ..Support::default()
+impl SilverWolf999 {
+    /// 分开登记本人形态、敌方减益和资源事件。控制响应需读取战斗中写入的防火墙状态。
+    pub(crate) fn register(&self) -> Registration<'_> {
+        let mut rules = vec![
+            Rule::Values(self.value_rules()),
+            Rule::Replace(self),
+            Rule::Attribute(Attribute::CritDamage, Scope::Personal, self),
+            Rule::Attribute(Attribute::Elation, Scope::Personal, self),
+            Rule::Attribute(Attribute::Vulnerability, Scope::Enemies, self),
+            Rule::Attribute(Attribute::DamageBonus, Scope::Enemies, self),
+            Rule::Allows(|id, v| Self::allows(id, Some(v.value(TURNS)))),
+            Rule::Immune(|kind, v| Self::immune(kind, || Self::transformed(Some(v.value(TURNS))))),
+            Rule::Critical(self),
+            Rule::Amplification(self),
+            Rule::Punchlines(self),
+            Rule::Banger(self),
+            Rule::Spent(self),
+            Rule::Control(self),
+            Rule::Continue(Self::continuation),
+            Rule::Attack(self),
+        ];
+        if self.borrow != 0. {
+            rules.push(Rule::BasicBorrow(self.borrow));
+        }
+        if self.b2 {
+            rules.push(Rule::UnitCast(self));
+        }
+        if self.rank >= 4 {
+            rules.push(Rule::MomentPoints(self));
+        }
+        if self.rank >= 6 {
+            rules.extend([
+                Rule::Weakness(Self::weakness_resistance),
+                Rule::Merrymaking(self),
+            ]);
+        }
+        Registration {
+            base: ELATION,
+            counters: Some(Counters::Wolf(WolfState::default())),
+            rules,
         }
     }
-
-    fn unit_rules(&self) -> Option<UnitRules<'_>> {
-        Some(UnitRules {
-            skills: self,
-            values: self.value_rules(),
-        })
-    }
-
-    fn counters(&self) -> Option<Counters> {
-        Some(Counters::Wolf(WolfState::default()))
-    }
-
+}
+impl Replacement for SilverWolf999 {
     fn replacement(
         &self,
         action: &str,
@@ -191,21 +208,8 @@ impl Performer for SilverWolf999 {
         (action == ELATION && Self::transformed(Some(values.value(TURNS))))
             .then_some(ENHANCED_ELATION)
     }
-
-    fn affects(&self, stat: Attribute) -> bool {
-        matches!(
-            stat,
-            Attribute::CritDamage
-                | Attribute::Elation
-                | Attribute::Vulnerability
-                | Attribute::DamageBonus
-        )
-    }
-
-    fn applies(&self, own: bool, enemy: bool, alive: bool) -> bool {
-        own || (enemy && alive)
-    }
-
+}
+impl Bonus for SilverWolf999 {
     fn bonus(&self, stat: Attribute, p: Panel, values: &dyn Values) -> f64 {
         self.attribute(
             stat,
@@ -218,17 +222,13 @@ impl Performer for SilverWolf999 {
     }
 }
 
-#[expect(deprecated, reason = "银狼保留既有变身与弹幕规则")]
-impl SkillRules for SilverWolf999 {
-    fn allows_action(&self, id: &str, values: &dyn Values) -> bool {
-        Self::allows(id, Some(values.value(TURNS)))
-    }
-
+impl Amplification for SilverWolf999 {
     fn damage_bonus(&self, value: f64) -> f64 {
         self.amplification(value)
     }
-
-    fn crit(
+}
+impl Critical for SilverWolf999 {
+    fn adjust(
         &self,
         stat: Attribute,
         value: f64,
@@ -237,56 +237,72 @@ impl SkillRules for SilverWolf999 {
     ) -> Result<f64, String> {
         self.crit_attribute(stat, value, values.value(POINTS), raw_rate)
     }
-
-    fn immune(&self, kind: StatusKind, values: &dyn Values) -> bool {
-        Self::immune(kind, || Self::transformed(Some(values.value(TURNS))))
-    }
-
-    fn moment_points(&self, points: f64, own_moment: bool, values: &dyn Values) -> f64 {
+}
+impl MomentPoints for SilverWolf999 {
+    fn points(&self, points: f64, own_moment: bool, values: &dyn Values) -> f64 {
         (*self).moment_points(points, || {
             own_moment && Self::transformed(Some(values.value(TURNS)))
         })
     }
-
+}
+impl Merrymaking for SilverWolf999 {
     fn merrymaking(&self, kind: Option<ActionKind>, values: &dyn Values) -> f64 {
         self.basic_merrymaking(kind, || Self::transformed(Some(values.value(TURNS))))
     }
-
-    fn react(&self, event: UnitEvent, ctx: &mut dyn UnitContext) -> Result<(), String> {
-        match event {
-            UnitEvent::Cast(kind) => {
-                if let Some(effect) = self.on_cast(kind, || ctx.points()) {
-                    ctx.effects(&[effect])?;
-                }
-            }
-            UnitEvent::Punchlines(amount) => {
-                if let Some(next) = self.on_punchlines(amount, || ctx.value(POINTS)) {
-                    ctx.write(POINTS, next)?;
-                }
-            }
-            UnitEvent::Banger(amount) => {
-                if let Some(effect) = self.banger_reward(amount, ctx.promoted()) {
-                    ctx.effects(&[effect])?;
-                }
-            }
-            UnitEvent::Spent(amount) => {
-                let effects =
-                    self.on_sp(amount, ctx.own(), Self::transformed(Some(ctx.value(TURNS))));
-                ctx.effects(&effects)?;
-            }
-            UnitEvent::Control {
-                source_ally,
-                target_ally,
-            } => {
-                if let Some(effect) = self.firewall(source_ally, target_ally) {
-                    ctx.effects(&[effect])?;
-                }
-            }
+}
+impl OnUnit<Cast> for SilverWolf999 {
+    fn handle(&self, ctx: &mut dyn UnitContext, Cast(kind): Cast) -> Result<(), String> {
+        if let Some(effect) = self.on_cast(kind, || ctx.points()) {
+            ctx.effects(&[effect])?;
         }
         Ok(())
     }
-
-    fn continuation(&self, values: &dyn Values) -> Result<Option<(ResourceId, f64)>, String> {
+}
+impl OnUnit<Punchlines> for SilverWolf999 {
+    fn handle(
+        &self,
+        ctx: &mut dyn UnitContext,
+        Punchlines(amount): Punchlines,
+    ) -> Result<(), String> {
+        if let Some(next) = self.on_punchlines(amount, || ctx.value(POINTS)) {
+            ctx.write(POINTS, next)?;
+        }
+        Ok(())
+    }
+}
+impl OnUnit<Banger> for SilverWolf999 {
+    fn handle(&self, ctx: &mut dyn UnitContext, Banger(amount): Banger) -> Result<(), String> {
+        if let Some(effect) = self.banger_reward(amount, ctx.promoted()) {
+            ctx.effects(&[effect])?;
+        }
+        Ok(())
+    }
+}
+impl OnUnit<Spent> for SilverWolf999 {
+    fn handle(&self, ctx: &mut dyn UnitContext, Spent(amount): Spent) -> Result<(), String> {
+        let effects = self.on_sp(amount, ctx.own(), Self::transformed(Some(ctx.value(TURNS))));
+        ctx.effects(&effects)?;
+        Ok(())
+    }
+}
+impl OnUnit<Control> for SilverWolf999 {
+    fn handle(
+        &self,
+        ctx: &mut dyn UnitContext,
+        Control {
+            source_ally,
+            target_ally,
+        }: Control,
+    ) -> Result<(), String> {
+        if let Some(effect) = self.firewall(source_ally, target_ally) {
+            ctx.effects(&[effect])?;
+        }
+        Ok(())
+    }
+}
+impl SilverWolf999 {
+    /// 先校验剩余进度，引擎确认有目标后才写入排队标记。
+    fn continuation(values: &dyn Values) -> Result<Option<(ResourceId, f64)>, String> {
         let state = WolfState::read(values);
         match state.resume {
             Resume::Waiting { extra } => {
@@ -297,7 +313,8 @@ impl SkillRules for SilverWolf999 {
             _ => Ok(None),
         }
     }
-
+}
+impl SpecialAttack for SilverWolf999 {
     fn attack(
         &self,
         ctx: &mut dyn AttackContext,

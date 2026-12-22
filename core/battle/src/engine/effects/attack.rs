@@ -278,10 +278,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         effects: &[Effect],
     ) -> Result<(), String> {
-        if !self
-            .performers
-            .iter()
-            .any(|binding| binding.attack_bonus.is_some())
+        if self.performers.attacks.is_empty()
             && !self.has_attack_listener(BattleEvent::AttackCompleted)
         {
             return self.apply_effects(actor, action, effects);
@@ -343,7 +340,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.performer_event(
                 actor,
                 action,
-                crate::engine::performers::Event::AttackEnd { insert_hit },
+                crate::engine::performers::AttackEnd(insert_hit),
             )?;
         }
         if self.has_attack_listener(BattleEvent::AfterAttack) {

@@ -24,13 +24,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.performer_attribute(actor, stat, bonus)
     }
 
-    #[expect(deprecated, reason = "检查银狼变身期间的控制免疫")]
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
         self.units[actor].modifiers.immune(kind)
             || self.weaving_immune(actor, kind)
             || self
-                .action_runtime(actor)
-                .is_some_and(|(skills, values)| skills.immune(kind, &values))
+                .performers
+                .immune
+                .get(&actor)
+                .is_some_and(|check| check(kind, &self.performer_values(actor)))
             || (kind == StatusKind::Control && self.transformed(actor))
     }
 
@@ -81,13 +82,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .is_none_or(|(id, required)| self.modifier_index.has(&unit.modifiers, id) == *required)
     }
 
-    #[expect(deprecated, reason = "检查银狼变身期间的动作权限")]
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
         self.action_modifier_allows(actor, action)
             && self.form_allows(actor, action)
             && self
-                .action_runtime(actor)
-                .is_none_or(|(skills, values)| skills.allows_action(&action.id, &values))
+                .performers
+                .allows
+                .get(&actor)
+                .is_none_or(|check| check(&action.id, &self.performer_values(actor)))
             && self
                 .weaving
                 .iter()
@@ -181,14 +183,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn character_cast(&mut self, actor: usize, action: &Action) -> Result<(), String> {
         if self.current_summon.is_none() {
-            self.performer_event(
-                actor,
-                &action.id,
-                super::performers::Event::Cast(action.kind),
-            )?;
+            self.performer_event(actor, &action.id, super::performers::Cast(action.kind))?;
             self.unit_event(
                 Some(&action.id),
-                effects::UnitEvent::Cast(action.kind),
+                super::performers::Cast(action.kind),
                 Some(actor),
             )?;
         }
@@ -208,11 +206,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             self.weaving_end(actor, action, unit)?;
             if unit {
-                self.performer_event(
-                    actor,
-                    &action.id,
-                    super::performers::Event::ActionEnd(action.kind),
-                )?;
+                self.performer_event(actor, &action.id, super::performers::ActionEnd(action.kind))?;
             }
             if unit && !self.input.mechanics.currency_wars.is_empty() {
                 self.try_currency_wars_combo(actor, action)?;

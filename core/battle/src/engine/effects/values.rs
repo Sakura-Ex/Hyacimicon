@@ -83,10 +83,7 @@ impl<F: DamageFormula> State<'_, F> {
         amount: f64,
     ) -> Result<(), String> {
         let unit = &self.units[recipient];
-        let rule = unit
-            .unit_rules
-            .and_then(|rules| rules.values.iter().find(|rule| rule.id == id))
-            .copied();
+        let rule = unit.value_rules.iter().find(|rule| rule.id == id).copied();
         let amount = match unit.ultimate_resource {
             Some(balance) if matches!(balance.storage, state::BalanceStorage::Bound(resource) if resource == id) => {
                 balance.clamp(amount, || self.elation_promoted(recipient))
@@ -117,9 +114,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(on_gain) = rule.on_gain {
             let unit = &self.units[recipient];
             if amount > old && unit.alive() {
-                let (_, values) = self
-                    .action_runtime(recipient)
-                    .ok_or("missing variable owner")?;
+                let values = self.performer_values(recipient);
                 let effects = on_gain(&values, old, amount);
                 self.apply_effects(recipient, unit.dynamic_values.name(id), &effects)?;
             }

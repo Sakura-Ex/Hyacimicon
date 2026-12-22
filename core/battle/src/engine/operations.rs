@@ -1287,7 +1287,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if spent > 0 && acting_unit.is_some() && self.units[actor].ally {
             self.unit_event(
                 Some(&action.id),
-                effects::UnitEvent::Spent(spent),
+                super::performers::Spent(spent),
                 Some(actor),
             )?;
         }

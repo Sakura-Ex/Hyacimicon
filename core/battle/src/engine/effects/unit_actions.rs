@@ -1,10 +1,52 @@
 //! 按建场时检查过的队员下标绑定动作。角色只接收本人的变量和当前命中操作。
 use super::*;
-#[expect(deprecated, reason = "银狼沿用旧技能接口")]
-use crate::characters::elation::runtime::{AttackContext, SkillRules, UnitContext, Values};
+pub(in crate::engine) use crate::characters::elation::runtime::SkillAttack;
+use crate::characters::elation::runtime::{AttackContext, UnitContext, Values};
 use crate::characters::elation::runtime::{Counters, ResourceId};
-pub(in crate::engine) use crate::characters::elation::runtime::{SkillAttack, UnitEvent};
-use crate::engine::performers::Slots;
+use crate::engine::performers::{Banger, Cast, Control, Index, Punchlines, Reactions, Spent};
+/// 事件来源和存活要求由引擎控制，角色处理器只能操作登记实例。
+pub(in crate::engine) enum Audience {
+    Caster,
+    Living,
+    LivingOwner,
+    All,
+}
+
+/// 处理器与筛选条件随事件类型确定，避免把施放和控制误当成普通存活事件。
+pub(in crate::engine) trait UnitSignal: Copy {
+    const AUDIENCE: Audience;
+    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self>;
+}
+impl UnitSignal for Cast {
+    const AUDIENCE: Audience = Audience::Caster;
+    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
+        &index.unit_cast
+    }
+}
+impl UnitSignal for Banger {
+    const AUDIENCE: Audience = Audience::LivingOwner;
+    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
+        &index.banger
+    }
+}
+impl UnitSignal for Punchlines {
+    const AUDIENCE: Audience = Audience::Living;
+    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
+        &index.punchlines
+    }
+}
+impl UnitSignal for Spent {
+    const AUDIENCE: Audience = Audience::Living;
+    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
+        &index.spent
+    }
+}
+impl UnitSignal for Control {
+    const AUDIENCE: Audience = Audience::All;
+    fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Reactions<'a, Self> {
+        &index.control
+    }
+}
 
 struct ActionContext<'s, 'a, F> {
     state: &'s mut State<'a, F>,
@@ -171,53 +213,41 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    #[expect(deprecated, reason = "取得银狼的技能与持有者变量")]
-    pub(in crate::engine) fn action_runtime(
-        &self,
-        actor: usize,
-    ) -> Option<(&'a dyn SkillRules, Slots<'_>)> {
-        let unit = &self.units[actor];
-        Some((unit.unit_rules?.skills, Slots { unit }))
-    }
-
     pub(in crate::engine) fn weakness_override(&self, target: usize) -> Option<fn(f64) -> f64> {
         if self.units[target].ally {
             return None;
         }
-        self.performers
-            .iter()
-            .find_map(|b| b.support.all_weaknesses)
+        self.performers.weakness
     }
 
-    #[expect(deprecated, reason = "向银狼派发原技能来源和事件")]
-    pub(in crate::engine) fn unit_event(
+    /// 控制与施放允许退场来源。未指定动作时使用登记的基础欢愉技。
+    pub(in crate::engine) fn unit_event<E: UnitSignal + 'a>(
         &mut self,
         action: Option<&str>,
-        event: UnitEvent,
+        event: E,
         actor: Option<usize>,
     ) -> Result<(), String> {
-        for index in 0..self.performers.len() {
-            let binding = &self.performers[index];
-            let owner = binding.owner;
-            let Some(rules) = self.units[owner].unit_rules else {
-                continue;
-            };
+        for i in 0..E::handlers(&self.performers).len() {
+            let (owner, base, handler) = E::handlers(&self.performers)[i];
             let own = actor == Some(owner);
-            match event {
-                UnitEvent::Cast(_) | UnitEvent::Banger(_) if !own => continue,
-                UnitEvent::Cast(_) | UnitEvent::Control { .. } => {}
-                _ if !self.units[owner].alive() => continue,
-                _ => {}
+            let allowed = match E::AUDIENCE {
+                Audience::Caster => own,
+                Audience::Living => self.units[owner].alive(),
+                Audience::LivingOwner => own && self.units[owner].alive(),
+                Audience::All => true,
+            };
+            if !allowed {
+                continue;
             }
-            let action = action.unwrap_or_else(|| binding.rules.base());
-            rules.skills.react(
-                event,
+            let action = action.unwrap_or(base);
+            handler.handle(
                 &mut ActionContext {
                     state: self,
                     owner,
                     action,
                     own,
                 },
+                event,
             )?;
         }
         Ok(())
@@ -231,7 +261,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         self.unit_event(
             Some(action),
-            UnitEvent::Control {
+            Control {
                 source_ally: self.units[source].ally,
                 target_ally: self.units[target].ally,
             },
@@ -239,15 +269,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
-    #[expect(deprecated, reason = "执行银狼的盲盒与弹幕")]
     pub(super) fn unit_attack(
         &mut self,
         actor: usize,
         action: &str,
         attack: SkillAttack,
     ) -> Result<(), String> {
-        let (skills, _) = self
-            .action_runtime(actor)
+        let skills = self
+            .performers
+            .special
+            .get(&actor)
+            .copied()
             .ok_or("missing performer attack owner")?;
         if !self.ensure_attack(actor, action)? {
             return Ok(());
@@ -264,16 +296,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
-    #[expect(deprecated, reason = "补位后恢复银狼弹幕")]
     pub(in crate::engine) fn resume_unit_actions(&mut self) -> Result<(), String> {
-        for index in 0..self.performers.len() {
-            let binding = &self.performers[index];
-            let i = binding.owner;
-            let Some(rules) = self.units[i].unit_rules else {
-                continue;
-            };
-            let Some((slot, next)) = rules.skills.continuation(&self.performer_values(binding))?
-            else {
+        for index in 0..self.performers.resume.len() {
+            let (i, resume) = self.performers.resume[index];
+            let Some((slot, next)) = resume(&self.performer_values(i))? else {
                 continue;
             };
             if !self.can_act(i) {

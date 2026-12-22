@@ -81,7 +81,6 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 分享给持有者时也只转化一次，沿当前属性路径检查循环。
-    #[expect(deprecated, reason = "计算爻光结界的动态共享")]
     fn field_attribute(
         &self,
         actor: usize,
@@ -92,26 +91,23 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(0.);
         }
         let mut total = 0.;
-        for binding in &self.performers {
-            let owner = binding.owner;
-            let rules = binding.rules;
-            let Some(field) = binding.field else {
-                continue;
-            };
-            if !rules.affects(stat) || !self.units[owner].alive() {
+        let Some(entries) = self.performers.fields.get(&stat) else {
+            return Ok(0.);
+        };
+        for &(owner, field, share, rules) in entries {
+            if !self.units[owner].alive() {
                 continue;
             }
             let active = self.units[owner].modifiers.contains(field);
             let bonus = |i| {
                 rules.bonus(
                     stat,
-                    self.performer_panel(i, binding, active),
-                    &self.performer_values(binding),
+                    self.performer_panel(i, owner, active),
+                    &self.performer_values(owner),
                 )
             };
             let mut value = bonus(actor);
-            let share = rules.field_share(stat, active);
-            if share != 0. {
+            if active && share != 0. {
                 let source = self.character_attribute(owner, stat)
                     + self.shield_attribute(owner, stat)
                     + bonus(owner);
@@ -394,9 +390,8 @@ impl<F: DamageFormula> State<'_, F> {
         let base = base + self.field_attribute(actor, stat, parent)?;
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
         if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
-            if let Some((skills, values)) = self.action_runtime(actor) {
-                #[expect(deprecated, reason = "结算银狼隐藏分的暴击溢出转换")]
-                return skills.crit(stat, value, &values, &|| {
+            if let Some(rule) = self.performers.critical.get(&actor) {
+                return rule.adjust(stat, value, &self.performer_values(actor), &|| {
                     let crit = Attribute::CritRate;
                     let raw = stats.crit_rate
                         + self.character_attribute(actor, crit)

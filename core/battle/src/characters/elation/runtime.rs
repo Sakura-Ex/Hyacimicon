@@ -1,11 +1,10 @@
 //! 定义砂金·戏浪、爻光和银狼 LV.999 的专属战斗规则接口。
 //!
-//! 建场时引擎按参战实例绑定 [`Performer`]，银狼另绑定 [`SkillRules`]。
+//! 建场时按参战实例收集 [`registration::Rule`]，按属性和事件分别登记。
 //! 事件可来自队友，所有资源编号始终指向规则持有者的动态变量。
 use crate::{
     elements::Element,
-    mechanics::attributes::Attribute,
-    model::{ActionKind, BreakDamage, Effect, StatusKind, Target},
+    model::{BreakDamage, Effect, Target},
 };
 
 /// 计算属性加成时的目标面板。`own` 表示目标是持有者，升格和结界状态取自持有者。
@@ -13,7 +12,6 @@ pub(crate) struct Panel {
     pub own: bool,
     pub enemy: bool,
     pub field_active: bool,
-    pub grants_team_speed: bool,
     pub front: bool,
     pub speed: f64,
     pub base_speed: f64,
@@ -21,16 +19,7 @@ pub(crate) struct Panel {
     pub enhanced: bool,
 }
 
-/// 派给存活持有者的我方动作事件。施放只通知本人，攻击组和行动结束也通知队友。
-#[derive(Clone, Copy)]
-pub(crate) enum Event {
-    Cast(ActionKind),
-    /// 一组攻击结束，`insert_hit` 表示本组有计作追加攻击的命中。
-    AttackEnd {
-        insert_hit: bool,
-    },
-    ActionEnd(ActionKind),
-}
+pub(crate) mod registration;
 
 /// 持有者内部的资源编号。角色按登记顺序定义编号，同一编号可在不同实例中复用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,9 +124,9 @@ pub(crate) trait Context: Values {
     fn gain_banger(&mut self, amount: f64) -> Result<(), String>;
     /// 临时提高阿哈时刻的轴速，常规时刻结束后恢复。
     fn boost_moment_speed(&mut self, amount: f64) -> Result<(), String>;
-    /// 增加全队笑点并派发 [`UnitEvent::Punchlines`]。
+    /// 增加全队笑点并派发 笑点获得事件。
     fn gain_punchlines(&mut self, amount: f64) -> Result<(), String>;
-    /// 以持有者为来源施加 [`Performer::team_modifier`] 声明的效果，未声明时返回错误。
+    /// 以持有者为来源施加 [`registration::Rule::TeamModifier`] 声明的效果，未声明时返回错误。
     fn add_team_modifier(&mut self) -> Result<(), String>;
 }
 
@@ -172,157 +161,6 @@ pub(crate) trait AttackBonus: Sync {
     ) -> f64;
 }
 
-/// 建场时按持有者保存的支援参数。
-///
-/// 时刻后回能和团队伤害加成要求持有者存活。银狼的全弱点修正随配置常驻。
-#[derive(Clone, Copy)]
-pub(crate) struct Support {
-    pub basic_borrow: f64,
-    /// 对敌方常驻附加全部弱点，并按同一规则修正基础抗性。
-    pub all_weaknesses: Option<fn(f64) -> f64>,
-    pub after_moment_energy: Option<f64>,
-    pub grants_team_speed: bool,
-    pub elation_defense_ignore: f64,
-    pub extra_moment_multiplier: f64,
-    pub team_merrymaking: f64,
-}
-
-impl Default for Support {
-    fn default() -> Self {
-        Self {
-            basic_borrow: 0.,
-            all_weaknesses: None,
-            after_moment_energy: None,
-            grants_team_speed: false,
-            elation_defense_ignore: 0.,
-            extra_moment_multiplier: 1.,
-            team_merrymaking: 0.,
-        }
-    }
-}
-
-/// 仅供砂金·戏浪、爻光和银狼 LV.999 使用的属性、事件和欢愉技替换规则。
-///
-/// 引擎为已安装专属规则的参战者核对基础欢愉技、参演记录和变量键。
-/// 其他欢愉角色通过 [`crate::model::CharacterSetup::register_elation_skill`] 登记技能参数，
-/// 通过 [`crate::model::CharacterSetup::register_performer`] 登记参演动作。
-#[deprecated(
-    note = "仅维护砂金·戏浪、爻光和银狼 LV.999。新欢愉技用 register_elation_skill 和 register_performer 登记"
-)]
-pub(crate) trait Performer: Sync {
-    /// 返回持有者动作表和阿哈时刻参演记录共用的基础欢愉技 ID。
-    fn base(&self) -> &'static str;
-    /// 创建持有者的资源与私有状态。建场时缺少任一键都会报错。
-    fn counters(&self) -> Option<Counters> {
-        None
-    }
-    /// 返回持有者身上的结界修饰器 ID。声明结界后，引擎仅在持有者存活时计算我方加成。
-    fn field(&self) -> Option<&'static str> {
-        None
-    }
-    /// 返回结界分享的属性比例。引擎以持有者计入自身加成、尚未分享的属性值为基数。
-    fn field_share(&self, _stat: Attribute, _active: bool) -> f64 {
-        0.
-    }
-    /// 提供完整攻击结束时的附伤规则，多个攻击组共用一次触发判定。
-    fn attack_bonus(&self) -> Option<&dyn AttackBonus> {
-        None
-    }
-    fn support(&self) -> Support {
-        Support::default()
-    }
-    /// 声明 [`Context::add_team_modifier`] 使用的效果，须向全体我方添加一层已登记的修饰器。
-    fn team_modifier(&self) -> Option<&'static Effect> {
-        None
-    }
-    /// 判断该属性是否需要计算本规则的加成。
-    fn affects(&self, stat: Attribute) -> bool;
-    /// 为未声明结界的规则筛选目标。前两项表示目标是否为本人、是否为敌方，`alive` 表示持有者存活。
-    fn applies(&self, _own: bool, enemy: bool, alive: bool) -> bool {
-        alive && !enemy
-    }
-    /// 用目标面板和持有者变量计算属性增量，结界分享由引擎另行叠加。
-    fn bonus(&self, stat: Attribute, panel: Panel, values: &dyn Values) -> f64;
-    /// 为银狼 LV.999 绑定同一实例的 [`SkillRules`] 和动态变量写入规则。
-    fn unit_rules(&self) -> Option<crate::model::UnitRules<'_>> {
-        None
-    }
-    /// 响应我方动作事件，动作 ID 属于触发事件的行动者。
-    fn on_event(&self, _ctx: &mut dyn Context, _action: &str, _event: Event) -> Result<(), String> {
-        Ok(())
-    }
-    /// 施放前按当前状态选择替代欢愉技。返回的 ID 须指向本人动作表中的欢愉技。
-    fn replacement(
-        &self,
-        _action: &str,
-        _values: &dyn Values,
-        _in_moment: bool,
-    ) -> Option<&'static str> {
-        None
-    }
-    /// 判断是否有待施放的欢愉技。引擎复核行动权限，砂金·戏浪在时刻外实际施放时扣次。
-    fn pending(&self, _values: &dyn Values) -> bool {
-        false
-    }
-}
-
-/// 引擎向银狼 LV.999 派发的技能事件。笑点和「好活当赏」传本次获得量，战技点传本次消耗量。
-///
-/// 施放和获得「好活当赏」只通知本人。除施放和控制外，事件要求持有者存活。
-#[derive(Clone, Copy)]
-pub(crate) enum UnitEvent {
-    Cast(ActionKind),
-    Punchlines(f64),
-    Banger(f64),
-    Spent(u8),
-    /// 控制生效时分别标明来源和目标是否属于我方。
-    Control {
-        source_ally: bool,
-        target_ally: bool,
-    },
-}
-
-/// 仅供银狼 LV.999 使用的动作权限、属性修正和技能结算规则。
-///
-/// [`Performer::unit_rules`] 将技能和变量绑定到同一名银狼。引擎通过 [`UnitContext`]
-/// 派发事件，通过 [`AttackContext`] 结算盲盒和弹幕。
-#[deprecated(
-    note = "仅维护银狼 LV.999 的技能规则。新角色用 add_trigger 登记事件响应，用 require_action_modifier 限制动作"
-)]
-pub(crate) trait SkillRules: Sync {
-    /// 按变身状态和隐藏分检查动作 ID，引擎另行检查通用的施放条件。
-    fn allows_action(&self, id: &str, values: &dyn Values) -> bool;
-    /// 返回当前隐藏分对货币战争面板的伤害加成。
-    fn damage_bonus(&self, value: f64) -> f64;
-    /// 返回修正后的暴击率或暴击伤害。计算溢出转化时，`raw_rate` 读取隐藏分生效前的暴击率。
-    fn crit(
-        &self,
-        stat: Attribute,
-        value: f64,
-        values: &dyn Values,
-        raw_rate: &dyn Fn() -> Result<f64, String>,
-    ) -> Result<f64, String>;
-    /// 判断当前形态是否免疫指定状态。
-    fn immune(&self, kind: StatusKind, values: &dyn Values) -> bool;
-    /// 修正本次欢愉伤害采用的点数。`own_moment` 表示当前由本人施放欢愉技，含时刻外施放。
-    fn moment_points(&self, points: f64, own_moment: bool, values: &dyn Values) -> f64;
-    /// 返回当前动作的额外增笑。动作由其他单位施放时，`kind` 为 `None`。
-    fn merrymaking(&self, kind: Option<ActionKind>, values: &dyn Values) -> f64;
-    /// 响应已按来源和存活条件筛选的事件，更新本人变量或执行效果。
-    fn react(&self, event: UnitEvent, ctx: &mut dyn UnitContext) -> Result<(), String>;
-    /// 若弹幕等待续打，校验剩余进度后返回资源编号和待写入的新值。非法进度返回错误。
-    ///
-    /// 引擎确认本人能行动且有可选敌人后，先写入新值，再将额外回合入队。
-    fn continuation(&self, values: &dyn Values) -> Result<Option<(ResourceId, f64)>, String>;
-    /// 在当前攻击内依次结算技能各段，弹幕中途清场时将剩余进度写入本人变量。
-    fn attack(
-        &self,
-        ctx: &mut dyn AttackContext,
-        action: &str,
-        attack: SkillAttack,
-    ) -> Result<(), String>;
-}
-
 /// 银狼 LV.999 的攻击效果。`Area` 结算盲盒群攻，`Sequence` 结算强化普攻的弹幕。
 pub(crate) enum SkillAttack {
     Area { technique: bool },
@@ -342,7 +180,7 @@ pub(crate) trait UnitContext: Values {
     /// 奖励执行失败会返回错误，之前的写入保留。
     fn write(&mut self, slot: ResourceId, value: f64) -> Result<(), String>;
     fn promoted(&self) -> bool;
-    /// 返回本次欢愉伤害采用的点数，已计入 [`SkillRules::moment_points`] 的修正。
+    /// 返回本次欢愉伤害采用的点数，已计入 欢愉点数规则 的修正。
     fn points(&self) -> f64;
     /// 以本人为施放者，沿用当前动作 ID 顺序执行效果。未指定动作时使用基础欢愉技 ID。
     fn effects(&mut self, effects: &[Effect]) -> Result<(), String>;

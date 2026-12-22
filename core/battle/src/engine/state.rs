@@ -285,7 +285,9 @@ pub(super) struct CombatUnit<'a> {
     /// 单位持久变量表或按单位关联的初始变量。
     pub(super) dynamic_values: dynamic::DynamicValues,
     /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
-    pub(super) unit_rules: Option<UnitRules<'a>>,
+    pub(super) value_rules: &'static [DynamicValueRule],
+    pub(super) amplification:
+        Option<&'a dyn crate::characters::elation::runtime::registration::Amplification>,
     /// 当前施放期间借用的专属面板。
     pub(super) borrowed: Option<Box<AhaBonuses>>,
     /// 当前活动属性状态。
@@ -444,7 +446,8 @@ impl<'a> CombatUnit<'a> {
                 .cloned()
                 .unwrap_or_default()
                 .into(),
-            unit_rules: None,
+            value_rules: &[],
+            amplification: None,
             borrowed: None,
             modifiers: ModifierBook::default(),
             revivals_left: spec.revival.map_or(0, |r| r.charges),
@@ -817,7 +820,7 @@ pub(super) struct State<'a, F> {
     pub(super) form_actions: super::runtime::FormActions<'a>,
     pub(super) defeated_enemies: u32,
     pub(super) weaving: Vec<super::aglaea::Weaving>,
-    pub(super) performers: Vec<super::performers::Binding<'a>>,
+    pub(super) performers: std::sync::Arc<super::performers::Index<'a>>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
     pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
@@ -1261,7 +1264,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.absent = !s.is_participant(i);
             units.push(unit);
         }
-        let performers = super::performers::bind(s, &mut units, &modifier_index)?;
+        let performers =
+            std::sync::Arc::new(super::performers::bind(s, &mut units, &modifier_index)?);
         let element_profiles = Self::prepare_memosprites(s, &units)?;
         for (slot, enemy) in s.waves[0].iter().take(initial_count).enumerate() {
             let mut unit = CombatUnit::enemy(enemy, slot, &s.mechanics);

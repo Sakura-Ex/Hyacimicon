@@ -164,3 +164,97 @@ fn reused_observations_track_both_the_bound_and_named_values() {
         4.,
     );
 }
+
+#[test]
+fn a_teammates_identically_named_skill_routes_each_event_at_its_own_scope() {
+    const USED: &str = "aventurine_sp/old_dream";
+    let mut s = elation_scene(
+        vec![
+            (unit("other", 150.), Front),
+            (unit("wolf", 120.), Front),
+            (unit("yao", 110.), Front),
+            (unit("wave", 100.), Front),
+        ],
+        1,
+        true,
+    );
+    s.install_lineup(
+        &[
+            elation_build("yao", 1502),
+            elation_build("wave", 1513),
+            elation_build("other", 1107),
+            elation_build("wolf", 1506),
+        ],
+        elation_team(1.),
+    )
+    .unwrap();
+    s.mechanics
+        .dynamic_values
+        .get_mut("wave")
+        .unwrap()
+        .insert(USED.into(), 3.);
+    let id = s.allies[3]
+        .actions
+        .iter()
+        .find(|a| a.kind == Skill)
+        .unwrap()
+        .id
+        .clone();
+    for groups in [1, 2] {
+        let mut skill = action(&id, Vec::new());
+        skill.kind = Skill;
+        skill.sp_cost = 1;
+        for _ in 0..groups {
+            skill.effects.extend([
+                damage(1., Target::AllEnemies),
+                damage(1., Target::AllEnemies),
+                Effect::AttackFinish,
+            ]);
+        }
+        s.allies[0].actions = vec![skill];
+        let before = next_decision(&mut BattleSession::new(&s, 42).unwrap());
+        let r = play(&s, &[(0, Skill, None)]);
+        // 同名战技不能重置砂金的计数。每组各产生一点热度和笑点，银狼随笑点得分。
+        let wave = &state(&r, "wave").dynamic_values;
+        close(wave[USED], 3.);
+        close(wave[HEAT], f64::from(groups));
+        close(
+            state(&r, "wolf").dynamic_values[SCORE]
+                - observed(&before, "wolf").dynamic_values[SCORE],
+            f64::from(groups),
+        );
+        // 爻光按整次攻击附伤，耗点使附伤重复一次。
+        close(
+            super::enemy_loss(&r, 0),
+            2. * f64::from(groups) + 40. * (1. + 100. / 260.),
+        );
+    }
+}
+
+#[test]
+fn another_counter_owner_cannot_dispatch_the_wolfs_attack_handlers() {
+    for effect in [
+        Effect::PerformerArea { technique: false },
+        Effect::PerformerSequence,
+    ] {
+        let mut s = pair();
+        s.allies[0]
+            .actions
+            .iter_mut()
+            .find(|a| a.kind == Skill)
+            .unwrap()
+            .effects = vec![effect];
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = next_decision(&mut session);
+        let op = d
+            .legal
+            .into_iter()
+            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Skill)
+            .unwrap();
+        let error = session
+            .submit(d.id, Some(op))
+            .and_then(|()| session.advance().map(|_| ()))
+            .unwrap_err();
+        assert!(error.contains("missing performer attack owner"), "{error}");
+    }
+}

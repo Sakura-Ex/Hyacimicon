@@ -12,7 +12,7 @@ mod status;
 pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
 mod unit_actions;
-pub(super) use unit_actions::{SkillAttack, UnitEvent};
+pub(super) use unit_actions::SkillAttack;
 mod values;
 mod weakness;
 pub(super) use events::Source;

@@ -11,12 +11,10 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.units[actor].ally || !self.units[actor].alive() || self.is_opening_event(actor) {
             return Ok(());
         }
-        for index in 0..self.performers.len() {
-            let binding = self.performers[index];
-            if let Some(bonus) = binding.attack_bonus {
-                if self.units[binding.owner].alive() {
-                    self.apply_attack_bonus(actor, action, binding.owner, bonus)?;
-                }
+        for index in 0..self.performers.attacks.len() {
+            let (owner, bonus) = self.performers.attacks[index];
+            if self.units[owner].alive() {
+                self.apply_attack_bonus(actor, action, owner, bonus)?;
             }
         }
         Ok(())

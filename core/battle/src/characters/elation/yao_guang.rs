@@ -1,7 +1,6 @@
 //! 4.7 AvatarSkillConfig 150201–04、150207、150220、150229 与 Avatar_YaoGuang_00_Ability。
 pub(crate) mod assembly;
-#[expect(deprecated, reason = "爻光沿用旧欢愉监听接口")]
-use super::runtime::{Additional, AttackBonus, Panel, Performer, Support, Values};
+use super::runtime::{registration::*, Additional, AttackBonus, Panel, Values};
 use crate::{
     characters::{attack_damage, attack_toughness, n, skill_growth_steps as growth},
     elements::Element,
@@ -124,55 +123,44 @@ impl AttackBonus for YaoGuang {
     }
 }
 
-#[expect(deprecated, reason = "爻光保留既有欢愉监听实现")]
-impl Performer for YaoGuang {
-    fn base(&self) -> &'static str {
-        ELATION
-    }
-
-    fn field(&self) -> Option<&'static str> {
-        Some(FIELD)
-    }
-
-    fn field_share(&self, stat: Attribute, active: bool) -> f64 {
-        if active && stat == Attribute::Elation {
-            self.field_share
-        } else {
-            0.
+impl YaoGuang {
+    /// 结界与完整攻击附伤独立登记。星魂提供的支援在建场时确定。
+    pub(crate) fn register(&self) -> Registration<'_> {
+        let mut rules = vec![
+            Rule::Field(FIELD, Attribute::Elation, self.field_share, self),
+            Rule::Field(FIELD, Attribute::CritDamage, 0., self),
+            Rule::AttackBonus(self),
+        ];
+        if self.rank >= 1 {
+            rules.push(Rule::DefenseIgnore(0.2));
+        }
+        if self.rank >= 2 {
+            rules.push(Rule::Field(FIELD, Attribute::Speed, 0., self));
+            rules.push(Rule::TeamSpeed);
+        }
+        if self.rank >= 4 {
+            rules.push(Rule::ExtraMultiplier(1.5));
+        }
+        if self.rank >= 6 {
+            rules.push(Rule::TeamMerrymaking(0.25));
+        }
+        Registration {
+            base: ELATION,
+            counters: None,
+            rules,
         }
     }
-
-    fn attack_bonus(&self) -> Option<&dyn AttackBonus> {
-        Some(self)
-    }
-
-    fn support(&self) -> Support {
-        Support {
-            grants_team_speed: self.rank >= 2,
-            elation_defense_ignore: if self.rank >= 1 { 0.2 } else { 0. },
-            extra_moment_multiplier: if self.rank >= 4 { 1.5 } else { 1. },
-            team_merrymaking: if self.rank >= 6 { 0.25 } else { 0. },
-            ..Support::default()
-        }
-    }
-
-    fn affects(&self, stat: Attribute) -> bool {
-        matches!(
-            stat,
-            Attribute::Speed | Attribute::CritDamage | Attribute::Elation
-        )
-    }
-
+}
+impl Bonus for YaoGuang {
     fn bonus(&self, stat: Attribute, panel: Panel, _values: &dyn Values) -> f64 {
         let Panel {
             own,
             speed,
             base_speed,
             field_active,
-            grants_team_speed,
             ..
         } = panel;
-        let e2 = grants_team_speed && (field_active || self.war);
+        let e2 = self.rank >= 2 && (field_active || self.war);
         match stat {
             Attribute::Speed if e2 => base_speed * 0.12,
             Attribute::CritDamage if own => self.crit_damage,
