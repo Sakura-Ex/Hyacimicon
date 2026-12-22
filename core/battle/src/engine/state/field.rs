@@ -407,10 +407,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         });
     }
 
-    /// 完整动作与复活结算结束后才复用槽位。
-    pub(in crate::engine) fn refill_queue(&mut self) -> Result<(), String> {
+    /// 每次只补一批。补位事件可能再次击倒单位，调用方须先处理转阶段、亡语和全灭。
+    pub(in crate::engine) fn refill_queue(&mut self) -> Result<bool, String> {
         if self.input.mechanics.queue_capacity.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let mut retired = false;
         let previous = self.field.queue_next;
@@ -441,12 +441,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 None
             );
         }
-        if self.field.queue_next != previous {
+        let reinforced = self.field.queue_next != previous;
+        if reinforced {
             self.dispatch(BattleEvent::EnemyReinforced, None, None)?;
-            self.settle_enemy_phases()?;
-            self.refresh_control()?;
         }
-        Ok(())
+        Ok(reinforced)
     }
 }
 

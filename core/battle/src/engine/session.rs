@@ -262,7 +262,37 @@ impl<'input> BattleSession<'input> {
     }
 }
 
+/// 两次调度之间既没执行动作，也没有推进时间、轮次或波次时累计。
+/// 急救请求和提前到当前时刻的空回合都可能跨越选招暂停。
+#[derive(Clone, Copy, Default)]
+struct BoundaryBudget {
+    last: (u32, f64, usize, usize),
+    repeated: u32,
+}
+
+impl BoundaryBudget {
+    fn check<F>(&mut self, state: &State<'_, F>) -> Result<(), String> {
+        let current = (
+            state.actions,
+            state.timeline.now(),
+            state.timeline.cycle,
+            state.wave,
+        );
+        if self.last != current {
+            self.last = current;
+            self.repeated = 0;
+        } else {
+            self.repeated += 1;
+            if self.repeated > 10_000 {
+                return Err("runtime scheduling budget exceeded without progress".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 struct SessionCore<'input, F> {
+    budget: BoundaryBudget,
     /// 所属对象的当前运行状态。
     state: State<'input, F>,
     /// 下一个会话内递增决策编号。
@@ -293,6 +323,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         };
         Ok(Self {
             state: self.state.clone(),
+            budget: self.budget,
             next_decision_id: self.next_decision_id,
             selecting_unit: self.selecting_unit,
             assist_turn: self.assist_turn,
@@ -402,6 +433,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         state.queue_opening_battle_event()?;
         Ok(Self {
             state,
+            budget: BoundaryBudget::default(),
             next_decision_id: 0,
             selecting_unit: None,
             assist_turn: false,
@@ -631,6 +663,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     primary_target,
                     target_policy: state::TargetPolicy::Normal,
                 })?;
+            } else if let Some(actor) = self.selecting_unit {
+                // 普通回合只剩可选的终结技。放弃后本次选招结束，施放后仍可回来重查资源。
+                self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(actor)));
             }
             self.phase = Phase::AfterInsert;
         } else if let Some(op) = choice {
@@ -744,7 +779,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn skip_window(&mut self, point: DecisionPoint, actor: Option<usize>) {
         match actor {
             None => self.phase = Phase::AfterInsert,
-            Some(i) if point == DecisionPoint::ExtraTurn => self.end_inserted_turn(i),
+            Some(i) if point == DecisionPoint::ExtraTurn => self.finish_turn_action(point, i),
             Some(i) => {
                 self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
                 self.phase = Phase::Boundary;
@@ -942,18 +977,47 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }))
     }
 
+    /// 亡语也能打空下一条血，开始选招前先结清这一批变动。
+    fn settle_field(&mut self, cancel: &mut impl FnMut() -> bool) -> Result<FieldStatus, String> {
+        self.state.settle_enemy_phases()?;
+        while !self.state.death_rattles.is_empty() {
+            if self.drain_death_rattles(cancel)? {
+                return Ok(FieldStatus::Finished);
+            }
+            self.state.settle_enemy_phases()?;
+        }
+        self.state.refresh_control()?;
+        Ok(self.settle_elimination())
+    }
+
+    /// 开始事件和补位都可能击倒单位。轮到普通或额外回合选招时，先把目标和费用结清。
+    fn settle_turn_start(
+        &mut self,
+        actor: usize,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<bool, String> {
+        let initial_actions = self.state.actions;
+        loop {
+            if self.settle_field(cancel)? != FieldStatus::Active || !self.state.units[actor].alive()
+            {
+                return Ok(false);
+            }
+            if self.state.actions != initial_actions && self.stop_before_action(cancel) {
+                return Ok(false);
+            }
+            if !self.state.refill_queue()? {
+                return Ok(true);
+            }
+        }
+    }
+
     /// 行动后的公共边界。亡语、全灭检查、换波、回合收尾和插入按此顺序衔接。
     fn advance_boundary(
         &mut self,
         cancel: &mut impl FnMut() -> bool,
         automatic: bool,
     ) -> Result<(), String> {
-        self.state.settle_enemy_phases()?;
-        if self.drain_death_rattles(cancel)? {
-            return Ok(());
-        }
-        self.state.refresh_control()?;
-        let status = self.settle_elimination();
+        let status = self.settle_field(cancel)?;
         if status == FieldStatus::Finished {
             return Ok(());
         }
@@ -993,21 +1057,21 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.phase = Phase::Boundary;
             return self.state.act(actor, index, CastMode::Moment, None);
         }
-        self.state.resume_unit_actions()?;
+        if self.state.resume_unit_actions()? {
+            return Ok(());
+        }
         if self.state.uninterrupted_turn().is_some() {
-            if self.stop_before_action(cancel) {
+            if self.stop_before_action(cancel) || self.state.refill_queue()? {
                 return Ok(());
             }
-            self.state.refill_queue()?;
             self.phase = Phase::AfterInsert;
             return Ok(());
         }
         // 续选仍属于已开始的回合，先处理插入窗口，避免在倒计时边界提前收尾。
         if !self.state.continuations.is_empty() {
-            if self.stop_before_action(cancel) {
+            if self.stop_before_action(cancel) || self.state.refill_queue()? {
                 return Ok(());
             }
-            self.state.refill_queue()?;
             if self.state.has_insert_choice(automatic) {
                 return self.decide_or_pause(DecisionPoint::Insert, None, automatic);
             }
@@ -1017,10 +1081,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         // 插入动作可能改变存活单位、资源和队列。恢复选招时保留已完成的开始阶段。
         if let Some(NaturalTurn::Selecting(axis)) = self.state.turn {
             if self.state.can_act(self.state.axes[axis].unit()) {
-                if self.stop_before_action(cancel) {
+                if self.stop_before_action(cancel) || self.state.refill_queue()? {
                     return Ok(());
                 }
-                self.state.refill_queue()?;
                 self.phase = Phase::AfterInsert;
                 return Ok(());
             }
@@ -1031,7 +1094,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if expired {
             if let Some(NaturalTurn::Resolving(axis)) = self.state.turn {
                 // 先补位，新入场单位的终结技可以排在回合结束之前。
-                self.state.refill_queue()?;
+                if self.state.refill_queue()? {
+                    return Ok(());
+                }
                 let insert_first = input.mechanics.unit_before_cycle
                     && (self.state.has_ready_request() || self.state.has_insert_choice(automatic));
                 if !insert_first {
@@ -1053,8 +1118,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.stop_before_action(cancel) {
             return Ok(());
         }
-        if !expired || self.state.turn.is_none() {
-            self.state.refill_queue()?;
+        if (!expired || self.state.turn.is_none()) && self.state.refill_queue()? {
+            return Ok(());
         }
         self.decide_or_pause(DecisionPoint::Insert, None, automatic)
     }
@@ -1068,6 +1133,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         loop {
             match self.phase {
                 Phase::Boundary | Phase::EndInsertedTurn(_) => {
+                    self.budget.check(&self.state)?;
                     self.advance_boundary(cancel, automatic)?;
                 }
                 Phase::Selecting(point, actor) => {
@@ -1092,9 +1158,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     if let Some(actor) = self.state.take_ending_extra_turn() {
                         self.state
                             .dispatch(BattleEvent::ExtraTurnEnd, Some(actor), None)?;
+                        if self.settle_field(cancel)? != FieldStatus::Active
+                            || self.state.refill_queue()?
+                        {
+                            continue;
+                        }
                     }
-                    if let Some(request) = self.state.pop_ready_request()? {
-                        self.execute_request(request, automatic)?;
+                    if let Some(request) = self.state.pop_ready_request() {
+                        self.execute_request(request, automatic, cancel)?;
                     } else if let Some((point, actor, tier, assist)) =
                         self.state.continuations.pop()
                     {
