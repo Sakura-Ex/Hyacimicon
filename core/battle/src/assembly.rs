@@ -6,6 +6,8 @@ mod aha;
 mod aha_debt;
 mod ashveil;
 mod blade;
+mod companions;
+pub(crate) use companions::Companion;
 mod elation;
 mod elation_support;
 mod jade;

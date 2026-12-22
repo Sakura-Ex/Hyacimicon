@@ -22,7 +22,7 @@ pub(crate) struct Aglaea {
 
 pub(crate) struct AttackGroupOutcome {
     pub energy: f64,
-    pub thread: Option<usize>,
+    pub extra_target: Option<usize>,
     stack: bool,
 }
 
@@ -322,7 +322,7 @@ impl Aglaea {
             } else {
                 0.
             },
-            thread: marked.filter(|_| own),
+            extra_target: marked.filter(|_| own),
             stack: if own {
                 self.build.eidolons >= 4 && !targets.is_empty()
             } else {

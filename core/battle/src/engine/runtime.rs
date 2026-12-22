@@ -6,17 +6,17 @@ pub(super) use transformation::{Form, FormActions};
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn open_characters(&mut self) -> Result<(), String> {
-        if !self.weaving.is_empty() {
-            self.weaving_open()?;
+        if !self.companions.is_empty() {
+            self.companion_open()?;
         }
         Ok(())
     }
 
     pub(super) fn character_attribute(&self, actor: usize, stat: Attribute) -> f64 {
-        let mut bonus = if self.weaving.is_empty() {
+        let mut bonus = if self.companions.is_empty() {
             0.
         } else {
-            self.weaving_attribute(actor, stat)
+            self.companion_attribute(actor, stat)
         };
         if matches!(stat, Attribute::CritDamage | Attribute::Elation) {
             bonus += self.emanator_bonus(actor, stat);
@@ -26,7 +26,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
         self.units[actor].modifiers.immune(kind)
-            || self.weaving_immune(actor, kind)
+            || self.companion_immune(actor, kind)
             || self
                 .performers
                 .immune
@@ -90,10 +90,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .allows
                 .get(&actor)
                 .is_none_or(|check| check(&action.id, &self.performer_values(actor)))
-            && self
-                .weaving
-                .iter()
-                .all(|w| w.base.allows(actor, &action.id))
+            && self.companions.iter().all(|w| w.allows(actor, &action.id))
             && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
             && (self.front_weights(actor, action).is_none()
                 || self
@@ -136,7 +133,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return false;
             }
         }
-        (self.weaving.is_empty() || self.weaving_auto(actor, action))
+        (self.companions.is_empty() || self.companion_auto(actor, action))
             && self
                 .ally_choice(actor, action)
                 .is_none_or(|b| b.auto_skill(self.sp[self.side(actor)], self.emanator().is_some()))
@@ -170,13 +167,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         };
         Ok(preferred
-            .or_else(|| self.weaving_target(actor, action))
+            .or_else(|| self.companion_target(actor, action))
             .or_else(|| self.lowest_hp_target(actor, friendly == self.units[actor].ally)))
     }
 
     /// 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。
     pub(super) fn character_before(&mut self, actor: Option<usize>, ally: bool) {
-        for w in &mut self.weaving {
+        for w in &mut self.companions {
             w.before(actor, ally);
         }
     }
@@ -190,8 +187,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some(actor),
             )?;
         }
-        if !self.weaving.is_empty() && self.current_summon.is_none() {
-            self.weaving_cast(actor, action)?;
+        if !self.companions.is_empty() && self.current_summon.is_none() {
+            self.companion_cast(actor, action)?;
         }
         Ok(())
     }
@@ -204,7 +201,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if unit && action.kind == ActionKind::Ultimate {
                 self.enter_form(actor, &action.id)?;
             }
-            self.weaving_end(actor, action, unit)?;
+            self.companion_end(actor, action, unit)?;
             if unit {
                 self.performer_event(actor, &action.id, super::performers::ActionEnd(action.kind))?;
             }
@@ -212,15 +209,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.try_currency_wars_combo(actor, action)?;
             }
         } else {
-            for dance in self.weaving.iter_mut().filter_map(|w| w.dance.as_mut()) {
-                dance.after_action();
+            for link in &mut self.companions {
+                link.after_action();
             }
         }
         Ok(())
     }
 
     pub(super) fn project_characters(&self, units: &mut [UnitResult]) {
-        self.weaving_snapshot(units);
+        self.companion_snapshot(units);
     }
 
     pub(super) fn project_countdowns(&self, axis: &mut Vec<AxisPosition>) {
@@ -234,12 +231,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 waiting_av: form.distance / speed,
             });
         }
-        for w in &self.weaving {
-            let owner = w.base.owner();
+        for w in &self.companions {
+            let owner = w.owner();
             if self.units[owner].absent {
                 continue;
             }
-            if let Some((waiting_av, speed)) = w.base.countdown(self.timeline.now) {
+            if let Some((waiting_av, speed)) = w.countdown(self.timeline.now) {
                 axis.push(AxisPosition {
                     id: format!("{}/countdown", self.units[owner].spec.id),
                     summon_owner: None,

@@ -307,7 +307,7 @@ scene.install_lineup(&builds, team)?;
 ### 003 阿格莱雅
 
 - [组装](../../../core/battle/src/assembly/aglaea.rs)要求前台角色能量上限 350。常规使用 `add_base_aglaea`，货币战争使用 `add_aglaea`，传入星级和 `AglaeaBuild`。角色生命和速度由组队方计入玩法增幅。玩法入口把初始能量 0 视为使用默认值 330。默认采用试用等级 5/8/8/8、衣匠 5/5，三条行迹开启。可填星魂加级前的等级，显式启用秘技，配置 `break_damage` 和敌方弱点以启用削韧。
-- [基础动作](../../../core/battle/src/characters/remembrance/aglaea.rs)使用已有忆灵与连携接口。[引擎接入](../../../core/battle/src/engine/aglaea.rs)处理衣匠进退场和固定 100 速度倒计时。再次施放终结技刷新倒计时。连携共用一次行动，两方各自攻击，分别结算一魂回能。常规规则参考[游民星空的战技、终结技、强化普攻与星魂分析](https://www.gamersky.com/handbook/202502/1879700.shtml)及 [17173 的技能分析](https://news.17173.com/content/02082025/101504613.shtml)。
+- [基础动作](../../../core/battle/src/characters/remembrance/aglaea.rs)使用已有忆灵与连携接口。[组装时](../../../core/battle/src/assembly/companions.rs)核对主人和衣匠的绑定，并按形态接入剑舞。[引擎](../../../core/battle/src/engine/companions.rs)处理忆灵进退场、连携命中和倒计时。衣匠的倒计时速度固定为 100。再次施放终结技刷新倒计时。连携共用一次行动，两方各自攻击，分别结算一魂回能。常规规则参考[游民星空的战技、终结技、强化普攻与星魂分析](https://www.gamersky.com/handbook/202502/1879700.shtml)及 [17173 的技能分析](https://news.17173.com/content/02082025/101504613.shtml)。
 - [金玫之剑舞](../../../core/battle/src/currency_wars/characters/remembrance/aglaea.rs)按目标合计双方连携伤害，按当时剑锋逐层结算真伤，行动结束再兑换强化。观察中可读取剑锋、剑舞层数、速度层数、织线标志和倒计时。普攻和战技完成后按 25%／30%／50% 基础连击率抽取额外回合，羁绊和地格另行组装。
 - 依据 4.7 S2 TurnBasedGameData `dfdfe3337` 的 AvatarSkillConfig、AvatarServantSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig、GridFightRoleStar、GridFightFrontSkill 1402029901 至 1402029903，以及 Avatar_GridFight_S2_Aglaea_00_Ability 和 GridFight_Origin_200402_StageAbility。图鉴索引为 `encyclopedia-4.6.54-679438c4be1c` 的 characters-003。自动治疗参考 Avatar_Aglaea_00_ComplexSkillAI 的 Skill21，该配置采用综合评分，当前阈值为近似。
 

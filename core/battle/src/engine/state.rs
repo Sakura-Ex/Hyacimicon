@@ -807,7 +807,7 @@ pub(super) struct State<'a, F> {
     pub(super) form: Option<super::runtime::Form<'a>>,
     pub(super) form_actions: super::runtime::FormActions<'a>,
     pub(super) defeated_enemies: u32,
-    pub(super) weaving: Vec<super::aglaea::Weaving>,
+    pub(super) companions: Vec<Companion<'a>>,
     pub(super) performers: std::sync::Arc<super::performers::Index<'a>>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
@@ -1093,7 +1093,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 validate_action_energy(id, actions)?;
             }
         }
-        let weaving = super::aglaea::Weaving::prepare(s)?;
+        let companions = Companion::prepare(s)?;
         let occupation_owner = s
             .mechanics
             .hp_occupation
@@ -1284,7 +1284,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             form: None,
             form_actions,
             defeated_enemies: 0,
-            weaving,
+            companions,
             performers,
             pending: Default::default(),
             death_rattles: Default::default(),

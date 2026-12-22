@@ -2,7 +2,7 @@
 //! 星魂三提升普攻、战技和忆灵天赋，星魂五提升终结技、天赋和忆灵技。
 pub(crate) mod assembly;
 mod runtime;
-pub(crate) use runtime::Aglaea;
+pub(crate) use runtime::{Aglaea, AttackGroupOutcome};
 
 use crate::model::*;
 use crate::{
