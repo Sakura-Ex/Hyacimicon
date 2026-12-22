@@ -1003,7 +1003,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.mark_assist(actor, actor, rule);
             }
         }
-        let index = self.wolf_performance(actor, index, mode)?;
+        let index = if mode == CastMode::Moment {
+            self.moment_action(actor, index)?
+        } else {
+            index
+        };
         self.begin_elation_borrow(actor, mode, self.units[actor].spec.actions[index].kind)?;
         let result = self.execute_action(
             actor,

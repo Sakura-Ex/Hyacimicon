@@ -176,6 +176,13 @@ pub struct EnemyPhase {
 
 type GainEffects = fn(&BTreeMap<String, f64>, f64, f64) -> Vec<Effect>;
 
+/// 建场时按参战实例一次绑定，变量和动作共用持有者。
+pub(crate) struct UnitRules {
+    pub owner: usize,
+    pub values: &'static [DynamicValueRule],
+    pub actions: Option<&'static ActionRules>,
+}
+
 /// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
 #[derive(Clone, Copy)]
 pub(crate) struct DynamicValueRule {
@@ -184,6 +191,19 @@ pub(crate) struct DynamicValueRule {
     pub on_gain: Option<GainEffects>,
     pub extend_buffs_on_activation: bool,
     pub damage_bonus: Option<fn(&Mechanics, f64) -> f64>,
+}
+
+/// 选招和出队检查当前权限，欢愉技在实际施放时才确定替换。
+pub(crate) struct ActionRules {
+    pub allows: fn(&str, &BTreeMap<String, f64>) -> bool,
+    pub moment: Option<&'static MomentReplacement>,
+}
+
+pub(crate) struct MomentReplacement {
+    pub base: &'static str,
+    pub enhanced: &'static str,
+    pub when: fn(&BTreeMap<String, f64>) -> bool,
+    pub missing: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -646,13 +666,12 @@ pub struct Mechanics {
 }
 
 impl Mechanics {
-    /// 在创建战斗实例时从已安装的角色配置绑定规则。
-    pub(crate) fn value_rules(
-        &self,
-    ) -> impl Iterator<Item = (usize, &'static [DynamicValueRule])> + '_ {
-        self.silver_wolf_999
-            .iter()
-            .map(|(owner, kit)| (*owner, kit.value_rules()))
+    pub(crate) fn unit_rules(&self) -> impl Iterator<Item = UnitRules> + '_ {
+        self.silver_wolf_999.iter().map(|(owner, kit)| UnitRules {
+            owner: *owner,
+            values: kit.value_rules(),
+            actions: Some(&SilverWolf999::ACTION_RULES),
+        })
     }
 }
 

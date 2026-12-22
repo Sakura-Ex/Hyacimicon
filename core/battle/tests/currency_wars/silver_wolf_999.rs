@@ -348,3 +348,70 @@ fn score_converts_only_crit_rate_overflow_into_crit_damage() {
         );
     }
 }
+
+#[test]
+fn score_gate_and_modifier_requirement_both_apply_to_the_ultimate() {
+    use battle_core::{decision::DecisionPoint, engine::BattleSession};
+    for (initial, locked, ready) in [(58., false, false), (59., false, true), (59., true, false)] {
+        let mut s = scene(elation_build("wolf", 1506), 1.);
+        s.mechanics
+            .dynamic_values
+            .get_mut("wolf")
+            .unwrap()
+            .insert("silver_wolf_999/score".into(), initial);
+        if locked {
+            let _ = damage_mark(&mut s, "permission", 0.);
+            s.mechanics.action_modifier_requirements.insert(
+                "wolf".into(),
+                [(
+                    "silver_wolf_999/ultimate".into(),
+                    ("permission".into(), true),
+                )]
+                .into(),
+            );
+        }
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = super::next_decision(&mut session);
+        let ultimate = d
+            .legal
+            .iter()
+            .any(|op| s.allies[0].actions[op.action].kind == Ultimate);
+        assert_eq!(ultimate, ready, "initial {initial}, locked {locked}");
+        assert_eq!(d.point == DecisionPoint::Insert, ready);
+        let r = simulate(&s, 42).unwrap();
+        close(
+            state(&r, "wolf").dynamic_values["silver_wolf_999/remain"],
+            if ready { 3. } else { 0. },
+        );
+    }
+}
+
+#[test]
+fn enhanced_performance_uses_form_at_cast_and_last_basic_restores_normal_options() {
+    use battle_core::engine::BattleSession;
+    let mut s = scene(elation_build("wolf", 1506), 200.);
+    let vars = s.mechanics.dynamic_values.get_mut("wolf").unwrap();
+    vars.insert("silver_wolf_999/remain".into(), 1.);
+    vars.insert("silver_wolf_999/score".into(), 120.);
+    // 时刻先出手。强化欢愉技造成伤害，本体欢愉技只增加隐藏分。
+    let opening = simulate(&s, 42).unwrap();
+    assert!(super::enemy_loss(&opening, 0) + super::enemy_loss(&opening, 1) > 0.);
+    s.mechanics.aha_moment.as_mut().unwrap().speed = 1.;
+    s.max_actions = 2;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let d = super::next_decision(&mut session);
+    assert_eq!(d.legal.len(), 1);
+    let op = d.legal[0].clone();
+    assert_eq!(
+        s.allies[0].actions[op.action].id,
+        "silver_wolf_999/enhanced_basic"
+    );
+    session.submit(d.id, Some(op)).unwrap();
+    let next = super::next_decision(&mut session);
+    let ids: Vec<_> = next
+        .legal
+        .iter()
+        .map(|op| s.allies[0].actions[op.action].id.as_str())
+        .collect();
+    assert_eq!(ids, ["silver_wolf_999/skill", "silver_wolf_999/basic"]);
+}

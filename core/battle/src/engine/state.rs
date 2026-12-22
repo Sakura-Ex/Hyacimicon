@@ -234,6 +234,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) dynamic_values: std::collections::BTreeMap<String, f64>,
     /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
     pub(super) value_rules: &'static [DynamicValueRule],
+    pub(super) action_rules: Option<&'static ActionRules>,
     /// 当前施放期间借用的专属面板。
     pub(super) borrowed: Option<Box<AhaBonuses>>,
     /// 当前活动属性状态。
@@ -362,6 +363,7 @@ impl<'a> CombatUnit<'a> {
                 .cloned()
                 .unwrap_or_default(),
             value_rules: &[],
+            action_rules: None,
             borrowed: None,
             modifiers: ModifierBook::default(),
             revivals_left: spec.revival.map_or(0, |r| r.charges),
@@ -1159,7 +1161,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.absent = !s.is_participant(i);
             units.push(unit);
         }
-        for (owner, rules) in s.mechanics.value_rules() {
+        for rules in s.mechanics.unit_rules() {
+            let owner = rules.owner;
             let unit = units.get_mut(owner).ok_or_else(|| {
                 format!(
                     "invalid dynamic value rule owner {owner}: out of bounds for {} allies",
@@ -1172,9 +1175,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     unit.spec.id
                 ));
             }
-            unit.value_rules = rules;
+            unit.value_rules = rules.values;
+            unit.action_rules = rules.actions;
             // 开战面板尚未计入变量。初值已封顶且之后只发生同值写入时，首击也要重算。
-            if rules.iter().any(|rule| rule.damage_bonus.is_some()) {
+            if unit
+                .value_rules
+                .iter()
+                .any(|rule| rule.damage_bonus.is_some())
+            {
                 unit.modifiers.currency_wars_revision += 1;
             }
         }

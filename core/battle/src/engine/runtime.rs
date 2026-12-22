@@ -82,13 +82,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         self.form_allows(actor, action)
-            && self.wolf_allows(actor, action)
+            && unit
+                .action_rules
+                .is_none_or(|rules| (rules.allows)(&action.id, &unit.dynamic_values))
             && self.weaving.iter().all(|w| w.base.allows(actor, action))
             && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
             && (self.front_weights(actor, action).is_none()
                 || self
                     .living_allies()
                     .any(|i| self.accepts_primary(actor, action, i)))
+    }
+
+    pub(super) fn moment_action(&self, actor: usize, index: usize) -> Result<usize, String> {
+        let unit = &self.units[actor];
+        let Some(rule) = unit.action_rules.and_then(|r| r.moment) else {
+            return Ok(index);
+        };
+        let actions = &unit.spec.actions;
+        if actions[index].id != rule.base || !(rule.when)(&unit.dynamic_values) {
+            return Ok(index);
+        }
+        actions
+            .iter()
+            .position(|a| a.id == rule.enhanced)
+            .ok_or_else(|| rule.missing.into())
     }
 
     pub(super) fn automatic_choice(&self, op: &Operation) -> bool {

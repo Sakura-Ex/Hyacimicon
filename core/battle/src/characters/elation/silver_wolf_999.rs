@@ -60,6 +60,31 @@ pub struct SilverWolf999 {
     pub(crate) takeover: bool,
 }
 impl SilverWolf999 {
+    pub(crate) const ACTION_RULES: ActionRules = ActionRules {
+        allows: |id, values| match id {
+            ULT => {
+                !Self::transformed(values)
+                    && values
+                        .get(SCORE)
+                        .is_some_and(|&score| score >= ULT_THRESHOLD)
+            }
+            BASIC | SKILL => !Self::transformed(values),
+            ENHANCED_BASIC => Self::transformed(values),
+            _ => true,
+        },
+        moment: Some(&MomentReplacement {
+            base: ELATION,
+            enhanced: ENHANCED_ELATION,
+            when: Self::transformed,
+            missing: "missing enhanced Silver Wolf performance",
+        }),
+    };
+
+    /// 即使施放强化欢愉技，获得「好活当赏」的奖励仍归于原欢愉技。
+    pub(crate) fn banger_action(self, amount: f64) -> (&'static str, Vec<Effect>) {
+        (ELATION, self.on_banger(amount))
+    }
+
     pub(crate) fn base(b: &CharacterBuild) -> Self {
         let l = b.levels;
         let e3 = u8::from(b.eidolons >= 3);

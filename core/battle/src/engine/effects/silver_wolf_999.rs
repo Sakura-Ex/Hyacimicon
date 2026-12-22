@@ -60,38 +60,6 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(in crate::engine) fn wolf_allows(&self, actor: usize, action: &Action) -> bool {
-        if self.wolf_kit(actor).is_none() {
-            return true;
-        }
-        let active = self.wolf_transformed(actor);
-        match action.id.as_str() {
-            wolf::ULT => !active && self.wolf_score(actor) >= wolf::ULT_THRESHOLD,
-            wolf::BASIC | wolf::SKILL => !active,
-            wolf::ENHANCED_BASIC => active,
-            _ => true,
-        }
-    }
-
-    pub(in crate::engine) fn wolf_performance(
-        &self,
-        actor: usize,
-        index: usize,
-        mode: CastMode,
-    ) -> Result<usize, String> {
-        let actions = &self.units[actor].spec.actions;
-        if mode == CastMode::Moment
-            && actions[index].id == wolf::ELATION
-            && self.wolf_transformed(actor)
-        {
-            return actions
-                .iter()
-                .position(|a| a.id == wolf::ENHANCED_ELATION)
-                .ok_or_else(|| "missing enhanced Silver Wolf performance".into());
-        }
-        Ok(index)
-    }
-
     pub(in crate::engine) fn wolf_cast(
         &mut self,
         actor: usize,
@@ -123,7 +91,8 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn wolf_banger(&mut self, i: usize, amount: f64) -> Result<(), String> {
         if let Some(kit) = self.wolf_kit(i) {
             if self.elation_promoted(i) && self.units[i].alive() {
-                self.apply_effects(i, wolf::ELATION, &kit.on_banger(amount))?;
+                let (action, effects) = kit.banger_action(amount);
+                self.apply_effects(i, action, &effects)?;
             }
         }
         Ok(())
