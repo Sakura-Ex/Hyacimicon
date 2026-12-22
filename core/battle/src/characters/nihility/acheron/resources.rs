@@ -1,5 +1,5 @@
 //! 4.7 dfdfe3337 Avatar_Acheron_00_Ability，PassiveSkill、LimboTransfer、PointB1。
-use crate::{expression::Expression as Expr, model::*};
+use crate::{characters::n, expression::Expression as Expr, model::*};
 use Target::{ContextTarget, EventTarget, SelfUnit};
 
 pub(crate) const KNOT: &str = "acheron.knot";
@@ -9,10 +9,6 @@ const TECHNIQUE: &str = "acheron.technique_attack";
 const DEBUFF_SCORE: &str = "acheron.debuff_score";
 const DEBUFF_PENDING: &str = "acheron.debuff_pending";
 const PENDING: &str = "acheron.pending_knots";
-
-pub(super) fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
 
 pub(super) fn read(target: Target, key: &str) -> Expr {
     Expr::TargetVariable {

@@ -1,5 +1,6 @@
 //! AvatarSkillConfig 150601..29, Avatar_SilverWolf999_00_Ability (4.7).
 use crate::{
+    characters::{n, skill_growth_steps as steps},
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     model::*,
@@ -15,6 +16,7 @@ pub(crate) const ENHANCED_ELATION: &str = "silver_wolf_999/enhanced_elation";
 pub(crate) const ENHANCED_BASIC: &str = "silver_wolf_999/enhanced_basic";
 pub(crate) const BOX: &str = "silver_wolf_999/box";
 pub(crate) const SCORE: &str = "silver_wolf_999/score";
+pub(crate) const ULT_THRESHOLD: f64 = 60.;
 pub(crate) const REMAIN: &str = "silver_wolf_999/remain";
 pub(crate) const CHANCE: &str = "silver_wolf_999/chance";
 pub(crate) const HITS: &str = "silver_wolf_999/hits";
@@ -55,10 +57,6 @@ pub struct SilverWolf999 {
     pub(crate) weaken: f64,
     pub(crate) takeover: bool,
 }
-fn steps(level: u8) -> f64 {
-    let k = level - 1;
-    f64::from(k) + 0.25 * f64::from(k.saturating_sub(5).min(4))
-}
 impl SilverWolf999 {
     pub(crate) fn base(b: &CharacterBuild) -> Self {
         let l = b.levels;
@@ -82,9 +80,6 @@ impl SilverWolf999 {
             ..Self::default()
         }
     }
-}
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
 }
 fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
@@ -140,6 +135,8 @@ pub(crate) fn install(
     }
     let m = &mut scene.mechanics;
     m.silver_wolf_999 = Some((index, kit));
+    m.dynamic_ultimate_thresholds
+        .insert(b.owner.clone(), (SCORE.into(), ULT_THRESHOLD));
     m.uninterruptible_extra_turns.insert(b.owner.clone());
     m.base_speed.entry(b.owner.clone()).or_insert(110.);
     let trigger = |event, effects| Trigger {

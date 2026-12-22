@@ -1,7 +1,7 @@
 //! 4.7 AvatarSkillConfig 151301..04, 151307, 151320..21 and Avatar_AventurineW_00_Ability.
 use crate::{
+    characters::{n, skill_growth_steps as steps, var},
     elements::{DamageElement, Element},
-    expression::Expression as Expr,
     mechanics::attributes::Attribute,
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
@@ -82,13 +82,6 @@ impl AventurineSp {
             30.
         }
     }
-}
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-fn steps(level: u8) -> f64 {
-    let k = level - 1;
-    f64::from(k) + 0.25 * f64::from(k.saturating_sub(5).min(4))
 }
 fn buff(property: Property, value: f64, ticks: u32) -> ModifierDefinition {
     ModifierDefinition {
@@ -195,7 +188,7 @@ fn performance(b: &CharacterBuild, kit: AventurineSp, ratio: f64, enhanced: bool
     let mut effects = group.clone();
     effects.push(bounce(n(10.), 0.3, if enhanced { 5. } else { 10. / 3. }));
     if enhanced {
-        effects.push(bounce(Expr::Variable { key: SPENT.into() }, 0.35, 0.));
+        effects.push(bounce(var(SPENT), 0.35, 0.));
     }
     for _ in 1..parts {
         effects.extend(group.clone());

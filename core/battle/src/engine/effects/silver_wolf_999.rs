@@ -76,7 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let active = self.wolf_transformed(actor);
         match action.id.as_str() {
-            wolf::ULT => !active && self.wolf_score(actor) >= 60.,
+            wolf::ULT => !active && self.wolf_score(actor) >= wolf::ULT_THRESHOLD,
             wolf::BASIC | wolf::SKILL => !active,
             wolf::ENHANCED_BASIC => active,
             _ => true,

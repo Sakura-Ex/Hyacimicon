@@ -41,7 +41,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    pub(super) fn write_dynamic_value(
+    pub(in crate::engine) fn write_dynamic_value(
         &mut self,
         _actor: usize,
         recipient: usize,
@@ -195,6 +195,19 @@ impl<F: DamageFormula> State<'_, F> {
                 .event
                 .target
                 .is_some_and(|i| self.units[i].on_row(*row)),
+            Condition::ContextTargetIsEventSource => {
+                let target = self.context_target.ok_or("missing scoped target")?;
+                self.event.source.and_then(Source::unit) == Some(target)
+            }
+            Condition::FrontHpAtMost { fraction } => {
+                if !(0.0..=1.0).contains(fraction) {
+                    return Err("front HP threshold must be in [0, 1]".into());
+                }
+                self.lowest_front_ally(actor).is_some_and(|i| {
+                    let unit = &self.units[i];
+                    unit.hp <= unit.health.max_hp * fraction
+                })
+            }
             Condition::CanFollowUp => {
                 self.can_act(actor) && !self.units[actor].modifiers.restricted(Permission::FollowUp)
             }

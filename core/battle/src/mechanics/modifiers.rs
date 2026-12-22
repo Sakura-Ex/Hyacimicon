@@ -25,10 +25,14 @@ pub enum Property {
     BreakEfficiency,
     /// 每层按来源攻击力结算的技能持续伤害，支持物理、火、雷、风。
     Dot(crate::elements::Element),
+    /// 按状态实例结算一次，伤害倍率不乘状态层数。
+    UnscaledDot(crate::elements::Element),
     /// 技能持续伤害的增伤，与普通增伤加算。
     DotDamageBonus,
     /// 持有者受到的持续伤害易伤，含击破持续伤害。
     DotVulnerability,
+    /// 每个实例首层额外贡献的持续伤害易伤。
+    DotVulnerabilityOnce,
     /// 为持有者的属性削韧段提供额外的超击破转化倍率。
     SuperBreak,
     /// 持有者造成的超击破伤害提高，同类加算。
@@ -102,6 +106,10 @@ pub enum Property {
     DefenseAddedRatio,
     /// Add to the holder's assembled damage taken ratio.
     Vulnerability,
+    /// 每个实例首层额外贡献的通用易伤。
+    VulnerabilityOnce,
+    /// 命中持有者时为伤害来源提供增伤，每个实例贡献一次。
+    DamageBonusTaken,
     /// 持有者受到的击破易伤，与通用易伤加算。
     BreakVulnerability,
     /// Independently reduce incoming damage by this fraction per stack.
@@ -217,7 +225,7 @@ impl Property {
             Self::ControlRes => Some(Attribute::ControlRes),
             Self::BreakEfficiency => Some(Attribute::BreakEfficiency),
             Self::SuperBreakBonus => Some(Attribute::SuperBreakBonus),
-            Self::Vulnerability => Some(Attribute::Vulnerability),
+            Self::Vulnerability | Self::VulnerabilityOnce => Some(Attribute::Vulnerability),
             Self::BreakVulnerability => Some(Attribute::BreakVulnerability),
             Self::DamageBonus => Some(Attribute::DamageBonus),
             Self::CritDamage => Some(Attribute::CritDamage),
@@ -250,7 +258,7 @@ impl ModifierDefinition {
             .as_ref()
             .map(|ratio| (crate::elements::Element::Fire, ratio));
         for change in &self.properties {
-            if let Property::Dot(element) = change.property {
+            if let Property::Dot(element) | Property::UnscaledDot(element) = change.property {
                 element.validate_dot()?;
                 if dot.replace((element, &change.value)).is_some() {
                     return Err(format!("multiple periodic damage definitions in {id}"));
@@ -686,7 +694,13 @@ impl<'a> ModifierBook<'a> {
             .enumerate()
             .find_map(|(index, instance)| {
                 let dot = instance.dot.as_deref().filter(|dot| dot.serial == serial)?;
-                Some((index, instance.state.stacks, &dot.snapshot))
+                let fixed = instance
+                    .definition
+                    .properties
+                    .iter()
+                    .any(|p| matches!(p.property, Property::UnscaledDot(_)));
+                let stacks = if fixed { 1 } else { instance.state.stacks };
+                Some((index, stacks, &dot.snapshot))
             })
     }
 
@@ -775,10 +789,11 @@ impl<'a> ModifierBook<'a> {
         self.sum_matching(|p| matches!(p, Property::DamageBonusAgainstDot(e) if target.has_dot(e)))
     }
 
-    /// 合计指定属性的每层贡献乘层数，非有限合计返回错误。
+    /// 合计指定属性的逐层贡献和首层贡献，非有限合计返回错误。
     pub fn delta(&self, property: Property) -> Result<f64, String> {
         self.sum_matching(|p| {
             p == property
+                || (property == Property::DotVulnerability && p == Property::DotVulnerabilityOnce)
                 || matches!((property, p),
                     (Property::MaxHpRatio, Property::MaxHpRatioAboveSpeed { threshold })
                         if self.current_speed > f64::from(threshold))
@@ -792,7 +807,11 @@ impl<'a> ModifierBook<'a> {
             .flat_map(|m| {
                 m.values
                     .iter()
-                    .filter_map(move |(p, v)| active(*p).then_some(v * f64::from(m.state.stacks)))
+                    .filter(move |&&(p, _)| active(p))
+                    .map(move |&(p, v)| match p {
+                        Property::DotVulnerabilityOnce | Property::DamageBonusTaken => v,
+                        _ => v * f64::from(m.state.stacks),
+                    })
             })
             .sum();
         if !value.is_finite() {

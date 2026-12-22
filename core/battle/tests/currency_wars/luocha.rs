@@ -1,0 +1,289 @@
+use super::{play, quantum_scene};
+use crate::common::*;
+use battle_core::{engine::simulate, model::*};
+use ActionKind::{Basic, Skill, Ultimate};
+use BattleRow::{Back, Front};
+
+fn build(id: u32) -> CharacterBuild {
+    let mut b = CharacterBuild::new("luo", id);
+    b.traces = Traces {
+        b1: false,
+        b2: false,
+        b3: false,
+    };
+    b.initial_energy = Some(0.);
+    b.levels = SkillLevels {
+        basic: 6,
+        skill: 10,
+        talent: 10,
+        ultimate: 10,
+        ..Default::default()
+    };
+    b
+}
+fn raw(row: BattleRow, n: usize) -> Scenario {
+    let mut s = quantum_scene(
+        vec![
+            (unit("a", 1.), Front),
+            (unit("b", 1.), Front),
+            (unit("luo", 100.), row),
+        ],
+        n,
+    );
+    s.ally_skill_points.initial = 3;
+    for u in &mut s.allies {
+        u.stats.max_hp = 10000.;
+        u.initial_hp = 10000.;
+        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+        s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+    }
+    s
+}
+fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
+    if b.id == 1203 {
+        s.mechanics.currency_wars.clear();
+    }
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    s
+}
+#[test]
+fn basic_and_ultimate_target_the_right_enemies() {
+    let s = install(raw(Front, 3), build(1203));
+    let r = play(&s, &[(2, Basic, Some("f1"))]);
+    close(state(&r, "f0").hp, 100000.);
+    close(state(&r, "f1").hp, 99990.);
+    close(state(&r, "f2").hp, 100000.);
+    close(state(&r, "luo").energy, 20.);
+    assert_eq!(r.ally_skill_points, 4);
+    let mut b = build(1203);
+    b.initial_energy = Some(100.);
+    let r = play(&install(raw(Front, 3), b), &[(2, Ultimate, None)]);
+    for id in ["f0", "f1", "f2"] {
+        close(state(&r, id).hp, 99980.);
+    }
+    close(state(&r, "luo").energy, 5.);
+}
+#[test]
+fn skill_uses_the_selected_recipient_and_star_scaling() {
+    for (id, stars, heal) in [
+        (1203, 1, 806.),
+        (120302, 1, 806.),
+        (120302, 2, 1209.),
+        (120302, 3, 1612.),
+    ] {
+        let mut s = raw(Front, 1);
+        s.allies[0].initial_hp = 5500.;
+        s.allies[1].initial_hp = 6500.;
+        let mut b = build(id);
+        b.stars = stars;
+        let r = play(&install(s, b), &[(2, Skill, Some("b"))]);
+        close(state(&r, "a").hp, 5500.);
+        close(state(&r, "b").hp, 6500. + heal);
+        close(state(&r, "luo").energy, 30.);
+        assert_eq!(r.ally_skill_points, 2);
+    }
+}
+#[test]
+fn emergency_heal_includes_half_hp_excludes_lethal_and_costs_no_sp() {
+    for (amount, expected) in [(4999., 5001.), (5000., 5806.), (10000., 0.)] {
+        let mut s = raw(Front, 1);
+        s.waves[0][0].stats.speed = 200.;
+        s.waves[0][0].actions = vec![action("slam", vec![damage(amount, Target::AllEnemies)])];
+        for u in &mut s.allies[1..] {
+            u.stats.max_hp = 30000.;
+            u.initial_hp = 30000.;
+        }
+        s.max_actions = 2;
+        s.max_av = 80.;
+        let r = simulate(&install(s, build(1203)), 42).unwrap();
+        close(state(&r, "a").hp, expected);
+        assert_eq!(r.ally_skill_points, 3);
+    }
+}
+#[test]
+fn technique_field_heals_attacker_once_for_an_aoe() {
+    for n in [1, 3] {
+        let mut s = raw(Front, n);
+        s.allies[0].initial_hp = 6500.;
+        s.allies[1].initial_hp = 7500.;
+        s.allies[0].stats.speed = 200.;
+        s.allies[0].actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
+        let mut b = build(1203);
+        b.technique = true;
+        let r = simulate(&install(s, b), 42).unwrap();
+        close(state(&r, "a").hp, 6741.8);
+        close(state(&r, "b").hp, 7500.);
+    }
+}
+#[test]
+fn back_skill_selects_lowest_fraction_and_preserves_sp() {
+    for (stars, heal) in [(1, 406.4), (2, 609.6), (3, 812.8)] {
+        let mut s = raw(Back, 1);
+        s.allies[0].initial_hp = 6500.;
+        s.allies[1].stats.max_hp = 20000.;
+        s.allies[1].initial_hp = 11000.;
+        let mut b = build(120302);
+        b.stars = stars;
+        let r = simulate(&install(s, b), 42).unwrap();
+        close(state(&r, "a").hp, 6500.);
+        close(state(&r, "b").hp, 11000. + heal);
+        assert_eq!(r.ally_skill_points, 3);
+    }
+}
+#[test]
+fn back_field_distinguishes_attacker_and_other_front_units() {
+    let mut s = raw(Back, 3);
+    for u in &mut s.allies {
+        u.initial_hp = 6000.;
+    }
+    s.allies[0].stats.speed = 400.;
+    s.allies[0].actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
+    let r = simulate(&install(s, build(120302)), 42).unwrap();
+    close(state(&r, "a").hp, 6403.2);
+    close(state(&r, "b").hp, 6201.6);
+    close(state(&r, "luo").hp, 6000.);
+}
+
+#[test]
+fn emergency_deduplicates_multi_hit_damage_and_cancels_when_controlled() {
+    for permission in [None, Some(Permission::Action), Some(Permission::FollowUp)] {
+        let controlled = permission.is_some();
+        let mut s = raw(Front, 1);
+        s.allies[2].stats.max_hp = 30000.;
+        s.allies[2].initial_hp = 30000.;
+        s.allies[1].initial_hp = 9200.;
+        let mut effects = vec![
+            damage(4500., Target::AllEnemies),
+            damage(600., Target::AllEnemies),
+        ];
+        if let Some(restriction) = permission {
+            effects.push(restrict_turn(
+                &mut s,
+                "freeze",
+                restriction,
+                Target::AllEnemies,
+                None,
+            ));
+        }
+        let foe = &mut s.waves[0][0];
+        foe.stats.speed = 200.;
+        foe.actions = vec![action("strike", effects)];
+        s.max_actions = 2;
+        s.max_av = 80.;
+        let r = simulate(&install(s, build(1203)), 42).unwrap();
+        close(state(&r, "a").hp, 4900.);
+        close(state(&r, "b").hp, if controlled { 4100. } else { 4906. });
+        assert_eq!(r.ally_skill_points, 3);
+    }
+}
+#[test]
+fn second_eidolon_checks_hp_before_the_heal() {
+    for (hp, heal, shield) in [
+        (4999., 806. * 1.3, 0.),
+        (5000., 806., 241.8),
+        (5001., 806., 241.8),
+    ] {
+        let mut s = raw(Front, 1);
+        s.allies[0].initial_hp = hp;
+        let mut b = build(1203);
+        b.eidolons = 2;
+        let r = play(&install(s, b), &[(2, Skill, Some("a"))]);
+        close(state(&r, "a").hp, hp + heal);
+        close(state(&r, "a").shield, shield);
+    }
+}
+
+#[test]
+fn front_war_rechecks_after_healing_each_of_two_allies() {
+    let mut s = raw(Front, 1);
+    s.allies[2].stats.max_hp = 30000.;
+    s.allies[2].initial_hp = 30000.;
+    s.waves[0][0].stats.speed = 80.;
+    s.waves[0][0].actions = vec![action("slam", vec![damage(5100., Target::AllEnemies)])];
+    s.max_actions = 6;
+    s.max_av = 145.;
+    let r = play(&install(s, build(120302)), &[(2, Skill, Some("a"))]);
+    for id in ["a", "b"] {
+        close(state(&r, id).hp, 5706.);
+    }
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+}
+#[test]
+fn front_war_retargets_after_the_locked_ally_dies() {
+    let mut s = raw(Front, 1);
+    s.allies[0].initial_hp = 5500.;
+    s.allies[2].stats.max_hp = 30000.;
+    s.allies[2].initial_hp = 30000.;
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action(
+        "slam",
+        vec![
+            damage(5000., Target::AllEnemies),
+            damage(600., Target::AllEnemies),
+        ],
+    )];
+    s.max_actions = 4;
+    s.max_av = 80.;
+    let r = simulate(&install(s, build(120302)), 42).unwrap();
+    assert!(!state(&r, "a").alive);
+    close(state(&r, "b").hp, 5206.);
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+}
+
+#[test]
+fn emergency_at_exactly_half_hp_grants_e2_shield() {
+    let mut s = raw(Front, 1);
+    for u in &mut s.allies[1..] {
+        u.stats.max_hp = 30000.;
+        u.initial_hp = 30000.;
+    }
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("strike", vec![damage(5000., Target::AllEnemies)])];
+    s.max_actions = 3;
+    s.max_av = 80.;
+    let mut b = build(1203);
+    b.eidolons = 2;
+    let r = simulate(&install(s, b), 42).unwrap();
+    close(state(&r, "a").hp, 5806.);
+    close(state(&r, "a").shield, 241.8);
+}
+#[test]
+fn one_victim_can_spend_both_emergency_stacks_until_safe() {
+    let mut s = raw(Front, 1);
+    for u in &mut s.allies[1..] {
+        u.stats.max_hp = 30000.;
+        u.initial_hp = 30000.;
+    }
+    s.waves[0][0].stats.speed = 80.;
+    s.waves[0][0].actions = vec![action("slam", vec![damage(6300., Target::AllEnemies)])];
+    s.max_actions = 6;
+    s.max_av = 145.;
+    let r = play(&install(s, build(120302)), &[(2, Skill, Some("a"))]);
+    close(state(&r, "a").hp, 5312.);
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+}
+
+#[test]
+fn revival_clears_the_expired_field_and_attack_bonus() {
+    let mut b = build(1203);
+    b.technique = true;
+    b.eidolons = 1;
+    let mut s = raw(Front, 1);
+    s.allies[2].initial_hp = 6000.;
+    s.allies[2].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.8,
+        av_penalty: 0.,
+    });
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("lethal", vec![damage(6100., Target::AllEnemies)])];
+    s.max_actions = 2;
+    s.max_av = 80.;
+    let r = simulate(&install(s, b), 42).unwrap();
+    let luo = state(&r, "luo");
+    assert!(luo.alive);
+    assert_eq!(luo.revivals_left, 0);
+    close(luo.dynamic_values["luocha.field_turns"], 0.);
+    assert!(!luo.modifiers.iter().any(|m| m.id == "luocha.field"));
+}

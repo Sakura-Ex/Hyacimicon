@@ -102,6 +102,37 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
             RequestKind::FreeUltimate => CastMode::FreeUltimate,
             RequestKind::ExtraSkill => CastMode::ExtraSkill,
+            RequestKind::EmergencyHeal => {
+                let caster = &self.state.units[actor];
+                if self.state.mutual_controlled(actor)
+                    || caster.modifiers.restricted(Permission::FollowUp)
+                {
+                    return Ok(());
+                }
+                if request.primary_target.is_some_and(|i| {
+                    !self.state.selectable(actor, i)
+                        || self.state.units[i].ally != caster.ally
+                        || !self.state.units[i].on_row(BattleRow::Front)
+                }) {
+                    // 锁定目标失效时解除锁定，续接请求只重选一次。
+                    return self.state.enqueue(Pending {
+                        primary_target: None,
+                        ..request
+                    });
+                }
+                let heal = &caster.spec.actions[action];
+                let Some(target) = request
+                    .primary_target
+                    .or_else(|| self.state.lowest_front_ally(actor))
+                else {
+                    return Ok(());
+                };
+                // 急救只触发效果，避免额外分派战技、追击和动作结束事件。
+                let previous = self.state.bound_target.replace(target);
+                let result = self.state.apply_effects(actor, &heal.id, &heal.effects);
+                self.state.bound_target = previous;
+                return result;
+            }
         };
         let skill = &self.state.units[actor].spec.actions[action];
         if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {

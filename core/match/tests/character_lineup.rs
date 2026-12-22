@@ -2114,3 +2114,87 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
     assert_eq!(after.drops(&mut game, &r.units, reward).unwrap().len(), 1);
     assert!(ConsoleTrotters::prepare(&game, &ticket, &mut s, |_| panic!(), |_| panic!()).is_err());
 }
+
+#[test]
+fn luocha_and_jiaoqiu_reentry_uses_current_positions_and_clears_template_traits() {
+    for role in [120302, 121802] {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        catalog
+            .bind_s2_roles(&[100402, 111202, role, 140202])
+            .unwrap();
+        let mut game = paired_at_cost(catalog, 1, 3);
+        for (step, back) in [false, true, false].into_iter().enumerate() {
+            let ticket = if step > 0 {
+                game.leave_battle().unwrap();
+                game.reposition(Field(1), Field(5)).unwrap();
+                game.reenter_battle(|| 43).unwrap()
+            } else {
+                game.start_battle(|| 42).unwrap()
+            };
+            let make = |stale| {
+                let mut s = scene();
+                s.allies.truncate(2);
+                if stale {
+                    s.mechanics.trait_status.push(LineupTrait {
+                        id: Some(200502),
+                        members: 6,
+                        active_threshold: 6,
+                    });
+                }
+                ticket
+                    .install_lineup_with(&game, &mut s, team(), |_, _| {})
+                    .unwrap();
+                s
+            };
+            let s = make(false);
+            assert_eq!(
+                serde_json::to_value(&s).unwrap(),
+                serde_json::to_value(make(true)).unwrap()
+            );
+            assert_eq!(s.is_participant(1), !back || role == 120302);
+            assert_eq!(
+                s.allies[1]
+                    .actions
+                    .iter()
+                    .any(|a| a.kind == ActionKind::Basic),
+                !back
+            );
+            assert_eq!(
+                s.mechanics.automatic_allies.contains(&s.allies[1].id),
+                back && role == 120302
+            );
+            if !back {
+                use battle_core::engine::{BattleSession, BattleStep};
+                let mut external = s.clone();
+                external.allies[1].stats.speed = 999.;
+                let mut session = BattleSession::new(&external, 42).unwrap();
+                let mut seen = false;
+                while let BattleStep::Decision(d) = session.advance().unwrap() {
+                    if d.point == battle_core::decision::DecisionPoint::Insert {
+                        let id = d.id;
+                        session.submit(id, None).unwrap();
+                    } else {
+                        seen = d.legal.iter().any(|op| {
+                            op.actor == 1
+                                && s.allies[1].actions[op.action].kind == ActionKind::Skill
+                        });
+                        break;
+                    }
+                }
+                assert!(seen, "front role {role} should be playable");
+            }
+            let restored: Scenario =
+                serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+            let r = simulate(&restored, ticket.seed).unwrap();
+            assert!(r.actions >= 2);
+            if role == 121802 {
+                let foe = r.units.iter().find(|u| !u.ally).unwrap();
+                assert_eq!(
+                    foe.modifiers.iter().any(|m| m.id == "jiaoqiu/ashen_roast"),
+                    !back
+                );
+            }
+        }
+    }
+}

@@ -516,6 +516,7 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     match property {
                         Property::AttackAddedRatio => delta += base_attack() * value * stacks,
+                        Property::VulnerabilityOnce => delta += value,
                         Property::AttackBonusIfEffectHit { threshold_percent } => {
                             let hit = self.attribute(
                                 actor,

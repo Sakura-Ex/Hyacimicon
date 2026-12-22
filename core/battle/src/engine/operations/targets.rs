@@ -293,8 +293,19 @@ impl<F: DamageFormula> State<'_, F> {
         self.candidates(actor, false).find(|&i| marked(i, id))
     }
 
+    pub(in crate::engine) fn lowest_front_ally(&self, actor: usize) -> Option<usize> {
+        self.lowest_hp_among(
+            self.candidates(actor, self.units[actor].ally)
+                .filter(|&i| self.units[i].on_row(BattleRow::Front)),
+        )
+    }
+
     pub(in crate::engine) fn lowest_hp_target(&self, actor: usize, ally: bool) -> Option<usize> {
-        self.candidates(actor, ally)
+        self.lowest_hp_among(self.candidates(actor, ally))
+    }
+
+    fn lowest_hp_among(&self, candidates: impl Iterator<Item = usize>) -> Option<usize> {
+        candidates
             .map(|i| (self.units[i].hp / self.units[i].health.max_hp, i))
             .min_by(|(left, a), (right, b)| left.total_cmp(right).then(a.cmp(b)))
             .map(|(_, index)| index)
@@ -313,6 +324,9 @@ impl<F: DamageFormula> State<'_, F> {
         let selected = match target {
             Target::ParticipantRoster => {
                 return Err("participant_roster requires a modifier effect".into());
+            }
+            Target::EnemyAuraRecipients | Target::DefeatedSelf => {
+                return Err("target requires a compatible modifier effect".into());
             }
             Target::EventSource => self
                 .event
@@ -445,6 +459,10 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 ..
             }
             | Effect::Detonate {
+                target: Target::AbilityTarget,
+                ..
+            }
+            | Effect::DetonateRandom {
                 target: Target::AbilityTarget,
                 ..
             }

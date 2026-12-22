@@ -610,6 +610,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub ultimate_resources: std::collections::BTreeMap<String, UltimateResource>,
+    /// 终结技激活时按单位 ID 补足指定动态变量，施放权限仍由角色检查。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub dynamic_ultimate_thresholds: std::collections::BTreeMap<String, (String, f64)>,
     /// 指定变身前的终结技门槛，变身后替换普攻并停用战技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -669,6 +675,20 @@ impl Scenario {
     }
 
     pub(crate) fn validate_ultimate_resources(&self) -> Result<(), String> {
+        for (id, (key, threshold)) in &self.mechanics.dynamic_ultimate_thresholds {
+            if key.trim().is_empty()
+                || !threshold.is_finite()
+                || *threshold <= 0.
+                || self.mechanics.ultimate_resources.contains_key(id)
+                || !self
+                    .mechanics
+                    .dynamic_values
+                    .get(id)
+                    .is_some_and(|values| values.contains_key(key))
+            {
+                return Err(format!("invalid dynamic ultimate threshold for {id:?}"));
+            }
+        }
         for (id, form) in &self.mechanics.ultimate_forms {
             if form.modifier.trim().is_empty()
                 || form.enhanced_basic.trim().is_empty()
@@ -918,6 +938,7 @@ impl Default for Mechanics {
             boss_enemies: Default::default(),
             toughness_recovery: Default::default(),
             ultimate_resources: Default::default(),
+            dynamic_ultimate_thresholds: Default::default(),
             ultimate_forms: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,

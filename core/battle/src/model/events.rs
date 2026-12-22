@@ -222,6 +222,8 @@ pub enum RequestKind {
     ExtraTurn,
     /// 复用本人的对敌战技与原主目标，免战技点，在动作边界直接执行。
     ExtraSkill,
+    /// 同一施放者只保留一次急救。EventTarget 锁定损血者，SelfUnit 在执行时重选生命比例最低的前台友方。
+    EmergencyHeal,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,
 }

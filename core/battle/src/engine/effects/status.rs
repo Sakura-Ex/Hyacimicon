@@ -3,6 +3,15 @@ use super::*;
 use crate::{expression::Expression, modifiers::ModifierDefinition};
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    fn enemy_aura_recipients(&self, actor: usize) -> Targets {
+        self.field
+            .side(!self.units[actor].ally)
+            .iter()
+            .copied()
+            .filter(|&i| self.units[i].alive())
+            .collect()
+    }
+
     pub(super) fn dispatch_debuff(
         &mut self,
         actor: usize,
@@ -48,7 +57,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         definition
             .properties
             .iter()
-            .filter(|p| !matches!(p.property, Property::Conversion { .. } | Property::Dot(_)))
+            .filter(|p| {
+                !matches!(
+                    p.property,
+                    Property::Conversion { .. } | Property::Dot(_) | Property::UnscaledDot(_)
+                )
+            })
             .map(|property| {
                 let value = self.evaluate(actor, &property.value)?;
                 if matches!(
@@ -154,7 +168,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         let track_weakness =
             self.trace && self.input.mechanics.modifier_weaknesses.contains_key(id);
-        let mut recipients = if target == Target::ParticipantRoster {
+        let mut recipients = if target == Target::EnemyAuraRecipients {
+            self.enemy_aura_recipients(actor)
+        } else if target == Target::ParticipantRoster {
             self.input
                 .participants()
                 .map(|(i, _)| i)
@@ -330,16 +346,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let summon = self.modifier_summon(target);
         let source = (!from_any_source).then_some(actor);
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
-        let recipients = if target == Target::ParticipantRoster
-            || target == Target::AllAllies && self.clears_roster(actor, id)
-        {
-            self.input
-                .participants()
-                .map(|(i, _)| i)
-                .collect::<Targets>()
-        } else {
-            self.targets(actor, action, target)?
-        };
+        let recipients =
+            if target == Target::EnemyAuraRecipients {
+                self.enemy_aura_recipients(actor)
+            } else if target == Target::DefeatedSelf {
+                Targets::One(self.event.target.filter(|&i| {
+                    i == actor && self.units[i].hp == 0. && !self.units[i].pending_zero
+                }))
+            } else if target == Target::ParticipantRoster
+                || target == Target::AllAllies && self.clears_roster(actor, id)
+            {
+                self.input
+                    .participants()
+                    .map(|(i, _)| i)
+                    .collect::<Targets>()
+            } else {
+                self.targets(actor, action, target)?
+            };
         self.remove_modifier_from_targets(actor, id, source, summon, recipients)
     }
 

@@ -270,6 +270,48 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(true)
     }
 
+    pub(super) fn request_emergency_heal(
+        &mut self,
+        actor: usize,
+        requested: Option<&str>,
+        target: Target,
+    ) -> Result<(), String> {
+        let primary_target = match target {
+            Target::SelfUnit => None,
+            Target::EventTarget => Some(self.event.target.ok_or("missing emergency heal target")?),
+            _ => return Err("emergency heal requires self_unit or event_target".into()),
+        };
+        let id = requested.ok_or("missing emergency heal action")?;
+        let mut actions = self.units[actor]
+            .spec
+            .actions
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.id == id);
+        let (index, heal) = actions.next().ok_or("unknown emergency heal action")?;
+        if id.is_empty()
+            || actions.next().is_some()
+            || heal.kind != ActionKind::FollowUp
+            || heal.sp_cost != 0
+            || heal.energy_cost != 0.
+            || heal.sp_gain != 0
+            || heal.energy_gain != 0.
+        {
+            return Err("emergency heal requires a unique costless effect action".into());
+        }
+        if !self.can_act(actor) || self.mutual_controlled(actor) {
+            return Ok(());
+        }
+        self.enqueue(Pending {
+            actor,
+            kind: RequestKind::EmergencyHeal,
+            summon: None,
+            action: Some(index),
+            primary_target,
+            target_policy: state::TargetPolicy::Normal,
+        })
+    }
+
     /// 只允许本人在普攻或战技中登记。保留原目标实例，出队时再检查能否选中。
     pub(super) fn request_extra_skill(
         &mut self,

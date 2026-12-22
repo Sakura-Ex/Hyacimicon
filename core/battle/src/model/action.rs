@@ -59,6 +59,10 @@ pub enum Target {
     AllAllies,
     /// 仅用于添加和移除状态，覆盖初始参战队员，包含不可选及倒下者。
     ParticipantRoster,
+    /// 仅用于装卸光环，覆盖在场存活的敌人，包含不可选者。
+    EnemyAuraRecipients,
+    /// 仅用于移除死亡事件目标自身的状态。
+    DefeatedSelf,
     /// 选择当前效果执行者自身。
     SelfUnit,
 }
@@ -627,6 +631,11 @@ pub enum Effect {
         element: Option<crate::elements::Element>,
         target: Target,
     },
+    /// 从目标的技能与击破持续伤害中等概率、不放回抽取至多 count 个状态，各结算一次。
+    DetonateRandom {
+        count: u32,
+        target: Target,
+    },
     /// 扣除韧性，降至零时触发击破事件。
     Toughness {
         /// 按所属效果解释的数值或变化量。
@@ -807,6 +816,12 @@ pub enum Condition {
     EnemyTimelineSuspended,
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
+    /// 当前逐目标作用域的接收者是事件来源。
+    ContextTargetIsEventSource,
+    /// 可选前台友方中至少一人的生命比例不高于阈值，包含忆灵。
+    FrontHpAtMost {
+        fraction: f64,
+    },
     /// 按事件来源的实时阵位筛选，可限定为阵容角色。
     EventSourceOnRow {
         row: BattleRow,

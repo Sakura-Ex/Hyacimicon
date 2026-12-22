@@ -128,10 +128,29 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 引爆在第一次回调前固定两类状态的实例，按序列号复查驱散和重挂。
+    pub(in crate::engine) fn detonate_random(
+        &mut self,
+        actor: usize,
+        action: &str,
+        victim: usize,
+        count: u32,
+    ) -> Result<(), String> {
+        self.resolve_dot_selection(victim, Some((1., None)), Some((actor, action, count)))
+    }
+
     pub(in crate::engine) fn resolve_dots(
         &mut self,
         victim: usize,
         detonation: Option<(f64, Option<Element>)>,
+    ) -> Result<(), String> {
+        self.resolve_dot_selection(victim, detonation, None)
+    }
+
+    fn resolve_dot_selection(
+        &mut self,
+        victim: usize,
+        detonation: Option<(f64, Option<Element>)>,
+        sample: Option<(usize, &str, u32)>,
     ) -> Result<(), String> {
         let lives = self.units[victim].revivals_left;
         let (ratio, filter) = detonation.unwrap_or((1., None));
@@ -148,6 +167,25 @@ impl<F: DamageFormula> State<'_, F> {
                 scheduled.push((m.state.id.clone(), dot.serial));
             } else if let (Some(_), Some(tick)) = (detonation, &m.break_tick) {
                 breaks.push(tick.serial);
+            }
+        }
+        // 先确定子集，再沿用技能、击破的结算顺序。全部入选时保留随机流。
+        if let Some((actor, action, count)) = sample {
+            let total = scheduled.len() + breaks.len();
+            if count == 0 {
+                return Ok(());
+            }
+            if (count as usize) < total {
+                let mut indices: Vec<_> = (0..total).collect();
+                let mut selected = vec![false; total];
+                for _ in 0..count {
+                    let max = u32::try_from(indices.len() - 1).map_err(|_| "too many DOTs")?;
+                    let index = self.draw_effect_integer(actor, action, 0, max)?;
+                    selected[indices.swap_remove(index as usize)] = true;
+                }
+                let mut flags = selected.into_iter();
+                scheduled.retain(|_| flags.next() == Some(true));
+                breaks.retain(|_| flags.next() == Some(true));
             }
         }
         for (id, serial) in scheduled {

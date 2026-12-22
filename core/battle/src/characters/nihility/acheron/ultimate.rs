@@ -1,11 +1,11 @@
 //! 4.7 dfdfe3337 Avatar_Acheron_00_Ability Skill31–34、Acheron_TiggerFlower。
 //! AvatarSkillConfig 130803/04、130814–17，AvatarSkillTreeConfig 1308103。
 use super::{
-    resources::{self, n, read, select, set, sync, when_positive, ACTIVE, KNOT},
+    resources::{self, read, select, set, sync, when_positive, ACTIVE, KNOT},
     ACHERON_ULTIMATE,
 };
-use crate::characters::skill_growth_steps as growth;
 use crate::{
+    characters::{n, skill_growth_steps as growth},
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::Attribute,

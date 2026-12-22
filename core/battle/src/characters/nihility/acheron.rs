@@ -4,11 +4,12 @@ pub(crate) mod resources;
 pub(crate) mod ultimate;
 
 use crate::{
+    characters::{n, skill_growth_steps},
     elements::{DamageElement, Element},
     model::*,
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
-use resources::{n, read, set};
+use resources::{read, set};
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
 pub(crate) const ACHERON_ULTIMATE: &str = "acheron.ultimate";
@@ -81,8 +82,7 @@ fn basic(b: &CharacterBuild, abyss: f64) -> Action {
 }
 
 fn skill(b: &CharacterBuild, abyss: f64) -> Action {
-    let steps = b.levels.skill + 2 * u8::from(b.eidolons >= 5) - 1;
-    let growth = f64::from(steps) + 0.25 * f64::from(steps.saturating_sub(5).min(4));
+    let growth = skill_growth_steps(b.levels.skill + 2 * u8::from(b.eidolons >= 5));
     let scale = (1. + 0.1 * growth) * abyss;
     let mut effects = resources::gain(b, AbilityTarget, 1.);
     let mut hits = Vec::new();

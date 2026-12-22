@@ -637,3 +637,57 @@ fn lethal_blow_still_returns_cyrene_and_her_memosprite_despite_worldbearing() {
     }
     panic!("Khaslana did not return the party");
 }
+
+#[test]
+fn cyrene_unlocks_silver_wolf_by_filling_only_missing_hidden_score() {
+    for (start_score, expected) in [(0., 60.), (58., 60.), (59., 60.), (120., 121.)] {
+        let mut s = raw(1);
+        s.mechanics.currency_wars.clear();
+        let mut wolf = CharacterBuild::new("ally", 1506);
+        wolf.traces = Traces {
+            b1: false,
+            b2: false,
+            b3: false,
+        };
+        s.install_lineup(&[build(1415), wolf], super::elation_team(1.))
+            .unwrap();
+        s.mechanics
+            .dynamic_values
+            .get_mut("ally")
+            .unwrap()
+            .insert("silver_wolf_999/score".into(), start_score);
+        let s = ready(s, 24.);
+        let mut session = start(&s);
+        let d = bless(&mut session, "ally");
+        close(
+            observed(&d, "ally").dynamic_values["silver_wolf_999/score"],
+            expected,
+        );
+        let d = next(&mut session);
+        assert_eq!(d.point, DecisionPoint::Insert);
+        assert!(d.legal.iter().any(|op| op.actor == 1));
+    }
+}
+
+#[test]
+fn activation_during_transformation_preserves_charges_and_blocks_reentry() {
+    let mut s = raw(1);
+    s.mechanics.currency_wars.clear();
+    let wolf = CharacterBuild::new("ally", 1506);
+    s.install_lineup(&[build(1415), wolf], super::elation_team(1.))
+        .unwrap();
+    let vars = s.mechanics.dynamic_values.get_mut("ally").unwrap();
+    vars.insert("silver_wolf_999/score".into(), 118.);
+    vars.insert("silver_wolf_999/remain".into(), 2.);
+    let s = ready(s, 24.);
+    let mut session = start(&s);
+    let d = bless(&mut session, "ally");
+    let values = &observed(&d, "ally").dynamic_values;
+    close(values["silver_wolf_999/score"], 119.);
+    close(values["silver_wolf_999/remain"], 2.);
+    let d = next(&mut session);
+    assert!(!d
+        .legal
+        .iter()
+        .any(|op| op.actor == 1 && s.allies[1].actions[op.action].kind == Ultimate));
+}

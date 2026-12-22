@@ -1,5 +1,6 @@
 pub(crate) mod abundance {
     pub(crate) mod huohuo;
+    pub(crate) mod luocha;
 }
 pub(crate) mod destruction {
     pub(crate) mod blade;
@@ -36,6 +37,7 @@ pub(crate) mod hunt {
 pub(crate) mod nihility {
     pub(crate) mod acheron;
     pub(crate) mod blade_sp;
+    pub(crate) mod jiaoqiu;
     pub(crate) mod kafka;
     pub(crate) mod kafka_control;
 }

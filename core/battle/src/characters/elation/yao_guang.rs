@@ -1,8 +1,7 @@
 //! 4.7 AvatarSkillConfig 150201–04、150207、150220、150229 与 Avatar_YaoGuang_00_Ability。
 use crate::{
-    characters::skill_growth_steps as growth,
+    characters::{n, skill_growth_steps as growth},
     elements::{DamageElement, Element},
-    expression::Expression as Expr,
     mechanics::attributes::Attribute,
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
@@ -120,10 +119,6 @@ impl YaoGuang {
             _ => 0.,
         }
     }
-}
-
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
 }
 
 fn apply(id: &str, target: Target) -> Effect {

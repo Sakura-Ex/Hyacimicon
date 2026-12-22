@@ -23,9 +23,11 @@ mod hyacine;
 mod imbibitor_lunae;
 mod installation;
 mod jade;
+mod jiaoqiu;
 mod jingliu;
 mod kafka;
 mod lineup;
+mod luocha;
 mod permansor_terrae;
 mod phainon;
 mod pom_pom;
@@ -100,6 +102,14 @@ fn play(
             && !matches!(commands.peek(), Some((_, ActionKind::Ultimate, _)))
         {
             session.submit(id, None).unwrap();
+            continue;
+        }
+        if d.legal.len() == 1
+            && !d.observation.units[d.legal[0].actor].ally
+            && d.point == DecisionPoint::NormalTurn
+        {
+            let op = d.legal[0].clone();
+            session.submit(id, Some(op)).unwrap();
             continue;
         }
         let &(actor, kind, target) = commands.next().expect("missing decision");

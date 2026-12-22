@@ -9,7 +9,7 @@
 3. 遇到无法正确表达的规则，先写一个能区分正确与错误结果的用例。已有功能缺少入口时补接口，缺少结算语义时再扩展引擎。回查此前受影响的角色，确认目标、时点和来源一致后再简化。
 4. 每完成一个角色，更新下表。按[规则验证](../../project/game-rules.md#规则验证)记录实现范围、回归结果、资料或实测依据和待核对项。已有“待实测”项也可凭充分的公开资料确认。
 
-每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025 的检查。030 交付时合并执行五人和十人检查。
+每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030 的检查。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
 
 ## 统一组装
 
@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 028。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行和银狼 LV.999。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破和爻光有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金和镜流已有前后台两套行为。
+已盘点 001 至 030。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999 和椒丘。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破和爻光有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流和罗刹已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -42,7 +42,7 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [028 银狼 LV.999](#028-银狼-lv999)，下一位是 **029 罗刹**。下表的未确认项保留到第一版验收。
+当前已推进到 [030 椒丘](#030-椒丘)，下一位是 **031 飞霄**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -76,6 +76,19 @@ scene.install_lineup(&builds, team)?;
 | 026 乱破 | 智识 1317、S2 131702，结印、分段选敌、附加击破与超击破 | [战斗专项](../../../core/battle/tests/currency_wars/rappa.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 后台充能与削韧见[清理清单](cleanup.md) |
 | 027 爻光 | 欢愉 1502、S2 150202，结界、大吉大利、固定笑点额外时刻 | [战斗专项](../../../core/battle/tests/currency_wars/yao_guang.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 后台回能、附伤归属见[清理清单](cleanup.md) |
 | 028 银狼 LV.999 | 欢愉 1506、S2 150602，隐藏分、变身、跨波弹射与控制台 | [战斗专项](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)、[运营选择](../../../core/run/tests/roster.rs)、[整局传递](../../../core/match/tests/character_lineup.rs) | 盲盒、改件与扑满见[清理清单](cleanup.md) |
+| 029 罗刹 | 丰饶 1203、S2 120302，白花之芽、急救、结界与净化 | [战斗专项](../../../core/battle/tests/currency_wars/luocha.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 自动评分见[清理清单](cleanup.md) |
+| 030 椒丘 | 虚无 1218、S2 121802，烬煨、结界、额外结算持续伤害 | [战斗专项与混编](../../../core/battle/tests/currency_wars/jiaoqiu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 抽取、互妨归属见[清理清单](cleanup.md) |
+
+### 030 椒丘
+
+- [本体](../../../core/battle/src/characters/nihility/jiaoqiu.rs)按 4.7 `TurnBasedGameData@dfdfe3337` 的 1218 技能、行迹、星魂与角色能力配置实现，参照 [Prydwen](https://www.prydwen.gg/star-rail/characters/jiaoqiu)。烬煨按层数增易伤，灼烧每个状态结算一次。战技扩散判定后对中心再判定一层。终结技先统一最高层数，结界的作用范围包含不可选敌人，伤害仍受选敌规则约束。
+- [S2 前台](../../../core/battle/src/currency_wars/characters/nihility/jiaoqiu.rs)采用 GridFightFrontSkill 12180204xx、12180299xx 和[玩法图鉴](https://wiki.biligame.com/sr/货币战争/椒丘)。一星 10 级烬煨的通用易伤和持续伤害易伤各从 12% 起步，后续每层各加 4%，五层合计 56%。与 6 级的 9%、3% 分开回归。开场被动回能 50，结界在敌方回合开始时判定额外引爆，按星级最多选 2、3、4 个持续伤害状态。后台只计入阵容。
+- 混编固定罗刹、椒丘、爻光和卡芙卡的位置，交换登记顺序，以三个星级、零至六魂、种子 1、42、123 对照行动值、双方生命、能量和战技点。整局重进检查前台、后台、调回前台和外部决策权限。
+
+### 029 罗刹
+
+- [本体](../../../core/battle/src/characters/abundance/luocha.rs)按同一快照的 1203 技能、行迹、星魂和能力配置实现，参照 [Prydwen](https://www.prydwen.gg/star-rail/characters/luocha)。白花之芽叠满展开结界。急救包含恰好半血，二魂读取治疗前生命，低于半血提高治疗，半血及以上给盾。结界治疗按攻击完成触发，群攻按一次处理。
+- [S2 前后台](../../../core/battle/src/currency_wars/characters/abundance/luocha.rs)参照 GridFightFrontSkill、GridFightBackBESkillConfig 和[玩法图鉴](https://wiki.biligame.com/sr/货币战争/罗刹)。开场常驻结界，主动治疗积攒次数，后台上限四层。首次急救锁定损血者，完成或取消后按剩余层数与前台生命比例续救。后台自动治疗最低生命比例前台并净化，结界分别治疗攻击者与其他前台。
 
 ### 028 银狼 LV.999
 

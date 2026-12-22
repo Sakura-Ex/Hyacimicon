@@ -1,6 +1,7 @@
 //! 4.7 Avatar_Advanced_Ren_00_Ability，技能 1120501–08、行迹 11205101–03、星魂 1120501–06。
 pub(crate) use crate::characters::skill_growth_steps as growth;
 use crate::{
+    characters::{n, set, var},
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::Attribute,
@@ -17,12 +18,6 @@ const FOLLOW: &str = "blade.follow";
 const E4: &str = "blade.e4";
 const TRACES: &str = "blade.traces";
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-fn var(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
-}
 fn mul(value: Expr, factor: f64) -> Expr {
     Expr::Multiply {
         left: value.into(),
@@ -33,13 +28,6 @@ fn plus(left: Expr, right: Expr) -> Expr {
     Expr::Add {
         left: left.into(),
         right: right.into(),
-    }
-}
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
     }
 }
 fn apply(id: &str) -> Effect {

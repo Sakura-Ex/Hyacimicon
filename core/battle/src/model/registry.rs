@@ -295,6 +295,32 @@ const AVENTURINE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+const LUOCHA: CharacterRegistration = CharacterRegistration {
+    id: 1203,
+    base_id: 1203,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Abundance),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 100.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, team| {
+        crate::characters::abundance::luocha::install(scene, index, input, &team.input)
+    },
+};
+const JIAOQIU: CharacterRegistration = CharacterRegistration {
+    id: 1218,
+    base_id: 1218,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 100.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::jiaoqiu::install,
+};
 const HUOHUO: CharacterRegistration = CharacterRegistration {
     id: 1217,
     base_id: 1217,
@@ -456,6 +482,29 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
             )
         },
         ..AVENTURINE
+    },
+    LUOCHA,
+    CharacterRegistration {
+        id: 120302,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 50.,
+        install: |scene, index, input, _, team| {
+            crate::currency_wars::characters::abundance::luocha::install(
+                scene,
+                index,
+                input,
+                &team.input,
+            )
+        },
+        ..LUOCHA
+    },
+    JIAOQIU,
+    CharacterRegistration {
+        id: 121802,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 50.,
+        install: crate::currency_wars::characters::nihility::jiaoqiu::install,
+        ..JIAOQIU
     },
     HUOHUO,
     CharacterRegistration {

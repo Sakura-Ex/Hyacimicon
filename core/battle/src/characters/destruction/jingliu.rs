@@ -1,7 +1,7 @@
 //! 4.7 强化镜流，技能 1121201–09、行迹 11212101–03、星魂 1121201–06。
 pub(crate) use super::blade::splash;
-use crate::characters::skill_growth_steps as growth;
 use crate::{
+    characters::{n, set, skill_growth_steps as growth, var},
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
@@ -25,19 +25,6 @@ const ICE: DamageElement = DamageElement::Fixed {
     element: Element::Ice,
 };
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: SelfUnit,
-    }
-}
-fn var(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
-}
 fn change(key: &str, delta: f64) -> Effect {
     set(
         key,

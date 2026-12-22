@@ -1350,6 +1350,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Ok(())
                 })?;
             }
+            Effect::DetonateRandom { count, target } => {
+                self.for_each_effect_target(actor, action, target, |state, victim| {
+                    state.detonate_random(actor, action, victim, count)
+                })?;
+            }
             Effect::Detonate {
                 ratio,
                 element,
@@ -1469,6 +1474,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.continue_turn = true;
             }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
+            Effect::Request {
+                kind: RequestKind::EmergencyHeal,
+                action: ref requested_action,
+                target,
+            } => self.request_emergency_heal(actor, requested_action.as_deref(), target)?,
             Effect::Request {
                 kind: RequestKind::ExtraSkill,
                 action: ref requested_action,

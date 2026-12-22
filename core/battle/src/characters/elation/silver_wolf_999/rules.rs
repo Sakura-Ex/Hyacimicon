@@ -1,15 +1,6 @@
 use super::*;
+use crate::characters::{set, var};
 
-fn var(key: &str) -> Expr {
-    Expr::Variable { key: key.into() }
-}
-fn set(key: &str, value: Expr) -> Effect {
-    Effect::SetDynamicValue {
-        key: key.into(),
-        value,
-        target: Target::SelfUnit,
-    }
-}
 fn add(key: &str, amount: f64) -> Effect {
     set(
         key,

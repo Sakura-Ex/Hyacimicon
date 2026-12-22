@@ -581,7 +581,8 @@ impl<F: DamageFormula> State<'_, F> {
             defense_ignore: attacker.defense_ignore,
             resistance: self.resistance(victim, resistance)?,
             resistance_penetration: attacker.resistance_penetration,
-            damage_bonus: attacker.damage_bonus,
+            damage_bonus: attacker.damage_bonus
+                + unit.modifiers.delta(Property::DamageBonusTaken)?,
             vulnerability: self.target_vulnerability(victim, false)?,
             toughness_broken: unit.toughness_broken,
             damage_reduction: 1.0 - retention,

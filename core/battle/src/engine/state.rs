@@ -539,7 +539,7 @@ impl PendingQueue {
             RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn => {
                 self.turns.push_back(request)
             }
-            RequestKind::FollowUp | RequestKind::ExtraSkill => {
+            RequestKind::FollowUp | RequestKind::ExtraSkill | RequestKind::EmergencyHeal => {
                 self.direct_actions.push_back(request)
             }
         }
@@ -566,6 +566,10 @@ impl PendingQueue {
     pub(super) fn duplicate(&self, request: &Pending) -> bool {
         use TargetPolicy::{AllyCounter, Counter};
         match request.target_policy {
+            _ if request.kind == RequestKind::EmergencyHeal => self
+                .direct_actions
+                .iter()
+                .any(|p| p.kind == RequestKind::EmergencyHeal && p.actor == request.actor),
             Counter | AllyCounter { .. } => self.direct_actions.iter().any(|p| {
                 p.actor == request.actor
                     && p.action == request.action

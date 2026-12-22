@@ -149,6 +149,17 @@ impl<F: DamageFormula> State<'_, F> {
             }
             return Ok(());
         }
+        if let Some((key, threshold)) = self
+            .input
+            .mechanics
+            .dynamic_ultimate_thresholds
+            .get(unit.spec.id)
+        {
+            if unit.dynamic_values.get(key).copied().unwrap_or_default() < *threshold {
+                self.write_dynamic_value(actor, recipient, key, *threshold)?;
+            }
+            return Ok(());
+        }
         let missing = unit.spec.max_energy - unit.energy;
         if missing > 0.
             && unit
