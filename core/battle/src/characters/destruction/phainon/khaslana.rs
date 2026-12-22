@@ -3,7 +3,7 @@ use super::actions::{action, blast, hit};
 use super::talent::all;
 use super::*;
 
-// 弹射击杀可能改变存活人数。均分段在出手前重新取一次名单。
+/// 均分段出手前重新统计可选敌人。生命归零、等待转阶段的敌人不计入人数，也不承受本段伤害。
 fn split(b: &CharacterBuild, kind: AttackType, ratio: Expr) -> Vec<Effect> {
     let mut out = count_enemies();
     let ratio = Expr::Divide {

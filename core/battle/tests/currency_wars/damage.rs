@@ -317,3 +317,31 @@ fn lucky_hit_does_not_shift_the_critical_stream() {
     }
     assert_eq!(outcomes, [true; 4]);
 }
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn shared_damage_skips_an_enemy_already_at_zero_in_the_same_batch() {
+    use crate::common::{action, damage, damage_mark, unit};
+    use battle_core::model::{ActionKind, BattleRow, Effect, Target};
+    let mut s = super::quantum_scene(vec![(unit("a", 100.), BattleRow::Front)], 2);
+    s.mechanics.currency_wars.clear();
+    let mut link = damage_mark(&mut s, "link", 0.);
+    let Effect::AddModifier { target, .. } = &mut link else {
+        unreachable!()
+    };
+    *target = Target::AllEnemies;
+    s.mechanics.team_damage_shares.insert("link".into(), None);
+    s.allies[0].actions = vec![action("both", vec![link, damage(100., Target::AllEnemies)])];
+    for (hp, expected) in [(1000., 2), (1., 1)] {
+        s.waves[0][0].initial_hp = hp;
+        let r = super::play(&s, &[(0, ActionKind::Basic, None)]);
+        let hits = |id: &str| {
+            r.events
+                .iter()
+                .filter(|e| e.kind == "damage" && e.target.as_deref() == Some(id))
+                .count()
+        };
+        assert_eq!(hits("f0"), expected);
+        assert_eq!(hits("f1"), 2);
+    }
+}

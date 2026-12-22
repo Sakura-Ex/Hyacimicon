@@ -39,6 +39,7 @@ fn hit(input: &CharacterBuild, ratio: Expr, stance: f64, target: Target) -> Vec<
     )
 }
 
+/// 弹射结束后按存活敌人均分末段伤害。等待转阶段的零血敌人同时退出计数和受击名单。
 fn skill(input: &CharacterBuild, i: usize) -> Action {
     let bounce = [1.4, 1.75, 2.52, 3.92][i];
     let mut finish = [14., 17.5, 25.2, 39.2][i];

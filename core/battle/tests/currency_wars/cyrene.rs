@@ -728,3 +728,38 @@ fn a_duplicate_sprite_link_rolls_back_and_a_retry_binds_the_correct_owner() {
         simulate(&s, 42).unwrap();
     }
 }
+
+#[test]
+fn each_release_installment_recounts_after_ice_kills_an_enemy() {
+    let run = |record| {
+        let mut s = summoned(3, 2);
+        // 单独施放真实的三段释放，排除开场伤害和忆灵排队对记录值的影响。
+        s.mechanics.triggers.clear();
+        let release = s.allies[0]
+            .actions
+            .iter()
+            .find(|a| a.id == "cw.cyrene.release")
+            .unwrap()
+            .effects
+            .clone();
+        s.allies[0]
+            .actions
+            .iter_mut()
+            .find(|a| a.kind == Basic)
+            .unwrap()
+            .effects = release;
+        s.mechanics
+            .dynamic_values
+            .entry("cy".into())
+            .or_default()
+            .insert("cw.cyrene.record".into(), record);
+        s.waves[0][0].initial_hp = 1.;
+        play(&s, &[(0, Basic, None)])
+    };
+    let ice = run(0.);
+    let full = run(300.);
+    assert!(!state(&ice, "f0").alive);
+    for i in [1, 2] {
+        close(lost(&full, i) - lost(&ice, i), 150.);
+    }
+}

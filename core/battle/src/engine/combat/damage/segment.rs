@@ -120,9 +120,19 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    /// 同段份额在扣血前确定。己方对敌方的分摊在扣血前复查生命，跳过归零者的份额和事件。
+    /// 直接命中与己方承伤沿用整段名单，下一段按新的存活名单重新计算比例。
     fn apply_planned_hits(&mut self, action: &str, hits: Vec<PlannedHit>) -> Result<(), String> {
         let mut applied = Vec::with_capacity(hits.len());
         for plan in hits {
+            // 前一份伤害可能已将敌人扣至零，退场和转阶段都要等到整段扣血之后。
+            if matches!(plan.origin, DamageOrigin::Shared)
+                && !self.units[plan.victim].ally
+                && !self.units[plan.victim].alive()
+                && plan.actor.unit().is_some_and(|i| self.units[i].ally)
+            {
+                continue;
+            }
             self.restore_hit_scope(plan.scope);
             self.damage_element = plan.element;
             self.damage_attack_type = plan.attack_type;

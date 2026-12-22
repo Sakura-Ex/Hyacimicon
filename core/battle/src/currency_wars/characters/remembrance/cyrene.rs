@@ -133,27 +133,28 @@ fn record(rate: f64) -> Effect {
     )
 }
 
+/// 每段冰伤后按当前存活敌人数均分本段真伤。生命归零、等待转阶段的敌人也从分母中移除。
 fn release(ice_ratio: f64) -> Action {
-    // 插入开始时固定分母，期间暂停记录，防止冰伤回填。执行成功才扣行动次数。
+    // 释放期间暂停记录，防止冰伤回填。没有目标时分母保底为一，真伤名单为空。
     insert(
         RELEASE,
         vec![
             add(PROGRESS, n(-2.)),
             set(RELEASING, n(1.)),
-            set(COUNT, n(1.)),
-            Effect::WithEnemyTargets {
-                selection: EnemyTargetSelection::All,
-                effects: vec![set(
-                    COUNT,
-                    Expr::TargetContext {
-                        field: TargetContextField::TargetIndex,
-                    },
-                )],
-            },
             Effect::Repeat {
                 count: n(3.),
                 effects: vec![
                     ice(ice_ratio / 3.),
+                    set(COUNT, n(1.)),
+                    Effect::WithEnemyTargets {
+                        selection: EnemyTargetSelection::All,
+                        effects: vec![set(
+                            COUNT,
+                            Expr::TargetContext {
+                                field: TargetContextField::TargetIndex,
+                            },
+                        )],
+                    },
                     Effect::TrueDamage {
                         amount: Expr::Divide {
                             left: read(RECORD).into(),

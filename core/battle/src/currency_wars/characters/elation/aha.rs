@@ -2,7 +2,8 @@
 //! 的 FrontPowerBase（151132 三星为 4000），GridFightFrontSkill.json 的 ParamList
 //! （99/98 系列等级 1，20 系列等级 10）。技能文本见数据仓库 8f992be
 //! data/encyclopedia/character_details.json characters-001。群攻后取本时刻总量，含本击、
-//! 护盾和溢出，按仍在场的敌人均分。取值时点与溢出规则待录像核对。
+//! 护盾和溢出，按群攻后仍存活的可选敌人均分。等待转阶段的零血敌人不计入人数，也不承受真伤。
+//! 取值时点与溢出规则待录像核对。
 use crate::model::{Action, CharacterBuild, CharacterRegistration, CharacterSetup, Team};
 
 pub(crate) fn install(

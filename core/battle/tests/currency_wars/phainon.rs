@@ -1004,3 +1004,43 @@ fn fire_thief_cannot_take_over_an_existing_challenge_reduction() {
     );
     simulate(&s, 42).unwrap();
 }
+
+#[test]
+fn shared_finisher_excludes_a_zero_hp_enemy_before_its_forced_phase_change() {
+    let run = |n, transition| {
+        let mut s = back(1, 0, n);
+        // 把随机弹射固定为对最低血量敌人的致命一击，保留同一动作中的均摊段。
+        let first = s.allies[0]
+            .actions
+            .iter_mut()
+            .find(|a| matches!(a.effects.first(), Some(Effect::DynamicBounce { .. })))
+            .unwrap();
+        if transition {
+            first.effects[0] = damage(10., Target::EnemyLowestHp);
+            s.waves[0][0].initial_hp = 1.;
+            s.mechanics.enemy_phases.insert(
+                "f0".into(),
+                vec![EnemyPhase {
+                    max_hp: 1000.,
+                    toughness: None,
+                    actions: None,
+                    clear_modifiers: false,
+                }],
+            );
+        } else {
+            first.effects.remove(0);
+        }
+        simulate(&s, 42).unwrap()
+    };
+    let single = run(1, false);
+    let total = loss(&single, 0);
+    assert!(total > 0.);
+    for n in [2, 3] {
+        let r = run(n, true);
+        assert_eq!(state(&r, "f0").phase, 2);
+        close(state(&r, "f0").hp, 1000.);
+        for i in 1..n {
+            close(loss(&r, i), total / (n - 1) as f64);
+        }
+    }
+}
