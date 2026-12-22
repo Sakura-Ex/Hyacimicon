@@ -28,10 +28,10 @@ Hyacimicon/
 | --- | --- |
 | `research/account_generation/` | Rust crate `account-generator` 根据生成条件和随机源产出 `account-core` 的原始账号配置。详见[账号生成器](../modules/account-generation/README.md)。 |
 | `core/account/` | 维护共用账号类型和来源导入，将原始账号转换为静态配置和可用资源。接口与验证见[账号模块](../modules/account/README.md)。 |
-| `core/rules/` | [共用规则](../modules/rules/README.md)提供纯函数和输入类型，供运营与战斗分别调用。 |
-| `core/match/` | 计划由组装层同时依赖运营与战斗，转换战斗输入和结算结果。 |
+| `core/rules/` | Rust crate `currency-wars-rules`，提供纯函数与共用输入类型，供运营与战斗模块分别调用。详见[共用规则](../modules/rules/README.md)。 |
+| `core/match/` | 计划作为组装层同时依赖运营与战斗模块，负责转换战斗输入与结算结果。 |
 | `core/battle/` | `battle-core` 接收已组装的战斗输入，结算行动顺序、技能、伤害和状态，返回战斗结果与事件。CLI 调用同一战斗库，供调试、按种子回放和批量验证使用。 |
-| `core/run/` | 维护整局状态，提供可见局面和合法操作。校验参战阵容，接收组装层传回的结果并结算节点收益。 |
+| `core/run/` | 维护整局状态，提供可见局面与合法操作。校验参战阵容，接收组装层传回的结算结果并结算节点收益。 |
 | `core/decision/` | 用可见局面和可用资源构造模型输入，通过 `core/run/` 评估候选操作，输出运营或战斗建议。 |
 | `research/sim_native/` | 用 PyO3 提供训练和评估共用的 Python 模拟接口，依赖 Rust 模拟核心。 |
 | `research/training/`、`research/evaluation/` | 通过 `sim_native` 调用模拟，采集轨迹、训练模型、回放对局和比较策略。 |

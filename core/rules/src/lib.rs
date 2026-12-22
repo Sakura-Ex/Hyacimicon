@@ -59,6 +59,8 @@ impl SvarogBuild {
         self.enhancements.contains(&id)
     }
 
+    /// 检查编号与重复选择。独立战斗场景可直接指定高阶效果。
+    /// 正式对局由运营在逐次选择时另行检查前置等级、次数和费用。
     pub fn validate(&self) -> Result<(), String> {
         let mut selected = std::collections::BTreeSet::new();
         for &id in &self.enhancements {

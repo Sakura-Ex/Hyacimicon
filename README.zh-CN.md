@@ -15,7 +15,7 @@
 | --- | --- |
 | [账号生成器](docs/modules/account-generation/account-generation.md) | Rust 版已实现，使用内置 4.7 数据离线生成样例账号，可直接交给实际配置转换。 |
 | [账号适配器与配置转换](docs/modules/account/README.md) | 已实现，支持 reliquary-archiver v4 账号导入、未持有角色试用补齐、练度保底、装备映射和静态面板计算。 |
-| [货币战争共用规则](docs/modules/rules/README.md) | 已实现角色规则、站位限制和共用输入类型。运行 `cargo test --locked -p currency-wars-rules` 即可验证，无需私有资料。 |
+| [货币战争共用规则](docs/modules/rules/README.md) | 已实现。包含角色规则、站位限制与共用输入类型。运行 `cargo test --locked -p currency-wars-rules` 即可验证，无需私有数据。 |
 | 整局环境 | 计划中。模拟节点、商店、投资与资源结算。 |
 | 运营决策器 | 设计中。当前优先确定单个节点的可见观测、合法操作和评价方式。模型训练待实现。 |
 | 战斗引擎 | 独立开发分支已有原型，可验证部分战斗规则，待接入整局环境。 |

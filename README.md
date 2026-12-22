@@ -15,7 +15,7 @@ An open-source AI strategy research and assistance project for Currency Wars in 
 | --- | --- |
 | [Account generator](docs/modules/account-generation/account-generation.md) | Implemented in Rust. Uses bundled 4.7 data to generate offline sample accounts that flow directly into account configuration conversion. |
 | [Account adapter and configuration conversion](docs/modules/account/README.md) | Implemented. Supports Reliquary Archiver v4 account import, trial configurations for unowned characters, progression floors, equipment mapping, and static-panel calculation. |
-| [Shared Currency Wars rules](docs/modules/rules/README.md) | Character rules, placement constraints and shared inputs. Run `cargo test --locked -p currency-wars-rules` without private data. |
+| [Shared Currency Wars rules](docs/modules/rules/README.md) | Implemented. Provides character rules, placement constraints, and shared input types. Verifiable without private data via `cargo test --locked -p currency-wars-rules`. |
 | Run environment | Planned. Simulates stages, shops, investments, and resource settlement. |
 | Operations decision engine | In design. The current priority is defining observations, legal actions, and evaluation for one stage. Model training is planned. |
 | Combat engine | A prototype on a separate development branch tests a subset of combat rules. Integration with the run environment is planned. |

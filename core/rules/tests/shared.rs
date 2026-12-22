@@ -41,16 +41,45 @@ fn only_mandatory_back_row_roles_restrict_placement() {
 
 #[test]
 fn svarog_allows_repeated_readiness_and_checks_remaining_choices() {
-    let mut build = SvarogBuild {
-        enhancements: vec![1001, 4001, 4001, 2006, 3009, 5001],
+    for enhancements in [
+        vec![4001, 4001],
+        vec![1003],
+        vec![1001, 1003],
+        vec![1001, 1002, 1003],
+        vec![3001, 3005],
+    ] {
+        let build = SvarogBuild { enhancements };
+        assert_eq!(build.validate(), Ok(()));
+        assert!(build.has(build.enhancements[0]));
+        assert!(!build.has(5002));
+    }
+    let duplicate = SvarogBuild {
+        enhancements: vec![1001, 1001],
     };
-    assert_eq!(build.validate(), Ok(()));
-    assert!(build.has(5001));
-    assert!(!build.has(5002));
-    build.enhancements.push(1001);
-    assert!(build.validate().is_err());
-    build.enhancements = vec![4001, 4002];
-    assert!(build.validate().is_err());
+    assert_eq!(
+        duplicate.validate(),
+        Err("duplicate Svarog enhancement 1001".into())
+    );
+    let unknown = SvarogBuild {
+        enhancements: vec![4002],
+    };
+    assert_eq!(
+        unknown.validate(),
+        Err("unknown Svarog enhancement 4002".into())
+    );
+}
+
+#[test]
+fn flame_curves_preserve_each_tier() {
+    for (role, values) in [
+        (140202, [8, 26, 3355, 6330]),
+        (100502, [6, 20, 1000, 5000]),
+        (100402, [2, 6, 14, 36]),
+    ] {
+        for (star, value) in (1..=4).zip(values) {
+            assert_eq!(phainon_flame_value(role, star), Some(value));
+        }
+    }
 }
 
 #[test]
@@ -90,8 +119,11 @@ fn diagnostics_accept_legacy_traits_and_check_damage_fields() -> Result<(), serd
         serde_json::to_value(damage)?,
         serde_json::json!({"dealt":130, "taken":80})
     );
-    assert!(
-        serde_json::from_str::<DamagePercent>(r#"{"dealt":130,"taken":80,"extra":1}"#).is_err()
+    assert_eq!(
+        serde_json::from_str::<DamagePercent>(r#"{"dealt":130,"taken":80}"#)?,
+        damage
     );
+    let result = serde_json::from_str::<DamagePercent>(r#"{"dealt":130,"taken":80,"extra":1}"#);
+    assert!(matches!(result, Err(error) if error.to_string().contains("unknown field `extra`")));
     Ok(())
 }
