@@ -249,7 +249,7 @@ pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     base: f64,
-    war: bool,
+    speed_bonus_ratio: f64,
 ) -> Result<(), String> {
     let entity_id = scene.khaslana_id();
     let listeners = passives(input, &entity_id);
@@ -271,7 +271,7 @@ pub(super) fn install(
     }
     // AvatarPromotionConfig 1408。玩法被动还会继承速度增幅。
     let e1 = input.eidolons >= 1;
-    let ratio = if e1 { 0.66 } else { 0.60 };
+    let ratio = super::form_speed_ratio(input);
     let form = Transformation {
         entity_id,
         entity_actions: actions(input),
@@ -283,7 +283,7 @@ pub(super) fn install(
         speed: base * ratio,
         speed_increment: if e1 { base * 0.015 } else { 0. },
         speed_cap: if e1 { base * 0.84 } else { base * ratio },
-        speed_bonus_ratio: if war { ratio } else { 0. },
+        speed_bonus_ratio,
         weakness: Element::Physical,
         actions: vec![
             (RAIN.into(), vec![at_least(SCOURGE, 4.)]),

@@ -1,5 +1,5 @@
 //! 4.7 Avatar_Phainon_00_Ability、AvatarSkillConfig 140801–11、AvatarRankConfig 140801–06。
-//! 1408029901–04 替换玩法被动。专属终结技资源负责火种扣费和溢出保留。
+//! 专属终结技资源负责火种扣费和溢出保留。
 mod actions;
 mod khaslana;
 mod talent;
@@ -136,10 +136,19 @@ fn growth(level: u8) -> f64 {
     1. + 0.1 * f64::from(steps) + 0.025 * f64::from(steps.saturating_sub(5).min(4))
 }
 
+pub(crate) fn form_speed_ratio(input: &CharacterBuild) -> f64 {
+    if input.eidolons >= 1 {
+        0.66
+    } else {
+        0.60
+    }
+}
+
+/// 额外速度的继承比例由形态入口指定，基础速度仍按星魂计算。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
-    war: bool,
+    speed_bonus_ratio: f64,
 ) -> Result<(), String> {
     // 变身结束的团队加速按每位接受者自己的速度白值计算。
     let base = scene.ensure_base_speed(94.);
@@ -174,7 +183,7 @@ pub(crate) fn install(
     scene.set_initial_energy(0.);
     talent::install(scene, input)?;
     scene.set_actions(actions::build(input));
-    khaslana::install(scene, input, base, war)
+    khaslana::install(scene, input, base, speed_bonus_ratio)
 }
 
 // 在双方均已组装后绑定。单独启用续期条件的场景仍使用原有变身规则。

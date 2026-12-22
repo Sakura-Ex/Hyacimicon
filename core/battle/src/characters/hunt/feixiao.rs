@@ -23,17 +23,23 @@ const SPEED: &str = "feixiao/speed";
 const POWER: &str = "feixiao/attack";
 const CRIT: &str = "feixiao/technique_crit";
 
-/// 玩法提供分段倍率、勋阶和额外目标。初始战勋只含运营层带入的累计值。
-pub(crate) struct War {
-    pub on_finish: Effect,
-    pub scale: f64,
-    pub opening: Vec<Effect>,
-    pub spread: Vec<Effect>,
-    pub finish_spread: Vec<Effect>,
-    pub extra: E,
+/// 一次安装所需的飞黄获取规则和终结技。普攻、战技与追击共用本体实现。
+pub(crate) struct Skills<'a> {
+    build: &'a CharacterBuild,
+    pub charge: Effect,
+    pub ultimate: ultimate::Ultimate,
 }
 
-/// 构造相加表达式，保留结算时读取的动态值。
+impl<'a> Skills<'a> {
+    pub(crate) fn new(build: &'a CharacterBuild) -> Self {
+        Self {
+            build,
+            charge: charge(build),
+            ultimate: ultimate::Ultimate::new(build),
+        }
+    }
+}
+
 pub(crate) fn add(left: E, right: E) -> E {
     E::Add {
         left: left.into(),
@@ -173,7 +179,7 @@ fn half() -> Effect {
 }
 
 /// 从十一点半获得整点时，将已有的半点进度留到下次扣费后。
-fn full() -> Vec<Effect> {
+pub(crate) fn full() -> Vec<Effect> {
     vec![
         when(
             compare(
@@ -188,8 +194,7 @@ fn full() -> Vec<Effect> {
 }
 
 /// 每次完整攻击只记一次。后台按独立的一次一档计算，二魂将前六次追击提高到一点。
-fn counters(b: &CharacterBuild, war: bool) -> Vec<Trigger> {
-    use BattleEvent::*;
+fn charge(b: &CharacterBuild) -> Effect {
     let mut count = half();
     if b.eidolons >= 2 {
         let mut enhanced = vec![set(COUNT, add(var(COUNT), n(1.)))];
@@ -203,16 +208,11 @@ fn counters(b: &CharacterBuild, war: bool) -> Vec<Trigger> {
             vec![count],
         );
     }
-    if war {
-        count = branch(
-            Condition::EventSourceOnRow {
-                row: BattleRow::Back,
-                roster_only: false,
-            },
-            full(),
-            vec![count],
-        );
-    }
+    count
+}
+
+fn counters(b: &CharacterBuild, count: Effect) -> Vec<Trigger> {
+    use BattleEvent::*;
     let valid = all(vec![
         Condition::TeamAttackHitEnemy,
         Condition::Not {
@@ -386,68 +386,64 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
 }
 
 /// 安装风属性巡猎飞霄。终结技门槛和费用均为六点，普通能量回复不改变飞黄。
-pub(crate) fn install(
-    scene: &mut CharacterSetup<'_>,
-    b: &CharacterBuild,
-    war: Option<War>,
-) -> Result<(), String> {
-    scene.register_resource(ResourceDefinition {
-        initial: b.initial_energy.unwrap_or(0.),
-        maximum: 12.,
-        threshold: 6.,
-        cost: Some(6.),
-        promoted_maximum: None,
-        dynamic_key: None,
-    })?;
-    scene.disable_energy();
-    // 四魂按基础速度计算加速。保留调用方指定的白值，普通模板使用角色基础速度。
-    scene.ensure_base_speed(112.);
-    for (key, value) in [(READY, 1.), (COUNT, 0.), (OVERFLOW, 0.)] {
-        scene.set_value(key.into(), value);
+impl Skills<'_> {
+    pub(crate) fn install(self, scene: &mut CharacterSetup<'_>) -> Result<(), String> {
+        let b = self.build;
+        scene.register_resource(ResourceDefinition::paid(
+            b.initial_energy.unwrap_or(0.),
+            12.,
+            6.,
+        ))?;
+        scene.disable_energy();
+        // 四魂按基础速度计算加速。保留调用方指定的白值，普通模板使用角色基础速度。
+        scene.ensure_base_speed(112.);
+        for (key, value) in [(READY, 1.), (COUNT, 0.), (OVERFLOW, 0.)] {
+            scene.set_value(key.into(), value);
+        }
+        scene.add_triggers(counters(b, self.charge));
+        let mut opening = vec![];
+        if b.traces.b1 {
+            opening.push(gain(n(3.)));
+        }
+        if b.traces.b2 {
+            register(
+                scene,
+                "feixiao/insert_crit",
+                Property::InsertCritDamage,
+                0.36,
+                None,
+            )?;
+            opening.push(apply("feixiao/insert_crit"));
+        }
+        if b.traces.b3 {
+            register(scene, POWER, Property::AttackAddedRatio, 0.48, Some(3))?;
+            scene.add_trigger(hook(
+                BattleEvent::BeforeSkillUse,
+                Some(&b.owner),
+                Some(SKILL),
+                vec![apply(POWER)],
+            ));
+        }
+        if b.eidolons >= 6 {
+            register(
+                scene,
+                "feixiao/penetration",
+                Property::UltimateResistancePenetration,
+                0.2,
+                None,
+            )?;
+            opening.push(apply("feixiao/penetration"));
+        }
+        if b.technique {
+            opening.push(gain(n(1.)));
+            technique(scene, b)?;
+        }
+        if !opening.is_empty() {
+            scene.add_trigger(hook(BattleEvent::BattleStart, None, None, opening));
+        }
+        let chase = follow(scene, b)?;
+        scene.set_actions(vec![direct(b, true), direct(b, false), chase]);
+        self.ultimate.install(scene, b);
+        Ok(())
     }
-    scene.add_triggers(counters(b, war.is_some()));
-    let mut opening = vec![];
-    if b.traces.b1 {
-        opening.push(gain(n(3.)));
-    }
-    if b.traces.b2 {
-        register(
-            scene,
-            "feixiao/insert_crit",
-            Property::InsertCritDamage,
-            0.36,
-            None,
-        )?;
-        opening.push(apply("feixiao/insert_crit"));
-    }
-    if b.traces.b3 {
-        register(scene, POWER, Property::AttackAddedRatio, 0.48, Some(3))?;
-        scene.add_trigger(hook(
-            BattleEvent::BeforeSkillUse,
-            Some(&b.owner),
-            Some(SKILL),
-            vec![apply(POWER)],
-        ));
-    }
-    if b.eidolons >= 6 {
-        register(
-            scene,
-            "feixiao/penetration",
-            Property::UltimateResistancePenetration,
-            0.2,
-            None,
-        )?;
-        opening.push(apply("feixiao/penetration"));
-    }
-    if b.technique {
-        opening.push(gain(n(1.)));
-        technique(scene, b)?;
-    }
-    if !opening.is_empty() {
-        scene.add_trigger(hook(BattleEvent::BattleStart, None, None, opening));
-    }
-    let chase = follow(scene, b)?;
-    scene.set_actions(vec![direct(b, true), direct(b, false), chase]);
-    ultimate::install(scene, b, war);
-    Ok(())
 }

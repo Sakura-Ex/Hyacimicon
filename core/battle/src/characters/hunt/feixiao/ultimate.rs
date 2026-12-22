@@ -54,70 +54,86 @@ fn classify(b: &CharacterBuild, effects: Vec<Effect>) -> Vec<Effect> {
 }
 
 /// 闪裂刃舞分两次命中，钺贯天冲一次命中。选招与击破状态相符时追加倍率。
-fn choice(b: &CharacterBuild, war: Option<&War>, blade: bool, steps: f64) -> Action {
-    let scale = war.map_or(1., |w| w.scale);
-    let damage = |matched: bool| {
-        let ratio =
-            (0.36 + 0.024 * steps + if matched { 0.15 + 0.015 * steps } else { 0. }) * scale;
-        let value = add(n(ratio), war.map_or(n(0.), |w| w.extra.clone()));
-        if blade {
-            let mut hits = hit(b, value.clone(), 0.1, 5.);
-            hits.extend(hit(b, value, 0.9, 5.));
-            hits
-        } else {
-            hit(b, value, 1., 5.)
-        }
-    };
-    let mut effects = vec![branch(broken(), damage(blade), damage(!blade))];
-    if let Some(w) = war {
-        effects.extend(w.spread.clone());
-    }
-    if b.eidolons >= 1 {
-        effects.push(set(
-            STACKS,
-            E::Minimum {
-                left: add(var(STACKS), n(1.)).into(),
-                right: n(5.).into(),
-            },
-        ));
-    }
-    effects.push(set(LEFT, add(var(LEFT), n(-1.))));
-    action(
-        if blade { BLADE } else { AXE },
-        ActionKind::FollowUp,
-        classify(b, effects),
-    )
+/// 匹配击破状态的倍率、未匹配倍率、尾击及各段附加效果均在动作执行时求值。
+pub(crate) struct Ultimate {
+    pub matched: E,
+    pub unmatched: E,
+    pub finisher: E,
+    pub opening: Vec<Effect>,
+    pub after_choice: Vec<Effect>,
+    pub after_finisher: Vec<Effect>,
+    pub cleanup: Vec<Effect>,
 }
 
-/// 本次段数由施放前的勋阶决定。主目标提前退场时也要清理本次计数。
-pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, war: Option<War>) {
-    let steps = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3));
-    let mut opening = vec![set(LEFT, n(6.)), set(STACKS, n(0.))];
-    let mut cleanup = vec![set(LEFT, n(0.)), set(STACKS, n(0.))];
-    let mut last = n(0.96 + 0.064 * steps);
-    if let Some(w) = &war {
-        opening.extend(w.opening.clone());
-        last = add(times(last, n(w.scale)), w.extra.clone());
-        cleanup.push(w.on_finish.clone());
+impl Ultimate {
+    pub(super) fn new(b: &CharacterBuild) -> Self {
+        let steps = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3));
+        let ratio = 0.36 + 0.024 * steps;
+        Self {
+            matched: n(ratio + (0.15 + 0.015 * steps)),
+            unmatched: n(ratio),
+            finisher: n(0.96 + 0.064 * steps),
+            opening: vec![set(LEFT, n(6.)), set(STACKS, n(0.))],
+            after_choice: vec![],
+            after_finisher: vec![],
+            cleanup: vec![set(LEFT, n(0.)), set(STACKS, n(0.))],
+        }
     }
-    let mut finish = hit(b, last, 1., 0.);
-    if let Some(w) = &war {
-        finish.extend(w.finish_spread.clone());
+    fn choice(&self, b: &CharacterBuild, blade: bool) -> Action {
+        let damage = |matched: bool| {
+            let value = if matched {
+                self.matched.clone()
+            } else {
+                self.unmatched.clone()
+            };
+            if blade {
+                let mut hits = hit(b, value.clone(), 0.1, 5.);
+                hits.extend(hit(b, value, 0.9, 5.));
+                hits
+            } else {
+                hit(b, value, 1., 5.)
+            }
+        };
+        let mut effects = vec![branch(broken(), damage(blade), damage(!blade))];
+        effects.extend(self.after_choice.clone());
+        if b.eidolons >= 1 {
+            effects.push(set(
+                STACKS,
+                E::Minimum {
+                    left: add(var(STACKS), n(1.)).into(),
+                    right: n(5.).into(),
+                },
+            ));
+        }
+        effects.push(set(LEFT, add(var(LEFT), n(-1.))));
+        action(
+            if blade { BLADE } else { AXE },
+            ActionKind::FollowUp,
+            classify(b, effects),
+        )
     }
-    scene.add_action(action(ULT, ActionKind::Ultimate, opening));
-    scene.add_action(choice(b, war.as_ref(), true, steps));
-    scene.add_action(choice(b, war.as_ref(), false, steps));
-    scene.set_combo_sequence(ComboSequence {
-        ultimate: ULT.into(),
-        broken: BLADE.into(),
-        intact: AXE.into(),
-        remaining: LEFT.into(),
-        finish: classify(b, finish),
-    });
-    scene.add_trigger(hook(
-        BattleEvent::ActionEnd,
-        Some(&b.owner),
-        Some(ULT),
-        cleanup,
-    ));
+
+    /// 本次段数由施放前的勋阶决定。主目标提前退场时也要清理本次计数。
+    pub(super) fn install(self, scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
+        let blade = self.choice(b, true);
+        let axe = self.choice(b, false);
+        let mut finish = hit(b, self.finisher, 1., 0.);
+        finish.extend(self.after_finisher);
+        scene.add_action(action(ULT, ActionKind::Ultimate, self.opening));
+        scene.add_action(blade);
+        scene.add_action(axe);
+        scene.set_combo_sequence(ComboSequence {
+            ultimate: ULT.into(),
+            broken: BLADE.into(),
+            intact: AXE.into(),
+            remaining: LEFT.into(),
+            finish: classify(b, finish),
+        });
+        scene.add_trigger(hook(
+            BattleEvent::ActionEnd,
+            Some(&b.owner),
+            Some(ULT),
+            self.cleanup,
+        ));
+    }
 }

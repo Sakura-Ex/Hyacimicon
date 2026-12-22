@@ -275,6 +275,49 @@ fn merit_thresholds_change_only_the_next_ultimate() {
 }
 
 #[test]
+fn consecutive_ultimates_read_updated_merit_in_the_same_battle() {
+    use battle_core::decision::DecisionPoint::{Insert, SegmentTarget};
+    for (merit, first, second) in [(19, 6, 9), (59, 9, 9), (119, 9, 15), (121, 15, 15)] {
+        let mut s = install(raw(Front, 3), build(S2, 12.), merit);
+        s.max_actions = 2;
+        let mut session = launch(&s);
+        let mut first_loss = 0.;
+        for (cast, segments) in [first, second].into_iter().enumerate() {
+            if cast == 1 {
+                let d = next_decision(&mut session);
+                assert_eq!(d.point, Insert);
+                close(
+                    observed(&d, "fei").dynamic_values[MERIT],
+                    f64::from(merit + 1),
+                );
+                first_loss = s.waves[0][0].stats.max_hp - observed(&d, "f0").hp;
+                let op = d
+                    .legal
+                    .into_iter()
+                    .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
+                    .unwrap();
+                session.submit_targeted(d.id, op, "f0").unwrap();
+            }
+            for i in 1..=segments {
+                let d = next_decision(&mut session);
+                assert_eq!(d.point, SegmentTarget);
+                assert_eq!(d.observation.segment_index, Some(i));
+                session.submit(d.id, Some(d.legal[0].clone())).unwrap();
+            }
+        }
+        let r = play_steps(&s, session, &[]);
+        close(charge(&r), 0.);
+        close(state(&r, "fei").dynamic_values[MERIT], f64::from(merit + 2));
+        if merit == 59 {
+            assert!(enemy_loss(&r, 2) > 0.);
+        }
+        if merit == 121 {
+            assert!(enemy_loss(&r, 0) > first_loss * 2.);
+        }
+    }
+}
+
+#[test]
 fn opening_trace_counts_a_missed_follow_up_but_not_an_already_used_one() {
     let mut b = build(BASE, 0.);
     b.traces.b1 = true;

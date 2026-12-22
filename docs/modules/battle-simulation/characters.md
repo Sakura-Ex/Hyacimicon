@@ -89,6 +89,8 @@ scene.install_lineup(&builds, team)?;
 
 ### 031 飞霄
 
+[本体](../../../core/battle/src/characters/hunt/feixiao.rs)构造飞黄获取规则和[终结技](../../../core/battle/src/characters/hunt/feixiao/ultimate.rs)。货币战争入口接入后台计数、战勋、扩散和收尾效果，最后统一安装一次。连续两次施放时，后一次按前一次结束后的战勋重新计算段数、目标和倍率。
+
 - [本体](../../../core/battle/src/characters/hunt/feixiao.rs)与[逐段终结技](../../../core/battle/src/characters/hunt/feixiao/ultimate.rs)采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的 AvatarSkillConfig、角色行迹与星魂配置。对照[中文机制解析](https://news.17173.com/z/xqtd/content/09042024/234548125.shtml)、[追击换目标](https://news.17173.com/z/xqtd/content/09222024/191857296.shtml)、[削韧数据](https://news.17173.com/content/09062024/163019755.shtml)和 [KQM](https://hsr.keqingmains.com/q/feixiao-quickguide/)。完整攻击计一次，战技自带追击独立结算。满 12 点额外保留半点进度。二魂每回合前六次符合条件的追击各提供一点。秘技牵引数由场景变量 `feixiao/dragged` 提供，缺省为一。
 - 终结技启动时选择主目标并支付六点。手动在每次 `SegmentTarget` 选择闪裂刃舞或钺贯天冲，自动按每段开始时的击破状态选择。目标退场或等待转阶段时结束本次连击，保留原目标绑定。专项覆盖手动分叉、击破后换招、跨波追击、三档星级与零至六魂混编回放。
 - [S2](../../../core/battle/src/currency_wars/characters/hunt/feixiao.rs)依据 GridFightRoleStar、GridFightRankAttachment、GridFightFrontSkill、GridFightRoleGlobalModifier 的 122002 条目及[入画奇航图鉴](https://wiki.biligame.com/sr/货币战争/飞霄)。前台每两次、后台每一次攻击提供一点飞黄。执旗、飞骑、云麾、天将从有效战勋 0、20、60、120 起生效，分别攻击 6、9、9、15 段后收尾。前两档扩散，后两档覆盖其他敌人。

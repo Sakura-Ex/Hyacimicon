@@ -3,7 +3,7 @@
 use crate::{
     characters::{
         attack_damage,
-        hunt::feixiao::{self as base, add, branch, compare, times, War},
+        hunt::feixiao::{self as base, add, branch, compare, times},
         n, set, var,
     },
     elements::Element::Wind,
@@ -100,22 +100,34 @@ pub(crate) fn install(
         n(step),
     );
     let ratio = add(n(0.6 * scale), extra.clone());
-    base::install(
-        scene,
-        b,
-        Some(War {
-            on_finish: set(
-                MERIT,
-                E::Minimum {
-                    left: add(var(MERIT), n(1.)).into(),
-                    right: n(f64::from(u32::MAX)).into(),
-                },
-            ),
-            scale,
-            opening,
-            spread: vec![spread(b, rank.clone(), ratio.clone(), 5. / 3.)],
-            finish_spread: vec![spread(b, rank, ratio, 10.)],
-            extra,
-        }),
-    )
+    let mut skills = base::Skills::new(b);
+    // 后台攻击整点计入，前台保留本体的半点、二魂和溢出处理。
+    skills.charge = branch(
+        Condition::EventSourceOnRow {
+            row: BattleRow::Back,
+            roster_only: false,
+        },
+        base::full(),
+        vec![skills.charge],
+    );
+
+    // 战勋在每次施放后变化。段数、扩散目标和超额加成保留对战斗变量的引用。
+    let ultimate = &mut skills.ultimate;
+    let boost = |value: &E| add(times(value.clone(), n(scale)), extra.clone());
+    ultimate.matched = boost(&ultimate.matched);
+    ultimate.unmatched = boost(&ultimate.unmatched);
+    ultimate.finisher = boost(&ultimate.finisher);
+    ultimate.opening.extend(opening);
+    ultimate
+        .after_choice
+        .push(spread(b, rank.clone(), ratio.clone(), 5. / 3.));
+    ultimate.after_finisher.push(spread(b, rank, ratio, 10.));
+    ultimate.cleanup.push(set(
+        MERIT,
+        E::Minimum {
+            left: add(var(MERIT), n(1.)).into(),
+            right: n(f64::from(u32::MAX)).into(),
+        },
+    ));
+    skills.install(scene)
 }

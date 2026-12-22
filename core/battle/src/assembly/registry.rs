@@ -272,7 +272,7 @@ const PHAINON: CharacterRegistration = CharacterRegistration {
     max_energy: 12.,
     initial_energy: 0.,
     install: |scene, input, _, _| {
-        crate::characters::destruction::phainon::install(scene, input, false)
+        crate::characters::destruction::phainon::install(scene, input, 0.)
     },
 };
 
@@ -315,7 +315,9 @@ const FEIXIAO: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 12.,
     initial_energy: 0.,
-    install: |scene, input, _, _| crate::characters::hunt::feixiao::install(scene, input, None),
+    install: |scene, input, _, _| {
+        crate::characters::hunt::feixiao::Skills::new(input).install(scene)
+    },
 };
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
     id: 1218,

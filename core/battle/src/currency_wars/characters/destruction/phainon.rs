@@ -26,7 +26,8 @@ pub(crate) fn install(
         khaslana::install(scene, input, i)?;
     } else {
         // 先登记基础速度，薪火按白值加速，变身在战斗中读取实际速度增幅。
-        crate::characters::destruction::phainon::install(scene, input, true)?;
+        use crate::characters::destruction::phainon as base;
+        base::install(scene, input, base::form_speed_ratio(input))?;
     }
     crate::currency_wars::fire_thief::install(scene, input, team, flame)
 }
