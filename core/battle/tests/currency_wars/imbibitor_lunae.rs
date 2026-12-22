@@ -774,6 +774,24 @@ fn scene(b: CharacterBuild, sp: u8, team: TeamBuild) -> Scenario {
     s
 }
 #[test]
+fn war_unenhanced_basic_applies_the_correction_once() {
+    for (stars, strength) in [(1, 2.), (2, 3.2), (3, 20.)] {
+        let mut b = build(121302);
+        b.stars = stars;
+        let s = scene(b, 0, TeamBuild::default());
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        strike(&s, &mut session, 0, DecisionPoint::NormalTurn);
+        assert!(!matches!(
+            session.advance().unwrap(),
+            BattleStep::Decision(_)
+        ));
+        let result = session.into_result().unwrap();
+        // 零魂普攻两段各 50%，第二段吃一层亢心。S2 基础修正 +125%。
+        close(loss(&result, 2), (5. + 5. * 1.14) * strength * 2.25);
+    }
+}
+
+#[test]
 fn base_auto_uses_the_strongest_affordable_basic_and_caps_at_three() {
     for (sp, left, energy, primary, side) in [
         (0, 1, 20., 10.7, 0.),

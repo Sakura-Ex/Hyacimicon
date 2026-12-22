@@ -169,6 +169,7 @@ fn role_panels_overwrite_only_their_base_values_and_keep_equipment() {
     for (id, row, front, back, correction, per_rank) in [
         (151112, Front, 280., 23., 0., 0.),
         (141402, Back, 160., 320., 0.5, 0.),
+        (121302, Front, 320., 23., 1.25, 0.1),
         (121802, Front, 240., 23., 1., 0.1),
         (131702, Front, 160., 240., 0.75, 0.05),
         (131702, Back, 160., 240., 0.75, 0.05),
