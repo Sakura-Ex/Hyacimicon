@@ -1,8 +1,8 @@
 //! 椒丘 1218。4.7 dfdfe3337，AvatarSkillConfig、AvatarRankConfig、
 //! AvatarSkillTreeConfig 1218101–03 与 Avatar_Jiaoqiu_00_Ability。
 use crate::{
-    characters::skill_growth_steps as growth,
-    elements::{DamageElement, Element},
+    characters::{attack_hit, skill_growth_steps as growth},
+    elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
     model::*,
@@ -202,29 +202,14 @@ fn hit(
     ratio: f64,
     stance: f64,
 ) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Fire,
-        },
-        attack_type,
-        can_crit: true,
+    attack_hit(
+        Element::Fire,
         target,
-    }];
-    if let Some(break_damage) = b.break_damage.filter(|_| stance > 0.) {
-        effects.push(Effect::ElementalToughness {
-            amount: stance,
-            element: Element::Fire,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
-    }
-    effects
+        attack_type,
+        n(ratio),
+        stance,
+        b.break_damage.filter(|_| stance > 0.),
+    )
 }
 
 fn actions(b: &CharacterBuild, ultimate: f64) -> Vec<Action> {

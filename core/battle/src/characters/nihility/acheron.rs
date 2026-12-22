@@ -4,8 +4,8 @@ pub(crate) mod resources;
 pub(crate) mod ultimate;
 
 use crate::{
-    characters::{n, skill_growth_steps},
-    elements::{DamageElement, Element},
+    characters::{attack_damage, n, skill_growth_steps},
+    elements::Element,
     model::*,
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
@@ -32,17 +32,7 @@ fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
 }
 
 fn hit(b: &CharacterBuild, target: Target, ty: AttackType, ratio: f64, stance: f64) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Thunder,
-        },
-        attack_type: ty,
-        can_crit: true,
-        target,
-    }];
+    let mut effects = vec![attack_damage(Element::Thunder, target, ty, n(ratio))];
     if let Some(break_damage) = b.break_damage.filter(|_| stance > 0.) {
         let ignore = ty == AttackType::Maze || (ty == AttackType::Direct && b.eidolons >= 6);
         effects.push(Effect::ElementalToughness {

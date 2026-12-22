@@ -5,8 +5,8 @@ use super::{
     ACHERON_ULTIMATE,
 };
 use crate::{
-    characters::{n, skill_growth_steps as growth},
-    elements::{DamageElement, Element},
+    characters::{attack_damage, n, skill_growth_steps as growth},
+    elements::Element,
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::Attribute,
     model::*,
@@ -75,17 +75,12 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
     let level = input.levels.ultimate + 2 * u8::from(input.eidolons >= 3);
     let rate = (0.72 + 0.048 * growth(level)) * abyss;
     let hit = |ratio: Expr, stance: f64| {
-        let mut effects = vec![Effect::ElementalDamage {
-            scale: Scale::Attack,
+        let mut effects = vec![attack_damage(
+            Element::Thunder,
+            ContextTarget,
+            AttackType::Ultimate,
             ratio,
-            flat: n(0.),
-            element: DamageElement::Fixed {
-                element: Element::Thunder,
-            },
-            attack_type: AttackType::Ultimate,
-            can_crit: true,
-            target: ContextTarget,
-        }];
+        )];
         if let Some(break_damage) = input.break_damage.filter(|_| stance > 0.) {
             effects.push(Effect::ElementalToughness {
                 amount: stance,

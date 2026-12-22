@@ -1,6 +1,7 @@
 use crate::{
+    elements::{DamageElement, Element},
     expression::Expression as Expr,
-    model::{Effect, Target},
+    model::{AttackType, BreakDamage, Effect, Scale, Target},
 };
 
 pub(crate) mod abundance {
@@ -46,6 +47,56 @@ pub(crate) fn skill_growth_steps(level: u8) -> f64 {
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
+}
+
+pub(crate) fn attack_damage(
+    element: Element,
+    target: Target,
+    attack_type: AttackType,
+    ratio: Expr,
+) -> Effect {
+    Effect::ElementalDamage {
+        scale: Scale::Attack,
+        ratio,
+        flat: n(0.),
+        element: DamageElement::Fixed { element },
+        attack_type,
+        can_crit: true,
+        target,
+    }
+}
+
+fn attack_toughness(
+    element: Element,
+    target: Target,
+    amount: f64,
+    break_damage: BreakDamage,
+) -> Effect {
+    Effect::ElementalToughness {
+        amount,
+        element,
+        ignore_weakness: 0.,
+        efficiency: 0.,
+        super_break: None,
+        break_damage,
+        target,
+    }
+}
+
+/// 单段先结算攻击力伤害，再按传入的击破配置削韧。攻击分组和收尾由技能决定。
+pub(crate) fn attack_hit(
+    element: Element,
+    target: Target,
+    attack_type: AttackType,
+    ratio: Expr,
+    amount: f64,
+    break_damage: Option<BreakDamage>,
+) -> Vec<Effect> {
+    let mut effects = vec![attack_damage(element, target, attack_type, ratio)];
+    if let Some(break_damage) = break_damage {
+        effects.push(attack_toughness(element, target, amount, break_damage));
+    }
+    effects
 }
 
 fn var(key: &str) -> Expr {

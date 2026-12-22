@@ -1,5 +1,6 @@
 //! 4.7 dfdfe3337 Avatar_Jade_00_Ability，131401–131407 与 Avatar_Jade_00_ComplexSkillAI。
 use crate::{
+    characters::attack_hit,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
@@ -208,27 +209,14 @@ fn hit(
     ratio: f64,
     amount: f64,
 ) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: QUANTUM,
-        attack_type,
-        can_crit: true,
+    attack_hit(
+        Element::Quantum,
         target,
-    }];
-    if let Some(break_damage) = input.break_damage.filter(|_| amount > 0.) {
-        effects.push(Effect::ElementalToughness {
-            amount,
-            element: Element::Quantum,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
-    }
-    effects
+        attack_type,
+        n(ratio),
+        amount,
+        input.break_damage.filter(|_| amount > 0.),
+    )
 }
 
 fn follow(input: &CharacterBuild, base: f64, extra: f64) -> Action {

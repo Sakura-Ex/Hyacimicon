@@ -2,9 +2,9 @@
 //! AvatarRankConfig、AvatarSkillTreeConfig 1510004（助战与协议随天赋升级）。
 mod ultimate;
 
-use crate::characters::skill_growth_steps as growth;
 use crate::{
-    elements::{DamageElement, Element},
+    characters::{attack_damage, skill_growth_steps as growth},
+    elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
     model::*,
@@ -127,17 +127,7 @@ fn listen(
 }
 
 fn hit(b: &CharacterBuild, target: Target, ty: AttackType, ratio: f64, stance: f64) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Fire,
-        },
-        attack_type: ty,
-        can_crit: true,
-        target,
-    }];
+    let mut effects = vec![attack_damage(Element::Fire, target, ty, n(ratio))];
     if let Some(break_damage) = b.break_damage.filter(|_| stance > 0.) {
         let toughness = |ignore_weakness| Effect::ElementalToughness {
             amount: stance / 3.,

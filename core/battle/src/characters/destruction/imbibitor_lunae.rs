@@ -1,8 +1,8 @@
 //! 4.7 Avatar_DanHengIL_00_Ability，AvatarSkillConfig 121301–12，
 //! AvatarRankConfig 121301–06，AvatarSkillTreeConfig 1213101–03。
-use crate::characters::skill_growth_steps as growth;
 use crate::{
-    elements::{DamageElement, Element},
+    characters::{attack_damage, attack_toughness, skill_growth_steps as growth},
+    elements::Element,
     expression::{Expression as Expr, TargetContextField},
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
@@ -120,28 +120,12 @@ fn hit(
         };
         effects.push(conditional(weak, vec![add(WEAK, 1.)]));
     }
-    effects.push(Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed { element: IMG },
-        attack_type: kind,
-        can_crit: true,
-        target,
-    });
+    effects.push(attack_damage(IMG, target, kind, n(ratio)));
     if input.traces.b3 {
         effects.push(remove(WEAK));
     }
     if let Some(break_damage) = input.break_damage.filter(|_| stance > 0.) {
-        effects.push(Effect::ElementalToughness {
-            amount: stance,
-            element: IMG,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
+        effects.push(attack_toughness(IMG, target, stance, break_damage));
     }
     effects
 }

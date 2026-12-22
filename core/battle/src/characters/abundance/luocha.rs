@@ -1,8 +1,8 @@
 //! 罗刹。4.7 AvatarSkillConfig 120301–04、AvatarRankConfig、AvatarSkillTreeConfig
 //! 及 Avatar_Luocha_00_Ability。玩法替换在 currency_wars 中组装。
 use crate::{
-    characters::{n, set},
-    elements::{DamageElement, Element},
+    characters::{attack_hit, n, set},
+    elements::Element,
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Read},
     model::*,
@@ -202,28 +202,14 @@ fn hit(
     ratio: f64,
     amount: f64,
 ) -> Vec<Effect> {
-    let element = Element::Imaginary;
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed { element },
-        attack_type,
-        can_crit: true,
+    attack_hit(
+        Element::Imaginary,
         target,
-    }];
-    if let Some(break_damage) = b.break_damage {
-        effects.push(Effect::ElementalToughness {
-            amount,
-            element,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
-    }
-    effects
+        attack_type,
+        n(ratio),
+        amount,
+        b.break_damage,
+    )
 }
 fn basic(b: &CharacterBuild) -> Action {
     let ratio = 0.4 + 0.1 * f64::from(b.levels.basic + u8::from(b.eidolons >= 3));

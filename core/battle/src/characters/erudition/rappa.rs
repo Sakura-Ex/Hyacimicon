@@ -1,7 +1,7 @@
 //! 4.7 Avatar_Rappa_00_Ability，131701–04、07、08、10、12、18。
-use crate::characters::skill_growth_steps as growth;
 use crate::{
-    elements::{DamageElement, Element::Imaginary},
+    characters::{attack_damage, skill_growth_steps as growth},
+    elements::Element::Imaginary,
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Read},
     model::*,
@@ -192,15 +192,7 @@ fn area(area: TargetArea, effects: Vec<Effect>) -> Effect {
 }
 
 fn damage(target: Target, ratio: f64) -> Effect {
-    Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed { element: Imaginary },
-        attack_type: AttackType::Direct,
-        can_crit: true,
-        target,
-    }
+    attack_damage(Imaginary, target, AttackType::Direct, n(ratio))
 }
 
 fn toughness(

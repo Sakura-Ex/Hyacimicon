@@ -1,7 +1,7 @@
 //! Avatar_Hanya_00_Ability，承负按施放次数结算。战技伤害后挂印，秘技在首波挂印。
-use crate::characters::skill_growth_steps as growth;
 use crate::{
-    elements::{DamageElement, Element},
+    characters::{attack_hit, skill_growth_steps as growth},
+    elements::Element,
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Layer, Read},
     model::*,
@@ -139,29 +139,14 @@ pub(crate) fn trigger(
     }
 }
 pub(crate) fn hit(input: &CharacterBuild, target: Target, ratio: f64, amount: f64) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Physical,
-        },
-        attack_type: AttackType::Direct,
-        can_crit: true,
+    attack_hit(
+        Element::Physical,
         target,
-    }];
-    if let Some(break_damage) = input.break_damage {
-        effects.push(Effect::ElementalToughness {
-            amount,
-            element: Element::Physical,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        })
-    }
-    effects
+        AttackType::Direct,
+        n(ratio),
+        amount,
+        input.break_damage,
+    )
 }
 pub(crate) fn mark(target: Target, charges: f64) -> Vec<Effect> {
     vec![

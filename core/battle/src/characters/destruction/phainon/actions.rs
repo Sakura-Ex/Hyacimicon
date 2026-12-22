@@ -1,4 +1,5 @@
 use super::*;
+use crate::characters::attack_hit;
 
 pub(super) fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
@@ -19,29 +20,14 @@ pub(super) fn hit(
     ratio: Expr,
     amount: f64,
 ) -> Vec<Effect> {
-    let mut out = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio,
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Physical,
-        },
-        attack_type,
-        can_crit: true,
+    attack_hit(
+        Element::Physical,
         target,
-    }];
-    if let Some(break_damage) = b.break_damage {
-        out.push(Effect::ElementalToughness {
-            amount,
-            element: Element::Physical,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
-    }
-    out
+        attack_type,
+        ratio,
+        amount,
+        b.break_damage,
+    )
 }
 
 pub(super) fn blast(

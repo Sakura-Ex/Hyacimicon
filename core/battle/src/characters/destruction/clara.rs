@@ -1,8 +1,8 @@
 //! 4.7 Avatar_Klara_00_Ability，AvatarSkillConfig 110701–04/07，
 //! AvatarRankConfig 110701–06，AvatarSkillTreeConfig 1107101–03。
-use crate::characters::skill_growth_steps as growth;
 use crate::{
-    elements::{DamageElement, Element},
+    characters::{attack_hit, skill_growth_steps as growth},
+    elements::Element,
     expression::Expression as Expr,
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
@@ -110,29 +110,14 @@ fn hit(
     ratio: f64,
     stance: f64,
 ) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Physical,
-        },
-        attack_type,
-        can_crit: true,
+    attack_hit(
+        Element::Physical,
         target,
-    }];
-    if let Some(break_damage) = input.break_damage.filter(|_| stance > 0.) {
-        effects.push(Effect::ElementalToughness {
-            amount: stance,
-            element: Element::Physical,
-            ignore_weakness: 0.,
-            efficiency: 0.,
-            super_break: None,
-            break_damage,
-            target,
-        });
-    }
-    effects
+        attack_type,
+        n(ratio),
+        stance,
+        input.break_damage.filter(|_| stance > 0.),
+    )
 }
 
 fn area(area: TargetArea, effects: Vec<Effect>) -> Effect {

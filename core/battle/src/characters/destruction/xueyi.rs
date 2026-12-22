@@ -4,9 +4,9 @@
 mod karma;
 mod targeting;
 
-use crate::characters::skill_growth_steps as growth;
 use crate::{
-    elements::{DamageElement, Element},
+    characters::{attack_damage, skill_growth_steps as growth},
+    elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
     model::*,
@@ -75,17 +75,12 @@ fn hit(
     amount: f64,
     ignore_weakness: f64,
 ) -> Vec<Effect> {
-    let mut effects = vec![Effect::ElementalDamage {
-        scale: Scale::Attack,
-        ratio: n(ratio),
-        flat: n(0.),
-        element: DamageElement::Fixed {
-            element: Element::Quantum,
-        },
-        attack_type,
-        can_crit: true,
+    let mut effects = vec![attack_damage(
+        Element::Quantum,
         target,
-    }];
+        attack_type,
+        n(ratio),
+    )];
     if let Some(break_damage) = input.break_damage {
         effects.push(Effect::ElementalToughness {
             amount,

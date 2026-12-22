@@ -1,7 +1,8 @@
 //! 4.7 Avatar_Xueyi / GridFight_S2_Xueyi 的 Passive_AddCount 和 PassiveAtk_Insert02。
 use super::{apply, growth, n, remove, Rules, TECHNIQUE};
 use crate::{
-    elements::{DamageElement, Element},
+    characters::attack_damage,
+    elements::Element,
     expression::Expression as Expr,
     model::*,
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
@@ -131,17 +132,12 @@ fn follow_up(input: &CharacterBuild, rules: Option<&Rules>, cap: f64) -> Action 
     let level = input.levels.talent + 2 * u8::from(input.eidolons >= 5);
     let factor = 1. + 0.1 * growth(level);
     let hit = |target, ratio: f64| {
-        let mut effects = vec![Effect::ElementalDamage {
-            scale: Scale::Attack,
-            ratio: n(ratio * factor),
-            flat: n(0.),
-            element: DamageElement::Fixed {
-                element: Element::Quantum,
-            },
-            attack_type: AttackType::Insert,
-            can_crit: true,
+        let mut effects = vec![attack_damage(
+            Element::Quantum,
             target,
-        }];
+            AttackType::Insert,
+            n(ratio * factor),
+        )];
         if let Some(break_damage) = input.break_damage {
             effects.push(Effect::ElementalToughness {
                 amount: rules.map_or(5., |r| r.follow_up_toughness),

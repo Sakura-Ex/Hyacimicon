@@ -3,9 +3,9 @@
 //! AvatarRankConfig 1100501–06、AvatarSkillTreeConfig 11005101–03。
 //! 行号对应 Avatar_Advanced_Kafka_00_Ability.json。
 pub(crate) mod assembly;
-use crate::characters::skill_growth_steps as growth;
 use crate::{
-    elements::{DamageElement, Element},
+    characters::{attack_hit, skill_growth_steps as growth},
+    elements::Element,
     expression::Expression as Expr,
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
@@ -94,29 +94,14 @@ impl Rates {
     }
 
     fn hit(&self, target: Target, attack_type: AttackType, ratio: f64, stance: f64) -> Vec<Effect> {
-        let mut effects = vec![Effect::ElementalDamage {
-            scale: Scale::Attack,
-            ratio: n(ratio),
-            flat: n(0.),
-            element: DamageElement::Fixed {
-                element: Element::Thunder,
-            },
-            attack_type,
-            can_crit: true,
+        attack_hit(
+            Element::Thunder,
             target,
-        }];
-        if let Some(break_damage) = self.break_damage.filter(|_| stance > 0.) {
-            effects.push(Effect::ElementalToughness {
-                amount: stance,
-                element: Element::Thunder,
-                ignore_weakness: 0.,
-                efficiency: 0.,
-                super_break: None,
-                break_damage,
-                target,
-            });
-        }
-        effects
+            attack_type,
+            n(ratio),
+            stance,
+            self.break_damage.filter(|_| stance > 0.),
+        )
     }
 
     fn vulnerability(&self, target: Target) -> Vec<Effect> {

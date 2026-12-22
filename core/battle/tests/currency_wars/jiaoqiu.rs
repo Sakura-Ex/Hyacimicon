@@ -327,3 +327,29 @@ fn unselectable_enemy_receives_aura_but_not_ultimate_damage() {
         .iter()
         .any(|m| m.id == "jiaoqiu/zone_enemy"));
 }
+
+#[test]
+fn technique_leaves_toughness_intact_before_a_basic_attack() {
+    use battle_core::elements::Element;
+    let mut b = build(1218);
+    b.technique = true;
+    b.break_damage = Some(BreakDamage {
+        level_multiplier: 100.,
+        stance_unit: 10.,
+        break_effect: 0.,
+    });
+    let mut s = scene(b, 2);
+    for u in &mut s.waves[0] {
+        u.stats.toughness_broken = false;
+        s.mechanics.toughness.insert(u.id.clone(), 100.);
+        s.mechanics.max_toughness.insert(u.id.clone(), 100.);
+        s.mechanics
+            .natural_weaknesses
+            .insert(u.id.clone(), vec![Element::Fire]);
+    }
+    let r = play(&s, &[(0, Basic, Some("f0"))]);
+    close(state(&r, "f0").toughness, 90.);
+    close(state(&r, "f1").toughness, 100.);
+    assert!(super::enemy_loss(&r, 1) > 0.);
+    close(state(&r, "j").energy, 20.);
+}
