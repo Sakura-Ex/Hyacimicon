@@ -7,7 +7,7 @@ pub(crate) fn install(
     _: &Team,
 ) -> Result<(), String> {
     let kit = prepare(scene, input)?;
-    register_rules(scene, kit)?;
+    register_rules(scene, kit, 0.)?;
     super::install(scene, input, kit, None)
 }
 
@@ -22,13 +22,14 @@ pub(crate) fn prepare(
 pub(crate) fn register_rules(
     scene: &mut CharacterSetup<'_>,
     kit: SilverWolf999,
+    borrow: f64,
 ) -> Result<(), String> {
     for (key, value) in super::runtime::variables() {
         if scene.set_value(key.into(), value).is_some() {
             return Err(format!("duplicate variable {key}"));
         }
     }
-    if !scene.register_elation_skill(kit.elation_rules()) {
+    if !scene.register_elation_skill(kit.elation_rules(borrow)) {
         return Err("duplicate Silver Wolf LV.999 rules".into());
     }
     Ok(())

@@ -1,3 +1,4 @@
+use super::{Refund, Skills};
 use crate::model::*;
 
 pub(crate) fn install(
@@ -7,7 +8,19 @@ pub(crate) fn install(
     team: &Team,
 ) -> Result<(), String> {
     let kit = prepare(scene, input)?;
-    install_with(scene, input, team, kit)
+    let skills = Skills {
+        basic_energy: 30.,
+        field_turns: Some(3),
+        field_gain: Some(kit.field_points),
+        opening_field: input.technique,
+        refund: if input.traces.b2 {
+            Refund::AfterDamage
+        } else {
+            Refund::None
+        },
+        borrow: 0.,
+    };
+    install_with(scene, input, team, kit, skills)
 }
 
 pub(crate) fn prepare(
@@ -23,13 +36,15 @@ pub(crate) fn install_with(
     input: &CharacterBuild,
     team: &Team,
     mut kit: YaoGuang,
+    skills: Skills,
 ) -> Result<(), String> {
     for &element in team.elements.values() {
         scene.prepare_element(element);
     }
     kit.ally_elements = team.elements.clone();
-    super::install(scene, input, &kit)?;
-    if !scene.register_elation_skill(kit.elation_rules()) {
+    let rules = kit.elation_rules(skills.borrow);
+    super::install(scene, input, &kit, skills)?;
+    if !scene.register_elation_skill(rules) {
         return Err("duplicate Yao Guang rules".into());
     }
     scene.register_yao_guang(kit)?;

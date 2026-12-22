@@ -19,6 +19,48 @@ pub(crate) const WHISPER: &str = "yao_guang/whisper";
 pub(crate) const FORTUNE: &str = "yao_guang/fortune";
 const PEN: &str = "yao_guang/penetration";
 
+/// 天赋在原攻击的存活目标里选人。耗点重选和命中全部目标各自决定次数与落点。
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(rename_all = "snake_case")
+)]
+pub(crate) enum FortuneTargets {
+    #[default]
+    RandomRepeatOnSpend,
+    AllHit,
+}
+
+/// 需要在场景和回放中保存的监听条件。
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
+pub(crate) struct Reactions {
+    pub fortune: FortuneTargets,
+    pub passive_team_boost: bool,
+    pub after_moment_energy: Option<f64>,
+}
+
+pub(crate) enum Refund {
+    None,
+    BeforeDamage,
+    AfterDamage,
+}
+
+/// 动作与结界装配后保存在场景中。运行时直接执行生成的效果序列。
+pub(crate) struct Skills {
+    pub basic_energy: f64,
+    pub field_turns: Option<u32>,
+    pub field_gain: Option<f64>,
+    pub opening_field: bool,
+    pub refund: Refund,
+    pub borrow: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(
     feature = "diagnostics",
@@ -29,7 +71,7 @@ pub struct YaoGuang {
     pub(crate) owner: String,
     pub(crate) ally_elements: BTreeMap<String, Element>,
     pub(crate) rank: u8,
-    pub(crate) war: bool,
+    pub(crate) reactions: Reactions,
     pub(crate) field_share: f64,
     pub(crate) axis_speed: f64,
     pub(crate) basic: f64,
@@ -44,7 +86,6 @@ pub struct YaoGuang {
     pub(crate) group: f64,
     pub(crate) bounce: f64,
     pub(crate) vulnerability: f64,
-    pub(crate) recover_sp: bool,
     speed_trace: bool,
     extend: bool,
 }
@@ -73,16 +114,15 @@ impl YaoGuang {
             vulnerability: 0.16,
             speed_trace: b.traces.b1,
             crit_damage: if b.traces.b2 { 0.6 } else { 0. },
-            recover_sp: b.traces.b2,
             extend: b.traces.b3,
             ..Self::default()
         }
     }
 
-    pub(crate) fn elation_rules(&self) -> ElationSkillRules {
+    pub(crate) fn elation_rules(&self, borrow: f64) -> ElationSkillRules {
         ElationSkillRules {
             extra_banger_turns: u8::from(self.extend),
-            borrow: if self.war { 1. } else { 0. },
+            borrow,
             fixed_punchlines: self.fixed_points,
             merrymaking: 0., // 六魂由全队欢愉伤害共用。
             aha_speed_bonus: self.axis_speed,
@@ -102,12 +142,16 @@ impl AttackBonus for YaoGuang {
         if banger <= 0. {
             return None;
         }
+        let (repeats, all_targets) = match self.reactions.fortune {
+            FortuneTargets::RandomRepeatOnSpend => (1 + u8::from(spent_sp), false),
+            FortuneTargets::AllHit => (1, true),
+        };
         Some(Additional {
             action: FORTUNE,
             element: *self.ally_elements.get(attacker)?,
             ratio: self.talent * if promoted() { 1.2 } else { 1. },
-            repeats: 1 + u8::from(!self.war && spent_sp),
-            all_targets: self.war,
+            repeats,
+            all_targets,
         })
     }
 
@@ -129,7 +173,7 @@ struct DivinationField;
 impl DivinationField {
     /// 普通模式二魂随结界生效。货币战争二魂常驻，结界只负责分享欢愉度。
     fn register(kit: &YaoGuang, rules: &mut Vec<Rule<'_>>) {
-        let enhanced = kit.rank >= 2 && !kit.war;
+        let enhanced = kit.rank >= 2 && !kit.reactions.passive_team_boost;
         let team = enhanced.then_some(&TeamBoost as &dyn Bonus);
         rules.push(Rule::Field(
             FIELD,
@@ -169,7 +213,7 @@ impl YaoGuang {
             rules.push(Rule::DefenseIgnore(0.2));
         }
         if self.rank >= 2 {
-            if self.war {
+            if self.reactions.passive_team_boost {
                 rules.push(Rule::Attribute(Attribute::Speed, Scope::Allies, &TeamBoost));
             }
             rules.push(Rule::TeamSpeed);
@@ -179,6 +223,9 @@ impl YaoGuang {
         }
         if self.rank >= 6 {
             rules.push(Rule::TeamMerrymaking(0.25));
+        }
+        if let Some(energy) = self.reactions.after_moment_energy {
+            rules.push(Rule::AfterMoment(energy));
         }
         Registration {
             base: ELATION,
@@ -193,7 +240,7 @@ impl Bonus for YaoGuang {
         match stat {
             Attribute::CritDamage if own => self.crit_damage,
             Attribute::Elation => {
-                let mut value = if self.war && self.rank >= 2 {
+                let mut value = if self.reactions.passive_team_boost && self.rank >= 2 {
                     TeamBoost.bonus(stat, panel, values)
                 } else {
                     0.
@@ -252,11 +299,11 @@ fn action(id: &str, kind: ActionKind, energy_gain: f64, effects: Vec<Effect>) ->
     }
 }
 
-fn performance(b: &CharacterBuild, kit: &YaoGuang) -> Action {
+fn performance(b: &CharacterBuild, kit: &YaoGuang, refund: Refund) -> Action {
     let factor = if kit.rank >= 6 { 2. } else { 1. };
     let mut effects = vec![apply(WHISPER, Target::AllEnemies)];
     let recover = Effect::SkillPoints { amount: n(1.) };
-    if kit.war {
+    if matches!(refund, Refund::BeforeDamage) {
         effects.push(recover.clone());
     }
     effects.extend(hit(b, Target::AllEnemies, kit.group * factor, 20., true));
@@ -267,7 +314,7 @@ fn performance(b: &CharacterBuild, kit: &YaoGuang) -> Action {
             effects: hit(b, Target::ContextTarget, kit.bounce * factor, 5., true),
         }],
     });
-    if !kit.war && kit.recover_sp {
+    if matches!(refund, Refund::AfterDamage) {
         effects.push(recover);
     }
     action(ELATION, ActionKind::Elation, 5., effects)
@@ -301,7 +348,7 @@ fn ultimate(kit: &YaoGuang) -> Action {
     )
 }
 
-fn basic(b: &CharacterBuild, kit: &YaoGuang) -> Action {
+fn basic(b: &CharacterBuild, kit: &YaoGuang, energy: f64) -> Action {
     let mut effects = Vec::new();
     for _ in 0..4 {
         effects.extend(hit(b, Target::AbilityTarget, kit.basic / 4., 2.5, false));
@@ -323,25 +370,22 @@ fn basic(b: &CharacterBuild, kit: &YaoGuang) -> Action {
         }],
         else_effects: vec![],
     });
-    action(
-        BASIC,
-        ActionKind::Basic,
-        if kit.war { 20. } else { 30. },
-        effects,
-    )
+    action(BASIC, ActionKind::Basic, energy, effects)
 }
 
-fn statuses(scene: &mut CharacterSetup<'_>, kit: &YaoGuang) -> Result<(), String> {
-    let turns = |event| {
-        Some(Lifetime {
-            event,
-            unit: if event == BattleEvent::TurnStart {
-                TickUnit::Source
-            } else {
-                TickUnit::Owner
-            },
-            ticks: 3,
-        })
+fn statuses(
+    scene: &mut CharacterSetup<'_>,
+    kit: &YaoGuang,
+    field_turns: Option<u32>,
+) -> Result<(), String> {
+    let turns = |event, ticks| Lifetime {
+        event,
+        unit: if event == BattleEvent::TurnStart {
+            TickUnit::Source
+        } else {
+            TickUnit::Owner
+        },
+        ticks,
     };
     let bonus = |property, value| {
         vec![PropertyChange {
@@ -352,16 +396,12 @@ fn statuses(scene: &mut CharacterSetup<'_>, kit: &YaoGuang) -> Result<(), String
     for (id, lifetime, properties) in [
         (
             FIELD,
-            if kit.war {
-                None
-            } else {
-                turns(BattleEvent::TurnStart)
-            },
+            field_turns.map(|ticks| turns(BattleEvent::TurnStart, ticks)),
             vec![],
         ),
         (
             PEN,
-            turns(BattleEvent::TurnEnd),
+            Some(turns(BattleEvent::TurnEnd, 3)),
             bonus(
                 Property::Bonus(Attribute::ResistancePenetration),
                 kit.penetration,
@@ -369,7 +409,7 @@ fn statuses(scene: &mut CharacterSetup<'_>, kit: &YaoGuang) -> Result<(), String
         ),
         (
             WHISPER,
-            turns(BattleEvent::TurnEnd),
+            Some(turns(BattleEvent::TurnEnd, 3)),
             bonus(Property::Vulnerability, kit.vulnerability),
         ),
     ] {
@@ -394,19 +434,18 @@ pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     kit: &YaoGuang,
+    skills: Skills,
 ) -> Result<(), String> {
     scene.ensure_base_speed(101.);
-    statuses(scene, kit)?;
+    statuses(scene, kit, skills.field_turns)?;
     let mut actions = vec![];
     let mut field = vec![apply(FIELD, Target::AllAllies)];
-    if !kit.war {
-        field.push(Effect::GainPunchlines {
-            amount: kit.field_points,
-        });
+    if let Some(amount) = skills.field_gain {
+        field.push(Effect::GainPunchlines { amount });
     }
     actions.push(action(SKILL, ActionKind::Skill, 30., field));
     scene.auto_skip_with_modifier(SKILL, FIELD);
-    if kit.war || b.technique {
+    if skills.opening_field {
         scene.add_trigger(Trigger {
             owner: scene.owner().into(),
             event: BattleEvent::BattleStart,
@@ -420,7 +459,11 @@ pub(crate) fn install(
             }],
         });
     }
-    actions.extend([basic(b, kit), ultimate(kit), performance(b, kit)]);
+    actions.extend([
+        basic(b, kit, skills.basic_energy),
+        ultimate(kit),
+        performance(b, kit, skills.refund),
+    ]);
     scene.set_actions(actions);
     Ok(())
 }

@@ -40,7 +40,7 @@ pub struct SilverWolf999 {
     pub(crate) b3: bool,
     b1: bool,
     b2: bool,
-    pub(crate) war: bool,
+    pub(crate) preserve_extra_turns: bool,
     pub(crate) box_ratio: f64,
     pub(crate) hit_ratio: f64,
     pub(crate) final_ratio: f64,

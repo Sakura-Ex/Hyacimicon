@@ -17,7 +17,7 @@ pub(crate) fn install(
         &input.silver_wolf_console,
         team.equipment_ids.iter().copied(),
     )?;
-    assembly::register_rules(scene, kit)?;
+    assembly::register_rules(scene, kit, 1.)?;
     scene.add_front_strength(kit.front);
     scene.add_console_bonuses(
         kit.damage,
@@ -37,7 +37,7 @@ fn front(scene: &mut CharacterSetup<'_>, stars: u8, kit: &mut SilverWolf999) -> 
     scene
         .set_panel_base(Some(strength), None, 0., 0.)
         .map_err(|_| "missing Silver Wolf LV.999 panel")?;
-    kit.war = true;
+    kit.preserve_extra_turns = true;
     kit.borrow = 0.5 + 0.1 * f64::from(stars);
     kit.tier = 0.1 + 0.05 * f64::from(stars);
     kit.max_tier = 3.;

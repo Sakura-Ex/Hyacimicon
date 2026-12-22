@@ -33,7 +33,6 @@ impl CharacterSetup<'_> {
 
 impl CharacterRules {
     /// 按砂金·戏浪、爻光、银狼的顺序读取配置，生成各实例的规则声明。
-    /// 货币战争的时刻后回能在此追加，基础角色保持独立。
     pub(crate) fn performer_listeners(
         &self,
     ) -> impl Iterator<
@@ -45,17 +44,11 @@ impl CharacterRules {
         self.aventurine_sp
             .iter()
             .map(|(id, kit)| (RuleOwner::Id(id), kit.register()))
-            .chain(self.yao_guang.iter().map(|kit| {
-                use crate::currency_wars::characters::elation::yao_guang::AFTER_MOMENT_ENERGY;
-                use crate::model::performers::registration::Rule;
-                let mut registration = kit.register();
-                if kit.war {
-                    registration
-                        .rules
-                        .push(Rule::AfterMoment(AFTER_MOMENT_ENERGY));
-                }
-                (RuleOwner::Id(&kit.owner), registration)
-            }))
+            .chain(
+                self.yao_guang
+                    .iter()
+                    .map(|kit| (RuleOwner::Id(&kit.owner), kit.register())),
+            )
             .chain(
                 self.silver_wolf_999
                     .iter()

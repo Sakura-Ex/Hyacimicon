@@ -72,10 +72,10 @@ impl SilverWolf999 {
             ],
         ))
     }
-    pub(crate) fn elation_rules(self) -> ElationSkillRules {
+    pub(crate) fn elation_rules(self, borrow: f64) -> ElationSkillRules {
         ElationSkillRules {
             extra_banger_turns: 0,
-            borrow: if self.war { 1. } else { 0. },
+            borrow,
             fixed_punchlines: 20.,
             merrymaking: self.merrymaking,
             aha_speed_bonus: 0.,
@@ -191,7 +191,7 @@ impl Transformation {
     }
     /// 完整弹幕结束后扣次，最后一次按星魂保留隐藏分。玩法额外回合不扣次。
     pub(super) fn finish_basic(kit: SilverWolf999, extra: bool) -> Vec<Effect> {
-        if kit.war && extra {
+        if kit.preserve_extra_turns && extra {
             return vec![];
         }
         vec![

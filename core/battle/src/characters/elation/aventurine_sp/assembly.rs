@@ -7,7 +7,7 @@ pub(crate) fn install(
     team: &Team,
 ) -> Result<(), String> {
     let (kit, _) = prepare(scene, input, team)?;
-    install_with(scene, input, kit)
+    install_with(scene, input, kit, 0.)
 }
 
 pub(crate) fn prepare(
@@ -28,6 +28,7 @@ pub(crate) fn install_with(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     kit: AventurineSp,
+    borrow: f64,
 ) -> Result<(), String> {
     super::install(scene, input, kit)?;
     for &key in &super::rules::KEYS {
@@ -35,7 +36,7 @@ pub(crate) fn install_with(
             return Err(format!("duplicate variable {key}"));
         }
     }
-    if !scene.register_elation_skill(kit.elation_rules()) {
+    if !scene.register_elation_skill(kit.elation_rules(borrow)) {
         return Err("duplicate Aventurine SP rules".into());
     }
     scene.register_aventurine_sp(kit)?;

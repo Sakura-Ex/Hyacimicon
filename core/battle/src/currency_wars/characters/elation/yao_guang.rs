@@ -1,7 +1,14 @@
 //! GridFightRoleStar 150202、GridFightBackBESkillConfig 150202xx 与 GridFightBackRoleRank。
-use crate::{characters::elation::yao_guang::assembly, model::*};
+use crate::{
+    characters::elation::yao_guang::{assembly, FortuneTargets, Reactions, Refund, Skills},
+    model::*,
+};
 
-pub(crate) const AFTER_MOMENT_ENERGY: f64 = 20.;
+pub(crate) const REACTIONS: Reactions = Reactions {
+    fortune: FortuneTargets::AllHit,
+    passive_team_boost: true,
+    after_moment_energy: Some(20.),
+};
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
@@ -24,7 +31,7 @@ pub(crate) fn install(
     let bonus = 0.03 * f64::from(ranks);
     scene.add_team_multiplier(bonus, bonus);
     scene.set_automatic();
-    kit.war = true;
+    kit.reactions = REACTIONS;
     kit.basic = [1., 1.25, 1.8][i];
     kit.splash = [0.4, 0.5, 0.72][i];
     kit.field_share = [0.20, 0.24, 0.28][i];
@@ -39,5 +46,13 @@ pub(crate) fn install(
     kit.group = [1.2, 1.5, 2.16][i];
     kit.bounce = [0.3, 0.375, 0.54][i];
     kit.vulnerability = [0.16, 0.20, 0.24][i];
-    assembly::install_with(scene, input, team, kit)
+    let skills = Skills {
+        basic_energy: 20.,
+        field_turns: None,
+        field_gain: None,
+        opening_field: true,
+        refund: Refund::BeforeDamage,
+        borrow: 1.,
+    };
+    assembly::install_with(scene, input, team, kit, skills)
 }

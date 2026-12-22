@@ -404,17 +404,62 @@ fn a_snapshot_cannot_move_the_field_to_another_performer() {
     )
     .unwrap();
     let mut json = serde_json::to_value(&s).unwrap();
-    let mut old = json.clone();
-    let old_map = old["mechanics"].as_object_mut().unwrap();
-    let characters = old_map.remove("characters").unwrap();
-    old_map.extend(characters.as_object().unwrap().clone());
-    let restored: Scenario = serde_json::from_value(old.clone()).unwrap();
-    BattleSession::new(&restored, 42).unwrap();
-    old["mechanics"]["characters"] = characters;
-    assert!(serde_json::from_value::<Scenario>(old).is_err());
     json["mechanics"]["characters"]["yao_guang"]["owner"] = "wave".into();
     let other: Scenario = serde_json::from_value(json).unwrap();
     assert!(
         matches!(BattleSession::new(&other,42), Err(e) if e.contains("does not own and perform") && e.contains("yao_guang/elation"))
     );
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn old_performer_flags_recover_the_same_listeners_in_both_forms() {
+    for (variant, row, ids) in [
+        (false, Front, [1502, 1513, 1506]),
+        (true, Back, [150202, 151302, 150602]),
+    ] {
+        let mut scene = elation_scene(
+            vec![
+                (unit("yao", 100.), row),
+                (unit("wave", 120.), Front),
+                (unit("wolf", 110.), Front),
+            ],
+            1,
+            !variant,
+        );
+        let party = [
+            elation_build("yao", ids[0]),
+            elation_build("wave", ids[1]),
+            elation_build("wolf", ids[2]),
+        ];
+        scene.install_lineup(&party, elation_team(1.)).unwrap();
+        let mut old = serde_json::to_value(&scene).unwrap();
+        let map = old["mechanics"].as_object_mut().unwrap();
+        let characters = map.remove("characters").unwrap();
+        map.extend(characters.as_object().unwrap().clone());
+
+        let yao = map["yao_guang"].as_object_mut().unwrap();
+        yao.remove("reactions");
+        yao.insert("war".into(), variant.into());
+        yao.insert("recover_sp".into(), false.into());
+        let wave = map["aventurine_sp"][1].as_object_mut().unwrap();
+        wave.remove("reactions");
+        for (key, value) in [("war", variant), ("solo", false), ("pair", false)] {
+            wave.insert(key.into(), value.into());
+        }
+        let wolf = map["silver_wolf_999"][1].as_object_mut().unwrap();
+        wolf.remove("preserve_extra_turns");
+        wolf.insert("war".into(), variant.into());
+
+        let restored: Scenario = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&restored).unwrap()["mechanics"]["characters"],
+            characters
+        );
+        let mut mixed = old.clone();
+        mixed["mechanics"]["characters"] = characters;
+        assert!(serde_json::from_value::<Scenario>(mixed).is_err());
+        old["mechanics"]["silver_wolf_999"][1]["preserve_extra_turns"] = true.into();
+        assert!(serde_json::from_value::<Scenario>(old).is_err());
+    }
 }

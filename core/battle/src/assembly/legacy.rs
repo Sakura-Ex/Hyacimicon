@@ -59,5 +59,73 @@ pub(crate) fn migrate_legacy_characters(
         }
         mechanics.insert("characters".into(), Value::Object(characters));
     }
+    if let Some(Value::Object(rules)) = mechanics.get_mut("characters") {
+        migrate_performers(rules)?;
+    }
+    Ok(())
+}
+
+/// 旧版用一个开关选择整套玩法。只在读取入口把它展开成角色各自的监听条件。
+fn migrate_performers(
+    rules: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    use crate::{characters::elation as base, currency_wars::characters::elation as variants};
+    use serde_json::{Map, Value};
+
+    fn flag(kit: &mut Map<String, Value>, key: &str) -> Result<bool, String> {
+        kit.remove(key)
+            .and_then(|v| v.as_bool())
+            .ok_or_else(|| format!("invalid legacy performer flag {key:?}"))
+    }
+    fn replace(
+        kit: &mut Map<String, Value>,
+        key: &str,
+        value: impl serde::Serialize,
+    ) -> Result<(), String> {
+        if kit.contains_key(key) {
+            return Err(format!("conflicting performer rules for {key:?}"));
+        }
+        kit.insert(
+            key.to_owned(),
+            serde_json::to_value(value).map_err(|e| e.to_string())?,
+        );
+        Ok(())
+    }
+    for key in ["yao_guang", "aventurine_sp", "silver_wolf_999"] {
+        let Some(entry) = rules.get_mut(key) else {
+            continue;
+        };
+        let kit = match entry {
+            Value::Array(values) => values.get_mut(1).and_then(Value::as_object_mut),
+            v => v.as_object_mut(),
+        };
+        let Some(kit) = kit.filter(|o| o.contains_key("war")) else {
+            continue;
+        };
+        let variant = flag(kit, "war")?;
+        match key {
+            "yao_guang" => {
+                // 回点已写入场景的欢愉技效果序列。
+                flag(kit, "recover_sp")?;
+                let reactions = if variant {
+                    variants::yao_guang::REACTIONS
+                } else {
+                    base::yao_guang::Reactions::default()
+                };
+                replace(kit, "reactions", reactions)?;
+            }
+            "aventurine_sp" => {
+                let solo = flag(kit, "solo")?;
+                let pair = flag(kit, "pair")?;
+                let reactions = if variant {
+                    variants::aventurine_sp::REACTIONS
+                } else {
+                    base::aventurine_sp::Reactions::base(solo, pair)
+                };
+                replace(kit, "reactions", reactions)?;
+            }
+            _ => replace(kit, "preserve_extra_turns", variant)?,
+        }
+    }
     Ok(())
 }

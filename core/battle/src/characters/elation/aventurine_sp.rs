@@ -22,15 +22,68 @@ const IGNORE: &str = "aventurine_sp/ignore";
 #[cfg_attr(
     feature = "diagnostics",
     derive(serde::Deserialize, serde::Serialize),
+    serde(rename_all = "snake_case")
+)]
+pub(crate) enum Activation {
+    #[default]
+    Never,
+    Promoted,
+    Always,
+}
+
+impl Activation {
+    fn active(self, promoted: bool) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Promoted => promoted,
+            Self::Always => true,
+        }
+    }
+}
+
+/// 同一参演者的追击分类、前台队友奖励与升格加速可以独立启用。
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
+pub(crate) struct Reactions {
+    pub as_follow_up: Activation,
+    pub ally_reward: Activation,
+    pub promotion_bonus: bool,
+    pub include_back: bool,
+}
+
+impl Reactions {
+    pub(crate) fn base(solo: bool, pair: bool) -> Self {
+        let trigger = if solo {
+            Activation::Always
+        } else if pair {
+            Activation::Promoted
+        } else {
+            Activation::Never
+        };
+        Self {
+            as_follow_up: trigger,
+            ally_reward: trigger,
+            promotion_bonus: pair,
+            include_back: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
     serde(deny_unknown_fields)
 )]
 pub struct AventurineSp {
     pub(crate) rank: u8,
     pub(crate) speed_trace: bool,
-    pub(crate) solo: bool,
-    pub(crate) pair: bool,
     pub(crate) dream: bool,
-    pub(crate) war: bool,
+    pub(crate) reactions: Reactions,
     pub(crate) team_elation: f64,
     pub(crate) own_elation: f64,
     pub(crate) banger: f64,
@@ -44,8 +97,7 @@ impl AventurineSp {
         Self {
             rank: b.eidolons,
             speed_trace: b.traces.b1,
-            solo: b.traces.b2 && count == 1,
-            pair: b.traces.b2 && count == 2,
+            reactions: Reactions::base(b.traces.b2 && count == 1, b.traces.b2 && count == 2),
             dream: b.traces.b3,
             team_elation: if multi { 0.2 } else { 0. },
             own_elation: if multi { 0.8 } else { 0. },
@@ -53,7 +105,7 @@ impl AventurineSp {
         }
     }
     pub(crate) fn promotion(self, promoted: bool) -> bool {
-        promoted && (self.war || self.pair)
+        promoted && self.reactions.promotion_bonus
     }
     pub(crate) fn speed_elation(self, speed: f64) -> f64 {
         if self.speed_trace && speed >= 140. {
@@ -173,15 +225,15 @@ fn performance(b: &CharacterBuild, kit: AventurineSp, ratio: f64, enhanced: bool
         regarded_as: AttackType::Insert,
         effects: effects.clone(),
     };
-    if kit.war || kit.solo {
-        effects = vec![alias];
-    } else if kit.pair {
-        effects = vec![Effect::Conditional {
+    effects = match kit.reactions.as_follow_up {
+        Activation::Always => vec![alias],
+        Activation::Promoted => vec![Effect::Conditional {
             condition: Condition::ElationPromoted,
             then_effects: vec![alias],
             else_effects: effects,
-        }];
-    }
+        }],
+        Activation::Never => effects,
+    };
     action(
         if enhanced { ALL_IN } else { ELATION },
         ActionKind::Elation,

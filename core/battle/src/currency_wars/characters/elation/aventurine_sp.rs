@@ -1,5 +1,15 @@
 //! GridFightFrontSkill 15130298xx and 15130229xx, GridFightRoleStar 151302.
-use crate::{characters::elation::aventurine_sp::assembly, model::*};
+use crate::{
+    characters::elation::aventurine_sp::{assembly, Activation, Reactions},
+    model::*,
+};
+
+pub(crate) const REACTIONS: Reactions = Reactions {
+    as_follow_up: Activation::Always,
+    ally_reward: Activation::Never,
+    promotion_bonus: true,
+    include_back: true,
+};
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
@@ -17,7 +27,7 @@ pub(crate) fn install(
     scene
         .set_panel_base(Some(strength), None, 0.25, 0.)
         .map_err(|_| "missing Aventurine SP front panel")?;
-    kit.war = true;
+    kit.reactions = REACTIONS;
     kit.team_elation = team_elation;
     kit.own_elation = own;
     kit.banger = banger;
@@ -28,5 +38,5 @@ pub(crate) fn install(
         3 => 25.,
         _ => 0.,
     };
-    assembly::install_with(scene, input, kit)
+    assembly::install_with(scene, input, kit, 1.)
 }

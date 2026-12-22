@@ -92,10 +92,10 @@ impl AventurineSp {
         }
     }
 
-    pub(crate) fn elation_rules(self) -> ElationSkillRules {
+    pub(crate) fn elation_rules(self, borrow: f64) -> ElationSkillRules {
         ElationSkillRules {
             extra_banger_turns: 1,
-            borrow: if self.war { 1. } else { 0. },
+            borrow,
             fixed_punchlines: 20.,
             merrymaking: if self.rank >= 6 { 0.25 } else { 0. },
             aha_speed_bonus: self.axis_speed,
@@ -139,7 +139,7 @@ impl Bonus for AventurineSp {
     fn bonus(&self, stat: Attribute, p: Panel, _values: &dyn Values) -> f64 {
         match stat {
             Attribute::Elation => {
-                let team = if self.war || p.front {
+                let team = if self.reactions.include_back || p.front {
                     self.team_elation
                 } else {
                     0.
@@ -218,7 +218,7 @@ impl AventurineSp {
             let amount = 1. + if promoted { p.values().1 } else { 0. };
             self.gain_heat(c.counters_mut(), amount);
             r.points += amount;
-            if !self.war && (self.solo || promoted) {
+            if self.reactions.ally_reward.active(p.active) {
                 r.banger += 2.;
                 r.speed = 25.;
                 r.points += 1.;
