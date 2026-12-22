@@ -26,7 +26,6 @@ fn scene(effects: Vec<Effect>) -> Scenario {
     s
 }
 
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn with_ultimate(initial: f64, effects: Vec<Effect>) -> Scenario {
     let mut s = scene(effects);
     s.ally_skill_points.initial = 2;
@@ -35,14 +34,9 @@ fn with_ultimate(initial: f64, effects: Vec<Effect>) -> Scenario {
         sp_cost: 1,
         ..action("burst", vec![damage(10., Target::AbilityTarget)])
     });
-    s.mechanics.ultimate_resources.insert(
-        "hero".into(),
-        UltimateResource {
-            initial,
-            maximum: 12.,
-            cost: 6.,
-        },
-    );
+    s.mechanics
+        .resources
+        .insert("hero".into(), ResourceDefinition::paid(initial, 12., 6.));
     s
 }
 
@@ -143,7 +137,6 @@ fn replay_pays_the_ultimate_resource_once_from_either_decision_window() {
 }
 
 #[test]
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn ultimate_resource_requires_a_unique_owner_valid_limits_and_one_payment_source() {
     let base = with_ultimate(0., vec![]);
     for (initial, maximum, cost) in [
@@ -156,13 +149,9 @@ fn ultimate_resource_requires_a_unique_owner_valid_limits_and_one_payment_source
         (0., 12., f64::NAN),
     ] {
         let mut s = base.clone();
-        s.mechanics.ultimate_resources.insert(
+        s.mechanics.resources.insert(
             "hero".into(),
-            UltimateResource {
-                initial,
-                maximum,
-                cost,
-            },
+            ResourceDefinition::paid(initial, maximum, cost),
         );
         assert!(BattleSession::new(&s, 42).is_err());
     }
@@ -472,4 +461,30 @@ fn release_threshold_and_actual_payment_can_differ() {
         s.mechanics.resources.get_mut("hero").unwrap().cost = Some(cost);
         assert!(BattleSession::new(&s, 42).is_err());
     }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn old_resource_maps_merge_distinct_owners_and_reject_duplicate_balances() {
+    use battle_core::diagnostics::ScenarioFile;
+    use serde_json::json;
+    let mut input = serde_json::to_value(scene(vec![])).unwrap();
+    let map = &mut input["mechanics"];
+    map["ultimate_resources"] = json!({"hero":{"initial":1.5,"maximum":12,"cost":6}});
+    map["resources"] = json!({"helper":{"initial":0,"maximum":10,"threshold":8,"cost":3}});
+    let decode = |v: &serde_json::Value| ScenarioFile::from_slice(&serde_json::to_vec(v).unwrap());
+    let raw: Scenario = serde_json::from_value(input.clone()).unwrap();
+    assert_eq!(raw.mechanics.resources["hero"].threshold, 6.);
+    let game = decode(&input).unwrap().battle;
+    let rules = &game.mechanics.resources;
+    assert_eq!(rules.len(), 2);
+    assert_eq!(rules["hero"].initial, 1.5);
+    assert_eq!(rules["hero"].threshold, 6.);
+    assert_eq!(rules["hero"].cost, Some(6.));
+    assert_eq!(rules["helper"].threshold, 8.);
+    assert_eq!(rules["helper"].cost, Some(3.));
+    input["mechanics"]["ultimate_resources"]["helper"] = json!({"initial":0,"maximum":5,"cost":2});
+    assert!(
+        matches!(decode(&input), Err(reason) if reason.contains("conflicting ultimate resource") && reason.contains("helper"))
+    );
 }

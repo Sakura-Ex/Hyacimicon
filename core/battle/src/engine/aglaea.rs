@@ -16,18 +16,21 @@ impl Weaving {
     pub(super) fn prepare(scene: &Scenario) -> Result<Vec<Self>, String> {
         let m = &scene.mechanics;
         for unit in &scene.allies {
-            if !m.aglaea.contains_key(&unit.id) && unit.actions.iter().any(Aglaea::owner_action) {
+            if !m.characters.aglaea.contains_key(&unit.id)
+                && unit.actions.iter().any(Aglaea::owner_action)
+            {
                 return Err(format!("missing Aglaea build for {:?}", unit.id));
             }
         }
         for sprite in &m.memosprites {
             if sprite.unit.actions.iter().any(Aglaea::sprite_action)
-                && !m.aglaea.contains_key(&sprite.owner)
+                && !m.characters.aglaea.contains_key(&sprite.owner)
             {
                 return Err(format!("missing Aglaea build for {:?}", sprite.owner));
             }
         }
-        m.aglaea
+        m.characters
+            .aglaea
             .iter()
             .map(|(id, &(build, stars))| {
                 build.validate()?;
@@ -36,12 +39,11 @@ impl Weaving {
                     .next()
                     .filter(|_| owners.next().is_none())
                     .ok_or_else(|| format!("Aglaea requires a unique owner {id:?}"))?;
-                #[expect(deprecated, reason = "阿格莱雅装配校验排除专属终结技余额")]
                 if id.is_empty()
                     || !Aglaea::valid_owner(
                         m.line_row(index),
                         unit.max_energy,
-                        m.resources.contains_key(id) || m.ultimate_resources.contains_key(id),
+                        m.resources.contains_key(id),
                     )
                     || (stars.is_some()
                         && m.currency_wars
@@ -336,11 +338,10 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(source) = self.memosprite_owner(actor) else {
             return false;
         };
-        #[expect(deprecated, reason = "核对昔涟形态对应的终结技")]
         let form = self
             .input
             .mechanics
-            .ultimate_forms
+            .resource_forms
             .get(self.units[source].spec.id);
         let Some(key) = self.modifier_index.resolve(blessings::WEAVING) else {
             return false;

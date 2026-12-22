@@ -329,10 +329,11 @@ impl<'a> CombatUnit<'a> {
             unit.initial_energy,
             mechanics,
         );
-        #[expect(deprecated, reason = "建场时绑定旧终结技余额及昔涟形态")]
-        {
-            instance.ultimate_resource = if let Some(rule) = mechanics.resources.get(&unit.id) {
-                Some(UltimateBalance {
+        instance.ultimate_resource =
+            mechanics
+                .resources
+                .get(&unit.id)
+                .map(|rule| UltimateBalance {
                     storage: rule.dynamic_key.as_deref().map_or(
                         BalanceStorage::Direct(rule.initial),
                         BalanceStorage::Dynamic,
@@ -341,24 +342,9 @@ impl<'a> CombatUnit<'a> {
                     promoted_maximum: rule.promoted_maximum,
                     threshold: rule.threshold,
                     cost: rule.cost,
-                    form: None,
+                    form: mechanics.resource_forms.get(&unit.id),
                     form_modifier: None,
-                })
-            } else {
-                mechanics
-                    .ultimate_resources
-                    .get(&unit.id)
-                    .map(|rule| UltimateBalance {
-                        storage: BalanceStorage::Direct(rule.initial),
-                        maximum: rule.maximum,
-                        promoted_maximum: None,
-                        threshold: rule.cost,
-                        cost: Some(rule.cost),
-                        form_modifier: None,
-                        form: mechanics.ultimate_forms.get(&unit.id),
-                    })
-            };
-        }
+                });
         instance
     }
 

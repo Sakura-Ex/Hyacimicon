@@ -1,6 +1,7 @@
 //! 接收局面运营层组装的配置，以显式随机源执行战斗。
 //!
 //! 账号静态配置先经过局面运营与战斗组装，再进入本库；货币战争专属乘区由 Mechanics::currency_wars 提供。
+mod assembly;
 pub mod batch;
 mod characters;
 mod currency_wars;

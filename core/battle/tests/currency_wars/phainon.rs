@@ -167,10 +167,9 @@ fn price_star_and_chrysos_table_is_not_linear() {
         assert_eq!(phainon_flame_value(id, stars), None);
     }
 }
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn transformed(actions: u32) -> Scenario {
     let mut s = base(build(1408), 1);
-    s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 15.;
+    s.mechanics.resources.get_mut("p").unwrap().initial = 15.;
     s.max_actions = actions;
     s.max_av = 2000.;
     s
@@ -478,7 +477,6 @@ fn manual_transformation_filters_actions_and_guard_counters_after_enemy() {
     close(state(&r, KHASLANA).dynamic_values["phainon.scourge"], 1.);
 }
 #[test]
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
     for row in [BattleRow::Front, BattleRow::Back] {
         let mut s = raw(row, 1);
@@ -498,7 +496,7 @@ fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
         );
         if !back {
             s.max_actions = 4;
-            s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 6.;
+            s.mechanics.resources.get_mut("p").unwrap().initial = 6.;
         }
         let r = simulate(&s, 42).unwrap();
         if !back {
@@ -508,14 +506,13 @@ fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
     }
 }
 #[test]
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn front_e6_prefers_current_hp_instead_of_backline_max_hp() {
     let run = |rank| {
         let mut b = build(1408);
         b.eidolons = rank;
         let mut s = base(b, 2);
         s.max_actions = 2;
-        s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 12.;
+        s.mechanics.resources.get_mut("p").unwrap().initial = 12.;
         s.waves[0][1].stats.max_hp = 2e6;
         s.waves[0][1].initial_hp = 500000.;
         simulate(&s, 42).unwrap()
@@ -726,7 +723,6 @@ fn lethal_exit_dispatches_prevention_once_but_timeout_skips_it() {
 }
 #[cfg(feature = "diagnostics")]
 #[test]
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn replay_requires_the_new_actor_id_and_preserves_target_choice() {
     use battle_core::diagnostics::{
         replay::{replay, ReplayScript},
@@ -734,7 +730,7 @@ fn replay_requires_the_new_actor_id_and_preserves_target_choice() {
     };
     use serde_json::json;
     let mut s = base(build(1408), 3);
-    s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 12.;
+    s.mechanics.resources.get_mut("p").unwrap().initial = 12.;
     s.max_actions = 2;
     let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
     let script = |actor: &str| -> ReplayScript {
@@ -837,8 +833,7 @@ fn renewal_never_blocks_the_fatal_exit() {
 fn two_ultimates_do_not_reactivate_the_previous_entity_or_duplicate_passives() {
     let mut s = transformed(13);
     // 预置两次终结技费用，隔离队友充能和六魂强化。
-    #[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
-    let resource = s.mechanics.ultimate_resources.get_mut("p").unwrap();
+    let resource = s.mechanics.resources.get_mut("p").unwrap();
     resource.initial = 24.;
     resource.maximum = 24.;
     s.max_av = 4000.;
@@ -933,7 +928,6 @@ fn lethal_exit_respects_the_action_budget_before_the_finisher() {
     }
 }
 #[test]
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn interrupting_an_ally_does_not_extend_sunshine_timed_by_hyacine() {
     let mut s = super::quantum_scene(
         vec![
@@ -949,7 +943,7 @@ fn interrupting_an_ally_does_not_extend_sunshine_timed_by_hyacine() {
     h.initial_energy = Some(140.);
     s.install_lineup_with_fixed_allies(&[build(1408), h], TeamBuild::default())
         .unwrap();
-    s.mechanics.ultimate_resources.get_mut("p").unwrap().initial = 15.;
+    s.mechanics.resources.get_mut("p").unwrap().initial = 15.;
     s.max_actions = 2;
     let mut session = BattleSession::new(&s, 42).unwrap();
     let mut first = true;

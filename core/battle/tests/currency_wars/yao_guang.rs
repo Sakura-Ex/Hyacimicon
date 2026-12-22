@@ -404,7 +404,15 @@ fn a_snapshot_cannot_move_the_field_to_another_performer() {
     )
     .unwrap();
     let mut json = serde_json::to_value(&s).unwrap();
-    json["mechanics"]["yao_guang"]["owner"] = "wave".into();
+    let mut old = json.clone();
+    let old_map = old["mechanics"].as_object_mut().unwrap();
+    let characters = old_map.remove("characters").unwrap();
+    old_map.extend(characters.as_object().unwrap().clone());
+    let restored: Scenario = serde_json::from_value(old.clone()).unwrap();
+    BattleSession::new(&restored, 42).unwrap();
+    old["mechanics"]["characters"] = characters;
+    assert!(serde_json::from_value::<Scenario>(old).is_err());
+    json["mechanics"]["characters"]["yao_guang"]["owner"] = "wave".into();
     let other: Scenario = serde_json::from_value(json).unwrap();
     assert!(
         matches!(BattleSession::new(&other,42), Err(e) if e.contains("does not own and perform") && e.contains("yao_guang/elation"))

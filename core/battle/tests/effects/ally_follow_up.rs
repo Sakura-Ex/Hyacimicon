@@ -298,7 +298,6 @@ fn standalone_dot_and_additional_damage_do_not_request_a_chase() {
 }
 
 #[test]
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn feixiao_counts_attacks_by_row_and_excludes_her_ultimate() {
     use BattleEvent::AfterAttack;
     use BattlePosition::Line;
@@ -325,14 +324,9 @@ fn feixiao_counts_attacks_by_row_and_excludes_her_ultimate() {
             kind: ActionKind::Ultimate,
             ..action("ultimate", vec![damage(50., Target::AbilityTarget)])
         });
-        s.mechanics.ultimate_resources.insert(
-            "hunter".into(),
-            UltimateResource {
-                initial: 3.5,
-                maximum: 12.,
-                cost: 6.,
-            },
-        );
+        s.mechanics
+            .resources
+            .insert("hunter".into(), ResourceDefinition::paid(3.5, 12., 6.));
         let mut back = unit("back", 95.);
         back.actions = vec![action("wave", vec![damage(3., Target::AllEnemies)])];
         s.allies.push(back);

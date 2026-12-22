@@ -22,7 +22,7 @@ impl CharacterSetup<'_> {
     ) -> Result<(), String> {
         moment.performers.sort_by_key(|p| p.number);
         // 整队可能预先指定了尚未装好动作的参演者。此处只防止覆盖已有时刻。
-        if self.mechanics.lineup_installed {
+        if self.mechanics.characters.lineup_installed {
             if self.mechanics.aha_moment.is_some() || self.mechanics.aha.is_some() {
                 return Err(
                     "invalid or duplicate Aha moment or missing currency wars panels".into(),
@@ -144,12 +144,7 @@ impl CharacterSetup<'_> {
             .retain(|a| matches!(a.kind, ActionKind::FollowUp | ActionKind::Elation));
         unit.actions.extend(kit.actions);
         self.set_ally_target(AHA_SKILL, None);
-        #[expect(deprecated, reason = "阿哈沿用专属终结技余额")]
-        self.set_ultimate_resource(UltimateResource {
-            initial: build.initial_wish,
-            maximum: 10.,
-            cost: 8.,
-        });
+        self.register_resource(ResourceDefinition::paid(build.initial_wish, 10., 8.))?;
         self.add_triggers(kit.triggers);
         let config = self.mechanics.aha.as_mut().ok_or("missing Aha sequence")?;
         let wish = crate::characters::elation::aha::wish_after(owner, &config.finale);

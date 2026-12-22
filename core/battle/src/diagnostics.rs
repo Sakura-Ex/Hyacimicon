@@ -55,38 +55,53 @@ pub struct ScenarioFile {
     pub settlement: Option<settlement::SettlementPolicy>,
 }
 
-// 保留原始输入指纹，解析场景前展开动作、触发器及其嵌套效果。
-fn migrate_legacy_effects(value: &mut serde_json::Value) -> Result<(), String> {
-    use crate::currency_wars::characters::destruction::xueyi;
-    use serde_json::Value;
-
-    match value {
-        Value::Object(fields)
-            if fields.get("type").and_then(Value::as_str) == Some("shackle_coffin") =>
-        {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Legacy {
-                stars: u8,
-            }
-            fields.remove("type");
-            let old: Legacy = serde_json::from_value(value.take()).map_err(|e| e.to_string())?;
-            *value = serde_json::to_value(xueyi::shackle_coffin(old.stars)?)
-                .map_err(|e| e.to_string())?;
+/// 旧回放以 cost 同时作为门槛和费用。保留输入指纹后合并，冲突时拒绝重复余额。
+fn migrate_ultimate_resources(
+    mechanics: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LegacyBalance {
+        initial: f64,
+        maximum: f64,
+        cost: f64,
+    }
+    let Some(old) = mechanics.remove("ultimate_resources") else {
+        return Ok(());
+    };
+    let old: std::collections::BTreeMap<String, LegacyBalance> =
+        serde_json::from_value(old).map_err(|e| e.to_string())?;
+    let rules = mechanics
+        .entry("resources")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()))
+        .as_object_mut()
+        .ok_or("expected a resource map")?;
+    for (owner, balance) in old {
+        if rules.contains_key(&owner) {
+            return Err(format!("conflicting ultimate resource for {owner:?}"));
         }
-        Value::Object(fields) => {
-            for child in fields.values_mut() {
-                migrate_legacy_effects(child)?;
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                migrate_legacy_effects(item)?;
-            }
-        }
-        _ => {}
+        let rule =
+            crate::model::ResourceDefinition::paid(balance.initial, balance.maximum, balance.cost);
+        rules.insert(
+            owner,
+            serde_json::to_value(rule).map_err(|e| e.to_string())?,
+        );
     }
     Ok(())
+}
+
+pub(crate) fn deserialize_mechanics<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<crate::model::Mechanics, D::Error> {
+    use serde::de::Error;
+    let scenario_json::UniqueValue(mut value) =
+        scenario_json::UniqueValue::deserialize(deserializer)?;
+    let mechanics = value
+        .as_object_mut()
+        .ok_or_else(|| D::Error::custom("expected a mechanics object"))?;
+    migrate_ultimate_resources(mechanics).map_err(D::Error::custom)?;
+    crate::assembly::migrate_legacy_characters(mechanics).map_err(D::Error::custom)?;
+    serde_json::from_value(value).map_err(D::Error::custom)
 }
 
 impl ScenarioFile {
@@ -128,7 +143,7 @@ impl ScenarioFile {
                 .transpose()
                 .map_err(|e| e.to_string())?;
         }
-        migrate_legacy_effects(&mut value)?;
+        crate::assembly::migrate_legacy_effects(&mut value)?;
         let battle = serde_json::from_value(value).map_err(|e| e.to_string())?;
         Ok(Self {
             battle,

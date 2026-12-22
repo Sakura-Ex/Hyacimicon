@@ -15,7 +15,7 @@ impl Scenario {
 }
 
 impl CharacterSetup<'_> {
-    pub(in crate::model) fn install_aha_front(
+    pub(in crate::assembly) fn install_aha_front(
         &mut self,
         variant: u32,
         stars: u8,

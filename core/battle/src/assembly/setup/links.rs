@@ -5,7 +5,7 @@ use crate::currency_wars::{
 use crate::model::*;
 
 impl Scenario {
-    pub(in crate::model) fn apply_soulglad_promotion(
+    pub(in crate::assembly) fn apply_soulglad_promotion(
         &mut self,
         lineup: &mut [CharacterBuild],
         seed: u64,
@@ -52,12 +52,12 @@ impl Scenario {
             panel.back.base = base;
         }
         lineup[i].stars += 1;
-        m.soulglad_applied = true;
+        m.characters.soulglad_applied = true;
         Ok(())
     }
 
     /// 在整队事务内清理转化者的配置。调用方用返回的原下标同步队员、配置和装备。
-    pub(in crate::model) fn convert_front_allies(
+    pub(in crate::assembly) fn convert_front_allies(
         &mut self,
         slots: &[Option<&CharacterBuild>],
         team: &mut TeamBuild,
@@ -142,8 +142,7 @@ impl Scenario {
             m.dynamic_values.remove(id);
             m.resources.remove(id);
             m.automatic_allies.remove(id);
-            #[expect(deprecated, reason = "移除离场队员的旧终结技余额")]
-            m.ultimate_resources.remove(id);
+            m.resource_forms.remove(id);
             m.ultimate_priority.remove(id);
             m.support_costs.remove(id);
             m.ally_target_actions.remove(id);
@@ -154,7 +153,7 @@ impl Scenario {
         Ok(converted)
     }
 
-    pub(in crate::model) fn team_link_setup(&mut self, team: &Team) -> TeamLinkSetup<'_> {
+    pub(in crate::assembly) fn team_link_setup(&mut self, team: &Team) -> TeamLinkSetup<'_> {
         // 队员可沿用手写模板的隐式站位，身份仍以本次装配的注册结果为准。
         let front_phainon = self.allies.iter().enumerate().find_map(|(i, unit)| {
             let &id = team.base_ids().get(&unit.id)?;
@@ -276,7 +275,7 @@ impl TeamLinkSetup<'_> {
     }
 
     /// 装配端从原阵容绑定取执行者和主体。饮月移到羁绊位后，腾荒仍持有充能。
-    pub(in crate::model) fn bind_twin_dragons(
+    pub(in crate::assembly) fn bind_twin_dragons(
         &mut self,
         lineup: &[CharacterBuild],
         pair: &TwinDragonsBuild,

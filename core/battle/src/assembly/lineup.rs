@@ -152,7 +152,7 @@ impl Scenario {
         owner: &str,
         install: impl FnOnce(&mut CharacterSetup<'_>) -> Result<(), String>,
     ) -> Result<(), String> {
-        if self.mechanics.lineup_installed {
+        if self.mechanics.characters.lineup_installed {
             return Err("lineup already installed".into());
         }
         self.validate_opposing_ids()?;
@@ -160,7 +160,7 @@ impl Scenario {
             let first_sprite = scene.mechanics.memosprites.len();
             install(&mut scene.character_setup(owner, &mut None, &mut Vec::new())?)?;
             scene.finish_memosprite_panels(first_sprite);
-            scene.mechanics.individual_installed = true;
+            scene.mechanics.characters.individual_installed = true;
             Ok(())
         })
     }
@@ -228,8 +228,8 @@ impl Scenario {
     }
 
     fn require_unassembled(&self) -> Result<(), String> {
-        if self.mechanics.lineup_installed
-            || self.mechanics.individual_installed
+        if self.mechanics.characters.lineup_installed
+            || self.mechanics.characters.individual_installed
             || !self.mechanics.roster_only.is_empty()
         {
             return Err("lineup already installed".into());
@@ -244,7 +244,7 @@ impl Scenario {
         seed: u64,
     ) -> Result<(), String> {
         self.require_unassembled()?;
-        if self.mechanics.soulglad_applied {
+        if self.mechanics.characters.soulglad_applied {
             return Err("Soulglad promotion already applied".into());
         }
         self.apply_soulglad_promotion(lineup, seed)
@@ -315,7 +315,7 @@ impl Scenario {
 
         self.assemble(|scene| {
             let m = &mut scene.mechanics;
-            m.lineup_installed = true;
+            m.characters.lineup_installed = true;
             if !team.input.trait_status.is_empty() {
                 m.trait_status = std::mem::take(&mut team.input.trait_status);
             }

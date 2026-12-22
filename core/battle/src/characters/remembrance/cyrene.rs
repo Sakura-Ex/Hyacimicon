@@ -321,15 +321,13 @@ pub(crate) fn install_front(
         return Err(format!("conflicting Cyrene resource for {}", scene.owner()));
     }
     // 141503、141514 的 SPNeed 均为 12，首次解锁要求 24。
-    #[expect(deprecated, reason = "昔涟沿用专属终结技余额")]
-    scene.set_ultimate_resource(UltimateResource {
-        initial: scene.unit().initial_energy,
-        maximum: 27.,
-        cost: 12.,
-    });
+    scene.register_resource(ResourceDefinition::paid(
+        scene.unit().initial_energy,
+        27.,
+        12.,
+    ))?;
     scene.disable_energy();
-    #[expect(deprecated, reason = "昔涟沿用变身前的终结技门槛")]
-    scene.set_ultimate_form(UltimateForm {
+    scene.bind_resource_form(UltimateForm {
         modifier: RIPPLE.into(),
         initial_threshold: 24.,
         enhanced_basic: ENHANCED_BASIC.into(),

@@ -1776,7 +1776,6 @@ fn acheron_changes_participation_on_reentry_and_preserves_her_roster_slot() {
 }
 
 #[test]
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn cyrene_changes_participation_on_reentry_and_preserves_her_roster_slot() {
     let mut game = four_cost_session(141502, false);
     for (slot, id) in [(0, "left"), (1, "right")] {
@@ -1793,7 +1792,7 @@ fn cyrene_changes_participation_on_reentry_and_preserves_her_roster_slot() {
             .unwrap();
         assert_eq!(s.allies[slot].id, id);
         assert_eq!(s.is_participant(slot), slot == 0);
-        assert_eq!(s.mechanics.ultimate_resources.contains_key(id), slot == 0);
+        assert_eq!(s.mechanics.resources.contains_key(id), slot == 0);
         if slot == 0 {
             assert_eq!(s.mechanics.currency_wars[slot].front.base, 175.);
         }

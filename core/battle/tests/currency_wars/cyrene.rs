@@ -151,14 +151,9 @@ fn every_s2_star_uses_its_own_field_multiplier() {
     }
 }
 
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn ready(mut s: Scenario, n: f64) -> Scenario {
     s.max_actions = 14;
-    s.mechanics
-        .ultimate_resources
-        .get_mut("cy")
-        .unwrap()
-        .initial = n;
+    s.mechanics.resources.get_mut("cy").unwrap().initial = n;
     s
 }
 fn start<'a>(s: &'a Scenario) -> BattleSession<'a> {
@@ -517,14 +512,9 @@ fn owner_taking_damage_updates_the_untargetable_sprite() {
     close(a.hp / a.max_hp, b.hp / b.max_hp);
 }
 #[test]
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
 fn a_full_ally_keeps_ultimate_overflow() {
     let mut s = duo(1408);
-    s.mechanics
-        .ultimate_resources
-        .get_mut("ally")
-        .unwrap()
-        .initial = 15.;
+    s.mechanics.resources.get_mut("ally").unwrap().initial = 15.;
     let mut session = start(&s);
     let d = next(&mut session);
     assert_eq!(observed(&d, "ally").ultimate_resource, Some(15.));

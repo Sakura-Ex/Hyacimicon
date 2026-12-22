@@ -43,22 +43,19 @@ impl CharacterSetup<'_> {
     }
 
     pub(crate) fn has_aglaea(&self) -> bool {
-        self.mechanics.aglaea.contains_key(self.owner())
+        self.mechanics.characters.aglaea.contains_key(self.owner())
     }
 
     pub(crate) fn set_aglaea(&mut self, build: AglaeaBuild, stars: Option<u8>) {
         self.mechanics
+            .characters
             .aglaea
             .insert(self.allies[self.index].id.clone(), (build, stars));
     }
 
-    #[deprecated(
-        note = "仅维护昔涟的旧终结技形态。按状态限制动作请用 CharacterSetup::require_action_modifier"
-    )]
-    #[expect(deprecated, reason = "登记昔涟变身前的终结技门槛")]
-    pub(crate) fn set_ultimate_form(&mut self, form: UltimateForm) {
+    pub(crate) fn bind_resource_form(&mut self, form: UltimateForm) {
         self.mechanics
-            .ultimate_forms
+            .resource_forms
             .insert(self.allies[self.index].id.clone(), form);
     }
 

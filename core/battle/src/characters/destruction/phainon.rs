@@ -166,12 +166,11 @@ pub(crate) fn install(
             return Err(format!("conflicting Phainon variable {key:?}"));
         }
     }
-    #[expect(deprecated, reason = "白厄沿用专属终结技余额")]
-    scene.set_ultimate_resource(UltimateResource {
-        initial: scene.unit().initial_energy,
-        maximum: if input.eidolons >= 6 { f64::MAX } else { 15. },
-        cost: 12.,
-    });
+    scene.register_resource(ResourceDefinition::paid(
+        scene.unit().initial_energy,
+        if input.eidolons >= 6 { f64::MAX } else { 15. },
+        12.,
+    ))?;
     scene.set_initial_energy(0.);
     talent::install(scene, input)?;
     scene.set_actions(actions::build(input));

@@ -17,55 +17,49 @@ impl CharacterSetup<'_> {
     }
 
     /// 装配前检查场景中是否已安装砂金·戏浪，已安装时返回错误。
-    #[expect(deprecated, reason = "砂金·戏浪装队前检查既有绑定")]
     pub(crate) fn check_aventurine_sp(&self) -> Result<(), String> {
-        if self.mechanics.aventurine_sp.is_some() {
+        if self.mechanics.characters.aventurine_sp.is_some() {
             return Err("duplicate Aventurine SP in lineup".into());
         }
         Ok(())
     }
 
     /// 将砂金·戏浪的专属规则绑定到当前实例 ID，重复登记时保留原持有者并返回错误。
-    #[expect(deprecated, reason = "砂金·戏浪登记旧角色配置")]
     pub(crate) fn register_aventurine_sp(&mut self, kit: AventurineSp) -> Result<(), String> {
         self.check_aventurine_sp()?;
-        self.mechanics.aventurine_sp = Some((self.allies[self.index].id.clone(), kit));
+        self.mechanics.characters.aventurine_sp = Some((self.allies[self.index].id.clone(), kit));
         Ok(())
     }
 
     /// 装配前检查场景中是否已安装爻光，已安装时返回错误。
-    #[expect(deprecated, reason = "爻光装队前检查既有绑定")]
     pub(crate) fn check_yao_guang(&self) -> Result<(), String> {
-        if self.mechanics.yao_guang.is_some() {
+        if self.mechanics.characters.yao_guang.is_some() {
             return Err("duplicate Yao Guang in lineup".into());
         }
         Ok(())
     }
 
     /// 用当前实例 ID 设置爻光的规则持有者，重复登记时保留原持有者并返回错误。
-    #[expect(deprecated, reason = "爻光登记旧角色配置")]
     pub(crate) fn register_yao_guang(&mut self, mut kit: YaoGuang) -> Result<(), String> {
         self.check_yao_guang()?;
         kit.owner.clone_from(&self.allies[self.index].id);
-        self.mechanics.yao_guang = Some(kit);
+        self.mechanics.characters.yao_guang = Some(kit);
         Ok(())
     }
 
     /// 装配前检查场景中是否已安装银狼 LV.999，已安装时返回错误。
-    #[expect(deprecated, reason = "银狼装队前检查既有绑定")]
     pub(crate) fn check_silver_wolf_999(&self) -> Result<(), String> {
-        if self.mechanics.silver_wolf_999.is_some() {
+        if self.mechanics.characters.silver_wolf_999.is_some() {
             return Err("duplicate Silver Wolf LV.999 in lineup".into());
         }
         Ok(())
     }
 
     /// 按队员下标绑定银狼的欢愉规则，持有者的额外回合不可打断。
-    #[expect(deprecated, reason = "银狼登记旧角色配置")]
     pub(crate) fn register_silver_wolf_999(&mut self, kit: SilverWolf999) -> Result<(), String> {
         self.check_silver_wolf_999()?;
         let owner = &self.allies[self.index].id;
-        self.mechanics.silver_wolf_999 = Some((self.index, kit));
+        self.mechanics.characters.silver_wolf_999 = Some((self.index, kit));
         self.mechanics
             .uninterruptible_extra_turns
             .insert(owner.clone());

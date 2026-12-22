@@ -150,7 +150,13 @@ pub struct MindControl {
 ///
 /// 账号面板经局面运营和战斗准备后传入；货币战争乘区按我方阵容顺序传入。
 pub struct Scenario {
-    #[cfg_attr(feature = "diagnostics", serde(default))]
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(
+            default,
+            deserialize_with = "crate::diagnostics::deserialize_mechanics"
+        )
+    )]
     /// 本场选用的机制配置。
     pub mechanics: Mechanics,
     /// Sum of cycle allowances; current-cycle-capped revival charges consume it.
@@ -273,12 +279,6 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub skill_point_substitutes: std::collections::BTreeMap<String, String>,
-    /// 由 add_base_aglaea / add_aglaea 维护。未装配时不写入场景快照。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
-    )]
-    pub aglaea: std::collections::BTreeMap<String, (AglaeaBuild, Option<u8>)>,
     /// Some enables a finite queue in `waves[0]`; remaining waves must be absent.
     #[cfg_attr(
         feature = "diagnostics",
@@ -393,33 +393,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub aha: Option<AhaStar>,
+    /// 角色组装时登记的规则及装队状态。
     #[cfg_attr(
         feature = "diagnostics",
-        serde(default, skip_serializing_if = "Option::is_none")
+        serde(default, skip_serializing_if = "CharacterRules::is_empty")
     )]
-    #[deprecated(
-        note = "仅维护砂金·戏浪的旧绑定。欢愉技用 register_elation_skill 和 register_performer 登记"
-    )]
-    pub aventurine_sp: Option<(String, AventurineSp)>,
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    #[deprecated(
-        note = "仅维护爻光的旧绑定。欢愉技用 register_elation_skill 和 register_performer 登记"
-    )]
-    pub yao_guang: Option<crate::characters::elation::yao_guang::YaoGuang>,
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    #[deprecated(
-        note = "仅维护银狼 LV.999 的旧绑定。欢愉技用 register_elation_skill 和 register_performer 登记"
-    )]
-    pub silver_wolf_999: Option<(
-        usize,
-        crate::characters::elation::silver_wolf_999::SilverWolf999,
-    )>,
+    pub characters: CharacterRules,
     /// 友方伤害按实际损血占据敌人的可回复生命。
     #[cfg_attr(
         feature = "diagnostics",
@@ -452,7 +431,7 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub(super) instance_resistance_elements:
+    pub(crate) instance_resistance_elements:
         BTreeMap<String, std::collections::BTreeSet<crate::elements::Element>>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 本场共用的属性状态规则，按状态 ID 关联。
@@ -539,18 +518,6 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub ally_positions: Vec<BattlePosition>,
-    /// 面板已按苏乐达畅饮升星。预览可继续安装本次配置，不能再次升星。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "std::ops::Not::not")
-    )]
-    pub(super) soulglad_applied: bool,
-    /// 整队组装成功后锁定，包含未安装角色规则的固定队友。
-    #[cfg_attr(feature = "diagnostics", serde(default))]
-    pub(super) lineup_installed: bool,
-    /// 手写场景可连续安装单角色，之后不能再整队组装。
-    #[cfg_attr(feature = "diagnostics", serde(default))]
-    pub(super) individual_installed: bool,
     /// 不参战的成员保留原阵容下标和面板，仅贡献运营已计入的羁绊。
     #[cfg_attr(
         feature = "diagnostics",
@@ -666,15 +633,6 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub toughness_recovery: std::collections::BTreeSet<String>,
-    /// 按单位 ID 指定终结技专属资源。未配置时沿用动作的普通能量费用。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
-    )]
-    #[deprecated(
-        note = "仅维护白厄、昔涟和阿哈的旧终结技资源。普通能量费用使用 Action::energy_cost"
-    )]
-    pub ultimate_resources: std::collections::BTreeMap<String, UltimateResource>,
     /// 按实例 ID 绑定终结技资源。每个持有者共用一份余额，所有终结技的普通能量费用须为零。
     #[cfg_attr(
         feature = "diagnostics",
@@ -686,10 +644,8 @@ pub struct Mechanics {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    #[deprecated(
-        note = "仅维护昔涟的旧终结技形态。按状态限制动作请用 CharacterSetup::require_action_modifier"
-    )]
-    pub ultimate_forms: std::collections::BTreeMap<String, UltimateForm>,
+    #[cfg_attr(feature = "diagnostics", serde(rename = "ultimate_forms"))]
+    pub resource_forms: std::collections::BTreeMap<String, UltimateForm>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的终结技优先级。
     pub ultimate_priority: std::collections::BTreeMap<String, i32>,
@@ -722,38 +678,6 @@ impl Mechanics {
         }
         Ok(())
     }
-
-    /// 按砂金·戏浪、爻光、银狼的顺序读取旧场景配置，生成各实例的规则声明。
-    /// 货币战争的时刻后回能在此追加，基础角色保持独立。
-    #[expect(deprecated, reason = "绑定砂金·戏浪、爻光和银狼的旧监听器")]
-    pub(crate) fn performer_listeners(
-        &self,
-    ) -> impl Iterator<
-        Item = (
-            RuleOwner<'_>,
-            crate::characters::elation::runtime::registration::Registration<'_>,
-        ),
-    > {
-        self.aventurine_sp
-            .iter()
-            .map(|(id, kit)| (RuleOwner::Id(id), kit.register()))
-            .chain(self.yao_guang.iter().map(|kit| {
-                use crate::characters::elation::runtime::registration::Rule;
-                use crate::currency_wars::characters::elation::yao_guang::AFTER_MOMENT_ENERGY;
-                let mut registration = kit.register();
-                if kit.war {
-                    registration
-                        .rules
-                        .push(Rule::AfterMoment(AFTER_MOMENT_ENERGY));
-                }
-                (RuleOwner::Id(&kit.owner), registration)
-            }))
-            .chain(
-                self.silver_wolf_999
-                    .iter()
-                    .map(|(i, kit)| (RuleOwner::Index(*i), kit.register())),
-            )
-    }
 }
 
 #[cfg(feature = "diagnostics")]
@@ -785,14 +709,18 @@ pub struct ResourceDefinition {
     pub dynamic_key: Option<String>,
 }
 
-/// 一个单位的全部终结技共用这一份余额。战技点和普通动作的能量费用独立结算。
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
-#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-pub struct UltimateResource {
-    pub initial: f64,
-    pub maximum: f64,
-    pub cost: f64,
+impl ResourceDefinition {
+    /// 固定费用的独立余额。达到门槛后施放，实际支付同样的点数。
+    pub fn paid(initial: f64, maximum: f64, cost: f64) -> Self {
+        Self {
+            initial,
+            maximum,
+            threshold: cost,
+            cost: Some(cost),
+            promoted_maximum: None,
+            dynamic_key: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -800,7 +728,7 @@ pub struct UltimateResource {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct UltimateForm {
     pub modifier: String,
-    /// 变身前所需余额，变身后按 UltimateResource.cost 判断。两种形态实付相同。
+    /// 变身前所需余额，变身后按 ResourceDefinition.threshold 判断。两种形态实付相同。
     pub initial_threshold: f64,
     pub enhanced_basic: String,
 }
@@ -820,11 +748,9 @@ impl Scenario {
         Ok(())
     }
 
-    #[expect(deprecated, reason = "校验终结技资源与旧余额、形态的互斥条件")]
     pub(crate) fn validate_ultimate_resources(&self) -> Result<(), String> {
         for (id, rule) in &self.mechanics.resources {
             if id.trim().is_empty()
-                || self.mechanics.ultimate_resources.contains_key(id)
                 || !rule.maximum.is_finite()
                 || !(0.0..=rule.maximum).contains(&rule.initial)
                 || !(rule.threshold > 0. && rule.threshold <= rule.maximum)
@@ -854,14 +780,14 @@ impl Scenario {
                 }
             }
         }
-        for (id, form) in &self.mechanics.ultimate_forms {
+        for (id, form) in &self.mechanics.resource_forms {
             if form.modifier.trim().is_empty()
                 || form.enhanced_basic.trim().is_empty()
                 || !self
                     .mechanics
-                    .ultimate_resources
+                    .resources
                     .get(id)
-                    .is_some_and(|r| (r.cost..=r.maximum).contains(&form.initial_threshold))
+                    .is_some_and(|r| (r.threshold..=r.maximum).contains(&form.initial_threshold))
                 || !self.allies.iter().any(|u| {
                     u.id == *id
                         && u.actions
@@ -872,21 +798,7 @@ impl Scenario {
                 return Err(format!("invalid ultimate form for {id:?}"));
             }
         }
-        for (id, resource) in &self.mechanics.ultimate_resources {
-            if id.is_empty()
-                || !resource.maximum.is_finite()
-                || !(0.0..=resource.maximum).contains(&resource.initial)
-                || !(resource.cost > 0.0 && resource.cost <= resource.maximum)
-            {
-                return Err(format!("invalid ultimate resource for {id:?}"));
-            }
-        }
-        for id in self
-            .mechanics
-            .resources
-            .keys()
-            .chain(self.mechanics.ultimate_resources.keys())
-        {
+        for id in self.mechanics.resources.keys() {
             let mut matching = self
                 .allies
                 .iter()
@@ -1029,7 +941,6 @@ impl HpOccupation {
     }
 }
 
-#[expect(deprecated, reason = "初始化旧场景的空角色配置与终结技资源")]
 impl Default for Mechanics {
     /// 创建所属类型的默认配置或空运行集合。
     fn default() -> Self {
@@ -1049,7 +960,6 @@ impl Default for Mechanics {
             challenge_reduction: None,
             controlled_summons: Default::default(),
             transformations: Default::default(),
-            aglaea: Default::default(),
             support_costs: Default::default(),
             opening_enemy_hp_loss_percent: 0,
             opening_ally_shield_percent: Vec::new(),
@@ -1064,9 +974,7 @@ impl Default for Mechanics {
             aha_moment: None,
             elation_skills: BTreeMap::new(),
             aha: None,
-            aventurine_sp: None,
-            yao_guang: None,
-            silver_wolf_999: None,
+            characters: CharacterRules::default(),
             hp_occupation: None,
             reporter_photos: Default::default(),
             natural_weaknesses: Default::default(),
@@ -1089,9 +997,6 @@ impl Default for Mechanics {
             ally_damage_percent: Vec::new(),
             currency_wars: Vec::new(),
             ally_positions: Vec::new(),
-            soulglad_applied: false,
-            lineup_installed: false,
-            individual_installed: false,
             roster_only: Default::default(),
             ally_target_actions: Default::default(),
             request_only_actions: Default::default(),
@@ -1113,9 +1018,8 @@ impl Default for Mechanics {
             elite_enemies: Default::default(),
             boss_enemies: Default::default(),
             toughness_recovery: Default::default(),
-            ultimate_resources: Default::default(),
             resources: Default::default(),
-            ultimate_forms: Default::default(),
+            resource_forms: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,
             unit_before_cycle: false,

@@ -200,7 +200,7 @@ impl Mechanics {
             .is_some_and(|elements| elements.contains(&element))
     }
 
-    pub(super) fn participants<'a>(
+    pub(crate) fn participants<'a>(
         &'a self,
         allies: &'a [Unit],
     ) -> impl Iterator<Item = (usize, &'a Unit)> {

@@ -547,14 +547,20 @@ fn invalid_account_levels_do_not_partially_install_a_sprite() {
         let mut s = fixture(175., 1);
         assert!(s.add_aglaea(OWNER, 1, build).is_err());
         assert!(s.mechanics.memosprites.is_empty());
-        assert!(s.mechanics.aglaea.is_empty());
+        assert!(s.mechanics.characters.aglaea.is_empty());
     }
 }
 
 #[test]
 fn invalid_saved_aglaea_configuration_fails_before_any_action() {
     let mut s = base(175., 0, 1);
-    s.mechanics.aglaea.get_mut(OWNER).unwrap().0.basic_level = 0;
+    s.mechanics
+        .characters
+        .aglaea
+        .get_mut(OWNER)
+        .unwrap()
+        .0
+        .basic_level = 0;
     assert!(BattleSession::new(&s, 42).is_err());
     let mut s = base(175., 0, 1);
     s.mechanics.memosprites.clear();

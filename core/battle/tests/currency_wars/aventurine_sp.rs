@@ -416,7 +416,6 @@ fn team_attacks_only_change_the_registered_owners_heat() {
 }
 
 #[test]
-#[expect(deprecated, reason = "验证砂金·戏浪的非法持有者被拒绝")]
 fn a_fixed_ally_cannot_inherit_the_performers_runtime_by_copying_its_counters() {
     use battle_core::engine::BattleSession;
     let mut s = partner(build(1513), 1., 51.);
@@ -434,7 +433,7 @@ fn a_fixed_ally_cannot_inherit_the_performers_runtime_by_copying_its_counters() 
         ("peer", "does not own and perform"),
         ("unknown", "invalid performer owner"),
     ] {
-        s.mechanics.aventurine_sp.as_mut().unwrap().0 = owner.into();
+        s.mechanics.characters.aventurine_sp.as_mut().unwrap().0 = owner.into();
         assert!(
             matches!(BattleSession::new(&s, 42), Err(e) if e.contains(expected) && e.contains(owner)),
             "unexpected binding for {owner}"

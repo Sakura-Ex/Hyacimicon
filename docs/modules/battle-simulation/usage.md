@@ -346,7 +346,9 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 上述请求均使用[直接动作队列](design.md#22-插入动作与回合优先级)。插入窗口新选择的终结技可先于在队反击执行，见[顺序测试](../../../core/battle/tests/effects/attack_reactions.rs)。受击事件绑定局限于本次回调。在嵌套 `hit` 中无法请求外层反击。
 
-为飞霄单独设置飞黄时，在 `mechanics` 中加入 `"ultimate_resources":{"hunter":{"initial":3.5,"maximum":12,"cost":6}}`。将 `hunter` 换成唯一的单位 ID。该单位须有终结技，每个终结技的 `energy_cost` 都填 0。初值允许从 0 到上限，费用须大于 0 且不超过上限，三项都须为有限数。
+为飞霄单独设置飞黄时，在 `mechanics` 中加入 `"resources":{"hunter":{"initial":3.5,"maximum":12,"threshold":6,"cost":6}}`。将 `hunter` 换成唯一的单位 ID。该单位须有终结技，每个终结技的 `energy_cost` 都填 0。初值允许从 0 到上限，门槛须大于 0 且不超过上限，费用须大于 0 且不超过门槛，四项都须为有限数。
+
+读取旧场景时，`ultimate_resources` 的费用同时用作门槛和实付点数。同一单位同时出现在两张表会报错。组装后的角色配置和装队记录保存在 `mechanics.characters`。旧场景可沿用原来的字段位置，同一场景应统一使用一种格式。
 
 在持有者的 `after_attack` 监听器中按攻击来源过滤。以下效果给监听者增加半点，后台攻击可将 `value` 改为 1。目标须有专属资源，填负数可以扣减。
 

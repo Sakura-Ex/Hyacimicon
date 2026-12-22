@@ -96,7 +96,7 @@ pub(super) fn bind<'a>(
     modifiers: &super::modifier_index::ModifierIndex<'_>,
 ) -> Result<Index<'a>, String> {
     let mut index = Index::default();
-    for (source, registration) in s.mechanics.performer_listeners() {
+    for (source, registration) in s.mechanics.characters.performer_listeners() {
         let owner = match source {
             RuleOwner::Id(id) => s
                 .participants()

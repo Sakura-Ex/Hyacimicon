@@ -297,7 +297,6 @@ fn nested_score_rewards_are_local_and_only_cross_new_thresholds() {
 }
 
 #[test]
-#[expect(deprecated, reason = "验证银狼规则与实际持有者一致")]
 fn score_rules_reject_out_of_range_and_absent_owners_before_battle() {
     use battle_core::engine::BattleSession;
     for (owner, reason) in [(2, "out of bounds"), (1, "not a participant")] {
@@ -317,7 +316,7 @@ fn score_rules_reject_out_of_range_and_absent_owners_before_battle() {
             elation_team(1.),
         )
         .unwrap();
-        s.mechanics.silver_wolf_999.as_mut().unwrap().0 = owner;
+        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = owner;
         let Err(error) = BattleSession::new(&s, 42) else {
             panic!("accepted owner {owner}")
         };
@@ -458,7 +457,6 @@ fn moment_checks_the_modifier_required_by_the_actual_skill() {
 }
 
 #[test]
-#[expect(deprecated, reason = "验证银狼规则与实际持有者一致")]
 fn a_valid_participant_cannot_take_over_another_units_score_rules() {
     use battle_core::engine::BattleSession;
     for id in [1506, 150602] {
@@ -470,7 +468,7 @@ fn a_valid_participant_cannot_take_over_another_units_score_rules() {
         s.install_lineup_with_fixed_allies(&[elation_build("wolf", id)], elation_team(120.))
             .unwrap();
         BattleSession::new(&s, 42).unwrap();
-        s.mechanics.silver_wolf_999.as_mut().unwrap().0 = 1;
+        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = 1;
         assert!(
             BattleSession::new(&s, 42).is_err(),
             "accepted peer as the score owner for {id}"
@@ -493,7 +491,7 @@ fn a_valid_participant_cannot_take_over_another_units_score_rules() {
         assert!(
             matches!(BattleSession::new(&lookalike, 42), Err(e) if e.contains("invalid dynamic value rule owner"))
         );
-        s.mechanics.silver_wolf_999.as_mut().unwrap().0 = 0;
+        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = 0;
         BattleSession::new(&s, 42).unwrap();
     }
 }
