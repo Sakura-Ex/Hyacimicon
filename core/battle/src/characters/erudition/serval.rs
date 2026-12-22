@@ -1,5 +1,6 @@
 //! 希露瓦。4.7 dfdfe3337 Avatar_Serval_00_Ability、AvatarSkillConfig 110301–07、
 //! AvatarRankConfig 110301–06、AvatarSkillTreeConfig 1103101–03。
+use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},
     expression::Expression as Expr,
@@ -20,11 +21,6 @@ const THUNDER: DamageElement = DamageElement::Fixed {
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
-}
-
-fn growth(level: u8) -> f64 {
-    let steps = level - 1;
-    f64::from(steps) + 0.25 * f64::from(steps.saturating_sub(5).min(4))
 }
 
 fn apply(id: &str, target: Target) -> Effect {

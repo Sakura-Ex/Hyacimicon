@@ -1,5 +1,6 @@
 //! 4.7 Avatar_DanHengIL_00_Ability，AvatarSkillConfig 121301–12，
 //! AvatarRankConfig 121301–06，AvatarSkillTreeConfig 1213101–03。
+use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetContextField},
@@ -47,11 +48,6 @@ impl Default for Rules {
             triggers: vec![],
         }
     }
-}
-
-fn growth(level: u8) -> f64 {
-    let steps = level - 1;
-    f64::from(steps) + 0.25 * f64::from(steps.saturating_sub(5).min(4))
 }
 
 fn n(value: f64) -> Expr {

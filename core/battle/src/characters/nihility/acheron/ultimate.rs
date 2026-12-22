@@ -4,6 +4,7 @@ use super::{
     resources::{self, n, read, select, set, sync, when_positive, ACTIVE, KNOT},
     ACHERON_ULTIMATE,
 };
+use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
@@ -17,11 +18,6 @@ use Target::{AllEnemies, ContextTarget, SelfUnit};
 const RES: &str = "acheron.all_res_down";
 const HEART: &str = "acheron.thunder_core";
 const REMOVED: &str = "acheron.removed_knots";
-
-fn growth(level: u8) -> f64 {
-    let steps = level - 1;
-    f64::from(steps) + 0.25 * f64::from(steps.saturating_sub(5).min(4))
-}
 
 pub(crate) fn modifiers(input: &CharacterBuild) -> BTreeMap<String, ModifierDefinition> {
     let talent = growth(input.levels.talent + 2 * u8::from(input.eidolons >= 5));

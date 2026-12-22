@@ -4,6 +4,7 @@
 mod karma;
 mod targeting;
 
+use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},
     expression::Expression as Expr,
@@ -36,11 +37,6 @@ pub(crate) struct Rules {
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
-}
-
-fn growth(level: u8) -> f64 {
-    let steps = level - 1;
-    f64::from(steps) + 0.25 * f64::from(steps.saturating_sub(5).min(4))
 }
 
 fn apply(id: &str) -> Effect {

@@ -2,6 +2,7 @@
 //! AvatarEnhancedSkill、AvatarSkillConfig 1100501–04/07、
 //! AvatarRankConfig 1100501–06、AvatarSkillTreeConfig 11005101–03。
 //! 行号对应 Avatar_Advanced_Kafka_00_Ability.json。
+use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},
     expression::Expression as Expr,
@@ -49,12 +50,6 @@ struct Rates {
     eidolons: u8,
     traces: Traces,
     break_damage: Option<BreakDamage>,
-}
-
-// 1–6 级每级一个成长单位，7–10 级每级 1.25，11–12 级每级一个。
-fn growth(level: u8) -> f64 {
-    let levels = level - 1;
-    f64::from(levels) + 0.25 * f64::from(levels.saturating_sub(5).min(4))
 }
 
 // 终结技触电与直伤的成长曲线不同。以一级触电倍率的 3/32 为成长单位。

@@ -1,5 +1,6 @@
 //! 4.7 强化镜流，技能 1121201–09、行迹 11212101–03、星魂 1121201–06。
-pub(crate) use super::blade::{growth, splash};
+pub(crate) use super::blade::splash;
+use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},
     expression::Expression as Expr,

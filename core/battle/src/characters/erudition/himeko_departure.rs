@@ -2,6 +2,7 @@
 //! AvatarRankConfig、AvatarSkillTreeConfig 1510004（助战与协议随天赋升级）。
 mod ultimate;
 
+use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},
     expression::Expression as Expr,
@@ -123,11 +124,6 @@ fn listen(
         duration: 0,
         effects,
     });
-}
-
-fn growth(level: u8) -> f64 {
-    let steps = level - 1;
-    f64::from(steps) + 0.25 * f64::from(steps.saturating_sub(5).min(4))
 }
 
 fn hit(b: &CharacterBuild, target: Target, ty: AttackType, ratio: f64, stance: f64) -> Vec<Effect> {

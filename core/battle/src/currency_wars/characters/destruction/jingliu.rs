@@ -1,7 +1,7 @@
 //! 4.7 GridFight 121202。前后台 Skill21 的五段伤害均读取本次耗层和清空标志。
 //! 后台按 BattleEvent 的攻击公式结算，清空加成并入每段倍率。
 use crate::{
-    characters::destruction::jingliu as base,
+    characters::{destruction::jingliu as base, skill_growth_steps},
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -139,7 +139,7 @@ fn gain(input: &CharacterBuild) -> Vec<Effect> {
 }
 
 fn growth(level: u8) -> f64 {
-    1. + 0.1 * base::growth(level)
+    1. + 0.1 * skill_growth_steps(level)
 }
 
 fn damage(target: Target, ratio: Expr) -> Effect {

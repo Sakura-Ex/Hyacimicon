@@ -1,4 +1,5 @@
 //! Avatar_Hanya_00_Ability，承负按施放次数结算。战技伤害后挂印，秘技在首波挂印。
+use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
@@ -402,10 +403,6 @@ pub(crate) fn common(
     Ok(())
 }
 
-fn growth(level: u8) -> f64 {
-    let steps = level - 1;
-    f64::from(steps) + 0.25 * f64::from(steps.saturating_sub(5).min(4))
-}
 pub(crate) fn install(
     scene: &mut Scenario,
     index: usize,

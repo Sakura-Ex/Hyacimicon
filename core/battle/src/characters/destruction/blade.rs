@@ -1,4 +1,5 @@
 //! 4.7 Avatar_Advanced_Ren_00_Ability，技能 1120501–08、行迹 11205101–03、星魂 1120501–06。
+pub(crate) use crate::characters::skill_growth_steps as growth;
 use crate::{
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
@@ -15,11 +16,6 @@ const CHARGED: &str = "blade.charged_this_attack";
 const FOLLOW: &str = "blade.follow";
 const E4: &str = "blade.e4";
 const TRACES: &str = "blade.traces";
-
-pub(crate) fn growth(level: u8) -> f64 {
-    let steps = level - 1;
-    f64::from(steps) + 0.25 * f64::from(steps.saturating_sub(5).min(4))
-}
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
