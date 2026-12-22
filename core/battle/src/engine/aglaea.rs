@@ -41,7 +41,7 @@ impl Weaving {
                     || !Aglaea::valid_owner(
                         m.line_row(index),
                         unit.max_energy,
-                        m.ultimate_resources.contains_key(id),
+                        m.resources.contains_key(id) || m.ultimate_resources.contains_key(id),
                     )
                     || (stars.is_some()
                         && m.currency_wars

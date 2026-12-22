@@ -229,15 +229,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.sp[side] -= spent;
         if action.kind == ActionKind::Ultimate {
             if let Some(balance) = &mut self.units[actor].ultimate_resource {
-                let cost = balance.rule.cost;
-                balance.amount -= cost;
+                let Some(_cost) = balance.spend() else {
+                    return spent;
+                };
                 trace!(
                     self,
                     "ultimate_resource_cost",
                     actor,
                     Some(actor),
                     Some(&action.id),
-                    Some(cost),
+                    Some(_cost),
                     None
                 );
                 return spent;

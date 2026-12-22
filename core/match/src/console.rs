@@ -23,6 +23,7 @@ fn clear_enemy(mechanics: &mut Mechanics, id: &str) {
     mechanics.base_speed.remove(id);
     mechanics.base_defense.remove(id);
     mechanics.dynamic_values.remove(id);
+    mechanics.resources.remove(id);
     mechanics.mind_control_resistant.remove(id);
     mechanics.mind_control_hits.remove(id);
     mechanics.mind_control_excluded.remove(id);
@@ -37,7 +38,6 @@ fn clear_enemy(mechanics: &mut Mechanics, id: &str) {
     #[expect(deprecated, reason = "替换敌人时清除原实例的旧终结技配置")]
     {
         mechanics.ultimate_resources.remove(id);
-        mechanics.dynamic_ultimate_thresholds.remove(id);
         mechanics.ultimate_forms.remove(id);
     }
     mechanics.ultimate_priority.remove(id);

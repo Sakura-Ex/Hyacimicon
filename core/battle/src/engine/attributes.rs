@@ -251,11 +251,12 @@ impl<F: DamageFormula> State<'_, F> {
                         .find(|m| m.state.id == id && m.source_index == owner && !m.shared())
                         .map_or(0., |m| f64::from(m.state.stacks)))
                 }
-                TargetValue::UltimateResource(target) => self.units
-                    [self.expression_target(owner, target)?]
-                .ultimate_resource
-                .map(|balance| balance.amount)
-                .ok_or_else(|| "target has no ultimate resource".to_owned()),
+                TargetValue::UltimateResource(target) => {
+                    let unit = &self.units[self.expression_target(owner, target)?];
+                    unit.ultimate_resource
+                        .map(|balance| balance.amount(unit))
+                        .ok_or_else(|| "target has no ultimate resource".to_owned())
+                }
                 TargetValue::Energy(target) => {
                     Ok(self.units[self.expression_target(owner, target)?].energy)
                 }

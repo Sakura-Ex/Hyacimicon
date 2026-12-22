@@ -51,7 +51,8 @@ impl Scenario {
                     }
                     #[expect(deprecated, reason = "校验旧专属余额与普通能量费用互斥")]
                     if action.kind == ActionKind::Ultimate
-                        && self.mechanics.ultimate_resources.contains_key(id)
+                        && (self.mechanics.resources.contains_key(id)
+                            || self.mechanics.ultimate_resources.contains_key(id))
                         && action.energy_cost != 0.0
                     {
                         return Err(format!(

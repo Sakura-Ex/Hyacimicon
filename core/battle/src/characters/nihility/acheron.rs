@@ -317,19 +317,15 @@ pub(crate) fn install_with_rules(
     include_back: bool,
 ) -> Result<(), String> {
     let multiplier = abyss(scene, team, b, include_back);
-    if scene.has_ultimate_resource() {
-        return Err(format!(
-            "conflicting Acheron resource for {:?}",
-            scene.owner()
-        ));
-    }
-    // 注册表允许组装时指定初始残梦。安装后普通能量槽为空，终结技由专属资源付款。
-    #[expect(deprecated, reason = "黄泉沿用专属终结技余额")]
-    scene.set_ultimate_resource(UltimateResource {
+    // 初始能量指定入场残梦。溢出由行迹单独保留，三斩共用一次扣费。
+    scene.register_resource(ResourceDefinition {
         initial: b.initial_energy.unwrap_or(0.),
         maximum: 9.,
-        cost: 9.,
-    });
+        promoted_maximum: None,
+        threshold: 9.,
+        cost: Some(9.),
+        dynamic_key: None,
+    })?;
     scene.disable_energy();
     install_modifiers(scene, b)?;
     scene.add_triggers(resources::triggers(b));

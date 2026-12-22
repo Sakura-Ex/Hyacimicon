@@ -1,5 +1,6 @@
 //! 行动费用在付款时检查，效果按余额截断。回能溢出单独通知。
 use super::*;
+use state::BalanceStorage;
 
 /// 动作自带收益已有动作回放，显式效果单独记录。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -122,42 +123,18 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    /// 补到当前形态的施放门槛。已达门槛时保留余额和已有奖励。
     pub(super) fn activate_ultimate(
         &mut self,
         actor: usize,
         recipient: usize,
         action: &str,
     ) -> Result<(), String> {
-        let unit = &mut self.units[recipient];
-        if let Some(mut balance) = unit.ultimate_resource {
-            // 补到释放门槛，保留已有的超额余额。
+        let unit = &self.units[recipient];
+        if let Some(balance) = unit.ultimate_resource {
             let threshold = balance.threshold(unit);
-            if balance.amount < threshold {
-                #[cfg(feature = "diagnostics")]
-                let actual = threshold - balance.amount;
-                balance.amount = threshold;
-                unit.ultimate_resource = Some(balance);
-                trace!(
-                    self,
-                    "ultimate_resource",
-                    actor,
-                    Some(recipient),
-                    Some(action),
-                    Some(actual),
-                    None
-                );
-            }
-            return Ok(());
-        }
-        #[expect(deprecated, reason = "激活银狼终结技时补足隐藏分")]
-        if let Some((key, threshold)) = self
-            .input
-            .mechanics
-            .dynamic_ultimate_thresholds
-            .get(unit.spec.id)
-        {
-            if unit.dynamic_values.get(key).copied().unwrap_or_default() < *threshold {
-                self.write_dynamic_value(actor, recipient, key, *threshold)?;
+            if balance.amount(unit) < threshold {
+                self.write_ultimate_resource(actor, recipient, action, threshold)?;
             }
             return Ok(());
         }
@@ -180,6 +157,39 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
+    /// 激活和增减共用写入入口。动态余额沿用变量事件，嵌套效果可立即读取新值。
+    fn write_ultimate_resource(
+        &mut self,
+        actor: usize,
+        recipient: usize,
+        _action: &str,
+        value: f64,
+    ) -> Result<(), String> {
+        let unit = &self.units[recipient];
+        let Some(mut balance) = unit.ultimate_resource else {
+            return Err(format!("missing ultimate resource for {:?}", unit.spec.id));
+        };
+        let _before = match balance.storage {
+            BalanceStorage::Dynamic(key) => {
+                return self.write_dynamic_value(actor, recipient, key, value);
+            }
+            BalanceStorage::Direct(amount) => amount,
+        };
+        let next = balance.clamp(value, || self.elation_promoted(recipient));
+        balance.storage = BalanceStorage::Direct(next);
+        self.units[recipient].ultimate_resource = Some(balance);
+        trace!(
+            self,
+            "ultimate_resource",
+            actor,
+            Some(recipient),
+            Some(_action),
+            Some(next - _before),
+            None
+        );
+        Ok(())
+    }
+
     /// 专属资源按表达式给定的点数直接增减，不参与普通回能倍率和能量事件。
     pub(super) fn change_ultimate_resource(
         &mut self,
@@ -189,26 +199,15 @@ impl<F: DamageFormula> State<'_, F> {
         amount: f64,
     ) -> Result<(), String> {
         for recipient in self.targets(actor, action, target)? {
-            let unit = &mut self.units[recipient];
+            let unit = &self.units[recipient];
             if !unit.alive() {
                 continue;
             }
-            let Some(balance) = &mut unit.ultimate_resource else {
+            let Some(balance) = unit.ultimate_resource else {
                 return Err(format!("missing ultimate resource for {:?}", unit.spec.id));
             };
-            let before = balance.amount;
-            balance.amount = (before + amount).clamp(0.0, balance.rule.maximum);
-            #[cfg(feature = "diagnostics")]
-            let actual = balance.amount - before;
-            trace!(
-                self,
-                "ultimate_resource",
-                actor,
-                Some(recipient),
-                Some(action),
-                Some(actual),
-                None
-            );
+            let next = balance.amount(unit) + amount;
+            self.write_ultimate_resource(actor, recipient, action, next)?;
         }
         Ok(())
     }

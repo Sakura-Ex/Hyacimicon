@@ -118,7 +118,15 @@ pub(crate) fn install(
     kit: SilverWolf999,
     opening_score: Option<f64>,
 ) -> Result<(), String> {
-    scene.register_silver_wolf_999(kit, SCORE, ULT_THRESHOLD)?;
+    scene.register_resource(ResourceDefinition {
+        initial: 0.,
+        maximum: 300.,
+        promoted_maximum: Some(360.),
+        threshold: ULT_THRESHOLD,
+        cost: None,
+        dynamic_key: Some(SCORE.into()),
+    })?;
+    scene.register_silver_wolf_999(kit)?;
     scene.ensure_base_speed(110.);
     let trigger = |event, effects| Trigger {
         owner: b.owner.clone(),

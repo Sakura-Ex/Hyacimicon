@@ -884,3 +884,62 @@ fn fork_at_the_resumed_barrage_keeps_original_cost_and_random_position() {
         );
     }
 }
+
+#[test]
+fn mixed_score_writes_share_one_balance_and_only_reward_new_crossings() {
+    use battle_core::expression::Expression as E;
+    let mut b = elation_build("wolf", 150602);
+    b.eidolons = 2;
+    let mut s = scene(b, 1.);
+    let key = "silver_wolf_999/score";
+    let remain = "silver_wolf_999/remain";
+    let target = Target::SelfUnit;
+    let add = |value| Effect::UltimateResource {
+        target,
+        amount: E::Constant { value },
+    };
+    s.allies[0]
+        .actions
+        .iter_mut()
+        .find(|a| a.kind == Skill)
+        .unwrap()
+        .effects = vec![
+        set_var(remain, 3., target),
+        set_var(key, 119., target),
+        add(1.),
+        Effect::SetDynamicValue {
+            key: "snapshot".into(),
+            target,
+            value: E::TargetUltimateResource { target },
+        },
+        add(999.),
+        add(999.),
+        Effect::ActivateUltimate { target },
+    ];
+    let r = play(&s, &[(0, Skill, None)]);
+    let wolf = state(&r, "wolf");
+    close(wolf.dynamic_values["snapshot"], 120.);
+    close(score(&r), 300.);
+    close(wolf.ultimate_resource.unwrap(), score(&r));
+    close(wolf.dynamic_values[remain], 5.);
+}
+
+#[test]
+fn score_binding_rejects_missing_keys_duplicate_initial_values_and_invalid_caps() {
+    for case in 0..6 {
+        let mut s = scene(elation_build("wolf", 1506), 1.);
+        let rule = s.mechanics.resources.get_mut("wolf").unwrap();
+        match case {
+            0 => rule.dynamic_key = Some("absent".into()),
+            1 => rule.initial = 1.,
+            2 => rule.promoted_maximum = Some(299.),
+            3 => rule.threshold = f64::NAN,
+            4 => rule.dynamic_key = None,
+            _ => rule.cost = Some(60.),
+        }
+        assert!(
+            battle_core::engine::BattleSession::new(&s, 42).is_err(),
+            "case {case}"
+        );
+    }
+}

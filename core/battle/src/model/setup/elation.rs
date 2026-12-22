@@ -60,26 +60,12 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
-    /// 按队员下标绑定银狼 LV.999 的专属规则，按实例 ID 登记终结技门槛并标记本人的额外回合不可打断。
-    ///
-    /// `score` 是本人已声明的隐藏分变量键，`threshold` 是激活终结技时补分的目标值。
-    /// 激活效果仅在分数不足时补到门槛，实际施放仍需通过形态、分数和状态检查。
-    ///
-    /// 已安装银狼时在写入前返回错误。建场时校验变量键非空且存在、门槛为有限正数，
-    /// 并检查本人是否同时配置了互斥的终结技专属资源。
-    #[expect(deprecated, reason = "银狼登记旧角色配置及隐藏分门槛")]
-    pub(crate) fn register_silver_wolf_999(
-        &mut self,
-        kit: SilverWolf999,
-        score: &str,
-        threshold: f64,
-    ) -> Result<(), String> {
+    /// 按队员下标绑定银狼的欢愉规则，持有者的额外回合不可打断。
+    #[expect(deprecated, reason = "银狼登记旧角色配置")]
+    pub(crate) fn register_silver_wolf_999(&mut self, kit: SilverWolf999) -> Result<(), String> {
         self.check_silver_wolf_999()?;
         let owner = &self.allies[self.index].id;
         self.mechanics.silver_wolf_999 = Some((self.index, kit));
-        self.mechanics
-            .dynamic_ultimate_thresholds
-            .insert(owner.clone(), (score.into(), threshold));
         self.mechanics
             .uninterruptible_extra_turns
             .insert(owner.clone());

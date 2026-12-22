@@ -83,7 +83,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             })
     }
 
-    #[expect(deprecated, reason = "检查银狼的隐藏分和变身权限")]
+    #[expect(deprecated, reason = "检查银狼变身期间的动作权限")]
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
         self.action_modifier_allows(actor, action)
             && self.form_allows(actor, action)

@@ -355,15 +355,103 @@ fn killing_a_holder_preserves_the_knots_without_generating_dream() {
     close(dream(&r), 1.);
     close(knots(&r, "f0"), 1.);
 }
-#[expect(deprecated, reason = "回归旧终结技余额的装配与结算")]
-fn full(mut s: Scenario, b: CharacterBuild) -> Scenario {
-    s = install(s, b);
-    s.mechanics
-        .ultimate_resources
-        .get_mut("ach")
+fn full(s: Scenario, mut b: CharacterBuild) -> Scenario {
+    b.initial_energy = Some(9.);
+    install(s, b)
+}
+
+fn mixed_resources(effects: Vec<Effect>) -> Scenario {
+    let mut s = super::elation_scene(
+        vec![(unit("wolf", 100.), Front), (unit("ach", 90.), Front)],
+        1,
+        true,
+    );
+    super::add_elements(&mut s, &[Element::Imaginary, Element::Thunder]);
+    s.install_lineup(
+        &[super::elation_build("wolf", 1506), build(1308)],
+        super::elation_team(1.),
+    )
+    .unwrap();
+    s.allies[0]
+        .actions
+        .iter_mut()
+        .find(|a| a.kind == Skill)
         .unwrap()
-        .initial = 9.;
+        .effects = effects;
     s
+}
+
+#[test]
+fn one_effect_changes_both_resources_with_independent_limits() {
+    for (delta, expected_score, expected_dream) in
+        [(1000., 300., 9.), (-1000., 0., 0.), (4., 64., 9.)]
+    {
+        let s = mixed_resources(vec![
+            Effect::ActivateUltimate {
+                target: Target::AllAllies,
+            },
+            Effect::UltimateResource {
+                target: Target::AllAllies,
+                amount: battle_core::expression::Expression::Constant { value: delta },
+            },
+        ]);
+        let r = play(&s, &[(0, Skill, None)]);
+        close(dream(&r), expected_dream);
+        close(
+            state(&r, "wolf").dynamic_values["silver_wolf_999/score"],
+            expected_score,
+        );
+    }
+}
+
+#[test]
+fn one_activation_two_legal_ultimates_and_independent_branch_payments() {
+    use battle_core::engine::BattleSession;
+    let mut s = mixed_resources(vec![Effect::ActivateUltimate {
+        target: Target::AllAllies,
+    }]);
+    s.max_actions = 2;
+    let mut parent = BattleSession::new(&s, 42).unwrap();
+    let d = super::next_decision(&mut parent);
+    let op = d
+        .legal
+        .iter()
+        .find(|o| o.actor == 0 && s.allies[0].actions[o.action].kind == Skill)
+        .unwrap()
+        .clone();
+    parent.submit(d.id, Some(op)).unwrap();
+    let d = super::next_decision(&mut parent);
+    for i in [0, 1] {
+        assert!(d
+            .legal
+            .iter()
+            .any(|o| o.actor == i && s.allies[i].actions[o.action].kind == Ultimate));
+    }
+    for (owner, amount) in [("wolf", 60.), ("ach", 9.)] {
+        close(
+            super::observed(&d, owner).ultimate_resource.unwrap(),
+            amount,
+        );
+    }
+    let wolf = super::play_steps(&s, parent.fork().unwrap(), &[(0, Ultimate, None)]);
+    let ach = super::play_steps(
+        &s,
+        parent,
+        &[
+            (1, Ultimate, None),
+            (1, Ultimate, Some("f0")),
+            (1, Ultimate, Some("f0")),
+            (1, Ultimate, Some("f0")),
+        ],
+    );
+    close(dream(&wolf), 9.);
+    close(dream(&ach), 0.);
+    for result in [&wolf, &ach] {
+        close(
+            state(result, "wolf").dynamic_values["silver_wolf_999/score"],
+            60.,
+        );
+    }
 }
 #[test]
 fn full_ultimate_on_one_enemy_spends_nine_and_gets_its_own_resistance_reduction() {
@@ -923,4 +1011,55 @@ fn ordinary_energy_from_huohuo_cannot_fill_either_slot() {
     let r = play(&s, &[(1, Ultimate, None)]);
     close(dream(&r), 5.);
     close(state(&r, "ach").energy, 0.);
+}
+
+#[test]
+fn free_ultimate_waives_payment_but_keeps_the_transformation_gate() {
+    for (actor, initial) in [(0, 58.), (0, 59.), (1, 4.)] {
+        let mut s = mixed_resources(vec![]);
+        if actor == 0 {
+            s.mechanics
+                .dynamic_values
+                .get_mut("wolf")
+                .unwrap()
+                .insert("silver_wolf_999/score".into(), initial);
+        } else {
+            s.mechanics.resources.get_mut("ach").unwrap().initial = initial;
+        }
+        let unit = &s.allies[actor];
+        let ult = unit.actions.iter().find(|a| a.kind == Ultimate).unwrap();
+        s.mechanics.triggers.push(Trigger {
+            owner: unit.id.clone(),
+            event: BattleEvent::BattleStart,
+            subject: None,
+            action: None,
+            uses: 1,
+            expires_on: None,
+            duration: 0,
+            effects: vec![Effect::Request {
+                kind: RequestKind::FreeUltimate,
+                action: Some(ult.id.clone()),
+                target: Target::SelfUnit,
+            }],
+        });
+        let r = simulate(&s, 42).unwrap();
+        if actor == 1 {
+            close(dream(&r), 4.);
+            close(r.elapsed_av, 0.);
+            assert!(loss(&r, 0) > 0.);
+        } else if initial == 59. {
+            close(r.elapsed_av, 0.);
+            close(state(&r, "wolf").ultimate_resource.unwrap(), 60.);
+            close(
+                state(&r, "wolf").dynamic_values["silver_wolf_999/remain"],
+                3.,
+            );
+        } else {
+            assert!(r.elapsed_av > 0.);
+            close(
+                state(&r, "wolf").dynamic_values["silver_wolf_999/remain"],
+                0.,
+            );
+        }
+    }
 }

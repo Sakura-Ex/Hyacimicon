@@ -92,6 +92,18 @@ pub(super) fn bind<'a>(
             }
         }
         if let Some(config) = rules.unit_rules() {
+            for rule in config.values.iter().filter(|rule| rule.ultimate_balance) {
+                if unit
+                    .ultimate_resource
+                    .and_then(|balance| balance.dynamic_key())
+                    != Some(rule.key)
+                {
+                    return Err(format!(
+                        "invalid dynamic value rule owner {owner}: missing resource {id:?}/{}",
+                        rule.key
+                    ));
+                }
+            }
             // 开战面板尚未计入变量，初值已封顶时首击也要重算。
             if config.values.iter().any(|rule| rule.damage_bonus) {
                 unit.modifiers.currency_wars_revision += 1;

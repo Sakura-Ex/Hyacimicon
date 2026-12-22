@@ -12,7 +12,7 @@ impl SilverWolf999 {
     fn value_rules(&self) -> &'static [DynamicValueRule] {
         const SCORE_RULE: DynamicValueRule = DynamicValueRule {
             key: SCORE,
-            limit: Some(SilverWolf999::limit_score),
+            ultimate_balance: true,
             on_gain: None,
             extend_buffs_on_activation: false,
             damage_bonus: true,
@@ -26,7 +26,7 @@ impl SilverWolf999 {
             },
             DynamicValueRule {
                 key: REMAIN,
-                limit: None,
+                ultimate_balance: false,
                 on_gain: None,
                 extend_buffs_on_activation: true,
                 damage_bonus: false,
@@ -134,7 +134,7 @@ impl Performer for SilverWolf999 {
 #[expect(deprecated, reason = "银狼保留既有变身与弹幕规则")]
 impl SkillRules for SilverWolf999 {
     fn allows_action(&self, id: &str, values: &dyn Values) -> bool {
-        Self::allows(id, Some(values.value(TURNS)), || Some(values.value(POINTS)))
+        Self::allows(id, Some(values.value(TURNS)))
     }
 
     fn damage_bonus(&self, value: f64) -> f64 {

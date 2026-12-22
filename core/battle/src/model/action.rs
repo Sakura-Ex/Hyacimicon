@@ -464,12 +464,14 @@ pub enum Effect {
         amount: crate::expression::Expression,
         target: Target,
     },
-    /// 按表达式增减目标的终结技专属资源，按零和上限截断，独立于普通能量。
+    /// 按点数增减每个存活目标的专属余额，结果限制在零至当前上限之间。
+    /// 每个存活目标都须配置资源。绑定动态变量时，按限幅后的实际变化更新面板并触发奖励。
     UltimateResource {
         amount: crate::expression::Expression,
         target: Target,
     },
-    /// 补足目标当前终结技的资源缺口，保留超额余额，由正常插入窗口选招。
+    /// 有专属资源时补至当前施放门槛，其余目标补满普通能量。
+    /// 保留超额余额，施放仍须满足角色形态和状态限制。
     ActivateUltimate {
         target: Target,
     },

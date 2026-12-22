@@ -95,7 +95,7 @@ pub struct UnitResult {
     pub shield: f64,
     /// 当前能量。
     pub energy: f64,
-    /// 专属终结技资源的当前余额。未配置时为 None。
+    /// 专属终结技资源的当前余额。绑定动态变量时读取同一个值，未配置资源时为 None。
     #[cfg_attr(
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")

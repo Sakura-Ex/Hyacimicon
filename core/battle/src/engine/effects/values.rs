@@ -52,9 +52,11 @@ impl<F: DamageFormula> State<'_, F> {
             .unit_rules
             .and_then(|rules| rules.values.iter().find(|rule| rule.key == key))
             .copied();
-        let amount = match rule.and_then(|rule| rule.limit) {
-            Some(limit) => limit(amount, self.elation_promoted(recipient)),
-            None => amount,
+        let amount = match self.units[recipient].ultimate_resource {
+            Some(balance) if balance.dynamic_key() == Some(key) => {
+                balance.clamp(amount, || self.elation_promoted(recipient))
+            }
+            _ => amount,
         };
         let values = &mut self.units[recipient].dynamic_values;
         let old = values.get(key).copied().unwrap_or_default();

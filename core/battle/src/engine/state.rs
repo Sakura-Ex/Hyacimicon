@@ -164,15 +164,58 @@ pub(super) struct UnitSpec<'a> {
     pub(super) revival: Option<&'a Revival>,
 }
 
-/// 只在入场时按 ID 绑定配置；每次入场的余额互相独立。
+/// 动态余额只保存键，数值由当前实例的变量表持有。
 #[derive(Clone, Copy)]
-pub(super) struct UltimateBalance<'a> {
-    pub(super) rule: &'a UltimateResource,
-    form: Option<&'a UltimateForm>,
-    pub(super) amount: f64,
+pub(super) enum BalanceStorage<'a> {
+    Direct(f64),
+    Dynamic(&'a str),
 }
 
-impl UltimateBalance<'_> {
+/// 入场时绑定施放条件。动作权限、表达式和观测均从同一存储位置读取余额。
+#[derive(Clone, Copy)]
+pub(super) struct UltimateBalance<'a> {
+    pub(super) storage: BalanceStorage<'a>,
+    maximum: f64,
+    promoted_maximum: Option<f64>,
+    threshold: f64,
+    cost: Option<f64>,
+    form: Option<&'a UltimateForm>,
+}
+
+impl<'a> UltimateBalance<'a> {
+    pub(super) fn dynamic_key(&self) -> Option<&'a str> {
+        match self.storage {
+            BalanceStorage::Direct(_) => None,
+            BalanceStorage::Dynamic(key) => Some(key),
+        }
+    }
+
+    pub(super) fn amount(&self, unit: &CombatUnit<'_>) -> f64 {
+        match self.storage {
+            BalanceStorage::Direct(value) => value,
+            BalanceStorage::Dynamic(key) => unit.dynamic_values[key],
+        }
+    }
+
+    /// 上限按写入时的提拔状态选择，状态变化本身不触发写入。
+    pub(super) fn clamp(&self, value: f64, promoted: impl FnOnce() -> bool) -> f64 {
+        let max = self
+            .promoted_maximum
+            .filter(|_| promoted())
+            .unwrap_or(self.maximum);
+        value.clamp(0., max)
+    }
+
+    /// 仅在通过门槛检查后调用一次。无费用的终结技由角色效果决定何时清算。
+    pub(super) fn spend(&mut self) -> Option<f64> {
+        let BalanceStorage::Direct(amount) = &mut self.storage else {
+            return None;
+        };
+        let cost = self.cost?;
+        *amount -= cost;
+        Some(cost)
+    }
+
     fn active_form(&self, unit: &CombatUnit<'_>) -> Option<&UltimateForm> {
         self.form.filter(|form| {
             unit.modifiers
@@ -185,7 +228,7 @@ impl UltimateBalance<'_> {
     pub(super) fn threshold(&self, unit: &CombatUnit<'_>) -> f64 {
         match self.form {
             Some(form) if self.active_form(unit).is_none() => form.initial_threshold,
-            _ => self.rule.cost,
+            _ => self.threshold,
         }
     }
 
@@ -269,15 +312,31 @@ impl<'a> CombatUnit<'a> {
         );
         #[expect(deprecated, reason = "建场时绑定旧终结技余额及昔涟形态")]
         {
-            instance.ultimate_resource =
+            instance.ultimate_resource = if let Some(rule) = mechanics.resources.get(&unit.id) {
+                Some(UltimateBalance {
+                    storage: rule.dynamic_key.as_deref().map_or(
+                        BalanceStorage::Direct(rule.initial),
+                        BalanceStorage::Dynamic,
+                    ),
+                    maximum: rule.maximum,
+                    promoted_maximum: rule.promoted_maximum,
+                    threshold: rule.threshold,
+                    cost: rule.cost,
+                    form: None,
+                })
+            } else {
                 mechanics
                     .ultimate_resources
                     .get(&unit.id)
                     .map(|rule| UltimateBalance {
-                        rule,
+                        storage: BalanceStorage::Direct(rule.initial),
+                        maximum: rule.maximum,
+                        promoted_maximum: None,
+                        threshold: rule.cost,
+                        cost: Some(rule.cost),
                         form: mechanics.ultimate_forms.get(&unit.id),
-                        amount: rule.initial,
-                    });
+                    })
+            };
         }
         instance
     }
@@ -285,7 +344,9 @@ impl<'a> CombatUnit<'a> {
     #[cfg(feature = "diagnostics")]
     pub(super) fn request_balance(&self, kind: RequestKind) -> f64 {
         match (kind, self.ultimate_resource) {
-            (RequestKind::Ultimate | RequestKind::FreeUltimate, Some(balance)) => balance.amount,
+            (RequestKind::Ultimate | RequestKind::FreeUltimate, Some(balance)) => {
+                balance.amount(self)
+            }
             _ => self.energy,
         }
     }
@@ -1654,7 +1715,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         out.accumulated_hp_loss = unit.health.accumulated_hp_loss;
         out.shield = unit.shields.total();
         out.energy = unit.energy;
-        out.ultimate_resource = unit.ultimate_resource.map(|balance| balance.amount);
+        out.ultimate_resource = unit.ultimate_resource.map(|balance| balance.amount(unit));
         out.damage_reduction = 1.0 - retention;
         out.alive = unit.hp > 0.;
         out.absent = unit.absent;
@@ -1761,11 +1822,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ActionKind::Basic => true,
                 ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),
                 ActionKind::Ultimate => {
-                    (free
-                        || unit
-                            .ultimate_resource
-                            .is_none_or(|balance| balance.amount >= balance.threshold(unit)))
-                        && !unit.modifiers.restricted(Permission::Ultimate)
+                    unit.ultimate_resource.is_none_or(|balance| {
+                        (free && balance.cost.is_some())
+                            || balance.amount(unit) >= balance.threshold(unit)
+                    }) && !unit.modifiers.restricted(Permission::Ultimate)
                 }
                 ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
                 ActionKind::Elation => false,

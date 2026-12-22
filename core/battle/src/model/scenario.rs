@@ -197,7 +197,8 @@ pub(crate) struct UnitRules<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct DynamicValueRule {
     pub key: &'static str,
-    pub limit: Option<fn(f64, bool) -> f64>,
+    /// 此键必须绑定到持有者的终结技资源。
+    pub ultimate_balance: bool,
     pub on_gain: Option<GainEffects>,
     pub extend_buffs_on_activation: bool,
     pub damage_bonus: bool,
@@ -661,18 +662,15 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     #[deprecated(
-        note = "仅维护白厄、黄泉、昔涟和阿哈的旧终结技资源。普通能量费用使用 Action::energy_cost"
+        note = "仅维护白厄、昔涟和阿哈的旧终结技资源。普通能量费用使用 Action::energy_cost"
     )]
     pub ultimate_resources: std::collections::BTreeMap<String, UltimateResource>,
-    /// 终结技激活时按单位 ID 补足指定动态变量，施放权限仍由角色检查。
+    /// 按实例 ID 绑定终结技资源。每个持有者共用一份余额，所有终结技的普通能量费用须为零。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    #[deprecated(
-        note = "仅用于激活银狼 LV.999 终结技时补足隐藏分。按状态限制动作请用 require_action_modifier"
-    )]
-    pub dynamic_ultimate_thresholds: std::collections::BTreeMap<String, (String, f64)>,
+    pub resources: std::collections::BTreeMap<String, ResourceDefinition>,
     /// 指定变身前的终结技门槛，变身后替换普攻并停用战技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -757,6 +755,29 @@ fn one() -> f64 {
     1.0
 }
 
+/// 终结技资源的初值、写入上限和施放条件。
+///
+/// 激活仅补足门槛，保留超额部分。普通施放在行动开始前扣费一次。
+/// 资源增减按点数结算，独立于普通能量回复效率。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct ResourceDefinition {
+    /// 独立余额的入场值，范围为零至普通上限。绑定动态变量时填零，初值取该变量。
+    pub initial: f64,
+    /// 普通写入上限，须为有限正数。
+    pub maximum: f64,
+    /// 受欢愉提拔时使用的写入上限，须大于或等于普通上限。
+    pub promoted_maximum: Option<f64>,
+    /// 施放所需余额，须为正数且不超过普通上限。
+    pub threshold: f64,
+    /// 施放时支付的点数，须为正数且不超过门槛。无费用时免费施放仍须达到门槛。
+    pub cost: Option<f64>,
+    /// 绑定持有者已声明的动态变量。变量初值须在零至普通上限之间。
+    /// 绑定时 `cost` 须为 `None`，扣减由角色效果结算，所有读写共用该变量。
+    pub dynamic_key: Option<String>,
+}
+
 /// 一个单位的全部终结技共用这一份余额。战技点和普通动作的能量费用独立结算。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -792,20 +813,38 @@ impl Scenario {
         Ok(())
     }
 
-    #[expect(deprecated, reason = "校验旧终结技余额、形态与隐藏分门槛的互斥条件")]
+    #[expect(deprecated, reason = "校验终结技资源与旧余额、形态的互斥条件")]
     pub(crate) fn validate_ultimate_resources(&self) -> Result<(), String> {
-        for (id, (key, threshold)) in &self.mechanics.dynamic_ultimate_thresholds {
-            if key.trim().is_empty()
-                || !threshold.is_finite()
-                || *threshold <= 0.
+        for (id, rule) in &self.mechanics.resources {
+            if id.trim().is_empty()
                 || self.mechanics.ultimate_resources.contains_key(id)
-                || !self
-                    .mechanics
-                    .dynamic_values
-                    .get(id)
-                    .is_some_and(|values| values.contains_key(key))
+                || !rule.maximum.is_finite()
+                || !(0.0..=rule.maximum).contains(&rule.initial)
+                || !(rule.threshold > 0. && rule.threshold <= rule.maximum)
+                || rule
+                    .cost
+                    .is_some_and(|cost| !(cost > 0. && cost <= rule.threshold))
+                || rule
+                    .promoted_maximum
+                    .is_some_and(|max| !max.is_finite() || max < rule.maximum)
             {
-                return Err(format!("invalid dynamic ultimate threshold for {id:?}"));
+                return Err(format!("invalid ultimate resource for {id:?}"));
+            }
+            if let Some(key) = &rule.dynamic_key {
+                if key.trim().is_empty()
+                    || rule.initial != 0.
+                    || rule.cost.is_some()
+                    || !self
+                        .mechanics
+                        .dynamic_values
+                        .get(id)
+                        .and_then(|values| values.get(key))
+                        .is_some_and(|value| (0.0..=rule.maximum).contains(value))
+                {
+                    return Err(format!(
+                        "invalid dynamic ultimate threshold for {id:?} ({key:?})"
+                    ));
+                }
             }
         }
         for (id, form) in &self.mechanics.ultimate_forms {
@@ -834,6 +873,13 @@ impl Scenario {
             {
                 return Err(format!("invalid ultimate resource for {id:?}"));
             }
+        }
+        for id in self
+            .mechanics
+            .resources
+            .keys()
+            .chain(self.mechanics.ultimate_resources.keys())
+        {
             let mut matching = self
                 .allies
                 .iter()
@@ -1060,7 +1106,7 @@ impl Default for Mechanics {
             boss_enemies: Default::default(),
             toughness_recovery: Default::default(),
             ultimate_resources: Default::default(),
-            dynamic_ultimate_thresholds: Default::default(),
+            resources: Default::default(),
             ultimate_forms: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,

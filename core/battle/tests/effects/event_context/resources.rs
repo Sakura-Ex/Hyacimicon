@@ -444,3 +444,32 @@ fn fractional_skill_points_are_invalid() {
         .unwrap_err()
         .contains("integer"));
 }
+
+#[test]
+fn release_threshold_and_actual_payment_can_differ() {
+    let mut s = scene(vec![]);
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        ..action("burst", vec![damage(1., Target::AbilityTarget)])
+    });
+    s.mechanics.resources.insert(
+        "hero".into(),
+        ResourceDefinition {
+            initial: 8.,
+            maximum: 12.,
+            promoted_maximum: None,
+            threshold: 9.,
+            cost: Some(3.),
+            dynamic_key: None,
+        },
+    );
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "hero").ultimate_resource.unwrap(), 8.);
+    s.mechanics.resources.get_mut("hero").unwrap().initial = 10.;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "hero").ultimate_resource.unwrap(), 7.);
+    for cost in [0., -1., 10., f64::NAN] {
+        s.mechanics.resources.get_mut("hero").unwrap().cost = Some(cost);
+        assert!(BattleSession::new(&s, 42).is_err());
+    }
+}

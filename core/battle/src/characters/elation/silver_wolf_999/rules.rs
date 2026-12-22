@@ -51,21 +51,12 @@ pub(super) fn arm_firewall() -> Effect {
     set(ARMED, n(1.))
 }
 impl SilverWolf999 {
-    pub(crate) fn allows(
-        id: &str,
-        remaining: Option<f64>,
-        score: impl FnOnce() -> Option<f64>,
-    ) -> bool {
+    pub(crate) fn allows(id: &str, remaining: Option<f64>) -> bool {
         match id {
-            ULT => !Self::transformed(remaining) && score().is_some_and(|n| n >= ULT_THRESHOLD),
-            BASIC | SKILL => !Self::transformed(remaining),
+            ULT | SKILL | BASIC => !Self::transformed(remaining),
             ENHANCED_BASIC => Self::transformed(remaining),
             _ => true,
         }
-    }
-
-    pub(crate) fn limit_score(value: f64, promoted: bool) -> f64 {
-        value.clamp(0., if promoted { 360. } else { 300. })
     }
 
     pub(crate) fn score_rewards(&self) -> bool {
