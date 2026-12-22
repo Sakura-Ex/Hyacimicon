@@ -1,0 +1,22 @@
+//! 命中公式、伤害结算与韧性变化。
+mod damage;
+mod formula;
+mod toughness;
+
+pub(super) use damage::DamageBatch;
+
+#[derive(Clone, Copy)]
+pub(super) enum DamageSequence {
+    Attack(u8),
+    Additional { counts_as_hit: bool },
+}
+
+/// 首次伤害在写入破韧标记前计算，后续跳伤读取当前韧性状态。
+pub(super) enum BreakPhase {
+    Initial,
+    Additional,
+    Periodic,
+    Super(f64),
+}
+
+pub(super) use formula::{DamageFormula, DamageResult, HitContext, HitKind, StandardDamage};

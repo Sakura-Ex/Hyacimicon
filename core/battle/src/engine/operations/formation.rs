@@ -1,0 +1,555 @@
+//! 选择时冻结名单，效果执行前再次检查存活。
+use super::*;
+
+const INLINE_CANDIDATES: usize = 8;
+
+#[derive(Clone, Copy, Default)]
+struct Candidate {
+    key: f64,
+    secondary: bool,
+    row: u8,
+    slot: usize,
+    index: usize,
+}
+
+impl Candidate {
+    fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        self.key
+            .total_cmp(&other.key)
+            .then_with(|| self.secondary.cmp(&other.secondary))
+            .then_with(|| self.row.cmp(&other.row))
+            .then_with(|| self.slot.cmp(&other.slot))
+            .then_with(|| self.index.cmp(&other.index))
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn selectable(&self, actor: usize, i: usize) -> bool {
+        let u = &self.units[i];
+        u.alive()
+            && !u.modifiers.restricted(Permission::Target)
+            && match u.position {
+                Some(BattlePosition::Beyond) => false,
+                Some(BattlePosition::Support) => u.ally == self.units[actor].ally,
+                _ => true,
+            }
+    }
+
+    /// 施放前只读取已经绑定或可确定的目标，避免预先抽取随机目标。
+    pub(in crate::engine) fn skill_targets_ally(&self, recipient: usize) -> Result<bool, String> {
+        let Some(active) = self.current_action else {
+            return Ok(false);
+        };
+        let caster = active.actor;
+        if self.event.source.and_then(Source::unit) != Some(caster)
+            || self.units[caster].ally != self.units[recipient].ally
+            || !self.selectable(caster, recipient)
+        {
+            return Ok(false);
+        }
+        if self.bound_target == Some(recipient) {
+            return Ok(true);
+        }
+        // 清除旧契约等全队清理操作不参与本次技能选人。
+        let support_target = |effect: &Effect| match effect {
+            Effect::Heal { target, .. }
+            | Effect::DynamicHeal { target, .. }
+            | Effect::Shield { target, .. }
+            | Effect::LayeredShield { target, .. }
+            | Effect::AddModifier { target, .. }
+            | Effect::Dispel { target, .. }
+            | Effect::DispelLatest { target, .. }
+            | Effect::Energy { target, .. }
+            | Effect::DynamicEnergy { target, .. }
+            | Effect::RegenerateEnergy { target, .. }
+            | Effect::UltimateResource { target, .. }
+            | Effect::ActivateUltimate { target }
+            | Effect::Speed { target, .. }
+            | Effect::Advance { target, .. }
+            | Effect::AdvanceAxes { target, .. }
+            | Effect::AdvanceNext { target, .. } => Some(*target),
+            _ => None,
+        };
+        for effect in &active.definition.effects {
+            if support_target(effect) == Some(Target::AllAllies) {
+                return Ok(true);
+            }
+            let Effect::WithTargets {
+                selection: q,
+                effects,
+            } = effect
+            else {
+                continue;
+            };
+            if q.side != TargetSide::Friendly
+                || matches!(
+                    q.order,
+                    TargetOrder::Random
+                        | TargetOrder::HighestScore
+                        | TargetOrder::WeightedScore
+                        | TargetOrder::LowestShield
+                )
+                || !effects
+                    .iter()
+                    .any(|e| support_target(e) == Some(Target::ContextTarget))
+            {
+                continue;
+            }
+            q.validate()?;
+            let center = match q.area {
+                TargetArea::Ally(i) => {
+                    if i == recipient {
+                        return Ok(true);
+                    }
+                    continue;
+                }
+                TargetArea::AllyBlast(i) => {
+                    if i >= self.input.allies.len() {
+                        return Err("selected ally index outside roster".into());
+                    }
+                    Some(i)
+                }
+                // 施放前不能预判内层选人。实际展开时由外层 ContextTarget 定位。
+                TargetArea::ContextAllyBlast => continue,
+                TargetArea::Neighbors => Some(caster),
+                _ => self.bound_target,
+            };
+            let frame = self.target_scope(center, 1);
+            let side = self.field.side(self.units[caster].ally);
+            if self
+                .ordered_group(caster, *q, side, &frame)?
+                .any(|i| i == recipient)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 主目标与扩散常拆成两个效果。攻击开始时先通知能确定的目标，
+    /// 随机、条件和弹射落点留到实际选中时再通知。
+    pub(in crate::engine) fn announce_attack_selection(
+        &mut self,
+        actor: usize,
+        action: &str,
+        explicit: Option<&[Effect]>,
+    ) -> Result<(), String> {
+        let direct = |effect: &Effect| match effect {
+            Effect::Damage {
+                hits: 1.., target, ..
+            }
+            | Effect::DynamicDamage {
+                hits: 1.., target, ..
+            }
+            | Effect::DynamicElementalDamage {
+                hits: 1.., target, ..
+            }
+            | Effect::ElementalDamage { target, .. }
+            | Effect::TraitDamage { target, .. }
+            | Effect::FixedDamage { target }
+            | Effect::MaxHpTrueDamage { target, .. } => Some(*target),
+            _ => None,
+        };
+        let Some(effects) = explicit.or_else(|| {
+            self.current_action
+                .filter(|active| {
+                    active.actor == actor && !matches!(active.mode, CastMode::Controlled(_))
+                })
+                .map(|active| active.definition.effects.as_slice())
+        }) else {
+            return Ok(());
+        };
+        for effect in effects {
+            // 之后的主目标尚未提交，后续段实际命中时再通知。
+            if matches!(effect, Effect::SelectNextEnemy { .. }) {
+                break;
+            }
+            let mut victims = if let Effect::WithTargets { selection, effects } = effect {
+                if selection.side != TargetSide::Opposing
+                    || !matches!(
+                        selection.area,
+                        TargetArea::Blast
+                            | TargetArea::Splash
+                            | TargetArea::All
+                            | TargetArea::Row(_)
+                            | TargetArea::Slot { .. }
+                    )
+                    || selection.order != TargetOrder::Formation
+                    || !effects
+                        .iter()
+                        .any(|e| direct(e) == Some(Target::ContextTarget))
+                {
+                    continue;
+                }
+                self.select_group(actor, action, *selection)?.0
+            } else if matches!(effect, Effect::Bounce { .. } | Effect::DynamicBounce { .. }) {
+                // 顶层弹射按可选范围预告，段数求值和落点抽取留给实际执行。
+                self.targets(actor, action, Target::AllEnemies)?
+            } else if let Some(target @ (Target::AbilityTarget | Target::AllEnemies)) =
+                direct(effect)
+            {
+                self.targets(actor, action, target)?
+            } else {
+                continue;
+            };
+            self.before_attack_hits(actor, action, victims.as_mut_slice())?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn select_group(
+        &mut self,
+        actor: usize,
+        action: &str,
+        q: TargetSelection,
+    ) -> Result<(Targets, state::TargetFrame), String> {
+        use TargetArea as A;
+        use TargetOrder as O;
+        q.validate()?;
+        if let A::Ally(i) | A::AllyBlast(i) = q.area {
+            if !self.units[actor].ally || i >= self.input.allies.len() {
+                return Err("selected ally index outside roster".into());
+            }
+        }
+        // 选人和子效果的 IsPrimary、Distance 共用一次定位。中心退场时仍按落点原格扩散。
+        let opposing = |&i: &usize| self.units[i].ally != self.units[actor].ally;
+        let frame = match q.area {
+            A::ContextBlast | A::ContextSplash => {
+                let center = self
+                    .context_target
+                    .filter(opposing)
+                    .ok_or("context blast or splash requires an opposing context target")?;
+                let mut frame = self.target_scope(Some(center), 1);
+                if let Some(outer) = self.target_frame {
+                    if let Some(bounce) = outer.bounce.filter(|b| b.landing == center) {
+                        frame.anchor = bounce.anchor;
+                    } else if outer.primary == Some(center) {
+                        frame.anchor = outer.anchor;
+                    }
+                    frame.bounce = outer.bounce;
+                }
+                frame
+            }
+            A::Blast | A::Splash => self.target_scope(self.bound_target.filter(opposing), 1),
+            A::ContextAllyBlast => {
+                let center = self
+                    .context_target
+                    .filter(|i| !opposing(i))
+                    .ok_or("context ally blast requires a friendly context target")?;
+                self.target_scope(Some(center), 1)
+            }
+            A::AllyBlast(index) => self.target_scope(Some(index), 1),
+            A::Neighbors => self.target_scope(Some(actor), 1),
+            A::AbilitySplash => self.target_scope(self.bound_target.filter(|i| !opposing(i)), 1),
+            _ => self.target_scope(self.bound_target, 1),
+        };
+        let ally = self.units[actor].ally == (q.side == TargetSide::Friendly);
+        let indices = match &q.area {
+            A::Ally(i) => std::slice::from_ref(i),
+            A::AttackTargets => self
+                .finished_attack_recipients(actor)
+                .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
+            _ => self.field.side(ally),
+        };
+        let targets = if matches!(q.order, O::HighestScore | O::LowestShield) {
+            // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
+            let all = TargetSelection {
+                count: None,
+                order: O::Formation,
+                ..q
+            };
+            let mut pool = self.ordered_group(actor, all, indices, &frame)?;
+            let ids = pool.as_mut_slice();
+            let scores = &self.units[actor].dynamic_values;
+            let mut best = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+            let mut tied = 0;
+            for pos in 0..ids.len() {
+                let i = ids[pos];
+                let unit = &self.units[i];
+                let score = if q.order == O::LowestShield {
+                    let shield = unit.shields.total();
+                    (-shield, if shield == 0. { -unit.hp } else { 0. })
+                } else {
+                    let key = crate::model::target_score_key(unit.spec.id);
+                    let Some(&score) = scores.get(&key) else {
+                        continue;
+                    };
+                    (score, 0.)
+                };
+                if score > best {
+                    best = score;
+                    tied = 0;
+                }
+                if score == best {
+                    ids[tied] = i;
+                    tied += 1;
+                }
+            }
+            if tied == 0 {
+                Targets::One(ids.first().copied())
+            } else {
+                self.draw_group(actor, action, q, &mut ids[..tied])?
+            }
+        } else if !matches!(q.order, O::Random | O::WeightedScore)
+            && (q.count == Some(1) || matches!(q.area, A::Ally(_) | A::Slot { .. }))
+        {
+            let mut best = None;
+            self.visit_candidates(actor, q, indices, &frame, |candidate| {
+                if best
+                    .as_ref()
+                    .is_none_or(|current| candidate.compare(current).is_lt())
+                {
+                    best = Some(candidate);
+                }
+            })?;
+            Targets::One(best.map(|c| c.index))
+        } else if matches!(q.order, O::Random | O::WeightedScore) {
+            let mut targets = self.ordered_group(actor, q, indices, &frame)?;
+            self.draw_group(actor, action, q, targets.as_mut_slice())?
+        } else if let Some(limit) = q
+            .count
+            .map(usize::from)
+            .filter(|&n| indices.len() > INLINE_CANDIDATES && n <= INLINE_CANDIDATES)
+        {
+            self.ranked_prefix(actor, q, indices, &frame, limit)?
+        } else {
+            self.ordered_group(actor, q, indices, &frame)?
+        };
+        Ok((targets, frame))
+    }
+
+    /// 候选数量可能溢出局部数组时，按名额保留排序最靠前的候选。
+    fn ranked_prefix(
+        &self,
+        actor: usize,
+        q: TargetSelection,
+        indices: &[usize],
+        frame: &state::TargetFrame,
+        limit: usize,
+    ) -> Result<Targets, String> {
+        let mut small = [Candidate::default(); INLINE_CANDIDATES];
+        let mut used = 0;
+        self.visit_candidates(actor, q, indices, frame, |candidate| {
+            let mut at = used;
+            if used == limit {
+                at -= 1;
+                if !candidate.compare(&small[at]).is_lt() {
+                    return;
+                }
+            } else {
+                used += 1;
+            }
+            while at > 0 && candidate.compare(&small[at - 1]).is_lt() {
+                small[at] = small[at - 1];
+                at -= 1;
+            }
+            small[at] = candidate;
+        })?;
+        Ok(small[..used].iter().map(|c| c.index).collect())
+    }
+
+    fn ordered_group(
+        &self,
+        actor: usize,
+        q: TargetSelection,
+        indices: &[usize],
+        frame: &state::TargetFrame,
+    ) -> Result<Targets, String> {
+        // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
+        let mut small = [Candidate::default(); INLINE_CANDIDATES];
+        let mut used = 0;
+        let mut large = Vec::new();
+        self.visit_candidates(actor, q, indices, frame, |candidate| {
+            if used < small.len() {
+                small[used] = candidate;
+                used += 1;
+            } else {
+                if large.is_empty() {
+                    if q.area == TargetArea::All {
+                        large.reserve_exact(indices.len());
+                    } else {
+                        large.reserve(small.len() * 2);
+                    }
+                    large.extend(small);
+                }
+                large.push(candidate);
+            }
+        })?;
+        if large.is_empty() && used <= 1 {
+            return Ok(Targets::One((used == 1).then_some(small[0].index)));
+        }
+        let pool = if large.is_empty() {
+            &mut small[..used]
+        } else {
+            large.as_mut_slice()
+        };
+        // 随机抽取要保留完整候选顺序。按属性取少数目标时只排序入选的前缀。
+        let n = if matches!(q.order, TargetOrder::Random | TargetOrder::WeightedScore) {
+            pool.len()
+        } else {
+            q.count.map_or(pool.len(), usize::from).min(pool.len())
+        };
+        if n >= pool.len() / 2 {
+            pool.sort_unstable_by(Candidate::compare);
+        } else if !pool.is_sorted_by(|a, b| a.compare(b).is_le()) {
+            pool.select_nth_unstable_by(n, Candidate::compare);
+            pool[..n].sort_unstable_by(Candidate::compare);
+        }
+        Ok(pool[..n].iter().map(|c| c.index).collect())
+    }
+
+    // 遍历顺序和可选条件共用，按所需名额选择收集方式。
+    #[inline(always)]
+    fn visit_candidates(
+        &self,
+        actor: usize,
+        q: TargetSelection,
+        indices: &[usize],
+        frame: &state::TargetFrame,
+        mut visit: impl FnMut(Candidate),
+    ) -> Result<(), String> {
+        use BattlePosition as P;
+        use TargetArea as A;
+        // 无附加筛选时，循环里只检查可选性。
+        if q.area == A::All && !q.exclude_self {
+            for &i in indices {
+                if self.selectable(actor, i) {
+                    if let Some(pos) = self.units[i].position {
+                        visit(self.rank_candidate(q.order, i, pos, false)?);
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let center = frame.primary;
+        let ally_blast = matches!(q.area, A::AllyBlast(_) | A::ContextAllyBlast);
+        if ally_blast && !center.is_some_and(|i| self.selectable(actor, i)) {
+            return Ok(());
+        }
+        let anchor = frame.anchor;
+        let direct = matches!(q.area, A::Slot { .. } | A::Ally(_));
+        let centered = ally_blast || matches!(q.area, A::Blast | A::ContextBlast);
+        for &i in indices {
+            let u = &self.units[i];
+            if (q.exclude_self && i == actor) || !u.alive() {
+                continue;
+            }
+            let Some(pos) = u.position else {
+                continue;
+            };
+            let selected = match q.area {
+                A::All => true,
+                A::AttackTargets => u.ally != self.units[actor].ally,
+                A::Ally(index) => u.ally && i == index,
+                A::Support => pos == P::Support,
+                A::Beyond => pos == P::Beyond,
+                A::Row(row) => matches!(pos, P::Line { row: r, .. } if r == row),
+                A::RosterRow(row) => self.is_participating_character(i) && u.on_row(row),
+                A::Slot { row, slot } => pos == P::Line { row, slot },
+                A::Blast | A::ContextBlast | A::AllyBlast(_) | A::ContextAllyBlast
+                    if center == Some(i) =>
+                {
+                    true
+                }
+                A::Blast
+                | A::Splash
+                | A::ContextBlast
+                | A::ContextSplash
+                | A::Neighbors
+                | A::AbilitySplash
+                | A::ContextAllyBlast
+                | A::AllyBlast(_) => match (pos, anchor) {
+                    (
+                        P::Line { row, slot },
+                        Some(P::Line {
+                            row: other,
+                            slot: origin,
+                        }),
+                    ) => row == other && slot.abs_diff(origin) == 1,
+                    _ => false,
+                },
+            };
+            if !selected || (q.area != A::Beyond && !self.selectable(actor, i)) {
+                continue;
+            }
+            let candidate = self.rank_candidate(q.order, i, pos, centered && center != Some(i))?;
+            visit(candidate);
+            if direct {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn rank_candidate(
+        &self,
+        order: TargetOrder,
+        i: usize,
+        pos: BattlePosition,
+        secondary: bool,
+    ) -> Result<Candidate, String> {
+        use BattlePosition as P;
+        use TargetOrder as O;
+        let u = &self.units[i];
+        let key = match order {
+            O::LowestHp => u.hp,
+            O::LowestHpRatio => u.hp / u.health.max_hp,
+            O::HighestHp => -u.hp,
+            O::HighestMaxHp => -u.health.max_hp,
+            O::HighestAttack => -self.total(i, Attribute::Attack)?,
+            O::Fastest => -u
+                .axis
+                .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
+            O::Formation | O::Random | O::HighestScore | O::WeightedScore | O::LowestShield => 0.0,
+        };
+        let (row, slot) = match pos {
+            P::Line { row, slot } => (u8::from(row == BattleRow::Back), slot),
+            P::Support => (2, i),
+            P::Beyond => (3, i),
+        };
+        Ok(Candidate {
+            key,
+            secondary,
+            row,
+            slot,
+            index: i,
+        })
+    }
+
+    fn draw_group(
+        &mut self,
+        actor: usize,
+        action: &str,
+        q: TargetSelection,
+        ids: &mut [usize],
+    ) -> Result<Targets, String> {
+        let mut len = ids.len();
+        if len == 0 {
+            return Ok(Targets::One(None));
+        }
+        if q.order == TargetOrder::WeightedScore {
+            return Ok(Targets::One(Some(self.draw_by_score(actor, action, ids)?)));
+        }
+        let count = q.count.map_or(len, usize::from);
+        let draws = if q.repeat { count } else { count.min(len) };
+        (0..draws)
+            .map(|draw| {
+                if len == 1 {
+                    return Ok(ids[0]);
+                }
+                let i = self.draw_target(actor, action, &ids[..len], rng::TargetDraw::Formation)?;
+                if !q.repeat && draw + 1 < draws {
+                    // 稳定删除，使后续随机数仍映射到相同的目标。
+                    let at = ids[..len]
+                        .iter()
+                        .position(|&v| v == i)
+                        .ok_or("chosen target missing from pool")?;
+                    ids.copy_within(at + 1..len, at);
+                    len -= 1;
+                }
+                Ok(i)
+            })
+            .collect()
+    }
+}

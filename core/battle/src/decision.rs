@@ -1,0 +1,134 @@
+//! Automatic and scripted callers select from the same currently legal operations.
+use crate::model::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+/// 当前合法操作中的执行者与技能索引。
+pub struct Operation {
+    /// 本场执行者索引或回放中的执行者 ID。
+    pub actor: usize,
+    /// 可选动作标识或该执行者动作列表中的索引。
+    pub action: usize,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+/// 外部策略选择动作所处的窗口。
+pub enum DecisionPoint {
+    /// 当前可登记终结技或放弃插入的窗口。
+    Insert,
+    /// 自然回合选招。普攻、战技之后列出可插入的终结技。
+    NormalTurn,
+    /// 未指定动作的额外回合取得执行权后选招。
+    ExtraTurn,
+    /// 当前动作独占的分段选敌或选招窗口。
+    SegmentTarget,
+}
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
+/// 一名存活单位当前普通行动的位置。
+pub struct AxisPosition {
+    /// 传统召唤物所属角色的 ID。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub summon_owner: Option<String>,
+    /// 所属对象的稳定标识。
+    pub id: String,
+    /// 距下次普通行动的剩余距离。
+    pub remaining_distance: f64,
+    /// 行动条速度。自然推进期间每 AV 扣除对应距离。
+    pub speed: f64,
+    /// 预计等待 AV，敌方自然行动包含剩余暂停时间。
+    pub waiting_av: f64,
+}
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
+/// 当前可供策略读取的资源、行动轴和已入场单位状态。
+pub struct Observation {
+    /// 当前待选目标的段号，从 1 开始。其他决策窗口为空。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub segment_index: Option<usize>,
+    /// 实际推进的 AV 时钟。
+    pub now: f64,
+    /// 当前倒计时轮次，内部从零、对外从一开始。
+    pub cycle: usize,
+    /// 当前轮剩余 AV。
+    pub cycle_remaining_av: f64,
+    /// 敌方自然行动条和倒计时的剩余暂停时间。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "EnemyTimelineSuspension::unused")
+    )]
+    pub enemy_timeline_suspension: EnemyTimelineSuspension,
+    /// 当前Cycle及后续Cycle的剩余总AV，供外部策略分配预算。
+    pub remaining_av: f64,
+    /// 我方当前共享战技点。
+    pub ally_skill_points: u8,
+    /// 敌方当前共享战技点。
+    pub enemy_skill_points: u8,
+    /// 按等待 AV 排序的存活单位普通行动位置。
+    pub axis: Vec<AxisPosition>,
+    /// 已经入场的单位，死亡记录保留。
+    pub units: Vec<UnitResult>,
+}
+
+/// 一个暂停点的观测与合法选项，供自动策略、模型推理和训练读取。
+///
+/// `id`在单个会话内递增；提交时携带它，避免旧决策或重复提交影响新局面。
+/// `None`表示放弃本次插入机会，仅在`Insert`决策点允许。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
+pub struct Decision {
+    /// 所属对象的稳定标识。
+    pub id: u64,
+    /// 当前选招窗口。
+    pub point: DecisionPoint,
+    /// 此暂停点的战况。
+    pub observation: Observation,
+    /// 此暂停点可提交的合法操作。
+    pub legal: Vec<Operation>,
+}
+/// Return a member of legal, or None to decline inserts. A turn requires a choice.
+pub trait Policy {
+    /// 从 legal 中选择操作；插入窗口可返回 None 表示放弃。
+    fn decide(
+        &mut self,
+        point: DecisionPoint,
+        state: &Observation,
+        legal: &[Operation],
+    ) -> Option<Operation>;
+}
+/// 选择合法列表首项的默认策略。
+pub struct Automatic;
+impl Automatic {
+    pub(crate) fn choose(legal: &[Operation]) -> Option<Operation> {
+        legal.first().cloned()
+    }
+}
+impl Policy for Automatic {
+    /// 从 legal 中选择操作；插入窗口可返回 None 表示放弃。
+    fn decide(
+        &mut self,
+        _: DecisionPoint,
+        _: &Observation,
+        legal: &[Operation],
+    ) -> Option<Operation> {
+        Self::choose(legal)
+    }
+}
+/// Script closure receives the same observation and legal list as Automatic.
+impl<F> Policy for F
+where
+    F: FnMut(DecisionPoint, &Observation, &[Operation]) -> Option<Operation>,
+{
+    /// 从 legal 中选择操作；插入窗口可返回 None 表示放弃。
+    fn decide(&mut self, p: DecisionPoint, s: &Observation, l: &[Operation]) -> Option<Operation> {
+        self(p, s, l)
+    }
+}

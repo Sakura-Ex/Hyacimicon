@@ -1,0 +1,41 @@
+# 单场战斗
+
+[`battle-core`](../../../core/battle/src/lib.rs) 接收明确的参战单位、波次、动作、效果和战斗参数。调用方提供随机种子。战斗返回胜负、停止原因、耗时和单位状态，节点收益与跨场资源由调用方处理。
+
+## 运行示例
+
+在仓库根目录执行。下列场景都随代码提供。
+
+```powershell
+cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- simulate core/battle/examples/duel.json 42
+cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- replay core/battle/examples/team-waves.json 42 core/battle/examples/team-waves-operations.json
+cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- batch core/battle/examples/duel.json 16 42
+```
+
+[单挑](../../../core/battle/examples/duel.json)适合检查伤害和行动顺序。[多波战斗](../../../core/battle/examples/team-waves.json)搭配[操作记录](../../../core/battle/examples/team-waves-operations.json)验证选招、目标和换波。批量示例用主种子 42 派生 16 个子种子。查看批次结果时同时检查完成数和未完成数。
+
+## Rust 接口
+
+| 用途 | 入口 | 使用约定 |
+| --- | --- | --- |
+| 组装输入 | [`Scenario` 和 `Mechanics`](../../../core/battle/src/model/scenario.rs) | 每个参战实例有独立 ID。调用方准备阵容、站位、面板、初始资源和[动作效果](../../../core/battle/src/model/action.rs) |
+| 单场执行 | [`engine::simulate`](../../../core/battle/src/engine.rs) | 传入只读场景和种子。需要自定义策略时使用 `simulate_with_policy` |
+| 外部决策 | [`BattleSession`](../../../core/battle/src/engine/session.rs) | 用 `advance` 推进到决策或结束。按[当前合法操作](../../../core/battle/src/decision.rs)提交决策编号、动作及可选主目标 |
+| 比较两种操作 | [`BattleSession::fork`](../../../core/battle/src/engine/session.rs) | 在决策等待提交时复制会话。两边共享场景，各自推进队列、状态和随机流 |
+| 批量评估 | [`batch::run_batch`](../../../core/battle/src/batch.rs) | 使用 `BatchRequest` 提供场数和主种子。调用方可请求取消 |
+| 诊断与回放 | [`ScenarioFile`](../../../core/battle/src/diagnostics.rs) 和 [`replay`](../../../core/battle/src/diagnostics/replay.rs) | 启用 `diagnostics` 后读取 JSON、检查场景指纹并记录事件 |
+
+当前工作区可以直接用手写场景验证战斗。角色注册、整队装配和整局接入分别在后续改动中提供。场景中出现的角色名可用作实例标识，技能来自场景给出的动作和效果。
+
+## 规则与验证
+
+- [引擎](../../../core/battle/src/engine.rs)推进时间轴、选招、状态与事件。[共用机制](../../../core/battle/src/mechanics.rs)提供属性、表达式和效果计算。[共用规则](../rules/README.md)维护需要与运营一致的输入类型。
+- 终结技资源按实例存入 `mechanics.resources`。固定费用用 `ResourceDefinition::paid`，不同的施放门槛和实付费用分别填 `threshold` 与 `cost`。旧 JSON 中 `ultimate_resources` 的费用会同时用作门槛和实付值。同一实例重复声明余额会报错。
+- 新机制先在[战斗测试](../../../core/battle/tests/battle.rs)中用可手算的单位复现。检查临界值、触发顺序、目标变化和分支独立性。涉及随机行为时记录场景、种子和操作序列。
+- 伤害、治疗、护盾和行动值以 [HSR_Nous 的固定版本](https://github.com/pzc2004/HSR_Nous/tree/f8935ddb407b297732fbd3c624d55897e3e648b9)为参考。随模块保留 [MIT 许可声明](../../../core/battle/HSR_NOUS_LICENSE)。本项目使用 [GPL-3.0-only](../../../LICENSE)。
+
+```powershell
+cargo test --locked -p battle-core
+cargo test --locked -p battle-core --all-features
+cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
+```

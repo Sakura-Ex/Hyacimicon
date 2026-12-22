@@ -1,0 +1,64 @@
+{
+  "schema_version": 1, "random_outcomes": [],
+  "expect_opening": {
+    "ally_skill_points": 2,
+    "units": [{"id": "observer", "energy": 0, "ultimate_resource": 4}, {"id": "sprite", "alive": true}]
+  },
+  "steps": [
+    {"point": "insert", "choice": {"kind": "skip"}},
+    {
+      "point": "normal_turn",
+      "choice": {"kind": "action", "actor": "raider", "action": "sweep"},
+      "expect_after": {
+        "elapsed_av": 50,
+        "units": [{"id": "owner", "hp": 80}, {"id": "observer", "hp": 60}, {"id": "guard", "hp": 100}]
+      }
+    },
+    {
+      "point": "insert",
+      "choice": {"kind": "skip"},
+      "expect_after": {
+        "units": [
+          {"id": "raider", "hp": 90},
+          {"id": "scout", "hp": 70},
+          {"id": "observer", "energy": 100, "ultimate_resource": 5}
+        ]
+      }
+    },
+    {"point": "insert", "choice": {"kind": "skip"}},
+    {"point": "insert", "choice": {"kind": "skip"}},
+    {
+      "point": "normal_turn",
+      "choice": {"kind": "action", "actor": "owner", "action": "joint", "target": "raider"},
+      "expect": [{"offset": 0, "kind": "energy_cost", "actor": "owner", "target": "owner", "action": "joint", "amount": 10}],
+      "expect_after": {
+        "elapsed_av": 80, "ally_skill_points": 1,
+        "units": [
+          {"id": "owner", "energy": 10},
+          {"id": "raider", "hp": 50, "energy": 0},
+          {"id": "scout", "hp": 65, "energy": 5},
+          {"id": "tower", "hp": 120, "energy": 0}
+        ]
+      }
+    },
+    {
+      "point": "insert",
+      "choice": {"kind": "action", "actor": "observer", "action": "finish"},
+      "expect": [
+        {"offset": 0, "kind": "request_queued", "actor": "observer", "amount": 6},
+        {
+          "offset": 1, "kind": "ultimate_resource_cost", "actor": "observer", "target": "observer",
+          "action": "finish", "amount": 6
+        }
+      ]
+    }
+  ],
+  "expect_result": {
+    "outcome": "victory", "termination": "enemies_defeated",
+    "actions": 4, "waves_cleared": 1,
+    "state": {
+      "elapsed_av": 80, "remaining_av": 10, "ally_skill_points": 1,
+      "units": [{"id": "observer", "energy": 100, "ultimate_resource": 0}]
+    }
+  }
+}

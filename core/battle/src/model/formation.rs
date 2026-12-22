@@ -1,0 +1,351 @@
+//! 编队格与战斗中的选中规则。格号从零开始，前后台各自编号。
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum BattlePosition {
+    /// 己方按阵容编辑从左到右编号，拘束期间保留原格。
+    Line { row: BattleRow, slot: usize },
+    /// 后援可接受友方主动选择，不参与横排扩散。
+    Support,
+    /// 界外排除双方主动选择。
+    Beyond,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum TargetSide {
+    Friendly,
+    Opposing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+#[derive(Default)]
+pub enum TargetArea {
+    #[default]
+    All,
+    Row(BattleRow),
+    /// 指定排的我方阵容角色，排除动态入场的忆灵。
+    RosterRow(BattleRow),
+    Slot {
+        row: BattleRow,
+        slot: usize,
+    },
+    /// 按 Scenario.allies 的稳定下标指定友方，包括后援。
+    Ally(usize),
+    /// 指定队员及其同排左右各一格。选中后援时只作用于本人。
+    AllyBlast(usize),
+    /// 以当前选中的友方为中心，包含本人及同排左右各一格。
+    ContextAllyBlast,
+    Support,
+    /// 明确指定界外单位的间接效果。
+    Beyond,
+    /// 自身左右各一格。
+    Neighbors,
+    /// 本次技能绑定的友方主目标左右相邻格。
+    AbilitySplash,
+    /// 本人或队友的直接 AfterAttack 回调中，本次攻击实际命中的可选敌人。
+    AttackTargets,
+    /// 敌方主目标及左右各一格。
+    Blast,
+    /// 仅敌方主目标左右各一格。
+    Splash,
+    /// 当前 ContextTarget 及其左右各一格。弹射内可跟随每段落点。
+    ContextBlast,
+    /// 仅当前 ContextTarget 左右各一格。
+    ContextSplash,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+#[derive(Default)]
+pub enum TargetOrder {
+    #[default]
+    Formation,
+    LowestHp,
+    LowestHpRatio,
+    /// 优先选无盾且生命值最低者，否则选总护盾最低者。平局时随机取一人。
+    LowestShield,
+    /// 按当前生命值的绝对点数从高到低排列。
+    HighestHp,
+    HighestMaxHp,
+    HighestAttack,
+    Fastest,
+    Random,
+    /// 从施放者的 target_score/<目标 ID> 中取最高分，平分时等概率抽一人。
+    /// 无人有分数时按阵位取首人。
+    HighestScore,
+    /// 按非负目标分数抽取一人，全部为零时等概率选择。
+    WeightedScore,
+}
+
+pub(crate) fn target_score_key(id: &str) -> String {
+    format!("target_score/{id}")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct TargetSelection {
+    pub side: TargetSide,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub area: TargetArea,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub exclude_self: bool,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub order: TargetOrder,
+    pub count: Option<u16>,
+    /// 随机抽取后放回，必须指定次数。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub repeat: bool,
+}
+
+impl TargetSelection {
+    pub fn new(side: TargetSide) -> Self {
+        Self {
+            side,
+            area: TargetArea::All,
+            exclude_self: false,
+            order: TargetOrder::Formation,
+            count: None,
+            repeat: false,
+        }
+    }
+
+    pub(crate) fn validate(self) -> Result<(), String> {
+        let friendly = self.side == TargetSide::Friendly;
+        if self.count == Some(0)
+            || (matches!(
+                self.order,
+                TargetOrder::HighestScore | TargetOrder::WeightedScore | TargetOrder::LowestShield
+            ) && self.count != Some(1))
+            || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
+            || (friendly
+                && matches!(
+                    self.area,
+                    TargetArea::AttackTargets
+                        | TargetArea::Blast
+                        | TargetArea::Splash
+                        | TargetArea::ContextBlast
+                        | TargetArea::ContextSplash
+                ))
+            || (!friendly
+                && (self.exclude_self
+                    || matches!(
+                        self.area,
+                        TargetArea::Ally(_)
+                            | TargetArea::RosterRow(_)
+                            | TargetArea::AllyBlast(_)
+                            | TargetArea::ContextAllyBlast
+                            | TargetArea::Neighbors
+                            | TargetArea::AbilitySplash
+                            | TargetArea::Support
+                            | TargetArea::Beyond
+                    )))
+        {
+            return Err(format!("invalid target selection {self:?}"));
+        }
+        Ok(())
+    }
+}
+
+impl Scenario {
+    /// 监听和资源按实例 ID 登记。同名敌人可以分批入场，但不能与我方共用 ID。
+    pub(crate) fn validate_opposing_ids(&self) -> Result<(), String> {
+        for (index, wave) in self.waves.iter().enumerate() {
+            if let Some(enemy) = wave
+                .iter()
+                .find(|enemy| self.allies.iter().any(|ally| ally.id == enemy.id))
+            {
+                return Err(format!(
+                    "ally and enemy share unit ID {:?} in wave {}",
+                    enemy.id,
+                    index + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// 完整阵容，包括已上阵但不参战的成员。下标与面板、站位和战果一致。
+    pub fn roster(&self) -> impl Iterator<Item = (usize, &Unit)> {
+        self.allies.iter().enumerate()
+    }
+
+    /// 初始阵容的参战资格，与战斗中的阵亡、复活和暂离无关。
+    pub fn is_participant(&self, index: usize) -> bool {
+        index < self.allies.len() && self.mechanics.participates(index)
+    }
+
+    /// 按原下标遍历参战队员，保留后援和界外单位。
+    pub fn participants(&self) -> impl Iterator<Item = (usize, &Unit)> {
+        self.mechanics.participants(&self.allies)
+    }
+}
+
+impl Mechanics {
+    pub(crate) fn uses_instance_resistance(
+        &self,
+        enemy: &str,
+        element: crate::elements::Element,
+    ) -> bool {
+        self.instance_resistance_elements
+            .get(enemy)
+            .is_some_and(|elements| elements.contains(&element))
+    }
+
+    pub(crate) fn participants<'a>(
+        &'a self,
+        allies: &'a [Unit],
+    ) -> impl Iterator<Item = (usize, &'a Unit)> {
+        allies
+            .iter()
+            .enumerate()
+            .filter(move |&(i, _)| self.participates(i))
+    }
+
+    /// 调用方提供有效的阵容下标。
+    pub(super) fn participates(&self, index: usize) -> bool {
+        !self.roster_only.contains(&index)
+    }
+
+    pub(crate) fn ally_row(&self, index: usize) -> BattleRow {
+        if let Some(BattlePosition::Line { row, .. }) = self.ally_positions.get(index) {
+            *row
+        } else {
+            self.currency_wars
+                .get(index)
+                .map_or(BattleRow::Front, |p| p.row)
+        }
+    }
+    pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
+        let resolve = |owner: &str| {
+            let mut matches = allies
+                .iter()
+                .chain(self.memosprites.iter().map(|s| &s.unit))
+                .filter(|u| u.id == owner);
+            let unit = matches
+                .next()
+                .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
+            if matches.next().is_some() {
+                return Err(format!("ambiguous ally target owner {owner:?}"));
+            }
+            Ok::<_, String>(unit)
+        };
+        for (owner, rule) in &self.assist_skills {
+            let unit = resolve(owner)?;
+            let mut actions = unit.actions.iter().filter(|a| a.id == rule.action);
+            if rule.action.is_empty()
+                || !actions.next().is_some_and(|a| a.kind == ActionKind::Skill)
+                || actions.next().is_some()
+                || !rule.user_energy.is_finite()
+                || rule.user_energy < 0.
+            {
+                return Err(format!("invalid assist skill for {owner:?}"));
+            }
+            let keys = [
+                &rule.charges,
+                &rule.self_use,
+                &rule.partner_index,
+                &rule.flag_turns,
+            ];
+            for (i, key) in keys.iter().enumerate() {
+                if key.is_empty() || keys[..i].contains(key) {
+                    return Err(format!("invalid assist variable for {owner:?}"));
+                }
+            }
+        }
+        for (owner, ids) in &self.request_only_actions {
+            let unit = resolve(owner)?;
+            for id in ids {
+                let mut actions = unit.actions.iter().filter(|a| a.id == *id);
+                if !actions
+                    .next()
+                    .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+                    || actions.next().is_some()
+                {
+                    return Err(format!("invalid request-only action {owner:?}/{id:?}"));
+                }
+            }
+        }
+        for (owner, ids) in &self.ally_target_actions {
+            let unit = resolve(owner)?;
+            for id in ids {
+                let mut actions = unit.actions.iter().filter(|a| a.id == *id);
+                let action = actions
+                    .next()
+                    .ok_or_else(|| format!("unknown ally target action {owner:?}/{id:?}"))?;
+                if actions.next().is_some() || matches!(action.kind, ActionKind::FollowUp) {
+                    return Err(format!(
+                        "expected a unique selectable ally target action {owner:?}/{id:?}"
+                    ));
+                }
+            }
+        }
+        for (owner, actions) in &self.ally_target_weights {
+            for (id, weights) in actions {
+                if !self
+                    .ally_target_actions
+                    .get(owner)
+                    .is_some_and(|ids| ids.contains(id))
+                    || weights.values().any(|w| !w.is_finite())
+                {
+                    return Err(format!("invalid ally target weights {owner:?}/{id:?}"));
+                }
+            }
+        }
+        for (owner, bindings) in self
+            .enemy_target_modifiers
+            .iter()
+            .chain(&self.strong_enemy_targets)
+        {
+            let unit = resolve(owner)?;
+            let friendly = self.ally_target_actions.get(owner);
+            for (id, modifier) in bindings {
+                if owner.is_empty()
+                    || id.is_empty()
+                    || unit.actions.iter().filter(|a| a.id == *id).count() != 1
+                    || friendly.is_some_and(|ids| ids.contains(id))
+                {
+                    return Err(format!("invalid enemy target action {owner:?}/{id:?}"));
+                }
+                if modifier.is_empty() || !self.modifier_definitions.contains_key(modifier) {
+                    return Err(format!("unknown enemy target modifier {modifier:?}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_positions(&self, allies: usize) -> Result<(), String> {
+        if self
+            .roster_only
+            .iter()
+            .any(|&i| i >= allies || self.ally_row(i) != BattleRow::Back)
+        {
+            return Err("invalid roster-only slot".into());
+        }
+        if self.ally_positions.is_empty() {
+            return Ok(());
+        }
+        if self.ally_positions.len() != allies {
+            return Err("ally_positions must match allies".into());
+        }
+        for (i, pos) in self.ally_positions.iter().enumerate() {
+            if let BattlePosition::Line { row, .. } = pos {
+                if self.ally_positions[..i].contains(pos)
+                    || self.currency_wars.get(i).is_some_and(|p| p.row != *row)
+                {
+                    return Err(format!("duplicate or conflicting ally position at {i}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}

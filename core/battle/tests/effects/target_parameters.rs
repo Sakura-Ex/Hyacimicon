@@ -1,0 +1,306 @@
+//! 合成场景。主目标为生命比例最低的 a，三个敌人依次占据 0、1、2 格。
+use crate::common::*;
+use battle_core::{
+    elements::{DamageElement, Element, ElementProfile},
+    engine::simulate,
+    expression::{Expression as E, TargetContextField as C, TargetHealthField as H},
+    mechanics::attributes::{Attribute, Read},
+    model::*,
+    modifiers::{ModifierDefinition, StackMode},
+};
+
+fn scene(effects: Vec<Effect>) -> Scenario {
+    let mut hero = unit("hero", 100.);
+    hero.actions = vec![action("skill", effects)];
+    let mut enemies = vec![unit("a", 1.), unit("b", 1.), unit("c", 1.)];
+    enemies[0].initial_hp = 500.;
+    enemies[2].initial_hp = 800.;
+    let mut s = scenario(vec![hero], vec![enemies]);
+    s.max_actions = 1;
+    s
+}
+
+fn num(value: f64) -> E {
+    E::Constant { value }
+}
+fn context(field: C) -> E {
+    E::TargetContext { field }
+}
+fn health(field: H) -> E {
+    E::TargetHealth {
+        target: Target::ContextTarget,
+        field,
+    }
+}
+fn attack(target: Target) -> E {
+    E::TargetAttribute {
+        target,
+        stat: Attribute::Attack,
+        read: Read::Total,
+    }
+}
+fn add(left: E, right: E) -> E {
+    E::Add {
+        left: left.into(),
+        right: right.into(),
+    }
+}
+fn times(left: E, factor: f64) -> E {
+    E::Multiply {
+        left: left.into(),
+        right: num(factor).into(),
+    }
+}
+
+fn hit(ratio: E, flat: E, hits: u8) -> Effect {
+    Effect::DynamicDamage {
+        scale: Scale::Attack,
+        ratio,
+        flat,
+        hits,
+        can_crit: false,
+        target: Target::AllEnemies,
+    }
+}
+
+#[test]
+fn each_hit_reads_current_hp_and_uses_primary_distance_and_target_order() {
+    // 三个目标倍率分别为 2、4、7。每段另扣该目标当前生命的 10%。
+    let ratio = add(
+        context(C::TargetIndex),
+        add(context(C::IsPrimary), times(context(C::Distance), 2.)),
+    );
+    let s = scene(vec![hit(ratio, times(health(H::Hp), 0.1), 2)]);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "a").hp, 367.);
+    close(state(&r, "b").hp, 734.);
+    close(state(&r, "c").hp, 515.);
+}
+
+#[test]
+fn repeated_draws_keep_their_ordinal_and_restore_outer_selection() {
+    let mut s = scene(vec![Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Opposing),
+        effects: vec![
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    order: TargetOrder::Random,
+                    repeat: true,
+                    count: Some(3),
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                // 友方池只有 hero，三次抽取必定重复命中同一实例。
+                effects: vec![Effect::DynamicDamage {
+                    scale: Scale::Attack,
+                    ratio: context(C::TargetIndex),
+                    flat: context(C::HitIndex),
+                    hits: 2,
+                    can_crit: false,
+                    target: Target::ContextTarget,
+                }],
+            },
+            Effect::DynamicEnergy {
+                amount: add(
+                    attack(Target::SelfUnit),
+                    add(
+                        context(C::TargetIndex),
+                        add(attack(Target::AbilityTarget), attack(Target::ContextTarget)),
+                    ),
+                ),
+                target: Target::ContextTarget,
+            },
+        ],
+    }]);
+    s.waves[0][0].stats.attack = 4.;
+    s.waves[0][1].stats.attack = 6.;
+    s.waves[0][2].stats.attack = 8.;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "hero").hp, 1000. - 3. * (23. + 43. + 63.));
+    close(state(&r, "a").energy, 19.);
+    close(state(&r, "b").energy, 22.);
+    close(state(&r, "c").energy, 25.);
+}
+
+#[test]
+fn scoped_healing_and_stacks_use_each_recipient() {
+    let mut s = scene(vec![
+        damage(20., Target::AllEnemies),
+        Effect::WithTargets {
+            selection: TargetSelection::new(TargetSide::Opposing),
+            effects: vec![
+                Effect::DynamicHeal {
+                    amount: add(health(H::AccumulatedHpLoss), times(health(H::MaxHp), 0.01)),
+                    target: Target::ContextTarget,
+                },
+                Effect::AddModifier {
+                    id: "mark".into(),
+                    stacks: context(C::TargetIndex),
+                    target: Target::ContextTarget,
+                },
+            ],
+        },
+    ]);
+    s.waves[0][2].stats.max_hp = 1200.;
+    s.mechanics.modifier_definitions.insert(
+        "mark".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::AddBySource,
+            max_stacks: 3,
+            lifetime: None,
+            burn_ratio: None,
+            properties: vec![],
+        },
+    );
+    let r = simulate(&s, 42).unwrap();
+    for (id, hp, stacks) in [("a", 510., 1), ("b", 1000., 2), ("c", 812., 3)] {
+        let u = state(&r, id);
+        close(u.hp, hp);
+        assert_eq!(u.modifiers[0].stacks, stacks);
+    }
+}
+
+#[test]
+fn elemental_hits_use_one_based_hit_index_and_target_panels() {
+    let mut s = scene(vec![Effect::DynamicElementalDamage {
+        scale: Scale::Attack,
+        ratio: context(C::HitIndex),
+        flat: times(health(H::RecoverableHpCap), 0.01),
+        hits: 2,
+        element: DamageElement::Fixed {
+            element: Element::Fire,
+        },
+        attack_type: AttackType::Direct,
+        can_crit: false,
+        target: Target::AllEnemies,
+    }]);
+    for (id, resistance) in [("hero", 0.), ("a", 0.), ("b", 0.2), ("c", 0.5)] {
+        s.mechanics.element_profiles.insert(
+            id.into(),
+            ElementProfile {
+                damage_bonus: [(Element::Fire, 0.)].into(),
+                resistance: [(Element::Fire, resistance)].into(),
+            },
+        );
+    }
+    let r = simulate(&s, 42).unwrap();
+    // 火伤基础量 20 + 30，分别按 0%、20%、50% 抗性结算。
+    close(state(&r, "a").hp, 450.);
+    close(state(&r, "b").hp, 960.);
+    close(state(&r, "c").hp, 775.);
+}
+
+#[test]
+fn raw_and_elemental_toughness_use_per_target_amounts_and_weaknesses() {
+    let mut s = scene(vec![
+        Effect::DynamicToughness {
+            amount: context(C::TargetIndex),
+            target: Target::AllEnemies,
+        },
+        Effect::DynamicElementalToughness {
+            amount: add(context(C::HitIndex), context(C::TargetIndex)),
+            hits: 2,
+            element: Element::Fire,
+            ignore_weakness: 0.,
+            efficiency: 1.,
+            super_break: None,
+            break_damage: BreakDamage {
+                level_multiplier: 100.,
+                stance_unit: 10.,
+                break_effect: 0.,
+            },
+            target: Target::AllEnemies,
+        },
+    ]);
+    for u in &mut s.waves[0] {
+        u.stats.toughness_broken = false;
+        s.mechanics.toughness.insert(u.id.clone(), 40.);
+        s.mechanics.max_toughness.insert(u.id.clone(), 40.);
+        let weak = if u.id == "b" {
+            Element::Ice
+        } else {
+            Element::Fire
+        };
+        s.mechanics
+            .natural_weaknesses
+            .insert(u.id.clone(), vec![weak]);
+    }
+    let r = simulate(&s, 42).unwrap();
+    // a、c 两段火削韧各加倍，b 只受基础削韧。
+    close(state(&r, "a").toughness, 29.);
+    close(state(&r, "b").toughness, 38.);
+    close(state(&r, "c").toughness, 19.);
+}
+
+#[test]
+fn target_scope_ends_before_the_next_effect_and_selectors_are_checked() {
+    let scope = Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Opposing),
+        effects: vec![Effect::DynamicEnergy {
+            amount: context(C::HitIndex),
+            target: Target::SelfUnit,
+        }],
+    };
+    let error = simulate(&scene(vec![scope]), 42).unwrap_err();
+    assert!(error.contains("missing hit index"), "{error}");
+
+    for (value, reason) in [
+        (health(H::Hp), "missing context target"),
+        (context(C::TargetIndex), "missing context target"),
+        (
+            attack(Target::EnemyRandomUniform),
+            "unsupported expression target",
+        ),
+    ] {
+        let s = scene(vec![
+            hit(num(1.), num(0.), 1),
+            Effect::DynamicEnergy {
+                amount: value,
+                target: Target::SelfUnit,
+            },
+        ]);
+        let error = simulate(&s, 42).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn constant_parameters_match_fixed_damage() {
+    let fixed = Effect::Damage {
+        scale: Scale::Attack,
+        ratio: 2.,
+        flat: 5.,
+        hits: 3,
+        can_crit: false,
+        target: Target::AllEnemies,
+    };
+    for effect in [fixed, hit(num(2.), num(5.), 3)] {
+        let r = simulate(&scene(vec![effect]), 42).unwrap();
+        for id in ["a", "b", "c"] {
+            close(state(&r, id).accumulated_hp_loss, 75.);
+        }
+    }
+}
+
+#[test]
+fn nested_aoe_numbers_its_own_targets_then_restores_the_outer_slot() {
+    let s = scene(vec![Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Slot {
+                row: BattleRow::Front,
+                slot: 1,
+            },
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![
+            hit(context(C::TargetIndex), num(0.), 1),
+            Effect::DynamicEnergy {
+                amount: context(C::TargetIndex),
+                target: Target::ContextTarget,
+            },
+        ],
+    }]);
+    let r = simulate(&s, 42).unwrap();
+    // b 在群攻中排第二，返回外层后是唯一选中的目标。
+    close(state(&r, "b").hp, 980.);
+    close(state(&r, "b").energy, 1.);
+}

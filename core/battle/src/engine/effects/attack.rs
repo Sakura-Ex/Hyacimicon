@@ -1,0 +1,408 @@
+//! 动作按需建立隐式攻击。显式攻击和监听器产生的伤害分别保存自己的命中名单。
+use super::*;
+use state::{AttackBoundary, AttackFrame};
+
+pub(super) fn starts_attack(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Damage { .. }
+            | Effect::FixedDamage { .. }
+            | Effect::MaxHpTrueDamage { .. }
+            | Effect::DynamicDamage { .. }
+            | Effect::ElementalDamage { .. }
+            | Effect::TraitDamage { .. }
+            | Effect::DotAttack { .. }
+            | Effect::DynamicElementalDamage { .. }
+            | Effect::Bounce { .. }
+            | Effect::DynamicBounce { .. }
+    )
+}
+
+// 独立攻击和附伤不追加当前帧的命中。可能包含直接命中的子树留到执行完再收尾。
+fn can_extend_attack(effect: &Effect) -> bool {
+    starts_attack(effect)
+        || matches!(
+            effect,
+            Effect::AttackFinish
+                | Effect::Chance { .. }
+                | Effect::DynamicChance { .. }
+                | Effect::Limited { .. }
+                | Effect::WithDynamicScope { .. }
+                | Effect::WithAttackTypeAlias { .. }
+                | Effect::ForEachAttackTarget { .. }
+                | Effect::WithTargets { .. }
+                | Effect::WithScoredEnemy { .. }
+                | Effect::WithEnemyTargets { .. }
+                | Effect::RetargetAttackRandom { .. }
+                | Effect::Conditional { .. }
+                | Effect::Repeat { .. }
+                | Effect::RequestCounterOnAllyAttacked { .. }
+                | Effect::RequestFrontCounterOnAllyAttacked { .. }
+        )
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Scope<'a> {
+    Explicit(&'a [Effect]),
+    Linked(&'a [Effect]),
+    Legacy(&'a [Effect]),
+    Listener(&'a Effect),
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 一次性召唤物和可控召唤物以自己的轴位报告攻击。
+    pub(super) fn attack_source(&self, actor: usize) -> Source {
+        if let Some(i) = self.current_summon {
+            let summon = &self.summons[i.0];
+            if matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
+                || self
+                    .input
+                    .mechanics
+                    .controlled_summons
+                    .contains_key(self.axes[summon.axis].id)
+            {
+                return Source::Axis(summon.axis);
+            }
+        }
+        actor.into()
+    }
+
+    /// 监听器沿用外层攻击帧时仍按自身的执行资格结算。
+    #[inline]
+    pub(in crate::engine) fn is_linked_actor(&self, actor: usize) -> bool {
+        self.attack.linked && self.attack.is_current(actor, self.event_depth)
+    }
+
+    /// 普通效果直接遍历，连携在每次子操作前核对原实例。
+    #[inline]
+    pub(super) fn for_each_active<T>(
+        &mut self,
+        actor: usize,
+        items: impl IntoIterator<Item = T>,
+        mut step: impl FnMut(&mut Self, T) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.is_linked_actor(actor) {
+            return self.for_each_linked(actor, items, step);
+        }
+        items.into_iter().try_for_each(|item| step(self, item))
+    }
+
+    #[cold]
+    fn for_each_linked<T>(
+        &mut self,
+        actor: usize,
+        items: impl IntoIterator<Item = T>,
+        mut step: impl FnMut(&mut Self, T) -> Result<(), String>,
+    ) -> Result<(), String> {
+        for item in items {
+            if !self.can_act(actor) {
+                break;
+            }
+            step(self, item)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn attack_snapshot(&self) -> Option<state::AttackSnapshot> {
+        self.attack
+            .snapshot
+            .filter(|_| self.attack.depth == self.event_depth)
+    }
+
+    pub(in crate::engine) fn has_attack_listener(&self, event: BattleEvent) -> bool {
+        self.by_event[event as usize].active(self.hooks.len())
+    }
+
+    /// 同一段先通知所有新目标，再逐人结算。动态段展开后的单体伤害复用本次通知。
+    pub(in crate::engine) fn before_attack_hits(
+        &mut self,
+        actor: usize,
+        action: &str,
+        victims: &[usize],
+    ) -> Result<(), String> {
+        let event = BattleEvent::BeforeAttackHit;
+        if !self.has_attack_listener(event)
+            || self.event_depth != 0
+            || self.attack.owner != Some(actor)
+        {
+            return Ok(());
+        }
+        for &victim in victims {
+            if self.units[actor].ally != self.units[victim].ally
+                && self.units[victim].alive()
+                && !self.attack.announced_targets.contains(&victim)
+            {
+                self.attack.announced_targets.push(victim);
+                self.attack_event(event, actor, action, Some(victim))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn attack_event(
+        &mut self,
+        event: BattleEvent,
+        actor: usize,
+        action: &str,
+        target: Option<usize>,
+    ) -> Result<(), String> {
+        if !self.has_attack_listener(event) {
+            return Ok(());
+        }
+        let source = Some(self.attack_source(actor));
+        let front_hit = event == BattleEvent::AttackCompleted
+            && !self.units[actor].ally
+            && self.attack.targets.iter().any(|&i| {
+                let unit = &self.units[i];
+                unit.ally && unit.alive() && unit.on_row(BattleRow::Front)
+            });
+        self.dispatch_event(
+            event,
+            source,
+            Some(action),
+            front_hit.then_some(Reaction::FrontAttacked),
+            EventContext {
+                source,
+                target,
+                change: self
+                    .attack_snapshot()
+                    .map_or(EventResult::None, EventResult::Attack),
+            },
+        )
+    }
+
+    fn start_attack(
+        &mut self,
+        actor: usize,
+        action: &str,
+        explicit: Option<&[Effect]>,
+    ) -> Result<(), String> {
+        self.attack_serial += 1;
+        self.attack.snapshot = Some(state::AttackSnapshot {
+            id: self.attack_serial,
+            damage_total: 0.,
+            toughness_loss: std::mem::take(&mut self.attack.opening_toughness_loss),
+            ..Default::default()
+        });
+        self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)?;
+        if self.has_attack_listener(BattleEvent::BeforeAttackHit)
+            && self.event_depth == 0
+            && self.attack.boundary != AttackBoundary::Legacy
+        {
+            self.announce_attack_selection(actor, action, explicit)?;
+        }
+        Ok(())
+    }
+
+    /// 隐式攻击的开始回调可能召回连携搭档，须在抽取属性与后续目标前检查。
+    pub(in crate::engine) fn ensure_attack(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<bool, String> {
+        if self.attack.snapshot.is_some() {
+            return Ok(true);
+        }
+        self.start_attack(actor, action, None)?;
+        Ok(!self.is_linked_actor(actor) || self.can_act(actor))
+    }
+
+    /// 动态段已包住全部目标，弹射段已包住全部子效果，内部命中沿用该段。
+    pub(in crate::engine) fn begin_segment(&mut self) -> bool {
+        if self.attack.in_segment {
+            return false;
+        }
+        let attack = self
+            .attack
+            .snapshot
+            .as_mut()
+            .expect("attack started before segment");
+        attack.segment_index += 1;
+        self.attack.in_segment = true;
+        true
+    }
+
+    pub(in crate::engine) fn end_segment(
+        &mut self,
+        actor: usize,
+        action: &str,
+        opened: bool,
+    ) -> Result<(), String> {
+        self.end_segment_at(actor, action, opened, self.bound_target)
+    }
+
+    /// 弹射上报本段落点，动作与攻击边界仍使用原绑定。
+    pub(super) fn end_segment_at(
+        &mut self,
+        actor: usize,
+        action: &str,
+        opened: bool,
+        target: Option<usize>,
+    ) -> Result<(), String> {
+        if !opened {
+            return Ok(());
+        }
+        self.attack.in_segment = false;
+        self.attack_event(BattleEvent::AttackSegmentEnd, actor, action, target)
+    }
+
+    /// 旧回调的外部标记沿用单独通知。所属攻击尚未开始时，保留后续自动收尾。
+    pub(super) fn finish_attack_marker(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        if !self.attack.is_current(actor, self.event_depth) {
+            return self.dispatch_source(BattleEvent::AfterAttack, actor.into(), action);
+        }
+        let Some(attack) = self.attack.snapshot else {
+            return Ok(());
+        };
+        // 弹射先开段再执行子效果，隐式攻击在首次命中前仍由动作负责收尾。
+        if self.attack.boundary == AttackBoundary::Instance
+            || (self.attack.boundary == AttackBoundary::Action && attack.hit_index == 0)
+        {
+            return Ok(());
+        }
+        self.attack.boundary = AttackBoundary::Manual;
+        self.finish_attack_group(actor, action)
+    }
+
+    /// 顶层手动标记后若只剩资源、状态等效果，在执行它们之前通知完整攻击。
+    /// 子效果内的标记需要等外层循环与选人结束，才能确定全部命中。
+    pub(in crate::engine) fn apply_attack_effects(
+        &mut self,
+        actor: usize,
+        action: &str,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
+            return self.apply_effects(actor, action, effects);
+        }
+        let Some(last) = effects.iter().rposition(can_extend_attack) else {
+            return self.apply_effects(actor, action, effects);
+        };
+        let (body, tail) = effects.split_at(last + 1);
+        self.apply_effects(actor, action, body)?;
+        if self.attack.boundary == AttackBoundary::Manual {
+            self.complete_attack(actor, action)?;
+        }
+        self.apply_effects(actor, action, tail)
+    }
+
+    pub(in crate::engine) fn finish_attack(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        self.finish_attack_group(actor, action)?;
+        self.complete_attack(actor, action)
+    }
+
+    /// 一次完整攻击共用命中名单，完成事件能读取各组命中过的状态。
+    fn complete_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
+        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
+            return Ok(());
+        }
+        self.attack
+            .hit_modifiers
+            .append(&mut self.attack.prior_hit_modifiers);
+        self.dispatch_attack_finish(BattleEvent::AttackCompleted, actor, action)
+    }
+
+    fn dispatch_attack_finish(
+        &mut self,
+        event: BattleEvent,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        // 嵌套攻击切换整帧。当前帧仅允许追加，故原始名单始终是这段前缀。
+        let count = self.attack.targets.len();
+        self.attack.finished_len = Some(count);
+        let result = self.attack_event(event, actor, action, self.bound_target);
+        self.attack.targets.truncate(count);
+        self.attack.finished_len = None;
+        result
+    }
+
+    /// 每个手动标记各结算一组。先结算角色奖励，再通知 AfterAttack 和本组受击者。
+    fn finish_attack_group(&mut self, actor: usize, action: &str) -> Result<(), String> {
+        debug_assert!(self.attack.is_current(actor, self.event_depth));
+        debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
+        let insert_hit = std::mem::take(&mut self.attack.insert_hit);
+        self.attack.any_insert_hit |= insert_hit;
+        if self.has_attack_listener(BattleEvent::AfterAttack) {
+            self.dispatch_attack_finish(BattleEvent::AfterAttack, actor, action)?;
+            if self.attack.boundary == AttackBoundary::Manual {
+                self.finish_group_modifiers();
+            }
+        }
+        if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
+            if self.observes_received_attack() {
+                for &(recipient, damage) in &segment {
+                    if self.units[recipient].alive() {
+                        self.dispatch_received_attack(actor.into(), recipient, action, damage)?;
+                    }
+                }
+            }
+            self.dispatch_front_attacks(actor, action, &segment)?;
+            segment.clear();
+            self.attack.hit_shields.clear();
+            self.attack.segment_targets = Some(segment);
+        }
+        Ok(())
+    }
+
+    /// 下一组只看新命中的状态，完整攻击还要看到各组曾命中过的状态。
+    fn finish_group_modifiers(&mut self) {
+        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
+            self.attack.hit_modifiers.clear();
+            return;
+        }
+        for id in self.attack.hit_modifiers.drain(..) {
+            if !self.attack.prior_hit_modifiers.contains(&id) {
+                self.attack.prior_hit_modifiers.push(id);
+            }
+        }
+    }
+
+    pub(super) fn attack_scope(
+        &mut self,
+        actor: usize,
+        action: &str,
+        mode: Scope<'_>,
+    ) -> Result<(), String> {
+        let frame = AttackFrame {
+            owner: Some(actor),
+            depth: self.event_depth,
+            linked: matches!(mode, Scope::Linked(_)) || self.is_linked_actor(actor),
+            boundary: match mode {
+                Scope::Explicit(_) | Scope::Linked(_) => AttackBoundary::Instance,
+                Scope::Legacy(_) | Scope::Listener(_) => AttackBoundary::Legacy,
+            },
+            segment_targets: self.attack.segment_targets.as_ref().map(|_| Vec::new()),
+            ..Default::default()
+        };
+        let mut parent = std::mem::replace(&mut self.attack, frame);
+        let result = match mode {
+            Scope::Explicit(effects) | Scope::Linked(effects) => self
+                .start_attack(actor, action, Some(effects))
+                .and_then(|()| self.apply_effects(actor, action, effects))
+                .and_then(|()| self.finish_attack(actor, action)),
+            Scope::Legacy(effects) => self.apply_attack_effects(actor, action, effects),
+            // 当前效果已经过递归和步数检查。
+            Scope::Listener(effect) => self.apply_effect_inner(actor, action, effect),
+        };
+        // 旧的结束监听允许攻击者从本次回调追加命中的目标中随机选人。
+        if matches!(mode, Scope::Listener(_))
+            && parent.finished_len.is_some()
+            && parent.owner == Some(actor)
+        {
+            for &target in &self.attack.targets {
+                parent.insert_target(target);
+            }
+        }
+        self.attack = parent;
+        result
+    }
+}

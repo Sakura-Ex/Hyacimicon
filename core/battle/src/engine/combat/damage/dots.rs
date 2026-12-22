@@ -1,0 +1,246 @@
+//! 技能持续伤害和提前结算共用来源快照及目标实时面板。
+use super::DamageBatch;
+use crate::engine::*;
+use crate::modifiers::DotSnapshot;
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn capture_dot(
+        &self,
+        actor: usize,
+        element: Element,
+        ratio: f64,
+    ) -> Result<DotSnapshot, String> {
+        element.validate_dot()?;
+        if !ratio.is_finite() || ratio < 0. {
+            return Err(if element == Element::Fire {
+                "Burn ratio must be non-negative"
+            } else {
+                "invalid DOT ratio"
+            }
+            .into());
+        }
+        let base_per_stack = finite(
+            self.scale(actor, Scale::Attack)? * ratio,
+            "base DOT damage per stack",
+        )?;
+        if base_per_stack < 0. {
+            return Err("base DOT damage per stack must be non-negative".into());
+        }
+        let mut attacker = self.attack_stats(actor, Some(element))?;
+        attacker.damage_bonus += self.units[actor]
+            .modifiers
+            .delta(Property::DotDamageBonus)?;
+        attacker.crit_damage = 0.;
+        Ok(DotSnapshot {
+            source: actor,
+            element,
+            base_per_stack,
+            attacker,
+        })
+    }
+
+    fn dot_input(
+        &self,
+        victim: usize,
+        dot: &DotSnapshot,
+        multiplier: f64,
+    ) -> Result<(math::DamageInput, f64), String> {
+        let base = finite(dot.base_per_stack * multiplier, "stacked DOT damage")?;
+        let (mut input, retention) =
+            self.hit_input(victim, base, &dot.attacker, Some(dot.element))?;
+        input.damage_bonus += self.units[dot.source]
+            .modifiers
+            .bonus_against_dot(&self.units[victim].modifiers)?;
+        input.vulnerability += self.units[victim]
+            .modifiers
+            .delta(Property::DotVulnerability)?;
+        Ok((input, retention))
+    }
+
+    pub(in crate::engine) fn instant_dot(
+        &mut self,
+        batch: &mut DamageBatch,
+        victim: usize,
+        action: &str,
+        dot: &DotSnapshot,
+    ) -> Result<(), String> {
+        self.stage_dot(batch, dot.source, victim, action, dot, 1.)
+    }
+
+    /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
+    pub(in crate::engine) fn instant_dot_from(
+        &mut self,
+        source: usize,
+        victim: usize,
+        action: &str,
+        dot: &DotSnapshot,
+    ) -> Result<(), String> {
+        self.deal_dot(source, victim, action, dot, 1.)
+    }
+
+    fn deal_dot(
+        &mut self,
+        source: usize,
+        victim: usize,
+        id: &str,
+        dot: &DotSnapshot,
+        multiplier: f64,
+    ) -> Result<(), String> {
+        let mut batch = self.damage_batch(&[victim]);
+        self.stage_dot(&mut batch, source, victim, id, dot, multiplier)?;
+        self.finish_damage_batch(id, batch)
+    }
+
+    fn stage_dot(
+        &mut self,
+        batch: &mut DamageBatch,
+        source: usize,
+        victim: usize,
+        id: &str,
+        dot: &DotSnapshot,
+        multiplier: f64,
+    ) -> Result<(), String> {
+        let calculate = |state: &mut Self, victim| {
+            let (input, retention) = state.dot_input(victim, dot, multiplier)?;
+            state.calculate_damage(HitContext {
+                actor: dot.source,
+                victim,
+                action: id,
+                kind: HitKind::Attack(AttackType::Dot),
+                basic: false,
+                input,
+                retention,
+                factor: 1.,
+                crit_rate: None,
+            })
+        };
+        let mut hit = calculate(self, victim)?;
+        let previous_type = self.damage_attack_type.replace(AttackType::Dot);
+        let previous_element = self.damage_element.replace(dot.element);
+        let result = self
+            .split_hit(batch, source, victim, id, &mut hit, |state, target, _| {
+                Ok(calculate(state, target)?.amount)
+            })
+            .and_then(|()| self.direct_hit(batch, source.into(), victim, id, hit));
+        self.damage_element = previous_element;
+        self.damage_attack_type = previous_type;
+        result
+    }
+
+    /// 引爆在第一次回调前固定两类状态的实例，按序列号复查驱散和重挂。
+    pub(in crate::engine) fn detonate_random(
+        &mut self,
+        actor: usize,
+        action: &str,
+        victim: usize,
+        count: u32,
+    ) -> Result<(), String> {
+        self.resolve_dot_selection(victim, Some((1., None)), Some((actor, action, count)))
+    }
+
+    pub(in crate::engine) fn resolve_dots(
+        &mut self,
+        victim: usize,
+        detonation: Option<(f64, Option<Element>)>,
+    ) -> Result<(), String> {
+        self.resolve_dot_selection(victim, detonation, None)
+    }
+
+    fn resolve_dot_selection(
+        &mut self,
+        victim: usize,
+        detonation: Option<(f64, Option<Element>)>,
+        sample: Option<(usize, &str, u32)>,
+    ) -> Result<(), String> {
+        let lives = self.units[victim].revivals_left;
+        let (ratio, filter) = detonation.unwrap_or((1., None));
+        let mut scheduled = Vec::new();
+        let mut breaks = Vec::new();
+        for m in &self.units[victim].modifiers.instances {
+            let Some(element) = m.dot_element() else {
+                continue;
+            };
+            if filter.is_some_and(|e| e != element) {
+                continue;
+            }
+            if let Some(dot) = &m.dot {
+                scheduled.push((m.state.id, dot.serial));
+            } else if let (Some(_), Some(tick)) = (detonation, &m.break_tick) {
+                breaks.push(tick.serial);
+            }
+        }
+        // 先确定子集，再沿用技能、击破的结算顺序。全部入选时保留随机流。
+        if let Some((actor, action, count)) = sample {
+            let total = scheduled.len() + breaks.len();
+            if count == 0 {
+                return Ok(());
+            }
+            if (count as usize) < total {
+                let mut indices: Vec<_> = (0..total).collect();
+                let mut selected = vec![false; total];
+                for _ in 0..count {
+                    let max = u32::try_from(indices.len() - 1).map_err(|_| "too many DOTs")?;
+                    let index = self.draw_effect_integer(actor, action, 0, max)?;
+                    selected[indices.swap_remove(index as usize)] = true;
+                }
+                let mut flags = selected.into_iter();
+                scheduled.retain(|_| flags.next() == Some(true));
+                breaks.retain(|_| flags.next() == Some(true));
+            }
+        }
+        for (key, serial) in scheduled {
+            let id = self.modifier_index[key].name;
+            if !self.units[victim].alive() || self.units[victim].revivals_left != lives {
+                return Ok(());
+            }
+            if detonation.is_none() {
+                for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
+                    let Some((_, _, dot)) = self.units[victim].modifiers.active_dot(serial) else {
+                        break;
+                    };
+                    if event == BattleEvent::BeforeBurnDamage && dot.element != Element::Fire {
+                        break;
+                    }
+                    let source = dot.source;
+                    let previous_target = self.context_target.replace(victim);
+                    let previous_frame = self.target_frame.take();
+                    let before = self.dispatch_event(
+                        event,
+                        Some(victim.into()),
+                        Some(id),
+                        None,
+                        EventContext {
+                            source: Some(source.into()),
+                            target: Some(victim),
+                            change: EventResult::None,
+                        },
+                    );
+                    self.context_target = previous_target;
+                    self.target_frame = previous_frame;
+                    before?;
+                    if !self.units[victim].alive() || self.units[victim].revivals_left != lives {
+                        return Ok(());
+                    }
+                }
+            }
+            let Some((position, stacks, dot)) = self.units[victim].modifiers.active_dot(serial)
+            else {
+                continue;
+            };
+            let dot = dot.clone();
+            if detonation.is_none() {
+                if let Some(dot) = &mut self.units[victim].modifiers.instances[position].dot {
+                    dot.ticked = true;
+                }
+            }
+            self.deal_dot(dot.source, victim, id, &dot, ratio * f64::from(stacks))?;
+        }
+        if !breaks.is_empty()
+            && self.units[victim].alive()
+            && self.units[victim].revivals_left == lives
+        {
+            self.resolve_break_ticks(victim, breaks, Some(ratio))?;
+        }
+        Ok(())
+    }
+}
