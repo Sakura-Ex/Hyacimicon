@@ -77,15 +77,26 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, ReferenceLoadError> 
 impl PlayableData {
     /// Loads one versioned playable snapshot with an explicitly selected trace catalog.
     pub fn from_dir(dir: &Path, trace_catalog: &Path) -> Result<Self, ReferenceLoadError> {
+        let manifest: DataManifest = read_json(&dir.join("manifest.json"))?;
+        let traces = TraceCatalog::from_path(trace_catalog)?;
+        traces
+            .validate_snapshot(
+                &manifest.game_version,
+                manifest.trace_snapshot_id.as_deref(),
+            )
+            .map_err(|message| ReferenceLoadError {
+                path: trace_catalog.to_owned(),
+                cause: message.into(),
+            })?;
         Ok(Self {
-            manifest: read_json(&dir.join("manifest.json"))?,
+            manifest,
             characters: read_json(&dir.join("characters.json"))?,
             light_cones: read_json(&dir.join("light-cones.json"))?,
             trials: read_json(&dir.join("trial-templates.json"))?,
             mappings: read_json(&dir.join("mapping-templates.json"))?,
             default_light_cones: read_json(&dir.join("default-light-cones.json"))?,
             minor_traces: read_json(&dir.join("minor-traces.json"))?,
-            traces: TraceCatalog::from_path(trace_catalog)?,
+            traces,
             set_properties: read_json(&dir.join("set-properties.json"))?,
             mainstats: read_json(&dir.join("mainstats.json"))?,
         })

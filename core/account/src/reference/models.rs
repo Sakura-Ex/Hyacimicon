@@ -82,6 +82,9 @@ pub struct DataManifest {
     pub game_version: String,
     /// 玩法赛季。
     pub season: String,
+    /// 配套行迹快照。旧版 4.7 清单由加载器补充对应关系。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_snapshot_id: Option<String>,
 }
 
 /// 角色或光锥自身的基础生命、攻击和防御。
