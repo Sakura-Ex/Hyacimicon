@@ -397,6 +397,18 @@ impl<F: DamageFormula> State<'_, F> {
                     self.change_energy(actor, owner, &a.id, energy, RegularEffect)?;
                 }
             }
+            if self.units[owner]
+                .dynamic_values
+                .remove("cyrene.weave")
+                .is_some()
+            {
+                self.weaving[index].base.maximize_stacks();
+                if let Some(sprite) = self.weaving[index].base.sprite {
+                    self.prepare_speed(sprite, false)?;
+                }
+                self.prepare_speed(owner, false)?;
+                self.sync_speeds()?;
+            }
             let Some(mut dance) = self.weaving[index].dance else {
                 continue;
             };

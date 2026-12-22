@@ -704,6 +704,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     && Some(a.sp_cost) == tier.checked_add(1)
                     && self.affordable(actor, a, CastMode::Normal)
             });
+        let request_only = self
+            .input
+            .mechanics
+            .request_only_actions
+            .get(self.units[actor].spec.id);
         let visible = self.observed_actor_index(actor);
         self.units[actor]
             .spec
@@ -711,6 +716,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .enumerate()
             .filter_map(move |(action, a)| {
+                if request_only.is_some_and(|ids| ids.contains(&a.id)) {
+                    return None;
+                }
                 let legal = match rule {
                     Some(r) if a.id == r.enhance => can_enhance,
                     Some(r) if a.id == r.cancel => tier > 0,

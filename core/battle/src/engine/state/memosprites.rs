@@ -48,11 +48,37 @@ impl HpInheritance {
         let base =
             units[self.sprite].spec.stats.max_hp + units[self.owner].health.max_hp * self.ratio;
         units[self.sprite].hp_basis = base;
-        units[self.sprite].refresh_hp_limits()
+        units[self.sprite].refresh_hp_limits()?;
+        self.sync_ratio(units);
+        Ok(())
+    }
+
+    fn sync_ratio(&self, units: &mut [CombatUnit<'_>]) {
+        if units[self.sprite].position != Some(BattlePosition::Beyond) {
+            return;
+        }
+        let owner = &units[self.owner];
+        let fraction = owner.hp / owner.health.max_hp;
+        let sprite = &mut units[self.sprite];
+        // Keep the link alive through prevention and revival. Owner death handles dismissal.
+        let hp = if fraction == 0. {
+            1.
+        } else {
+            fraction * sprite.health.max_hp
+        };
+        sprite.hp = hp.min(sprite.health.recoverable_hp_cap);
     }
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    pub(in crate::engine) fn sync_sprite_hp(&mut self, owner: usize) {
+        for link in &self.hp_inheritance {
+            if link.owner == owner {
+                link.sync_ratio(&mut self.units);
+            }
+        }
+    }
+
     pub(in crate::engine) fn refresh_modified_hp(&mut self, actor: usize) -> Result<(), String> {
         if let Some(link) = self.hp_inheritance.iter().find(|link| link.sprite == actor) {
             return link.refresh(&mut self.units);
@@ -329,6 +355,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.modifiers.set_inheritance(values);
         }
         let actor = self.enter_unit(unit);
+        self.sync_sprite_hp(owner);
         self.character_sprite_enter(owner, actor);
         if self.units[actor].modifiers.speed_dirty {
             self.speed_targets.push(actor);

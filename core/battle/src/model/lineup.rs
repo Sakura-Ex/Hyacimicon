@@ -119,6 +119,8 @@ pub struct TeamBuild {
 }
 
 pub(crate) struct Team {
+    pub base_ids: BTreeMap<String, u32>,
+    pub after_install: Vec<fn(&mut Scenario)>,
     pub input: TeamBuild,
     pub elements: BTreeMap<String, Element>,
     pub paths: BTreeMap<String, CharacterPath>,
@@ -232,6 +234,8 @@ impl Scenario {
         let lineup = lineup.as_ref();
         let mut slots = vec![None; self.allies.len()];
         let mut team = Team {
+            base_ids: BTreeMap::new(),
+            after_install: Vec::new(),
             input,
             elements: BTreeMap::new(),
             paths: BTreeMap::new(),
@@ -372,11 +376,17 @@ impl Scenario {
                 return Err("currency wars panels must match allies".into());
             }
             for &(i, build, reg) in &registered {
+                if scene.is_participant(i) {
+                    team.base_ids.insert(build.owner.clone(), reg.base_id);
+                }
                 scene.prepare_character(i, build, reg)?;
             }
             scene.mechanics.validate_positions(slots.len())?;
             for (i, build, reg) in registered {
                 (reg.install)(scene, i, build, reg, &mut team)?;
+            }
+            for link in team.after_install {
+                link(scene);
             }
             if let Some(pair) = &team.input.twin_dragons {
                 crate::currency_wars::twin_dragons::bind(scene, lineup, pair, &team.input)?;

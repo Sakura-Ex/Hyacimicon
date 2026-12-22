@@ -1,0 +1,639 @@
+//! 022 昔涟。以固定生命、零抗性、已击破目标区分冰伤和真实伤害。
+use super::{play, quantum_scene};
+use crate::common::*;
+use battle_core::{
+    decision::{Decision, DecisionPoint},
+    elements::Element,
+    engine::{simulate, BattleSession, BattleStep},
+    model::*,
+};
+use ActionKind::{Basic, Skill, Ultimate};
+use BattleRow::Front;
+
+fn build(id: u32) -> CharacterBuild {
+    let mut b = CharacterBuild::new("cy", id);
+    b.traces = Traces {
+        b1: false,
+        b2: false,
+        b3: false,
+    };
+    b.levels = SkillLevels {
+        basic: 6,
+        skill: 10,
+        ultimate: 10,
+        talent: 10,
+        memosprite_skill: 6,
+        memosprite_talent: 6,
+        ..Default::default()
+    };
+    b
+}
+fn raw(n: usize) -> Scenario {
+    let mut s = quantum_scene(
+        vec![(unit("cy", 100.), Front), (unit("ally", 1.), Front)],
+        n,
+    );
+    s.ally_skill_points.initial = 3;
+    for p in s.mechanics.element_profiles.values_mut() {
+        for e in [
+            Element::Ice,
+            Element::Physical,
+            Element::Thunder,
+            Element::Wind,
+        ] {
+            p.damage_bonus.insert(e, 0.);
+            p.resistance.insert(e, 0.);
+        }
+    }
+    s
+}
+fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
+    if b.id == 1415 {
+        s.mechanics.currency_wars.clear();
+    }
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    s
+}
+fn charge(r: &BattleResult) -> f64 {
+    state(r, "cy").ultimate_resource.unwrap()
+}
+fn lost(r: &BattleResult, i: usize) -> f64 {
+    100000. - state(r, &format!("f{i}")).hp
+}
+#[test]
+fn basic_scales_with_health_and_hits_only_the_selected_enemy() {
+    let s = install(raw(2), build(1415));
+    let r = play(&s, &[(0, Basic, Some("f1"))]);
+    close(charge(&r), 1.);
+    close(lost(&r, 0), 0.);
+    close(lost(&r, 1), 600.);
+}
+#[test]
+fn skill_grants_three_and_field_adds_true_damage_once_then_expires() {
+    let mut s = install(raw(1), build(1415));
+    s.max_actions = 3;
+    let r = play(&s, &[(0, Skill, None), (0, Basic, None), (0, Basic, None)]);
+    close(charge(&r), 5.);
+    close(lost(&r, 0), 600. * 2.24);
+}
+#[test]
+fn technique_opens_field_without_granting_skill_charge() {
+    let mut b = build(1415);
+    b.technique = true;
+    let r = play(&install(raw(1), b), &[(0, Basic, None)]);
+    close(charge(&r), 1.);
+    close(lost(&r, 0), 744.);
+}
+#[test]
+fn future_is_spent_once_until_cyrene_acts_again() {
+    let mut s = raw(1);
+    s.allies[1].stats.speed = 225.;
+    s.max_actions = 4;
+    let r = play(
+        &install(s, build(1415)),
+        &[
+            (1, Basic, None),
+            (1, Basic, None),
+            (0, Basic, None),
+            (1, Basic, None),
+        ],
+    );
+    close(charge(&r), 3.);
+}
+#[test]
+fn second_eidolon_gives_twelve_on_entry_without_an_ultimate() {
+    for (e, n) in [(0, 1.), (1, 1.), (2, 13.)] {
+        let mut b = build(1415);
+        b.eidolons = e;
+        close(charge(&play(&install(raw(1), b), &[(0, Basic, None)])), n);
+    }
+}
+#[test]
+fn speed_trace_has_a_threshold_and_a_penetration_cap() {
+    for (speed, bonus, penetration) in [
+        (179., 1.2, 0.),
+        (180., 1.4, 0.),
+        (181., 1.4, 0.02),
+        (240., 1.4, 1.2),
+        (260., 1.4, 1.2),
+    ] {
+        let mut b = build(1415);
+        b.traces.b3 = true;
+        let mut s = raw(1);
+        s.allies[0].stats.speed = speed;
+        s.mechanics
+            .element_profiles
+            .get_mut("f0")
+            .unwrap()
+            .resistance
+            .insert(Element::Ice, 0.4);
+        let r = play(&install(s, b), &[(0, Basic, None)]);
+        close(lost(&r, 0), 500. * bonus * (0.6 + penetration));
+    }
+}
+#[test]
+fn s2_wave_damage_has_separate_enemy_and_owner_hp_terms() {
+    for (stars, rate, ice) in [(1, 0.08, 0.3), (2, 0.16, 0.4), (3, 0.24, 0.5)] {
+        let mut b = build(141502);
+        b.stars = stars;
+        let mut s = raw(2);
+        s.waves[0][1].stats.max_hp = 50000.;
+        s.waves[0][1].initial_hp = 50000.;
+        let r = simulate(&install(s, b), 42).unwrap();
+        close(lost(&r, 0) - (50000. - state(&r, "f1").hp), 50000. * rate);
+        close(
+            lost(&r, 0),
+            100000. * rate + 1000. * ice * 1.2 * [1.75, 2.45, 4.][usize::from(stars - 1)],
+        );
+    }
+}
+#[test]
+fn every_s2_star_uses_its_own_field_multiplier() {
+    for (stars, ratio) in [(1, 0.24), (2, 0.32), (3, 0.40)] {
+        let mut b = build(141502);
+        b.stars = stars;
+        let mut s = install(raw(1), b);
+        let opening = lost(&simulate(&s, 42).unwrap(), 0);
+        s.max_actions = 2;
+        let basic = lost(&play(&s, &[(0, Basic, None)]), 0) - opening;
+        s.max_actions = 3;
+        close(
+            lost(&play(&s, &[(0, Skill, None), (0, Basic, None)]), 0) - opening,
+            basic * (1. + ratio),
+        );
+    }
+}
+
+fn next(session: &mut BattleSession<'_>) -> Decision {
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("expected decision")
+    };
+    let d = d.clone();
+    if d.point == DecisionPoint::Insert && d.legal.is_empty() {
+        session.submit(d.id, None).unwrap();
+        return next(session);
+    }
+    d
+}
+fn ready(mut s: Scenario, n: f64) -> Scenario {
+    s.max_actions = 14;
+    s.mechanics
+        .ultimate_resources
+        .get_mut("cy")
+        .unwrap()
+        .initial = n;
+    s
+}
+fn start<'a>(s: &'a Scenario) -> BattleSession<'a> {
+    let mut session = BattleSession::new(s, 42).unwrap();
+    let d = next(&mut session);
+    assert_eq!(d.point, DecisionPoint::Insert);
+    let op = d
+        .legal
+        .iter()
+        .find(|o| o.actor == 0 && s.allies[0].actions[o.action].kind == Ultimate)
+        .unwrap();
+    session.submit(d.id, Some(op.clone())).unwrap();
+    session
+}
+fn observed<'a>(d: &'a Decision, id: &str) -> &'a UnitResult {
+    d.observation.units.iter().find(|u| u.id == id).unwrap()
+}
+fn bless(session: &mut BattleSession<'_>, id: &str) -> Decision {
+    let d = next(session);
+    assert_eq!(d.point, DecisionPoint::ExtraTurn);
+    let op = d
+        .legal
+        .iter()
+        .find(|o| {
+            session
+                .legal_primary_targets(d.id, o)
+                .is_ok_and(|list| list.contains(&id))
+        })
+        .expect("missing blessing");
+    assert!(session.submit_targeted(d.id, op.clone(), "f0").is_err());
+    session.submit_targeted(d.id, op.clone(), id).unwrap();
+    d
+}
+#[test]
+fn twelve_is_not_enough_before_the_first_cast() {
+    for n in [12., 23.] {
+        let s = ready(install(raw(1), build(1415)), n);
+        let d = next(&mut BattleSession::new(&s, 42).unwrap());
+        assert_eq!(d.point, DecisionPoint::NormalTurn);
+        assert!(d
+            .legal
+            .iter()
+            .all(|o| s.allies[o.actor].actions[o.action].kind != Ultimate));
+    }
+}
+#[test]
+fn opening_preserves_three_overflow_and_sprite_has_no_axis_or_own_hp_ratio() {
+    let mut s = raw(1);
+    s.allies[0].initial_hp = 500.;
+    let s = ready(install(s, build(1415)), 27.);
+    let mut session = start(&s);
+    let d = bless(&mut session, "ally");
+    let sprite = &s.mechanics.memosprites[0].unit.id;
+    let a = observed(&d, "cy");
+    let b = observed(&d, sprite);
+    assert_eq!(a.ultimate_resource, Some(15.));
+    close(a.max_hp, 1240.);
+    close(b.max_hp, 1240.);
+    close(a.hp / a.max_hp, b.hp / b.max_hp);
+    assert!(d.observation.axis.iter().all(|x| x.id != *sprite));
+    close(d.observation.now, 0.);
+}
+#[test]
+fn enhanced_basics_never_refund_points_and_second_ultimate_spends_twelve() {
+    let s = ready(install(raw(2), build(1415)), 27.);
+    let mut session = start(&s);
+    bless(&mut session, "ally");
+    let d = next(&mut session);
+    assert_eq!(d.point, DecisionPoint::Insert);
+    assert_eq!(observed(&d, "cy").ultimate_resource, Some(15.));
+    session.submit(d.id, Some(d.legal[0].clone())).unwrap();
+    let d = bless(&mut session, "ally");
+    assert_eq!(observed(&d, "cy").ultimate_resource, Some(3.));
+    for expected in [3., 6., 9.] {
+        let d = next(&mut session);
+        assert_eq!(d.point, DecisionPoint::NormalTurn);
+        assert_eq!(d.legal.len(), 1);
+        assert_eq!(d.observation.ally_skill_points, 3);
+        assert_eq!(observed(&d, "cy").ultimate_resource, Some(expected));
+        session
+            .submit_targeted(d.id, d.legal[0].clone(), "f1")
+            .unwrap();
+    }
+    let d = next(&mut session);
+    assert_eq!(d.point, DecisionPoint::Insert);
+    assert_eq!(observed(&d, "cy").ultimate_resource, Some(12.));
+    assert_eq!(d.observation.ally_skill_points, 3);
+    assert!(observed(&d, "f1").hp < observed(&d, "f0").hp);
+    session.submit(d.id, Some(d.legal[0].clone())).unwrap();
+    let d = bless(&mut session, "ally");
+    assert_eq!(observed(&d, "cy").ultimate_resource, Some(0.));
+}
+#[test]
+fn automatic_runs_are_repeatable_across_all_eidolons() {
+    for rank in 0..=6 {
+        let mut b = build(1415);
+        b.eidolons = rank;
+        let s = ready(install(raw(2), b), 24.);
+        let a = simulate(&s, 777).unwrap();
+        let b = simulate(&s, 777).unwrap();
+        assert_eq!(a.actions, b.actions);
+        assert!(a.actions >= 8);
+        close(lost(&a, 0), lost(&b, 0));
+        assert!(lost(&a, 1) > 0.);
+        assert!(state(&a, &s.mechanics.memosprites[0].unit.id).alive);
+    }
+}
+#[test]
+fn phase_transition_uses_new_max_hp_for_second_wave_hit() {
+    let mut s = raw(1);
+    s.waves[0][0].initial_hp = 1.;
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 50000.,
+            ..Default::default()
+        }],
+    );
+    s.max_actions = 2;
+    let r = simulate(&install(s, build(141502)), 42).unwrap();
+    close(state(&r, "f0").hp, 50000. * 0.92 - 630.);
+}
+fn duo(id: u32) -> Scenario {
+    let mut s = raw(1);
+    s.mechanics.currency_wars.clear();
+    let mut b = CharacterBuild::new("ally", id);
+    b.initial_energy = Some(0.);
+    s.install_lineup(&[build(1415), b], TeamBuild::default())
+        .unwrap();
+    ready(s, 24.)
+}
+#[test]
+fn first_cast_activates_acheron_without_forcing_her_to_spend_dream() {
+    let s = duo(1308);
+    let mut session = start(&s);
+    let d = bless(&mut session, "ally");
+    assert_eq!(observed(&d, "ally").ultimate_resource, Some(9.));
+    let d = next(&mut session);
+    assert_eq!(d.point, DecisionPoint::Insert);
+    assert!(d.legal.iter().any(|op| op.actor == 1));
+    session.submit(d.id, None).unwrap();
+    let d = next(&mut session);
+    assert_eq!(observed(&d, "ally").ultimate_resource, Some(9.));
+}
+#[test]
+fn poem_of_worldbearing_reaches_the_real_form_and_renews_after_eight_turns() {
+    let mut s = duo(1408);
+    s.max_actions = 12;
+    s.max_av = 2500.;
+    let mut session = start(&s);
+    bless(&mut session, "ally");
+    let d = next(&mut session);
+    assert_eq!(observed(&d, "ally").ultimate_resource, Some(15.));
+    session
+        .submit(
+            d.id,
+            Some(d.legal.iter().find(|o| o.actor == 1).unwrap().clone()),
+        )
+        .unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        let op = d.legal.first().cloned();
+        session.submit(id, op).unwrap();
+    }
+    let r = session.into_result().unwrap();
+    assert!(state(&r, "cy").absent && state(&r, "ally").absent);
+    let k = state(&r, "ally/khaslana");
+    assert!(!k.absent);
+    assert!(k.dynamic_values["phainon.remaining"] > 0.);
+}
+
+fn summoned(n: usize, tier: usize) -> Scenario {
+    let mut s = raw(n);
+    let team = TeamBuild {
+        trait_status: vec![LineupTrait {
+            id: Some(200602),
+            members: tier,
+            active_threshold: tier,
+        }],
+        ..Default::default()
+    };
+    s.install_lineup_with_fixed_allies(&[build(141502)], team)
+        .unwrap();
+    s
+}
+#[test]
+fn summon_record_uses_only_effective_non_true_damage() {
+    for tier in [2, 4, 6, 8] {
+        let s = summoned(2, tier);
+        let r = simulate(&s, 42).unwrap();
+        let ice = lost(&r, 0) - 8000.;
+        close(state(&r, "cy").max_hp, 1200.);
+        assert!(ice > 0.);
+        close(
+            state(&r, "cy").dynamic_values["cw.cyrene.record"],
+            2. * ice * (0.08 + 0.08 * (tier / 2) as f64),
+        );
+    }
+    let r = simulate(&summoned(1, 0), 42).unwrap();
+    assert!(!state(&r, "cy")
+        .dynamic_values
+        .contains_key("cw.cyrene.record"));
+}
+#[test]
+fn second_sprite_turn_releases_record_and_clears_the_counter() {
+    let mut s = ready(summoned(2, 2), 27.);
+    s.max_actions = 20;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let mut casts = 0;
+    let mut turns = 0;
+    for _ in 0..16 {
+        let d = next(&mut session);
+        let cy = observed(&d, "cy");
+        if d.point == DecisionPoint::ExtraTurn {
+            let op = d
+                .legal
+                .iter()
+                .find(|o| {
+                    session
+                        .legal_primary_targets(d.id, o)
+                        .is_ok_and(|list| list.contains(&"ally"))
+                })
+                .unwrap();
+            session.submit_targeted(d.id, op.clone(), "ally").unwrap();
+            turns += 1;
+        } else if turns == 2 {
+            assert_eq!(casts, 2);
+            close(cy.dynamic_values["cw.cyrene.record"], 0.);
+            // 第二次主动回合后，三点故事额外施放一次花箭。
+            close(cy.dynamic_values["cw.cyrene.progress"], 1.);
+            return;
+        } else {
+            let op = d.legal.iter().find(|o| o.actor == 0).unwrap();
+            if s.allies[0].actions[op.action].kind == Ultimate {
+                casts += 1;
+            }
+            session.submit(d.id, Some(op.clone())).unwrap();
+        }
+    }
+    panic!("no release after two turns");
+}
+#[test]
+fn remembrance_and_heir_teammates_are_counted_once_in_either_install_order() {
+    for reversed in [true, false] {
+        let mut s = raw(1);
+        s.mechanics.currency_wars.clear();
+        let mut b = build(1415);
+        b.traces.b2 = true;
+        let mut team = [b, CharacterBuild::new("ally", 1402)];
+        if reversed {
+            team.reverse();
+        }
+        s.install_lineup(&team, TeamBuild::default()).unwrap();
+        let d = next(&mut BattleSession::new(&s, 42).unwrap());
+        assert_eq!(observed(&d, "cy").ultimate_resource, Some(2.));
+    }
+}
+#[test]
+fn blessing_a_regular_ally_is_timed_and_does_not_buff_the_enemy() {
+    let s = ready(install(raw(1), build(1415)), 24.);
+    let mut session = start(&s);
+    bless(&mut session, "ally");
+    let d = next(&mut session);
+    assert!(observed(&d, "ally")
+        .modifiers
+        .iter()
+        .any(|m| m.id == "cyrene.normal"));
+    for id in ["cy", "f0"] {
+        assert!(!observed(&d, id)
+            .modifiers
+            .iter()
+            .any(|m| m.id == "cyrene.normal"));
+    }
+}
+#[test]
+fn tribbie_and_aglaea_get_their_own_poems_instead_of_generic_damage() {
+    for (id, modifier) in [(1403, "cyrene.tribbie"), (1402, "cyrene.weaving")] {
+        let s = duo(id);
+        let mut session = start(&s);
+        bless(&mut session, "ally");
+        let d = next(&mut session);
+        let a = observed(&d, "ally");
+        assert!(a.modifiers.iter().any(|m| m.id == modifier));
+        assert!(!a.modifiers.iter().any(|m| m.id == "cyrene.normal"));
+    }
+}
+#[test]
+fn hyacine_gets_two_charges_even_when_demiurge_blesses_someone_else() {
+    let s = duo(1409);
+    let mut session = start(&s);
+    let d = next(&mut session);
+    let op = d
+        .legal
+        .iter()
+        .find(|o| {
+            !session
+                .legal_primary_targets(d.id, o)
+                .is_ok_and(|ids| ids.contains(&"ally"))
+        })
+        .unwrap();
+    session.submit(d.id, Some(op.clone())).unwrap();
+    let d = next(&mut session);
+    close(observed(&d, "ally").dynamic_values["cyrene.sky"], 2.);
+}
+
+#[test]
+fn a_slow_ally_uses_cyrenes_speed_for_the_aura() {
+    for (speed, expected) in [(179., 120.), (180., 140.)] {
+        let mut s = raw(1);
+        s.allies[0].stats.speed = speed;
+        s.allies[1].stats.speed = 99.;
+        s.allies[1].actions = vec![action("probe", vec![damage(100., Target::AllEnemies)])];
+        s.max_actions = 2;
+        let mut b = build(1415);
+        b.traces.b3 = true;
+        let r = play(&install(s, b), &[(0, Basic, None), (1, Basic, None)]);
+        close(lost(&r, 0), expected * 6.);
+    }
+}
+#[test]
+fn field_amplifies_each_hit_but_not_preexisting_true_damage() {
+    let mut s = raw(1);
+    s.allies[1].stats.speed = 110.;
+    s.allies[1].actions = vec![action(
+        "probe",
+        vec![
+            damage(100., Target::AllEnemies),
+            damage(50., Target::AllEnemies),
+            Effect::TrueDamage {
+                amount: battle_core::expression::Expression::Constant { value: 100. },
+                target: Target::AllEnemies,
+            },
+        ],
+    )];
+    let mut b = build(1415);
+    b.technique = true;
+    let r = play(&install(s, b), &[(1, Basic, None)]);
+    close(lost(&r, 0), 150. * 1.2 * 1.24 + 100.);
+}
+#[test]
+fn owner_taking_damage_updates_the_untargetable_sprite() {
+    let mut s = raw(1);
+    s.waves[0][0].stats.speed = 125.;
+    s.waves[0][0].actions = vec![action("probe", vec![damage(110., Target::AllEnemies)])];
+    let s = ready(install(s, build(1415)), 24.);
+    let mut session = start(&s);
+    bless(&mut session, "ally");
+    let d = next(&mut session);
+    assert_eq!(d.point, DecisionPoint::Insert);
+    session.submit(d.id, None).unwrap();
+    let d = next(&mut session);
+    let a = observed(&d, "cy");
+    let b = observed(&d, &s.mechanics.memosprites[0].unit.id);
+    assert!(a.hp < a.max_hp);
+    close(a.hp / a.max_hp, b.hp / b.max_hp);
+}
+#[test]
+fn a_full_ally_keeps_ultimate_overflow() {
+    let mut s = duo(1408);
+    s.mechanics
+        .ultimate_resources
+        .get_mut("ally")
+        .unwrap()
+        .initial = 15.;
+    let mut session = start(&s);
+    let d = next(&mut session);
+    assert_eq!(observed(&d, "ally").ultimate_resource, Some(15.));
+}
+#[test]
+fn s2_first_ultimate_also_activates_a_real_backliner() {
+    let mut s = raw(1);
+    s.mechanics.currency_wars[1].row = BattleRow::Back;
+    let mut b = build(141502);
+    b.initial_energy = Some(24.);
+    let mut friend = CharacterBuild::new("ally", 121502);
+    friend.initial_energy = Some(0.);
+    s.install_lineup(
+        &[b, friend],
+        TeamBuild {
+            level_base_attack: 100.,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    s.max_actions = 6;
+    let mut session = start(&s);
+    let d = next(&mut session);
+    let a = observed(&d, "ally");
+    assert!(s.allies[1].max_energy > 0.);
+    close(a.energy, s.allies[1].max_energy);
+}
+
+#[test]
+fn two_immediate_casts_trigger_one_story_attack_and_only_e1_refunds_six() {
+    for (rank, refund) in [(0, 0.), (1, 6.), (2, 6.), (4, 6.), (6, 6.)] {
+        let mut b = build(1415);
+        b.eidolons = rank;
+        let s = ready(install(raw(1), b), if rank >= 2 { 12. } else { 24. });
+        let mut session = start(&s);
+        let d = bless(&mut session, "ally");
+        assert_eq!(observed(&d, "cy").ultimate_resource, Some(12.));
+        let d = next(&mut session);
+        assert_eq!(d.point, DecisionPoint::Insert);
+        close(d.observation.now, 0.);
+        session.submit(d.id, Some(d.legal[0].clone())).unwrap();
+        let d = bless(&mut session, "ally");
+        close(d.observation.now, 0.);
+        assert_eq!(observed(&d, "cy").ultimate_resource, Some(0.));
+        let d = next(&mut session);
+        assert_eq!(observed(&d, "cy").ultimate_resource, Some(refund));
+        let loss = 100000. - observed(&d, "f0").hp;
+        if rank == 0 {
+            assert!(loss > 1000. && loss < 3000.);
+        } else {
+            assert!(loss > 12000., "rank={rank} loss={loss}");
+        }
+    }
+}
+#[test]
+fn lethal_blow_still_returns_cyrene_and_her_memosprite_despite_worldbearing() {
+    let mut s = duo(1408);
+    s.waves[0][0].stats.speed = 80.;
+    s.waves[0][0].actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
+    let mut session = start(&s);
+    bless(&mut session, "ally");
+    let d = next(&mut session);
+    session
+        .submit(
+            d.id,
+            Some(d.legal.iter().find(|o| o.actor == 1).unwrap().clone()),
+        )
+        .unwrap();
+    for _ in 0..14 {
+        let d = next(&mut session);
+        if d.observation
+            .units
+            .iter()
+            .any(|u| u.id == "ally/khaslana" && u.absent)
+        {
+            for id in ["cy", "ally", "cy/cyrene"] {
+                let u = observed(&d, id);
+                assert!(!u.absent && u.alive, "{id}");
+            }
+            return;
+        }
+        let op = if d.point == DecisionPoint::Insert {
+            None
+        } else {
+            d.legal.first().cloned()
+        };
+        session.submit(d.id, op).unwrap();
+    }
+    panic!("Khaslana did not return the party");
+}

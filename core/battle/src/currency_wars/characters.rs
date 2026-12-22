@@ -41,5 +41,6 @@ pub(crate) mod preservation {
 }
 pub(crate) mod remembrance {
     pub(crate) mod aglaea;
+    pub(crate) mod cyrene;
     pub(crate) mod hyacine;
 }

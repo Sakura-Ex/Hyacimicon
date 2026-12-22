@@ -49,6 +49,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn accepts_primary(&self, actor: usize, action: &Action, target: usize) -> bool {
         if self.front_weights(actor, action).is_some() {
             return self.units[target].ally
+                && (self.units[actor].position != Some(BattlePosition::Beyond)
+                    || self.is_participating_character(target))
                 && self.units[target].on_row(BattleRow::Front)
                 && self.selectable(actor, target);
         }

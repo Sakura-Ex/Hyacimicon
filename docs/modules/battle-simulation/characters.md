@@ -2,7 +2,7 @@
 
 ## 开发顺序
 
-按[角色图鉴顺序](skill-granularity.md)逐个实现。第一版按完整机制验收，逐项核对每个角色的形态、星级、前后台、技能、天赋、行迹、星魂、自动行为和操作权限。同一角色对应多个玩法 ID 时分别检查。
+按[角色图鉴顺序](skill-granularity.md)逐个实现。第一版按完整机制验收，逐项核对每个角色的形态、星级、前后台、技能、天赋、行迹、星魂、自动行为和操作权限。当前开发范围包括角色本体与货币战争 S2。同一角色在 S2 有多个玩法 ID 时分别检查。旧赛季数据用于辨别同名条目，开发时跳过 S1 赋能。
 
 1. 在 [characters](../../../core/battle/src/characters/) 下用 Rust 编写角色。优先组合现有动作、效果、状态和事件。记录游戏版本、数据来源和验证状态。
 2. 角色模块与 `engine` 平级，通过明确的接口读取信息、请求操作。由组装端校验并写入场景。运行时状态保持私有，生命结算、行动队列和随机选择由引擎维护。
@@ -17,7 +17,7 @@
 
 玩家确认的规则见[棋盘与阵容](../run/README.md#按运营场格组装战斗)。白厄按实际前台名单转化。前台型角色放在后台时只贡献羁绊，保留身份和面板，跳过装备效果、技能、行动条、选中与全灭判定。战果中该成员保留生命，`absent` 为真。饮月调到后台后仍与腾荒绑定，腾荒和龙灵可以行动。
 
-已盘点 001 至 021。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦和黄泉。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃和砂金已有前后台两套行为。
+已盘点 001 至 022。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉和昔涟。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦和藿藿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃和砂金已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -35,14 +35,14 @@ scene.install_lineup(&builds, team)?;
 ```
 
 - `install_lineup` 和 `install_lineup_with_equipment` 要求每位队员各提供一份配置，包包括已上阵但不参战的成员。可乱序传入，组装成功后不能追加或重复安装。对照试算从未组装的模板重新开始。手写陪练场景使用 `install_lineup_with_fixed_allies`，未列出配置的成员按已有动作随整队一起锁定。手写场景的单角色安装入口与整队入口互斥，不能在同一场景中混用。组队后仍可以安装全队词缀。
-- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。基础编号 1511、1314、1402、1504、1005、1107、1213、1214、1408、1215、1403、1409、1507，玩法编号 151112、151122、151132、131402、140202、150402、100502、110702、121302、141402、121402、140802、604202、121502、140302、140902、150702。110702、140802、140302、140902 和 150702 按已有站位选择前台或后台。131402、150402、121502 在前台分别采用本体 1314、1504、1215，在后台安装赋能。未知编号直接报错。
+- [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。账号本体和 S2 形态分别按精确编号查找，调用方可用 `character_forms(base_id)` 取得同一角色的已注册形态。131402、150402、121502 在前台分别采用本体 1314、1504、1215，在后台安装赋能。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
 - 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
 - [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
 
 ## 开发记录
 
-当前已推进到 [021 黄泉](#021-黄泉)，下一位是 **022 昔涟**。下表的未确认项保留到第一版验收。
+当前已推进到 [022 昔涟](#022-昔涟)，下一位是 **023 姬子•启行**。下表的未确认项保留到第一版验收。
 
 基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
 
@@ -69,6 +69,16 @@ scene.install_lineup(&builds, team)?;
 | 019 藿藿 | 强化丰饶 1217、货币战争 121702，前台禳命、驱散与回能，后台灵灼、护灵符与群疗 | [专项回归](../../../core/battle/tests/currency_wars/huohuo.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 护灵符与二魂同时可用时的优先级、灵灼跨目标转移待实测 |
 | 020 砂金 | 存护 1304、S2 130402 前后台，坚垣筹码、盲注、惊惶、追加投注与胜者通杀 | [战斗专项及十人混编](../../../core/battle/tests/currency_wars/aventurine.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 秘技权重与保底、自动战技评分、免控时点、追加投注取整待校准 |
 | 021 黄泉 | 虚无 1308、S2 前台 130802，残梦、集真赤、三斩选人、独立奇缘星魂、五月雨 | [专项与混编](../../../core/battle/tests/currency_wars/acheron.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 五月雨品级与抽取时点待校准 |
+| 022 昔涟 | 记忆 1415、S2 前台 141502，追忆、结界、德谬歌、黄金裔祝福与召唤羁绊 | [专项与混编](../../../core/battle/tests/currency_wars/cyrene.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 未接入角色的专属祝福、自动选人和实战判定见[清理清单](cleanup.md) |
+
+### 022 昔涟
+
+- [本体](../../../core/battle/src/characters/remembrance/cyrene.rs)依据 4.7 `TurnBasedGameData@dfdfe3337` 的 `AvatarSkillConfig`、`AvatarSkillTreeConfig`、`AvatarRankConfig`、`Avatar_Cyrene_00_Ability` 与 `Servant_CyreneServant_00_Ability`。对照[技能表](https://www.hsrarchive.cc/characters/1415/)和[追忆与未来机制](https://hsr.keqingmains.com/cyrene/)。
+- `initial_energy` 输入初始追忆，运行时读 `ultimate_resource`。首次需要攒到 24 点，每次消耗 12 点，上限 27 点。首次召唤与施放各给 1 点故事，紧接着再开大可触发自动花箭，参见[首次连续施放](https://www.taptap.cn/moment/735037375855462514)。队友终结技激活后按原有窗口选招。昔涟此后仅有强化普攻和后续终结技，强化普攻不回战技点。
+- [德谬歌](../../../core/battle/src/characters/remembrance/cyrene/demiurge.rs)通过额外回合行动，不占自然行动条。对照[黄金裔专属效果](https://wiki.biligame.com/sr/昔涟)和[配队解析](https://www.taptap.cn/moment/735215924767885519)核对[祝福](../../../core/battle/src/characters/remembrance/cyrene/blessings.rs)。组装先收集参战者的本体身份，队员安装完毕后绑定忆灵的共享状态。
+- [S2](../../../core/battle/src/currency_wars/characters/remembrance/cyrene.rs)按 `GridFightRoleStar`、`GridFightFrontSkill` 的 14150202xx、14150299xx、14150298xx、14150297xx 和 `GridFightTraitLayer` 200602 处理。前台强度依次为 175、245、400。开波与首领转阶段触发解控和群攻。激活召唤羁绊后记录有效伤害，排除真实伤害。德谬歌每行动两次，向敌人分摊记录值并结算冰伤。
+- 已接入普通祝福、昔涟自身的故事和当前角色中阿格莱雅、缇宝、风堇、白厄、丹恒·腾荒的联动。S2 腾荒固定在后台，前台手选列表不含腾荒。尚未注册的八位黄金裔需要各自的技能和状态接口，见[清理清单](cleanup.md)。
+- 28 项专项覆盖 24 与 27 点起手连开、普通与强化普攻、结界、零至六魂自动重放、德谬歌选招与生命、角色混编和召唤记录。整局另测暂离换位后从前台转为后台非参战成员。战斗默认 986 项、全特性 1288 项，整局 56 项，工作区默认 1686 项、全特性 1748 项通过。格式和 Clippy 通过。
 
 ### 021 黄泉
 
@@ -162,7 +172,7 @@ scene.install_lineup(&builds, team)?;
 - [盗火行者](../../../core/battle/src/currency_wars/fire_thief.rs)读取运营提供的 300202。前台随变身出入，后台常驻。每次行动降低挑战进度上限 3 个百分点，通常最多 18，后台二魂最多 28。按全场敌人实例提供 `mechanics.challenge_weights`，空表按等权击败计算。达标返回 `Victory` 和 `ChallengeProgressReached`，保留存活敌人、后续波次与真实击杀数。
 - 依据为 4.7 数据快照 dfdfe3337 的 AvatarSkillConfig、AvatarRankConfig、GridFightRoleStar、GridFightPhanionUniqueTrait、GridFightBackBESkillConfig、GridFightBackRoleRank、前后台 Ability 和 300202 StageAbility。交叉对照[米游社专题](https://www.miyoushe.com/sr/wiki/content/8195/detail?bbs_presentation_style=no_header)和[盗火行者说明](https://wiki.biligame.com/sr/index.php?title=货币战争/羁绊/盗火行者&oldid=106586)。黄金裔高星收益按分档表读取。测试使用合成面板，白厄专项 32 项战斗、3 项运营通过。工作区开启诊断通过 1317 项，战斗默认特性通过 665 项，格式与严格 Clippy 通过。实战校准项见清理记录。
 
-- 4.7 Avatar_Phainon_00_Ability 的最终攻击收尾分支和 Servant_CyreneServant_00_Ability 的白厄增益共同决定自然续期。当前用变量 `phainon.cyrene_renewal` 模拟该增益，默认关闭。图鉴 022 昔涟交付时再核对增益施加、解除与续期补充毁伤。四人测试覆盖首次自然续期后遭遇致命伤，另有移除保命监听的对照。手动回放按[临时实体规则](design.md#临时替换与归队)指定执行者。
+- 4.7 Avatar_Phainon_00_Ability 的最终攻击收尾分支和 Servant_CyreneServant_00_Ability 的白厄增益共同决定自然续期。德谬歌给白厄施加祝福后写入 `phainon.cyrene_renewal`。卡厄斯兰那自然耗尽时续期并补充毁伤，致命伤仍触发退场。四人测试覆盖首次自然续期后遭遇致命伤，另有移除保命监听的对照。手动回放按[临时实体规则](design.md#临时替换与归队)指定执行者。
 
 ### 009 雪衣
 

@@ -11,6 +11,8 @@ use crate::{
 };
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
 
+const BURNING: &str = "phainon.burning";
+const OVERFLOW: &str = "phainon.cyrene_overflow";
 const CYRENE_RENEWAL: &str = "phainon.cyrene_renewal";
 const FORM: &str = "phainon.form";
 const SCOURGE: &str = "phainon.scourge";
@@ -185,5 +187,115 @@ pub(crate) fn install(
     talent::install(m, input)?;
     unit.actions = actions::build(input);
     khaslana::install(m, input, base, war);
+    Ok(())
+}
+
+// 在双方均已组装后绑定。单独启用续期条件的场景仍使用原有变身规则。
+pub(crate) fn link_blessing(m: &mut Mechanics) {
+    if !m.modifier_definitions.contains_key(BURNING) {
+        return;
+    }
+    for (owner, rule) in &mut m.transformations {
+        if m.dynamic_values
+            .get(owner)
+            .is_some_and(|values| values.contains_key(CYRENE_RENEWAL))
+        {
+            rule.enter_effects
+                .push(when(at_least(CYRENE_RENEWAL, 1.), vec![apply(BURNING)]));
+        }
+    }
+}
+
+// 1141521。变身实体继承本体变量，扣费后的火种余额即为本次溢出。
+pub(crate) fn blessing(m: &mut Mechanics, owner: &str, scale: f64) -> Result<(), String> {
+    use crate::mechanics::attributes::Attribute;
+    if m.modifier_definitions.contains_key(BURNING) {
+        return Err("duplicate Phainon blessing".into());
+    }
+    m.modifier_definitions.insert(
+        BURNING.into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceGlobal,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![
+                PropertyChange {
+                    property: Property::Bonus(Attribute::CritRate),
+                    value: n(0.08 * scale),
+                },
+                PropertyChange {
+                    property: Property::Snapshot {
+                        target: Attribute::CritDamage,
+                        layer: crate::mechanics::attributes::Layer::Extra,
+                    },
+                    value: mul(var(OVERFLOW), n(0.06 * scale)),
+                },
+            ],
+            burn_ratio: None,
+        },
+    );
+    let entity = format!("{owner}/khaslana");
+    let mut listen = |source: &str, event, action: Option<&str>, effects| {
+        m.triggers.push(Trigger {
+            owner: source.into(),
+            subject: Some(source.into()),
+            event,
+            action: action.map(str::to_owned),
+            uses: 0,
+            duration: 0,
+            expires_on: None,
+            effects: vec![when(at_least(CYRENE_RENEWAL, 1.), effects)],
+        });
+    };
+    listen(
+        owner,
+        BattleEvent::ActionStart,
+        Some("phainon.ultimate"),
+        vec![set(
+            OVERFLOW,
+            Expr::Minimum {
+                left: n(6.).into(),
+                right: Expr::TargetUltimateResource { target: SelfUnit }.into(),
+            },
+        )],
+    );
+    // 自然耗尽时，最终一击的 ActionEnd 早于引擎续期判定。
+    listen(
+        &entity,
+        BattleEvent::ActionEnd,
+        Some(FINISHER),
+        vec![when(not(at_least(REMAINING, 1.)), vec![gain(n(4.))])],
+    );
+    listen(
+        &entity,
+        BattleEvent::ExtraTurnStart,
+        None,
+        vec![Effect::ConsumeHp {
+            cost: HpCost::Current { ratio: 0.15 },
+            minimum_hp: 1.,
+            target: SelfUnit,
+        }],
+    );
+    listen(
+        &entity,
+        BattleEvent::AttackCompleted,
+        None,
+        vec![Effect::Repeat {
+            count: n(5.),
+            effects: vec![Effect::AdditionalDamage {
+                from_context: false,
+                scale: Scale::Attack,
+                ratio: n(0.05 * scale),
+                flat: n(0.),
+                element: DamageElement::Fixed {
+                    element: Element::Fire,
+                },
+                attack_type: AttackType::Pursued,
+                can_crit: true,
+                target: Target::EnemyRandomUniform,
+                counts_as_hit: false,
+            }],
+        }],
+    );
     Ok(())
 }

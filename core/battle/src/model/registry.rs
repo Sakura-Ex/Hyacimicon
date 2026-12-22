@@ -98,6 +98,32 @@ const AGLAEA: CharacterRegistration = CharacterRegistration {
     install: Scenario::lineup_aglaea,
 };
 
+const CYRENE: CharacterRegistration = CharacterRegistration {
+    id: 1415,
+    base_id: 1415,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Remembrance),
+    form: CharacterForm::Base,
+    element: Element::Ice,
+    row: BattleRow::Front,
+    max_energy: 27.,
+    initial_energy: 0.,
+    install: |scene, index, input, _, team| {
+        use crate::characters::remembrance::cyrene;
+        team.after_install.push(cyrene::link_sprites);
+        cyrene::install_front(
+            scene,
+            index,
+            input,
+            &team.base_ids,
+            cyrene::Field {
+                base_ratio: 0.12,
+                include_back: false,
+            },
+        )
+    },
+};
+
 const HYACINE: CharacterRegistration = CharacterRegistration {
     id: 1409,
     base_id: 1409,
@@ -427,6 +453,22 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 70.,
         install: Scenario::lineup_jade,
         ..JADE
+    },
+    CYRENE,
+    CharacterRegistration {
+        id: 141502,
+        form: CharacterForm::FrontTalent,
+        install: |scene, index, input, _, team| {
+            team.after_install
+                .push(crate::characters::remembrance::cyrene::link_sprites);
+            crate::currency_wars::characters::remembrance::cyrene::install(
+                scene,
+                index,
+                input,
+                &team.base_ids,
+            )
+        },
+        ..CYRENE
     },
     HYACINE,
     CharacterRegistration {

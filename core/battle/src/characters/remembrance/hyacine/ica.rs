@@ -277,25 +277,76 @@ pub(crate) fn common(
     );
 
     // 两个治疗来源共用主人记录，治疗量包含溢出。秘技可在首次召唤前写入。
+    let sky = |key: &str| Expr::VariableOrDefault {
+        key: key.into(),
+        default: 0.,
+    };
+    let has_sky = || Condition::Compare {
+        left: sky("cyrene.sky"),
+        comparison: Comparison::Greater,
+        right: n(0.),
+    };
+    listen(
+        m,
+        owner,
+        BattleEvent::ActionEnd,
+        Some(owner),
+        vec![when(
+            Condition::All {
+                conditions: vec![
+                    has_sky(),
+                    Condition::Any {
+                        conditions: vec![
+                            Condition::ActionKind {
+                                kind: ActionKind::Skill,
+                            },
+                            Condition::ActionKind {
+                                kind: ActionKind::Ultimate,
+                            },
+                        ],
+                    },
+                ],
+            },
+            vec![Effect::SetDynamicValue {
+                key: "cyrene.sky".into(),
+                target: SelfUnit,
+                value: add(sky("cyrene.sky"), n(-1.)),
+            }],
+        )],
+    );
     for source in [owner, &id] {
-        listen(
-            m,
-            owner,
-            BattleEvent::Heal,
-            Some(source),
-            vec![
-                record(
+        let mut effects = vec![];
+        if source == owner {
+            effects.push(when(
+                has_sky(),
+                vec![record(
                     SelfUnit,
                     add(
                         recorded(),
-                        Expr::Event {
-                            field: EventValue::Healing,
+                        Expr::Multiply {
+                            left: Expr::Event {
+                                field: EventValue::Healing,
+                            }
+                            .into(),
+                            right: sky("cyrene.sky_ratio").into(),
                         },
                     ),
+                )],
+            ));
+        }
+        effects.extend([
+            record(
+                SelfUnit,
+                add(
+                    recorded(),
+                    Expr::Event {
+                        field: EventValue::Healing,
+                    },
                 ),
-                apply(DAMAGE, OwnedMemosprite),
-            ],
-        );
+            ),
+            apply(DAMAGE, OwnedMemosprite),
+        ]);
+        listen(m, owner, BattleEvent::Heal, Some(source), effects);
     }
 
     // 后台配置 5894 排除战斗事件。小伊卡自身耗血也不产生补疗标记。

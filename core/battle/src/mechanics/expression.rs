@@ -157,6 +157,8 @@ pub enum Expression {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum TargetHealthField {
+    /// 当前尚可吸收的全部护盾量。
+    Shield,
     Hp,
     MaxHp,
     RecoverableHpCap,

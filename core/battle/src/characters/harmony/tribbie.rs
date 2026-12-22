@@ -213,20 +213,38 @@ fn count() -> Expr {
 
 fn zone_damage(input: &CharacterBuild, rules: &Rules) -> Effect {
     let e2 = input.eidolons >= 2;
-    let mut effects = vec![Effect::Repeat {
-        count: if e2 { add(count(), 1.) } else { count() },
-        effects: vec![Effect::AdditionalDamage {
-            from_context: false,
-            scale: Scale::MaxHp,
-            ratio: n(rules.additional_ratio * if e2 { 1.2 } else { 1. }),
-            flat: n(0.),
-            element: QUANTUM,
-            attack_type: AttackType::Pursued,
-            can_crit: true,
-            target: ContextTarget,
-            counts_as_hit: false,
-        }],
-    }];
+    let hit = Effect::AdditionalDamage {
+        from_context: false,
+        scale: Scale::MaxHp,
+        ratio: n(rules.additional_ratio * if e2 { 1.2 } else { 1. }),
+        flat: n(0.),
+        element: QUANTUM,
+        attack_type: AttackType::Pursued,
+        can_crit: true,
+        target: ContextTarget,
+        counts_as_hit: false,
+    };
+    // 1141515 只为缇宝本人的追击多结算一次，复用结界锁定的目标。
+    let mut effects = vec![
+        Effect::Repeat {
+            count: if e2 { add(count(), 1.) } else { count() },
+            effects: vec![hit.clone()],
+        },
+        when(
+            Condition::All {
+                conditions: vec![
+                    has("cyrene.tribbie", SelfUnit),
+                    Condition::EventFlag {
+                        flag: EventFlag::SourceIsSelf,
+                    },
+                    Condition::ActionKind {
+                        kind: ActionKind::FollowUp,
+                    },
+                ],
+            },
+            vec![hit],
+        ),
+    ];
     if input.eidolons >= 1 {
         effects.push(Effect::TrueDamage {
             amount: mul(

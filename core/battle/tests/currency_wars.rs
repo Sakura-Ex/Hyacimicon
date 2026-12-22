@@ -10,6 +10,7 @@ mod blade_sp;
 mod clara;
 mod combo;
 mod control;
+mod cyrene;
 mod damage;
 mod first_six;
 mod formation;

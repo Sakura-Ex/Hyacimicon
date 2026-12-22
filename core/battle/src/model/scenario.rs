@@ -415,6 +415,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub ally_target_actions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Basic and Skill actions reserved for explicit requests.
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub request_only_actions: BTreeMap<String, std::collections::BTreeSet<String>>,
     /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分优先攻击力高者。
     #[cfg_attr(
         feature = "diagnostics",
@@ -500,6 +506,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub ultimate_resources: std::collections::BTreeMap<String, UltimateResource>,
+    /// 指定变身前的终结技门槛，变身后替换普攻并停用战技。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub ultimate_forms: std::collections::BTreeMap<String, UltimateForm>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的终结技优先级。
     pub ultimate_priority: std::collections::BTreeMap<String, i32>,
@@ -527,6 +539,16 @@ pub struct UltimateResource {
     pub cost: f64,
 }
 
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct UltimateForm {
+    pub modifier: String,
+    /// 变身前所需余额，变身后按 UltimateResource.cost 判断。两种形态实付相同。
+    pub initial_threshold: f64,
+    pub enhanced_basic: String,
+}
+
 impl Scenario {
     pub(crate) fn validate_basic_enhancements(&self) -> Result<(), String> {
         for (owner, rule) in &self.mechanics.basic_enhancements {
@@ -543,6 +565,24 @@ impl Scenario {
     }
 
     pub(crate) fn validate_ultimate_resources(&self) -> Result<(), String> {
+        for (id, form) in &self.mechanics.ultimate_forms {
+            if form.modifier.trim().is_empty()
+                || form.enhanced_basic.trim().is_empty()
+                || !self
+                    .mechanics
+                    .ultimate_resources
+                    .get(id)
+                    .is_some_and(|r| (r.cost..=r.maximum).contains(&form.initial_threshold))
+                || !self.allies.iter().any(|u| {
+                    u.id == *id
+                        && u.actions
+                            .iter()
+                            .any(|a| a.kind == ActionKind::Basic && a.id == form.enhanced_basic)
+                })
+            {
+                return Err(format!("invalid ultimate form for {id:?}"));
+            }
+        }
         for (id, resource) in &self.mechanics.ultimate_resources {
             if id.is_empty()
                 || !resource.maximum.is_finite()
@@ -747,6 +787,7 @@ impl Default for Mechanics {
             individual_installed: false,
             roster_only: Default::default(),
             ally_target_actions: Default::default(),
+            request_only_actions: Default::default(),
             ally_target_weights: Default::default(),
             strong_enemy_targets: Default::default(),
             enemy_target_modifiers: Default::default(),
@@ -762,6 +803,7 @@ impl Default for Mechanics {
             elite_enemies: Default::default(),
             toughness_recovery: Default::default(),
             ultimate_resources: Default::default(),
+            ultimate_forms: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,
             unit_before_cycle: false,

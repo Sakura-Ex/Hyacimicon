@@ -164,7 +164,39 @@ pub(super) struct UnitSpec<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct UltimateBalance<'a> {
     pub(super) rule: &'a UltimateResource,
+    form: Option<&'a UltimateForm>,
     pub(super) amount: f64,
+}
+
+impl UltimateBalance<'_> {
+    fn active_form(&self, unit: &CombatUnit<'_>) -> Option<&UltimateForm> {
+        self.form.filter(|form| {
+            unit.modifiers
+                .instances
+                .iter()
+                .any(|m| m.state.id == form.modifier)
+        })
+    }
+
+    pub(super) fn threshold(&self, unit: &CombatUnit<'_>) -> f64 {
+        match self.form {
+            Some(form) if self.active_form(unit).is_none() => form.initial_threshold,
+            _ => self.rule.cost,
+        }
+    }
+
+    fn allows(&self, unit: &CombatUnit<'_>, action: &Action) -> bool {
+        let Some(form) = self.form else {
+            return true;
+        };
+        match action.kind {
+            ActionKind::Basic => {
+                (action.id == form.enhanced_basic) == self.active_form(unit).is_some()
+            }
+            ActionKind::Skill => self.active_form(unit).is_none(),
+            _ => true,
+        }
+    }
 }
 
 /// 每个入场实例独立维护击破与资源，主行动条可为空。
@@ -234,6 +266,7 @@ impl<'a> CombatUnit<'a> {
                 .get(&unit.id)
                 .map(|rule| UltimateBalance {
                     rule,
+                    form: mechanics.ultimate_forms.get(&unit.id),
                     amount: rule.initial,
                 });
         instance
@@ -993,6 +1026,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         for (id, speed) in &s.mechanics.base_speed {
+            // Match prepare_speed for dormant sprites included in team speed buffs.
+            if *speed == 0.
+                && s.mechanics.inactive_turns.contains(id)
+                && s.mechanics
+                    .memosprites
+                    .iter()
+                    .any(|sprite| sprite.unit.id == *id && sprite.unit.stats.speed == 0.)
+            {
+                continue;
+            }
             if !speed.is_finite() || *speed <= 0.0 {
                 return Err(format!("base_speed for {id:?} must be positive and finite"));
             }
@@ -1619,6 +1662,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || action.energy_cost <= unit.energy
                 && self.sp_payment(actor, action, mode).0 <= self.sp[self.side(actor)];
         can_pay
+            && unit
+                .ultimate_resource
+                .is_none_or(|balance| balance.allows(unit, action))
             && self.character_allows(actor, action)
             && !self.mutual_controlled(actor)
             && match action.kind {
@@ -1628,7 +1674,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     (free
                         || unit
                             .ultimate_resource
-                            .is_none_or(|balance| balance.amount >= balance.rule.cost))
+                            .is_none_or(|balance| balance.amount >= balance.threshold(unit)))
                         && !unit.modifiers.restricted(Permission::Ultimate)
                 }
                 ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),

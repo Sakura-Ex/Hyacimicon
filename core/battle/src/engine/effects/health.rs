@@ -29,6 +29,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let _restored = hp - unit.hp;
                 unit.hp = hp;
                 unit.pending_zero = false;
+                self.sync_sprite_hp(recipient);
                 trace!(
                     self,
                     "restore_hp",
@@ -139,6 +140,7 @@ impl<F: DamageFormula> State<'_, F> {
         let _restored = hp - unit.hp;
         unit.hp = hp;
         unit.pending_zero = false;
+        self.sync_sprite_hp(recipient);
         trace!(
             self,
             "restore_hp",
@@ -214,6 +216,7 @@ impl<F: DamageFormula> State<'_, F> {
         unit.hp += actual;
         if actual > 0. {
             unit.pending_zero = false;
+            self.sync_sprite_hp(recipient);
         }
         trace!(
             self,

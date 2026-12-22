@@ -209,6 +209,19 @@ impl Mechanics {
             }
             Ok::<_, String>(unit)
         };
+        for (owner, ids) in &self.request_only_actions {
+            let unit = resolve(owner)?;
+            for id in ids {
+                let mut actions = unit.actions.iter().filter(|a| a.id == *id);
+                if !actions
+                    .next()
+                    .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+                    || actions.next().is_some()
+                {
+                    return Err(format!("invalid request-only action {owner:?}/{id:?}"));
+                }
+            }
+        }
         for (owner, ids) in &self.ally_target_actions {
             let unit = resolve(owner)?;
             for id in ids {

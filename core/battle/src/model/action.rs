@@ -449,6 +449,10 @@ pub enum Effect {
         amount: crate::expression::Expression,
         target: Target,
     },
+    /// 补足目标当前终结技的资源缺口，保留超额余额，由正常插入窗口选招。
+    ActivateUltimate {
+        target: Target,
+    },
     /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
     SkillPoints {
         amount: crate::expression::Expression,

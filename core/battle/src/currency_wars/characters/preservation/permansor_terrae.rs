@@ -129,11 +129,35 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
     }
 }
 
+fn blessing_value(key: &str) -> Expr {
+    Expr::VariableOrDefault {
+        key: key.into(),
+        default: 0.,
+    }
+}
+
+fn blessed(key: &str) -> Condition {
+    Condition::Compare {
+        left: blessing_value(key),
+        comparison: Comparison::Greater,
+        right: n(0.),
+    }
+}
+
+fn clear_earth() -> Effect {
+    Effect::RemoveModifier {
+        id: "cyrene.earth".into(),
+        target: Target::AllAllies,
+        from_any_source: true,
+    }
+}
+
 fn skill(shield: Effect, scored: bool) -> Action {
     action(
         SKILL,
         ActionKind::Skill,
         vec![
+            when(blessed("cyrene.earth_active"), vec![clear_earth()]),
             Effect::RemoveModifier {
                 id: BOND.into(),
                 target: Target::AllAllies,
@@ -156,6 +180,14 @@ fn skill(shield: Effect, scored: bool) -> Action {
                         stacks: n(1.),
                         target: ContextTarget,
                     },
+                    when(
+                        blessed("cyrene.earth_active"),
+                        vec![Effect::AddModifier {
+                            id: "cyrene.earth".into(),
+                            stacks: n(1.),
+                            target: ContextTarget,
+                        }],
+                    ),
                     // 已在轴上的龙灵再次部署会追加一次行动。换同袍时保留原进度。
                     when(
                         Condition::Compare {
@@ -248,6 +280,34 @@ fn spirit(
                 }],
             )],
         ));
+        // 1141525。由同袍出伤，四段攻击结束后读取当下剩余的所有护盾。
+        attack.push(when(
+            blessed("cyrene.dragon"),
+            vec![allies(
+                TargetArea::Ally(i),
+                vec![when(
+                    has_bond(ContextTarget),
+                    vec![Effect::AdditionalDamage {
+                        from_context: true,
+                        scale: Scale::Attack,
+                        ratio: n(0.),
+                        flat: Expr::Multiply {
+                            left: Expr::TargetHealth {
+                                target: SelfUnit,
+                                field: crate::expression::TargetHealthField::Shield,
+                            }
+                            .into(),
+                            right: blessing_value("cyrene.shield_ratio").into(),
+                        },
+                        element: DamageElement::Fixed { element },
+                        attack_type: AttackType::Pursued,
+                        can_crit: true,
+                        target: AllEnemies,
+                        counts_as_hit: false,
+                    }],
+                )],
+            )],
+        ));
     }
     action(
         SPIRIT,
@@ -261,6 +321,22 @@ fn spirit(
                 shield,
             ]),
             Effect::AttackInstance { effects: attack },
+            when(
+                blessed("cyrene.dragon"),
+                vec![Effect::SetDynamicValue {
+                    key: "cyrene.dragon".into(),
+                    target: SelfUnit,
+                    value: plus(blessing_value("cyrene.dragon"), -1.),
+                }],
+            ),
+            when(
+                blessed("cyrene.dragon_shield"),
+                vec![Effect::SetDynamicValue {
+                    key: "cyrene.dragon_shield".into(),
+                    target: SelfUnit,
+                    value: n(0.),
+                }],
+            ),
             Effect::DismissSummon,
         ],
     )
@@ -356,10 +432,17 @@ pub(crate) fn install(
     };
     // BE_AddShield 在二魂乘区之后加治疗赋能的固定值。
     let factor = if rank >= 2 { 2. } else { 1. };
-    let spirit_shield = shield(
+    let mut spirit_shield = shield(
         [0.21, 0.315, 0.42][star] * factor,
         [300., 450., 600.][star] * factor + bonus,
     );
+    // S2 龙灵每次出手已有攻击和护盾，指定祝福仅强化下一次出手。
+    if let Effect::LayeredShield { amount, .. } = &mut spirit_shield {
+        *amount = Expr::Multiply {
+            left: amount.clone().into(),
+            right: plus(mul(blessing_value("cyrene.dragon_shield"), 0.5), 1.).into(),
+        };
+    }
     let mut spirit_stats = stats.clone();
     spirit_stats.speed = [220., 280., 340.][star];
     let spirit_action = spirit(scene, elements, spirit_shield, [1., 2., 4.][star], input);

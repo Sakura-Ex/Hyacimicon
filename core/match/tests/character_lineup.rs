@@ -1750,3 +1750,31 @@ fn acheron_changes_participation_on_reentry_and_preserves_her_roster_slot() {
         }
     }
 }
+
+#[test]
+fn cyrene_changes_participation_on_reentry_and_preserves_her_roster_slot() {
+    let mut game = four_cost_session(141502, false);
+    for (slot, id) in [(0, "left"), (1, "right")] {
+        let ticket = if slot == 0 {
+            game.start_battle(|| 42).unwrap()
+        } else {
+            game.leave_battle().unwrap();
+            game.reposition(Field(0), Field(4)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        };
+        let mut s = scene();
+        ticket
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
+            .unwrap();
+        assert_eq!(s.allies[slot].id, id);
+        assert_eq!(s.is_participant(slot), slot == 0);
+        assert_eq!(s.mechanics.ultimate_resources.contains_key(id), slot == 0);
+        if slot == 0 {
+            assert_eq!(s.mechanics.currency_wars[slot].front.base, 175.);
+        }
+        let r = simulate(&s, ticket.seed).unwrap();
+        if slot == 1 {
+            assert_eq!(r.units[slot].speed, 0.);
+        }
+    }
+}

@@ -63,6 +63,7 @@ impl<F: DamageFormula> State<'_, F> {
             | Effect::DynamicEnergy { target, .. }
             | Effect::RegenerateEnergy { target, .. }
             | Effect::UltimateResource { target, .. }
+            | Effect::ActivateUltimate { target }
             | Effect::Speed { target, .. }
             | Effect::Advance { target, .. }
             | Effect::AdvanceAxes { target, .. }

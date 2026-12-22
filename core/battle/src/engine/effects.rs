@@ -1198,6 +1198,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let amount = self.evaluate(actor, amount)?;
                 self.change_ultimate_resource(actor, action, target, amount)?;
             }
+            Effect::ActivateUltimate { target } => {
+                self.for_each_effect_target(actor, action, target, |state, recipient| {
+                    state.activate_ultimate(actor, recipient, action)
+                })?;
+            }
             Effect::SkillPoints { ref amount } => {
                 let points = self.evaluate(actor, amount)?;
                 self.change_points(

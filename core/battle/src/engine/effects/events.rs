@@ -638,6 +638,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         broken: &[shield::Layer],
     ) -> Result<(), String> {
+        self.sync_sprite_hp(target);
         let loss = context.value(EventValue::HpLoss, None)?;
         if loss > 0.0 {
             let unit = &mut self.units[target];
@@ -801,6 +802,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "revival hp",
             )?
             .min(self.units[target].health.recoverable_hp_cap);
+            self.sync_sprite_hp(target);
             // Revival preserves distance and clock; only current-cycle AV is charged.
             let _applied = self
                 .timeline

@@ -228,8 +228,20 @@ impl Aglaea {
         self.build.thread()
     }
 
+    fn stack_cap(&self) -> u8 {
+        if self.build.eidolons >= 4 {
+            7
+        } else {
+            6
+        }
+    }
+
+    pub(crate) fn maximize_stacks(&mut self) {
+        self.speed_stacks = self.stack_cap();
+    }
+
     pub(crate) fn stack(&mut self) {
-        let cap = if self.build.eidolons >= 4 { 7 } else { 6 };
+        let cap = self.stack_cap();
         self.speed_stacks = (self.speed_stacks + 1).min(cap);
     }
 

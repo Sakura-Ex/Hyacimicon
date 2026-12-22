@@ -122,6 +122,52 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    pub(super) fn activate_ultimate(
+        &mut self,
+        actor: usize,
+        recipient: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        let unit = &mut self.units[recipient];
+        if let Some(mut balance) = unit.ultimate_resource {
+            // 补到释放门槛，保留已有的超额余额。
+            let threshold = balance.threshold(unit);
+            if balance.amount < threshold {
+                #[cfg(feature = "diagnostics")]
+                let actual = threshold - balance.amount;
+                balance.amount = threshold;
+                unit.ultimate_resource = Some(balance);
+                trace!(
+                    self,
+                    "ultimate_resource",
+                    actor,
+                    Some(recipient),
+                    Some(action),
+                    Some(actual),
+                    None
+                );
+            }
+            return Ok(());
+        }
+        let missing = unit.spec.max_energy - unit.energy;
+        if missing > 0.
+            && unit
+                .spec
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Ultimate)
+        {
+            self.change_energy(
+                actor,
+                recipient,
+                action,
+                missing,
+                ResourceOrigin::FixedEffect,
+            )?;
+        }
+        Ok(())
+    }
+
     /// 专属资源按表达式给定的点数直接增减，不参与普通回能倍率和能量事件。
     pub(super) fn change_ultimate_resource(
         &mut self,

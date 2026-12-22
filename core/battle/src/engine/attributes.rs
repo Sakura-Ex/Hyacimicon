@@ -186,6 +186,7 @@ impl<F: DamageFormula> State<'_, F> {
                 TargetValue::Health(target, field) => {
                     let unit = &self.units[self.expression_target(owner, target)?];
                     Ok(match field {
+                        TargetHealthField::Shield => unit.shields.total(),
                         TargetHealthField::Hp => unit.hp,
                         TargetHealthField::MaxHp => unit.health.max_hp,
                         TargetHealthField::RecoverableHpCap => unit.health.recoverable_hp_cap,
