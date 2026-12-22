@@ -156,6 +156,23 @@ impl TargetSelection {
 }
 
 impl Scenario {
+    /// 监听和资源按实例 ID 登记。同名敌人可以分批入场，但不能与我方共用 ID。
+    pub(crate) fn validate_opposing_ids(&self) -> Result<(), String> {
+        for (index, wave) in self.waves.iter().enumerate() {
+            if let Some(enemy) = wave
+                .iter()
+                .find(|enemy| self.allies.iter().any(|ally| ally.id == enemy.id))
+            {
+                return Err(format!(
+                    "ally and enemy share unit ID {:?} in wave {}",
+                    enemy.id,
+                    index + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// 完整阵容，包括已上阵但不参战的成员。下标与面板、站位和战果一致。
     pub fn roster(&self) -> impl Iterator<Item = (usize, &Unit)> {
         self.allies.iter().enumerate()

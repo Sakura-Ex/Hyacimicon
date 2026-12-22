@@ -2,8 +2,8 @@
 //! 与 BattleEvent_GridFight_S2_FuXuan_00_Ability。
 use crate::{
     characters::preservation::fu_xuan::{
-        self as base, add, apply, compare, define, health, listen, mul, n, prop, set, var, when,
-        GUARD, MATRIX, POINTS,
+        self as base, add, apply, compare, conflict, define, definition, health, listen, mul, n,
+        prop, set, var, when, GUARD, MATRIX, POINTS,
     },
     currency_wars::height,
     expression::{Expression as Expr, TargetHealthField},
@@ -51,9 +51,9 @@ fn lowest(effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn rescue(m: &mut Mechanics, b: &CharacterBuild, i: usize) -> Result<Action, String> {
+fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
     define(
-        m,
+        scene,
         BUFF,
         vec![prop(Property::DamageBonus, [0.2, 0.4, 0.6][i])],
         2,
@@ -67,7 +67,7 @@ fn rescue(m: &mut Mechanics, b: &CharacterBuild, i: usize) -> Result<Action, Str
         BattleEvent::FrontCharacterHpLost,
         BattleEvent::ActionEnd,
     ] {
-        listen(m, b, event, false, vec![request.clone()]);
+        listen(scene, event, false, vec![request.clone()]);
     }
 
     let heal = Effect::WithTargets {
@@ -99,20 +99,24 @@ fn rescue(m: &mut Mechanics, b: &CharacterBuild, i: usize) -> Result<Action, Str
     })
 }
 
-fn opening(m: &mut Mechanics, b: &CharacterBuild, i: usize, shield: f64) -> Result<(), String> {
-    let layers = height(m, b)?;
-    let weighted = m
-        .trait_status
+fn opening(
+    scene: &mut CharacterSetup<'_>,
+    b: &CharacterBuild,
+    i: usize,
+    shield: f64,
+) -> Result<(), String> {
+    let layers = height(scene.trait_status(), b)?;
+    let weighted = scene
+        .trait_status()
         .iter()
         .any(|t| t.id == Some(200802) && t.active_threshold > 0);
-    m.team_damage_shares
-        .insert(MATRIX.into(), weighted.then_some(0.6));
-    define(
-        m,
-        MATRIX,
+    let matrix = definition(
         vec![prop(Property::DamageReduction, [0.1, 0.15, 0.3][i])],
         0,
-    )?;
+    );
+    scene
+        .register_team_damage_share(MATRIX, matrix, weighted.then_some(0.6))
+        .map_err(conflict)?;
     let mut team = vec![
         PropertyChange {
             property: Property::MaxHpFlat,
@@ -124,9 +128,9 @@ fn opening(m: &mut Mechanics, b: &CharacterBuild, i: usize, shield: f64) -> Resu
     if b.eidolons >= 1 {
         team.push(prop(Property::CritDamage, 0.3));
     }
-    define(m, TEAM, team, 0)?;
+    define(scene, TEAM, team, 0)?;
     define(
-        m,
+        scene,
         REGEN,
         vec![prop(
             Property::Bonus(Attribute::EnergyRegenRate),
@@ -139,8 +143,7 @@ fn opening(m: &mut Mechanics, b: &CharacterBuild, i: usize, shield: f64) -> Resu
         line.push(apply(GUARD, ContextTarget));
     }
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::BattleStart,
         false,
         vec![
@@ -155,8 +158,7 @@ fn opening(m: &mut Mechanics, b: &CharacterBuild, i: usize, shield: f64) -> Resu
         ],
     );
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::Revive,
         false,
         vec![when(
@@ -165,8 +167,7 @@ fn opening(m: &mut Mechanics, b: &CharacterBuild, i: usize, shield: f64) -> Resu
         )],
     );
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::MemospriteEnter,
         false,
         vec![when(
@@ -176,8 +177,7 @@ fn opening(m: &mut Mechanics, b: &CharacterBuild, i: usize, shield: f64) -> Resu
     );
     // MStageAbility_GridFight_S2_FuXuan_00_Basic.OnCreate 的 LockHP 下限为 0.1%。
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::HpLost,
         true,
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
@@ -187,33 +187,27 @@ fn opening(m: &mut Mechanics, b: &CharacterBuild, i: usize, shield: f64) -> Resu
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
-    let m = &mut *scene.mechanics;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Fu Xuan panel")?;
     let front_base = [100., 140., 180.][i];
     let back_base = [150., 210., 270.][i];
-    panel.set_base(Some(front_base), Some(back_base), 1., 0.);
-    if m.ally_row(index) == BattleRow::Front {
-        return base::install(scene, index, input);
+    scene
+        .set_panel_base(Some(front_base), Some(back_base), 1., 0.)
+        .map_err(|_| "missing Fu Xuan panel")?;
+    if scene.row() == BattleRow::Front {
+        return base::install(scene, input);
     }
 
-    m.inactive_turns.insert(input.owner.clone());
-    m.automatic_allies.insert(input.owner.clone());
+    scene.set_inactive_turns();
+    scene.set_automatic();
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
-    for panel in &mut m.currency_wars {
-        panel.independent_multiplier += 0.03 * f64::from(ranks);
-    }
-    base::passives(m, input, true)?;
-    let insert = rescue(m, input, i)?;
-    let unit = &mut scene.allies[index];
-    let shield = [70., 80., 90.][i] * (1. + unit.stats.shield_bonus);
-    opening(m, input, i, shield)?;
+    let bonus = 0.03 * f64::from(ranks);
+    scene.add_team_multiplier(bonus, bonus);
+    base::passives(scene, input, true)?;
+    let insert = rescue(scene, i)?;
+    let shield = [70., 80., 90.][i] * (1. + scene.unit().stats.shield_bonus);
+    opening(scene, input, i, shield)?;
     let heal = front(vec![Effect::DynamicHeal {
         amount: add(
             mul(Expr::MaxHp, [0.04, 0.06, 0.08][i]),
@@ -221,7 +215,7 @@ pub(crate) fn install(
         ),
         target: ContextTarget,
     }]);
-    unit.actions = vec![
+    scene.set_actions(vec![
         base::ultimate(
             input,
             [1.2, 1.5, 2.16][i],
@@ -230,6 +224,6 @@ pub(crate) fn install(
             vec![heal],
         ),
         insert,
-    ];
+    ]);
     Ok(())
 }

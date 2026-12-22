@@ -313,46 +313,39 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
     let i = match input.stars {
         1..=3 => usize::from(input.stars - 1),
         _ => return Err("Blade requires 1 to 3 stars".into()),
     };
-    let unit = &mut scene.allies[index];
-    let owner = &unit.id;
-    let m = &mut *scene.mechanics;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Blade panel")?;
+    let owner = scene.owner().to_owned();
     let base_strength = [175., 245., 400.][i];
-    panel.set_base(Some(base_strength), Some(base_strength), 0.5, 0.05);
+    scene.set_panel_base(Some(base_strength), Some(base_strength), 0.5, 0.05)?;
     let rank4 = input.eidolons >= 4;
     let cap = if input.eidolons >= 6 { 4. } else { 5. };
-    let vars = m.dynamic_values.entry(owner.clone()).or_default();
     for key in [CHARGE, TOTAL, PENDING, SNAPSHOT] {
-        if vars.insert(key.into(), 0.).is_some() {
+        if scene.set_value(key.into(), 0.).is_some() {
             return Err(format!("conflicting Blade variable {key}"));
         }
     }
-    if rank4 && vars.insert(ABOVE.into(), 1.).is_some() {
+    if rank4 && scene.set_value(ABOVE.into(), 1.).is_some() {
         return Err("conflicting Blade half HP state".into());
     }
     let mut register = |id: &str, properties, max_stacks| -> Result<(), String> {
-        m.register_modifier(
-            id,
-            ModifierDefinition {
-                properties,
-                max_stacks,
-                stack_mode: StackMode::AddBySource,
-                lifetime: None,
-                burn_ratio: None,
-            },
-            None,
-        )
-        .map_err(|id| format!("conflicting Blade modifier {id}"))
+        scene
+            .register_modifier(
+                id,
+                ModifierDefinition {
+                    properties,
+                    max_stacks,
+                    stack_mode: StackMode::AddBySource,
+                    lifetime: None,
+                    burn_ratio: None,
+                },
+                None,
+            )
+            .map_err(|id| format!("conflicting Blade modifier {id}"))
     };
     // 基础生命和速度使用组装面板。StageAbility 再按 Skill11 第四项提高后台速度。
     let mut passive = vec![
@@ -405,10 +398,10 @@ pub(crate) fn install(
         duration: 0,
     };
     let opening = vec![consume(0.5), apply(PASSIVE, SelfUnit)];
-    m.triggers.extend([
+    scene.add_triggers([
         trigger(BattleEvent::BattleStart, None, opening.clone()),
-        trigger(BattleEvent::Revive, Some(owner), opening),
-        trigger(BattleEvent::HpLost, Some(owner), on_loss(cap, rank4)),
+        trigger(BattleEvent::Revive, Some(&owner), opening),
+        trigger(BattleEvent::HpLost, Some(&owner), on_loss(cap, rank4)),
         trigger(BattleEvent::ActionStart, None, vec![set(TOTAL, n(0.))]),
         trigger(
             BattleEvent::DamageResolved,
@@ -423,7 +416,7 @@ pub(crate) fn install(
         trigger(BattleEvent::ActionEnd, None, vec![settle()]),
     ]);
     if rank4 {
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::Heal,
             None,
             vec![when(
@@ -446,14 +439,16 @@ pub(crate) fn install(
         BattleEvent::EnemyReinforced,
         BattleEvent::EnemyPhaseChanged,
     ] {
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             event,
             None,
             vec![release_ultimate(), revive(rank4), follow_up(cap)],
         ));
     }
-    m.automatic_allies.insert(owner.clone());
-    m.trigger_only_ultimates.insert(owner.clone());
-    unit.actions.extend(actions(input, i, unit.max_energy));
+    scene.set_automatic();
+    scene.set_trigger_only_ultimate();
+    for action in actions(input, i, scene.unit().max_energy) {
+        scene.add_action(action);
+    }
     Ok(())
 }

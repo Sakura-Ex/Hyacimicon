@@ -96,50 +96,45 @@ fn heal(target: Target, ratio: f64, flat: f64) -> Effect {
 }
 
 fn define(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<(Property, f64)>,
     timed: bool,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties: properties
-                .into_iter()
-                .map(|(property, v)| PropertyChange {
-                    property,
-                    value: n(v),
-                })
-                .collect(),
-            lifetime: timed.then_some(Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks: 2,
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties: properties
+                    .into_iter()
+                    .map(|(property, v)| PropertyChange {
+                        property,
+                        value: n(v),
+                    })
+                    .collect(),
+                lifetime: timed.then_some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks: 2,
+                }),
+                max_stacks: 1,
+                stack_mode: StackMode::ReplaceBySource,
+                burn_ratio: None,
+            },
+            (id == FATIGUE).then_some(StatusRule {
+                kind: StatusKind::Debuff,
+                dispellable: true,
+                chance: Some(Chance::Base(1.)),
             }),
-            max_stacks: 1,
-            stack_mode: StackMode::ReplaceBySource,
-            burn_ratio: None,
-        },
-        (id == FATIGUE).then_some(StatusRule {
-            kind: StatusKind::Debuff,
-            dispellable: true,
-            chance: Some(Chance::Base(1.)),
-        }),
-    )
-    .map_err(|id| format!("conflicting Huohuo modifier {id}"))
+        )
+        .map_err(|id| format!("conflicting Huohuo modifier {id}"))
 }
 
-fn listen(
-    m: &mut Mechanics,
-    b: &CharacterBuild,
-    event: BattleEvent,
-    own: bool,
-    effects: Vec<Effect>,
-) {
-    m.triggers.push(Trigger {
-        owner: b.owner.clone(),
+fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
         event,
-        subject: own.then(|| b.owner.clone()),
+        subject: own.then(|| scene.owner().into()),
         action: None,
         uses: 0,
         duration: 0,
@@ -241,7 +236,7 @@ fn skill(b: &CharacterBuild) -> Action {
     }
 }
 
-fn ultimate(m: &mut Mechanics, b: &CharacterBuild) -> Result<Action, String> {
+fn ultimate(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<Action, String> {
     let i = usize::from(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3) - 1);
     let energy = [
         0.15, 0.155, 0.16, 0.165, 0.17, 0.175, 0.18125, 0.1875, 0.19375, 0.2, 0.205, 0.21,
@@ -249,11 +244,11 @@ fn ultimate(m: &mut Mechanics, b: &CharacterBuild) -> Result<Action, String> {
     let atk = [
         0.24, 0.256, 0.272, 0.288, 0.304, 0.32, 0.34, 0.36, 0.38, 0.4, 0.416, 0.432,
     ][i];
-    define(m, ATTACK, vec![(Property::AttackAddedRatio, atk)], true)?;
+    define(scene, ATTACK, vec![(Property::AttackAddedRatio, atk)], true)?;
 
     let attack = if b.traces.b2 {
         define(
-            m,
+            scene,
             HIGH_ATTACK,
             vec![(Property::AttackAddedRatio, atk + 0.24)],
             true,
@@ -333,7 +328,7 @@ fn provision(b: &CharacterBuild, target: Target) -> Vec<Effect> {
     effects
 }
 
-fn talent(m: &mut Mechanics, b: &CharacterBuild) {
+fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     // 每轮重新选人。行动者和最低血量者治疗后仍在半血线内时，可再次接受治疗。
     let mut effects = provision(b, EventSource);
     effects.push(Effect::WithTargets {
@@ -369,14 +364,13 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild) {
                 kind: ActionKind::Ultimate,
             });
         }
-        listen(m, b, event, false, vec![when(conditions, effects.clone())]);
+        listen(scene, event, false, vec![when(conditions, effects.clone())]);
     }
     // ModifierPhase1End 在本次回合开始治疗之后扣减。
     // Advanced/Avatar_Advanced_Huohuo_00_ComplexSkillAI 的 HotCount 和 LowHP。
     // 禳命仍有效且全队都高于半血时，自动行动保留战技点。
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::TurnStart,
         true,
         vec![
@@ -402,15 +396,14 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild) {
         ],
     );
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::TurnEnd,
         true,
         vec![remove(HOLD_SKILL, SelfUnit)],
     );
 }
 
-fn passives(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
+fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     use crate::mechanics::attributes::Attribute;
     let mut opening = vec![];
     let mut permanent = vec![];
@@ -421,27 +414,25 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
         permanent.push((Property::HealingBonusPerMissingHpRatio, 0.8));
     }
     if !permanent.is_empty() {
-        define(m, PASSIVE, permanent, false)?;
+        define(scene, PASSIVE, permanent, false)?;
         opening.push(apply(PASSIVE, SelfUnit));
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::Revive,
             true,
             vec![apply(PASSIVE, SelfUnit)],
         );
     }
     if b.eidolons >= 1 {
-        define(m, SPEED, vec![(Property::SpeedAddedRatio, 0.12)], false)?;
+        define(scene, SPEED, vec![(Property::SpeedAddedRatio, 0.12)], false)?;
         define(
-            m,
+            scene,
             HEALING,
             vec![(Property::Bonus(Attribute::HealingBonus), 0.2)],
             false,
         )?;
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::MemospriteEnter,
             false,
             vec![when(
@@ -466,8 +457,7 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
             vec![remove(SPEED, EventTarget)],
         ));
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::BeforeIncapacitation,
             false,
             vec![when(
@@ -488,26 +478,29 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
         );
     }
     if b.eidolons >= 6 {
-        define(m, DAMAGE, vec![(Property::DamageBonus, 0.5)], true)?;
+        define(scene, DAMAGE, vec![(Property::DamageBonus, 0.5)], true)?;
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::Heal,
             true,
             vec![apply(DAMAGE, EventTarget)],
         );
     }
     if b.technique {
-        define(m, FATIGUE, vec![(Property::AttackAddedRatio, -0.25)], true)?;
+        define(
+            scene,
+            FATIGUE,
+            vec![(Property::AttackAddedRatio, -0.25)],
+            true,
+        )?;
         opening.push(apply(FATIGUE, AllEnemies));
     }
     if !opening.is_empty() {
-        listen(m, b, BattleEvent::BattleStart, false, opening);
+        listen(scene, BattleEvent::BattleStart, false, opening);
     }
     if b.eidolons >= 1 {
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::Death,
             true,
             vec![remove(SPEED, AllAllies)],
@@ -517,33 +510,22 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
     if b.eidolons >= 1 {
         reset.extend([remove(SPEED, SelfUnit), remove(HEALING, SelfUnit)]);
     }
-    listen(m, b, BattleEvent::Revive, true, reset);
-    define(m, HOLD_SKILL, vec![], false)?;
-    m.auto_skip_with_modifier
-        .entry(b.owner.clone())
-        .or_default()
-        .insert(SKILL.into(), HOLD_SKILL.into());
-    talent(m, b);
+    listen(scene, BattleEvent::Revive, true, reset);
+    define(scene, HOLD_SKILL, vec![], false)?;
+    scene.auto_skip_with_modifier(SKILL, HOLD_SKILL);
+    talent(scene, b);
     Ok(())
 }
 
 pub(crate) fn install_front(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
     if b.eidolons >= 1 {
-        for unit in scene.allies.iter() {
-            m.base_speed
-                .entry(unit.id.clone())
-                .or_insert(unit.stats.speed);
-        }
+        scene.prepare_ally_speeds(false);
     }
-    m.ally_target_actions
-        .entry(b.owner.clone())
-        .or_default()
-        .insert(SKILL.into());
-    scene.allies[index].actions = vec![skill(b), basic(b), ultimate(m, b)?];
-    passives(m, b)
+    scene.set_ally_target(SKILL, None);
+    let actions = vec![skill(b), basic(b), ultimate(scene, b)?];
+    scene.set_actions(actions);
+    passives(scene, b)
 }

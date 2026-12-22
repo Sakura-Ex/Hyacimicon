@@ -11,7 +11,7 @@ use crate::{
 };
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
 
-const BURNING: &str = "phainon.burning";
+pub(crate) const BURNING: &str = "phainon.burning";
 const OVERFLOW: &str = "phainon.cyrene_overflow";
 const CYRENE_RENEWAL: &str = "phainon.cyrene_renewal";
 const FORM: &str = "phainon.form";
@@ -138,28 +138,19 @@ fn growth(level: u8) -> f64 {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     war: bool,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
-    let owner = &input.owner;
     // 变身结束的团队加速按每位接受者自己的速度白值计算。
-    let base = *m.base_speed.entry(owner.clone()).or_insert(94.);
-    for ally in scene
-        .allies
-        .iter()
-        .chain(m.memosprites.iter().map(|s| &s.unit))
-    {
-        m.base_speed
-            .entry(ally.id.clone())
-            .or_insert(ally.stats.speed);
+    let base = scene.ensure_base_speed(94.);
+    scene.prepare_ally_speeds(false);
+    scene.prepare_memosprite_speeds();
+    if scene.has_ultimate_resource() || scene.has_transformation() {
+        return Err(format!(
+            "conflicting Phainon resources for {:?}",
+            scene.owner()
+        ));
     }
-    let unit = &mut scene.allies[index];
-    if m.ultimate_resources.contains_key(owner) || m.transformations.contains_key(owner) {
-        return Err(format!("conflicting Phainon resources for {owner:?}"));
-    }
-    let vars = m.dynamic_values.entry(owner.clone()).or_default();
     for key in [
         SCOURGE,
         SPENT,
@@ -171,83 +162,69 @@ pub(crate) fn install(
         ATTACKED,
         CYRENE_RENEWAL,
     ] {
-        if vars.insert(key.into(), 0.).is_some() {
+        if scene.set_value(key.into(), 0.).is_some() {
             return Err(format!("conflicting Phainon variable {key:?}"));
         }
     }
-    m.ultimate_resources.insert(
-        owner.clone(),
-        UltimateResource {
-            initial: unit.initial_energy,
-            maximum: if input.eidolons >= 6 { f64::MAX } else { 15. },
-            cost: 12.,
-        },
-    );
-    unit.initial_energy = 0.;
-    talent::install(m, input)?;
-    unit.actions = actions::build(input);
-    khaslana::install(m, input, base, war);
-    Ok(())
+    scene.set_ultimate_resource(UltimateResource {
+        initial: scene.unit().initial_energy,
+        maximum: if input.eidolons >= 6 { f64::MAX } else { 15. },
+        cost: 12.,
+    });
+    scene.set_initial_energy(0.);
+    talent::install(scene, input)?;
+    scene.set_actions(actions::build(input));
+    khaslana::install(scene, input, base, war)
 }
 
 // 在双方均已组装后绑定。单独启用续期条件的场景仍使用原有变身规则。
-pub(crate) fn link_blessing(m: &mut Mechanics) {
-    if !m.modifier_definitions.contains_key(BURNING) {
+pub(crate) fn link_blessing(links: &mut TeamLinkSetup<'_>) {
+    if !links.has_modifier(BURNING) {
         return;
     }
-    for (owner, rule) in &mut m.transformations {
-        if m.dynamic_values
-            .get(owner)
-            .is_some_and(|values| values.contains_key(CYRENE_RENEWAL))
-        {
-            rule.enter_effects
-                .push(when(at_least(CYRENE_RENEWAL, 1.), vec![apply(BURNING)]));
-        }
-    }
+    links.on_transformation_with_value(CYRENE_RENEWAL, || {
+        when(at_least(CYRENE_RENEWAL, 1.), vec![apply(BURNING)])
+    });
+}
+
+/// 祝福由本体或变身实体执行。装配端按实际受祝福者绑定监听和事件主体。
+pub(crate) struct BlessingTrigger {
+    pub(crate) transformed: bool,
+    pub(crate) event: BattleEvent,
+    pub(crate) action: Option<&'static str>,
+    pub(crate) effects: Vec<Effect>,
 }
 
 // 1141521。变身实体继承本体变量，扣费后的火种余额即为本次溢出。
-pub(crate) fn blessing(m: &mut Mechanics, owner: &str, scale: f64) -> Result<(), String> {
+pub(crate) fn blessing(scale: f64) -> (ModifierDefinition, [BlessingTrigger; 4]) {
     use crate::mechanics::attributes::Attribute;
-    m.register_modifier(
-        BURNING,
-        ModifierDefinition {
-            stack_mode: StackMode::ReplaceGlobal,
-            max_stacks: 1,
-            lifetime: None,
-            properties: vec![
-                PropertyChange {
-                    property: Property::Bonus(Attribute::CritRate),
-                    value: n(0.08 * scale),
+    let definition = ModifierDefinition {
+        stack_mode: StackMode::ReplaceGlobal,
+        max_stacks: 1,
+        lifetime: None,
+        properties: vec![
+            PropertyChange {
+                property: Property::Bonus(Attribute::CritRate),
+                value: n(0.08 * scale),
+            },
+            PropertyChange {
+                property: Property::Snapshot {
+                    target: Attribute::CritDamage,
+                    layer: crate::mechanics::attributes::Layer::Extra,
                 },
-                PropertyChange {
-                    property: Property::Snapshot {
-                        target: Attribute::CritDamage,
-                        layer: crate::mechanics::attributes::Layer::Extra,
-                    },
-                    value: mul(var(OVERFLOW), n(0.06 * scale)),
-                },
-            ],
-            burn_ratio: None,
-        },
-        None,
-    )
-    .map_err(|_| "duplicate Phainon blessing")?;
-    let entity = format!("{owner}/khaslana");
-    let mut listen = |source: &str, event, action: Option<&str>, effects| {
-        m.triggers.push(Trigger {
-            owner: source.into(),
-            subject: Some(source.into()),
-            event,
-            action: action.map(str::to_owned),
-            uses: 0,
-            duration: 0,
-            expires_on: None,
-            effects: vec![when(at_least(CYRENE_RENEWAL, 1.), effects)],
-        });
+                value: mul(var(OVERFLOW), n(0.06 * scale)),
+            },
+        ],
+        burn_ratio: None,
     };
-    listen(
-        owner,
+    let listen = |transformed, event, action, effects| BlessingTrigger {
+        transformed,
+        event,
+        action,
+        effects: vec![when(at_least(CYRENE_RENEWAL, 1.), effects)],
+    };
+    let overflow = listen(
+        false,
         BattleEvent::ActionStart,
         Some("phainon.ultimate"),
         vec![set(
@@ -259,14 +236,14 @@ pub(crate) fn blessing(m: &mut Mechanics, owner: &str, scale: f64) -> Result<(),
         )],
     );
     // 自然耗尽时，最终一击的 ActionEnd 早于引擎续期判定。
-    listen(
-        &entity,
+    let finisher = listen(
+        true,
         BattleEvent::ActionEnd,
         Some(FINISHER),
         vec![when(not(at_least(REMAINING, 1.)), vec![gain(n(4.))])],
     );
-    listen(
-        &entity,
+    let extra_turn = listen(
+        true,
         BattleEvent::ExtraTurnStart,
         None,
         vec![Effect::ConsumeHp {
@@ -275,8 +252,8 @@ pub(crate) fn blessing(m: &mut Mechanics, owner: &str, scale: f64) -> Result<(),
             target: SelfUnit,
         }],
     );
-    listen(
-        &entity,
+    let attack = listen(
+        true,
         BattleEvent::AttackCompleted,
         None,
         vec![Effect::Repeat {
@@ -296,5 +273,5 @@ pub(crate) fn blessing(m: &mut Mechanics, owner: &str, scale: f64) -> Result<(),
             }],
         }],
     );
-    Ok(())
+    (definition, [overflow, finisher, extra_turn, attack])
 }

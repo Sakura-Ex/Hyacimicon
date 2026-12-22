@@ -1,38 +1,17 @@
-use crate::model::*;
+use crate::{characters::hunt::ashveil::register_rules, model::*};
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     _: &CharacterRegistration,
-    _: &mut Team,
+    _: &Team,
 ) -> Result<(), String> {
-    let enemies = scene.max_wave_size();
-    let m = &mut *scene.mechanics;
-    let unit = &mut scene.allies[index];
-    let owner = &unit.id;
-    let enemies = u32::try_from(enemies).map_err(|_| "enemy count exceeds u32")?;
-    let kit = super::back(input, unit.max_energy, enemies)?;
-    if m.ultimate_resources.contains_key(owner)
-        || m.enemy_target_modifiers.contains_key(owner)
-        || kit.modifiers.keys().any(|id| m.modifier_id_in_use(id))
-        || m.dynamic_values
-            .get(owner)
-            .is_some_and(|values| kit.variables.keys().any(|k| values.contains_key(k)))
-    {
-        return Err(format!("conflicting Ashveil rules for {owner:?}"));
-    }
-    let panel = &mut m.currency_wars[index];
-    panel.set_base(Some(kit.front), Some(kit.back), 0.5, 0.);
-    m.automatic_allies.insert(owner.clone());
-    m.enemy_target_modifiers
-        .insert(owner.clone(), kit.priorities);
-    m.dynamic_values
-        .entry(owner.clone())
-        .or_default()
-        .extend(kit.variables);
-    m.modifier_definitions.extend(kit.modifiers);
-    m.triggers.extend(kit.triggers);
-    unit.actions = kit.actions;
+    let enemies = u32::try_from(scene.max_wave_size()).map_err(|_| "enemy count exceeds u32")?;
+    let kit = super::back(input, scene.unit().max_energy, enemies)?;
+    register_rules(scene, kit.modifiers, kit.charge, &kit.bait_actions)?;
+    scene.set_panel_base(Some(kit.front), Some(kit.back), 0.5, 0.)?;
+    scene.set_automatic();
+    scene.add_triggers(kit.triggers);
+    scene.set_actions(kit.actions);
     Ok(())
 }

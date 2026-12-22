@@ -5,49 +5,43 @@ use crate::modifiers::{ModifierDefinition, Property, PropertyChange, StackMode};
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     svarog: &SvarogBuild,
 ) -> Result<(), String> {
     svarog.validate()?;
-    match scene.mechanics.ally_row(index) {
-        BattleRow::Front => super::clara_front::install(scene, index, input, svarog)?,
-        BattleRow::Back => clara_back::install(scene, index, input, svarog)?,
+    match scene.row() {
+        BattleRow::Front => super::clara_front::install(scene, input, svarog)?,
+        BattleRow::Back => clara_back::install(scene, input, svarog)?,
     }
     // 4.7 前台 1107029901–03、后台 1107029801–03 均按改造次数叠加伤害增幅。
-    let panel = scene
-        .mechanics
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Clara currency wars panel")?;
-    panel.damage_bonus += 0.06 * svarog.enhancements.len() as f64;
+    scene.add_damage_bonus(0.06 * svarog.enhancements.len() as f64)?;
     let upgrades = svarog.enhancements.iter().filter(|&&id| id == 4001).count();
     let strength = 0.1 * upgrades as f64;
-    panel.front.bonus += strength;
-    panel.back.bonus += strength;
+    scene.add_front_strength(strength);
+    scene.add_back_strength(strength);
     if svarog.has(1004) {
-        let owner = &scene.allies[index].id;
+        let owner = scene.owner().to_owned();
         let id = format!("clara.elite/{owner}");
-        let m = &mut *scene.mechanics;
-        m.register_modifier(
-            &id,
-            ModifierDefinition {
-                stack_mode: StackMode::ReplaceBySource,
-                max_stacks: 1,
-                lifetime: None,
-                burn_ratio: None,
-                properties: vec![PropertyChange {
-                    property: Property::DamageBonusAgainstElite,
-                    value: Expression::Constant {
-                        value: if svarog.has(5001) { 6. } else { 0.6 },
-                    },
-                }],
-            },
-            None,
-        )
-        .map_err(|id| format!("conflicting Clara modifier {id}"))?;
-        m.triggers.push(Trigger {
-            owner: owner.clone(),
+        scene
+            .register_modifier(
+                &id,
+                ModifierDefinition {
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime: None,
+                    burn_ratio: None,
+                    properties: vec![PropertyChange {
+                        property: Property::DamageBonusAgainstElite,
+                        value: Expression::Constant {
+                            value: if svarog.has(5001) { 6. } else { 0.6 },
+                        },
+                    }],
+                },
+                None,
+            )
+            .map_err(|id| format!("conflicting Clara modifier {id}"))?;
+        scene.add_trigger(Trigger {
+            owner,
             event: BattleEvent::BattleStart,
             subject: None,
             action: None,
@@ -61,6 +55,6 @@ pub(crate) fn install(
             }],
         });
     }
-    super::svarog_parts::install(scene, index, svarog)?;
-    super::svarog::install(scene, index, svarog)
+    super::svarog_parts::install(scene, svarog)?;
+    super::svarog::install(scene, svarog)
 }

@@ -60,22 +60,22 @@ fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
     }
 }
 fn listen(
-    owner: &str,
+    scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
-    subject: &str,
+    own: bool,
     action: Option<&str>,
     effects: Vec<Effect>,
-) -> Trigger {
-    Trigger {
-        owner: owner.into(),
+) {
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
         event,
-        subject: Some(subject.into()),
+        subject: own.then(|| scene.owner().into()),
         action: action.map(String::from),
         uses: 0,
         effects,
         expires_on: None,
         duration: 0,
-    }
+    });
 }
 fn advance(fraction: f64) -> Effect {
     Effect::AdvanceAxes {
@@ -215,8 +215,7 @@ fn skill(shield: Effect, scored: bool) -> Action {
 }
 
 fn spirit(
-    scene: &CharacterSetup<'_>,
-    elements: &BTreeMap<String, Element>,
+    front_elements: &[(usize, Element)],
     shield: Effect,
     ratio: f64,
     input: &CharacterBuild,
@@ -242,14 +241,7 @@ fn spirit(
             2.. => 2.,
             _ => 1.,
         };
-    for (i, ally) in scene.allies.iter().enumerate() {
-        if scene.mechanics.line_row(i) != Some(BattleRow::Front) {
-            continue;
-        }
-        let element = elements
-            .get(&ally.id)
-            .copied()
-            .unwrap_or(Element::Imaginary);
+    for &(i, element) in front_elements {
         attack.push(allies(
             TargetArea::Ally(i),
             vec![when(
@@ -331,71 +323,35 @@ fn spirit(
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    back: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
     elements: &BTreeMap<String, Element>,
 ) -> Result<(), String> {
     let duplicate = "duplicate Permansor Terrae spirit or bond";
-    if scene.allies.iter().any(|u| u.id == SPIRIT)
-        || scene
-            .mechanics
-            .traditional_summons
-            .iter()
-            .any(|s| s.id == SPIRIT)
-    {
-        return Err(duplicate.into());
-    }
-    let owner = input.owner.as_str();
     let star = usize::from(input.stars - 1);
     let rank = input.eidolons;
     let bond = companion_bond([0.15, 0.2, 0.3][star], rank);
     scene
-        .mechanics
         .register_modifier(BOND, bond, None)
         .map_err(|_| duplicate)?;
     let healing = team.imbibitor_lunae.contains(&ImbibitorLunaePath::Healing);
-    let panel = scene
-        .mechanics
-        .currency_wars
-        .get_mut(back)
-        .ok_or("missing Permansor Terrae panel")?;
     let front_base = [100., 160., 220.][star];
     let back_base = [200., 320., 2000.][star];
-    panel.set_base(Some(front_base), Some(back_base), 0.5, 0.);
+    scene
+        .set_panel_base(Some(front_base), Some(back_base), 0.5, 0.)
+        .map_err(|_| "missing Permansor Terrae panel")?;
     if healing {
         // 输入速度已含星级。治疗与星级加速相加，再乘后台倍率。
-        let speed = &mut scene.allies[back].stats.speed;
         let multiplier = [1.6, 2., 2.4][star];
-        let base = scene
-            .mechanics
-            .base_speed
-            .get(owner)
-            .copied()
-            .unwrap_or_else(|| *speed / (1. + [0.45, 0.6, 3.][star]) / multiplier);
-        *speed += base * [0.5, 0.8, 2.][star] * multiplier;
+        let base = scene.base_speed().unwrap_or_else(|| {
+            scene.unit().stats.speed / (1. + [0.45, 0.6, 3.][star]) / multiplier
+        });
+        scene.add_speed(base * [0.5, 0.8, 2.][star] * multiplier);
     }
     // 附伤使用同袍面板，补齐各前台对应的属性与各波敌人的抗性。
-    for i in 0..scene.allies.len() {
-        if scene.mechanics.line_row(i) == Some(BattleRow::Front) {
-            let element = elements
-                .get(&scene.allies[i].id)
-                .copied()
-                .unwrap_or(Element::Imaginary);
-            scene.prepare_element(i, element);
-        }
-    }
+    let front_elements = scene.prepare_front_elements(elements, Element::Imaginary);
     for element in Element::ALL {
-        scene.prepare_element(back, element);
-    }
-    let stats = &scene.allies[back].stats;
-    if let Some(profile) = scene.mechanics.element_profiles.get_mut(owner) {
-        for element in Element::ALL {
-            profile
-                .resistance
-                .entry(element)
-                .or_insert(stats.resistance);
-        }
+        scene.prepare_element_with_resistance(element);
     }
     let bonus = if healing {
         [1600., 2400., 6000.][star]
@@ -414,70 +370,65 @@ pub(crate) fn install(
         left: mul(amount(skill_ratio, skill_flat), 3.).into(),
         right: plus(total(Attribute::ShieldBonus), 1.).into(),
     };
-    let shield = |ratio, flat| Effect::LayeredShield {
+    let shield = |amount| Effect::LayeredShield {
         key: 141402,
         mode: ShieldMode::Stack,
-        amount: amount(ratio, flat),
+        amount,
         max_total: cap.clone(),
         duration_turns: 3,
         target: ContextTarget,
     };
     // BE_AddShield 在二魂乘区之后加治疗赋能的固定值。
     let factor = if rank >= 2 { 2. } else { 1. };
-    let mut spirit_shield = shield(
+    let spirit_amount = amount(
         [0.21, 0.315, 0.42][star] * factor,
         [300., 450., 600.][star] * factor + bonus,
     );
     // S2 龙灵每次出手已有攻击和护盾，指定祝福仅强化下一次出手。
-    if let Effect::LayeredShield { amount, .. } = &mut spirit_shield {
-        *amount = Expr::Multiply {
-            left: amount.clone().into(),
-            right: plus(mul(blessing_value("cyrene.dragon_shield"), 0.5), 1.).into(),
-        };
-    }
-    let mut spirit_stats = stats.clone();
+    let spirit_shield = shield(Expr::Multiply {
+        left: spirit_amount.into(),
+        right: plus(mul(blessing_value("cyrene.dragon_shield"), 0.5), 1.).into(),
+    });
+    let mut spirit_stats = scene.unit().stats.clone();
     spirit_stats.speed = [220., 280., 340.][star];
-    let spirit_action = spirit(scene, elements, spirit_shield, [1., 2., 4.][star], input);
-    scene.allies[back].actions.push(skill(
-        shield(skill_ratio, skill_flat),
+    let spirit_action = spirit(&front_elements, spirit_shield, [1., 2., 4.][star], input);
+    scene.add_action(skill(
+        shield(amount(skill_ratio, skill_flat)),
         !team.scores.is_empty(),
     ));
-    let m = &mut *scene.mechanics;
-    m.automatic_allies.insert(owner.into());
-    m.traditional_summons.push(TraditionalSummon {
-        id: SPIRIT.into(),
-        owner: owner.into(),
-        stats: spirit_stats,
-        action: spirit_action,
-    });
-    let vars = m.dynamic_values.entry(owner.into()).or_default();
+    scene.set_automatic();
+    scene
+        .add_summon(TraditionalSummon {
+            id: SPIRIT.into(),
+            owner: scene.owner().into(),
+            stats: spirit_stats,
+            action: spirit_action,
+        })
+        .map_err(|_| duplicate)?;
     // Base_Tingyun_CompareDPT 的标签默认值为 0.1，DamageCarry 指数为 2。
     for (id, score) in &team.scores {
         let weight = score.damage_carry.max(0.).powi(2) * score.damage_need_attack.unwrap_or(0.1);
         if !weight.is_finite() {
             return Err("invalid comrade weight".into());
         }
-        vars.insert(target_score_key(id), weight);
+        scene.set_value(target_score_key(id), weight);
     }
 
-    vars.insert(DEPLOYED.into(), 0.);
-    m.triggers.push(listen(
-        owner,
+    scene.set_value(DEPLOYED.into(), 0.);
+    listen(
+        scene,
         BattleEvent::ActionEnd,
-        owner,
+        true,
         Some(SPIRIT),
         vec![deploy()],
-    ));
-    m.triggers.push(Trigger {
-        subject: None,
-        ..listen(
-            owner,
-            BattleEvent::AttackStart,
-            owner,
-            None,
-            vec![when(has_bond(Target::EventSource), vec![advance(0.15)])],
-        )
-    });
+    );
+    listen(
+        scene,
+        BattleEvent::AttackStart,
+        false,
+        None,
+        vec![when(has_bond(Target::EventSource), vec![advance(0.15)])],
+    );
 
     // PassiveSkill01 监听饮月的终结技，与是否激活双龙吟无关。
     for (minimum, event, effect) in [
@@ -489,62 +440,60 @@ pub(crate) fn install(
         (2, BattleEvent::ActionEnd, advance(1.)),
     ] {
         if rank >= minimum {
-            m.triggers.push(Trigger {
-                subject: None,
-                ..listen(
-                    owner,
-                    event,
-                    owner,
-                    Some("imbibitor_lunae.ultimate"),
-                    vec![effect],
-                )
-            });
+            listen(
+                scene,
+                event,
+                false,
+                Some("imbibitor_lunae.ultimate"),
+                vec![effect],
+            );
         }
     }
-    install_ranks(m, owner, rank)
+    install_ranks(scene, rank)
 }
 
-fn install_ranks(m: &mut Mechanics, owner: &str, rank: u8) -> Result<(), String> {
+fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String> {
     let conflict = |id: &str| format!("conflicting Permansor Terrae modifier {id}");
-    let global = |event, effects| Trigger {
-        subject: None,
-        ..listen(owner, event, owner, None, effects)
-    };
     for level in [3, 5] {
         if rank >= level {
             let id = format!("permansor_terrae.rank{level}");
-            m.register_modifier(
-                &id,
-                status(vec![PropertyChange {
-                    property: Property::CurrencyWars(CurrencyWarsProperty::IndependentBonus),
-                    value: n(0.03),
-                }]),
-                None,
-            )
-            .map_err(conflict)?;
-            m.triggers.push(global(
+            scene
+                .register_modifier(
+                    &id,
+                    status(vec![PropertyChange {
+                        property: Property::CurrencyWars(CurrencyWarsProperty::IndependentBonus),
+                        value: n(0.03),
+                    }]),
+                    None,
+                )
+                .map_err(conflict)?;
+            listen(
+                scene,
                 BattleEvent::BattleStart,
+                false,
+                None,
                 vec![Effect::AddModifier {
                     id,
                     stacks: n(1.),
                     target: Target::AllAllies,
                 }],
-            ));
+            );
         }
     }
     if rank < 6 {
         return Ok(());
     }
     const HALO: &str = "permansor_terrae.vulnerability";
-    m.register_modifier(
-        HALO,
-        status(vec![PropertyChange {
-            property: Property::Vulnerability,
-            value: n(0.2),
-        }]),
-        None,
-    )
-    .map_err(conflict)?;
+    scene
+        .register_modifier(
+            HALO,
+            status(vec![PropertyChange {
+                property: Property::Vulnerability,
+                value: n(0.2),
+            }]),
+            None,
+        )
+        .map_err(conflict)?;
     // 同袍更换、退场和新敌人入场时重新检查六魂光环。
     let refresh = || {
         vec![
@@ -563,13 +512,7 @@ fn install_ranks(m: &mut Mechanics, owner: &str, rank: u8) -> Result<(), String>
             )]),
         ]
     };
-    m.triggers.push(listen(
-        owner,
-        BattleEvent::ActionEnd,
-        owner,
-        Some(SKILL),
-        refresh(),
-    ));
+    listen(scene, BattleEvent::ActionEnd, true, Some(SKILL), refresh());
     for event in [
         BattleEvent::WaveStart,
         BattleEvent::EnemyReinforced,
@@ -577,7 +520,7 @@ fn install_ranks(m: &mut Mechanics, owner: &str, rank: u8) -> Result<(), String>
         BattleEvent::Death,
         BattleEvent::Revive,
     ] {
-        m.triggers.push(global(event, refresh()));
+        listen(scene, event, false, None, refresh());
     }
     Ok(())
 }

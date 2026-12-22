@@ -320,11 +320,10 @@ fn ultimate(input: &CharacterBuild, multiplier: f64) -> Action {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
-    if scene.mechanics.ally_row(index) == BattleRow::Back {
-        return super::blade_back::install(scene, index, input);
+    if scene.row() == BattleRow::Back {
+        return super::blade_back::install(scene, input);
     }
     let (strength, multiplier) = match input.stars {
         1 => (175., 1.),
@@ -332,25 +331,18 @@ pub(crate) fn install(
         3 => (400., 1.8),
         _ => return Err("Blade requires 1 to 3 stars".into()),
     };
-    let owner = &input.owner;
+    let owner = scene.owner().to_owned();
     // 秘技也读取减伤转化，开战监听须先于本体的秘技安装。
-    install_reduction(scene, owner)?;
-    base::install(scene, index, input, true)?;
-    let kit = build_front(owner, input.stars, Some(input))?;
-    scene.install_blade_front_talents(owner, kit)?;
-    scene.allies[index]
-        .actions
-        .push(ultimate(input, multiplier));
-    let m = &mut *scene.mechanics;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Blade front panel")?;
-    panel.set_base(Some(strength), None, 0.5, 0.05);
-    m.triggers.push(Trigger {
+    install_reduction(scene)?;
+    base::install(scene, input, true)?;
+    let kit = build_front(&owner, input.stars, Some(input))?;
+    scene.install_blade_front_talents(kit)?;
+    scene.add_action(ultimate(input, multiplier));
+    scene.set_panel_base(Some(strength), None, 0.5, 0.05)?;
+    scene.add_trigger(Trigger {
         owner: owner.clone(),
         event: BattleEvent::AfterBeingAttacked,
-        subject: Some(owner.clone()),
+        subject: Some(owner),
         action: None,
         uses: 0,
         expires_on: None,
@@ -360,42 +352,43 @@ pub(crate) fn install(
     Ok(())
 }
 
-fn install_reduction(scene: &mut CharacterSetup<'_>, owner: &str) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
+fn install_reduction(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
+    let owner = scene.owner().to_owned();
     let id = format!("cw/blade/{owner}/reduction");
-    m.register_modifier(
-        &id,
-        ModifierDefinition {
-            stack_mode: StackMode::ReplaceBySource,
-            max_stacks: 1,
-            lifetime: None,
-            burn_ratio: None,
-            properties: vec![
-                PropertyChange {
-                    property: Property::DisableDamageReduction,
-                    value: number(1.),
-                },
-                PropertyChange {
-                    property: Property::Conversion {
-                        target: Attribute::DamageBonus,
-                        layer: Layer::Extra,
+    scene
+        .register_modifier(
+            &id,
+            ModifierDefinition {
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                lifetime: None,
+                burn_ratio: None,
+                properties: vec![
+                    PropertyChange {
+                        property: Property::DisableDamageReduction,
+                        value: number(1.),
                     },
-                    value: Expr::Attribute {
-                        stat: Attribute::DamageReduction,
-                        read: Read::Total,
+                    PropertyChange {
+                        property: Property::Conversion {
+                            target: Attribute::DamageBonus,
+                            layer: Layer::Extra,
+                        },
+                        value: Expr::Attribute {
+                            stat: Attribute::DamageReduction,
+                            read: Read::Total,
+                        },
                     },
-                },
-            ],
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Blade modifier {id}"))?;
+                ],
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Blade modifier {id}"))?;
     for (event, subject) in [
         (BattleEvent::BattleStart, None),
-        (BattleEvent::Revive, Some(owner.into())),
+        (BattleEvent::Revive, Some(owner.clone())),
     ] {
-        m.triggers.push(Trigger {
-            owner: owner.into(),
+        scene.add_trigger(Trigger {
+            owner: owner.clone(),
             event,
             subject,
             action: None,

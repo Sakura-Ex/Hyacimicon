@@ -2,7 +2,7 @@
 //! GridFightFrontSkill 02/03/99 和 Avatar_GridFight_S2_Serval_00_Ability。
 //! 同版 ComplexSkillAI 仅指定 Skill02 的默认战技评分组。
 use crate::{
-    characters::erudition::serval::{hit, shock, SHOCK, SKILL, ULTIMATE},
+    characters::erudition::serval::{self as base, hit, shock, SHOCK, SKILL, ULTIMATE},
     elements::Element::Thunder,
     expression::Expression as Expr,
     model::*,
@@ -145,9 +145,11 @@ fn ultimate(input: &CharacterBuild, base: f64, detonate: f64) -> Action {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
+    _: &CharacterRegistration,
+    _: &Team,
 ) -> Result<(), String> {
+    base::check_ultimate(scene)?;
     let (strength, factor, chance, additional, initial, detonate) = match input.stars {
         1 => (175., 1., 0.8, 12., 6., 1.5),
         2 => (280., 1.25, 1., 18., 9., 2.),
@@ -167,57 +169,49 @@ pub(crate) fn install(
             9 => 4.6,
             _ => 5.2 + 0.26 * f64::from(level - 10),
         };
-    let m = &mut *scene.mechanics;
     let conflict = || format!("conflicting Serval rules for {:?}", input.owner);
-    if m.dynamic_values
-        .get(&input.owner)
-        .is_some_and(|values| values.contains_key(SCALE))
-    {
+    if scene.value(SCALE).is_some() {
         return Err(conflict());
     }
     for (id, ratio, ticks, stack_mode, max_stacks) in [
         (SHOCK, bounce * 0.8, 2, StackMode::ReplaceBySource, 1),
         (ROCK, bounce * 0.4, 3, StackMode::AddBySource, 100),
     ] {
-        m.register_modifier(
-            id,
-            ModifierDefinition {
-                stack_mode,
-                max_stacks,
-                lifetime: Some(Lifetime {
-                    event: BattleEvent::NormalTurnStartEnd,
-                    unit: TickUnit::Owner,
-                    ticks,
+        scene
+            .register_modifier(
+                id,
+                ModifierDefinition {
+                    stack_mode,
+                    max_stacks,
+                    lifetime: Some(Lifetime {
+                        event: BattleEvent::NormalTurnStartEnd,
+                        unit: TickUnit::Owner,
+                        ticks,
+                    }),
+                    properties: vec![PropertyChange {
+                        property: Property::Dot(Thunder),
+                        value: n(ratio),
+                    }],
+                    burn_ratio: None,
+                },
+                Some(StatusRule {
+                    kind: StatusKind::Debuff,
+                    dispellable: true,
+                    chance: None,
                 }),
-                properties: vec![PropertyChange {
-                    property: Property::Dot(Thunder),
-                    value: n(ratio),
-                }],
-                burn_ratio: None,
-            },
-            Some(StatusRule {
-                kind: StatusKind::Debuff,
-                dispellable: true,
-                chance: None,
-            }),
-        )
-        .map_err(|_| conflict())?;
+            )
+            .map_err(|_| conflict())?;
     }
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Serval panel")?;
-    panel.set_base(Some(strength), None, 4., 0.);
-    m.dynamic_values
-        .entry(input.owner.clone())
-        .or_default()
-        .insert(SCALE.into(), initial);
+    scene
+        .set_panel_base(Some(strength), None, 4., 0.)
+        .map_err(|_| "missing Serval panel")?;
+    scene.set_value(SCALE.into(), initial);
     // ConfigCharacter 将 SkillPC01 参数 0、1 分别绑定为可增加层数和初始层数。
     // Ability 18–37、566–581 的初始与叠层 MaxLayer 均用 AQABAQIR 将两项相加。
     let cap = initial + additional;
-    scene.allies[index].actions = vec![
+    scene.set_actions(vec![
         skill(input, direct, bounce, chance, cap),
         ultimate(input, base, detonate),
-    ];
-    Ok(())
+    ]);
+    base::install_basic_and_passives(scene, input)
 }

@@ -372,7 +372,7 @@ fn triggers(b: &CharacterBuild, talent: Talent, ultimate: f64) -> Vec<Trigger> {
     let mut listen = |event, own: bool, effects: Vec<Effect>| {
         if !effects.is_empty() {
             result.push(Trigger {
-                owner: b.owner.clone(),
+                owner: String::new(),
                 subject: own.then(|| b.owner.clone()),
                 event,
                 action: None,
@@ -522,7 +522,7 @@ fn triggers(b: &CharacterBuild, talent: Talent, ultimate: f64) -> Vec<Trigger> {
         let mut effects = hit(b, AllEnemies, AttackType::Maze, 1., 0.);
         effects.extend([Effect::AttackFinish, roll(AllEnemies, 1.)]);
         result.push(Trigger {
-            owner: b.owner.clone(),
+            owner: String::new(),
             subject: None,
             event: BattleEvent::WaveStart,
             action: None,
@@ -537,36 +537,33 @@ fn triggers(b: &CharacterBuild, talent: Talent, ultimate: f64) -> Vec<Trigger> {
 
 pub(crate) fn install_talent(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     talent: Talent,
 ) -> Result<(), String> {
     let ultimate = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 5));
-    let m = &mut *scene.mechanics;
     for (id, definition) in definitions(b, &talent, ultimate) {
         let status = (id == ROAST).then_some(StatusRule {
             kind: StatusKind::Debuff,
             dispellable: true,
             chance: None,
         });
-        m.register_modifier(id, definition, status)
+        scene
+            .register_modifier(id, definition, status)
             .map_err(|id| format!("conflicting Jiaoqiu modifier {id}"))?;
     }
-    m.triggers.extend(triggers(b, talent, ultimate));
-    scene.allies[index].actions = actions(b, ultimate);
+    scene.add_triggers(triggers(b, talent, ultimate));
+    scene.set_actions(actions(b, ultimate));
     Ok(())
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     _reg: &CharacterRegistration,
-    _team: &mut Team,
+    _team: &Team,
 ) -> Result<(), String> {
     install_talent(
         scene,
-        index,
         b,
         Talent {
             step: 0.025,

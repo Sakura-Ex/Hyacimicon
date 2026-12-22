@@ -37,7 +37,7 @@ pub use registry::*;
 mod result;
 mod scenario;
 mod setup;
-pub(crate) use setup::CharacterSetup;
+pub(crate) use setup::{CharacterSetup, TeamLinkSetup};
 mod unit;
 
 pub use action::*;

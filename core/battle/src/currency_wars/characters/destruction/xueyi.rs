@@ -50,21 +50,14 @@ pub(crate) fn shackle_coffin(stars: u8) -> Result<Effect, String> {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
     let after_ultimate = shackle_coffin(input.stars)?;
     let i = usize::from(input.stars - 1);
-    let panel = scene
-        .mechanics
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Xueyi panel")?;
-    panel.set_base(Some([200., 320., 2000.][i]), None, 1.25, 0.);
+    scene.set_panel_base(Some([200., 320., 2000.][i]), None, 1.25, 0.)?;
     let members = |id| {
         scene
-            .mechanics
-            .trait_status
+            .trait_status()
             .iter()
             .find(|entry| entry.id == Some(id))
             .map_or(0, |entry| entry.members)
@@ -88,5 +81,5 @@ pub(crate) fn install(
         bonus_multiplier: [1., 1.5, 2.][i],
         after_ultimate,
     };
-    xueyi::install(scene, index, input, Some(&rules))
+    xueyi::install(scene, input, Some(&rules))
 }

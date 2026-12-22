@@ -75,43 +75,38 @@ fn prop(property: Property, value: f64) -> PropertyChange {
     }
 }
 fn define(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     timed: bool,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            max_stacks: if id == MOON { 5 } else { 1 },
-            stack_mode: StackMode::AddBySource,
-            burn_ratio: None,
-            lifetime: timed.then_some(Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks: 1,
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                max_stacks: if id == MOON { 5 } else { 1 },
+                stack_mode: StackMode::AddBySource,
+                burn_ratio: None,
+                lifetime: timed.then_some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks: 1,
+                }),
+            },
+            (id == FROZEN).then_some(StatusRule {
+                kind: StatusKind::Control,
+                dispellable: true,
+                chance: Some(Chance::Base(1.)),
             }),
-        },
-        (id == FROZEN).then_some(StatusRule {
-            kind: StatusKind::Control,
-            dispellable: true,
-            chance: Some(Chance::Base(1.)),
-        }),
-    )
-    .map_err(|id| format!("conflicting Jingliu modifier {id:?}"))
+        )
+        .map_err(|id| format!("conflicting Jingliu modifier {id:?}"))
 }
-fn listen(
-    m: &mut Mechanics,
-    b: &CharacterBuild,
-    event: BattleEvent,
-    own: bool,
-    effects: Vec<Effect>,
-) {
-    m.triggers.push(Trigger {
-        owner: b.owner.clone(),
+fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
+    scene.add_trigger(Trigger {
+        owner: scene.owner().to_owned(),
         event,
-        subject: own.then(|| b.owner.clone()),
+        subject: own.then(|| scene.owner().to_owned()),
         effects,
         action: None,
         uses: 0,
@@ -382,32 +377,30 @@ fn ultimate(b: &CharacterBuild, mut effects: Vec<Effect>, award: Vec<Effect>) ->
     }
 }
 
-fn common(m: &mut Mechanics, b: &CharacterBuild, front: bool) -> Result<(), String> {
-    let values = m.dynamic_values.entry(b.owner.clone()).or_default();
+fn common(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, front: bool) -> Result<(), String> {
     let keys: &[&str] = if front {
         &[MOON]
     } else {
         &[MOON, COUNT, SYZYGY, TURN]
     };
     for &key in keys {
-        if values.contains_key(key) {
+        if scene.value(key).is_some() {
             return Err(format!("conflicting Jingliu variable {key:?}"));
         }
-        values.insert(key.into(), 0.);
+        scene.set_value(key.into(), 0.);
     }
-    define(m, E1, vec![prop(Property::CritDamage, 0.36)], true)?;
-    define(m, E2, vec![], false)?;
-    define(m, BOOST, vec![prop(Property::DamageBonus, 0.8)], false)?;
-    define(m, OVERFLOW, vec![], false)?;
+    define(scene, E1, vec![prop(Property::CritDamage, 0.36)], true)?;
+    define(scene, E2, vec![], false)?;
+    define(scene, BOOST, vec![prop(Property::DamageBonus, 0.8)], false)?;
+    define(scene, OVERFLOW, vec![], false)?;
     define(
-        m,
+        scene,
         IGNORE,
         vec![prop(Property::Bonus(Attribute::DefenseIgnore), 0.25)],
         false,
     )?;
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::AllyHpLostOncePerAttack,
         false,
         loss(b, front),
@@ -417,19 +410,18 @@ fn common(m: &mut Mechanics, b: &CharacterBuild, front: bool) -> Result<(), Stri
 
 pub(crate) fn install_front(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     consumption: Vec<Effect>,
     award: Vec<Effect>,
 ) -> Result<(), String> {
-    common(scene.mechanics, b, true)?;
-    scene.allies[index].actions = vec![ultimate(b, consumption, award)];
+    common(scene, b, true)?;
+    scene.set_actions(vec![ultimate(b, consumption, award)]);
     Ok(())
 }
 
-fn technique(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
+fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     define(
-        m,
+        scene,
         FROZEN,
         vec![prop(Property::Restrict(Permission::Action), 1.)],
         true,
@@ -439,11 +431,10 @@ fn technique(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
         amount: 15.,
         target: SelfUnit,
     });
-    listen(m, b, BattleEvent::BattleStart, false, opening);
+    listen(scene, BattleEvent::BattleStart, false, opening);
     // 首波也会派发 WaveStart，每波只对当前在场敌人判定一次。
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::WaveStart,
         false,
         vec![Effect::AddModifier {
@@ -454,8 +445,7 @@ fn technique(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
     );
     // 在敌方回合开始阶段结算附伤。冻结阻止本次行动，回合收尾时应用半条行动距离。
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::NormalTurnStartEnd,
         false,
         vec![when(
@@ -482,13 +472,8 @@ fn technique(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn install(
-    scene: &mut CharacterSetup<'_>,
-    index: usize,
-    b: &CharacterBuild,
-) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
-    common(m, b, false)?;
+pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
+    common(scene, b, false)?;
     let level = growth(b.levels.talent + 2 * u8::from(b.eidolons >= 3));
     let mut form = vec![prop(
         Property::Bonus(Attribute::CritRate),
@@ -506,27 +491,20 @@ pub(crate) fn install(
             0.3,
         ));
     }
-    define(m, FORM, form, false)?;
+    define(scene, FORM, form, false)?;
     let moon = 0.22 + 0.022 * level + if b.eidolons >= 4 { 0.2 } else { 0. };
-    define(m, MOON, vec![prop(Property::CritDamage, moon)], false)?;
-    let requirements = m
-        .action_modifier_requirements
-        .entry(b.owner.clone())
-        .or_default();
+    define(scene, MOON, vec![prop(Property::CritDamage, moon)], false)?;
     for (action, active) in [
         ("jingliu.basic", false),
         ("jingliu.skill", false),
         ("jingliu.enhanced", true),
     ] {
-        if requirements
-            .insert(action.into(), (FORM.into(), active))
-            .is_some()
-        {
+        if !scene.require_action_modifier(action, FORM, active) {
             return Err(format!("conflicting Jingliu action {action:?}"));
         }
     }
-    listen(m, b, BattleEvent::TurnStart, true, vec![set(TURN, n(1.))]);
-    listen(m, b, BattleEvent::WaveStart, false, vec![enter(b)]);
+    listen(scene, BattleEvent::TurnStart, true, vec![set(TURN, n(1.))]);
+    listen(scene, BattleEvent::WaveStart, false, vec![enter(b)]);
     // 最后一层耗尽后保留转魄，直至本回合的插入终结技全部处理完。
     for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
         let mut effects = vec![when(
@@ -538,11 +516,10 @@ pub(crate) fn install(
         if event == BattleEvent::TurnEnd {
             effects.push(set(TURN, n(0.)));
         }
-        listen(m, b, event, true, effects);
+        listen(scene, event, true, effects);
     }
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::Death,
         true,
         vec![
@@ -553,13 +530,13 @@ pub(crate) fn install(
         ],
     );
     if b.technique {
-        technique(m, b)?;
+        technique(scene, b)?;
     }
-    scene.allies[index].actions = vec![
+    scene.set_actions(vec![
         normal(b, false),
         normal(b, true),
         enhanced(b),
         ultimate(b, vec![drain()], gain(b)),
-    ];
+    ]);
     Ok(())
 }

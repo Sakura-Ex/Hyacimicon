@@ -83,45 +83,44 @@ fn remove(id: &str, target: Target) -> Effect {
         from_any_source: false,
     }
 }
-fn define(m: &mut Mechanics, id: &str, properties: Vec<(Property, f64)>) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties: properties
-                .into_iter()
-                .map(|(property, v)| PropertyChange {
-                    property,
-                    value: n(v),
-                })
-                .collect(),
-            max_stacks: 1,
-            stack_mode: StackMode::ReplaceBySource,
-            burn_ratio: None,
-            lifetime: (id == RES).then_some(Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks: 2,
+fn define(
+    scene: &mut CharacterSetup<'_>,
+    id: &str,
+    properties: Vec<(Property, f64)>,
+) -> Result<(), String> {
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties: properties
+                    .into_iter()
+                    .map(|(property, v)| PropertyChange {
+                        property,
+                        value: n(v),
+                    })
+                    .collect(),
+                max_stacks: 1,
+                stack_mode: StackMode::ReplaceBySource,
+                burn_ratio: None,
+                lifetime: (id == RES).then_some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks: 2,
+                }),
+            },
+            (id == RES || id == FATIGUE).then_some(StatusRule {
+                kind: StatusKind::Debuff,
+                dispellable: id == RES,
+                chance: (id == RES).then_some(Chance::Base(1.)),
             }),
-        },
-        (id == RES || id == FATIGUE).then_some(StatusRule {
-            kind: StatusKind::Debuff,
-            dispellable: id == RES,
-            chance: (id == RES).then_some(Chance::Base(1.)),
-        }),
-    )
-    .map_err(|id| format!("conflicting Luocha modifier {id}"))
+        )
+        .map_err(|id| format!("conflicting Luocha modifier {id}"))
 }
-fn listen(
-    m: &mut Mechanics,
-    b: &CharacterBuild,
-    event: BattleEvent,
-    own: bool,
-    effects: Vec<Effect>,
-) {
-    m.triggers.push(Trigger {
-        owner: b.owner.clone(),
+fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
         event,
-        subject: own.then(|| b.owner.clone()),
+        subject: own.then(|| scene.owner().into()),
         action: None,
         uses: 0,
         expires_on: None,
@@ -144,11 +143,10 @@ pub(crate) struct Kit {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     _team: &TeamBuild,
 ) -> Result<(), String> {
-    front(b, 1., 1., None).attach(scene, index, b)
+    front(b, 1., 1., None).attach(scene, b)
 }
 
 pub(crate) fn front(b: &CharacterBuild, healing: f64, ultimate: f64, damage: Option<f64>) -> Kit {
@@ -471,10 +469,8 @@ impl Kit {
     pub(crate) fn attach(
         &self,
         scene: &mut CharacterSetup<'_>,
-        index: usize,
         b: &CharacterBuild,
     ) -> Result<(), String> {
-        let m = &mut *scene.mechanics;
         let mut opening = vec![];
         if self.permanent || b.eidolons >= 1 {
             let mut props = vec![];
@@ -487,38 +483,35 @@ impl Kit {
             if self.back && b.eidolons >= 6 {
                 props.push((Property::Bonus(Attribute::ResistancePenetration), 0.2));
             }
-            define(m, AURA, props)?;
+            define(scene, AURA, props)?;
         }
         if b.eidolons >= 2 {
             define(
-                m,
+                scene,
                 HEAL,
                 vec![(Property::Bonus(Attribute::HealingBonus), 0.3)],
             )?;
         }
         if b.eidolons >= 4 {
-            define(m, FATIGUE, vec![(Property::Fatigue, 0.12)])?;
+            define(scene, FATIGUE, vec![(Property::Fatigue, 0.12)])?;
         }
         if !self.back {
             if b.eidolons >= 6 {
-                define(m, RES, vec![(Property::Bonus(Attribute::Resistance), -0.2)])?;
+                define(
+                    scene,
+                    RES,
+                    vec![(Property::Bonus(Attribute::Resistance), -0.2)],
+                )?;
             }
             if b.traces.b3 {
-                define(m, CONTROL, vec![(Property::ControlRes, 0.7)])?;
+                define(scene, CONTROL, vec![(Property::ControlRes, 0.7)])?;
                 opening.push(apply(CONTROL, SelfUnit));
             }
-            m.ally_target_actions
-                .entry(b.owner.clone())
-                .or_default()
-                .insert(SKILL.into());
-            define(m, HOLD, vec![])?;
-            m.auto_skip_with_modifier
-                .entry(b.owner.clone())
-                .or_default()
-                .insert(SKILL.into(), HOLD.into());
+            scene.set_ally_target(SKILL, None);
+            define(scene, HOLD, vec![])?;
+            scene.auto_skip_with_modifier(SKILL, HOLD);
             listen(
-                m,
-                b,
+                scene,
                 BattleEvent::NormalTurnStartEnd,
                 true,
                 vec![Effect::Conditional {
@@ -536,8 +529,7 @@ impl Kit {
                 expire.push(when(vec![not(active(FIELD))], self.field(b, false)));
             }
             listen(
-                m,
-                b,
+                scene,
                 BattleEvent::TurnStart,
                 true,
                 vec![
@@ -553,16 +545,20 @@ impl Kit {
             opening.extend(self.open(b));
         }
         if !opening.is_empty() {
-            listen(m, b, BattleEvent::BattleStart, false, opening);
+            listen(scene, BattleEvent::BattleStart, false, opening);
         }
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::AllyHpLost,
             false,
             vec![self.request(true)],
         );
-        listen(m, b, BattleEvent::AfterAttack, false, vec![self.recovery()]);
+        listen(
+            scene,
+            BattleEvent::AfterAttack,
+            false,
+            vec![self.recovery()],
+        );
         if b.eidolons >= 4 {
             for event in [
                 BattleEvent::WaveStart,
@@ -570,8 +566,7 @@ impl Kit {
                 BattleEvent::EnemyPhaseChanged,
             ] {
                 listen(
-                    m,
-                    b,
+                    scene,
                     event,
                     false,
                     vec![when(
@@ -584,8 +579,7 @@ impl Kit {
         if self.permanent || b.eidolons >= 1 {
             for event in [BattleEvent::Revive, BattleEvent::MemospriteEnter] {
                 listen(
-                    m,
-                    b,
+                    scene,
                     event,
                     false,
                     vec![when(vec![active(FIELD)], vec![apply(AURA, AllAllies)])],
@@ -601,7 +595,7 @@ impl Kit {
             value: n(0.),
             target: EventTarget,
         }));
-        listen(m, b, BattleEvent::Death, true, clear);
+        listen(scene, BattleEvent::Death, true, clear);
         let mut revive = vec![];
         if self.permanent {
             revive.extend(self.open(b));
@@ -610,9 +604,9 @@ impl Kit {
             revive.push(apply(CONTROL, SelfUnit));
         }
         if !revive.is_empty() {
-            listen(m, b, BattleEvent::Revive, true, revive);
+            listen(scene, BattleEvent::Revive, true, revive);
         }
-        scene.allies[index].actions = self.actions(b);
+        scene.set_actions(self.actions(b));
         Ok(())
     }
 }

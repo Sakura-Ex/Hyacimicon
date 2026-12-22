@@ -442,7 +442,7 @@ impl Rules<'_> {
         effects: Vec<Effect>,
     ) -> Trigger {
         Trigger {
-            owner: self.input.owner.clone(),
+            owner: String::new(),
             event,
             subject: subject.map(str::to_owned),
             action: None,
@@ -553,9 +553,35 @@ impl Rules<'_> {
     }
 }
 
+pub(crate) fn register_rules(
+    scene: &mut CharacterSetup<'_>,
+    modifiers: BTreeMap<String, ModifierDefinition>,
+    charge: f64,
+    bait_actions: &[&str],
+) -> Result<(), String> {
+    if scene.has_ultimate_resource()
+        || scene.has_enemy_targets()
+        || modifiers.keys().any(|id| scene.modifier_id_in_use(id))
+        || scene.value(ASHVEIL_CHARGE).is_some()
+        || scene.value(ASHVEIL_GLUTTONY).is_some()
+    {
+        return Err(format!("conflicting Ashveil rules for {:?}", scene.owner()));
+    }
+    for action in bait_actions {
+        scene.prefer_enemy(action, ASHVEIL_BAIT);
+    }
+    scene.set_value(ASHVEIL_CHARGE.into(), charge);
+    scene.set_value(ASHVEIL_GLUTTONY.into(), 0.);
+    for (id, definition) in modifiers {
+        scene
+            .register_modifier(&id, definition, None)
+            .map_err(|_| format!("conflicting Ashveil rules for {:?}", scene.owner()))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
     let eid = input.eidolons;
@@ -572,9 +598,7 @@ pub(crate) fn install(
         follow_bonus: input.traces.b2.then_some((0.8, 0.1)),
         insert_crit: input.traces.b3.then_some(0.8),
     };
-    let m = &mut *scene.mechanics;
-    let unit = &mut scene.allies[index];
-    let owner = &input.owner;
+    let owner = scene.owner();
     let mut modifiers = r.modifiers(skill * 0.2);
     if input.traces.b1 {
         modifiers.insert(INSERT.into(), status(vec![]));
@@ -605,49 +629,27 @@ pub(crate) fn install(
     if r.insert_crit.is_some() {
         triggers.push(r.memosprite_enter());
     }
-    let variables = BTreeMap::from([
-        (
-            ASHVEIL_CHARGE.to_owned(),
-            if input.technique { 3. } else { 2. },
-        ),
-        (ASHVEIL_GLUTTONY.to_owned(), 0.),
-    ]);
-    if m.ultimate_resources.contains_key(owner)
-        || m.enemy_target_modifiers.contains_key(owner)
-        || modifiers.keys().any(|id| m.modifier_id_in_use(id))
-        || m.dynamic_values
-            .get(owner)
-            .is_some_and(|v| variables.keys().any(|k| v.contains_key(k)))
-    {
-        return Err(format!("conflicting Ashveil rules for {owner:?}"));
-    }
-    m.enemy_target_modifiers.insert(
-        owner.clone(),
-        [
+    register_rules(
+        scene,
+        modifiers,
+        if input.technique { 3. } else { 2. },
+        &[
             BASIC,
             ASHVEIL_SKILL,
             ASHVEIL_ULTIMATE,
             ASHVEIL_FOLLOW_UP,
             ASHVEIL_ENHANCED_FOLLOW_UP,
-        ]
-        .into_iter()
-        .map(|id| (id.into(), ASHVEIL_BAIT.into()))
-        .collect(),
-    );
-    m.dynamic_values
-        .entry(owner.clone())
-        .or_default()
-        .extend(variables);
-    m.modifier_definitions.extend(modifiers);
-    m.triggers.extend(triggers);
-    unit.actions = vec![
+        ],
+    )?;
+    scene.add_triggers(triggers);
+    scene.set_actions(vec![
         r.basic(basic),
         r.skill(skill, skill * 0.5, 1),
         Action {
             energy_gain: 5.,
             ..r.ultimate(
                 transfer().into(),
-                unit.max_energy,
+                scene.unit().max_energy,
                 ultimate,
                 1.5,
                 AbilityTarget,
@@ -655,6 +657,6 @@ pub(crate) fn install(
         },
         r.insert(talent, ultimate, false),
         r.insert(talent, ultimate, true),
-    ];
+    ]);
     Ok(())
 }

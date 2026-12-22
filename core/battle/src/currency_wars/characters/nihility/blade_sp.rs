@@ -21,24 +21,24 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
 }
 
 fn status(
-    m: &mut Mechanics,
-    owner: &str,
+    scene: &mut CharacterSetup<'_>,
     name: &str,
     properties: Vec<PropertyChange>,
 ) -> Result<String, String> {
-    let id = format!("cw/blade_sp/{owner}/{name}");
-    m.register_modifier(
-        &id,
-        ModifierDefinition {
-            properties,
-            stack_mode: StackMode::ReplaceBySource,
-            max_stacks: 1,
-            burn_ratio: None,
-            lifetime: None,
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Blade SP modifier {id}"))?;
+    let id = format!("cw/blade_sp/{}/{name}", scene.owner());
+    scene
+        .register_modifier(
+            &id,
+            ModifierDefinition {
+                properties,
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                burn_ratio: None,
+                lifetime: None,
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Blade SP modifier {id}"))?;
     Ok(id)
 }
 
@@ -51,16 +51,15 @@ fn apply(id: &str, target: Target) -> Effect {
 }
 
 fn listen(
-    m: &mut Mechanics,
-    owner: &str,
+    scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
-    subject: Option<&str>,
+    subject: Option<String>,
     effects: Vec<Effect>,
 ) {
-    m.triggers.push(Trigger {
-        owner: owner.into(),
+    scene.add_trigger(Trigger {
+        owner: String::new(),
         event,
-        subject: subject.map(str::to_owned),
+        subject,
         action: None,
         uses: 0,
         expires_on: None,
@@ -71,59 +70,46 @@ fn listen(
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     reg: &CharacterRegistration,
-    team: &mut Team,
+    team: &Team,
 ) -> Result<(), String> {
     let star = usize::from(input.stars - 1);
-    let back = scene.mechanics.ally_row(index) == BattleRow::Back;
+    let back = scene.row() == BattleRow::Back;
     if !back {
-        crate::characters::nihility::blade_sp::install(scene, index, input, reg, team)?;
+        crate::characters::nihility::blade_sp::install(scene, input, reg, team)?;
     }
-    let panel = &mut scene.mechanics.currency_wars[index];
     let base_strength = [175., 245., 400.][star];
-    panel.set_base(Some(base_strength), Some(base_strength), 0., 0.);
-    forge(scene, index, input, team, star)?;
+    scene.set_panel_base(Some(base_strength), Some(base_strength), 0., 0.)?;
+    forge(scene, team, star)?;
     if back {
-        install_back(scene, index, input, star)?;
+        install_back(scene, input, star)?;
     }
     Ok(())
 }
 
-fn forge(
-    scene: &mut CharacterSetup<'_>,
-    index: usize,
-    input: &CharacterBuild,
-    team: &Team,
-    star: usize,
-) -> Result<(), String> {
+fn forge(scene: &mut CharacterSetup<'_>, team: &Team, star: usize) -> Result<(), String> {
     // ForgeReassign 读取备战的 MortenaxBlade 标记。当前并列按留场阵容顺序取首人。
     let count = team.equipment_counts.values().sum::<usize>() as f64;
     let max = team.equipment_counts.values().max();
-    let holder = scene
-        .allies
-        .iter()
-        .position(|u| team.equipment_counts.get(&u.id) == max)
+    let (holder, unit) = scene
+        .participants()
+        .find(|(_, u)| team.equipment_counts.get(&u.id) == max)
         .ok_or("missing tempered blade holder")?;
-    let id = scene.allies[holder].id.clone();
+    let id = unit.id.clone();
     let element = *team
         .elements
         .get(&id)
         .ok_or("missing tempered blade element")?;
-    scene.prepare_element(index, element);
-    let m = &mut *scene.mechanics;
-    let owner = &input.owner;
+    scene.prepare_element(element);
     let factor = 1. + 0.1 * count;
     let sword = status(
-        m,
-        owner,
+        scene,
         "forge",
         vec![bonus(Property::DamageBonus, [0.5, 0.6, 0.8][star] * factor)],
     )?;
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::BattleStart,
         None,
         vec![Effect::WithTargets {
@@ -135,10 +121,9 @@ fn forge(
         }],
     );
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::AttackCompleted,
-        Some(&id),
+        Some(id),
         vec![Effect::RetargetAttackRandom {
             effects: vec![Effect::AdditionalDamage {
                 from_context: false,
@@ -290,18 +275,13 @@ fn ultimate(input: &CharacterBuild, star: usize) -> Action {
 // GridFightBackRoleRank 和 GridFightRankSkillModify 按 150702xx 核对。
 fn install_back(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     star: usize,
 ) -> Result<(), String> {
-    let owner = &input.owner;
-    let m = &mut *scene.mechanics;
-    m.automatic_allies.insert(owner.clone());
+    scene.set_automatic();
     let rank = input.eidolons;
     let ranks = f64::from(u8::from(rank >= 3) + u8::from(rank >= 5));
-    for (i, panel) in m.currency_wars.iter_mut().enumerate() {
-        panel.independent_multiplier += ranks * if i == index { 0.07 } else { 0.02 };
-    }
+    scene.add_team_multiplier(ranks * 0.07, ranks * 0.02);
     let extra = [0.75, 0.9, 1.2][star];
     let team_bonus = [0.5, 0.6, 0.8][star];
     let enemy = vec![
@@ -311,8 +291,7 @@ fn install_back(
     if rank >= 1 {
         // 一魂减抗来自结界，后续入场的敌人首次受击前就已生效。
         let resist = status(
-            m,
-            owner,
+            scene,
             "resistance",
             vec![bonus(Property::Bonus(Attribute::Resistance), -0.2)],
         )?;
@@ -322,10 +301,10 @@ fn install_back(
             BattleEvent::EnemyReinforced,
             BattleEvent::EnemyPhaseChanged,
         ] {
-            listen(m, owner, event, None, vec![apply(&resist, AllEnemies)]);
+            listen(scene, event, None, vec![apply(&resist, AllEnemies)]);
         }
     }
-    let mark = status(m, owner, "mark", enemy)?;
+    let mark = status(scene, "mark", enemy)?;
     let mut team = vec![bonus(
         Property::DamageBonus,
         team_bonus + if rank >= 4 { 0.5 } else { 0. },
@@ -335,17 +314,15 @@ fn install_back(
         team.push(bonus(Property::UltimateAsFollowUp, 1.));
         team.push(bonus(Property::InsertDamageBonus, 0.75));
     }
-    let aura = status(m, owner, "zone", team)?;
+    let aura = status(scene, "zone", team)?;
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::MemospriteEnter,
         None,
         vec![apply(&aura, AllAllies)],
     );
     let fury = status(
-        m,
-        owner,
+        scene,
         "fury",
         vec![
             bonus(Property::Bonus(Attribute::CritRate), 0.2),
@@ -368,8 +345,7 @@ fn install_back(
         ],
     )?;
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::BattleStart,
         None,
         vec![
@@ -378,21 +354,17 @@ fn install_back(
             apply(&mark, AllEnemies),
         ],
     );
+    let owner = scene.owner().to_owned();
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::HpLost,
         Some(owner),
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
 
-    m.dynamic_values
-        .entry(owner.clone())
-        .or_default()
-        .insert(CHARGE.into(), 0.);
+    scene.set_value(CHARGE.into(), 0.);
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::AttackCompleted,
         None,
         vec![when(
@@ -428,10 +400,10 @@ fn install_back(
             ],
         )],
     );
-    scene.allies[index].actions = vec![
+    scene.set_actions(vec![
         skill(input, star, false),
         ultimate(input, star),
         skill(input, star, true),
-    ];
+    ]);
     Ok(())
 }

@@ -834,3 +834,46 @@ fn talent_advances_once_after_each_hit_even_when_three_enemies_take_damage() {
         }
     }
 }
+
+#[test]
+fn duplicate_charge_rejects_the_whole_pair_and_allows_retry() {
+    use BattleRow::{Back, Front};
+    let mut s = super::quantum_scene(
+        vec![(unit("terra", 1.), Back), (unit("moon", 100.), Front)],
+        1,
+    );
+    let roster = [build(121302), CharacterBuild::new("terra", 141402)];
+    let team = TeamBuild {
+        twin_dragons: Some(pair()),
+        ..Default::default()
+    };
+    let key = "twin_dragons.charge";
+    for id in ["moon", "terra"] {
+        s.mechanics
+            .dynamic_values
+            .entry(id.into())
+            .or_default()
+            .insert(key.into(), 42.);
+    }
+    assert_eq!(
+        super::rejected_install(&mut s, |s| s.install_lineup(&roster, team.clone())),
+        "conflicting twin dragons charge"
+    );
+    s.mechanics
+        .dynamic_values
+        .get_mut("terra")
+        .unwrap()
+        .remove(key);
+    s.install_lineup(&roster, team).unwrap();
+    close(s.mechanics.dynamic_values["moon"][key], 42.);
+    let listeners: Vec<_> = s
+        .mechanics
+        .triggers
+        .iter()
+        .filter(|t| t.event == BattleEvent::ActionEnd && t.owner == "terra")
+        .filter_map(|t| t.subject.as_deref())
+        .collect();
+    assert!(listeners.ends_with(&["moon", "terra"]), "{listeners:?}");
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "moon").dynamic_values[key], 42.);
+}

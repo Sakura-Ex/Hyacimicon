@@ -1,43 +1,35 @@
-use crate::currency_wars::characters::elation::silver_wolf_999 as war;
 use crate::model::*;
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
-    reg: &CharacterRegistration,
-    team: &mut Team,
+    _: &CharacterRegistration,
+    _: &Team,
 ) -> Result<(), String> {
-    if scene.mechanics.silver_wolf_999.is_some() {
-        return Err("duplicate Silver Wolf LV.999 in lineup".into());
-    }
-    let mut kit = SilverWolf999::base(input);
-    if reg.form == CharacterForm::FrontTalent {
-        war::front(scene, index, input.stars, &mut kit)?;
-        war::console(
-            &mut kit,
-            &input.silver_wolf_console,
-            team.equipment_ids.iter().copied(),
-        )?;
-    }
-    let vars = scene
-        .mechanics
-        .dynamic_values
-        .entry(input.owner.clone())
-        .or_default();
+    let kit = prepare(scene, input)?;
+    register_rules(scene, kit)?;
+    super::install(scene, input, kit, None)
+}
+
+pub(crate) fn prepare(
+    scene: &CharacterSetup<'_>,
+    input: &CharacterBuild,
+) -> Result<SilverWolf999, String> {
+    scene.check_silver_wolf_999()?;
+    Ok(SilverWolf999::base(input))
+}
+
+pub(crate) fn register_rules(
+    scene: &mut CharacterSetup<'_>,
+    kit: SilverWolf999,
+) -> Result<(), String> {
     for (key, value) in kit.variables() {
-        if vars.insert(key.into(), value).is_some() {
+        if scene.set_value(key.into(), value).is_some() {
             return Err(format!("duplicate variable {key}"));
         }
     }
-    if scene
-        .mechanics
-        .elation_skills
-        .insert(input.owner.clone(), kit.elation_rules())
-        .is_some()
-    {
+    if !scene.register_elation_skill(kit.elation_rules()) {
         return Err("duplicate Silver Wolf LV.999 rules".into());
     }
-    super::install(scene, index, input, kit)?;
-    scene.register_performer(team, index, &input.owner, super::ELATION)
+    Ok(())
 }

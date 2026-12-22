@@ -1,33 +1,37 @@
-use crate::currency_wars::characters::elation::yao_guang as war;
 use crate::model::*;
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
-    reg: &CharacterRegistration,
-    team: &mut Team,
+    _: &CharacterRegistration,
+    team: &Team,
 ) -> Result<(), String> {
-    if scene.mechanics.yao_guang.is_some() {
-        return Err("duplicate Yao Guang in lineup".into());
-    }
-    let mut kit = YaoGuang::base(input);
-    if reg.form == CharacterForm::Back {
-        war::back(scene, index, input.stars, &mut kit)?;
-    }
+    let kit = prepare(scene, input)?;
+    install_with(scene, input, team, kit)
+}
+
+pub(crate) fn prepare(
+    scene: &CharacterSetup<'_>,
+    input: &CharacterBuild,
+) -> Result<YaoGuang, String> {
+    scene.check_yao_guang()?;
+    Ok(YaoGuang::base(input))
+}
+
+pub(crate) fn install_with(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    team: &Team,
+    mut kit: YaoGuang,
+) -> Result<(), String> {
     for &element in team.elements.values() {
-        scene.prepare_element(index, element);
+        scene.prepare_element(element);
     }
     kit.ally_elements = team.elements.clone();
-    super::install(scene, index, input, &kit)?;
-    if scene
-        .mechanics
-        .elation_skills
-        .insert(input.owner.clone(), kit.elation_rules())
-        .is_some()
-    {
+    super::install(scene, input, &kit)?;
+    if !scene.register_elation_skill(kit.elation_rules()) {
         return Err("duplicate Yao Guang rules".into());
     }
-    scene.mechanics.yao_guang = Some(kit);
-    scene.register_performer(team, index, &input.owner, super::ELATION)
+    scene.register_yao_guang(kit)?;
+    scene.register_performer(super::ELATION)
 }

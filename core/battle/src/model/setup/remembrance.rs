@@ -1,0 +1,283 @@
+use super::*;
+use crate::characters::{destruction::phainon, remembrance::cyrene};
+use crate::elements::Element;
+use std::collections::BTreeMap;
+
+/// 仅从装配端确认的参战名单产生。角色读取身份，装配端保留受益者的下标和联动资格。
+pub(crate) struct Heir {
+    index: usize,
+    base_id: u32,
+    front_phainon: bool,
+}
+
+impl Heir {
+    pub(crate) fn index(&self) -> usize {
+        self.index
+    }
+
+    pub(crate) fn base_id(&self) -> u32 {
+        self.base_id
+    }
+}
+
+impl CharacterSetup<'_> {
+    /// 单人入口可能没有预先建立玩法面板，按各自的实际阵位补齐。
+    pub(crate) fn prepare_aglaea_panel(&mut self, eidolons: u8) -> Result<(), String> {
+        let m = &mut self.mechanics;
+        if m.currency_wars.is_empty() {
+            m.currency_wars = (0..self.allies.len())
+                .map(|i| CurrencyWarsPanel {
+                    row: m.ally_row(i),
+                    ..Default::default()
+                })
+                .collect();
+        }
+        let row = m.ally_row(self.index);
+        let panel = m
+            .currency_wars
+            .get_mut(self.index)
+            .ok_or("missing Aglaea panel")?;
+        panel.row = row;
+        panel.eidolons = eidolons;
+        Ok(())
+    }
+
+    pub(crate) fn has_aglaea(&self) -> bool {
+        self.mechanics.aglaea.contains_key(self.owner())
+    }
+
+    pub(crate) fn set_aglaea(&mut self, build: AglaeaBuild, stars: Option<u8>) {
+        self.mechanics
+            .aglaea
+            .insert(self.allies[self.index].id.clone(), (build, stars));
+    }
+
+    pub(crate) fn set_ultimate_form(&mut self, form: UltimateForm) {
+        self.mechanics
+            .ultimate_forms
+            .insert(self.allies[self.index].id.clone(), form);
+    }
+
+    pub(crate) fn add_team_reduction(&mut self, reduction: f64) {
+        for panel in &mut self.mechanics.currency_wars {
+            panel.reductions.push(reduction);
+        }
+    }
+
+    pub(crate) fn cyrene_heirs(&self, team: &Team) -> Result<Vec<Heir>, String> {
+        let ids = team.base_ids();
+        if ids.get(self.owner()) != Some(&cyrene::BASE_ID) {
+            return Err(format!(
+                "expected Cyrene blessing source {:?}",
+                self.owner()
+            ));
+        }
+        Ok(self
+            .participants()
+            .filter_map(|(index, unit)| {
+                let &base_id = ids.get(&unit.id)?;
+                cyrene::blessings::is_heir(base_id).then(|| Heir {
+                    index,
+                    base_id,
+                    front_phainon: cyrene::blessings::is_front_phainon(
+                        base_id,
+                        self.line_row(index),
+                    ),
+                })
+            })
+            .collect())
+    }
+
+    pub(crate) fn prepare_blessing_fire(&mut self, heir: &Heir) {
+        if heir.front_phainon {
+            let owner = &self.allies[heir.index].id;
+            self.mechanics
+                .prepare_element(owner, self.waves, Element::Fire);
+        }
+    }
+
+    /// 标记和退场清理由受祝福者执行，阵亡事件的主体是昔涟。
+    pub(crate) fn add_heir_blessing(
+        &mut self,
+        heir: Heir,
+        mark: Effect,
+        expire: Vec<Effect>,
+        scale: f64,
+    ) -> Result<(), String> {
+        let owner = &self.allies[heir.index].id;
+        let m = &mut self.mechanics;
+        let listener =
+            |executor: &str, event, subject: Option<&str>, action: Option<&str>, effects| Trigger {
+                owner: executor.into(),
+                event,
+                subject: subject.map(str::to_owned),
+                action: action.map(str::to_owned),
+                effects,
+                uses: 0,
+                expires_on: None,
+                duration: 0,
+            };
+        m.triggers.push(listener(
+            owner,
+            BattleEvent::BattleStart,
+            None,
+            None,
+            vec![mark],
+        ));
+        if !expire.is_empty() {
+            m.triggers.push(listener(
+                owner,
+                BattleEvent::Death,
+                Some(&self.allies[self.index].id),
+                None,
+                expire,
+            ));
+        }
+        if heir.front_phainon {
+            let (definition, triggers) = phainon::blessing(scale);
+            m.register_modifier(phainon::BURNING, definition, None)
+                .map_err(|_| "duplicate Phainon blessing")?;
+            let entity = format!("{owner}/khaslana");
+            for trigger in triggers {
+                let executor = if trigger.transformed { &entity } else { owner };
+                m.triggers.push(listener(
+                    executor,
+                    trigger.event,
+                    Some(executor),
+                    trigger.action,
+                    trigger.effects,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn next_memosprite_slot(&self) -> usize {
+        let m = &self.mechanics;
+        m.ally_positions
+            .iter()
+            .chain(m.memosprites.iter().map(|s| &s.position))
+            .filter_map(|p| match p {
+                BattlePosition::Line { slot, .. } => Some(*slot),
+                _ => None,
+            })
+            .max()
+            .map_or(self.allies.len().max(8), |n| {
+                self.allies.len().max(n.saturating_add(1))
+            })
+    }
+
+    pub(crate) fn memosprite_conflict(&self, id: &str) -> bool {
+        self.mechanics
+            .memosprites
+            .iter()
+            .any(|s| s.owner == self.owner())
+            || self.mechanics.memosprite_inheritance.contains_key(id)
+            || self.mechanics.element_profiles.contains_key(id)
+            || self.check_entity_id(id).is_err()
+    }
+
+    /// 监听随新忆灵一起登记。维持主人和忆灵监听交错的原始顺序。
+    pub(crate) fn register_memosprite(
+        &mut self,
+        suffix: &str,
+        stats: Stats,
+        actions: Vec<Action>,
+        position: BattlePosition,
+        inheritance: Vec<MemospriteInheritance>,
+        triggers: Vec<Trigger>,
+    ) -> Result<MemospriteSetup<'_>, String> {
+        let owner = &self.allies[self.index].id;
+        let id = format!("{owner}/{suffix}");
+        if self.memosprite_conflict(&id) {
+            return Err(format!("conflicting memosprite {id:?}"));
+        }
+        if triggers.iter().any(|t| t.owner != *owner && t.owner != id) {
+            return Err(format!("invalid trigger owner for memosprite {id:?}"));
+        }
+        let m = &mut *self.mechanics;
+        let profile = m
+            .element_profiles
+            .get(owner)
+            .ok_or_else(|| format!("missing element profile for {owner:?}"))?
+            .clone();
+        let mut panel = m.currency_wars.get(self.index).cloned();
+        if let (Some(panel), BattlePosition::Line { row, .. }) = (&mut panel, position) {
+            panel.row = row;
+        }
+        m.element_profiles.insert(id.clone(), profile);
+        m.memosprite_inheritance.insert(id.clone(), inheritance);
+        m.triggers.extend(triggers);
+        let index = m.memosprites.len();
+        m.memosprites.push(Memosprite {
+            owner: owner.clone(),
+            unit: Unit {
+                id,
+                initial_hp: stats.max_hp,
+                stats,
+                initial_energy: 0.,
+                max_energy: 0.,
+                revival: None,
+                actions,
+            },
+            position,
+            dismiss_on_owner_death: true,
+            currency_wars: panel,
+        });
+        Ok(MemospriteSetup {
+            index,
+            mechanics: m,
+        })
+    }
+}
+
+/// 仅在登记本人的新忆灵时提供其行动配置。
+pub(crate) struct MemospriteSetup<'a> {
+    index: usize,
+    mechanics: &'a mut Mechanics,
+}
+
+impl MemospriteSetup<'_> {
+    pub(crate) fn set_automatic(&mut self) {
+        let m = &mut self.mechanics;
+        m.automatic_allies
+            .insert(m.memosprites[self.index].unit.id.clone());
+    }
+
+    pub(crate) fn extra_turns_only(&mut self) {
+        let m = &mut self.mechanics;
+        let sprite = &m.memosprites[self.index].unit;
+        m.inactive_turns.insert(sprite.id.clone());
+        m.uninterruptible_extra_turns.insert(sprite.id.clone());
+        m.turn_ticks_on_action
+            .extend(sprite.actions.iter().map(|a| a.id.clone()));
+    }
+
+    pub(crate) fn set_blessing_actions(
+        &mut self,
+        skill: &str,
+        weights: BTreeMap<String, f64>,
+        skip: &str,
+        story: &str,
+    ) {
+        let m = &mut self.mechanics;
+        let id = &m.memosprites[self.index].unit.id;
+        m.ally_target_actions
+            .entry(id.clone())
+            .or_default()
+            .insert(skill.into());
+        m.ally_target_weights
+            .entry(id.clone())
+            .or_default()
+            .entry(skill.into())
+            .or_insert(weights);
+        m.request_only_actions
+            .entry(id.clone())
+            .or_default()
+            .insert(story.into());
+        m.auto_skip_with_modifier
+            .entry(id.clone())
+            .or_default()
+            .insert(skill.into(), skip.into());
+    }
+}

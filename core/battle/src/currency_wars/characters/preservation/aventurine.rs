@@ -232,9 +232,9 @@ fn winner(ratio: f64) -> Action {
     }
 }
 
-fn trigger(input: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: input.owner.clone(),
+        owner: String::new(),
         event,
         subject: None,
         action: None,
@@ -245,32 +245,36 @@ fn trigger(input: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> 
     }
 }
 
-fn define(m: &mut Mechanics, id: &str, properties: Vec<PropertyChange>) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            stack_mode: StackMode::ReplaceBySource,
-            max_stacks: 1,
-            lifetime: None,
-            burn_ratio: None,
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Aventurine modifier {id}"))
+fn define(
+    scene: &mut CharacterSetup<'_>,
+    id: &str,
+    properties: Vec<PropertyChange>,
+) -> Result<(), String> {
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                lifetime: None,
+                burn_ratio: None,
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Aventurine modifier {id}"))
 }
 
-fn back_passives(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
+fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
     let mut lock = trigger(
-        input,
         BattleEvent::HpLost,
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
-    lock.subject = Some(input.owner.clone());
-    m.triggers.push(lock);
+    lock.subject = Some(scene.owner().into());
+    scene.add_trigger(lock);
     if input.eidolons >= 2 {
         define(
-            m,
+            scene,
             RES_DOWN,
             vec![PropertyChange {
                 property: Property::Bonus(Attribute::Resistance),
@@ -282,8 +286,7 @@ fn back_passives(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String
             BattleEvent::EnemyReinforced,
             BattleEvent::EnemyPhaseChanged,
         ] {
-            m.triggers.push(trigger(
-                input,
+            scene.add_trigger(trigger(
                 event,
                 vec![Effect::AddModifier {
                     id: RES_DOWN.into(),
@@ -327,66 +330,46 @@ fn rules(input: &CharacterBuild, i: usize, back: bool) -> Rules {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     _team: &TeamBuild,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
-    let m = &mut *scene.mechanics;
-    let back = m.ally_row(index) == BattleRow::Back;
-    define(m, GROUP, vec![])?;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Aventurine panel")?;
+    let back = scene.row() == BattleRow::Back;
+    define(scene, GROUP, vec![])?;
     let base_strength = [175., 280., 500.][i];
-    panel.set_base(Some(base_strength), Some(base_strength), 2., 0.1);
+    scene
+        .set_panel_base(Some(base_strength), Some(base_strength), 2., 0.1)
+        .map_err(|_| "missing Aventurine panel")?;
     // PC01 前台的第一个参数未绑定防御属性。幸运一击率由 GridFightRoleGlobalModifier 提供。
     let luck = [0.1, 0.15, 0.25][i];
-    panel.lucky_hit_rate += luck;
-    let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
-    for panel in &mut m.currency_wars {
-        panel.lucky_hit_rate += luck;
-        if back {
-            panel.independent_multiplier += 0.03 * f64::from(ranks);
-        }
-    }
+    scene.add_lucky_hit_rate(luck, luck);
     if back {
-        let unit = &mut scene.allies[index];
-        let stage = [1.6, 2., 2.4][i];
-        *m.base_speed
-            .entry(input.owner.clone())
-            .or_insert(unit.stats.speed) *= stage;
-        unit.stats.speed *= stage;
-        unit.stats.crit_rate += 0.5;
-        back_passives(m, input)?;
+        let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
+        let bonus = 0.03 * f64::from(ranks);
+        scene.add_team_multiplier(bonus, bonus);
+        scene.scale_speed([1.6, 2., 2.4][i]);
+        scene.add_crit_rate(0.5);
+        back_passives(scene, input)?;
     }
-    base::install_with_rules(scene, index, input, rules(input, i, back))?;
-    let actions = &mut scene.allies[index].actions;
-    for id in [base::ULT, base::FOLLOW] {
-        let action = actions
-            .iter_mut()
-            .find(|action| action.id == id)
-            .ok_or_else(|| format!("missing Aventurine action {id}"))?;
+    // 终结技和追击都先下注，原攻击及补盾结束后再检查兑奖。
+    base::install_with_rules(scene, input, rules(input, i, back), |mut action| {
         action.effects.splice(0..0, wager(back));
         action.effects.push(request_win());
-    }
+        action
+    })?;
     let ratio = if back {
         [30., 37.5, 54.][i]
     } else {
         [12., 15., 21.6][i]
     };
-    actions.push(winner(ratio));
+    scene.add_action(winner(ratio));
     for event in [
         BattleEvent::WaveStart,
         BattleEvent::EnemyPhaseChanged,
         BattleEvent::EnemyReinforced,
         BattleEvent::TurnStart,
     ] {
-        scene
-            .mechanics
-            .triggers
-            .push(trigger(input, event, vec![request_win()]));
+        scene.add_trigger(trigger(event, vec![request_win()]));
     }
     Ok(())
 }

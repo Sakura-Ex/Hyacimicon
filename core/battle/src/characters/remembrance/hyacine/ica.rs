@@ -57,31 +57,18 @@ pub(crate) fn ica_skill(input: &CharacterBuild, ratio: f64, clear: f64) -> Actio
 
 pub(crate) fn install_ica(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     action: Action,
-    hp_ratio: f64,
+    back: Option<Back>,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
-    let owner = &input.owner;
-    let id = format!("{owner}/ica");
-
-    if m.memosprites
-        .iter()
-        .any(|s| s.owner == *owner || s.unit.id == id)
-        || m.memosprite_inheritance.contains_key(&id)
-        || m.element_profiles.contains_key(&id)
-    {
+    let owner = scene.owner();
+    if scene.memosprite_conflict(&format!("{owner}/ica")) {
         return Err(format!("conflicting Ica configuration for {owner}"));
     }
-
-    let profile = m
-        .element_profiles
-        .get(owner)
-        .ok_or("missing Hyacine element")?
-        .clone();
-
-    let mut stats = scene.allies[index].stats.clone();
+    scene
+        .element_profile(owner)
+        .ok_or("missing Hyacine element")?;
+    let mut stats = scene.unit().stats.clone();
 
     stats.speed = 0.;
     stats.max_hp = 0.;
@@ -112,52 +99,23 @@ pub(crate) fn install_ica(
         stat,
         mode: InheritanceMode::Dynamic,
         ratio: if stat == InheritedStat::MaxHp {
-            hp_ratio
+            0.5
         } else {
             1.
         },
     })
     .collect();
 
-    let slot = m
-        .ally_positions
-        .iter()
-        .chain(m.memosprites.iter().map(|s| &s.position))
-        .filter_map(|p| match p {
-            BattlePosition::Line { slot, .. } => Some(*slot),
-            _ => None,
-        })
-        .max()
-        .map_or(scene.allies.len().max(8), |n| {
-            scene.allies.len().max(n.saturating_add(1))
-        });
-
-    m.element_profiles.insert(id.clone(), profile);
-    m.memosprite_inheritance.insert(id.clone(), rules);
-    m.automatic_allies.insert(id.clone());
-    m.inactive_turns.insert(id.clone());
-    m.uninterruptible_extra_turns.insert(id.clone());
-    m.turn_ticks_on_action.insert(ICA_SKILL.to_owned());
-
-    m.memosprites.push(Memosprite {
-        owner: owner.clone(),
-        unit: Unit {
-            id,
-            stats,
-            initial_hp: 0.,
-            initial_energy: 0.,
-            max_energy: 0.,
-            revival: None,
-            actions: vec![action],
-        },
-        position: BattlePosition::Line {
-            row: BattleRow::Front,
-            slot,
-        },
-        dismiss_on_owner_death: true,
-        currency_wars: m.currency_wars.get(index).cloned(),
-    });
-
+    let position = BattlePosition::Line {
+        row: BattleRow::Front,
+        slot: scene.next_memosprite_slot(),
+    };
+    // 后台风堇的小伊卡仍占前台格，装配时按忆灵站位复制面板。
+    let triggers = common(scene, input, back)?;
+    let mut sprite =
+        scene.register_memosprite("ica", stats, vec![action], position, rules, triggers)?;
+    sprite.set_automatic();
+    sprite.extra_turns_only();
     Ok(())
 }
 
@@ -223,11 +181,11 @@ fn recovery(rule: &Back, back: bool) -> Effect {
     )
 }
 
-pub(crate) fn common(
-    m: &mut Mechanics,
+fn common(
+    scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     back: Option<Back>,
-) -> Result<(), String> {
+) -> Result<Vec<Trigger>, String> {
     let owner = &input.owner;
     let id = format!("{owner}/ica");
     let permanent = back.is_some();
@@ -239,13 +197,13 @@ pub(crate) fn common(
         properties.push(change(Property::HealingBonusBelowHalf, 0.25));
     }
 
-    status(m, ICA, properties, 1, None)?;
+    status(scene, ICA, properties, 1, None)?;
     // 失血标记属于施加它的小伊卡实例，累计治疗另存于主人。
     // 群攻可能先使队友失血、再击杀小伊卡，此时尚未进入行动后补疗。
     // 在原实例退场时清除未消费的标记，避免重召后重复补疗。
     // TickUnit::Source 按实例索引匹配，覆盖死亡退场和主动收回。
     status(
-        m,
+        scene,
         LOST,
         vec![],
         1,
@@ -257,7 +215,7 @@ pub(crate) fn common(
     )?;
 
     status(
-        m,
+        scene,
         DAMAGE,
         vec![change(Property::DamageBonus, rule.damage_bonus)],
         rule.stacks,
@@ -268,8 +226,11 @@ pub(crate) fn common(
         }),
     )?;
 
+    let mut triggers = Vec::new();
+    let mut listen = |owner: &str, event, subject: Option<&str>, effects| {
+        triggers.push(listener(owner, event, subject, effects));
+    };
     listen(
-        m,
         &id,
         BattleEvent::MemospriteEnter,
         Some(&id),
@@ -287,7 +248,6 @@ pub(crate) fn common(
         right: n(0.),
     };
     listen(
-        m,
         owner,
         BattleEvent::ActionEnd,
         Some(owner),
@@ -346,12 +306,11 @@ pub(crate) fn common(
             ),
             apply(DAMAGE, OwnedMemosprite),
         ]);
-        listen(m, owner, BattleEvent::Heal, Some(source), effects);
+        listen(owner, BattleEvent::Heal, Some(source), effects);
     }
 
     // 后台配置 5894 排除战斗事件。小伊卡自身耗血也不产生补疗标记。
     listen(
-        m,
         &id,
         BattleEvent::AllyHpLost,
         None,
@@ -367,7 +326,7 @@ pub(crate) fn common(
     );
 
     for event in [BattleEvent::TurnStart, BattleEvent::ActionEnd] {
-        listen(m, &id, event, None, vec![recovery(&rule, permanent)]);
+        listen(&id, event, None, vec![recovery(&rule, permanent)]);
     }
 
     let request = Effect::Request {
@@ -377,7 +336,6 @@ pub(crate) fn common(
     };
 
     listen(
-        m,
         &id,
         BattleEvent::ActionEnd,
         Some(owner),
@@ -388,5 +346,5 @@ pub(crate) fn common(
         }],
     );
 
-    Ok(())
+    Ok(triggers)
 }

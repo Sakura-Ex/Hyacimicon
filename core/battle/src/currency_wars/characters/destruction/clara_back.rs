@@ -235,7 +235,6 @@ fn counter(input: &CharacterBuild, upgrades: &Upgrades, ratio: f64) -> Action {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     svarog: &SvarogBuild,
 ) -> Result<(), String> {
@@ -243,22 +242,15 @@ pub(crate) fn install(
         1..=3 => usize::from(input.stars - 1),
         _ => return Err("Clara requires 1 to 3 stars".into()),
     };
-    let unit = &mut scene.allies[index];
-    let m = &mut *scene.mechanics;
-    let owner = &unit.id;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Clara panel")?;
+    let owner = scene.owner().to_owned();
     let base_strength = [200., 320., 2000.][i];
-    panel.set_base(Some(base_strength), Some(base_strength), 2.25, 0.1);
-    let variables = m.dynamic_values.entry(owner.clone()).or_default();
-    if m.ultimate_resources.contains_key(owner) || variables.contains_key(CHARGE) {
+    scene.set_panel_base(Some(base_strength), Some(base_strength), 2.25, 0.1)?;
+    if scene.has_ultimate_resource() || scene.value(CHARGE).is_some() {
         return Err(format!("conflicting Clara resources for {owner:?}"));
     }
-    variables.insert(CHARGE.into(), 0.);
-    m.automatic_allies.insert(owner.clone());
-    register(m, MARK, status(vec![]))?;
+    scene.set_value(CHARGE.into(), 0.);
+    scene.set_automatic();
+    register(scene, MARK, status(vec![]))?;
     // 191–210。Skill02 第四项是后台速度倍率，读取基本区后写入额外区。
     let mut passive = vec![PropertyChange {
         property: Property::Conversion {
@@ -288,7 +280,7 @@ pub(crate) fn install(
     if input.eidolons >= 4 {
         team.push(bonus(Property::DamageReduction, 0.1));
     }
-    register(m, PASSIVE, status(passive))?;
+    register(scene, PASSIVE, status(passive))?;
     let mut opening = vec![apply(PASSIVE, SelfUnit)];
     let trigger = |event, subject: Option<&str>, effects| Trigger {
         owner: owner.clone(),
@@ -301,9 +293,9 @@ pub(crate) fn install(
         effects,
     };
     if !team.is_empty() {
-        register(m, TEAM, status(team))?;
+        register(scene, TEAM, status(team))?;
         opening.push(apply(TEAM, AllAllies));
-        m.triggers.extend([
+        scene.add_triggers([
             trigger(
                 BattleEvent::MemospriteEnter,
                 None,
@@ -311,14 +303,14 @@ pub(crate) fn install(
             ),
             trigger(
                 BattleEvent::Death,
-                Some(owner),
+                Some(&owner),
                 vec![remove(TEAM, AllAllies)],
             ),
         ]);
     }
-    m.triggers.extend([
+    scene.add_triggers([
         trigger(BattleEvent::BattleStart, None, opening.clone()),
-        trigger(BattleEvent::Revive, Some(owner), opening),
+        trigger(BattleEvent::Revive, Some(&owner), opening),
         trigger(
             BattleEvent::AfterFrontTargetAttacked,
             None,
@@ -329,7 +321,7 @@ pub(crate) fn install(
     // GridFightTraitMazebuffS2 110000031–042。天命模组使用同一改造的二级参数。
     let upgrades = Upgrades::new(svarog);
     register(
-        m,
+        scene,
         BOOST,
         status(vec![bonus(
             Property::DamageBonus,
@@ -338,7 +330,7 @@ pub(crate) fn install(
     )?;
     if upgrades.luck > 0. {
         register(
-            m,
+            scene,
             LUCK,
             ModifierDefinition {
                 stack_mode: StackMode::AddBySource,
@@ -352,7 +344,7 @@ pub(crate) fn install(
     }
     if upgrades.vulnerability > 0. {
         register(
-            m,
+            scene,
             VULNERABLE,
             ModifierDefinition {
                 lifetime: Some(Lifetime {
@@ -366,7 +358,7 @@ pub(crate) fn install(
     }
     if upgrades.defense > 0. {
         register(
-            m,
+            scene,
             DEFENSE,
             ModifierDefinition {
                 stack_mode: StackMode::AddBySource,
@@ -378,10 +370,10 @@ pub(crate) fn install(
             },
         )?;
     }
-    unit.actions = vec![
+    scene.set_actions(vec![
         skill(input, [1.6, 2., 16.][i], &upgrades),
-        ultimate(input, &upgrades, unit.max_energy),
+        ultimate(input, &upgrades, scene.unit().max_energy),
         counter(input, &upgrades, [6., 7.5, 60.][i]),
-    ];
+    ]);
     Ok(())
 }

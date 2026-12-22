@@ -23,7 +23,7 @@ fn opening(input: &CharacterBuild, ids: &BTreeMap<String, u32>) -> f64 {
             .iter()
             .filter(|(owner, id)| {
                 *owner != &input.owner
-                    && (matches!(**id, 1402..=1410 | 1412..=1415 | 8007 | 8008)
+                    && (blessings::is_heir(**id)
                         || character_registration(**id)
                             .is_some_and(|r| r.path == Some(CharacterPath::Remembrance)))
             })
@@ -68,7 +68,6 @@ pub(super) fn install(
     ids: &BTreeMap<String, u32>,
     rules: Field,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
     let owner = &input.owner;
     let e3 = u8::from(input.eidolons >= 3) * 2;
     let e5 = u8::from(input.eidolons >= 5);
@@ -90,7 +89,7 @@ pub(super) fn install(
         aura.push(conversion(Attribute::DamageBonus, mul(threshold, n(0.2))));
         let excess = capped(add(speed, n(-180.)), 60.);
         define(
-            m,
+            scene,
             SPEED,
             1,
             vec![conversion(
@@ -100,9 +99,9 @@ pub(super) fn install(
         )?;
         start.push(apply(SPEED, SelfUnit));
     }
-    define(m, AURA, 1, aura)?;
+    define(scene, AURA, 1, aura)?;
     define(
-        m,
+        scene,
         RIPPLE,
         1,
         vec![
@@ -117,12 +116,12 @@ pub(super) fn install(
         ],
     )?;
     for id in [FIELD, FRESH, FUTURE, CONTRIBUTED, CLEANSED] {
-        define(m, id, 1, vec![])?;
+        define(scene, id, 1, vec![])?;
     }
-    define(m, STORIES, 3, vec![])?;
-    define(m, DANCES, 24, vec![])?;
+    define(scene, STORIES, 3, vec![])?;
+    define(scene, DANCES, 24, vec![])?;
     define(
-        m,
+        scene,
         DEF_DOWN,
         1,
         vec![change(Property::DefenseReductionTaken, 0.2)],
@@ -139,10 +138,9 @@ pub(super) fn install(
     if input.technique || input.technique_uses > 0 {
         start.extend(open_field());
     }
-    listen(m, owner, BattleEvent::BattleStart, None, start);
+    listen(scene, BattleEvent::BattleStart, None, start);
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::TurnStart,
         Some(owner),
         vec![when(
@@ -153,13 +151,7 @@ pub(super) fn install(
             ],
         )],
     );
-    listen(
-        m,
-        owner,
-        BattleEvent::ActionEnd,
-        Some(owner),
-        vec![future()],
-    );
+    listen(scene, BattleEvent::ActionEnd, Some(owner), vec![future()]);
 
     // 德谬歌直接继承主人的增伤，排除重复施加。
     let front = Condition::EventTargetOnRow {
@@ -175,8 +167,7 @@ pub(super) fn install(
         enter.push(when(front, vec![apply(FUTURE, EventTarget)]));
     }
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::MemospriteEnter,
         None,
         vec![when(Condition::EventSourceIsTeammate, enter)],
@@ -203,8 +194,7 @@ pub(super) fn install(
         take
     });
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::ActionStart,
         None,
         vec![when(
@@ -224,8 +214,7 @@ pub(super) fn install(
         n(field)
     };
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::DamageResolved,
         None,
         vec![when(
@@ -249,8 +238,7 @@ pub(super) fn install(
         )],
     );
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::Death,
         Some(owner),
         vec![select(
@@ -261,8 +249,7 @@ pub(super) fn install(
     );
     // 系统复活保留原有实例。恢复在场光环，清掉阵亡前的限时结界。
     listen(
-        m,
-        owner,
+        scene,
         BattleEvent::Revive,
         Some(owner),
         vec![

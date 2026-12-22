@@ -5,7 +5,7 @@ const TECHNIQUE: &str = "hyacine.technique";
 const SPEED: &str = "hyacine.speed";
 const PEN: &str = "hyacine.penetration";
 
-pub(super) fn traces(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
+pub(super) fn traces(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
     let mut properties = vec![];
 
     if input.traces.b1 {
@@ -60,11 +60,10 @@ pub(super) fn traces(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), St
     }
 
     if !properties.is_empty() {
-        status(m, TRACES, properties, 1, None)?;
+        status(scene, TRACES, properties, 1, None)?;
 
         listen(
-            m,
-            &input.owner,
+            scene,
             BattleEvent::BattleStart,
             None,
             vec![apply(TRACES, SelfUnit)],
@@ -73,7 +72,7 @@ pub(super) fn traces(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), St
 
     if input.technique {
         status(
-            m,
+            scene,
             TECHNIQUE,
             vec![change(Property::MaxHpRatio, 0.2)],
             1,
@@ -86,8 +85,7 @@ pub(super) fn traces(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), St
 
         // 治疗先于生命上限提高，战斗开始时的治疗同样进入累计记录。
         listen(
-            m,
-            &input.owner,
+            scene,
             BattleEvent::BattleStart,
             None,
             vec![heal(AllAllies, 0.3, 600.), apply(TECHNIQUE, AllAllies)],
@@ -98,7 +96,7 @@ pub(super) fn traces(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), St
 }
 
 pub(crate) fn eidolons(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     back: bool,
 ) -> Result<(), String> {
@@ -119,8 +117,7 @@ pub(crate) fn eidolons(
         };
 
         listen(
-            m,
-            owner,
+            scene,
             BattleEvent::AfterAttack,
             None,
             vec![when(
@@ -134,7 +131,7 @@ pub(crate) fn eidolons(
 
     if input.eidolons >= 2 {
         status(
-            m,
+            scene,
             SPEED,
             vec![change(Property::SpeedAddedRatio, 0.3)],
             1,
@@ -146,8 +143,7 @@ pub(crate) fn eidolons(
         )?;
 
         listen(
-            m,
-            owner,
+            scene,
             BattleEvent::AllyHpLost,
             None,
             // 后台配置 1429 的 OnListenHPChange 同样限定 AllLightTeam。
@@ -159,7 +155,7 @@ pub(crate) fn eidolons(
         let id = format!("{owner}/ica");
 
         status(
-            m,
+            scene,
             PEN,
             vec![change(
                 Property::Bonus(Attribute::ResistancePenetration),
@@ -177,17 +173,10 @@ pub(crate) fn eidolons(
             others(vec![apply(PEN, ContextTarget)])
         };
 
-        listen(
-            m,
-            owner,
-            BattleEvent::MemospriteEnter,
-            Some(&id),
-            vec![grant],
-        );
+        listen(scene, BattleEvent::MemospriteEnter, Some(&id), vec![grant]);
 
         listen(
-            m,
-            owner,
+            scene,
             BattleEvent::MemospriteExit,
             Some(&id),
             vec![remove(PEN, AllAllies)],

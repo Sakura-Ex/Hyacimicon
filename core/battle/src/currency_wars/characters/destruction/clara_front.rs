@@ -10,7 +10,6 @@ pub(crate) use crate::characters::destruction::clara::Upgrades;
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     svarog: &SvarogBuild,
 ) -> Result<(), String> {
@@ -20,12 +19,7 @@ pub(crate) fn install(
         3 => (2000., 10.),
         _ => return Err("Clara requires 1 to 3 stars".into()),
     };
-    let panel = scene
-        .mechanics
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Clara front panel")?;
-    panel.set_base(Some(strength), None, 2.25, 0.1);
+    scene.set_panel_base(Some(strength), None, 2.25, 0.1)?;
     let upgrades = Upgrades::new(svarog);
     upgrades.register(scene)?;
     let p = Parameters {
@@ -39,7 +33,7 @@ pub(crate) fn install(
         before_counter: upgrades.before_counter(),
         after_skill: upgrades.after_skill(),
     };
-    install_with(scene, index, input, &p, &upgrades)
+    install_with(scene, input, &p, &upgrades)
 }
 
 const LUCK: &str = "clara.front.luck";
@@ -92,11 +86,10 @@ impl Upgrades {
     }
 
     fn register(&self, scene: &mut CharacterSetup<'_>) -> Result<(), String> {
-        let m = &mut *scene.mechanics;
         if self.luck > 0. {
             let property = Property::CurrencyWars(CurrencyWarsProperty::LuckyHitDamage);
             register(
-                m,
+                scene,
                 LUCK,
                 ModifierDefinition {
                     stack_mode: StackMode::AddBySource,
@@ -107,7 +100,7 @@ impl Upgrades {
         }
         if self.vulnerability > 0. {
             register(
-                m,
+                scene,
                 VULNERABILITY,
                 status(
                     vec![change(Property::Vulnerability, self.vulnerability)],
@@ -117,7 +110,7 @@ impl Upgrades {
         }
         if self.defense > 0. {
             register(
-                m,
+                scene,
                 DEFENSE,
                 ModifierDefinition {
                     stack_mode: StackMode::AddBySource,

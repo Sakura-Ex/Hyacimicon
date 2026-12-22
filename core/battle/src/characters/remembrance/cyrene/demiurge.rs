@@ -51,7 +51,6 @@ fn dance(input: &CharacterBuild, story: bool, mut effects: Vec<Effect>) -> Actio
 
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     ids: &BTreeMap<String, u32>,
 ) -> Result<(), String> {
@@ -73,7 +72,7 @@ pub(super) fn install(
     grant.push(apply(AUTO_ATTACK, SelfUnit));
     let weights: BTreeMap<String, f64> = scene
         .participants()
-        .filter(|(i, _)| scene.mechanics.ally_row(*i) == BattleRow::Front)
+        .filter(|(i, _)| scene.ally_row(*i) == BattleRow::Front)
         .map(|(_, unit)| {
             let weight = match ids.get(&unit.id).copied() {
                 Some(1402) => 8.,
@@ -95,19 +94,13 @@ pub(super) fn install(
         dance(input, false, cast.clone()),
         dance(input, true, cast),
     ];
-    let m = &mut *scene.mechanics;
-    if m.memosprites
-        .iter()
-        .any(|s| s.owner == *owner || s.unit.id == id)
-        || m.memosprite_inheritance.contains_key(&id)
-        || m.element_profiles.contains_key(&id)
-    {
+    if scene.memosprite_conflict(&id) {
         return Err(format!("conflicting Demiurge for {owner}"));
     }
     for key in [RECEIVED, FIRST_STORY, AUTO_ATTACK] {
-        define(m, key, 1, vec![])?;
+        define(scene, key, 1, vec![])?;
     }
-    let mut stats = scene.allies[index].stats.clone();
+    let mut stats = scene.unit().stats.clone();
     stats.speed = 0.;
     stats.max_hp = 0.;
     stats.taunt = 100.;
@@ -119,12 +112,9 @@ pub(super) fn install(
     stats.healing_bonus = 0.;
     stats.defense_ignore = 0.;
     stats.resistance_penetration = 0.;
-    let profile = m
-        .element_profiles
-        .get(owner)
-        .ok_or("missing Cyrene element")?
-        .clone();
-    m.element_profiles.insert(id.clone(), profile);
+    scene
+        .element_profile(owner)
+        .ok_or("missing Cyrene element")?;
     let inherited = [
         InheritedStat::MaxHp,
         InheritedStat::Attack,
@@ -144,18 +134,19 @@ pub(super) fn install(
         ratio: 1.,
     })
     .collect();
-    m.memosprite_inheritance.insert(id.clone(), inherited);
-    m.inactive_turns.insert(id.clone());
-    m.uninterruptible_extra_turns.insert(id.clone());
-    m.ally_target_actions
-        .entry(id.clone())
-        .or_default()
-        .insert(MEMO_SKILL.into());
-    m.ally_target_weights
-        .entry(id.clone())
-        .or_default()
-        .entry(MEMO_SKILL.into())
-        .or_insert(weights);
+    let mut triggers = Vec::new();
+    let mut listen = |event, subject: Option<&str>, effects| {
+        triggers.push(Trigger {
+            owner: id.clone(),
+            event,
+            subject: subject.map(str::to_owned),
+            action: None,
+            uses: 0,
+            duration: 0,
+            expires_on: None,
+            effects,
+        });
+    };
     if let Some(unit) = preferred {
         let refresh = match ids.get(&unit).copied() {
             Some(1402) => Some("cyrene.romance"),
@@ -164,8 +155,6 @@ pub(super) fn install(
         };
         if let Some(key) = refresh {
             listen(
-                m,
-                &id,
                 BattleEvent::ActionEnd,
                 Some(&unit),
                 vec![when(
@@ -176,23 +165,10 @@ pub(super) fn install(
         }
     } else {
         listen(
-            m,
-            &id,
             BattleEvent::MemospriteEnter,
             Some(&id),
             vec![apply(AUTO_ATTACK, SelfUnit)],
         );
-    }
-    m.request_only_actions
-        .entry(id.clone())
-        .or_default()
-        .insert(STORY_ATTACK.into());
-    m.auto_skip_with_modifier
-        .entry(id.clone())
-        .or_default()
-        .insert(MEMO_SKILL.into(), AUTO_ATTACK.into());
-    for key in [MEMO_SKILL, MEMO_ULTIMATE, STORY_ATTACK] {
-        m.turn_ticks_on_action.insert(key.into());
     }
     if input.eidolons >= 6 {
         for event in [
@@ -201,8 +177,6 @@ pub(super) fn install(
             BattleEvent::EnemyPhaseChanged,
         ] {
             listen(
-                m,
-                &id,
                 event,
                 None,
                 vec![when(
@@ -212,20 +186,15 @@ pub(super) fn install(
             );
         }
     }
-    m.memosprites.push(Memosprite {
-        owner: owner.clone(),
-        unit: Unit {
-            id,
-            stats,
-            initial_hp: 0.,
-            initial_energy: 0.,
-            max_energy: 0.,
-            revival: None,
-            actions,
-        },
-        position: BattlePosition::Beyond,
-        dismiss_on_owner_death: true,
-        currency_wars: m.currency_wars.get(index).cloned(),
-    });
+    let mut sprite = scene.register_memosprite(
+        "cyrene",
+        stats,
+        actions,
+        BattlePosition::Beyond,
+        inherited,
+        triggers,
+    )?;
+    sprite.extra_turns_only();
+    sprite.set_blessing_actions(MEMO_SKILL, weights, AUTO_ATTACK, STORY_ATTACK);
     Ok(())
 }

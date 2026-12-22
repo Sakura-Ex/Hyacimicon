@@ -117,7 +117,7 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
     }
 }
 fn status(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     ticks: Option<u32>,
@@ -127,37 +127,33 @@ fn status(
         FIRE => Some(StatusKind::Debuff),
         _ => None,
     };
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            stack_mode: StackMode::ReplaceBySource,
-            max_stacks: 1,
-            burn_ratio: None,
-            lifetime: ticks.map(|ticks| Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks,
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                burn_ratio: None,
+                lifetime: ticks.map(|ticks| Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks,
+                }),
+            },
+            kind.map(|kind| StatusRule {
+                kind,
+                dispellable: true,
+                chance: None,
             }),
-        },
-        kind.map(|kind| StatusRule {
-            kind,
-            dispellable: true,
-            chance: None,
-        }),
-    )
-    .map_err(|id| format!("conflicting Blade SP modifier {id}"))
+        )
+        .map_err(|id| format!("conflicting Blade SP modifier {id}"))
 }
-fn listen(
-    m: &mut Mechanics,
-    b: &CharacterBuild,
-    event: BattleEvent,
-    own: bool,
-    effects: Vec<Effect>,
-) {
-    m.triggers.push(Trigger {
-        owner: b.owner.clone(),
-        subject: own.then(|| b.owner.clone()),
+fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
+    let subject = own.then(|| scene.owner().to_owned());
+    scene.add_trigger(Trigger {
+        owner: String::new(),
+        subject,
         event,
         action: None,
         uses: 0,
@@ -317,7 +313,7 @@ fn ultimate(b: &CharacterBuild, level: f64) -> Action {
 }
 
 // 满额后保留多出的充能。每次追击执行时才扣除，追击本身也会再次触发攻击结束。
-fn talent(m: &mut Mechanics, b: &CharacterBuild) {
+fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     let threshold = if b.eidolons >= 2 { 7. } else { 9. };
     let ready = when(
         all(vec![
@@ -333,8 +329,7 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild) {
     );
     let charge = set(CHARGE, add(var(CHARGE), n(1.)));
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::AttackCompleted,
         false,
         vec![when(
@@ -360,8 +355,7 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild) {
     );
     if b.traces.b2 {
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::AfterBeingAttacked,
             true,
             vec![when(
@@ -375,10 +369,9 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild) {
             all(vec![active(), compare(var(E6), Comparison::Equal, 0.)]),
             vec![set(E6, n(1.)), charge, ready.clone()],
         );
-        listen(m, b, BattleEvent::HpConsumed, true, vec![extra.clone()]);
+        listen(scene, BattleEvent::HpConsumed, true, vec![extra.clone()]);
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::DamageResolved,
             false,
             vec![when(
@@ -388,11 +381,10 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild) {
                 vec![extra],
             )],
         );
-        listen(m, b, BattleEvent::TurnEnd, false, vec![set(E6, n(0.))]);
+        listen(scene, BattleEvent::TurnEnd, false, vec![set(E6, n(0.))]);
     }
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::Heal,
         false,
         vec![when(
@@ -402,7 +394,7 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild) {
             vec![update_lock(), ready.clone()],
         )],
     );
-    listen(m, b, BattleEvent::ActionEnd, false, vec![ready]);
+    listen(scene, BattleEvent::ActionEnd, false, vec![ready]);
 }
 fn floor_energy() -> Effect {
     when(
@@ -417,10 +409,9 @@ fn floor_energy() -> Effect {
         }],
     )
 }
-fn energy(m: &mut Mechanics, b: &CharacterBuild) {
+fn energy(scene: &mut CharacterSetup<'_>) {
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::EnergyGained,
         true,
         vec![when(
@@ -440,14 +431,13 @@ fn energy(m: &mut Mechanics, b: &CharacterBuild) {
         field: EventValue::ResourceAmount,
     };
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::EnergyOverflow,
         true,
         vec![accumulate(BANK, amount, 80.)],
     );
 }
-fn countdown(m: &mut Mechanics, b: &CharacterBuild) {
+fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     // 结界销毁关闭能量条，G_EnergyCount 仅在入场时初始化。
     let mut close = vec![
         set(TIME, n(0.)),
@@ -462,8 +452,7 @@ fn countdown(m: &mut Mechanics, b: &CharacterBuild) {
             BattleEvent::EnemyPhaseChanged,
         ] {
             listen(
-                m,
-                b,
+                scene,
                 event,
                 false,
                 vec![when(active(), vec![apply(E1, AllEnemies)])],
@@ -477,8 +466,7 @@ fn countdown(m: &mut Mechanics, b: &CharacterBuild) {
         close.push(floor_energy());
     }
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::TimeAdvanced,
         false,
         vec![when(
@@ -503,8 +491,7 @@ fn countdown(m: &mut Mechanics, b: &CharacterBuild) {
     // 归零时 HasModifier 不匹配，倒计时仍然可以读取。先恢复生命再移除本人状态。
     close.insert(0, Effect::RestoreEventHp { fraction: 0.5 });
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::BeforeIncapacitation,
         true,
         vec![when(active(), close)],
@@ -515,29 +502,32 @@ fn countdown(m: &mut Mechanics, b: &CharacterBuild) {
         BattleEvent::TurnStart,
         BattleEvent::ExtraTurnStart,
     ] {
-        listen(m, b, event, true, vec![update_lock()]);
+        listen(scene, event, true, vec![update_lock()]);
     }
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     _reg: &CharacterRegistration,
-    team: &mut Team,
+    team: &Team,
 ) -> Result<(), String> {
     let level = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 3));
-    let m = &mut *scene.mechanics;
     let mut start = vec![apply(LOCK, SelfUnit)];
     status(
-        m,
+        scene,
         LOCK,
         vec![bonus(Property::Restrict(Permission::Skill), 1.)],
         None,
     )?;
-    status(m, TAUNT, vec![bonus(Property::ForcedTaunt, 1.)], Some(1))?;
     status(
-        m,
+        scene,
+        TAUNT,
+        vec![bonus(Property::ForcedTaunt, 1.)],
+        Some(1),
+    )?;
+    status(
+        scene,
         FIRE,
         vec![
             bonus(Property::DefenseReductionTaken, 0.2 + 0.01 * level),
@@ -550,7 +540,7 @@ pub(crate) fn install(
         bonus(Property::CritDamage, 0.3 + 0.03 * level),
     ];
     if b.traces.b1 {
-        energy(m, b);
+        energy(scene);
         start.push(floor_energy());
     }
     if b.traces.b2 {
@@ -565,21 +555,19 @@ pub(crate) fn install(
             Property::DamageBonus,
             if b.eidolons >= 4 { 1. } else { 0.5 },
         )];
-        if team
-            .paths
-            .iter()
-            .any(|(owner, path)| owner != &b.owner && *path == CharacterPath::Nihility)
-        {
+        if team.paths.iter().any(|(owner, path)| {
+            owner.as_str() != scene.owner() && *path == CharacterPath::Nihility
+        }) {
             shared.push(bonus(Property::UltimateDamageBonus, 0.75));
         } else {
             zone.push(bonus(Property::DamageBonus, 0.75));
         }
-        status(m, TEAM, shared, None)?;
+        status(scene, TEAM, shared, None)?;
     }
-    status(m, ZONE, zone, None)?;
+    status(scene, ZONE, zone, None)?;
     if b.eidolons >= 1 {
         status(
-            m,
+            scene,
             E1,
             vec![bonus(Property::Bonus(Attribute::Resistance), -0.2)],
             None,
@@ -587,7 +575,7 @@ pub(crate) fn install(
     }
     if b.eidolons >= 2 {
         status(
-            m,
+            scene,
             E2,
             vec![
                 bonus(Property::InsertDamageBonus, 0.75),
@@ -599,7 +587,7 @@ pub(crate) fn install(
     }
     if b.technique {
         status(
-            m,
+            scene,
             TECH,
             vec![bonus(Property::DamageReduction, 0.9)],
             Some(2),
@@ -607,18 +595,15 @@ pub(crate) fn install(
         start.extend([apply(TECH, SelfUnit), apply(TAUNT, AllEnemies)]);
         start.extend(toughness(b, AllEnemies, 20.));
     }
-    m.strong_enemy_targets
-        .entry(b.owner.clone())
-        .or_default()
-        .insert(BASIC.into(), TAUNT.into());
-    listen(m, b, BattleEvent::BattleStart, false, start);
-    countdown(m, b);
-    talent(m, b);
-    scene.allies[index].actions = vec![
+    scene.prefer_strong_enemy(BASIC, TAUNT);
+    listen(scene, BattleEvent::BattleStart, false, start);
+    countdown(scene, b);
+    talent(scene, b);
+    scene.set_actions(vec![
         skill(b, false),
         basic(b),
         ultimate(b, level),
         skill(b, true),
-    ];
+    ]);
     Ok(())
 }

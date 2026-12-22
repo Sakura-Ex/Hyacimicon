@@ -108,7 +108,6 @@ fn ultimate(i: usize, eidolons: u8) -> Action {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
@@ -118,22 +117,16 @@ pub(crate) fn install(
     if !payout.is_finite() || payout <= 0. {
         return Err("backline Hanya requires a positive finite level_base_attack".into());
     }
-    let m = &mut *scene.mechanics;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Hanya panel")?;
     let front_base = [100., 160., 220.][i];
     let back_base = [175., 280., 500.][i];
-    panel.set_base(Some(front_base), Some(back_base), 2., 0.);
-    m.automatic_allies.insert(input.owner.clone());
-    m.dynamic_values
-        .entry(input.owner.clone())
-        .or_default()
-        .insert(CURRENCY_WARS_BASE_COMBO_RATE.into(), [0.15, 0.2, 0.3][i]);
+    scene
+        .set_panel_base(Some(front_base), Some(back_base), 2., 0.)
+        .map_err(|_| "missing Hanya panel")?;
+    scene.set_automatic();
+    scene.set_value(CURRENCY_WARS_BASE_COMBO_RATE.into(), [0.15, 0.2, 0.3][i]);
     let damage_bonus = [0.3, 0.5, 0.8][i] + if input.eidolons >= 6 { 0.3 } else { 0. };
     common(
-        m,
+        scene,
         input,
         team,
         Rules {
@@ -147,27 +140,27 @@ pub(crate) fn install(
         },
     )?;
     status(
-        m,
+        scene,
         VULN,
         vec![bonus(Property::Vulnerability, [0.3, 0.5, 0.8][i])],
         Some(2),
     )?;
     let duration = Some(2 + u32::from(input.eidolons >= 4));
     if input.eidolons >= 1 {
-        status(m, KILL, vec![], duration)?;
+        status(scene, KILL, vec![], duration)?;
     }
     let ratio = [0.2, 0.28, 0.36][i];
-    status(m, SPEED, vec![speed(ratio)], duration)?;
-    status(m, OTHER, vec![speed(ratio / 2.)], duration)?;
+    status(scene, SPEED, vec![speed(ratio)], duration)?;
+    status(scene, OTHER, vec![speed(ratio / 2.)], duration)?;
     status(
-        m,
+        scene,
         ATK,
         vec![bonus(Property::AttackAddedRatio, [0.8, 1.2, 2.][i])],
         duration,
     )?;
     // StageAbility 的速度倍率参与终结技取值，速度转化区排除在外。
     status(
-        m,
+        scene,
         STAGE,
         vec![PropertyChange {
             property: Property::Snapshot {
@@ -190,30 +183,30 @@ pub(crate) fn install(
     if input.eidolons >= 3 {
         let independent = Property::CurrencyWars(CurrencyWarsProperty::IndependentBonus);
         let amount = if input.eidolons >= 5 { 0.06 } else { 0.03 };
-        status(m, TEAM, vec![bonus(independent, amount)], None)?;
+        status(scene, TEAM, vec![bonus(independent, amount)], None)?;
         opening.push(apply(TEAM, Target::AllAllies));
-        m.triggers.push(trigger(
-            input,
+        scene.add_trigger(trigger(
+            scene,
             BattleEvent::Revive,
             false,
             vec![apply(TEAM, Target::AllAllies)],
         ));
     }
-    m.triggers.extend([
-        trigger(input, BattleEvent::BattleStart, false, opening),
+    scene.add_triggers([
+        trigger(scene, BattleEvent::BattleStart, false, opening),
         trigger(
-            input,
+            scene,
             BattleEvent::Revive,
             true,
             vec![apply(STAGE, SelfUnit)],
         ),
         trigger(
-            input,
+            scene,
             BattleEvent::HpLost,
             true,
             vec![Effect::RestoreEventHp { fraction: 0.001 }],
         ),
     ]);
-    scene.allies[index].actions = vec![skill(input, i), ultimate(i, input.eidolons)];
+    scene.set_actions(vec![skill(input, i), ultimate(i, input.eidolons)]);
     Ok(())
 }

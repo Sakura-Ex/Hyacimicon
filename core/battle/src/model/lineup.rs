@@ -123,14 +123,20 @@ pub struct TeamBuild {
 }
 
 pub(crate) struct Team {
-    pub base_ids: BTreeMap<String, u32>,
-    pub after_install: Vec<fn(&mut CharacterSetup<'_>)>,
+    base_ids: BTreeMap<String, u32>,
+    /// 角色安装前，羁绊已交给 trait_status()，时刻由 register_performer 和星神共用。
     pub input: TeamBuild,
     pub elements: BTreeMap<String, Element>,
     pub paths: BTreeMap<String, CharacterPath>,
     /// 入场转化后按留场队员统计，保留同编号装备的实际件数。
     pub equipment_ids: Vec<u32>,
     pub equipment_counts: BTreeMap<String, usize>,
+}
+
+impl Team {
+    pub(crate) fn base_ids(&self) -> &BTreeMap<String, u32> {
+        &self.base_ids
+    }
 }
 
 enum LineupMode {
@@ -141,13 +147,15 @@ enum LineupMode {
 impl Scenario {
     pub(super) fn assemble_individual(
         &mut self,
+        owner: &str,
         install: impl FnOnce(&mut CharacterSetup<'_>) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.mechanics.lineup_installed {
             return Err("lineup already installed".into());
         }
+        self.validate_opposing_ids()?;
         self.assemble(|scene| {
-            install(&mut scene.character_setup())?;
+            install(&mut scene.character_setup(owner, &mut None, &mut Vec::new())?)?;
             scene.mechanics.individual_installed = true;
             Ok(())
         })
@@ -215,10 +223,7 @@ impl Scenario {
         if self.mechanics.soulglad_applied {
             return Err("Soulglad promotion already applied".into());
         }
-        if crate::currency_wars::soulglad::apply(&mut self.character_setup(), lineup, seed)? {
-            self.mechanics.soulglad_applied = true;
-        }
-        Ok(())
+        self.apply_soulglad_promotion(lineup, seed)
     }
 
     fn assemble_lineup(
@@ -229,6 +234,8 @@ impl Scenario {
         mut equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
         self.require_unassembled()?;
+        // 转化清理按实例 ID 移除配置，必须先排除与敌方共用的 ID。
+        self.validate_opposing_ids()?;
         // 让沿用布尔开关的角色也识别显式的一次秘技。常规组装直接借用输入。
         let mut lineup = std::borrow::Cow::Borrowed(lineup);
         if lineup.iter().any(|b| b.technique_uses > 0 && !b.technique) {
@@ -240,7 +247,6 @@ impl Scenario {
         let mut slots = vec![None; self.allies.len()];
         let mut team = Team {
             base_ids: BTreeMap::new(),
-            after_install: Vec::new(),
             input,
             elements: BTreeMap::new(),
             paths: BTreeMap::new(),
@@ -331,7 +337,7 @@ impl Scenario {
                 }
             }
             let mut retained: Vec<_> = (0..slots.len()).collect();
-            let converted = phainon::enter(&mut scene.character_setup(), &slots, &mut team.input)?;
+            let converted = scene.convert_front_allies(&slots, &mut team.input)?;
             for i in converted.into_iter().rev() {
                 scene.allies.remove(i);
                 slots.remove(i);
@@ -382,35 +388,52 @@ impl Scenario {
             for (index, original) in retained.into_iter().enumerate() {
                 if scene.is_participant(index) {
                     equip(scene, index, original)?;
+                    // 下一件装备和后续技能都按留场下标写入，回调不能调换实例。
+                    if scene.allies.len() != slots.len() {
+                        return Err("equipment changed lineup size".into());
+                    }
+                    for (slot, unit) in slots.iter().zip(&scene.allies) {
+                        let Some(build) = slot else { continue };
+                        if unit.id != build.owner {
+                            return Err(format!(
+                                "equipment changed lineup owner {:?}",
+                                build.owner
+                            ));
+                        }
+                    }
                 }
             }
-            let m = &mut scene.mechanics;
+            // 转化移除和装备回调都可能改变参与 ID 匹配的名单。
+            scene.validate_opposing_ids()?;
+            let m = &scene.mechanics;
             if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
                 return Err("currency wars panels must match allies".into());
             }
-            let mut setup = scene.character_setup();
             for &(i, build, reg) in &registered {
-                if setup.mechanics.participates(i) {
-                    team.base_ids.insert(build.owner.clone(), reg.base_id);
-                }
-                setup.prepare_character(i, build, reg)?;
+                team.base_ids.insert(build.owner.clone(), reg.base_id);
+                scene.prepare_character(i, build, reg)?;
             }
-            setup.mechanics.validate_positions(slots.len())?;
-            for (i, build, reg) in registered {
-                (reg.install)(&mut setup, i, build, reg, &mut team)?;
+            scene.mechanics.validate_positions(slots.len())?;
+            let mut moment = team.input.moment.take();
+            let mut after_install = Vec::new();
+            for (_, build, reg) in registered {
+                let mut setup =
+                    scene.character_setup(&build.owner, &mut moment, &mut after_install)?;
+                (reg.install)(&mut setup, build, reg, &team)?;
             }
-            for link in team.after_install {
-                link(&mut setup);
+            let mut links = scene.team_link_setup(&team);
+            for link in after_install {
+                link(&mut links)?;
             }
             if let Some(pair) = &team.input.twin_dragons {
-                crate::currency_wars::twin_dragons::bind(&mut setup, lineup, pair, &team.input)?;
+                links.bind_twin_dragons(lineup, pair, &team.input.imbibitor_lunae)?;
             }
-            scene.install_team_moment(team.input.moment)
+            scene.install_team_moment(moment)
         })
     }
 }
 
-impl CharacterSetup<'_> {
+impl Scenario {
     fn prepare_character(
         &mut self,
         i: usize,
@@ -437,23 +460,26 @@ impl CharacterSetup<'_> {
         if !(0.0..=unit.max_energy).contains(&unit.initial_energy) {
             return Err(format!("invalid initial energy for {:?}", unit.id));
         }
-        self.prepare_element(i, reg.element);
+        self.mechanics
+            .prepare_element(&unit.id, &self.waves, reg.element);
         Ok(())
     }
+}
 
-    pub(crate) fn prepare_element(&mut self, i: usize, element: Element) {
+impl Mechanics {
+    pub(super) fn prepare_element(&mut self, owner: &str, waves: &[Vec<Unit>], element: Element) {
         let blank = || ElementProfile {
             damage_bonus: Default::default(),
             resistance: Default::default(),
         };
-        let profiles = &mut self.mechanics.element_profiles;
+        let profiles = &mut self.element_profiles;
         profiles
-            .entry(self.allies[i].id.clone())
+            .entry(owner.into())
             .or_insert_with(blank)
             .damage_bonus
             .entry(element)
             .or_insert(0.);
-        for foe in self.waves.iter().flatten() {
+        for foe in waves.iter().flatten() {
             profiles
                 .entry(foe.id.clone())
                 .or_insert_with(blank)

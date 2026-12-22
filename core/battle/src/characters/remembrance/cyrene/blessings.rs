@@ -24,33 +24,34 @@ fn growth(input: &CharacterBuild) -> f64 {
 }
 
 fn status(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<(Property, f64)>,
     turns: Option<u32>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            stack_mode: StackMode::ReplaceGlobal,
-            max_stacks: 1,
-            lifetime: turns.map(|ticks| Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks,
-            }),
-            properties: properties
-                .into_iter()
-                .map(|(property, value)| PropertyChange {
-                    property,
-                    value: n(value),
-                })
-                .collect(),
-            burn_ratio: None,
-        },
-        None,
-    )
-    .map_err(|id| format!("duplicate Cyrene blessing {id}"))
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                stack_mode: StackMode::ReplaceGlobal,
+                max_stacks: 1,
+                lifetime: turns.map(|ticks| Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks,
+                }),
+                properties: properties
+                    .into_iter()
+                    .map(|(property, value)| PropertyChange {
+                        property,
+                        value: n(value),
+                    })
+                    .collect(),
+                burn_ratio: None,
+            },
+            None,
+        )
+        .map_err(|id| format!("duplicate Cyrene blessing {id}"))
 }
 
 fn apply(id: &str, target: Target) -> Effect {
@@ -96,23 +97,13 @@ fn ally(i: usize, effects: Vec<Effect>) -> Effect {
         effects,
     }
 }
-fn listen(
-    m: &mut Mechanics,
-    owner: &str,
-    event: BattleEvent,
-    subject: Option<&str>,
-    effects: Vec<Effect>,
-) {
-    m.triggers.push(Trigger {
-        owner: owner.into(),
-        event,
-        subject: subject.map(str::to_owned),
-        action: None,
-        effects,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-    });
+
+pub(crate) fn is_heir(id: u32) -> bool {
+    matches!(id, 1402..=1410 | 1412..=1415 | 8007 | 8008)
+}
+
+pub(crate) fn is_front_phainon(id: u32, row: Option<BattleRow>) -> bool {
+    id == 1408 && row == Some(BattleRow::Front)
 }
 
 // 角色身份由组装方提供。每个实例独立标记，避免按名字或技能猜测实际目标。
@@ -123,7 +114,7 @@ fn heirs<'a>(
 ) -> impl Iterator<Item = (usize, u32)> + 'a {
     scene.participants().filter_map(move |(i, unit)| {
         let id = *ids.get(&unit.id)?;
-        matches!(id, 1402..=1410 | 1412..=1415 | 8007 | 8008).then_some((i, id))
+        is_heir(id).then_some((i, id))
     })
 }
 fn marker(i: usize) -> String {
@@ -132,34 +123,31 @@ fn marker(i: usize) -> String {
 
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
-    _: usize,
     input: &CharacterBuild,
-    ids: &Ids,
+    team: &Team,
 ) -> Result<(), String> {
     let scale = growth(input);
-    let roster: Vec<_> = heirs(scene, ids).collect();
+    let roster = scene.cyrene_heirs(team)?;
     // 1141513、16–18、20、22–24 需接入对应角色的行动、资源和召唤逻辑。
-    for &(i, id) in &roster {
-        if !matches!(id, 1402 | 1403 | 1408 | 1409 | 1414 | 1415) {
+    for heir in &roster {
+        let id = heir.base_id();
+        if !matches!(id, 1402 | 1403 | 1408 | 1409 | 1414 | super::BASE_ID) {
             return Err(format!(
                 "Cyrene blessing unavailable for {} (base character {id}): missing recipient mechanics",
-                scene.allies[i].id
+                scene.allies()[heir.index()].id
             ));
         }
-        if id == 1408 && scene.mechanics.ally_row(i) == BattleRow::Front {
-            scene.prepare_element(i, crate::elements::Element::Fire);
-        }
+        scene.prepare_blessing_fire(heir);
     }
-    let m = &mut *scene.mechanics;
     status(
-        m,
+        scene,
         NORMAL,
         vec![(Property::DamageBonus, 0.2 * scale)],
         Some(2),
     )?;
-    status(m, ROMANCE, vec![], None)?;
+    status(scene, ROMANCE, vec![], None)?;
     status(
-        m,
+        scene,
         WEAVING,
         vec![
             (Property::DamageBonus, 0.36 * scale),
@@ -168,24 +156,21 @@ pub(super) fn install(
         None,
     )?;
     status(
-        m,
+        scene,
         TRIBBIE,
         vec![(Property::Bonus(Attribute::DefenseIgnore), 0.06 * scale)],
         None,
     )?;
-    status(m, EARTH, vec![(Property::DamageBonus, 0.12 * scale)], None)?;
-    for (i, id) in roster {
-        let key = marker(i);
-        let owner = &scene.allies[i].id;
-        status(m, &key, vec![], None)?;
-        listen(
-            m,
-            owner,
-            BattleEvent::BattleStart,
-            None,
-            vec![apply(&key, SelfUnit)],
-        );
-        let expire = match id {
+    status(
+        scene,
+        EARTH,
+        vec![(Property::DamageBonus, 0.12 * scale)],
+        None,
+    )?;
+    for heir in roster {
+        let key = marker(heir.index());
+        status(scene, &key, vec![], None)?;
+        let expire = match heir.base_id() {
             1402 => vec![remove(ROMANCE), remove(WEAVING)],
             1403 => vec![remove(TRIBBIE)],
             1408 => vec![set("phainon.cyrene_renewal", 0., SelfUnit)],
@@ -202,64 +187,36 @@ pub(super) fn install(
             ],
             _ => vec![],
         };
-        if !expire.is_empty() {
-            listen(m, owner, BattleEvent::Death, Some(&input.owner), expire);
-        }
-        if id == 1408 && m.ally_row(i) == BattleRow::Front {
-            crate::characters::destruction::phainon::blessing(m, owner, scale)?;
-        }
+        scene.add_heir_blessing(heir, apply(&key, SelfUnit), expire, scale)?;
     }
     Ok(())
 }
 
-pub(crate) fn link_sprites(scene: &mut CharacterSetup<'_>) {
-    let m = &mut *scene.mechanics;
-    if !m.modifier_definitions.contains_key(NORMAL) {
-        return;
+pub(crate) fn link_sprites(links: &mut TeamLinkSetup<'_>) -> Result<(), String> {
+    if !links.has_modifier(NORMAL) {
+        return Ok(());
     }
-    crate::characters::destruction::phainon::link_blessing(m);
-    let sprites: Vec<_> = m
-        .memosprites
-        .iter()
-        .map(|s| (s.owner.clone(), s.unit.id.clone()))
-        .collect();
-    for (owner, sprite) in sprites {
-        for modifier in [NORMAL, WEAVING] {
-            m.memosprite_status_links.push(MemospriteStatusLink {
-                memosprite: sprite.clone(),
-                modifier: modifier.into(),
-                direction: StatusLinkDirection::OwnerToSprite,
-                mode: StatusLinkMode::Shared,
-            });
+    crate::characters::destruction::phainon::link_blessing(links);
+    links.link_memosprites(&[NORMAL, WEAVING], |mut link| {
+        let (owner, sprite) = link.ids();
+        if sprite != format!("{owner}/garmentmaker") {
+            return Ok(());
         }
-        if sprite == format!("{owner}/garmentmaker") {
-            for source in [&owner, &sprite] {
-                listen(
-                    m,
-                    &owner,
-                    BattleEvent::AttackCompleted,
-                    Some(source),
-                    vec![when(
-                        has(ROMANCE, SelfUnit),
-                        vec![
-                            remove(ROMANCE),
-                            Effect::Energy {
-                                amount: 70.,
-                                target: SelfUnit,
-                            },
-                        ],
-                    )],
-                );
-            }
-            listen(
-                m,
-                &owner,
-                BattleEvent::MemospriteExit,
-                Some(&sprite),
-                vec![remove(WEAVING)],
-            );
-        }
-    }
+        let restore = vec![when(
+            has(ROMANCE, SelfUnit),
+            vec![
+                remove(ROMANCE),
+                Effect::Energy {
+                    amount: 70.,
+                    target: SelfUnit,
+                },
+            ],
+        )];
+        link.on_owner(BattleEvent::AttackCompleted, restore.clone());
+        link.on_sprite(BattleEvent::AttackCompleted, restore);
+        link.on_sprite(BattleEvent::MemospriteExit, vec![remove(WEAVING)]);
+        Ok(())
+    })
 }
 
 pub(super) fn on_cast(
@@ -287,7 +244,7 @@ pub(super) fn on_cast(
                     ],
                 ));
                 for (j, _) in scene.participants() {
-                    if scene.mechanics.ally_row(j) == BattleRow::Front {
+                    if scene.ally_row(j) == BattleRow::Front {
                         effects.push(ally(
                             j,
                             vec![
@@ -323,7 +280,7 @@ pub(super) fn grant(
                 set("cyrene.weave", 1., target),
             ],
             1403 => vec![apply(TRIBBIE, target)],
-            1408 if scene.mechanics.ally_row(i) == BattleRow::Front => vec![
+            _ if is_front_phainon(id, scene.line_row(i)) => vec![
                 set("phainon.cyrene_renewal", 1., target),
                 Effect::UltimateResource {
                     amount: n(6.),

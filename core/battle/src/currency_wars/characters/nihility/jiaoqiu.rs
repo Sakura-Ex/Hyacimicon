@@ -8,10 +8,9 @@ use crate::{
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     _reg: &CharacterRegistration,
-    _team: &mut Team,
+    _team: &Team,
 ) -> Result<(), String> {
     let (strength, step, burn, probability, count) = match input.stars {
         1 => (150., 0.02, 1.8, 0.5, 2),
@@ -19,12 +18,7 @@ pub(crate) fn install(
         3 => (330., 0.03, 3.24, 0.7, 4),
         _ => return Err("Jiaoqiu requires 1 to 3 stars".into()),
     };
-    let panel = scene
-        .mechanics
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Jiaoqiu panel")?;
-    panel.set_base(Some(strength), None, 1., 0.1);
+    scene.set_panel_base(Some(strength), None, 1., 0.1)?;
 
     // Debuff_Ultra.OnPhase1 先检查持续伤害，再进行一次整组概率判定。
     let target = Target::EventSource;
@@ -56,7 +50,6 @@ pub(crate) fn install(
     };
     base::install_talent(
         scene,
-        index,
         input,
         Talent {
             step,

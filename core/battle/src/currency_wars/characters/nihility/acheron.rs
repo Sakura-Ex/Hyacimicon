@@ -46,10 +46,9 @@ fn samidare(stars: u8, probability: f64) -> Effect {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     reg: &CharacterRegistration,
-    team: &mut Team,
+    team: &Team,
 ) -> Result<(), String> {
     // 紫电断空的 20% / 50% / 80% 已计入四费基础强度 175 / 280 / 500。
     let (strength, probability) = match input.stars {
@@ -59,29 +58,25 @@ pub(crate) fn install(
         _ => return Err("Acheron requires 1 to 3 stars".into()),
     };
     let on_damage = [samidare(input.stars, probability)];
-    base::install_with_rules(scene, index, input, reg, team, &on_damage, true)?;
+    base::install_with_rules(scene, input, reg, team, &on_damage, true)?;
 
-    let m = &mut *scene.mechanics;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Acheron panel")?;
-    panel.set_base(Some(strength), None, 0.5, 0.);
+    scene.set_panel_base(Some(strength), None, 0.5, 0.)?;
 
-    m.register_modifier(
-        EXECUTED,
-        ModifierDefinition {
-            properties: vec![],
-            stack_mode: StackMode::ReplaceBySource,
-            max_stacks: 1,
-            lifetime: None,
-            burn_ratio: None,
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Acheron modifier {id}"))?;
-    m.triggers.push(Trigger {
-        owner: input.owner.clone(),
+    scene
+        .register_modifier(
+            EXECUTED,
+            ModifierDefinition {
+                properties: vec![],
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                lifetime: None,
+                burn_ratio: None,
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Acheron modifier {id}"))?;
+    scene.add_trigger(Trigger {
+        owner: String::new(),
         event: BattleEvent::EnemyPhaseChanged,
         subject: None,
         action: None,

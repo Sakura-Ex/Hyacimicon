@@ -200,7 +200,7 @@ pub(crate) fn triggers(input: &CharacterBuild) -> Vec<Trigger> {
         event,
         subject,
         effects,
-        owner: input.owner.clone(),
+        owner: String::new(),
         action: None,
         uses: 0,
         expires_on: None,

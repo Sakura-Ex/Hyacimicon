@@ -82,17 +82,13 @@ fn skill(input: &CharacterBuild, i: usize) -> Action {
 
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     i: usize,
 ) -> Result<(), String> {
-    let unit = &mut scene.allies[index];
-    unit.max_energy = 0.;
-    unit.initial_energy = 0.;
-    unit.actions.push(skill(input, i));
-    let owner = &unit.id;
-    let m = &mut *scene.mechanics;
-    m.automatic_allies.insert(owner.clone());
+    scene.disable_energy();
+    scene.add_action(skill(input, i));
+    let owner = scene.owner().to_owned();
+    scene.set_automatic();
     let bonus = |property, value| PropertyChange {
         property,
         value: n(value),
@@ -137,18 +133,19 @@ pub(super) fn install(
     let form_id = format!("phainon.back.form/{owner}");
     let team_id = format!("phainon.back.team/{owner}");
     for (id, properties) in [(&form_id, form), (&team_id, team)] {
-        m.register_modifier(
-            id,
-            ModifierDefinition {
-                properties,
-                stack_mode: StackMode::ReplaceBySource,
-                max_stacks: 1,
-                lifetime: None,
-                burn_ratio: None,
-            },
-            None,
-        )
-        .map_err(|id| format!("conflicting Phainon modifier {id}"))?;
+        scene
+            .register_modifier(
+                id,
+                ModifierDefinition {
+                    properties,
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime: None,
+                    burn_ratio: None,
+                },
+                None,
+            )
+            .map_err(|id| format!("conflicting Phainon modifier {id}"))?;
     }
     let apply = |id: &str, target| Effect::AddModifier {
         id: id.into(),
@@ -169,7 +166,7 @@ pub(super) fn install(
         apply(&form_id, Target::SelfUnit),
         apply(&team_id, Target::AllAllies),
     ];
-    m.triggers.extend([
+    scene.add_triggers([
         trigger(BattleEvent::BattleStart, None, None, opening.clone()),
         trigger(BattleEvent::Revive, Some(owner.clone()), None, opening),
         trigger(
@@ -193,7 +190,7 @@ pub(super) fn install(
         // PC01_LuckListen 按攻击清零，在收尾时从实际命中的目标中选取生命上限最高者。
         let listen =
             |event, effect| trigger(event, Some(owner.clone()), Some(SKILL.into()), vec![effect]);
-        m.triggers.extend([
+        scene.add_triggers([
             listen(BattleEvent::AttackStart, set(DAMAGE, n(0.))),
             listen(
                 BattleEvent::Hit,

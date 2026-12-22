@@ -8,14 +8,15 @@ impl Scenario {
         stars: u8,
         moment: AhaMoment,
     ) -> Result<(), String> {
-        self.assemble_individual(|scene| scene.install_aha_front(owner, variant, stars, moment))
+        self.assemble_individual(owner, |scene| {
+            scene.install_aha_front(variant, stars, moment)
+        })
     }
 }
 
 impl CharacterSetup<'_> {
     pub(in crate::model) fn install_aha_front(
         &mut self,
-        owner: &str,
         variant: u32,
         stars: u8,
         moment: AhaMoment,
@@ -27,13 +28,14 @@ impl CharacterSetup<'_> {
         let config = AhaStar {
             full: None,
             extended_manifold: true,
-            owner: owner.into(),
+            owner: self.owner().into(),
             finale: kit.action.id.clone(),
 
             emanator_elation: kit.elation,
             emanator_crit_damage: kit.crit_damage,
         };
-        let i = self.install_finale(moment, config, kit.action)?;
+        self.install_finale(moment, config, kit.action)?;
+        let i = self.index();
         let panel = &mut self.mechanics.currency_wars[i];
         panel.row = BattleRow::Front;
         panel.set_base(Some(kit.strength), None, 0., 0.);
@@ -53,8 +55,8 @@ impl Scenario {
         moment: AhaMoment,
         build: AhaBuild,
     ) -> Result<(), String> {
-        self.assemble_individual(|scene| {
-            scene.install_aha_build(owner, moment, build, Some((variant, stars)), None)
+        self.assemble_individual(owner, |scene| {
+            scene.install_aha_with_moment(moment, build, Some((variant, stars)), None)
         })
     }
 }

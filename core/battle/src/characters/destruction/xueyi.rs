@@ -255,29 +255,28 @@ fn ultimate(input: &CharacterBuild, rules: Option<&Rules>, growth: f64) -> Actio
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     rules: Option<&Rules>,
 ) -> Result<(), String> {
     let growth = growth(input.levels.ultimate + 2 * u8::from(input.eidolons >= 5));
-    let m = &mut *scene.mechanics;
     let mut register = |id: &str, property, value, turns: Option<u32>| -> Result<(), String> {
-        m.register_modifier(
-            id,
-            ModifierDefinition {
-                properties: vec![PropertyChange { property, value }],
-                lifetime: turns.map(|ticks| Lifetime {
-                    event: BattleEvent::TurnEnd,
-                    unit: TickUnit::Owner,
-                    ticks,
-                }),
-                stack_mode: StackMode::ReplaceBySource,
-                max_stacks: 1,
-                burn_ratio: None,
-            },
-            None,
-        )
-        .map_err(|id| format!("conflicting Xueyi modifier {id:?}"))
+        scene
+            .register_modifier(
+                id,
+                ModifierDefinition {
+                    properties: vec![PropertyChange { property, value }],
+                    lifetime: turns.map(|ticks| Lifetime {
+                        event: BattleEvent::TurnEnd,
+                        unit: TickUnit::Owner,
+                        ticks,
+                    }),
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    burn_ratio: None,
+                },
+                None,
+            )
+            .map_err(|id| format!("conflicting Xueyi modifier {id:?}"))
     };
     let mut opening = vec![];
     if let Some(r) = rules {
@@ -340,8 +339,9 @@ pub(crate) fn install(
             None,
         )?;
     }
+    let owner = scene.owner().to_owned();
     let trigger = |event, subject, effects| Trigger {
-        owner: input.owner.clone(),
+        owner: owner.clone(),
         event,
         subject,
         action: None,
@@ -351,9 +351,9 @@ pub(crate) fn install(
         duration: 0,
     };
     if !opening.is_empty() {
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::Revive,
-            Some(input.owner.clone()),
+            Some(owner.clone()),
             opening.clone(),
         ));
     }
@@ -365,14 +365,13 @@ pub(crate) fn install(
         });
     }
     if !opening.is_empty() {
-        m.triggers
-            .push(trigger(BattleEvent::BattleStart, None, opening));
+        scene.add_trigger(trigger(BattleEvent::BattleStart, None, opening));
     }
     let mut attacks = actions(input, rules);
     attacks.push(ultimate(input, rules, growth));
-    scene.allies[index].actions = attacks;
+    scene.set_actions(attacks);
     if rules.is_none() {
-        targeting::install(m, input)?;
+        targeting::install(scene, input)?;
     }
-    karma::install(scene, index, input, rules)
+    karma::install(scene, input, rules)
 }

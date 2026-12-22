@@ -1,6 +1,6 @@
 //! 姬子·启行 1510。4.7 Avatar_HimekoNova_00_Ability、AvatarSkillConfig、
 //! AvatarRankConfig、AvatarSkillTreeConfig 1510004（助战与协议随天赋升级）。
-mod ultimate;
+pub(crate) mod ultimate;
 
 use crate::{
     characters::{attack_damage, skill_growth_steps as growth},
@@ -68,6 +68,14 @@ fn increment(key: &str, cap: f64) -> Effect {
     )
 }
 
+pub(crate) fn extra_beam(cap: f64) -> Effect {
+    increment(BEAMS, cap)
+}
+
+pub(crate) fn reset_beams() -> Effect {
+    set(BEAMS, n(0.))
+}
+
 fn check(key: &str, comparison: Comparison, threshold: f64) -> Condition {
     Condition::Compare {
         left: read(key),
@@ -107,16 +115,10 @@ fn remove(id: &str, target: Target) -> Effect {
     }
 }
 
-fn listen(
-    m: &mut Mechanics,
-    b: &CharacterBuild,
-    event: BattleEvent,
-    subject: Option<String>,
-    effects: Vec<Effect>,
-) {
-    m.triggers.push(Trigger {
-        owner: b.owner.clone(),
-        subject,
+fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
+        subject: own.then(|| scene.owner().into()),
         event,
         action: None,
         uses: 0,
@@ -147,7 +149,12 @@ fn hit(b: &CharacterBuild, target: Target, ty: AttackType, ratio: f64, stance: f
     effects
 }
 
-fn assist_hits(b: &CharacterBuild, growth: f64, own: bool, s2: bool) -> Vec<Effect> {
+fn assist_hits(
+    b: &CharacterBuild,
+    growth: f64,
+    own: bool,
+    alias: Option<AttackType>,
+) -> Vec<Effect> {
     let (area, count, bounce) = if own {
         (
             1. + 0.1 * growth,
@@ -166,10 +173,10 @@ fn assist_hits(b: &CharacterBuild, growth: f64, own: bool, s2: bool) -> Vec<Effe
             effects: hit(b, ContextTarget, AttackType::Direct, bounce * factor, 15.),
         }],
     });
-    if s2 {
+    if let Some(regarded_as) = alias {
         vec![Effect::WithAttackTypeAlias {
             original: AttackType::Direct,
-            regarded_as: AttackType::Ultimate,
+            regarded_as,
             effects: hits,
         }]
     } else {
@@ -177,7 +184,7 @@ fn assist_hits(b: &CharacterBuild, growth: f64, own: bool, s2: bool) -> Vec<Effe
     }
 }
 
-fn assist(b: &CharacterBuild, growth: f64, s2: bool) -> Action {
+fn assist(b: &CharacterBuild, growth: f64, alias: Option<AttackType>) -> Action {
     // 6195–6282，Skill51/52/53 在命中前重挂 CoDrive_Base，持续到施加者死亡。
     let mut effects = vec![
         apply(DRIVE, SelfUnit),
@@ -188,8 +195,8 @@ fn assist(b: &CharacterBuild, growth: f64, s2: bool) -> Action {
     }
     effects.push(Effect::Conditional {
         condition: check(SELF_USE, Comparison::Equal, 1.),
-        then_effects: assist_hits(b, growth, true, s2),
-        else_effects: assist_hits(b, growth, false, s2),
+        then_effects: assist_hits(b, growth, true, alias),
+        else_effects: assist_hits(b, growth, false, alias),
     });
     effects.push(Effect::AttackFinish);
     if b.eidolons >= 6 {
@@ -210,7 +217,7 @@ fn finish(_build: &CharacterBuild) -> Vec<Effect> {
     vec![set(USED, n(0.))]
 }
 
-fn switch(judgment: bool) -> Vec<Effect> {
+pub(crate) fn switch(judgment: bool) -> Vec<Effect> {
     let (active, old, target) = if judgment {
         (JUDGMENT, ANNIHILATION, SelfUnit)
     } else {
@@ -228,7 +235,7 @@ fn switch(judgment: bool) -> Vec<Effect> {
     )]
 }
 
-fn protocol(m: &mut Mechanics, b: &CharacterBuild, s2: bool) {
+fn protocol(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, annihilation: bool) {
     let cap = if b.eidolons >= 1 { 3. } else { 2. };
     let advance = |state: &str, amount: Expr, threshold: f64| {
         when(
@@ -254,10 +261,9 @@ fn protocol(m: &mut Mechanics, b: &CharacterBuild, s2: bool) {
     };
     // Model01.OnListenBeforeSkillUse 按施放者计数，包含固定队友。
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::BeforeSkillUse,
-        None,
+        false,
         vec![when(
             Condition::All {
                 conditions: vec![
@@ -275,7 +281,7 @@ fn protocol(m: &mut Mechanics, b: &CharacterBuild, s2: bool) {
             )],
         )],
     );
-    if !s2 {
+    if annihilation {
         let charge = advance(
             ANNIHILATION,
             Expr::Event {
@@ -284,10 +290,9 @@ fn protocol(m: &mut Mechanics, b: &CharacterBuild, s2: bool) {
             if b.eidolons >= 1 { 6. } else { 9. },
         );
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::AttackCompleted,
-            None,
+            false,
             vec![when(
                 Condition::All {
                     conditions: vec![
@@ -321,8 +326,15 @@ pub(crate) fn partner_judgment(id: u32) -> Option<bool> {
     }
 }
 
-fn registration(b: &CharacterBuild, team: &Team, s2: bool) -> AssistSkill {
-    let mut skill = AssistSkill {
+pub(crate) struct AssistRules {
+    pub skill: AssistSkill,
+    pub attack_alias: Option<AttackType>,
+    pub annihilation: bool,
+    pub turn_start: Vec<Effect>,
+}
+
+pub(crate) fn registration(b: &CharacterBuild) -> AssistSkill {
+    AssistSkill {
         action: ASSIST.into(),
         refresh_action: SKILL.into(),
         charges: CHARGES.into(),
@@ -337,12 +349,12 @@ fn registration(b: &CharacterBuild, team: &Team, s2: bool) -> AssistSkill {
         self_effects: vec![],
         other_effects: vec![],
         partner_effects: vec![],
-    };
-    if s2 {
-        skill.other_effects.push(increment(BEAMS, 6.));
-        return skill;
     }
-    for (unit, &id) in &team.base_ids {
+}
+
+fn partner_skill(b: &CharacterBuild, team: &Team) -> AssistSkill {
+    let mut skill = registration(b);
+    for (unit, &id) in team.base_ids() {
         let Some(judgment) = partner_judgment(id) else {
             continue;
         };
@@ -355,49 +367,59 @@ fn registration(b: &CharacterBuild, team: &Team, s2: bool) -> AssistSkill {
     skill
 }
 
-fn define(m: &mut Mechanics, id: &str, entries: &[(Property, f64)]) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties: entries
-                .iter()
-                .map(|&(property, value)| PropertyChange {
-                    property,
-                    value: n(value),
-                })
-                .collect(),
-            lifetime: Some(Lifetime {
-                event: BattleEvent::Death,
-                unit: TickUnit::Source,
-                ticks: 1,
-            }),
-            burn_ratio: None,
-            max_stacks: 1,
-            stack_mode: StackMode::ReplaceBySource,
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Himeko Nova modifier {id}"))
+fn define(
+    scene: &mut CharacterSetup<'_>,
+    id: &str,
+    entries: &[(Property, f64)],
+) -> Result<(), String> {
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties: entries
+                    .iter()
+                    .map(|&(property, value)| PropertyChange {
+                        property,
+                        value: n(value),
+                    })
+                    .collect(),
+                lifetime: Some(Lifetime {
+                    event: BattleEvent::Death,
+                    unit: TickUnit::Source,
+                    ticks: 1,
+                }),
+                burn_ratio: None,
+                max_stacks: 1,
+                stack_mode: StackMode::ReplaceBySource,
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Himeko Nova modifier {id}"))
 }
 
-fn passives(m: &mut Mechanics, b: &CharacterBuild, talent: f64, skill: f64) -> Result<(), String> {
+fn passives(
+    scene: &mut CharacterSetup<'_>,
+    b: &CharacterBuild,
+    talent: f64,
+    skill: f64,
+) -> Result<(), String> {
     let penetration = Property::Bonus(Attribute::ResistancePenetration);
     let mut field = vec![];
     let mut drive = vec![(Property::CritDamage, 0.4 * talent)];
     if b.eidolons >= 4 {
         drive.push((penetration, 0.1));
     }
-    define(m, DRIVE, &drive)?;
+    define(scene, DRIVE, &drive)?;
     if b.eidolons >= 6 {
         field.push((Property::ElementResistancePenetration(Element::Fire), 0.2));
-        define(m, E6, &[(Property::DamageBonus, 0.75)])?;
+        define(scene, E6, &[(Property::DamageBonus, 0.75)])?;
     }
-    define(m, FIELD, &field)?;
-    define(m, PEN, &[(penetration, 0.1 * talent)])?;
-    define(m, FLAG, &[(Property::DamageBonus, 0.1 * skill)])?;
+    define(scene, FIELD, &field)?;
+    define(scene, PEN, &[(penetration, 0.1 * talent)])?;
+    define(scene, FLAG, &[(Property::DamageBonus, 0.1 * skill)])?;
     let bonus = 0.5 * talent;
     define(
-        m,
+        scene,
         JUDGMENT,
         &[
             (Property::DamageBonus, bonus),
@@ -405,7 +427,7 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild, talent: f64, skill: f64) -> R
         ],
     )?;
     define(
-        m,
+        scene,
         ANNIHILATION,
         &[
             (Property::CritDamage, bonus),
@@ -416,7 +438,7 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild, talent: f64, skill: f64) -> R
         apply(FIELD, SelfUnit),
         set(CHARGES, n(if b.eidolons >= 2 { 2. } else { 1. })),
         set(SOURCE, n(0.)),
-        set(BEAMS, n(0.)),
+        reset_beams(),
         set(SELF_USE, n(0.)),
         set(PARTNER, n(0.)),
         set(TURNS, n(0.)),
@@ -426,13 +448,12 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild, talent: f64, skill: f64) -> R
     ];
     let mut opening = enter.clone();
     opening.push(set(USED, n(0.)));
-    listen(m, b, BattleEvent::BattleStart, None, opening);
-    listen(m, b, BattleEvent::Revive, Some(b.owner.clone()), enter);
+    listen(scene, BattleEvent::BattleStart, false, opening);
+    listen(scene, BattleEvent::Revive, true, enter);
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::Death,
-        Some(b.owner.clone()),
+        true,
         vec![set(TURNS, n(0.)), set(PROGRESS, n(0.)), set(CHARGES, n(0.))],
     );
     let mut refresh = vec![
@@ -443,17 +464,16 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild, talent: f64, skill: f64) -> R
         refresh.push(when(has(DRIVE), vec![apply(PEN, AllAllies)]));
     }
     for event in [BattleEvent::Revive, BattleEvent::MemospriteEnter] {
-        listen(m, b, event, None, refresh.clone());
+        listen(scene, event, false, refresh.clone());
     }
     Ok(())
 }
 
-fn turns(m: &mut Mechanics, b: &CharacterBuild, cap: f64) {
+fn turns(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, cap: f64) {
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::TurnStart,
-        Some(b.owner.clone()),
+        true,
         vec![when(
             check(TURNS, Comparison::Greater, 0.),
             vec![
@@ -466,18 +486,16 @@ fn turns(m: &mut Mechanics, b: &CharacterBuild, cap: f64) {
         )],
     );
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::TurnStart,
-        None,
+        false,
         vec![when(has(FLAG), vec![set(CHARGES, n(cap))])],
     );
     if b.traces.b1 {
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::TurnStart,
-            Some(b.owner.clone()),
+            true,
             vec![when(
                 check(CHARGES, Comparison::GreaterEqual, cap),
                 vec![Effect::RegenerateEnergy {
@@ -489,10 +507,9 @@ fn turns(m: &mut Mechanics, b: &CharacterBuild, cap: f64) {
     }
     if b.technique {
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::WaveStart,
-            None,
+            false,
             vec![Effect::RequestAreaSkill {
                 action: SKILL.into(),
             }],
@@ -502,38 +519,38 @@ fn turns(m: &mut Mechanics, b: &CharacterBuild, cap: f64) {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
-    reg: &CharacterRegistration,
-    team: &mut Team,
+    _: &CharacterRegistration,
+    team: &Team,
 ) -> Result<(), String> {
-    let s2 = reg.form == CharacterForm::FrontTalent;
+    let rules = AssistRules {
+        skill: partner_skill(b, team),
+        attack_alias: None,
+        annihilation: true,
+        turn_start: vec![],
+    };
+    install_actions(scene, b, rules)?;
+    ultimate::install(scene, b)
+}
+
+pub(crate) fn install_actions(
+    scene: &mut CharacterSetup<'_>,
+    b: &CharacterBuild,
+    rules: AssistRules,
+) -> Result<(), String> {
     let cap = if b.eidolons >= 2 { 2. } else { 1. };
     let bonus = 2 * u8::from(b.eidolons >= 5);
     let talent = growth(b.levels.talent + bonus);
     let skill = growth(b.levels.skill + bonus);
     let basic = b.levels.basic + u8::from(b.eidolons >= 3);
-    let m = &mut *scene.mechanics;
-    passives(m, b, 1. + 0.1 * talent, 1. + 0.1 * skill)?;
-    turns(m, b, cap);
-    if s2 {
-        // S2 AssistBonus.OnPhase1 每次清除上回合累计的附加次数。
-        listen(
-            m,
-            b,
-            BattleEvent::TurnStart,
-            Some(b.owner.clone()),
-            vec![set(BEAMS, n(0.))],
-        );
+    passives(scene, b, 1. + 0.1 * talent, 1. + 0.1 * skill)?;
+    turns(scene, b, cap);
+    if !rules.turn_start.is_empty() {
+        listen(scene, BattleEvent::TurnStart, true, rules.turn_start);
     }
-    protocol(m, b, s2);
-    if m.assist_skills
-        .insert(b.owner.clone(), registration(b, team, s2))
-        .is_some()
-    {
-        return Err(format!("conflicting assist skill for {}", b.owner));
-    }
-    scene.allies[index].actions = vec![
+    protocol(scene, b, rules.annihilation);
+    scene.register_assist_skill(rules.skill)?;
+    scene.set_actions(vec![
         Action {
             id: SKILL.into(),
             kind: ActionKind::Skill,
@@ -562,10 +579,7 @@ pub(crate) fn install(
                 30.,
             ),
         },
-        assist(b, talent, s2),
-    ];
-    if s2 {
-        crate::currency_wars::characters::himeko_departure::install(scene, b, team, switch(true))?;
-    }
-    ultimate::install(scene, index, b)
+        assist(b, talent, rules.attack_alias),
+    ]);
+    Ok(())
 }

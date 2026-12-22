@@ -64,11 +64,11 @@ fn action(input: &CharacterBuild, i: usize, ultimate: bool) -> Action {
     }
 }
 
-fn passives(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
+fn passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
     let mut opening = vec![apply(POINT, Target::SelfUnit)];
     // 小伊卡动态继承主人的暴击率、暴击伤害和治疗加成。
     define(
-        m,
+        scene,
         POINT,
         vec![
             bonus(Property::Bonus(Attribute::CritRate), 1.),
@@ -77,14 +77,13 @@ fn passives(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
     )?;
     if input.eidolons >= 1 {
         let id = "hyacine.back.rank1";
-        define(m, id, vec![bonus(Property::MaxHpRatio, 0.5)])?;
+        define(scene, id, vec![bonus(Property::MaxHpRatio, 0.5)])?;
         let front = each(
             TargetArea::Row(BattleRow::Front),
             vec![apply(id, Target::ContextTarget)],
         );
         opening.push(front.clone());
-        m.triggers
-            .push(trigger(input, BattleEvent::MemospriteEnter, vec![front]));
+        scene.add_trigger(trigger(input, BattleEvent::MemospriteEnter, vec![front]));
     }
     if input.eidolons >= 4 {
         let speed = Expr::Attribute {
@@ -99,7 +98,7 @@ fn passives(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
             .into(),
         };
         define(
-            m,
+            scene,
             RANK4,
             vec![PropertyChange {
                 property: Property::Conversion {
@@ -117,52 +116,33 @@ fn passives(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
     lock.subject = Some(input.owner.clone());
-    m.triggers.extend([
+    scene.add_triggers([
         trigger(input, BattleEvent::BattleStart, opening.clone()),
         trigger(input, BattleEvent::Revive, opening),
         lock,
     ]);
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
-    for panel in &mut m.currency_wars {
-        panel.independent_multiplier += 0.03 * f64::from(ranks);
-    }
-    base::eidolons(m, input, true)
+    let bonus = 0.03 * f64::from(ranks);
+    scene.add_team_multiplier(bonus, bonus);
+    base::eidolons(scene, input, true)
 }
 
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     i: usize,
 ) -> Result<(), String> {
-    let unit = &mut scene.allies[index];
-    let stage = [1.6, 2., 2.4][i];
-    unit.stats.speed *= stage;
-    unit.actions = vec![action(input, i, false), action(input, i, true)];
-    let m = &mut *scene.mechanics;
-    *m.base_speed
-        .get_mut(&input.owner)
-        .ok_or("missing Hyacine base speed")? *= stage;
-    m.automatic_allies.insert(input.owner.clone());
-    passives(m, input)?;
+    scene.base_speed().ok_or("missing Hyacine base speed")?;
+    scene.scale_speed([1.6, 2., 2.4][i]);
+    scene.set_actions(vec![action(input, i, false), action(input, i, true)]);
+    scene.set_automatic();
+    passives(scene, input)?;
     let clear = if input.eidolons >= 6 { 0.12 } else { 0.5 };
     let attack = base::ica_skill(input, [0.2, 0.25, 0.35][i], clear);
-    base::install_ica(scene, index, input, attack, 0.5)?;
-    // 后台风堇召出的忆灵占前台格，强度按小伊卡自己的阵位读取。
-    let sprite = scene
-        .mechanics
-        .memosprites
-        .iter_mut()
-        .find(|sprite| sprite.owner == input.owner)
-        .ok_or("missing backline Hyacine memosprite")?;
-    let panel = sprite
-        .currency_wars
-        .as_mut()
-        .ok_or("missing Ica currency wars panel")?;
-    panel.row = BattleRow::Front;
-    base::common(
-        scene.mechanics,
+    base::install_ica(
+        scene,
         input,
+        attack,
         Some(Back {
             heal_ratio: [0.02, 0.04, 0.08][i],
             heal_flat: [20., 40., 80.][i],

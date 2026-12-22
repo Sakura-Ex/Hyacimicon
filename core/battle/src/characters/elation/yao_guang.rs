@@ -319,7 +319,7 @@ fn basic(b: &CharacterBuild, kit: &YaoGuang) -> Action {
     )
 }
 
-fn statuses(m: &mut Mechanics, kit: &YaoGuang) -> Result<(), String> {
+fn statuses(scene: &mut CharacterSetup<'_>, kit: &YaoGuang) -> Result<(), String> {
     let turns = |event| {
         Some(Lifetime {
             event,
@@ -361,31 +361,30 @@ fn statuses(m: &mut Mechanics, kit: &YaoGuang) -> Result<(), String> {
             bonus(Property::Vulnerability, kit.vulnerability),
         ),
     ] {
-        m.register_modifier(
-            id,
-            ModifierDefinition {
-                stack_mode: StackMode::ReplaceGlobal,
-                max_stacks: 1,
-                burn_ratio: None,
-                lifetime,
-                properties,
-            },
-            None,
-        )
-        .map_err(|id| format!("duplicate modifier {id}"))?;
+        scene
+            .register_modifier(
+                id,
+                ModifierDefinition {
+                    stack_mode: StackMode::ReplaceGlobal,
+                    max_stacks: 1,
+                    burn_ratio: None,
+                    lifetime,
+                    properties,
+                },
+                None,
+            )
+            .map_err(|id| format!("duplicate modifier {id}"))?;
     }
     Ok(())
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    i: usize,
     b: &CharacterBuild,
     kit: &YaoGuang,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
-    m.base_speed.entry(b.owner.clone()).or_insert(101.);
-    statuses(m, kit)?;
+    scene.ensure_base_speed(101.);
+    statuses(scene, kit)?;
     let mut actions = vec![];
     let mut field = vec![apply(FIELD, Target::AllAllies)];
     if !kit.war {
@@ -394,13 +393,10 @@ pub(crate) fn install(
         });
     }
     actions.push(action(SKILL, ActionKind::Skill, 30., field));
-    m.auto_skip_with_modifier
-        .entry(b.owner.clone())
-        .or_default()
-        .insert(SKILL.into(), FIELD.into());
+    scene.auto_skip_with_modifier(SKILL, FIELD);
     if kit.war || b.technique {
-        m.triggers.push(Trigger {
-            owner: b.owner.clone(),
+        scene.add_trigger(Trigger {
+            owner: scene.owner().into(),
             event: BattleEvent::BattleStart,
             subject: None,
             action: None,
@@ -413,6 +409,6 @@ pub(crate) fn install(
         });
     }
     actions.extend([basic(b, kit), ultimate(kit), performance(b, kit)]);
-    scene.allies[i].actions = actions;
+    scene.set_actions(actions);
     Ok(())
 }

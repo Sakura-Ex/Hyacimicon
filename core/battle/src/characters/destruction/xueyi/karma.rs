@@ -204,41 +204,40 @@ fn follow_up(input: &CharacterBuild, rules: Option<&Rules>, cap: f64) -> Action 
 
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     rules: Option<&Rules>,
 ) -> Result<(), String> {
     let cap = if input.eidolons >= 6 { 6. } else { 8. };
     let action = follow_up(input, rules, cap);
-    let m = &mut *scene.mechanics;
-    if m.dynamic_values
-        .get(&input.owner)
-        .is_some_and(|values| values.contains_key(KARMA) || values.contains_key(OVERFLOW))
-    {
-        return Err(format!("conflicting Xueyi resources for {:?}", input.owner));
+    if scene.value(KARMA).is_some() || scene.value(OVERFLOW).is_some() {
+        return Err(format!(
+            "conflicting Xueyi resources for {:?}",
+            scene.owner()
+        ));
     }
     if input.eidolons >= 1 {
-        m.register_modifier(
-            E1,
-            ModifierDefinition {
-                properties: vec![PropertyChange {
-                    property: Property::InsertDamageBonus,
-                    value: n(0.4),
-                }],
-                lifetime: None,
-                stack_mode: StackMode::ReplaceBySource,
-                max_stacks: 1,
-                burn_ratio: None,
-            },
-            None,
-        )
-        .map_err(|id| format!("conflicting Xueyi modifier {id:?}"))?;
+        scene
+            .register_modifier(
+                E1,
+                ModifierDefinition {
+                    properties: vec![PropertyChange {
+                        property: Property::InsertDamageBonus,
+                        value: n(0.4),
+                    }],
+                    lifetime: None,
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    burn_ratio: None,
+                },
+                None,
+            )
+            .map_err(|id| format!("conflicting Xueyi modifier {id:?}"))?;
     }
-    let values = m.dynamic_values.entry(input.owner.clone()).or_default();
-    values.insert(KARMA.into(), 0.);
-    values.insert(OVERFLOW.into(), 0.);
+    scene.set_value(KARMA.into(), 0.);
+    scene.set_value(OVERFLOW.into(), 0.);
+    let owner = scene.owner().to_owned();
     let trigger = |event, effects| Trigger {
-        owner: input.owner.clone(),
+        owner: owner.clone(),
         event,
         subject: None,
         action: None,
@@ -253,17 +252,17 @@ pub(super) fn install(
         .into_iter()
         .chain(input.technique.then_some(TECHNIQUE))
     {
-        m.triggers.push(Trigger {
-            subject: Some(input.owner.clone()),
+        scene.add_trigger(Trigger {
+            subject: Some(owner.clone()),
             action: Some(id.into()),
             ..trigger(BattleEvent::AttackCompleted, vec![own.clone(), ready(cap)])
         });
     }
-    m.triggers.extend([
+    scene.add_triggers([
         trigger(BattleEvent::AttackCompleted, vec![ally]),
         trigger(BattleEvent::WaveStart, vec![ready(cap)]),
         trigger(BattleEvent::EnemyReinforced, vec![ready(cap)]),
     ]);
-    scene.allies[index].actions.push(action);
+    scene.add_action(action);
     Ok(())
 }

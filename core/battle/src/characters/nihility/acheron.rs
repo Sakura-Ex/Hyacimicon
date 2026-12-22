@@ -105,7 +105,7 @@ fn skill(b: &CharacterBuild, abyss: f64) -> Action {
 
 fn trigger(b: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: b.owner.clone(),
+        owner: String::new(),
         subject: (event == BattleEvent::TurnStart).then(|| b.owner.clone()),
         event,
         action: None,
@@ -116,13 +116,13 @@ fn trigger(b: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trig
     }
 }
 
-fn pursuit(m: &mut Mechanics, b: &CharacterBuild, abyss: f64) -> Action {
-    m.triggers.push(trigger(
+fn pursuit(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, abyss: f64) -> Action {
+    scene.add_trigger(trigger(
         b,
         BattleEvent::TurnStart,
         vec![set(SelfUnit, USED, n(0.))],
     ));
-    m.triggers.push(trigger(
+    scene.add_trigger(trigger(
         b,
         BattleEvent::AttackCompleted,
         vec![Effect::Conditional {
@@ -168,13 +168,11 @@ fn abyss(scene: &CharacterSetup<'_>, team: &Team, b: &CharacterBuild, include_ba
         return 1.;
     }
     let others = scene
-        .allies
-        .iter()
-        .enumerate()
+        .participants()
         .filter(|(i, unit)| {
-            unit.id != b.owner
+            *i != scene.index()
                 && team.paths.get(&unit.id) == Some(&CharacterPath::Nihility)
-                && (include_back || scene.mechanics.ally_row(*i) == BattleRow::Front)
+                && (include_back || scene.ally_row(*i) == BattleRow::Front)
         })
         .count();
     // PointB2 先扣除自身，至少有一名其他虚无角色时才检查二魂。
@@ -203,12 +201,14 @@ fn apply(id: &str, target: Target) -> Effect {
     }
 }
 
-fn install_modifiers(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
+fn install_modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let conflict = |id: &str| format!("conflicting Acheron modifier {id}");
     let mut definitions = ultimate::modifiers(b);
     definitions.insert(resources::KNOT.into(), definition(vec![], 9));
     for (id, modifier) in definitions {
-        m.register_modifier(&id, modifier, None).map_err(conflict)?;
+        scene
+            .register_modifier(&id, modifier, None)
+            .map_err(conflict)?;
     }
     if b.eidolons >= 1 {
         let mut properties = vec![PropertyChange {
@@ -221,38 +221,40 @@ fn install_modifiers(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String
                 value: n(0.2),
             });
         }
-        m.register_modifier(PASSIVE, definition(properties, 1), None)
+        scene
+            .register_modifier(PASSIVE, definition(properties, 1), None)
             .map_err(conflict)?;
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             b,
             BattleEvent::BattleStart,
             vec![apply(PASSIVE, SelfUnit)],
         ));
     }
     if b.eidolons >= 4 {
-        m.register_modifier(
-            E4,
-            definition(
-                vec![PropertyChange {
-                    property: Property::UltimateVulnerability,
-                    value: n(0.08),
-                }],
-                1,
-            ),
-            Some(StatusRule {
-                kind: StatusKind::Debuff,
-                dispellable: false,
-                chance: None,
-            }),
-        )
-        .map_err(conflict)?;
+        scene
+            .register_modifier(
+                E4,
+                definition(
+                    vec![PropertyChange {
+                        property: Property::UltimateVulnerability,
+                        value: n(0.08),
+                    }],
+                    1,
+                ),
+                Some(StatusRule {
+                    kind: StatusKind::Debuff,
+                    dispellable: false,
+                    chance: None,
+                }),
+            )
+            .map_err(conflict)?;
         for event in [
             BattleEvent::BattleStart,
             BattleEvent::WaveStart,
             BattleEvent::EnemyReinforced,
             BattleEvent::EnemyPhaseChanged,
         ] {
-            m.triggers.push(trigger(
+            scene.add_trigger(trigger(
                 b,
                 event,
                 vec![Effect::WithTargets {
@@ -272,16 +274,16 @@ fn install_modifiers(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String
     Ok(())
 }
 
-fn technique(m: &mut Mechanics, b: &CharacterBuild, ult: &mut Action) {
+fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Effect {
     let mut opening = vec![set(SelfUnit, TECH, n(1.))];
     opening.extend(hit(b, AllEnemies, AttackType::Maze, 2., 20.));
     opening.push(Effect::AttackFinish);
-    m.triggers.push(trigger(
+    scene.add_trigger(trigger(
         b,
         BattleEvent::WaveStart,
         resources::technique(b, opening),
     ));
-    ult.effects.push(resources::when_positive(
+    resources::when_positive(
         read(SelfUnit, TECH),
         vec![
             set(SelfUnit, TECH, n(0.)),
@@ -294,54 +296,50 @@ fn technique(m: &mut Mechanics, b: &CharacterBuild, ult: &mut Action) {
                 else_effects: resources::gain_highest(b, 1.),
             },
         ],
-    ));
+    )
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     reg: &CharacterRegistration,
-    team: &mut Team,
+    team: &Team,
 ) -> Result<(), String> {
-    install_with_rules(scene, index, b, reg, team, &[], false)
+    install_with_rules(scene, b, reg, team, &[], false)
 }
 
 pub(crate) fn install_with_rules(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     _reg: &CharacterRegistration,
-    team: &mut Team,
+    team: &Team,
     on_damage: &[Effect],
     include_back: bool,
 ) -> Result<(), String> {
     let multiplier = abyss(scene, team, b, include_back);
-    let unit = &mut scene.allies[index];
-    let m = &mut *scene.mechanics;
-    if m.ultimate_resources.contains_key(&b.owner) {
-        return Err(format!("conflicting Acheron resource for {:?}", b.owner));
+    if scene.has_ultimate_resource() {
+        return Err(format!(
+            "conflicting Acheron resource for {:?}",
+            scene.owner()
+        ));
     }
     // 注册表允许组装时指定初始残梦。安装后普通能量槽为空，终结技由专属资源付款。
-    m.ultimate_resources.insert(
-        b.owner.clone(),
-        UltimateResource {
-            initial: b.initial_energy.unwrap_or(0.),
-            maximum: 9.,
-            cost: 9.,
-        },
-    );
-    unit.initial_energy = 0.;
-    unit.max_energy = 0.;
-    install_modifiers(m, b)?;
-    m.triggers.extend(resources::triggers(b));
+    scene.set_ultimate_resource(UltimateResource {
+        initial: b.initial_energy.unwrap_or(0.),
+        maximum: 9.,
+        cost: 9.,
+    });
+    scene.disable_energy();
+    install_modifiers(scene, b)?;
+    scene.add_triggers(resources::triggers(b));
     let mut ult = ultimate::action(b, on_damage, multiplier);
     if b.technique {
-        technique(m, b, &mut ult);
+        ult.effects.push(technique(scene, b));
     }
-    unit.actions = vec![skill(b, multiplier), basic(b, multiplier), ult];
+    scene.set_actions(vec![skill(b, multiplier), basic(b, multiplier), ult]);
     if b.ex_rank {
-        unit.actions.push(pursuit(m, b, multiplier));
+        let follow = pursuit(scene, b, multiplier);
+        scene.add_action(follow);
     }
     Ok(())
 }

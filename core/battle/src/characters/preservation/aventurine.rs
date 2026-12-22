@@ -184,17 +184,11 @@ fn remove(id: &str) -> Effect {
         from_any_source: false,
     }
 }
-fn listen(
-    m: &mut Mechanics,
-    b: &CharacterBuild,
-    event: BattleEvent,
-    own: bool,
-    effects: Vec<Effect>,
-) {
-    m.triggers.push(Trigger {
-        owner: b.owner.clone(),
+fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
         event,
-        subject: own.then(|| b.owner.clone()),
+        subject: own.then(|| scene.owner().into()),
         action: None,
         uses: 0,
         duration: 0,
@@ -343,28 +337,29 @@ fn follow(b: &CharacterBuild, r: Rules) -> Action {
 }
 
 fn define(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     ticks: u32,
     status: Option<StatusRule>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            max_stacks: 1,
-            stack_mode: StackMode::ReplaceBySource,
-            burn_ratio: None,
-            lifetime: (ticks > 0).then_some(Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks,
-            }),
-        },
-        status,
-    )
-    .map_err(|id| format!("conflicting Aventurine modifier {id}"))
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                max_stacks: 1,
+                stack_mode: StackMode::ReplaceBySource,
+                burn_ratio: None,
+                lifetime: (ticks > 0).then_some(Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks,
+                }),
+            },
+            status,
+        )
+        .map_err(|id| format!("conflicting Aventurine modifier {id}"))
 }
 fn prop(property: Property, value: f64) -> PropertyChange {
     PropertyChange {
@@ -372,9 +367,9 @@ fn prop(property: Property, value: f64) -> PropertyChange {
         value: n(value),
     }
 }
-fn debuff(m: &mut Mechanics, id: &str, change: PropertyChange) -> Result<(), String> {
+fn debuff(scene: &mut CharacterSetup<'_>, id: &str, change: PropertyChange) -> Result<(), String> {
     define(
-        m,
+        scene,
         id,
         vec![change],
         3,
@@ -387,18 +382,22 @@ fn debuff(m: &mut Mechanics, id: &str, change: PropertyChange) -> Result<(), Str
 }
 
 fn passives(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     r: Rules,
-    opening: &mut Vec<Effect>,
-) -> Result<(), String> {
-    debuff(m, CRIT, prop(Property::CritDamageTaken, r.crit_taken))?;
+) -> Result<Vec<Effect>, String> {
+    let mut opening = vec![set(POINTS, n(0.))];
+    debuff(scene, CRIT, prop(Property::CritDamageTaken, r.crit_taken))?;
     if b.eidolons >= 2 && !r.back {
-        debuff(m, RES, prop(Property::Bonus(Attribute::Resistance), -0.12))?;
+        debuff(
+            scene,
+            RES,
+            prop(Property::Bonus(Attribute::Resistance), -0.12),
+        )?;
     }
     if b.eidolons >= 4 {
         define(
-            m,
+            scene,
             DEF,
             vec![prop(Property::DefenseAddedRatio, 0.4)],
             2,
@@ -446,17 +445,16 @@ fn passives(
         });
     }
     if !properties.is_empty() {
-        define(m, PASSIVE, properties, 0, None)?;
+        define(scene, PASSIVE, properties, 0, None)?;
         opening.push(apply(PASSIVE, SelfUnit));
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::Revive,
             true,
             vec![apply(PASSIVE, SelfUnit)],
         );
     }
-    m.shield_bonuses.entry(b.owner.clone()).or_default().insert(
+    scene.set_shield_bonuses(
         SHIELD,
         ShieldBonuses {
             effect_res: r.eff_res,
@@ -465,10 +463,10 @@ fn passives(
             self_only_control: !r.back,
         },
     );
-    Ok(())
+    Ok(opening)
 }
 
-fn talent(m: &mut Mechanics, b: &CharacterBuild, r: Rules) {
+fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, r: Rules) {
     let mut conditions = vec![
         Condition::EventTargetInTeam,
         Condition::AttackedWithShield { key: SHIELD },
@@ -490,8 +488,7 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild, r: Rules) {
         }]
     };
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::UnitAttacked,
         false,
         vec![when(conditions, received)],
@@ -523,22 +520,19 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild, r: Rules) {
             });
         }
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::TurnStart,
             true,
             vec![set(ALLY_COUNT, n(0.))],
         );
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::AttackStart,
             false,
             vec![set(INSERT, n(0.))],
         );
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::Hit,
             false,
             vec![when(checks, vec![set(INSERT, n(1.))])],
@@ -549,8 +543,7 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild, r: Rules) {
         ];
         add_point.extend(gain(n(r.ally_points)));
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::AfterAttack,
             false,
             vec![when(
@@ -569,23 +562,19 @@ fn talent(m: &mut Mechanics, b: &CharacterBuild, r: Rules) {
         BattleEvent::EnemyPhaseChanged,
         BattleEvent::ActionEnd,
     ] {
-        listen(m, b, event, false, vec![ready()]);
+        listen(scene, event, false, vec![ready()]);
     }
 }
 
-fn automatic(m: &mut Mechanics, b: &CharacterBuild, r: Rules) -> Result<(), String> {
+fn automatic(scene: &mut CharacterSetup<'_>, r: Rules) -> Result<(), String> {
     if r.back {
-        m.automatic_allies.insert(b.owner.clone());
+        scene.set_automatic();
         return Ok(());
     }
-    define(m, HOLD, vec![], 0, None)?;
-    m.auto_skip_with_modifier
-        .entry(b.owner.clone())
-        .or_default()
-        .insert(SKILL.into(), HOLD.into());
+    define(scene, HOLD, vec![], 0, None)?;
+    scene.auto_skip_with_modifier(SKILL, HOLD);
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::TurnStart,
         true,
         vec![
@@ -602,45 +591,32 @@ fn automatic(m: &mut Mechanics, b: &CharacterBuild, r: Rules) -> Result<(), Stri
             )]),
         ],
     );
-    listen(m, b, BattleEvent::TurnEnd, true, vec![remove(HOLD)]);
+    listen(scene, BattleEvent::TurnEnd, true, vec![remove(HOLD)]);
     Ok(())
 }
-pub(crate) fn install(
-    scene: &mut CharacterSetup<'_>,
-    index: usize,
-    b: &CharacterBuild,
-) -> Result<(), String> {
-    install_with_rules(scene, index, b, Rules::new(b))
+pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
+    install_with_rules(scene, b, Rules::new(b), std::convert::identity)
 }
 pub(crate) fn install_with_rules(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     r: Rules,
+    wrap_attack: impl Fn(Action) -> Action,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
     if b.eidolons >= 4 || b.technique && !r.back {
-        for unit in scene.allies.iter() {
-            m.base_defense
-                .entry(unit.id.clone())
-                .or_insert(unit.stats.defense);
-        }
+        scene.prepare_ally_defenses();
     }
-    let mut opening = vec![set(POINTS, n(0.))];
-    passives(m, b, r, &mut opening)?;
+    let mut opening = passives(scene, b, r)?;
     if b.technique && !r.back {
-        technique(m, &mut opening, b.technique_uses.max(1))?;
+        opening.extend(technique(scene, b.technique_uses.max(1))?);
     }
     if b.traces.b2 || r.back {
         opening.push(r.team_shield(false, r.opening_factor));
     }
-    listen(m, b, BattleEvent::BattleStart, false, opening);
-    talent(m, b, r);
-    automatic(m, b, r)?;
-    m.strong_enemy_targets
-        .entry(b.owner.clone())
-        .or_default()
-        .insert(ULT.into(), CRIT.into());
+    listen(scene, BattleEvent::BattleStart, false, opening);
+    talent(scene, b, r);
+    automatic(scene, r)?;
+    scene.prefer_strong_enemy(ULT, CRIT);
     let mut actions = vec![Action {
         id: SKILL.into(),
         kind: ActionKind::Skill,
@@ -653,19 +629,19 @@ pub(crate) fn install_with_rules(
     if !r.back {
         actions.push(basic(b));
     }
-    actions.extend([ultimate(b, r), follow(b, r)]);
-    scene.allies[index].actions = actions;
+    actions.extend([wrap_attack(ultimate(b, r)), wrap_attack(follow(b, r))]);
+    scene.set_actions(actions);
     Ok(())
 }
 
-fn technique(m: &mut Mechanics, opening: &mut Vec<Effect>, uses: u8) -> Result<(), String> {
+fn technique(scene: &mut CharacterSetup<'_>, uses: u8) -> Result<[Effect; 3], String> {
     const ROLL: &str = "aventurine.technique_roll";
     const R: &str = "aventurine.technique_r";
     const SR: &str = "aventurine.technique_sr";
     const SSR: &str = "aventurine.technique_ssr";
     for (id, ratio) in [(R, 0.24), (SR, 0.36), (SSR, 0.6)] {
         define(
-            m,
+            scene,
             id,
             vec![prop(Property::DefenseAddedRatio, ratio)],
             3,
@@ -675,8 +651,7 @@ fn technique(m: &mut Mechanics, opening: &mut Vec<Effect>, uses: u8) -> Result<(
     // LocalPlayer_Aventurine_00_Ability 的权重和 _no_ssr_times 阈值均来自
     // 未赋值的动态参数。三档暂按 2:3:1 抽取，保底阈值待核对。
     const DRAW: &str = "aventurine.technique_draw";
-    opening.push(set(ROLL, n(0.)));
-    opening.push(Effect::Repeat {
+    let rolls = Effect::Repeat {
         count: n(f64::from(uses)),
         effects: vec![
             Effect::RandomInteger {
@@ -692,9 +667,9 @@ fn technique(m: &mut Mechanics, opening: &mut Vec<Effect>, uses: u8) -> Result<(
                 },
             ),
         ],
-    });
+    };
     // 全队共享最高结果，重复使用只刷新候选档位，最终统一施加一次。
-    opening.push(Effect::Conditional {
+    let buff = Effect::Conditional {
         condition: cond(ROLL, Comparison::LessEqual, 2.),
         then_effects: vec![apply(R, AllAllies)],
         else_effects: vec![Effect::Conditional {
@@ -702,6 +677,6 @@ fn technique(m: &mut Mechanics, opening: &mut Vec<Effect>, uses: u8) -> Result<(
             then_effects: vec![apply(SR, AllAllies)],
             else_effects: vec![apply(SSR, AllAllies)],
         }],
-    });
-    Ok(())
+    };
+    Ok([set(ROLL, n(0.)), rolls, buff])
 }

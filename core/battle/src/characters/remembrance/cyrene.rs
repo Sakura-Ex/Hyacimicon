@@ -17,6 +17,7 @@ use Target::{
     OwnedMemosprite, SelfUnit,
 };
 
+pub(crate) const BASE_ID: u32 = 1415;
 pub(crate) const BASIC: &str = "cyrene.basic";
 pub(crate) const ENHANCED_BASIC: &str = "cyrene.enhanced_basic";
 pub(crate) const SKILL: &str = "cyrene.skill";
@@ -130,37 +131,37 @@ fn change(property: Property, value: f64) -> PropertyChange {
     }
 }
 fn define(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     max_stacks: u32,
     properties: Vec<PropertyChange>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            max_stacks,
-            properties,
-            lifetime: None,
-            burn_ratio: None,
-            stack_mode: if max_stacks > 1 {
-                StackMode::AddBySource
-            } else {
-                StackMode::ReplaceBySource
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                max_stacks,
+                properties,
+                lifetime: None,
+                burn_ratio: None,
+                stack_mode: if max_stacks > 1 {
+                    StackMode::AddBySource
+                } else {
+                    StackMode::ReplaceBySource
+                },
             },
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Cyrene modifier {id}"))
+            None,
+        )
+        .map_err(|id| format!("conflicting Cyrene modifier {id}"))
 }
 fn listen(
-    m: &mut Mechanics,
-    owner: &str,
+    scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
     subject: Option<&str>,
     effects: Vec<Effect>,
 ) {
-    m.triggers.push(Trigger {
-        owner: owner.into(),
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
         event,
         subject: subject.map(str::to_owned),
         action: None,
@@ -291,12 +292,10 @@ pub(crate) struct Field {
 
 pub(crate) fn install_front(
     scene: &mut CharacterSetup<'_>,
-    i: usize,
     input: &CharacterBuild,
-    ids: &BTreeMap<String, u32>,
+    team: &Team,
     field: Field,
 ) -> Result<(), String> {
-    let owner = &input.owner;
     let level = f64::from(4 + input.levels.basic + u8::from(input.eidolons >= 5));
     let mut basic = gain(1.);
     basic.extend(hit(input, AbilityTarget, n(0.05 * level), 10.));
@@ -312,41 +311,32 @@ pub(crate) fn install_front(
     }
     let mut skill = gain(3.);
     skill.extend(talent::open_field());
-    let unit = &mut scene.allies[i];
-    unit.actions = vec![
+    scene.set_actions(vec![
         action(SKILL, ActionKind::Skill, skill),
         action(BASIC, ActionKind::Basic, basic),
         action(ENHANCED_BASIC, ActionKind::Basic, enhanced),
         ultimate(input),
-    ];
-    let m = &mut *scene.mechanics;
-    if m.ultimate_resources.contains_key(owner) {
-        return Err(format!("conflicting Cyrene resource for {owner}"));
+    ]);
+    if scene.has_ultimate_resource() {
+        return Err(format!("conflicting Cyrene resource for {}", scene.owner()));
     }
     // 141503、141514 的 SPNeed 均为 12，首次解锁要求 24。
-    m.ultimate_resources.insert(
-        owner.clone(),
-        UltimateResource {
-            initial: unit.initial_energy,
-            maximum: 27.,
-            cost: 12.,
-        },
-    );
-    unit.initial_energy = 0.;
-    unit.max_energy = 0.;
-    m.ultimate_forms.insert(
-        owner.clone(),
-        UltimateForm {
-            modifier: RIPPLE.into(),
-            initial_threshold: 24.,
-            enhanced_basic: ENHANCED_BASIC.into(),
-        },
-    );
-    talent::install(scene, input, ids, field)?;
-    blessings::install(scene, i, input, ids)?;
-    demiurge::install(scene, i, input, ids)
+    scene.set_ultimate_resource(UltimateResource {
+        initial: scene.unit().initial_energy,
+        maximum: 27.,
+        cost: 12.,
+    });
+    scene.disable_energy();
+    scene.set_ultimate_form(UltimateForm {
+        modifier: RIPPLE.into(),
+        initial_threshold: 24.,
+        enhanced_basic: ENHANCED_BASIC.into(),
+    });
+    talent::install(scene, input, team.base_ids(), field)?;
+    blessings::install(scene, input, team)?;
+    demiurge::install(scene, input, team.base_ids())
 }
 
-pub(crate) fn link_sprites(scene: &mut CharacterSetup<'_>) {
-    blessings::link_sprites(scene);
+pub(crate) fn link_sprites(links: &mut TeamLinkSetup<'_>) -> Result<(), String> {
+    blessings::link_sprites(links)
 }

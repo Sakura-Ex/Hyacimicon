@@ -4,10 +4,9 @@ use crate::elements::Element;
 
 type Installer = fn(
     &mut CharacterSetup<'_>,
-    usize,
     &CharacterBuild,
     &CharacterRegistration,
-    &mut Team,
+    &Team,
 ) -> Result<(), String>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,14 +145,13 @@ const CYRENE: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 27.,
     initial_energy: 0.,
-    install: |scene, index, input, _, team| {
+    install: |scene, input, _, team| {
         use crate::characters::remembrance::cyrene;
-        team.after_install.push(cyrene::link_sprites);
+        scene.after_install.push(cyrene::link_sprites);
         cyrene::install_front(
             scene,
-            index,
             input,
-            &team.base_ids,
+            team,
             cyrene::Field {
                 base_ratio: 0.12,
                 include_back: false,
@@ -172,8 +170,8 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 140.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::remembrance::hyacine::install_front(scene, index, input)
+    install: |scene, input, _, _| {
+        crate::characters::remembrance::hyacine::install_front(scene, input)
     },
 };
 
@@ -200,9 +198,7 @@ const CLARA: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 110.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::destruction::clara::install(scene, index, input)
-    },
+    install: |scene, input, _, _| crate::characters::destruction::clara::install(scene, input),
 };
 
 const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
@@ -215,8 +211,8 @@ const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 140.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::destruction::imbibitor_lunae::install(scene, index, input)
+    install: |scene, input, _, _| {
+        crate::characters::destruction::imbibitor_lunae::install(scene, input)
     },
 };
 
@@ -230,8 +226,8 @@ const XUEYI: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 120.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::destruction::xueyi::install(scene, index, input, None)
+    install: |scene, input, _, _| {
+        crate::characters::destruction::xueyi::install(scene, input, None)
     },
 };
 
@@ -245,8 +241,8 @@ const HANYA: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 140.,
     initial_energy: 0.,
-    install: |scene, index, input, _, team| {
-        crate::characters::harmony::hanya::install(scene, index, input, &team.input)
+    install: |scene, input, _, team| {
+        crate::characters::harmony::hanya::install(scene, input, &team.input)
     },
 };
 
@@ -260,8 +256,8 @@ const TRIBBIE: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 120.,
     initial_energy: 0.,
-    install: |scene, index, input, _, team| {
-        crate::characters::harmony::tribbie::install(scene, index, input, &team.input)
+    install: |scene, input, _, team| {
+        crate::characters::harmony::tribbie::install(scene, input, &team.input)
     },
 };
 
@@ -275,8 +271,8 @@ const PHAINON: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 12.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::destruction::phainon::install(scene, index, input, false)
+    install: |scene, input, _, _| {
+        crate::characters::destruction::phainon::install(scene, input, false)
     },
 };
 
@@ -290,8 +286,8 @@ const AVENTURINE: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 110.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::preservation::aventurine::install(scene, index, input)
+    install: |scene, input, _, _| {
+        crate::characters::preservation::aventurine::install(scene, input)
     },
 };
 
@@ -305,8 +301,8 @@ const LUOCHA: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 100.,
     initial_energy: 0.,
-    install: |scene, index, input, _, team| {
-        crate::characters::abundance::luocha::install(scene, index, input, &team.input)
+    install: |scene, input, _, team| {
+        crate::characters::abundance::luocha::install(scene, input, &team.input)
     },
 };
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
@@ -331,9 +327,7 @@ const HUOHUO: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 140.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::abundance::huohuo::install_front(scene, index, input)
-    },
+    install: |scene, input, _, _| crate::characters::abundance::huohuo::install_front(scene, input),
 };
 
 const FU_XUAN: CharacterRegistration = CharacterRegistration {
@@ -346,9 +340,7 @@ const FU_XUAN: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 135.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::preservation::fu_xuan::install(scene, index, input)
-    },
+    install: |scene, input, _, _| crate::characters::preservation::fu_xuan::install(scene, input),
 };
 
 const RAPPA: CharacterRegistration = CharacterRegistration {
@@ -361,9 +353,7 @@ const RAPPA: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 140.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::erudition::rappa::install(scene, index, input)
-    },
+    install: |scene, input, _, _| crate::characters::erudition::rappa::install(scene, input),
 };
 
 const JINGLIU: CharacterRegistration = CharacterRegistration {
@@ -376,9 +366,7 @@ const JINGLIU: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 140.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::destruction::jingliu::install(scene, index, input)
-    },
+    install: |scene, input, _, _| crate::characters::destruction::jingliu::install(scene, input),
 };
 
 const BLADE: CharacterRegistration = CharacterRegistration {
@@ -391,8 +379,8 @@ const BLADE: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 130.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::destruction::blade::install(scene, index, input, false)
+    install: |scene, input, _, _| {
+        crate::characters::destruction::blade::install(scene, input, false)
     },
 };
 
@@ -432,9 +420,7 @@ const SERVAL: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 100.,
     initial_energy: 0.,
-    install: |scene, index, input, registration, _| {
-        crate::characters::erudition::serval::install(scene, index, input, registration.form)
-    },
+    install: crate::characters::erudition::serval::install,
 };
 
 const JADE: CharacterRegistration = CharacterRegistration {
@@ -447,8 +433,8 @@ const JADE: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 140.,
     initial_energy: 0.,
-    install: |scene, index, input, _, team| {
-        crate::characters::erudition::jade::install(scene, index, input, &team.input)
+    install: |scene, input, _, team| {
+        crate::characters::erudition::jade::install(scene, input, &team.input)
     },
 };
 
@@ -462,9 +448,7 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
     row: BattleRow::Front,
     max_energy: 150.,
     initial_energy: 0.,
-    install: |scene, index, input, _, _| {
-        crate::characters::hunt::ashveil::install(scene, index, input)
-    },
+    install: |scene, input, _, _| crate::characters::hunt::ashveil::install(scene, input),
 };
 
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
@@ -473,10 +457,9 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 130402,
         form: CharacterForm::FrontOrBack,
         initial_energy: 55.,
-        install: |scene, index, input, _, team| {
+        install: |scene, input, _, team| {
             crate::currency_wars::characters::preservation::aventurine::install(
                 scene,
-                index,
                 input,
                 &team.input,
             )
@@ -488,13 +471,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 120302,
         form: CharacterForm::FrontOrBack,
         initial_energy: 50.,
-        install: |scene, index, input, _, team| {
-            crate::currency_wars::characters::abundance::luocha::install(
-                scene,
-                index,
-                input,
-                &team.input,
-            )
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::abundance::luocha::install(scene, input, &team.input)
         },
         ..LUOCHA
     },
@@ -512,13 +490,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::FrontOrBack,
         row: BattleRow::Back,
         initial_energy: 70.,
-        install: |scene, index, input, _, team| {
-            crate::currency_wars::characters::abundance::huohuo::install(
-                scene,
-                index,
-                input,
-                &team.input,
-            )
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::abundance::huohuo::install(scene, input, &team.input)
         },
         ..HUOHUO
     },
@@ -528,8 +501,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::FrontOrBack,
         row: BattleRow::Back,
         initial_energy: 67.5,
-        install: |scene, index, input, _, _| {
-            crate::currency_wars::characters::preservation::fu_xuan::install(scene, index, input)
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::preservation::fu_xuan::install(scene, input)
         },
         ..FU_XUAN
     },
@@ -539,8 +512,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::FrontOrBack,
         row: BattleRow::Back,
         initial_energy: 70.0,
-        install: |scene, index, input, _, _| {
-            crate::currency_wars::characters::erudition::rappa::install(scene, index, input)
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::erudition::rappa::install(scene, input)
         },
         ..RAPPA
     },
@@ -549,8 +522,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 121202,
         form: CharacterForm::FrontOrBack,
         initial_energy: 70.,
-        install: |scene, index, input, _, _| {
-            crate::currency_wars::characters::destruction::jingliu::install(scene, index, input)
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::destruction::jingliu::install(scene, input)
         },
         ..JINGLIU
     },
@@ -559,8 +532,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 120502,
         form: CharacterForm::FrontOrBack,
         initial_energy: 65.,
-        install: |scene, index, input, _, _| {
-            crate::currency_wars::characters::destruction::blade::install(scene, index, input)
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::destruction::blade::install(scene, input)
         },
         ..BLADE
     },
@@ -585,6 +558,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::Back,
         row: BattleRow::Back,
         initial_energy: 90.,
+        install: crate::currency_wars::characters::elation::yao_guang::install,
         ..YAO_GUANG
     },
     SILVER_WOLF_999,
@@ -593,6 +567,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::FrontTalent,
         row: BattleRow::Front,
         initial_energy: 30.,
+        install: crate::currency_wars::characters::elation::silver_wolf_999::install,
         ..SILVER_WOLF_999
     },
     AVENTURINE_SP,
@@ -600,22 +575,26 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 151302,
         form: CharacterForm::FrontTalent,
         initial_energy: 65.,
+        install: crate::currency_wars::characters::elation::aventurine_sp::install,
         ..AVENTURINE_SP
     },
     AHA,
     CharacterRegistration {
         id: 151112,
         form: CharacterForm::FrontReplacement,
+        install: crate::currency_wars::characters::elation::aha::install,
         ..AHA
     },
     CharacterRegistration {
         id: 151122,
         form: CharacterForm::FrontReplacement,
+        install: crate::currency_wars::characters::elation::aha::install,
         ..AHA
     },
     CharacterRegistration {
         id: 151132,
         form: CharacterForm::FrontReplacement,
+        install: crate::currency_wars::characters::elation::aha::install,
         ..AHA
     },
     SERVAL,
@@ -623,6 +602,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 110302,
         form: CharacterForm::FrontReplacement,
         initial_energy: 50.,
+        install: crate::currency_wars::characters::erudition::serval::install,
         ..SERVAL
     },
     JADE,
@@ -639,21 +619,18 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 151002,
         form: CharacterForm::FrontTalent,
         initial_energy: 75.,
+        install: crate::currency_wars::characters::himeko_departure::install,
         ..HIMEKO_DEPARTURE
     },
     CYRENE,
     CharacterRegistration {
         id: 141502,
         form: CharacterForm::FrontTalent,
-        install: |scene, index, input, _, team| {
-            team.after_install
+        install: |scene, input, _, team| {
+            scene
+                .after_install
                 .push(crate::characters::remembrance::cyrene::link_sprites);
-            crate::currency_wars::characters::remembrance::cyrene::install(
-                scene,
-                index,
-                input,
-                &team.base_ids,
-            )
+            crate::currency_wars::characters::remembrance::cyrene::install(scene, input, team)
         },
         ..CYRENE
     },
@@ -662,10 +639,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 140902,
         form: CharacterForm::FrontOrBack,
         initial_energy: 70.,
-        install: |scene, index, input, reg, _| {
-            crate::currency_wars::characters::remembrance::hyacine::install(
-                scene, index, input, reg,
-            )
+        install: |scene, input, reg, _| {
+            crate::currency_wars::characters::remembrance::hyacine::install(scene, input, reg)
         },
         ..HYACINE
     },
@@ -674,6 +649,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 140202,
         form: CharacterForm::FrontTalent,
         initial_energy: 330.,
+        install: crate::currency_wars::characters::remembrance::aglaea::install,
         ..AGLAEA
     },
     ASHVEIL,
@@ -690,6 +666,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 100502,
         form: CharacterForm::FrontReplacement,
         initial_energy: 60.,
+        install: crate::currency_wars::characters::nihility::kafka::install,
         ..KAFKA
     },
     CLARA,
@@ -697,10 +674,9 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 110702,
         form: CharacterForm::FrontOrBack,
         initial_energy: 55.,
-        install: |scene, index, input, _, team| {
+        install: |scene, input, _, team| {
             crate::currency_wars::characters::destruction::clara_assembly::install(
                 scene,
-                index,
                 input,
                 &team.input.svarog,
             )
@@ -712,10 +688,9 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 121302,
         form: CharacterForm::FrontReplacement,
         initial_energy: 70.,
-        install: |scene, index, input, _, team| {
+        install: |scene, input, _, team| {
             crate::currency_wars::characters::destruction::imbibitor_lunae::install(
                 scene,
-                index,
                 input,
                 &team.input,
             )
@@ -727,8 +702,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         id: 121402,
         form: CharacterForm::FrontReplacement,
         initial_energy: 60.,
-        install: |scene, index, input, _, _| {
-            crate::currency_wars::characters::destruction::xueyi::install(scene, index, input)
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::destruction::xueyi::install(scene, input)
         },
         ..XUEYI
     },
@@ -738,13 +713,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::Back,
         row: BattleRow::Back,
         initial_energy: 70.,
-        install: |scene, index, input, _, team| {
-            crate::currency_wars::characters::harmony::hanya::install(
-                scene,
-                index,
-                input,
-                &team.input,
-            )
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::harmony::hanya::install(scene, input, &team.input)
         },
         ..HANYA
     },
@@ -752,19 +722,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     CharacterRegistration {
         id: 140302,
         form: CharacterForm::FrontOrBack,
-        install: |scene, index, input, _, team| {
-            if input.initial_energy.is_none() && scene.allies[index].initial_energy == 0. {
-                scene.allies[index].initial_energy = match scene.mechanics.ally_row(index) {
+        install: |scene, input, _, team| {
+            if input.initial_energy.is_none() && scene.unit().initial_energy == 0. {
+                scene.set_initial_energy(match scene.row() {
                     BattleRow::Front => 60.,
                     BattleRow::Back => 90.,
-                };
+                });
             }
-            crate::currency_wars::characters::harmony::tribbie::install(
-                scene,
-                index,
-                input,
-                &team.input,
-            )
+            crate::currency_wars::characters::harmony::tribbie::install(scene, input, &team.input)
         },
         ..TRIBBIE
     },
@@ -772,10 +737,9 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     CharacterRegistration {
         id: currency_wars_rules::PHAINON_ROLE,
         form: CharacterForm::FrontOrBack,
-        install: |scene, index, input, _, team| {
+        install: |scene, input, _, team| {
             crate::currency_wars::characters::destruction::phainon::install(
                 scene,
-                index,
                 input,
                 &team.input,
             )
@@ -792,9 +756,7 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         row: BattleRow::Back,
         max_energy: 120.,
         initial_energy: 60.,
-        install: |scene, index, input, _, _| {
-            crate::currency_wars::characters::pam::install(scene, index, input)
-        },
+        install: |scene, input, _, _| crate::currency_wars::characters::pam::install(scene, input),
     },
     CharacterRegistration {
         id: 141402,
@@ -806,10 +768,9 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         row: BattleRow::Back,
         max_energy: 135.,
         initial_energy: 67.5,
-        install: |scene, index, input, _, team| {
+        install: |scene, input, _, team| {
             crate::currency_wars::characters::preservation::permansor_terrae::install(
                 scene,
-                index,
                 input,
                 &team.input,
                 &team.elements,

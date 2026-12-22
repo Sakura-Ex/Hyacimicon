@@ -159,52 +159,50 @@ fn record(rate: f64) -> Effect {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
     let i = match input.stars {
         1..=3 => usize::from(input.stars - 1),
         _ => return Err("Pam requires 1 to 3 stars".into()),
     };
-    let unit = &mut scene.allies[index];
-    let owner = &unit.id;
-    let m = &mut *scene.mechanics;
-    let panel = m.currency_wars.get_mut(index).ok_or("missing Pam panel")?;
+    let owner = scene.owner().to_owned();
     // 星级生命、速度由有效面板提供。RankAttachment 各星魂均无额外修正。
     let front_base = [100., 160., 220.][i];
     let back_base = [200., 320., 2000.][i];
-    panel.set_base(Some(front_base), Some(back_base), 0.25, 0.);
+    scene
+        .set_panel_base(Some(front_base), Some(back_base), 0.25, 0.)
+        .map_err(|_| "missing Pam panel")?;
     // 两件植入物都提供 ExtraBackPowerAddedRatio1。353202 的临时换装由运营完成。
     let enhanced_record = input.equipment_ids.contains(&353201);
     for &id in &input.equipment_ids {
         if matches!(id, 353201 | 353202) {
-            panel.back.bonus += 0.2;
+            scene.add_back_strength(0.2);
         }
     }
-    let vars = m.dynamic_values.entry(owner.clone()).or_default();
     if enhanced_record {
-        vars.insert(BONUS.into(), 0.2);
+        scene.set_value(BONUS.into(), 0.2);
     }
     for key in [RECORD, SNAPSHOT, COUNT] {
-        if vars.insert(key.into(), 0.).is_some() {
+        if scene.set_value(key.into(), 0.).is_some() {
             return Err(format!("conflicting Pam variable {key} for {owner}"));
         }
     }
     let speed = format!("pam.speed/{owner}");
     let debuff = format!("pam.vulnerability/{owner}");
     let mut register = |id: &str, change, lifetime| -> Result<(), String> {
-        m.register_modifier(
-            id,
-            ModifierDefinition {
-                properties: vec![change],
-                stack_mode: StackMode::ReplaceBySource,
-                max_stacks: 1,
-                lifetime,
-                burn_ratio: None,
-            },
-            None,
-        )
-        .map_err(|id| format!("conflicting Pam modifier {id}"))
+        scene
+            .register_modifier(
+                id,
+                ModifierDefinition {
+                    properties: vec![change],
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime,
+                    burn_ratio: None,
+                },
+                None,
+            )
+            .map_err(|id| format!("conflicting Pam modifier {id}"))
     };
     register(
         &debuff,
@@ -252,7 +250,7 @@ pub(crate) fn install(
         target: Target::SelfUnit,
         stacks: n(1.),
     };
-    m.triggers.extend([
+    scene.add_triggers([
         trigger(BattleEvent::BattleStart, None, boost.clone()),
         trigger(BattleEvent::Revive, Some(owner.clone()), boost),
         // StageAbility.LockHP 按生命上限的 0.1% 保底，在退场判定前恢复。
@@ -265,7 +263,7 @@ pub(crate) fn install(
     ]);
     if enhanced_record {
         // GridFight_Equipment_05 的 353201 监听自身 OnAfterAction，含终结技。
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::ActionEnd,
             Some(owner.clone()),
             Effect::RegenerateEnergy {
@@ -274,10 +272,8 @@ pub(crate) fn install(
             },
         ));
     }
-    m.automatic_allies.insert(owner.clone());
-    unit.actions.extend([
-        attack(input, i, false, &debuff),
-        attack(input, i, true, &debuff),
-    ]);
+    scene.set_automatic();
+    scene.add_action(attack(input, i, false, &debuff));
+    scene.add_action(attack(input, i, true, &debuff));
     Ok(())
 }

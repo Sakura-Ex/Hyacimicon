@@ -78,11 +78,12 @@ pub(crate) fn change(property: Property, value: f64) -> PropertyChange {
 }
 
 pub(crate) fn register(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     definition: ModifierDefinition,
 ) -> Result<(), String> {
-    m.register_modifier(id, definition, None)
+    scene
+        .register_modifier(id, definition, None)
         .map_err(|id| format!("conflicting Clara modifier {id:?}"))
 }
 
@@ -289,7 +290,6 @@ fn reactions(input: &CharacterBuild) -> Vec<Effect> {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
     let p = Parameters {
@@ -302,24 +302,20 @@ pub(crate) fn install(
         before_counter: vec![],
         after_skill: vec![],
     };
-    install_with(scene, index, input, &p, &Upgrades::default())
+    install_with(scene, input, &p, &Upgrades::default())
 }
 
 pub(crate) fn install_with(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     p: &Parameters,
     upgrades: &Upgrades,
 ) -> Result<(), String> {
-    let unit = &mut scene.allies[index];
-    let m = &mut *scene.mechanics;
-    let owner = &input.owner;
-    let values = m.dynamic_values.entry(owner.clone()).or_default();
-    if values.contains_key(CHARGE) || m.ultimate_resources.contains_key(owner) {
+    let owner = scene.owner().to_owned();
+    if scene.value(CHARGE).is_some() || scene.has_ultimate_resource() {
         return Err(format!("conflicting Clara resources for {owner:?}"));
     }
-    values.insert(CHARGE.into(), 0.);
+    scene.set_value(CHARGE.into(), 0.);
     let mut passive = vec![change(Property::DamageReduction, 0.1)];
     if input.traces.b2 {
         passive.push(change(Property::ControlRes, 0.35));
@@ -328,11 +324,11 @@ pub(crate) fn install_with(
     if counter_bonus > 0. {
         passive.push(change(Property::InsertDamageBonus, counter_bonus));
     }
-    register(m, TALENT, status(passive, None))?;
-    register(m, MARK, status(vec![], None))?;
+    register(scene, TALENT, status(passive, None))?;
+    register(scene, MARK, status(vec![], None))?;
     let ultimate_level = input.levels.ultimate + 2 * u8::from(input.eidolons >= 5);
     register(
-        m,
+        scene,
         GUARD,
         status(
             vec![
@@ -349,7 +345,7 @@ pub(crate) fn install_with(
     let mut opening = vec![apply(TALENT, SelfUnit)];
     if input.technique {
         register(
-            m,
+            scene,
             TECHNIQUE,
             status(vec![change(Property::TauntRatio, 5.)], Some(2)),
         )?;
@@ -364,7 +360,7 @@ pub(crate) fn install_with(
     ];
     if input.eidolons >= 2 {
         register(
-            m,
+            scene,
             ATTACK,
             status(vec![change(Property::AttackAddedRatio, 0.3)], Some(2)),
         )?;
@@ -403,14 +399,14 @@ pub(crate) fn install_with(
             unit: TickUnit::Owner,
             ticks: 1,
         });
-        register(m, REDUCTION, reduction)?;
-        m.triggers.push(trigger(
+        register(scene, REDUCTION, reduction)?;
+        scene.add_trigger(trigger(
             BattleEvent::AfterBeingAttacked,
             Some(owner.clone()),
             vec![apply(REDUCTION, SelfUnit)],
         ));
     }
-    m.triggers.extend([
+    scene.add_triggers([
         trigger(BattleEvent::BattleStart, None, opening),
         trigger(
             BattleEvent::Revive,
@@ -435,7 +431,7 @@ pub(crate) fn install_with(
     ]);
     let basic_level = input.levels.basic + u8::from(input.eidolons >= 3);
     let basic = p.basic * (1. + 0.2 * f64::from(basic_level - 1));
-    unit.actions = vec![
+    scene.set_actions(vec![
         skill(input, p, upgrades),
         Action {
             sp_gain: 1,
@@ -452,6 +448,6 @@ pub(crate) fn install_with(
         },
         counter(input, p, upgrades, false),
         counter(input, p, upgrades, true),
-    ];
+    ]);
     Ok(())
 }

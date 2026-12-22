@@ -114,19 +114,12 @@ fn hit(b: &CharacterBuild, target: Target, ratio: f64, stance: f64, elation: boo
 }
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     kit: SilverWolf999,
+    opening_score: Option<f64>,
 ) -> Result<(), String> {
-    if kit.war {
-        crate::currency_wars::characters::elation::silver_wolf_999::apply(scene, index, kit);
-    }
-    let m = &mut *scene.mechanics;
-    m.silver_wolf_999 = Some((index, kit));
-    m.dynamic_ultimate_thresholds
-        .insert(b.owner.clone(), (SCORE.into(), ULT_THRESHOLD));
-    m.uninterruptible_extra_turns.insert(b.owner.clone());
-    m.base_speed.entry(b.owner.clone()).or_insert(110.);
+    scene.register_silver_wolf_999(kit, SCORE, ULT_THRESHOLD)?;
+    scene.ensure_base_speed(110.);
     let trigger = |event, effects| Trigger {
         owner: b.owner.clone(),
         event,
@@ -151,10 +144,10 @@ pub(crate) fn install(
             value: n(1.),
         }],
     };
-    m.register_modifier(FIREWALL, firewall, None)
+    scene
+        .register_modifier(FIREWALL, firewall, None)
         .map_err(|id| format!("duplicate modifier {id}"))?;
-    m.triggers
-        .push(trigger(BattleEvent::WaveStart, vec![rules::arm_firewall()]));
+    scene.add_trigger(trigger(BattleEvent::WaveStart, vec![rules::arm_firewall()]));
     let mut start = vec![];
     if kit.speed > 0. {
         let def = ModifierDefinition {
@@ -167,7 +160,8 @@ pub(crate) fn install(
                 value: n(kit.speed),
             }],
         };
-        m.register_modifier(SPEED, def, None)
+        scene
+            .register_modifier(SPEED, def, None)
             .map_err(|id| format!("duplicate modifier {id}"))?;
         start.push(Effect::AddModifier {
             id: SPEED.into(),
@@ -175,11 +169,11 @@ pub(crate) fn install(
             target: Target::SelfUnit,
         });
     }
-    if kit.war {
-        start.push(rules::gain(60.));
+    if let Some(score) = opening_score {
+        start.push(rules::gain(score));
     }
     if !start.is_empty() {
-        m.triggers.push(trigger(BattleEvent::BattleStart, start));
+        scene.add_trigger(trigger(BattleEvent::BattleStart, start));
     }
     let normal = |target, ratio| {
         let mut hits = hit(b, target, ratio, 10., false);
@@ -228,7 +222,7 @@ pub(crate) fn install(
             ActionKind::FollowUp,
             vec![Effect::WolfBox { technique: true }],
         ));
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::WaveStart,
             vec![Effect::Request {
                 kind: RequestKind::FollowUp,
@@ -237,6 +231,6 @@ pub(crate) fn install(
             }],
         ));
     }
-    scene.allies[index].actions = actions;
-    Ok(())
+    scene.set_actions(actions);
+    scene.register_performer(ELATION)
 }

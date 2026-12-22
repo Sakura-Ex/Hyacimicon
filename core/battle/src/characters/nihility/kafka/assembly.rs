@@ -1,47 +1,39 @@
-use crate::currency_wars::characters::nihility::kafka as wars;
+use super::{Kit, Talent};
 use crate::model::*;
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
-    registration: &CharacterRegistration,
-    _: &mut Team,
+    _: &CharacterRegistration,
+    _: &Team,
 ) -> Result<(), String> {
-    let replacement = match registration.form {
-        CharacterForm::Base => None,
-        CharacterForm::FrontReplacement => Some(wars::front(input.stars)?),
-        _ => return Err("unsupported Kafka form".into()),
-    };
-    let unit = &mut scene.allies[index];
-    let owner = &unit.id;
-    let kit = super::build(input, replacement.map(|front| front.talent));
-    let m = &mut *scene.mechanics;
-    if m.ultimate_resources.contains_key(owner)
-        || m.dynamic_values
-            .get(owner)
-            .is_some_and(|values| values.contains_key(KAFKA_CHARGE))
-        || kit.modifiers.keys().any(|id| m.modifier_id_in_use(id))
+    let kit = prepare(scene, input, None)?;
+    install_kit(scene, kit)
+}
+
+pub(crate) fn prepare(
+    scene: &CharacterSetup<'_>,
+    input: &CharacterBuild,
+    talent: Option<Talent>,
+) -> Result<Kit, String> {
+    let kit = super::build(input, talent);
+    if scene.has_ultimate_resource()
+        || scene.value(KAFKA_CHARGE).is_some()
+        || kit.modifiers.keys().any(|id| scene.modifier_id_in_use(id))
     {
-        return Err(format!("conflicting Kafka rules for {owner:?}"));
+        return Err(format!("conflicting Kafka rules for {:?}", scene.owner()));
     }
-    if let Some(front) = replacement {
-        let panel = m
-            .currency_wars
-            .get_mut(index)
-            .ok_or("missing Kafka panel")?;
-        panel.set_base(Some(front.strength), None, front.correction, 0.1);
+    Ok(kit)
+}
+
+pub(crate) fn install_kit(scene: &mut CharacterSetup<'_>, kit: Kit) -> Result<(), String> {
+    scene.set_value(KAFKA_CHARGE.into(), 2.);
+    for (id, definition) in kit.modifiers {
+        scene
+            .register_modifier(&id, definition, kit.statuses.get(&id).copied())
+            .map_err(|_| format!("conflicting Kafka rules for {:?}", scene.owner()))?;
     }
-    m.dynamic_values
-        .entry(owner.clone())
-        .or_default()
-        .insert(KAFKA_CHARGE.into(), 2.);
-    m.modifier_definitions.extend(kit.modifiers);
-    m.status_rules.extend(kit.statuses);
-    m.triggers.extend(kit.triggers);
-    unit.actions = kit.actions;
-    if replacement.is_some() {
-        scene.install_kafka_control(index, input.stars)?;
-    }
+    scene.add_triggers(kit.triggers);
+    scene.set_actions(kit.actions);
     Ok(())
 }

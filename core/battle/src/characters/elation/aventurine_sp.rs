@@ -202,7 +202,6 @@ fn performance(b: &CharacterBuild, kit: AventurineSp, ratio: f64, enhanced: bool
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    i: usize,
     b: &CharacterBuild,
     kit: AventurineSp,
 ) -> Result<(), String> {
@@ -214,8 +213,7 @@ pub(crate) fn install(
     let ult = steps(l.ultimate + 2 * e5);
     let talent = 0.2 + 0.02 * steps(l.talent + 2 * e3);
     let elation = 0.3 + 0.03 * steps(l.elation + e3 + e5);
-    let m = &mut *scene.mechanics;
-    m.base_speed.entry(b.owner.clone()).or_insert(107.);
+    scene.ensure_base_speed(107.);
     for (id, def) in [
         (
             SPEED,
@@ -227,7 +225,8 @@ pub(crate) fn install(
             buff(Property::Bonus(Attribute::DefenseIgnore), 0.18, 3),
         ),
     ] {
-        m.register_modifier(id, def, None)
+        scene
+            .register_modifier(id, def, None)
             .map_err(|id| format!("duplicate modifier {id}"))?;
     }
     let extras = |ratio| Effect::Conditional {
@@ -279,8 +278,8 @@ pub(crate) fn install(
             0.,
             hit(b, Target::AllEnemies, AttackType::Maze, 1., 20.),
         ));
-        m.triggers.push(Trigger {
-            owner: b.owner.clone(),
+        scene.add_trigger(Trigger {
+            owner: scene.owner().into(),
             event: BattleEvent::BattleStart,
             subject: None,
             action: None,
@@ -294,6 +293,6 @@ pub(crate) fn install(
             }],
         });
     }
-    scene.allies[i].actions = actions;
+    scene.set_actions(actions);
     Ok(())
 }

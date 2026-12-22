@@ -1,5 +1,6 @@
 use super::*;
-use crate::characters::remembrance::aglaea::assembly::install_build;
+use crate::characters::remembrance::aglaea::assembly;
+use crate::currency_wars::characters::remembrance::aglaea;
 
 /// 技能填写星魂加级前的账号等级。默认采用 4.7 试用等级。
 #[derive(Clone, Copy, Debug)]
@@ -83,15 +84,12 @@ pub const GARMENTMAKER_SKILL: &str = "garmentmaker.skill";
 
 impl Scenario {
     pub fn add_aglaea(&mut self, owner: &str, stars: u8, build: AglaeaBuild) -> Result<(), String> {
-        self.assemble_individual(|scene| {
-            if !(1..=3).contains(&stars) {
-                return Err("Aglaea requires 1 to 3 stars".into());
-            }
-            install_build(scene, owner, Some(stars), build, None)
+        self.assemble_individual(owner, |scene| {
+            aglaea::install_build(scene, stars, build, false)
         })
     }
 
     pub fn add_base_aglaea(&mut self, owner: &str, build: AglaeaBuild) -> Result<(), String> {
-        self.assemble_individual(|scene| install_build(scene, owner, None, build, None))
+        self.assemble_individual(owner, |scene| assembly::install_build(scene, build, false))
     }
 }

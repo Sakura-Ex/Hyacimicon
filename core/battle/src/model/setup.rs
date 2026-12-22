@@ -1,25 +1,110 @@
-use super::{Mechanics, Scenario, Unit};
+use super::*;
+use crate::elements::ElementProfile;
+use crate::modifiers::ModifierDefinition;
 
-/// 角色在现有队员上安装动作和机制。阵容长度、敌方单位和战斗预算由场景维护。
+mod common;
+mod destruction;
+mod elation;
+mod erudition;
+mod links;
+mod nihility;
+mod preservation;
+mod remembrance;
+pub(crate) use links::TeamLinkSetup;
+
+pub(super) type TeamLink = fn(&mut TeamLinkSetup<'_>) -> Result<(), String>;
+
+/// 装队端绑定唯一的参战实例。角色只能为该实例登记动作、资源和监听。
 pub(crate) struct CharacterSetup<'a> {
-    pub(crate) allies: &'a mut [Unit],
-    pub(crate) mechanics: &'a mut Mechanics,
+    index: usize,
+    pub(super) allies: &'a mut [Unit],
+    pub(super) mechanics: &'a mut Mechanics,
     pub(super) waves: &'a [Vec<Unit>],
     skill_point_maximum: &'a mut u8,
+    pub(super) moment: &'a mut Option<AhaMoment>,
+    pub(super) after_install: &'a mut Vec<TeamLink>,
 }
 
 impl Scenario {
-    pub(super) fn character_setup(&mut self) -> CharacterSetup<'_> {
-        CharacterSetup {
+    pub(super) fn character_setup<'a>(
+        &'a mut self,
+        owner: &str,
+        moment: &'a mut Option<AhaMoment>,
+        after_install: &'a mut Vec<TeamLink>,
+    ) -> Result<CharacterSetup<'a>, String> {
+        let mut matching = self
+            .allies
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.id == owner);
+        let (index, _) = matching
+            .next()
+            .ok_or_else(|| format!("unknown lineup owner {owner:?}"))?;
+        if owner.trim().is_empty() || matching.next().is_some() || !self.is_participant(index) {
+            return Err(format!("expected unique participating owner {owner:?}"));
+        }
+        Ok(CharacterSetup {
+            index,
             allies: &mut self.allies,
             mechanics: &mut self.mechanics,
             waves: &self.waves,
             skill_point_maximum: &mut self.ally_skill_points.maximum,
-        }
+            moment,
+            after_install,
+        })
     }
 }
 
 impl CharacterSetup<'_> {
+    pub(crate) fn index(&self) -> usize {
+        self.index
+    }
+
+    pub(crate) fn owner(&self) -> &str {
+        &self.unit().id
+    }
+
+    pub(crate) fn unit(&self) -> &Unit {
+        &self.allies[self.index]
+    }
+
+    pub(crate) fn allies(&self) -> &[Unit] {
+        self.allies
+    }
+
+    pub(crate) fn row(&self) -> BattleRow {
+        self.mechanics.ally_row(self.index)
+    }
+
+    pub(crate) fn ally_row(&self, index: usize) -> BattleRow {
+        self.mechanics.ally_row(index)
+    }
+
+    pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
+        self.mechanics.line_row(index)
+    }
+
+    pub(crate) fn panel(&self) -> Option<&CurrencyWarsPanel> {
+        self.mechanics.currency_wars.get(self.index)
+    }
+
+    pub(crate) fn element_profile(&self, id: &str) -> Option<&ElementProfile> {
+        self.mechanics.element_profiles.get(id)
+    }
+
+    pub(crate) fn prepare_element(&mut self, element: crate::elements::Element) {
+        self.mechanics
+            .prepare_element(&self.allies[self.index].id, self.waves, element);
+    }
+
+    pub(crate) fn base_speed(&self) -> Option<f64> {
+        self.mechanics.base_speed.get(self.owner()).copied()
+    }
+
+    pub(crate) fn trait_status(&self) -> &[LineupTrait] {
+        &self.mechanics.trait_status
+    }
+
     pub(crate) fn participants(&self) -> impl Iterator<Item = (usize, &Unit)> {
         self.mechanics.participants(self.allies)
     }
@@ -33,6 +118,100 @@ impl CharacterSetup<'_> {
 
     pub(crate) fn max_wave_size(&self) -> usize {
         self.waves.iter().map(Vec::len).max().unwrap_or(0)
+    }
+
+    pub(crate) fn set_actions(&mut self, actions: Vec<Action>) {
+        self.allies[self.index].actions = actions;
+    }
+
+    pub(crate) fn add_action(&mut self, action: Action) {
+        self.allies[self.index].actions.push(action);
+    }
+
+    pub(crate) fn add_trigger(&mut self, mut trigger: Trigger) {
+        debug_assert!(
+            trigger.owner.is_empty() || trigger.owner == self.owner(),
+            "trigger owner {:?} does not match character {:?}",
+            trigger.owner,
+            self.owner()
+        );
+        let owner = &self.allies[self.index].id;
+        if trigger.owner != *owner {
+            trigger.owner.clone_from(owner);
+        }
+        self.mechanics.triggers.push(trigger);
+    }
+
+    pub(crate) fn add_triggers(&mut self, triggers: impl IntoIterator<Item = Trigger>) {
+        for trigger in triggers {
+            self.add_trigger(trigger);
+        }
+    }
+
+    pub(crate) fn register_modifier<'a>(
+        &mut self,
+        id: &'a str,
+        definition: ModifierDefinition,
+        status: Option<StatusRule>,
+    ) -> Result<(), &'a str> {
+        self.mechanics.register_modifier(id, definition, status)
+    }
+
+    pub(crate) fn modifier_id_in_use(&self, id: &str) -> bool {
+        self.mechanics.modifier_id_in_use(id)
+    }
+
+    pub(crate) fn value(&self, key: &str) -> Option<f64> {
+        self.mechanics
+            .dynamic_values
+            .get(self.owner())?
+            .get(key)
+            .copied()
+    }
+
+    pub(crate) fn set_value(&mut self, key: String, value: f64) -> Option<f64> {
+        self.mechanics
+            .dynamic_values
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(key, value)
+    }
+
+    pub(crate) fn set_automatic(&mut self) {
+        self.mechanics
+            .automatic_allies
+            .insert(self.allies[self.index].id.clone());
+    }
+
+    pub(crate) fn set_panel_base(
+        &mut self,
+        front: Option<f64>,
+        back: Option<f64>,
+        correction: f64,
+        per_eidolon: f64,
+    ) -> Result<(), String> {
+        self.mechanics
+            .currency_wars
+            .get_mut(self.index)
+            .ok_or("missing currency wars panel")?
+            .set_base(front, back, correction, per_eidolon);
+        Ok(())
+    }
+
+    /// 前台增幅在本人的基础面板安装成功后叠加。
+    pub(crate) fn add_front_strength(&mut self, bonus: f64) {
+        self.mechanics.currency_wars[self.index].front.bonus += bonus;
+    }
+
+    pub(crate) fn add_back_strength(&mut self, bonus: f64) {
+        self.mechanics.currency_wars[self.index].back.bonus += bonus;
+    }
+
+    pub(crate) fn sync_panel_row(&mut self) {
+        let row = self.row();
+        if let Some(panel) = self.mechanics.currency_wars.get_mut(self.index) {
+            panel.row = row;
+        }
     }
 
     pub(crate) fn increase_skill_point_maximum(&mut self, amount: u8) -> Result<u8, String> {

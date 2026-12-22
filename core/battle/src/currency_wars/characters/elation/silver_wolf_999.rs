@@ -1,24 +1,42 @@
 //! GridFightRoleStar 150602, GridFightFrontSkill 15060297..99, GridFightEquipment 353xxx.
-use crate::{characters::elation::silver_wolf_999::SilverWolf999, model::CharacterSetup};
+use crate::{
+    characters::elation::silver_wolf_999::{self as base, assembly, SilverWolf999},
+    model::{CharacterBuild, CharacterRegistration, CharacterSetup, Team},
+};
 
-pub(crate) fn front(
+pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
-    stars: u8,
-    kit: &mut SilverWolf999,
+    input: &CharacterBuild,
+    _: &CharacterRegistration,
+    team: &Team,
 ) -> Result<(), String> {
-    let panel = scene
-        .mechanics
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Silver Wolf LV.999 panel")?;
+    let mut kit = assembly::prepare(scene, input)?;
+    front(scene, input.stars, &mut kit)?;
+    console(
+        &mut kit,
+        &input.silver_wolf_console,
+        team.equipment_ids.iter().copied(),
+    )?;
+    assembly::register_rules(scene, kit)?;
+    scene.add_front_strength(kit.front);
+    scene.add_console_bonuses(
+        kit.damage,
+        kit.lucky_damage,
+        kit.takeover.then_some((0.99, 0.99)),
+    )?;
+    base::install(scene, input, kit, Some(60.))
+}
+
+fn front(scene: &mut CharacterSetup<'_>, stars: u8, kit: &mut SilverWolf999) -> Result<(), String> {
     let strength = match stars {
         1 => 150.,
         2 => 240.,
         3 => 330.,
         _ => return Err("invalid Silver Wolf LV.999 stars".into()),
     };
-    panel.set_base(Some(strength), None, 0., 0.);
+    scene
+        .set_panel_base(Some(strength), None, 0., 0.)
+        .map_err(|_| "missing Silver Wolf LV.999 panel")?;
     kit.war = true;
     kit.borrow = 0.5 + 0.1 * f64::from(stars);
     kit.tier = 0.1 + 0.05 * f64::from(stars);
@@ -26,7 +44,7 @@ pub(crate) fn front(
     Ok(())
 }
 
-pub(crate) fn console(
+fn console(
     kit: &mut SilverWolf999,
     ids: &[u32],
     equipment: impl Iterator<Item = u32>,
@@ -77,18 +95,8 @@ pub(crate) fn console(
     }
     Ok(())
 }
-pub(crate) fn apply(scene: &mut CharacterSetup<'_>, index: usize, kit: SilverWolf999) {
-    let panel = &mut scene.mechanics.currency_wars[index];
-    panel.front.bonus += kit.front;
-    panel.damage_bonus += kit.damage;
-    panel.lucky_hit_damage += kit.lucky_damage;
-    if kit.takeover {
-        panel.lucky_hit_rate += 0.99;
-        panel.reductions.push(0.99);
-    }
-}
 
-pub(crate) fn validate_console(build: &crate::model::CharacterBuild) -> Result<(), String> {
+pub(crate) fn validate_console(build: &CharacterBuild) -> Result<(), String> {
     let ids = &build.silver_wolf_console;
     if ids.is_empty() {
         return Ok(());

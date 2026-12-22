@@ -21,18 +21,18 @@ fn mark(id: &str, condition: Condition) -> Effect {
     }
 }
 
-pub(super) fn install(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
-    let mut priorities =
-        std::collections::BTreeMap::from([("xueyi.ultimate".into(), INTACT.into())]);
+pub(super) fn install(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+) -> Result<(), String> {
+    let prefer_weak = input.break_damage.is_some() || scene.has_natural_weaknesses();
     let intact = Condition::Not {
         condition: Box::new(Condition::ToughnessBroken {
             target: ContextTarget,
         }),
     };
     let mut checks = vec![mark(INTACT, intact.clone())];
-    if input.break_damage.is_some() || !m.natural_weaknesses.is_empty() {
-        priorities.insert("xueyi.basic".into(), WEAK.into());
-        priorities.insert("xueyi.skill".into(), WEAK.into());
+    if prefer_weak {
         checks.push(mark(
             WEAK,
             Condition::All {
@@ -46,27 +46,31 @@ pub(super) fn install(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), S
         ));
     }
     for id in [INTACT, WEAK] {
-        m.register_modifier(
-            id,
-            ModifierDefinition {
-                stack_mode: StackMode::ReplaceBySource,
-                max_stacks: 1,
-                lifetime: None,
-                properties: vec![],
-                burn_ratio: None,
-            },
-            None,
-        )
-        .map_err(|id| format!("conflicting Xueyi target marker {id:?}"))?;
+        scene
+            .register_modifier(
+                id,
+                ModifierDefinition {
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime: None,
+                    properties: vec![],
+                    burn_ratio: None,
+                },
+                None,
+            )
+            .map_err(|id| format!("conflicting Xueyi target marker {id:?}"))?;
     }
-    if m.enemy_target_modifiers.contains_key(&input.owner) {
+    if scene.has_enemy_targets() {
         return Err(format!(
             "conflicting Xueyi target rules for {:?}",
-            input.owner
+            scene.owner()
         ));
     }
-    m.enemy_target_modifiers
-        .insert(input.owner.clone(), priorities);
+    scene.prefer_enemy("xueyi.ultimate", INTACT);
+    if prefer_weak {
+        scene.prefer_enemy("xueyi.basic", WEAK);
+        scene.prefer_enemy("xueyi.skill", WEAK);
+    }
     let refresh = area(TargetArea::All, checks);
     for event in [
         BattleEvent::WaveStart,
@@ -76,8 +80,8 @@ pub(super) fn install(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), S
         BattleEvent::ActionEnd,
         BattleEvent::Revive,
     ] {
-        m.triggers.push(Trigger {
-            owner: input.owner.clone(),
+        scene.add_trigger(Trigger {
+            owner: scene.owner().to_owned(),
             subject: None,
             event,
             action: None,

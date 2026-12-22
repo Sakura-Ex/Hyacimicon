@@ -40,9 +40,9 @@ fn gain(amount: f64, cap: f64) -> Effect {
     })
 }
 
-fn trigger(input: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: input.owner.clone(),
+        owner: String::new(),
         event,
         subject: None,
         action: None,
@@ -53,30 +53,28 @@ fn trigger(input: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> 
     }
 }
 
-fn back_passives(m: &mut Mechanics, index: usize, input: &CharacterBuild) -> Result<(), String> {
-    m.automatic_allies.insert(input.owner.clone());
+fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
+    scene.set_automatic();
     // GridFightBackRoleRank 03、05 各给全队 2%，给自己额外 5%。
     let ranks = f64::from(u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5));
-    for (i, panel) in m.currency_wars.iter_mut().enumerate() {
-        panel.independent_multiplier += ranks * if i == index { 0.07 } else { 0.02 };
-    }
-    m.register_modifier(
-        DAMAGE,
-        ModifierDefinition {
-            properties: vec![PropertyChange {
-                property: Property::DamageBonus,
-                value: n(0.72),
-            }],
-            stack_mode: StackMode::AddBySource,
-            max_stacks: 3,
-            burn_ratio: None,
-            lifetime: None,
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Tribbie modifier {id}"))?;
+    scene.add_team_multiplier(ranks * 0.07, ranks * 0.02);
+    scene
+        .register_modifier(
+            DAMAGE,
+            ModifierDefinition {
+                properties: vec![PropertyChange {
+                    property: Property::DamageBonus,
+                    value: n(0.72),
+                }],
+                stack_mode: StackMode::AddBySource,
+                max_stacks: 3,
+                burn_ratio: None,
+                lifetime: None,
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Tribbie modifier {id}"))?;
     let mut buff = trigger(
-        input,
         BattleEvent::ActionEnd,
         vec![Effect::AddModifier {
             id: DAMAGE.into(),
@@ -84,44 +82,39 @@ fn back_passives(m: &mut Mechanics, index: usize, input: &CharacterBuild) -> Res
             stacks: n(1.),
         }],
     );
-    buff.subject = Some(input.owner.clone());
+    buff.subject = Some(scene.owner().into());
     buff.action = Some(FOLLOW.into());
     let mut lock = trigger(
-        input,
         BattleEvent::HpLost,
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
-    lock.subject = Some(input.owner.clone());
-    m.triggers.extend([buff, lock]);
+    lock.subject = Some(scene.owner().into());
+    scene.add_triggers([buff, lock]);
     Ok(())
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
-    let m = &mut *scene.mechanics;
-    let back = m.ally_row(index) == BattleRow::Back;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Tribbie panel")?;
+    let back = scene.row() == BattleRow::Back;
     let base_strength = [175., 245., 400.][i];
-    panel.set_base(Some(base_strength), Some(base_strength), 0.5, 0.);
+    scene
+        .set_panel_base(Some(base_strength), Some(base_strength), 0.5, 0.)
+        .map_err(|_| "missing Tribbie panel")?;
 
     let mut rules = base_rules(input);
     rules.back = back;
     rules.penetration = [0.24, 0.30, 0.45][i];
     rules.skill_extra.push(PropertyChange {
         property: Property::CurrencyWars(CurrencyWarsProperty::LuckyHitDamage),
-        value: n([0.15, 0.30, 0.60][i] + 0.15 * height(m, input)?),
+        value: n([0.15, 0.30, 0.60][i] + 0.15 * height(scene.trait_status(), input)?),
     });
     let base = [0.09, 0.1125, 0.162][i];
     let missile = if back {
-        back_passives(m, index, input)?;
+        back_passives(scene, input)?;
         rules.ultimate_ratio = [0.30, 0.375, 0.54][i];
         rules.vulnerability = 0.30;
         rules.additional_ratio = [0.12, 0.15, 0.216][i];
@@ -133,12 +126,8 @@ pub(crate) fn install(
         base
     };
     let cap = [18., 24., 30.][i];
-    m.dynamic_values
-        .entry(input.owner.clone())
-        .or_default()
-        .insert(PARTS.into(), [8., 12., 16.][i]);
-    m.triggers.push(trigger(
-        input,
+    scene.set_value(PARTS.into(), [8., 12., 16.][i]);
+    scene.add_trigger(trigger(
         BattleEvent::AfterAttack,
         vec![Effect::Conditional {
             condition: Condition::EventSourceInTeam,
@@ -167,5 +156,5 @@ pub(crate) fn install(
         },
         set_parts(n(0.)),
     ]);
-    common(scene, index, input, team, rules)
+    common(scene, input, team, rules)
 }

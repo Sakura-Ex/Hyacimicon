@@ -1,6 +1,10 @@
 use crate::model::*;
 use std::collections::BTreeMap;
 
+const CORRECTION: f64 = 0.75;
+const PER_EIDOLON: f64 = 0.05;
+
+// 单独创建基础面板时使用，已入场的实例由 CharacterSetup 写入。
 pub(crate) fn set_panel_base(
     panel: &mut CurrencyWarsPanel,
     stars: u8,
@@ -10,24 +14,21 @@ pub(crate) fn set_panel_base(
         return Err("Jade requires 0 to 6 eidolons".into());
     }
     let (front, back) = super::strength(stars)?;
-    panel.set_base(Some(front), Some(back), 0.75, 0.05);
+    panel.set_base(Some(front), Some(back), CORRECTION, PER_EIDOLON);
     Ok(())
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    i: usize,
     input: &CharacterBuild,
     _: &CharacterRegistration,
-    team: &mut Team,
+    team: &Team,
 ) -> Result<(), String> {
-    let panel = &mut scene.mechanics.currency_wars[i];
-    set_panel_base(panel, input.stars, input.eidolons)?;
+    let (front, back) = super::strength(input.stars)?;
+    scene.set_panel_base(Some(front), Some(back), CORRECTION, PER_EIDOLON)?;
     let scores = scene
-        .allies
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| scene.mechanics.line_row(*index) == Some(BattleRow::Front))
+        .participants()
+        .filter(|(index, _)| scene.line_row(*index) == Some(BattleRow::Front))
         .filter_map(|(_, unit)| {
             let score = team.input.scores.get(&unit.id)?;
             Some((
@@ -39,32 +40,26 @@ pub(crate) fn install(
             ))
         })
         .collect();
-    install_back(scene, &input.owner, input.stars, None, &scores)
+    install_back(scene, input.stars, None, &scores)
 }
 
 pub(crate) fn install_back(
     scene: &mut CharacterSetup<'_>,
-    owner: &str,
     stars: u8,
     collector: Option<&str>,
     scores: &BTreeMap<String, JadeTargetScore>,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
-    let index = scene
-        .allies
-        .iter()
-        .position(|u| u.id == owner)
-        .ok_or_else(|| format!("missing Jade ally {owner:?}"))?;
-    let in_row = |i, row| m.line_row(i) == Some(row);
-    let jade = &scene.allies[index];
+    let owner = scene.owner();
+    let in_row = |i, row| scene.line_row(i) == Some(row);
+    let jade = scene.unit();
     let energy = jade.max_energy;
-    let eidolons = m.currency_wars.get(index).map_or(0, |p| p.eidolons);
-    if !in_row(index, BattleRow::Back)
+    let eidolons = scene.panel().map_or(0, |p| p.eidolons);
+    if !in_row(scene.index(), BattleRow::Back)
         || !jade.actions.is_empty()
         || !energy.is_finite()
         || energy <= 0.0
         || eidolons > 6
-        || m.ultimate_resources.contains_key(owner)
+        || scene.has_ultimate_resource()
     {
         return Err(format!(
             "incompatible Jade back configuration for {owner:?}"
@@ -72,9 +67,7 @@ pub(crate) fn install_back(
     }
     // 这里只校验初始阵容。自动选人留到开战回调，按当时的实际阵位选取。
     let (index_in_roster, _) = scene
-        .allies
-        .iter()
-        .enumerate()
+        .participants()
         .find(|(i, u)| {
             in_row(*i, BattleRow::Front)
                 && u.initial_hp > 0.0
@@ -83,9 +76,7 @@ pub(crate) fn install_back(
         .ok_or("Jade requires a living front character as Debt Collector")?;
     for id in scores.keys() {
         if !scene
-            .allies
-            .iter()
-            .enumerate()
+            .participants()
             .any(|(i, u)| u.id == *id && in_row(i, BattleRow::Front))
         {
             return Err(format!("invalid Jade front candidate {id:?}"));
@@ -99,24 +90,23 @@ pub(crate) fn install_back(
         eidolons,
         scores,
     )?;
-    if kit.modifiers.keys().any(|id| m.modifier_id_in_use(id))
-        || m.dynamic_values
-            .get(owner)
-            .is_some_and(|vars| kit.variables.keys().any(|key| vars.contains_key(key)))
+    if kit.modifiers.keys().any(|id| scene.modifier_id_in_use(id))
+        || kit.variables.keys().any(|key| scene.value(key).is_some())
     {
         return Err(format!("conflicting Jade rules for {owner:?}"));
     }
     // 显式站位优先。保留调用方已组装的强度和修正，避免覆盖装备与手算面板。
-    if let Some(panel) = m.currency_wars.get_mut(index) {
-        panel.row = BattleRow::Back;
+    scene.sync_panel_row();
+    scene.set_automatic();
+    for (key, value) in kit.variables {
+        scene.set_value(key, value);
     }
-    m.automatic_allies.insert(owner.into());
-    m.dynamic_values
-        .entry(owner.into())
-        .or_default()
-        .extend(kit.variables);
-    m.modifier_definitions.extend(kit.modifiers);
-    m.triggers.extend(kit.triggers);
-    scene.allies[index].actions.extend(kit.actions);
+    for (id, definition) in kit.modifiers {
+        scene
+            .register_modifier(&id, definition, None)
+            .map_err(|_| format!("conflicting Jade rules for {:?}", scene.owner()))?;
+    }
+    scene.add_triggers(kit.triggers);
+    scene.set_actions(kit.actions.into());
     Ok(())
 }

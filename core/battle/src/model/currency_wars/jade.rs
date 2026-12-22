@@ -42,7 +42,7 @@ impl Scenario {
         stars: u8,
         scores: &BTreeMap<String, JadeTargetScore>,
     ) -> Result<(), String> {
-        self.assemble_individual(|scene| install_back(scene, owner, stars, None, scores))
+        self.assemble_individual(owner, |scene| install_back(scene, stars, None, scores))
     }
 
     /// 复现已观察到的收债人选择，仍在开战时施加战技。
@@ -52,8 +52,8 @@ impl Scenario {
         stars: u8,
         collector: &str,
     ) -> Result<(), String> {
-        self.assemble_individual(|scene| {
-            install_back(scene, owner, stars, Some(collector), &BTreeMap::new())
+        self.assemble_individual(owner, |scene| {
+            install_back(scene, stars, Some(collector), &BTreeMap::new())
         })
     }
 }

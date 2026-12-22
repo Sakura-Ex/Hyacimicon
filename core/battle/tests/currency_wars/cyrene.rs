@@ -663,3 +663,62 @@ fn activation_during_transformation_preserves_charges_and_blocks_reentry() {
         .iter()
         .any(|op| op.actor == 1 && s.allies[1].actions[op.action].kind == Ultimate));
 }
+
+#[test]
+fn a_duplicate_sprite_link_rolls_back_and_a_retry_binds_the_correct_owner() {
+    let sprite = "ally/garmentmaker";
+    for cyrene_first in [false, true] {
+        let mut s = raw(1);
+        s.mechanics.currency_wars.clear();
+        if !cyrene_first {
+            s.allies.swap(0, 1);
+        }
+        let team = [build(1415), CharacterBuild::new("ally", 1402)];
+        s.mechanics
+            .memosprite_status_links
+            .push(MemospriteStatusLink {
+                memosprite: sprite.into(),
+                modifier: "cyrene.normal".into(),
+                direction: StatusLinkDirection::OwnerToSprite,
+                mode: StatusLinkMode::Shared,
+            });
+        for mode in [StatusLinkMode::Shared, StatusLinkMode::Copy] {
+            s.mechanics.memosprite_status_links[0].mode = mode;
+            let error =
+                super::rejected_install(&mut s, |s| s.install_lineup(&team, TeamBuild::default()));
+            assert!(
+                error.contains(sprite) && error.contains("cyrene.normal"),
+                "{error}"
+            );
+        }
+        s.mechanics.memosprite_status_links[0].direction = StatusLinkDirection::SpriteToOwner;
+        s.install_lineup(&team, TeamBuild::default()).unwrap();
+        let links: Vec<_> = s
+            .mechanics
+            .memosprite_status_links
+            .iter()
+            .filter(|link| link.memosprite == sprite)
+            .map(|link| link.modifier.as_str())
+            .collect();
+        assert!(
+            links.ends_with(&["cyrene.normal", "cyrene.weaving"]),
+            "{links:?}"
+        );
+        let events: Vec<_> = s
+            .mechanics
+            .triggers
+            .iter()
+            .filter(|t| t.owner == "ally")
+            .map(|t| (t.event, t.subject.as_deref()))
+            .collect();
+        assert!(
+            events.ends_with(&[
+                (BattleEvent::AttackCompleted, Some("ally")),
+                (BattleEvent::AttackCompleted, Some(sprite)),
+                (BattleEvent::MemospriteExit, Some(sprite)),
+            ]),
+            "{events:?}"
+        );
+        simulate(&s, 42).unwrap();
+    }
+}

@@ -1,6 +1,6 @@
 use super::*;
 
-fn modifiers(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
+fn modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let talent = growth(b.levels.talent + 2 * u8::from(b.eidolons >= 5));
     let mut form = vec![
         (Property::AttackAddedRatio, 0.4 * talent),
@@ -33,32 +33,33 @@ fn modifiers(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
         definitions.push((B3, vec![(Property::AttackAddedRatio, 0.5)], None, 2));
     }
     for (id, properties, turns, max_stacks) in definitions {
-        m.register_modifier(
-            id,
-            ModifierDefinition {
-                stack_mode: if max_stacks > 1 {
-                    StackMode::AddBySource
-                } else {
-                    StackMode::ReplaceBySource
+        scene
+            .register_modifier(
+                id,
+                ModifierDefinition {
+                    stack_mode: if max_stacks > 1 {
+                        StackMode::AddBySource
+                    } else {
+                        StackMode::ReplaceBySource
+                    },
+                    max_stacks,
+                    lifetime: turns.map(|ticks| Lifetime {
+                        event: BattleEvent::TurnEnd,
+                        unit: TickUnit::Owner,
+                        ticks,
+                    }),
+                    properties: properties
+                        .into_iter()
+                        .map(|(property, value)| PropertyChange {
+                            property,
+                            value: n(value),
+                        })
+                        .collect(),
+                    burn_ratio: None,
                 },
-                max_stacks,
-                lifetime: turns.map(|ticks| Lifetime {
-                    event: BattleEvent::TurnEnd,
-                    unit: TickUnit::Owner,
-                    ticks,
-                }),
-                properties: properties
-                    .into_iter()
-                    .map(|(property, value)| PropertyChange {
-                        property,
-                        value: n(value),
-                    })
-                    .collect(),
-                burn_ratio: None,
-            },
-            None,
-        )
-        .map_err(|id| format!("conflicting Phainon modifier {id:?}"))?;
+                None,
+            )
+            .map_err(|id| format!("conflicting Phainon modifier {id:?}"))?;
     }
     Ok(())
 }
@@ -72,13 +73,14 @@ fn recipient() -> Condition {
     }
 }
 
-pub(super) fn install(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
+pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     use BattleEvent::*;
-    modifiers(m, b)?;
-    let me = Some(b.owner.clone());
+    modifiers(scene, b)?;
+    let owner = scene.owner().to_owned();
+    let me = Some(owner.clone());
     let mut listen = |event, subject, action: Option<&str>, effects| {
-        m.triggers.push(Trigger {
-            owner: b.owner.clone(),
+        scene.add_trigger(Trigger {
+            owner: owner.clone(),
             event,
             subject,
             action: action.map(str::to_owned),

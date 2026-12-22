@@ -6,7 +6,8 @@ use crate::{
 };
 use Target::{AllEnemies, ContextTarget, SelfUnit};
 
-const CHARGE: &str = "twin_dragons.charge";
+pub(crate) const CHARGE: &str = "twin_dragons.charge";
+pub(crate) const INITIAL_CHARGE: f64 = 8.;
 
 #[derive(Clone, Debug)]
 pub struct TwinDragonsBuild {
@@ -48,24 +49,6 @@ fn allies(area: TargetArea, effects: Vec<Effect>) -> Effect {
 }
 fn front(effects: Vec<Effect>) -> Effect {
     allies(TargetArea::Row(BattleRow::Front), effects)
-}
-fn listen(
-    owner: &str,
-    event: BattleEvent,
-    subject: &str,
-    action: Option<&str>,
-    effects: Vec<Effect>,
-) -> Trigger {
-    Trigger {
-        owner: owner.into(),
-        event,
-        subject: Some(subject.into()),
-        action: action.map(String::from),
-        uses: 0,
-        effects,
-        expires_on: None,
-        duration: 0,
-    }
 }
 fn charge(points: f64, damage: f64, shield: f64) -> Vec<Effect> {
     let current = || Expr::Variable { key: CHARGE.into() };
@@ -123,42 +106,29 @@ fn charge(points: f64, damage: f64, shield: f64) -> Vec<Effect> {
     ]
 }
 
-pub(crate) fn bind(
-    scene: &mut CharacterSetup<'_>,
+/// 在原名单中核对绑定双方，依次返回饮月、腾荒行动结束时的效果。
+pub(crate) fn charge_effects(
     lineup: &[CharacterBuild],
     build: &TwinDragonsBuild,
-    team: &TeamBuild,
-) -> Result<(), String> {
-    let front = lineup
+    paths: &[ImbibitorLunaePath],
+) -> Result<[Vec<Effect>; 2], String> {
+    let imbibitor = lineup
         .iter()
         .find(|c| c.owner == build.imbibitor && c.id == 121302)
         .ok_or("expected twin dragons Imbibitor Lunae instance")?;
-    let back = lineup
+    if !lineup
         .iter()
-        .find(|c| c.owner == build.companion && c.id == 141402)
-        .ok_or("expected twin dragons Permansor Terrae instance")?;
-    let owner = back.owner.as_str();
-    let star = usize::from(front.stars - 1);
-    let summon = team.imbibitor_lunae.contains(&ImbibitorLunaePath::Summon);
+        .any(|c| c.owner == build.companion && c.id == 141402)
+    {
+        return Err("expected twin dragons Permansor Terrae instance".into());
+    }
+    let star = usize::from(imbibitor.stars - 1);
+    let summon = paths.contains(&ImbibitorLunaePath::Summon);
     let damage = 15. * build.level_base_attack * if summon { [2., 3., 6.][star] } else { 1. };
     if !damage.is_finite() || damage <= 0. {
         return Err("invalid twin dragons level base attack".into());
     }
-    let m = &mut *scene.mechanics;
-    let vars = m.dynamic_values.entry(owner.into()).or_default();
-    if vars.insert(CHARGE.into(), 8.).is_some() {
-        return Err("conflicting twin dragons charge".into());
-    }
     let shield = 0.3 * if summon { [1.25, 1.35, 1.5][star] } else { 1. };
     // 引擎的传统召唤物 ActionEnd 以主人为主体，龙灵和腾荒共用一次 +1。
-    for (subject, points) in [(front.owner.as_str(), 2.), (owner, 1.)] {
-        m.triggers.push(listen(
-            owner,
-            BattleEvent::ActionEnd,
-            subject,
-            None,
-            charge(points, damage, shield),
-        ));
-    }
-    Ok(())
+    Ok([charge(2., damage, shield), charge(1., damage, shield)])
 }

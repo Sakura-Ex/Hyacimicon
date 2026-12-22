@@ -92,7 +92,7 @@ fn summon(
     }
 }
 
-fn install_hound(m: &mut Mechanics, owner: &str, stats: &Stats, ultra: bool) {
+pub(crate) fn hound(owner: &str, stats: &Stats, ultra: bool) -> (TraditionalSummon, Trigger) {
     let (speed, ratio) = if ultra { (400., 0.4) } else { (200., 0.2) };
     // Mecha02_00 的 HealHP 仅排除战斗事件，HPListener 另有 RemoveServant。
     let heal = Effect::WithTargets {
@@ -115,7 +115,7 @@ fn install_hound(m: &mut Mechanics, owner: &str, stats: &Stats, ultra: bool) {
         comparison,
         right: fraction(Target::EventTarget, ratio),
     };
-    m.triggers.push(trigger(
+    let listener = trigger(
         &hound.id,
         BattleEvent::FrontCharacterHpLost,
         vec![when(
@@ -134,29 +134,21 @@ fn install_hound(m: &mut Mechanics, owner: &str, stats: &Stats, ultra: bool) {
                 },
             ],
         )],
-    ));
-    m.traditional_summons.push(hound);
+    );
+    (hound, listener)
 }
 
-pub(crate) fn install(
-    scene: &mut CharacterSetup<'_>,
-    index: usize,
-    svarog: &SvarogBuild,
-) -> Result<(), String> {
-    let unit = scene.allies.get(index).ok_or("missing Svarog owner")?;
-    let owner = &unit.id;
-    let m = &mut *scene.mechanics;
+pub(crate) fn install(scene: &mut CharacterSetup<'_>, svarog: &SvarogBuild) -> Result<(), String> {
     let ultra = svarog.has(5001);
     for (id, key) in [(3005, BEETLE), (3006, HOUND)] {
         if svarog.has(id) {
-            let values = m.dynamic_values.entry(owner.clone()).or_default();
-            values.insert(key.into(), 0.);
-            values.insert(format!("{key}.deployments"), 0.);
+            scene.set_value(key.into(), 0.);
+            scene.set_value(format!("{key}.deployments"), 0.);
         }
     }
     if svarog.has(3005) {
-        m.triggers.push(trigger(
-            owner,
+        scene.add_trigger(trigger(
+            scene.owner(),
             BattleEvent::BeforeFrontCharacterDamage,
             vec![when(
                 charged(BEETLE),
@@ -165,7 +157,7 @@ pub(crate) fn install(
         ));
     }
     if svarog.has(3006) {
-        install_hound(m, owner, &unit.stats, ultra);
+        scene.add_svarog_hound(ultra)?;
     }
     if svarog.has(3007) {
         let (speed, ratio, limit) = if ultra {
@@ -175,9 +167,9 @@ pub(crate) fn install(
         };
         for (action, count) in [(FAST, 1), (SLOW, limit)] {
             for slot in 0..count {
-                m.traditional_summons.push(summon(
-                    owner,
-                    &unit.stats,
+                scene.add_summon(summon(
+                    scene.owner(),
+                    &scene.unit().stats,
                     action,
                     slot,
                     speed,
@@ -188,7 +180,7 @@ pub(crate) fn install(
                         },
                         Effect::DismissSummon,
                     ],
-                ));
+                ))?;
             }
         }
     }
@@ -196,8 +188,7 @@ pub(crate) fn install(
     if !(3001..=3004).any(|id| svarog.has(id)) {
         let initial = on_snap(svarog);
         if !initial.is_empty() {
-            m.triggers
-                .push(trigger(owner, BattleEvent::BattleStart, initial));
+            scene.add_trigger(trigger(scene.owner(), BattleEvent::BattleStart, initial));
         }
     }
     Ok(())

@@ -82,7 +82,7 @@ fn energy(amount: f64) -> Effect {
 }
 
 pub(crate) fn define(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     changes: Vec<(Property, Expr)>,
     turns: Option<u32>,
@@ -106,18 +106,14 @@ pub(crate) fn define(
         dispellable: true,
         chance: None,
     });
-    m.register_modifier(id, def, status)
+    scene
+        .register_modifier(id, def, status)
         .map_err(|id| format!("conflicting Rappa modifier {id}"))
 }
 
-pub(crate) fn listen(
-    m: &mut Mechanics,
-    b: &CharacterBuild,
-    event: BattleEvent,
-    effects: Vec<Effect>,
-) {
-    m.triggers.push(Trigger {
-        owner: b.owner.clone(),
+pub(crate) fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, effects: Vec<Effect>) {
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
         event,
         subject: None,
         action: None,
@@ -129,35 +125,39 @@ pub(crate) fn listen(
 }
 
 pub(crate) fn initialize(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     initial: f64,
     vulnerability: Option<Expr>,
     event: BattleEvent,
 ) -> Result<(), String> {
-    let vars = m.dynamic_values.entry(b.owner.clone()).or_default();
     for (key, value) in [(CHARGE, initial), (INK, 0.), (SPENT, 0.)] {
-        if vars.insert(key.into(), value).is_some() {
+        if scene.set_value(key.into(), value).is_some() {
             return Err(format!("conflicting Rappa variable {key}"));
         }
     }
     if b.eidolons >= 4 {
-        define(m, TEAM, vec![(Property::SpeedAddedRatio, n(0.12))], None)?;
+        define(
+            scene,
+            TEAM,
+            vec![(Property::SpeedAddedRatio, n(0.12))],
+            None,
+        )?;
     }
     if let Some(value) = vulnerability {
         define(
-            m,
+            scene,
             VULN,
             vec![(Property::BreakVulnerability, value)],
             Some(2),
         )?;
-        listen(m, b, event, vec![apply(VULN, Target::EventTarget)]);
+        listen(scene, event, vec![apply(VULN, Target::EventTarget)]);
     }
     Ok(())
 }
 
 pub(crate) fn seal(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
     effect: f64,
 ) -> Result<Vec<Effect>, String> {
@@ -168,7 +168,7 @@ pub(crate) fn seal(
     if b.eidolons >= 1 {
         properties.push((Property::Bonus(Attribute::DefenseIgnore), n(0.15)));
     }
-    define(m, SEAL, properties, None)?;
+    define(scene, SEAL, properties, None)?;
     let mut enter = vec![apply(SEAL, SelfUnit)];
     if b.eidolons >= 4 {
         enter.push(apply(TEAM, AllAllies));
@@ -370,12 +370,7 @@ fn technique(profile: BreakDamage) -> Vec<Effect> {
     ]
 }
 
-pub(crate) fn install(
-    scene: &mut CharacterSetup<'_>,
-    index: usize,
-    b: &CharacterBuild,
-) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
+pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let e6 = b.eidolons >= 6;
     let cap = if e6 { 15. } else { 10. };
     let gain = |amount| {
@@ -388,7 +383,7 @@ pub(crate) fn install(
         )
     };
     initialize(
-        m,
+        scene,
         b,
         if e6 { 5. } else { 0. },
         b.traces.b3.then(vulnerability),
@@ -401,23 +396,16 @@ pub(crate) fn install(
             vec![gain(1.), energy(10.)],
         ));
     }
-    listen(m, b, BattleEvent::Break, on_break);
+    listen(scene, BattleEvent::Break, on_break);
     if b.technique {
         let opening = b
             .break_damage
             .map(technique)
             .unwrap_or_else(|| vec![energy(10.)]);
-        listen(m, b, BattleEvent::BattleStart, opening);
+        listen(scene, BattleEvent::BattleStart, opening);
     }
-    let requirements = m
-        .action_modifier_requirements
-        .entry(b.owner.clone())
-        .or_default();
     for id in [BASIC, SKILL, ULT, ENHANCED] {
-        if requirements
-            .insert(id.into(), (SEAL.into(), id == ENHANCED))
-            .is_some()
-        {
+        if !scene.require_action_modifier(id, SEAL, id == ENHANCED) {
             return Err(format!("conflicting Rappa action {id}"));
         }
     }
@@ -427,7 +415,7 @@ pub(crate) fn install(
     let skill = growth(b.levels.skill + e3);
     let talent = growth(b.levels.talent + e3);
     let ult = growth(b.levels.ultimate + 2 * e5);
-    let mut enter = seal(m, b, 0.1 + 0.02 * ult)?;
+    let mut enter = seal(scene, b, 0.1 + 0.02 * ult)?;
     enter.push(set(INK, n(3.)));
     enter.push(Effect::Request {
         kind: RequestKind::ExtraTurn,
@@ -477,11 +465,11 @@ pub(crate) fn install(
         },
         false,
     );
-    scene.allies[index].actions = vec![
+    scene.set_actions(vec![
         ordinary(b, true, 0.6 + 0.06 * skill),
         ultimate,
         blade,
         ordinary(b, false, 0.5 + 0.1 * basic),
-    ];
+    ]);
     Ok(())
 }

@@ -84,19 +84,24 @@ fn bonus(property: Property, amount: f64) -> PropertyChange {
     }
 }
 
-fn define(m: &mut Mechanics, id: &str, properties: Vec<PropertyChange>) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            stack_mode: StackMode::ReplaceBySource,
-            max_stacks: 1,
-            lifetime: None,
-            burn_ratio: None,
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Hyacine modifier {id}"))
+fn define(
+    scene: &mut CharacterSetup<'_>,
+    id: &str,
+    properties: Vec<PropertyChange>,
+) -> Result<(), String> {
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                lifetime: None,
+                burn_ratio: None,
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Hyacine modifier {id}"))
 }
 
 fn apply(id: &str, target: Target) -> Effect {
@@ -119,11 +124,8 @@ fn other_than_ica(target: Target) -> Condition {
     }
 }
 
-fn rainbow(m: &mut Mechanics, input: &CharacterBuild, i: usize) {
-    m.dynamic_values
-        .entry(input.owner.clone())
-        .or_default()
-        .insert(RAINBOW.into(), 1.);
+fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) {
+    scene.set_value(RAINBOW.into(), 1.);
     let mut gain = trigger(
         input,
         BattleEvent::ActionEnd,
@@ -168,21 +170,22 @@ fn rainbow(m: &mut Mechanics, input: &CharacterBuild, i: usize) {
             heal,
         ],
     );
-    m.triggers.extend([
+    scene.add_triggers([
         gain,
         trigger(input, BattleEvent::FrontCharacterHpLost, vec![spend]),
     ]);
 }
 
-fn threshold(m: &Mechanics, id: u32) -> usize {
-    m.trait_status
+fn threshold(scene: &CharacterSetup<'_>, id: u32) -> usize {
+    scene
+        .trait_status()
         .iter()
         .find(|t| t.id == Some(id))
         .map_or(0, |t| t.active_threshold)
 }
 
 fn sky(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     i: usize,
     back: bool,
@@ -215,7 +218,7 @@ fn sky(
                 ),
             ),
         );
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             input,
             BattleEvent::Heal,
             vec![when(
@@ -227,14 +230,14 @@ fn sky(
             )],
         ));
     }
-    define(m, SKY, properties)?;
+    define(scene, SKY, properties)?;
     let mut mark = trigger(
         input,
         BattleEvent::MemospriteEnter,
         vec![set(ICA, Target::EventTarget, n(1.))],
     );
     mark.subject = Some(format!("{}/ica", input.owner));
-    m.triggers.extend([
+    scene.add_triggers([
         mark,
         trigger(
             input,
@@ -257,14 +260,12 @@ fn sky(
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     _reg: &CharacterRegistration,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
-    let m = &mut *scene.mechanics;
-    let back = m.ally_row(index) == BattleRow::Back;
-    let (strength, power) = match threshold(m, 200602) {
+    let back = scene.row() == BattleRow::Back;
+    let (strength, power) = match threshold(scene, 200602) {
         0 => (0., 0.),
         2 => (0.2, 1.),
         4 => (0.4, 2.),
@@ -272,36 +273,28 @@ pub(crate) fn install(
         8 => (1.8, 4.),
         x => return Err(format!("invalid summon threshold {x}")),
     };
-    let healing = match threshold(m, 201002) {
+    let healing = match threshold(scene, 201002) {
         0 => 0.,
         2 => 0.2,
         4 => 0.4,
         6 => 0.6,
         x => return Err(format!("invalid healing threshold {x}")),
     };
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Hyacine panel")?;
     let base_strength = [175., 245., 400.][i];
-    panel.set_base(Some(base_strength), Some(base_strength), 0.25, 0.);
-    panel.front.bonus += strength;
-    panel.back.bonus += strength;
+    scene
+        .set_panel_base(Some(base_strength), Some(base_strength), 0.25, 0.)
+        .map_err(|_| "missing Hyacine panel")?;
+    scene.add_front_strength(strength);
+    scene.add_back_strength(strength);
     if healing > 0. {
-        for panel in &mut m.currency_wars {
-            panel.reductions.push(0.12);
-            if healing == 0.6 {
-                panel.damage_bonus += 0.6;
-            }
+        scene.add_team_reduction(0.12);
+        if healing == 0.6 {
+            scene.add_team_damage_bonus(0.6);
         }
     }
-    for unit in scene.allies.iter() {
-        m.base_speed
-            .entry(unit.id.clone())
-            .or_insert(unit.stats.speed);
-    }
-    rainbow(m, input, i);
-    sky(m, input, i, back, power)?;
+    scene.prepare_ally_speeds(false);
+    rainbow(scene, input, i);
+    sky(scene, input, i, back, power)?;
     if power > 0. || healing > 0. {
         let id = "hyacine.traits";
         let mut properties = vec![];
@@ -311,14 +304,14 @@ pub(crate) fn install(
         if healing > 0. {
             properties.push(bonus(Property::Bonus(Attribute::HealingBonus), healing));
         }
-        define(m, id, properties)?;
+        define(scene, id, properties)?;
         let mut revive = trigger(
             input,
             BattleEvent::Revive,
             vec![apply(id, Target::SelfUnit)],
         );
         revive.subject = Some(input.owner.clone());
-        m.triggers.extend([
+        scene.add_triggers([
             trigger(
                 input,
                 BattleEvent::BattleStart,
@@ -328,9 +321,9 @@ pub(crate) fn install(
         ]);
     }
     if back {
-        back::install(scene, index, input, i)?;
+        back::install(scene, input, i)?;
     } else {
-        base::install_front(scene, index, input)?;
+        base::install_front(scene, input)?;
     }
     Ok(())
 }

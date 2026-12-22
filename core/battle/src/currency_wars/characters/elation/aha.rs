@@ -3,7 +3,17 @@
 //! （99/98 系列等级 1，20 系列等级 10）。技能文本见数据仓库 8f992be
 //! data/encyclopedia/character_details.json characters-001。群攻后取本时刻总量，含本击、
 //! 护盾和溢出，按仍在场的敌人均分。取值时点与溢出规则待录像核对。
-use crate::model::Action;
+use crate::model::{Action, CharacterBuild, CharacterRegistration, CharacterSetup, Team};
+
+pub(crate) fn install(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    reg: &CharacterRegistration,
+    team: &Team,
+) -> Result<(), String> {
+    let build = crate::characters::elation::aha::assembly::prepare(input, team);
+    scene.install_aha_build(build, Some((reg.id, input.stars)), Some(input.eidolons))
+}
 
 pub(crate) struct Kit {
     pub action: Action,

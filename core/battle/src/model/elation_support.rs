@@ -1,16 +1,11 @@
 use super::*;
 
 impl CharacterSetup<'_> {
-    pub(crate) fn register_performer(
-        &mut self,
-        team: &mut Team,
-        index: usize,
-        owner: &str,
-        action: &str,
-    ) -> Result<(), String> {
-        // The finale installer may already have consumed the team axis.
-        let moment = team
-            .input
+    pub(crate) fn register_performer(&mut self, action: &str) -> Result<(), String> {
+        let index = self.index();
+        let owner = self.allies[index].id.as_str();
+        // 星神接管时刻后，后续参演者继续在同一条轴上登记。
+        let moment = self
             .moment
             .as_mut()
             .or(self.mechanics.aha_moment.as_mut())
@@ -31,9 +26,6 @@ impl CharacterSetup<'_> {
                 promoted_action: None,
             });
             moment.performers.sort_by_key(|p| p.number);
-        }
-        if let Some(moment) = &self.mechanics.aha_moment {
-            moment.validate_setup(self, self.mechanics.aha.as_ref(), true)?;
         }
         Ok(())
     }

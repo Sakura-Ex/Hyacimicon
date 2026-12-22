@@ -2,21 +2,19 @@ use crate::model::*;
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    _: usize,
     input: &CharacterBuild,
-    reg: &CharacterRegistration,
-    team: &mut Team,
+    _: &CharacterRegistration,
+    team: &Team,
 ) -> Result<(), String> {
-    let moment = team
-        .input
-        .moment
-        .take()
-        .ok_or("Aha requires team moment settings")?;
+    scene.install_aha_build(prepare(input, team), None, Some(input.eidolons))
+}
+
+pub(crate) fn prepare(input: &CharacterBuild, team: &Team) -> AhaBuild {
     let l = input.levels;
     // AvatarRankConfig 151103、151105。玩法替换的压轴另按星级计算。
     let e3 = u8::from(input.eidolons >= 3);
     let e5 = u8::from(input.eidolons >= 5);
-    let build = AhaBuild {
+    AhaBuild {
         basic_level: l.basic + e3,
         skill_level: l.skill + 2 * e5,
         ultimate_level: l.ultimate + 2 * e3,
@@ -34,7 +32,5 @@ pub(crate) fn install(
             .map(|(id, score)| (id.clone(), score.carry_weight))
             .collect(),
         ..Default::default()
-    };
-    let variant = (reg.form != CharacterForm::Base).then_some((reg.id, input.stars));
-    scene.install_aha_build(&input.owner, moment, build, variant, Some(input.eidolons))
+    }
 }

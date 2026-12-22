@@ -218,43 +218,44 @@ fn talent(input: &CharacterBuild) -> Effect {
 }
 
 fn define(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     property: Property,
     value: f64,
     clock: Option<(BattleEvent, u32)>,
     status: Option<StatusRule>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties: vec![PropertyChange {
-                property,
-                value: n(value),
-            }],
-            lifetime: clock.map(|(event, ticks)| Lifetime {
-                event,
-                ticks,
-                unit: TickUnit::Owner,
-            }),
-            stack_mode: StackMode::ReplaceBySource,
-            max_stacks: 1,
-            burn_ratio: None,
-        },
-        status,
-    )
-    .map_err(|id| format!("conflicting Serval modifier {id}"))
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties: vec![PropertyChange {
+                    property,
+                    value: n(value),
+                }],
+                lifetime: clock.map(|(event, ticks)| Lifetime {
+                    event,
+                    ticks,
+                    unit: TickUnit::Owner,
+                }),
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                burn_ratio: None,
+            },
+            status,
+        )
+        .map_err(|id| format!("conflicting Serval modifier {id}"))
 }
 
 fn dot(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     ratio: f64,
     turns: u32,
     chance: Option<Chance>,
 ) -> Result<(), String> {
     define(
-        m,
+        scene,
         id,
         Property::Dot(Element::Thunder),
         ratio,
@@ -267,11 +268,11 @@ fn dot(
     )
 }
 
-fn passive(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
-    let trigger = |event, effects| Trigger {
-        owner: input.owner.clone(),
+fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
+    let trigger = |owner: &str, event, effects| Trigger {
+        owner: owner.into(),
         event,
-        subject: (event != BattleEvent::BattleStart).then(|| input.owner.clone()),
+        subject: (event != BattleEvent::BattleStart).then(|| owner.into()),
         action: None,
         uses: 0,
         effects,
@@ -279,12 +280,15 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
         duration: 0,
     };
     // S2 新增 SkillPC01，仍保留 SkillP01 的 Avatar_Serval_PassiveSkill01。
-    m.triggers
-        .push(trigger(BattleEvent::AfterAttack, vec![talent(input)]));
+    scene.add_trigger(trigger(
+        scene.owner(),
+        BattleEvent::AfterAttack,
+        vec![talent(input)],
+    ));
     let mut opening = Vec::new();
     if input.eidolons >= 6 {
         define(
-            m,
+            scene,
             E6,
             Property::DamageBonusAgainstDot(Element::Thunder),
             0.3,
@@ -298,18 +302,21 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
     }
     if input.traces.b3 {
         define(
-            m,
+            scene,
             ATTACK,
             Property::AttackAddedRatio,
             0.2,
             Some((BattleEvent::TurnEnd, 2)),
             None,
         )?;
-        m.triggers
-            .push(trigger(BattleEvent::Kill, vec![apply(ATTACK, SelfUnit)]));
+        scene.add_trigger(trigger(
+            scene.owner(),
+            BattleEvent::Kill,
+            vec![apply(ATTACK, SelfUnit)],
+        ));
     }
     if input.technique {
-        dot(m, MAZE, 0.5, 3, Some(Chance::Base(1.)))?;
+        dot(scene, MAZE, 0.5, 3, Some(Chance::Base(1.)))?;
         opening.push(area(
             TargetArea::All,
             true,
@@ -319,39 +326,39 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
         opening.push(apply(MAZE, AllEnemies));
     }
     if !opening.is_empty() {
-        m.triggers.push(trigger(BattleEvent::BattleStart, opening));
+        scene.add_trigger(trigger(scene.owner(), BattleEvent::BattleStart, opening));
     }
     Ok(())
 }
 
+pub(crate) fn check_ultimate(scene: &CharacterSetup<'_>) -> Result<(), String> {
+    if scene.has_ultimate_resource() {
+        return Err(format!("conflicting Serval ultimate for {}", scene.owner()));
+    }
+    Ok(())
+}
+
+pub(crate) fn install_basic_and_passives(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+) -> Result<(), String> {
+    scene.add_action(basic(input));
+    passive(scene, input)
+}
+
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
-    form: CharacterForm,
+    _: &CharacterRegistration,
+    _: &Team,
 ) -> Result<(), String> {
-    if scene
-        .mechanics
-        .ultimate_resources
-        .contains_key(&input.owner)
-    {
-        return Err(format!("conflicting Serval ultimate for {}", input.owner));
-    }
-    match form {
-        CharacterForm::Base => {
-            let level = input.levels.skill + 2 * u8::from(input.eidolons >= 3);
-            // 110302 触电与直伤分别成长，等级已由 CharacterBuild 校验。
-            let ratio = [
-                0.4, 0.44, 0.48, 0.52, 0.56, 0.62, 0.7, 0.8, 0.92, 1.04, 1.092, 1.144,
-            ][usize::from(level - 1)];
-            dot(scene.mechanics, SHOCK, ratio, 2, None)?;
-            scene.allies[index].actions = vec![skill(input, level), ultimate(input)];
-        }
-        CharacterForm::FrontReplacement => {
-            crate::currency_wars::characters::erudition::serval::install(scene, index, input)?
-        }
-        _ => return Err("unsupported Serval form".into()),
-    }
-    scene.allies[index].actions.push(basic(input));
-    passive(scene.mechanics, input)
+    check_ultimate(scene)?;
+    let level = input.levels.skill + 2 * u8::from(input.eidolons >= 3);
+    // 110302 触电与直伤分别成长，等级已由 CharacterBuild 校验。
+    let ratio = [
+        0.4, 0.44, 0.48, 0.52, 0.56, 0.62, 0.7, 0.8, 0.92, 1.04, 1.092, 1.144,
+    ][usize::from(level - 1)];
+    dot(scene, SHOCK, ratio, 2, None)?;
+    scene.set_actions(vec![skill(input, level), ultimate(input)]);
+    install_basic_and_passives(scene, input)
 }

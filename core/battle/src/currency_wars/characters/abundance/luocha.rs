@@ -7,38 +7,27 @@ use crate::{
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     b: &CharacterBuild,
     _team: &TeamBuild,
 ) -> Result<(), String> {
     let i = usize::from(b.stars - 1);
-    let m = &mut *scene.mechanics;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Luocha panel")?;
     let base_strength = [150., 240., 330.][i];
-    panel.set_base(Some(base_strength), Some(base_strength), 0.5, 0.);
+    scene
+        .set_panel_base(Some(base_strength), Some(base_strength), 0.5, 0.)
+        .map_err(|_| "missing Luocha panel")?;
     let damage = [0.3, 0.6, 1.2][i];
-    if m.ally_row(index) == BattleRow::Front {
-        return front(b, [1., 1.5, 2.][i], [1., 1.25, 1.8][i], Some(damage))
-            .attach(scene, index, b);
+    if scene.row() == BattleRow::Front {
+        return front(b, [1., 1.5, 2.][i], [1., 1.25, 1.8][i], Some(damage)).attach(scene, b);
     }
-    m.automatic_allies.insert(b.owner.clone());
-    let stage = [1.6, 2., 2.4][i];
-    let unit = &mut scene.allies[index];
-    *m.base_speed
-        .entry(b.owner.clone())
-        .or_insert(unit.stats.speed) *= stage;
-    unit.stats.speed *= stage;
+    scene.set_automatic();
+    scene.scale_speed([1.6, 2., 2.4][i]);
     let ranks = u8::from(b.eidolons >= 3) + u8::from(b.eidolons >= 5);
-    for p in &mut m.currency_wars {
-        p.independent_multiplier += 0.03 * f64::from(ranks);
-    }
-    m.triggers.push(Trigger {
-        owner: b.owner.clone(),
+    let bonus = 0.03 * f64::from(ranks);
+    scene.add_team_multiplier(bonus, bonus);
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
         event: BattleEvent::HpLost,
-        subject: Some(b.owner.clone()),
+        subject: Some(scene.owner().into()),
         action: None,
         uses: 0,
         duration: 0,
@@ -56,5 +45,5 @@ pub(crate) fn install(
         damage,
         ultimate: 0.,
     }
-    .attach(scene, index, b)
+    .attach(scene, b)
 }

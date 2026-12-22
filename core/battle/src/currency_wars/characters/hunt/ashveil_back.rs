@@ -20,9 +20,9 @@ const PASSIVE: &str = "ashveil.passive";
 pub(crate) struct Kit {
     pub front: f64,
     pub back: f64,
-    pub variables: BTreeMap<String, f64>,
+    pub charge: f64,
     pub modifiers: BTreeMap<String, ModifierDefinition>,
-    pub priorities: BTreeMap<String, String>,
+    pub bait_actions: [&'static str; 2],
     pub actions: Vec<Action>,
     pub triggers: Vec<Trigger>,
 }
@@ -147,12 +147,9 @@ pub(crate) fn back(input: &CharacterBuild, energy_cost: f64, enemies: u32) -> Re
         front: [100., 160., 220.][i],
         back: [200., 320., 2000.][i],
         // 1148–1176 直接读取 SkillP01 前两项，覆盖后台面板显示的 3/5。
-        variables: BTreeMap::from([(ASHVEIL_CHARGE.into(), 2.), (ASHVEIL_GLUTTONY.into(), 0.)]),
+        charge: 2.,
         modifiers,
-        priorities: [ASHVEIL_SKILL, ASHVEIL_FOLLOW_UP]
-            .into_iter()
-            .map(|id| (id.into(), ASHVEIL_BAIT.into()))
-            .collect(),
+        bait_actions: [ASHVEIL_SKILL, ASHVEIL_FOLLOW_UP],
         actions: vec![
             // 463–519、618。旧饵附伤使用独立倍率，后台不消耗战技点。
             r.skill(main, extra, 0),

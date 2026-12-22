@@ -103,16 +103,10 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
         value: n(value),
     }
 }
-fn listen(
-    m: &mut Mechanics,
-    input: &CharacterBuild,
-    event: BattleEvent,
-    own: bool,
-    effects: Vec<Effect>,
-) {
-    m.triggers.push(Trigger {
-        owner: input.owner.clone(),
-        subject: own.then(|| input.owner.clone()),
+fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
+        subject: own.then(|| scene.owner().into()),
         action: None,
         event,
         uses: 0,
@@ -123,32 +117,33 @@ fn listen(
 }
 
 fn status(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     ticks: Option<u32>,
     max_stacks: u32,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            stack_mode: if max_stacks > 1 {
-                StackMode::AddBySource
-            } else {
-                StackMode::ReplaceBySource
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                stack_mode: if max_stacks > 1 {
+                    StackMode::AddBySource
+                } else {
+                    StackMode::ReplaceBySource
+                },
+                max_stacks,
+                burn_ratio: None,
+                lifetime: ticks.map(|ticks| Lifetime {
+                    event: BattleEvent::TurnStart,
+                    unit: TickUnit::Source,
+                    ticks,
+                }),
             },
-            max_stacks,
-            burn_ratio: None,
-            lifetime: ticks.map(|ticks| Lifetime {
-                event: BattleEvent::TurnStart,
-                unit: TickUnit::Source,
-                ticks,
-            }),
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Tribbie modifier {id}"))
+            None,
+        )
+        .map_err(|id| format!("conflicting Tribbie modifier {id}"))
 }
 
 pub(crate) fn hit(
@@ -209,12 +204,12 @@ fn count() -> Expr {
     }
 }
 
-fn zone_damage(input: &CharacterBuild, rules: &Rules) -> Effect {
+fn zone_damage(input: &CharacterBuild, additional_ratio: f64) -> Effect {
     let e2 = input.eidolons >= 2;
     let hit = Effect::AdditionalDamage {
         from_context: false,
         scale: Scale::MaxHp,
-        ratio: n(rules.additional_ratio * if e2 { 1.2 } else { 1. }),
+        ratio: n(additional_ratio * if e2 { 1.2 } else { 1. }),
         flat: n(0.),
         element: QUANTUM,
         attack_type: AttackType::Pursued,
@@ -277,8 +272,8 @@ fn request() -> Effect {
     }
 }
 
-fn talent(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
-    status(m, USED, vec![], None, 1)?;
+fn talent(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
+    status(scene, USED, vec![], None, 1)?;
     let other = Condition::All {
         conditions: vec![
             Condition::EventSourceIsTeammate,
@@ -292,8 +287,7 @@ fn talent(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
         ],
     };
     listen(
-        m,
-        input,
+        scene,
         BattleEvent::ActionEnd,
         false,
         vec![when(
@@ -311,8 +305,7 @@ fn talent(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
     );
     if input.eidolons >= 6 {
         listen(
-            m,
-            input,
+            scene,
             BattleEvent::ActionEnd,
             true,
             vec![when(
@@ -331,10 +324,15 @@ fn talent(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
     Ok(())
 }
 
-fn attack_listener(m: &mut Mechanics, input: &CharacterBuild, rules: &Rules) {
-    let mut effects = vec![zone_damage(input, rules)];
-    if rules.back || input.traces.b3 {
-        let amount = if rules.back {
+fn attack_listener(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    back: bool,
+    additional_ratio: f64,
+) {
+    let mut effects = vec![zone_damage(input, additional_ratio)];
+    if back || input.traces.b3 {
+        let amount = if back {
             add(count(), 2.)
         } else {
             mul(count(), 1.5)
@@ -355,8 +353,7 @@ fn attack_listener(m: &mut Mechanics, input: &CharacterBuild, rules: &Rules) {
         ));
     }
     listen(
-        m,
-        input,
+        scene,
         BattleEvent::AttackCompleted,
         false,
         vec![when(Condition::EventSourceInTeam, effects)],
@@ -365,14 +362,12 @@ fn attack_listener(m: &mut Mechanics, input: &CharacterBuild, rules: &Rules) {
 
 pub(crate) fn common(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     _team: &TeamBuild,
-    mut rules: Rules,
+    rules: Rules,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
     let back = rules.back;
-    let mut properties = std::mem::take(&mut rules.skill_extra);
+    let mut properties = rules.skill_extra;
     properties.push(bonus(
         Property::Bonus(Attribute::ResistancePenetration),
         rules.penetration,
@@ -391,7 +386,7 @@ pub(crate) fn common(
         let ignore = bonus(Property::Bonus(Attribute::DefenseIgnore), 0.18);
         if back {
             // S2 Rank04_Aura 由被动直接安装，覆盖前后台，不依赖入场战技。
-            status(m, E4, vec![ignore], None, 1)?;
+            status(scene, E4, vec![ignore], None, 1)?;
             opening.push(apply(E4, AllAllies));
             entering.push(apply(E4, AllAllies));
             cleanup.push(remove(E4, AllAllies));
@@ -400,31 +395,31 @@ pub(crate) fn common(
             properties.push(ignore);
         }
     }
-    status(m, REVELATION, vec![], (!back).then_some(3), 1)?;
-    status(m, TEAM, properties, None, 1)?;
+    status(scene, REVELATION, vec![], (!back).then_some(3), 1)?;
+    status(scene, TEAM, properties, None, 1)?;
     let mut zone = vec![];
     if !back && input.traces.b2 {
         zone.push(bonus(Property::TeamMaxHpConversion, 0.09));
     }
     if input.eidolons >= 6 {
         status(
-            m,
+            scene,
             "tribbie.e6",
             vec![bonus(Property::InsertDamageBonus, 7.29)],
             None,
             1,
         )?;
     }
-    status(m, ZONE, zone, (!back).then_some(2), 1)?;
+    status(scene, ZONE, zone, (!back).then_some(2), 1)?;
     status(
-        m,
+        scene,
         VULNERABLE,
         vec![bonus(Property::Vulnerability, rules.vulnerability)],
         None,
         1,
     )?;
-    talent(m, input)?;
-    attack_listener(m, input, &rules);
+    talent(scene, input)?;
+    attack_listener(scene, input, back, rules.additional_ratio);
     // 光环新成员沿用施放者的剩余时长，统一由施放者回合开始移除。
     for event in [
         BattleEvent::WaveStart,
@@ -432,8 +427,7 @@ pub(crate) fn common(
         BattleEvent::EnemyPhaseChanged,
     ] {
         listen(
-            m,
-            input,
+            scene,
             event,
             false,
             vec![when(
@@ -442,33 +436,23 @@ pub(crate) fn common(
             )],
         );
     }
-    listen(m, input, BattleEvent::Death, true, cleanup);
-    listen(
-        m,
-        input,
-        BattleEvent::MemospriteEnter,
-        false,
-        entering.clone(),
-    );
+    listen(scene, BattleEvent::Death, true, cleanup);
+    listen(scene, BattleEvent::MemospriteEnter, false, entering.clone());
     entering.push(when(
         has(ZONE, SelfUnit),
         vec![apply(VULNERABLE, AllEnemies)],
     ));
-    listen(m, input, BattleEvent::Revive, false, entering);
+    listen(scene, BattleEvent::Revive, false, entering);
     let skill = vec![apply(REVELATION, SelfUnit), apply(TEAM, AllAllies)];
     if back {
-        m.inactive_turns.insert(input.owner.clone());
+        scene.set_inactive_turns();
         opening.push(Effect::RequestAreaSkill {
             action: SKILL.into(),
         });
     } else {
-        m.auto_skip_with_modifier
-            .entry(input.owner.clone())
-            .or_default()
-            .insert(SKILL.into(), REVELATION.into());
+        scene.auto_skip_with_modifier(SKILL, REVELATION);
         listen(
-            m,
-            input,
+            scene,
             BattleEvent::TurnStart,
             true,
             vec![
@@ -500,7 +484,7 @@ pub(crate) fn common(
         opening.push(apply("tribbie.e6", SelfUnit));
     }
     if !opening.is_empty() {
-        listen(m, input, BattleEvent::BattleStart, false, opening);
+        listen(scene, BattleEvent::BattleStart, false, opening);
     }
     let mut ultimate = vec![
         remove(USED, AllAllies),
@@ -527,7 +511,7 @@ pub(crate) fn common(
     follow.push(Effect::AttackFinish);
     if !back && input.traces.b1 {
         status(
-            m,
+            scene,
             DAMAGE,
             vec![bonus(Property::DamageBonus, 0.72)],
             Some(3),
@@ -567,15 +551,14 @@ pub(crate) fn common(
             effects: follow,
         },
     ]);
-    scene.allies[index].actions = actions;
+    scene.set_actions(actions);
     Ok(())
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
-    common(scene, index, input, team, base_rules(input))
+    common(scene, input, team, base_rules(input))
 }

@@ -92,28 +92,29 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
 }
 
 fn status(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     max_stacks: u32,
     lifetime: Option<Lifetime>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            max_stacks,
-            lifetime,
-            burn_ratio: None,
-            stack_mode: if max_stacks > 1 {
-                StackMode::AddBySource
-            } else {
-                StackMode::ReplaceBySource
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                max_stacks,
+                lifetime,
+                burn_ratio: None,
+                stack_mode: if max_stacks > 1 {
+                    StackMode::AddBySource
+                } else {
+                    StackMode::ReplaceBySource
+                },
             },
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Jade modifier {id}"))
+            None,
+        )
+        .map_err(|id| format!("conflicting Jade modifier {id}"))
 }
 
 fn pawn(input: &CharacterBuild, amount: f64) -> Vec<Effect> {
@@ -348,14 +349,18 @@ fn actions(input: &CharacterBuild, talent: f64) -> Vec<Action> {
     actions
 }
 
-fn statuses(m: &mut Mechanics, input: &CharacterBuild, talent: f64) -> Result<(), String> {
+fn statuses(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    talent: f64,
+) -> Result<(), String> {
     let mut pawn_bonus = vec![bonus(Property::CritDamage, 0.012 * talent)];
     if input.traces.b3 {
         pawn_bonus.push(bonus(Property::AttackAddedRatio, 0.005));
     }
-    status(m, PAWN, pawn_bonus, 50, None)?;
+    status(scene, PAWN, pawn_bonus, 50, None)?;
     if input.traces.b1 {
-        status(m, SEEN, vec![], 1, None)?;
+        status(scene, SEEN, vec![], 1, None)?;
     }
     // 契约由翡翠的回合计时，队友的收债人标记在其死亡时先移除。
     let clock = Some(Lifetime {
@@ -364,15 +369,15 @@ fn statuses(m: &mut Mechanics, input: &CharacterBuild, talent: f64) -> Result<()
         ticks: 3,
     });
     status(
-        m,
+        scene,
         CONTRACT,
         vec![bonus(Property::Restrict(Permission::Skill), 1.)],
         1,
         clock.clone(),
     )?;
-    status(m, EXTERNAL, vec![], 1, clock.clone())?;
+    status(scene, EXTERNAL, vec![], 1, clock.clone())?;
     status(
-        m,
+        scene,
         COLLECTOR,
         vec![bonus(Property::Bonus(Attribute::Speed), 30.)],
         1,
@@ -389,10 +394,10 @@ fn statuses(m: &mut Mechanics, input: &CharacterBuild, talent: f64) -> Result<()
             0.2,
         ));
     }
-    status(m, OWN, own, 1, clock)?;
+    status(scene, OWN, own, 1, clock)?;
     if input.eidolons >= 1 {
         status(
-            m,
+            scene,
             E1,
             vec![bonus(Property::InsertDamageBonus, 0.32)],
             1,
@@ -401,7 +406,7 @@ fn statuses(m: &mut Mechanics, input: &CharacterBuild, talent: f64) -> Result<()
     }
     if input.eidolons >= 2 {
         status(
-            m,
+            scene,
             E2,
             vec![bonus(Property::Bonus(Attribute::CritRate), 0.18)],
             1,
@@ -410,7 +415,7 @@ fn statuses(m: &mut Mechanics, input: &CharacterBuild, talent: f64) -> Result<()
     }
     if input.eidolons >= 4 {
         status(
-            m,
+            scene,
             E4,
             vec![bonus(Property::Bonus(Attribute::DefenseIgnore), 0.12)],
             1,
@@ -425,17 +430,16 @@ fn statuses(m: &mut Mechanics, input: &CharacterBuild, talent: f64) -> Result<()
 }
 
 fn listen(
-    m: &mut Mechanics,
-    input: &CharacterBuild,
+    scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
     own: bool,
     action: Option<&str>,
     effects: Vec<Effect>,
 ) {
-    m.triggers.push(Trigger {
-        owner: input.owner.clone(),
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
         event,
-        subject: own.then(|| input.owner.clone()),
+        subject: own.then(|| scene.owner().into()),
         action: action.map(str::to_owned),
         effects,
         uses: 0,
@@ -444,19 +448,18 @@ fn listen(
     });
 }
 
-fn contracts(m: &mut Mechanics, input: &CharacterBuild, ratio: f64) {
+fn contracts(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, ratio: f64) {
     let clear = vec![
         remove(CONTRACT, SelfUnit),
         remove(EXTERNAL, SelfUnit),
         remove(OWN, SelfUnit),
         remove(COLLECTOR, AllAllies),
     ];
-    listen(m, input, BattleEvent::Death, true, None, clear.clone());
-    listen(m, input, BattleEvent::Revive, true, None, clear.clone());
+    listen(scene, BattleEvent::Death, true, None, clear.clone());
+    listen(scene, BattleEvent::Revive, true, None, clear.clone());
     for event in [BattleEvent::Death, BattleEvent::MemospriteExit] {
         listen(
-            m,
-            input,
+            scene,
             event,
             false,
             None,
@@ -469,8 +472,7 @@ fn contracts(m: &mut Mechanics, input: &CharacterBuild, ratio: f64) {
         );
     }
     listen(
-        m,
-        input,
+        scene,
         BattleEvent::TurnStart,
         true,
         None,
@@ -481,8 +483,7 @@ fn contracts(m: &mut Mechanics, input: &CharacterBuild, ratio: f64) {
     );
     let eid = input.eidolons;
     listen(
-        m,
-        input,
+        scene,
         BattleEvent::AttackCompleted,
         false,
         None,
@@ -501,8 +502,7 @@ fn contracts(m: &mut Mechanics, input: &CharacterBuild, ratio: f64) {
     );
     // 自身收债人在天赋追击后仍结算附伤。自身充能仅来自普攻、终结技和开场秘技。
     listen(
-        m,
-        input,
+        scene,
         BattleEvent::AttackCompleted,
         true,
         None,
@@ -510,8 +510,7 @@ fn contracts(m: &mut Mechanics, input: &CharacterBuild, ratio: f64) {
     );
     for action in [JADE_BASIC, JADE_ULTIMATE] {
         listen(
-            m,
-            input,
+            scene,
             BattleEvent::AttackCompleted,
             true,
             Some(action),
@@ -524,8 +523,7 @@ fn contracts(m: &mut Mechanics, input: &CharacterBuild, ratio: f64) {
     }
     if input.technique {
         listen(
-            m,
-            input,
+            scene,
             BattleEvent::AttackCompleted,
             true,
             Some(TECH),
@@ -534,7 +532,7 @@ fn contracts(m: &mut Mechanics, input: &CharacterBuild, ratio: f64) {
     }
 }
 
-fn passive(m: &mut Mechanics, input: &CharacterBuild) {
+fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
     let mut opening = vec![];
     if input.traces.b2 {
         opening.push(Effect::Advance {
@@ -550,7 +548,7 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) {
         });
     }
     if !opening.is_empty() {
-        listen(m, input, BattleEvent::BattleStart, false, None, opening);
+        listen(scene, BattleEvent::BattleStart, false, None, opening);
     }
     for event in [BattleEvent::WaveStart, BattleEvent::EnemyReinforced] {
         let mut effects = vec![];
@@ -563,7 +561,7 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) {
             });
         }
         effects.push(ready());
-        listen(m, input, event, false, None, effects);
+        listen(scene, event, false, None, effects);
     }
     let mut turn = vec![];
     if input.traces.b1 {
@@ -575,11 +573,10 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) {
         ));
     }
     turn.push(ready());
-    listen(m, input, BattleEvent::TurnStart, false, None, turn);
-    listen(m, input, BattleEvent::TurnEnd, false, None, vec![ready()]);
+    listen(scene, BattleEvent::TurnStart, false, None, turn);
+    listen(scene, BattleEvent::TurnEnd, false, None, vec![ready()]);
     listen(
-        m,
-        input,
+        scene,
         BattleEvent::EnemyPhaseChanged,
         false,
         None,
@@ -592,16 +589,15 @@ fn targeting(
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
     let mut weights = std::collections::BTreeMap::new();
-    for (index, unit) in scene.allies.iter().enumerate() {
-        if m.line_row(index) != Some(BattleRow::Front) {
+    for (index, unit) in scene.participants() {
+        if scene.line_row(index) != Some(BattleRow::Front) {
             continue;
         }
         let id = &unit.id;
         let Some(s) = team.scores.get(id) else {
             // 缺少标签时优先队友，同分沿用引擎的攻击力排序。
-            if id == &input.owner {
+            if index == scene.index() {
                 weights.insert(id.clone(), -1.);
             }
             continue;
@@ -616,7 +612,7 @@ fn targeting(
             _ => return Err(format!("unsupported Jade DamageCarry for {id}")),
         };
         let mut score = (10. + weight * 590. / 6.) * factor;
-        if id == &input.owner {
+        if index == scene.index() {
             score = if input.eidolons >= 6 {
                 0.01
             } else {
@@ -625,20 +621,12 @@ fn targeting(
         }
         weights.insert(id.clone(), score);
     }
-    m.ally_target_actions
-        .entry(input.owner.clone())
-        .or_default()
-        .insert(SKILL.into());
-    m.ally_target_weights
-        .entry(input.owner.clone())
-        .or_default()
-        .insert(SKILL.into(), weights);
+    scene.set_ally_target(SKILL, Some(weights));
     Ok(())
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
@@ -646,16 +634,14 @@ pub(crate) fn install(
     let talent = growth(input.levels.talent + e3);
     let skill = 0.05 + 0.1 * growth(input.levels.skill + e3);
     targeting(scene, input, team)?;
-    let m = &mut *scene.mechanics;
-    let values = m.dynamic_values.entry(input.owner.clone()).or_default();
     for key in [CHARGE, ENHANCED, PAWN] {
-        if values.insert(key.into(), 0.).is_some() {
+        if scene.set_value(key.into(), 0.).is_some() {
             return Err(format!("conflicting Jade resource {key}"));
         }
     }
-    statuses(m, input, talent)?;
-    contracts(m, input, skill);
-    passive(m, input);
-    scene.allies[index].actions = actions(input, talent);
+    statuses(scene, input, talent)?;
+    contracts(scene, input, skill);
+    passive(scene, input);
+    scene.set_actions(actions(input, talent));
     Ok(())
 }

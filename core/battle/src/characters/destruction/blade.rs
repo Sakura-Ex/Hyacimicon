@@ -372,48 +372,46 @@ fn property(property: Property, value: f64) -> PropertyChange {
 }
 
 fn register(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     max_stacks: u32,
     turns: Option<u32>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            max_stacks,
-            stack_mode: StackMode::AddBySource,
-            burn_ratio: None,
-            lifetime: turns.map(|ticks| Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks,
-            }),
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Blade modifier {id:?}"))
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                max_stacks,
+                stack_mode: StackMode::AddBySource,
+                burn_ratio: None,
+                lifetime: turns.map(|ticks| Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks,
+                }),
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Blade modifier {id:?}"))
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     replacement: bool,
 ) -> Result<(), String> {
-    let owner = &input.owner;
-    let m = &mut *scene.mechanics;
-    let values = m.dynamic_values.entry(owner.clone()).or_default();
-    if values.contains_key(LOSS)
-        || (!replacement && (values.contains_key(CHARGE) || values.contains_key(CHARGED)))
+    let owner = scene.owner().to_owned();
+    if scene.value(LOSS).is_some()
+        || (!replacement && (scene.value(CHARGE).is_some() || scene.value(CHARGED).is_some()))
     {
         return Err(format!("conflicting Blade counters for {owner:?}"));
     }
-    values.insert(LOSS.into(), 0.);
+    scene.set_value(LOSS.into(), 0.);
     if !replacement {
-        values.insert(CHARGE.into(), 0.);
-        values.insert(CHARGED.into(), 0.);
+        scene.set_value(CHARGE.into(), 0.);
+        scene.set_value(CHARGED.into(), 0.);
     }
     let level = input.levels.skill + 2 * u8::from(input.eidolons >= 5);
     let mut hell = vec![
@@ -424,9 +422,15 @@ pub(crate) fn install(
     if input.eidolons >= 2 {
         hell.push(property(Property::Bonus(Attribute::CritRate), 0.15));
     }
-    register(m, HELL, hell, 1, Some(3))?;
+    register(scene, HELL, hell, 1, Some(3))?;
     if input.eidolons >= 4 {
-        register(m, E4, vec![property(Property::MaxHpRatio, 0.2)], 2, None)?;
+        register(
+            scene,
+            E4,
+            vec![property(Property::MaxHpRatio, 0.2)],
+            2,
+            None,
+        )?;
     }
     let limit = (!replacement).then_some(if input.eidolons >= 6 { 4. } else { 5. });
     let trigger = |event, subject, effects| Trigger {
@@ -439,7 +443,7 @@ pub(crate) fn install(
         expires_on: None,
         duration: 0,
     };
-    m.triggers.push(trigger(
+    scene.add_trigger(trigger(
         BattleEvent::HpLost,
         Some(owner.clone()),
         hp_loss(input, limit),
@@ -451,7 +455,7 @@ pub(crate) fn install(
             Property::Bonus(Attribute::IncomingHealingBonus),
             0.2,
         ));
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::Heal,
             None,
             vec![when(
@@ -477,9 +481,9 @@ pub(crate) fn install(
         traces.push(property(Property::InsertDamageBonus, 0.2));
     }
     if !traces.is_empty() {
-        register(m, TRACES, traces, 1, None)?;
+        register(scene, TRACES, traces, 1, None)?;
         opening.push(apply(TRACES));
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::Revive,
             Some(owner.clone()),
             vec![apply(TRACES)],
@@ -491,8 +495,7 @@ pub(crate) fn install(
         opening.push(Effect::AttackFinish);
     }
     if !opening.is_empty() {
-        m.triggers
-            .push(trigger(BattleEvent::BattleStart, None, opening));
+        scene.add_trigger(trigger(BattleEvent::BattleStart, None, opening));
     }
     let mut actions = vec![skill(), basic(input)];
     if let Some(limit) = limit {
@@ -501,7 +504,7 @@ pub(crate) fn install(
             BattleEvent::BeforeBeingAttacked,
             BattleEvent::AfterBeingAttacked,
         ] {
-            m.triggers.push(trigger(
+            scene.add_trigger(trigger(
                 event,
                 Some(owner.clone()),
                 vec![set(CHARGED, n(0.))],
@@ -512,15 +515,14 @@ pub(crate) fn install(
             BattleEvent::WaveStart,
             BattleEvent::ActionEnd,
         ] {
-            m.triggers
-                .push(trigger(event, None, vec![request_follow(limit)]));
+            scene.add_trigger(trigger(event, None, vec![request_follow(limit)]));
         }
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),
             vec![set(CHARGE, n(0.)), reset_loss()],
         ));
     }
-    scene.allies[index].actions = actions;
+    scene.set_actions(actions);
     Ok(())
 }

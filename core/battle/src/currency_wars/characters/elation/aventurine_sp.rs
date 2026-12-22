@@ -1,27 +1,24 @@
 //! GridFightFrontSkill 15130298xx and 15130229xx, GridFightRoleStar 151302.
-use crate::model::*;
+use crate::{characters::elation::aventurine_sp::assembly, model::*};
 
-pub(crate) fn front(
+pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
-    stars: u8,
-    count: usize,
-    kit: &mut AventurineSp,
+    input: &CharacterBuild,
+    _: &CharacterRegistration,
+    team: &Team,
 ) -> Result<(), String> {
-    let panel = scene
-        .mechanics
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Aventurine SP front panel")?;
-    let (strength, team, own, banger, punchlines) = match stars {
+    let (mut kit, count) = assembly::prepare(scene, input, team)?;
+    let (strength, team_elation, own, banger, punchlines) = match input.stars {
         1 => (175., 0.2, 0.8, 2., 1.),
         2 => (280., 0.3, 1.6, 3., 1.),
         3 => (500., 0.4, 2.4, 4., 2.),
         _ => return Err("invalid Aventurine SP stars".into()),
     };
-    panel.set_base(Some(strength), None, 0.25, 0.);
+    scene
+        .set_panel_base(Some(strength), None, 0.25, 0.)
+        .map_err(|_| "missing Aventurine SP front panel")?;
     kit.war = true;
-    kit.team_elation = team;
+    kit.team_elation = team_elation;
     kit.own_elation = own;
     kit.banger = banger;
     kit.punchlines = punchlines;
@@ -31,5 +28,5 @@ pub(crate) fn front(
         3 => 25.,
         _ => 0.,
     };
-    Ok(())
+    assembly::install_with(scene, input, kit)
 }

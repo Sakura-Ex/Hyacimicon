@@ -868,3 +868,57 @@ fn late_hit_on_clara_counters_once_and_does_not_leak_to_the_next_enemy() {
         assert_eq!(r.actions, 3);
     }
 }
+
+#[test]
+fn emergency_snap_listens_on_each_front_recipient_and_leaves_the_back_row_alone() {
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("left", 1.), Front),
+            (unit("c", 100.), Back),
+            (unit("right", 1.), Front),
+            (unit("reserve", 90.), Back),
+        ],
+        3,
+    );
+    let mut team = TeamBuild::default();
+    team.svarog.enhancements = vec![3001, 3009, 2006];
+    s.install_lineup_with_fixed_allies(
+        &[build(110702), CharacterBuild::new("reserve", 140202)],
+        team,
+    )
+    .unwrap();
+    let listeners: Vec<_> = s
+        .mechanics
+        .triggers
+        .iter()
+        .filter(|t| t.event == BattleEvent::HpLost && t.subject.as_deref() == Some(&t.owner))
+        .map(|t| t.owner.as_str())
+        .collect();
+    assert_eq!(listeners, ["left", "right"]);
+    attack(&mut s, vec![damage(710., Target::AllEnemies)]);
+    s.waves[0][1].stats.speed = 400.;
+    s.max_av = 26.;
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, "c").energy, 60.);
+}
+
+#[test]
+fn snap_summon_cannot_take_over_a_future_enemys_id() {
+    let mut s = super::quantum_scene(vec![(unit("c", 100.), Back), (unit("front", 1.), Front)], 1);
+    s.waves.push(vec![unit("svarog/c", 1.)]);
+    let mut team = TeamBuild::default();
+    team.svarog.enhancements = vec![3001, 3002];
+    let install =
+        |s: &mut Scenario| s.install_lineup_with_fixed_allies(&[build(110702)], team.clone());
+    assert!(super::rejected_install(&mut s, install).contains("svarog/c"));
+    s.waves[1][0].id = "f0".into();
+    install(&mut s).unwrap();
+    let snap = s
+        .mechanics
+        .traditional_summons
+        .iter()
+        .find(|summon| summon.id == "svarog/c")
+        .unwrap();
+    assert_eq!(snap.owner, "c");
+    simulate(&s, 42).unwrap();
+}

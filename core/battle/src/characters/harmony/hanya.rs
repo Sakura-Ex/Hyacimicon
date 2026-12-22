@@ -75,27 +75,28 @@ pub(crate) fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     }
 }
 pub(crate) fn status(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     ticks: Option<u32>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            stack_mode: StackMode::ReplaceBySource,
-            max_stacks: 1,
-            burn_ratio: None,
-            lifetime: ticks.map(|ticks| Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks,
-            }),
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Hanya modifier {id}"))
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                burn_ratio: None,
+                lifetime: ticks.map(|ticks| Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks,
+                }),
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Hanya modifier {id}"))
 }
 pub(crate) fn speed(ratio: f64) -> PropertyChange {
     PropertyChange {
@@ -120,15 +121,15 @@ pub(crate) fn bonus(property: Property, amount: f64) -> PropertyChange {
     }
 }
 pub(crate) fn trigger(
-    input: &CharacterBuild,
+    scene: &CharacterSetup<'_>,
     event: BattleEvent,
     own: bool,
     effects: Vec<Effect>,
 ) -> Trigger {
     Trigger {
-        owner: input.owner.clone(),
+        owner: scene.owner().into(),
         event,
-        subject: own.then(|| input.owner.clone()),
+        subject: own.then(|| scene.owner().into()),
         action: None,
         uses: 0,
         expires_on: None,
@@ -232,36 +233,24 @@ fn on_hit(input: &CharacterBuild, r: &Rules) -> Effect {
 }
 
 pub(crate) fn common(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     team: &TeamBuild,
     r: Rules,
 ) -> Result<(), String> {
-    let owner = &input.owner;
-    m.ally_target_actions
-        .entry(owner.clone())
-        .or_default()
-        .insert(r.ultimate.into());
-    m.ally_target_weights
-        .entry(owner.clone())
-        .or_default()
-        .insert(
-            r.ultimate.into(),
-            team.scores
-                .iter()
-                .map(|(id, s)| (id.clone(), s.carry_weight))
-                .collect(),
-        );
-    m.strong_enemy_targets
-        .entry(owner.clone())
-        .or_default()
-        .insert(r.skill.into(), BURDEN.into());
-    status(m, BURDEN, vec![], None)?;
-    status(m, COUNTED, vec![], None)?;
-    status(m, ANNOUNCED, vec![], None)?;
-    status(m, CURRENT_TURN, vec![], Some(1))?;
-    m.triggers.push(trigger(
-        input,
+    let weights = team
+        .scores
+        .iter()
+        .map(|(id, s)| (id.clone(), s.carry_weight))
+        .collect();
+    scene.set_ally_target(r.ultimate, Some(weights));
+    scene.prefer_strong_enemy(r.skill, BURDEN);
+    status(scene, BURDEN, vec![], None)?;
+    status(scene, COUNTED, vec![], None)?;
+    status(scene, ANNOUNCED, vec![], None)?;
+    status(scene, CURRENT_TURN, vec![], Some(1))?;
+    scene.add_trigger(trigger(
+        scene,
         BattleEvent::TurnStart,
         false,
         vec![when(
@@ -270,13 +259,13 @@ pub(crate) fn common(
         )],
     ));
     status(
-        m,
+        scene,
         TALENT_IN_TURN,
         vec![bonus(Property::DamageBonus, r.damage_bonus)],
         Some(3),
     )?;
     status(
-        m,
+        scene,
         TALENT,
         vec![bonus(Property::DamageBonus, r.damage_bonus)],
         Some(2),
@@ -293,8 +282,8 @@ pub(crate) fn common(
         ],
     };
     // 技能范围预告包含弹射候选。增伤在首段前施加，收尾时仍按同一范围计数。
-    m.triggers.push(trigger(
-        input,
+    scene.add_trigger(trigger(
+        scene,
         BattleEvent::BeforeAttackHit,
         false,
         vec![when(
@@ -308,8 +297,8 @@ pub(crate) fn common(
             ],
         )],
     ));
-    m.triggers.push(trigger(
-        input,
+    scene.add_trigger(trigger(
+        scene,
         BattleEvent::AttackCompleted,
         false,
         vec![when(
@@ -320,14 +309,14 @@ pub(crate) fn common(
             }],
         )],
     ));
-    m.triggers.push(trigger(
-        input,
+    scene.add_trigger(trigger(
+        scene,
         BattleEvent::ActionEnd,
         false,
         vec![remove(COUNTED, AllEnemies), remove(ANNOUNCED, AllEnemies)],
     ));
-    m.triggers.push(trigger(
-        input,
+    scene.add_trigger(trigger(
+        scene,
         BattleEvent::Death,
         true,
         vec![
@@ -336,14 +325,14 @@ pub(crate) fn common(
         ],
     ));
     if input.eidolons >= 1 {
-        m.triggers.push(trigger(
-            input,
+        scene.add_trigger(trigger(
+            scene,
             BattleEvent::TurnStart,
             true,
             vec![set(ADVANCED, SelfUnit, n(0.))],
         ));
-        m.triggers.push(trigger(
-            input,
+        scene.add_trigger(trigger(
+            scene,
             BattleEvent::Kill,
             false,
             vec![when(
@@ -365,14 +354,14 @@ pub(crate) fn common(
     }
     if input.eidolons >= 2 {
         status(
-            m,
+            scene,
             HASTE,
             vec![bonus(Property::SpeedAddedRatio, 0.2 * r.haste_multiplier)],
             // 本次战技之后还有本回合的 TurnEnd，下一次自然回合结束才失效。
             Some(2),
         )?;
-        m.triggers.push(trigger(
-            input,
+        scene.add_trigger(trigger(
+            scene,
             BattleEvent::ActionEnd,
             true,
             vec![when(
@@ -388,11 +377,9 @@ pub(crate) fn common(
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
     let e3 = u8::from(input.eidolons >= 3);
     let e5 = 2 * u8::from(input.eidolons >= 5);
     let ult = growth(input.levels.ultimate + e5);
@@ -400,7 +387,7 @@ pub(crate) fn install(
         + 0.015 * growth(input.levels.talent + e5)
         + if input.eidolons >= 6 { 0.1 } else { 0. };
     common(
-        m,
+        scene,
         input,
         team,
         Rules {
@@ -413,7 +400,7 @@ pub(crate) fn install(
         },
     )?;
     status(
-        m,
+        scene,
         ULT,
         vec![
             speed(0.15 + 0.005 * ult),
@@ -423,21 +410,21 @@ pub(crate) fn install(
     )?;
     if input.traces.b1 {
         status(
-            m,
+            scene,
             TRACE,
             vec![bonus(Property::AttackAddedRatio, 0.1)],
             Some(1),
         )?;
         status(
-            m,
+            scene,
             TRACE_IN_TURN,
             vec![bonus(Property::AttackAddedRatio, 0.1)],
             Some(2),
         )?
     }
     if input.traces.b2 {
-        m.triggers.push(trigger(
-            input,
+        scene.add_trigger(trigger(
+            scene,
             BattleEvent::EnemyDefeated,
             false,
             vec![when(
@@ -447,8 +434,8 @@ pub(crate) fn install(
         ));
     }
     if input.technique {
-        m.triggers.push(trigger(
-            input,
+        scene.add_trigger(trigger(
+            scene,
             BattleEvent::BattleStart,
             false,
             vec![Effect::WithEnemyTargets {
@@ -457,10 +444,7 @@ pub(crate) fn install(
             }],
         ));
     }
-    m.enemy_target_modifiers
-        .entry(input.owner.clone())
-        .or_default()
-        .insert("hanya.basic".into(), BURDEN.into());
+    scene.prefer_enemy("hanya.basic", BURDEN);
     let mut basic = hit(
         input,
         AbilityTarget,
@@ -499,7 +483,7 @@ pub(crate) fn install(
         }],
     ));
     skill.push(Effect::AttackFinish);
-    scene.allies[index].actions = vec![
+    scene.set_actions(vec![
         Action {
             id: "hanya.skill".into(),
             kind: ActionKind::Skill,
@@ -527,6 +511,6 @@ pub(crate) fn install(
             sp_cost: 0,
             effects: vec![apply(ULT, AbilityTarget)],
         },
-    ];
+    ]);
     Ok(())
 }

@@ -354,7 +354,7 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
     }
 
     let trigger = |event, subject: Option<&str>, effects| Trigger {
-        owner: input.owner.clone(),
+        owner: String::new(),
         event,
         subject: subject.map(str::to_owned),
         action: None,

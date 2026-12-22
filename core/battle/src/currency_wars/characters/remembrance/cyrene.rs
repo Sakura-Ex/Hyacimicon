@@ -176,17 +176,15 @@ fn release(ice_ratio: f64) -> Action {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
-    ids: &std::collections::BTreeMap<String, u32>,
+    team: &Team,
 ) -> Result<(), String> {
     let i = match input.stars {
         1..=3 => usize::from(input.stars - 1),
         _ => return Err("Cyrene requires 1 to 3 stars".into()),
     };
     let threshold = scene
-        .mechanics
-        .trait_status
+        .trait_status()
         .iter()
         .find(|t| t.id == Some(200602))
         .map_or(0, |t| t.active_threshold);
@@ -198,33 +196,30 @@ pub(crate) fn install(
         8 => (1.8, 4.),
         x => return Err(format!("invalid summon threshold {x}")),
     };
-    let panel = scene
-        .mechanics
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Cyrene panel")?;
-    panel.set_base(Some([175., 245., 400.][i]), None, 0., 0.);
-    panel.front.bonus += strength;
+    scene
+        .set_panel_base(Some([175., 245., 400.][i]), None, 0., 0.)
+        .map_err(|_| "missing Cyrene panel")?;
+    scene.add_front_strength(strength);
     // GridFightTraitLayer 200602 只提高羁绊成员自身的强度与生命。
     if power > 0. {
-        let m = &mut *scene.mechanics;
-        m.register_modifier(
-            SUMMON_HP,
-            ModifierDefinition {
-                properties: vec![PropertyChange {
-                    property: Property::MaxHpRatio,
-                    value: n(0.2),
-                }],
-                stack_mode: StackMode::ReplaceBySource,
-                max_stacks: 1,
-                lifetime: None,
-                burn_ratio: None,
-            },
-            None,
-        )
-        .map_err(|id| format!("conflicting Cyrene modifier {id}"))?;
+        scene
+            .register_modifier(
+                SUMMON_HP,
+                ModifierDefinition {
+                    properties: vec![PropertyChange {
+                        property: Property::MaxHpRatio,
+                        value: n(0.2),
+                    }],
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime: None,
+                    burn_ratio: None,
+                },
+                None,
+            )
+            .map_err(|id| format!("conflicting Cyrene modifier {id}"))?;
         for event in [BattleEvent::BattleStart, BattleEvent::Revive] {
-            m.triggers.push(Trigger {
+            scene.add_trigger(Trigger {
                 owner: input.owner.clone(),
                 event,
                 subject: (event == BattleEvent::Revive).then(|| input.owner.clone()),
@@ -242,17 +237,14 @@ pub(crate) fn install(
     }
     base::install_front(
         scene,
-        index,
         input,
-        ids,
+        team,
         base::Field {
             base_ratio: [0.12, 0.16, 0.20][i],
             include_back: true,
         },
     )?;
 
-    let actions = &mut scene.allies[index].actions;
-    let triggers = &mut scene.mechanics.triggers;
     let trigger = |event, effects| Trigger {
         owner: input.owner.clone(),
         event,
@@ -263,7 +255,7 @@ pub(crate) fn install(
         duration: 0,
         effects,
     };
-    triggers.push(Trigger {
+    scene.add_trigger(Trigger {
         subject: Some(input.owner.clone()),
         action: Some(base::ULTIMATE.into()),
         ..trigger(
@@ -291,7 +283,7 @@ pub(crate) fn install(
         row: BattleRow::Back,
         roster_only,
     };
-    triggers.push(trigger(
+    scene.add_trigger(trigger(
         BattleEvent::ActionEnd,
         vec![when(
             vec![
@@ -306,9 +298,9 @@ pub(crate) fn install(
     ));
 
     let ice_ratio = [0.3, 0.4, 0.5][i];
-    actions.push(wave(i, ice_ratio));
+    scene.add_action(wave(i, ice_ratio));
     for event in [BattleEvent::WaveStart, BattleEvent::EnemyPhaseChanged] {
-        triggers.push(trigger(
+        scene.add_trigger(trigger(
             event,
             vec![when(
                 vec![Condition::HasSelectableEnemy],
@@ -324,12 +316,12 @@ pub(crate) fn install(
         ));
     }
     if power > 0. {
-        actions.push(release(ice_ratio));
-        triggers.push(trigger(
+        scene.add_action(release(ice_ratio));
+        scene.add_trigger(trigger(
             BattleEvent::DamageResolved,
             vec![record([0.08, 0.16, 0.32][i] + 0.08 * power)],
         ));
-        triggers.push(Trigger {
+        scene.add_trigger(Trigger {
             subject: Some(format!("{}/cyrene", input.owner)),
             ..trigger(
                 BattleEvent::ActionEnd,

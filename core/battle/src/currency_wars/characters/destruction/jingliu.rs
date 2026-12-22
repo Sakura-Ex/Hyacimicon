@@ -351,7 +351,6 @@ fn state(input: &CharacterBuild, i: usize, back: bool) -> (ModifierDefinition, M
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
     let i = match input.stars {
@@ -359,25 +358,15 @@ pub(crate) fn install(
         _ => return Err("Jingliu requires 1 to 3 stars".into()),
     };
 
-    let back = scene.mechanics.ally_row(index) == BattleRow::Back;
+    let back = scene.row() == BattleRow::Back;
 
     if !back {
-        base::install_front(scene, index, input, drain(), gain(input))?;
+        base::install_front(scene, input, drain(), gain(input))?;
     }
 
-    let unit = &mut scene.allies[index];
-    let owner = &unit.id;
-    let m = &mut *scene.mechanics;
-
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Jingliu panel")?;
-
+    let owner = scene.owner().to_owned();
     let base_strength = [150., 210., 270.][i];
-    panel.set_base(Some(base_strength), Some(base_strength), 1., 0.05);
-
-    let vars = m.dynamic_values.entry(owner.clone()).or_default();
+    scene.set_panel_base(Some(base_strength), Some(base_strength), 1., 0.05)?;
 
     for (key, initial) in [
         (SYZYGY, 0.),
@@ -385,12 +374,12 @@ pub(crate) fn install(
         (EMPTY, 0.),
         (CURRENCY_WARS_BASE_COMBO_RATE, [0.2, 0.25, 0.35][i]),
     ] {
-        if vars.insert(key.into(), initial).is_some() {
+        if scene.set_value(key.into(), initial).is_some() {
             return Err(format!("conflicting Jingliu variable {key}"));
         }
     }
 
-    if back && vars.insert(MOON.into(), 0.).is_some() {
+    if back && scene.set_value(MOON.into(), 0.).is_some() {
         return Err("conflicting Jingliu moonlight".into());
     }
 
@@ -411,7 +400,8 @@ pub(crate) fn install(
     }
 
     for (key, def) in definitions {
-        m.register_modifier(key, def, None)
+        scene
+            .register_modifier(key, def, None)
             .map_err(|key| format!("conflicting Jingliu modifier {key}"))?;
     }
 
@@ -442,8 +432,7 @@ pub(crate) fn install(
         target: SelfUnit,
     });
 
-    m.triggers
-        .push(trigger(BattleEvent::BattleStart, None, opening));
+    scene.add_trigger(trigger(BattleEvent::BattleStart, None, opening));
 
     let mut reset = vec![remove(STATE), remove(MOON), set(MOON, n(0.))];
 
@@ -451,14 +440,14 @@ pub(crate) fn install(
 
     // 插入终结技可能在回合结束前补回朔望。仅首次入场拉条。
     for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             event,
-            Some(owner),
+            Some(&owner),
             vec![when(cmp(var(SYZYGY), Comparison::Equal, 0.), reset.clone())],
         ));
     }
 
-    m.triggers.push(trigger(
+    scene.add_trigger(trigger(
         BattleEvent::HpConsumed,
         None,
         vec![when(
@@ -475,14 +464,16 @@ pub(crate) fn install(
         )],
     ));
 
-    m.triggers
-        .push(trigger(BattleEvent::ActionEnd, Some(owner), vec![refund()]));
+    scene.add_trigger(trigger(
+        BattleEvent::ActionEnd,
+        Some(&owner),
+        vec![refund()],
+    ));
 
     if back {
-        m.automatic_allies.insert(owner.clone());
-        unit.actions.clear();
+        scene.set_automatic();
 
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::AllyHpLostOncePerAttack,
             None,
             vec![when(
@@ -497,9 +488,10 @@ pub(crate) fn install(
                 vec![set(MOON, add(var(MOON), n(1.))), apply(MOON, SelfUnit)],
             )],
         ));
+        scene.set_actions(vec![enhanced(input, i, back)]);
+    } else {
+        scene.add_action(enhanced(input, i, back));
     }
-
-    unit.actions.push(enhanced(input, i, back));
 
     Ok(())
 }

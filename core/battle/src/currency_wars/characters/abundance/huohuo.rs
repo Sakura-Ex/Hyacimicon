@@ -44,9 +44,9 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn trigger(input: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
+fn trigger(event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     Trigger {
-        owner: input.owner.clone(),
+        owner: String::new(),
         event,
         subject: None,
         action: None,
@@ -65,32 +65,33 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
 }
 
 fn define(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     stacks: u32,
     turns: Option<u32>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            max_stacks: stacks,
-            burn_ratio: None,
-            stack_mode: if stacks > 1 {
-                StackMode::AddBySource
-            } else {
-                StackMode::ReplaceBySource
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                max_stacks: stacks,
+                burn_ratio: None,
+                stack_mode: if stacks > 1 {
+                    StackMode::AddBySource
+                } else {
+                    StackMode::ReplaceBySource
+                },
+                lifetime: turns.map(|ticks| Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks,
+                }),
             },
-            lifetime: turns.map(|ticks| Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks,
-            }),
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Huohuo modifier {id}"))
+            None,
+        )
+        .map_err(|id| format!("conflicting Huohuo modifier {id}"))
 }
 
 fn highest(count: Option<u16>) -> TargetSelection {
@@ -161,18 +162,23 @@ fn ultimate(input: &CharacterBuild) -> Action {
     }
 }
 
-fn burn(m: &mut Mechanics, input: &CharacterBuild, i: usize) -> Result<(), String> {
-    let layers = height(m, input)?;
+fn burn(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> Result<(), String> {
+    let layers = height(scene.trait_status(), input)?;
     let fatigue = [0.04, 0.06, 0.08][i] + 0.02 * layers;
     let extra = [0.08, 0.12, 0.16][i] + 0.04 * layers;
-    define(m, BURN, vec![bonus(Property::Fatigue, fatigue)], 3, Some(2))?;
+    define(
+        scene,
+        BURN,
+        vec![bonus(Property::Fatigue, fatigue)],
+        3,
+        Some(2),
+    )?;
     let stacks = Expr::ModifierStacks {
         id: BURN.into(),
         target: EventTarget,
     };
     // 按受击者读取整次攻击的原伤害，收尾结算一次，归属原攻击者。
-    m.triggers.push(trigger(
-        input,
+    scene.add_trigger(trigger(
         BattleEvent::UnitAttacked,
         vec![when(
             Condition::All {
@@ -195,8 +201,7 @@ fn burn(m: &mut Mechanics, input: &CharacterBuild, i: usize) -> Result<(), Strin
         )],
     ));
     // 转移保留剩余回合与层数。按当前生命降序跳过已有灵灼的目标，成功后原状态被移走。
-    m.triggers.push(trigger(
-        input,
+    scene.add_trigger(trigger(
         BattleEvent::EnemyDefeated,
         vec![Effect::WithTargets {
             selection: highest(None),
@@ -219,55 +224,41 @@ fn burn(m: &mut Mechanics, input: &CharacterBuild, i: usize) -> Result<(), Strin
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
     let i = usize::from(input.stars - 1);
-    let m = &mut *scene.mechanics;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Huohuo panel")?;
     let front_base = [100., 140., 400.][i];
     let back_base = [175., 245., 400.][i];
-    panel.set_base(Some(front_base), Some(back_base), 1., 0.);
-    if m.ally_row(index) == BattleRow::Front {
-        return crate::characters::abundance::huohuo::install_front(scene, index, input);
+    scene
+        .set_panel_base(Some(front_base), Some(back_base), 1., 0.)
+        .map_err(|_| "missing Huohuo panel")?;
+    if scene.row() == BattleRow::Front {
+        return crate::characters::abundance::huohuo::install_front(scene, input);
     }
-    m.automatic_allies.insert(input.owner.clone());
+    scene.set_automatic();
     // 后台倍率也作用于按速度白值计算的增益。无行动条的零速队友无需速度白值。
     if input.eidolons >= 1 {
-        for unit in scene.allies.iter().filter(|unit| unit.stats.speed > 0.) {
-            m.base_speed
-                .entry(unit.id.clone())
-                .or_insert(unit.stats.speed);
-        }
+        scene.prepare_ally_speeds(true);
     }
-    let stage = [1.6, 2., 2.4][i];
-    let unit = &mut scene.allies[index];
-    *m.base_speed
-        .entry(input.owner.clone())
-        .or_insert(unit.stats.speed) *= stage;
-    unit.stats.speed *= stage;
-    unit.actions = vec![skill(), ultimate(input)];
+    scene.scale_speed([1.6, 2., 2.4][i]);
+    scene.set_actions(vec![skill(), ultimate(input)]);
     define(
-        m,
+        scene,
         ATK,
         vec![bonus(Property::AttackAddedRatio, [0.6, 0.8, 1.2][i])],
         1,
         Some(2),
     )?;
     let mut lock = trigger(
-        input,
         BattleEvent::HpLost,
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
-    lock.subject = Some(input.owner.clone());
-    m.triggers.push(lock);
+    lock.subject = Some(scene.owner().into());
+    scene.add_trigger(lock);
     if input.eidolons >= 1 {
         define(
-            m,
+            scene,
             HEAL,
             vec![bonus(Property::Bonus(Attribute::HealingBonus), 0.2)],
             1,
@@ -277,23 +268,21 @@ pub(crate) fn install(
         if input.eidolons >= 6 {
             properties.push(bonus(Property::DamageBonus, 0.5));
         }
-        define(m, TEAM, properties, 1, None)?;
+        define(scene, TEAM, properties, 1, None)?;
         for event in [
             BattleEvent::BattleStart,
             BattleEvent::Revive,
             BattleEvent::MemospriteEnter,
         ] {
-            m.triggers.push(trigger(
-                input,
+            scene.add_trigger(trigger(
                 event,
                 vec![apply(HEAL, SelfUnit), apply(TEAM, Target::AllAllies)],
             ));
         }
     }
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
-    for panel in &mut m.currency_wars {
-        panel.independent_multiplier += 0.03 * f64::from(ranks);
-    }
-    burn(m, input, i)?;
-    talents::install(m, input, team)
+    let bonus = 0.03 * f64::from(ranks);
+    scene.add_team_multiplier(bonus, bonus);
+    burn(scene, input, i)?;
+    talents::install(scene, input, team)
 }

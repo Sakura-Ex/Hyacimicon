@@ -1,116 +1,44 @@
-use crate::model::{waiting, BattlePosition, BattleRow, CharacterBuild, CharacterSetup, TeamBuild};
+use crate::model::{BattleRow, CharacterBuild};
 
 use currency_wars_rules::phainon_flame_value;
 pub(crate) use currency_wars_rules::PHAINON_ROLE as ROLE;
 
-/// 返回转化成员的原下标。装队方按逆序移除队员，保留原格号和整队羁绊。
+/// 按原阵容顺序计算转化下标和本场薪火，装配端统一移除队员。
 pub(crate) fn enter(
-    scene: &mut CharacterSetup<'_>,
     slots: &[Option<&CharacterBuild>],
-    team: &mut TeamBuild,
-) -> Result<Vec<usize>, String> {
+    mut flame: u32,
+    lengths_match: bool,
+    line_row: impl Fn(usize) -> Option<BattleRow>,
+    configured: impl Fn(usize) -> bool,
+) -> Result<(Vec<usize>, u32), String> {
     let Some(owner) = slots.iter().position(|b| b.is_some_and(|b| b.id == ROLE)) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), flame));
     };
-    let m = &mut *scene.mechanics;
-    if m.line_row(owner) != Some(BattleRow::Front) {
-        return Ok(Vec::new());
+    if line_row(owner) != Some(BattleRow::Front) {
+        return Ok((Vec::new(), flame));
     }
-    let n = slots.len();
-    for len in [
-        m.currency_wars.len(),
-        m.ally_positions.len(),
-        m.opening_ally_shield_percent.len(),
-        m.ally_damage_percent.len(),
-    ] {
-        if len != 0 && len != n {
-            return Err("expected one entry per ally before Phainon conversion".into());
-        }
+    if !lengths_match {
+        return Err("expected one entry per ally before Phainon conversion".into());
     }
-    let mut next = [0; 2];
-    let mut positions = Vec::with_capacity(n);
     let mut converted = Vec::new();
     for (i, &entry) in slots.iter().enumerate() {
-        let row = m.ally_row(i);
-        let slot = &mut next[usize::from(row == BattleRow::Back)];
-        positions.push(BattlePosition::Line { row, slot: *slot });
-        *slot += 1;
-        if i == owner || row != BattleRow::Front || m.line_row(i).is_none() {
+        if i == owner || line_row(i) != Some(BattleRow::Front) {
             continue;
         }
         let build = entry.ok_or("missing front ally build for Phainon conversion")?;
-        let unit = &scene.allies[i];
-        if (!unit.actions.is_empty() && !waiting(&unit.actions))
-            || m.memosprites.iter().any(|s| s.owner == unit.id)
-            || m.traditional_summons.iter().any(|s| s.owner == unit.id)
-            || m.aha.as_ref().is_some_and(|star| star.owner == unit.id)
-        {
-            return Err(format!("expected unconfigured front ally {:?}", unit.id));
+        if configured(i) {
+            return Err(format!(
+                "expected unconfigured front ally {:?}",
+                build.owner
+            ));
         }
         if build.id == ROLE {
             return Err("multiple front Phainon owners".into());
         }
         let value = phainon_flame_value(build.id, build.stars)
             .ok_or_else(|| format!("missing Phainon conversion value for {}", build.id))?;
-        team.phainon_flame = team
-            .phainon_flame
-            .checked_add(value)
-            .ok_or("Phainon flame overflow")?;
+        flame = flame.checked_add(value).ok_or("Phainon flame overflow")?;
         converted.push(i);
     }
-    if converted.is_empty() {
-        return Ok(converted);
-    }
-    if m.ally_positions.is_empty() {
-        m.ally_positions = positions;
-    }
-    m.validate_positions(n)?;
-    for &i in converted.iter().rev() {
-        let id = &scene.allies[i].id;
-        m.ally_positions.remove(i);
-        if !m.currency_wars.is_empty() {
-            m.currency_wars.remove(i);
-        }
-        if !m.ally_damage_percent.is_empty() {
-            m.ally_damage_percent.remove(i);
-        }
-        if !m.opening_ally_shield_percent.is_empty() {
-            m.opening_ally_shield_percent.remove(i);
-        }
-        team.scores.remove(id);
-        if team
-            .twin_dragons
-            .as_ref()
-            .is_some_and(|p| p.imbibitor == *id || p.companion == *id)
-        {
-            team.twin_dragons = None;
-        }
-        for moment in team.moment.iter_mut().chain(&mut m.aha_moment) {
-            moment.elation.remove(id);
-            moment.performers.retain(|p| p.owner != *id);
-        }
-        if m.aha.is_none()
-            && m.aha_moment
-                .as_ref()
-                .is_some_and(|a| a.performers.is_empty())
-        {
-            m.aha_moment = None;
-        }
-        m.triggers
-            .retain(|t| t.owner != *id && t.subject.as_ref() != Some(id));
-        m.element_profiles.remove(id);
-        m.base_attack.remove(id);
-        m.base_speed.remove(id);
-        m.base_defense.remove(id);
-        m.dynamic_values.remove(id);
-        m.automatic_allies.remove(id);
-        m.ultimate_resources.remove(id);
-        m.ultimate_priority.remove(id);
-        m.support_costs.remove(id);
-        m.ally_target_actions.remove(id);
-        m.enemy_target_modifiers.remove(id);
-        m.skill_point_substitutes.remove(id);
-        m.basic_enhancements.remove(id);
-    }
-    Ok(converted)
+    Ok((converted, flame))
 }

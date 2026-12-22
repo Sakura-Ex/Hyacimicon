@@ -1,5 +1,5 @@
 //! GridFightRoleStar 150202、GridFightBackBESkillConfig 150202xx 与 GridFightBackRoleRank。
-use crate::model::*;
+use crate::{characters::elation::yao_guang::assembly, model::*};
 
 impl YaoGuang {
     pub(crate) fn moment_energy(&self) -> Option<f64> {
@@ -7,29 +7,27 @@ impl YaoGuang {
     }
 }
 
-pub(crate) fn back(
+pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
-    stars: u8,
-    kit: &mut YaoGuang,
+    input: &CharacterBuild,
+    _: &CharacterRegistration,
+    team: &Team,
 ) -> Result<(), String> {
+    let mut kit = assembly::prepare(scene, input)?;
+    let stars = input.stars;
     if !(1..=3).contains(&stars) {
         return Err("invalid Yao Guang stars".into());
     }
     let i = usize::from(stars - 1);
-    let m = &mut *scene.mechanics;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Yao Guang back panel")?;
     let front_base = [100., 160., 220.][i];
     let back_base = [150., 240., 330.][i];
-    panel.set_base(Some(front_base), Some(back_base), 0., 0.);
+    scene
+        .set_panel_base(Some(front_base), Some(back_base), 0., 0.)
+        .map_err(|_| "missing Yao Guang back panel")?;
     let ranks = u8::from(kit.rank >= 3) + u8::from(kit.rank >= 5);
-    for panel in &mut m.currency_wars {
-        panel.independent_multiplier += 0.03 * f64::from(ranks);
-    }
-    m.automatic_allies.insert(kit.owner.clone());
+    let bonus = 0.03 * f64::from(ranks);
+    scene.add_team_multiplier(bonus, bonus);
+    scene.set_automatic();
     kit.war = true;
     kit.basic = [1., 1.25, 1.8][i];
     kit.splash = [0.4, 0.5, 0.72][i];
@@ -45,5 +43,5 @@ pub(crate) fn back(
     kit.group = [1.2, 1.5, 2.16][i];
     kit.bounce = [0.3, 0.375, 0.54][i];
     kit.vulnerability = [0.16, 0.20, 0.24][i];
-    Ok(())
+    assembly::install_with(scene, input, team, kit)
 }

@@ -40,9 +40,8 @@ fn action(id: &str, effects: Vec<Effect>) -> Action {
     }
 }
 
-pub(super) fn install(
+pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     build: &CharacterBuild,
 ) -> Result<(), String> {
     let level = build.levels.ultimate + 2 * u8::from(build.eidolons >= 3);
@@ -101,26 +100,22 @@ pub(super) fn install(
     let mut last = vec![bounce(n(3.), 0.4 * scale, 12.)];
     last.push(set(REMAINING, n(0.)));
     last.extend(finish(build));
-    let actions = &mut scene.allies[index].actions;
-    actions.push(Action {
+    scene.add_action(Action {
         kind: ActionKind::Ultimate,
         energy_cost: 150.,
         energy_gain: 5.,
         ..action(ULTIMATE, opening)
     });
-    actions.push(action(BEAM, beam));
-    actions.push(action(PULSE, pulse));
-    scene.mechanics.charge_sequences.insert(
-        build.owner.clone(),
-        ChargeSequence {
-            ultimate: ULTIMATE.into(),
-            charge: BEAM.into(),
-            release: PULSE.into(),
-            remaining: REMAINING.into(),
-            resource: SOURCE.into(),
-            release_at: cap,
-            finish: last,
-        },
-    );
+    scene.add_action(action(BEAM, beam));
+    scene.add_action(action(PULSE, pulse));
+    scene.set_charge_sequence(ChargeSequence {
+        ultimate: ULTIMATE.into(),
+        charge: BEAM.into(),
+        release: PULSE.into(),
+        remaining: REMAINING.into(),
+        resource: SOURCE.into(),
+        release_at: cap,
+        finish: last,
+    });
     Ok(())
 }

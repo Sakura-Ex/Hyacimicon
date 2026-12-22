@@ -199,3 +199,37 @@ fn same_id_self_other_and_global_listeners_have_independent_uses() {
         close(state(&r, "h").hp, 800.);
     }
 }
+
+#[test]
+fn a_future_enemy_cannot_receive_an_allied_listener_by_reusing_its_id() {
+    let mut s = scenario(
+        vec![unit("hero", 100.)],
+        vec![vec![unit("enemy", 1.)], vec![unit("enemy", 1.)]],
+    );
+    s.allies[0].actions = vec![action("hit", vec![damage(600., Target::AllEnemies)])];
+    s.mechanics.triggers.push(Trigger {
+        owner: "hero".into(),
+        subject: Some("hero".into()),
+        event: BattleEvent::HpLost,
+        action: None,
+        uses: 0,
+        duration: 0,
+        expires_on: None,
+        effects: vec![Effect::Energy {
+            amount: 17.,
+            target: Target::SelfUnit,
+        }],
+    });
+    s.max_actions = 3;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "hero").hp, 1000.);
+    let second = r
+        .units
+        .iter()
+        .find(|u| u.id == "enemy" && u.hp > 0.)
+        .unwrap();
+    close(second.hp, 400.);
+    close(second.energy, 0.);
+    s.waves[1][0].id = "hero".into();
+    assert!(simulate(&s, 42).is_err());
+}

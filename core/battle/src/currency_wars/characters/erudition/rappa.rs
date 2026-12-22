@@ -18,37 +18,30 @@ fn gain(amount: f64) -> Effect {
     set(CHARGE, add(var(CHARGE), n(amount)))
 }
 
-pub(crate) fn install(
-    scene: &mut CharacterSetup<'_>,
-    index: usize,
-    b: &CharacterBuild,
-) -> Result<(), String> {
+pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let i = match b.stars {
         1..=3 => usize::from(b.stars - 1),
         _ => return Err("Rappa requires 1 to 3 stars".into()),
     };
-    let m = &mut *scene.mechanics;
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Rappa panel")?;
     let front_base = [100., 160., 220.][i];
     let back_base = [150., 240., 330.][i];
-    panel.set_base(Some(front_base), Some(back_base), 0.75, 0.05);
-    if m.ally_row(index) != BattleRow::Back {
-        return base::install(scene, index, b);
+    scene
+        .set_panel_base(Some(front_base), Some(back_base), 0.75, 0.05)
+        .map_err(|_| "missing Rappa panel")?;
+    if scene.row() != BattleRow::Back {
+        return base::install(scene, b);
     }
 
     // SkillP01 将常驻的 10 点与本轮获得的充能分开。Skill13 清除后者，再加六魂。
     let initial = if b.eidolons >= 6 { 15. } else { 10. };
     initialize(
-        m,
+        scene,
         b,
         initial,
         Some(n([0.3, 0.4, 0.6][i])),
         BattleEvent::Break,
     )?;
-    let mut opening = seal(m, b, [1., 1.5, 2.][i])?;
+    let mut opening = seal(scene, b, [1., 1.5, 2.][i])?;
     let mut passive = vec![(
         Property::Conversion {
             target: Attribute::Speed,
@@ -70,9 +63,9 @@ pub(crate) fn install(
             ));
         }
     }
-    define(m, PASSIVE, passive, None)?;
+    define(scene, PASSIVE, passive, None)?;
     define(
-        m,
+        scene,
         SPEED,
         // ChargeSpeed 写入 SpeedDelta，固定加速不参与 Skill14 的速度倍率。
         vec![(
@@ -85,10 +78,9 @@ pub(crate) fn install(
         None,
     )?;
     opening.extend([apply(PASSIVE, SelfUnit), apply(SPEED, SelfUnit)]);
-    listen(m, b, BattleEvent::BattleStart, opening);
+    listen(scene, BattleEvent::BattleStart, opening);
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::Break,
         vec![
             gain(1.),
@@ -114,7 +106,7 @@ pub(crate) fn install(
         },
         true,
     );
-    m.automatic_allies.insert(b.owner.clone());
-    scene.allies[index].actions = vec![blade];
+    scene.set_automatic();
+    scene.set_actions(vec![blade]);
     Ok(())
 }

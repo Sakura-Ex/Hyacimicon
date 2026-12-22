@@ -391,3 +391,154 @@ fn eidolons_only_claim_modifier_ids_when_unlocked() {
         check_modifier_conflicts(s, &[key], |scene| install(scene, rank));
     }
 }
+
+#[test]
+fn explicit_performer_survives_both_field_orders_and_rejects_a_conflicting_skill() {
+    use BattleRow::Front;
+    for aha_first in [true, false] {
+        for reverse_builds in [true, false] {
+            let mut party = vec![(unit("wolf", 100.), Front), (unit("aha", 90.), Front)];
+            if aha_first {
+                party.reverse();
+            }
+            let mut s = super::elation_scene(party, 2, false);
+            let mut builds = [
+                super::elation_build("wolf", 150602),
+                CharacterBuild::new("aha", 151112),
+            ];
+            if reverse_builds {
+                builds.reverse();
+            }
+            let mut team = super::elation_team(200.);
+            team.moment.as_mut().unwrap().performers.push(AhaPerformer {
+                owner: "wolf".into(),
+                action: "wrong".into(),
+                number: 7,
+                promoted_action: None,
+            });
+            super::rejected_install(&mut s, |s| s.install_lineup(&builds, team.clone()));
+            team.moment.as_mut().unwrap().performers[0].action = "silver_wolf_999/elation".into();
+            s.install_lineup(&builds, team).unwrap();
+            let performers = &s.mechanics.aha_moment.as_ref().unwrap().performers;
+            assert_eq!(performers.len(), 1);
+            assert_eq!(performers[0].owner, "wolf");
+            assert_eq!(performers[0].number, 7);
+            assert_eq!(performers[0].action, "silver_wolf_999/elation");
+            simulate(&s, 42).unwrap();
+        }
+    }
+}
+
+#[test]
+fn back_row_bonuses_stack_but_speed_and_initial_resources_stay_with_their_owner() {
+    use BattleRow::{Back, Front};
+    for reverse_slots in [false, true] {
+        for reverse_builds in [false, true] {
+            let mut party = vec![
+                (unit("fixed", 70.), Front),
+                (unit("luo", 80.), Back),
+                (unit("tribbie", 90.), Back),
+            ];
+            if reverse_slots {
+                party.swap(1, 2);
+            }
+            let mut s = super::quantum_scene(party, 1);
+            for panel in &mut s.mechanics.currency_wars {
+                panel.independent_multiplier = 1.25;
+            }
+            s.mechanics.base_speed.insert("luo".into(), 65.);
+            s.mechanics.base_speed.insert("fixed".into(), 55.);
+            s.mechanics
+                .dynamic_values
+                .insert("fixed".into(), [("marker".into(), 37.)].into());
+            let fixed = format!("{:?}", s.allies[0]);
+            let mut luo = super::build_at("luo", 120302, Some(0.));
+            luo.eidolons = 3;
+            luo.stars = 2;
+            let mut tribbie = super::build_at("tribbie", 140302, Some(0.));
+            tribbie.eidolons = 5;
+            let mut builds = [luo, tribbie];
+            if reverse_builds {
+                builds.reverse();
+            }
+            s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
+                .unwrap();
+            assert_eq!(format!("{:?}", s.allies[0]), fixed);
+            assert_eq!(s.mechanics.dynamic_values["fixed"].len(), 1);
+            close(s.mechanics.dynamic_values["fixed"]["marker"], 37.);
+            close(s.mechanics.base_speed["fixed"], 55.);
+            close(s.mechanics.base_speed["luo"], 130.);
+            for (u, panel) in s.allies.iter().zip(&s.mechanics.currency_wars) {
+                let (speed, bonus) = match u.id.as_str() {
+                    "fixed" => (70., 0.04),
+                    "luo" => (160., 0.04),
+                    "tribbie" => (90., 0.14),
+                    _ => unreachable!(),
+                };
+                close(u.stats.speed, speed);
+                close(panel.independent_multiplier, 1.25 + 0.03 + bonus);
+            }
+            simulate(&s, 42).unwrap();
+        }
+    }
+}
+
+#[test]
+fn equipment_can_adjust_stats_but_cannot_replace_a_retained_member() {
+    use BattleRow::{Back, Front};
+    let lineup = [
+        CharacterBuild::new("aha", 151112),
+        CharacterBuild::new("reserve", 140202),
+    ];
+    let mut s = super::quantum_scene(
+        vec![(unit("aha", 100.), Front), (unit("reserve", 90.), Back)],
+        1,
+    );
+    for corrupt in 0..4 {
+        super::rejected_install(&mut s, |s| {
+            s.install_lineup_with_equipment(
+                &lineup,
+                super::elation_team(100.),
+                |scene, i, original| {
+                    assert_eq!((i, original), (0, 0));
+                    match corrupt {
+                        0 => scene.allies.swap(0, 1),
+                        1 => scene.allies[1].id = "aha".into(),
+                        2 => scene.allies[1].id = "replacement".into(),
+                        _ => {
+                            scene.allies.pop();
+                        }
+                    }
+                    Ok(())
+                },
+            )
+        });
+    }
+    s.install_lineup_with_equipment(&lineup, super::elation_team(100.), |scene, i, _| {
+        scene.allies[i].stats.attack += 12.;
+        Ok(())
+    })
+    .unwrap();
+    close(s.allies[0].stats.attack, 22.);
+    assert_eq!(s.allies[1].id, "reserve");
+    assert!(!s.is_participant(1));
+    simulate(&s, 42).unwrap();
+}
+
+#[test]
+fn opposing_ids_are_checked_before_committing_either_installation_path() {
+    let mut s = super::quantum_scene(vec![(unit("hero", 100.), BattleRow::Front)], 1);
+    s.waves.push(vec![unit("hero", 1.)]);
+    let builds = [CharacterBuild::new("hero", 151112)];
+    let team_error = super::rejected_install(&mut s, |s| {
+        s.install_lineup(&builds, super::elation_team(100.))
+    });
+    let single_error = super::rejected_install(&mut s, |s| s.add_blade_front_talents("hero", 1));
+    assert_eq!(team_error, single_error);
+    assert!(team_error.contains("hero") && team_error.contains("wave 2"));
+    s.waves[1][0].id = "f0".into();
+    let mut single = s.clone();
+    single.add_blade_front_talents("hero", 1).unwrap();
+    s.install_lineup(&builds, super::elation_team(100.))
+        .unwrap();
+}

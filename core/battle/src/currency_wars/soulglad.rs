@@ -1,6 +1,6 @@
 //! 4.7 S2 dfdfe3337，GridFightFrontSkill 1513029901..=1513029903。
 //! 费用和星级档位取自 GridFightRoleBasicInfo、GridFightRoleStar。
-use crate::model::{BattleRow, CharacterBuild, CharacterSetup, CurrencyWarsPanel};
+use crate::model::{BattleRow, CharacterBuild};
 use currency_wars_rules::PHAINON_ROLE;
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
@@ -59,43 +59,40 @@ pub(crate) fn max_stars(role: u32) -> u8 {
     lower_cost(role).map_or(3, |growth| growth.factors.len() as u8)
 }
 
-pub(crate) fn apply(
-    scene: &mut CharacterSetup<'_>,
-    lineup: &mut [CharacterBuild],
+pub(crate) struct Promotion {
+    pub index: usize,
+    pub hp_factor: f64,
+    pub speed_factor: f64,
+    pub front_base: f64,
+    pub back_base: Option<f64>,
+}
+
+pub(crate) fn promotion(
+    lineup: &[CharacterBuild],
     seed: u64,
-) -> Result<bool, String> {
-    let m = &mut *scene.mechanics;
-    if lineup.len() != scene.allies.len()
-        || (!m.ally_positions.is_empty() && m.ally_positions.len() != lineup.len())
-        || lineup
-            .iter()
-            .zip(scene.allies.iter())
-            .any(|(b, a)| b.owner != a.id)
-        || (!m.currency_wars.is_empty() && m.currency_wars.len() != lineup.len())
-    {
-        return Err("expected matching allies and panels for star promotion".into());
-    }
+    line_row: impl Fn(usize) -> Option<BattleRow>,
+) -> Option<Promotion> {
     let front = |id| {
         lineup
             .iter()
             .enumerate()
-            .any(|(i, b)| b.id == id && m.line_row(i) == Some(BattleRow::Front))
+            .any(|(i, b)| b.id == id && line_row(i) == Some(BattleRow::Front))
     };
     // 白厄入场会把其他前台转为薪火，砂金此时没有入场天赋。
     if !front(AVENTURINE_SP) || front(PHAINON_ROLE) {
-        return Ok(false);
+        return None;
     }
     let mut candidates: Vec<_> = lineup
         .iter()
         .enumerate()
         .filter_map(|(i, b)| {
-            m.line_row(i)?;
+            line_row(i)?;
             let growth = lower_cost(b.id)?;
             (b.stars > 0 && usize::from(b.stars) < growth.factors.len()).then_some((i, growth))
         })
         .collect();
     if candidates.is_empty() {
-        return Ok(false);
+        return None;
     }
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     rng.set_stream(1513029901);
@@ -112,30 +109,11 @@ pub(crate) fn apply(
     let next = usize::from(lineup[i].stars);
     let (hp, speed) = growth.factors[next - 1];
     let (new_hp, new_speed) = growth.factors[next];
-    let ally = &mut scene.allies[i];
-    let initial_hp = ally.initial_hp * (new_hp / hp);
-    let max_hp = ally.stats.max_hp * (new_hp / hp);
-    let speed = ally.stats.speed * (new_speed / speed);
-    if !initial_hp.is_finite() || !max_hp.is_finite() || !speed.is_finite() {
-        return Err("non-finite Soulglad promotion stats".into());
-    }
-    ally.initial_hp = initial_hp;
-    ally.stats.max_hp = max_hp;
-    ally.stats.speed = speed;
-    if m.currency_wars.is_empty() {
-        m.currency_wars = (0..lineup.len())
-            .map(|j| CurrencyWarsPanel {
-                row: m.ally_row(j),
-                eidolons: lineup[j].eidolons,
-                ..Default::default()
-            })
-            .collect();
-    }
-    let panel = &mut m.currency_wars[i];
-    panel.front.base = growth.front[next];
-    if let Some(&base) = growth.back.get(next) {
-        panel.back.base = base;
-    }
-    lineup[i].stars += 1;
-    Ok(true)
+    Some(Promotion {
+        index: i,
+        hp_factor: new_hp / hp,
+        speed_factor: new_speed / speed,
+        front_base: growth.front[next],
+        back_base: growth.back.get(next).copied(),
+    })
 }

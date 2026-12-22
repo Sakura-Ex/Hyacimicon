@@ -46,7 +46,6 @@ fn listen(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
     team: &TeamBuild,
 ) -> Result<(), String> {
@@ -54,13 +53,8 @@ pub(crate) fn install(
         1..=3 => usize::from(input.stars - 1),
         _ => return Err("Imbibitor Lunae requires 1 to 3 stars".into()),
     };
-    let panel = scene
-        .mechanics
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Imbibitor Lunae panel")?;
-    panel.set_base(Some([200., 320., 2000.][i]), None, 1.25, 0.1);
-    let owner = &input.owner;
+    scene.set_panel_base(Some([200., 320., 2000.][i]), None, 1.25, 0.1)?;
+    let owner = scene.owner().to_owned();
     let extra = if input.stars == 3 { 5 } else { 0 };
     let maximum = scene.increase_skill_point_maximum(extra)?;
     let mut natural = vec![];
@@ -71,14 +65,14 @@ pub(crate) fn install(
     }
     natural.push(gain_scales([2., 2., 3.][i]));
     let mut triggers = vec![
-        listen(owner, BattleEvent::TurnStart, natural),
+        listen(&owner, BattleEvent::TurnStart, natural),
         listen(
-            owner,
+            &owner,
             BattleEvent::ExtraTurnStart,
             vec![gain_scales([3., 3., 6.][i])],
         ),
         listen(
-            owner,
+            &owner,
             BattleEvent::ActionEnd,
             vec![when(
                 Condition::EventSourceInTeam,
@@ -93,12 +87,7 @@ pub(crate) fn install(
     let paths = &team.imbibitor_lunae;
     let counter_enabled = paths.contains(&ImbibitorLunaePath::Counter);
     let mut register = |key: &str, trigger: Trigger| -> Result<(), String> {
-        let values = scene
-            .mechanics
-            .dynamic_values
-            .entry(owner.clone())
-            .or_default();
-        if values.insert(key.into(), 0.).is_some() {
+        if scene.set_value(key.into(), 0.).is_some() {
             return Err(format!("conflicting {key} for {owner:?}"));
         }
         triggers.push(trigger);
@@ -107,11 +96,11 @@ pub(crate) fn install(
     if paths.contains(&ImbibitorLunaePath::Combo) {
         register(
             CURRENCY_WARS_COMBO_RATE,
-            combo(owner, [0.04, 0.06, 0.10][i]),
+            combo(&owner, [0.04, 0.06, 0.10][i]),
         )?;
     }
     if counter_enabled {
-        register(RECEIVED, counter_trigger(owner))?;
+        register(RECEIVED, counter_trigger(&owner))?;
     }
     // 逆鳞上限八层，额外星魂再加一层。前三档已由基础角色提供。
     let extra_costs = maximum
@@ -129,11 +118,9 @@ pub(crate) fn install(
         triggers,
         ..Rules::default()
     };
-    install_with(scene, index, input, rules)?;
+    install_with(scene, input, rules)?;
     if counter_enabled {
-        scene.allies[index]
-            .actions
-            .push(counter([6.4, 8., 64.][i], [2.4, 3., 24.][i]));
+        scene.add_action(counter([6.4, 8., 64.][i], [2.4, 3., 24.][i]));
     }
     Ok(())
 }

@@ -153,7 +153,7 @@ fn protect(key: &str, effects: Vec<Effect>) -> Effect {
 }
 
 pub(super) fn install(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     _team: &TeamBuild,
 ) -> Result<(), String> {
@@ -163,21 +163,20 @@ pub(super) fn install(
     };
     let initial = [1., 1., 2.][i];
     let rank2 = input.eidolons >= 2;
-    let vars = m.dynamic_values.entry(input.owner.clone()).or_default();
     for (key, value) in [
         (CHARMS, initial),
         (GRANTED, initial),
         (CLEANSES, 6.),
         (REVIVES, if rank2 { 2. } else { 0. }),
     ] {
-        if vars.insert(key.into(), value).is_some() {
+        if scene.set_value(key.into(), value).is_some() {
             return Err(format!("conflicting Huohuo variable {key}"));
         }
     }
     let mut opening = vec![];
     if input.eidolons >= 4 {
         define(
-            m,
+            scene,
             RANK4,
             vec![bonus(Property::HealingBonusPerMissingHpRatio, 0.8)],
             1,
@@ -185,11 +184,11 @@ pub(super) fn install(
         )?;
         opening.push(apply(RANK4, SelfUnit));
     }
-    let mut reset = trigger(input, BattleEvent::ActionEnd, vec![set(CLEANSES, n(6.))]);
-    reset.subject = Some(input.owner.clone());
+    let mut reset = trigger(BattleEvent::ActionEnd, vec![set(CLEANSES, n(6.))]);
+    reset.subject = Some(scene.owner().into());
     reset.action = Some(ULT.into());
-    m.triggers.push(reset);
-    let mut listen = |event, effects| m.triggers.push(trigger(input, event, effects));
+    scene.add_trigger(reset);
+    let mut listen = |event, effects| scene.add_trigger(trigger(event, effects));
     opening.push(rescue(i));
     listen(BattleEvent::BattleStart, opening);
     listen(

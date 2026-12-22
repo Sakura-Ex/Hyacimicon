@@ -86,16 +86,15 @@ pub(crate) fn health(target: Target, field: TargetHealthField) -> Expr {
     Expr::TargetHealth { target, field }
 }
 pub(crate) fn listen(
-    m: &mut Mechanics,
-    b: &CharacterBuild,
+    scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
     own: bool,
     effects: Vec<Effect>,
 ) {
-    m.triggers.push(Trigger {
-        owner: b.owner.clone(),
+    scene.add_trigger(Trigger {
+        owner: scene.owner().into(),
         event,
-        subject: own.then(|| b.owner.clone()),
+        subject: own.then(|| scene.owner().into()),
         action: None,
         uses: 0,
         duration: 0,
@@ -109,38 +108,49 @@ pub(crate) fn prop(property: Property, value: f64) -> PropertyChange {
         value: n(value),
     }
 }
+pub(crate) fn definition(properties: Vec<PropertyChange>, ticks: u32) -> ModifierDefinition {
+    ModifierDefinition {
+        properties,
+        max_stacks: 1,
+        stack_mode: StackMode::ReplaceBySource,
+        burn_ratio: None,
+        lifetime: (ticks > 0).then_some(Lifetime {
+            event: BattleEvent::TurnEnd,
+            unit: TickUnit::Owner,
+            ticks,
+        }),
+    }
+}
+
+pub(crate) fn conflict(id: &str) -> String {
+    format!("conflicting Fu Xuan modifier {id}")
+}
+
 pub(crate) fn define(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     ticks: u32,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            max_stacks: 1,
-            stack_mode: StackMode::ReplaceBySource,
-            burn_ratio: None,
-            lifetime: (ticks > 0).then_some(Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks,
-            }),
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Fu Xuan modifier {id}"))
+    scene
+        .register_modifier(id, definition(properties, ticks), None)
+        .map_err(conflict)
 }
 
-pub(crate) fn passives(m: &mut Mechanics, b: &CharacterBuild, back: bool) -> Result<(), String> {
+pub(crate) fn passives(
+    scene: &mut CharacterSetup<'_>,
+    b: &CharacterBuild,
+    back: bool,
+) -> Result<(), String> {
     if b.eidolons >= 2 {
-        define(m, GUARD, vec![], 0)?;
-        m.death_guards
-            .insert(GUARD.into(), if back { 1. } else { 0.7 });
-        if back {
-            m.heal_first_death_guards.insert(GUARD.into());
-        }
+        scene
+            .register_death_guard(
+                GUARD,
+                definition(vec![], 0),
+                if back { 1. } else { 0.7 },
+                back,
+            )
+            .map_err(conflict)?;
     }
     if back || b.eidolons >= 4 {
         let mut conditions = vec![Condition::EventTargetInTeam, has(MATRIX, EventTarget)];
@@ -154,8 +164,7 @@ pub(crate) fn passives(m: &mut Mechanics, b: &CharacterBuild, back: bool) -> Res
         }
         let amount = if back { 6. } else { 0. } + if b.eidolons >= 4 { 5. } else { 0. };
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::UnitAttacked,
             false,
             vec![when(
@@ -180,8 +189,7 @@ pub(crate) fn passives(m: &mut Mechanics, b: &CharacterBuild, back: bool) -> Res
             field: EventValue::HpLoss,
         };
         listen(
-            m,
-            b,
+            scene,
             BattleEvent::UnitHpLost,
             false,
             vec![when(
@@ -296,9 +304,10 @@ fn matrix(b: &CharacterBuild, ratio: f64, turns: f64) -> Vec<Effect> {
     effects
 }
 
-fn field(m: &mut Mechanics, b: &CharacterBuild, ratio: f64) -> Result<(), String> {
-    define(m, MATRIX, vec![], 0)?;
-    m.damage_shares.insert(MATRIX.into(), 0.65);
+fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Result<(), String> {
+    scene
+        .register_damage_share(MATRIX, definition(vec![], 0), 0.65)
+        .map_err(conflict)?;
     let mut knowledge = vec![
         PropertyChange {
             property: Property::MaxHpFlat,
@@ -309,7 +318,7 @@ fn field(m: &mut Mechanics, b: &CharacterBuild, ratio: f64) -> Result<(), String
     if b.eidolons >= 1 {
         knowledge.push(prop(Property::CritDamage, 0.3));
     }
-    define(m, KNOWLEDGE, knowledge, 0)?;
+    define(scene, KNOWLEDGE, knowledge, 0)?;
     let mut clear = vec![
         remove(MATRIX),
         remove(KNOWLEDGE),
@@ -317,8 +326,9 @@ fn field(m: &mut Mechanics, b: &CharacterBuild, ratio: f64) -> Result<(), String
         set(TURNS, n(0.)),
     ];
     if b.traces.b3 {
-        define(m, CONTROL, vec![], 0)?;
-        m.control_resists.insert(CONTROL.into());
+        scene
+            .register_control_resist(CONTROL, definition(vec![], 0))
+            .map_err(conflict)?;
         clear.push(remove(CONTROL));
     }
     if b.eidolons >= 2 {
@@ -326,10 +336,9 @@ fn field(m: &mut Mechanics, b: &CharacterBuild, ratio: f64) -> Result<(), String
     }
     // 最后一回合选招时旧阵仍有效。自动战斗只在此前的回合跳过续阵。
     const HOLD: &str = "fu_xuan.hold_skill";
-    define(m, HOLD, vec![], 1)?;
+    define(scene, HOLD, vec![], 1)?;
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::TurnStart,
         true,
         vec![when(
@@ -344,8 +353,7 @@ fn field(m: &mut Mechanics, b: &CharacterBuild, ratio: f64) -> Result<(), String
         )],
     );
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::TurnEnd,
         true,
         vec![when(
@@ -357,11 +365,8 @@ fn field(m: &mut Mechanics, b: &CharacterBuild, ratio: f64) -> Result<(), String
         )],
     );
     clear.push(remove(AURA));
-    listen(m, b, BattleEvent::Death, true, clear);
-    m.auto_skip_with_modifier
-        .entry(b.owner.clone())
-        .or_default()
-        .insert(SKILL.into(), HOLD.into());
+    listen(scene, BattleEvent::Death, true, clear);
+    scene.auto_skip_with_modifier(SKILL, HOLD);
     let mut entering = vec![apply(MATRIX, EventTarget), apply(KNOWLEDGE, EventTarget)];
     for (enabled, id) in [(b.traces.b3, CONTROL), (b.eidolons >= 2, GUARD)] {
         if enabled {
@@ -370,8 +375,7 @@ fn field(m: &mut Mechanics, b: &CharacterBuild, ratio: f64) -> Result<(), String
     }
     for event in [BattleEvent::Revive, BattleEvent::MemospriteEnter] {
         listen(
-            m,
-            b,
+            scene,
             event,
             false,
             vec![when(
@@ -384,8 +388,7 @@ fn field(m: &mut Mechanics, b: &CharacterBuild, ratio: f64) -> Result<(), String
         );
     }
     listen(
-        m,
-        b,
+        scene,
         BattleEvent::Revive,
         true,
         vec![apply(AURA, AllAllies)],
@@ -418,12 +421,7 @@ fn restore(ratio: f64) -> Effect {
     )
 }
 
-pub(crate) fn install(
-    scene: &mut CharacterSetup<'_>,
-    index: usize,
-    b: &CharacterBuild,
-) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
+pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), String> {
     let e3 = 2 * u8::from(b.eidolons >= 3);
     let e5 = u8::from(b.eidolons >= 5);
     let s = usize::from(b.levels.skill + e3 - 1);
@@ -441,17 +439,22 @@ pub(crate) fn install(
     let damage = [
         0.6, 0.64, 0.68, 0.72, 0.76, 0.8, 0.85, 0.9, 0.95, 1., 1.04, 1.08,
     ][u];
-    define(m, AURA, vec![prop(Property::DamageReduction, reduction)], 0)?;
-    passives(m, b, false)?;
-    field(m, b, ratio)?;
+    define(
+        scene,
+        AURA,
+        vec![prop(Property::DamageReduction, reduction)],
+        0,
+    )?;
+    passives(scene, b, false)?;
+    field(scene, b, ratio)?;
     let mut opening = vec![set(POINTS, n(1.)), apply(AURA, AllAllies)];
     if b.technique || b.technique_uses > 0 {
         opening.extend(matrix(b, ratio, 2.));
     }
     opening.push(restore(heal));
-    listen(m, b, BattleEvent::BattleStart, false, opening);
+    listen(scene, BattleEvent::BattleStart, false, opening);
     for event in [BattleEvent::HpLost, BattleEvent::TurnStart] {
-        listen(m, b, event, true, vec![restore(heal)]);
+        listen(scene, event, true, vec![restore(heal)]);
     }
     let mut skill = vec![];
     if b.traces.b1 {
@@ -478,7 +481,7 @@ pub(crate) fn install(
         });
     }
     after.push(restore(heal));
-    scene.allies[index].actions = vec![
+    scene.set_actions(vec![
         Action {
             id: SKILL.into(),
             kind: ActionKind::Skill,
@@ -504,6 +507,6 @@ pub(crate) fn install(
             ),
         },
         ultimate(b, damage, 2., false, after),
-    ];
+    ]);
     Ok(())
 }

@@ -37,7 +37,9 @@ scene.install_lineup(&builds, team)?;
 - `install_lineup` 和 `install_lineup_with_equipment` 要求每位队员各提供一份配置，包括已上阵但不参战的成员。可乱序传入，组装成功后不能追加或重复安装。对照试算从未组装的模板重新开始。手写陪练场景使用 `install_lineup_with_fixed_allies`，未列出配置的成员按已有动作随整队一起锁定。手写场景的单角色安装入口与整队入口互斥，不能在同一场景中混用。组队后仍可以安装全队词缀。
 - [注册表](../../../core/battle/src/model/registry.rs)用同一个索引登记基础和玩法形态。账号本体和 S2 形态分别按精确编号查找，调用方可用 `character_forms(base_id)` 取得同一角色的已注册形态。131402、150402、121502 在前台分别采用本体 1314、1504、1215，在后台安装赋能。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
-- 角色在 [CharacterSetup](../../../core/battle/src/model/setup.rs) 上安装动作和机制。它提供现有队员的可变切片、机制配置、全波次 ID 查询、最大波次人数和我方战技点上限增量。白厄上报转化成员的原下标，装队端统一处理移除和装备对应关系。
+- 装队端按实例 ID 核对参战身份，给每次安装提供绑定本人的 [CharacterSetup](../../../core/battle/src/model/setup.rs)。角色用 `unit()`、`participants()` 和只读的 `Team` 查询事实。通过 `set_actions`、`set_value`、`add_trigger` 等方法写入本人。监听的执行者由装配端确定，`subject` 指定事件来自谁。队员下标用于选人和构造效果。
+- 新角色先复用[共用操作](../../../core/battle/src/model/setup/common.rs)。需要新增写入时，用实际反例确定对象和范围。命途扩展把持有者绑定到当前实例，角色文件负责倍率、条件和效果。本人、召唤物和变身实体的监听分别登记。跨成员效果用具体的队伍加成、受祝福者或[装队后联动](../../../core/battle/src/model/setup/links.rs)接口，选人依据取自实际参战名单。基础技能可被玩法入口复用，玩法形态由注册表单独接入。
+- 白厄转化由玩法给出原格号，装队端移除对应队员并保留装备下标。装备回调可以改属性，须保留每一位留场队员的实例 ID 和位置顺序。敌方同名实例可以共存，所有波次敌人的 ID 须与我方分开。阿哈在全员安装后核对预设参演者的技能。任一安装或联动失败，原场景可直接纠正输入并重试。
 - 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
 - [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
 
@@ -45,7 +47,7 @@ scene.install_lineup(&builds, team)?;
 
 当前已推进到 [030 椒丘](#030-椒丘)，下一位是 **031 飞霄**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。已有角色随开发迁移，保留尚未涉及的旧实现。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 030 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |

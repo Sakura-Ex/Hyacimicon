@@ -3,7 +3,7 @@
 mod ica;
 mod passives;
 
-pub(crate) use ica::{common, ica_skill, install_ica, Back};
+pub(crate) use ica::{ica_skill, install_ica, Back};
 pub(crate) use passives::eidolons;
 
 use crate::{
@@ -126,38 +126,47 @@ fn change(property: Property, value: f64) -> PropertyChange {
 }
 
 fn status(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     properties: Vec<PropertyChange>,
     max_stacks: u32,
     lifetime: Option<Lifetime>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties,
-            max_stacks,
-            lifetime,
-            burn_ratio: None,
-            stack_mode: if max_stacks > 1 {
-                StackMode::AddBySource
-            } else {
-                StackMode::ReplaceBySource
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties,
+                max_stacks,
+                lifetime,
+                burn_ratio: None,
+                stack_mode: if max_stacks > 1 {
+                    StackMode::AddBySource
+                } else {
+                    StackMode::ReplaceBySource
+                },
             },
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Hyacine modifier {id}"))
+            None,
+        )
+        .map_err(|id| format!("conflicting Hyacine modifier {id}"))
 }
 
 fn listen(
-    m: &mut Mechanics,
-    owner: &str,
+    scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
     subject: Option<&str>,
     effects: Vec<Effect>,
 ) {
-    m.triggers.push(Trigger {
+    scene.add_trigger(listener(scene.owner(), event, subject, effects));
+}
+
+fn listener(
+    owner: &str,
+    event: BattleEvent,
+    subject: Option<&str>,
+    effects: Vec<Effect>,
+) -> Trigger {
+    Trigger {
         owner: owner.into(),
         event,
         subject: subject.map(str::to_owned),
@@ -166,7 +175,7 @@ fn listen(
         duration: 0,
         expires_on: None,
         effects,
-    });
+    }
 }
 
 fn hit(input: &CharacterBuild, target: Target, ratio: f64, flat: Expr) -> Vec<Effect> {
@@ -267,7 +276,6 @@ fn cast(input: &CharacterBuild, ultimate: bool) -> Action {
 
 pub(crate) fn install_front(
     scene: &mut CharacterSetup<'_>,
-    i: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
     let e3 = u8::from(input.eidolons >= 3);
@@ -287,18 +295,14 @@ pub(crate) fn install_front(
         ),
     };
 
-    scene.allies[i].actions = vec![cast(input, false), basic, cast(input, true)];
+    scene.set_actions(vec![cast(input, false), basic, cast(input, true)]);
 
     let ratio = 0.02 * f64::from(4 + input.levels.memosprite_skill + e3);
     let clear = if input.eidolons >= 6 { 0.12 } else { 0.5 };
 
-    install_ica(scene, i, input, ica_skill(input, ratio, clear), 0.5)?;
-
-    let m = &mut *scene.mechanics;
-
-    common(m, input, None)?;
-    passives::traces(m, input)?;
-    eidolons(m, input, false)?;
+    install_ica(scene, input, ica_skill(input, ratio, clear), None)?;
+    passives::traces(scene, input)?;
+    eidolons(scene, input, false)?;
 
     let level = usize::from(input.levels.ultimate + 2 * e3 - 1);
 
@@ -313,7 +317,7 @@ pub(crate) fn install_front(
     ][level];
 
     status(
-        m,
+        scene,
         SUNNY,
         vec![
             change(
@@ -339,15 +343,14 @@ pub(crate) fn install_front(
 
     // 入场回能只随新实例触发。存活时重复召唤沿用已有小伊卡。
     listen(
-        m,
-        &input.owner,
+        scene,
         BattleEvent::MemospriteEnter,
         Some(&id),
         vec![energy(15.)],
     );
 
     // 首次召唤的额外回能由主人持有一次性监听，重召后仍保留使用记录。
-    m.triggers.push(Trigger {
+    scene.add_trigger(Trigger {
         owner: input.owner.clone(),
         event: BattleEvent::MemospriteEnter,
         subject: Some(id.clone()),
@@ -359,8 +362,7 @@ pub(crate) fn install_front(
     });
 
     listen(
-        m,
-        &input.owner,
+        scene,
         BattleEvent::MemospriteExit,
         Some(&id),
         vec![Effect::Advance {

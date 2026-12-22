@@ -967,3 +967,21 @@ fn interrupting_an_ally_does_not_extend_sunshine_timed_by_hyacine() {
     };
     assert_eq!(ticks("other"), ticks("p"));
 }
+
+#[test]
+fn fire_thief_cannot_take_over_an_existing_challenge_reduction() {
+    let mut s = raw(BattleRow::Back, 1);
+    let install =
+        |s: &mut Scenario| s.install_lineup_with_fixed_allies(&[build(140802)], thief(10));
+    for holder in ["other", "p"] {
+        s.mechanics.challenge_reduction = Some((holder.into(), "other.value".into()));
+        super::rejected_install(&mut s, install);
+    }
+    s.mechanics.challenge_reduction = None;
+    install(&mut s).unwrap();
+    assert_eq!(
+        s.mechanics.challenge_reduction,
+        Some(("p".into(), "fire_thief.stolen".into()))
+    );
+    simulate(&s, 42).unwrap();
+}

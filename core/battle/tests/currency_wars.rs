@@ -233,3 +233,14 @@ fn elation_build(owner: &str, id: u32) -> battle_core::model::CharacterBuild {
     b.levels.elation = 10;
     b
 }
+/// 同一次装队失败后，原场景的阵容、面板、动作和联动都必须保留。
+#[track_caller]
+fn rejected_install(
+    scene: &mut Scenario,
+    install: impl FnOnce(&mut Scenario) -> Result<(), String>,
+) -> String {
+    let before = format!("{scene:?}");
+    let error = install(scene).expect_err("installation unexpectedly succeeded");
+    assert_eq!(format!("{scene:?}"), before, "{error}");
+    error
+}

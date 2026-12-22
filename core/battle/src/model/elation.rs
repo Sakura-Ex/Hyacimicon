@@ -7,35 +7,65 @@ impl Scenario {
         moment: AhaMoment,
         build: AhaBuild,
     ) -> Result<(), String> {
-        self.assemble_individual(|scene| scene.install_aha_build(owner, moment, build, None, None))
+        self.assemble_individual(owner, |scene| {
+            scene.install_aha_with_moment(moment, build, None, None)
+        })
     }
 }
 
 impl CharacterSetup<'_> {
-    pub(crate) fn install_finale(
+    pub(super) fn install_finale(
         &mut self,
         mut moment: AhaMoment,
         config: AhaStar,
         action: Action,
-    ) -> Result<usize, String> {
+    ) -> Result<(), String> {
         moment.performers.sort_by_key(|p| p.number);
-        let i = moment
-            .validate_setup(self, Some(&config), false)?
-            .ok_or("missing Aha owner")?;
-        self.allies[i].actions.push(action);
+        // 整队可能预先指定了尚未装好动作的参演者。此处只防止覆盖已有时刻。
+        if self.mechanics.lineup_installed {
+            if self.mechanics.aha_moment.is_some() || self.mechanics.aha.is_some() {
+                return Err(
+                    "invalid or duplicate Aha moment or missing currency wars panels".into(),
+                );
+            }
+        } else {
+            moment.validate_parts(
+                self.allies,
+                self.mechanics,
+                self.waves,
+                Some(&config),
+                false,
+            )?;
+        }
+        self.add_action(action);
         self.mechanics.aha = Some(config);
         self.mechanics.aha_moment = Some(moment);
-        Ok(i)
+        Ok(())
     }
 
     pub(crate) fn install_aha_build(
         &mut self,
-        owner: &str,
+        build: AhaBuild,
+        variant: Option<(u32, u8)>,
+        eidolons: Option<u8>,
+    ) -> Result<(), String> {
+        let moment = self
+            .moment
+            .take()
+            .ok_or("Aha requires team moment settings")?;
+        self.install_aha_with_moment(moment, build, variant, eidolons)
+    }
+
+    pub(super) fn install_aha_with_moment(
+        &mut self,
         mut moment: AhaMoment,
         mut build: AhaBuild,
         variant: Option<(u32, u8)>,
         eidolons: Option<u8>,
     ) -> Result<(), String> {
+        let index = self.index();
+        let owner = self.owner().to_owned();
+        let owner = owner.as_str();
         if moment
             .emanator_status
             .as_deref()
@@ -44,7 +74,7 @@ impl CharacterSetup<'_> {
             || !build.initial_punchlines.is_finite()
             || build.initial_punchlines < 0.
             || build.carry_weights.values().any(|v| !v.is_finite())
-            || self.mechanics.ultimate_resources.contains_key(owner)
+            || self.has_ultimate_resource()
             || self.mechanics.ally_target_actions.contains_key(owner)
         {
             return Err("incompatible Aha build".into());
@@ -66,9 +96,7 @@ impl CharacterSetup<'_> {
             }
             if !build.ally_elements.contains_key(&u.id) {
                 let panel = self
-                    .mechanics
-                    .element_profiles
-                    .get(&u.id)
+                    .element_profile(&u.id)
                     .ok_or_else(|| format!("missing element for {}", u.id))?;
                 if panel.damage_bonus.len() != 1 {
                     return Err(format!("specify ally_elements for {}", u.id));
@@ -79,20 +107,18 @@ impl CharacterSetup<'_> {
             }
         }
         let kit = crate::characters::elation::aha::base(owner, &build)?;
-        let m = &mut *self.mechanics;
         for (id, definition) in kit.modifiers {
-            m.register_modifier(&id, definition, None)
+            self.register_modifier(&id, definition, None)
                 .map_err(|id| format!("duplicate Aha status {id}"))?;
         }
-        let vars = m.dynamic_values.entry(owner.into()).or_default();
         for (key, value) in kit.variables {
-            if vars.insert(key.clone(), value).is_some() {
+            if self.set_value(key.clone(), value).is_some() {
                 return Err(format!("duplicate Aha variable {key}"));
             }
         }
         moment.emanator_status = Some(AHA_EMANATOR.into());
         if let Some((id, stars)) = variant {
-            self.install_aha_front(owner, id, stars, moment)?;
+            self.install_aha_front(id, stars, moment)?;
         } else {
             let action = crate::characters::elation::aha::base_finale(build.elation_level)?;
             let config = AhaStar {
@@ -105,12 +131,7 @@ impl CharacterSetup<'_> {
             };
             self.install_finale(moment, config, action)?;
         }
-        let config = self.mechanics.aha.as_mut().ok_or("missing Aha sequence")?;
-        let unit = self
-            .allies
-            .iter_mut()
-            .find(|u| u.id == owner)
-            .ok_or("missing Aha")?;
+        let unit = &mut self.allies[index];
         if unit
             .actions
             .iter()
@@ -122,26 +143,18 @@ impl CharacterSetup<'_> {
         unit.actions
             .retain(|a| matches!(a.kind, ActionKind::FollowUp | ActionKind::Elation));
         unit.actions.extend(kit.actions);
-        self.mechanics
-            .ally_target_actions
-            .insert(owner.into(), [AHA_SKILL.to_owned()].into());
-        self.mechanics.ultimate_resources.insert(
-            owner.into(),
-            UltimateResource {
-                initial: build.initial_wish,
-                maximum: 10.,
-                cost: 8.,
-            },
-        );
-        self.mechanics.triggers.extend(kit.triggers);
-        self.mechanics
-            .triggers
-            .push(crate::characters::elation::aha::wish_after(
-                owner,
-                &config.finale,
-            ));
+        self.set_ally_target(AHA_SKILL, None);
+        self.set_ultimate_resource(UltimateResource {
+            initial: build.initial_wish,
+            maximum: 10.,
+            cost: 8.,
+        });
+        self.add_triggers(kit.triggers);
+        let config = self.mechanics.aha.as_mut().ok_or("missing Aha sequence")?;
+        let wish = crate::characters::elation::aha::wish_after(owner, &config.finale);
         config.full = Some(build);
-        self.install_aha_debt(owner, eidolons)
+        self.add_trigger(wish);
+        self.install_aha_debt(eidolons)
     }
 }
 
@@ -159,15 +172,6 @@ impl AhaMoment {
             star,
             installed,
         )
-    }
-
-    pub(super) fn validate_setup(
-        &self,
-        setup: &CharacterSetup<'_>,
-        star: Option<&AhaStar>,
-        installed: bool,
-    ) -> Result<Option<usize>, String> {
-        self.validate_parts(setup.allies, setup.mechanics, setup.waves, star, installed)
     }
 
     fn validate_parts(
@@ -314,10 +318,12 @@ fn check_skill(unit: &Unit, id: &str) -> Result<(), String> {
 }
 
 impl Scenario {
-    /// 星神已在自身安装时接管时刻。剩余队伍只在有参演者时启用共享轴。
+    /// 等所有角色和队伍联动安装完，再核对预设与自动登记的参演动作及压轴。
     pub(super) fn install_team_moment(&mut self, moment: Option<AhaMoment>) -> Result<(), String> {
         if let Some(moment) = moment.filter(|m| !m.performers.is_empty()) {
             self.enable_aha_moment(moment)?;
+        } else if let Some(moment) = &self.mechanics.aha_moment {
+            moment.validate(self, self.mechanics.aha.as_ref(), true)?;
         }
         Ok(())
     }

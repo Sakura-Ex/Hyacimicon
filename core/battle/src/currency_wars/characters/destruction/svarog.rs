@@ -67,23 +67,24 @@ fn apply(id: String, target: Target) -> Effect {
 }
 
 fn register(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     max_stacks: u32,
     properties: Vec<PropertyChange>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            stack_mode: StackMode::AddBySource,
-            max_stacks,
-            lifetime: None,
-            burn_ratio: None,
-            properties,
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Svarog modifier {id}"))
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                stack_mode: StackMode::AddBySource,
+                max_stacks,
+                lifetime: None,
+                burn_ratio: None,
+                properties,
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Svarog modifier {id}"))
 }
 
 fn action(id: &str, effects: Vec<Effect>) -> Action {
@@ -98,19 +99,14 @@ fn action(id: &str, effects: Vec<Effect>) -> Action {
     }
 }
 
-pub(crate) fn install(
-    scene: &mut CharacterSetup<'_>,
-    index: usize,
-    build: &SvarogBuild,
-) -> Result<(), String> {
+pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Result<(), String> {
     let snap = Snap::new(build);
-    let owner = &scene.allies[index].id;
-    let m = &mut *scene.mechanics;
+    let owner = scene.owner().to_owned();
     let mut effects = Vec::new();
     if snap.layers > 0 {
         let buff = format!("svarog.damage/{owner}");
         register(
-            m,
+            scene,
             &buff,
             snap.layers,
             vec![PropertyChange {
@@ -138,7 +134,7 @@ pub(crate) fn install(
         });
     }
     if snap.layers > 0 {
-        m.triggers.push(Trigger {
+        scene.add_trigger(Trigger {
             owner: owner.clone(),
             event: BattleEvent::BattleStart,
             subject: None,
@@ -150,31 +146,26 @@ pub(crate) fn install(
         });
     }
     if let Some(speed) = snap.speed {
-        let mut stats = scene.allies[index].stats.clone();
+        let mut stats = scene.unit().stats.clone();
         stats.speed = speed;
-        m.traditional_summons.push(TraditionalSummon {
+        scene.add_summon(TraditionalSummon {
             id: format!("svarog/{owner}"),
-            owner: owner.clone(),
+            owner,
             stats,
             action: action("svarog.snap", effects.clone()),
-        });
+        })?;
     }
     if build.has(3009) {
-        emergency(scene, index, effects)?;
+        emergency(scene, effects)?;
     }
     Ok(())
 }
 
 // 110000051 在前台扣血后严格比较 30%。将已触发标记写在克拉拉身上，
 // 同一段群攻的后续受击者也能看到它。响指由克拉拉执行，沿用同一增伤来源。
-fn emergency(
-    scene: &mut CharacterSetup<'_>,
-    index: usize,
-    effects: Vec<Effect>,
-) -> Result<(), String> {
-    let m = &mut *scene.mechanics;
-    let marker = format!("svarog.emergency/{}", scene.allies[index].id);
-    register(m, &marker, 1, vec![])?;
+fn emergency(scene: &mut CharacterSetup<'_>, effects: Vec<Effect>) -> Result<(), String> {
+    let marker = format!("svarog.emergency/{}", scene.owner());
+    register(scene, &marker, 1, vec![])?;
     let mut activate = vec![
         apply(marker.clone(), Target::ContextTarget),
         friendly(
@@ -188,7 +179,7 @@ fn emergency(
     ];
     if !effects.is_empty() {
         const EMERGENCY: &str = "svarog.emergency_snap";
-        scene.allies[index].actions.push(action(EMERGENCY, effects));
+        scene.add_action(action(EMERGENCY, effects));
         activate.push(Effect::Request {
             kind: RequestKind::FollowUp,
             action: Some(EMERGENCY.into()),
@@ -196,7 +187,7 @@ fn emergency(
         });
     }
     let trigger = friendly(
-        TargetArea::Ally(index),
+        TargetArea::Ally(scene.index()),
         vec![Effect::Conditional {
             condition: Condition::Not {
                 condition: Box::new(Condition::HasModifier {
@@ -208,23 +199,10 @@ fn emergency(
             else_effects: vec![],
         }],
     );
-    for (i, unit) in scene.allies.iter().enumerate() {
-        if m.line_row(i) == Some(BattleRow::Front) {
-            m.triggers.push(Trigger {
-                owner: unit.id.clone(),
-                event: BattleEvent::HpLost,
-                subject: Some(unit.id.clone()),
-                action: None,
-                uses: 0,
-                expires_on: None,
-                duration: 0,
-                effects: vec![Effect::Conditional {
-                    condition: Condition::EventHpBelow { fraction: 0.3 },
-                    then_effects: vec![trigger.clone()],
-                    else_effects: vec![],
-                }],
-            });
-        }
-    }
+    scene.add_front_hp_lost_triggers(vec![Effect::Conditional {
+        condition: Condition::EventHpBelow { fraction: 0.3 },
+        then_effects: vec![trigger],
+        else_effects: vec![],
+    }]);
     Ok(())
 }

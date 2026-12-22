@@ -133,12 +133,12 @@ fn hit(
 // 同段的主目标和扩散目标共用一次叠层时点。
 fn segment(
     input: &CharacterBuild,
-    effects: &mut Vec<Effect>,
+    mut effects: Vec<Effect>,
     kind: AttackType,
     main: (f64, f64),
     other: (f64, f64),
     all: bool,
-) {
+) -> Vec<Effect> {
     if all {
         effects.push(area(
             TargetArea::All,
@@ -164,6 +164,7 @@ fn segment(
         }
     }
     effects.push(add(HEART, if input.eidolons >= 1 { 2. } else { 1. }));
+    effects
 }
 
 fn basic(input: &CharacterBuild, rules: &Rules, cost: u8) -> Action {
@@ -207,9 +208,9 @@ fn basic(input: &CharacterBuild, rules: &Rules, cost: u8) -> Action {
             (3, 3..) => (other / 4., 5.),
             _ => (0., 0.),
         };
-        segment(
+        effects = segment(
             input,
-            &mut effects,
+            effects,
             AttackType::Direct,
             (main * weight, stance * weight),
             splash,
@@ -237,9 +238,9 @@ fn ultimate(input: &CharacterBuild, rules: &Rules) -> Action {
     let factor = 1. + growth(level) / 15.;
     let mut effects = vec![];
     for weight in [0.3, 0.3, 0.4] {
-        segment(
+        effects = segment(
             input,
-            &mut effects,
+            effects,
             AttackType::Ultimate,
             (1.8 * factor * weight, 20. * weight),
             (0.84 * factor * weight, 20. * weight),
@@ -339,61 +340,60 @@ fn ex_attack(input: &CharacterBuild) -> Action {
 }
 
 fn register(
-    m: &mut Mechanics,
+    scene: &mut CharacterSetup<'_>,
     id: &str,
     property: Option<(Property, Expr)>,
     max_stacks: u32,
     turns: Option<u32>,
 ) -> Result<(), String> {
-    m.register_modifier(
-        id,
-        ModifierDefinition {
-            properties: property
-                .into_iter()
-                .map(|(property, value)| PropertyChange { property, value })
-                .collect(),
-            lifetime: turns.map(|ticks| Lifetime {
-                event: BattleEvent::TurnEnd,
-                unit: TickUnit::Owner,
-                ticks,
-            }),
-            stack_mode: StackMode::AddBySource,
-            max_stacks,
-            burn_ratio: None,
-        },
-        None,
-    )
-    .map_err(|id| format!("conflicting Imbibitor Lunae modifier {id:?}"))
+    scene
+        .register_modifier(
+            id,
+            ModifierDefinition {
+                properties: property
+                    .into_iter()
+                    .map(|(property, value)| PropertyChange { property, value })
+                    .collect(),
+                lifetime: turns.map(|ticks| Lifetime {
+                    event: BattleEvent::TurnEnd,
+                    unit: TickUnit::Owner,
+                    ticks,
+                }),
+                stack_mode: StackMode::AddBySource,
+                max_stacks,
+                burn_ratio: None,
+            },
+            None,
+        )
+        .map_err(|id| format!("conflicting Imbibitor Lunae modifier {id:?}"))
 }
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
 ) -> Result<(), String> {
-    install_with(scene, index, input, Rules::default())
+    install_with(scene, input, Rules::default())
 }
 
 pub(crate) fn install_with(
     scene: &mut CharacterSetup<'_>,
-    index: usize,
     input: &CharacterBuild,
-    mut rules: Rules,
+    rules: Rules,
 ) -> Result<(), String> {
-    let owner = &input.owner;
-    let m = &mut *scene.mechanics;
-    if m.skill_point_substitutes.contains_key(owner)
-        || m.ultimate_resources.contains_key(owner)
-        || m.basic_enhancements.contains_key(owner)
-    {
+    let owner = scene.owner().to_owned();
+    let enhance = "imbibitor_lunae.skill";
+    let cancel = "imbibitor_lunae.cancel";
+    let selection = BasicEnhancement {
+        enhance: enhance.into(),
+        cancel: cancel.into(),
+    };
+    if scene.has_ultimate_resource() || !scene.register_basic_enhancement(SCALES, selection) {
         return Err(format!(
             "conflicting Imbibitor Lunae resources for {owner:?}"
         ));
     }
-    m.skill_point_substitutes
-        .insert(owner.clone(), SCALES.into());
     register(
-        m,
+        scene,
         SCALES,
         None,
         3 + u32::from(rules.extra_cap) + u32::from(input.ex_rank),
@@ -402,14 +402,14 @@ pub(crate) fn install_with(
     let talent = input.levels.talent + 2 * u8::from(input.eidolons >= 5);
     let skill = input.levels.skill + 2 * u8::from(input.eidolons >= 3);
     register(
-        m,
+        scene,
         HEART,
         Some((Property::DamageBonus, n(0.05 + 0.005 * growth(talent)))),
         if input.eidolons >= 1 { 10 } else { 6 },
         Some(1),
     )?;
     register(
-        m,
+        scene,
         ROAR,
         Some((
             Property::CritDamage,
@@ -431,26 +431,25 @@ pub(crate) fn install_with(
     let mut opening = vec![];
     if input.ex_rank {
         register(
-            m,
+            scene,
             EX_BONUS,
             Some((Property::DamageBonus, n(2.4))),
             1,
             Some(3),
         )?;
-        let values = m.dynamic_values.entry(owner.clone()).or_default();
-        if values.contains_key(SPENT) {
+        if scene.value(SPENT).is_some() {
             return Err(format!(
                 "conflicting Imbibitor Lunae spend counter for {owner:?}"
             ));
         }
-        values.insert(SPENT.into(), 0.);
+        scene.set_value(SPENT.into(), 0.);
         let payment = set_spent(Expr::Add {
             left: Box::new(spent()),
             right: Box::new(Expr::Event {
                 field: EventValue::ResourceAmount,
             }),
         });
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::SkillPointsSpent,
             None,
             vec![conditional(
@@ -471,10 +470,9 @@ pub(crate) fn install_with(
             BattleEvent::TurnStart,
             BattleEvent::WaveStart,
         ] {
-            m.triggers
-                .push(trigger(event, None, vec![request_ex_attack()]));
+            scene.add_trigger(trigger(event, None, vec![request_ex_attack()]));
         }
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),
             vec![set_spent(n(0.))],
@@ -487,25 +485,30 @@ pub(crate) fn install_with(
         });
     }
     if input.traces.b2 {
-        register(m, RESIST, Some((Property::ControlRes, n(0.35))), 1, None)?;
+        register(
+            scene,
+            RESIST,
+            Some((Property::ControlRes, n(0.35))),
+            1,
+            None,
+        )?;
         opening.push(add(RESIST, 1.));
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::Revive,
             Some(owner.clone()),
             vec![add(RESIST, 1.)],
         ));
     }
     if input.traces.b3 {
-        register(m, WEAK, Some((Property::CritDamage, n(0.24))), 1, None)?;
+        register(scene, WEAK, Some((Property::CritDamage, n(0.24))), 1, None)?;
     }
     if input.eidolons >= 6 {
-        let values = m.dynamic_values.entry(owner.clone()).or_default();
-        if values.contains_key(CHARGE) {
+        if scene.value(CHARGE).is_some() {
             return Err(format!("conflicting Imbibitor Lunae charge for {owner:?}"));
         }
-        values.insert(CHARGE.into(), 0.);
+        scene.set_value(CHARGE.into(), 0.);
         register(
-            m,
+            scene,
             PIERCE,
             Some((
                 Property::ElementResistancePenetration(IMG),
@@ -524,7 +527,7 @@ pub(crate) fn install_with(
                 right: Box::new(n(1.)),
             }),
         };
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::ActionEnd,
             None,
             vec![conditional(
@@ -539,7 +542,7 @@ pub(crate) fn install_with(
                 vec![charge(next)],
             )],
         ));
-        m.triggers.push(trigger(
+        scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),
             vec![charge(n(0.))],
@@ -556,10 +559,6 @@ pub(crate) fn install_with(
     let max_cost = 3u8
         .checked_add(rules.extra_costs)
         .ok_or("too many enhanced basic tiers")?;
-    let selection = BasicEnhancement {
-        enhance: "imbibitor_lunae.skill".into(),
-        cancel: "imbibitor_lunae.cancel".into(),
-    };
     let control = |id: &str| Action {
         id: id.into(),
         kind: ActionKind::Skill,
@@ -570,20 +569,18 @@ pub(crate) fn install_with(
         effects: vec![],
     };
     // 自动优先强化，其次确认当前普攻。取消留给手动选择。
-    let mut actions = vec![control(&selection.enhance)];
+    let mut actions = vec![control(enhance)];
     actions.extend((0..=max_cost).map(|cost| basic(input, &rules, cost)));
-    actions.push(control(&selection.cancel));
-    m.basic_enhancements.insert(owner.clone(), selection);
+    actions.push(control(cancel));
     actions.push(ultimate(input, &rules));
     if input.ex_rank {
         actions.push(ex_attack(input));
     }
-    scene.allies[index].actions = actions;
-    opening.append(&mut rules.opening);
+    scene.set_actions(actions);
+    opening.extend(rules.opening);
     if !opening.is_empty() {
-        m.triggers
-            .push(trigger(BattleEvent::BattleStart, None, opening));
+        scene.add_trigger(trigger(BattleEvent::BattleStart, None, opening));
     }
-    m.triggers.append(&mut rules.triggers);
+    scene.add_triggers(rules.triggers);
     Ok(())
 }

@@ -1,7 +1,38 @@
 //! 4.7 S2 前台 140202「金玫之剑舞」。TurnBasedGameData dfdfe3337，
 //! GridFightRoleStar、GridFightFrontSkill 1402029901..=1402029903。
 //! 下方行号对应 Avatar_GridFight_S2_Aglaea_00_Ability.json。
-use crate::model::{CurrencyWarsPanel, AGLAEA_ENHANCED_BASIC, AGLAEA_ULTIMATE};
+use crate::{
+    characters::remembrance::aglaea::assembly,
+    model::{
+        AglaeaBuild, CharacterBuild, CharacterRegistration, CharacterSetup, Team,
+        AGLAEA_ENHANCED_BASIC, AGLAEA_ULTIMATE,
+    },
+};
+
+pub(crate) fn install(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    _: &CharacterRegistration,
+    _: &Team,
+) -> Result<(), String> {
+    install_build(scene, input.stars, assembly::build(input), true)
+}
+
+pub(crate) fn install_build(
+    scene: &mut CharacterSetup<'_>,
+    stars: u8,
+    build: AglaeaBuild,
+    prepared: bool,
+) -> Result<(), String> {
+    let rates = Rates::at(stars)?;
+    let id = assembly::prepare(scene, build, prepared)?;
+    scene.prepare_aglaea_panel(build.eidolons)?;
+    scene.set_panel_base(Some(rates.front), None, 0.25, 0.)?;
+    if !prepared && scene.unit().initial_energy == 0. {
+        scene.set_initial_energy(330.);
+    }
+    assembly::install_pair(scene, &id, build, Some(stars))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rates {
@@ -33,19 +64,6 @@ impl Rates {
             combo: [0.25, 0.30, 0.50][i],
         })
     }
-}
-
-/// 生命、速度增幅与初始能量由组装方计入单位。连击率取自同星级剑舞。
-pub(crate) fn set_panel_base(
-    panel: &mut CurrencyWarsPanel,
-    stars: u8,
-    eidolons: u8,
-) -> Result<(), String> {
-    if eidolons > 6 {
-        return Err("Aglaea requires 0 to 6 eidolons".into());
-    }
-    panel.set_base(Some(Rates::at(stars)?.front), None, 0.25, 0.);
-    Ok(())
 }
 
 /// 主人和衣匠共用一份连携记录，保留每个目标首次命中的顺序。

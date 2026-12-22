@@ -2,55 +2,63 @@ use crate::model::*;
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
-    i: usize,
     input: &CharacterBuild,
-    reg: &CharacterRegistration,
-    _: &mut Team,
+    _: &CharacterRegistration,
+    _: &Team,
 ) -> Result<(), String> {
-    let build = AglaeaBuild {
+    install_build(scene, build(input), true)
+}
+
+pub(crate) fn build(input: &CharacterBuild) -> AglaeaBuild {
+    AglaeaBuild {
         eidolons: input.eidolons,
         technique: input.technique,
         break_damage: input.break_damage,
         ..AglaeaBuild::from_levels(input.levels, input.traces)
-    };
-    let stars = (reg.form != CharacterForm::Base).then_some(input.stars);
-    install_build(scene, &input.owner, stars, build, Some(i))
+    }
 }
 
 pub(crate) fn install_build(
     scene: &mut CharacterSetup<'_>,
-    owner: &str,
-    stars: Option<u8>,
     build: AglaeaBuild,
-    prepared: Option<usize>,
+    prepared: bool,
 ) -> Result<(), String> {
+    let id = prepare(scene, build, prepared)?;
+    install_pair(scene, &id, build, None)
+}
+
+pub(crate) fn prepare(
+    scene: &mut CharacterSetup<'_>,
+    build: AglaeaBuild,
+    prepared: bool,
+) -> Result<String, String> {
     build.validate()?;
-    let m = &*scene.mechanics;
-    let i = prepared
-        .or_else(|| scene.allies.iter().position(|u| u.id == owner))
-        .ok_or("missing Aglaea")?;
-    let unit = &scene.allies[i];
-    let e = build.eidolons;
+    let unit = scene.unit();
+    let owner = scene.owner();
     let id = format!("{owner}/garmentmaker");
-    if owner.is_empty()
-        || m.line_row(i) != Some(BattleRow::Front)
+    if scene.line_row(scene.index()) != Some(BattleRow::Front)
         || unit.max_energy != 350.
-        || m.ultimate_resources.contains_key(owner)
-        || m.aglaea.contains_key(owner)
-        || m.memosprites
-            .iter()
-            .any(|s| s.owner == owner || s.unit.id == id)
-        || m.traditional_summons.iter().any(|s| s.id == id)
-        || m.opening_battle_event.as_ref().is_some_and(|s| s.id == id)
-        || m.starskiff.as_ref().is_some_and(|s| s.id == id)
-        || m.memosprite_inheritance.contains_key(&id)
-        || m.element_profiles.contains_key(&id)
-        || scene.has_unit_id(&id)
+        || scene.has_ultimate_resource()
+        || scene.has_aglaea()
+        || scene.memosprite_conflict(&id)
         || !(unit.actions.is_empty() || waiting(&unit.actions))
     {
         return Err(format!("incompatible Aglaea configuration for {owner}"));
     }
-    let (actions, skill) = super::actions(build, &id, unit.max_energy);
+    if !prepared {
+        scene.prepare_element(crate::elements::Element::Thunder);
+    }
+    Ok(id)
+}
+
+pub(crate) fn install_pair(
+    scene: &mut CharacterSetup<'_>,
+    id: &str,
+    build: AglaeaBuild,
+    stars: Option<u8>,
+) -> Result<(), String> {
+    let unit = scene.unit();
+    let (actions, skill) = super::actions(build, id, unit.max_energy);
     let (hp_ratio, flat_hp) = build.sprite_hp();
     let mut stats = unit.stats.clone();
     stats.speed *= 0.35;
@@ -85,63 +93,14 @@ pub(crate) fn install_build(
         mode: InheritanceMode::Dynamic,
         ratio: hp_ratio,
     });
-    let slot = m
-        .ally_positions
-        .iter()
-        .chain(m.memosprites.iter().map(|s| &s.position))
-        .filter_map(|p| match p {
-            BattlePosition::Line { slot, .. } => Some(*slot),
-            _ => None,
-        })
-        .max()
-        .map_or(scene.allies.len().max(8), |n| {
-            scene.allies.len().max(n.saturating_add(1))
-        });
-    if let Some(stars) = stars {
-        let m = &mut *scene.mechanics;
-        if m.currency_wars.is_empty() {
-            m.currency_wars = (0..scene.allies.len())
-                .map(|index| CurrencyWarsPanel {
-                    row: m.ally_row(index),
-                    ..Default::default()
-                })
-                .collect();
-        }
-        let panel = m.currency_wars.get_mut(i).ok_or("missing Aglaea panel")?;
-        crate::currency_wars::characters::remembrance::aglaea::set_panel_base(panel, stars, e)?;
-        panel.row = BattleRow::Front;
-        panel.eidolons = e;
-    }
-    if prepared.is_none() {
-        scene.prepare_element(i, crate::elements::Element::Thunder);
-        if stars.is_some() && scene.allies[i].initial_energy == 0. {
-            scene.allies[i].initial_energy = 330.;
-        }
-    }
-    let m = &mut *scene.mechanics;
-    let sprite_profile = m.element_profiles[owner].clone();
-    m.element_profiles.insert(id.clone(), sprite_profile);
-    m.memosprite_inheritance.insert(id.clone(), rules);
-    m.automatic_allies.insert(id.clone());
-    m.memosprites.push(Memosprite {
-        owner: owner.into(),
-        unit: Unit {
-            id,
-            initial_hp: stats.max_hp,
-            stats,
-            initial_energy: 0.,
-            max_energy: 0.,
-            revival: None,
-            actions: vec![skill],
-        },
-        position: BattlePosition::Line {
-            row: BattleRow::Front,
-            slot,
-        },
-        dismiss_on_owner_death: true,
-        currency_wars: m.currency_wars.get(i).cloned(),
-    });
-    m.aglaea.insert(owner.into(), (build, stars));
-    scene.allies[i].actions = actions;
+    let position = BattlePosition::Line {
+        row: BattleRow::Front,
+        slot: scene.next_memosprite_slot(),
+    };
+    scene
+        .register_memosprite("garmentmaker", stats, vec![skill], position, rules, vec![])?
+        .set_automatic();
+    scene.set_aglaea(build, stars);
+    scene.set_actions(actions);
     Ok(())
 }

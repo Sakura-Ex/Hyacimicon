@@ -154,11 +154,12 @@ fn actions(b: &CharacterBuild) -> Vec<Action> {
     actions
 }
 
-fn passives(m: &mut Mechanics, b: &CharacterBuild, entity: &str) {
+fn passives(b: &CharacterBuild, entity: &str) -> Vec<Trigger> {
     use BattleEvent::*;
     let me = Some(entity.to_owned());
+    let mut listeners = Vec::new();
     let mut listen = |event, subject, action: Option<&str>, effects| {
-        m.triggers.push(Trigger {
+        listeners.push(Trigger {
             owner: entity.to_owned(),
             event,
             subject,
@@ -241,12 +242,17 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild, entity: &str) {
     let mut start = vec![when(has(GUARD), vec![request(COUNTER)])];
     start.extend(count_enemies());
     listen(ExtraTurnStart, me, None, start);
+    listeners
 }
 
-pub(super) fn install(m: &mut Mechanics, input: &CharacterBuild, base: f64, war: bool) {
-    let owner = &input.owner;
-    let entity_id = format!("{owner}/khaslana");
-    passives(m, input, &entity_id);
+pub(super) fn install(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    base: f64,
+    war: bool,
+) -> Result<(), String> {
+    let entity_id = scene.khaslana_id();
+    let listeners = passives(input, &entity_id);
     let mut enter = vec![gain(n(4.)), apply(FORM)];
     if input.eidolons >= 1 {
         enter.push(apply(E1));
@@ -266,30 +272,28 @@ pub(super) fn install(m: &mut Mechanics, input: &CharacterBuild, base: f64, war:
     // AvatarPromotionConfig 1408。玩法被动还会继承速度增幅。
     let e1 = input.eidolons >= 1;
     let ratio = if e1 { 0.66 } else { 0.60 };
-    m.transformations.insert(
-        owner.clone(),
-        Transformation {
-            entity_id,
-            entity_actions: actions(input),
-            enter_effects: enter,
-            returned_values: vec![SCOURGE.into()],
-            // Avatar_Phainon_00_Ability 6410–6648，昔涟增益在自然耗尽的最终一击后判定。
-            renew_after_finisher: Some(at_least(CYRENE_RENEWAL, 1.)),
-            turns: 8,
-            speed: base * ratio,
-            speed_increment: if e1 { base * 0.015 } else { 0. },
-            speed_cap: if e1 { base * 0.84 } else { base * ratio },
-            speed_bonus_ratio: if war { ratio } else { 0. },
-            weakness: Element::Physical,
-            actions: vec![
-                (RAIN.into(), vec![at_least(SCOURGE, 4.)]),
-                (GUARD.into(), vec![at_least(ENEMIES, 3.)]),
-                (BASIC.into(), vec![]),
-            ],
-            required: [(RAIN.into(), vec![at_least(SCOURGE, 1.)])].into(),
-            finisher: FINISHER.into(),
-            end_effects,
-            remaining_resource: REMAINING.into(),
-        },
-    );
+    let form = Transformation {
+        entity_id,
+        entity_actions: actions(input),
+        enter_effects: enter,
+        returned_values: vec![SCOURGE.into()],
+        // Avatar_Phainon_00_Ability 6410–6648，昔涟增益在自然耗尽的最终一击后判定。
+        renew_after_finisher: Some(at_least(CYRENE_RENEWAL, 1.)),
+        turns: 8,
+        speed: base * ratio,
+        speed_increment: if e1 { base * 0.015 } else { 0. },
+        speed_cap: if e1 { base * 0.84 } else { base * ratio },
+        speed_bonus_ratio: if war { ratio } else { 0. },
+        weakness: Element::Physical,
+        actions: vec![
+            (RAIN.into(), vec![at_least(SCOURGE, 4.)]),
+            (GUARD.into(), vec![at_least(ENEMIES, 3.)]),
+            (BASIC.into(), vec![]),
+        ],
+        required: [(RAIN.into(), vec![at_least(SCOURGE, 1.)])].into(),
+        finisher: FINISHER.into(),
+        end_effects,
+        remaining_resource: REMAINING.into(),
+    };
+    scene.register_khaslana(form, listeners)
 }
