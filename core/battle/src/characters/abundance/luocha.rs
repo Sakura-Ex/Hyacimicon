@@ -130,15 +130,48 @@ fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum Cleanse {
+    None,
+    BeforeHeal,
+    AfterHeal,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Rescue {
+    Cooldown,
+    Charges { initial: f64, limit: Option<f64> },
+}
+
+impl Rescue {
+    fn ready(self) -> Condition {
+        match self {
+            Self::Cooldown => not(active(CD)),
+            Self::Charges { .. } => active(STACKS),
+        }
+    }
+    fn initial(self) -> f64 {
+        match self {
+            Self::Cooldown => 0.,
+            Self::Charges { initial, .. } => initial,
+        }
+    }
+}
+
+pub(crate) enum Skills {
+    Standard { ultimate_scale: f64 },
+    Automatic(Action),
+}
+
 pub(crate) struct Kit {
     pub permanent: bool,
-    pub back: bool,
-    pub initial: f64,
+    pub rescue: Rescue,
+    pub cleanse: Cleanse,
+    pub recovery_row: Option<BattleRow>,
+    pub aura_penetration: Option<f64>,
     pub skill: (f64, f64),
     pub talent: (f64, f64),
     pub others: Option<(f64, f64)>,
-    pub damage: f64,
-    pub ultimate: f64,
+    pub damage: Option<f64>,
 }
 
 pub(crate) fn install(
@@ -146,10 +179,10 @@ pub(crate) fn install(
     b: &CharacterBuild,
     _team: &TeamBuild,
 ) -> Result<(), String> {
-    front(b, 1., 1., None).attach(scene, b)
+    base(b, 1.).attach(scene, b, Skills::Standard { ultimate_scale: 1. })
 }
 
-pub(crate) fn front(b: &CharacterBuild, healing: f64, ultimate: f64, damage: Option<f64>) -> Kit {
+pub(crate) fn base(b: &CharacterBuild, healing: f64) -> Kit {
     let e3 = u8::from(b.eidolons >= 3);
     let e5 = u8::from(b.eidolons >= 5);
     let scale = |level: u8, base: f64| {
@@ -162,19 +195,20 @@ pub(crate) fn front(b: &CharacterBuild, healing: f64, ultimate: f64, damage: Opt
         ][i];
         (base * healing * ratio / 500., base * healing * flat)
     };
-    let i = usize::from(b.levels.ultimate + 2 * e5 - 1);
     Kit {
-        permanent: damage.is_some(),
-        back: false,
-        initial: f64::from(u8::from(damage.is_some())),
+        permanent: false,
+        rescue: Rescue::Cooldown,
+        cleanse: if b.traces.b1 {
+            Cleanse::BeforeHeal
+        } else {
+            Cleanse::None
+        },
+        recovery_row: None,
+        aura_penetration: None,
         skill: scale(b.levels.skill + 2 * e3, 200.),
         talent: scale(b.levels.talent + 2 * e5, 60.),
         others: b.traces.b2.then_some((0.07, 93.)),
-        damage: damage.unwrap_or_default(),
-        ultimate: ultimate
-            * [
-                1.2, 1.28, 1.36, 1.44, 1.52, 1.6, 1.7, 1.8, 1.9, 2., 2.08, 2.16,
-            ][i],
+        damage: None,
     }
 }
 fn heal(target: Target, (ratio, flat): (f64, f64)) -> Effect {
@@ -226,10 +260,13 @@ fn basic(b: &CharacterBuild) -> Action {
     }
 }
 impl Kit {
+    fn has_aura(&self, b: &CharacterBuild) -> bool {
+        b.eidolons >= 1 || self.damage.is_some() || self.aura_penetration.is_some()
+    }
     fn field(&self, b: &CharacterBuild, on: bool) -> Vec<Effect> {
         let change = if on { apply } else { remove };
         let mut effects = vec![];
-        if b.eidolons >= 1 || self.permanent {
+        if self.has_aura(b) {
             effects.push(change(AURA, AllAllies));
         }
         if b.eidolons >= 4 {
@@ -239,25 +276,25 @@ impl Kit {
     }
     fn open(&self, b: &CharacterBuild) -> Vec<Effect> {
         let mut effects = vec![
-            set(STACKS, n(self.initial)),
+            set(STACKS, n(self.rescue.initial())),
             set(FIELD, n(if self.permanent { 1. } else { 2. })),
         ];
         effects.extend(self.field(b, true));
         effects
     }
-    fn gain(&self, b: &CharacterBuild) -> Effect {
+    pub(crate) fn gain(&self, b: &CharacterBuild) -> Effect {
         let next = add(read(STACKS), n(1.));
-        if self.back {
+        if let Rescue::Charges { limit, .. } = self.rescue {
             return set(
                 STACKS,
-                Expr::Minimum {
-                    left: next.into(),
-                    right: n(4.).into(),
+                match limit {
+                    Some(cap) => Expr::Minimum {
+                        left: next.into(),
+                        right: n(cap).into(),
+                    },
+                    None => next,
                 },
             );
-        }
-        if self.permanent {
-            return set(STACKS, next);
         }
         when(
             vec![not(active(FIELD))],
@@ -268,13 +305,13 @@ impl Kit {
             }],
         )
     }
-    fn treatment(&self, b: &CharacterBuild, target: Target) -> Vec<Effect> {
+    pub(crate) fn treatment(&self, b: &CharacterBuild, target: Target) -> Vec<Effect> {
         let mut effects = vec![];
         let cleanse = Effect::DispelLatest {
             kind: StatusKind::Debuff,
             target,
         };
-        if !self.back && b.traces.b1 {
+        if matches!(self.cleanse, Cleanse::BeforeHeal) {
             effects.push(cleanse.clone());
         }
         if b.eidolons >= 2 {
@@ -303,18 +340,13 @@ impl Kit {
         if b.eidolons >= 2 {
             effects.push(remove(HEAL, SelfUnit));
         }
-        if self.back {
+        if matches!(self.cleanse, Cleanse::AfterHeal) {
             effects.push(cleanse);
         }
         effects
     }
 
-    fn request(&self, on_loss: bool) -> Effect {
-        let ready = if self.permanent {
-            active(STACKS)
-        } else {
-            not(active(CD))
-        };
+    pub(crate) fn request(&self, on_loss: bool) -> Effect {
         let low = if on_loss {
             Condition::All {
                 conditions: vec![
@@ -328,12 +360,12 @@ impl Kit {
             Condition::FrontHpAtMost { fraction: 0.5 }
         };
         when(
-            vec![Condition::CanFollowUp, ready, low],
+            vec![Condition::CanFollowUp, self.rescue.ready(), low],
             vec![Effect::Request {
                 kind: RequestKind::EmergencyHeal,
                 action: Some(EMERGENCY.into()),
-                // 本体按生命比例重选。S2 前后台首次锁定损血者，续接时重选。
-                target: if on_loss && self.permanent {
+                // 消耗层数的急救优先锁定损血者，续接时再按生命比例选择。
+                target: if on_loss && matches!(self.rescue, Rescue::Charges { .. }) {
                     EventTarget
                 } else {
                     SelfUnit
@@ -342,29 +374,26 @@ impl Kit {
         )
     }
     fn emergency(&self, b: &CharacterBuild) -> Action {
-        let mut effects = vec![if self.permanent {
-            set(STACKS, add(read(STACKS), n(-1.)))
-        } else {
-            set(CD, n(2.))
+        let mut effects = vec![match self.rescue {
+            Rescue::Cooldown => set(CD, n(2.)),
+            Rescue::Charges { .. } => set(STACKS, add(read(STACKS), n(-1.))),
         }];
         effects.extend(self.treatment(b, AbilityTarget));
-        if !self.permanent {
+        if matches!(self.rescue, Rescue::Cooldown) {
             effects.push(Effect::RegenerateEnergy {
                 amount: n(30.),
                 target: SelfUnit,
             });
             effects.push(self.gain(b));
         }
-        let ready = if self.permanent {
-            active(STACKS)
-        } else {
-            not(active(CD))
-        };
         let mut effects = vec![when(
-            vec![ready, half(AbilityTarget, Comparison::LessEqual)],
+            vec![
+                self.rescue.ready(),
+                half(AbilityTarget, Comparison::LessEqual),
+            ],
             effects,
         )];
-        if self.permanent {
+        if matches!(self.rescue, Rescue::Charges { .. }) {
             // 锁定者已恢复到半血以上时也要扫描其他队友。
             effects.push(self.request(false));
         }
@@ -378,31 +407,13 @@ impl Kit {
             effects,
         }
     }
-    fn actions(&self, b: &CharacterBuild) -> Vec<Action> {
-        if self.back {
-            let action = Action {
-                id: "luocha.back.skill".into(),
-                kind: ActionKind::Skill,
-                sp_cost: 0,
-                sp_gain: 0,
-                energy_cost: 0.,
-                energy_gain: 0.,
-                effects: vec![
-                    self.gain(b),
-                    Effect::WithTargets {
-                        selection: TargetSelection {
-                            area: TargetArea::Row(BattleRow::Front),
-                            order: TargetOrder::LowestHpRatio,
-                            count: Some(1),
-                            ..TargetSelection::new(TargetSide::Friendly)
-                        },
-                        effects: self.treatment(b, ContextTarget),
-                    },
-                    self.request(false),
-                ],
-            };
-            return vec![action, self.emergency(b)];
-        }
+    fn standard_actions(&self, b: &CharacterBuild, ultimate_scale: f64) -> Vec<Action> {
+        let e5 = u8::from(b.eidolons >= 5);
+        let i = usize::from(b.levels.ultimate + 2 * e5 - 1);
+        let ultimate = ultimate_scale
+            * [
+                1.2, 1.28, 1.36, 1.44, 1.52, 1.6, 1.7, 1.8, 1.9, 2., 2.08, 2.16,
+            ][i];
         let mut effects = self.treatment(b, AbilityTarget);
         effects.push(self.gain(b));
         let skill = Action {
@@ -422,12 +433,12 @@ impl Kit {
             kind: StatusKind::Buff,
             target: AllEnemies,
         });
-        if self.permanent {
+        if matches!(self.rescue, Rescue::Charges { .. }) {
             effects.push(self.gain(b));
         }
-        effects.extend(hit(b, AllEnemies, AttackType::Ultimate, self.ultimate, 20.));
+        effects.extend(hit(b, AllEnemies, AttackType::Ultimate, ultimate, 20.));
         effects.push(Effect::AttackFinish);
-        if !self.permanent {
+        if matches!(self.rescue, Rescue::Cooldown) {
             effects.push(self.gain(b));
         }
         let ult = Action {
@@ -445,8 +456,8 @@ impl Kit {
         let mut effects = vec![heal(EventSource, self.talent)];
         if let Some(other) = self.others {
             let mut selection = TargetSelection::new(TargetSide::Friendly);
-            if self.back {
-                selection.area = TargetArea::Row(BattleRow::Front);
+            if let Some(row) = self.recovery_row {
+                selection.area = TargetArea::Row(row);
             }
             effects.push(Effect::WithTargets {
                 selection,
@@ -456,32 +467,33 @@ impl Kit {
                 )],
             });
         }
-        let source = if self.back {
-            Condition::EventSourceOnRow {
-                row: BattleRow::Front,
-                roster_only: false,
-            }
-        } else {
-            Condition::EventSourceInTeam
-        };
+        let source = self
+            .recovery_row
+            .map_or(Condition::EventSourceInTeam, |row| {
+                Condition::EventSourceOnRow {
+                    row,
+                    roster_only: false,
+                }
+            });
         when(vec![active(FIELD), source], effects)
     }
     pub(crate) fn attach(
         &self,
         scene: &mut CharacterSetup<'_>,
         b: &CharacterBuild,
+        skills: Skills,
     ) -> Result<(), String> {
         let mut opening = vec![];
-        if self.permanent || b.eidolons >= 1 {
+        if self.has_aura(b) {
             let mut props = vec![];
-            if self.permanent {
-                props.push((Property::DamageBonus, self.damage));
+            if let Some(damage) = self.damage {
+                props.push((Property::DamageBonus, damage));
             }
             if b.eidolons >= 1 {
                 props.push((Property::AttackAddedRatio, 0.2));
             }
-            if self.back && b.eidolons >= 6 {
-                props.push((Property::Bonus(Attribute::ResistancePenetration), 0.2));
+            if let Some(ratio) = self.aura_penetration {
+                props.push((Property::Bonus(Attribute::ResistancePenetration), ratio));
             }
             define(scene, AURA, props)?;
         }
@@ -495,51 +507,54 @@ impl Kit {
         if b.eidolons >= 4 {
             define(scene, FATIGUE, vec![(Property::Fatigue, 0.12)])?;
         }
-        if !self.back {
-            if b.eidolons >= 6 {
-                define(
+        let (actions, control) = match skills {
+            Skills::Standard { ultimate_scale } => {
+                if b.eidolons >= 6 {
+                    define(
+                        scene,
+                        RES,
+                        vec![(Property::Bonus(Attribute::Resistance), -0.2)],
+                    )?;
+                }
+                if b.traces.b3 {
+                    define(scene, CONTROL, vec![(Property::ControlRes, 0.7)])?;
+                    opening.push(apply(CONTROL, SelfUnit));
+                }
+                scene.set_ally_target(SKILL, None);
+                define(scene, HOLD, vec![])?;
+                scene.auto_skip_with_modifier(SKILL, HOLD);
+                listen(
                     scene,
-                    RES,
-                    vec![(Property::Bonus(Attribute::Resistance), -0.2)],
-                )?;
+                    BattleEvent::NormalTurnStartEnd,
+                    true,
+                    vec![Effect::Conditional {
+                        // Base_Natasha_SingleHeal 在 60% 时仍为 80 分，到 70% 降为零。
+                        // 自动选招以高分区为界，手动战技保留全部合法目标。
+                        condition: Condition::FrontHpAtMost { fraction: 0.6 },
+                        then_effects: vec![remove(HOLD, SelfUnit)],
+                        else_effects: vec![apply(HOLD, SelfUnit)],
+                    }],
+                );
+                (self.standard_actions(b, ultimate_scale), b.traces.b3)
             }
-            if b.traces.b3 {
-                define(scene, CONTROL, vec![(Property::ControlRes, 0.7)])?;
-                opening.push(apply(CONTROL, SelfUnit));
-            }
-            scene.set_ally_target(SKILL, None);
-            define(scene, HOLD, vec![])?;
-            scene.auto_skip_with_modifier(SKILL, HOLD);
-            listen(
-                scene,
-                BattleEvent::NormalTurnStartEnd,
-                true,
-                vec![Effect::Conditional {
-                    // Base_Natasha_SingleHeal 在 60% 时仍为 80 分，到 70% 降为零。
-                    // 自动选招以高分区为界，手动战技保留全部合法目标。
-                    condition: Condition::FrontHpAtMost { fraction: 0.6 },
-                    then_effects: vec![remove(HOLD, SelfUnit)],
-                    else_effects: vec![apply(HOLD, SelfUnit)],
-                }],
-            );
-        }
+            Skills::Automatic(action) => (vec![action, self.emergency(b)], false),
+        };
+        let mut ticks = vec![];
         if !self.permanent {
             let mut expire = vec![set(FIELD, add(read(FIELD), n(-1.)))];
-            if b.eidolons >= 1 {
+            if self.has_aura(b) {
                 expire.push(when(vec![not(active(FIELD))], self.field(b, false)));
             }
-            listen(
-                scene,
-                BattleEvent::TurnStart,
-                true,
-                vec![
-                    when(vec![active(FIELD)], expire),
-                    when(
-                        vec![active(CD)],
-                        vec![set(CD, add(read(CD), n(-1.))), self.request(false)],
-                    ),
-                ],
-            );
+            ticks.push(when(vec![active(FIELD)], expire));
+        }
+        if matches!(self.rescue, Rescue::Cooldown) {
+            ticks.push(when(
+                vec![active(CD)],
+                vec![set(CD, add(read(CD), n(-1.))), self.request(false)],
+            ));
+        }
+        if !ticks.is_empty() {
+            listen(scene, BattleEvent::TurnStart, true, ticks);
         }
         if self.permanent || b.technique || b.technique_uses > 0 {
             opening.extend(self.open(b));
@@ -576,7 +591,7 @@ impl Kit {
                 );
             }
         }
-        if self.permanent || b.eidolons >= 1 {
+        if self.has_aura(b) {
             for event in [BattleEvent::Revive, BattleEvent::MemospriteEnter] {
                 listen(
                     scene,
@@ -587,7 +602,7 @@ impl Kit {
             }
         }
         let mut clear = self.field(b, false);
-        if self.permanent || b.eidolons >= 1 {
+        if self.has_aura(b) {
             clear.push(remove(AURA, Target::DefeatedSelf));
         }
         clear.extend([FIELD, STACKS, CD].map(|key| Effect::SetDynamicValue {
@@ -600,13 +615,13 @@ impl Kit {
         if self.permanent {
             revive.extend(self.open(b));
         }
-        if !self.back && b.traces.b3 {
+        if control {
             revive.push(apply(CONTROL, SelfUnit));
         }
         if !revive.is_empty() {
             listen(scene, BattleEvent::Revive, true, revive);
         }
-        scene.set_actions(self.actions(b));
+        scene.set_actions(actions);
         Ok(())
     }
 }

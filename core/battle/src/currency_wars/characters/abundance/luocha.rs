@@ -1,9 +1,33 @@
 //! 4.7 S2。GridFightFrontSkill 12030202/03/04、GridFightBackBESkillConfig
 //! 120302021–023、041–043 及 BattleEvent_GridFight_S2_Luocha_00_Ability。
 use crate::{
-    characters::abundance::luocha::{front, Kit},
+    characters::abundance::luocha::{base, Cleanse, Kit, Rescue, Skills},
     model::*,
 };
+
+fn automatic_heal(kit: &Kit, b: &CharacterBuild) -> Action {
+    Action {
+        id: "luocha.back.skill".into(),
+        kind: ActionKind::Skill,
+        sp_cost: 0,
+        sp_gain: 0,
+        energy_cost: 0.,
+        energy_gain: 0.,
+        effects: vec![
+            kit.gain(b),
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::Row(BattleRow::Front),
+                    order: TargetOrder::LowestHpRatio,
+                    count: Some(1),
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: kit.treatment(b, Target::ContextTarget),
+            },
+            kit.request(false),
+        ],
+    }
+}
 
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
@@ -17,7 +41,20 @@ pub(crate) fn install(
         .map_err(|_| "missing Luocha panel")?;
     let damage = [0.3, 0.6, 1.2][i];
     if scene.row() == BattleRow::Front {
-        return front(b, [1., 1.5, 2.][i], [1., 1.25, 1.8][i], Some(damage)).attach(scene, b);
+        let mut kit = base(b, [1., 1.5, 2.][i]);
+        kit.permanent = true;
+        kit.rescue = Rescue::Charges {
+            initial: 1.,
+            limit: None,
+        };
+        kit.damage = Some(damage);
+        return kit.attach(
+            scene,
+            b,
+            Skills::Standard {
+                ultimate_scale: [1., 1.25, 1.8][i],
+            },
+        );
     }
     scene.set_automatic();
     scene.scale_speed([1.6, 2., 2.4][i]);
@@ -35,15 +72,20 @@ pub(crate) fn install(
         effects: vec![Effect::RestoreEventHp { fraction: 0.001 }],
     });
     let flat = [400., 600., 800.][i];
-    Kit {
+    let kit = Kit {
         permanent: true,
-        back: true,
-        initial: 1., // GridFightRoleStar.BackInitialEnergyBar，三星级均为一层。
+        // GridFightRoleStar.BackInitialEnergyBar，三星级均为一层。
+        rescue: Rescue::Charges {
+            initial: 1.,
+            limit: Some(4.),
+        },
+        cleanse: Cleanse::AfterHeal,
+        recovery_row: Some(BattleRow::Front),
+        aura_penetration: (b.eidolons >= 6).then_some(0.2),
         skill: ([0.64, 0.96, 1.28][i], flat),
         talent: ([0.32, 0.48, 0.64][i], flat),
         others: Some(([0.16, 0.24, 0.32][i], flat * 0.5)),
-        damage,
-        ultimate: 0.,
-    }
-    .attach(scene, b)
+        damage: Some(damage),
+    };
+    kit.attach(scene, b, Skills::Automatic(automatic_heal(&kit, b)))
 }
