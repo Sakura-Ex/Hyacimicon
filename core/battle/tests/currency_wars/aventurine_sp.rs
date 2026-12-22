@@ -544,3 +544,67 @@ fn missing_performer_counters_and_team_buff_are_rejected_before_the_first_action
         matches!(BattleSession::new(&s, 42), Err(e) if e.contains("invalid performer team modifier") && e.contains("wave"))
     );
 }
+
+#[test]
+fn claras_counter_triggers_old_dream_once_per_attack() {
+    for dream in [false, true] {
+        let mut s = quantum_scene(
+            vec![(unit("wave", 1.), Front), (unit("clara", 1.), Front)],
+            1,
+        );
+        s.mechanics.currency_wars.clear();
+        let mut b = build(1513);
+        b.traces.b3 = dream;
+        s.install_lineup(&[b, super::build_at("clara", 1107, Some(0.))], team(1.))
+            .unwrap();
+        let foe = &mut s.waves[0][0];
+        foe.stats.speed = 200.;
+        foe.actions = vec![action("attack", vec![damage(10., Target::AllEnemies); 3])];
+        s.max_av = 51.;
+        s.max_actions = 20;
+        let r = simulate(&s, 42).unwrap();
+        assert!(loss(&r, 0) > 0.);
+        close(heat(&r), if dream { 3. } else { 1. });
+        close(
+            state(&r, "wave").dynamic_values["aventurine_sp/old_dream"],
+            f64::from(dream),
+        );
+    }
+}
+
+#[test]
+fn only_insert_damage_that_counts_as_a_hit_can_trigger_old_dream() {
+    use battle_core::{
+        elements::{DamageElement, Element},
+        expression::Expression,
+    };
+    for counts_as_hit in [false, true] {
+        let mut b = build(1513);
+        b.traces.b3 = true;
+        let mut s = partner(b, 1., 51.);
+        let extra = Effect::AdditionalDamage {
+            from_context: false,
+            scale: Scale::Attack,
+            ratio: Expression::Constant { value: 0. },
+            flat: Expression::Constant { value: 1. },
+            element: DamageElement::Fixed {
+                element: Element::Quantum,
+            },
+            attack_type: AttackType::Insert,
+            can_crit: false,
+            target: Target::AllEnemies,
+            counts_as_hit,
+        };
+        s.allies[1].actions[0]
+            .effects
+            .extend([extra.clone(), extra]);
+        let r = simulate(&s, 42).unwrap();
+        close(loss(&r, 0), 4.);
+        // 普攻结束一次。组内两段追击附伤均算命中时，只额外触发一次。
+        close(heat(&r), if counts_as_hit { 5. } else { 3. });
+        close(
+            state(&r, "wave").dynamic_values["aventurine_sp/old_dream"],
+            if counts_as_hit { 2. } else { 1. },
+        );
+    }
+}

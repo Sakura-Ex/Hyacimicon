@@ -185,6 +185,7 @@ scene.install_lineup(&builds, team)?;
 
 ### 016 砂金·戏浪
 
+- [运行时规则](../../../core/battle/src/characters/elation/aventurine_sp/rules.rs)通过欢愉技持有者接口接收施放、攻击组结束和行动结束通知。前台队友的追击按组触发旧梦。见[迁移与混编对照](architecture-review-030.md#砂金戏浪的运行时迁移)。
 - [基础角色](../../../core/battle/src/characters/elation/aventurine_sp.rs)按量子欢愉注册，试用欢愉技默认 8 级。普攻选单体，战技与终结技群攻，有好活当赏时追加欢愉伤害。按攻击次数累计热意，普通触发保留热意，下一次阿哈时刻强化并按热意增加弹射。二魂提高上限并回补热意，六魂施放两次后持续强化，时刻外保留热意。参考 [TapTap 机制解析](https://www.taptap.cn/moment/847721370505708679)和[星魂说明](https://www.hsrarchive.cc/characters/1513/)。
 - 组队传入 `TeamBuild.moment`。`base_damage` 传等级基数，引擎按[笑点公式](https://news.17173.com/content/04012026/095051478.shtml)乘 `1 + 5n/(240+n)`。阿哈时刻使用本次消耗量，砂金时刻外欢愉技固定按 20 点，战技与终结技附伤看好活当赏。按[开局规则](https://news.17173.com/content/02132026/094321155.shtml)发放 20 点好活当赏，各批独立到期，砂金多持续一回合。首波和时刻结束按存活欢愉人数补笑点。指定 `bonus_source` 时，每次施放前重新读取来源面板。
 - [S2 前台](../../../core/battle/src/currency_wars/characters/elation/aventurine_sp.rs)四费，基础修正 +25%，一至三星前台强度 175、280、500。纵享骇浪使欢愉技兼算追击，全队欢愉度提高 20%、30%、40%，自身再提高 80%、160%、240%。一、二、三名欢愉时阿哈加速 100、50、25。三赌牌局暂按星神的 `extended_manifold` 区分两档。砂金放在后台时只贡献羁绊，不触发开战升星。

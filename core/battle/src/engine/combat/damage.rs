@@ -208,7 +208,8 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.damage_bonus += modifiers.delta(Property::UltimateDamageBonus)?;
                 }
                 if attack_type == AttackType::Insert || regarded == Some(AttackType::Insert) {
-                    if counts_as_hit && self.attack.owner == Some(actor) {
+                    // 直接伤害本身算命中，附加伤害按 counts_as_hit 判定。
+                    if (!ADDITIONAL || counts_as_hit) && self.attack.owner == Some(actor) {
                         self.attack.insert_hit = true;
                     }
                     attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
