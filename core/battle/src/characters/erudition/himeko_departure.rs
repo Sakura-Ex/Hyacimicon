@@ -356,11 +356,8 @@ fn registration(b: &CharacterBuild, team: &Team, s2: bool) -> AssistSkill {
 }
 
 fn define(m: &mut Mechanics, id: &str, entries: &[(Property, f64)]) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Himeko Nova modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties: entries
                 .iter()
@@ -378,8 +375,9 @@ fn define(m: &mut Mechanics, id: &str, entries: &[(Property, f64)]) -> Result<()
             max_stacks: 1,
             stack_mode: StackMode::ReplaceBySource,
         },
-    );
-    Ok(())
+        None,
+    )
+    .map_err(|id| format!("conflicting Himeko Nova modifier {id}"))
 }
 
 fn passives(m: &mut Mechanics, b: &CharacterBuild, talent: f64, skill: f64) -> Result<(), String> {

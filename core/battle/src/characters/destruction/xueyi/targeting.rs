@@ -46,11 +46,8 @@ pub(super) fn install(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), S
         ));
     }
     for id in [INTACT, WEAK] {
-        if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-            return Err(format!("conflicting Xueyi target marker {id:?}"));
-        }
-        m.modifier_definitions.insert(
-            id.into(),
+        m.register_modifier(
+            id,
             ModifierDefinition {
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
@@ -58,7 +55,9 @@ pub(super) fn install(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), S
                 properties: vec![],
                 burn_ratio: None,
             },
-        );
+            None,
+        )
+        .map_err(|id| format!("conflicting Xueyi target marker {id:?}"))?;
     }
     if m.enemy_target_modifiers.contains_key(&input.owner) {
         return Err(format!(

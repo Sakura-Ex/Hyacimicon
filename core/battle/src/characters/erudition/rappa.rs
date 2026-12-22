@@ -101,10 +101,13 @@ pub(crate) fn define(
         }),
         burn_ratio: None,
     };
-    if m.status_rules.contains_key(id) || m.modifier_definitions.insert(id.into(), def).is_some() {
-        return Err(format!("conflicting Rappa modifier {id}"));
-    }
-    Ok(())
+    let status = (id == VULN).then_some(StatusRule {
+        kind: StatusKind::Debuff,
+        dispellable: true,
+        chance: None,
+    });
+    m.register_modifier(id, def, status)
+        .map_err(|id| format!("conflicting Rappa modifier {id}"))
 }
 
 pub(crate) fn listen(
@@ -148,14 +151,6 @@ pub(crate) fn initialize(
             vec![(Property::BreakVulnerability, value)],
             Some(2),
         )?;
-        m.status_rules.insert(
-            VULN.into(),
-            StatusRule {
-                kind: StatusKind::Debuff,
-                dispellable: true,
-                chance: None,
-            },
-        );
         listen(m, b, event, vec![apply(VULN, Target::EventTarget)]);
     }
     Ok(())

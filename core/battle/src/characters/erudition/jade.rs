@@ -98,11 +98,8 @@ fn status(
     max_stacks: u32,
     lifetime: Option<Lifetime>,
 ) -> Result<(), String> {
-    if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-        return Err(format!("conflicting Jade modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties,
             max_stacks,
@@ -114,8 +111,9 @@ fn status(
                 StackMode::ReplaceBySource
             },
         },
-    );
-    Ok(())
+        None,
+    )
+    .map_err(|id| format!("conflicting Jade modifier {id}"))
 }
 
 fn pawn(input: &CharacterBuild, amount: f64) -> Vec<Effect> {

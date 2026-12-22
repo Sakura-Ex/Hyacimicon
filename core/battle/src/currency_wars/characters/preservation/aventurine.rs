@@ -246,11 +246,8 @@ fn trigger(input: &CharacterBuild, event: BattleEvent, effects: Vec<Effect>) -> 
 }
 
 fn define(m: &mut Mechanics, id: &str, properties: Vec<PropertyChange>) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Aventurine modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties,
             stack_mode: StackMode::ReplaceBySource,
@@ -258,8 +255,9 @@ fn define(m: &mut Mechanics, id: &str, properties: Vec<PropertyChange>) -> Resul
             lifetime: None,
             burn_ratio: None,
         },
-    );
-    Ok(())
+        None,
+    )
+    .map_err(|id| format!("conflicting Aventurine modifier {id}"))
 }
 
 fn back_passives(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {

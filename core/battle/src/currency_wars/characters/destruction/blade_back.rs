@@ -341,11 +341,8 @@ pub(crate) fn install(
         return Err("conflicting Blade half HP state".into());
     }
     let mut register = |id: &str, properties, max_stacks| -> Result<(), String> {
-        if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-            return Err(format!("conflicting Blade modifier {id}"));
-        }
-        m.modifier_definitions.insert(
-            id.into(),
+        m.register_modifier(
+            id,
             ModifierDefinition {
                 properties,
                 max_stacks,
@@ -353,8 +350,9 @@ pub(crate) fn install(
                 lifetime: None,
                 burn_ratio: None,
             },
-        );
-        Ok(())
+            None,
+        )
+        .map_err(|id| format!("conflicting Blade modifier {id}"))
     };
     // 基础生命和速度使用组装面板。StageAbility 再按 Skill11 第四项提高后台速度。
     let mut passive = vec![

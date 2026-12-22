@@ -1,6 +1,6 @@
 //! 4.7 GridFightRoleStar 110702、GridFightFrontSkill 1107020101–0403。
 use crate::{
-    characters::destruction::clara::{apply, change, install_with, status, Parameters},
+    characters::destruction::clara::{apply, change, install_with, register, status, Parameters},
     expression::Expression,
     model::{CharacterBuild, CharacterSetup, Effect, SvarogBuild, Target},
     modifiers::{CurrencyWarsProperty, ModifierDefinition, Property, StackMode},
@@ -93,16 +93,10 @@ impl Upgrades {
 
     fn register(&self, scene: &mut CharacterSetup<'_>) -> Result<(), String> {
         let m = &mut *scene.mechanics;
-        let mut register = |id: &str, definition: ModifierDefinition| {
-            if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-                return Err(format!("conflicting Clara modifier {id:?}"));
-            }
-            m.modifier_definitions.insert(id.into(), definition);
-            Ok(())
-        };
         if self.luck > 0. {
             let property = Property::CurrencyWars(CurrencyWarsProperty::LuckyHitDamage);
             register(
+                m,
                 LUCK,
                 ModifierDefinition {
                     stack_mode: StackMode::AddBySource,
@@ -113,6 +107,7 @@ impl Upgrades {
         }
         if self.vulnerability > 0. {
             register(
+                m,
                 VULNERABILITY,
                 status(
                     vec![change(Property::Vulnerability, self.vulnerability)],
@@ -122,6 +117,7 @@ impl Upgrades {
         }
         if self.defense > 0. {
             register(
+                m,
                 DEFENSE,
                 ModifierDefinition {
                     stack_mode: StackMode::AddBySource,

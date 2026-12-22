@@ -72,11 +72,8 @@ fn register(
     max_stacks: u32,
     properties: Vec<PropertyChange>,
 ) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Svarog modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             stack_mode: StackMode::AddBySource,
             max_stacks,
@@ -84,8 +81,9 @@ fn register(
             burn_ratio: None,
             properties,
         },
-    );
-    Ok(())
+        None,
+    )
+    .map_err(|id| format!("conflicting Svarog modifier {id}"))
 }
 
 fn action(id: &str, effects: Vec<Effect>) -> Action {

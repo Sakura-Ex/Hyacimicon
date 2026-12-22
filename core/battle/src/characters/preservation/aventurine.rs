@@ -347,12 +347,10 @@ fn define(
     id: &str,
     properties: Vec<PropertyChange>,
     ticks: u32,
+    status: Option<StatusRule>,
 ) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Aventurine modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties,
             max_stacks: 1,
@@ -364,8 +362,9 @@ fn define(
                 ticks,
             }),
         },
-    );
-    Ok(())
+        status,
+    )
+    .map_err(|id| format!("conflicting Aventurine modifier {id}"))
 }
 fn prop(property: Property, value: f64) -> PropertyChange {
     PropertyChange {
@@ -374,16 +373,17 @@ fn prop(property: Property, value: f64) -> PropertyChange {
     }
 }
 fn debuff(m: &mut Mechanics, id: &str, change: PropertyChange) -> Result<(), String> {
-    define(m, id, vec![change], 3)?;
-    m.status_rules.insert(
-        id.into(),
-        StatusRule {
+    define(
+        m,
+        id,
+        vec![change],
+        3,
+        Some(StatusRule {
             kind: StatusKind::Debuff,
             dispellable: true,
             chance: None,
-        },
-    );
-    Ok(())
+        }),
+    )
 }
 
 fn passives(
@@ -397,7 +397,13 @@ fn passives(
         debuff(m, RES, prop(Property::Bonus(Attribute::Resistance), -0.12))?;
     }
     if b.eidolons >= 4 {
-        define(m, DEF, vec![prop(Property::DefenseAddedRatio, 0.4)], 2)?;
+        define(
+            m,
+            DEF,
+            vec![prop(Property::DefenseAddedRatio, 0.4)],
+            2,
+            None,
+        )?;
     }
     let mut properties = vec![];
     if b.traces.b1 && !r.back {
@@ -440,7 +446,7 @@ fn passives(
         });
     }
     if !properties.is_empty() {
-        define(m, PASSIVE, properties, 0)?;
+        define(m, PASSIVE, properties, 0, None)?;
         opening.push(apply(PASSIVE, SelfUnit));
         listen(
             m,
@@ -572,7 +578,7 @@ fn automatic(m: &mut Mechanics, b: &CharacterBuild, r: Rules) -> Result<(), Stri
         m.automatic_allies.insert(b.owner.clone());
         return Ok(());
     }
-    define(m, HOLD, vec![], 0)?;
+    define(m, HOLD, vec![], 0, None)?;
     m.auto_skip_with_modifier
         .entry(b.owner.clone())
         .or_default()
@@ -658,7 +664,13 @@ fn technique(m: &mut Mechanics, opening: &mut Vec<Effect>, uses: u8) -> Result<(
     const SR: &str = "aventurine.technique_sr";
     const SSR: &str = "aventurine.technique_ssr";
     for (id, ratio) in [(R, 0.24), (SR, 0.36), (SSR, 0.6)] {
-        define(m, id, vec![prop(Property::DefenseAddedRatio, ratio)], 3)?;
+        define(
+            m,
+            id,
+            vec![prop(Property::DefenseAddedRatio, ratio)],
+            3,
+            None,
+        )?;
     }
     // LocalPlayer_Aventurine_00_Ability 的权重和 _no_ssr_times 阈值均来自
     // 未赋值的动态参数。三档暂按 2:3:1 抽取，保底阈值待核对。

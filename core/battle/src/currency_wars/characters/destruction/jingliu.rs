@@ -411,11 +411,8 @@ pub(crate) fn install(
     }
 
     for (key, def) in definitions {
-        if m.status_rules.contains_key(key)
-            || m.modifier_definitions.insert(key.into(), def).is_some()
-        {
-            return Err(format!("conflicting Jingliu modifier {key}"));
-        }
+        m.register_modifier(key, def, None)
+            .map_err(|key| format!("conflicting Jingliu modifier {key}"))?;
     }
 
     let trigger = |event, subject: Option<&str>, effects| Trigger {

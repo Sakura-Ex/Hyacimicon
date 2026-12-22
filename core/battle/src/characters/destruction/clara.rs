@@ -77,6 +77,15 @@ pub(crate) fn change(property: Property, value: f64) -> PropertyChange {
     }
 }
 
+pub(crate) fn register(
+    m: &mut Mechanics,
+    id: &str,
+    definition: ModifierDefinition,
+) -> Result<(), String> {
+    m.register_modifier(id, definition, None)
+        .map_err(|id| format!("conflicting Clara modifier {id:?}"))
+}
+
 pub(crate) fn status(properties: Vec<PropertyChange>, turns: Option<u32>) -> ModifierDefinition {
     ModifierDefinition {
         properties,
@@ -311,13 +320,6 @@ pub(crate) fn install_with(
         return Err(format!("conflicting Clara resources for {owner:?}"));
     }
     values.insert(CHARGE.into(), 0.);
-    let mut register = |id: &str, definition: ModifierDefinition| {
-        if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-            return Err(format!("conflicting Clara modifier {id:?}"));
-        }
-        m.modifier_definitions.insert(id.into(), definition);
-        Ok(())
-    };
     let mut passive = vec![change(Property::DamageReduction, 0.1)];
     if input.traces.b2 {
         passive.push(change(Property::ControlRes, 0.35));
@@ -326,10 +328,11 @@ pub(crate) fn install_with(
     if counter_bonus > 0. {
         passive.push(change(Property::InsertDamageBonus, counter_bonus));
     }
-    register(TALENT, status(passive, None))?;
-    register(MARK, status(vec![], None))?;
+    register(m, TALENT, status(passive, None))?;
+    register(m, MARK, status(vec![], None))?;
     let ultimate_level = input.levels.ultimate + 2 * u8::from(input.eidolons >= 5);
     register(
+        m,
         GUARD,
         status(
             vec![
@@ -346,6 +349,7 @@ pub(crate) fn install_with(
     let mut opening = vec![apply(TALENT, SelfUnit)];
     if input.technique {
         register(
+            m,
             TECHNIQUE,
             status(vec![change(Property::TauntRatio, 5.)], Some(2)),
         )?;
@@ -360,6 +364,7 @@ pub(crate) fn install_with(
     ];
     if input.eidolons >= 2 {
         register(
+            m,
             ATTACK,
             status(vec![change(Property::AttackAddedRatio, 0.3)], Some(2)),
         )?;
@@ -398,7 +403,7 @@ pub(crate) fn install_with(
             unit: TickUnit::Owner,
             ticks: 1,
         });
-        register(REDUCTION, reduction)?;
+        register(m, REDUCTION, reduction)?;
         m.triggers.push(trigger(
             BattleEvent::AfterBeingAttacked,
             Some(owner.clone()),

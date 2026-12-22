@@ -542,23 +542,16 @@ pub(crate) fn install_talent(
     talent: Talent,
 ) -> Result<(), String> {
     let ultimate = growth(b.levels.ultimate + 2 * u8::from(b.eidolons >= 5));
-    let defs = definitions(b, &talent, ultimate);
     let m = &mut *scene.mechanics;
-    for &(id, _) in &defs {
-        if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-            return Err(format!("conflicting Jiaoqiu modifier {id}"));
-        }
-    }
-    m.modifier_definitions
-        .extend(defs.into_iter().map(|(id, def)| (id.to_owned(), def)));
-    m.status_rules.insert(
-        ROAST.into(),
-        StatusRule {
+    for (id, definition) in definitions(b, &talent, ultimate) {
+        let status = (id == ROAST).then_some(StatusRule {
             kind: StatusKind::Debuff,
             dispellable: true,
             chance: None,
-        },
-    );
+        });
+        m.register_modifier(id, definition, status)
+            .map_err(|id| format!("conflicting Jiaoqiu modifier {id}"))?;
+    }
     m.triggers.extend(triggers(b, talent, ultimate));
     scene.allies[index].actions = actions(b, ultimate);
     Ok(())

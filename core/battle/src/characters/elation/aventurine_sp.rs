@@ -227,11 +227,8 @@ pub(crate) fn install(
             buff(Property::Bonus(Attribute::DefenseIgnore), 0.18, 3),
         ),
     ] {
-        if m.modifier_definitions.insert(id.into(), def).is_some()
-            || m.status_rules.contains_key(id)
-        {
-            return Err(format!("duplicate modifier {id}"));
-        }
+        m.register_modifier(id, def, None)
+            .map_err(|id| format!("duplicate modifier {id}"))?;
     }
     let extras = |ratio| Effect::Conditional {
         condition: Condition::HasBanger,

@@ -363,11 +363,8 @@ pub(crate) fn install(
 fn install_reduction(scene: &mut CharacterSetup<'_>, owner: &str) -> Result<(), String> {
     let m = &mut *scene.mechanics;
     let id = format!("cw/blade/{owner}/reduction");
-    if m.modifier_definitions.contains_key(&id) || m.status_rules.contains_key(&id) {
-        return Err(format!("conflicting Blade modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.clone(),
+    m.register_modifier(
+        &id,
         ModifierDefinition {
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
@@ -390,7 +387,9 @@ fn install_reduction(scene: &mut CharacterSetup<'_>, owner: &str) -> Result<(), 
                 },
             ],
         },
-    );
+        None,
+    )
+    .map_err(|id| format!("conflicting Blade modifier {id}"))?;
     for (event, subject) in [
         (BattleEvent::BattleStart, None),
         (BattleEvent::Revive, Some(owner.into())),

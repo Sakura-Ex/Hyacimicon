@@ -336,19 +336,24 @@ pub(crate) fn install(
     team: &TeamBuild,
     elements: &BTreeMap<String, Element>,
 ) -> Result<(), String> {
+    let duplicate = "duplicate Permansor Terrae spirit or bond";
     if scene.allies.iter().any(|u| u.id == SPIRIT)
         || scene
             .mechanics
             .traditional_summons
             .iter()
             .any(|s| s.id == SPIRIT)
-        || scene.mechanics.modifier_definitions.contains_key(BOND)
     {
-        return Err("duplicate Permansor Terrae spirit or bond".into());
+        return Err(duplicate.into());
     }
     let owner = input.owner.as_str();
     let star = usize::from(input.stars - 1);
     let rank = input.eidolons;
+    let bond = companion_bond([0.15, 0.2, 0.3][star], rank);
+    scene
+        .mechanics
+        .register_modifier(BOND, bond, None)
+        .map_err(|_| duplicate)?;
     let healing = team.imbibitor_lunae.contains(&ImbibitorLunaePath::Healing);
     let panel = scene
         .mechanics
@@ -445,8 +450,6 @@ pub(crate) fn install(
         stats: spirit_stats,
         action: spirit_action,
     });
-    m.modifier_definitions
-        .insert(BOND.into(), companion_bond([0.15, 0.2, 0.3][star], rank));
     let vars = m.dynamic_values.entry(owner.into()).or_default();
     // Base_Tingyun_CompareDPT 的标签默认值为 0.1，DamageCarry 指数为 2。
     for (id, score) in &team.scores {
@@ -498,12 +501,11 @@ pub(crate) fn install(
             });
         }
     }
-    install_ranks(scene, owner, rank);
-    Ok(())
+    install_ranks(m, owner, rank)
 }
 
-fn install_ranks(scene: &mut CharacterSetup<'_>, owner: &str, rank: u8) {
-    let m = &mut *scene.mechanics;
+fn install_ranks(m: &mut Mechanics, owner: &str, rank: u8) -> Result<(), String> {
+    let conflict = |id: &str| format!("conflicting Permansor Terrae modifier {id}");
     let global = |event, effects| Trigger {
         subject: None,
         ..listen(owner, event, owner, None, effects)
@@ -511,13 +513,15 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, owner: &str, rank: u8) {
     for level in [3, 5] {
         if rank >= level {
             let id = format!("permansor_terrae.rank{level}");
-            m.modifier_definitions.insert(
-                id.clone(),
+            m.register_modifier(
+                &id,
                 status(vec![PropertyChange {
                     property: Property::CurrencyWars(CurrencyWarsProperty::IndependentBonus),
                     value: n(0.03),
                 }]),
-            );
+                None,
+            )
+            .map_err(conflict)?;
             m.triggers.push(global(
                 BattleEvent::BattleStart,
                 vec![Effect::AddModifier {
@@ -529,16 +533,18 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, owner: &str, rank: u8) {
         }
     }
     if rank < 6 {
-        return;
+        return Ok(());
     }
     const HALO: &str = "permansor_terrae.vulnerability";
-    m.modifier_definitions.insert(
-        HALO.into(),
+    m.register_modifier(
+        HALO,
         status(vec![PropertyChange {
             property: Property::Vulnerability,
             value: n(0.2),
         }]),
-    );
+        None,
+    )
+    .map_err(conflict)?;
     // 同袍更换、退场和新敌人入场时重新检查六魂光环。
     let refresh = || {
         vec![
@@ -573,4 +579,5 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, owner: &str, rank: u8) {
     ] {
         m.triggers.push(global(event, refresh()));
     }
+    Ok(())
 }

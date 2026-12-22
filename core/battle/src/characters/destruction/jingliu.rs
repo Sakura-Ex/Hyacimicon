@@ -80,11 +80,8 @@ fn define(
     properties: Vec<PropertyChange>,
     timed: bool,
 ) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Jingliu modifier {id:?}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties,
             max_stacks: if id == MOON { 5 } else { 1 },
@@ -96,8 +93,13 @@ fn define(
                 ticks: 1,
             }),
         },
-    );
-    Ok(())
+        (id == FROZEN).then_some(StatusRule {
+            kind: StatusKind::Control,
+            dispellable: true,
+            chance: Some(Chance::Base(1.)),
+        }),
+    )
+    .map_err(|id| format!("conflicting Jingliu modifier {id:?}"))
 }
 fn listen(
     m: &mut Mechanics,
@@ -432,14 +434,6 @@ fn technique(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
         vec![prop(Property::Restrict(Permission::Action), 1.)],
         true,
     )?;
-    m.status_rules.insert(
-        FROZEN.into(),
-        StatusRule {
-            kind: StatusKind::Control,
-            dispellable: true,
-            chance: Some(Chance::Base(1.)),
-        },
-    );
     let mut opening = gain(b);
     opening.push(Effect::Energy {
         amount: 15.,

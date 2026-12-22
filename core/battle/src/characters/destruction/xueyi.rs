@@ -262,11 +262,8 @@ pub(crate) fn install(
     let growth = growth(input.levels.ultimate + 2 * u8::from(input.eidolons >= 5));
     let m = &mut *scene.mechanics;
     let mut register = |id: &str, property, value, turns: Option<u32>| -> Result<(), String> {
-        if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-            return Err(format!("conflicting Xueyi modifier {id:?}"));
-        }
-        m.modifier_definitions.insert(
-            id.into(),
+        m.register_modifier(
+            id,
             ModifierDefinition {
                 properties: vec![PropertyChange { property, value }],
                 lifetime: turns.map(|ticks| Lifetime {
@@ -278,8 +275,9 @@ pub(crate) fn install(
                 max_stacks: 1,
                 burn_ratio: None,
             },
-        );
-        Ok(())
+            None,
+        )
+        .map_err(|id| format!("conflicting Xueyi modifier {id:?}"))
     };
     let mut opening = vec![];
     if let Some(r) = rules {

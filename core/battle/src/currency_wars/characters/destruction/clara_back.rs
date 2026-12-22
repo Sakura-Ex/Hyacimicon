@@ -3,7 +3,7 @@
 //! 行号对应 BattleEvent_GridFight_S2_Klara_00_Ability.json，参数由同名 Config 绑定。
 use super::clara_front::Upgrades;
 use crate::{
-    characters::attack_hit,
+    characters::{attack_hit, destruction::clara::register},
     elements::Element,
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -258,14 +258,7 @@ pub(crate) fn install(
     }
     variables.insert(CHARGE.into(), 0.);
     m.automatic_allies.insert(owner.clone());
-    let mut register = |id: &str, definition| -> Result<(), String> {
-        if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-            return Err(format!("conflicting Clara modifier {id:?}"));
-        }
-        m.modifier_definitions.insert(id.into(), definition);
-        Ok(())
-    };
-    register(MARK, status(vec![]))?;
+    register(m, MARK, status(vec![]))?;
     // 191–210。Skill02 第四项是后台速度倍率，读取基本区后写入额外区。
     let mut passive = vec![PropertyChange {
         property: Property::Conversion {
@@ -295,7 +288,7 @@ pub(crate) fn install(
     if input.eidolons >= 4 {
         team.push(bonus(Property::DamageReduction, 0.1));
     }
-    register(PASSIVE, status(passive))?;
+    register(m, PASSIVE, status(passive))?;
     let mut opening = vec![apply(PASSIVE, SelfUnit)];
     let trigger = |event, subject: Option<&str>, effects| Trigger {
         owner: owner.clone(),
@@ -308,7 +301,7 @@ pub(crate) fn install(
         effects,
     };
     if !team.is_empty() {
-        register(TEAM, status(team))?;
+        register(m, TEAM, status(team))?;
         opening.push(apply(TEAM, AllAllies));
         m.triggers.extend([
             trigger(
@@ -336,6 +329,7 @@ pub(crate) fn install(
     // GridFightTraitMazebuffS2 110000031–042。天命模组使用同一改造的二级参数。
     let upgrades = Upgrades::new(svarog);
     register(
+        m,
         BOOST,
         status(vec![bonus(
             Property::DamageBonus,
@@ -344,6 +338,7 @@ pub(crate) fn install(
     )?;
     if upgrades.luck > 0. {
         register(
+            m,
             LUCK,
             ModifierDefinition {
                 stack_mode: StackMode::AddBySource,
@@ -357,6 +352,7 @@ pub(crate) fn install(
     }
     if upgrades.vulnerability > 0. {
         register(
+            m,
             VULNERABLE,
             ModifierDefinition {
                 lifetime: Some(Lifetime {
@@ -370,6 +366,7 @@ pub(crate) fn install(
     }
     if upgrades.defense > 0. {
         register(
+            m,
             DEFENSE,
             ModifierDefinition {
                 stack_mode: StackMode::AddBySource,

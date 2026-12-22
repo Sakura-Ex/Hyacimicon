@@ -203,7 +203,13 @@ fn apply(id: &str, target: Target) -> Effect {
     }
 }
 
-fn eidolons(m: &mut Mechanics, b: &CharacterBuild) {
+fn install_modifiers(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
+    let conflict = |id: &str| format!("conflicting Acheron modifier {id}");
+    let mut definitions = ultimate::modifiers(b);
+    definitions.insert(resources::KNOT.into(), definition(vec![], 9));
+    for (id, modifier) in definitions {
+        m.register_modifier(&id, modifier, None).map_err(conflict)?;
+    }
     if b.eidolons >= 1 {
         let mut properties = vec![PropertyChange {
             property: Property::CritRateAgainstDebuffed,
@@ -215,8 +221,8 @@ fn eidolons(m: &mut Mechanics, b: &CharacterBuild) {
                 value: n(0.2),
             });
         }
-        m.modifier_definitions
-            .insert(PASSIVE.into(), definition(properties, 1));
+        m.register_modifier(PASSIVE, definition(properties, 1), None)
+            .map_err(conflict)?;
         m.triggers.push(trigger(
             b,
             BattleEvent::BattleStart,
@@ -224,8 +230,8 @@ fn eidolons(m: &mut Mechanics, b: &CharacterBuild) {
         ));
     }
     if b.eidolons >= 4 {
-        m.modifier_definitions.insert(
-            E4.into(),
+        m.register_modifier(
+            E4,
             definition(
                 vec![PropertyChange {
                     property: Property::UltimateVulnerability,
@@ -233,15 +239,13 @@ fn eidolons(m: &mut Mechanics, b: &CharacterBuild) {
                 }],
                 1,
             ),
-        );
-        m.status_rules.insert(
-            E4.into(),
-            StatusRule {
+            Some(StatusRule {
                 kind: StatusKind::Debuff,
                 dispellable: false,
                 chance: None,
-            },
-        );
+            }),
+        )
+        .map_err(conflict)?;
         for event in [
             BattleEvent::BattleStart,
             BattleEvent::WaveStart,
@@ -265,6 +269,7 @@ fn eidolons(m: &mut Mechanics, b: &CharacterBuild) {
             ));
         }
     }
+    Ok(())
 }
 
 fn technique(m: &mut Mechanics, b: &CharacterBuild, ult: &mut Action) {
@@ -328,15 +333,7 @@ pub(crate) fn install_with_rules(
     );
     unit.initial_energy = 0.;
     unit.max_energy = 0.;
-    let mut definitions = ultimate::modifiers(b);
-    definitions.insert(resources::KNOT.into(), definition(vec![], 9));
-    for id in definitions.keys().map(String::as_str).chain([PASSIVE, E4]) {
-        if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-            return Err(format!("conflicting Acheron modifier {id}"));
-        }
-    }
-    m.modifier_definitions.extend(definitions);
-    eidolons(m, b);
+    install_modifiers(m, b)?;
     m.triggers.extend(resources::triggers(b));
     let mut ult = ultimate::action(b, on_damage, multiplier);
     if b.technique {

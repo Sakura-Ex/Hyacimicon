@@ -15,10 +15,7 @@ pub(crate) fn install(
     let kit = super::back(input, unit.max_energy, enemies)?;
     if m.ultimate_resources.contains_key(owner)
         || m.enemy_target_modifiers.contains_key(owner)
-        || kit
-            .modifiers
-            .keys()
-            .any(|k| m.modifier_definitions.contains_key(k) || m.status_rules.contains_key(k))
+        || kit.modifiers.keys().any(|id| m.modifier_id_in_use(id))
         || m.dynamic_values
             .get(owner)
             .is_some_and(|values| kit.variables.keys().any(|k| values.contains_key(k)))

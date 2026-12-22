@@ -614,9 +614,7 @@ pub(crate) fn install(
     ]);
     if m.ultimate_resources.contains_key(owner)
         || m.enemy_target_modifiers.contains_key(owner)
-        || modifiers
-            .keys()
-            .any(|k| m.modifier_definitions.contains_key(k) || m.status_rules.contains_key(k))
+        || modifiers.keys().any(|id| m.modifier_id_in_use(id))
         || m.dynamic_values
             .get(owner)
             .is_some_and(|v| variables.keys().any(|k| v.contains_key(k)))

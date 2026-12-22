@@ -51,11 +51,8 @@ pub(crate) fn install(
     }
 
     let id = format!("himeko_departure.team_crit.{}", build.owner);
-    if m.modifier_definitions.contains_key(&id) || m.status_rules.contains_key(&id) {
-        return Err(format!("conflicting Himeko Departure modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.clone(),
+    m.register_modifier(
+        &id,
         ModifierDefinition {
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
@@ -73,7 +70,9 @@ pub(crate) fn install(
                 .collect(),
             burn_ratio: None,
         },
-    );
+        None,
+    )
+    .map_err(|id| format!("conflicting Himeko Departure modifier {id}"))?;
     let assist = m
         .assist_skills
         .get_mut(&build.owner)

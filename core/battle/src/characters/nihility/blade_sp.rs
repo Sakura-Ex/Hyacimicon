@@ -122,11 +122,13 @@ fn status(
     properties: Vec<PropertyChange>,
     ticks: Option<u32>,
 ) -> Result<(), String> {
-    if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-        return Err(format!("conflicting Blade SP modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    let kind = match id {
+        TAUNT => Some(StatusKind::Control),
+        FIRE => Some(StatusKind::Debuff),
+        _ => None,
+    };
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties,
             stack_mode: StackMode::ReplaceBySource,
@@ -138,8 +140,13 @@ fn status(
                 ticks,
             }),
         },
-    );
-    Ok(())
+        kind.map(|kind| StatusRule {
+            kind,
+            dispellable: true,
+            chance: None,
+        }),
+    )
+    .map_err(|id| format!("conflicting Blade SP modifier {id}"))
 }
 fn listen(
     m: &mut Mechanics,
@@ -538,16 +545,6 @@ pub(crate) fn install(
         ],
         Some(2),
     )?;
-    for (id, kind) in [(TAUNT, StatusKind::Control), (FIRE, StatusKind::Debuff)] {
-        m.status_rules.insert(
-            id.into(),
-            StatusRule {
-                kind,
-                dispellable: true,
-                chance: None,
-            },
-        );
-    }
     let mut zone = vec![
         bonus(Property::Bonus(Attribute::CritRate), 0.2),
         bonus(Property::CritDamage, 0.3 + 0.03 * level),

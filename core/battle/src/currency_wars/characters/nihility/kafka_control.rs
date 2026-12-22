@@ -18,36 +18,31 @@ impl CharacterSetup<'_> {
             (KAFKA_MIND_CONTROL, StatusKind::Control),
             (KAFKA_MIND_BOMB, StatusKind::Debuff),
         ];
-        if rules.mind_control.is_some()
-            || states.iter().any(|(id, _)| {
-                rules.modifier_definitions.contains_key(*id) || rules.status_rules.contains_key(*id)
-            })
-        {
+        if rules.mind_control.is_some() {
             return Err("conflicting mind control rules".into());
         }
         for (id, kind) in states {
-            rules.modifier_definitions.insert(
-                id.into(),
-                ModifierDefinition {
-                    stack_mode: StackMode::ReplaceGlobal,
-                    max_stacks: 1,
-                    lifetime: Some(Lifetime {
-                        event: BattleEvent::TurnEnd,
-                        unit: TickUnit::Owner,
-                        ticks: 2,
+            rules
+                .register_modifier(
+                    id,
+                    ModifierDefinition {
+                        stack_mode: StackMode::ReplaceGlobal,
+                        max_stacks: 1,
+                        lifetime: Some(Lifetime {
+                            event: BattleEvent::TurnEnd,
+                            unit: TickUnit::Owner,
+                            ticks: 2,
+                        }),
+                        properties: vec![],
+                        burn_ratio: None,
+                    },
+                    Some(StatusRule {
+                        kind,
+                        dispellable: true,
+                        chance: None,
                     }),
-                    properties: vec![],
-                    burn_ratio: None,
-                },
-            );
-            rules.status_rules.insert(
-                id.into(),
-                StatusRule {
-                    kind,
-                    dispellable: true,
-                    chance: None,
-                },
-            );
+                )
+                .map_err(|_| "conflicting mind control rules")?;
         }
         rules.mind_control = Some(MindControl {
             owner: self.allies[index].id.clone(),

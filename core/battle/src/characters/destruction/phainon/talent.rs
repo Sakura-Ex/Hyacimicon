@@ -33,11 +33,8 @@ fn modifiers(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
         definitions.push((B3, vec![(Property::AttackAddedRatio, 0.5)], None, 2));
     }
     for (id, properties, turns, max_stacks) in definitions {
-        if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-            return Err(format!("conflicting Phainon modifier {id:?}"));
-        }
-        m.modifier_definitions.insert(
-            id.into(),
+        m.register_modifier(
+            id,
             ModifierDefinition {
                 stack_mode: if max_stacks > 1 {
                     StackMode::AddBySource
@@ -59,7 +56,9 @@ fn modifiers(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
                     .collect(),
                 burn_ratio: None,
             },
-        );
+            None,
+        )
+        .map_err(|id| format!("conflicting Phainon modifier {id:?}"))?;
     }
     Ok(())
 }

@@ -168,30 +168,19 @@ pub(crate) fn install(
             _ => 5.2 + 0.26 * f64::from(level - 10),
         };
     let m = &mut *scene.mechanics;
-    if [SHOCK, ROCK]
-        .iter()
-        .any(|&id| m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id))
-        || m.dynamic_values
-            .get(&input.owner)
-            .is_some_and(|values| values.contains_key(SCALE))
+    let conflict = || format!("conflicting Serval rules for {:?}", input.owner);
+    if m.dynamic_values
+        .get(&input.owner)
+        .is_some_and(|values| values.contains_key(SCALE))
     {
-        return Err(format!("conflicting Serval rules for {:?}", input.owner));
+        return Err(conflict());
     }
-    let panel = m
-        .currency_wars
-        .get_mut(index)
-        .ok_or("missing Serval panel")?;
-    panel.set_base(Some(strength), None, 4., 0.);
-    m.dynamic_values
-        .entry(input.owner.clone())
-        .or_default()
-        .insert(SCALE.into(), initial);
     for (id, ratio, ticks, stack_mode, max_stacks) in [
         (SHOCK, bounce * 0.8, 2, StackMode::ReplaceBySource, 1),
         (ROCK, bounce * 0.4, 3, StackMode::AddBySource, 100),
     ] {
-        m.modifier_definitions.insert(
-            id.into(),
+        m.register_modifier(
+            id,
             ModifierDefinition {
                 stack_mode,
                 max_stacks,
@@ -206,16 +195,23 @@ pub(crate) fn install(
                 }],
                 burn_ratio: None,
             },
-        );
-        m.status_rules.insert(
-            id.into(),
-            StatusRule {
+            Some(StatusRule {
                 kind: StatusKind::Debuff,
                 dispellable: true,
                 chance: None,
-            },
-        );
+            }),
+        )
+        .map_err(|_| conflict())?;
     }
+    let panel = m
+        .currency_wars
+        .get_mut(index)
+        .ok_or("missing Serval panel")?;
+    panel.set_base(Some(strength), None, 4., 0.);
+    m.dynamic_values
+        .entry(input.owner.clone())
+        .or_default()
+        .insert(SCALE.into(), initial);
     // ConfigCharacter 将 SkillPC01 参数 0、1 分别绑定为可增加层数和初始层数。
     // Ability 18–37、566–581 的初始与叠层 MaxLayer 均用 AQABAQIR 将两项相加。
     let cap = initial + additional;

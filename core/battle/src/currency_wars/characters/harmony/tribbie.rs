@@ -60,11 +60,8 @@ fn back_passives(m: &mut Mechanics, index: usize, input: &CharacterBuild) -> Res
     for (i, panel) in m.currency_wars.iter_mut().enumerate() {
         panel.independent_multiplier += ranks * if i == index { 0.07 } else { 0.02 };
     }
-    if m.status_rules.contains_key(DAMAGE) || m.modifier_definitions.contains_key(DAMAGE) {
-        return Err(format!("conflicting Tribbie modifier {DAMAGE}"));
-    }
-    m.modifier_definitions.insert(
-        DAMAGE.into(),
+    m.register_modifier(
+        DAMAGE,
         ModifierDefinition {
             properties: vec![PropertyChange {
                 property: Property::DamageBonus,
@@ -75,7 +72,9 @@ fn back_passives(m: &mut Mechanics, index: usize, input: &CharacterBuild) -> Res
             burn_ratio: None,
             lifetime: None,
         },
-    );
+        None,
+    )
+    .map_err(|id| format!("conflicting Tribbie modifier {id}"))?;
     let mut buff = trigger(
         input,
         BattleEvent::ActionEnd,

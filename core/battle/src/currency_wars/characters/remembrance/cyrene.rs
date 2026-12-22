@@ -208,12 +208,8 @@ pub(crate) fn install(
     // GridFightTraitLayer 200602 只提高羁绊成员自身的强度与生命。
     if power > 0. {
         let m = &mut *scene.mechanics;
-        if m.modifier_definitions.contains_key(SUMMON_HP) || m.status_rules.contains_key(SUMMON_HP)
-        {
-            return Err(format!("conflicting Cyrene modifier {SUMMON_HP}"));
-        }
-        m.modifier_definitions.insert(
-            SUMMON_HP.into(),
+        m.register_modifier(
+            SUMMON_HP,
             ModifierDefinition {
                 properties: vec![PropertyChange {
                     property: Property::MaxHpRatio,
@@ -224,7 +220,9 @@ pub(crate) fn install(
                 lifetime: None,
                 burn_ratio: None,
             },
-        );
+            None,
+        )
+        .map_err(|id| format!("conflicting Cyrene modifier {id}"))?;
         for event in [BattleEvent::BattleStart, BattleEvent::Revive] {
             m.triggers.push(Trigger {
                 owner: input.owner.clone(),

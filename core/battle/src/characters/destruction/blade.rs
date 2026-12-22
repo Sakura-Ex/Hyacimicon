@@ -378,11 +378,8 @@ fn register(
     max_stacks: u32,
     turns: Option<u32>,
 ) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Blade modifier {id:?}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties,
             max_stacks,
@@ -394,8 +391,9 @@ fn register(
                 ticks,
             }),
         },
-    );
-    Ok(())
+        None,
+    )
+    .map_err(|id| format!("conflicting Blade modifier {id:?}"))
 }
 
 pub(crate) fn install(

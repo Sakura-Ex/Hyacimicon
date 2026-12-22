@@ -135,11 +135,8 @@ fn define(
     max_stacks: u32,
     properties: Vec<PropertyChange>,
 ) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Cyrene modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             max_stacks,
             properties,
@@ -151,8 +148,9 @@ fn define(
                 StackMode::ReplaceBySource
             },
         },
-    );
-    Ok(())
+        None,
+    )
+    .map_err(|id| format!("conflicting Cyrene modifier {id}"))
 }
 fn listen(
     m: &mut Mechanics,

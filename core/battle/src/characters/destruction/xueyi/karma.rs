@@ -211,16 +211,15 @@ pub(super) fn install(
     let cap = if input.eidolons >= 6 { 6. } else { 8. };
     let action = follow_up(input, rules, cap);
     let m = &mut *scene.mechanics;
-    let values = m.dynamic_values.entry(input.owner.clone()).or_default();
-    if values.contains_key(KARMA) || values.contains_key(OVERFLOW) {
+    if m.dynamic_values
+        .get(&input.owner)
+        .is_some_and(|values| values.contains_key(KARMA) || values.contains_key(OVERFLOW))
+    {
         return Err(format!("conflicting Xueyi resources for {:?}", input.owner));
     }
     if input.eidolons >= 1 {
-        if m.status_rules.contains_key(E1) || m.modifier_definitions.contains_key(E1) {
-            return Err(format!("conflicting Xueyi modifier {E1:?}"));
-        }
-        m.modifier_definitions.insert(
-            E1.into(),
+        m.register_modifier(
+            E1,
             ModifierDefinition {
                 properties: vec![PropertyChange {
                     property: Property::InsertDamageBonus,
@@ -231,8 +230,11 @@ pub(super) fn install(
                 max_stacks: 1,
                 burn_ratio: None,
             },
-        );
+            None,
+        )
+        .map_err(|id| format!("conflicting Xueyi modifier {id:?}"))?;
     }
+    let values = m.dynamic_values.entry(input.owner.clone()).or_default();
     values.insert(KARMA.into(), 0.);
     values.insert(OVERFLOW.into(), 0.);
     let trigger = |event, effects| Trigger {

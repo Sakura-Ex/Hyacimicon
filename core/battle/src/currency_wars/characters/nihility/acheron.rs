@@ -68,11 +68,8 @@ pub(crate) fn install(
         .ok_or("missing Acheron panel")?;
     panel.set_base(Some(strength), None, 0.5, 0.);
 
-    if m.modifier_definitions.contains_key(EXECUTED) || m.status_rules.contains_key(EXECUTED) {
-        return Err(format!("conflicting Acheron modifier {EXECUTED}"));
-    }
-    m.modifier_definitions.insert(
-        EXECUTED.into(),
+    m.register_modifier(
+        EXECUTED,
         ModifierDefinition {
             properties: vec![],
             stack_mode: StackMode::ReplaceBySource,
@@ -80,7 +77,9 @@ pub(crate) fn install(
             lifetime: None,
             burn_ratio: None,
         },
-    );
+        None,
+    )
+    .map_err(|id| format!("conflicting Acheron modifier {id}"))?;
     m.triggers.push(Trigger {
         owner: input.owner.clone(),
         event: BattleEvent::EnemyPhaseChanged,

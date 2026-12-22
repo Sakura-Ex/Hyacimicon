@@ -85,11 +85,8 @@ fn bonus(property: Property, amount: f64) -> PropertyChange {
 }
 
 fn define(m: &mut Mechanics, id: &str, properties: Vec<PropertyChange>) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Hyacine modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties,
             stack_mode: StackMode::ReplaceBySource,
@@ -97,8 +94,9 @@ fn define(m: &mut Mechanics, id: &str, properties: Vec<PropertyChange>) -> Resul
             lifetime: None,
             burn_ratio: None,
         },
-    );
-    Ok(())
+        None,
+    )
+    .map_err(|id| format!("conflicting Hyacine modifier {id}"))
 }
 
 fn apply(id: &str, target: Target) -> Effect {

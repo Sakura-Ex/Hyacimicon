@@ -81,13 +81,8 @@ impl CharacterSetup<'_> {
         let kit = crate::characters::elation::aha::base(owner, &build)?;
         let m = &mut *self.mechanics;
         for (id, definition) in kit.modifiers {
-            if m.modifier_definitions
-                .insert(id.clone(), definition)
-                .is_some()
-                || m.status_rules.contains_key(&id)
-            {
-                return Err(format!("duplicate Aha status {id}"));
-            }
+            m.register_modifier(&id, definition, None)
+                .map_err(|id| format!("duplicate Aha status {id}"))?;
         }
         let vars = m.dynamic_values.entry(owner.into()).or_default();
         for (key, value) in kit.variables {

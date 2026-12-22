@@ -338,6 +338,34 @@ fn ex_attack(input: &CharacterBuild) -> Action {
     }
 }
 
+fn register(
+    m: &mut Mechanics,
+    id: &str,
+    property: Option<(Property, Expr)>,
+    max_stacks: u32,
+    turns: Option<u32>,
+) -> Result<(), String> {
+    m.register_modifier(
+        id,
+        ModifierDefinition {
+            properties: property
+                .into_iter()
+                .map(|(property, value)| PropertyChange { property, value })
+                .collect(),
+            lifetime: turns.map(|ticks| Lifetime {
+                event: BattleEvent::TurnEnd,
+                unit: TickUnit::Owner,
+                ticks,
+            }),
+            stack_mode: StackMode::AddBySource,
+            max_stacks,
+            burn_ratio: None,
+        },
+        None,
+    )
+    .map_err(|id| format!("conflicting Imbibitor Lunae modifier {id:?}"))
+}
+
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     index: usize,
@@ -364,31 +392,8 @@ pub(crate) fn install_with(
     }
     m.skill_point_substitutes
         .insert(owner.clone(), SCALES.into());
-    let mut register =
-        |id: &str, property: Option<(Property, Expr)>, max_stacks: u32, turns: Option<u32>| {
-            if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-                return Err(format!("conflicting Imbibitor Lunae modifier {id:?}"));
-            }
-            m.modifier_definitions.insert(
-                id.into(),
-                ModifierDefinition {
-                    properties: property
-                        .into_iter()
-                        .map(|(property, value)| PropertyChange { property, value })
-                        .collect(),
-                    lifetime: turns.map(|ticks| Lifetime {
-                        event: BattleEvent::TurnEnd,
-                        unit: TickUnit::Owner,
-                        ticks,
-                    }),
-                    stack_mode: StackMode::AddBySource,
-                    max_stacks,
-                    burn_ratio: None,
-                },
-            );
-            Ok(())
-        };
     register(
+        m,
         SCALES,
         None,
         3 + u32::from(rules.extra_cap) + u32::from(input.ex_rank),
@@ -397,12 +402,14 @@ pub(crate) fn install_with(
     let talent = input.levels.talent + 2 * u8::from(input.eidolons >= 5);
     let skill = input.levels.skill + 2 * u8::from(input.eidolons >= 3);
     register(
+        m,
         HEART,
         Some((Property::DamageBonus, n(0.05 + 0.005 * growth(talent)))),
         if input.eidolons >= 1 { 10 } else { 6 },
         Some(1),
     )?;
     register(
+        m,
         ROAR,
         Some((
             Property::CritDamage,
@@ -423,7 +430,13 @@ pub(crate) fn install_with(
     };
     let mut opening = vec![];
     if input.ex_rank {
-        register(EX_BONUS, Some((Property::DamageBonus, n(2.4))), 1, Some(3))?;
+        register(
+            m,
+            EX_BONUS,
+            Some((Property::DamageBonus, n(2.4))),
+            1,
+            Some(3),
+        )?;
         let values = m.dynamic_values.entry(owner.clone()).or_default();
         if values.contains_key(SPENT) {
             return Err(format!(
@@ -474,7 +487,7 @@ pub(crate) fn install_with(
         });
     }
     if input.traces.b2 {
-        register(RESIST, Some((Property::ControlRes, n(0.35))), 1, None)?;
+        register(m, RESIST, Some((Property::ControlRes, n(0.35))), 1, None)?;
         opening.push(add(RESIST, 1.));
         m.triggers.push(trigger(
             BattleEvent::Revive,
@@ -483,7 +496,7 @@ pub(crate) fn install_with(
         ));
     }
     if input.traces.b3 {
-        register(WEAK, Some((Property::CritDamage, n(0.24))), 1, None)?;
+        register(m, WEAK, Some((Property::CritDamage, n(0.24))), 1, None)?;
     }
     if input.eidolons >= 6 {
         let values = m.dynamic_values.entry(owner.clone()).or_default();
@@ -492,6 +505,7 @@ pub(crate) fn install_with(
         }
         values.insert(CHARGE.into(), 0.);
         register(
+            m,
             PIERCE,
             Some((
                 Property::ElementResistancePenetration(IMG),

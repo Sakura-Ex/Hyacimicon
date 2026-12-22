@@ -99,10 +99,7 @@ pub(crate) fn install_back(
         eidolons,
         scores,
     )?;
-    if kit
-        .modifiers
-        .keys()
-        .any(|id| m.modifier_definitions.contains_key(id))
+    if kit.modifiers.keys().any(|id| m.modifier_id_in_use(id))
         || m.dynamic_values
             .get(owner)
             .is_some_and(|vars| kit.variables.keys().any(|key| vars.contains_key(key)))

@@ -325,6 +325,8 @@ scene.install_lineup(&builds, team)?;
 - 用 `quantum_scene` 建立固定站位和十万生命的靶子，`add_elements` 补充需要的元素。按编号用 `enemy_loss`、按实例名用 `target_loss` 查看靶子损血。改变初始生命的用例单独计算。
 - 用 `play` 传入每一步的施放者、技能类型和可选目标。需要控制诊断开关或种子时用 `play_steps`。逐段选人、取消、插入权限等用例通过 `next_decision` 和 `observed` 核对每次选择。需要检查空插入窗口时直接调用 `advance`。
 
+[登记冲突检查](../../../core/battle/tests/currency_wars/installation.rs)由各用例显式传入场景、效果 ID 和安装入口。分别预置同名定义或同名状态，核对拒绝安装、原场景不变、移除冲突后与干净安装一致。速度装备、永久创伤和角色效果共用这条约定。哪些星魂会登记效果、每级数值和生效时点由对应专项用例确定。
+
 在仓库根目录运行以下命令。
 
 ```powershell

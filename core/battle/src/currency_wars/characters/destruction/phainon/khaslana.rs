@@ -137,11 +137,8 @@ pub(super) fn install(
     let form_id = format!("phainon.back.form/{owner}");
     let team_id = format!("phainon.back.team/{owner}");
     for (id, properties) in [(&form_id, form), (&team_id, team)] {
-        if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-            return Err(format!("conflicting Phainon modifier {id}"));
-        }
-        m.modifier_definitions.insert(
-            id.clone(),
+        m.register_modifier(
+            id,
             ModifierDefinition {
                 properties,
                 stack_mode: StackMode::ReplaceBySource,
@@ -149,7 +146,9 @@ pub(super) fn install(
                 lifetime: None,
                 burn_ratio: None,
             },
-        );
+            None,
+        )
+        .map_err(|id| format!("conflicting Phainon modifier {id}"))?;
     }
     let apply = |id: &str, target| Effect::AddModifier {
         id: id.into(),

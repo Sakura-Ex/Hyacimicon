@@ -27,11 +27,8 @@ fn status(
     properties: Vec<PropertyChange>,
 ) -> Result<String, String> {
     let id = format!("cw/blade_sp/{owner}/{name}");
-    if m.status_rules.contains_key(&id) || m.modifier_definitions.contains_key(&id) {
-        return Err(format!("conflicting Blade SP modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.clone(),
+    m.register_modifier(
+        &id,
         ModifierDefinition {
             properties,
             stack_mode: StackMode::ReplaceBySource,
@@ -39,7 +36,9 @@ fn status(
             burn_ratio: None,
             lifetime: None,
         },
-    );
+        None,
+    )
+    .map_err(|id| format!("conflicting Blade SP modifier {id}"))?;
     Ok(id)
 }
 

@@ -281,3 +281,113 @@ fn speed_equipment_preserves_existing_rules_and_trigger_indices() {
         s.add_light_speed_propeller("hero")
     });
 }
+
+#[test]
+fn jade_contract_checks_status_and_definition_before_writing() {
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("jade", 100.), BattleRow::Back),
+            (unit("front", 1.), BattleRow::Front),
+        ],
+        1,
+    );
+    s.allies[0].actions.clear();
+    s.allies[0].max_energy = 140.;
+    check_modifier_conflicts(s, &["cw/jade/jade/collector"], |s| {
+        s.add_jade_back("jade", 1)
+    });
+}
+
+#[test]
+fn blade_front_checks_status_and_definition_before_writing() {
+    let s = scenario(vec![unit("blade", 100.)], vec![vec![unit("enemy", 1.)]]);
+    check_modifier_conflicts(s, &["cw/blade/blade/damage"], |s| {
+        s.add_blade_front_talents("blade", 1)
+    });
+}
+
+#[test]
+fn permansor_bond_rejects_existing_rules() {
+    let s = super::quantum_scene(
+        vec![
+            (unit("front", 1.), BattleRow::Front),
+            (unit("terra", 100.), BattleRow::Back),
+        ],
+        1,
+    );
+    let b = CharacterBuild::new("terra", 141402);
+    check_modifier_conflicts(s, &["twin_dragons.comrade"], |s| {
+        s.install_lineup_with_fixed_allies(std::slice::from_ref(&b), TeamBuild::default())
+    });
+}
+
+#[test]
+fn cyrene_and_phainon_reject_a_conflicting_blessing_in_both_orders() {
+    for swap in [true, false] {
+        let mut party = vec![
+            (unit("cy", 100.), BattleRow::Front),
+            (unit("ally", 1.), BattleRow::Front),
+        ];
+        if swap {
+            party.reverse();
+        }
+        let s = super::elation_scene(party, 1, true);
+        check_modifier_conflicts(s, &["phainon.burning"], |s| {
+            s.install_lineup(
+                &[
+                    super::build_at("cy", 1415, None),
+                    CharacterBuild::new("ally", 1408),
+                ],
+                TeamBuild::default(),
+            )
+        });
+    }
+}
+
+#[test]
+fn jiaoqiu_checks_the_roast_and_both_field_definitions() {
+    let s = super::quantum_scene(vec![(unit("j", 100.), BattleRow::Front)], 1);
+    check_modifier_conflicts(
+        s,
+        &["jiaoqiu/ashen_roast", "jiaoqiu/zone", "jiaoqiu/zone_enemy"],
+        |s| {
+            s.install_lineup(
+                &[super::build_at("j", 121802, Some(0.))],
+                TeamBuild::default(),
+            )
+        },
+    );
+}
+
+#[test]
+fn eidolons_only_claim_modifier_ids_when_unlocked() {
+    use BattleRow::{Back, Front};
+    for (id, row, rank, key) in [
+        (130802, Front, 1, "acheron.passive"),
+        (130802, Front, 4, "acheron.e4"),
+        (141402, Back, 3, "permansor_terrae.rank3"),
+        (141402, Back, 5, "permansor_terrae.rank5"),
+        (141402, Back, 6, "permansor_terrae.vulnerability"),
+    ] {
+        let s = super::quantum_scene(
+            vec![(unit("role", 100.), row), (unit("ally", 1.), Front)],
+            1,
+        );
+        let install = |s: &mut Scenario, level| {
+            let mut b = super::build_at("role", id, None);
+            b.eidolons = level;
+            s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        };
+        let mut below = s.clone();
+        let _ = damage_mark(&mut below, key, 0.25);
+        let old = format!("{:?}", below.mechanics.modifier_definitions[key]);
+        install(&mut below, rank - 1).unwrap();
+        assert_eq!(
+            format!("{:?}", below.mechanics.modifier_definitions[key]),
+            old,
+            "{key}"
+        );
+        assert!(!below.mechanics.status_rules.contains_key(key));
+        check_modifier_conflicts(s, &[key], |scene| install(scene, rank));
+    }
+}

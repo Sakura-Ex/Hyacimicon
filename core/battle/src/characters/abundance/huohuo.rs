@@ -101,11 +101,8 @@ fn define(
     properties: Vec<(Property, f64)>,
     timed: bool,
 ) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Huohuo modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties: properties
                 .into_iter()
@@ -123,8 +120,13 @@ fn define(
             stack_mode: StackMode::ReplaceBySource,
             burn_ratio: None,
         },
-    );
-    Ok(())
+        (id == FATIGUE).then_some(StatusRule {
+            kind: StatusKind::Debuff,
+            dispellable: true,
+            chance: Some(Chance::Base(1.)),
+        }),
+    )
+    .map_err(|id| format!("conflicting Huohuo modifier {id}"))
 }
 
 fn listen(
@@ -497,14 +499,6 @@ fn passives(m: &mut Mechanics, b: &CharacterBuild) -> Result<(), String> {
     }
     if b.technique {
         define(m, FATIGUE, vec![(Property::AttackAddedRatio, -0.25)], true)?;
-        m.status_rules.insert(
-            FATIGUE.into(),
-            StatusRule {
-                kind: StatusKind::Debuff,
-                dispellable: true,
-                chance: Some(Chance::Base(1.)),
-            },
-        );
         opening.push(apply(FATIGUE, AllEnemies));
     }
     if !opening.is_empty() {

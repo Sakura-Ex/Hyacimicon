@@ -29,11 +29,8 @@ pub(crate) fn install(
         let owner = &scene.allies[index].id;
         let id = format!("clara.elite/{owner}");
         let m = &mut *scene.mechanics;
-        if m.modifier_definitions.contains_key(&id) || m.status_rules.contains_key(&id) {
-            return Err(format!("conflicting Clara modifier {id}"));
-        }
-        m.modifier_definitions.insert(
-            id.clone(),
+        m.register_modifier(
+            &id,
             ModifierDefinition {
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
@@ -46,7 +43,9 @@ pub(crate) fn install(
                     },
                 }],
             },
-        );
+            None,
+        )
+        .map_err(|id| format!("conflicting Clara modifier {id}"))?;
         m.triggers.push(Trigger {
             owner: owner.clone(),
             event: BattleEvent::BattleStart,

@@ -71,11 +71,8 @@ fn define(
     stacks: u32,
     turns: Option<u32>,
 ) -> Result<(), String> {
-    if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-        return Err(format!("conflicting Huohuo modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties,
             max_stacks: stacks,
@@ -91,8 +88,9 @@ fn define(
                 ticks,
             }),
         },
-    );
-    Ok(())
+        None,
+    )
+    .map_err(|id| format!("conflicting Huohuo modifier {id}"))
 }
 
 fn highest(count: Option<u16>) -> TargetSelection {

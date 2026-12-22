@@ -344,11 +344,8 @@ fn statuses(m: &mut Mechanics, kit: &YaoGuang) -> Result<(), String> {
             bonus(Property::Vulnerability, kit.vulnerability),
         ),
     ] {
-        if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-            return Err(format!("duplicate modifier {id}"));
-        }
-        m.modifier_definitions.insert(
-            id.into(),
+        m.register_modifier(
+            id,
             ModifierDefinition {
                 stack_mode: StackMode::ReplaceGlobal,
                 max_stacks: 1,
@@ -356,7 +353,9 @@ fn statuses(m: &mut Mechanics, kit: &YaoGuang) -> Result<(), String> {
                 lifetime,
                 properties,
             },
-        );
+            None,
+        )
+        .map_err(|id| format!("duplicate modifier {id}"))?;
     }
     Ok(())
 }

@@ -142,7 +142,7 @@ impl super::CharacterSetup<'_> {
         let m = &mut *self.mechanics;
         if m.ally_row(index) != BattleRow::Front
             || m.support_costs.contains_key(owner)
-            || m.modifier_definitions.contains_key(&kit.damage_id)
+            || m.modifier_id_in_use(&kit.damage_id)
             || m.dynamic_values
                 .get(owner)
                 .is_some_and(|vars| kit.variables.keys().any(|k| vars.contains_key(k)))

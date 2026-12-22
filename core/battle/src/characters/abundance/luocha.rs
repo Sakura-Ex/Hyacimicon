@@ -84,11 +84,8 @@ fn remove(id: &str, target: Target) -> Effect {
     }
 }
 fn define(m: &mut Mechanics, id: &str, properties: Vec<(Property, f64)>) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("conflicting Luocha modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties: properties
                 .into_iter()
@@ -106,18 +103,13 @@ fn define(m: &mut Mechanics, id: &str, properties: Vec<(Property, f64)>) -> Resu
                 ticks: 2,
             }),
         },
-    );
-    if id == RES || id == FATIGUE {
-        m.status_rules.insert(
-            id.into(),
-            StatusRule {
-                kind: StatusKind::Debuff,
-                dispellable: id == RES,
-                chance: (id == RES).then_some(Chance::Base(1.)),
-            },
-        );
-    }
-    Ok(())
+        (id == RES || id == FATIGUE).then_some(StatusRule {
+            kind: StatusKind::Debuff,
+            dispellable: id == RES,
+            chance: (id == RES).then_some(Chance::Base(1.)),
+        }),
+    )
+    .map_err(|id| format!("conflicting Luocha modifier {id}"))
 }
 fn listen(
     m: &mut Mechanics,

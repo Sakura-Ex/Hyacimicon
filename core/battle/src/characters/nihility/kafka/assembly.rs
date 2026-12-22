@@ -21,10 +21,7 @@ pub(crate) fn install(
         || m.dynamic_values
             .get(owner)
             .is_some_and(|values| values.contains_key(KAFKA_CHARGE))
-        || kit
-            .modifiers
-            .keys()
-            .any(|id| m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id))
+        || kit.modifiers.keys().any(|id| m.modifier_id_in_use(id))
     {
         return Err(format!("conflicting Kafka rules for {owner:?}"));
     }

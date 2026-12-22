@@ -209,11 +209,8 @@ pub(crate) fn link_blessing(m: &mut Mechanics) {
 // 1141521。变身实体继承本体变量，扣费后的火种余额即为本次溢出。
 pub(crate) fn blessing(m: &mut Mechanics, owner: &str, scale: f64) -> Result<(), String> {
     use crate::mechanics::attributes::Attribute;
-    if m.modifier_definitions.contains_key(BURNING) {
-        return Err("duplicate Phainon blessing".into());
-    }
-    m.modifier_definitions.insert(
-        BURNING.into(),
+    m.register_modifier(
+        BURNING,
         ModifierDefinition {
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
@@ -233,7 +230,9 @@ pub(crate) fn blessing(m: &mut Mechanics, owner: &str, scale: f64) -> Result<(),
             ],
             burn_ratio: None,
         },
-    );
+        None,
+    )
+    .map_err(|_| "duplicate Phainon blessing")?;
     let entity = format!("{owner}/khaslana");
     let mut listen = |source: &str, event, action: Option<&str>, effects| {
         m.triggers.push(Trigger {

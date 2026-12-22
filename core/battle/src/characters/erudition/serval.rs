@@ -223,12 +223,10 @@ fn define(
     property: Property,
     value: f64,
     clock: Option<(BattleEvent, u32)>,
+    status: Option<StatusRule>,
 ) -> Result<(), String> {
-    if m.status_rules.contains_key(id) || m.modifier_definitions.contains_key(id) {
-        return Err(format!("conflicting Serval modifier {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             properties: vec![PropertyChange {
                 property,
@@ -243,8 +241,9 @@ fn define(
             max_stacks: 1,
             burn_ratio: None,
         },
-    );
-    Ok(())
+        status,
+    )
+    .map_err(|id| format!("conflicting Serval modifier {id}"))
 }
 
 fn dot(
@@ -260,16 +259,12 @@ fn dot(
         Property::Dot(Element::Thunder),
         ratio,
         Some((BattleEvent::NormalTurnStartEnd, turns)),
-    )?;
-    m.status_rules.insert(
-        id.into(),
-        StatusRule {
+        Some(StatusRule {
             kind: StatusKind::Debuff,
             dispellable: true,
             chance,
-        },
-    );
-    Ok(())
+        }),
+    )
 }
 
 fn passive(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
@@ -294,6 +289,7 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
             Property::DamageBonusAgainstDot(Element::Thunder),
             0.3,
             None,
+            None,
         )?;
         opening.push(apply(E6, SelfUnit));
     }
@@ -307,6 +303,7 @@ fn passive(m: &mut Mechanics, input: &CharacterBuild) -> Result<(), String> {
             Property::AttackAddedRatio,
             0.2,
             Some((BattleEvent::TurnEnd, 2)),
+            None,
         )?;
         m.triggers
             .push(trigger(BattleEvent::Kill, vec![apply(ATTACK, SelfUnit)]));

@@ -29,11 +29,8 @@ fn status(
     properties: Vec<(Property, f64)>,
     turns: Option<u32>,
 ) -> Result<(), String> {
-    if m.modifier_definitions.contains_key(id) || m.status_rules.contains_key(id) {
-        return Err(format!("duplicate Cyrene blessing {id}"));
-    }
-    m.modifier_definitions.insert(
-        id.into(),
+    m.register_modifier(
+        id,
         ModifierDefinition {
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
@@ -51,8 +48,9 @@ fn status(
                 .collect(),
             burn_ratio: None,
         },
-    );
-    Ok(())
+        None,
+    )
+    .map_err(|id| format!("duplicate Cyrene blessing {id}"))
 }
 
 fn apply(id: &str, target: Target) -> Effect {

@@ -174,13 +174,8 @@ pub(crate) fn install(
             value: n(1.),
         }],
     };
-    if m.modifier_definitions
-        .insert(FIREWALL.into(), firewall)
-        .is_some()
-        || m.status_rules.contains_key(FIREWALL)
-    {
-        return Err(format!("duplicate modifier {FIREWALL}"));
-    }
+    m.register_modifier(FIREWALL, firewall, None)
+        .map_err(|id| format!("duplicate modifier {id}"))?;
     m.triggers
         .push(trigger(BattleEvent::WaveStart, vec![rules::arm_firewall()]));
     let mut start = vec![];
@@ -195,11 +190,8 @@ pub(crate) fn install(
                 value: n(kit.speed),
             }],
         };
-        if m.modifier_definitions.insert(SPEED.into(), def).is_some()
-            || m.status_rules.contains_key(SPEED)
-        {
-            return Err(format!("duplicate modifier {SPEED}"));
-        }
+        m.register_modifier(SPEED, def, None)
+            .map_err(|id| format!("duplicate modifier {id}"))?;
         start.push(Effect::AddModifier {
             id: SPEED.into(),
             stacks: n(1.),
