@@ -4,6 +4,7 @@ use crate::characters::remembrance::{aglaea::Aglaea, cyrene::blessings};
 use crate::currency_wars::characters::remembrance::aglaea::{PairHits, SwordDance};
 use resources::ResourceOrigin::{FixedEffect, RegularEffect};
 
+#[derive(Clone)]
 pub(crate) struct Weaving {
     pub(super) base: Aglaea,
     pub(super) dance: Option<SwordDance>,

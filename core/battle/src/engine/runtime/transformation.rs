@@ -1,6 +1,7 @@
 //! 独立倒计时仅推进变身回合。普通行动轴保留原有进度。
 use super::*;
 
+#[derive(Clone)]
 pub(in crate::engine) struct Form<'a> {
     pub(in crate::engine) owner: usize,
     pub(in crate::engine) entity: usize,

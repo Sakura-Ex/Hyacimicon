@@ -67,7 +67,7 @@ impl Rates {
 }
 
 /// 主人和衣匠共用一份连携记录，保留每个目标首次命中的顺序。
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct PairHits(Vec<(usize, f64)>);
 
 impl PairHits {

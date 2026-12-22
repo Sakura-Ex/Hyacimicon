@@ -2,7 +2,7 @@
 use super::*;
 
 /// 排序键依次为优先级、入场下标、技能下标。可用性在每个决策点重新检查。
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) struct Ultimate {
     priority: i64,
     pub(in crate::engine) actor: usize,
@@ -39,6 +39,7 @@ impl Ultimate {
 }
 
 /// 只有入场、退场与补位流程修改这些索引。动作结算中仍需单独检查存活。
+#[derive(Clone)]
 pub(in crate::engine) struct FieldIndex {
     members: Vec<usize>,
     ally_count: usize,

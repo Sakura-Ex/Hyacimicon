@@ -8,6 +8,7 @@ use super::finite;
 pub const DISTANCE: f64 = 10000.0;
 
 /// 实际 AV 时钟及各倒计时轮次的剩余额度。
+#[derive(Clone)]
 pub struct Timeline {
     /// 实际推进的 AV 时钟。
     pub now: f64,

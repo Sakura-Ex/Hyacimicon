@@ -6,12 +6,13 @@ use starskiff::StarskiffState;
 #[repr(transparent)]
 pub(super) struct IndependentId(usize);
 
+#[derive(Clone)]
 pub(super) enum IndependentAction {
     Starskiff(StarskiffState),
     Moment,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Independents {
     entries: Vec<IndependentAction>,
     pub(super) punchlines: f64,

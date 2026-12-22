@@ -1,6 +1,7 @@
 mod core;
 #[cfg(feature = "diagnostics")]
 mod engine;
+mod fork;
 #[cfg(feature = "diagnostics")]
 mod full_battle;
 #[cfg(feature = "diagnostics")]

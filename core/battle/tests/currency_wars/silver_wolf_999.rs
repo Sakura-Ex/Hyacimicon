@@ -832,3 +832,53 @@ fn saved_attack_tags_still_load_and_execute_the_same_barrage() {
         2.,
     );
 }
+
+#[test]
+fn fork_at_the_resumed_barrage_keeps_original_cost_and_random_position() {
+    use battle_core::{decision::DecisionPoint, engine::BattleSession};
+    let mut s = scene(elation_build("wolf", 150602), 1.);
+    let next = s.waves[0].pop().unwrap();
+    s.waves[0][0].initial_hp = 0.01;
+    s.waves.push(vec![next]);
+    s.max_actions = 3;
+    let prefix = [(0, Ultimate, None), (0, Basic, None), (0, Basic, None)];
+    let expected = play(&s, &prefix);
+    #[cfg(feature = "diagnostics")]
+    let mut root = BattleSession::with_trace(&s, 42, true).unwrap();
+    #[cfg(not(feature = "diagnostics"))]
+    let mut root = BattleSession::new(&s, 42).unwrap();
+    for kind in [Ultimate, Basic] {
+        let d = super::next_decision(&mut root);
+        let op = d
+            .legal
+            .iter()
+            .find(|op| s.allies[0].actions[op.action].kind == kind)
+            .unwrap();
+        root.submit(d.id, Some(op.clone())).unwrap();
+    }
+    let resumed = super::next_decision(&mut root);
+    assert_eq!(resumed.point, DecisionPoint::ExtraTurn);
+    let wolf = super::observed(&resumed, "wolf");
+    close(wolf.dynamic_values["silver_wolf_999/hits"], 99.);
+    close(wolf.dynamic_values["silver_wolf_999/remain"], 3.);
+    let child = root.fork().unwrap();
+    for session in [child, root] {
+        let r = super::play_steps(&s, session, &prefix[2..]);
+        close(r.elapsed_av, 0.);
+        assert_eq!(r.waves_cleared, 1);
+        close(
+            state(&r, "wolf").dynamic_values["silver_wolf_999/remain"],
+            2.,
+        );
+        close(state(&r, "f1").hp, state(&expected, "f1").hp);
+        assert_eq!(
+            state(&r, "wolf").dynamic_values,
+            state(&expected, "wolf").dynamic_values
+        );
+        #[cfg(feature = "diagnostics")]
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+    }
+}

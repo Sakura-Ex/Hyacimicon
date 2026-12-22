@@ -24,6 +24,7 @@ impl DynamicScope {
 }
 
 /// 归属于特定单位与调用范围的临时变量表。
+#[derive(Clone)]
 struct Frame {
     /// 本次调用所属的单位索引。
     owner: usize,
@@ -33,7 +34,7 @@ struct Frame {
     values: BTreeMap<String, f64>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 /// 临时调用帧栈，最内层匹配帧遮蔽外层调用。
 pub(crate) struct ScopeFrames(Vec<Frame>);
 

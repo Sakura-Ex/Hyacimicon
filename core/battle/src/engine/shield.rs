@@ -9,7 +9,7 @@ pub(super) struct Layer {
     pub turns: u16,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct ShieldBook {
     pub opening: f64,
     layers: Vec<Layer>,

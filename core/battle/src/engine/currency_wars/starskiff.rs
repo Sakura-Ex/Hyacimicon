@@ -2,6 +2,7 @@
 use crate::engine::*;
 const ACTION: &str = "starskiff_attack";
 
+#[derive(Clone)]
 pub(in crate::engine) struct StarskiffState {
     #[cfg(feature = "diagnostics")]
     axis: usize,

@@ -131,7 +131,7 @@ impl EventContext {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::engine) struct EventLimits {
     action: Vec<(Source, u32, u32)>,
     turn: Vec<(Source, u32, u32)>,

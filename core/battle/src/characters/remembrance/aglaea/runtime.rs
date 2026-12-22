@@ -9,6 +9,7 @@ const ACTIONS: [(&str, ActionKind); 4] = [
     (AGLAEA_ULTIMATE, ActionKind::Ultimate),
 ];
 
+#[derive(Clone)]
 pub(crate) struct Aglaea {
     owner: usize,
     sprite: Option<usize>,

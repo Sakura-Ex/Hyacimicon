@@ -137,6 +137,7 @@ impl Factors {
     }
 }
 
+#[derive(Clone)]
 struct Inheritance<'a> {
     snapshot: CurrencyWarsPanel,
     owner: usize,
@@ -145,6 +146,7 @@ struct Inheritance<'a> {
     dynamic: Vec<(Stat, f64)>,
 }
 
+#[derive(Clone)]
 struct Entry<'a> {
     base: &'a CurrencyWarsPanel,
     factors: Factors,
@@ -152,6 +154,7 @@ struct Entry<'a> {
 }
 
 /// 按运行时下标缓存专属乘区。模板基准值在入场时复制，活动状态各自更新。
+#[derive(Clone)]
 pub(in crate::engine) struct CurrencyWarsDamage<'a> {
     factors: Vec<Option<Entry<'a>>>,
     sprites: Vec<(&'a CurrencyWarsPanel, Factors)>,

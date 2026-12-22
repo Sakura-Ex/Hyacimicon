@@ -2,6 +2,7 @@
 use super::*;
 
 /// 主人固定为初始友方，在单位数组中一定排在忆灵之前。
+#[derive(Clone)]
 pub(super) struct HpInheritance {
     owner: usize,
     pub(super) sprite: usize,

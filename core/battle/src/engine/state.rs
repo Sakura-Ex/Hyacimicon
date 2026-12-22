@@ -48,7 +48,7 @@ pub(super) struct AttackSnapshot {
 }
 
 /// 收尾责任由动作、显式实例或旧式手动标记中的一方承担。
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(super) enum AttackBoundary {
     #[default]
     Action,
@@ -59,7 +59,7 @@ pub(super) enum AttackBoundary {
 }
 
 /// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct AttackFrame<'a> {
     /// 前台攻击在命中时见到的敌方状态。击杀转移和收尾回调不能倒改本次命中。
     pub(super) hit_modifiers: Vec<&'a str>,
@@ -155,6 +155,7 @@ pub(super) struct BounceFrame {
 }
 
 /// 角色和独立事件共用的只读视图，动作和效果由场景持有。
+#[derive(Clone)]
 pub(super) struct UnitSpec<'a> {
     pub(super) id: &'a str,
     pub(super) stats: &'a Stats,
@@ -203,6 +204,7 @@ impl UltimateBalance<'_> {
 }
 
 /// 每个入场实例独立维护击破与资源，主行动条可为空。
+#[derive(Clone)]
 pub(super) struct CombatUnit<'a> {
     pub(super) spec: UnitSpec<'a>,
     pub(super) form_owner: Option<usize>,
@@ -530,7 +532,7 @@ enum ReadyRequest {
 }
 
 /// 额外回合优先，随后按入队顺序执行追击和额外战技。
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct PendingQueue {
     turns: std::collections::VecDeque<Pending>,
     direct_actions: std::collections::VecDeque<Pending>,
@@ -593,6 +595,7 @@ impl PendingQueue {
 }
 
 /// A free action that retains the defeated runtime owner and lethal source.
+#[derive(Clone)]
 pub(super) struct PendingDeathRattle {
     pub(super) owner: usize,
     pub(super) action: usize,
@@ -600,6 +603,7 @@ pub(super) struct PendingDeathRattle {
 }
 
 /// Runtime participants of the current instance-owned reaction.
+#[derive(Clone)]
 pub(super) enum Reaction {
     Guard,
     HpLoss {
@@ -634,6 +638,7 @@ impl EventHooks {
 }
 
 /// 一条监听规则在本场的剩余次数与寿命。
+#[derive(Clone)]
 pub(super) struct Hook<'a> {
     /// 场景中的只读触发条件与效果。
     pub(super) spec: &'a Trigger,
@@ -730,6 +735,7 @@ impl<'a> Hook<'a> {
 }
 
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
+#[derive(Clone)]
 pub(super) struct State<'a, F> {
     pub(super) form: Option<super::runtime::Form<'a>>,
     pub(super) defeated_enemies: u32,

@@ -75,6 +75,7 @@ pub(in crate::engine) trait DamageFormula {
     ) -> Result<DamageResult, String>;
 }
 
+#[derive(Clone)]
 pub(in crate::engine) struct StandardDamage;
 
 impl DamageFormula for StandardDamage {

@@ -80,6 +80,27 @@ impl<'input> BattleSession<'input> {
         )
     }
 
+    /// 从当前等待提交的决策创建一个可独立推进的战斗分支。
+    ///
+    /// 在 [`advance`](Self::advance) 返回 [`BattleStep::Decision`] 后、成功提交前调用。
+    /// 两个会话借用同一份只读 [`Scenario`]，各自持有当前决策、行动队列、隐藏状态、
+    /// 伤害计算缓存和随机流的副本。启用诊断时还会复制已记录的事件和回放时的随机数读取进度。
+    ///
+    /// 决策编号只在各自会话内有效。分支保留当前决策编号和下一个编号，
+    /// 可用当前编号分别向两个会话[提交](Self::submit)不同的选择。
+    /// 创建分支不会推进原会话或消耗随机数。两个会话从相同位置独立抽取随机数。
+    ///
+    /// # Errors
+    ///
+    /// 会话尚未到达决策、已提交并离开等待阶段、已结束或执行失败时返回错误。
+    pub fn fork(&self) -> Result<Self, String> {
+        let inner = match &self.inner {
+            Mode::Standard(core) => Mode::Standard(core.fork()?),
+            Mode::CurrencyWars(core) => Mode::CurrencyWars(core.fork()?),
+        };
+        Ok(Self { inner })
+    }
+
     /// 创建开发会话；trace 指定是否收集回放，规则执行与正式入口共用。
     #[cfg(feature = "diagnostics")]
     pub fn with_trace(input: &'input Scenario, seed: u64, trace: bool) -> Result<Self, String> {
@@ -255,6 +276,31 @@ struct SessionCore<'input, F> {
 }
 
 impl<'input, F: DamageFormula> SessionCore<'input, F> {
+    /// 复制等待点的会话状态，保留分段动作和插入窗口的恢复位置。
+    ///
+    /// [`Self::new_decision`] 已把合法操作和观测移入决策。工作缓冲在成功提交时
+    /// 从本分支的决策回收，等待期间可直接使用空缓冲。
+    ///
+    /// # Errors
+    ///
+    /// 当前阶段没有待提交的决策时返回错误。
+    fn fork(&self) -> Result<Self, String>
+    where
+        F: Clone,
+    {
+        let Phase::Awaiting(decision) = &self.phase else {
+            return Err("cannot fork: battle is not awaiting a decision".into());
+        };
+        Ok(Self {
+            state: self.state.clone(),
+            next_decision_id: self.next_decision_id,
+            selecting_unit: self.selecting_unit,
+            assist_turn: self.assist_turn,
+            phase: Phase::Awaiting(decision.clone()),
+            buffers: DecisionBuffers::default(),
+        })
+    }
+
     #[cfg(feature = "diagnostics")]
     fn set_random_step(&mut self, step: usize) {
         if let Some(recorded) = &mut self.state.recorded_random {

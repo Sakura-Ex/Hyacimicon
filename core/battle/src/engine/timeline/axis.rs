@@ -26,6 +26,7 @@ pub(in crate::engine) enum AxisKind {
     Countdown,
 }
 
+#[derive(Clone)]
 pub(in crate::engine) struct Axis<'a> {
     pub id: &'a str,
     pub kind: AxisKind,
@@ -77,6 +78,7 @@ impl<'a> Axis<'a> {
 }
 
 /// 召唤物的局部状态只作用于该轴位，独立于主人的战斗状态。
+#[derive(Clone)]
 pub(in crate::engine) struct SummonAxis<'a> {
     pub axis: usize,
     pub action: &'a Action,

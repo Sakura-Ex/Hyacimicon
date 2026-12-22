@@ -102,6 +102,7 @@ impl RecordedResult {
     }
 }
 
+#[derive(Clone)]
 pub(in crate::engine) struct RecordedRandom {
     draws: VecDeque<RecordedDraw>,
     step: Option<usize>,

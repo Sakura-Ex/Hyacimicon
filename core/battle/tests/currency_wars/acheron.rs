@@ -521,6 +521,38 @@ mod slashes {
         r
     }
     #[test]
+    fn fork_between_slashes_preserves_the_cast_and_allows_independent_targets() {
+        let s = full(raw(3), build(1308));
+        let mut root = BattleSession::new(&s, 42).unwrap();
+        launch(&mut root, &s);
+        let (first, op) = slash(&mut root, 1);
+        root.submit_targeted(first.id, op, "f0").unwrap();
+        let (second, op) = slash(&mut root, 2);
+        let mut child = root.fork().unwrap();
+        let (copied, child_op) = slash(&mut child, 2);
+        assert_eq!(second.id, copied.id);
+        assert_eq!(child_op, op);
+        child.submit_targeted(second.id, child_op, "f1").unwrap();
+        let (third_child, op_child) = slash(&mut child, 3);
+        root.submit_targeted(second.id, op, "f2").unwrap();
+        let (third_root, op_root) = slash(&mut root, 3);
+        assert_eq!(third_root.id, third_child.id);
+        let hp = |d: &Decision, id: &str| super::super::observed(d, id).hp;
+        // 引爆集真赤会额外伤害全体。比较同一分支的两个目标，只保留本刀直伤。
+        close(hp(&third_child, "f2") - hp(&third_child, "f1"), 2.4 * 1.2);
+        close(hp(&third_root, "f1") - hp(&third_root, "f2"), 2.4 * 1.2);
+        child
+            .submit_targeted(third_child.id, op_child, "f2")
+            .unwrap();
+        root.submit_targeted(third_root.id, op_root, "f1").unwrap();
+        for result in [finish(root), finish(child)] {
+            close(dream(&result), 0.);
+            for i in 0..3 {
+                close(loss(&result, i), (2.4 + 6. + 12.) * 1.2);
+            }
+        }
+    }
+    #[test]
     fn one_launch_three_observations_then_automatic_finisher() {
         let s = full(raw(3), build(1308));
         let mut battle = BattleSession::new(&s, 42).unwrap();
