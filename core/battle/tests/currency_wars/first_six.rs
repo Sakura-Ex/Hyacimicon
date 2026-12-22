@@ -333,14 +333,19 @@ fn manual_groups_see_their_own_marks_but_completion_remembers_the_whole_attack()
             vec![(unit("watch", 1.), Back), (unit("attacker", 100.), Front)],
             1,
         );
-        let mut mark = damage_mark(&mut s, "first", 0.);
-        if let Effect::AddModifier { target, .. } = &mut mark {
-            *target = Target::AllEnemies;
-        }
+        let mut mark = |id| {
+            let mut effect = damage_mark(&mut s, id, 0.);
+            if let Effect::AddModifier { target, .. } = &mut effect {
+                *target = Target::AllEnemies;
+            }
+            effect
+        };
+        let first = mark("first");
+        let second = mark("second");
         s.allies[1].actions = vec![action(
             "double",
             vec![
-                mark,
+                first,
                 damage(1., Target::AllEnemies),
                 Effect::AttackFinish,
                 Effect::RemoveModifier {
@@ -348,13 +353,27 @@ fn manual_groups_see_their_own_marks_but_completion_remembers_the_whole_attack()
                     from_any_source: true,
                     target: Target::AllEnemies,
                 },
+                second,
                 damage(1., Target::AllEnemies),
                 Effect::AttackFinish,
+                Effect::RemoveModifier {
+                    id: "second".into(),
+                    from_any_source: true,
+                    target: Target::AllEnemies,
+                },
             ],
         )];
-        for (event, amount) in [
-            (BattleEvent::AfterAttack, 1.),
-            (BattleEvent::AttackCompleted, 10.),
+        let hit = |id: &str| Condition::TeammateAttackHitModifier { id: id.into() };
+        for (event, amount, condition) in [
+            (BattleEvent::AfterAttack, 1., hit("first")),
+            (BattleEvent::AfterAttack, 2., hit("second")),
+            (
+                BattleEvent::AttackCompleted,
+                10.,
+                Condition::All {
+                    conditions: vec![hit("first"), hit("second")],
+                },
+            ),
         ] {
             if !groups && event == BattleEvent::AfterAttack {
                 continue;
@@ -368,7 +387,7 @@ fn manual_groups_see_their_own_marks_but_completion_remembers_the_whole_attack()
                 duration: 0,
                 expires_on: None,
                 effects: vec![Effect::Conditional {
-                    condition: Condition::TeammateAttackHitModifier { id: "first".into() },
+                    condition,
                     else_effects: vec![],
                     then_effects: vec![Effect::Energy {
                         amount,
@@ -378,7 +397,7 @@ fn manual_groups_see_their_own_marks_but_completion_remembers_the_whole_attack()
             });
         }
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "watch").energy, if groups { 11. } else { 10. });
+        close(state(&r, "watch").energy, if groups { 13. } else { 10. });
         close(super::enemy_loss(&r, 0), 2.);
         assert!(state(&r, "f0").modifiers.is_empty());
     }
