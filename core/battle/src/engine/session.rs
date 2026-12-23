@@ -703,24 +703,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
                 self.state
                     .cast_assist(user, &op, rule, primary_target, repeat)?;
-            } else if action
-                .effects
-                .iter()
-                .any(|e| matches!(e, Effect::SelectNextEnemy { .. }))
-            {
-                self.state
-                    .start_turn_segments(op.actor, op.action, point, primary_target)?;
-                if self.state.segment.is_some() {
-                    self.phase = Phase::Segment;
-                    return Ok(());
-                }
             } else {
                 let mode = if point == DecisionPoint::ExtraTurn {
                     CastMode::ExtraTurn(None)
                 } else {
                     CastMode::Normal
                 };
-                self.state.act(op.actor, op.action, mode, primary_target)?;
+                self.state
+                    .act_turn(op.actor, op.action, mode, primary_target)?;
             }
             self.finish_turn_action(point, user);
         }
@@ -757,7 +747,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     }
 
     fn finish_turn_action(&mut self, point: DecisionPoint, actor: usize) {
-        if std::mem::take(&mut self.state.continue_turn) {
+        if self.state.segment.is_some() {
+            self.phase = Phase::Segment;
+        } else if std::mem::take(&mut self.state.continue_turn) {
             let tier = if point == DecisionPoint::ExtraTurn {
                 self.state.extra_tier
             } else {

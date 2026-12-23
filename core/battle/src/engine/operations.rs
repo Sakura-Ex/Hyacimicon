@@ -1099,19 +1099,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
-    /// 回合选招已经绑定第一段。后续段共用动作、付费和攻击记录。
-    pub(super) fn start_turn_segments(
+    /// 现场选招和预选回合共用第一段绑定与后续选敌。预选已付款的动作沿用原支付记录。
+    pub(super) fn act_turn(
         &mut self,
         actor: usize,
         action: ActionId,
-        point: DecisionPoint,
+        mode: CastMode,
         primary: Option<usize>,
     ) -> Result<(), String> {
         let skill = self.units[actor].spec.actions.get(action);
-        let mode = if point == DecisionPoint::ExtraTurn {
-            CastMode::ExtraTurn(None)
+        if !skill
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SelectNextEnemy { .. }))
+        {
+            return self.act(actor, action, mode, primary);
+        }
+        let point = if matches!(mode, CastMode::ExtraTurn(_)) {
+            DecisionPoint::ExtraTurn
         } else {
-            CastMode::Normal
+            DecisionPoint::NormalTurn
         };
         self.begin_action(actor, skill, None, mode, primary)?;
         self.advance_turn_segments(

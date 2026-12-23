@@ -475,3 +475,61 @@ fn an_extra_turn_at_zero_av_can_insert_an_ultimate_without_a_turn_end_listener()
     );
     close(state(&r, "boss").hp, 900.);
 }
+
+#[test]
+fn a_preselected_extra_turn_can_retarget_without_double_payment() {
+    let mut s = duel();
+    s.waves[0][0].initial_hp = 900.;
+    s.waves[0].push(unit("other", 1.));
+    s.max_actions = 1;
+    s.ally_skill_points.initial = 2;
+    s.allies[0].actions = vec![Action {
+        sp_cost: 1,
+        ..action(
+            "two_hits",
+            vec![
+                damage(100., Target::AbilityTarget),
+                Effect::SelectNextEnemy {
+                    target: Target::EnemyLowestHp,
+                },
+                damage(100., Target::AbilityTarget),
+            ],
+        )
+    }];
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::BattleStart, extra(Some("two_hits"))),
+        hook("hero", BattleEvent::ExtraTurnEnd, energy(10.)),
+    ]);
+
+    let automatic = simulate(&s, 42).unwrap();
+    close(state(&automatic, "boss").hp, 700.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missed the second hit");
+        };
+        if d.point == DecisionPoint::SegmentTarget {
+            assert_eq!(d.observation.segment_index, Some(2));
+            break (d.id, d.legal[0].clone());
+        }
+        assert_eq!(d.point, DecisionPoint::Insert);
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    };
+    let mut fork = session.fork().unwrap();
+    fork.submit(id, Some(op.clone())).unwrap();
+    let BattleStep::Finished(default) = fork.advance().unwrap() else {
+        panic!("default target did not finish");
+    };
+    close(state(default, "boss").hp, 700.);
+    session.submit_targeted(id, op, "other").unwrap();
+    let BattleStep::Finished(manual) = session.advance().unwrap() else {
+        panic!("extra turn did not finish");
+    };
+    close(state(manual, "boss").hp, 800.);
+    close(state(manual, "other").hp, 900.);
+    for r in [&automatic, default, manual] {
+        assert_eq!((r.actions, r.ally_skill_points), (1, 1));
+        close(state(r, "hero").energy, 10.);
+    }
+}

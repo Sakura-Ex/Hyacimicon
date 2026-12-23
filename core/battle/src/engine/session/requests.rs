@@ -256,33 +256,25 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None
             );
         }
-        if let Some(rule) = self.state.combo(actor, action).filter(|_| {
-            matches!(
-                request.kind,
-                RequestKind::Ultimate | RequestKind::FreeUltimate
-            )
-        }) {
+        if request.kind == RequestKind::ExtraTurn {
+            self.assist_turn = false;
+            self.state.act_turn(actor, action, mode, primary)?;
+            self.finish_turn_action(DecisionPoint::ExtraTurn, actor);
+            return Ok(());
+        }
+        if let Some(rule) = self.state.combo(actor, action).filter(|_| inserted) {
             self.state.start_combo(actor, action, mode, primary, rule)?;
             if self.state.segment.is_some() {
                 self.phase = Phase::Segment;
                 return Ok(());
             }
-        } else if matches!(
-            request.kind,
-            RequestKind::Ultimate | RequestKind::FreeUltimate
-        ) && self.state.charge_sequence(actor, action).is_some()
-        {
+        } else if inserted && self.state.charge_sequence(actor, action).is_some() {
             self.state.start_sequence(actor, action, mode)?;
             if self.state.segment.is_some() {
                 self.phase = Phase::Segment;
                 return Ok(());
             }
-        } else if let Some(first) = skill.next_target_segment(0).filter(|_| {
-            matches!(
-                request.kind,
-                RequestKind::Ultimate | RequestKind::FreeUltimate
-            )
-        }) {
+        } else if let Some(first) = skill.next_target_segment(0).filter(|_| inserted) {
             self.state.start_segments(actor, action, mode, first)?;
             if self.state.segment.is_some() {
                 self.phase = Phase::Segment;
@@ -291,9 +283,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         } else {
             self.state.act(actor, action, mode, primary)?;
         }
-        if request.kind == RequestKind::ExtraTurn {
-            self.finish_turn_action(DecisionPoint::ExtraTurn, actor);
-        } else if inserted {
+        if inserted {
             self.finish_or_defer_inserted_turn(actor);
         }
         Ok(())
