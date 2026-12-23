@@ -322,7 +322,7 @@ pub struct PersistentListener {
     pub response: PersistentResponse,
 }
 
-/// 直接效果先结清，随后按登记顺序申请追击或急救。各响应共用同一时刻的结算次数上限。
+/// 直接效果先结清，随后按登记顺序申请插入动作。各响应共用同一时刻的结算次数上限。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(
@@ -333,6 +333,12 @@ pub enum PersistentResponse {
     /// 本人可追击且有可选敌人时申请。排队和执行期间按实体和动作去重。
     FollowUp {
         /// 本人已安装的追击动作 ID。
+        action: String,
+    },
+    /// 有可选敌人且允许施放终结技时按 [RequestKind::FreeUltimate] 申请插入。
+    /// 沿用终结技回合的优先级，免除普通能量和战技点消耗，触发次数由角色在出手时扣除。
+    FreeUltimate {
+        /// 本人已安装的对敌终结技 ID。
         action: String,
     },
     /// 面向友方的追击。敌人仍然存活即可申请，角色条件负责筛选当前的友方目标。

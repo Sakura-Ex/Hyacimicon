@@ -214,14 +214,13 @@ fn settle() -> Effect {
     )
 }
 
+fn ultimate_ready() -> Condition {
+    cmp(var(PENDING), Comparison::Greater, n(0.))
+}
+
 fn release_ultimate() -> Effect {
     when(
-        Condition::All {
-            conditions: vec![
-                Condition::HasSelectableEnemy,
-                cmp(var(PENDING), Comparison::Greater, n(0.)),
-            ],
-        },
+        ultimate_ready(),
         vec![Effect::Request {
             kind: RequestKind::FreeUltimate,
             action: Some(ULT.into()),
@@ -436,6 +435,11 @@ pub(crate) fn install(
             ],
         ));
     }
+    // 回满时若全体敌人暂时不可选，恢复后先让终结技截取失血，再结算追击耗血。
+    scene.add_persistent_listener(
+        ultimate_ready(),
+        PersistentResponse::FreeUltimate { action: ULT.into() },
+    );
     let (condition, response) = charged_watch(cap, FOLLOW);
     scene.add_persistent_listener(condition, response);
     scene.set_automatic();

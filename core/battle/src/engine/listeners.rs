@@ -164,7 +164,8 @@ impl<'a, F> Registry<'a, F> {
                 .find(|(_, u)| u.id == rule.owner)
                 .map(|(i, _)| i)
                 .ok_or_else(|| format!("unknown persistent listener owner {:?}", rule.owner))?;
-            match &rule.response {
+            let actions = &units[actor].spec.actions;
+            let (kind, action) = match &rule.response {
                 PersistentResponse::Effects { id, effects } => {
                     if id.is_empty()
                         || effects.is_empty()
@@ -184,48 +185,51 @@ impl<'a, F> Registry<'a, F> {
                         id,
                         effects,
                     });
+                    continue;
                 }
                 PersistentResponse::FollowUp { action }
-                | PersistentResponse::AllyFollowUp { action }
-                | PersistentResponse::EmergencyHeal { action } => {
-                    let actions = &units[actor].spec.actions;
-                    let (kind, action) =
-                        if matches!(rule.response, PersistentResponse::EmergencyHeal { .. }) {
-                            (
-                                RequestKind::EmergencyHeal,
-                                State::<F>::emergency_heal_index(actions, action)?,
-                            )
-                        } else {
-                            (
-                                RequestKind::FollowUp,
-                                State::<F>::follow_up_index(
-                                    actions,
-                                    &rule.owner,
-                                    action,
-                                    "persistent follow-up",
-                                )?,
-                            )
-                        };
-                    if registry.persistent.iter().any(|w| {
-                        w.actor == actor
-                            && (w.action == action
-                                || (kind == RequestKind::EmergencyHeal && w.kind == kind))
-                    }) {
-                        return Err(format!("duplicate persistent request for {:?}", rule.owner));
-                    }
-                    registry.persistent.push(RequestWatch {
-                        actor,
+                | PersistentResponse::AllyFollowUp { action } => (
+                    RequestKind::FollowUp,
+                    State::<F>::follow_up_index(
+                        actions,
+                        &rule.owner,
                         action,
-                        kind,
-                        condition: &rule.condition,
-                        needs_enemy_target: matches!(
-                            rule.response,
-                            PersistentResponse::FollowUp { .. }
-                        ),
-                        running: false,
-                    });
-                }
+                        "persistent follow-up",
+                    )?,
+                ),
+                PersistentResponse::FreeUltimate { action } => (
+                    RequestKind::FreeUltimate,
+                    State::<F>::request_action_index(
+                        actions,
+                        &rule.owner,
+                        action,
+                        ActionKind::Ultimate,
+                        "persistent free ultimate",
+                    )?,
+                ),
+                PersistentResponse::EmergencyHeal { action } => (
+                    RequestKind::EmergencyHeal,
+                    State::<F>::emergency_heal_index(actions, action)?,
+                ),
+            };
+            if registry.persistent.iter().any(|w| {
+                w.actor == actor
+                    && (w.action == action
+                        || (kind == RequestKind::EmergencyHeal && w.kind == kind))
+            }) {
+                return Err(format!("duplicate persistent request for {:?}", rule.owner));
             }
+            registry.persistent.push(RequestWatch {
+                actor,
+                action,
+                kind,
+                condition: &rule.condition,
+                needs_enemy_target: matches!(
+                    rule.response,
+                    PersistentResponse::FollowUp { .. } | PersistentResponse::FreeUltimate { .. }
+                ),
+                running: false,
+            });
         }
         // 倒序插入链首，触发和到期均按原场景顺序遍历。
         for t in mechanics.triggers.iter().rev() {
@@ -355,7 +359,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn request_watch(&self, request: &Pending) -> Option<usize> {
         if !matches!(
             request.kind,
-            RequestKind::FollowUp | RequestKind::EmergencyHeal
+            RequestKind::FollowUp | RequestKind::EmergencyHeal | RequestKind::FreeUltimate
         ) || request.summon.is_some()
         {
             return None;
@@ -370,12 +374,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 入队和出队使用相同条件。等待期间可能失去资源、行动权限或合法目标。
     pub(super) fn watch_ready(&self, index: usize) -> Result<bool, String> {
         let w = self.listeners.persistent[index];
+        let mode = if w.kind == RequestKind::FreeUltimate {
+            CastMode::FreeUltimate
+        } else {
+            CastMode::Normal
+        };
         Ok(!w.running
             && self.can_act(w.actor)
             && self.affordable(
                 w.actor,
                 self.units[w.actor].spec.actions.get(w.action),
-                CastMode::Normal,
+                mode,
             )
             && (if w.needs_enemy_target {
                 self.has_selectable_enemy(w.actor)

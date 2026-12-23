@@ -724,3 +724,57 @@ fn back_charge_resumes_after_unlock_before_the_next_turn() {
     close(state(&r, "blade").dynamic_values["blade.charge"], 0.);
     assert!(loss(&r, 0) > 0.);
 }
+
+#[test]
+fn back_free_ultimate_precedes_the_charged_attack_when_targets_return() {
+    for early in [false, true] {
+        let mut s = scene(build(120502), Back, 1);
+        s.allies[1].initial_hp = 750.;
+        s.mechanics
+            .dynamic_values
+            .get_mut("blade")
+            .unwrap()
+            .insert("blade.charge".into(), 3.);
+        let hide = restrict_turn(
+            &mut s,
+            "hidden",
+            Permission::Target,
+            Target::AllEnemies,
+            None,
+        );
+        peer(&mut s, vec![hide, pay(0.25)]);
+        let show = Trigger {
+            subject: Some("peer".into()),
+            ..Trigger::new(
+                "peer",
+                BattleEvent::ActionEnd,
+                vec![Effect::RevokeModifier {
+                    id: "cw/status/hidden".into(),
+                }],
+            )
+        };
+        if early {
+            s.mechanics.triggers.insert(0, show);
+        } else {
+            s.mechanics.register_trigger(show);
+        }
+        // 先用开场和镜像合计的 750 点失血开大，再把追击的 100 点耗血留给下一次。
+        s.max_av = 41.;
+        for limit in [2, 5] {
+            s.max_actions = limit;
+            let r = simulate(&s, 42).unwrap();
+            let blade = state(&r, "blade");
+            close(blade.dynamic_values["blade.back.pending_ultimate"], 0.);
+            if limit == 2 {
+                close(loss(&r, 0), (2000. + 1.6 * 750.) * 1.75 * 1.5 * 1.5);
+                close(blade.dynamic_values["blade.charge"], 5.);
+                close(blade.accumulated_hp_loss, 0.);
+            } else {
+                assert_eq!(r.actions, 3);
+                close(blade.dynamic_values["blade.charge"], 0.);
+                close(blade.accumulated_hp_loss, 100.);
+                close(blade.hp, 900.);
+            }
+        }
+    }
+}

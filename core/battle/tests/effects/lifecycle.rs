@@ -986,6 +986,9 @@ fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
         PersistentResponse::EmergencyHeal {
             action: "loop".into(),
         },
+        PersistentResponse::FreeUltimate {
+            action: "loop".into(),
+        },
         PersistentResponse::Effects {
             id: "loop".into(),
             effects: vec![Effect::Energy {
@@ -996,7 +999,11 @@ fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
     ] {
         let mut hero = unit("hero", 100.);
         hero.actions.push(Action {
-            kind: ActionKind::FollowUp,
+            kind: if matches!(response, PersistentResponse::FreeUltimate { .. }) {
+                ActionKind::Ultimate
+            } else {
+                ActionKind::FollowUp
+            },
             ..action("loop", vec![])
         });
         let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
@@ -1010,5 +1017,51 @@ fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
         for field in ["10001", "AV 0", "hero", "loop"] {
             assert!(error.contains(field), "{error}");
         }
+    }
+}
+
+#[test]
+fn persistent_free_ultimate_waits_for_permission_even_if_already_queued() {
+    for queued in [false, true] {
+        let mut hero = unit("hero", 100.);
+        hero.initial_energy = 8.;
+        hero.actions.push(Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action("ult", vec![damage(1000., Target::AllEnemies)])
+        });
+        let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+        s.max_av = 101.;
+        s.mechanics.persistent_listeners.push(PersistentListener {
+            owner: "hero".into(),
+            condition: Condition::HasSelectableEnemy,
+            response: PersistentResponse::FreeUltimate {
+                action: "ult".into(),
+            },
+        });
+        let block = restrict_turn(
+            &mut s,
+            "block",
+            Permission::Ultimate,
+            Target::SelfUnit,
+            None,
+        );
+        let mut opening = vec![block];
+        if queued {
+            opening.insert(0, request(RequestKind::FreeUltimate, Some("ult")));
+        }
+        s.mechanics
+            .register_trigger(hook("hero", BattleEvent::BattleStart, opening));
+        let r = run(s);
+        assert_eq!(
+            r.events
+                .iter()
+                .filter(|e| e.kind == "action")
+                .map(|e| e.action.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("wait"), Some("ult")]
+        );
+        close(state(&r, "hero").energy, 8.);
+        close(r.elapsed_av, 100.);
     }
 }

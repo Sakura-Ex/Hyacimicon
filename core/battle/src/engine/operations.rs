@@ -680,11 +680,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         label: &str,
     ) -> Result<ActionId, String> {
+        Self::request_action_index(actions, owner, action, ActionKind::FollowUp, label)
+    }
+
+    /// 持续监听和即时请求共用同一动作下标，名称重复或类型不符时拒绝绑定。
+    pub(super) fn request_action_index(
+        actions: &ActionTable<'_>,
+        owner: &str,
+        action: &str,
+        kind: ActionKind,
+        label: &str,
+    ) -> Result<ActionId, String> {
         let mut matches = actions.named(action);
         let (index, skill) = matches
             .next()
             .ok_or_else(|| format!("unknown {label} {owner:?}/{action:?}"))?;
-        if action.is_empty() || matches.next().is_some() || skill.kind != ActionKind::FollowUp {
+        if action.is_empty() || matches.next().is_some() || skill.kind != kind {
             return Err(format!("expected a unique {label} {owner:?}/{action:?}"));
         }
         Ok(index)
