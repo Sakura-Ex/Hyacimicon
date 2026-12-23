@@ -884,11 +884,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && self.is_automatic_actor(actor)
     }
 
+    /// 同一槽位的动作可以在转阶段时更换。放弃记录绑定到原动作定义。
+    pub(super) fn insert_definition(&self, op: &Operation) -> (usize, &'a Action) {
+        let actor = self.runtime_actor_index(op.actor);
+        (
+            actor,
+            self.units[actor].spec.actions.get(ActionId(op.action)),
+        )
+    }
+
+    fn declined_insert(&self, op: BoundOperation, declined: &[(usize, &Action)]) -> bool {
+        let actor = self.runtime_actor_index(op.actor);
+        declined.iter().any(|&(i, action)| {
+            i == actor
+                && self.units[actor]
+                    .spec
+                    .actions
+                    .still_binds(op.action, action)
+        })
+    }
+
     /// 续选和到期回合只为可实际选择的终结技保留插入窗口。
-    pub(super) fn has_insert_choice(&self, automatic: bool, declined: &[Operation]) -> bool {
+    pub(super) fn has_insert_choice(&self, automatic: bool, declined: &[(usize, &Action)]) -> bool {
         self.legal_operations(DecisionPoint::Insert, None)
             .any(|op| {
-                !declined.contains(&op.into())
+                !self.declined_insert(op, declined)
                     && ((!automatic && !self.is_forced_operation(&op))
                         || self.automatic_choice(None, &op))
             })
@@ -899,14 +919,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         point: DecisionPoint,
         actor: Option<usize>,
-        declined: &[Operation],
+        declined: &[(usize, &Action)],
         buffers: &mut DecisionBuffers,
     ) -> ManualWindow {
         let legal = &mut buffers.legal;
         legal.clear();
         let operations = self
             .legal_operations(point, actor)
-            .filter(|op| point != DecisionPoint::Insert || !declined.contains(&(*op).into()));
+            .filter(|op| point != DecisionPoint::Insert || !self.declined_insert(*op, declined));
         let mut skipped = false;
         if self.input.mechanics.automatic_allies.is_empty() {
             legal.extend(operations.map(Operation::from));
@@ -1269,13 +1289,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             primary_target
         };
+        let assist = self.assist_rule(actor, &action.id).is_some();
         self.bound_target = if segmented
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
-            || (self.assist_rule(actor, &action.id).is_some()
+            || (assist
                 && !self.targets_allies(actor, action)
                 && !targets::has_bound_enemy_hit(&action.effects, 0))
         {
             None
+        } else if assist && primary_target.is_some() {
+            // 交权时已核验主目标。交权回能可能使其退场，保留其余群体效果并跳过失效目标。
+            primary_target.filter(|&i| self.selectable(actor, i))
         } else {
             self.bind_primary(actor, action, primary_target, summon.is_some())?
         };

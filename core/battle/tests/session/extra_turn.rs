@@ -949,3 +949,103 @@ fn only_a_newly_ready_manual_ultimate_reopens_the_answered_window() {
         assert_eq!(r.termination, Termination::AvBudgetExhausted);
     }
 }
+
+#[test]
+fn a_resuming_automatic_actor_cannot_use_a_manual_teammates_ultimate() {
+    let mut s = duel();
+    s.max_av = 101.;
+    s.ally_skill_points.initial = 1;
+    s.mechanics.automatic_allies.insert("hero".into());
+    s.mechanics
+        .uninterruptible_extra_turns
+        .insert("hero".into());
+    s.allies[0].actions = vec![Action {
+        kind: ActionKind::Skill,
+        sp_cost: 1,
+        ..action("skill", vec![damage(10., Target::AllEnemies)])
+    }];
+    let mut support = unit("manual", 1.);
+    support.actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        sp_gain: 1,
+        ..action("refund", vec![])
+    });
+    s.allies.push(support);
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::TurnStart, extra(Some("skill"))),
+        hook("manual", BattleEvent::ExtraTurnEnd, energy(100.)),
+    ]);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("manual ultimate was skipped")
+        };
+        assert_eq!(d.point, DecisionPoint::Insert);
+        if let Some(op) = d.legal.first() {
+            assert_eq!(op.actor, 1);
+            break (d.id, op.clone());
+        }
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    };
+    let mut accepted = session.fork().unwrap();
+    for (game, choice, actions, energy) in [
+        (&mut session, None, 1, 100.),
+        (&mut accepted, Some(op), 3, 0.),
+    ] {
+        game.submit(id, choice).unwrap();
+        while let BattleStep::Decision(d) = game.advance().unwrap() {
+            assert_eq!(d.point, DecisionPoint::Insert);
+            let id = d.id;
+            game.submit(id, None).unwrap();
+        }
+        let BattleStep::Finished(r) = game.advance().unwrap() else {
+            panic!("expected finish")
+        };
+        assert_eq!(r.actions, actions);
+        close(state(r, "manual").energy, energy);
+    }
+}
+
+#[test]
+fn replacing_a_phase_allows_a_new_ultimate_in_the_same_slot() {
+    let mut s = duel();
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    let ult = |id| Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action(id, vec![damage(100., Target::AllEnemies)])
+    };
+    s.waves[0][0].actions.push(ult("old"));
+    s.mechanics.enemy_phases.insert(
+        "boss".into(),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            actions: Some(vec![idle(), ult("new")]),
+            ..Default::default()
+        }],
+    );
+    s.mechanics.triggers.extend([
+        hook("boss", BattleEvent::ActionEnd, energy(100.)),
+        hook(
+            "hero",
+            BattleEvent::TurnEnd,
+            damage(1000., Target::AllEnemies),
+        ),
+    ]);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    decline_ready_ultimate(&mut session);
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("missing replacement ultimate")
+    };
+    assert_eq!(d.point, DecisionPoint::Insert);
+    assert_eq!(d.legal.len(), 1);
+    let (id, op) = (d.id, d.legal[0].clone());
+    session.submit(id, Some(op)).unwrap();
+    let BattleStep::Finished(r) = session.advance().unwrap() else {
+        panic!("expected finish")
+    };
+    close(state(r, "hero").hp, 900.);
+}
