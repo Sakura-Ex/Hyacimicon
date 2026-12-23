@@ -129,7 +129,7 @@ fn on_attack(rules: &Rules, cap: f64, b3: bool) -> (Effect, Effect) {
     )
 }
 
-fn follow_up(input: &CharacterBuild, rules: &Rules, cap: f64) -> Action {
+fn follow_up(input: &CharacterBuild, rules: &Rules) -> Action {
     // AvatarSkillConfig 121404。
     let level = input.levels.talent + 2 * u8::from(input.eidolons >= 5);
     let factor = 1. + 0.1 * growth(level);
@@ -188,7 +188,7 @@ fn follow_up(input: &CharacterBuild, rules: &Rules, cap: f64) -> Action {
         effects.push(remove(E1));
     }
     if input.traces.b3 {
-        effects.extend([set(KARMA, var(OVERFLOW)), set(OVERFLOW, n(0.)), ready(cap)]);
+        effects.extend([set(KARMA, var(OVERFLOW)), set(OVERFLOW, n(0.))]);
     }
     Action {
         id: FOLLOW.into(),
@@ -207,7 +207,7 @@ pub(super) fn install(
     rules: &Rules,
 ) -> Result<(), String> {
     let cap = if input.eidolons >= 6 { 6. } else { 8. };
-    let action = follow_up(input, rules, cap);
+    let action = follow_up(input, rules);
     if scene.value(KARMA).is_some() || scene.value(OVERFLOW).is_some() {
         return Err(format!(
             "conflicting Xueyi resources for {:?}",
@@ -257,11 +257,15 @@ pub(super) fn install(
             ..trigger(BattleEvent::AttackCompleted, vec![own.clone(), ready(cap)])
         });
     }
-    scene.add_triggers([
-        trigger(BattleEvent::AttackCompleted, vec![ally]),
-        trigger(BattleEvent::WaveStart, vec![ready(cap)]),
-        trigger(BattleEvent::EnemyReinforced, vec![ready(cap)]),
-    ]);
+    scene.add_trigger(trigger(BattleEvent::AttackCompleted, vec![ally]));
+    scene.add_persistent_follow_up(PersistentFollowUp {
+        owner,
+        action: FOLLOW.into(),
+        resource: KARMA.into(),
+        threshold: cap,
+        reserve: input.traces.b3.then(|| OVERFLOW.into()),
+        condition: None,
+    });
     scene.add_action(action);
     Ok(())
 }

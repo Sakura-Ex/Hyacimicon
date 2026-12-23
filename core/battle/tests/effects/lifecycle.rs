@@ -847,6 +847,7 @@ fn persistent_follow_up_rechecks_each_payment_and_stops_without_progress() {
         owner: "hero".into(),
         action: "follow".into(),
         resource: "charge".into(),
+        reserve: None,
         threshold: 5.,
         condition: None,
     });

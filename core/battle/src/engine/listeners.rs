@@ -188,7 +188,16 @@ impl<'a, F> Registry<'a, F> {
                     rule.owner, rule.action
                 ));
             }
+            let reserve_revision = if let Some(key) = &rule.reserve {
+                if key == &rule.resource || unit.dynamic_values.get(key).is_none() {
+                    return Err(format!("invalid reserve {key:?} for {:?}", rule.owner));
+                }
+                Some(units[actor].dynamic_values.track(key))
+            } else {
+                None
+            };
             registry.persistent.push(FollowUpWatch {
+                reserve_revision,
                 actor,
                 action,
                 rule,
@@ -290,7 +299,8 @@ pub(super) struct FollowUpWatch<'a> {
     rule: &'a PersistentFollowUp,
     pub(super) running: bool,
     revision: usize,
-    stalled_at: Option<u64>,
+    reserve_revision: Option<usize>,
+    stalled_at: Option<(u64, Option<u64>)>,
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -315,13 +325,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .unwrap_or(0.)
     }
 
+    /// 回填使主资源恢复到上限时，按主资源与同单位储备的净消耗判断能否续发。
+    pub(super) fn watched_total(&self, index: usize) -> f64 {
+        let w = self.listeners.persistent[index];
+        self.watched_balance(index)
+            + w.rule
+                .reserve
+                .as_ref()
+                .and_then(|key| self.units[w.actor].dynamic_values.get(key))
+                .copied()
+                .unwrap_or_default()
+    }
+
+    fn watched_revision(&self, index: usize) -> (u64, Option<u64>) {
+        let w = self.listeners.persistent[index];
+        let values = &self.units[w.actor].dynamic_values;
+        (
+            values.revision(w.revision),
+            w.reserve_revision.map(|id| values.revision(id)),
+        )
+    }
+
     /// 入队和出队使用相同条件。队列中等待时，其他动作可能花掉资源或使目标消失。
     pub(super) fn watch_ready(&mut self, index: usize) -> Result<bool, String> {
         let w = self.listeners.persistent[index];
         let balance = self.watched_balance(index);
-        if w.running
-            || w.stalled_at == Some(self.units[w.actor].dynamic_values.revision(w.revision))
-        {
+        if w.running || w.stalled_at == Some(self.watched_revision(index)) {
             return Ok(false);
         }
         self.listeners.persistent[index].stalled_at = None;
@@ -353,9 +382,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn finish_watched_follow_up(&mut self, index: usize, before: f64) {
         self.listeners.persistent[index].running = false;
-        let after = self.watched_balance(index);
-        let w = &mut self.listeners.persistent[index];
-        w.stalled_at =
-            (after >= before).then(|| self.units[w.actor].dynamic_values.revision(w.revision));
+        let after = self.watched_total(index);
+        self.listeners.persistent[index].stalled_at =
+            (after >= before).then(|| self.watched_revision(index));
     }
 }

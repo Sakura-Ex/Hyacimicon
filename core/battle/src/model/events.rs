@@ -307,7 +307,7 @@ impl Trigger {
 /// 持续监听参战队员的追击条件。一个施放者的每个动作只能登记一次。
 ///
 /// 调度边界和动作执行前均检查余额、权限、目标及附加条件。追击动作自行
-/// 扣减资源。若结算后余额未减少，暂停该余额下的自动重试，直到余额变化。
+/// 扣减资源。若结算后主资源和预存资源的总量未减少，暂停该余额下的自动重试，直到余额变化。
 /// 需要逐次保留的独立触发机会应使用另一个动作 ID 和普通事件请求。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -319,6 +319,12 @@ pub struct PersistentFollowUp {
     pub action: String,
     /// 本人已初始化的动态资源名。
     pub resource: String,
+    /// 可选的同单位预存资源。只用于比较动作前后总余额，达标仍只看主资源。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub reserve: Option<String>,
     /// 余额达到该正数即可申请一次追击。实际扣减量由动作定义。
     pub threshold: f64,
     /// 可选的局面条件，例如自身没有冷却状态。读取当前局面，避免依赖命中上下文。

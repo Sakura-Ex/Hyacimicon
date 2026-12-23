@@ -665,3 +665,32 @@ fn malformed_legacy_suspension_is_not_silently_accepted() {
             .is_err());
     }
 }
+
+#[test]
+fn full_karma_follows_on_the_new_phase_and_spends_reserve_once() {
+    for (rank, cap, reserve, follow_ups) in [(0, 8., 0., 1), (6, 6., 6., 2)] {
+        let mut b = build(121402);
+        b.eidolons = rank;
+        b.traces.b3 = true;
+        let mut s = scene(b, 1, true, TeamBuild::default());
+        s.max_actions = 4;
+        s.max_av = 65.;
+        teammate(&mut s, false);
+        let values = s.mechanics.dynamic_values.get_mut("x").unwrap();
+        values.insert("xueyi.karma".into(), cap - 1.);
+        values.insert("xueyi.karma_overflow".into(), reserve);
+        s.waves[0][0].initial_hp = 1.;
+        s.mechanics.enemy_phases.insert(
+            "f0".into(),
+            vec![EnemyPhase {
+                max_hp: 12345.,
+                ..Default::default()
+            }],
+        );
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 1 + follow_ups);
+        assert!(state(&r, "f0").hp < 12345.);
+        close(karma(&r), 0.);
+        close(state(&r, "x").dynamic_values["xueyi.karma_overflow"], 0.);
+    }
+}

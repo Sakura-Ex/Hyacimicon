@@ -286,6 +286,7 @@ pub(crate) fn charged_watch(
     crate::model::PersistentFollowUp {
         owner: owner.into(),
         resource: CHARGE.into(),
+        reserve: None,
         threshold: limit,
         action: action.into(),
         condition: None,

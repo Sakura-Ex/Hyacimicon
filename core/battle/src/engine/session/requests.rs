@@ -224,7 +224,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 );
                 return Ok(());
             }
-            Some((index, self.state.watched_balance(index)))
+            Some((index, self.state.watched_total(index)))
         } else {
             None
         };
