@@ -310,6 +310,44 @@ fn a_held_ultimate_cannot_force_an_unaffordable_turn() {
     assert_eq!(manual.into_result().unwrap().actions, 0);
 }
 
+#[test]
+fn an_automatic_actor_can_insert_a_finisher_when_it_skips_the_only_turn_action() {
+    let mut s = skill_only();
+    s.ally_skill_points.initial = 1;
+    s.allies[0].actions.push(finisher());
+    s.mechanics.automatic_allies.insert("hero".into());
+    let mut hold = damage_mark(&mut s, "hold", 0.);
+    if let Effect::AddModifier { target, .. } = &mut hold {
+        *target = Target::SelfUnit;
+    }
+    s.mechanics
+        .auto_skip_with_modifier
+        .insert("hero".into(), [("strike".into(), "hold".into())].into());
+    s.mechanics.triggers.push(trigger(
+        BattleEvent::TurnStart,
+        vec![
+            hold,
+            Effect::Energy {
+                target: Target::SelfUnit,
+                amount: 100.,
+            },
+        ],
+    ));
+    let automatic = simulate(&s, 42).unwrap();
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        assert_eq!(d.point, DecisionPoint::Insert);
+        assert!(d.legal.is_empty());
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    }
+    for result in [automatic, session.into_result().unwrap()] {
+        assert_eq!(result.termination, Termination::EnemiesDefeated);
+        assert_eq!((result.actions, result.ally_skill_points), (1, 1));
+        close(state(&result, "hero").energy, 0.);
+    }
+}
+
 fn reinforcements() -> Scenario {
     let mut s = skill_only();
     s.ally_skill_points.initial = 1;

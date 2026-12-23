@@ -237,8 +237,7 @@ fn a_self_assist_preserves_the_extra_turn_across_all_segments() {
     close(state(&r, "caster").energy, 27.);
 }
 
-#[test]
-fn an_assist_keeps_its_area_hit_if_the_selected_ally_dies_during_payment() {
+fn lethal_handover() -> Scenario {
     let mut s = assist_scene();
     s.mechanics
         .ally_target_actions
@@ -259,7 +258,11 @@ fn an_assist_keeps_its_area_hit_if_the_selected_ally_dies_during_payment() {
         minimum_hp: 0.,
         target: Target::SelfUnit,
     }];
-    let mut session = BattleSession::new(&s, 42).unwrap();
+    s
+}
+
+fn targeted_assist(s: &Scenario) -> BattleResult {
+    let mut session = BattleSession::new(s, 42).unwrap();
     while let BattleStep::Decision(d) = session.advance().unwrap() {
         let (id, op) = (d.id, d.legal.iter().find(|o| o.actor == 1).cloned());
         if let Some(op) = op {
@@ -268,9 +271,47 @@ fn an_assist_keeps_its_area_hit_if_the_selected_ally_dies_during_payment() {
             session.submit(id, None).unwrap();
         }
     }
-    let r = session.into_result().unwrap();
+    session.into_result().unwrap()
+}
+
+fn check_handover(r: BattleResult) {
     assert!(!state(&r, "user").alive);
     close(state(&r, "caster").energy, 7.);
     close(state(&r, "boss").hp, 990.);
     assert_eq!((r.ally_skill_points, r.actions), (0, 1));
+}
+
+#[test]
+fn an_assist_keeps_its_area_hit_if_the_selected_ally_dies_during_payment() {
+    let s = lethal_handover();
+    check_handover(targeted_assist(&s));
+}
+
+#[test]
+fn a_paid_assist_retains_the_primary_for_dynamic_values_after_death() {
+    let mut s = lethal_handover();
+    s.mechanics.ally_target_weights.clear();
+    s.allies[1].actions[1].effects[0] = Effect::DynamicEnergy {
+        target: Target::AbilityTarget,
+        amount: Expression::TargetMaxEnergy {
+            target: Target::AbilityTarget,
+        },
+    };
+    check_handover(targeted_assist(&s));
+}
+
+#[test]
+fn a_front_only_assist_cannot_retarget_the_backline_during_payment() {
+    let mut s = lethal_handover();
+    s.mechanics.ally_positions = vec![
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        },
+        BattlePosition::Line {
+            row: BattleRow::Back,
+            slot: 0,
+        },
+    ];
+    check_handover(simulate(&s, 42).unwrap());
 }

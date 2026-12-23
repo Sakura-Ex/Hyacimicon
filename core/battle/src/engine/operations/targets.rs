@@ -159,7 +159,7 @@ impl<F: DamageFormula> State<'_, F> {
             ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
         ) && !self.targets_allies(actor, action)
             && self.accepts_primary(actor, action, source)
-            && bound_enemy_hit(&action.effects, 0, false))
+            && bound_enemy_hit(&action.effects, 0, BindingUse::Taunt))
         .then_some(source)
     }
 
@@ -359,10 +359,22 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
 
 /// 选招时条件尚未结算，两条分支都能使用主目标时才允许绑定。
 pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
-    bound_enemy_hit(effects, depth, true)
+    bound_enemy_hit(effects, depth, BindingUse::Selection)
 }
 
-fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool {
+/// 分段选中的敌人可能只接受状态或资源。队友追击只沿用攻击的落点。
+pub(super) fn has_chase_target(effects: &[Effect]) -> bool {
+    bound_enemy_hit(effects, 0, BindingUse::Chase)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BindingUse {
+    Selection,
+    Taunt,
+    Chase,
+}
+
+fn bound_enemy_hit(effects: &[Effect], depth: usize, usage: BindingUse) -> bool {
     depth < 64
         && effects.iter().any(|effect| match effect {
             Effect::WithScoredEnemy { manual: true, .. } => true,
@@ -378,16 +390,17 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                         ..
                     },
                 ..
-            } => include_area,
+            } => usage != BindingUse::Taunt,
             Effect::AddModifier {
                 target: Target::AbilityTarget,
                 ..
-            }
-            | Effect::Chance {
+            } => usage != BindingUse::Chase,
+            Effect::Chance {
                 target: Target::AbilityTarget,
+                effects,
                 ..
-            }
-            | Effect::DynamicToughness {
+            } => usage != BindingUse::Chase || bound_enemy_hit(effects, depth + 1, usage),
+            Effect::DynamicToughness {
                 target: Target::AbilityTarget,
                 ..
             }
@@ -434,8 +447,8 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 else_effects,
                 ..
             } => {
-                bound_enemy_hit(then_effects, depth + 1, include_area)
-                    && bound_enemy_hit(else_effects, depth + 1, include_area)
+                bound_enemy_hit(then_effects, depth + 1, usage)
+                    && bound_enemy_hit(else_effects, depth + 1, usage)
             }
             Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
@@ -443,7 +456,7 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
             | Effect::LinkedAttackInstance { effects, .. }
             | Effect::WithAttackScope { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => {
-                bound_enemy_hit(effects, depth + 1, include_area)
+                bound_enemy_hit(effects, depth + 1, usage)
             }
             _ => false,
         })
