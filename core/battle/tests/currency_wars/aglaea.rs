@@ -701,3 +701,40 @@ fn individual_mixed_forms_prepare_both_garmentmakers_in_either_order() {
         }
     }
 }
+
+#[test]
+fn opening_garmentmaker_inherits_the_active_backline_field_speed() {
+    use BattleRow::{Back, Front};
+    for energy in [0., 350.] {
+        for reverse in [false, true] {
+            let mut lineup = vec![(unit(OWNER, 100.), Front), (unit("yao", 1.), Back)];
+            if reverse {
+                lineup.reverse();
+            }
+            let mut s = super::elation_scene(lineup, 1, false);
+            s.mechanics.base_speed.insert(OWNER.into(), 100.);
+            let mut owner = CharacterBuild::new(OWNER, 140202);
+            owner.technique = true;
+            owner.initial_energy = Some(energy);
+            let mut yao = CharacterBuild::new("yao", 150202);
+            yao.eidolons = 2;
+            s.install_lineup(&[owner, yao], super::elation_team(1.))
+                .unwrap();
+            let mut session = BattleSession::new(&s, 42).unwrap();
+            let BattleStep::Decision(first) = session.advance().unwrap() else {
+                panic!("missing opening decision")
+            };
+            let read_speed = |id| {
+                first
+                    .observation
+                    .units
+                    .iter()
+                    .find(|u| u.id == id)
+                    .unwrap()
+                    .speed
+            };
+            close(read_speed(OWNER), 112.);
+            close(read_speed(SPRITE), 112. * 0.35);
+        }
+    }
+}

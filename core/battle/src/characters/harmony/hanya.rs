@@ -21,6 +21,8 @@ const TRACE: &str = "hanya.b1";
 const TRACE_IN_TURN: &str = "hanya.b1_in_turn";
 const ADVANCED: &str = "hanya.e1_used";
 const HASTE: &str = "hanya.e2";
+// 4.7 角色 1215 的速度白值，显式面板白值优先。
+const BASE_SPEED: f64 = 110.;
 const ULT: &str = "hanya.ultimate";
 
 pub(crate) fn n(value: f64) -> Expr {
@@ -98,6 +100,41 @@ pub(crate) fn status(
         )
         .map_err(|id| format!("conflicting Hanya modifier {id}"))
 }
+fn basic_speed() -> Expr {
+    Expr::Attribute {
+        stat: Attribute::Speed,
+        read: Read::Basic,
+    }
+}
+
+fn haste_ratio(multiplier: f64) -> f64 {
+    0.2 * multiplier
+}
+
+/// 常驻倍率补建时，战技的二魂加速可能仍在生效。它已包含对应的倍率。
+pub(crate) fn speed_without_haste(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    multiplier: f64,
+) -> Expr {
+    if input.eidolons < 2 {
+        return basic_speed();
+    }
+    let haste = scene.ensure_base_speed(BASE_SPEED) * haste_ratio(multiplier);
+    Expr::Subtract {
+        left: basic_speed().into(),
+        right: Expr::Multiply {
+            left: Expr::ModifierStacks {
+                id: HASTE.into(),
+                target: SelfUnit,
+            }
+            .into(),
+            right: n(haste).into(),
+        }
+        .into(),
+    }
+}
+
 pub(crate) fn speed(ratio: f64) -> PropertyChange {
     PropertyChange {
         property: Property::Snapshot {
@@ -105,11 +142,7 @@ pub(crate) fn speed(ratio: f64) -> PropertyChange {
             layer: Layer::Extra,
         },
         value: Expr::Multiply {
-            left: Expr::Attribute {
-                stat: Attribute::Speed,
-                read: Read::Basic,
-            }
-            .into(),
+            left: basic_speed().into(),
             right: n(ratio).into(),
         },
     }
@@ -353,12 +386,14 @@ pub(crate) fn common(
         ));
     }
     if input.eidolons >= 2 {
-        // 4.7 角色 1215 的速度白值。玩法星级和后台加成已计入 haste_multiplier。
-        scene.ensure_base_speed(110.);
+        scene.ensure_base_speed(BASE_SPEED);
         status(
             scene,
             HASTE,
-            vec![bonus(Property::SpeedAddedRatio, 0.2 * r.haste_multiplier)],
+            vec![bonus(
+                Property::SpeedAddedRatio,
+                haste_ratio(r.haste_multiplier),
+            )],
             // 本次战技之后还有本回合的 TurnEnd，下一次自然回合结束才失效。
             Some(2),
         )?;

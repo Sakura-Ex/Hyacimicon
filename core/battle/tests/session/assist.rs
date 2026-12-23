@@ -236,3 +236,41 @@ fn a_self_assist_preserves_the_extra_turn_across_all_segments() {
     assert_eq!((r.ally_skill_points, r.actions), (0, 1));
     close(state(&r, "caster").energy, 27.);
 }
+
+#[test]
+fn an_assist_keeps_its_area_hit_if_the_selected_ally_dies_during_payment() {
+    let mut s = assist_scene();
+    s.mechanics
+        .ally_target_actions
+        .insert("caster".into(), ["assist".into()].into());
+    s.mechanics.ally_target_weights.insert(
+        "caster".into(),
+        [("assist".into(), [("user".into(), 1.)].into())].into(),
+    );
+    s.allies[1].actions[1].effects.insert(
+        0,
+        Effect::Energy {
+            target: Target::AbilityTarget,
+            amount: 20.,
+        },
+    );
+    s.mechanics.triggers[0].effects = vec![Effect::ConsumeHp {
+        cost: HpCost::Max { ratio: 1. },
+        minimum_hp: 0.,
+        target: Target::SelfUnit,
+    }];
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let (id, op) = (d.id, d.legal.iter().find(|o| o.actor == 1).cloned());
+        if let Some(op) = op {
+            session.submit_targeted(id, op, "user").unwrap();
+        } else {
+            session.submit(id, None).unwrap();
+        }
+    }
+    let r = session.into_result().unwrap();
+    assert!(!state(&r, "user").alive);
+    close(state(&r, "caster").energy, 7.);
+    close(state(&r, "boss").hp, 990.);
+    assert_eq!((r.ally_skill_points, r.actions), (0, 1));
+}

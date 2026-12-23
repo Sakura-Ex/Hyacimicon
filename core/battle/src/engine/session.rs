@@ -309,7 +309,7 @@ struct SessionCore<'input, F> {
     assist_turn: bool,
     pending_assist: Option<assist::AssistCast<'input>>,
     /// 本次插入窗口已放弃的具体操作。收尾监听仍可解锁其他终结技。
-    declined_inserts: Vec<Operation>,
+    declined_inserts: Vec<(usize, &'input Action)>,
     /// 当前互斥推进阶段。
     phase: Phase,
     buffers: DecisionBuffers,
@@ -627,7 +627,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         // 在选择和主目标都通过校验后回收，失败重试仍能读取原决策。
         if let Phase::Awaiting(decision) = &mut self.phase {
             if choice.is_none() {
-                self.declined_inserts.extend_from_slice(&decision.legal);
+                self.declined_inserts.extend(
+                    decision
+                        .legal
+                        .iter()
+                        .map(|op| self.state.insert_definition(op)),
+                );
             }
             self.buffers = DecisionBuffers::take(decision);
         }
@@ -844,13 +849,22 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
         }
-        if automatic || actor.is_some_and(|i| self.state.is_automatic_actor(i)) {
-            let Some(choice) = self.state.automatic_operation(point, actor)? else {
+        let (point, actor) = if automatic || actor.is_some_and(|i| self.state.is_automatic_actor(i))
+        {
+            if let Some(choice) = self.state.automatic_operation(point, actor, automatic)? {
+                return self.execute_choice(point, Some(choice), None);
+            }
+            if automatic || point != DecisionPoint::NormalTurn || !self.has_unanswered_insert(false)
+            {
                 self.skip_window(point, actor);
                 return Ok(());
-            };
-            return self.execute_choice(point, Some(choice), None);
-        }
+            }
+            // 自动队员没有可用回合动作时，终结技仍按全队的控制权分配。
+            // 保留 selecting_unit，插入回点后可以回来选招，放弃时结束当前回合。
+            (DecisionPoint::Insert, None)
+        } else {
+            (point, actor)
+        };
         match self.state.prepare_manual_operations(
             point,
             actor,
