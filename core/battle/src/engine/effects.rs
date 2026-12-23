@@ -1039,6 +1039,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     state.apply_effects(actor, action, effects)
                 })?;
             }
+            Effect::SetTimer {
+                ref key,
+                speed,
+                ref remaining_av,
+            } => {
+                let av = self.evaluate(actor, remaining_av)?;
+                if self.units[actor].dynamic_values.resolve(key).is_some()
+                    || self.units[actor]
+                        .ultimate_resource
+                        .is_some_and(|b| b.dynamic_key() == Some(key))
+                {
+                    return Err(format!("timer conflicts with resource {key:?}"));
+                }
+                self.set_timer(actor, key, speed, av, None)?;
+                self.store_dynamic_value(actor, actor, key, av)?;
+            }
             Effect::SetDynamicValue {
                 ref key,
                 ref value,

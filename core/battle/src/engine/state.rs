@@ -853,6 +853,7 @@ pub(super) struct State<'a, F> {
     /// 场上单位、行动轴和候选操作，与稳定的历史下标分开管理。
     pub(super) field: FieldIndex,
     pub(super) axes: Vec<Axis<'a>>,
+    pub(super) timers: Vec<timeline::timer::Timer>,
     pub(super) summons: Vec<SummonAxis<'a>>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
@@ -1324,6 +1325,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             occupation_owner,
             control,
             axes,
+            timers: Vec::new(),
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
             enemy_timeline_suspension: EnemyTimelineSuspension::default(),

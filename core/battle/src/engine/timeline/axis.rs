@@ -5,6 +5,8 @@ use crate::engine::*;
 pub(in crate::engine) const COUNTDOWN: usize = 0;
 pub(in crate::engine) enum Next {
     Boundary,
+    /// 只结算到期效果，保留已经回答过的插入窗口。
+    Continue,
     Act(usize),
 }
 
@@ -23,6 +25,7 @@ pub(in crate::engine) enum AxisKind {
     Normal(UnitId),
     Summon { owner: UnitId, summon: SummonId },
     Independent(IndependentId),
+    Timer { owner: UnitId, slot: usize },
     Countdown,
 }
 
@@ -50,12 +53,16 @@ impl<'a> Axis<'a> {
     pub fn unit(&self) -> usize {
         match self.kind {
             AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit.0,
-            AxisKind::Independent(_) | AxisKind::Countdown => unreachable!("unit-owned axis"),
+            AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
+                unreachable!("unit-owned axis")
+            }
         }
     }
     pub fn is_enemy(&self, units: &[state::CombatUnit<'_>]) -> bool {
         match self.kind {
-            AxisKind::Normal(id) | AxisKind::Summon { owner: id, .. } => !units[id.0].ally,
+            AxisKind::Normal(id)
+            | AxisKind::Summon { owner: id, .. }
+            | AxisKind::Timer { owner: id, .. } => !units[id.0].ally,
             AxisKind::Independent(_) | AxisKind::Countdown => false,
         }
     }
@@ -64,7 +71,9 @@ impl<'a> Axis<'a> {
             return false;
         }
         match self.kind {
-            AxisKind::Normal(id) | AxisKind::Summon { owner: id, .. } => units[id.0].alive(),
+            AxisKind::Normal(id)
+            | AxisKind::Summon { owner: id, .. }
+            | AxisKind::Timer { owner: id, .. } => units[id.0].alive(),
             AxisKind::Independent(_) | AxisKind::Countdown => true,
         }
     }
@@ -122,8 +131,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             delta = wait;
             next = COUNTDOWN;
         }
-        let expire = self.character_wait(delta);
-        delta = expire.unwrap_or(delta);
         self.advance_form(delta);
         self.timeline.advance(delta)?;
         let deadline_ties = unit_first && delta == self.cycle_av();
@@ -137,17 +144,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
             }
         }
-        if expire.is_some() {
-            self.expire_characters()?;
-        }
-        Ok(
-            if self.notify_elapsed(delta)? || next == COUNTDOWN || expire.is_some() {
-                Next::Boundary
-            } else {
-                Next::Act(next)
-            },
-        )
+        let next = if next == COUNTDOWN {
+            Next::Boundary
+        } else {
+            Next::Act(next)
+        };
+        self.finish_advance(delta, next, false)
     }
+
     /// 锁定结束是独立的调度边界，解除后先处理等待中的主动请求。
     fn advance_locked(&mut self) -> Result<Next, String> {
         let mut delta = self
@@ -165,8 +169,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 next = Next::Act(i);
             }
         }
-        let expire = self.character_wait(delta);
-        delta = expire.unwrap_or(delta);
         self.timeline.advance(delta)?;
         self.advance_form(delta);
         self.enemy_timeline_suspension.remaining_av -= delta;
@@ -191,14 +193,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 None
             );
         }
-        if expire.is_some() {
-            self.expire_characters()?;
-        }
-        Ok(if self.notify_elapsed(delta)? || expire.is_some() {
-            Next::Boundary
-        } else {
-            next
-        })
+        self.finish_advance(delta, next, true)
+    }
+
+    /// 同刻先结清到期效果，再让会话重查行动权、候选与轮次边界。
+    fn finish_advance(&mut self, delta: f64, next: Next, locked: bool) -> Result<Next, String> {
+        let expired = self.settle_timers(locked)?;
+        let notified = self.notify_elapsed(delta)?;
+        Ok(expired.unwrap_or(if notified { Next::Boundary } else { next }))
     }
 
     pub(in crate::engine) fn summon_snapshots(&self) -> Vec<SummonAxisResult> {

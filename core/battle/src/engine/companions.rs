@@ -75,6 +75,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let owner = w.owner();
         let (name, energy) = w.exit();
+        self.cancel_timer_action(owner, "countdown");
         self.prepare_speed(owner, false)?;
         self.sync_speeds()?;
         if self.units[owner].alive() {
@@ -106,9 +107,16 @@ impl<F: DamageFormula> State<'_, F> {
             let id = self.companions[index].sprite_id();
             self.summon_memosprite(actor, id)?;
         }
-        let (advance, refresh_speed) =
-            self.companions[index].after_cast(&a.id, existing.is_none(), self.timeline.now);
-        if refresh_speed {
+        let (advance, reset) = self.companions[index].after_cast(&a.id, existing.is_none());
+        if let Some(speed) = reset {
+            let id = self.companions[index].sprite_id().to_owned();
+            self.set_timer(
+                actor,
+                "countdown",
+                speed,
+                DISTANCE / speed,
+                Some(Effect::DismissMemosprite { id }),
+            )?;
             self.prepare_speed(actor, false)?;
             self.sync_speeds()?;
         }
@@ -294,36 +302,6 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             self.companions[index].after_action();
-        }
-        Ok(())
-    }
-    /// 暂离期间的绝对时间不计入队友的角色倒计时。
-    pub(super) fn resume_character_countdowns(&mut self, elapsed: f64) {
-        for w in &mut self.companions {
-            if self.units[w.owner()].absent {
-                w.resume_countdown(elapsed);
-            }
-        }
-    }
-
-    pub(super) fn character_wait(&self, delta: f64) -> Option<f64> {
-        self.companions
-            .iter()
-            .filter(|w| !self.units[w.owner()].absent)
-            .filter_map(|w| w.countdown(self.timeline.now))
-            .map(|(wait, _)| wait)
-            .filter(|&wait| wait <= delta)
-            .min_by(f64::total_cmp)
-    }
-    pub(super) fn expire_characters(&mut self) -> Result<(), String> {
-        for index in 0..self.companions.len() {
-            let w = &self.companions[index];
-            let owner = w.owner();
-            if !self.units[owner].absent {
-                if let Some(sprite) = w.expired_sprite(self.timeline.now) {
-                    self.dismiss_memosprite(owner, self.units[sprite].spec.id)?;
-                }
-            }
         }
         Ok(())
     }

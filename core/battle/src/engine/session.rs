@@ -1318,8 +1318,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         } else if self.state.cycle_av() == 0. && !self.zero_time_due() {
             // 放弃由结束监听新解锁的终结技后，直接结束本轮，避免零时间推进再次询问。
             self.end_cycle(cancel)?;
-        } else if let axis::Next::Act(axis) = self.state.advance_to_next_axis()? {
-            self.start_axis(axis, cancel)?;
+        } else {
+            match self.state.advance_to_next_axis()? {
+                axis::Next::Act(axis) => self.start_axis(axis, cancel)?,
+                axis::Next::Boundary => {}
+                axis::Next::Continue => self.phase = Phase::Boundary(InsertWindow::Answered),
+            }
         }
         Ok(())
     }

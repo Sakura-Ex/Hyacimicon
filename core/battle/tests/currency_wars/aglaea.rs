@@ -273,6 +273,43 @@ fn countdown_expires_between_turns_and_returns_twenty_energy() {
     assert!(state(&advanced, SPRITE).alive);
     s.max_av = 100.01;
     assert!(!state(&simulate(&s, 42).unwrap(), SPRITE).alive);
+
+    // 62.5 AV 充满能量后先放弃插入。衣匠离场时再次询问，此时可以重新开大。
+    s.mechanics
+        .triggers
+        .last_mut()
+        .unwrap()
+        .effects
+        .push(Effect::Energy {
+            amount: 350.,
+            target: Target::SelfUnit,
+        });
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let mut asked = false;
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert {
+            let ult = d
+                .legal
+                .iter()
+                .find(|op| s.allies[0].actions[op.action].id == AGLAEA_ULTIMATE);
+            if d.observation.now == 100. {
+                assert!(!asked && ult.is_some());
+                assert!(d
+                    .observation
+                    .axis
+                    .iter()
+                    .all(|a| a.id != "weaver/countdown"));
+                asked = true;
+            }
+            let choice = ult.filter(|_| d.observation.now == 0.).cloned();
+            session.submit(id, choice).unwrap();
+        } else {
+            let choice = d.legal[0].clone();
+            session.submit(id, Some(choice)).unwrap();
+        }
+    }
+    assert!(asked);
 }
 
 #[test]

@@ -186,20 +186,5 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 waiting_av: form.distance / speed,
             });
         }
-        for w in &self.companions {
-            let owner = w.owner();
-            if self.units[owner].absent {
-                continue;
-            }
-            if let Some((waiting_av, speed)) = w.countdown(self.timeline.now) {
-                axis.push(AxisPosition {
-                    id: format!("{}/countdown", self.units[owner].spec.id),
-                    summon_owner: None,
-                    remaining_distance: waiting_av * speed,
-                    speed,
-                    waiting_av,
-                });
-            }
-        }
     }
 }

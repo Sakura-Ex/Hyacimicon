@@ -87,6 +87,8 @@ pub enum BattleEvent {
     SkillPointsSpent,
     /// 全局时钟实际推进一次，复活罚时不计入。
     TimeAdvanced,
+    /// 关联计时条自然到期，主体为拥有者，动作名为计时条的 key。
+    TimerExpired,
     /// 实际主动耗血后，事件主体为付出生命的单位。
     HpConsumed,
     /// 逐目标结算治疗，事件主体为治疗者，满血也分派。

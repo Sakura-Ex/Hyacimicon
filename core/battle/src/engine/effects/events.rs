@@ -74,7 +74,9 @@ impl<F: DamageFormula> State<'_, F> {
                     ..Default::default()
                 },
             ),
-            AxisKind::Independent(_) | AxisKind::Countdown => unreachable!("natural turn"),
+            AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
+                unreachable!("natural turn")
+            }
         }
     }
 

@@ -998,14 +998,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|p| std::mem::take(&mut p.id))
                 .unwrap_or_default();
             u.id.clone_into(&mut name);
+            let (speed, remaining_distance) = if let AxisKind::Timer { slot, .. } = u.kind {
+                name.push('/');
+                let timer = &self.timers[slot];
+                name.push_str(&timer.key);
+                (timer.speed, timer.speed * u.remaining)
+            } else {
+                (u.speed, u.remaining)
+            };
             let position = AxisPosition {
                 id: name,
                 summon_owner: match u.kind {
                     AxisKind::Summon { owner, .. } => Some(self.units[owner.0].spec.id.to_owned()),
                     _ => None,
                 },
-                remaining_distance: u.remaining,
-                speed: u.speed,
+                remaining_distance,
+                speed,
                 waiting_av: u.remaining / u.speed
                     + if u.is_enemy(&self.units) {
                         self.enemy_timeline_suspension.remaining_av

@@ -137,9 +137,47 @@ fn countdown_at_seventy_expires_before_the_next_normal_turn() {
     let mut s = raw(Front, 1);
     s.allies[0].stats.speed = 60.;
     s.allies[1].stats.speed = 1.;
-    let r = simulate(&install(s, build(1507, 160.), 2), 42).unwrap();
+    let s = install(s, build(1507, 160.), 2);
+    let r = simulate(&s, 42).unwrap();
     close(state(&r, "m").hp, 800.);
     close(loss(&r, "f0"), 750.);
+
+    // 到期发生在两次动作之间。结界自行消失，下一条输入直接选自然回合。
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let BattleStep::Decision(first) = session.advance().unwrap() else {
+        panic!()
+    };
+    let id = first.id;
+    let ult = first
+        .legal
+        .iter()
+        .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == ActionKind::Ultimate)
+        .unwrap()
+        .clone();
+    session.submit(id, Some(ult)).unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        if d.observation.now > 0. {
+            assert_eq!(d.point, battle_core::decision::DecisionPoint::NormalTurn);
+            close(d.observation.now, 10_000. / 60.);
+            assert!(d
+                .observation
+                .axis
+                .iter()
+                .all(|a| a.id != "m/blade_sp.remaining_av"));
+            return;
+        }
+        let id = d.id;
+        let timer = d
+            .observation
+            .axis
+            .iter()
+            .find(|a| a.id == "m/blade_sp.remaining_av")
+            .unwrap();
+        assert!(timer.summon_owner.is_none());
+        close(timer.waiting_av, 10_000. / 70.);
+        session.submit(id, None).unwrap();
+    }
+    panic!("缺少结界到期后的自然回合");
 }
 #[test]
 fn lethal_damage_ends_the_zone_and_heals_once() {

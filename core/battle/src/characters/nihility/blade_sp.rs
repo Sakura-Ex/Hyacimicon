@@ -70,6 +70,13 @@ fn compare(left: Expr, comparison: Comparison, value: f64) -> Condition {
         right: n(value),
     }
 }
+fn set_remaining(remaining_av: Expr) -> Effect {
+    Effect::SetTimer {
+        key: TIME.into(),
+        speed: 70.,
+        remaining_av,
+    }
+}
 fn active() -> Condition {
     compare(var(TIME), Comparison::Greater, 0.)
 }
@@ -267,7 +274,7 @@ fn skill(b: &CharacterBuild, follow: bool) -> Action {
         if b.eidolons >= 1 {
             effects.push(when(
                 active(),
-                vec![set(TIME, add(var(TIME), n(0.15 * DURATION)))],
+                vec![set_remaining(add(var(TIME), n(0.15 * DURATION)))],
             ));
         }
         action(FOLLOW, ActionKind::FollowUp, 30., effects)
@@ -286,7 +293,7 @@ fn ultimate(b: &CharacterBuild, level: f64) -> Action {
     let mut open = vec![
         apply(FIRE, AllEnemies),
         consume(0.2),
-        set(TIME, n(DURATION)),
+        set_remaining(n(DURATION)),
         apply(ZONE, SelfUnit),
         update_lock(),
     ];
@@ -439,11 +446,7 @@ fn energy(scene: &mut CharacterSetup<'_>) {
 }
 fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     // 结界销毁关闭能量条，G_EnergyCount 仅在入场时初始化。
-    let mut close = vec![
-        set(TIME, n(0.)),
-        remove(ZONE, SelfUnit),
-        apply(LOCK, SelfUnit),
-    ];
+    let mut close = vec![remove(ZONE, SelfUnit), apply(LOCK, SelfUnit)];
     if b.eidolons >= 1 {
         close.push(remove(E1, AllEnemies));
         for event in [
@@ -465,30 +468,13 @@ fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     if b.traces.b1 {
         close.push(floor_energy());
     }
-    listen(
-        scene,
-        BattleEvent::TimeAdvanced,
-        false,
-        vec![when(
-            active(),
-            vec![
-                set(
-                    TIME,
-                    sub(
-                        var(TIME),
-                        Expr::Event {
-                            field: EventValue::ElapsedAv,
-                        },
-                    ),
-                ),
-                when(
-                    compare(var(TIME), Comparison::LessEqual, 1e-9),
-                    close.clone(),
-                ),
-            ],
-        )],
-    );
-    // 归零时 HasModifier 不匹配，倒计时仍然可以读取。先恢复生命再移除本人状态。
+    scene.add_trigger(Trigger {
+        subject: Some(scene.owner().into()),
+        action: Some(TIME.into()),
+        ..Trigger::new(scene.owner(), BattleEvent::TimerExpired, close.clone())
+    });
+    // 保命会提前结束结界。先恢复生命并取消计时，再移除本人状态。
+    close.insert(0, set_remaining(n(0.)));
     close.insert(0, Effect::RestoreEventHp { fraction: 0.5 });
     listen(
         scene,

@@ -459,6 +459,15 @@ pub enum Effect {
         /// 依次执行的子效果。
         effects: Vec<Effect>,
     },
+    /// 设置执行者的关联计时条。到期发送 TimerExpired，动作名为 key。
+    SetTimer {
+        /// 专用动态变量名，计时期间可读取剩余 AV。
+        key: String,
+        /// 在行动条上显示的固定速度。
+        speed: f64,
+        /// 每次从当前时刻重新计时，零表示取消。
+        remaining_av: crate::expression::Expression,
+    },
     /// 按接受者的变量环境计算并写入持久变量。
     SetDynamicValue {
         /// 单位或临时作用域中的变量名。

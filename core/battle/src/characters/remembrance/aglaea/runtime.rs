@@ -13,7 +13,7 @@ const ACTIONS: [(&str, ActionKind); 4] = [
 pub(crate) struct Aglaea {
     owner: usize,
     sprite: Option<usize>,
-    deadline: Option<f64>,
+    supreme: bool,
     mark: Option<usize>,
     speed_stacks: u8,
     build: AglaeaBuild,
@@ -93,7 +93,7 @@ impl Aglaea {
             owner,
             build,
             sprite: None,
-            deadline: None,
+            supreme: false,
             mark: None,
             speed_stacks: 0,
             pierce: 0,
@@ -121,7 +121,7 @@ impl Aglaea {
     }
 
     pub(crate) fn supreme(&self) -> bool {
-        self.deadline.is_some()
+        self.supreme
     }
 
     pub(crate) fn allows(&self, actor: usize, action: &str) -> bool {
@@ -199,7 +199,7 @@ impl Aglaea {
     }
 
     pub(crate) fn exit(&mut self) -> f64 {
-        self.deadline = None;
+        self.supreme = false;
         self.sprite = None;
         self.speed_stacks = if self.build.point_b2 {
             self.speed_stacks.min(1)
@@ -231,30 +231,12 @@ impl Aglaea {
         }
     }
 
-    pub(crate) fn resume_countdown(&mut self, elapsed: f64) {
-        if let Some(end) = &mut self.deadline {
-            *end += elapsed;
-        }
-    }
-
-    pub(crate) fn countdown(&self, now: f64) -> Option<(f64, f64)> {
-        Some(((self.deadline? - now).max(0.), COUNTDOWN_SPEED))
-    }
-
-    pub(crate) fn expired_sprite(&self, now: f64) -> Option<usize> {
-        self.sprite
-            .filter(|_| self.deadline.is_some_and(|end| end <= now))
-    }
-
-    pub(crate) fn after_cast(&mut self, action: &str, summoned: bool, now: f64) -> bool {
-        if action == AGLAEA_ULTIMATE {
-            if self.sprite.is_some() {
-                self.deadline = Some(now + 10_000. / COUNTDOWN_SPEED);
-            }
-            true
-        } else {
-            summoned
-        }
+    /// 终结技每次重新计满一条，战技沿用已有的到期时点。
+    pub(crate) fn after_cast(&mut self, action: &str, summoned: bool) -> (bool, Option<f64>) {
+        let ultimate = action == AGLAEA_ULTIMATE;
+        let reset = ultimate && self.sprite.is_some();
+        self.supreme |= reset;
+        (ultimate || summoned, reset.then_some(COUNTDOWN_SPEED))
     }
 
     // 攻击力、穿透和无视防御由衣匠动态继承，给主人加一次即可。

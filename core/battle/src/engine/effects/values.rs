@@ -44,6 +44,19 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn write_dynamic_value(
         &mut self,
+        actor: usize,
+        recipient: usize,
+        key: &str,
+        amount: f64,
+    ) -> Result<(), String> {
+        if self.timer_owns_value(recipient, key) {
+            return Err(format!("use SetTimer to change active timer {key:?}"));
+        }
+        self.store_dynamic_value(actor, recipient, key, amount)
+    }
+
+    pub(super) fn store_dynamic_value(
+        &mut self,
         _actor: usize,
         recipient: usize,
         key: &str,
@@ -151,7 +164,9 @@ impl<F: DamageFormula> State<'_, F> {
             Source::Unit(i) => i,
             Source::Axis(i) => match self.axes[i].kind {
                 AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit.0,
-                AxisKind::Independent(_) | AxisKind::Countdown => return false,
+                AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
+                    return false
+                }
             },
         };
         let team = self.units[actor].ally;
