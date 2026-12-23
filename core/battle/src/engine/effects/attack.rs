@@ -18,27 +18,42 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
     )
 }
 
-// 独立攻击和附伤不追加当前帧的命中。可能包含直接命中的子树留到执行完再收尾。
+// 独立攻击和附伤使用各自的攻击帧。只检查可能追加当前攻击命中的子效果。
 fn can_extend_attack(effect: &Effect) -> bool {
-    starts_attack(effect)
-        || matches!(
-            effect,
-            Effect::AttackFinish
-                | Effect::Chance { .. }
-                | Effect::DynamicChance { .. }
-                | Effect::Limited { .. }
-                | Effect::WithDynamicScope { .. }
-                | Effect::WithAttackTypeAlias { .. }
-                | Effect::ForEachAttackTarget { .. }
-                | Effect::WithTargets { .. }
-                | Effect::WithScoredEnemy { .. }
-                | Effect::WithEnemyTargets { .. }
-                | Effect::RetargetAttackRandom { .. }
-                | Effect::Conditional { .. }
-                | Effect::Repeat { .. }
-                | Effect::RequestCounterOnAllyAttacked { .. }
-                | Effect::RequestFrontCounterOnAllyAttacked { .. }
-        )
+    extends_frame(effect, 0)
+}
+
+fn extends_frame(effect: &Effect, depth: usize) -> bool {
+    // 超出执行深度时交由效果执行器报错，避免在无效子树前提前派发完成事件。
+    if depth >= 64 || starts_attack(effect) {
+        return true;
+    }
+    let nested = |effects: &[Effect]| effects.iter().any(|e| extends_frame(e, depth + 1));
+    match effect {
+        Effect::AttackFinish => true,
+        Effect::Chance { effects, .. }
+        | Effect::DynamicChance { effects, .. }
+        | Effect::Limited { effects, .. }
+        | Effect::WithDynamicScope { effects, .. }
+        | Effect::WithAttackTypeAlias { effects, .. }
+        | Effect::ForEachAttackTarget { effects }
+        | Effect::WithTargets { effects, .. }
+        | Effect::WithScoredEnemy { effects, .. }
+        | Effect::WithEnemyTargets { effects, .. }
+        | Effect::Repeat { effects, .. } => nested(effects),
+        Effect::RetargetAttackRandom {
+            effects,
+            empty_effects,
+        } => nested(effects) || nested(empty_effects),
+        Effect::Conditional {
+            then_effects,
+            else_effects,
+            ..
+        } => nested(then_effects) || nested(else_effects),
+        Effect::RequestCounterOnAllyAttacked { on_queued, .. }
+        | Effect::RequestFrontCounterOnAllyAttacked { on_queued, .. } => nested(on_queued),
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -274,3 +274,61 @@ fn a_scored_ultimate_completes_a_manually_ended_attack_with_no_tail() {
     close(state(&result, "hero").energy, 10.);
     assert_eq!(result.actions, 1);
 }
+
+#[test]
+fn a_resource_only_loop_sees_the_completed_attack_before_the_next_selection() {
+    let mut s = scene(vec![
+        damage(100., Target::AbilityTarget),
+        Effect::AttackFinish,
+        select(),
+        Effect::Repeat {
+            count: battle_core::expression::Expression::Constant { value: 1. },
+            effects: vec![gain(Target::SelfUnit, -10.)],
+        },
+    ]);
+    s.mechanics.triggers.push(hook(
+        BattleEvent::AttackCompleted,
+        gain(Target::SelfUnit, 10.),
+    ));
+    let auto = simulate(&s, 42).unwrap();
+    close(state(&auto, "hero").energy, 0.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = segment(&mut session);
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("lost segment")
+    };
+    close(d.observation.units[0].energy, 10.);
+    session.submit_targeted(id, op, "other").unwrap();
+    close(state(&done(session), "hero").energy, 0.);
+}
+
+#[test]
+fn an_attack_inside_a_loop_keeps_the_completion_window_open() {
+    let mut s = scene(vec![
+        damage(100., Target::AbilityTarget),
+        Effect::AttackFinish,
+        select(),
+        Effect::Repeat {
+            count: battle_core::expression::Expression::Constant { value: 1. },
+            effects: vec![
+                gain(Target::SelfUnit, -10.),
+                damage(100., Target::AbilityTarget),
+                Effect::AttackFinish,
+            ],
+        },
+    ]);
+    s.mechanics.triggers.push(hook(
+        BattleEvent::AttackCompleted,
+        gain(Target::SelfUnit, 10.),
+    ));
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = segment(&mut session);
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("lost segment")
+    };
+    close(d.observation.units[0].energy, 0.);
+    session.submit_targeted(id, op, "other").unwrap();
+    let r = done(session);
+    close(state(&r, "hero").energy, 10.);
+    close(state(&r, "other").hp, 900.);
+}
