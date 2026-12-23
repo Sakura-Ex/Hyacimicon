@@ -3,6 +3,7 @@ mod charge_sequence;
 mod core;
 #[cfg(feature = "diagnostics")]
 mod engine;
+mod extra_turn;
 mod fork;
 #[cfg(feature = "diagnostics")]
 mod full_battle;
