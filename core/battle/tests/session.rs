@@ -1,4 +1,5 @@
 mod boundary_cases;
+mod charge_sequence;
 mod core;
 #[cfg(feature = "diagnostics")]
 mod engine;

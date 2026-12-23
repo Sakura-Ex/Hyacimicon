@@ -263,7 +263,7 @@ impl<'input> BattleSession<'input> {
 }
 
 /// 两次调度之间既没执行动作，也没有推进时间、轮次或波次时累计。
-/// 急救请求和提前到当前时刻的空回合都可能跨越选招暂停。
+/// 急救、同刻空回合与同一动作的连续分段都可能跨越选招暂停。
 #[derive(Clone, Copy, Default)]
 struct BoundaryBudget {
     last: (u32, f64, usize, usize),
@@ -1122,6 +1122,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     self.decide_or_pause(point, Some(actor), automatic)?
                 }
                 Phase::Segment => {
+                    // 分段共用已经计数的外层动作。约束零进展循环，避免再次扣除动作额度。
+                    self.budget.check(&self.state)?;
                     let segment = self.state.segment.ok_or("missing target segment")?;
                     let op = segment.operation(self.state.observed_actor_index(segment.actor));
                     if automatic

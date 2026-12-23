@@ -32,7 +32,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 - [引擎](../../../core/battle/src/engine.rs)推进时间轴、选招、状态与事件。[共用机制](../../../core/battle/src/mechanics.rs)提供属性、表达式和效果计算。[共用规则](../rules/README.md)维护需要与运营一致的输入类型。
 - 场景至少提供一波敌人，每波至少一个单位。启用有限队列时，把所有敌人按入场顺序放进同一波，用 `queue_capacity` 指定槽位数，最少一个。首波、换波和补位都遵循 `inactive_turns`。
 - 补位触发的转阶段、亡语与再次补位在选招前结清。普通回合和额外回合没有合法操作时直接收尾。仅剩终结技时可放弃插入，插入后若恢复了战技点，可在本回合继续选招。自动策略与手动选招共用可用资源和主目标检查，示例见[会话边界测试](../../../core/battle/tests/session/boundary_cases.rs)。
-- 急救执行效果，保留原有动作计数。若时间、动作数、轮次和波次均未变化，连续调度超过 10,000 次会返回错误，便于定位反复请求自身的效果和无限提前的空回合。
+- 急救执行效果，保留原有动作计数。若时间、动作数、轮次和波次均未变化，连续调度超过 10,000 次会返回错误。这项检查也覆盖同一次施放内的分段操作。充能必须消耗剩余次数，释放必须减少蓄力值且不能增加剩余次数。整次施放计一个动作，见[蓄力与释放测试](../../../core/battle/tests/session/charge_sequence.rs)。
 - 终结技资源按实例存入 `mechanics.resources`。固定费用用 `ResourceDefinition::paid`，不同的施放门槛和实付费用分别填 `threshold` 与 `cost`。旧 JSON 中 `ultimate_resources` 的费用会同时用作门槛和实付值。同一实例重复声明余额会报错。
 - 新机制先在[战斗测试](../../../core/battle/tests/battle.rs)中用可手算的单位复现。检查临界值、触发顺序、目标变化和分支独立性。涉及随机行为时记录场景、种子和操作序列。
 - 伤害、治疗、护盾和行动值以 [HSR_Nous 的固定版本](https://github.com/pzc2004/HSR_Nous/tree/f8935ddb407b297732fbd3c624d55897e3e648b9)为参考。随模块保留 [MIT 许可声明](../../../core/battle/HSR_NOUS_LICENSE)。本项目使用 [GPL-3.0-only](../../../LICENSE)。

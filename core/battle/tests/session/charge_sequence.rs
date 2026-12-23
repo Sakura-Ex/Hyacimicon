@@ -1,0 +1,184 @@
+//! 蓄力和释放都在一次终结技内完成，按剩余段数与蓄力值验证进展。
+use crate::common::*;
+use battle_core::{
+    batch::{run_batch, BatchRequest},
+    decision::DecisionPoint,
+    engine::{simulate, BattleSession, BattleStep},
+    expression::Expression,
+    model::*,
+};
+
+fn change(key: &str, amount: f64) -> Effect {
+    Effect::SetDynamicValue {
+        key: key.into(),
+        value: Expression::Add {
+            left: Box::new(Expression::Variable { key: key.into() }),
+            right: Box::new(Expression::Constant { value: amount }),
+        },
+        target: Target::SelfUnit,
+    }
+}
+
+fn sequence(remaining: f64) -> Scenario {
+    let mut hero = unit("hero", 100.);
+    hero.initial_energy = 100.;
+    hero.actions.extend([
+        Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action("ultimate", vec![])
+        },
+        Action {
+            kind: ActionKind::FollowUp,
+            ..action(
+                "charge",
+                vec![change("remaining", -1.), change("stored", 1.)],
+            )
+        },
+        Action {
+            kind: ActionKind::FollowUp,
+            ..action(
+                "release",
+                vec![change("stored", -1.), damage(10., Target::AllEnemies)],
+            )
+        },
+    ]);
+    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+    s.max_actions = 1;
+    s.mechanics.dynamic_values.insert(
+        "hero".into(),
+        [("remaining".into(), remaining), ("stored".into(), 0.)].into(),
+    );
+    s.mechanics.charge_sequences.insert(
+        "hero".into(),
+        ChargeSequence {
+            ultimate: "ultimate".into(),
+            charge: "charge".into(),
+            release: "release".into(),
+            remaining: "remaining".into(),
+            resource: "stored".into(),
+            release_at: 1,
+            finish: vec![damage(1., Target::AllEnemies)],
+        },
+    );
+    s
+}
+
+fn choose(
+    session: &mut BattleSession<'_>,
+    point: DecisionPoint,
+    slot: usize,
+) -> Result<(), String> {
+    let BattleStep::Decision(d) = session.advance()? else {
+        panic!("missing {point:?}")
+    };
+    assert_eq!(d.point, point);
+    let (id, op) = (
+        d.id,
+        d.legal.iter().find(|op| op.action == slot).unwrap().clone(),
+    );
+    session.submit(id, Some(op))
+}
+
+#[test]
+fn release_cannot_replenish_the_remaining_charges() {
+    let mut s = sequence(2.);
+    s.allies[0].actions[3].effects = vec![change("stored", -1.), change("remaining", 1.)];
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    choose(&mut session, DecisionPoint::Insert, 1).unwrap();
+    choose(&mut session, DecisionPoint::SegmentTarget, 2).unwrap();
+    let error = choose(&mut session, DecisionPoint::SegmentTarget, 3).unwrap_err();
+    assert!(
+        error.contains("release increased remaining charges"),
+        "{error}"
+    );
+    assert_eq!(session.advance().unwrap_err(), error);
+}
+
+#[test]
+fn all_segments_and_the_final_release_share_one_action() {
+    let s = sequence(2.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    choose(&mut session, DecisionPoint::Insert, 1).unwrap();
+    for index in [2, 3, 2] {
+        choose(&mut session, DecisionPoint::SegmentTarget, index).unwrap();
+    }
+    assert!(matches!(
+        session.advance().unwrap(),
+        BattleStep::Finished(_)
+    ));
+    for result in [session.into_result().unwrap(), simulate(&s, 42).unwrap()] {
+        assert_eq!(
+            (result.actions, result.termination),
+            (1, Termination::ActionLimit)
+        );
+        close(state(&result, "hero").energy, 0.);
+        close(state(&result, "hero").dynamic_values["remaining"], 0.);
+        close(state(&result, "hero").dynamic_values["stored"], 0.);
+        close(state(&result, "enemy").hp, 979.);
+    }
+}
+
+#[test]
+fn a_long_but_decreasing_sequence_still_obeys_the_schedule_budget() {
+    let mut s = sequence(6000.);
+    s.allies[0].actions[3].effects.truncate(1);
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(error.contains("scheduling budget"), "{error}");
+}
+
+#[test]
+fn invalid_release_is_rejected_in_batch_and_at_forced_completion() {
+    for remaining in [2., 1.] {
+        let mut s = sequence(remaining);
+        // 剩一次时直接触发尾段释放，剩两次时由自动策略选择释放。
+        s.allies[0].actions[3].effects = vec![change("stored", -1.), change("remaining", 1.)];
+        let error = simulate(&s, 42).unwrap_err();
+        assert!(
+            error.contains("release increased remaining charges"),
+            "{error}"
+        );
+        let batch = run_batch(
+            &s,
+            &BatchRequest {
+                trials: 2,
+                seed: 42,
+            },
+            &mut || false,
+        )
+        .unwrap_err();
+        assert!(
+            batch.contains("release increased remaining charges"),
+            "{batch}"
+        );
+
+        s.allies[0].actions[3].effects = vec![change("stored", 0.)];
+        let error = simulate(&s, 42).unwrap_err();
+        assert!(error.contains("release consumed no resource"), "{error}");
+    }
+}
+
+#[test]
+fn a_fork_can_cancel_at_an_unsubmitted_segment_without_changing_the_parent() {
+    let s = sequence(2.);
+    let mut parent = BattleSession::new(&s, 42).unwrap();
+    choose(&mut parent, DecisionPoint::Insert, 1).unwrap();
+    choose(&mut parent, DecisionPoint::SegmentTarget, 2).unwrap();
+    assert!(matches!(parent.advance().unwrap(), BattleStep::Decision(_)));
+    let mut child = parent.fork().unwrap();
+    let BattleStep::Finished(cancelled) = child.advance_cancellable(&mut || true).unwrap() else {
+        panic!("cancellation did not finish the fork");
+    };
+    assert_eq!(
+        (cancelled.actions, cancelled.termination),
+        (1, Termination::Cancelled)
+    );
+    close(state(cancelled, "hero").dynamic_values["stored"], 1.);
+    choose(&mut parent, DecisionPoint::SegmentTarget, 3).unwrap();
+    choose(&mut parent, DecisionPoint::SegmentTarget, 2).unwrap();
+    let BattleStep::Finished(done) = parent.advance().unwrap() else {
+        panic!("unexpected segment")
+    };
+    assert_eq!(done.termination, Termination::ActionLimit);
+    close(state(done, "enemy").hp, 979.);
+}
