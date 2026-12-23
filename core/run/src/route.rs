@@ -170,6 +170,7 @@ pub enum NodeOutcome {
 pub enum FinishNodeError {
     BalanceOverflow,
     GiftBalanceOverflow,
+    PopulationExceeded,
     WrongStage(WrongRouteStage),
     InvalidOutcome,
     InvalidProgress,
@@ -183,6 +184,7 @@ pub enum StartBattleError {
     NotCombatNode,
     EmptyFront,
     OverflowOccupied,
+    PopulationExceeded,
     /// 饮月上场后需要先在备战阶段确定百相共吟。
     MissingImbibitorChoice,
 }
@@ -343,6 +345,9 @@ impl RouteProgress {
         if run.has_overflow_occupants() {
             return Err(StartBattleError::OverflowOccupied);
         }
+        if run.over_population_limit() {
+            return Err(StartBattleError::PopulationExceeded);
+        }
         if run.front().iter().all(Option::is_none) {
             return Err(StartBattleError::EmptyFront);
         }
@@ -469,6 +474,7 @@ impl RouteProgress {
             }
             _ => return Err(FinishNodeError::InvalidOutcome),
         };
+        run.check_settlement_population(event)?;
         let perfect_battle = match outcome {
             NodeOutcome::Combat {
                 result,
@@ -715,6 +721,13 @@ impl RouteProgress {
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_settlement_stage()?;
         self.require_current(run)?;
+        // 外部已入账后失去人口加成，恢复容量后只重试推进。
+        if run.over_population_limit() {
+            return Err(WrongRouteStage {
+                expected: self.stage,
+                actual: RouteStage::Stale,
+            });
+        }
         Ok(self.advance(run, below))
     }
 

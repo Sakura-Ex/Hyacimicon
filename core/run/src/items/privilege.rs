@@ -29,6 +29,7 @@ impl RunState {
             items.equipment.push(upgraded);
         }
         items.consumables.remove(card_index);
+        self.sync_team_slots();
         true
     }
 }

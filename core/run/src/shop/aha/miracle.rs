@@ -145,6 +145,7 @@ impl RunState {
                 if !self.items.complete_equipment(miracle.ascended(), below) {
                     return Err(PurchaseError::InsufficientCandidates);
                 }
+                self.sync_team_slots();
             }
             // 哈基维利
             347 | 447 => {

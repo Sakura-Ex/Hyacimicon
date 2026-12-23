@@ -127,6 +127,11 @@ fn s2_diamonds_use_the_opened_material_or_a_second_diamond() {
             let extra = other.add_equipment(material);
             assert!(other.combine_in_bag(extra, diamond));
             assert_eq!(other.equipment().last().unwrap().definition_id, expected);
+            assert_eq!(other.back().len(), 6 + usize::from(expected == 350701));
+            assert_eq!(
+                other.population_limit(),
+                run.population_limit() + usize::from(expected == 350701)
+            );
         }
 
         let unit = run.field()[0].unwrap();

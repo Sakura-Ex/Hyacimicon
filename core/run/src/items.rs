@@ -221,9 +221,24 @@ impl RunState {
         &self.items.equipment
     }
 
+    fn wealth_crowns(&self) -> impl Iterator<Item = &Equipment> {
+        self.equipment()
+            .iter()
+            .filter(|item| item.definition_id == WEALTH_CROWN)
+    }
+
+    pub(crate) fn equipment_population(&self) -> usize {
+        // 持有即生效，多件暂按一份。
+        usize::from(self.wealth_crowns().next().is_some())
+    }
+
     /// 在部品栏创建装备，返回本局签发的稳定实例 ID。
     pub fn add_equipment(&mut self, definition_id: u32) -> u32 {
-        self.items.add_equipment(definition_id)
+        let id = self.items.add_equipment(definition_id);
+        if definition_id == WEALTH_CROWN {
+            self.sync_team_slots();
+        }
+        id
     }
 }
 impl Items {
@@ -249,7 +264,11 @@ impl RunState {
         ) else {
             return false;
         };
-        self.items.combine_pair(first, second)
+        let combined = self.items.combine_pair(first, second);
+        if combined {
+            self.sync_team_slots();
+        }
+        combined
     }
 
     pub fn equipment_slot_count(&self, unit: UnitId) -> usize {
@@ -282,6 +301,7 @@ impl RunState {
         }
         for held in slots.iter().flatten().copied() {
             if self.items.combine_pair(held, index) {
+                self.sync_team_slots();
                 return true;
             }
         }
@@ -304,7 +324,11 @@ impl RunState {
     }
 
     pub fn remove_equipment(&mut self, index: usize) -> Equipment {
-        self.items.equipment.remove(index)
+        let removed = self.items.equipment.remove(index);
+        if removed.definition_id == WEALTH_CROWN {
+            self.sync_team_slots();
+        }
+        removed
     }
 
     /// 依角色与原装备槽排序；产物占用较早材料的位置，再将前三件装回角色。
@@ -351,6 +375,7 @@ impl RunState {
         for index in used.into_iter().rev() {
             equipment.remove(index);
         }
+        self.sync_team_slots();
     }
 
     fn location_available(&self, location: EquipmentLocation, item: Equipment) -> bool {

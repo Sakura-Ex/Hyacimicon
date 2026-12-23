@@ -129,6 +129,7 @@ impl RunState {
             }
         }
         items.furnace_uses -= 1;
+        self.sync_team_slots();
         true
     }
 }

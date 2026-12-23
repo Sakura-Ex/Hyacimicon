@@ -1,6 +1,6 @@
 use crate::{
     RunState,
-    route::{NodeKind, RouteNode},
+    route::{FinishNodeError, NodeKind, RouteNode},
 };
 
 /// 除开局前两关和补给外的节点基础收入。
@@ -142,11 +142,37 @@ impl RunState {
         payout
     }
 
-    /// 与 preview_node 采用相同的完胜约定，以开战余额计算利息。
+    /// 与 preview_node 采用相同的完胜约定。无法保证人口和余额有效时使用 [Self::try_settle_node]。
     pub fn settle_node(&mut self, node: CompletedNode, opening_coins: u32) -> NodeSettlement {
+        self.try_settle_node(node, opening_coins)
+            .expect("node settlement exceeds the population or coin limit")
+    }
+
+    /// 按开战余额计算利息。战斗或奖励关超员、金币溢出时保留原状态。
+    pub fn try_settle_node(
+        &mut self,
+        node: CompletedNode,
+        opening_coins: u32,
+    ) -> Result<NodeSettlement, FinishNodeError> {
+        self.check_settlement_population(node)?;
         let payout = self.preview_node(node, opening_coins);
+        self.coins
+            .checked_add(payout.gold.total())
+            .ok_or(FinishNodeError::BalanceOverflow)?;
         self.apply_settlement(node, payout, node.assumed_perfect());
-        payout
+        Ok(payout)
+    }
+
+    pub(crate) fn check_settlement_population(
+        &self,
+        node: CompletedNode,
+    ) -> Result<(), FinishNodeError> {
+        if matches!(node, CompletedNode::Battle(_) | CompletedNode::Reward(_))
+            && self.over_population_limit()
+        {
+            return Err(FinishNodeError::PopulationExceeded);
+        }
+        Ok(())
     }
 
     /// 路线先核对本次节点收入和同时到期的奖励，再提交同一次预览。

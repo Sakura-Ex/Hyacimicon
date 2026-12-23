@@ -70,8 +70,6 @@ impl RunState {
                 .place(pos, None)
                 .expect("occupied companion slot");
             self.twin_dragons = None;
-            // 离场释放的后台位足以容纳缩容时需要移动的成员。
-            assert!(self.resize_team(self.shop_level(), self.extra_population));
             self.items.return_to_bag(back);
             self.update_field_traits(Some(back), None);
             self.remove_reserved_unit(back);
@@ -91,8 +89,8 @@ impl RunState {
         }
     }
     fn try_summon_companion(&mut self, source: UnitId) {
-        let bonus = Self::slot_bonus(self.shop_level(), self.extra_population, true);
-        let Some(slot) = self.board.open_back_slot(bonus) else {
+        let capacity = self.team_capacity(self.shop_level(), self.extra_population, true);
+        let Some(slot) = self.board.open_back_slot(capacity.slots) else {
             return;
         };
         let back = self.allocate_unit(Unit {

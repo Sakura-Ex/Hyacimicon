@@ -48,6 +48,11 @@ impl BenchOccupant {
     }
 }
 
+struct TeamCapacity {
+    slots: usize,
+    population: usize,
+}
+
 impl RunState {
     pub fn field(&self) -> &[Option<UnitId>] {
         self.board.field()
@@ -65,34 +70,53 @@ impl RunState {
         self.board.overflow()
     }
 
-    // 商店 11 级的人口已经计入等级，额外开放一个后台格。
-    fn slot_bonus(level: u8, extra: u8, paired: bool) -> usize {
-        usize::from(level == 11) + usize::from(extra) + usize::from(paired)
+    fn team_capacity(&self, level: u8, extra: u8, paired: bool) -> TeamCapacity {
+        let bonus = usize::from(extra) + usize::from(paired) + self.equipment_population();
+        // 商店 11 级的人口已经计入等级，额外开放一个后台格。
+        let slots = self.board.capacity(bonus + usize::from(level == 11));
+        TeamCapacity {
+            slots,
+            population: slots.min(usize::from(level) + bonus),
+        }
     }
 
-    fn limit(&self, level: u8, extra: u8, paired: bool) -> usize {
-        self.board
-            .capacity(Self::slot_bonus(level, extra, paired))
-            .min(usize::from(level) + usize::from(extra) + usize::from(paired))
-    }
-
-    pub fn population_limit(&self) -> usize {
-        self.limit(
+    fn current_capacity(&self) -> TeamCapacity {
+        self.team_capacity(
             self.shop_level(),
             self.extra_population,
             self.twin_dragons.is_some(),
         )
     }
 
-    pub(crate) fn resize_team(&mut self, level: u8, extra: u8) -> bool {
-        let paired = self.twin_dragons.is_some();
-        if self.board.fielded_units().count() > self.limit(level, extra, paired) {
-            return false;
-        }
-        self.board.resize(Self::slot_bonus(level, extra, paired))
+    pub fn population_limit(&self) -> usize {
+        self.current_capacity().population
     }
 
-    /// 设置商店等级和随队角色之外的额外人口。每点同时增加一个后台格。
+    pub(crate) fn over_population_limit(&self) -> bool {
+        let limit = self.current_capacity();
+        self.field().len() > limit.slots || self.board.fielded_units().count() > limit.population
+    }
+
+    /// 失去装备加成时保留放不下的后台成员，撤人或换到前台后再收回末格。
+    pub(crate) fn sync_team_slots(&mut self) {
+        let slots = self.current_capacity().slots;
+        if slots != self.field().len() {
+            self.board.resize(slots.max(self.board.minimum_slots()));
+        }
+    }
+
+    pub(crate) fn resize_team(&mut self, level: u8, extra: u8) -> bool {
+        let limit = self.team_capacity(level, extra, self.twin_dragons.is_some());
+        if self.board.fielded_units().count() > limit.population
+            || self.board.minimum_slots() > limit.slots
+        {
+            return false;
+        }
+        self.board.resize(limit.slots);
+        true
+    }
+
+    /// 设置除商店等级、随队角色和装备之外的额外人口。每点同时增加一个后台格。
     pub fn set_extra_population(&mut self, extra: u8) -> bool {
         if !self.resize_team(self.shop_level(), extra) {
             return false;
@@ -186,6 +210,7 @@ impl RunState {
             .expect("validated unit placement");
         if matches!(position, Position::Field(_)) {
             self.field_traits_changed(old, unit);
+            self.sync_team_slots();
         }
     }
 
@@ -204,6 +229,7 @@ impl RunState {
     pub fn swap_positions(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
         if let (Position::Field(i), Position::Field(j)) = (a, b) {
             self.reposition_field(i, j)?;
+            self.sync_team_slots();
             self.refresh_companion();
             return Ok(());
         }
@@ -235,6 +261,7 @@ impl RunState {
                 outgoing.and_then(BenchOccupant::unit),
                 incoming.and_then(BenchOccupant::unit),
             );
+            self.sync_team_slots();
         }
         Ok(())
     }

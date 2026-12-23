@@ -47,23 +47,25 @@ impl Board {
         }
     }
 
-    pub(super) fn open_back_slot(&mut self, bonus: usize) -> Option<Position> {
-        let limit = self.capacity(bonus).saturating_sub(FRONT_SLOTS);
-        if self.back().iter().flatten().count() >= limit || !self.resize(bonus) {
+    pub(super) fn open_back_slot(&mut self, slots: usize) -> Option<Position> {
+        let limit = slots.saturating_sub(FRONT_SLOTS);
+        if self.back().iter().flatten().count() >= limit {
             return None;
         }
+        self.resize(slots);
         self.back()
             .iter()
             .position(Option::is_none)
             .map(|i| Position::Field(FRONT_SLOTS + i))
     }
-    /// 收回末格前先确认后台容得下原有成员。只移动被收回格上的角色。
-    pub(super) fn resize(&mut self, bonus: usize) -> bool {
-        let slots = self.capacity(bonus);
+    pub(super) fn minimum_slots(&self) -> usize {
+        self.front().len() + self.back().iter().flatten().count()
+    }
+
+    /// 调用方先确认后台容量。只移动被收回格上的角色。
+    pub(super) fn resize(&mut self, slots: usize) {
+        debug_assert!(slots >= self.minimum_slots() && slots <= MAX_FIELD_UNITS);
         if slots < self.field.len() {
-            if self.back().iter().flatten().count() > slots.saturating_sub(FRONT_SLOTS) {
-                return false;
-            }
             for i in slots..self.field.len() {
                 if let Some(unit) = self.field[i].take() {
                     let free = self.field[FRONT_SLOTS..slots]
@@ -75,7 +77,6 @@ impl Board {
             }
         }
         self.field.resize(slots, None);
-        true
     }
 
     pub(crate) fn fielded_units(&self) -> impl Iterator<Item = UnitId> + '_ {

@@ -212,7 +212,9 @@ let result = simulate(&scene, start.seed)?;
 
 ### 上阵与赋能
 
-标准布局前台 4 格、后台 6 格。用 `front()` 和 `back()` 读取已开放格位。商店等级决定基础人口，升到 11 级时同步开放一个后台格。`set_extra_population` 设置商店等级和腾荒以外的额外人口，每点增加一个后台格。人口最多 13，后台最多 9 格，前台不足 4 格的自定义布局不开放后台。缩容时只将被收回格上的成员移至剩余后台空位。人口或后台格不足时拒绝变更，保留原状态。满人口允许换人，同名角色高低星可双向交换。普通战斗、遭遇和首领战开始时前台至少一人。角色定义表通过 `set_skill_ids` 登记技能编号，赋能由战斗系统处理。
+标准布局前台 4 格、后台 6 格。用 `front()` 和 `back()` 读取已开放格位。商店等级决定基础人口，升到 11 级时同步开放一个后台格。`set_extra_population` 只设置商店等级、腾荒和装备以外的额外人口，每点增加一个后台格。人口最多 13，后台最多 9 格，前台不足 4 格的自定义布局不开放后台。缩容时只将被收回格上的成员移至剩余后台空位。主动缩容时若人口或后台格不足，保留原状态。满人口允许换人，同名角色高低星可双向交换。普通战斗、遭遇和首领战开始时前台至少一人。角色定义表通过 `set_skill_ids` 登记技能编号，赋能由战斗系统处理。
+
+持有财富宝钻时自动增加 1 人口和一个后台格，多件暂按一份。移除最后一件后，若后台放不下，原成员暂留在场上。人数或格位超限时，开战、战斗结算和常规奖励关结算均返回 `PopulationExceeded`。可撤人、移动到前台或恢复容量。领取补给和茶歇不校验阵容，整局用 `claim_tea_break` 一次完成入账、登记和推进。
 
 ### 羁绊
 
@@ -507,6 +509,8 @@ let result = simulate(&scene, start.seed)?;
 ### 节点金币与火热连胜
 
 `run.preview_node(event, opening_coins)` 预览收益，`run.settle_node(event, opening_coins)` 在正式完成节点时一次性入账金币与商店经验。两者都返回 `NodeSettlement`，其中 `gold` 包含金币明细和结算后的连胜数，`shop_xp` 是该节点发放的经验。利息取开战余额。
+
+上述入账接口要求余额和人口合法。手动设置余额或变更装备后，建议用 `try_settle_node`，遇到 `BalanceOverflow` 或 `PopulationExceeded` 时保留原状态。若外部已入账后才丢失人口加成，`complete_node` 会以 `Stale` 拒绝超限阵容。恢复容量后只重试推进，避免重复入账。
 
 普通战斗、遭遇和首领使用 `CompletedNode::Battle(NodeResult::Win)` 或 `Loss`，常规奖励关使用 `CompletedNode::Reward(route.current())`。以上均发 2 点经验，并按商店已有规则升级和结转。补给使用 `Supply`，金币与经验均为 0。调用方确定幕后茶歇替代奖励战后，在 1-8、2-6 或 3-6 备战时调用 `MatchSession::claim_tea_break` 或 `RouteProgress::claim_tea_break`。每局限一次，成功按顺序收下本关晶矿并推进，失败保留掉落列表。领取奖励使用 `TeaBreak`，按领取时的金币余额计息，照发该关基础金币和连胜金币，经验为 0。见 4.7 资料快照 `a2fa24d` 的[玩家观察记录](../../game-data/match-observations.md)。
 
