@@ -923,6 +923,40 @@ mod recorded {
     }
 
     #[test]
+    fn a_dynamic_hit_keeps_the_enemy_selected_before_its_callback() {
+        let mut s = scene(vec![
+            enemy_segment(),
+            Effect::DynamicDamage {
+                scale: Scale::Attack,
+                ratio: E::Constant { value: 0. },
+                flat: E::Constant { value: 10. },
+                hits: 1,
+                can_crit: false,
+                target: Target::AbilityTarget,
+            },
+            Effect::Energy {
+                target: Target::AbilityTarget,
+                amount: 5.,
+            },
+        ]);
+        s.waves[0][1].initial_hp = 500.;
+        s.mechanics.triggers.push(hook(
+            "ally",
+            BattleEvent::BeforeAttackHit,
+            Some("ally"),
+            vec![enemy_segment()],
+        ));
+        for event in [BattleEvent::AfterAttack, BattleEvent::AttackCompleted] {
+            s.mechanics.triggers[0].event = event;
+            // 本击和追击落在 A，命中前监听重选的 B 只接收后续能量。
+            let r = replay_assist(&s, None, &["a"], None);
+            close(state(&r, "a").hp, 890.);
+            close(state(&r, "b").hp, 500.);
+            close(state(&r, "b").energy, 5.);
+        }
+    }
+
+    #[test]
     fn invalidated_requests_neither_draw_nor_pay() {
         for reason in ["empty", "locked", "energy", "points"] {
             let mut s = scene(vec![damage(10., Target::AllEnemies)]);

@@ -296,6 +296,8 @@ impl<F: DamageFormula> State<'_, F> {
         run: impl Fn(&mut Self, &mut combat::DamageBatch) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut victims = self.targets(actor, action, target)?;
+        // 命中前监听可重选后续效果的目标。本段的主目标与受击名单一起固定。
+        let primary = self.bound_target;
         let saved = self.attack.guard_candidate;
         let mut batch = if DAMAGE {
             self.before_attack_hits(actor, action, victims.as_mut_slice())?;
@@ -307,7 +309,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let result = self.for_each_active(actor, victims.enumerate(), |state, (index, victim)| {
             if state.units[victim].alive() {
-                state.with_hit_context(target, victim, index + 1, hit_index, |state| {
+                state.with_hit_context(target, primary, victim, index + 1, hit_index, |state| {
                     run(state, &mut batch)
                 })?;
             }
