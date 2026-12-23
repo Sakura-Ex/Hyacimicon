@@ -24,6 +24,16 @@ impl Heir {
 }
 
 impl Memosprite {
+    pub(in crate::assembly) fn inherit_base_speed(
+        &self,
+        speeds: &mut BTreeMap<String, f64>,
+        ratio: f64,
+    ) {
+        if let Some(&base) = speeds.get(&self.owner) {
+            speeds.entry(self.unit.id.clone()).or_insert(base * ratio);
+        }
+    }
+
     pub(in crate::assembly) fn inherit_panel(&mut self, source: &CurrencyWarsPanel) {
         let mut panel = source.clone();
         if let BattlePosition::Line { row, .. } = self.position {
@@ -267,12 +277,7 @@ pub(crate) struct MemospriteSetup<'a> {
 impl MemospriteSetup<'_> {
     pub(crate) fn inherit_base_speed(&mut self, ratio: f64) {
         let m = &mut self.mechanics;
-        let sprite = &m.memosprites[self.index];
-        if let Some(&base) = m.base_speed.get(&sprite.owner) {
-            m.base_speed
-                .entry(sprite.unit.id.clone())
-                .or_insert(base * ratio);
-        }
+        m.memosprites[self.index].inherit_base_speed(&mut m.base_speed, ratio);
     }
 
     pub(crate) fn set_automatic(&mut self) {

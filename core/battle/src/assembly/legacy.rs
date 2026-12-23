@@ -65,6 +65,20 @@ pub(crate) fn migrate_legacy_characters(
     Ok(())
 }
 
+impl crate::model::Mechanics {
+    /// 已组装的旧场景绕过角色安装。按主人补齐缺省的速度白值，保留独立配置。
+    pub(crate) fn restore_memosprite_speeds(&mut self) {
+        use crate::characters::remembrance::aglaea::{assembly::SPEED_RATIO, Aglaea};
+        for sprite in &self.memosprites {
+            if self.characters.aglaea.contains_key(&sprite.owner)
+                && sprite.unit.id == Aglaea::sprite_id(&sprite.owner)
+            {
+                sprite.inherit_base_speed(&mut self.base_speed, SPEED_RATIO);
+            }
+        }
+    }
+}
+
 /// 旧版用一个开关选择整套玩法。只在读取入口把它展开成角色各自的监听条件。
 fn migrate_performers(
     rules: &mut serde_json::Map<String, serde_json::Value>,

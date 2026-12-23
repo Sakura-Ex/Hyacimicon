@@ -131,6 +131,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> state::TargetFrame {
         state::TargetFrame {
             primary,
+            from_primary: false,
             anchor: primary.and_then(|i| self.units[i].position),
             target_index,
             hit_index: None,
@@ -165,6 +166,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .target_frame
             .filter(|_| selector == Target::ContextTarget)
             .unwrap_or_else(|| self.target_scope(self.bound_target, target_index));
+        frame.from_primary |= selector == Target::AbilityTarget;
         frame.hit_index = Some(hit_index);
         self.with_target_scope(target, frame, run)
     }
@@ -428,7 +430,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         } else {
                             finite(self.units[victim].health.max_hp * ratio, "true damage")?
                         };
-                        self.record_attack_recipient(actor, victim);
+                        self.record_attack_recipient(actor, victim, target);
                         let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
                         let result =
                             self.resolve_hit(source, victim, action, DamageResult::plain(amount));
@@ -652,13 +654,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             if target == Target::ContextTarget {
                                 state.apply_effects(actor, action, effects)?;
                             } else {
-                                state.apply_to_context_target(
-                                    actor,
-                                    action,
-                                    recipient,
-                                    index + 1,
-                                    effects,
-                                )?;
+                                let mut frame = state.target_scope(state.bound_target, index + 1);
+                                frame.from_primary = target == Target::AbilityTarget;
+                                state.with_target_scope(recipient, frame, |state| {
+                                    state.apply_effects(actor, action, effects)
+                                })?;
                             }
                         }
                         Ok(())
@@ -969,6 +969,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::SelectNextEnemy { target } => {
                 target.validate_segment_selector()?;
+                self.attack.selected_hit = false;
                 self.bound_target = self.targets(actor, action, target)?.next();
             }
             Effect::RetargetAttackRandom {
@@ -1308,7 +1309,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         if state.attack.guard_candidate == Some(victim) {
                             state.offer_attack_guard(actor, action, victim)?;
                         }
-                        state.record_attack_recipient(actor, victim);
+                        state.record_attack_recipient(actor, victim, target);
                         let snapshot = state.capture_dot(actor, element, ratio)?;
                         state.instant_dot(batch, victim, action, &snapshot)
                     })?;

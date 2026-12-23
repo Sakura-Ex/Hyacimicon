@@ -469,12 +469,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if unique && self.pending.has_follow_up(actor, index) {
             return Ok(());
         }
+        // 友方技能可以在后续段重新选敌。只有实际命中该敌人的攻击才交给队友追击。
+        let friendly = self
+            .current_action
+            .is_some_and(|a| self.targets_allies(a.actor, a.definition));
         let primary_target = self.event.target.filter(|&i| {
             self.attack.depth == 0
                 && self.units[i].ally != self.units[actor].ally
                 && self.current_action.as_mut().is_some_and(|active| {
                     (self.attack.owner == Some(active.actor) || self.attack.linked)
-                        && active.accepts_primary()
+                        && if friendly {
+                            self.attack.primary_was_hit()
+                        } else {
+                            active.accepts_primary()
+                        }
                 })
         });
         self.enqueue(Pending {
@@ -1166,23 +1174,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = segment.actor;
         let skill = self.units[actor].spec.actions.get(segment.action);
         let remaining = &skill.effects[from..];
-        let next_target = remaining.iter().enumerate().find_map(|(i, effect)| {
+        if let Some((next, target)) = remaining.iter().enumerate().find_map(|(i, effect)| {
             if let Effect::SelectNextEnemy { target } = effect {
                 Some((i, *target))
             } else {
                 None
             }
-        });
-        let (prefix, following) =
-            remaining.split_at(next_target.map_or(remaining.len(), |(i, _)| i));
-        // 首段选队友时，后续段选中的敌人只有在本段绑定攻击时才能供追击继承。
-        // 前一段的友方增益和后一段的选敌都不能决定本段的攻击目标。
-        if from > 0 && self.targets_allies(actor, skill) {
-            if let Some(active) = &mut self.current_action {
-                active.accepts_primary = Some(targets::has_chase_target(prefix));
-            }
-        }
-        if let Some((next, target)) = next_target {
+        }) {
+            let (prefix, following) = remaining.split_at(next);
             self.apply_attack_chunk(actor, &skill.id, prefix, following)?;
             target.validate_segment_selector()?;
             if self.units[actor].alive() && self.has_segment_target(actor) {
@@ -1209,6 +1208,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } = segment;
         let skill = self.units[actor].spec.actions.get(action);
         if turn.is_some() {
+            self.attack.selected_hit = false;
             if let Some(i) = target {
                 self.bound_target = Some(i);
             } else {
