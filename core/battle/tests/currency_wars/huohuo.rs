@@ -570,3 +570,69 @@ fn second_attack_can_use_the_last_charm_but_another_hit_cannot() {
         }
     }
 }
+
+#[test]
+fn back_charm_rechecks_after_a_self_cost_and_phase_change() {
+    for hp in [1., 100000.] {
+        let mut s = raw(Back, 1);
+        strike(&mut s, 600.);
+        s.allies[0].actions[0].effects.push(Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 0.75 },
+            minimum_hp: 1.,
+            target: Target::SelfUnit,
+        });
+        s.max_av = 20.;
+        s.max_actions = 8;
+        super::phase_first_enemy(&mut s, hp, false);
+        let r = simulate(&install(s, build(121702)), 42).unwrap();
+        close(state(&r, "a").hp, 775.);
+        close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 0.);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
+fn charm_accepts_unselectable_characters_and_living_unselectable_enemies() {
+    for (hide_ally, hide_enemy) in [(true, false), (false, true), (true, true)] {
+        let mut s = raw(Back, 1);
+        s.allies[0].stats.speed = 500.;
+        let mut effects = vec![];
+        if hide_enemy {
+            effects.push(restrict_turn(
+                &mut s,
+                "hide_foe",
+                Permission::Target,
+                Target::AllEnemies,
+                None,
+            ));
+        }
+        if hide_ally {
+            effects.push(
+                timed_status(
+                    &mut s,
+                    "hide_a",
+                    StatusKind::Control,
+                    2,
+                    &[battle_core::modifiers::Property::Restrict(
+                        Permission::Target,
+                    )],
+                    None,
+                    Target::SelfUnit,
+                )
+                .unwrap(),
+            );
+        }
+        effects.push(Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 0.7 },
+            minimum_hp: 1.,
+            target: Target::SelfUnit,
+        });
+        s.allies[0].actions = vec![action("pay", effects)];
+        s.max_av = 21.;
+        s.max_actions = 5;
+        let r = simulate(&install(s, build(121702)), 42).unwrap();
+        close(state(&r, "a").hp, 790.);
+        close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 0.);
+        assert_eq!(r.actions, 1);
+    }
+}

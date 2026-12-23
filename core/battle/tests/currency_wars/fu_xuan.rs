@@ -804,3 +804,86 @@ fn revival_does_not_reopen_the_expired_matrix() {
         }
     }
 }
+
+#[test]
+fn back_rescue_rechecks_lowest_front_hp_after_follow_up_permission_returns() {
+    let mut s = raw(Back, 2);
+    s.allies[1].stats.speed = 500.;
+    s.allies[1].actions = vec![action(
+        "pay",
+        vec![Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 0.75 },
+            minimum_hp: 1.,
+            target: Target::SelfUnit,
+        }],
+    )];
+    s.max_actions = 5;
+    s.max_av = 21.;
+    let mut s = setup(s, build(120802));
+    let lock = restrict_turn(
+        &mut s,
+        "freeze",
+        Permission::FollowUp,
+        Target::SelfUnit,
+        None,
+    );
+    s.mechanics
+        .register_trigger(Trigger::new("fx", BattleEvent::BattleStart, vec![lock]));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("a".into()),
+        ..Trigger::new(
+            "fx",
+            BattleEvent::TurnEnd,
+            vec![Effect::RevokeModifier {
+                id: "cw/status/freeze".into(),
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(points(&r), 0.);
+    assert!(state(&r, "a").hp > 600.);
+}
+
+#[test]
+fn back_rescue_needs_a_selectable_patient_but_only_a_living_enemy() {
+    // 一回合的限制在耗血者回合结束时消失，持续监听应在同一行动值补救。
+    for (fraction, hide_turns, expected) in
+        [(0.4, 0, 1.), (0.39, 2, 1.), (0.39, 1, 0.), (0.39, 0, 0.)]
+    {
+        let mut s = raw(Back, 2);
+        s.allies[1].stats.speed = 500.;
+        let mut effects = vec![restrict_turn(
+            &mut s,
+            "hide_foe",
+            Permission::Target,
+            Target::AllEnemies,
+            None,
+        )];
+        if hide_turns > 0 {
+            effects.push(
+                timed_status(
+                    &mut s,
+                    "hide_a",
+                    StatusKind::Control,
+                    hide_turns,
+                    &[battle_core::modifiers::Property::Restrict(
+                        Permission::Target,
+                    )],
+                    None,
+                    Target::SelfUnit,
+                )
+                .unwrap(),
+            );
+        }
+        effects.push(Effect::SetHpFraction {
+            fraction,
+            target: Target::SelfUnit,
+        });
+        s.allies[1].actions = vec![action("pay", effects)];
+        s.max_av = 21.;
+        s.max_actions = 5;
+        let r = simulate(&setup(s, build(120802)), 42).unwrap();
+        assert_eq!(points(&r), expected, "{fraction} with {hide_turns} turns");
+        assert_eq!(r.actions, if expected == 0. { 2 } else { 1 });
+    }
+}

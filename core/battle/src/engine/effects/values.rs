@@ -3,6 +3,17 @@ use crate::engine::*;
 use crate::expression::Expression;
 use crate::model::performers::ResourceId;
 
+fn compare(l: f64, comparison: Comparison, r: f64) -> bool {
+    match comparison {
+        Comparison::Equal => l == r,
+        Comparison::NotEqual => l != r,
+        Comparison::Greater => l > r,
+        Comparison::GreaterEqual => l >= r,
+        Comparison::Less => l < r,
+        Comparison::LessEqual => l <= r,
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 常量和当前事件参数在本次写入中共用。属性、生命与变量都属于各自的接收者。
     pub(super) fn set_dynamic_value(
@@ -314,6 +325,22 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.hp <= unit.health.max_hp * fraction
                 })
             }
+            Condition::RosterHp {
+                row,
+                comparison,
+                fraction,
+                include_unselectable,
+            } => {
+                if !(0.0..=1.0).contains(fraction) {
+                    return Err("roster HP threshold must be in [0, 1]".into());
+                }
+                self.field.side(self.units[actor].ally).iter().any(|&i| {
+                    let unit = &self.units[i];
+                    self.roster_on_row(i, *row)
+                        && (*include_unselectable || self.selectable(actor, i))
+                        && compare(unit.hp, *comparison, unit.health.max_hp * fraction)
+                })
+            }
             Condition::CanFollowUp => {
                 self.can_act(actor) && !self.units[actor].modifiers.restricted(Permission::FollowUp)
             }
@@ -328,6 +355,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .and_then(Source::unit)
                 .is_some_and(|i| i != actor && self.units[i].ally == self.units[actor].ally),
             Condition::HasSelectableEnemy => self.has_selectable_enemy(actor),
+            Condition::HasLivingEnemy => self.has_living_enemy(actor),
             Condition::ElationPromoted => self.elation_promoted(actor),
             Condition::ExtraTurn => self.in_extra_turn(actor),
             Condition::HasBanger => self.banger(actor) > 0.,
@@ -404,14 +432,7 @@ impl<F: DamageFormula> State<'_, F> {
             } => {
                 let l = self.evaluate(actor, left)?;
                 let r = self.evaluate(actor, right)?;
-                match comparison {
-                    Comparison::Equal => l == r,
-                    Comparison::NotEqual => l != r,
-                    Comparison::Greater => l > r,
-                    Comparison::GreaterEqual => l >= r,
-                    Comparison::Less => l < r,
-                    Comparison::LessEqual => l <= r,
-                }
+                compare(l, *comparison, r)
             }
             Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
             Condition::ExtraSkill => self

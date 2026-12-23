@@ -185,7 +185,8 @@ impl<'a, F> Registry<'a, F> {
                         effects,
                     });
                 }
-                PersistentResponse::FollowUp { action } => {
+                PersistentResponse::FollowUp { action }
+                | PersistentResponse::AllyFollowUp { action } => {
                     let action = State::<F>::follow_up_index(
                         &units[actor].spec.actions,
                         &rule.owner,
@@ -206,6 +207,10 @@ impl<'a, F> Registry<'a, F> {
                         actor,
                         action,
                         condition: &rule.condition,
+                        needs_enemy_target: matches!(
+                            rule.response,
+                            PersistentResponse::FollowUp { .. }
+                        ),
                         running: false,
                     });
                 }
@@ -311,6 +316,7 @@ pub(super) struct FollowUpWatch<'a> {
     pub(super) actor: usize,
     pub(super) action: ActionId,
     condition: &'a Condition,
+    needs_enemy_target: bool,
     pub(super) running: bool,
 }
 
@@ -355,7 +361,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.units[w.actor].spec.actions.get(w.action),
                 CastMode::Normal,
             )
-            && self.has_selectable_enemy(w.actor)
+            && (if w.needs_enemy_target {
+                self.has_selectable_enemy(w.actor)
+            } else {
+                self.has_living_enemy(w.actor)
+            })
             && self.condition(w.actor, w.condition)?)
     }
     /// 仅在完整结算边界复查。每个动作最多保留一份请求，不在嵌套回调中递归出手。

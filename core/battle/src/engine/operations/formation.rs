@@ -35,6 +35,11 @@ impl<F: DamageFormula> State<'_, F> {
             }
     }
 
+    /// 持续条件和逐目标效果共用同一个阵容与阵位判断。
+    pub(in crate::engine) fn roster_on_row(&self, i: usize, row: BattleRow) -> bool {
+        self.is_participating_character(i) && self.units[i].alive() && self.units[i].on_row(row)
+    }
+
     /// 施放前只读取已经绑定或可确定的目标，避免预先抽取随机目标。
     pub(in crate::engine) fn skill_targets_ally(&self, recipient: usize) -> Result<bool, String> {
         let Some(active) = self.current_action else {
@@ -433,7 +438,9 @@ impl<F: DamageFormula> State<'_, F> {
                 A::Support => pos == P::Support,
                 A::Beyond => pos == P::Beyond,
                 A::Row(row) => matches!(pos, P::Line { row: r, .. } if r == row),
-                A::RosterRow(row) => self.is_participating_character(i) && u.on_row(row),
+                A::RosterRow(row) | A::RosterRowIncludingUnselectable(row) => {
+                    self.roster_on_row(i, row)
+                }
                 A::Slot { row, slot } => pos == P::Line { row, slot },
                 A::Blast | A::ContextBlast | A::AllyBlast(_) | A::ContextAllyBlast
                     if center == Some(i) =>
@@ -458,7 +465,8 @@ impl<F: DamageFormula> State<'_, F> {
                     _ => false,
                 },
             };
-            if !selected || (q.area != A::Beyond && !self.selectable(actor, i)) {
+            let indirect = matches!(q.area, A::Beyond | A::RosterRowIncludingUnselectable(_));
+            if !selected || (!indirect && !self.selectable(actor, i)) {
                 continue;
             }
             let candidate = self.rank_candidate(q.order, i, pos, centered && center != Some(i))?;

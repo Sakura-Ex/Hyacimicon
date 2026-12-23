@@ -122,6 +122,14 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
+    /// 救援只要求敌人仍存活，即使其暂时不能成为攻击目标。
+    pub(in crate::engine) fn has_living_enemy(&self, actor: usize) -> bool {
+        self.field
+            .side(!self.units[actor].ally)
+            .iter()
+            .any(|&i| self.units[i].alive())
+    }
+
     /// 条件表达式和解控后的追击复查使用相同的主目标范围。
     pub(in crate::engine) fn has_selectable_enemy(&self, actor: usize) -> bool {
         self.field

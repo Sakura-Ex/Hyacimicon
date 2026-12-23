@@ -90,12 +90,20 @@ fn health(field: TargetHealthField) -> Expr {
     }
 }
 
-fn rescue(i: usize) -> Effect {
-    let area = TargetArea::RosterRow(BattleRow::Front);
-    let mut selection = TargetSelection::new(TargetSide::Friendly);
-    selection.area = area;
-    selection.order = TargetOrder::LowestHpRatio;
-    selection.count = Some(1);
+/// 护灵符检查和群疗使用同一批前台角色，包含受限者。先扣符再逐人净化和治疗。
+fn rescue(i: usize) -> (Condition, Vec<Effect>) {
+    let ready = Condition::All {
+        conditions: vec![
+            available(CHARMS),
+            Condition::HasLivingEnemy,
+            Condition::RosterHp {
+                row: BattleRow::Front,
+                comparison: Comparison::LessEqual,
+                fraction: 0.3,
+                include_unselectable: true,
+            },
+        ],
+    };
     let lost = Expr::Subtract {
         left: health(TargetHealthField::MaxHp).into(),
         right: health(TargetHealthField::Hp).into(),
@@ -104,22 +112,8 @@ fn rescue(i: usize) -> Effect {
         amount: product(lost, n([0.7, 0.8, 0.9][i])),
         target: ContextTarget,
     };
-    when(
-        Condition::All {
-            conditions: vec![available(CHARMS), Condition::HasSelectableEnemy],
-        },
-        vec![Effect::WithTargets {
-            selection,
-            effects: vec![when(
-                Condition::Compare {
-                    left: health(TargetHealthField::Hp),
-                    comparison: Comparison::LessEqual,
-                    right: product(health(TargetHealthField::MaxHp), n(0.3)),
-                },
-                vec![change(CHARMS, -1.), group_heal(area, heal)],
-            )],
-        }],
-    )
+    let area = TargetArea::RosterRowIncludingUnselectable(BattleRow::Front);
+    (ready, vec![change(CHARMS, -1.), group_heal(area, heal)])
 }
 
 fn front_character() -> Condition {
@@ -188,8 +182,17 @@ pub(super) fn install(
     reset.subject = Some(scene.owner().into());
     reset.action = Some(ULT.into());
     scene.add_trigger(reset);
+    let (ready, effects) = rescue(i);
+    let immediate = when(ready.clone(), effects.clone());
+    scene.add_persistent_listener(
+        ready,
+        PersistentResponse::Effects {
+            id: "huohuo.back.rescue".into(),
+            effects,
+        },
+    );
     let mut listen = |event, effects| scene.add_trigger(trigger(event, effects));
-    opening.push(rescue(i));
+    opening.push(immediate.clone());
     listen(BattleEvent::BattleStart, opening);
     listen(
         BattleEvent::UnitHpLost,
@@ -210,18 +213,11 @@ pub(super) fn install(
             )],
         );
     }
-    // 等同一攻击的目标全部结算后再消耗护灵符。非攻击损血在动作或回合开场阶段结束时补查。
+    // 等同一攻击的目标全部结算后再消耗护灵符。非攻击耗血和转阶段交给持续监听。
     listen(
         BattleEvent::UnitAttacked,
-        vec![when(front_character(), vec![rescue(i)])],
+        vec![when(front_character(), vec![immediate])],
     );
-    for event in [
-        BattleEvent::ActionEnd,
-        BattleEvent::WaveStart,
-        BattleEvent::NormalTurnStartEnd,
-    ] {
-        listen(event, vec![rescue(i)]);
-    }
     let front = || Condition::EventSourceOnRow {
         row: BattleRow::Front,
         roster_only: false,

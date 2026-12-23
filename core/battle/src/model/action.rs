@@ -880,6 +880,15 @@ pub enum Condition {
     FrontHpAtMost {
         fraction: f64,
     },
+    /// 指定排是否存在满足生命比例条件的存活阵容角色。排除忆灵和独立战斗事件。
+    /// 对照当前生命与生命上限乘以阈值，精确区分小于和小于等于。
+    RosterHp {
+        row: BattleRow,
+        comparison: Comparison,
+        fraction: f64,
+        /// 间接治疗可显式纳入处于不可选状态但仍在原格的角色。
+        include_unselectable: bool,
+    },
     /// 按事件来源的实时阵位筛选，可限定为阵容角色。
     EventSourceOnRow {
         row: BattleRow,
@@ -937,6 +946,8 @@ pub enum Condition {
     },
     /// 当前至少有一个可选敌人，排除等待转阶段和尚未补位的单位。
     HasSelectableEnemy,
+    /// 敌方仍有存活单位，包含暂时不可选的敌人，排除零血等待转阶段者。
+    HasLivingEnemy,
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
     ElationPromoted,
     ExtraTurn,

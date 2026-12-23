@@ -28,29 +28,7 @@ fn front(effects: Vec<Effect>) -> Effect {
     }
 }
 
-// 同一行动可使多人跌破阈值。实际插入时重选最低者，避免重复治疗已被相邻治疗救起的角色。
-fn lowest(effects: Vec<Effect>) -> Effect {
-    Effect::WithTargets {
-        selection: TargetSelection {
-            area: TargetArea::RosterRow(BattleRow::Front),
-            order: TargetOrder::LowestHpRatio,
-            count: Some(1),
-            ..TargetSelection::new(TargetSide::Friendly)
-        },
-        effects: vec![when(
-            vec![
-                compare(var(POINTS), Comparison::Greater, n(0.)),
-                compare(
-                    health(ContextTarget, TargetHealthField::Hp),
-                    Comparison::Less,
-                    mul(health(ContextTarget, TargetHealthField::MaxHp), 0.4),
-                ),
-            ],
-            effects,
-        )],
-    }
-}
-
+/// 前台角色跌破 40% 时请求回天。轮到回天时重选最低者，避免相邻治疗后重复扣点。
 fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
     define(
         scene,
@@ -58,16 +36,34 @@ fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
         vec![prop(Property::DamageBonus, [0.2, 0.4, 0.6][i])],
         2,
     )?;
-    let request = lowest(vec![Effect::RequestUniqueFollowUp {
-        action: RESCUE.into(),
-        inherit_primary: false,
-    }]);
-    for event in [
-        BattleEvent::WaveStart,
-        BattleEvent::FrontCharacterHpLost,
-        BattleEvent::ActionEnd,
-    ] {
-        listen(scene, event, false, vec![request.clone()]);
+    let ready = Condition::All {
+        conditions: vec![
+            compare(var(POINTS), Comparison::Greater, n(0.)),
+            Condition::RosterHp {
+                row: BattleRow::Front,
+                comparison: Comparison::Less,
+                fraction: 0.4,
+                include_unselectable: false,
+            },
+        ],
+    };
+    scene.add_persistent_listener(
+        ready.clone(),
+        PersistentResponse::AllyFollowUp {
+            action: RESCUE.into(),
+        },
+    );
+    // 保留开波和损血时的插入顺序。两条路径共用持续监听的入队检查。
+    for event in [BattleEvent::WaveStart, BattleEvent::FrontCharacterHpLost] {
+        listen(
+            scene,
+            event,
+            false,
+            vec![Effect::RequestUniqueFollowUp {
+                action: RESCUE.into(),
+                inherit_primary: false,
+            }],
+        );
     }
 
     let heal = Effect::WithTargets {
@@ -95,7 +91,18 @@ fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
         sp_gain: 0,
         energy_cost: 0.,
         energy_gain: 0.,
-        effects: vec![lowest(spend)],
+        effects: vec![when(
+            vec![ready],
+            vec![Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::RosterRow(BattleRow::Front),
+                    order: TargetOrder::LowestHpRatio,
+                    count: Some(1),
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: spend,
+            }],
+        )],
     })
 }
 
