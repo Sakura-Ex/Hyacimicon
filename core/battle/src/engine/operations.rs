@@ -38,16 +38,6 @@ pub(super) struct ActiveAction<'a> {
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
     definition: &'a Action,
-    /// 追击只继承敌方攻击目标。省略选敌时按动作定义判断。
-    accepts_primary: Option<bool>,
-}
-
-impl ActiveAction<'_> {
-    fn accepts_primary(&mut self) -> bool {
-        *self
-            .accepts_primary
-            .get_or_insert_with(|| targets::has_bound_enemy_hit(&self.definition.effects, 0))
-    }
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -99,7 +89,7 @@ impl DecisionBuffers {
     }
 }
 
-/// 回合选招和排队施放共用动作定义。首个分组可在第一次重新选敌前结束。
+/// 回合动作顶层的选敌点要暂停施放，等待手动提交或自动选敌。
 fn reselects_enemy(action: &Action) -> bool {
     action
         .effects
@@ -458,7 +448,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.enqueue_follow_up(actor, index)
     }
 
-    /// 沿用队友动作的原绑定。群攻、纯随机攻击和监听器内的独立攻击没有可继承的主目标。
+    /// 分组继承本组最后命中的主目标，完整攻击继承已命中的起始主目标。
+    /// 群攻、纯随机攻击和监听器内的独立攻击没有可继承的主目标。
     pub(super) fn request_follow_up_on_ally_attack(
         &mut self,
         actor: usize,
@@ -477,21 +468,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if unique && self.pending.has_follow_up(actor, index) {
             return Ok(());
         }
-        // 重新选敌和友方技能按实际命中继承。普通动作与连击仍沿用原动作绑定。
-        let by_hit = self.current_action.is_some_and(|a| {
-            reselects_enemy(a.definition) || self.targets_allies(a.actor, a.definition)
-        });
-        let target = if by_hit {
-            self.attack.hit_primary()
-        } else {
-            self.event.target
-        };
-        let primary_target = target.filter(|&i| {
+        // 追击只继承实际命中的主目标。队友可能执行子动作，外层技能不一定声明选敌。
+        let primary_target = self.attack.hit_primary().filter(|&i| {
             self.attack.depth == 0
                 && self.units[i].ally != self.units[actor].ally
-                && self.current_action.as_mut().is_some_and(|active| {
-                    (self.attack.owner == Some(active.actor) || self.attack.linked)
-                        && (by_hit || active.accepts_primary())
+                && self.current_action.is_some_and(|active| {
+                    self.attack.owner == Some(active.actor) || self.attack.linked
                 })
         });
         self.enqueue(Pending {
@@ -1340,7 +1322,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: action.kind,
             mode,
             definition: action,
-            accepts_primary: primary_target.map(|i| self.units[i].ally != self.units[actor].ally),
         });
         self.attack.owner = Some(actor);
         let spent = match mode {

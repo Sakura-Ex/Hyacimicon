@@ -828,7 +828,7 @@ mod recorded {
                 action: Some("extra".into()),
             },
         ]);
-        s.max_actions = 3;
+        s.max_actions = 4;
         s.waves[0][1].initial_hp = 500.;
         s.mechanics.triggers[0].action = Some("extra".into());
         s.allies[0].actions.push(Action {
@@ -850,7 +850,7 @@ mod recorded {
             "schema_version":1, "steps":[
                 skip,
                 {"point":"normal_turn","choice":{"kind":"action","actor":"ally","action":"strike","target":"a"}},
-                skip, skip
+                skip, skip, skip
             ],
             "random_outcomes":[{"step":3,"actor":"hunter","action":"chase",
                 "result":{"kind":"uniform_enemy","target":"c"}}]
@@ -858,8 +858,25 @@ mod recorded {
         let replayed = replay(&file, 42, &script).unwrap();
         let r = replayed.battle_result();
         close(state(r, "a").hp, 999.);
-        close(state(r, "b").hp, 485.);
+        close(state(r, "b").hp, 385.);
         close(state(r, "c").hp, 900.);
+    }
+
+    #[test]
+    fn the_first_group_cannot_inherit_a_hit_from_the_second_group() {
+        let mut s = scene(vec![
+            damage(10., Target::EnemyLowestHp),
+            Effect::AttackFinish,
+            damage(5., Target::AbilityTarget),
+            Effect::AttackFinish,
+        ]);
+        s.max_actions = 3;
+        s.waves[0][1].initial_hp = 500.;
+        // 首组没有命中主目标，独立抽取 C。第二组实际命中 A，追击沿用 A。
+        let r = play(&s, Some("a"), None, Some("c"), 2).unwrap();
+        close(state(&r, "a").hp, 895.);
+        close(state(&r, "b").hp, 490.);
+        close(state(&r, "c").hp, 900.);
     }
 
     #[test]
