@@ -207,6 +207,32 @@ fn all_variants_and_stars_are_selected_by_id() {
 }
 
 #[test]
+fn initial_energy_seeds_personal_resources_before_the_first_decision() {
+    use battle_core::{decision::DecisionPoint, engine::BattleSession};
+    for (role, ready) in [(1220, 6.), (122002, 6.), (1308, 9.), (130802, 9.)] {
+        for initial in [None, Some(0.), Some(3.)] {
+            let mut hero = unit("hero", 100.);
+            hero.initial_energy = ready;
+            let mut s = scenario(vec![hero], vec![vec![unit("foe", 1.)]]);
+            let b = super::build_at("hero", role, initial);
+            s.install_lineup(&[b], TeamBuild::default()).unwrap();
+            let expected = initial.unwrap_or(ready);
+            close(s.mechanics.resources["hero"].initial, expected);
+            close(s.allies[0].initial_energy, 0.);
+            let mut session = BattleSession::new(&s, 42).unwrap();
+            let first = super::next_decision(&mut session);
+            let actor = super::observed(&first, "hero");
+            close(actor.ultimate_resource.unwrap(), expected);
+            assert_eq!(
+                first.point == DecisionPoint::Insert,
+                initial.is_none(),
+                "role {role}"
+            );
+        }
+    }
+}
+
+#[test]
 fn existing_adjustments_survive_and_a_real_zero_overrides_trial_energy() {
     let mut s = raw();
     let mut builds = team();

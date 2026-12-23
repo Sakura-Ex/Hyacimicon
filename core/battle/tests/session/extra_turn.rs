@@ -1,0 +1,951 @@
+//! 额外回合可以插在选招中，收尾引起的场面变化要在下一次行动前生效。
+use crate::common::*;
+use battle_core::{
+    batch::{run_batch, BatchRequest},
+    decision::DecisionPoint,
+    engine::{simulate, BattleSession, BattleStep},
+    expression::Expression,
+    model::*,
+};
+
+fn hook(owner: &str, event: BattleEvent, effect: Effect) -> Trigger {
+    Trigger {
+        owner: owner.into(),
+        event,
+        subject: None,
+        action: None,
+        uses: 1,
+        effects: vec![effect],
+        expires_on: None,
+        duration: 0,
+    }
+}
+
+fn extra(action: Option<&str>) -> Effect {
+    Effect::Request {
+        kind: RequestKind::ExtraTurn,
+        action: action.map(String::from),
+        target: Target::SelfUnit,
+    }
+}
+
+fn energy(amount: f64) -> Effect {
+    Effect::Energy {
+        target: Target::SelfUnit,
+        amount,
+    }
+}
+
+fn duel() -> Scenario {
+    scenario(vec![unit("hero", 100.)], vec![vec![unit("boss", 1.)]])
+}
+
+fn stepped(s: &Scenario) -> BattleResult {
+    let mut session = BattleSession::new(s, 42).unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let (id, op) = (d.id, d.legal.first().cloned());
+        session.submit(id, op).unwrap();
+    }
+    session.into_result().unwrap()
+}
+
+#[test]
+fn closing_damage_cancels_the_interrupted_natural_choice() {
+    let mut s = duel();
+    let mut ally = unit("ally", 80.);
+    ally.actions = vec![action("win", vec![damage(1000., Target::AllEnemies)])];
+    s.allies.push(ally);
+    s.mechanics
+        .uninterruptible_extra_turns
+        .insert("hero".into());
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::TurnStart, extra(None)),
+        hook(
+            "hero",
+            BattleEvent::ExtraTurnEnd,
+            damage(1000., Target::SelfUnit),
+        ),
+    ]);
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 2));
+        close(state(&r, "hero").hp, 0.);
+        close(r.elapsed_av, 125.);
+    }
+    let batch = run_batch(
+        &s,
+        &BatchRequest {
+            trials: 2,
+            seed: 42,
+        },
+        &mut || false,
+    )
+    .unwrap();
+    assert_eq!(batch.wins, 2);
+}
+
+fn add_death_rattle(s: &mut Scenario) {
+    let mut enemy = unit("reporter", 1.);
+    enemy.initial_hp = 500.;
+    enemy.actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action("photo", vec![damage(100., Target::AbilityTarget)])
+    });
+    s.waves[0].push(enemy);
+    s.mechanics.triggers.push(hook(
+        "reporter",
+        BattleEvent::DeathRattle,
+        Effect::RequestDeathRattle {
+            action: "photo".into(),
+        },
+    ));
+}
+
+#[test]
+fn death_rattle_from_closing_damage_spends_the_last_action() {
+    let mut s = duel();
+    s.max_actions = 2;
+    s.allies[0]
+        .actions
+        .insert(0, action("win", vec![damage(1000., Target::AllEnemies)]));
+    add_death_rattle(&mut s);
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::BattleStart, extra(Some("wait"))),
+        hook(
+            "hero",
+            BattleEvent::ExtraTurnEnd,
+            damage(500., Target::AllEnemies),
+        ),
+    ]);
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!(
+            (r.outcome, r.termination, r.actions),
+            (Outcome::Incomplete, Termination::ActionLimit, 2)
+        );
+        close(r.elapsed_av, 0.);
+        close(state(&r, "hero").hp, 900.);
+        close(state(&r, "boss").hp, 500.);
+    }
+    let batch = run_batch(
+        &s,
+        &BatchRequest {
+            trials: 2,
+            seed: 42,
+        },
+        &mut || false,
+    )
+    .unwrap();
+    assert_eq!((batch.incomplete, batch.wins), (2, 0));
+    s.max_actions = 3;
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!((r.outcome, r.actions), (Outcome::Victory, 3));
+}
+
+fn change_phase(preselected: Option<&str>, replacement: Option<Vec<Action>>) -> Scenario {
+    let mut s = duel();
+    s.allies[0].actions = vec![action("win", vec![damage(1000., Target::AllEnemies)])];
+    s.waves[0][0].actions = vec![action("hit", vec![damage(1000., Target::AllEnemies)])];
+    s.mechanics.inactive_turns.insert("boss".into());
+    s.mechanics.enemy_phases.insert(
+        "boss".into(),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            actions: replacement,
+            ..Default::default()
+        }],
+    );
+    s.mechanics.triggers.extend([
+        hook("boss", BattleEvent::BattleStart, extra(preselected)),
+        hook(
+            "hero",
+            BattleEvent::ExtraTurnStart,
+            damage(1000., Target::AllEnemies),
+        ),
+        hook("hero", BattleEvent::ExtraTurnEnd, energy(10.)),
+    ]);
+    s
+}
+
+#[test]
+fn phase_change_retains_a_choice_when_the_action_table_is_inherited() {
+    for action in [Some("hit"), None] {
+        let s = change_phase(action, None);
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!((r.outcome, r.actions), (Outcome::Defeat, 1));
+        close(r.elapsed_av, 0.);
+    }
+}
+
+#[test]
+fn replacing_the_action_table_invalidates_the_old_slot_but_still_closes() {
+    let replacement = action("hit", vec![damage(600., Target::AllEnemies)]);
+    let mut s = change_phase(Some("hit"), Some(vec![replacement]));
+    for shorter in [false, true] {
+        if shorter {
+            s.waves[0][0].actions.insert(0, idle());
+        }
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 1));
+        close(state(&r, "hero").hp, 1000.);
+        close(state(&r, "hero").energy, 10.);
+    }
+}
+
+fn one_skill() -> Scenario {
+    let mut s = duel();
+    s.ally_skill_points.initial = 1;
+    s.allies[0].actions = vec![Action {
+        kind: ActionKind::Skill,
+        sp_cost: 1,
+        ..action("strike", vec![damage(100., Target::AllEnemies)])
+    }];
+    s.mechanics.triggers.push(hook(
+        "hero",
+        BattleEvent::ExtraTurnEnd,
+        damage(1000., Target::AllEnemies),
+    ));
+    s
+}
+
+#[test]
+fn payment_failure_after_turn_start_still_dispatches_turn_end() {
+    for action in [Some("strike"), None] {
+        let mut s = one_skill();
+        s.max_av = 50.;
+        s.mechanics.triggers.extend([
+            hook("hero", BattleEvent::BattleStart, extra(action)),
+            hook(
+                "hero",
+                BattleEvent::ExtraTurnStart,
+                Effect::SkillPoints {
+                    amount: Expression::Constant { value: -1. },
+                },
+            ),
+        ]);
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!(
+                (r.outcome, r.actions, r.ally_skill_points),
+                (Outcome::Victory, 0, 0)
+            );
+            close(r.elapsed_av, 0.);
+        }
+    }
+}
+
+#[test]
+fn empty_extra_turn_closes_before_the_cycle_expires() {
+    for max_av in [100., 101.] {
+        let mut s = one_skill();
+        s.max_av = max_av;
+        s.mechanics.unit_before_cycle = true;
+        s.mechanics
+            .triggers
+            .push(hook("hero", BattleEvent::TurnEnd, extra(None)));
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!((r.outcome, r.actions), (Outcome::Victory, 1));
+            close(r.elapsed_av, 100.);
+        }
+    }
+}
+
+#[test]
+fn the_last_allowed_action_can_finish_its_extra_turn() {
+    let mut s = one_skill();
+    s.max_actions = 1;
+    s.mechanics
+        .triggers
+        .push(hook("hero", BattleEvent::BattleStart, extra(None)));
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!((r.outcome, r.actions), (Outcome::Victory, 1));
+}
+
+fn ready_after_extra_turn() -> Scenario {
+    let mut s = duel();
+    s.allies[0].actions.extend([
+        Action {
+            energy_gain: 100.,
+            ..action("prepare", vec![])
+        },
+        Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action("ult", vec![damage(100., Target::AllEnemies)])
+        },
+    ]);
+    s
+}
+
+fn decline_ready_ultimate(session: &mut BattleSession<'_>) {
+    loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missed the ultimate window");
+        };
+        let ready = d.point == DecisionPoint::Insert && !d.legal.is_empty();
+        let choice = (d.point != DecisionPoint::Insert).then(|| d.legal[0].clone());
+        let id = d.id;
+        session.submit(id, choice).unwrap();
+        if ready {
+            break;
+        }
+    }
+}
+
+#[test]
+fn closing_reinforcement_does_not_repeat_an_answered_insert_window() {
+    let mut s = ready_after_extra_turn();
+    s.waves[0].push(unit("reserve", 1.));
+    s.mechanics.queue_capacity = Some(1);
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::BattleStart, extra(Some("prepare"))),
+        hook(
+            "hero",
+            BattleEvent::ExtraTurnEnd,
+            damage(1000., Target::AllEnemies),
+        ),
+    ]);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    decline_ready_ultimate(&mut session);
+    let BattleStep::Decision(next) = session.advance().unwrap() else {
+        panic!("missing turn")
+    };
+    assert_eq!(next.point, DecisionPoint::NormalTurn);
+    close(next.observation.now, 100.);
+    assert!(next
+        .observation
+        .units
+        .iter()
+        .any(|u| u.id == "reserve" && u.alive));
+    assert!(next.legal.iter().any(|op| op.action == 2));
+}
+
+#[test]
+fn a_final_av_extra_turn_allows_one_insert_before_end_and_can_decline_it() {
+    let mut s = ready_after_extra_turn();
+    s.mechanics.unit_before_cycle = true;
+    s.max_av = 100.;
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::TurnEnd, extra(Some("prepare"))),
+        hook("hero", BattleEvent::ExtraTurnEnd, energy(10.)),
+        hook(
+            "hero",
+            BattleEvent::ExtraTurnEnd,
+            damage(50., Target::AllEnemies),
+        ),
+    ]);
+    // 只有先消耗 100 点再触发回合收尾才会剩下 10 点。
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(
+        (r.actions, r.termination),
+        (3, Termination::AvBudgetExhausted)
+    );
+    close(state(&r, "hero").energy, 10.);
+    close(state(&r, "boss").hp, 850.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    decline_ready_ultimate(&mut session);
+    let mut polls = 0;
+    let BattleStep::Finished(r) = session
+        .advance_cancellable(&mut || {
+            polls += 1;
+            true
+        })
+        .unwrap()
+    else {
+        panic!("only closing events remain");
+    };
+    assert_eq!(
+        (r.actions, r.termination),
+        (2, Termination::AvBudgetExhausted)
+    );
+    close(state(r, "hero").energy, 100.);
+    close(state(r, "boss").hp, 950.);
+    assert_eq!(polls, 0);
+}
+
+#[test]
+fn opening_damage_can_spend_the_budget_before_the_extra_turn_selects() {
+    let mut s = duel();
+    s.max_actions = 1;
+    add_death_rattle(&mut s);
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::BattleStart, extra(None)),
+        hook(
+            "hero",
+            BattleEvent::ExtraTurnStart,
+            damage(500., Target::AllEnemies),
+        ),
+        hook("hero", BattleEvent::ExtraTurnEnd, energy(10.)),
+    ]);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!((r.actions, r.termination), (1, Termination::ActionLimit));
+    close(state(&r, "hero").hp, 900.);
+    close(state(&r, "hero").energy, 10.);
+}
+
+#[test]
+fn the_cycle_priority_also_applies_to_requests_created_by_closing_events() {
+    for first in [false, true] {
+        let mut s = duel();
+        s.max_av = 50.;
+        s.mechanics.unit_before_cycle = first;
+        s.allies[0]
+            .actions
+            .push(action("win", vec![damage(1000., Target::AllEnemies)]));
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 1.,
+            av_penalty: 50.,
+        });
+        s.mechanics
+            .uninterruptible_extra_turns
+            .insert("hero".into());
+        s.mechanics.triggers.extend([
+            hook("hero", BattleEvent::BattleStart, extra(Some("wait"))),
+            hook(
+                "hero",
+                BattleEvent::ExtraTurnEnd,
+                damage(1000., Target::SelfUnit),
+            ),
+            hook("hero", BattleEvent::ExtraTurnEnd, extra(Some("win"))),
+        ]);
+        let result = simulate(&s, 42).unwrap();
+        close(result.penalty_av, 50.);
+        let expected = if first {
+            (Outcome::Victory, 2)
+        } else {
+            (Outcome::Defeat, 1)
+        };
+        assert_eq!((result.outcome, result.actions), expected);
+    }
+}
+
+#[test]
+fn a_new_cycle_opens_a_new_insert_window_after_a_decline() {
+    let mut s = ready_after_extra_turn();
+    s.max_av = 200.;
+    s.mechanics.cycles = vec![100., 100.];
+    s.mechanics.unit_before_cycle = true;
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::TurnEnd, extra(Some("prepare"))),
+        hook(
+            "hero",
+            BattleEvent::ExtraTurnEnd,
+            damage(50., Target::AllEnemies),
+        ),
+    ]);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    decline_ready_ultimate(&mut session);
+    let BattleStep::Decision(next) = session.advance().unwrap() else {
+        panic!("missing new cycle")
+    };
+    assert_eq!(next.point, DecisionPoint::Insert);
+    assert_eq!(next.observation.cycle, 2);
+    assert_eq!(next.legal.len(), 1);
+    close(next.observation.now, 100.);
+}
+
+#[test]
+fn a_request_from_the_final_cycle_end_cannot_start_another_turn() {
+    let mut s = duel();
+    s.max_av = 50.;
+    s.mechanics.unit_before_cycle = true;
+    s.mechanics
+        .uninterruptible_extra_turns
+        .insert("hero".into());
+    s.mechanics
+        .triggers
+        .push(hook("hero", BattleEvent::CycleEnd, extra(None)));
+    let result = simulate(&s, 42).unwrap();
+    assert_eq!(
+        (result.actions, result.termination),
+        (0, Termination::AvBudgetExhausted)
+    );
+}
+
+#[test]
+fn an_extra_turn_at_zero_av_can_insert_an_ultimate_without_a_turn_end_listener() {
+    let mut s = ready_after_extra_turn();
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    s.mechanics
+        .triggers
+        .push(hook("hero", BattleEvent::TurnEnd, extra(Some("prepare"))));
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(
+        (r.actions, r.termination),
+        (3, Termination::AvBudgetExhausted)
+    );
+    close(state(&r, "boss").hp, 900.);
+}
+
+#[test]
+fn a_preselected_extra_turn_can_retarget_without_double_payment() {
+    let mut s = duel();
+    s.waves[0][0].initial_hp = 900.;
+    s.waves[0].push(unit("other", 1.));
+    s.max_actions = 1;
+    s.ally_skill_points.initial = 2;
+    s.allies[0].actions = vec![Action {
+        sp_cost: 1,
+        ..action(
+            "two_hits",
+            vec![
+                damage(100., Target::AbilityTarget),
+                Effect::SelectNextEnemy {
+                    target: Target::EnemyLowestHp,
+                },
+                damage(100., Target::AbilityTarget),
+            ],
+        )
+    }];
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::BattleStart, extra(Some("two_hits"))),
+        hook("hero", BattleEvent::ExtraTurnEnd, energy(10.)),
+    ]);
+
+    let automatic = simulate(&s, 42).unwrap();
+    close(state(&automatic, "boss").hp, 700.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missed the second hit");
+        };
+        if d.point == DecisionPoint::SegmentTarget {
+            assert_eq!(d.observation.segment_index, Some(2));
+            break (d.id, d.legal[0].clone());
+        }
+        assert_eq!(d.point, DecisionPoint::Insert);
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    };
+    let mut fork = session.fork().unwrap();
+    fork.submit(id, Some(op.clone())).unwrap();
+    let BattleStep::Finished(default) = fork.advance().unwrap() else {
+        panic!("default target did not finish");
+    };
+    close(state(default, "boss").hp, 700.);
+    session.submit_targeted(id, op, "other").unwrap();
+    let BattleStep::Finished(manual) = session.advance().unwrap() else {
+        panic!("extra turn did not finish");
+    };
+    close(state(manual, "boss").hp, 800.);
+    close(state(manual, "other").hp, 900.);
+    for r in [&automatic, default, manual] {
+        assert_eq!((r.actions, r.ally_skill_points), (1, 1));
+        close(state(r, "hero").energy, 10.);
+    }
+}
+
+fn reinforcement_chain(event: BattleEvent) -> Scenario {
+    let mut s = duel();
+    s.waves[0].push(unit("reserve", 1.));
+    s.mechanics.queue_capacity = Some(1);
+    s.mechanics.triggers.extend([
+        hook("hero", event, damage(1000., Target::AllEnemies)),
+        hook(
+            "hero",
+            BattleEvent::EnemyReinforced,
+            damage(1000., Target::AllEnemies),
+        ),
+    ]);
+    s
+}
+
+#[test]
+fn closing_reinforcements_settle_even_when_the_action_limit_is_reached() {
+    let mut s = reinforcement_chain(BattleEvent::ExtraTurnEnd);
+    s.max_actions = 1;
+    s.mechanics
+        .triggers
+        .push(hook("hero", BattleEvent::BattleStart, extra(Some("wait"))));
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 1));
+        assert!(r.queue.unwrap().remaining_ids.is_empty());
+    }
+}
+
+#[test]
+fn closing_reinforcements_settle_before_the_countdown_ends() {
+    let mut s = reinforcement_chain(BattleEvent::TurnEnd);
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 1));
+        close(r.elapsed_av, 100.);
+    }
+}
+
+#[test]
+fn an_extra_turn_interrupting_selection_allows_an_ultimate_before_end() {
+    for max_av in [100., 200.] {
+        let mut s = ready_after_extra_turn();
+        s.waves[0][0].initial_hp = 100.;
+        s.mechanics
+            .uninterruptible_extra_turns
+            .insert("hero".into());
+        s.max_av = max_av;
+        s.mechanics.unit_before_cycle = true;
+        s.mechanics.triggers.extend([
+            hook("hero", BattleEvent::TurnStart, extra(Some("prepare"))),
+            hook(
+                "hero",
+                BattleEvent::ExtraTurnEnd,
+                damage(1000., Target::SelfUnit),
+            ),
+        ]);
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!((r.outcome, r.actions), (Outcome::Victory, 2));
+            close(r.elapsed_av, 100.);
+        }
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        decline_ready_ultimate(&mut session);
+        let BattleStep::Finished(r) = session.advance().unwrap() else {
+            panic!("an answered insert must close before restoring the natural choice");
+        };
+        assert_eq!((r.outcome, r.actions), (Outcome::Defeat, 1));
+        close(state(r, "hero").energy, 100.);
+    }
+}
+
+#[test]
+fn an_unavailable_insert_cannot_defer_a_turn_at_the_deadline() {
+    let mut s = reinforcement_chain(BattleEvent::TurnEnd);
+    s.max_actions = 1;
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    s.allies[0].actions[0].energy_gain = 100.;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action("ult", vec![damage(100., Target::AllEnemies)])
+    });
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 1));
+        close(state(&r, "hero").energy, 100.);
+    }
+}
+
+#[test]
+fn an_action_limit_before_the_deadline_preserves_the_natural_turn_snapshot() {
+    let mut s = reinforcement_chain(BattleEvent::TurnEnd);
+    s.max_actions = 1;
+    s.max_av = 200.;
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.termination, r.actions), (Termination::ActionLimit, 1));
+        close(r.elapsed_av, 100.);
+        close(state(&r, "boss").hp, 1000.);
+        assert_eq!(r.queue.unwrap().remaining_ids, ["reserve"]);
+    }
+}
+
+fn revival_deadline(first: bool, extra_turn: bool) -> Scenario {
+    let mut s = duel();
+    s.max_av = if extra_turn { 50. } else { 150. };
+    s.mechanics.unit_before_cycle = first;
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.,
+        av_penalty: 50.,
+    });
+    s.allies[0].actions = vec![action("hit", vec![damage(1000., Target::AllEnemies)])];
+    if extra_turn {
+        s.mechanics
+            .triggers
+            .push(hook("hero", BattleEvent::BattleStart, extra(Some("hit"))));
+    }
+    s
+}
+
+#[test]
+fn a_continued_turn_respects_the_cycle_priority_after_revival() {
+    for extra_turn in [false, true] {
+        for first in [false, true] {
+            let mut s = revival_deadline(first, extra_turn);
+            s.allies[0].actions[0].effects.push(Effect::ContinueTurn);
+            let end = if extra_turn {
+                BattleEvent::ExtraTurnEnd
+            } else {
+                BattleEvent::TurnEnd
+            };
+            s.mechanics.triggers.push(hook("hero", end, energy(7.)));
+            for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+                close(result.penalty_av, 50.);
+                if first {
+                    assert_eq!((result.outcome, result.actions), (Outcome::Victory, 2));
+                } else {
+                    assert_eq!(
+                        (result.termination, result.actions),
+                        (Termination::AvBudgetExhausted, 1)
+                    );
+                    close(state(&result, "hero").energy, 7.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_turn_start_revival_can_expire_before_the_first_choice() {
+    for extra_turn in [false, true] {
+        for first in [false, true] {
+            let mut s = revival_deadline(first, extra_turn);
+            let (start, end) = if extra_turn {
+                (BattleEvent::ExtraTurnStart, BattleEvent::ExtraTurnEnd)
+            } else {
+                (BattleEvent::TurnStart, BattleEvent::TurnEnd)
+            };
+            s.mechanics.triggers.extend([
+                hook("hero", start, damage(1000., Target::AllEnemies)),
+                hook("hero", end, energy(7.)),
+            ]);
+            for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+                close(result.penalty_av, 50.);
+                if first {
+                    assert_eq!((result.outcome, result.actions), (Outcome::Victory, 1));
+                } else {
+                    assert_eq!(
+                        (result.termination, result.actions),
+                        (Termination::AvBudgetExhausted, 0)
+                    );
+                    close(state(&result, "hero").energy, 7.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_interrupted_normal_choice_cannot_spend_a_second_action_after_timeout() {
+    let mut s = revival_deadline(false, false);
+    s.mechanics
+        .uninterruptible_extra_turns
+        .insert("hero".into());
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::TurnStart, extra(Some("hit"))),
+        hook("hero", BattleEvent::ExtraTurnEnd, energy(3.)),
+        hook("hero", BattleEvent::TurnEnd, energy(7.)),
+    ]);
+    for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!(
+            (result.termination, result.actions),
+            (Termination::AvBudgetExhausted, 1)
+        );
+        close(state(&result, "hero").energy, 10.);
+    }
+}
+
+#[test]
+fn an_interrupted_extra_turn_closes_if_continuation_has_no_action_left() {
+    let mut s = duel();
+    s.max_actions = 1;
+    s.allies[0].actions[0].effects.push(Effect::ContinueTurn);
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::BattleStart, extra(None)),
+        hook("hero", BattleEvent::ExtraTurnEnd, energy(7.)),
+    ]);
+    for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!(
+            (result.termination, result.actions),
+            (Termination::ActionLimit, 1)
+        );
+        close(state(&result, "hero").energy, 7.);
+    }
+}
+
+#[test]
+fn a_segment_already_in_progress_can_finish_after_the_countdown_expires() {
+    let mut s = revival_deadline(false, false);
+    s.allies[0].actions[0].effects.extend([
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(1000., Target::AbilityTarget),
+    ]);
+    for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((result.outcome, result.actions), (Outcome::Victory, 1));
+        close(result.penalty_av, 50.);
+    }
+}
+
+#[test]
+fn a_ready_ultimate_from_turn_end_has_one_window_when_units_go_first() {
+    let mut s = duel();
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action("win", vec![damage(1000., Target::AllEnemies)])
+    });
+    s.mechanics
+        .triggers
+        .push(hook("hero", BattleEvent::TurnEnd, energy(100.)));
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 2));
+    }
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    decline_ready_ultimate(&mut session);
+    let BattleStep::Finished(r) = session.advance().unwrap() else {
+        panic!("repeated window")
+    };
+    assert_eq!(
+        (r.termination, r.actions),
+        (Termination::AvBudgetExhausted, 1)
+    );
+}
+
+fn form_at_deadline(turns: u8) -> Scenario {
+    let mut s = revival_deadline(false, true);
+    s.mechanics.triggers.clear();
+    s.allies[0].actions = vec![
+        idle(),
+        Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action("enter", vec![])
+        },
+    ];
+    s.allies[0].initial_energy = 100.;
+    s.mechanics.transformations.insert(
+        "hero".into(),
+        Transformation {
+            entity_id: "form".into(),
+            entity_actions: vec![
+                action("strike", vec![damage(1000., Target::AllEnemies)]),
+                Action {
+                    kind: ActionKind::FollowUp,
+                    ..action("exit", vec![damage(1000., Target::AllEnemies)])
+                },
+            ],
+            enter_effects: vec![],
+            returned_values: vec![],
+            turns,
+            speed: 100.,
+            speed_increment: 0.,
+            speed_cap: 100.,
+            speed_bonus_ratio: 0.,
+            weakness: battle_core::elements::Element::Physical,
+            actions: vec![("strike".into(), vec![])],
+            required: Default::default(),
+            finisher: "exit".into(),
+            end_effects: vec![],
+            renew_after_finisher: None,
+            remaining_resource: "remaining".into(),
+        },
+    );
+    s.mechanics.triggers.extend([
+        hook(
+            "form",
+            BattleEvent::ExtraTurnStart,
+            damage(1000., Target::AllEnemies),
+        ),
+        hook(
+            "form",
+            BattleEvent::ExtraTurnEnd,
+            damage(10., Target::AllEnemies),
+        ),
+    ]);
+    s
+}
+
+#[test]
+fn a_form_turn_expiring_during_its_opening_still_dispatches_its_end() {
+    for turns in [1, 2] {
+        let s = form_at_deadline(turns);
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!(
+                (r.termination, r.actions),
+                (Termination::AvBudgetExhausted, 1)
+            );
+            close(r.penalty_av, 50.);
+            close(state(&r, "boss").hp, 990.);
+        }
+    }
+}
+
+#[test]
+fn an_expired_form_turn_never_resumes_its_choice_in_the_next_cycle() {
+    for turns in [1, 2] {
+        let mut s = form_at_deadline(turns);
+        s.max_av = 51.;
+        s.mechanics.cycles = vec![50., 1.];
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!(r.cycle, 2);
+            if turns == 1 {
+                // 本来最后一击应当在首轮执行，第二轮有额度才能补上。
+                assert_eq!((r.outcome, r.actions), (Outcome::Victory, 2));
+            } else {
+                assert_eq!(
+                    (r.termination, r.actions),
+                    (Termination::AvBudgetExhausted, 1)
+                );
+                close(state(&r, "boss").hp, 990.);
+            }
+        }
+    }
+}
+
+fn freshly_ready_after_decline(event: BattleEvent) -> Scenario {
+    let mut s = duel();
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    s.allies[0].actions[0].energy_gain = 100.;
+    let ult = Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action("win", vec![damage(1000., Target::AllEnemies)])
+    };
+    s.allies[0].actions.push(ult.clone());
+    let mut support = unit("support", 1.);
+    support.actions.push(ult);
+    s.allies.push(support);
+    if event == BattleEvent::ExtraTurnEnd {
+        s.allies[0].actions[0].energy_gain = 0.;
+        s.allies[0].actions.push(Action {
+            energy_gain: 100.,
+            ..action("prepare", vec![])
+        });
+        s.mechanics
+            .triggers
+            .push(hook("hero", BattleEvent::TurnEnd, extra(Some("prepare"))));
+    }
+    s.mechanics
+        .triggers
+        .push(hook("support", event, energy(100.)));
+    s
+}
+
+#[test]
+fn declining_one_ultimate_keeps_a_new_automatic_ultimate_at_the_deadline() {
+    for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
+        let mut s = freshly_ready_after_decline(event);
+        s.mechanics.automatic_allies.insert("support".into());
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        decline_ready_ultimate(&mut session);
+        let BattleStep::Finished(r) = session.advance().unwrap() else {
+            panic!("asked again for the declined ultimate")
+        };
+        assert_eq!(r.outcome, Outcome::Victory);
+        close(state(r, "hero").energy, 100.);
+        close(state(r, "support").energy, 0.);
+    }
+}
+
+#[test]
+fn only_a_newly_ready_manual_ultimate_reopens_the_answered_window() {
+    for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
+        let s = freshly_ready_after_decline(event);
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        decline_ready_ultimate(&mut session);
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missed the new ultimate")
+        };
+        assert_eq!(d.point, DecisionPoint::Insert);
+        assert_eq!(d.legal.len(), 1);
+        assert_eq!(d.legal[0].actor, 1);
+        let id = d.id;
+        session.submit(id, None).unwrap();
+        let BattleStep::Finished(r) = session.advance().unwrap() else {
+            panic!("asked twice")
+        };
+        assert_eq!(r.termination, Termination::AvBudgetExhausted);
+    }
+}

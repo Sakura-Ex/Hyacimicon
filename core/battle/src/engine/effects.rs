@@ -968,12 +968,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             Effect::SelectNextEnemy { target } => {
-                if !matches!(
-                    target,
-                    Target::EnemyLowestHp | Target::EnemyRandomUniform | Target::EnemyRandomTaunt
-                ) {
-                    return Err("expected a single enemy selector for the next segment".into());
-                }
+                target.validate_segment_selector()?;
                 self.bound_target = self.targets(actor, action, target)?.next();
             }
             Effect::RetargetAttackRandom {

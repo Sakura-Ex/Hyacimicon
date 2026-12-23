@@ -70,6 +70,10 @@ pub(super) struct AttackFrame {
     pub(super) owner: Option<usize>,
     pub(super) depth: u32,
     pub(super) snapshot: Option<AttackSnapshot>,
+    /// 攻击开启时的主目标。分段选敌只改变后续效果的当前绑定。
+    pub(super) original_target: Option<usize>,
+    /// 分组结束事件可多次派发，完整攻击在尾部效果前或动作结束时只结算一次。
+    pub(super) completed: bool,
     /// 兼容先削韧、后以首次伤害开启隐式攻击的动作。
     pub(super) opening_toughness_loss: f64,
     pub(super) in_segment: bool,
@@ -118,6 +122,8 @@ impl AttackFrame {
         debug_assert!(self.depth == 0 && !self.in_segment && self.finished_len.is_none());
         self.owner = None;
         self.snapshot = None;
+        self.original_target = None;
+        self.completed = false;
         self.insert_hit = false;
         self.any_insert_hit = false;
         self.opening_toughness_loss = 0.;

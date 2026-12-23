@@ -319,7 +319,7 @@ pub(crate) fn install_with_rules(
     let multiplier = abyss(scene, team, b, include_back);
     // 初始能量指定入场残梦。溢出由行迹单独保留，三斩共用一次扣费。
     scene.register_resource(ResourceDefinition {
-        initial: b.initial_energy.unwrap_or(0.),
+        initial: scene.unit().initial_energy,
         maximum: 9.,
         promoted_maximum: None,
         threshold: 9.,

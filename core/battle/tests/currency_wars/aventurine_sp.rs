@@ -146,6 +146,27 @@ fn heat_counts_attacks_once_and_does_not_reset_until_the_enhanced_moment() {
 }
 
 #[test]
+fn threshold_performance_attacks_the_newly_reinforced_enemy() {
+    let mut s = partner(build(1513), 18., 501.);
+    s.mechanics.queue_capacity = Some(1);
+    let mut reserve = s.waves[0][0].clone();
+    reserve.id = "f1".into();
+    s.mechanics.element_profiles.insert(
+        reserve.id.clone(),
+        s.mechanics.element_profiles["f0"].clone(),
+    );
+    s.waves[0].push(reserve);
+    // 第十次攻击同时触发热度阈值和补位。后备敌人承受全体攻击和全部十段弹射。
+    s.waves[0][0].initial_hp = 20.;
+    let result = simulate(&s, 42).unwrap();
+    close(heat(&result), 10.);
+    close(
+        loss(&result, 1),
+        100. * (0.60 + 10. * 0.18) * (1. + 100. / 260.),
+    );
+}
+
+#[test]
 fn old_dream_extra_heat_stops_after_six_qualifying_attacks() {
     let mut b = build(1513);
     b.traces.b3 = true;
@@ -246,6 +267,25 @@ fn two_low_cost_candidates_share_one_promotion_and_keep_their_hp_ratio() {
         close(s.allies[3 - i].stats.max_hp, 1000.);
     }
     assert_eq!(winners.len(), 2);
+}
+
+#[test]
+fn soulglad_keeps_default_rows_when_creating_panels() {
+    let mut s = scenario(
+        vec![unit("wave", 100.), unit("fox", 95.), unit("king", 90.)],
+        vec![vec![unit("foe", 1.)]],
+    );
+    let mut lineup = [
+        build(151302),
+        CharacterBuild::new("fox", 122002),
+        CharacterBuild::new("king", 604202),
+    ];
+    s.apply_soulglad(&mut lineup, 42).unwrap();
+    assert_eq!(lineup[1].stars, 2);
+    close(s.mechanics.currency_wars[1].front.base, 240.);
+    s.install_lineup(&lineup, team(100.)).unwrap();
+    assert_eq!(s.mechanics.currency_wars[2].row, Back);
+    assert!(s.is_participant(2));
 }
 
 #[test]

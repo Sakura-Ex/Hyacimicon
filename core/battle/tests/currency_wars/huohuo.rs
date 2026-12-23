@@ -153,6 +153,36 @@ fn opening_provision_heals_actor_then_lowest_then_remaining_half_hp_allies() {
 }
 
 #[test]
+fn an_inactive_zero_speed_backliner_has_no_inferred_speed_base() {
+    let mut s = raw(Back, 1);
+    s.allies[3].stats.speed = 0.;
+    s.mechanics.inactive_turns.insert("huo".into());
+    s.mechanics.base_speed.remove("huo");
+    let mut b = build(121702);
+    b.eidolons = 1;
+    b.initial_energy = Some(140.);
+    // 零速仍能插入终结技。显式白值按后台倍率换算，错误输入交由引擎拒绝。
+    for base in [None, Some(90.), Some(0.)] {
+        let mut s = s.clone();
+        if let Some(value) = base {
+            s.mechanics.base_speed.insert("huo".into(), value);
+        }
+        let s = install(s, b.clone());
+        assert_eq!(
+            s.mechanics.base_speed.get("huo").copied(),
+            base.map(|v| v * 1.6)
+        );
+        if base == Some(0.) {
+            assert!(simulate(&s, 42).unwrap_err().contains("base_speed"));
+            continue;
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "huo").speed, 0.);
+        close(state(&r, "b").energy, 20.);
+    }
+}
+
+#[test]
 fn back_heal_scales_by_star_and_excludes_the_back_row() {
     for (stars, heal) in [(1, 165.), (2, 247.5), (3, 330.)] {
         let mut b = build(121702);

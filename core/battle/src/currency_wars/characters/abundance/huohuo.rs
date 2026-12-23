@@ -239,7 +239,7 @@ pub(crate) fn install(
     scene.set_automatic();
     // 后台倍率也作用于按速度白值计算的增益。无行动条的零速队友无需速度白值。
     if input.eidolons >= 1 {
-        scene.prepare_ally_speeds(true);
+        scene.prepare_ally_speeds();
     }
     scene.scale_speed([1.6, 2., 2.4][i]);
     scene.set_actions(vec![skill(), ultimate(input)]);
@@ -274,7 +274,7 @@ pub(crate) fn install(
             BattleEvent::Revive,
             BattleEvent::MemospriteEnter,
         ] {
-            scene.add_trigger(trigger(
+            scene.add_speed_aura(trigger(
                 event,
                 vec![apply(HEAL, SelfUnit), apply(TEAM, Target::AllAllies)],
             ));

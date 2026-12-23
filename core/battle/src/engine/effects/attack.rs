@@ -23,27 +23,50 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
     )
 }
 
-// 独立攻击和附伤不追加当前帧的命中。可能包含直接命中的子树留到执行完再收尾。
+// 独立攻击使用自己的帧。附伤、击破和削韧仍可能增加当前帧累计伤害。
 fn can_extend_attack(effect: &Effect) -> bool {
-    starts_attack(effect)
-        || matches!(
-            effect,
-            Effect::AttackFinish
-                | Effect::Chance { .. }
-                | Effect::DynamicChance { .. }
-                | Effect::Limited { .. }
-                | Effect::WithDynamicScope { .. }
-                | Effect::WithAttackTypeAlias { .. }
-                | Effect::ForEachAttackTarget { .. }
-                | Effect::WithTargets { .. }
-                | Effect::WithScoredEnemy { .. }
-                | Effect::WithEnemyTargets { .. }
-                | Effect::RetargetAttackRandom { .. }
-                | Effect::Conditional { .. }
-                | Effect::Repeat { .. }
-                | Effect::RequestCounterOnAllyAttacked { .. }
-                | Effect::RequestFrontCounterOnAllyAttacked { .. }
-        )
+    extends_frame(effect, 0)
+}
+
+fn extends_frame(effect: &Effect, depth: usize) -> bool {
+    // 超出执行深度时交由效果执行器报错，避免在无效子树前提前派发完成事件。
+    if depth >= 64 || starts_attack(effect) {
+        return true;
+    }
+    let nested = |effects: &[Effect]| effects.iter().any(|e| extends_frame(e, depth + 1));
+    match effect {
+        Effect::AttackFinish
+        | Effect::AdditionalDamage { .. }
+        | Effect::AdditionalBreakDamage { .. }
+        | Effect::Toughness { .. }
+        | Effect::DynamicToughness { .. }
+        | Effect::DynamicElementalToughness { .. }
+        | Effect::ElementalToughness { .. }
+        | Effect::ImaginaryToughness { .. }
+        // 评分选敌会读取当前敌人的状态，先沿用本次攻击的目标和计分。
+        | Effect::WithScoredEnemy { .. } => true,
+        Effect::Chance { effects, .. }
+        | Effect::DynamicChance { effects, .. }
+        | Effect::Limited { effects, .. }
+        | Effect::WithDynamicScope { effects, .. }
+        | Effect::WithAttackTypeAlias { effects, .. }
+        | Effect::ForEachAttackTarget { effects }
+        | Effect::WithTargets { effects, .. }
+        | Effect::WithEnemyTargets { effects, .. }
+        | Effect::Repeat { effects, .. } => nested(effects),
+        Effect::RetargetAttackRandom {
+            effects,
+            empty_effects,
+        } => nested(effects) || nested(empty_effects),
+        Effect::Conditional {
+            then_effects,
+            else_effects,
+            ..
+        } => nested(then_effects) || nested(else_effects),
+        Effect::RequestCounterOnAllyAttacked { on_queued, .. }
+        | Effect::RequestFrontCounterOnAllyAttacked { on_queued, .. } => nested(on_queued),
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -183,6 +206,7 @@ impl<F: DamageFormula> State<'_, F> {
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
         self.attack_serial += 1;
+        self.attack.original_target = self.bound_target;
         self.character_attack_start(actor, action);
         self.attack.snapshot = Some(state::AttackSnapshot {
             id: self.attack_serial,
@@ -282,15 +306,32 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         effects: &[Effect],
     ) -> Result<(), String> {
-        if self.performers.attacks.is_empty()
-            && !self.has_attack_listener(BattleEvent::AttackCompleted)
+        self.apply_attack_chunk(actor, action, effects, &[])
+    }
+
+    /// 后面还有攻击效果时，各组选敌沿用同一攻击帧。剩余效果只改资源或状态时，
+    /// 在最后一次攻击标记处收尾，允许调用方在下一个决策中看到监听结果。
+    pub(in crate::engine) fn apply_attack_chunk(
+        &mut self,
+        actor: usize,
+        action: &str,
+        effects: &[Effect],
+        following: &[Effect],
+    ) -> Result<(), String> {
+        if self.attack.completed
+            || (self.performers.attacks.is_empty()
+                && !self.has_attack_listener(BattleEvent::AttackCompleted))
         {
             return self.apply_effects(actor, action, effects);
         }
-        let Some(last) = effects.iter().rposition(can_extend_attack) else {
+        let end = effects
+            .iter()
+            .rposition(can_extend_attack)
+            .map_or(0, |i| i + 1);
+        if !following.is_empty() && (end == 0 || following.iter().any(can_extend_attack)) {
             return self.apply_effects(actor, action, effects);
-        };
-        let (body, tail) = effects.split_at(last + 1);
+        }
+        let (body, tail) = effects.split_at(end);
         self.apply_effects(actor, action, body)?;
         if self.attack.boundary == AttackBoundary::Manual {
             self.complete_attack(actor, action)?;
@@ -303,12 +344,18 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
     ) -> Result<(), String> {
-        self.finish_attack_group(actor, action)?;
+        if self.attack.boundary != AttackBoundary::Manual {
+            self.finish_attack_group(actor, action)?;
+        }
         self.complete_attack(actor, action)
     }
 
     /// 一次完整攻击共用命中名单。先结算附伤，再让完成事件看到各组命中过的状态。
     fn complete_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
+        if self.attack.completed {
+            return Ok(());
+        }
+        self.attack.completed = true;
         self.performer_attack_completed(actor, action)?;
         if !self.has_attack_listener(BattleEvent::AttackCompleted) {
             return Ok(());
@@ -328,7 +375,12 @@ impl<F: DamageFormula> State<'_, F> {
         // 嵌套攻击切换整帧。当前帧仅允许追加，故原始名单始终是这段前缀。
         let count = self.attack.targets.len();
         self.attack.finished_len = Some(count);
-        let result = self.attack_event(event, actor, action, self.bound_target);
+        let target = if event == BattleEvent::AttackCompleted {
+            self.attack.original_target
+        } else {
+            self.bound_target
+        };
+        let result = self.attack_event(event, actor, action, target);
         self.attack.targets.truncate(count);
         self.attack.finished_len = None;
         result

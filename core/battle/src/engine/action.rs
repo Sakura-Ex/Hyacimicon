@@ -32,6 +32,13 @@ impl<'a> ActionTable<'a> {
         &self.definitions[id.0]
     }
 
+    /// 预选槽位属于原动作表。换表后即使名称和下标相同，也不能沿用旧选择。
+    pub(super) fn still_binds(&self, id: ActionId, original: &Action) -> bool {
+        self.definitions
+            .get(id.0)
+            .is_some_and(|current| std::ptr::eq(current, original))
+    }
+
     pub(super) fn iter(&self) -> std::slice::Iter<'a, Action> {
         self.definitions.iter()
     }

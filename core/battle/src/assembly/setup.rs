@@ -14,6 +14,22 @@ pub(crate) use links::TeamLinkSetup;
 
 pub(super) type TeamLink = fn(&mut TeamLinkSetup<'_>) -> Result<(), String>;
 
+#[derive(Default)]
+pub(super) struct AfterInstall {
+    pub links: Vec<TeamLink>,
+    speed_snapshots: Vec<(usize, Trigger)>,
+}
+
+impl AfterInstall {
+    /// 快照保留原登记位置，只跨过同一事件里后来注册的队伍加速。
+    pub(super) fn install_snapshots(&mut self, triggers: &mut Vec<Trigger>) {
+        self.speed_snapshots.sort_by_key(|(at, _)| *at);
+        for (at, snapshot) in self.speed_snapshots.drain(..).rev() {
+            triggers.insert(at, snapshot);
+        }
+    }
+}
+
 /// 装队端绑定唯一的参战实例。角色只能为该实例登记动作、资源和监听。
 pub(crate) struct CharacterSetup<'a> {
     index: usize,
@@ -22,7 +38,7 @@ pub(crate) struct CharacterSetup<'a> {
     pub(super) waves: &'a [Vec<Unit>],
     skill_point_maximum: &'a mut u8,
     pub(super) moment: &'a mut Option<AhaMoment>,
-    after_install: &'a mut Vec<TeamLink>,
+    after_install: &'a mut AfterInstall,
 }
 
 impl Scenario {
@@ -30,7 +46,7 @@ impl Scenario {
         &'a mut self,
         owner: &str,
         moment: &'a mut Option<AhaMoment>,
-        after_install: &'a mut Vec<TeamLink>,
+        after_install: &'a mut AfterInstall,
     ) -> Result<CharacterSetup<'a>, String> {
         let mut matching = self
             .allies
@@ -58,7 +74,7 @@ impl Scenario {
 impl CharacterSetup<'_> {
     /// 所有角色完成技能和召唤物登记后，按注册顺序绑定队友效果。
     pub(crate) fn after_install(&mut self, link: TeamLink) {
-        self.after_install.push(link);
+        self.after_install.links.push(link);
     }
 
     pub(crate) fn index(&self) -> usize {
@@ -102,10 +118,6 @@ impl CharacterSetup<'_> {
             .prepare_element(&self.allies[self.index].id, self.waves, element);
     }
 
-    pub(crate) fn base_speed(&self) -> Option<f64> {
-        self.mechanics.base_speed.get(self.owner()).copied()
-    }
-
     pub(crate) fn trait_status(&self) -> &[LineupTrait] {
         &self.mechanics.trait_status
     }
@@ -133,7 +145,7 @@ impl CharacterSetup<'_> {
         self.allies[self.index].actions.push(action);
     }
 
-    pub(crate) fn add_trigger(&mut self, mut trigger: Trigger) {
+    fn bind_trigger(&self, mut trigger: Trigger) -> Trigger {
         debug_assert!(
             trigger.owner.is_empty() || trigger.owner == self.owner(),
             "trigger owner {:?} does not match character {:?}",
@@ -144,7 +156,34 @@ impl CharacterSetup<'_> {
         if trigger.owner != *owner {
             trigger.owner.clone_from(owner);
         }
+        trigger
+    }
+
+    pub(crate) fn add_trigger(&mut self, trigger: Trigger) {
+        let trigger = self.bind_trigger(trigger);
         self.mechanics.triggers.push(trigger);
+    }
+
+    /// 同一事件的队伍加速先于依赖它的速度快照。其他监听之间保持声明顺序。
+    pub(crate) fn add_speed_aura(&mut self, trigger: Trigger) {
+        let event = trigger.event;
+        self.add_trigger(trigger);
+        for (at, snapshot) in &mut self.after_install.speed_snapshots {
+            if snapshot.event == event {
+                *at = self.mechanics.triggers.len();
+            }
+        }
+    }
+
+    pub(crate) fn add_speed_snapshot(&mut self, trigger: Trigger) {
+        debug_assert!(matches!(
+            trigger.event,
+            BattleEvent::BattleStart | BattleEvent::Revive
+        ));
+        let trigger = self.bind_trigger(trigger);
+        self.after_install
+            .speed_snapshots
+            .push((self.mechanics.triggers.len(), trigger));
     }
 
     pub(crate) fn add_triggers(&mut self, triggers: impl IntoIterator<Item = Trigger>) {

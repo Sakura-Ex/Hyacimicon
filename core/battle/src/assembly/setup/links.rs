@@ -21,7 +21,9 @@ impl Scenario {
         {
             return Err("expected matching allies and panels for star promotion".into());
         }
-        let Some(promotion) = soulglad::promotion(lineup, seed, |i| m.line_row(i)) else {
+        let Some(promotion) =
+            soulglad::promotion(lineup, seed, |i| m.lineup_row(i, Some(&lineup[i])))
+        else {
             return Ok(());
         };
         let i = promotion.index;
@@ -39,11 +41,7 @@ impl Scenario {
             m.currency_wars = lineup
                 .iter()
                 .enumerate()
-                .map(|(j, build)| CurrencyWarsPanel {
-                    row: m.ally_row(j),
-                    eidolons: build.eidolons,
-                    ..Default::default()
-                })
+                .map(|(j, build)| m.lineup_panel(j, Some(build)))
                 .collect();
         }
         let panel = &mut m.currency_wars[i];
@@ -205,9 +203,9 @@ pub(crate) struct TeamLinkSetup<'a> {
 
 impl TeamLinkSetup<'_> {
     /// 显式输入和角色自行确定的白值优先，多个速度光环可以共用同一份补全结果。
-    pub(super) fn fill_ally_speeds(&mut self, positive_only: bool) {
-        for unit in self.allies {
-            if !positive_only || unit.stats.speed > 0. {
+    pub(super) fn fill_ally_speeds(&mut self) {
+        for (i, unit) in self.allies.iter().enumerate() {
+            if !self.mechanics.roster_only.contains(&i) && unit.stats.speed > 0. {
                 self.mechanics
                     .base_speed
                     .entry(unit.id.clone())

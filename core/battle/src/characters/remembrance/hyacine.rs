@@ -290,6 +290,9 @@ pub(crate) fn install(
         ica::talent(input),
     )?;
     passives::traces(scene, input)?;
+    if input.eidolons >= 2 {
+        scene.prepare_ally_speeds();
+    }
     eidolons(scene, input, has(SUNNY, SelfUnit), None, others)?;
 
     let level = usize::from(input.levels.ultimate + 2 * e3 - 1);

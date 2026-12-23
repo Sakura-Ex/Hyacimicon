@@ -390,7 +390,7 @@ impl Skills<'_> {
     pub(crate) fn install(self, scene: &mut CharacterSetup<'_>) -> Result<(), String> {
         let b = self.build;
         scene.register_resource(ResourceDefinition::paid(
-            b.initial_energy.unwrap_or(0.),
+            scene.unit().initial_energy,
             12.,
             6.,
         ))?;

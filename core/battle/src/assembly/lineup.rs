@@ -157,7 +157,9 @@ impl Scenario {
         self.validate_opposing_ids()?;
         self.assemble(|scene| {
             let first_sprite = scene.mechanics.memosprites.len();
-            install(&mut scene.character_setup(owner, &mut None, &mut Vec::new())?)?;
+            let mut after_install = setup::AfterInstall::default();
+            install(&mut scene.character_setup(owner, &mut None, &mut after_install)?)?;
+            after_install.install_snapshots(&mut scene.mechanics.triggers);
             scene.finish_memosprite_panels(first_sprite);
             scene.mechanics.characters.individual_installed = true;
             Ok(())
@@ -176,11 +178,7 @@ impl Scenario {
             else {
                 continue;
             };
-            let mut panel = source.clone();
-            if let BattlePosition::Line { row, .. } = sprite.position {
-                panel.row = row;
-            }
-            sprite.currency_wars = Some(panel);
+            sprite.inherit_panel(source);
         }
     }
 
@@ -324,17 +322,10 @@ impl Scenario {
                     character_registration(b.id).is_some_and(|r| r.form != CharacterForm::Base)
                 })
             {
-                m.currency_wars = (0..slots.len())
-                    .map(|i| CurrencyWarsPanel {
-                        row: if m.ally_positions.is_empty() {
-                            slots[i]
-                                .and_then(|b| character_registration(b.id))
-                                .map_or(BattleRow::Front, |r| r.row)
-                        } else {
-                            m.ally_row(i)
-                        },
-                        ..Default::default()
-                    })
+                m.currency_wars = slots
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &build)| m.lineup_panel(i, build))
                     .collect();
             }
             for (i, entry) in slots.iter().enumerate() {
@@ -438,7 +429,7 @@ impl Scenario {
             }
             scene.mechanics.validate_positions(slots.len())?;
             let mut moment = team.input.moment.take();
-            let mut after_install = Vec::new();
+            let mut after_install = setup::AfterInstall::default();
             let first_sprite = scene.mechanics.memosprites.len();
             for (_, build, reg) in registered {
                 let mut setup =
@@ -446,13 +437,14 @@ impl Scenario {
                 (reg.install)(&mut setup, build, reg, &team)?;
             }
             let mut links = scene.team_link_setup(&team);
-            for link in after_install {
+            for link in after_install.links.drain(..) {
                 link(&mut links)?;
             }
             if let Some(pair) = &team.input.twin_dragons {
                 links.bind_twin_dragons(lineup, pair, &team.input.imbibitor_lunae)?;
             }
             scene.install_team_moment(moment)?;
+            after_install.install_snapshots(&mut scene.mechanics.triggers);
             scene.finish_memosprite_panels(first_sprite);
             Ok(())
         })
@@ -493,6 +485,33 @@ impl Scenario {
 }
 
 impl Mechanics {
+    /// 升星、选择形态和创建面板共用阵位。固定队友缺少配置时沿用手写场景默认排。
+    pub(super) fn lineup_row(
+        &self,
+        index: usize,
+        build: Option<&CharacterBuild>,
+    ) -> Option<BattleRow> {
+        let row = self.line_row(index)?;
+        if self.ally_positions.is_empty() && self.currency_wars.is_empty() {
+            if let Some(reg) = build.and_then(|b| character_registration(b.id)) {
+                return Some(reg.row);
+            }
+        }
+        Some(row)
+    }
+
+    pub(super) fn lineup_panel(
+        &self,
+        index: usize,
+        build: Option<&CharacterBuild>,
+    ) -> CurrencyWarsPanel {
+        CurrencyWarsPanel {
+            row: self.lineup_row(index, build).unwrap_or(BattleRow::Front),
+            eidolons: build.map_or(0, |b| b.eidolons),
+            ..Default::default()
+        }
+    }
+
     pub(super) fn prepare_element(&mut self, owner: &str, waves: &[Vec<Unit>], element: Element) {
         let blank = || ElementProfile {
             damage_bonus: Default::default(),

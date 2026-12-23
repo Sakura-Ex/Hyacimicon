@@ -303,6 +303,38 @@ fn early_death_with_trace_returns_one_additional_point() {
 }
 
 #[test]
+fn self_haste_needs_only_hanyas_own_speed_base() {
+    for war in [false, true] {
+        let mut s = raw(war, 1);
+        s.mechanics.base_speed.clear();
+        let mut b = build(if war { 121502 } else { 1215 });
+        b.eidolons = 2;
+        if war {
+            b.stars = 2;
+            s.allies[0].stats.speed = 200. * 1.43;
+        }
+        s.install_lineup_with_fixed_allies(
+            &[b],
+            TeamBuild {
+                level_base_attack: 100.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r = if war {
+            simulate(&s, 42).unwrap()
+        } else {
+            manual(&s, ActionKind::Skill, "f0")
+        };
+        close(
+            state(&r, "h").speed,
+            if war { (200. + 22.) * 1.43 * 2. } else { 122. },
+        );
+        assert_eq!(s.mechanics.base_speed.len(), 1);
+    }
+}
+
+#[test]
 fn second_eidolon_haste_starts_after_skill() {
     let mut b = build(1215);
     b.eidolons = 2;
@@ -508,7 +540,80 @@ fn bounce_uses_the_possible_target_list_even_if_no_hit_lands_on_burden() {
 }
 
 #[test]
-fn two_star_e2_haste_matches_the_public_200_speed_example() {
+fn backline_speed_with_a_team_aura_is_independent_of_lineup_order() {
+    for reverse in [false, true] {
+        let mut s = raw(true, 1);
+        s.max_av = 1.;
+        s.allies[0].stats.speed = 143.;
+        s.allies[1].actions.clear();
+        s.mechanics.base_speed.clear();
+        super::add_elements(&mut s, &[Element::Wind]);
+        let mut h = build(121502);
+        h.eidolons = 2;
+        let mut hyacine = super::build_at("a", 140902, Some(0.));
+        hyacine.levels.memosprite_skill = 6;
+        hyacine.levels.memosprite_talent = 6;
+        let mut lineup = [h, hyacine];
+        s.mechanics.ally_positions = [(Back, 0), (Front, 0), (Front, 1)]
+            .map(|(row, slot)| BattlePosition::Line { row, slot })
+            .into();
+        if reverse {
+            s.allies.swap(0, 1);
+            s.mechanics.ally_positions.swap(0, 1);
+            s.mechanics.currency_wars.swap(0, 1);
+            lineup.swap(0, 1);
+        }
+        s.install_lineup_with_fixed_allies(
+            &lineup,
+            TeamBuild {
+                level_base_attack: 100.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for revive in [false, true] {
+            if revive {
+                // 关闭寒鸦的保命监听，确保这次致命伤确实消耗复活次数。
+                s.mechanics
+                    .triggers
+                    .retain(|t| t.owner != "h" || t.event != BattleEvent::HpLost);
+                let hanyas_index = usize::from(reverse);
+                s.allies[hanyas_index].revival = Some(Revival {
+                    charges: 1,
+                    hp_fraction: 0.5,
+                    av_penalty: 0.,
+                });
+                s.mechanics.triggers.push(Trigger {
+                    owner: "h".into(),
+                    event: BattleEvent::WaveStart,
+                    subject: None,
+                    action: None,
+                    uses: 1,
+                    effects: vec![damage(10000., Target::SelfUnit)],
+                    expires_on: None,
+                    duration: 0,
+                });
+            }
+            let r = simulate(&s, 42).unwrap();
+            let h = state(&r, "h");
+            assert!(h.alive);
+            if revive {
+                assert_eq!(h.revivals_left, 0);
+                close(h.hp, h.max_hp * 0.5);
+            }
+            assert_eq!(
+                h.modifiers
+                    .iter()
+                    .filter(|m| m.id == "hanya.back.stage")
+                    .count(),
+                1
+            );
+            close(h.speed, (143. + 110. * 0.2) * 1.6);
+        }
+    }
+}
+
+fn two_star_e2_scene() -> Scenario {
     // 米游社 79522204。输入面板已含二星速度倍率，白值另传。
     let mut s = raw(true, 1);
     s.allies[0].stats.speed = 200. * 1.43;
@@ -525,6 +630,12 @@ fn two_star_e2_haste_matches_the_public_200_speed_example() {
         },
     )
     .unwrap();
+    s
+}
+
+#[test]
+fn two_star_e2_haste_matches_the_public_200_speed_example() {
+    let mut s = two_star_e2_scene();
     let r = simulate(&s, 42).unwrap();
     let speed = (200. + 110. * 0.2) * 1.43 * 2.;
     close(state(&r, "h").speed, speed);
@@ -544,5 +655,112 @@ fn talent_skips_the_granting_turn_then_lasts_two_turns() {
         s.max_actions = limit;
         let r = manual(&s, ActionKind::Skill, "f0");
         close(loss(&r, "f1"), expected);
+    }
+}
+
+#[test]
+fn team_bonus_precedes_the_next_allies_opening_hit() {
+    let hit = |rank| {
+        let mut s = raw(true, 1);
+        s.max_av = 1.;
+        s.allies[1].actions.clear();
+        super::add_elements(&mut s, &[Element::Thunder]);
+        let mut h = build(121502);
+        h.eidolons = rank;
+        let mut serval = super::build_at("a", 1103, Some(0.));
+        serval.technique = true;
+        s.install_lineup_with_fixed_allies(
+            &[h, serval],
+            TeamBuild {
+                level_base_attack: 100.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        loss(&r, "f0")
+    };
+    let base = hit(2);
+    assert!(base > 0.);
+    close(hit(3), base * 1.03);
+    close(hit(5), base * 1.06);
+}
+
+#[test]
+fn only_the_speed_snapshot_waits_for_later_team_haste() {
+    for (row, id) in [(Front, 1217), (Back, 121702)] {
+        let mut s = raw(true, 1);
+        s.max_av = 1.;
+        s.allies[1].actions.clear();
+        s.mechanics.ally_positions = [(Back, 0), (Front, 0), (row, 1)]
+            .map(|(row, slot)| BattlePosition::Line { row, slot })
+            .into();
+        super::add_elements(&mut s, &[Element::Thunder, Element::Wind]);
+        let mut h = build(121502);
+        h.eidolons = 3;
+        let mut serval = super::build_at("a", 1103, Some(0.));
+        serval.technique = true;
+        let mut huohuo = super::build_at("b", id, Some(0.));
+        huohuo.eidolons = 1;
+        huohuo.traces.b1 = true;
+        s.install_lineup_with_fixed_allies(
+            &[h, serval, huohuo],
+            TeamBuild {
+                level_base_attack: 100.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        // 希露瓦先攻击，随后藿藿提供 12% 加速。寒鸦的增伤和速度分别在对应时刻生效。
+        close(loss(&r, "f0"), 5. * 1.03);
+        close(state(&r, "h").speed, (100. + 100. * 0.12) * 1.6);
+    }
+}
+
+#[test]
+fn revival_keeps_backline_haste_out_of_the_permanent_snapshot() {
+    for remove_haste in [false, true] {
+        let mut s = two_star_e2_scene();
+        s.max_actions = 1;
+        s.mechanics
+            .triggers
+            .retain(|t| t.owner != "h" || t.event != BattleEvent::HpLost);
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        let mut effects = vec![Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 1. },
+            minimum_hp: 0.,
+            target: Target::SelfUnit,
+        }];
+        if remove_haste {
+            effects.push(Effect::RemoveModifier {
+                id: "hanya.e2".into(),
+                target: Target::SelfUnit,
+                from_any_source: false,
+            });
+        }
+        s.mechanics.triggers.push(Trigger {
+            event: BattleEvent::ActionEnd,
+            owner: "h".into(),
+            subject: Some("h".into()),
+            action: None,
+            uses: 1,
+            expires_on: None,
+            duration: 0,
+            effects,
+        });
+        let r = simulate(&s, 42).unwrap();
+        let h = state(&r, "h");
+        assert_eq!(h.revivals_left, 0);
+        assert_eq!(
+            h.modifiers.iter().any(|m| m.id == "hanya.e2"),
+            !remove_haste
+        );
+        let haste = if remove_haste { 0. } else { 110. * 0.2 };
+        close(h.speed, (200. + haste) * 1.43 * 2.);
     }
 }

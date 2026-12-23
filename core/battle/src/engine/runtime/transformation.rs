@@ -132,33 +132,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    pub(in crate::engine) fn automatic_form_action(
-        &self,
-        actor: usize,
-        point: DecisionPoint,
-    ) -> Result<BoundOperation, String> {
-        let form = self.form.as_ref().ok_or("missing active transformation")?;
-        for (id, checks) in &form.rule.actions {
-            let action = self.units[actor].spec.actions.find(id, |_| true);
-            let Some(op) = self.turn_actions(actor, point).find(|op| {
-                op.actor == self.observed_actor_index(actor) && Some(op.action) == action
-            }) else {
-                continue;
-            };
-            let mut allowed = true;
-            for check in checks {
-                if !self.condition(actor, check)? {
-                    allowed = false;
-                    break;
-                }
-            }
-            if allowed {
-                return Ok(op);
-            }
-        }
-        Err("transformation policy declined all legal actions".into())
-    }
-
     pub(super) fn enter_form(&mut self, actor: usize, action: &str) -> Result<(), String> {
         let owner = &self.units[actor];
         if !owner.ally || !owner.alive() {

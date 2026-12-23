@@ -1,0 +1,229 @@
+//! 内置自动战斗。只读战况和候选，返回选招与目标。会话负责操作权和执行。
+//! 角色用场景配置提供偏好。外部策略可以独立选择任何合法操作。
+use super::*;
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn automatic_operation(
+        &self,
+        point: DecisionPoint,
+        actor: Option<usize>,
+    ) -> Result<Option<BoundOperation>, String> {
+        if let Some(i) = actor.filter(|&i| self.transformed(i)) {
+            if self.form_candidates(i, point).next().is_none() {
+                return Ok(None);
+            }
+            return self.automatic_form_action(i, point).map(Some);
+        }
+        let choice = self.legal_operations(point, actor).find(|op| {
+            self.accepts_enhancement(actor, point, op) && self.automatic_choice(actor, op)
+        });
+        if choice.is_none() && actor.is_some_and(|i| self.turn_actions(i, point).next().is_some()) {
+            return Err("turn policy declined all legal actions".into());
+        }
+        Ok(choice)
+    }
+
+    /// 变身优先表自行判断使用时机。切换强化档位时仍需确保下一档有愿意使用的普攻。
+    fn form_candidates(
+        &self,
+        actor: usize,
+        point: DecisionPoint,
+    ) -> impl Iterator<Item = BoundOperation> + '_ {
+        self.turn_actions(actor, point)
+            .filter(move |op| self.accepts_enhancement(Some(actor), point, op))
+    }
+
+    fn accepts_enhancement(
+        &self,
+        actor: Option<usize>,
+        point: DecisionPoint,
+        op: &BoundOperation,
+    ) -> bool {
+        let Some(i) = actor else {
+            return true;
+        };
+        let Some(rule) = self.basic_enhancement(i) else {
+            return true;
+        };
+        if op.actor != self.observed_actor_index(i)
+            || self.units[i].spec.actions.get(op.action).id != rule.enhance
+        {
+            return true;
+        }
+        self.enhanced_basics(i, point)
+            .any(|next| self.automatic_choice(Some(i), &next))
+    }
+
+    pub(super) fn automatic_choice(&self, user: Option<usize>, op: &BoundOperation) -> bool {
+        let actor = self.runtime_actor_index(op.actor);
+        let unit = &self.units[actor];
+        let action = unit.spec.actions.get(op.action);
+        if self
+            .basic_enhancement(actor)
+            .is_some_and(|rule| action.id == rule.cancel)
+            || !self.auto_assist(user, actor, action)
+        {
+            return false;
+        }
+        if let Some(id) = self
+            .input
+            .mechanics
+            .auto_skip_with_modifier
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&action.id))
+        {
+            if self.modifier_index.has(&unit.modifiers, id) {
+                return false;
+            }
+        }
+        (self.companions.is_empty() || self.companion_auto(actor, action))
+            && self
+                .ally_choice(actor, action)
+                .is_none_or(|b| b.auto_skill(self.sp[self.side(actor)], self.emanator().is_some()))
+    }
+
+    /// 登记者优先续上增益。有资格取得额外回合的队员优先交权。
+    fn auto_assist(&self, user: Option<usize>, owner: usize, action: &Action) -> bool {
+        let Some(rule) = self.assist_rule(owner, &action.id) else {
+            return true;
+        };
+        let caster = &self.units[owner];
+        if user != Some(owner) {
+            return rule.all_extra
+                || user.is_some_and(|i| rule.partners.iter().any(|p| p == self.units[i].spec.id));
+        }
+        caster
+            .dynamic_values
+            .get(&rule.flag_turns)
+            .copied()
+            .unwrap_or(0.)
+            > 0.
+            || !caster
+                .spec
+                .actions
+                .named(&rule.refresh_action)
+                .any(|(_, a)| self.affordable(owner, a, CastMode::Normal))
+    }
+
+    fn automatic_form_action(
+        &self,
+        actor: usize,
+        point: DecisionPoint,
+    ) -> Result<BoundOperation, String> {
+        let form = self.form.as_ref().ok_or("missing active transformation")?;
+        for (id, checks) in &form.rule.actions {
+            let action = self.units[actor].spec.actions.find(id, |_| true);
+            let Some(op) = self.form_candidates(actor, point).find(|op| {
+                op.actor == self.observed_actor_index(actor) && Some(op.action) == action
+            }) else {
+                continue;
+            };
+            let mut allowed = true;
+            for check in checks {
+                if !self.condition(actor, check)? {
+                    allowed = false;
+                    break;
+                }
+            }
+            if allowed {
+                return Ok(op);
+            }
+        }
+        Err("transformation policy declined all legal actions".into())
+    }
+
+    /// 调用方省略主目标时沿用内置选人。显式指定时由执行入口校验。
+    pub(super) fn default_primary(
+        &self,
+        actor: usize,
+        action: &Action,
+        summon: bool,
+    ) -> Result<Option<usize>, String> {
+        if let Some(rule) = self.ally_choice(actor, action) {
+            return rule
+                .choose_ally(self.teammates(actor))
+                .map(Some)
+                .ok_or_else(|| "missing selectable teammate".into());
+        }
+        let friendly = !summon && self.targets_allies(actor, action);
+        let preferred = if friendly {
+            self.preferred_ally(actor, action)?
+        } else if !summon && self.units[actor].ally {
+            self.preferred_enemy(actor, action)
+        } else {
+            None
+        };
+        Ok(preferred
+            .or_else(|| self.companion_target(actor, action))
+            .or_else(|| self.lowest_hp_target(actor, friendly == self.units[actor].ally)))
+    }
+
+    fn preferred_ally(&self, actor: usize, action: &Action) -> Result<Option<usize>, String> {
+        let Some(weights) = self.front_weights(actor, action) else {
+            return Ok(None);
+        };
+        let mut best = None;
+        for i in self.candidates(actor, true) {
+            if !self.accepts_primary(actor, action, i) {
+                continue;
+            }
+            let weight = weights
+                .get(self.units[i].spec.id)
+                .copied()
+                .unwrap_or_default();
+            let score = (weight, self.total(i, Attribute::Attack)?);
+            if best.is_none_or(|(previous, _)| score > previous) {
+                best = Some((score, i));
+            }
+        }
+        Ok(best.map(|(_, i)| i))
+    }
+
+    fn preferred_enemy(&self, actor: usize, action: &Action) -> Option<usize> {
+        let mechanics = &self.input.mechanics;
+        let owner = self.units[actor].spec.id;
+        let marked = |i: usize, id: Option<ModifierId>| {
+            id.is_some_and(|key| self.units[i].modifiers.contains(key))
+        };
+        if let Some(id) = mechanics
+            .strong_enemy_targets
+            .get(owner)
+            .and_then(|a| a.get(&action.id))
+        {
+            let id = self.modifier_index.resolve(id);
+            return self.candidates(actor, false).min_by_key(|&i| {
+                let enemy = self.units[i].spec.id;
+                (
+                    !self.is_boss(enemy),
+                    !self.elite_or_boss(enemy),
+                    !marked(i, id),
+                )
+            });
+        }
+        let id = mechanics
+            .enemy_target_modifiers
+            .get(owner)?
+            .get(&action.id)?;
+        let id = self.modifier_index.resolve(id)?;
+        self.candidates(actor, false)
+            .find(|&i| self.units[i].modifiers.contains(id))
+    }
+}
+
+/// 连击每一段重新观察锁定目标的韧性。
+pub(super) fn combo_action(rule: &ComboSequence, broken: bool) -> &str {
+    if broken {
+        &rule.broken
+    } else {
+        &rule.intact
+    }
+}
+
+/// 仍有充能次数时，按阈值决定继续充能或提前释放。
+pub(super) fn charge_action(rule: &ChargeSequence, energy: f64) -> &str {
+    if energy > 0. && energy >= f64::from(rule.release_at) {
+        &rule.release
+    } else {
+        &rule.charge
+    }
+}

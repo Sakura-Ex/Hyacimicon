@@ -300,6 +300,15 @@ fn jade_contract_checks_status_and_definition_before_writing() {
 }
 
 #[test]
+fn blade_front_requires_a_participating_front_slot() {
+    for position in [BattlePosition::Support, BattlePosition::Beyond] {
+        let mut s = scenario(vec![unit("blade", 100.)], vec![vec![unit("foe", 1.)]]);
+        s.mechanics.ally_positions = vec![position];
+        super::rejected_install(&mut s, |s| s.add_blade_front_talents("blade", 1));
+    }
+}
+
+#[test]
 fn blade_front_checks_status_and_definition_before_writing() {
     let s = scenario(vec![unit("blade", 100.)], vec![vec![unit("enemy", 1.)]]);
     check_modifier_conflicts(s, &["cw/blade/blade/damage"], |s| {

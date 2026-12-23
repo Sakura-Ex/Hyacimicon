@@ -67,6 +67,15 @@ pub enum Target {
     SelfUnit,
 }
 
+impl Target {
+    pub(crate) fn validate_segment_selector(self) -> Result<(), String> {
+        match self {
+            Self::EnemyLowestHp | Self::EnemyRandomUniform | Self::EnemyRandomTaunt => Ok(()),
+            _ => Err("expected a single enemy selector for the next segment".into()),
+        }
+    }
+}
+
 /// 指定目标角色需要调整的行动条。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]

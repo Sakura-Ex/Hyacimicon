@@ -1,5 +1,4 @@
-//! 角色与战斗的静态接点。动作合法性、自动偏好和主目标分别求值，
-//! 手动决策和自动执行共享可选名单。这里不另存角色状态。
+//! 角色与战斗的静态接点。校验动作和主目标，为内置自动战斗提供候选。
 use super::*;
 mod transformation;
 pub(super) use transformation::{Form, FormActions};
@@ -43,7 +42,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .is_some_and(|s| s.clears_roster(self.units[actor].spec.id, id))
     }
 
-    fn ally_choice(&self, actor: usize, action: &Action) -> Option<&'a AhaBuild> {
+    pub(super) fn ally_choice(&self, actor: usize, action: &Action) -> Option<&'a AhaBuild> {
         self.input
             .mechanics
             .aha
@@ -66,7 +65,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target != actor && self.input.is_participant(target) && self.selectable(actor, target)
     }
 
-    fn teammates(&self, actor: usize) -> impl Iterator<Item = (usize, &str)> {
+    pub(super) fn teammates(&self, actor: usize) -> impl Iterator<Item = (usize, &str)> {
         self.living_participants()
             .filter(move |&i| i != actor && self.selectable(actor, i))
             .map(|i| (i, self.units[i].spec.id))
@@ -111,34 +110,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .then_some(index))
     }
 
-    pub(super) fn automatic_choice(&self, user: Option<usize>, op: &BoundOperation) -> bool {
-        let actor = self.runtime_actor_index(op.actor);
-        let unit = &self.units[actor];
-        let action = unit.spec.actions.get(op.action);
-        if self
-            .basic_enhancement(actor)
-            .is_some_and(|rule| action.id == rule.cancel)
-            || !self.auto_assist(user, actor, action)
-        {
-            return false;
-        }
-        if let Some(id) = self
-            .input
-            .mechanics
-            .auto_skip_with_modifier
-            .get(unit.spec.id)
-            .and_then(|actions| actions.get(&action.id))
-        {
-            if self.modifier_index.has(&unit.modifiers, id) {
-                return false;
-            }
-        }
-        (self.companions.is_empty() || self.companion_auto(actor, action))
-            && self
-                .ally_choice(actor, action)
-                .is_none_or(|b| b.auto_skill(self.sp[self.side(actor)], self.emanator().is_some()))
-    }
-
     pub(super) fn bind_primary(
         &self,
         actor: usize,
@@ -152,23 +123,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             return Ok(Some(i));
         }
-        if let Some(rule) = self.ally_choice(actor, action) {
-            return rule
-                .choose_ally(self.teammates(actor))
-                .map(Some)
-                .ok_or_else(|| "missing selectable teammate".into());
-        }
-        let friendly = !summon && self.targets_allies(actor, action);
-        let preferred = if friendly {
-            self.preferred_ally(actor, action)?
-        } else if !summon && self.units[actor].ally {
-            self.preferred_enemy(actor, action)
-        } else {
-            None
-        };
-        Ok(preferred
-            .or_else(|| self.companion_target(actor, action))
-            .or_else(|| self.lowest_hp_target(actor, friendly == self.units[actor].ally)))
+        self.default_primary(actor, action, summon)
     }
 
     /// 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。

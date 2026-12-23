@@ -9,6 +9,13 @@ fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 恢复生命可能重新激活队伍加速，也会改变按当前生命实时转化的速度。
+    /// 与扣血时一样，更新行动速度并保留已经前进的距离。
+    pub(super) fn sync_restored_hp(&mut self, recipient: usize) -> Result<(), String> {
+        self.sync_sprite_hp(recipient);
+        self.sync_speeds()
+    }
+
     pub(super) fn set_hp_fraction(
         &mut self,
         actor: usize,
@@ -29,7 +36,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let _restored = hp - unit.hp;
                 unit.hp = hp;
                 unit.pending_zero = false;
-                self.sync_sprite_hp(recipient);
+                self.sync_restored_hp(recipient)?;
                 trace!(
                     self,
                     "restore_hp",
@@ -146,7 +153,7 @@ impl<F: DamageFormula> State<'_, F> {
         let _restored = hp - unit.hp;
         unit.hp = hp;
         unit.pending_zero = false;
-        self.sync_sprite_hp(recipient);
+        self.sync_restored_hp(recipient)?;
         trace!(
             self,
             "restore_hp",
@@ -243,7 +250,7 @@ impl<F: DamageFormula> State<'_, F> {
         unit.hp += actual;
         if actual > 0. {
             unit.pending_zero = false;
-            self.sync_sprite_hp(recipient);
+            self.sync_restored_hp(recipient)?;
         }
         trace!(
             self,

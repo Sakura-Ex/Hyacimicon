@@ -11,11 +11,14 @@ pub(crate) fn enter(
     line_row: impl Fn(usize) -> Option<BattleRow>,
     configured: impl Fn(usize) -> bool,
 ) -> Result<(Vec<usize>, u32), String> {
-    let Some(owner) = slots.iter().position(|b| b.is_some_and(|b| b.id == ROLE)) else {
+    let mut owners = slots.iter().enumerate().filter_map(|(i, slot)| {
+        (slot.is_some_and(|b| b.id == ROLE) && line_row(i) == Some(BattleRow::Front)).then_some(i)
+    });
+    let Some(owner) = owners.next() else {
         return Ok((Vec::new(), flame));
     };
-    if line_row(owner) != Some(BattleRow::Front) {
-        return Ok((Vec::new(), flame));
+    if owners.next().is_some() {
+        return Err("multiple front Phainon owners".into());
     }
     if !lengths_match {
         return Err("expected one entry per ally before Phainon conversion".into());
@@ -31,9 +34,6 @@ pub(crate) fn enter(
                 "expected unconfigured front ally {:?}",
                 build.owner
             ));
-        }
-        if build.id == ROLE {
-            return Err("multiple front Phainon owners".into());
         }
         let value = phainon_flame_value(build.id, build.stars)
             .ok_or_else(|| format!("missing Phainon conversion value for {}", build.id))?;

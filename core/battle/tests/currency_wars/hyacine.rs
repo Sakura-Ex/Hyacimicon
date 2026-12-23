@@ -41,6 +41,19 @@ fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
         .unwrap();
     s
 }
+#[test]
+fn a_backliner_without_natural_turns_can_apply_the_team_speed_aura() {
+    let mut s = raw(Back);
+    s.allies[0].stats.speed = 0.;
+    s.mechanics.inactive_turns.insert("h".into());
+    s.mechanics.base_speed.clear();
+    let s = install(s, build(140902));
+    let r = simulate(&s, 42).unwrap();
+    assert!(!s.mechanics.base_speed.contains_key("h"));
+    close(state(&r, "h").speed, 0.);
+    close(state(&r, "a").speed, 12.);
+}
+
 fn base() -> Scenario {
     install(raw(Front), build(1409))
 }
@@ -149,6 +162,25 @@ fn speed_trace_has_strict_threshold_and_caps_at_400() {
     }
 }
 #[test]
+fn speed_aura_ignores_roster_only_and_zero_speed_inactive_allies() {
+    let mut s = raw(Front);
+    s.mechanics.base_speed.clear();
+    s.mechanics.currency_wars[1].row = Back;
+    s.allies[2].stats.speed = 0.;
+    s.mechanics.inactive_turns.insert("b".into());
+    s.install_lineup_with_fixed_allies(
+        &[build(140902), CharacterBuild::new("a", 151302)],
+        TeamBuild::default(),
+    )
+    .unwrap();
+    assert!(!s.is_participant(1));
+    assert!(!s.mechanics.base_speed.contains_key("a"));
+    assert!(!s.mechanics.base_speed.contains_key("b"));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "b").speed, 0.);
+}
+
+#[test]
 fn front_and_back_speed_aura_scale_by_stars() {
     for row in [Front, Back] {
         for (stars, mult) in [(1, 1.2), (2, 1.3), (3, 1.5)] {
@@ -194,17 +226,23 @@ fn enemy_sweep_marks_all_damaged_allies_but_pays_one_cost() {
 }
 #[test]
 fn losing_health_grants_speed_only_to_the_affected_ally_at_e2() {
-    let mut b = build(1409);
-    b.eidolons = 2;
-    let mut s = raw(Front);
-    s.allies[1].stats.speed = 90.;
-    s.mechanics.base_speed.insert("a".into(), 90.);
-    s.allies[1].actions = vec![action("cost", vec![spend(0.1)])];
-    let mut s = install(s, b);
-    s.max_actions = 2;
-    let r = play(&s, &[S, A]);
-    close(state(&r, "a").speed, 117.);
-    close(state(&r, "h").speed, 100.);
+    for speed in [None, Some(90.), Some(80.)] {
+        let mut b = build(1409);
+        b.eidolons = 2;
+        let mut s = raw(Front);
+        s.allies[1].stats.speed = 90.;
+        s.mechanics.base_speed.clear();
+        if let Some(base) = speed {
+            s.mechanics.base_speed.insert("a".into(), base);
+        }
+        s.allies[1].actions = vec![action("cost", vec![spend(0.1)])];
+        let mut s = install(s, b);
+        s.max_actions = 2;
+        let r = play(&s, &[S, A]);
+        close(state(&r, "a").speed, 90. + 0.3 * speed.unwrap_or(90.));
+        close(state(&r, "h").speed, 100.);
+        close(state(&r, ica(&s)).speed, 0.);
+    }
 }
 #[test]
 fn rank_one_increases_the_ultimate_health_bonus() {

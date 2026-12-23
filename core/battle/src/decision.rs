@@ -104,7 +104,8 @@ pub trait Policy {
         legal: &[Operation],
     ) -> Option<Operation>;
 }
-/// 选择合法列表首项的默认策略。
+/// 选择合法列表首项的外部策略。可用作对照基线。
+/// [内置自动战斗](crate::engine::simulate)还会读取角色偏好、助战条件和强化档位。
 pub struct Automatic;
 impl Automatic {
     pub(crate) fn choose(legal: &[Operation]) -> Option<Operation> {

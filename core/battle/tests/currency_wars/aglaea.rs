@@ -667,3 +667,37 @@ fn an_unrelated_value_cannot_grant_cyrenes_speed_stacks() {
         close(values[AGLAEA_SPEED_STACKS], 0.);
     }
 }
+
+#[test]
+fn individual_mixed_forms_prepare_both_garmentmakers_in_either_order() {
+    for base_first in [true, false] {
+        let mut s = scenario(
+            vec![unit("base", 100.), unit("war", 110.)],
+            vec![vec![unit("foe", 1.)]],
+        );
+        s.max_actions = 1;
+        for u in &mut s.allies {
+            u.max_energy = 350.;
+            u.actions.clear();
+        }
+        for base in [base_first, !base_first] {
+            if base {
+                s.add_base_aglaea("base", AglaeaBuild::default()).unwrap();
+            } else {
+                s.add_aglaea("war", 1, AglaeaBuild::default()).unwrap();
+            }
+        }
+        simulate(&s, 42).unwrap();
+        assert_eq!(s.mechanics.memosprites.len(), 2);
+        for sprite in &s.mechanics.memosprites {
+            let i = s
+                .allies
+                .iter()
+                .position(|unit| unit.id == sprite.owner)
+                .unwrap();
+            let panel = sprite.currency_wars.as_ref().unwrap();
+            close(panel.front.base, s.mechanics.currency_wars[i].front.base);
+            assert_eq!(panel.row, BattleRow::Front);
+        }
+    }
+}

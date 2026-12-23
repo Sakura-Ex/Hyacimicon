@@ -199,6 +199,7 @@ fn a_kill_on_bullet_twenty_five_keeps_the_first_box() {
     let vars = &state(&interrupted, "wolf").dynamic_values;
     close(vars["silver_wolf_999/hits"], 75.);
     close(vars["silver_wolf_999/boxes"], 3.);
+    close(vars["silver_wolf_999/resume"], 1.);
     s.max_actions = 3;
     let resumed = play(
         &s,
@@ -561,7 +562,8 @@ fn killing_with_the_last_bullet_leaves_only_the_final_hit() {
     close(values["silver_wolf_999/hits"], 0.);
     close(values["silver_wolf_999/boxes"], 0.);
     close(values["silver_wolf_999/remain"], 3.);
-    assert!(values["silver_wolf_999/resume"] > 0.);
+    // 新一波已入场。即使动作额度用完，续射也已从等待目标转为排队。
+    close(values["silver_wolf_999/resume"], 1.);
     s.max_actions = 3;
     let r = play(&s, &steps);
     close(super::enemy_loss(&r, 1), last);

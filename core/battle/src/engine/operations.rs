@@ -1,4 +1,4 @@
-//! 合法操作、策略选择与动作入口的资源结算。
+//! 合法操作、操作权与动作入口的资源结算。
 mod formation;
 mod mind_control;
 mod sequence;
@@ -767,40 +767,60 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.input.mechanics.basic_enhancements.get(unit.spec.id)
     }
 
+    fn turn_tier(&self, point: DecisionPoint) -> u8 {
+        if point == DecisionPoint::ExtraTurn {
+            self.extra_tier
+        } else {
+            self.normal_tier
+        }
+    }
+
+    fn selectable_actions(
+        &self,
+        actor: usize,
+    ) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
+        let unit = &self.units[actor];
+        let request_only = self.input.mechanics.request_only_actions.get(unit.spec.id);
+        unit.spec.actions.entries().filter(move |(_, a)| {
+            !request_only.is_some_and(|ids| ids.contains(&a.id))
+                && self.assist_rule(actor, &a.id).is_none()
+        })
+    }
+
+    /// 下一档能直接施放的普攻。强化按钮和自动选招共用这份候选。
+    pub(super) fn enhanced_basics(
+        &self,
+        actor: usize,
+        point: DecisionPoint,
+    ) -> impl Iterator<Item = BoundOperation> + '_ {
+        let tier = self.turn_tier(point).checked_add(1);
+        let visible = self.observed_actor_index(actor);
+        self.selectable_actions(actor)
+            .filter_map(move |(action, a)| {
+                (a.kind == ActionKind::Basic
+                    && Some(a.sp_cost) == tier
+                    && self.affordable(actor, a, CastMode::Normal))
+                .then_some(BoundOperation {
+                    actor: visible,
+                    action,
+                })
+            })
+    }
+
     pub(super) fn turn_actions(
         &self,
         actor: usize,
         point: DecisionPoint,
     ) -> impl Iterator<Item = BoundOperation> + '_ {
         let rule = self.basic_enhancement(actor);
-        let tier = if point == DecisionPoint::ExtraTurn {
-            self.extra_tier
-        } else {
-            self.normal_tier
-        };
+        let tier = self.turn_tier(point);
+        let visible = self.observed_actor_index(actor);
         let can_enhance = rule.is_some()
             && !self.units[actor].modifiers.restricted(Permission::Skill)
-            && self.units[actor].spec.actions.iter().any(|a| {
-                a.kind == ActionKind::Basic
-                    && Some(a.sp_cost) == tier.checked_add(1)
-                    && self.affordable(actor, a, CastMode::Normal)
-            });
-        let request_only = self
-            .input
-            .mechanics
-            .request_only_actions
-            .get(self.units[actor].spec.id);
-        let visible = self.observed_actor_index(actor);
-        let own = self.units[actor]
-            .spec
-            .actions
-            .entries()
+            && self.enhanced_basics(actor, point).next().is_some();
+        let own = self
+            .selectable_actions(actor)
             .filter_map(move |(action, a)| {
-                if request_only.is_some_and(|ids| ids.contains(&a.id))
-                    || self.assist_rule(actor, &a.id).is_some()
-                {
-                    return None;
-                }
                 let legal = match rule {
                     Some(r) if a.id == r.enhance => can_enhance,
                     Some(r) if a.id == r.cancel => tier > 0,
@@ -818,7 +838,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.assist_operations(actor, tier).chain(own)
     }
 
-    /// 回合操作在前，就绪终结技在后。自动和手动从同一顺序选招。
+    /// 回合操作在前，就绪终结技在后。内置策略和外部调用方都从这里取候选。
     pub(super) fn legal_operations(
         &self,
         point: DecisionPoint,
@@ -865,31 +885,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && self.is_automatic_actor(actor)
     }
 
-    pub(super) fn automatic_operation(
-        &self,
-        point: DecisionPoint,
-        actor: Option<usize>,
-    ) -> Result<Option<BoundOperation>, String> {
-        if let Some(i) = actor.filter(|&i| self.transformed(i)) {
-            if self.turn_actions(i, point).next().is_none() {
-                return Ok(None);
-            }
-            return self.automatic_form_action(i, point).map(Some);
-        }
-        let choice = self
-            .legal_operations(point, actor)
-            .find(|op| self.automatic_choice(actor, op));
-        if choice.is_none() && actor.is_some_and(|i| self.turn_actions(i, point).next().is_some()) {
-            return Err("turn policy declined all legal actions".into());
-        }
-        Ok(choice)
-    }
-
     /// 续选和到期回合只为可实际选择的终结技保留插入窗口。
-    pub(super) fn has_insert_choice(&self, automatic: bool) -> bool {
+    pub(super) fn has_insert_choice(&self, automatic: bool, declined: &[Operation]) -> bool {
         self.legal_operations(DecisionPoint::Insert, None)
             .any(|op| {
-                (!automatic && !self.is_forced_operation(&op)) || self.automatic_choice(None, &op)
+                !declined.contains(&op.into())
+                    && ((!automatic && !self.is_forced_operation(&op))
+                        || self.automatic_choice(None, &op))
             })
     }
 
@@ -898,11 +900,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         point: DecisionPoint,
         actor: Option<usize>,
+        declined: &[Operation],
         buffers: &mut DecisionBuffers,
     ) -> ManualWindow {
         let legal = &mut buffers.legal;
         legal.clear();
-        let operations = self.legal_operations(point, actor);
+        let operations = self
+            .legal_operations(point, actor)
+            .filter(|op| point != DecisionPoint::Insert || !declined.contains(&(*op).into()));
         let mut skipped = false;
         if self.input.mechanics.automatic_allies.is_empty() {
             legal.extend(operations.map(Operation::from));
@@ -1103,19 +1108,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
-    /// 回合选招已经绑定第一段。后续段共用动作、付费和攻击记录。
-    pub(super) fn start_turn_segments(
+    /// 现场选招和预选回合共用第一段绑定与后续选敌。预选已付款的动作沿用原支付记录。
+    pub(super) fn act_turn(
         &mut self,
         actor: usize,
         action: ActionId,
-        point: DecisionPoint,
+        mode: CastMode,
         primary: Option<usize>,
     ) -> Result<(), String> {
         let skill = self.units[actor].spec.actions.get(action);
-        let mode = if point == DecisionPoint::ExtraTurn {
-            CastMode::ExtraTurn(None)
+        if !skill
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SelectNextEnemy { .. }))
+        {
+            return self.act(actor, action, mode, primary);
+        }
+        let point = if matches!(mode, CastMode::ExtraTurn(_)) {
+            DecisionPoint::ExtraTurn
         } else {
-            CastMode::Normal
+            DecisionPoint::NormalTurn
         };
         self.begin_action(actor, skill, None, mode, primary)?;
         self.advance_turn_segments(
@@ -1134,11 +1146,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = segment.actor;
         let skill = self.units[actor].spec.actions.get(segment.action);
         let remaining = &skill.effects[from..];
-        if let Some(next) = remaining
-            .iter()
-            .position(|e| matches!(e, Effect::SelectNextEnemy { .. }))
-        {
-            self.apply_effects(actor, &skill.id, &remaining[..next])?;
+        if let Some((next, target)) = remaining.iter().enumerate().find_map(|(i, effect)| {
+            if let Effect::SelectNextEnemy { target } = effect {
+                Some((i, *target))
+            } else {
+                None
+            }
+        }) {
+            let (prefix, following) = remaining.split_at(next);
+            self.apply_attack_chunk(actor, &skill.id, prefix, following)?;
+            target.validate_segment_selector()?;
             if self.units[actor].alive() && self.has_segment_target(actor) {
                 segment.offset = from + next;
                 self.segment = Some(segment);
@@ -1204,7 +1221,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = segment.actor;
         let skill = self.units[actor].spec.actions.get(segment.action);
         while segment.offset < skill.effects.len() {
-            self.apply_effects(actor, &skill.id, &skill.effects[from..segment.offset])?;
+            let (prefix, following) = skill.effects[from..].split_at(segment.offset - from);
+            self.apply_attack_chunk(actor, &skill.id, prefix, following)?;
             if self.units[actor].alive() && self.has_segment_target(actor) {
                 self.segment = Some(segment);
                 return Ok(());
@@ -1269,6 +1287,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.bound_target = if segmented
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
             || (self.assist_rule(actor, &action.id).is_some()
+                && !self.targets_allies(actor, action)
                 && !targets::has_bound_enemy_hit(&action.effects, 0))
         {
             None
@@ -1347,7 +1366,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &'a Action,
         summon: Option<SummonId>,
     ) -> Result<(), String> {
-        if self.attack.snapshot.is_some() && self.attack.boundary == state::AttackBoundary::Action {
+        if self.attack.snapshot.is_some() && !self.attack.completed {
             self.finish_attack(actor, &action.id)?;
         }
         self.current_summon = None;

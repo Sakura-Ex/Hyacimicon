@@ -353,6 +353,8 @@ pub(crate) fn common(
         ));
     }
     if input.eidolons >= 2 {
+        // 4.7 角色 1215 的速度白值。玩法星级和后台加成已计入 haste_multiplier。
+        scene.ensure_base_speed(110.);
         status(
             scene,
             HASTE,

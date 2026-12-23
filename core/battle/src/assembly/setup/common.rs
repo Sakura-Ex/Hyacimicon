@@ -114,30 +114,26 @@ impl CharacterSetup<'_> {
     /// 后台速度倍率同时作用于入场速度和后续速度加成采用的白值。
     pub(crate) fn scale_speed(&mut self, factor: f64) {
         let unit = &mut self.allies[self.index];
-        *self
-            .mechanics
-            .base_speed
-            .entry(unit.id.clone())
-            .or_insert(unit.stats.speed) *= factor;
         unit.stats.speed *= factor;
+        if let Some(base) = self.mechanics.base_speed.get_mut(&unit.id) {
+            *base *= factor;
+        } else if unit.stats.speed > 0. {
+            // 停用自然回合的队员可以是零速。只为正速度推算白值。
+            self.mechanics
+                .base_speed
+                .insert(unit.id.clone(), unit.stats.speed);
+        }
     }
 
     /// 本人可能马上按白值计算后台倍率。队友先按各自的规则确定白值，最后统一补缺。
-    pub(crate) fn prepare_ally_speeds(&mut self, positive_only: bool) {
+    pub(crate) fn prepare_ally_speeds(&mut self) {
         let speed = self.unit().stats.speed;
-        if !positive_only || speed > 0. {
+        if speed > 0. {
             self.ensure_base_speed(speed);
         }
-        self.after_install(if positive_only {
-            |links| {
-                links.fill_ally_speeds(true);
-                Ok(())
-            }
-        } else {
-            |links| {
-                links.fill_ally_speeds(false);
-                Ok(())
-            }
+        self.after_install(|links| {
+            links.fill_ally_speeds();
+            Ok(())
         });
     }
 

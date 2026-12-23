@@ -178,35 +178,49 @@ pub(crate) fn install(
         }],
         None,
     )?;
+    // 只有后台倍率依赖队友的速度加成。星魂增益仍按角色的开场顺序生效。
+    scene.add_speed_snapshot(trigger(
+        scene,
+        BattleEvent::BattleStart,
+        false,
+        vec![apply(STAGE, SelfUnit)],
+    ));
     // GridFightBackRoleRank 12150203、12150205 的 AllMemberGeneralPropertyList。
-    let mut opening = vec![apply(STAGE, SelfUnit)];
     if input.eidolons >= 3 {
         let independent = Property::CurrencyWars(CurrencyWarsProperty::IndependentBonus);
         let amount = if input.eidolons >= 5 { 0.06 } else { 0.03 };
         status(scene, TEAM, vec![bonus(independent, amount)], None)?;
-        opening.push(apply(TEAM, Target::AllAllies));
-        scene.add_trigger(trigger(
-            scene,
-            BattleEvent::Revive,
-            false,
-            vec![apply(TEAM, Target::AllAllies)],
-        ));
+        for event in [BattleEvent::BattleStart, BattleEvent::Revive] {
+            scene.add_trigger(trigger(
+                scene,
+                event,
+                false,
+                vec![apply(TEAM, Target::AllAllies)],
+            ));
+        }
     }
-    scene.add_triggers([
-        trigger(scene, BattleEvent::BattleStart, false, opening),
-        trigger(
-            scene,
-            BattleEvent::Revive,
-            true,
+    // 后台倍率是入场快照。复活保留常驻状态，重新取值会把战技的二魂加速也固定下来。
+    scene.add_speed_snapshot(trigger(
+        scene,
+        BattleEvent::Revive,
+        true,
+        vec![when(
+            Condition::Not {
+                condition: Condition::HasModifier {
+                    id: STAGE.into(),
+                    target: SelfUnit,
+                }
+                .into(),
+            },
             vec![apply(STAGE, SelfUnit)],
-        ),
-        trigger(
-            scene,
-            BattleEvent::HpLost,
-            true,
-            vec![Effect::RestoreEventHp { fraction: 0.001 }],
-        ),
-    ]);
+        )],
+    ));
+    scene.add_trigger(trigger(
+        scene,
+        BattleEvent::HpLost,
+        true,
+        vec![Effect::RestoreEventHp { fraction: 0.001 }],
+    ));
     scene.set_actions(vec![skill(input, i), ultimate(i, input.eidolons)]);
     Ok(())
 }

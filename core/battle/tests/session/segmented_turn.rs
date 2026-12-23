@@ -1,0 +1,362 @@
+//! 初始主目标、当前段选敌和整次攻击完成分别结算。
+use crate::common::*;
+use battle_core::{
+    decision::{DecisionPoint, Operation},
+    engine::{simulate, BattleSession, BattleStep},
+    model::*,
+};
+
+fn hook(event: BattleEvent, effect: Effect) -> Trigger {
+    Trigger {
+        owner: "hero".into(),
+        event,
+        subject: None,
+        action: None,
+        uses: 0,
+        duration: 0,
+        expires_on: None,
+        effects: vec![effect],
+    }
+}
+
+fn select() -> Effect {
+    Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    }
+}
+
+fn gain(target: Target, amount: f64) -> Effect {
+    Effect::Energy { target, amount }
+}
+
+fn scene(effects: Vec<Effect>) -> Scenario {
+    let mut hero = unit("hero", 100.);
+    hero.actions = vec![action("split", effects)];
+    let mut first = unit("first", 1.);
+    first.initial_hp = 900.;
+    let mut s = scenario(vec![hero], vec![vec![first, unit("other", 1.)]]);
+    s.max_actions = 1;
+    s.mechanics.triggers.push(hook(
+        BattleEvent::BattleStart,
+        Effect::Request {
+            kind: RequestKind::ExtraTurn,
+            action: Some("split".into()),
+            target: Target::SelfUnit,
+        },
+    ));
+    s
+}
+
+fn segment(session: &mut BattleSession<'_>) -> (u64, Operation) {
+    loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missing segment");
+        };
+        if d.point == DecisionPoint::SegmentTarget {
+            return (d.id, d.legal[0].clone());
+        }
+        let id = d.id;
+        assert_eq!(d.point, DecisionPoint::Insert);
+        session.submit(id, None).unwrap();
+    }
+}
+
+fn done(mut session: BattleSession<'_>) -> BattleResult {
+    assert!(matches!(
+        session.advance().unwrap(),
+        BattleStep::Finished(_)
+    ));
+    session.into_result().unwrap()
+}
+
+#[test]
+fn enemy_segment_drops_initial_ally_weights_and_rejects_a_friendly_hit() {
+    let mut s = scene(vec![
+        gain(Target::AbilityTarget, 20.),
+        select(),
+        damage(100., Target::AbilityTarget),
+    ]);
+    s.mechanics
+        .ally_target_actions
+        .insert("hero".into(), ["split".into()].into());
+    s.mechanics.ally_target_weights.insert(
+        "hero".into(),
+        [("split".into(), [("hero".into(), 1.)].into())].into(),
+    );
+    for preselected in [true, false] {
+        if !preselected {
+            s.mechanics.triggers.clear();
+        }
+        let auto = simulate(&s, 42).unwrap();
+        close(state(&auto, "hero").energy, 20.);
+        close(state(&auto, "first").hp, 800.);
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        if !preselected {
+            loop {
+                let BattleStep::Decision(d) = session.advance().unwrap() else {
+                    panic!("missing action");
+                };
+                let id = d.id;
+                if d.point == DecisionPoint::NormalTurn {
+                    let op = d.legal[0].clone();
+                    assert_eq!(session.legal_primary_targets(id, &op).unwrap(), ["hero"]);
+                    session.submit_targeted(id, op, "hero").unwrap();
+                    break;
+                }
+                session.submit(id, None).unwrap();
+            }
+        }
+        let (id, op) = segment(&mut session);
+        assert_eq!(
+            session.legal_primary_targets(id, &op).unwrap(),
+            ["first", "other"]
+        );
+        let error = session.submit_targeted(id, op.clone(), "hero").unwrap_err();
+        assert!(error.contains("enemy"), "{error}");
+        session.submit_targeted(id, op, "other").unwrap();
+        let result = done(session);
+        close(state(&result, "hero").hp, 1000.);
+        close(state(&result, "hero").energy, 20.);
+        close(state(&result, "other").hp, 900.);
+    }
+}
+
+#[test]
+fn attack_completion_refers_to_the_original_target_across_a_fork() {
+    let mut s = scene(vec![
+        damage(100., Target::AbilityTarget),
+        select(),
+        damage(100., Target::AbilityTarget),
+    ]);
+    s.mechanics.triggers.push(hook(
+        BattleEvent::AttackCompleted,
+        gain(Target::EventTarget, 10.),
+    ));
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = segment(&mut session);
+    let mut fork = session.fork().unwrap();
+    session.submit_targeted(id, op.clone(), "other").unwrap();
+    fork.submit(id, Some(op)).unwrap();
+    for result in [done(session), done(fork)] {
+        close(state(&result, "first").energy, 10.);
+        close(state(&result, "other").energy, 0.);
+    }
+}
+
+#[test]
+fn manual_attack_finishes_before_resource_only_segments() {
+    let mut s = scene(vec![
+        damage(100., Target::AbilityTarget),
+        Effect::AttackFinish,
+        select(),
+        gain(Target::AbilityTarget, 3.),
+    ]);
+    s.mechanics.triggers.push(hook(
+        BattleEvent::AttackCompleted,
+        gain(Target::SelfUnit, 10.),
+    ));
+    let auto = simulate(&s, 42).unwrap();
+    close(state(&auto, "hero").energy, 10.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = segment(&mut session);
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("lost segment")
+    };
+    close(d.observation.units[0].energy, 10.);
+    session.submit_targeted(id, op, "other").unwrap();
+    let result = done(session);
+    close(state(&result, "hero").energy, 10.);
+    close(state(&result, "other").energy, 3.);
+}
+
+#[test]
+fn attack_groups_spanning_two_targets_still_complete_once() {
+    let mut s = scene(vec![
+        damage(100., Target::AbilityTarget),
+        Effect::AttackFinish,
+        select(),
+        damage(100., Target::AbilityTarget),
+        Effect::AttackFinish,
+    ]);
+    s.mechanics.triggers.extend([
+        hook(BattleEvent::AfterAttack, gain(Target::EventTarget, 1.)),
+        hook(BattleEvent::AttackCompleted, gain(Target::EventTarget, 10.)),
+    ]);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = segment(&mut session);
+    session.submit_targeted(id, op, "other").unwrap();
+    let result = done(session);
+    close(state(&result, "first").energy, 11.);
+    close(state(&result, "other").energy, 1.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn replay_lists_enemies_for_a_segment_without_a_damage_target() {
+    use battle_core::diagnostics::{
+        replay::{replay, ReplayScript},
+        ScenarioFile,
+    };
+    use serde_json::json;
+    let s = scene(vec![
+        damage(10., Target::AllEnemies),
+        select(),
+        gain(Target::AbilityTarget, 3.),
+    ]);
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    for target in [None, Some("other")] {
+        let mut choice = json!({"kind":"action","actor":"hero","action":"split"});
+        if let Some(name) = target {
+            choice["target"] = json!(name);
+        }
+        let script: ReplayScript = serde_json::from_value(json!({"schema_version":1,"steps":[
+            {"point":"insert","choice":{"kind":"skip"}},
+            {"point":"segment_target","choice":choice}
+        ]}))
+        .unwrap();
+        let report = replay(&file, 42, &script).unwrap();
+        let steps = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            steps["steps"][1]["legal"][0]["primary_targets"],
+            json!(["first", "other"])
+        );
+        close(
+            state(report.battle_result(), target.unwrap_or("first")).energy,
+            3.,
+        );
+    }
+}
+
+#[test]
+fn an_invalid_selector_cannot_be_bypassed_by_a_manual_target() {
+    let s = scene(vec![
+        damage(10., Target::AbilityTarget),
+        Effect::SelectNextEnemy {
+            target: Target::AllAllies,
+        },
+        damage(20., Target::AbilityTarget),
+    ]);
+    let error = simulate(&s, 42).unwrap_err();
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    loop {
+        match session.advance() {
+            Ok(BattleStep::Decision(d)) => {
+                assert_eq!(d.point, DecisionPoint::Insert);
+                let id = d.id;
+                session.submit(id, None).unwrap();
+            }
+            Err(message) => {
+                assert_eq!(message, error);
+                break;
+            }
+            Ok(BattleStep::Finished(_)) => panic!("invalid selector was accepted"),
+        }
+    }
+}
+
+#[test]
+fn a_scored_ultimate_completes_a_manually_ended_attack_with_no_tail() {
+    let mut s = scene(vec![Effect::WithScoredEnemy {
+        key: "score".into(),
+        manual: true,
+        effects: vec![damage(100., Target::ContextTarget), Effect::AttackFinish],
+    }]);
+    s.mechanics.triggers = vec![hook(
+        BattleEvent::AttackCompleted,
+        gain(Target::SelfUnit, 10.),
+    )];
+    s.allies[0].initial_energy = 100.;
+    let action = &mut s.allies[0].actions[0];
+    action.kind = ActionKind::Ultimate;
+    action.energy_cost = 100.;
+    s.allies[0].actions.push(idle());
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, "hero").energy, 10.);
+    assert_eq!(result.actions, 1);
+}
+
+#[test]
+fn scoring_another_enemy_keeps_the_attack_open_with_either_selection_mode() {
+    for manual in [false, true] {
+        let mut s = scene(vec![
+            damage(100., Target::EnemyLowestHp),
+            Effect::AttackFinish,
+            Effect::WithScoredEnemy {
+                key: "score".into(),
+                manual,
+                effects: vec![gain(Target::SelfUnit, -10.)],
+            },
+        ]);
+        s.mechanics.triggers = vec![hook(
+            BattleEvent::AttackCompleted,
+            gain(Target::SelfUnit, 10.),
+        )];
+        s.allies[0].initial_energy = 100.;
+        let action = &mut s.allies[0].actions[0];
+        action.kind = ActionKind::Ultimate;
+        action.energy_cost = 100.;
+        s.allies[0].actions.push(idle());
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, "first").hp, 800.);
+        close(state(&result, "hero").energy, 10.);
+        assert_eq!(result.actions, 1);
+    }
+}
+
+#[test]
+fn a_resource_only_loop_sees_the_completed_attack_before_the_next_selection() {
+    let mut s = scene(vec![
+        damage(100., Target::AbilityTarget),
+        Effect::AttackFinish,
+        select(),
+        Effect::Repeat {
+            count: battle_core::expression::Expression::Constant { value: 1. },
+            effects: vec![gain(Target::SelfUnit, -10.)],
+        },
+    ]);
+    s.mechanics.triggers.push(hook(
+        BattleEvent::AttackCompleted,
+        gain(Target::SelfUnit, 10.),
+    ));
+    let auto = simulate(&s, 42).unwrap();
+    close(state(&auto, "hero").energy, 0.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = segment(&mut session);
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("lost segment")
+    };
+    close(d.observation.units[0].energy, 10.);
+    session.submit_targeted(id, op, "other").unwrap();
+    close(state(&done(session), "hero").energy, 0.);
+}
+
+#[test]
+fn an_attack_inside_a_loop_keeps_the_completion_window_open() {
+    let mut s = scene(vec![
+        damage(100., Target::AbilityTarget),
+        Effect::AttackFinish,
+        select(),
+        Effect::Repeat {
+            count: battle_core::expression::Expression::Constant { value: 1. },
+            effects: vec![
+                gain(Target::SelfUnit, -10.),
+                damage(100., Target::AbilityTarget),
+                Effect::AttackFinish,
+            ],
+        },
+    ]);
+    s.mechanics.triggers.push(hook(
+        BattleEvent::AttackCompleted,
+        gain(Target::SelfUnit, 10.),
+    ));
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = segment(&mut session);
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("lost segment")
+    };
+    close(d.observation.units[0].energy, 0.);
+    session.submit_targeted(id, op, "other").unwrap();
+    let r = done(session);
+    close(state(&r, "hero").energy, 10.);
+    close(state(&r, "other").hp, 900.);
+}

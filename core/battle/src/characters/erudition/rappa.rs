@@ -137,6 +137,7 @@ pub(crate) fn initialize(
         }
     }
     if b.eidolons >= 4 {
+        scene.prepare_ally_speeds();
         define(
             scene,
             TEAM,

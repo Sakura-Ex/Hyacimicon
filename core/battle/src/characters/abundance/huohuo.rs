@@ -130,8 +130,13 @@ fn define(
         .map_err(|id| format!("conflicting Huohuo modifier {id}"))
 }
 
-fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
-    scene.add_trigger(Trigger {
+fn listener(
+    scene: &CharacterSetup<'_>,
+    event: BattleEvent,
+    own: bool,
+    effects: Vec<Effect>,
+) -> Trigger {
+    Trigger {
         owner: scene.owner().into(),
         event,
         subject: own.then(|| scene.owner().into()),
@@ -140,7 +145,11 @@ fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects
         duration: 0,
         expires_on: None,
         effects,
-    })
+    }
+}
+
+fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects: Vec<Effect>) {
+    scene.add_trigger(listener(scene, event, own, effects));
 }
 
 fn grant(b: &CharacterBuild, turns: f64) -> Vec<Effect> {
@@ -496,7 +505,12 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
         opening.push(apply(FATIGUE, AllEnemies));
     }
     if !opening.is_empty() {
-        listen(scene, BattleEvent::BattleStart, false, opening);
+        let start = listener(scene, BattleEvent::BattleStart, false, opening);
+        if b.traces.b1 && b.eidolons >= 1 {
+            scene.add_speed_aura(start);
+        } else {
+            scene.add_trigger(start);
+        }
     }
     if b.eidolons >= 1 {
         listen(
@@ -522,7 +536,7 @@ pub(crate) fn install_front(
     b: &CharacterBuild,
 ) -> Result<(), String> {
     if b.eidolons >= 1 {
-        scene.prepare_ally_speeds(false);
+        scene.prepare_ally_speeds();
     }
     scene.set_ally_target(SKILL, None);
     let actions = vec![skill(b), basic(b), ultimate(scene, b)?];

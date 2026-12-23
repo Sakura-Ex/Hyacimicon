@@ -16,7 +16,7 @@ impl super::CharacterSetup<'_> {
         kit: blade::BladeFront,
     ) -> Result<(), String> {
         let owner = self.owner();
-        if self.row() != BattleRow::Front
+        if self.line_row(self.index()) != Some(BattleRow::Front)
             || self.mechanics.support_costs.contains_key(owner)
             || self.modifier_id_in_use(&kit.damage_id)
             || kit.variables.keys().any(|key| self.value(key).is_some())

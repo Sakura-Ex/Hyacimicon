@@ -296,7 +296,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
-    pub(in crate::engine) fn resume_unit_actions(&mut self) -> Result<bool, String> {
+    pub(in crate::engine) fn resume_unit_actions(&mut self) -> Result<(), String> {
         for index in 0..self.performers.resume.len() {
             let (i, resume) = self.performers.resume[index];
             let Some((slot, next)) = resume(&self.performer_values(i))? else {
@@ -304,15 +304,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             };
             if !self.can_act(i) {
                 continue;
-            }
-            if !self
-                .field
-                .side(false)
-                .iter()
-                .any(|&j| self.units[j].alive())
-                && self.refill_queue()?
-            {
-                return Ok(true);
             }
             if self
                 .field
@@ -331,6 +322,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
             }
         }
-        Ok(false)
+        Ok(())
     }
 }

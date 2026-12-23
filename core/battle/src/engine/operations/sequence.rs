@@ -104,7 +104,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let broken = self
                     .bound_target
                     .is_some_and(|i| self.units[i].toughness_broken);
-                self.sequence_action(actor, if broken { &rule.broken } else { &rule.intact })?
+                self.sequence_action(actor, automatic::combo_action(rule, broken))?
             };
             let child = self.units[actor].spec.actions.get(id);
             let before = self.sequence_value(actor, &rule.remaining);
@@ -119,27 +119,45 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let rule = self
             .charge_sequence(actor, segment.action)
             .ok_or("missing sequence rule")?;
+        self.apply_sequence_action(actor, rule, choice)?;
+        segment.index += 1;
+        self.advance_sequence(segment)
+    }
+
+    fn apply_sequence_action(
+        &mut self,
+        actor: usize,
+        rule: &ChargeSequence,
+        choice: Option<ActionId>,
+    ) -> Result<(), String> {
+        let remaining = self.sequence_value(actor, &rule.remaining);
         let energy = self.sequence_value(actor, &rule.resource);
         let index = match choice {
             Some(index) => index,
-            None if energy > 0. && energy >= f64::from(rule.release_at) => {
-                self.sequence_action(actor, &rule.release)?
-            }
-            None => self.sequence_action(actor, &rule.charge)?,
+            None => self.sequence_action(actor, automatic::charge_action(rule, energy))?,
         };
         let child = self.units[actor].spec.actions.get(index);
-        let key = if child.id == rule.charge {
-            &rule.remaining
-        } else {
-            &rule.resource
-        };
-        let before = self.sequence_value(actor, key);
         self.apply_effects(actor, &rule.ultimate, &child.effects)?;
-        if self.units[actor].alive() && self.sequence_value(actor, key) >= before {
+        if !self.units[actor].alive() {
+            return Ok(());
+        }
+
+        // 释放若能补回充能次数，两个子动作就能交替恢复彼此的消耗。
+        let after = self.sequence_value(actor, &rule.remaining);
+        let consumed = if child.id == rule.charge {
+            after < remaining
+        } else if after > remaining {
+            return Err(format!(
+                "sequence action {} increased remaining charges",
+                child.id
+            ));
+        } else {
+            self.sequence_value(actor, &rule.resource) < energy
+        };
+        if !consumed {
             return Err(format!("sequence action {} consumed no resource", child.id));
         }
-        segment.index += 1;
-        self.advance_sequence(segment)
+        Ok(())
     }
 
     /// 施放时完成一次扣费与目标绑定，所有子动作共用外层动作和攻击帧。
@@ -214,8 +232,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if self.sequence_value(actor, &rule.resource) > 0. {
                 let release = self.sequence_action(actor, &rule.release)?;
-                let effects = &self.units[actor].spec.actions.get(release).effects;
-                self.apply_effects(actor, &skill.id, effects)?;
+                self.apply_sequence_action(actor, rule, Some(release))?;
             }
         }
         self.apply_attack_effects(actor, &skill.id, &rule.finish)?;

@@ -1,6 +1,16 @@
 //! 选招权属于当前队员。助战由登记者支付、攻击和触发战技事件。
 use super::*;
 
+/// 分段助战仍归交出选招权的队员。最后一段完成后再结算奖励和额外回合。
+#[derive(Clone, Copy)]
+pub(super) struct AssistCast<'a> {
+    pub(super) user: usize,
+    owner: usize,
+    rule: &'a AssistSkill,
+    partner: bool,
+    repeat: bool,
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn assist_rule(&self, owner: usize, id: &str) -> Option<&'a AssistSkill> {
         self.input
@@ -57,29 +67,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             })
     }
 
-    /// 登记者优先续上增益。有资格取得额外回合的队员优先交权。
-    pub(super) fn auto_assist(&self, user: Option<usize>, owner: usize, action: &Action) -> bool {
-        let Some(rule) = self.assist_rule(owner, &action.id) else {
-            return true;
-        };
-        let caster = &self.units[owner];
-        if user != Some(owner) {
-            return rule.all_extra
-                || user.is_some_and(|i| rule.partners.iter().any(|p| p == self.units[i].spec.id));
-        }
-        caster
-            .dynamic_values
-            .get(&rule.flag_turns)
-            .copied()
-            .unwrap_or(0.)
-            > 0.
-            || !caster
-                .spec
-                .actions
-                .named(&rule.refresh_action)
-                .any(|(_, a)| self.affordable(owner, a, CastMode::Normal))
-    }
-
     pub(super) fn mark_assist(&mut self, owner: usize, user: usize, rule: &AssistSkill) -> bool {
         let index = rule
             .partners
@@ -100,8 +87,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         op: &BoundOperation,
         rule: &'a AssistSkill,
         primary: Option<usize>,
+        point: DecisionPoint,
         repeat: bool,
-    ) -> Result<(), String> {
+    ) -> Result<AssistCast<'a>, String> {
         let owner = op.actor;
         let partner = self.mark_assist(owner, user, rule);
         if user != owner || !rule.self_free {
@@ -119,6 +107,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
             None
         );
+        // 交权者回能可触发扣费或消耗替代资源的监听。沿用确认助战时的费用和付款记录。
+        let action = self.units[owner].spec.actions.get(op.action);
+        let paid = self.pay(owner, action, CastMode::Normal);
         if user != owner && rule.user_energy != 0. {
             self.change_energy(
                 owner,
@@ -128,7 +119,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 resources::ResourceOrigin::RegularEffect,
             )?;
         }
-        self.act(owner, op.action, CastMode::Normal, primary)?;
+        let mode = if point == DecisionPoint::ExtraTurn {
+            CastMode::ExtraTurn(Some(paid))
+        } else {
+            CastMode::Prepaid(paid)
+        };
+        self.act_turn(owner, op.action, mode, primary)?;
+        Ok(AssistCast {
+            user,
+            owner,
+            rule,
+            partner,
+            repeat,
+        })
+    }
+
+    pub(super) fn finish_assist(&mut self, cast: AssistCast<'a>) -> Result<(), String> {
+        let AssistCast {
+            user,
+            owner,
+            rule,
+            partner,
+            repeat,
+        } = cast;
         if self.units[owner].alive() {
             let effects = if user == owner {
                 &rule.self_effects

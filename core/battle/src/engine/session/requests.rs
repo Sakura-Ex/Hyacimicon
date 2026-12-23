@@ -16,7 +16,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         self.state
             .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
         // 回合开始触发的反击先出队，行动后再恢复选招或收尾。
-        if self.state.has_ready_request()
+        if !self.can_start_action()
+            || self.state.has_ready_request()
             || !self.state.death_rattles.is_empty()
             || !self.state.pending_phases.is_empty()
             || self.state.refill_queue()?
@@ -32,14 +33,68 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let actor = form.entity;
         if form.remaining == 0 || form.lethal {
             self.state.finish_form()?;
-            self.finish_or_defer_inserted_turn(actor);
+            self.close_extra_turn(actor);
         } else if self.state.can_execute_request(actor) {
             self.state.extra_tier = 0;
             self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic)?;
         } else {
-            self.end_inserted_turn(actor);
+            self.close_extra_turn(actor);
         }
         Ok(())
+    }
+
+    /// 预选和现场选招共用开始事件。开始后失去行动资格的回合仍需配对收尾。
+    fn begin_extra_turn(
+        &mut self,
+        actor: usize,
+        selected: Option<(ActionId, &Action)>,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<bool, String> {
+        if selected.is_none() {
+            trace!(
+                self.state,
+                "extra_turn_start",
+                actor,
+                None,
+                None,
+                None,
+                None
+            );
+        }
+        self.state
+            .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
+        let active = self.settle_turn_start(actor, cancel)?;
+        if matches!(self.phase, Phase::Finished(..)) {
+            return Ok(false);
+        }
+        if active
+            && self.state.can_execute_request(actor)
+            && selected.is_none_or(|(slot, action)| {
+                self.state.units[actor]
+                    .spec
+                    .actions
+                    .still_binds(slot, action)
+                    && self.state.affordable(actor, action, CastMode::Normal)
+            })
+        {
+            self.state.extra_tier = 0;
+            return Ok(true);
+        }
+        if selected.is_some() {
+            // 成功的预选沿用付款后的余额。作废时记录未付款的余额。
+            trace!(
+                self.state,
+                "extra_turn_start",
+                actor,
+                None,
+                None,
+                Some(self.state.units[actor].energy),
+                None
+            );
+            trace!(self.state, "request_invalid", actor, None, None, None, None);
+        }
+        self.close_extra_turn(actor);
+        Ok(false)
     }
 
     /// 入队后战场可能改变，按执行时的权限、目标和可用资源结算。
@@ -59,31 +114,15 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             if request.kind != RequestKind::ExtraTurn {
                 return Err("request has no preselected action".into());
             }
-            trace!(
-                self.state,
-                "extra_turn_start",
-                actor,
-                None,
-                None,
-                None,
-                None
-            );
-            self.state
-                .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
-            if !self.settle_turn_start(actor, cancel)? {
+            if !self.begin_extra_turn(actor, None, cancel)? {
                 return Ok(());
             }
-            if !self.state.can_execute_request(actor) {
-                self.end_inserted_turn(actor);
-                return Ok(());
-            }
-            self.state.extra_tier = 0;
             if request.target_policy == state::TargetPolicy::AssistTurn {
                 // 沿用续选窗口，终结技可以先插入，恢复时不重复触发回合开始。
                 self.state
                     .continuations
                     .push((DecisionPoint::ExtraTurn, actor, 0, true));
-                self.phase = Phase::Boundary;
+                self.phase = Phase::Boundary(InsertWindow::Open);
                 return Ok(());
             }
             self.assist_turn = false;
@@ -165,15 +204,10 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         // 额外回合开始可以补充代付资源，须在支付检查和随机改选之前结算。
         if request.kind == RequestKind::ExtraTurn {
-            let phase = self.state.units[actor].phase;
-            self.state
-                .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
-            // 敌方切换动作表后，旧下标可能已指向另一招。
-            if !self.settle_turn_start(actor, cancel)? || self.state.units[actor].phase != phase {
+            if !self.begin_extra_turn(actor, Some((action, skill)), cancel)? {
                 return Ok(());
             }
-        }
-        if !self.state.can_execute_request(actor) || !self.state.affordable(actor, skill, mode) {
+        } else if !self.state.affordable(actor, skill, mode) {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
         }
@@ -223,33 +257,25 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 None
             );
         }
-        if let Some(rule) = self.state.combo(actor, action).filter(|_| {
-            matches!(
-                request.kind,
-                RequestKind::Ultimate | RequestKind::FreeUltimate
-            )
-        }) {
+        if request.kind == RequestKind::ExtraTurn {
+            self.assist_turn = false;
+            self.state.act_turn(actor, action, mode, primary)?;
+            self.finish_turn_action(DecisionPoint::ExtraTurn, actor);
+            return Ok(());
+        }
+        if let Some(rule) = self.state.combo(actor, action).filter(|_| inserted) {
             self.state.start_combo(actor, action, mode, primary, rule)?;
             if self.state.segment.is_some() {
                 self.phase = Phase::Segment;
                 return Ok(());
             }
-        } else if matches!(
-            request.kind,
-            RequestKind::Ultimate | RequestKind::FreeUltimate
-        ) && self.state.charge_sequence(actor, action).is_some()
-        {
+        } else if inserted && self.state.charge_sequence(actor, action).is_some() {
             self.state.start_sequence(actor, action, mode)?;
             if self.state.segment.is_some() {
                 self.phase = Phase::Segment;
                 return Ok(());
             }
-        } else if let Some(first) = skill.next_target_segment(0).filter(|_| {
-            matches!(
-                request.kind,
-                RequestKind::Ultimate | RequestKind::FreeUltimate
-            )
-        }) {
+        } else if let Some(first) = skill.next_target_segment(0).filter(|_| inserted) {
             self.state.start_segments(actor, action, mode, first)?;
             if self.state.segment.is_some() {
                 self.phase = Phase::Segment;
@@ -258,10 +284,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         } else {
             self.state.act(actor, action, mode, primary)?;
         }
-        if request.kind == RequestKind::ExtraTurn {
-            self.state.extra_tier = 0;
-            self.finish_turn_action(DecisionPoint::ExtraTurn, actor);
-        } else if inserted {
+        if inserted {
             self.finish_or_defer_inserted_turn(actor);
         }
         Ok(())
@@ -278,7 +301,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
 
     pub(super) fn end_inserted_turn(&mut self, _actor: usize) {
         trace!(self.state, "extra_turn_end", _actor, None, None, None, None);
-        self.phase = Phase::Boundary;
+        self.phase = Phase::Boundary(InsertWindow::Open);
     }
 
     /// 按入队顺序处理亡语，再检查全灭、补位和后续行动。

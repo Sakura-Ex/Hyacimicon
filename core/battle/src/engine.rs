@@ -22,6 +22,7 @@ mod action;
 use action::{ActionId, ActionTable, BoundOperation, EventNameId, EventNames};
 mod assist;
 mod attributes;
+mod automatic;
 mod combat;
 mod companions;
 mod currency_wars;
@@ -65,14 +66,14 @@ pub const RNG_ALGORITHM: &str =
 #[cfg(feature = "diagnostics")]
 const TRACE_LIMIT: usize = 100_000;
 
-/// 使用默认策略完成一场战斗，输入配置保持只读。
+/// 使用内置自动战斗完成一场战斗，输入配置保持只读。
 ///
 /// seed initializes independent target, critical, element, and optional birth-delay streams.
 pub fn simulate(input: &Scenario, seed: u64) -> Result<BattleResult, String> {
     simulate_cancellable(input, seed, &mut || false)
 }
 
-/// 使用默认策略运行，并在完整动作边界检查取消。
+/// 使用内置自动战斗运行，并在完整动作边界检查取消。
 ///
 /// 取消得到 Incomplete/Cancelled；清场及已到期的 Turn/Cycle 收尾按规则先结算。
 pub fn simulate_cancellable(

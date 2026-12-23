@@ -143,7 +143,6 @@ pub(super) fn install(
     input: &CharacterBuild,
     i: usize,
 ) -> Result<(), String> {
-    scene.base_speed().ok_or("missing Hyacine base speed")?;
     scene.scale_speed([1.6, 2., 2.4][i]);
     scene.set_actions(vec![action(input, i, false), action(input, i, true)]);
     scene.set_automatic();

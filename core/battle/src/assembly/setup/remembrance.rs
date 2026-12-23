@@ -1,5 +1,8 @@
 use super::*;
-use crate::characters::{destruction::phainon, remembrance::cyrene};
+use crate::characters::{
+    destruction::phainon,
+    remembrance::{aglaea::Aglaea, cyrene},
+};
 use crate::elements::Element;
 use std::collections::BTreeMap;
 
@@ -20,6 +23,16 @@ impl Heir {
     }
 }
 
+impl Memosprite {
+    pub(in crate::assembly) fn inherit_panel(&mut self, source: &CurrencyWarsPanel) {
+        let mut panel = source.clone();
+        if let BattlePosition::Line { row, .. } = self.position {
+            panel.row = row;
+        }
+        self.currency_wars = Some(panel);
+    }
+}
+
 impl CharacterSetup<'_> {
     /// 单人入口可能没有预先建立玩法面板，按各自的实际阵位补齐。
     pub(crate) fn prepare_aglaea_panel(&mut self, eidolons: u8) -> Result<(), String> {
@@ -31,6 +44,21 @@ impl CharacterSetup<'_> {
                     ..Default::default()
                 })
                 .collect();
+            // 首次启用玩法面板时，先前由本体入口安装的衣匠也需要主人的面板。
+            for sprite in &mut m.memosprites {
+                if sprite.currency_wars.is_some()
+                    || !m.characters.aglaea.contains_key(&sprite.owner)
+                    || sprite.unit.id != Aglaea::sprite_id(&sprite.owner)
+                {
+                    continue;
+                }
+                let owner = self
+                    .allies
+                    .iter()
+                    .position(|unit| unit.id == sprite.owner)
+                    .ok_or_else(|| format!("missing Garmentmaker owner {:?}", sprite.owner))?;
+                sprite.inherit_panel(&m.currency_wars[owner]);
+            }
         }
         let row = m.ally_row(self.index);
         let panel = m

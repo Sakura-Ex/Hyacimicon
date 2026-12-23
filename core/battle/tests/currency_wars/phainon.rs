@@ -254,6 +254,54 @@ fn thief_lowers_weighted_victory_threshold_without_a_kill() {
     }
 }
 #[test]
+fn front_phainon_converts_allies_regardless_of_the_back_owners_index() {
+    use BattleRow::{Back, Front};
+    for reverse in [false, true] {
+        let mut roles = [
+            ("back", 140802, Back, 0),
+            ("front", 140802, Front, 0),
+            ("fox", 122002, Front, 1),
+        ];
+        if reverse {
+            roles.swap(0, 1);
+        }
+        let mut s = scenario(
+            roles.map(|(name, ..)| unit(name, 100.)).into(),
+            vec![vec![unit("foe", 1.)]],
+        );
+        s.max_actions = 1;
+        s.mechanics.ally_positions = roles
+            .map(|(_, _, row, slot)| BattlePosition::Line { row, slot })
+            .into();
+        let lineup = roles.map(|(owner, role, ..)| CharacterBuild::new(owner, role));
+        // 运营禁止相同角色重复上阵。手写场景也要保证盗火行者只有一个挑战进度来源。
+        let error = super::rejected_install(&mut s, |s| s.install_lineup(&lineup, thief(0)));
+        assert!(error.contains("conflicting challenge reduction"), "{error}");
+        s.install_lineup(&lineup, TeamBuild::default()).unwrap();
+        assert_eq!(s.allies.len(), 2);
+        assert!(s.allies.iter().all(|u| u.id != "fox"));
+        simulate(&s, 42).unwrap();
+    }
+}
+
+#[test]
+fn a_back_owner_cannot_hide_two_front_phainon_owners() {
+    use BattleRow::{Back, Front};
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("back", 100.), Back),
+            (unit("a", 100.), Front),
+            (unit("b", 100.), Front),
+        ],
+        1,
+    );
+    let lineup = ["back", "a", "b"].map(|owner| CharacterBuild::new(owner, 140802));
+    let error =
+        super::rejected_install(&mut s, |s| s.install_lineup(&lineup, TeamBuild::default()));
+    assert_eq!(error, "multiple front Phainon owners");
+}
+
+#[test]
 fn temporary_flame_added_to_permanent_without_installing_absent_ally() {
     let mut s = raw(BattleRow::Front, 1);
     s.install_lineup(
@@ -267,6 +315,20 @@ fn temporary_flame_added_to_permanent_without_installing_absent_ally() {
     close(s.mechanics.traditional_summons[0].stats.speed, 236.);
     assert!(simulate(&s, 42).is_ok());
 }
+#[test]
+fn back_haste_fills_missing_ally_speed_and_respects_explicit_bases() {
+    let mut s = raw(BattleRow::Back, 1);
+    s.mechanics.base_speed.remove("other");
+    s.mechanics.base_speed.insert("p".into(), 80.);
+    let mut b = build(140802);
+    b.eidolons = 1;
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "p").speed, (100. + 80. * 0.05) * 2.4);
+    close(state(&r, "other").speed, 1.05);
+}
+
 #[test]
 fn back_e6_true_damage_tracks_highest_max_hp_even_when_injured() {
     let run = |rank| {

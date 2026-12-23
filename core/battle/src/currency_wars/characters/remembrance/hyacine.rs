@@ -237,24 +237,15 @@ fn sky(
         vec![set(ICA, Target::EventTarget, n(1.))],
     );
     mark.subject = Some(format!("{}/ica", input.owner));
-    scene.add_triggers([
-        mark,
-        trigger(
-            input,
-            BattleEvent::BattleStart,
-            vec![apply(SKY, Target::AllAllies)],
-        ),
-        trigger(
-            input,
-            BattleEvent::Revive,
-            vec![apply(SKY, Target::AllAllies)],
-        ),
-        trigger(
-            input,
-            BattleEvent::MemospriteEnter,
-            vec![apply(SKY, Target::EventTarget)],
-        ),
-    ]);
+    scene.add_trigger(mark);
+    for event in [BattleEvent::BattleStart, BattleEvent::Revive] {
+        scene.add_speed_aura(trigger(input, event, vec![apply(SKY, Target::AllAllies)]));
+    }
+    scene.add_trigger(trigger(
+        input,
+        BattleEvent::MemospriteEnter,
+        vec![apply(SKY, Target::EventTarget)],
+    ));
     Ok(())
 }
 
@@ -292,7 +283,7 @@ pub(crate) fn install(
             scene.add_team_damage_bonus(0.6);
         }
     }
-    scene.prepare_ally_speeds(false);
+    scene.prepare_ally_speeds();
     rainbow(scene, input, i);
     sky(scene, input, i, back, power)?;
     if power > 0. || healing > 0. {

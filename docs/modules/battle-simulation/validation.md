@@ -95,6 +95,10 @@ flowchart TD
 | --- | --- |
 | `tests/combat/reference_math.rs` | 用 18 组参考值核对直接伤害乘区。 |
 | `tests/session/stepping.rs` | 核对暂停期间重复读取、拒绝过期 ID 和非法操作、终结技扣能、取消及回合收尾顺序。 |
+| `tests/session/extra_turn.rs`、`boundary_cases.rs` | 检查额外回合收尾、同刻插入、复活罚时、补位和动作上限。 |
+| `tests/session/assist.rs`、`segmented_turn.rs` | 核对助战付款、选招权、多段目标和一次攻击的完成事件。 |
+| `tests/session/charge_sequence.rs`、`enhancement.rs` | 核对蓄力、强化切换、取消和内置策略与外部首项策略的差异。 |
+| `tests/effects/attributes.rs` | 核对复活、保命、治疗与直接恢复生命后的速度和剩余距离。 |
 | `tests/timeline/queue_deadline.rs` | 覆盖有限敌人队列与轮次耗尽边界：动作彻底完成后补位、超时快照保全、同刻 Cycle 结算次序。 |
 | `tests/timeline/enemy_spawn_delay.rs` | Covers assembly, delay before wave effects, strict birth-order replay for waves and queue refill, revival, and independent seeded streams. |
 | `tests/session/runtime_control.rs`、`tests/effects/dynamic_scopes.rs` | 核对条件分支、循环次数上限、动作内目标绑定和调用帧变量隔离。 |

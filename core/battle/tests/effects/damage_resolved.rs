@@ -573,3 +573,30 @@ fn ally_after_attack_does_not_expose_recipients_to_other_events_or_opponents() {
         }
     }
 }
+
+#[test]
+fn manual_attack_totals_include_following_additional_damage_inside_a_loop() {
+    for nested in [false, true] {
+        let bonus = additional_to(20., false, Target::AllEnemies);
+        let mut s = scene(vec![
+            damage(100., Target::AllEnemies),
+            Effect::AttackFinish,
+            if nested {
+                Effect::Repeat {
+                    count: Expression::Constant { value: 1. },
+                    effects: vec![bonus],
+                }
+            } else {
+                bonus
+            },
+        ]);
+        install_profiles(&mut s);
+        s.mechanics.triggers.push(listen(
+            BattleEvent::AttackCompleted,
+            vec![record("total", EventValue::AttackDamage)],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "foe").hp, 880.);
+        close(state(&r, "hero").dynamic_values["total"], 120.);
+    }
+}

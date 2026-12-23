@@ -560,6 +560,9 @@ fn extra_turn_spending_all_reenters_before_the_next_natural_turn() {
             if val(state(&r, J), "depleted") == 0. {
                 continue;
             }
+            // 第二个动作已耗尽预算，额外回合结束仍应完成退转与再次入转。
+            close(val(state(&r, J), "syzygy"), 3.);
+            close(val(state(&r, J), "moonlight"), 0.);
             let next = simulate(&s, seed).unwrap();
             close(next.elapsed_av, if row == Back { 62.5 } else { 100. });
             let j = state(&next, J);

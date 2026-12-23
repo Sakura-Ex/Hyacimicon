@@ -4,6 +4,8 @@ use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
 /// 终结技内部反复选择充能或释放。子动作借用原动作的事件、费用和执行者。
+/// 充能须减少 `remaining`。释放须减少 `resource`，且 `remaining` 只能持平或减少。
+/// 次数耗尽后，若执行者存活、仍有目标和剩余充能，自动释放一次再收尾。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

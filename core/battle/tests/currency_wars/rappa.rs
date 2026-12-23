@@ -164,6 +164,52 @@ fn sealform_expires_after_three_attacks() {
     close(r.elapsed_av, 200.);
     assert_eq!(r.ally_skill_points, 3);
 }
+#[cfg(feature = "diagnostics")]
+#[test]
+fn the_last_sealform_attack_still_boosts_yao_guangs_fortune() {
+    let mut s = raw(Front, 1, true);
+    s.mechanics.currency_wars.clear();
+    super::add_elements(&mut s, &[Element::Physical]);
+    s.waves[0][0].stats.defense = 210.;
+    s.max_actions = 4;
+    let mut rappa = build(1317);
+    rappa.eidolons = 1;
+    rappa.initial_energy = Some(140.);
+    s.install_lineup(
+        &[rappa, super::elation_build("a", 1502)],
+        super::elation_team(1.),
+    )
+    .unwrap();
+    let r = battle_core::diagnostics::simulate(&s, 42, true).unwrap();
+    let hits: Vec<_> = r
+        .events
+        .iter()
+        .filter(|e| e.kind == "damage" && e.action.as_deref() == Some("yao_guang/fortune"))
+        .map(|e| e.amount.unwrap())
+        .collect();
+    assert_eq!(hits.len(), 3, "{hits:?}");
+    assert!(hits[0] > 0.);
+    close(hits[2], hits[0]);
+    close(value(&r, "rappa_ink"), 0.);
+}
+
+#[test]
+fn seal_haste_fills_speed_for_all_three_forms_and_their_teammates() {
+    for (id, row) in [(1317, Front), (131702, Front), (131702, Back)] {
+        let mut s = raw(row, 1, true);
+        s.mechanics.base_speed.clear();
+        let mut b = build(id);
+        b.eidolons = 4;
+        b.initial_energy = Some(140.);
+        let r = simulate(&setup(s, b), 42).unwrap();
+        close(state(&r, "a").speed, 1.12);
+        close(
+            state(&r, "r").speed,
+            if row == Front { 112. } else { 112. * 1.6 + 20. },
+        );
+    }
+}
+
 #[test]
 fn back_permanent_form_and_speed_by_star() {
     for (stars, strength, speed) in [(1, 150., 160.), (2, 240., 200.), (3, 330., 240.)] {

@@ -114,6 +114,7 @@ pub(super) fn install(
         [0.2, 0.3, 0.4, 0.5][i],
     )];
     if input.eidolons >= 1 {
+        scene.prepare_ally_speeds();
         form.push(bonus(Property::Bonus(Attribute::CritDamage), 0.5));
         team.push(bonus(Property::SpeedAddedRatio, 0.05));
     }
@@ -167,8 +168,13 @@ pub(super) fn install(
         apply(&form_id, Target::SelfUnit),
         apply(&team_id, Target::AllAllies),
     ];
+    let start = trigger(BattleEvent::BattleStart, None, None, opening.clone());
+    if input.eidolons >= 1 {
+        scene.add_speed_aura(start);
+    } else {
+        scene.add_trigger(start);
+    }
     scene.add_triggers([
-        trigger(BattleEvent::BattleStart, None, None, opening.clone()),
         trigger(BattleEvent::Revive, Some(owner.clone()), None, opening),
         trigger(
             BattleEvent::MemospriteEnter,

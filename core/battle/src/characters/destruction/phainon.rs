@@ -152,7 +152,7 @@ pub(crate) fn install(
 ) -> Result<(), String> {
     // 变身结束的团队加速按每位接受者自己的速度白值计算。
     let base = scene.ensure_base_speed(94.);
-    scene.prepare_ally_speeds(false);
+    scene.prepare_ally_speeds();
     scene.prepare_memosprite_speeds();
     if scene.has_ultimate_resource() || scene.has_transformation() {
         return Err(format!(
