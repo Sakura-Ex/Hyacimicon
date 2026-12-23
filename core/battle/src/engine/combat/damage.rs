@@ -467,7 +467,7 @@ impl<F: DamageFormula> State<'_, F> {
                 || (selector == Target::ContextTarget
                     && self.target_frame.is_some_and(|f| f.from_primary)))
         {
-            self.attack.selected_hit = true;
+            self.attack.group_primary_hit = Some(victim);
             self.attack.original_hit |= self.attack.original_target == Some(victim);
         }
         if (self.has_attack_listener(BattleEvent::AfterAttack)

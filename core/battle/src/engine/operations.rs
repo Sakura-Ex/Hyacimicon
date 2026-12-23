@@ -40,6 +40,8 @@ pub(super) struct ActiveAction<'a> {
     definition: &'a Action,
     /// 追击只继承敌方攻击目标。省略选敌时按动作定义判断。
     accepts_primary: Option<bool>,
+    /// 已执行分段选敌，当前绑定可能只用于回能等后续效果。
+    reselected: bool,
 }
 
 impl ActiveAction<'_> {
@@ -469,20 +471,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if unique && self.pending.has_follow_up(actor, index) {
             return Ok(());
         }
-        // 友方技能可以在后续段重新选敌。只有实际命中该敌人的攻击才交给队友追击。
-        let friendly = self
+        // 重新选敌和友方技能按实际命中继承。普通动作与连击仍沿用原动作绑定。
+        let by_hit = self
             .current_action
-            .is_some_and(|a| self.targets_allies(a.actor, a.definition));
-        let primary_target = self.event.target.filter(|&i| {
+            .is_some_and(|a| a.reselected || self.targets_allies(a.actor, a.definition));
+        let target = if by_hit {
+            self.attack.hit_primary()
+        } else {
+            self.event.target
+        };
+        let primary_target = target.filter(|&i| {
             self.attack.depth == 0
                 && self.units[i].ally != self.units[actor].ally
                 && self.current_action.as_mut().is_some_and(|active| {
                     (self.attack.owner == Some(active.actor) || self.attack.linked)
-                        && if friendly {
-                            self.attack.primary_was_hit()
-                        } else {
-                            active.accepts_primary()
-                        }
+                        && (by_hit || active.accepts_primary())
                 })
         });
         self.enqueue(Pending {
@@ -1197,6 +1200,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.finish_action(actor, skill, None)
     }
 
+    pub(super) fn bind_next_enemy(&mut self, target: Option<usize>) {
+        self.bound_target = target;
+        if let Some(active) = &mut self.current_action {
+            active.reselected = true;
+        }
+    }
+
     pub(super) fn resume_segment(&mut self, target: Option<usize>) -> Result<(), String> {
         let segment = self.segment.take().ok_or("missing target segment")?;
         let Segment {
@@ -1208,9 +1218,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } = segment;
         let skill = self.units[actor].spec.actions.get(action);
         if turn.is_some() {
-            self.attack.selected_hit = false;
             if let Some(i) = target {
-                self.bound_target = Some(i);
+                self.bind_next_enemy(Some(i));
             } else {
                 self.apply_effects(actor, &skill.id, &skill.effects[offset..=offset])?;
             }
@@ -1336,6 +1345,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: action.kind,
             mode,
             definition: action,
+            reselected: false,
             accepts_primary: primary_target.map(|i| self.units[i].ally != self.units[actor].ally),
         });
         self.attack.owner = Some(actor);

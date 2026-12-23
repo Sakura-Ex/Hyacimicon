@@ -406,6 +406,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.finish_group_modifiers();
             }
         }
+        self.attack.group_primary_hit = None;
         if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
             if self.observes_received_attack() {
                 for &(recipient, damage) in &segment {
