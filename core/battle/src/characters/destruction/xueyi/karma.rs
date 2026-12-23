@@ -257,7 +257,12 @@ pub(super) fn install(
             ..trigger(BattleEvent::AttackCompleted, vec![own.clone(), ready(cap)])
         });
     }
-    scene.add_trigger(trigger(BattleEvent::AttackCompleted, vec![ally]));
+    // 换波和补位的即时申请保留与其他开场动作的先后，持续监听负责补偿遗漏。
+    scene.add_triggers([
+        trigger(BattleEvent::AttackCompleted, vec![ally]),
+        trigger(BattleEvent::WaveStart, vec![ready(cap)]),
+        trigger(BattleEvent::EnemyReinforced, vec![ready(cap)]),
+    ]);
     scene.add_persistent_follow_up(PersistentFollowUp {
         owner,
         action: FOLLOW.into(),

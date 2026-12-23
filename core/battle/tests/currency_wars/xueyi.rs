@@ -694,3 +694,38 @@ fn full_karma_follows_on_the_new_phase_and_spends_reserve_once() {
         close(state(&r, "x").dynamic_values["xueyi.karma_overflow"], 0.);
     }
 }
+
+#[test]
+fn full_karma_keeps_its_place_ahead_of_later_wave_attacks() {
+    let mut s = scene(build(121402), 2, true, TeamBuild::default());
+    teammate(&mut s, false);
+    for foe in &mut s.waves[0] {
+        foe.initial_hp = 1.;
+    }
+    let second = s.waves[0].pop().unwrap();
+    s.waves.push(vec![second]);
+    s.mechanics
+        .dynamic_values
+        .get_mut("x")
+        .unwrap()
+        .insert("xueyi.karma".into(), 7.);
+    // 后登记的开波攻击击杀第一波并叠满恶报。第二波若抢先出手，雪衣将失去追击机会。
+    let mut opening = s.allies[1].actions[0].clone();
+    opening.kind = ActionKind::FollowUp;
+    opening.id = "opening".into();
+    s.allies[1].actions.push(opening);
+    s.mechanics.register_trigger(Trigger::new(
+        "friend",
+        BattleEvent::WaveStart,
+        vec![Effect::Request {
+            kind: RequestKind::FollowUp,
+            action: Some("opening".into()),
+            target: Target::SelfUnit,
+        }],
+    ));
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(karma(&r), 0.);
+    assert!(state(&r, "x").energy > 0.);
+}
