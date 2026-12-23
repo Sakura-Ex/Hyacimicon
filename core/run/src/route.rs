@@ -10,6 +10,9 @@ pub(crate) mod supply;
 
 pub(crate) mod economy;
 
+mod spotlight;
+pub use spotlight::{ChosenSpotlight, SpotlightError, SpotlightOption, SpotlightSelection};
+
 pub mod session;
 use crate::environment::{
     InvestmentChoiceError, InvestmentQuality, InvestmentRequirements, QualityRule,
@@ -117,6 +120,8 @@ pub enum RouteStage {
     QualityInvestmentChoice,
     /// 等待策略服务提供 147 本次发放的计奖持有数。
     InvestmentGrant,
+    SpotlightChoice,
+    SpotlightPreparation,
     SupplyChoice,
     Finished,
     /// 只在 WrongRouteStage.actual 中出现，表示局面和路线不配对。
@@ -192,7 +197,25 @@ pub(crate) enum EnvironmentRoute {
     ExtraInvestment(&'static str),
     Quality(QualityRule),
     StrategyMaster,
+    EarlySpotlight { extended_discount: bool },
+    SpotlightPurchase,
 }
+
+// 光环视图可以反复切换。分叉后步数相同的刷新和确认也需要各自的版本。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RouteStep {
+    count: u64,
+    spotlight_revision: u64,
+}
+
+impl std::fmt::Debug for RouteStep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 和 AttemptId 一样，回放诊断不展示进程内签发顺序。
+        self.count.fmt(f)
+    }
+}
+
+type RouteVersion = (session::AttemptId, RouteStep);
 
 /// Route position after the opening environment has been selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,8 +226,8 @@ pub struct RouteProgress {
     tea_break_claimed: bool,
     coin_blessing: bool,
     environment: EnvironmentRoute,
-    // 三个位面的路线固定。每次推进或完成投资都改变步数，重开则改变尝试编号。
-    version: Option<(crate::session::AttemptId, u8)>,
+    spotlights: Option<Box<spotlight::Spotlights>>,
+    version: Option<RouteVersion>,
     battle_opening_coins: u32,
 }
 
@@ -217,6 +240,7 @@ impl Default for RouteProgress {
             tea_break_claimed: false,
             coin_blessing: false,
             environment: EnvironmentRoute::Standard,
+            spotlights: None,
             version: None,
             battle_opening_coins: 0,
         }
@@ -718,7 +742,7 @@ impl RouteProgress {
         self.version = Self::version_for(run);
     }
 
-    fn version_for(run: &RunState) -> Option<(crate::session::AttemptId, u8)> {
+    fn version_for(run: &RunState) -> Option<RouteVersion> {
         run.environment
             .as_ref()
             .map(|env| (run.last_attempt, env.route_step))
@@ -726,7 +750,10 @@ impl RouteProgress {
 
     fn record_step(&mut self, run: &mut RunState) {
         if let Some(env) = &mut run.environment {
-            env.route_step += 1;
+            env.route_step.count += 1;
+            if self.spotlights.is_some() {
+                env.route_step.spotlight_revision = session::next_sequence_number();
+            }
             self.sync_version(run);
         }
     }

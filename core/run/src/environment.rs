@@ -184,6 +184,8 @@ pub struct EnvironmentInputs {
     pub two_star_trials: Option<TwoStarTrials>,
     /// 115、116 已揭晓的三枚星徽和按槽位预置的转移记录。
     pub peppy: Option<PeppyReplay>,
+    /// 已解锁普通光环的两次额外低价刷新，149 每轮由六次延至八次。
+    pub extended_spotlight_discount: bool,
     pub unused_refreshes: Option<UnusedRefreshes>,
     pub equipment: Arc<EquipmentCatalog>,
     /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
@@ -395,7 +397,7 @@ pub(crate) struct ActiveEnvironment {
     id: EnvironmentId,
     effect: Effect,
     affixes: Option<Arc<[u32]>>,
-    pub(crate) route_step: u8,
+    pub(crate) route_step: crate::route::RouteStep,
 }
 
 // 诊断只显示礼物剩余步数。晶矿品质由已发放的待开列表提供。
@@ -637,12 +639,16 @@ impl ActiveEnvironment {
                 Effect::DisableAffix(DisabledAffix { id, slot })
             }
             (2, 147) => Effect::Route(EnvironmentRoute::StrategyMaster),
+            (2, 149) => Effect::Route(EnvironmentRoute::EarlySpotlight {
+                extended_discount: inputs.extended_spotlight_discount,
+            }),
             (2, 150) => Effect::FreeRefreshes {
                 policy: inputs
                     .unused_refreshes
                     .ok_or(EnvironmentError::MissingRefreshPolicy)?,
                 remaining: 0,
             },
+            (2, 151) => Effect::Route(EnvironmentRoute::SpotlightPurchase),
             (2, 152) => Effect::RookieVeterans {
                 perfect_granted: false,
             },
@@ -704,7 +710,7 @@ impl ActiveEnvironment {
             id,
             effect,
             affixes: affixes.map(Arc::from),
-            route_step: 0,
+            route_step: Default::default(),
         })
     }
 }
@@ -964,7 +970,7 @@ mod shop_tests {
             id,
             effect,
             affixes: None,
-            route_step: 0,
+            route_step: Default::default(),
         });
         run
     }

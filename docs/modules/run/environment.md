@@ -11,7 +11,7 @@
 
 标准阵容的四张牌按费用排序后应为 1、1、2、2 或 1、1、1、3。输入有误时可用同一待选重试。无环境的对照局沿用 `RunState::start_standard`，仍可使用自定义费用组合。
 
-同一检查点的 `RunState` 和 `RouteProgress` 应成对保存。环境局在路线推进和对局接管时核对确认动作、所选环境、生效环境、路线步数与最近一次战斗编号。误用旧路线时，`WrongRouteStage.actual` 返回 `RouteStage::Stale`。战斗结果通过 `MatchSession::finish_battle` 提交，沿用开战时签发的尝试编号。接管备战后继续编号，过期回执返回 `StaleAttempt`。不同开局须使用不同的 `selection_id`。同一局面分叉试算时，调用方仍须隔离各分支的回执。
+同一检查点的 `RunState` 和 `RouteProgress` 应成对保存。环境局在路线推进和对局接管时核对确认动作、所选环境、生效环境、路线步数与最近一次战斗编号。误用旧路线时，`WrongRouteStage.actual` 返回 `RouteStage::Stale`。战斗结果通过 `MatchSession::finish_battle` 提交，沿用开战时签发的尝试编号。每次开战、重开或暂离重进都会签发进程内唯一的尝试编号，过期回执返回 `StaleAttempt`。不同开局须使用不同的 `selection_id`。
 
 ## 已接入效果
 
@@ -156,6 +156,21 @@ NPC 独立于玩家阵容，试算不占普通格或人口，也不计星徽羁�
 策略服务完成本次发放后，用 `complete_counted_investment(owned_count, below)` 传入实际计奖的持有数。计奖持有数为 3 时获得 6 金币。持有数不能按路线轮次推算。乘法或入账超过余额上限时返回 `BalanceOverflow`，保留待确认状态和原余额。普通的 `complete_investment` 不能跳过这次计奖。
 
 [路线测试](../../../core/run/tests/environment/routes.rs)检查非递增的持有数、重试和旧进度。计奖是否含本次新增、3-5 发放时点仍待实测，其他来源的策略获取尚未接入。
+
+## 主角光环回放
+
+149「提前登场」在 1-6、2-4 正式入场后提供选择，原来的两次首领战前不再提供。两格共用本轮刷新次数，每轮前 6 次各 1 金币，之后各 2 金币。已解锁延长优惠时传入 `extended_spotlight_discount: true`，前 8 次享受优惠。第二轮重新计次。
+
+151「光环采购」保留 1-9、2-7 两次选择。通过 `route().free_spotlight_refreshes()` 查看剩余免费次数。按[环境参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2383-L2408)试算，整局有 6 次免费刷新，用完后每次 1 金币。商店手刷另行计费。如果第一轮用掉 2 次，第二轮前 4 次免费，第 5 次起各付 1 金币。未用次数跨轮保留仍待实测。
+
+1. 在备战时查 `route().spotlight_available()`。至少一名角色在场时，用 `open_spotlight([100000, 100003])` 传入已揭晓的两个光环编号。回放允许直接开战跳过该轮，打开后必须先确认。
+2. 从 `route().spotlight_selection()` 读取当前候选、本轮已刷新次数、剩余免费次数和下次价格。用 `refresh_spotlight(&shown, 0, 100105)` 替换第一格，第二格保持不变。替换成功才扣费，每次操作后重新读取选择。旧快照、未知编号和金币不足均不消耗次数。
+3. 用 `return_to_spotlight_preparation` 返回备战，按[对局契约](../match-interface/contract.md)只开放换位、开矿和返回选择。此时可交换场上角色和备战席角色。开战后暂离时只允许场内换位。调用 `return_to_spotlight_selection` 回到原候选。两次切换都传入当前快照。成功换位或开矿后也要重读快照。
+4. 用 `choose_spotlight(&shown, 0, unit)` 给当前场上实例选择第一格。确认后回到同一节点备战，商店保持原状。用 `active_spotlight(unit)` 查仍持有的实例最后一次选择。实例被卖出或消耗后绑定失效，`route().spotlight_history()` 仍保留历次选择及难度增量。
+
+待选中途用 `MatchSession` 副本保存进度。分叉后即使两个分支刷新出同一候选，也要使用各分支自己的快照。确认后若用 `MatchSession::new` 恢复备战，局面和路线须来自同一检查点。开战后用 `game.battle_spotlights(start.id)` 读取确认历史。重开或暂离后旧回执返回 `StaleAttempt`。`BattleStart.enemy_difficulty_delta` 仍只含既有难度修正，光环的难度增量另存于选择历史。
+
+时点见[环境参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L2336-L2353)和[文案](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49808-L49810)，计价见[运营计划第 6 节](development-plan.md)。按[光环表](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSpotLight.json)校验编号，缺少 `EnemyDiffLvAdd` 时按 0 记录。[回放测试](../../../core/run/tests/environment/spotlight.rs)使用显式候选。跳过、返回权限和离场后的继承规则待实测。抽取、解锁资格、主角重选及战斗效果尚未接入。
 
 ## 蓝海转入
 

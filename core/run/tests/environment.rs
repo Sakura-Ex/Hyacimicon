@@ -655,6 +655,9 @@ mod gifts;
 #[path = "environment/entry.rs"]
 mod entry;
 
+#[path = "environment/spotlight.rs"]
+mod spotlight;
+
 #[path = "environment/refresh.rs"]
 mod refresh;
 

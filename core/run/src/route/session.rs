@@ -1,11 +1,11 @@
 //! 对局持有运营状态。每次尝试只将只读局面与战斗种子交给战斗端。
 use crate::route::{
-    CountedInvestmentError, FinishNodeError, RouteChange, RouteProgress, RouteStage,
-    StartBattleError, WrongRouteStage,
+    ChosenSpotlight, CountedInvestmentError, FinishNodeError, RouteChange, RouteProgress,
+    RouteStage, SpotlightError, SpotlightSelection, StartBattleError, WrongRouteStage,
 };
 use crate::{
     CrystalDrop, CrystalId, GrantedCrystalReward, NodeResult, NodeSettlement, Position,
-    PositionError, RunState, SupplyOption, TakeSupplyError,
+    PositionError, RunState, SupplyOption, TakeSupplyError, UnitId,
     environment::{EnvironmentAction, EnvironmentId, InvestmentChoiceError, InvestmentQuality},
 };
 use currency_wars_rules::{ImbibitorLunaePath, LineupTrait};
@@ -24,6 +24,24 @@ impl std::fmt::Debug for AttemptId {
         f.debug_struct("AttemptId")
             .field("opening", &self.opening)
             .finish_non_exhaustive()
+    }
+}
+
+// 战斗尝试和光环视图共用进程内唯一序号。仅用于身份校验，不参与随机过程。
+pub(super) fn next_sequence_number() -> u64 {
+    static NEXT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    let mut current = NEXT_SEQUENCE.load(Ordering::Relaxed);
+    loop {
+        let next = current.checked_add(1).expect("session sequence exhausted");
+        match NEXT_SEQUENCE.compare_exchange_weak(
+            current,
+            next,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(number) => return number,
+            Err(observed) => current = observed,
+        }
     }
 }
 
@@ -195,6 +213,11 @@ impl MatchSession {
             | RouteStage::InvestmentGrant
             | RouteStage::QualityInvestmentChoice
             | RouteStage::SupplyChoice => self.run.open_crystal(id),
+            RouteStage::SpotlightPreparation => {
+                let rewards = self.run.open_crystal(id)?;
+                self.route.record_step(&mut self.run);
+                Some(rewards)
+            }
             _ => None,
         }
     }
@@ -246,25 +269,63 @@ impl MatchSession {
             .take_supply(&mut self.run, options, choice, below)
     }
 
+    /// 传入该轮已揭晓的两个光环定义。打开后，确认前不能开战。
+    pub fn open_spotlight(&mut self, definitions: [u32; 2]) -> Result<(), SpotlightError> {
+        self.route.open_spotlight(&mut self.run, definitions)
+    }
+
+    pub fn return_to_spotlight_preparation(
+        &mut self,
+        shown: &SpotlightSelection,
+    ) -> Result<(), SpotlightError> {
+        self.route.switch_spotlight_view(&mut self.run, shown, true)
+    }
+
+    pub fn return_to_spotlight_selection(
+        &mut self,
+        shown: &SpotlightSelection,
+    ) -> Result<(), SpotlightError> {
+        self.route
+            .switch_spotlight_view(&mut self.run, shown, false)
+    }
+
+    /// 成功替换一格后才消耗本轮刷新费用。
+    pub fn refresh_spotlight(
+        &mut self,
+        shown: &SpotlightSelection,
+        slot: usize,
+        replacement: u32,
+    ) -> Result<(), SpotlightError> {
+        self.route
+            .refresh_spotlight(&mut self.run, shown, slot, replacement)
+    }
+
+    pub fn choose_spotlight(
+        &mut self,
+        shown: &SpotlightSelection,
+        slot: usize,
+        unit: UnitId,
+    ) -> Result<ChosenSpotlight, SpotlightError> {
+        self.route
+            .choose_spotlight(&mut self.run, shown, slot, unit)
+    }
+
+    /// 同一实例仅最后一次选择生效，旧选择仍计入难度记录。
+    pub fn active_spotlight(&self, unit: UnitId) -> Option<ChosenSpotlight> {
+        if !self.run.has_unit(unit) {
+            return None;
+        }
+        self.route
+            .spotlight_history()
+            .iter()
+            .rev()
+            .find(|chosen| chosen.unit == unit)
+            .copied()
+    }
+
     fn issue(&mut self, seed: u64) -> BattleStart {
-        // 克隆的局面共享上次编号。每次签发从进程内取唯一序号，0 留给开局。
-        // 序号仅用于身份校验，无需同步其他内存，也不参与战斗随机过程。
-        static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
-        let id = &mut self.run.last_attempt;
-        let mut current = NEXT_ATTEMPT.load(Ordering::Relaxed);
-        id.number = loop {
-            let next = current.checked_add(1).expect("attempt IDs exhausted");
-            match NEXT_ATTEMPT.compare_exchange_weak(
-                current,
-                next,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(number) => break number,
-                Err(observed) => current = observed,
-            }
-        };
-        let id = *id;
+        self.run.last_attempt.number = next_sequence_number();
+        let id = self.run.last_attempt;
         self.route.sync_version(&self.run);
         self.last_seed = seed;
         BattleStart {
@@ -304,6 +365,11 @@ impl MatchSession {
     pub fn reposition(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
         match (self.route.stage(), a, b) {
             (RouteStage::NodeEntered, _, _) => self.run.swap_positions(a, b),
+            (RouteStage::SpotlightPreparation, _, _) => {
+                self.run.swap_positions(a, b)?;
+                self.route.record_step(&mut self.run);
+                Ok(())
+            }
             (RouteStage::BattlePaused, Position::Field(i), Position::Field(j)) => {
                 self.run.reposition_field(i, j)
             }
@@ -327,6 +393,12 @@ impl MatchSession {
             return Err(FinishNodeError::StaleAttempt);
         }
         Ok(())
+    }
+
+    /// 按确认顺序交出当前尝试的光环历史。旧记录只用于核对难度，实例效果见 active_spotlight。
+    pub fn battle_spotlights(&self, id: AttemptId) -> Result<&[ChosenSpotlight], FinishNodeError> {
+        self.require_attempt(id)?;
+        Ok(self.route.spotlight_history())
     }
 
     /// 只为当前尝试返回仍生效的敌人词缀 ID。

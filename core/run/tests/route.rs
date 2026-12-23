@@ -77,6 +77,7 @@ fn advances_through_all_positions_with_mandatory_choices() {
                 let next = route.complete_supply(&mut run, |_| 0).unwrap();
                 assert_eq!(next, RouteChange::Entered(route.current()));
             }
+            SpotlightChoice | SpotlightPreparation => panic!("未打开光环时不会进入选择流程"),
             InvestmentGrant => panic!("无环境路线不等待额外计奖"),
             QualityInvestmentChoice => panic!("无环境路线不指定投资品质"),
             BattleStarted | BattlePaused | Finished | Stale => {
