@@ -265,6 +265,16 @@ pub(crate) struct MemospriteSetup<'a> {
 }
 
 impl MemospriteSetup<'_> {
+    pub(crate) fn inherit_base_speed(&mut self, ratio: f64) {
+        let m = &mut self.mechanics;
+        let sprite = &m.memosprites[self.index];
+        if let Some(&base) = m.base_speed.get(&sprite.owner) {
+            m.base_speed
+                .entry(sprite.unit.id.clone())
+                .or_insert(base * ratio);
+        }
+    }
+
     pub(crate) fn set_automatic(&mut self) {
         let m = &mut self.mechanics;
         m.automatic_allies

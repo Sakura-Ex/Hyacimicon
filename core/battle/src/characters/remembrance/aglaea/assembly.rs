@@ -60,8 +60,10 @@ pub(crate) fn install_pair(
     let unit = scene.unit();
     let (actions, skill) = super::actions(build, id, unit.max_energy);
     let (hp_ratio, flat_hp) = build.sprite_hp();
+    // 继承入场面板和白值。战斗内的加速由衣匠按自身白值结算。
+    const SPEED_RATIO: f64 = 0.35;
     let mut stats = unit.stats.clone();
-    stats.speed *= 0.35;
+    stats.speed *= SPEED_RATIO;
     stats.taunt = 125.;
     stats.max_hp = flat_hp;
     stats.attack = 0.;
@@ -97,9 +99,10 @@ pub(crate) fn install_pair(
         row: BattleRow::Front,
         slot: scene.next_memosprite_slot(),
     };
-    scene
-        .register_memosprite("garmentmaker", stats, vec![skill], position, rules, vec![])?
-        .set_automatic();
+    let mut sprite =
+        scene.register_memosprite("garmentmaker", stats, vec![skill], position, rules, vec![])?;
+    sprite.inherit_base_speed(SPEED_RATIO);
+    sprite.set_automatic();
     scene.set_aglaea(build, stars);
     scene.set_actions(actions);
     Ok(())

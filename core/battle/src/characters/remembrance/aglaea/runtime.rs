@@ -194,9 +194,8 @@ impl Aglaea {
             })
     }
 
-    pub(crate) fn enter(&mut self, sprite: usize, owner_speed: f64) -> f64 {
+    pub(crate) fn enter(&mut self, sprite: usize) {
         self.sprite = Some(sprite);
-        owner_speed * 0.35
     }
 
     pub(crate) fn exit(&mut self) -> f64 {

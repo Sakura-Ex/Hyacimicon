@@ -38,7 +38,7 @@ pub(super) struct ActiveAction<'a> {
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
     definition: &'a Action,
-    /// 传入的主目标已通过选敌校验。自动选敌仅在首次队友追击时核对动作定义。
+    /// 追击只继承敌方攻击目标。省略选敌时按动作定义判断。
     accepts_primary: Option<bool>,
 }
 
@@ -1166,14 +1166,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = segment.actor;
         let skill = self.units[actor].spec.actions.get(segment.action);
         let remaining = &skill.effects[from..];
-        if let Some((next, target)) = remaining.iter().enumerate().find_map(|(i, effect)| {
+        let next_target = remaining.iter().enumerate().find_map(|(i, effect)| {
             if let Effect::SelectNextEnemy { target } = effect {
                 Some((i, *target))
             } else {
                 None
             }
-        }) {
-            let (prefix, following) = remaining.split_at(next);
+        });
+        let (prefix, following) =
+            remaining.split_at(next_target.map_or(remaining.len(), |(i, _)| i));
+        // 首段选队友时，后续段选中的敌人只有在本段绑定攻击时才能供追击继承。
+        // 前一段的友方增益和后一段的选敌都不能决定本段的攻击目标。
+        if from > 0 && self.targets_allies(actor, skill) {
+            if let Some(active) = &mut self.current_action {
+                active.accepts_primary = Some(targets::has_chase_target(prefix));
+            }
+        }
+        if let Some((next, target)) = next_target {
             self.apply_attack_chunk(actor, &skill.id, prefix, following)?;
             target.validate_segment_selector()?;
             if self.units[actor].alive() && self.has_segment_target(actor) {
@@ -1313,8 +1322,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             None
         } else if assist && primary_target.is_some() {
-            // 交权时已核验主目标。交权回能可能使其退场，保留其余群体效果并跳过失效目标。
-            primary_target.filter(|&i| self.selectable(actor, i))
+            // 交权时已核验。数值表达式仍可读取原对象，具体效果按当前可选性筛选受益者。
+            primary_target
         } else {
             self.bind_primary(actor, action, primary_target, summon.is_some())?
         };
@@ -1327,7 +1336,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: action.kind,
             mode,
             definition: action,
-            accepts_primary: primary_target.map(|_| true),
+            accepts_primary: primary_target.map(|i| self.units[i].ally != self.units[actor].ally),
         });
         self.attack.owner = Some(actor);
         let spent = match mode {
