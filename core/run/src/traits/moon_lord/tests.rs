@@ -60,6 +60,38 @@ fn reach_five(run: &mut RunState, aha: CharacterId) -> UnitId {
 }
 
 #[test]
+fn crystal_rewards_keep_character_refunds_and_reject_the_whole_batch_on_overflow() {
+    use crate::{CrystalQuality, CrystalReward::*};
+    let (mut run, rules) = setup();
+    field(&mut run, rules.aha, 0, 1);
+    for _ in 0..3 {
+        run.grant_reward_character(rules.aha);
+    }
+    // 第一张填满神力，只有后两张折现。
+    let crystal = run.add_crystal(
+        CrystalQuality::Gold,
+        [
+            Equipment(9),
+            Character(rules.aha),
+            Character(rules.aha),
+            Coins(4),
+            Character(rules.aha),
+        ],
+    );
+    run.set_coins(u32::MAX - 13);
+    assert!(run.open_crystal(crystal).is_none());
+    assert!(run.equipment().is_empty());
+    assert_eq!(run.coins(), u32::MAX - 13);
+    assert_eq!(run.character_cost(rules.aha), 4);
+    run.set_coins(u32::MAX - 14);
+    run.open_crystal(crystal).unwrap();
+    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.character_cost(rules.aha), 5);
+    assert_eq!(run.equipment().len(), 1);
+    assert_eq!(run.units().count(), 1);
+}
+
+#[test]
 fn purchases_and_projectors_fill_power_without_extra_slots_or_hidden_copies() {
     let (mut run, rules) = setup();
     let aha = rules.aha;

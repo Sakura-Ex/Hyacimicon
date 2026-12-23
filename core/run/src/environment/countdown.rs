@@ -52,22 +52,36 @@ impl RunState {
         income: u32,
     ) -> Result<Option<GiftPayout>, FinishNodeError> {
         let after_income = self.coins.checked_add(income);
-        match self.environment.as_mut().map(|active| &mut active.effect) {
+        let gift_balance = match self.environment.as_ref().map(|active| &active.effect) {
             Some(Effect::Gift {
                 remaining,
                 contents,
             }) if *remaining > 0 && *remaining <= steps => {
                 let balance = after_income
-                    .and_then(|coins| crate::items::crystal::reward_balance(coins, contents))
+                    .and_then(|coins| self.checked_reward_balance(coins, contents))
                     .ok_or(FinishNodeError::GiftBalanceOverflow)?;
+                Some(balance)
+            }
+            _ if after_income.is_none() => return Err(FinishNodeError::BalanceOverflow),
+            _ => None,
+        };
+
+        let effect = self.environment.as_mut().map(|active| &mut active.effect);
+        match (effect, gift_balance) {
+            (
+                Some(Effect::Gift {
+                    remaining,
+                    contents,
+                }),
+                Some(balance),
+            ) => {
                 *remaining = 0;
                 Ok(Some(GiftPayout {
                     contents: std::mem::take(contents),
                     balance,
                 }))
             }
-            _ if after_income.is_none() => Err(FinishNodeError::BalanceOverflow),
-            Some(Effect::Hero { remaining, .. } | Effect::Gift { remaining, .. }) => {
+            (Some(Effect::Hero { remaining, .. } | Effect::Gift { remaining, .. }), _) => {
                 *remaining = remaining.saturating_sub(steps);
                 Ok(None)
             }

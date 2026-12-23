@@ -1,6 +1,7 @@
 use crate::{AhaShopWeights, CharacterId, RunState, TraitId, UnitId};
 
 const FULL_POWER: u8 = 5;
+const DUPLICATE_REFUND: u32 = 5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MoonLordRules {
@@ -178,12 +179,40 @@ impl RunState {
         }
     }
 
+    /// 仅在余额可能容不下全部折现金币时，按发放顺序试算。中途升至五费才折现，升至七费后可再获得本体。
+    pub(crate) fn character_rewards_fit(
+        &self,
+        balance: u32,
+        mut characters: impl Iterator<Item = CharacterId> + Clone,
+    ) -> bool {
+        let Some(lord) = &self.traits.moon_lord else {
+            return true;
+        };
+        let capacity = (u32::MAX - balance) / DUPLICATE_REFUND;
+        let copies = characters
+            .clone()
+            .filter(|&ch| ch == lord.rules.aha)
+            .count();
+        if copies <= capacity as usize {
+            return true;
+        }
+
+        let mut preview = self.clone();
+        characters
+            .try_fold(balance, |coins, ch| {
+                preview.coins = 0;
+                preview.grant_reward_character(ch);
+                coins.checked_add(preview.coins)
+            })
+            .is_some()
+    }
+
     /// 已有本体时，额外获取不占站位。只有商店货位已经从牌库预留了这张牌。
     pub(crate) fn absorb_moon_lord(&mut self) {
         let lord = self.traits.moon_lord.as_mut().unwrap();
         debug_assert!(lord.body.is_some() && lord.progress.cost < 7);
         if lord.progress.cost == 5 {
-            self.coins += 5;
+            self.coins += DUPLICATE_REFUND;
             return;
         }
         lord.progress.power += 1;
