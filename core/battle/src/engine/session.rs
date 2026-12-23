@@ -308,6 +308,8 @@ struct SessionCore<'input, F> {
     selecting_unit: Option<usize>,
     assist_turn: bool,
     pending_assist: Option<assist::AssistCast<'input>>,
+    /// 本次插入窗口已放弃的具体操作。收尾监听仍可解锁其他终结技。
+    declined_inserts: Vec<Operation>,
     /// 当前互斥推进阶段。
     phase: Phase,
     buffers: DecisionBuffers,
@@ -336,6 +338,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             selecting_unit: self.selecting_unit,
             assist_turn: self.assist_turn,
             pending_assist: self.pending_assist,
+            declined_inserts: self.declined_inserts.clone(),
             phase: Phase::Awaiting(decision.clone()),
             buffers: DecisionBuffers::default(),
         })
@@ -446,6 +449,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             selecting_unit: None,
             assist_turn: false,
             pending_assist: None,
+            declined_inserts: Vec::new(),
             phase: Phase::Boundary(InsertWindow::Open),
             buffers: DecisionBuffers::default(),
         })
@@ -621,6 +625,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         };
         // 在选择和主目标都通过校验后回收，失败重试仍能读取原决策。
         if let Phase::Awaiting(decision) = &mut self.phase {
+            if choice.is_none() {
+                self.declined_inserts.extend_from_slice(&decision.legal);
+            }
             self.buffers = DecisionBuffers::take(decision);
         }
         // 手动放弃插入时，仍执行同一窗口中已就绪的自动终结技。
@@ -706,11 +713,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             if let Some(rule) = self.state.assist_rule(op.actor, &action.id) {
                 let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
-                let cast = self
-                    .state
-                    .cast_assist(user, &op, rule, primary_target, repeat)?;
-                if let Some(segment) = &mut self.state.segment {
-                    segment.turn = Some(point);
+                let cast =
+                    self.state
+                        .cast_assist(user, &op, rule, primary_target, point, repeat)?;
+                if self.state.segment.is_some() {
                     self.pending_assist = Some(cast);
                 } else {
                     self.state.finish_assist(cast)?;
@@ -844,10 +850,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             };
             return self.execute_choice(point, Some(choice), None);
         }
-        match self
-            .state
-            .prepare_manual_operations(point, actor, &mut self.buffers)
-        {
+        match self.state.prepare_manual_operations(
+            point,
+            actor,
+            &self.declined_inserts,
+            &mut self.buffers,
+        ) {
             ManualWindow::Forced(op) => return self.execute_choice(point, Some(op), None),
             ManualWindow::Pass => self.skip_window(point, actor),
             ManualWindow::Await => {
@@ -978,6 +986,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(())
     }
 
+    /// 同一窗口只补问尚未回答的操作。自动队员也在这里检查刚就绪的终结技。
+    fn has_unanswered_insert(&self, automatic: bool) -> bool {
+        self.state
+            .has_insert_choice(automatic, &self.declined_inserts)
+    }
+
     /// 每次独立施放共用动作数和同刻优先级。已经开始的分段施放沿用原额度。
     fn can_start_action(&self) -> bool {
         self.state.actions < self.state.input.max_actions
@@ -1065,6 +1079,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             _ => InsertWindow::Open,
         };
+        if window == InsertWindow::Open {
+            self.declined_inserts.clear();
+        }
         self.phase = Phase::Boundary(window);
         let input = self.state.input;
         if status == FieldStatus::WaveCleared {
@@ -1097,7 +1114,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             && (!can_start
                 || (expired
                     && !self.state.has_ready_request()
-                    && !self.state.has_insert_choice(automatic)))
+                    && !self.has_unanswered_insert(automatic)))
         {
             self.phase = Phase::AfterInsert(window);
             return Ok(());
@@ -1159,7 +1176,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if self.stop_before_action(cancel) {
                 return Ok(());
             }
-            if window == InsertWindow::Open && self.state.has_insert_choice(automatic) {
+            if self.has_unanswered_insert(automatic) {
                 return self.decide_or_pause(DecisionPoint::Insert, None, automatic);
             }
             self.phase = Phase::AfterInsert(window);
@@ -1181,22 +1198,19 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if let Some(NaturalTurn::Resolving(axis)) = self.state.turn {
                 let insert_first = closing
                     || self.state.has_ready_request()
-                    || (window == InsertWindow::Open && self.state.has_insert_choice(automatic));
+                    || self.has_unanswered_insert(automatic);
                 if !insert_first {
                     return self.end_normal_turn(axis);
                 }
             }
         }
-        if expired
-            && !self.zero_time_due()
-            && (window == InsertWindow::Answered || !self.state.has_insert_choice(automatic))
-        {
+        if expired && !self.zero_time_due() && !self.has_unanswered_insert(automatic) {
             return self.end_cycle(cancel);
         }
         if self.stop_before_action(cancel) {
             return Ok(());
         }
-        if window == InsertWindow::Answered {
+        if window == InsertWindow::Answered && !self.has_unanswered_insert(automatic) {
             self.phase = Phase::AfterInsert(window);
             return Ok(());
         }
@@ -1296,10 +1310,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     // 分段共用已经计数的外层动作。约束零进展循环，避免再次扣除动作额度。
                     self.budget.check(&self.state)?;
                     let segment = self.state.segment.ok_or("missing target segment")?;
-                    let op = segment.operation(self.state.observed_actor_index(segment.actor));
+                    // 每段的控制权跟随最初选招的队员。助战的施放者仍负责伤害和支付。
+                    let user = self.pending_assist.map_or(segment.actor, |cast| cast.user);
                     if automatic
-                        || self.state.is_forced_operation(&op)
-                        || !self.state.units[segment.actor].ally
+                        || self.state.is_automatic_actor(user)
+                        || !self.state.units[user].ally
                     {
                         self.continue_segment(None, None)?;
                     } else {

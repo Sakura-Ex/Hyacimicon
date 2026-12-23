@@ -885,10 +885,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 续选和到期回合只为可实际选择的终结技保留插入窗口。
-    pub(super) fn has_insert_choice(&self, automatic: bool) -> bool {
+    pub(super) fn has_insert_choice(&self, automatic: bool, declined: &[Operation]) -> bool {
         self.legal_operations(DecisionPoint::Insert, None)
             .any(|op| {
-                (!automatic && !self.is_forced_operation(&op)) || self.automatic_choice(None, &op)
+                !declined.contains(&op.into())
+                    && ((!automatic && !self.is_forced_operation(&op))
+                        || self.automatic_choice(None, &op))
             })
     }
 
@@ -897,11 +899,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         point: DecisionPoint,
         actor: Option<usize>,
+        declined: &[Operation],
         buffers: &mut DecisionBuffers,
     ) -> ManualWindow {
         let legal = &mut buffers.legal;
         legal.clear();
-        let operations = self.legal_operations(point, actor);
+        let operations = self
+            .legal_operations(point, actor)
+            .filter(|op| point != DecisionPoint::Insert || !declined.contains(&(*op).into()));
         let mut skipped = false;
         if self.input.mechanics.automatic_allies.is_empty() {
             legal.extend(operations.map(Operation::from));
@@ -1267,6 +1272,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.bound_target = if segmented
             || (mode == CastMode::ExtraSkill && primary_target.is_none())
             || (self.assist_rule(actor, &action.id).is_some()
+                && !self.targets_allies(actor, action)
                 && !targets::has_bound_enemy_hit(&action.effects, 0))
         {
             None

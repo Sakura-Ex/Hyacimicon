@@ -882,3 +882,70 @@ fn an_expired_form_turn_never_resumes_its_choice_in_the_next_cycle() {
         }
     }
 }
+
+fn freshly_ready_after_decline(event: BattleEvent) -> Scenario {
+    let mut s = duel();
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    s.allies[0].actions[0].energy_gain = 100.;
+    let ult = Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action("win", vec![damage(1000., Target::AllEnemies)])
+    };
+    s.allies[0].actions.push(ult.clone());
+    let mut support = unit("support", 1.);
+    support.actions.push(ult);
+    s.allies.push(support);
+    if event == BattleEvent::ExtraTurnEnd {
+        s.allies[0].actions[0].energy_gain = 0.;
+        s.allies[0].actions.push(Action {
+            energy_gain: 100.,
+            ..action("prepare", vec![])
+        });
+        s.mechanics
+            .triggers
+            .push(hook("hero", BattleEvent::TurnEnd, extra(Some("prepare"))));
+    }
+    s.mechanics
+        .triggers
+        .push(hook("support", event, energy(100.)));
+    s
+}
+
+#[test]
+fn declining_one_ultimate_keeps_a_new_automatic_ultimate_at_the_deadline() {
+    for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
+        let mut s = freshly_ready_after_decline(event);
+        s.mechanics.automatic_allies.insert("support".into());
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        decline_ready_ultimate(&mut session);
+        let BattleStep::Finished(r) = session.advance().unwrap() else {
+            panic!("asked again for the declined ultimate")
+        };
+        assert_eq!(r.outcome, Outcome::Victory);
+        close(state(r, "hero").energy, 100.);
+        close(state(r, "support").energy, 0.);
+    }
+}
+
+#[test]
+fn only_a_newly_ready_manual_ultimate_reopens_the_answered_window() {
+    for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
+        let s = freshly_ready_after_decline(event);
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        decline_ready_ultimate(&mut session);
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missed the new ultimate")
+        };
+        assert_eq!(d.point, DecisionPoint::Insert);
+        assert_eq!(d.legal.len(), 1);
+        assert_eq!(d.legal[0].actor, 1);
+        let id = d.id;
+        session.submit(id, None).unwrap();
+        let BattleStep::Finished(r) = session.advance().unwrap() else {
+            panic!("asked twice")
+        };
+        assert_eq!(r.termination, Termination::AvBudgetExhausted);
+    }
+}
