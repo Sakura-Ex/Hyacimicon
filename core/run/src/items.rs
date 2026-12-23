@@ -6,7 +6,9 @@ pub use crystal::{CrystalDrop, CrystalId, CrystalQuality, CrystalReward, Granted
 mod equipment_box;
 pub use equipment_box::{EquipmentBox, EquipmentBoxKind};
 mod catalog;
+mod crown;
 pub use catalog::EquipmentCatalog;
+pub(crate) use crown::WEALTH_CROWN;
 mod pam;
 mod privilege;
 mod projector;
@@ -17,7 +19,6 @@ pub use reforge::{EquipmentKind, ReforgePool, ReforgeTarget};
 use crate::{RunState, UnitId};
 
 const EQUIPMENT_SLOTS: usize = 3;
-pub(crate) const WEALTH_CROWN: u32 = 350701;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consumable {
@@ -62,6 +63,7 @@ pub struct Equipment {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Items {
     catalog: std::sync::Arc<EquipmentCatalog>,
+    crown_phases: Option<Vec<crown::WornCrown>>,
     furnace_uses: u32,
     projector_uses: [u32; 3],
     last_instance_id: u32,
@@ -219,17 +221,6 @@ impl RunState {
 
     pub fn equipment(&self) -> &[Equipment] {
         &self.items.equipment
-    }
-
-    fn wealth_crowns(&self) -> impl Iterator<Item = &Equipment> {
-        self.equipment()
-            .iter()
-            .filter(|item| item.definition_id == WEALTH_CROWN)
-    }
-
-    pub(crate) fn equipment_population(&self) -> usize {
-        // 持有即生效，多件暂按一份。
-        usize::from(self.wealth_crowns().next().is_some())
     }
 
     /// 在部品栏创建装备，返回本局签发的稳定实例 ID。

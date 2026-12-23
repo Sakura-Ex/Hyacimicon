@@ -17,7 +17,7 @@
 
 - 101「火药味」开局发两个简易武装箱，102「特权阶级」在 2-1 发一个特权武装箱。将对应类型至少含四件装备的目录传给 `equipment`，缺少候选时返回 `MissingBoxOffers`。武装箱先占备战格，满席时进入溢出格。首次查看才抽取四项，确认后获得所选装备。
 - 103「增发货币」在 1-1、2-1 和 3-1 各发一枚晶矿，分别含 6、8、12 金币。通过 `EnvironmentInputs.crystal_qualities` 按位面给出三项品质，缺少时返回 `MissingCrystalQualities`。会话诊断不显示预置的品质清单。用 `pending_crystals()` 查看已发放且尚未开启的晶矿及其品质，调用 `MatchSession::open_crystal` 开矿后才入账。金币赐福的白矿仍单独发放。若整枚矿中的直接金币超出余额范围，返回 `None`，保留原矿及全部奖励。消费后可重试。子矿单独开启时再核对余额。
-- [104「深井角斗场」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49743)首次达成五连胜时给一件财富宝钻。奖励关不增加连胜，重开只认最后的有效战果。即使已持有同号装备仍会发放，移除后再达标不补发。按[延迟奖励](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L82-L106)和[物品定义](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightBasicBonusPoolV2.json#L3983-L3990)发放 350701。[财富宝钻](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightEquipment.json#L674-L707)在部品栏和穿戴时都加 1 人口，合成所得同样生效。移除最后一件后撤销加成。多件能否叠加待实测，当前按持有计一份。后台满时撤回加成不移除角色，调整容量或站位后可重新开战，见[人口测试](../../../core/run/tests/environment/arena_crown.rs)。
+- [104「深井角斗场」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49743)首次达成五连胜时给一件财富宝钻。奖励关不增加连胜，重开只认最后的有效战果。即使已持有同号装备仍会发放，移除后再达标不补发。按[延迟奖励](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L82-L106)和[物品定义](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightBasicBonusPoolV2.json#L3983-L3990)发放 350701。[财富宝钻](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightEquipment.json#L674-L707)在部品栏和穿戴时都加 1 人口，合成所得同样生效。移除最后一件后撤销加成。多件能否叠加待实测，当前按持有计一份。后台满时撤回加成不移除角色，调整容量或站位后可重新开战，见[人口测试](../../../core/run/tests/environment/arena_crown.rs)。穿戴后可单独试算[周期收入](#财富宝钻的周期收入)。
 - 106「二手市场」手动刷新 20 次发 30 金币和一个可用的员工投影仪。用 `counted_refreshes` 指定仅付费手刷 `PaidOnly` 或包括零价在内的全部手刷 `AllManual`。缺少口径时返回 `MissingRefreshScope`。
 - 107「人身意外险」在 1-9、2-7、3-7 首领前各增加一次补给。试算沿用首领编号，待选时阶段为 `SupplyChoice`、节点为 `Supply`。领取后同编号变为 `Boss`，此时才发牌并计正式入场。全程共六次补给、二十次正式入场，最后一次领取后仍须完成首领战。
 - 108「过剩经费」要求每组补给中的角色携带两件装备。装备件数与候选组数相互独立，候选由外层提供。
@@ -30,6 +30,12 @@
 - 138「成功经验」在商店升至 8 级后的三次正式入场各给 12 经验。例，1-1 结算升到 8 级后，奖励依次在 1-2、1-3 和 1-4 入账。1-3 的投资待选不计次，确认后进入节点才计一次。补给待选和重开战斗均不消耗次数。
 - 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。与神迹或战斗奖励叠加时，试算优先消耗环境次数，再消耗常驻次数。跨位面余额和多重优惠顺序待实测。试算须通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
 - 152「青梅牛马」在 1-1 给两个实习生投影仪。首次同时持有两个三星一费角色时，给一个完美投影仪。卖掉的角色不累计，奖励用完后再次达标也不补发。用 `projector_uses` 查看次数，用 `use_projector` 传入 `ProjectorKind::Intern` 或 `ProjectorKind::Perfect` 和目标实例。
+
+## 财富宝钻的周期收入
+
+`EnvironmentInputs.count_crown_income` 默认关闭。设为 `true` 时，按[每三次备战一枚金币](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L76439)试算，奖励和合成所得适用同一规则。每次成功结算时查看上阵角色的装备。每件宝钻由同一角色实例连续穿戴三次，第三次把一枚金币计入 `NodeGold.crown_gold`，然后重新计数。预览和结算使用同一口径，金币总额超过上限时不入账也不推进计数。
+
+试算计入首次穿戴当次、奖励关和茶歇，跳过补给和投资待选。重开只看最终结算。只比较相邻两次结算，期间换下再装回同一角色不打断。结算时未上阵、未穿戴或更换角色会中断原进度。多件分别计时。只计实际穿戴，双龙吟复制的装备不再计一次。例如从 2-1 连续穿到 2-7，2-3 补给不计，在 2-4、2-7 各得一枚。计时起点、到账顺序、备战席资格、转手及多件叠加均待实测。
 
 ## 佩佩与星徽回放
 

@@ -43,12 +43,13 @@ pub struct NodeGold {
     pub interest: u32,
     pub streak_gold: u32,
     pub miracle_gold: u32,
+    pub crown_gold: u32,
     pub streak_after: u32,
 }
 
 impl NodeGold {
     pub fn total(self) -> u32 {
-        self.base + self.interest + self.streak_gold + self.miracle_gold
+        self.base + self.interest + self.streak_gold + self.miracle_gold + self.crown_gold
     }
 }
 
@@ -84,6 +85,7 @@ impl CompletedNode {
                         interest: 0,
                         streak_gold: 0,
                         miracle_gold: 0,
+                        crown_gold: 0,
                         streak_after: streak_before,
                     },
                     shop_xp: 0,
@@ -103,6 +105,7 @@ impl CompletedNode {
                 interest: (opening_coins / 10).min(5),
                 streak_gold,
                 miracle_gold: 0,
+                crown_gold: 0,
                 streak_after,
             },
             shop_xp,
@@ -135,6 +138,9 @@ impl RunState {
         perfect: bool,
     ) -> NodeSettlement {
         let mut payout = node.settlement(opening_coins, self.win_streak, self.streak_bonuses);
+        if node != CompletedNode::Supply {
+            payout.gold.crown_gold = self.preview_crown_gold();
+        }
         if perfect {
             payout.gold.miracle_gold =
                 self.battle_effects.champagne_gold + self.battle_effects.damage_gold;
@@ -182,6 +188,9 @@ impl RunState {
         payout: NodeSettlement,
         perfect: bool,
     ) {
+        if node != CompletedNode::Supply {
+            self.settle_crown_income();
+        }
         self.coins += payout.gold.total();
         self.win_streak = payout.gold.streak_after;
         if matches!(node, CompletedNode::Battle(NodeResult::Win)) {
@@ -310,6 +319,7 @@ mod tests {
                     interest,
                     streak_gold: 0,
                     miracle_gold: 0,
+                    crown_gold: 0,
                     streak_after: 0
                 },
                 "{}",
@@ -340,6 +350,7 @@ mod tests {
                     interest,
                     streak_gold: 0,
                     miracle_gold: 0,
+                    crown_gold: 0,
                     streak_after: 0
                 }
             );

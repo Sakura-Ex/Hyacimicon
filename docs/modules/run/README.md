@@ -508,7 +508,7 @@ let result = simulate(&scene, start.seed)?;
 
 ### 节点金币与火热连胜
 
-`run.preview_node(event, opening_coins)` 预览收益，`run.settle_node(event, opening_coins)` 在正式完成节点时一次性入账金币与商店经验。两者都返回 `NodeSettlement`，其中 `gold` 包含金币明细和结算后的连胜数，`shop_xp` 是该节点发放的经验。利息取开战余额。
+`run.preview_node(event, opening_coins)` 预览收益，`run.settle_node(event, opening_coins)` 在正式完成节点时一次性入账金币与商店经验。两者都返回 `NodeSettlement`，其中 `gold` 包含金币明细和结算后的连胜数，`shop_xp` 是该节点发放的经验。利息取开战余额。开启[财富宝钻试算](environment.md#财富宝钻的周期收入)后，`gold.crown_gold` 与 `gold.miracle_gold` 分开记录，`gold.total()` 包含两项。
 
 上述入账接口要求余额和人口合法。手动设置余额或变更装备后，建议用 `try_settle_node`，遇到 `BalanceOverflow` 或 `PopulationExceeded` 时保留原状态。若外部已入账后才丢失人口加成，`complete_node` 会以 `Stale` 拒绝超限阵容。恢复容量后只重试推进，避免重复入账。
 

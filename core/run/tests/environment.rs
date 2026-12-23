@@ -652,6 +652,9 @@ mod replay;
 #[path = "environment/arena_crown.rs"]
 mod arena_crown;
 
+#[path = "environment/crown_income.rs"]
+mod crown_income;
+
 #[path = "environment/gifts.rs"]
 mod gifts;
 

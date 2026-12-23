@@ -53,6 +53,36 @@ fn champagne_uses_the_actual_battle_result_and_pays_once() {
 }
 
 #[test]
+fn crown_income_and_champagne_share_the_final_checked_payout() {
+    for (progress, miracle) in [(99.0, 0), (100.0, 5)] {
+        let mut run = ascended();
+        run.enable_crown_income();
+        let crown = run.add_equipment(350701);
+        assert!(run.equip_from_bag(crown, run.field()[0].unwrap()));
+        for _ in 0..2 {
+            run.settle_node(CompletedNode::TeaBreak, 0);
+        }
+        buy(&mut run, 326);
+        let mut route = RouteProgress::default();
+        run.set_coins(u32::MAX - (3 + miracle));
+        assert_eq!(
+            route.finish_reward_battle(&mut run, 0, progress, &mut vec![], |_| unreachable!()),
+            Err(crate::route::FinishNodeError::BalanceOverflow)
+        );
+        assert_eq!(run.pending_champagne_gold(), 5);
+        run.set_coins(0);
+        let (paid, _) = route
+            .finish_reward_battle(&mut run, 0, progress, &mut vec![], |_| 0)
+            .unwrap();
+        assert_eq!(
+            (paid.gold.crown_gold, paid.gold.miracle_gold, run.coins()),
+            (1, miracle, 4 + miracle)
+        );
+        assert_eq!(run.pending_champagne_gold(), 0);
+    }
+}
+
+#[test]
 fn champagne_waits_through_noncombat_and_uses_current_combat() {
     let mut run = ascended();
     let mut route = RouteProgress::default();

@@ -186,6 +186,8 @@ pub struct EnvironmentInputs {
     pub peppy: Option<PeppyReplay>,
     /// 已解锁普通光环的两次额外低价刷新，149 每轮由六次延至八次。
     pub extended_spotlight_discount: bool,
+    /// 试算同一枚财富宝钻由同一上阵角色连续穿戴，每完成三次备战提供一枚金币。
+    pub count_crown_income: bool,
     pub unused_refreshes: Option<UnusedRefreshes>,
     pub equipment: Arc<EquipmentCatalog>,
     /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
@@ -355,6 +357,9 @@ impl EnvironmentSelection {
             if !matches!(costs, [1, 1, 2, 2] | [1, 1, 1, 3]) {
                 return Err(EnvironmentError::Opening(OpeningError::InvalidCosts(costs)));
             }
+        }
+        if inputs.count_crown_income {
+            run.enable_crown_income();
         }
         let recruit = match &mut active.effect {
             Effect::Hero { unit, .. } => {
