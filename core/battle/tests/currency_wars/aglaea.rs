@@ -702,7 +702,7 @@ fn individual_mixed_forms_prepare_both_garmentmakers_in_either_order() {
     }
 }
 
-fn opening_field_speeds(panel: f64, energy: f64, reverse: bool, observe: bool) -> (f64, f64) {
+fn opening_field_scene(panel: f64, energy: f64, reverse: bool, observe: bool) -> Scenario {
     use BattleRow::{Back, Front};
     let mut lineup = vec![(unit(OWNER, panel), Front), (unit("yao", 1.), Back)];
     if reverse {
@@ -736,7 +736,11 @@ fn opening_field_speeds(panel: f64, energy: f64, reverse: bool, observe: bool) -
             }],
         });
     }
-    let mut session = BattleSession::new(&s, 42).unwrap();
+    s
+}
+
+fn opening_field_speeds(s: &Scenario) -> (f64, f64) {
+    let mut session = BattleSession::new(s, 42).unwrap();
     let BattleStep::Decision(first) = session.advance().unwrap() else {
         panic!("missing opening decision")
     };
@@ -759,12 +763,34 @@ fn opening_garmentmaker_inherits_the_active_backline_field_speed_once() {
         for energy in [0., 350.] {
             for reverse in [false, true] {
                 for observe in [false, true] {
-                    let (owner, sprite) = opening_field_speeds(panel, energy, reverse, observe);
+                    let s = opening_field_scene(panel, energy, reverse, observe);
+                    let (owner, sprite) = opening_field_speeds(&s);
                     // 主人白值 100，衣匠白值 35。二魂爻光给两者各加一次速度。
                     close(owner, panel + 100. * 0.12);
                     close(sprite, panel * 0.35 + 35. * 0.12);
                 }
             }
+        }
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn stored_garmentmaker_scenes_recover_only_the_missing_speed_base() {
+    let mut s = opening_field_scene(160., 0., false, true);
+    for (explicit, expected) in [(Some(50.), 62.), (None, 60.2)] {
+        if let Some(speed) = explicit {
+            s.mechanics.base_speed.insert(SPRITE.into(), speed);
+        } else {
+            s.mechanics.base_speed.remove(SPRITE);
+        }
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
+        let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
+        for input in [&decoded, &file.battle] {
+            let (owner, sprite) = opening_field_speeds(input);
+            close(owner, 172.);
+            close(sprite, expected);
         }
     }
 }

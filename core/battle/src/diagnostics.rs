@@ -101,7 +101,10 @@ pub(crate) fn deserialize_mechanics<'de, D: serde::Deserializer<'de>>(
         .ok_or_else(|| D::Error::custom("expected a mechanics object"))?;
     migrate_ultimate_resources(mechanics).map_err(D::Error::custom)?;
     crate::assembly::migrate_legacy_characters(mechanics).map_err(D::Error::custom)?;
-    serde_json::from_value(value).map_err(D::Error::custom)
+    let mut result: crate::model::Mechanics =
+        serde_json::from_value(value).map_err(D::Error::custom)?;
+    result.restore_memosprite_speeds();
+    Ok(result)
 }
 
 impl ScenarioFile {

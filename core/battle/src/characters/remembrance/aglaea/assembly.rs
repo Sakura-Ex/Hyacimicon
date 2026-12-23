@@ -51,6 +51,8 @@ pub(crate) fn prepare(
     Ok(id)
 }
 
+pub(crate) const SPEED_RATIO: f64 = 0.35;
+
 pub(crate) fn install_pair(
     scene: &mut CharacterSetup<'_>,
     id: &str,
@@ -61,7 +63,6 @@ pub(crate) fn install_pair(
     let (actions, skill) = super::actions(build, id, unit.max_energy);
     let (hp_ratio, flat_hp) = build.sprite_hp();
     // 继承入场面板和白值。战斗内的加速由衣匠按自身白值结算。
-    const SPEED_RATIO: f64 = 0.35;
     let mut stats = unit.stats.clone();
     stats.speed *= SPEED_RATIO;
     stats.taunt = 125.;
