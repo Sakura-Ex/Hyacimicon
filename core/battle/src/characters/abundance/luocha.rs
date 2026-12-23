@@ -473,15 +473,15 @@ impl Kit {
                 )],
             });
         }
-        let source = self
-            .recovery_row
-            .map_or(Condition::EventSourceInTeam, |row| {
-                Condition::EventSourceOnRow {
-                    row,
-                    roster_only: false,
-                }
+        // 结界只授予己方。双方都有前排，后台形态还要在己方内限定阵位。
+        let mut conditions = vec![active(FIELD), Condition::EventSourceInTeam];
+        if let Some(row) = self.recovery_row {
+            conditions.push(Condition::EventSourceOnRow {
+                row,
+                roster_only: false,
             });
-        when(vec![active(FIELD), source], effects)
+        }
+        when(conditions, effects)
     }
     pub(crate) fn attach(
         &self,

@@ -366,3 +366,19 @@ fn failed_second_definition_preserves_the_template_for_retry() {
     );
     close(state(&result, "f0").hp, state(&baseline, "f0").hp);
 }
+
+#[test]
+fn enemy_front_attacks_do_not_trigger_the_backline_field() {
+    let mut s = raw(Back, 1);
+    let foe = &mut s.waves[0][0];
+    foe.initial_hp = 95000.;
+    foe.stats.speed = 500.;
+    foe.actions = vec![action("hit", vec![damage(2000., Target::AllEnemies)])];
+    s.max_actions = 4;
+    s.max_av = 21.;
+    let r = simulate(&install(s, build(120302)), 42).unwrap();
+    close(state(&r, "a").hp, 8000.);
+    close(state(&r, "b").hp, 8000.);
+    close(state(&r, "f0").hp, 95000.);
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 1.);
+}
