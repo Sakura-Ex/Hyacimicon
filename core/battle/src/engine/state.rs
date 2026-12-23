@@ -72,9 +72,9 @@ pub(super) struct AttackFrame {
     pub(super) snapshot: Option<AttackSnapshot>,
     /// 攻击开启时的主目标。分段选敌只改变后续效果的当前绑定。
     pub(super) original_target: Option<usize>,
-    /// 友方技能的分段可重新选敌。完整攻击沿用开始时的目标，分组沿用最近一次选敌。
+    /// 完整攻击保留起始目标的命中记录。每组单独记录最后实际命中的主目标。
     pub(super) original_hit: bool,
-    pub(super) selected_hit: bool,
+    pub(super) group_primary_hit: Option<usize>,
     /// 分组结束事件可多次派发，完整攻击在尾部效果前或动作结束时只结算一次。
     pub(super) completed: bool,
     /// 兼容先削韧、后以首次伤害开启隐式攻击的动作。
@@ -108,11 +108,11 @@ pub(super) struct AttackFrame {
 }
 
 impl AttackFrame {
-    pub(super) fn primary_was_hit(&self) -> bool {
+    pub(super) fn hit_primary(&self) -> Option<usize> {
         if self.completed {
-            self.original_hit
+            self.original_target.filter(|_| self.original_hit)
         } else {
-            self.selected_hit
+            self.group_primary_hit
         }
     }
 
@@ -135,7 +135,7 @@ impl AttackFrame {
         self.snapshot = None;
         self.original_target = None;
         self.original_hit = false;
-        self.selected_hit = false;
+        self.group_primary_hit = None;
         self.completed = false;
         self.insert_hit = false;
         self.any_insert_hit = false;
