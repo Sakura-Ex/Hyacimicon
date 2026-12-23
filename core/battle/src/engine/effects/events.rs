@@ -1,5 +1,6 @@
 //! 监听器到期、事件分派、复活与回放记录。
 use crate::engine::operations::Targets;
+use crate::engine::state::HookOwner;
 use crate::engine::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -475,7 +476,7 @@ impl<F: DamageFormula> State<'_, F> {
             if t.clock.remaining == Some(0) {
                 continue;
             }
-            if let Some(i) = t.summon {
+            if let HookOwner::Summon(i) = t.owner {
                 let axis = self.summons[i.0].axis;
                 if (global || subject_axis == Some(axis)) && self.axes[axis].active(&self.units) {
                     t.clock.tick();
@@ -505,26 +506,35 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 continue;
             }
-            // 入退场回调可能收回并重召同名忆灵。即使未指定主体，忆灵自己的监听也绑定到事件实例。
-            let owners: Targets = if recipient_event
-                || (sprite_event && subject_id == Some(&t.spec.owner))
-                || (t.summon.is_none() && t.spec.subject.as_ref() == Some(&t.spec.owner))
-            {
-                // A duplicate ID in another slot or wave cannot take this callback.
-                Targets::One(subject.filter(|_| subject_id == Some(&t.spec.owner)))
-            } else if let Some(i) = t.summon {
-                let axis = &self.axes[self.summons[i.0].axis];
-                if !axis.active(&self.units) {
-                    continue;
+            // 接收者事件、忆灵进退场和本人监听必须绑定事件实例，不能误选同名单位。
+            let subject_owner =
+                || Targets::One(subject.filter(|_| subject_id == Some(&t.spec.owner)));
+            let bind_subject =
+                recipient_event || (sprite_event && subject_id == Some(&t.spec.owner));
+            let (owners, summon) = match t.owner {
+                HookOwner::UnitById
+                    if bind_subject || t.spec.subject.as_ref() == Some(&t.spec.owner) =>
+                {
+                    (subject_owner(), None)
                 }
-                Targets::One(Some(axis.unit()))
-            } else {
-                self.field
-                    .members()
-                    .iter()
-                    .copied()
-                    .filter(|&owner| self.units[owner].spec.id == t.spec.owner)
-                    .collect()
+                HookOwner::UnitById => (
+                    self.field
+                        .members()
+                        .iter()
+                        .copied()
+                        .filter(|&owner| self.units[owner].spec.id == t.spec.owner)
+                        .collect::<Targets>(),
+                    None,
+                ),
+                HookOwner::Summon(i) if bind_subject => (subject_owner(), Some(i)),
+                HookOwner::Summon(i) => {
+                    // 召唤物持有监听和次数，效果仍通过主人读取战斗属性。
+                    let axis = &self.axes[self.summons[i.0].axis];
+                    if !axis.active(&self.units) {
+                        continue;
+                    }
+                    (Targets::One(Some(axis.unit())), Some(i))
+                }
             };
             for owner in owners {
                 if self.units[owner].absent {
@@ -563,7 +573,6 @@ impl<F: DamageFormula> State<'_, F> {
                     *left -= 1;
                 }
                 let effects = &t.spec.effects;
-                let summon = t.summon;
                 #[cfg(feature = "diagnostics")]
                 self.emit(
                     "trigger",

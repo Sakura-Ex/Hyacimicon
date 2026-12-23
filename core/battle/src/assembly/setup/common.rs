@@ -166,6 +166,19 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
+    /// 校验并安装召唤物后再登记监听，避免失败时留下无主规则。
+    pub(crate) fn add_summon_with_listener(
+        &mut self,
+        summon: TraditionalSummon,
+        event: BattleEvent,
+        effects: Vec<Effect>,
+    ) -> Result<(), String> {
+        let listener = Trigger::new(&summon.id, event, effects);
+        self.add_summon(summon)?;
+        self.mechanics.triggers.push(listener);
+        Ok(())
+    }
+
     pub(crate) fn add_summon(&mut self, mut summon: TraditionalSummon) -> Result<(), String> {
         if summon.id.trim().is_empty() {
             return Err(format!(

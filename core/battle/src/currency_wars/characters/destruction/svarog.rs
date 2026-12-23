@@ -135,14 +135,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Re
     }
     if snap.layers > 0 {
         scene.add_trigger(Trigger {
-            owner: owner.clone(),
-            event: BattleEvent::BattleStart,
-            subject: None,
-            action: None,
             uses: 1,
-            expires_on: None,
-            duration: 0,
-            effects: effects.clone(),
+            ..Trigger::new(&owner, BattleEvent::BattleStart, effects.clone())
         });
     }
     if let Some(speed) = snap.speed {

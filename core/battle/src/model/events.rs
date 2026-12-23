@@ -231,9 +231,9 @@ pub enum RequestKind {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-/// 指定单位在匹配事件上执行效果的监听规则。
+/// 单位或传统召唤物在匹配事件上执行效果的监听规则。
 pub struct Trigger {
-    /// 监听器所属的单位实例 ID。
+    /// 监听器所属的单位或传统召唤物 ID。
     pub owner: String,
     /// 监听或寿命计时匹配的规则事件。
     pub event: BattleEvent,
@@ -251,4 +251,20 @@ pub struct Trigger {
     /// Initial expiry count. Must be positive when `expires_on` is set. Use
     /// zero with no expiry event for a listener without a time limit.
     pub duration: u32,
+}
+
+impl Trigger {
+    /// 创建无次数和期限限制的监听。可通过结构体更新语法指定筛选条件与寿命。
+    pub fn new(owner: impl Into<String>, event: BattleEvent, effects: Vec<Effect>) -> Self {
+        Self {
+            owner: owner.into(),
+            event,
+            subject: None,
+            action: None,
+            uses: 0,
+            expires_on: None,
+            duration: 0,
+            effects,
+        }
+    }
 }

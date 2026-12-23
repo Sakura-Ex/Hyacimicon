@@ -724,13 +724,20 @@ impl EventHooks {
     }
 }
 
+/// 单位按场景 ID 匹配当前实例，传统召唤物按本场登记的轴位绑定。
+#[derive(Clone, Copy)]
+pub(super) enum HookOwner {
+    UnitById,
+    Summon(SummonId),
+}
+
 /// 一条监听规则在本场的剩余次数与寿命。
 #[derive(Clone)]
 pub(super) struct Hook<'a> {
     /// 场景中的只读触发条件与效果。
     pub(super) spec: &'a Trigger,
     pub(super) source_name: Option<EventNameId>,
-    pub(super) summon: Option<SummonId>,
+    pub(super) owner: HookOwner,
     pub(super) next: usize,
     pub(super) next_expiry: usize,
     /// 召唤轴的时钟，或每个单位实例入场时使用的初值。
@@ -802,7 +809,7 @@ impl<'a> Hook<'a> {
             hooks.push(Hook {
                 spec: t,
                 source_name: t.action.as_deref().map(|name| names.bind(name)),
-                summon: None,
+                owner: HookOwner::UnitById,
                 next,
                 next_expiry,
                 clock: HookClock {
@@ -817,7 +824,9 @@ impl<'a> Hook<'a> {
     }
 
     pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
-        if self.summon.is_some() || (self.spec.uses == 0 && self.spec.expires_on.is_none()) {
+        if matches!(self.owner, HookOwner::Summon(_))
+            || (self.spec.uses == 0 && self.spec.expires_on.is_none())
+        {
             return &mut self.clock;
         }
         self.instance_clocks.entry(owner).or_insert(self.clock)
@@ -1525,7 +1534,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let index = SummonId(self.summons.len());
             for hook in &mut self.hooks {
                 if hook.spec.owner == *id {
-                    hook.summon = Some(index);
+                    hook.owner = HookOwner::Summon(index);
                 }
             }
             let mut slot = Axis::new(

@@ -12,7 +12,7 @@ pub(crate) mod destruction {
     pub(crate) mod jingliu;
     pub(crate) mod phainon;
     pub(crate) mod svarog;
-    pub(crate) mod svarog_parts;
+    mod svarog_parts;
     pub(crate) mod xueyi;
 }
 pub(crate) mod elation {

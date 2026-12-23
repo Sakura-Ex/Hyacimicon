@@ -531,6 +531,29 @@ fn hound_acts_before_its_natural_turn_at_half_health() {
     // 合成的全体攻击同时命中后台，战犬仅治疗前台。
     close(state(&r, "c").hp, 500.);
     close(state(&r, "c").dynamic_values["svarog.hound.charge"], 0.);
+
+    let hound = s
+        .mechanics
+        .traditional_summons
+        .iter()
+        .find(|summon| summon.action.id == "svarog.hound")
+        .unwrap();
+    assert_eq!(hound.owner, "c");
+    let mut listeners = s
+        .mechanics
+        .triggers
+        .iter_mut()
+        .filter(|t| t.owner == hound.id && t.event == BattleEvent::FrontCharacterHpLost);
+    let listener = listeners.next().unwrap();
+    assert!(listeners.next().is_none());
+    assert_eq!(listener.uses, 0);
+    assert!(listener.expires_on.is_none());
+    // 战斗开始时让猎犬的拉条监听到期。克拉拉的开场充能仍然执行。
+    listener.expires_on = Some(BattleEvent::BattleStart);
+    listener.duration = 1;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "a").hp, 500.);
+    assert!(state(&r, "c").dynamic_values["svarog.hound.charge"] > 0.);
 }
 #[test]
 fn hands_detonate_once_each_using_enemy_max_hp_without_clara_bonuses() {

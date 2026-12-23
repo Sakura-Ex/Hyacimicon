@@ -40,20 +40,6 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
-    /// 机械猎犬自行拉条，监听与召唤物一起按克拉拉实例生成。
-    pub(crate) fn add_svarog_hound(&mut self, ultra: bool) -> Result<(), String> {
-        let (hound, mut listener) =
-            crate::currency_wars::characters::destruction::svarog_parts::hound(
-                self.owner(),
-                &self.unit().stats,
-                ultra,
-            );
-        listener.owner.clone_from(&hound.id);
-        self.add_summon(hound)?;
-        self.mechanics.triggers.push(listener);
-        Ok(())
-    }
-
     pub(crate) fn prepare_memosprite_speeds(&mut self) {
         for sprite in &self.mechanics.memosprites {
             self.mechanics

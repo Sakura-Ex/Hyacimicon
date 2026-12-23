@@ -42,19 +42,6 @@ fn charged(key: &str) -> Condition {
     }
 }
 
-fn trigger(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
-    Trigger {
-        owner: owner.into(),
-        event,
-        subject: None,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
-    }
-}
-
 fn fraction(target: Target, ratio: f64) -> Expr {
     Expr::Multiply {
         left: Box::new(Expr::TargetHealth {
@@ -92,7 +79,7 @@ fn summon(
     }
 }
 
-pub(crate) fn hound(owner: &str, stats: &Stats, ultra: bool) -> (TraditionalSummon, Trigger) {
+fn install_hound(scene: &mut CharacterSetup<'_>, ultra: bool) -> Result<(), String> {
     let (speed, ratio) = if ultra { (400., 0.4) } else { (200., 0.2) };
     // Mecha02_00 的 HealHP 仅排除战斗事件，HPListener 另有 RemoveServant。
     let heal = Effect::WithTargets {
@@ -105,7 +92,14 @@ pub(crate) fn hound(owner: &str, stats: &Stats, ultra: bool) -> (TraditionalSumm
             amount: fraction(Target::ContextTarget, ratio),
         }],
     };
-    let hound = summon(owner, stats, "svarog.hound", 0, speed, vec![heal]);
+    let hound = summon(
+        scene.owner(),
+        &scene.unit().stats,
+        "svarog.hound",
+        0,
+        speed,
+        vec![heal],
+    );
     // Mecha02_00 HPListener 对每次负变化检查现有生命，包含恰好半血。
     let threshold = |comparison, ratio| Condition::Compare {
         left: Expr::TargetHealth {
@@ -115,8 +109,8 @@ pub(crate) fn hound(owner: &str, stats: &Stats, ultra: bool) -> (TraditionalSumm
         comparison,
         right: fraction(Target::EventTarget, ratio),
     };
-    let listener = trigger(
-        &hound.id,
+    scene.add_summon_with_listener(
+        hound,
         BattleEvent::FrontCharacterHpLost,
         vec![when(
             Condition::All {
@@ -134,8 +128,7 @@ pub(crate) fn hound(owner: &str, stats: &Stats, ultra: bool) -> (TraditionalSumm
                 },
             ],
         )],
-    );
-    (hound, listener)
+    )
 }
 
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, svarog: &SvarogBuild) -> Result<(), String> {
@@ -147,7 +140,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, svarog: &SvarogBuild) -> R
         }
     }
     if svarog.has(3005) {
-        scene.add_trigger(trigger(
+        scene.add_trigger(Trigger::new(
             scene.owner(),
             BattleEvent::BeforeFrontCharacterDamage,
             vec![when(
@@ -157,7 +150,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, svarog: &SvarogBuild) -> R
         ));
     }
     if svarog.has(3006) {
-        scene.add_svarog_hound(ultra)?;
+        install_hound(scene, ultra)?;
     }
     if svarog.has(3007) {
         let (speed, ratio, limit) = if ultra {
@@ -188,7 +181,11 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, svarog: &SvarogBuild) -> R
     if !(3001..=3004).any(|id| svarog.has(id)) {
         let initial = on_snap(svarog);
         if !initial.is_empty() {
-            scene.add_trigger(trigger(scene.owner(), BattleEvent::BattleStart, initial));
+            scene.add_trigger(Trigger::new(
+                scene.owner(),
+                BattleEvent::BattleStart,
+                initial,
+            ));
         }
     }
     Ok(())

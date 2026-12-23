@@ -41,18 +41,16 @@ pub(crate) fn install(
             )
             .map_err(|id| format!("conflicting Clara modifier {id}"))?;
         scene.add_trigger(Trigger {
-            owner,
-            event: BattleEvent::BattleStart,
-            subject: None,
-            action: None,
             uses: 1,
-            expires_on: None,
-            duration: 0,
-            effects: vec![Effect::AddModifier {
-                id,
-                stacks: Expression::Constant { value: 1. },
-                target: Target::SelfUnit,
-            }],
+            ..Trigger::new(
+                owner,
+                BattleEvent::BattleStart,
+                vec![Effect::AddModifier {
+                    id,
+                    stacks: Expression::Constant { value: 1. },
+                    target: Target::SelfUnit,
+                }],
+            )
         });
     }
     super::svarog_parts::install(scene, svarog)?;

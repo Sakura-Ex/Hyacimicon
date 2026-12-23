@@ -44,6 +44,13 @@
 
 ---
 
+## 监听器归属
+
+用 [`Trigger::new`](../../../core/battle/src/model/events.rs) 指定拥有者 ID、事件和效果。默认监听不限次数与期限，按需通过结构体更新语法设置 `subject`、`action`、`uses` 或到期条件。场景仍用原来的 `owner` 字段保存 ID。
+
+- 战斗单位的监听按当前场上实例匹配。补位或换波后，同名单位分别计算使用次数和剩余期限。
+- 传统召唤物的监听绑定其自身 ID。组装时用 `add_summon_with_listener` 一起登记召唤物和监听。例如[机械猎犬](../../../core/battle/src/currency_wars/characters/destruction/svarog_parts.rs)监听前台失血，消耗主人持有的充能，提前自己的行动。监听的使用次数、期限与主人的监听分别管理。
+
 ## 快速上手
 
 从仓库根目录执行以下命令（Rust 工具链与依赖由根目录 `rust-toolchain.toml` 及 `Cargo.lock` 统一锁定）：
