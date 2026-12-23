@@ -21,11 +21,21 @@ impl WishProgress {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct Wish {
     trait_id: TraitId,
     progress: WishProgress,
     rewards: [Box<[CrystalReward]>; 10],
+}
+
+// 与已发放但未开启的晶矿一样，诊断不展示预先传入的矿内奖励。
+impl std::fmt::Debug for Wish {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Wish")
+            .field("trait_id", &self.trait_id)
+            .field("progress", &self.progress)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RunState {
@@ -126,6 +136,23 @@ mod tests {
         assert!(!run.enable_wish(other, Default::default()));
         assert!(run.enable_wish(id, rewards));
         run
+    }
+
+    #[test]
+    fn diagnostics_hide_wish_rewards_until_the_crystal_is_opened() {
+        let mut first = wish_run(7);
+        let mut second = first.clone();
+        second.traits.wish.as_mut().unwrap().rewards[0] = Box::from([CrystalReward::Coins(71)]);
+        assert!(format!("{first:?}") == format!("{second:?}"));
+        assert!(format!("{first:#?}") == format!("{second:#?}"));
+
+        for (run, reward) in [(&mut first, 3), (&mut second, 71)] {
+            run.settle_wish(false);
+            let id = run.pending_crystals().next().unwrap().0;
+            let before = run.coins();
+            run.open_crystal(id).unwrap();
+            assert_eq!(run.coins(), before + reward);
+        }
     }
 
     #[test]
