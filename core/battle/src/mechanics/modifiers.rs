@@ -457,6 +457,8 @@ pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。
     pub instances: Vec<ModifierInstance<'a>>,
     next_periodic_serial: u64,
+    /// 曾有正值的行动或追击限制。结算到调度边界时合并同批刷新与移除。
+    follow_up_blocked: bool,
     // 状态移除后保留位，读取时只计入本实例的继承值与活动状态。
     touched: u32,
     inherited_mask: u32,
@@ -592,6 +594,13 @@ impl<'a> ModifierBook<'a> {
     }
 
     pub(crate) fn install(&mut self, position: Option<usize>, instance: ModifierInstance<'a>) {
+        use crate::model::Permission;
+        self.follow_up_blocked |= instance.values.iter().any(|&(property, value)| {
+            matches!(
+                property,
+                Property::Restrict(Permission::Action | Permission::FollowUp)
+            ) && value > 0.
+        });
         for change in &instance.definition.properties {
             if let Some(stat) = change.property.attribute() {
                 self.touched |= 1 << stat as u8;
@@ -779,6 +788,18 @@ impl<'a> ModifierBook<'a> {
             }
             true
         });
+    }
+
+    /// 统一覆盖驱散、自然到期与替换。暂时没有合法目标时继续等待。
+    pub(crate) fn follow_up_recovered(&self) -> bool {
+        use crate::model::Permission;
+        self.follow_up_blocked
+            && !self.restricted(Permission::Action)
+            && !self.restricted(Permission::FollowUp)
+    }
+
+    pub(crate) fn acknowledge_follow_up_recovery(&mut self) {
+        self.follow_up_blocked = false;
     }
 
     /// 任一有效来源均可限制权限。

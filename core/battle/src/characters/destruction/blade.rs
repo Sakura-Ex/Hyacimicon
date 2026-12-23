@@ -278,6 +278,11 @@ fn follow(input: &CharacterBuild) -> Action {
 }
 
 fn request_follow(limit: f64) -> Effect {
+    request_charged_follow(limit, FOLLOW)
+}
+
+/// 本体与玩法共用的满充能检查。动作成功执行后才清空充能。
+pub(crate) fn request_charged_follow(limit: f64, action: &str) -> Effect {
     when(
         Condition::All {
             conditions: vec![
@@ -291,7 +296,7 @@ fn request_follow(limit: f64) -> Effect {
             ],
         },
         vec![Effect::RequestUniqueFollowUp {
-            action: FOLLOW.into(),
+            action: action.into(),
             inherit_primary: false,
         }],
     )

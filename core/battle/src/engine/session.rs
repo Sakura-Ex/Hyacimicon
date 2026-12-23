@@ -1071,11 +1071,42 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             {
                 return Ok(false);
             }
-            if !self.state.refill_queue()? {
+            if !self.state.refill_queue()? && !self.notify_follow_up_recovery()? {
                 // 开始监听也可能触发复活罚时。在首次施放前重查同刻优先级。
                 return Ok(self.can_start_action());
             }
         }
+    }
+
+    /// 处理一名解除限制的实体。返回 true 时重新结算战场，避免跳过新产生的请求。
+    fn notify_follow_up_recovery(&mut self) -> Result<bool, String> {
+        // 一次派发一名主体，允许监听改变战场后先收尾，再复查下一名。
+        // 待执行追击仍在队列中，角色可以按动作去重。没有订阅时跳过扫描。
+        let restored = BattleEvent::FollowUpReadyAfterControl;
+        if self.state.listeners.observes(restored) {
+            for actor in 0..self.state.units.len() {
+                let unit = &self.state.units[actor];
+                if !unit.modifiers.follow_up_recovered() {
+                    continue;
+                }
+                let alive = unit.alive();
+                if alive
+                    && (!self.state.can_act(actor)
+                        || self.state.mutual_controlled(actor)
+                        || !self.state.has_selectable_enemy(actor))
+                {
+                    continue;
+                }
+                self.state.units[actor]
+                    .modifiers
+                    .acknowledge_follow_up_recovery();
+                if alive {
+                    self.state.dispatch(restored, Some(actor), None)?;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// 行动后的公共边界。亡语、全灭检查、换波、回合收尾和插入按此顺序衔接。
@@ -1119,6 +1150,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         // 补位属于刚刚完成的结算。即便没有下一次行动，也先处理入场监听和连锁击杀。
         if self.state.refill_queue()? {
+            return Ok(());
+        }
+        if self.notify_follow_up_recovery()? {
             return Ok(());
         }
         if self.state.exhausted {

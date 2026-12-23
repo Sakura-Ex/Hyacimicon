@@ -18,6 +18,9 @@ pub enum BattleEvent {
     EnemyDefeated,
     /// 每次负面或控制状态成功施加或刷新后分派，主体为接收者。
     DebuffApplied,
+    /// 实体的行动和追击限制均已解除，且已有可选敌人。在调度边界派发一次，
+    /// 主体为恢复权限者。角色自行检查资源、目标和已排队动作。
+    FollowUpReadyAfterControl,
     /// 自然回合开始，选招或执行技能前分派。
     TurnStart,
     /// End of the natural turn's opening phase, after periodic damage.

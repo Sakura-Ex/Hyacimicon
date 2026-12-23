@@ -122,6 +122,14 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
+    /// 条件表达式和解控后的追击复查使用相同的主目标范围。
+    pub(in crate::engine) fn has_selectable_enemy(&self, actor: usize) -> bool {
+        self.field
+            .side(!self.units[actor].ally)
+            .iter()
+            .any(|&i| self.is_primary_enemy(actor, i))
+    }
+
     /// Only living regular opponents may be selected as primary enemies.
     pub(in crate::engine) fn is_primary_enemy(&self, actor: usize, index: usize) -> bool {
         let unit = &self.units[index];

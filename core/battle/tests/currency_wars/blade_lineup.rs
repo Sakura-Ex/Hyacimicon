@@ -549,3 +549,159 @@ fn back_charge_counts_entry_and_four_enhanced_basics_then_follows_before_another
     close(u.dynamic_values["blade.charge"], 0.);
     close(r.elapsed_av, 250.);
 }
+
+#[test]
+fn front_rechecks_full_charge_without_interrupting_an_open_turn() {
+    for control in [false, true] {
+        let mut b = build(120502);
+        b.traces.b3 = true;
+        let mut s = scene(b, Front, 1);
+        s.max_av = 85.;
+        s.max_actions = 20;
+        s.allies[1].initial_hp = 800.;
+        s.mechanics
+            .dynamic_values
+            .get_mut("blade")
+            .unwrap()
+            .insert("blade.charge".into(), 4.);
+        s.waves[0][0].stats.speed = 500.;
+        s.waves[0][0].actions = vec![action("multi", vec![damage(5., Target::AllEnemies)])];
+        if control {
+            let mut lock = s.register_restraint().unwrap();
+            if let Effect::AddModifier { target, .. } = &mut lock {
+                *target = Target::EnemyLowestHp;
+            }
+            s.mechanics.register_trigger(Trigger {
+                uses: 1,
+                subject: Some("f0".into()),
+                ..Trigger::new("f0", BattleEvent::ActionEnd, vec![lock])
+            });
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("f0".into()),
+                ..Trigger::new(
+                    "peer",
+                    BattleEvent::TurnStart,
+                    vec![Effect::RemoveModifier {
+                        id: "cw/status/restraint".into(),
+                        from_any_source: true,
+                        target: Target::ParticipantRoster,
+                    }],
+                )
+            });
+        }
+        let r = simulate(&s, 42).unwrap();
+        // 第二次敌方回合开始时解控。已开始的自然回合先执行，追击随后消费满层。
+        assert_eq!(r.actions, 5);
+        close(
+            state(&r, "blade").dynamic_values["blade.charge"],
+            if control { 2. } else { 3. },
+        );
+        close(loss(&r, 0), 4095.);
+    }
+}
+
+#[test]
+fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
+    use battle_core::modifiers::{Lifetime, Property, TickUnit};
+    let mut b = build(120502);
+    b.eidolons = 6;
+    let mut s = scene(b, Front, 1);
+    s.max_av = 45.;
+    s.max_actions = 10;
+    s.allies[1].initial_hp = 800.;
+    s.mechanics
+        .dynamic_values
+        .get_mut("blade")
+        .unwrap()
+        .insert("blade.charge".into(), 3.);
+    s.waves[0][0].stats.speed = 333.;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(5., Target::AllEnemies)])];
+    let mut lock = s.register_restraint().unwrap();
+    if let Effect::AddModifier { target, .. } = &mut lock {
+        *target = Target::EnemyLowestHp;
+    }
+    let mut silence = s.mechanics.modifier_definitions["cw/status/restraint"].clone();
+    silence.properties.truncate(1);
+    silence.properties[0].property = Property::Restrict(Permission::FollowUp);
+    silence.lifetime = None;
+    s.mechanics
+        .modifier_definitions
+        .insert("block_follow".into(), silence);
+    let mut block = lock.clone();
+    if let Effect::AddModifier { id, target, .. } = &mut block {
+        *target = Target::AllyLowestHp;
+        *id = "block_follow".into();
+    }
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some("f0".into()),
+        ..Trigger::new("peer", BattleEvent::ActionEnd, vec![block])
+    });
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some("f0".into()),
+        ..Trigger::new("f0", BattleEvent::ActionEnd, vec![lock])
+    });
+    peer(
+        &mut s,
+        vec![Effect::RemoveModifier {
+            id: "cw/status/restraint".into(),
+            from_any_source: true,
+            target: Target::ParticipantRoster,
+        }],
+    );
+    let blocked = simulate(&s, 42).unwrap();
+    assert_eq!(blocked.actions, 2);
+    close(loss(&blocked, 0), 0.);
+    close(state(&blocked, "blade").dynamic_values["blade.charge"], 4.);
+    // 第二份限制在敌方回合结束后仍生效，到队友行动结束时才解除。
+    s.mechanics
+        .modifier_definitions
+        .get_mut("block_follow")
+        .unwrap()
+        .lifetime = Some(Lifetime {
+        event: BattleEvent::TurnEnd,
+        unit: TickUnit::Source,
+        ticks: 1,
+    });
+    let recovered = simulate(&s, 42).unwrap();
+    assert_eq!(recovered.actions, 3);
+    close(
+        state(&recovered, "blade").dynamic_values["blade.charge"],
+        0.,
+    );
+    assert!(loss(&recovered, 0) > 0.);
+
+    // 解控时唯一敌人仍不可选，等其第二回合结束后再兑现。避免后续再次上控。
+    let mut hidden = s.mechanics.modifier_definitions["block_follow"].clone();
+    hidden.properties[0].property = Property::Restrict(Permission::Target);
+    hidden.lifetime = Some(Lifetime {
+        event: BattleEvent::TurnEnd,
+        unit: TickUnit::Owner,
+        ticks: 2,
+    });
+    s.mechanics
+        .modifier_definitions
+        .insert("hidden".into(), hidden);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some("f0".into()),
+        ..Trigger::new(
+            "f0",
+            BattleEvent::ActionEnd,
+            vec![Effect::AddModifier {
+                id: "hidden".into(),
+                target: Target::SelfUnit,
+                stacks: battle_core::expression::Expression::Constant { value: 1. },
+            }],
+        )
+    });
+    let waiting = simulate(&s, 42).unwrap();
+    assert_eq!(waiting.actions, 2);
+    close(state(&waiting, "blade").dynamic_values["blade.charge"], 4.);
+    s.max_av = 65.;
+    let visible = simulate(&s, 42).unwrap();
+    assert_eq!(visible.actions, 4);
+    close(state(&visible, "blade").dynamic_values["blade.charge"], 0.);
+    assert!(loss(&visible, 0) > 0.);
+}

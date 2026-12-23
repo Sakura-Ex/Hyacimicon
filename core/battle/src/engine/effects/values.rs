@@ -317,11 +317,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .source
                 .and_then(Source::unit)
                 .is_some_and(|i| i != actor && self.units[i].ally == self.units[actor].ally),
-            Condition::HasSelectableEnemy => self
-                .field
-                .side(!self.units[actor].ally)
-                .iter()
-                .any(|&i| self.is_primary_enemy(actor, i)),
+            Condition::HasSelectableEnemy => self.has_selectable_enemy(actor),
             Condition::ElationPromoted => self.elation_promoted(actor),
             Condition::ExtraTurn => self.in_extra_turn(actor),
             Condition::HasBanger => self.banger(actor) > 0.,
