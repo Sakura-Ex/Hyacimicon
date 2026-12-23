@@ -533,3 +533,74 @@ fn a_preselected_extra_turn_can_retarget_without_double_payment() {
         close(state(r, "hero").energy, 10.);
     }
 }
+
+fn reinforcement_chain(event: BattleEvent) -> Scenario {
+    let mut s = duel();
+    s.waves[0].push(unit("reserve", 1.));
+    s.mechanics.queue_capacity = Some(1);
+    s.mechanics.triggers.extend([
+        hook("hero", event, damage(1000., Target::AllEnemies)),
+        hook(
+            "hero",
+            BattleEvent::EnemyReinforced,
+            damage(1000., Target::AllEnemies),
+        ),
+    ]);
+    s
+}
+
+#[test]
+fn closing_reinforcements_settle_even_when_the_action_limit_is_reached() {
+    let mut s = reinforcement_chain(BattleEvent::ExtraTurnEnd);
+    s.max_actions = 1;
+    s.mechanics
+        .triggers
+        .push(hook("hero", BattleEvent::BattleStart, extra(Some("wait"))));
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 1));
+        assert!(r.queue.unwrap().remaining_ids.is_empty());
+    }
+}
+
+#[test]
+fn closing_reinforcements_settle_before_the_countdown_ends() {
+    let mut s = reinforcement_chain(BattleEvent::TurnEnd);
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 1));
+        close(r.elapsed_av, 100.);
+    }
+}
+
+#[test]
+fn an_extra_turn_interrupting_selection_allows_an_ultimate_before_end() {
+    for max_av in [100., 200.] {
+        let mut s = ready_after_extra_turn();
+        s.waves[0][0].initial_hp = 100.;
+        s.mechanics
+            .uninterruptible_extra_turns
+            .insert("hero".into());
+        s.max_av = max_av;
+        s.mechanics.unit_before_cycle = true;
+        s.mechanics.triggers.extend([
+            hook("hero", BattleEvent::TurnStart, extra(Some("prepare"))),
+            hook(
+                "hero",
+                BattleEvent::ExtraTurnEnd,
+                damage(1000., Target::SelfUnit),
+            ),
+        ]);
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!((r.outcome, r.actions), (Outcome::Victory, 2));
+            close(r.elapsed_av, 100.);
+        }
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        decline_ready_ultimate(&mut session);
+        let BattleStep::Finished(r) = session.advance().unwrap() else {
+            panic!("an answered insert must close before restoring the natural choice");
+        };
+        assert_eq!((r.outcome, r.actions), (Outcome::Defeat, 1));
+        close(state(r, "hero").energy, 100.);
+    }
+}

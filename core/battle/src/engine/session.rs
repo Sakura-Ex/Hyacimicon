@@ -1059,6 +1059,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             return self.state.dispatch(BattleEvent::WaveStart, None, None);
         }
+        // 补位属于刚刚完成的结算。即便没有下一次行动，也先处理入场监听和连锁击杀。
+        if self.state.refill_queue()? {
+            return Ok(());
+        }
         if self.state.exhausted {
             self.conclude(
                 Outcome::Defeat,
@@ -1069,10 +1073,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let expired = self.state.cycle_av() == 0.;
         let countdown_first = expired && !input.mechanics.unit_before_cycle;
-        if self.state.closing_extra_turn.is_some() {
-            if self.state.refill_queue()? {
-                return Ok(());
-            }
+        let closing = self.state.closing_extra_turn.is_some();
+        if closing {
             // 结束事件属于已开始的回合。没有新动作额度时仍要派发，跳过插入窗口。
             if !self.can_start_insert()
                 || (expired
@@ -1095,15 +1097,16 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
         if !countdown_first && self.state.uninterrupted_turn().is_some() {
-            if self.stop_before_action(cancel) || self.state.refill_queue()? {
+            if self.stop_before_action(cancel) {
                 return Ok(());
             }
             self.phase = Phase::AfterInsert(window);
             return Ok(());
         }
-        // 续选仍属于已开始的回合，先处理插入窗口，避免在倒计时边界提前收尾。
-        if !self.state.continuations.is_empty() {
-            if self.stop_before_action(cancel) || self.state.refill_queue()? {
+        // 额外回合打断普通选招时，先开放它自己的终结技窗口，再恢复被打断的选招。
+        let interrupted = closing && matches!(self.state.turn, Some(NaturalTurn::Selecting(_)));
+        if interrupted || !self.state.continuations.is_empty() {
+            if self.stop_before_action(cancel) {
                 return Ok(());
             }
             if !countdown_first
@@ -1117,10 +1120,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         // 插入动作可能改变存活单位、资源和队列。恢复选招时保留已完成的开始阶段。
         if let Some(NaturalTurn::Selecting(axis)) = self.state.turn {
-            if self.state.closing_extra_turn.is_some()
-                || self.state.can_act(self.state.axes[axis].unit())
-            {
-                if self.stop_before_action(cancel) || self.state.refill_queue()? {
+            if self.state.can_act(self.state.axes[axis].unit()) {
+                if self.stop_before_action(cancel) {
                     return Ok(());
                 }
                 self.phase = Phase::AfterInsert(window);
@@ -1131,12 +1132,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
         if expired {
             if let Some(NaturalTurn::Resolving(axis)) = self.state.turn {
-                // 先补位，新入场单位的终结技可以排在回合结束之前。
-                if self.state.refill_queue()? {
-                    return Ok(());
-                }
                 let insert_first = input.mechanics.unit_before_cycle
-                    && (self.state.closing_extra_turn.is_some()
+                    && (closing
                         || self.state.has_ready_request()
                         || (window == InsertWindow::Open
                             && self.state.has_insert_choice(automatic)));
@@ -1149,9 +1146,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return self.end_cycle(cancel);
         }
         if self.stop_before_action(cancel) {
-            return Ok(());
-        }
-        if (!expired || self.state.turn.is_none()) && self.state.refill_queue()? {
             return Ok(());
         }
         if window == InsertWindow::Answered {
