@@ -773,3 +773,34 @@ fn segment_lethal_report_occurs_once_per_target() {
     let r = simulate(&setup(s, b), 42).unwrap();
     close(state(&r, "f0").energy, 3.);
 }
+
+#[test]
+fn revival_does_not_reopen_the_expired_matrix() {
+    for id in [1208, 120802] {
+        let mut b = build(id);
+        b.technique = true;
+        b.traces.b3 = true;
+        let mut s = raw(Front, 1);
+        s.allies[0].initial_hp = 1.;
+        enemy(&mut s, 20000., Target::EnemyLowestHp);
+        s.mechanics.currency_wars_revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 1.,
+            av_penalty: 10.,
+        });
+        let r = simulate(&setup(s, b), 42).unwrap();
+        let fx = state(&r, "fx");
+        assert_eq!(fx.revivals_left, 0);
+        close(fx.hp, 1000.);
+        for key in ["fu_xuan.hp_bonus", "fu_xuan.turns"] {
+            close(fx.dynamic_values[key], 0.);
+        }
+        for ally in [fx, state(&r, "a")] {
+            assert!(ally.modifiers.iter().any(|m| m.id == "fu_xuan.avoidance"));
+            assert!(!ally.modifiers.iter().any(|m| matches!(
+                m.id.as_str(),
+                "fu_xuan_matrix" | "fu_xuan.knowledge" | "fu_xuan_control_resist"
+            )));
+        }
+    }
+}

@@ -430,3 +430,26 @@ fn vulnerability_scales_in_hundreds_and_caps_at_3200_attack() {
     assert!(damage(2500.) > damage(2499.));
     close(damage(3200.), damage(4000.));
 }
+
+#[test]
+fn seal_exit_revokes_haste_before_restricted_ally_returns() {
+    let mut s = transformed(1, true, 4);
+    s.allies[1].initial_hp = 1.;
+    let mut lock = s.register_restraint().unwrap();
+    if let Effect::AddModifier { target, .. } = &mut lock {
+        *target = Target::EnemyLowestHp;
+    }
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("r".into()),
+        uses: 1,
+        ..Trigger::new("f0", BattleEvent::ActionEnd, vec![lock])
+    });
+    // 到最后一次强化普攻结束时，队友仍然受限。
+    s.max_actions = 4;
+    let r = simulate(&s, 42).unwrap();
+    let ally = state(&r, "a");
+    assert!(ally.modifiers.iter().any(|m| m.id == "cw/status/restraint"));
+    assert!(!ally.modifiers.iter().any(|m| m.id == "rappa.speed"));
+    close(ally.speed, 1.);
+    close(value(&r, "rappa_ink"), 0.);
+}

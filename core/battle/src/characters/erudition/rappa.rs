@@ -438,7 +438,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         exit.push(energy(20.));
     }
     if b.eidolons >= 4 {
-        exit.push(remove(TEAM, AllAllies));
+        // 暂不可选的持有者也要在最后一段结算后失去本次强化的加速。
+        exit.push(Effect::RevokeModifier { id: TEAM.into() });
     }
     let mut reset = Vec::new();
     if e6 {

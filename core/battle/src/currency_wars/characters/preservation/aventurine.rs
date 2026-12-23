@@ -222,11 +222,8 @@ fn winner(ratio: f64) -> Action {
                 vec![],
             ),
             Effect::AttackFinish,
-            Effect::RemoveModifier {
-                id: GROUP.into(),
-                from_any_source: false,
-                target: Target::AllEnemies,
-            },
+            // 本轮分组到攻击结束为止，转阶段中的目标也要退出分组。
+            Effect::RevokeModifier { id: GROUP.into() },
             request_win(),
         ],
     }

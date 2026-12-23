@@ -79,3 +79,13 @@
 | [029 罗刹](../../../core/battle/tests/currency_wars/luocha.rs) | [本体](../../../core/battle/src/characters/abundance/luocha.rs) · [玩法](../../../core/battle/src/currency_wars/characters/abundance/luocha.rs) | 复现 | 罗刹阵亡后结界消失，曾受限的队友解控后仍保留结界效果。 |
 | [030 椒丘](../../../core/battle/tests/currency_wars/jiaoqiu.rs) | [本体](../../../core/battle/src/characters/nihility/jiaoqiu.rs) · [玩法](../../../core/battle/src/currency_wars/characters/nihility/jiaoqiu.rs) | 静读 | 领域光环覆盖存活敌人，最高烬煨层数统计依赖可选敌人。令最高层目标暂时不可选，核对伤害取值。 |
 | [031 飞霄](../../../core/battle/tests/currency_wars/feixiao.rs) | [本体](../../../core/battle/src/characters/hunt/feixiao/ultimate.rs) · [玩法](../../../core/battle/src/currency_wars/characters/hunt/feixiao.rs) | 静读 | 主目标在连击中途死亡时，核对当段扩散、后续段、终结一击，以及 ActionEnd 能否使功勋从 19 到 20。 |
+
+## 转阶段与持续条件复查
+
+以下补测沿用本表的图鉴编号。原表保留第一次审计的观察结果。
+
+### 临时状态和来源撤销
+
+- 020 砂金。赢家通吃的分组只作用于本轮攻击。阶段切换保留普通状态时，原先的分组也会保留，导致下一次兑奖重复命中。攻击结束按来源撤销分组。用四敌、种子 9 和 19 检查下一次兑奖的伤害及原目标的分组标记。
+- 025 符玄。本体和玩法前台在阵主死亡时通过死亡事件目标清零生命加成记录和剩余回合，撤销自身及所有队友的阵、鉴知和附属状态。死亡后立即复活只恢复常驻减伤，重新开阵才有生命加成。
+- 026 乱破。四魂加速随最后一次强化普攻结束而撤销，受限队友也同步失去加速。玩法后台的常驻强化保持独立。

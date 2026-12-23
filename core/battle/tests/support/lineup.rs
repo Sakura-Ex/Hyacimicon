@@ -201,3 +201,17 @@ pub(crate) fn rejected_install(
     assert_eq!(format!("{scene:?}"), before, "{error}");
     error
 }
+
+/// 让首个敌人换一条生命。两阶段共用敌人实例，可单独验证阶段清状态的影响。
+pub(crate) fn phase_first_enemy(s: &mut Scenario, hp: f64, clear_modifiers: bool) {
+    let foe = &mut s.waves[0][0];
+    foe.initial_hp = hp;
+    s.mechanics.enemy_phases.insert(
+        foe.id.clone(),
+        vec![battle_core::model::EnemyPhase {
+            max_hp: TARGET_HP,
+            clear_modifiers,
+            ..Default::default()
+        }],
+    );
+}

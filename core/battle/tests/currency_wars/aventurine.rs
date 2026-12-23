@@ -700,3 +700,37 @@ fn an_opening_defense_aura_reaches_the_garmentmaker_in_both_field_orders() {
         close(s.mechanics.base_defense["av"], 500.);
     }
 }
+
+#[test]
+fn winner_does_not_reuse_last_attacks_group_on_a_phasing_enemy() {
+    let mut b = build(130402);
+    b.initial_energy = Some(110.);
+    let mut s = raw(Back, 4);
+    s.allies[3].stats.defense = 100.;
+    s.allies[3].stats.crit_damage = 0.;
+    s.mechanics.currency_wars[3].lucky_hit_damage = 0.;
+    s.mechanics.currency_wars[3].lucky_hit_rate = 3.;
+    super::phase_first_enemy(&mut s, 10000., false);
+    let mut s = install(s, b);
+    // 两个种子都让 f0 在分组补击中转阶段。下一次兑奖只能吃到本次的三段。
+    for seed in [9, 19] {
+        s.max_actions = 2;
+        let r = simulate(&s, seed).unwrap();
+        let foe = state(&r, "f0");
+        close(foe.hp, 100000.);
+        assert!(!foe
+            .modifiers
+            .iter()
+            .any(|m| m.id == "aventurine.final_group"));
+        let mut again = s.clone();
+        again.max_actions = 3;
+        again
+            .mechanics
+            .dynamic_values
+            .entry("av".into())
+            .or_default()
+            .insert("aventurine.jackpots".into(), 1.);
+        let r = simulate(&again, seed).unwrap();
+        close(state(&r, "f0").hp, 80029.);
+    }
+}

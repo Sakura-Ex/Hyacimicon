@@ -55,12 +55,8 @@ pub(crate) fn apply(id: &str, target: Target) -> Effect {
         target,
     }
 }
-fn remove(id: &str) -> Effect {
-    Effect::RemoveModifier {
-        id: id.into(),
-        from_any_source: false,
-        target: AllAllies,
-    }
+fn revoke(id: &str) -> Effect {
+    Effect::RevokeModifier { id: id.into() }
 }
 pub(crate) fn has(id: &str, target: Target) -> Condition {
     Condition::HasModifier {
@@ -321,21 +317,27 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
         knowledge.push(prop(Property::CritDamage, 0.3));
     }
     define(scene, KNOWLEDGE, knowledge, 0)?;
-    let mut clear = vec![
-        remove(MATRIX),
-        remove(KNOWLEDGE),
-        set(HP, n(0.)),
-        set(TURNS, n(0.)),
-    ];
+    // 受限的队友和刚阵亡的阵主也可能持有阵。按施加来源撤销整套状态。
+    let mut clear = vec![revoke(MATRIX), revoke(KNOWLEDGE)];
     if b.traces.b3 {
         scene
             .register_control_resist(CONTROL, definition(vec![], 0))
             .map_err(conflict)?;
-        clear.push(remove(CONTROL));
+        clear.push(revoke(CONTROL));
     }
     if b.eidolons >= 2 {
-        clear.push(remove(GUARD));
+        clear.push(revoke(GUARD));
     }
+    // 阵主阵亡时只能通过死亡事件目标写回自身变量，防止复活后再扣一次旧鉴知。
+    let close = |target| {
+        let mut effects = clear.clone();
+        effects.extend([HP, TURNS].map(|key| Effect::SetDynamicValue {
+            key: key.into(),
+            target,
+            value: n(0.),
+        }));
+        effects
+    };
     // 最后一回合选招时旧阵仍有效。自动战斗只在此前的回合跳过续阵。
     const HOLD: &str = "fu_xuan.hold_skill";
     define(scene, HOLD, vec![], 1)?;
@@ -363,11 +365,12 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
                 has(MATRIX, SelfUnit),
                 compare(var(TURNS), Comparison::LessEqual, n(0.)),
             ],
-            clear.clone(),
+            close(SelfUnit),
         )],
     );
-    clear.push(remove(AURA));
-    listen(scene, BattleEvent::Death, true, clear);
+    let mut death = close(EventTarget);
+    death.extend([revoke(HOLD), revoke(AURA)]);
+    listen(scene, BattleEvent::Death, true, death);
     scene.auto_skip_with_modifier(SKILL, HOLD);
     let mut entering = vec![apply(MATRIX, EventTarget), apply(KNOWLEDGE, EventTarget)];
     for (enabled, id) in [(b.traces.b3, CONTROL), (b.eidolons >= 2, GUARD)] {
