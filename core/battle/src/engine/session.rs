@@ -465,10 +465,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             && self.state.continuations.is_empty()
             && !self.state.has_ready_request();
         if !finishing_turn
-            && matches!(
-                self.phase,
-                Phase::Awaiting(_) | Phase::AfterInsert(_) | Phase::Selecting(..)
-            )
+            && matches!(self.phase, Phase::Awaiting(_) | Phase::AfterInsert(_))
             && cancel()
         {
             self.interrupt(Termination::Cancelled);
@@ -1245,7 +1242,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     self.advance_boundary(cancel, automatic)?;
                 }
                 Phase::Selecting(point, actor) => {
-                    self.decide_or_pause(point, Some(actor), automatic)?
+                    // 强化、取消都停留在选招阶段。连续策略与分步会话共用同一处取消检查。
+                    if self.stop_before_action(cancel) {
+                        return Ok(());
+                    }
+                    self.budget.check(&self.state)?;
+                    self.decide_or_pause(point, Some(actor), automatic)?;
                 }
                 Phase::Segment => {
                     // 分段共用已经计数的外层动作。约束零进展循环，避免再次扣除动作额度。

@@ -34,7 +34,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 - 补位触发的转阶段、亡语与再次补位在选招前结清。普通回合和额外回合没有合法操作时直接收尾。仅剩终结技时可放弃插入，插入后若恢复了战技点，可在本回合继续选招。自动策略与手动选招共用可用资源和主目标检查，示例见[会话边界测试](../../../core/battle/tests/session/boundary_cases.rs)。
 - 额外回合开始后，若敌人换阶段仍沿用动作表，预选动作继续有效。换表或无法支付费用时取消这次施放，战斗仍在继续就完成回合收尾。若有优先执行的终结技，先结算终结技，再派发 `ExtraTurnEnd`。
 - 结束监听引起的转阶段、亡语和补位先结清，再检查行动权限和剩余额度。最后一次动作仍能触发结束效果。手动放弃插入后，补位沿用本次选择，新动作、换波或换轮会重新开放选择。参见[额外回合测试](../../../core/battle/tests/session/extra_turn.rs)。
-- 急救执行效果，保留原有动作计数。若时间、动作数、轮次和波次均未变化，连续调度超过 10,000 次会返回错误。这项检查也覆盖同一次施放内的分段操作。充能必须消耗剩余次数，释放必须减少蓄力值且不能增加剩余次数。整次施放计一个动作，见[蓄力与释放测试](../../../core/battle/tests/session/charge_sequence.rs)。
+- 急救执行效果，保留原有动作计数。若时间、动作数、轮次和波次均未变化，连续调度超过 10,000 次会返回错误。这项检查也覆盖同一次施放内的分段操作和反复切换的普攻强化档位。连续策略和分步会话在[切换档位](../../../core/battle/tests/session/enhancement.rs)后都能响应取消。充能必须消耗剩余次数，释放必须减少蓄力值且不能增加剩余次数。整次施放计一个动作，见[蓄力与释放测试](../../../core/battle/tests/session/charge_sequence.rs)。
 - 终结技资源按实例存入 `mechanics.resources`。固定费用用 `ResourceDefinition::paid`，不同的施放门槛和实付费用分别填 `threshold` 与 `cost`。旧 JSON 中 `ultimate_resources` 的费用会同时用作门槛和实付值。同一实例重复声明余额会报错。
 - 新机制先在[战斗测试](../../../core/battle/tests/battle.rs)中用可手算的单位复现。检查临界值、触发顺序、目标变化和分支独立性。涉及随机行为时记录场景、种子和操作序列。
 - 伤害、治疗、护盾和行动值以 [HSR_Nous 的固定版本](https://github.com/pzc2004/HSR_Nous/tree/f8935ddb407b297732fbd3c624d55897e3e648b9)为参考。随模块保留 [MIT 许可声明](../../../core/battle/HSR_NOUS_LICENSE)。本项目使用 [GPL-3.0-only](../../../LICENSE)。
