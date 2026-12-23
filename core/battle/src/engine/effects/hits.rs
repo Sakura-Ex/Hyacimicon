@@ -48,7 +48,7 @@ impl<F: DamageFormula> State<'_, F> {
                     {
                         continue;
                     }
-                    state.record_attack_recipient(actor, victim);
+                    state.record_attack_recipient(actor, victim, target);
                     let (input, retention) =
                         state.hit_input(victim, amount, &attacker, Some(element))?;
                     let damage = math::damage_with_retention(&input, false, retention)?;
@@ -202,6 +202,11 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let Some(victim) = selected else { break };
             let anchor = self.units[victim].position;
+            frame.from_primary = index == 1
+                && matches!(
+                    selection,
+                    BounceSelection::BoundFirst | BounceSelection::PreferUnhit
+                );
             if matches!(
                 selection,
                 BounceSelection::Random | BounceSelection::RandomCycle

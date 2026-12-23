@@ -162,7 +162,7 @@ impl<F: DamageFormula> State<'_, F> {
                     if guard == Some(victim) {
                         self.offer_attack_guard(actor, action, victim)?;
                     }
-                    self.record_attack_recipient(actor, victim);
+                    self.record_attack_recipient(actor, victim, target);
                 }
                 let mut attacker = self.attack_stats(actor, self.damage_element)?;
                 let victim_id = self.units[victim].spec.id;
@@ -440,9 +440,23 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    pub(in crate::engine) fn record_attack_recipient(&mut self, actor: usize, victim: usize) {
+    pub(in crate::engine) fn record_attack_recipient(
+        &mut self,
+        actor: usize,
+        victim: usize,
+        selector: Target,
+    ) {
         if self.attack.owner != Some(actor) {
             return;
+        }
+        if self.bound_target == Some(victim)
+            && self.attack.finished_len.is_none()
+            && (selector == Target::AbilityTarget
+                || (selector == Target::ContextTarget
+                    && self.target_frame.is_some_and(|f| f.from_primary)))
+        {
+            self.attack.selected_hit = true;
+            self.attack.original_hit |= self.attack.original_target == Some(victim);
         }
         if (self.has_attack_listener(BattleEvent::AfterAttack)
             || self.has_attack_listener(BattleEvent::AttackCompleted))

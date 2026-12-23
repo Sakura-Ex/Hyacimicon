@@ -615,23 +615,14 @@ mod recorded {
         close(state(&r, "c").hp, 890.);
     }
 
-    fn friendly_assist_replay(
-        hit: bool,
-        ally_buff: bool,
-        enemy_buff: bool,
-        primary: Option<&str>,
-    ) -> BattleResult {
-        let mut s = scene(vec![
-            damage(10., Target::AllEnemies),
-            Effect::SelectNextEnemy {
-                target: Target::EnemyLowestHp,
-            },
-            Effect::Energy {
-                target: Target::AbilityTarget,
-                amount: 5.,
-            },
-        ]);
-        s.waves[0][0].initial_hp = 100.;
+    fn enemy_segment() -> Effect {
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        }
+    }
+
+    fn assist_scene(effects: Vec<Effect>) -> Scenario {
+        let mut s = scene(effects);
         s.allies[0].actions[0].kind = ActionKind::Skill;
         s.mechanics
             .ally_target_actions
@@ -649,44 +640,67 @@ mod recorded {
             },
         );
 
-        for (id, before) in [("support", true), ("mark", false)] {
-            if (before && ally_buff) || (!before && enemy_buff) {
-                let mut bonus = damage_mark(&mut s, id, 0.);
-                if let Effect::AddModifier { target, .. } = &mut bonus {
-                    *target = Target::AbilityTarget;
-                }
-                let effects = &mut s.allies[0].actions[0].effects;
-                effects.insert(if before { 0 } else { effects.len() }, bonus);
-            }
-        }
-        let draws = if hit {
-            s.allies[0].actions[0]
-                .effects
-                .push(damage(1., Target::AbilityTarget));
-            vec![]
-        } else {
-            vec![json!({"step":3,"actor":"hunter","action":"chase",
-                "result":{"kind":"uniform_enemy","target":"c"}})]
-        };
-        let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        s
+    }
+
+    fn replay_assist(
+        s: &Scenario,
+        primary: Option<&str>,
+        segments: &[&str],
+        random_target: Option<&str>,
+    ) -> BattleResult {
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(s).unwrap()).unwrap();
         let skip = json!({"point":"insert","choice":{"kind":"skip"}});
+        let mut steps = vec![
+            skip.clone(),
+            json!({"point":"normal_turn","choice":{"kind":"action","actor":"ally","action":"strike","target":primary}}),
+        ];
+        for target in segments {
+            steps.push(json!({"point":"segment_target","choice":{"kind":"action","actor":"ally","action":"strike","target":target}}));
+        }
+        let draws: Vec<_> = random_target
+            .into_iter()
+            .map(|target| {
+                json!({
+                    "step":steps.len(), "actor":"hunter", "action":"chase",
+                    "result":{"kind":"uniform_enemy","target":target}
+                })
+            })
+            .collect();
+        steps.push(skip);
         let script: ReplayScript = serde_json::from_value(json!({
-            "schema_version":1, "steps":[
-                skip,
-                {"point":"normal_turn","choice":{"kind":"action","actor":"ally","action":"strike","target":primary}},
-                {"point":"segment_target","choice":{"kind":"action","actor":"ally","action":"strike","target":"a"}},
-                skip
-            ],
-            "random_outcomes":draws
-        })).unwrap();
+            "schema_version":1, "steps":steps, "random_outcomes":draws
+        }))
+        .unwrap();
         replay(&file, 42, &script).unwrap().battle_result().clone()
     }
 
     #[test]
     fn a_friendly_assist_cannot_lend_a_resource_target_to_an_area_attack() {
-        for primary in [None, Some("hunter")] {
-            for (ally, enemy) in [(false, false), (true, false), (true, true)] {
-                let r = friendly_assist_replay(false, ally, enemy, primary);
+        let mut s = assist_scene(vec![
+            damage(10., Target::AllEnemies),
+            enemy_segment(),
+            Effect::Energy {
+                target: Target::AbilityTarget,
+                amount: 5.,
+            },
+        ]);
+        s.waves[0][0].initial_hp = 100.;
+        for extra in [None, Some("ally_buff"), Some("enemy_mark")] {
+            if let Some(id) = extra {
+                let mut bonus = damage_mark(&mut s, id, 0.);
+                if let Effect::AddModifier { target, .. } = &mut bonus {
+                    *target = Target::AbilityTarget;
+                }
+                let effects = &mut s.allies[0].actions[0].effects;
+                if id == "ally_buff" {
+                    effects.insert(0, bonus);
+                } else {
+                    effects.push(bonus);
+                }
+            }
+            for primary in [None, Some("hunter")] {
+                let r = replay_assist(&s, primary, &["a"], Some("c"));
                 close(state(&r, "a").energy, 5.);
                 close(state(&r, "a").hp, 90.);
                 close(state(&r, "c").hp, 890.);
@@ -696,10 +710,53 @@ mod recorded {
 
     #[test]
     fn a_friendly_assist_can_supply_the_enemy_hit_in_a_later_segment() {
+        let s = assist_scene(vec![
+            damage(10., Target::AllEnemies),
+            enemy_segment(),
+            damage(1., Target::AbilityTarget),
+        ]);
         for primary in [None, Some("hunter")] {
-            let r = friendly_assist_replay(true, true, false, primary);
-            close(state(&r, "a").hp, 0.);
+            let r = replay_assist(&s, primary, &["a"], None);
+            close(state(&r, "a").hp, 889.);
             close(state(&r, "c").hp, 990.);
+        }
+    }
+
+    #[test]
+    fn a_complete_attack_keeps_its_primary_through_a_resource_only_tail() {
+        let energy = || Effect::Energy {
+            target: Target::AbilityTarget,
+            amount: 5.,
+        };
+        let mut s = assist_scene(vec![
+            energy(),
+            enemy_segment(),
+            damage(10., Target::AbilityTarget),
+            enemy_segment(),
+            energy(),
+        ]);
+        s.mechanics.triggers[0].event = BattleEvent::AttackCompleted;
+        let r = replay_assist(&s, Some("hunter"), &["a", "b"], None);
+        close(state(&r, "a").hp, 890.);
+        close(state(&r, "b").energy, 5.);
+    }
+
+    #[test]
+    fn a_chance_hit_inherits_the_selected_enemy_as_its_context() {
+        for (target, draw, expected) in [
+            (Target::AbilityTarget, None, 890.),
+            (Target::AllEnemies, Some("c"), 990.),
+        ] {
+            let s = assist_scene(vec![
+                enemy_segment(),
+                Effect::Chance {
+                    chance: Chance::Fixed(1.),
+                    target,
+                    effects: vec![damage(10., Target::ContextTarget)],
+                },
+            ]);
+            let r = replay_assist(&s, Some("hunter"), &["a"], draw);
+            close(state(&r, "a").hp, expected);
         }
     }
 
