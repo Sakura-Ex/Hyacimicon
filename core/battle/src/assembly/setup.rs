@@ -178,6 +178,24 @@ impl CharacterSetup<'_> {
         self.mechanics.persistent_follow_ups.push(rule);
     }
 
+    /// 绑定本人自动状态转换。即时满足时可与普通技能共用同一条件和效果。
+    pub(crate) fn add_transition(
+        &mut self,
+        id: &str,
+        condition: crate::model::Condition,
+        effects: Vec<crate::model::Effect>,
+    ) {
+        let owner = self.owner().to_owned();
+        self.mechanics
+            .persistent_transitions
+            .push(crate::model::PersistentTransition {
+                owner,
+                id: id.into(),
+                condition,
+                effects,
+            });
+    }
+
     pub(crate) fn add_trigger(&mut self, trigger: Trigger) {
         let Some(trigger) = self.bind_trigger(trigger) else {
             return;

@@ -330,3 +330,20 @@ pub struct PersistentFollowUp {
     /// 可选的局面条件，例如自身没有冷却状态。读取当前局面，避免依赖命中上下文。
     pub condition: Option<Condition>,
 }
+
+/// 参战队员的自动状态转换。条件成立时立即应用效果，不占行动或追击队列。
+/// 效果应使条件失效，例如进入形态后由该形态本身阻止再次进入。
+/// 条件和效果读取当前局面，不能依赖上次攻击的目标与事件上下文。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct PersistentTransition {
+    /// 初始参战队员 ID。
+    pub owner: String,
+    /// 诊断记录使用的转换名称。
+    pub id: String,
+    /// 包含资源、形态以及目标可用性等角色要求。
+    pub condition: Condition,
+    /// 按声明顺序执行。引擎先结清由此产生的战场变化，再复查其他规则。
+    pub effects: Vec<Effect>,
+}

@@ -1071,7 +1071,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             {
                 return Ok(false);
             }
-            if !self.state.refill_queue()? && !self.notify_follow_up_recovery()? {
+            if self.state.refill_queue()? {
+                continue;
+            }
+            if self.state.apply_ready_transition()? {
+                self.budget.check(&self.state)?;
+                continue;
+            }
+            if !self.notify_follow_up_recovery()? {
                 self.state.check_persistent_follow_ups()?;
                 // 开始监听也可能触发复活罚时。在首次施放前重查同刻优先级。
                 return Ok(self.can_start_action());
@@ -1153,7 +1160,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.state.refill_queue()? {
             return Ok(());
         }
-        if self.notify_follow_up_recovery()? {
+        if self.state.apply_ready_transition()? || self.notify_follow_up_recovery()? {
             return Ok(());
         }
         self.state.check_persistent_follow_ups()?;

@@ -123,48 +123,51 @@ fn syzygy_limit(b: &CharacterBuild) -> f64 {
     }
 }
 
-fn enter(b: &CharacterBuild) -> Effect {
-    when(
-        Condition::All {
-            conditions: vec![
-                check(SYZYGY, Comparison::GreaterEqual, 2.),
-                Condition::Not {
-                    condition: has(FORM, SelfUnit).into(),
-                },
-                Condition::HasSelectableEnemy,
-            ],
-        },
-        vec![
-            add(FORM),
-            set(
-                SYZYGY,
-                Expr::Minimum {
-                    left: Expr::Add {
-                        left: var(SYZYGY).into(),
-                        right: n(if b.eidolons >= 6 { 3. } else { 1. }).into(),
-                    }
-                    .into(),
-                    right: n(syzygy_limit(b)).into(),
-                },
-            ),
-            Effect::Conditional {
-                condition: check(TURN, Comparison::Equal, 1.),
-                then_effects: vec![Effect::AdvanceNext {
-                    fraction: 1.,
-                    target: SelfUnit,
-                }],
-                else_effects: vec![Effect::Advance {
-                    fraction: 1.,
-                    target: SelfUnit,
-                }],
+fn entry_condition() -> Condition {
+    Condition::All {
+        conditions: vec![
+            check(SYZYGY, Comparison::GreaterEqual, 2.),
+            Condition::Not {
+                condition: has(FORM, SelfUnit).into(),
             },
+            Condition::HasSelectableEnemy,
         ],
-    )
+    }
+}
+fn entry_effects(b: &CharacterBuild) -> Vec<Effect> {
+    vec![
+        add(FORM),
+        set(
+            SYZYGY,
+            Expr::Minimum {
+                left: Expr::Add {
+                    left: var(SYZYGY).into(),
+                    right: n(if b.eidolons >= 6 { 3. } else { 1. }).into(),
+                }
+                .into(),
+                right: n(syzygy_limit(b)).into(),
+            },
+        ),
+        Effect::Conditional {
+            condition: check(TURN, Comparison::Equal, 1.),
+            then_effects: vec![Effect::AdvanceNext {
+                fraction: 1.,
+                target: SelfUnit,
+            }],
+            else_effects: vec![Effect::Advance {
+                fraction: 1.,
+                target: SelfUnit,
+            }],
+        },
+    ]
 }
 fn gain(b: &CharacterBuild) -> Vec<Effect> {
     vec![Effect::Conditional {
         condition: check(SYZYGY, Comparison::Less, syzygy_limit(b)),
-        then_effects: vec![change(SYZYGY, 1.), enter(b)],
+        then_effects: vec![
+            change(SYZYGY, 1.),
+            when(entry_condition(), entry_effects(b)),
+        ],
         else_effects: if b.traces.b3 {
             vec![add(OVERFLOW)]
         } else {
@@ -502,7 +505,15 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         }
     }
     listen(scene, BattleEvent::TurnStart, true, vec![set(TURN, n(1.))]);
-    listen(scene, BattleEvent::WaveStart, false, vec![enter(b)]);
+    // 保留原先的开波顺序，让后续开波监听能读取转魄状态。
+    listen(
+        scene,
+        BattleEvent::WaveStart,
+        false,
+        vec![when(entry_condition(), entry_effects(b))],
+    );
+    // 攻击结算时可能暂时没有目标。阶段切换、换波或补位完成后沿用相同的入态规则。
+    scene.add_transition(FORM, entry_condition(), entry_effects(b));
     // 最后一层耗尽后保留转魄，直至本回合的插入终结技全部处理完。
     for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
         let mut effects = vec![when(

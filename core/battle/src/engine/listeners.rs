@@ -98,6 +98,7 @@ pub(super) enum Subscription<'a, F> {
 pub(super) struct Registry<'a, F> {
     /// 参演角色的属性查询与类型化监听共用一份只读索引，分支会话共享。
     pub(super) performers: std::sync::Arc<performers::Index<'a>>,
+    transitions: Vec<(usize, &'a PersistentTransition)>,
     pub(super) persistent: Vec<FollowUpWatch<'a>>,
     pub(super) hooks: Vec<Hook<'a>>,
     pub(super) names: EventNames<'a>,
@@ -133,6 +134,7 @@ impl<'a, F> Registry<'a, F> {
         }; BattleEvent::COUNT];
         let mut registry = Self {
             performers: std::sync::Arc::new(performers::bind(scenario, units, modifiers)?),
+            transitions: Vec::with_capacity(mechanics.persistent_transitions.len()),
             persistent: Vec::with_capacity(mechanics.persistent_follow_ups.len()),
             hooks: Vec::with_capacity(end),
             names: EventNames::default(),
@@ -156,6 +158,26 @@ impl<'a, F> Registry<'a, F> {
             }
         }
 
+        for rule in &mechanics.persistent_transitions {
+            let actor = scenario
+                .participants()
+                .find(|(_, u)| u.id == rule.owner)
+                .map(|(i, _)| i)
+                .ok_or_else(|| format!("unknown transition owner {:?}", rule.owner))?;
+            if rule.id.is_empty()
+                || rule.effects.is_empty()
+                || registry
+                    .transitions
+                    .iter()
+                    .any(|(i, r)| *i == actor && r.id == rule.id)
+            {
+                return Err(format!(
+                    "invalid or duplicate transition {:?}/{:?}",
+                    rule.owner, rule.id
+                ));
+            }
+            registry.transitions.push((actor, rule));
+        }
         for rule in &mechanics.persistent_follow_ups {
             let actor = scenario
                 .participants()
@@ -304,6 +326,23 @@ pub(super) struct FollowUpWatch<'a> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 每次只执行一个成立的转换。状态转换不要求追击权限，角色自行声明条件。
+    pub(super) fn apply_ready_transition(&mut self) -> Result<bool, String> {
+        for &(actor, rule) in &self.listeners.transitions {
+            if self.units[actor].alive() && self.condition(actor, &rule.condition)? {
+                self.apply_effects(actor, &rule.id, &rule.effects)?;
+                if self.units[actor].alive() && self.condition(actor, &rule.condition)? {
+                    return Err(format!(
+                        "transition {:?}/{:?} did not clear its condition",
+                        rule.owner, rule.id
+                    ));
+                }
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// 普通事件可以先申请同一追击。持续监听与事件共用一份排队和执行状态。
     pub(super) fn follow_up_watch(&self, request: &Pending) -> Option<usize> {
         if request.kind != RequestKind::FollowUp || request.summon.is_some() {

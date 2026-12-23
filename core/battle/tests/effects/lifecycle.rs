@@ -947,3 +947,24 @@ fn persistent_follow_up_rechecks_each_payment_and_stops_without_progress() {
     let r = run(s);
     assert_eq!(r.actions, 3);
 }
+
+#[test]
+fn persistent_transition_cannot_repeat_without_clearing_its_condition() {
+    let mut s = scenario(vec![unit("hero", 100.)], vec![vec![unit("enemy", 1.)]]);
+    s.mechanics
+        .persistent_transitions
+        .push(PersistentTransition {
+            owner: "hero".into(),
+            id: "broken_form".into(),
+            condition: Condition::HasSelectableEnemy,
+            effects: vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+        });
+    let error = simulate_in_memory(&s, 42).unwrap_err();
+    assert!(
+        error.contains("broken_form") && error.contains("did not clear"),
+        "{error}"
+    );
+}

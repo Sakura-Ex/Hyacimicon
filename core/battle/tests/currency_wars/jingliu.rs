@@ -680,3 +680,39 @@ fn overcap_from_an_inserted_ultimate_pierces_defense_once() {
         .iter()
         .any(|m| m.id == "jingliu.defense_ignore"));
 }
+
+#[test]
+fn phase_change_on_second_skill_enters_transmigration_at_the_same_av() {
+    for (rank, stacks) in [(0, 3.), (6, 5.)] {
+        let mut b = build(1212);
+        b.eidolons = rank;
+        let mut s = setup(raw(Front, 1), b);
+        s.max_actions = 3;
+        s.waves[0][0].initial_hp = 2500.;
+        s.mechanics.enemy_phases.insert(
+            "f0".into(),
+            vec![EnemyPhase {
+                max_hp: 12345.,
+                ..Default::default()
+            }],
+        );
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        cast(&mut session, &s, "skill");
+        let last = cast(&mut session, &s, "skill");
+        assert!(seen(&last, "f0").hp < 2500.);
+        let d = next(&mut session);
+        close(seen(&d, "f0").hp, 12345.);
+        close(d.observation.now, last.observation.now);
+        let j = seen(&d, J);
+        assert!(active(j));
+        close(val(j, "syzygy"), stacks);
+        assert_eq!(d.legal.len(), 1);
+        session
+            .submit(d.id, Some(choice(&s, &d, "enhanced")))
+            .unwrap();
+        session.advance().unwrap();
+        let r = session.into_result().unwrap();
+        close(val(state(&r, J), "syzygy"), stacks - 1.);
+        close(state(&r, J).energy, 70.);
+    }
+}

@@ -627,6 +627,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub persistent_follow_ups: Vec<PersistentFollowUp>,
+    /// 调度时优先于持续追击复查的状态转换。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub persistent_transitions: Vec<PersistentTransition>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 单位当前韧性或按单位关联的初始韧性。
     pub toughness: std::collections::BTreeMap<String, f64>,
@@ -1047,6 +1053,7 @@ impl Default for Mechanics {
             automatic_allies: Default::default(),
             triggers: vec![],
             persistent_follow_ups: vec![],
+            persistent_transitions: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),
             elite_enemies: Default::default(),
