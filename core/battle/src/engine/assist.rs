@@ -119,6 +119,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
             None
         );
+        // 交权者回能可触发扣费或消耗替代资源的监听。沿用确认助战时的费用和付款记录。
+        let action = self.units[owner].spec.actions.get(op.action);
+        let paid = self.pay(owner, action, CastMode::Normal);
         if user != owner && rule.user_energy != 0. {
             self.change_energy(
                 owner,
@@ -128,7 +131,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 resources::ResourceOrigin::RegularEffect,
             )?;
         }
-        self.act(owner, op.action, CastMode::Normal, primary)?;
+        self.act(owner, op.action, CastMode::Prepaid(paid), primary)?;
         if self.units[owner].alive() {
             let effects = if user == owner {
                 &rule.self_effects
