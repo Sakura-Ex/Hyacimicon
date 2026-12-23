@@ -93,6 +93,8 @@ fn penalty_spends_only_the_current_budget_and_preserves_the_lock() {
         ..opening("hero", vec![damage(1000.0, Target::AllEnemies)])
     });
     let result = simulate(&s, 42).unwrap();
+    // 10 行动值时的回合开始监听耗尽第一轮。倒计时优先，首个动作在第二轮施放。
+    assert_eq!(result.actions, 5);
     close(result.penalty_av, 20.0);
     close(result.elapsed_av, 65.0);
     assert_eq!(result.cycle, 2);

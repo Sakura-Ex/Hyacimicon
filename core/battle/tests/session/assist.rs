@@ -77,3 +77,60 @@ fn an_assist_reserves_its_cost_before_the_users_energy_listeners() {
         close(state(&r, "boss").hp, 990.);
     }
 }
+
+#[test]
+fn an_assist_allows_manual_retargeting_and_applies_the_reward_once() {
+    let mut s = assist_scene();
+    s.waves[0].push(unit("other", 1.));
+    s.waves[0][0].initial_hp = 800.;
+    s.allies[1].actions[1].effects.extend([
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(30., Target::AbilityTarget),
+    ]);
+    s.mechanics
+        .assist_skills
+        .get_mut("caster")
+        .unwrap()
+        .other_effects
+        .push(Effect::Energy {
+            target: Target::SelfUnit,
+            amount: 5.,
+        });
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missing turn")
+        };
+        if d.point == battle_core::decision::DecisionPoint::NormalTurn {
+            break (
+                d.id,
+                d.legal.iter().find(|op| op.actor == 1).unwrap().clone(),
+            );
+        }
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    };
+    session.submit(id, Some(op)).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("assisted skill skipped target selection")
+    };
+    assert_eq!(d.point, battle_core::decision::DecisionPoint::SegmentTarget);
+    let (id, op) = (d.id, d.legal[0].clone());
+    close(d.observation.units[1].energy, 7.);
+    let mut other = session.fork().unwrap();
+    for (game, target) in [(&mut session, "other"), (&mut other, "boss")] {
+        game.submit_targeted(id, op.clone(), target).unwrap();
+        let BattleStep::Finished(r) = game.advance().unwrap() else {
+            panic!("expected a complete assist")
+        };
+        assert_eq!((r.ally_skill_points, r.actions), (0, 1));
+        close(state(r, "user").energy, 4.);
+        close(state(r, "caster").energy, 12.);
+        close(
+            state(r, "other").hp,
+            if target == "other" { 960. } else { 990. },
+        );
+    }
+}

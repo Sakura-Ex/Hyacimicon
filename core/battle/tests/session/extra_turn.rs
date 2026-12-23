@@ -764,3 +764,121 @@ fn a_segment_already_in_progress_can_finish_after_the_countdown_expires() {
         close(result.penalty_av, 50.);
     }
 }
+
+#[test]
+fn a_ready_ultimate_from_turn_end_has_one_window_when_units_go_first() {
+    let mut s = duel();
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action("win", vec![damage(1000., Target::AllEnemies)])
+    });
+    s.mechanics
+        .triggers
+        .push(hook("hero", BattleEvent::TurnEnd, energy(100.)));
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 2));
+    }
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    decline_ready_ultimate(&mut session);
+    let BattleStep::Finished(r) = session.advance().unwrap() else {
+        panic!("repeated window")
+    };
+    assert_eq!(
+        (r.termination, r.actions),
+        (Termination::AvBudgetExhausted, 1)
+    );
+}
+
+fn form_at_deadline(turns: u8) -> Scenario {
+    let mut s = revival_deadline(false, true);
+    s.mechanics.triggers.clear();
+    s.allies[0].actions = vec![
+        idle(),
+        Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action("enter", vec![])
+        },
+    ];
+    s.allies[0].initial_energy = 100.;
+    s.mechanics.transformations.insert(
+        "hero".into(),
+        Transformation {
+            entity_id: "form".into(),
+            entity_actions: vec![
+                action("strike", vec![damage(1000., Target::AllEnemies)]),
+                Action {
+                    kind: ActionKind::FollowUp,
+                    ..action("exit", vec![damage(1000., Target::AllEnemies)])
+                },
+            ],
+            enter_effects: vec![],
+            returned_values: vec![],
+            turns,
+            speed: 100.,
+            speed_increment: 0.,
+            speed_cap: 100.,
+            speed_bonus_ratio: 0.,
+            weakness: battle_core::elements::Element::Physical,
+            actions: vec![("strike".into(), vec![])],
+            required: Default::default(),
+            finisher: "exit".into(),
+            end_effects: vec![],
+            renew_after_finisher: None,
+            remaining_resource: "remaining".into(),
+        },
+    );
+    s.mechanics.triggers.extend([
+        hook(
+            "form",
+            BattleEvent::ExtraTurnStart,
+            damage(1000., Target::AllEnemies),
+        ),
+        hook(
+            "form",
+            BattleEvent::ExtraTurnEnd,
+            damage(10., Target::AllEnemies),
+        ),
+    ]);
+    s
+}
+
+#[test]
+fn a_form_turn_expiring_during_its_opening_still_dispatches_its_end() {
+    for turns in [1, 2] {
+        let s = form_at_deadline(turns);
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!(
+                (r.termination, r.actions),
+                (Termination::AvBudgetExhausted, 1)
+            );
+            close(r.penalty_av, 50.);
+            close(state(&r, "boss").hp, 990.);
+        }
+    }
+}
+
+#[test]
+fn an_expired_form_turn_never_resumes_its_choice_in_the_next_cycle() {
+    for turns in [1, 2] {
+        let mut s = form_at_deadline(turns);
+        s.max_av = 51.;
+        s.mechanics.cycles = vec![50., 1.];
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!(r.cycle, 2);
+            if turns == 1 {
+                // 本来最后一击应当在首轮执行，第二轮有额度才能补上。
+                assert_eq!((r.outcome, r.actions), (Outcome::Victory, 2));
+            } else {
+                assert_eq!(
+                    (r.termination, r.actions),
+                    (Termination::AvBudgetExhausted, 1)
+                );
+                close(state(&r, "boss").hp, 990.);
+            }
+        }
+    }
+}

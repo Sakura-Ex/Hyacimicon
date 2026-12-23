@@ -307,6 +307,7 @@ struct SessionCore<'input, F> {
     /// 助战操作以施放者为索引，回合收尾仍归选择操作的队员。
     selecting_unit: Option<usize>,
     assist_turn: bool,
+    pending_assist: Option<assist::AssistCast<'input>>,
     /// 当前互斥推进阶段。
     phase: Phase,
     buffers: DecisionBuffers,
@@ -334,6 +335,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             next_decision_id: self.next_decision_id,
             selecting_unit: self.selecting_unit,
             assist_turn: self.assist_turn,
+            pending_assist: self.pending_assist,
             phase: Phase::Awaiting(decision.clone()),
             buffers: DecisionBuffers::default(),
         })
@@ -443,6 +445,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             next_decision_id: 0,
             selecting_unit: None,
             assist_turn: false,
+            pending_assist: None,
             phase: Phase::Boundary(InsertWindow::Open),
             buffers: DecisionBuffers::default(),
         })
@@ -703,8 +706,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             if let Some(rule) = self.state.assist_rule(op.actor, &action.id) {
                 let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
-                self.state
+                let cast = self
+                    .state
                     .cast_assist(user, &op, rule, primary_target, repeat)?;
+                if let Some(segment) = &mut self.state.segment {
+                    segment.turn = Some(point);
+                    self.pending_assist = Some(cast);
+                } else {
+                    self.state.finish_assist(cast)?;
+                }
             } else {
                 let mode = if point == DecisionPoint::ExtraTurn {
                     CastMode::ExtraTurn(None)
@@ -741,7 +751,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.state.segment.is_some() {
             self.phase = Phase::Segment;
         } else if let Some(point) = segment.turn {
-            self.finish_turn_action(point, actor);
+            let user = if let Some(cast) = self.pending_assist.take() {
+                self.state.finish_assist(cast)?;
+                cast.user
+            } else {
+                actor
+            };
+            self.finish_turn_action(point, user);
         } else {
             self.finish_or_defer_inserted_turn(actor);
         }
@@ -1099,11 +1115,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
                 return Ok(());
             }
+            if let Some(form) = self.state.form.as_mut().filter(|f| f.selecting) {
+                form.selecting = false;
+                let actor = form.entity;
+                self.close_extra_turn(actor);
+                return Ok(());
+            }
             if expired {
-                if let Some(NaturalTurn::Selecting(axis) | NaturalTurn::Resolving(axis)) =
-                    self.state.turn
-                {
-                    return self.end_normal_turn(axis);
+                if let Some(turn) = self.state.turn {
+                    return self.end_normal_turn(turn.axis());
                 }
                 return self.end_cycle(cancel);
             }
@@ -1111,7 +1131,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
 
-        if let Some(form) = self.state.form.as_ref().filter(|f| !closing && f.lethal) {
+        // 变身最后一个回合在开始阶段耗尽本轮额度时，结束监听照常执行。
+        // 最后一击单独计数，有下一轮可用时才补上。
+        if let Some(form) = self
+            .state
+            .form
+            .as_ref()
+            .filter(|f| !closing && (f.lethal || (f.remaining == 0 && !f.selecting)))
+        {
             let closing = form.selecting.then_some(form.entity);
             if self.stop_before_action(cancel) {
                 return Ok(());
@@ -1164,7 +1191,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
             }
         }
-        if expired && !self.zero_time_due() {
+        if expired
+            && !self.zero_time_due()
+            && (window == InsertWindow::Answered || !self.state.has_insert_choice(automatic))
+        {
             return self.end_cycle(cancel);
         }
         if self.stop_before_action(cancel) {
@@ -1225,12 +1255,21 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     Some(self.state.axes[axis].unit()),
                     automatic,
                 )?,
-                NaturalTurn::Resolving(axis) => self.end_normal_turn(axis)?,
+                NaturalTurn::Resolving(axis) => {
+                    if self.state.cycle_av() == 0. {
+                        // 放弃最后一次插入后，回合结束本身不重复询问。
+                        self.phase = Phase::Boundary(window);
+                    }
+                    self.end_normal_turn(axis)?;
+                }
             }
         } else if self.state.form.as_ref().is_some_and(|f| f.selecting) {
             self.resume_form_turn(automatic)?;
         } else if self.state.form.as_ref().is_some_and(|f| f.distance == 0.) {
             self.start_form_turn(automatic)?;
+        } else if self.state.cycle_av() == 0. && !self.zero_time_due() {
+            // 放弃由结束监听新解锁的终结技后，直接结束本轮，避免零时间推进再次询问。
+            self.end_cycle(cancel)?;
         } else if let axis::Next::Act(axis) = self.state.advance_to_next_axis()? {
             self.start_axis(axis, cancel)?;
         }
