@@ -635,3 +635,132 @@ fn an_action_limit_before_the_deadline_preserves_the_natural_turn_snapshot() {
         assert_eq!(r.queue.unwrap().remaining_ids, ["reserve"]);
     }
 }
+
+fn revival_deadline(first: bool, extra_turn: bool) -> Scenario {
+    let mut s = duel();
+    s.max_av = if extra_turn { 50. } else { 150. };
+    s.mechanics.unit_before_cycle = first;
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.,
+        av_penalty: 50.,
+    });
+    s.allies[0].actions = vec![action("hit", vec![damage(1000., Target::AllEnemies)])];
+    if extra_turn {
+        s.mechanics
+            .triggers
+            .push(hook("hero", BattleEvent::BattleStart, extra(Some("hit"))));
+    }
+    s
+}
+
+#[test]
+fn a_continued_turn_respects_the_cycle_priority_after_revival() {
+    for extra_turn in [false, true] {
+        for first in [false, true] {
+            let mut s = revival_deadline(first, extra_turn);
+            s.allies[0].actions[0].effects.push(Effect::ContinueTurn);
+            let end = if extra_turn {
+                BattleEvent::ExtraTurnEnd
+            } else {
+                BattleEvent::TurnEnd
+            };
+            s.mechanics.triggers.push(hook("hero", end, energy(7.)));
+            for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+                close(result.penalty_av, 50.);
+                if first {
+                    assert_eq!((result.outcome, result.actions), (Outcome::Victory, 2));
+                } else {
+                    assert_eq!(
+                        (result.termination, result.actions),
+                        (Termination::AvBudgetExhausted, 1)
+                    );
+                    close(state(&result, "hero").energy, 7.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_turn_start_revival_can_expire_before_the_first_choice() {
+    for extra_turn in [false, true] {
+        for first in [false, true] {
+            let mut s = revival_deadline(first, extra_turn);
+            let (start, end) = if extra_turn {
+                (BattleEvent::ExtraTurnStart, BattleEvent::ExtraTurnEnd)
+            } else {
+                (BattleEvent::TurnStart, BattleEvent::TurnEnd)
+            };
+            s.mechanics.triggers.extend([
+                hook("hero", start, damage(1000., Target::AllEnemies)),
+                hook("hero", end, energy(7.)),
+            ]);
+            for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+                close(result.penalty_av, 50.);
+                if first {
+                    assert_eq!((result.outcome, result.actions), (Outcome::Victory, 1));
+                } else {
+                    assert_eq!(
+                        (result.termination, result.actions),
+                        (Termination::AvBudgetExhausted, 0)
+                    );
+                    close(state(&result, "hero").energy, 7.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_interrupted_normal_choice_cannot_spend_a_second_action_after_timeout() {
+    let mut s = revival_deadline(false, false);
+    s.mechanics
+        .uninterruptible_extra_turns
+        .insert("hero".into());
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::TurnStart, extra(Some("hit"))),
+        hook("hero", BattleEvent::ExtraTurnEnd, energy(3.)),
+        hook("hero", BattleEvent::TurnEnd, energy(7.)),
+    ]);
+    for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!(
+            (result.termination, result.actions),
+            (Termination::AvBudgetExhausted, 1)
+        );
+        close(state(&result, "hero").energy, 10.);
+    }
+}
+
+#[test]
+fn an_interrupted_extra_turn_closes_if_continuation_has_no_action_left() {
+    let mut s = duel();
+    s.max_actions = 1;
+    s.allies[0].actions[0].effects.push(Effect::ContinueTurn);
+    s.mechanics.triggers.extend([
+        hook("hero", BattleEvent::BattleStart, extra(None)),
+        hook("hero", BattleEvent::ExtraTurnEnd, energy(7.)),
+    ]);
+    for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!(
+            (result.termination, result.actions),
+            (Termination::ActionLimit, 1)
+        );
+        close(state(&result, "hero").energy, 7.);
+    }
+}
+
+#[test]
+fn a_segment_already_in_progress_can_finish_after_the_countdown_expires() {
+    let mut s = revival_deadline(false, false);
+    s.allies[0].actions[0].effects.extend([
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(1000., Target::AbilityTarget),
+    ]);
+    for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((result.outcome, result.actions), (Outcome::Victory, 1));
+        close(result.penalty_av, 50.);
+    }
+}

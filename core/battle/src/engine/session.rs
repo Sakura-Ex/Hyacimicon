@@ -966,8 +966,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         Ok(())
     }
 
-    /// 回合开始后若复活耗尽行动值，倒计时优先时不再启动插入动作。
-    fn can_start_insert(&self) -> bool {
+    /// 每次独立施放共用动作数和同刻优先级。已经开始的分段施放沿用原额度。
+    fn can_start_action(&self) -> bool {
         self.state.actions < self.state.input.max_actions
             && !self.state.exhausted
             && (self.state.cycle_av() > 0. || self.state.input.mechanics.unit_before_cycle)
@@ -975,7 +975,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
     fn zero_time_due(&self) -> bool {
-        self.can_start_insert()
+        self.can_start_action()
             && (self.state.closing_extra_turn.is_some()
                 || self.state.turn.is_some()
                 || self
@@ -1024,7 +1024,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(false);
             }
             if !self.state.refill_queue()? {
-                return Ok(true);
+                // 开始监听也可能触发复活罚时。在首次施放前重查同刻优先级。
+                return Ok(self.can_start_action());
             }
         }
     }
@@ -1078,19 +1079,39 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
         let expired = self.state.cycle_av() == 0.;
-        let countdown_first = expired && !input.mechanics.unit_before_cycle;
         let closing = self.state.closing_extra_turn.is_some();
-        if closing {
-            // 结束事件属于已开始的回合。没有新动作额度时仍要派发，跳过插入窗口。
-            if !self.can_start_insert()
+        let can_start = self.can_start_action();
+        if closing
+            && (!can_start
                 || (expired
                     && !self.state.has_ready_request()
-                    && !self.state.has_insert_choice(automatic))
-            {
-                self.phase = Phase::AfterInsert(window);
+                    && !self.state.has_insert_choice(automatic)))
+        {
+            self.phase = Phase::AfterInsert(window);
+            return Ok(());
+        }
+
+        // 续选要启动另一个动作。没有执行额度时，从内到外完成已打开的额外回合。
+        if !can_start {
+            if let Some((point, actor, ..)) = self.state.continuations.pop() {
+                if point == DecisionPoint::ExtraTurn {
+                    self.close_extra_turn(actor);
+                }
                 return Ok(());
             }
-        } else if let Some(form) = self.state.form.as_ref().filter(|f| f.lethal) {
+            if expired {
+                if let Some(NaturalTurn::Selecting(axis) | NaturalTurn::Resolving(axis)) =
+                    self.state.turn
+                {
+                    return self.end_normal_turn(axis);
+                }
+                return self.end_cycle(cancel);
+            }
+            self.stop_before_action(cancel);
+            return Ok(());
+        }
+
+        if let Some(form) = self.state.form.as_ref().filter(|f| !closing && f.lethal) {
             let closing = form.selecting.then_some(form.entity);
             if self.stop_before_action(cancel) {
                 return Ok(());
@@ -1102,7 +1123,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             return Ok(());
         }
-        if !countdown_first && self.state.uninterrupted_turn().is_some() {
+        if self.state.uninterrupted_turn().is_some() {
             if self.stop_before_action(cancel) {
                 return Ok(());
             }
@@ -1115,10 +1136,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if self.stop_before_action(cancel) {
                 return Ok(());
             }
-            if !countdown_first
-                && window == InsertWindow::Open
-                && self.state.has_insert_choice(automatic)
-            {
+            if window == InsertWindow::Open && self.state.has_insert_choice(automatic) {
                 return self.decide_or_pause(DecisionPoint::Insert, None, automatic);
             }
             self.phase = Phase::AfterInsert(window);
@@ -1138,12 +1156,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
         if expired {
             if let Some(NaturalTurn::Resolving(axis)) = self.state.turn {
-                // 没有动作额度的终结技不能阻止已到期的回合收尾。
-                let insert_first = self.can_start_insert()
-                    && (closing
-                        || self.state.has_ready_request()
-                        || (window == InsertWindow::Open
-                            && self.state.has_insert_choice(automatic)));
+                let insert_first = closing
+                    || self.state.has_ready_request()
+                    || (window == InsertWindow::Open && self.state.has_insert_choice(automatic));
                 if !insert_first {
                     return self.end_normal_turn(axis);
                 }
@@ -1171,7 +1186,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     ) -> Result<(), String> {
         self.phase = Phase::Boundary(InsertWindow::Open);
         // 能继续行动时，已插入的终结技可以补回回合资源。
-        let can_insert = self.can_start_insert();
+        let can_insert = self.can_start_action();
         let ending = if can_insert {
             self.state.take_ending_extra_turn()
         } else {

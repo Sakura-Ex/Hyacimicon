@@ -16,7 +16,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         self.state
             .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)?;
         // 回合开始触发的反击先出队，行动后再恢复选招或收尾。
-        if self.state.has_ready_request()
+        if !self.can_start_action()
+            || self.state.has_ready_request()
             || !self.state.death_rattles.is_empty()
             || !self.state.pending_phases.is_empty()
             || self.state.refill_queue()?
