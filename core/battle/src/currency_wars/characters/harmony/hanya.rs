@@ -199,19 +199,21 @@ pub(crate) fn install(
             ));
         }
     }
-    // 同一来源的状态在求值后才被替换。先移除旧倍率，避免快照读到自身。
+    // 后台倍率是入场快照。复活保留常驻状态，重新取值会把战技的二魂加速也固定下来。
     scene.add_speed_snapshot(trigger(
         scene,
         BattleEvent::Revive,
         true,
-        vec![
-            Effect::RemoveModifier {
-                id: STAGE.into(),
-                target: SelfUnit,
-                from_any_source: false,
+        vec![when(
+            Condition::Not {
+                condition: Condition::HasModifier {
+                    id: STAGE.into(),
+                    target: SelfUnit,
+                }
+                .into(),
             },
-            apply(STAGE, SelfUnit),
-        ],
+            vec![apply(STAGE, SelfUnit)],
+        )],
     ));
     scene.add_trigger(trigger(
         scene,
