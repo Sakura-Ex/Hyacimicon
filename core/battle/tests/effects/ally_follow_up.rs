@@ -761,6 +761,47 @@ mod recorded {
     }
 
     #[test]
+    fn after_attack_keeps_the_enemy_hit_before_an_energy_only_choice() {
+        let s = scene(vec![
+            damage(10., Target::AbilityTarget),
+            enemy_segment(),
+            Effect::Energy {
+                target: Target::AbilityTarget,
+                amount: 5.,
+            },
+        ]);
+        let r = replay_assist(&s, Some("a"), &["b"], None);
+        close(state(&r, "a").hp, 890.);
+        close(state(&r, "b").hp, 1000.);
+        close(state(&r, "b").energy, 5.);
+    }
+
+    #[test]
+    fn attack_group_and_full_attack_keep_different_hits_across_tail_choices() {
+        let mut s = scene(vec![
+            damage(10., Target::AbilityTarget),
+            enemy_segment(),
+            damage(5., Target::AbilityTarget),
+            enemy_segment(),
+            Effect::Energy {
+                target: Target::AbilityTarget,
+                amount: 5.,
+            },
+        ]);
+        for (event, first, second) in [
+            (BattleEvent::AfterAttack, 990., 895.),
+            (BattleEvent::AttackCompleted, 890., 995.),
+        ] {
+            s.mechanics.triggers[0].event = event;
+            let r = replay_assist(&s, Some("a"), &["b", "c"], None);
+            close(state(&r, "a").hp, first);
+            close(state(&r, "b").hp, second);
+            close(state(&r, "c").hp, 1000.);
+            close(state(&r, "c").energy, 5.);
+        }
+    }
+
+    #[test]
     fn invalidated_requests_neither_draw_nor_pay() {
         for reason in ["empty", "locked", "energy", "points"] {
             let mut s = scene(vec![damage(10., Target::AllEnemies)]);
