@@ -855,8 +855,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::SelectNextEnemy { target } => {
                 target.validate_segment_selector()?;
-                let next = self.targets(actor, action, target)?.next();
-                self.bind_next_enemy(next);
+                self.track_segment_hits();
+                self.bound_target = self.targets(actor, action, target)?.next();
             }
             Effect::RetargetAttackRandom {
                 ref effects,
