@@ -132,6 +132,24 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             debug_assert_eq!(action, ActionId(0));
             return self.state.act_summon(i);
         }
+        let skill = self.state.units[actor].spec.actions.get(action);
+        let watched = if let Some(index) = self.state.request_watch(&request) {
+            if !self.state.watch_ready(index)? {
+                trace!(
+                    self.state,
+                    "request_invalid",
+                    actor,
+                    None,
+                    Some(&skill.id),
+                    None,
+                    None
+                );
+                return Ok(());
+            }
+            Some(index)
+        } else {
+            None
+        };
         let mut mode = match request.kind {
             RequestKind::Ultimate | RequestKind::ExtraTurn | RequestKind::FollowUp => {
                 CastMode::Normal
@@ -156,7 +174,6 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                         ..request
                     });
                 }
-                let heal = caster.spec.actions.get(action);
                 let Some(target) = request
                     .primary_target
                     .or_else(|| self.state.lowest_front_ally(actor))
@@ -164,13 +181,19 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                     return Ok(());
                 };
                 // 急救只触发效果，避免额外分派战技、追击和动作结束事件。
+                if let Some(index) = watched {
+                    self.state.record_resolution(caster.spec.id, &skill.id)?;
+                    self.state.listeners.persistent[index].running = true;
+                }
                 let previous = self.state.bound_target.replace(target);
-                let result = self.state.apply_effects(actor, &heal.id, &heal.effects);
+                let result = self.state.apply_effects(actor, &skill.id, &skill.effects);
                 self.state.bound_target = previous;
+                if let Some(index) = watched {
+                    self.state.listeners.persistent[index].running = false;
+                }
                 return result;
             }
         };
-        let skill = self.state.units[actor].spec.actions.get(action);
         if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {
             return Err("free ultimate requires an ultimate action".into());
         }
@@ -211,23 +234,6 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
         }
-        let watched = if let Some(index) = self.state.follow_up_watch(&request) {
-            if !self.state.watch_ready(index)? {
-                trace!(
-                    self.state,
-                    "request_invalid",
-                    actor,
-                    None,
-                    Some(&skill.id),
-                    None,
-                    None
-                );
-                return Ok(());
-            }
-            Some(index)
-        } else {
-            None
-        };
         // 先核对执行资格，作废的请求不推进随机流。
         if reselect && !primary.is_some_and(|i| self.state.is_primary_enemy(actor, i)) {
             primary = self

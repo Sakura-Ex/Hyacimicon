@@ -1080,7 +1080,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 continue;
             }
             if !self.notify_follow_up_recovery()? {
-                self.state.check_persistent_follow_ups()?;
+                self.state.check_persistent_requests()?;
                 // 开始监听也可能触发复活罚时。在首次施放前重查同刻优先级。
                 return Ok(self.can_start_action());
             }
@@ -1164,7 +1164,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.state.apply_ready_effects()? || self.notify_follow_up_recovery()? {
             return Ok(());
         }
-        self.state.check_persistent_follow_ups()?;
+        self.state.check_persistent_requests()?;
         if self.state.exhausted {
             self.conclude(
                 Outcome::Defeat,

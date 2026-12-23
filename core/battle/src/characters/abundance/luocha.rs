@@ -22,6 +22,7 @@ const CONTROL: &str = "luocha.control_res";
 const HEAL: &str = "luocha.healing";
 const HOLD: &str = "luocha.hold_skill";
 const SKILL: &str = "luocha.skill";
+const RESCAN: &str = "luocha.rescan";
 const EMERGENCY: &str = "luocha.emergency";
 
 fn read(key: &str) -> Expr {
@@ -352,6 +353,8 @@ impl Kit {
         effects
     }
 
+    /// 开局已有残血不触发急救。损血、冷却结束或后台战技开启本次检查，
+    /// 在排队前记录机会，受控导致未入队或出队作废时仍可续救。
     pub(crate) fn request(&self, on_loss: bool) -> Effect {
         let low = if on_loss {
             Condition::All {
@@ -366,18 +369,29 @@ impl Kit {
             Condition::FrontHpAtMost { fraction: 0.5 }
         };
         when(
-            vec![Condition::CanFollowUp, self.rescue.ready(), low],
-            vec![Effect::Request {
-                kind: RequestKind::EmergencyHeal,
-                action: Some(EMERGENCY.into()),
-                // 消耗层数的急救优先锁定损血者，续接时再按生命比例选择。
-                target: if on_loss && matches!(self.rescue, Rescue::Charges { .. }) {
-                    EventTarget
-                } else {
-                    SelfUnit
+            vec![self.rescue.ready(), low],
+            vec![
+                set(RESCAN, n(1.)),
+                Effect::Request {
+                    kind: RequestKind::EmergencyHeal,
+                    action: Some(EMERGENCY.into()),
+                    // 消耗层数的急救优先锁定损血者，续接时再按生命比例选择。
+                    target: if on_loss && matches!(self.rescue, Rescue::Charges { .. }) {
+                        EventTarget
+                    } else {
+                        SelfUnit
+                    },
                 },
-            }],
+            ],
         )
+    }
+    fn can_continue(&self) -> Condition {
+        Condition::All {
+            conditions: vec![
+                self.rescue.ready(),
+                Condition::FrontHpAtMost { fraction: 0.5 },
+            ],
+        }
     }
     fn emergency(&self, b: &CharacterBuild) -> Action {
         let mut effects = vec![match self.rescue {
@@ -392,17 +406,14 @@ impl Kit {
             });
             effects.push(self.gain(b));
         }
-        let mut effects = vec![when(
+        // 锁定者可能已经恢复，先按当前生命决定是否扣费。仍有次数时由持续监听续救。
+        let effects = vec![when(
             vec![
                 self.rescue.ready(),
                 half(AbilityTarget, Comparison::LessEqual),
             ],
             effects,
         )];
-        if matches!(self.rescue, Rescue::Charges { .. }) {
-            // 锁定者已恢复到半血以上时也要扫描其他队友。
-            effects.push(self.request(false));
-        }
         Action {
             id: EMERGENCY.into(),
             kind: ActionKind::FollowUp,
@@ -568,6 +579,25 @@ impl Kit {
         if !opening.is_empty() {
             listen(scene, BattleEvent::BattleStart, false, opening);
         }
+        // 其他治疗可能在急救出队前抬起所有目标。即便请求因此取消，也要结束本次扫描。
+        let can_continue = self.can_continue();
+        scene.add_persistent_listener(
+            Condition::All {
+                conditions: vec![active(RESCAN), not(can_continue.clone())],
+            },
+            PersistentResponse::Effects {
+                id: "luocha.end_rescan".into(),
+                effects: vec![set(RESCAN, n(0.))],
+            },
+        );
+        scene.add_persistent_listener(
+            Condition::All {
+                conditions: vec![active(RESCAN), can_continue],
+            },
+            PersistentResponse::EmergencyHeal {
+                action: EMERGENCY.into(),
+            },
+        );
         listen(
             scene,
             BattleEvent::AllyHpLost,
@@ -608,11 +638,13 @@ impl Kit {
             }
         }
         let mut clear = self.field(b, false);
-        clear.extend([FIELD, STACKS, CD].map(|key| Effect::SetDynamicValue {
-            key: key.into(),
-            value: n(0.),
-            target: EventTarget,
-        }));
+        clear.extend(
+            [FIELD, STACKS, CD, RESCAN].map(|key| Effect::SetDynamicValue {
+                key: key.into(),
+                value: n(0.),
+                target: EventTarget,
+            }),
+        );
         listen(scene, BattleEvent::Death, true, clear);
         let mut revive = vec![];
         if self.permanent {

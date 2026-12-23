@@ -976,7 +976,24 @@ fn persistent_follow_up_rechecks_conditions_and_allows_refunds() {
 
 #[test]
 fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
-    for follow in [false, true] {
+    for response in [
+        PersistentResponse::FollowUp {
+            action: "loop".into(),
+        },
+        PersistentResponse::AllyFollowUp {
+            action: "loop".into(),
+        },
+        PersistentResponse::EmergencyHeal {
+            action: "loop".into(),
+        },
+        PersistentResponse::Effects {
+            id: "loop".into(),
+            effects: vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+        },
+    ] {
         let mut hero = unit("hero", 100.);
         hero.actions.push(Action {
             kind: ActionKind::FollowUp,
@@ -987,19 +1004,7 @@ fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
         s.mechanics.persistent_listeners.push(PersistentListener {
             owner: "hero".into(),
             condition: Condition::HasSelectableEnemy,
-            response: if follow {
-                PersistentResponse::FollowUp {
-                    action: "loop".into(),
-                }
-            } else {
-                PersistentResponse::Effects {
-                    id: "loop".into(),
-                    effects: vec![Effect::Energy {
-                        amount: 1.,
-                        target: Target::SelfUnit,
-                    }],
-                }
-            },
+            response,
         });
         let error = simulate_in_memory(&s, 42).unwrap_err();
         for field in ["10001", "AV 0", "hero", "loop"] {

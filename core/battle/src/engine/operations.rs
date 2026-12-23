@@ -265,9 +265,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if request.summon.is_some() && request.kind != RequestKind::FollowUp {
             return Err("traditional summons cannot request selectable turns".into());
         }
-        if let Some(index) = self.follow_up_watch(&request) {
+        if let Some(index) = self.request_watch(&request) {
             let w = self.listeners.persistent[index];
-            if self.pending.has_follow_up(w.actor, w.action) || !self.watch_ready(index)? {
+            if (request.kind == RequestKind::FollowUp
+                && self.pending.has_follow_up(w.actor, w.action))
+                || !self.watch_ready(index)?
+            {
                 return Ok(false);
             }
         }
@@ -290,19 +293,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(true)
     }
 
-    pub(super) fn request_emergency_heal(
-        &mut self,
-        actor: usize,
-        requested: Option<&str>,
-        target: Target,
-    ) -> Result<(), String> {
-        let primary_target = match target {
-            Target::SelfUnit => None,
-            Target::EventTarget => Some(self.event.target.ok_or("missing emergency heal target")?),
-            _ => return Err("emergency heal requires self_unit or event_target".into()),
-        };
-        let id = requested.ok_or("missing emergency heal action")?;
-        let mut actions = self.units[actor].spec.actions.named(id);
+    /// 普通请求和持续监听共用校验。急救仅应用动作中的效果列表。
+    pub(super) fn emergency_heal_index(
+        actions: &ActionTable<'_>,
+        id: &str,
+    ) -> Result<ActionId, String> {
+        let mut actions = actions.named(id);
         let (index, heal) = actions.next().ok_or("unknown emergency heal action")?;
         let ambiguous = actions.count() != 0;
         if id.is_empty()
@@ -315,6 +311,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Err("emergency heal requires a unique costless effect action".into());
         }
+        Ok(index)
+    }
+
+    pub(super) fn request_emergency_heal(
+        &mut self,
+        actor: usize,
+        requested: Option<&str>,
+        target: Target,
+    ) -> Result<(), String> {
+        let primary_target = match target {
+            Target::SelfUnit => None,
+            Target::EventTarget => Some(self.event.target.ok_or("missing emergency heal target")?),
+            _ => return Err("emergency heal requires self_unit or event_target".into()),
+        };
+        let id = requested.ok_or("missing emergency heal action")?;
+        let index = Self::emergency_heal_index(&self.units[actor].spec.actions, id)?;
         if !self.can_act(actor) || self.mutual_controlled(actor) {
             return Ok(());
         }

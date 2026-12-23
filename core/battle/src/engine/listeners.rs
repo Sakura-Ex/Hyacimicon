@@ -99,7 +99,7 @@ pub(super) struct Registry<'a, F> {
     /// 参演角色的属性查询与类型化监听共用一份只读索引，分支会话共享。
     pub(super) performers: std::sync::Arc<performers::Index<'a>>,
     effects: Vec<EffectWatch<'a>>,
-    pub(super) persistent: Vec<FollowUpWatch<'a>>,
+    pub(super) persistent: Vec<RequestWatch<'a>>,
     pub(super) hooks: Vec<Hook<'a>>,
     pub(super) names: EventNames<'a>,
     pub(super) by_event: [EventHooks; BattleEvent::COUNT],
@@ -186,26 +186,37 @@ impl<'a, F> Registry<'a, F> {
                     });
                 }
                 PersistentResponse::FollowUp { action }
-                | PersistentResponse::AllyFollowUp { action } => {
-                    let action = State::<F>::follow_up_index(
-                        &units[actor].spec.actions,
-                        &rule.owner,
-                        action,
-                        "persistent follow-up",
-                    )?;
-                    if registry
-                        .persistent
-                        .iter()
-                        .any(|w| w.actor == actor && w.action == action)
-                    {
-                        return Err(format!(
-                            "duplicate persistent follow-up for {:?}",
-                            rule.owner
-                        ));
+                | PersistentResponse::AllyFollowUp { action }
+                | PersistentResponse::EmergencyHeal { action } => {
+                    let actions = &units[actor].spec.actions;
+                    let (kind, action) =
+                        if matches!(rule.response, PersistentResponse::EmergencyHeal { .. }) {
+                            (
+                                RequestKind::EmergencyHeal,
+                                State::<F>::emergency_heal_index(actions, action)?,
+                            )
+                        } else {
+                            (
+                                RequestKind::FollowUp,
+                                State::<F>::follow_up_index(
+                                    actions,
+                                    &rule.owner,
+                                    action,
+                                    "persistent follow-up",
+                                )?,
+                            )
+                        };
+                    if registry.persistent.iter().any(|w| {
+                        w.actor == actor
+                            && (w.action == action
+                                || (kind == RequestKind::EmergencyHeal && w.kind == kind))
+                    }) {
+                        return Err(format!("duplicate persistent request for {:?}", rule.owner));
                     }
-                    registry.persistent.push(FollowUpWatch {
+                    registry.persistent.push(RequestWatch {
                         actor,
                         action,
+                        kind,
                         condition: &rule.condition,
                         needs_enemy_target: matches!(
                             rule.response,
@@ -312,10 +323,11 @@ struct EffectWatch<'a> {
 
 /// 组装时解析动作下标，执行标记随会话独立复制。
 #[derive(Clone, Copy)]
-pub(super) struct FollowUpWatch<'a> {
+pub(super) struct RequestWatch<'a> {
     pub(super) actor: usize,
     pub(super) action: ActionId,
     condition: &'a Condition,
+    kind: RequestKind,
     needs_enemy_target: bool,
     pub(super) running: bool,
 }
@@ -339,16 +351,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(false)
     }
 
-    /// 普通事件可以先申请同一追击。持续监听与事件共用一份排队和执行状态。
-    pub(super) fn follow_up_watch(&self, request: &Pending) -> Option<usize> {
-        if request.kind != RequestKind::FollowUp || request.summon.is_some() {
+    /// 普通事件可以先申请同一动作。持续监听与事件共用一份排队和执行状态。
+    pub(super) fn request_watch(&self, request: &Pending) -> Option<usize> {
+        if !matches!(
+            request.kind,
+            RequestKind::FollowUp | RequestKind::EmergencyHeal
+        ) || request.summon.is_some()
+        {
             return None;
         }
         let action = request.action?;
         self.listeners
             .persistent
             .iter()
-            .position(|w| w.actor == request.actor && w.action == action)
+            .position(|w| w.actor == request.actor && w.action == action && w.kind == request.kind)
     }
 
     /// 入队和出队使用相同条件。等待期间可能失去资源、行动权限或合法目标。
@@ -366,13 +382,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 self.has_living_enemy(w.actor)
             })
+            && (w.kind != RequestKind::EmergencyHeal || self.lowest_front_ally(w.actor).is_some())
             && self.condition(w.actor, w.condition)?)
     }
     /// 仅在完整结算边界复查。每个动作最多保留一份请求，不在嵌套回调中递归出手。
-    pub(super) fn check_persistent_follow_ups(&mut self) -> Result<(), String> {
+    pub(super) fn check_persistent_requests(&mut self) -> Result<(), String> {
         for index in 0..self.listeners.persistent.len() {
             let w = self.listeners.persistent[index];
-            self.enqueue_follow_up(w.actor, w.action)?;
+            self.enqueue(Pending {
+                actor: w.actor,
+                kind: w.kind,
+                summon: None,
+                action: Some(w.action),
+                primary_target: None,
+                target_policy: state::TargetPolicy::Normal,
+            })?;
         }
         Ok(())
     }

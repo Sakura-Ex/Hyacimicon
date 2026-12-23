@@ -368,6 +368,85 @@ fn failed_second_definition_preserves_the_template_for_retry() {
 }
 
 #[test]
+fn emergency_heal_resumes_after_unlock_without_another_hp_loss_or_action() {
+    let mut s = raw(Front, 1);
+    s.allies[1].initial_hp = 9200.;
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(5100., Target::AllEnemies)])];
+    s.max_actions = 6;
+    s.max_av = 80.;
+    let mut s = install(s, build(1203));
+    super::block_follow_until(&mut s, "luo", BattleEvent::BattleStart, None, "f0");
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "b").hp, 4906.);
+    close(state(&r, "a").hp, 4900.);
+    assert_eq!(r.actions, 1);
+    assert_eq!(r.ally_skill_points, 3);
+}
+
+#[test]
+fn cancelled_emergency_reselects_lowest_after_control_in_both_war_rows() {
+    for (row, heal) in [(Front, 806.), (Back, 406.4)] {
+        let mut s = raw(row, 1);
+        s.allies[1].initial_hp = 9200.;
+        let lock = restrict_turn(
+            &mut s,
+            "stop",
+            Permission::FollowUp,
+            Target::AllEnemies,
+            None,
+        );
+        let foe = &mut s.waves[0][0];
+        foe.stats.speed = 500.;
+        // a 先掉到半血，急救已锁定。b 掉得更低，随后罗刹受限，原请求取消。
+        foe.actions = vec![action("hit", vec![damage(5100., Target::AllEnemies), lock])];
+        s.max_actions = 6;
+        s.max_av = 21.;
+        let mut s = install(s, build(120302));
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("f0".into()),
+            ..Trigger::new(
+                "f0",
+                BattleEvent::TurnEnd,
+                vec![Effect::RevokeModifier {
+                    id: "cw/status/stop".into(),
+                }],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "a").hp, 4900.);
+        close(state(&r, "b").hp, 4100. + heal);
+        close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+        assert_eq!(r.actions, 1);
+        assert_eq!(r.ally_skill_points, 3);
+    }
+}
+
+#[test]
+fn war_emergency_keeps_the_first_locked_ally_and_does_not_fire_on_initial_hp() {
+    for (initial, damage_taken, expected_a, expected_b, left) in [
+        (9200., 5100., 5706., 4100., 0.),
+        (4900., 0., 10000., 4900., 1.),
+    ] {
+        let mut s = raw(Front, 1);
+        s.allies[1].initial_hp = initial;
+        if damage_taken > 0. {
+            s.waves[0][0].stats.speed = 500.;
+            s.waves[0][0].actions = vec![action(
+                "hit",
+                vec![damage(damage_taken, Target::AllEnemies)],
+            )];
+        }
+        s.max_actions = 6;
+        s.max_av = 21.;
+        let r = simulate(&install(s, build(120302)), 42).unwrap();
+        close(state(&r, "a").hp, expected_a);
+        close(state(&r, "b").hp, expected_b);
+        close(state(&r, "luo").dynamic_values["luocha.stacks"], left);
+    }
+}
+
+#[test]
 fn enemy_front_attacks_do_not_trigger_the_backline_field() {
     let mut s = raw(Back, 1);
     let foe = &mut s.waves[0][0];
@@ -381,4 +460,35 @@ fn enemy_front_attacks_do_not_trigger_the_backline_field() {
     close(state(&r, "b").hp, 8000.);
     close(state(&r, "f0").hp, 95000.);
     close(state(&r, "luo").dynamic_values["luocha.stacks"], 1.);
+}
+
+#[test]
+fn another_heal_before_the_queue_drains_ends_the_emergency_without_spending() {
+    let mut s = raw(Front, 1);
+    s.waves[0][0].stats.speed = 500.;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(5100., Target::AllEnemies)])];
+    s.max_av = 21.;
+    s.max_actions = 5;
+    let mut s = install(s, build(120302));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("f0".into()),
+        ..Trigger::new(
+            "a",
+            BattleEvent::ActionEnd,
+            vec![Effect::Heal {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 200.,
+                target: Target::AllAllies,
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    for id in ["a", "b", "luo"] {
+        close(state(&r, id).hp, 5100.);
+    }
+    let vars = &state(&r, "luo").dynamic_values;
+    close(vars["luocha.stacks"], 1.);
+    close(vars["luocha.rescan"], 0.);
+    assert_eq!(r.actions, 1);
 }

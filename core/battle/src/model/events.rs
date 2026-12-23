@@ -322,7 +322,7 @@ pub struct PersistentListener {
     pub response: PersistentResponse,
 }
 
-/// 直接效果先结清，随后按登记顺序申请追击。两种响应共用同一时刻的结算次数上限。
+/// 直接效果先结清，随后按登记顺序申请追击或急救。各响应共用同一时刻的结算次数上限。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(
@@ -339,6 +339,12 @@ pub enum PersistentResponse {
     /// 沿用普通追击的权限、去重、动作计数和事件时点。
     AllyFollowUp {
         /// 本人已安装的追击动作 ID。
+        action: String,
+    },
+    /// 按 [RequestKind::EmergencyHeal] 插入纯效果治疗。已排队的首次急救保留锁定目标，
+    /// 补发时重选可选前台友方中生命比例最低者。每名施放者只保留一份急救请求。
+    EmergencyHeal {
+        /// 本人已安装的无消耗、无回能、无战技点收益的追击动作 ID。
         action: String,
     },
     /// 不占行动次数。每次执行后先结清战场变化，允许连续响应。
