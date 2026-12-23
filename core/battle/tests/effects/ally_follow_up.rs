@@ -615,6 +615,94 @@ mod recorded {
         close(state(&r, "c").hp, 890.);
     }
 
+    fn friendly_assist_replay(
+        hit: bool,
+        ally_buff: bool,
+        enemy_buff: bool,
+        primary: Option<&str>,
+    ) -> BattleResult {
+        let mut s = scene(vec![
+            damage(10., Target::AllEnemies),
+            Effect::SelectNextEnemy {
+                target: Target::EnemyLowestHp,
+            },
+            Effect::Energy {
+                target: Target::AbilityTarget,
+                amount: 5.,
+            },
+        ]);
+        s.waves[0][0].initial_hp = 100.;
+        s.allies[0].actions[0].kind = ActionKind::Skill;
+        s.mechanics
+            .ally_target_actions
+            .insert("ally".into(), ["strike".into()].into());
+        s.mechanics.assist_skills.insert(
+            "ally".into(),
+            AssistSkill {
+                action: "strike".into(),
+                charges: "charges".into(),
+                flag_turns: "flag".into(),
+                self_use: "self".into(),
+                partner_index: "partner".into(),
+                self_free: true,
+                ..Default::default()
+            },
+        );
+
+        for (id, before) in [("support", true), ("mark", false)] {
+            if (before && ally_buff) || (!before && enemy_buff) {
+                let mut bonus = damage_mark(&mut s, id, 0.);
+                if let Effect::AddModifier { target, .. } = &mut bonus {
+                    *target = Target::AbilityTarget;
+                }
+                let effects = &mut s.allies[0].actions[0].effects;
+                effects.insert(if before { 0 } else { effects.len() }, bonus);
+            }
+        }
+        let draws = if hit {
+            s.allies[0].actions[0]
+                .effects
+                .push(damage(1., Target::AbilityTarget));
+            vec![]
+        } else {
+            vec![json!({"step":3,"actor":"hunter","action":"chase",
+                "result":{"kind":"uniform_enemy","target":"c"}})]
+        };
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        let skip = json!({"point":"insert","choice":{"kind":"skip"}});
+        let script: ReplayScript = serde_json::from_value(json!({
+            "schema_version":1, "steps":[
+                skip,
+                {"point":"normal_turn","choice":{"kind":"action","actor":"ally","action":"strike","target":primary}},
+                {"point":"segment_target","choice":{"kind":"action","actor":"ally","action":"strike","target":"a"}},
+                skip
+            ],
+            "random_outcomes":draws
+        })).unwrap();
+        replay(&file, 42, &script).unwrap().battle_result().clone()
+    }
+
+    #[test]
+    fn a_friendly_assist_cannot_lend_a_resource_target_to_an_area_attack() {
+        for primary in [None, Some("hunter")] {
+            for (ally, enemy) in [(false, false), (true, false), (true, true)] {
+                let r = friendly_assist_replay(false, ally, enemy, primary);
+                close(state(&r, "a").energy, 5.);
+                close(state(&r, "a").hp, 90.);
+                close(state(&r, "c").hp, 890.);
+            }
+        }
+    }
+
+    #[test]
+    fn a_friendly_assist_can_supply_the_enemy_hit_in_a_later_segment() {
+        for primary in [None, Some("hunter")] {
+            let r = friendly_assist_replay(true, true, false, primary);
+            close(state(&r, "a").hp, 0.);
+            close(state(&r, "c").hp, 990.);
+        }
+    }
+
     #[test]
     fn invalidated_requests_neither_draw_nor_pay() {
         for reason in ["empty", "locked", "energy", "points"] {
