@@ -884,7 +884,7 @@ impl RunState {
             && !*granted
         {
             *granted = true;
-            self.add_equipment(350701);
+            self.add_equipment(crate::items::WEALTH_CROWN);
         }
     }
 

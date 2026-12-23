@@ -91,6 +91,54 @@ fn diamond_and_unopened_box_are_separate_rewards_that_can_be_combined_later() {
     }
 }
 
+pub(super) fn diamond_inputs() -> EnvironmentInputs {
+    EnvironmentInputs {
+        equipment: EquipmentCatalog::new(
+            EquipmentCatalog::S2_DIAMOND_RECIPES,
+            ReforgePool::new(
+                (350201..=350208).collect(),
+                vec![],
+                vec![],
+                INVITATIONS.iter().map(|&(_, id)| id).collect(),
+                [350601, 350602],
+            ),
+            Default::default(),
+        )
+        .into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn s2_diamonds_use_the_opened_material_or_a_second_diamond() {
+    let input = diamond_inputs();
+    for (portal, product) in [(131, 355100202), (132, 355200102)] {
+        let mut game = start(portal, &input);
+        let run = game.preparation().unwrap();
+        let diamond = run.equipment()[0].instance_id;
+        let pos = Position::Bench(1);
+        assert_eq!(
+            run.view_equipment_box(pos, |_| 0),
+            Some([350201, 350202, 350203, 350204])
+        );
+        let basic = run.open_equipment_box(pos, 0).unwrap();
+        for (material, expected) in [(352101, 355200702), (350601, 350701), (350602, 350701)] {
+            let mut other = run.clone();
+            let extra = other.add_equipment(material);
+            assert!(other.combine_in_bag(extra, diamond));
+            assert_eq!(other.equipment().last().unwrap().definition_id, expected);
+        }
+
+        let unit = run.field()[0].unwrap();
+        assert!(run.equip_from_bag(diamond, unit));
+        assert!(run.equip_from_bag(basic, unit));
+        assert_eq!(run.equipment().len(), 1);
+        let item = run.equipment()[0];
+        assert_eq!((item.instance_id, item.definition_id), (diamond, product));
+        assert_eq!(item.location, EquipmentLocation::Equipped { unit, slot: 0 });
+    }
+}
+
 #[test]
 fn wrong_item_kind_cannot_consume_a_choice_or_deal_cards() {
     let mut selection = EnvironmentSelection::new(91, 2, [2110, 2114, 131]).unwrap();

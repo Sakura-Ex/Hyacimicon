@@ -17,6 +17,7 @@ pub use reforge::{EquipmentKind, ReforgePool, ReforgeTarget};
 use crate::{RunState, UnitId};
 
 const EQUIPMENT_SLOTS: usize = 3;
+pub(crate) const WEALTH_CROWN: u32 = 350701;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consumable {
