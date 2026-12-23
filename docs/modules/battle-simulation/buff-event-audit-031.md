@@ -1,0 +1,77 @@
+# 前 31 名角色的增益、减益与事件顺序审计
+
+代码版本为 `4f6ccf76`。按[角色进度](characters.md)的图鉴顺序核对本体、货币战争覆盖和测试。表中角色名链接到对应测试，另列实现入口。静读项是需要构造的反例，复现项记录模拟器的实际行为。游戏规则尚待核实的部分单独注明。
+
+## 优先处理顺序
+
+1. 先查刃的追击丢失和罗刹的结界残留。这两例在限制解除后仍可观察到。前者应验证同一次满充能只追击一次，后者应验证只移除对应来源的结界。
+2. 用同一个两阶段敌人分别验证雪衣、镜流和黄泉。先确定转阶段后何时可以选敌，再由角色复查未兑现的条件。直接再次派发波次开始事件会给开波效果多一次触发机会。
+3. 核对符玄复活、乱破解控和银狼跨波的规则，补齐对照后再决定是否改动。饮月的负数猜测未复现。
+
+## 事件顺序与状态归属
+
+- [监听登记](../../../core/battle/src/engine/listeners.rs)和[事件派发](../../../core/battle/src/engine/effects/events.rs)按时点查找监听。普通触发保留声明顺序，嵌套事件独立遍历。核对某次回调读到的层数时，先查该事件上的到期计时，再看此前的监听是否已写入新值。
+- 独立行动条单位在入场时登记所需回调。星槎读取修正后、护盾吸收前的伤害。角色确实死亡后，先完成死亡监听和护盾清理，再由货币战争倒计时处理复活与扣时，随后派发 Revive。能阻止进入不可战斗的效果在此之前结算。[组合回归](../../../core/battle/tests/currency_wars/starskiff.rs)覆盖一次致命伤害的累计、扣时与复活次数。
+- [状态移除](../../../core/battle/src/engine/effects/status.rs)通常沿用[目标选择](../../../core/battle/src/engine/operations/targets.rs)。AllAllies 可能跳过暂时不可选的队友。ParticipantRoster 遍历参战名单，DefeatedSelf 指向本次死亡的自身。撤销来源效果时要核对原持有者、来源和实例，保留其他来源的同名效果。
+- [行动请求](../../../core/battle/src/engine/session/requests.rs)需要分别检查入队、出队和重新满足条件三个时点。优先检查角色能否从当前层数恢复动作。全局重试可能重放已消费的行动。
+- [敌方阶段切换](../../../core/battle/src/engine/state/field.rs)与换波、增援有不同的通知。需要逐项区分目标身上的状态、角色自身计数、等待分配的资源和排队中的行动。
+
+## 九组临时场景
+
+使用下表所链接的测试夹具，分别改变生命值、控制、复活或换波条件。临时场景用于读取状态，未加入常规测试。以下行动值记作 AV。
+
+### 控制与清理
+
+- **018 刃**。货币战争前台 120502，开启 b3，初始充能 4、生命 800。速度 500 的敌人在 AV 20、40、60、80 群攻。首次行动结束时限制刃，队友在敌人下一回合开始时解除。至 AV 85 已无控制，整场仅敌人行动 4 次，充能 5，对敌伤害 0。无控制时共 5 次行动，剩 3 点充能，伤害约 4095。检查请求失效后满层分支能否重新进入。
+- **029 罗刹**。一魂秘技开场，生命 6000，复活一次恢复 80%。敌人先限制生命 5000 的队友再群攻 6100，回合末解除限制。罗刹复活后生命 8000，自身结界已清，队友仍有 `luocha.field`。未受限对照中两人均无结界，对照队友初始生命也更高。建议固定生命值并分别验证受限期间与解除之后的清理。
+- **025 符玄**。秘技、b1、生命 1，敌人对最低生命目标造成 20000 伤害，玩法提供一次满血复活并扣 10 AV。复活后自身生命 1060，仍有 `fu_xuan_matrix` 与 `fu_xuan.knowledge`，队友生命 1000 且两项均无。需要区分死亡时未撤销与复活时重新施加，再核对重新开阵的判定。
+- **026 乱破**。四魂、能量 140，首次行动结束时限制生命 1 的队友。第 4 次行动后乱破速度已回到 100，队友仍有 `rappa.speed`，速度 1.12，对照为 1。此时队友仍受限，需继续推进至解除后再判断残留时间。
+
+### 转阶段与换波
+
+前三例均为单敌人，下一阶段生命上限 12345。
+
+- **009 雪衣**。货币战争 121402，恶报 7，队友出手，观察至 AV 65。敌人初始生命 1 时进入新阶段，生命仍为 12345，共 1 次行动，恶报 8。初始生命 100000 时共 2 次行动，恶报归零。检查可选敌人恢复后是否像 WaveStart 和 EnemyReinforced 一样复查追加条件。此结果限于玩法版本。
+- **024 镜流**。本体连续两次战技，敌人初始生命 1800 或 2500，第二次战技触发转阶段。下次决策已到 AV 300，朔望 2，强化状态关闭。现有非致死场景在 AV 200 即获得强化行动，朔望 3。检查强化状态进入与选敌的依赖关系。
+- **021 黄泉**。1308 开启 b1，使用满资源夹具，敌人生命 1。转阶段后残梦 3，目标集真赤 6，另有 `acheron.pending_knots` 3。核对 EnemyPhaseChanged 的同步与后续分配时点，继续至下一次增援检查是否重复入账。
+- **028 银狼 LV.999**。二魂、积分 119，开战挂一个自身 TurnEnd 到期的 1 次计时增益。终结技接普攻后剩 2 次。改为三波单敌人，前两波生命各 0.01，再接两次普攻，剩 3 次。两组均在 AV 0 观察，行动数不同。需要逐次记录恢复行动、延长增益和回合结束次数，确认跨波补偿规则。
+
+### 未复现的猜测
+
+- **007 丹恒·饮月**。队友在 AV 50 消耗 5 点，行动结束时使饮月在追加入队后阵亡并立即复活。事件依次为 `spent=5 → 死亡 → 复活至 1000 → spent=0`，最终能量 5。[数值写入](../../../core/battle/src/engine/effects/values.rs)通过 SelfUnit 选择目标时跳过已死亡单位。未观察到重复扣减，复活后仍执行原追加的规则可另行核对。
+
+## 逐角色检查表
+
+| 测试 | 实现 | 证据 | 核对内容 |
+| --- | --- | --- | --- |
+| [001 星神★阿哈](../../../core/battle/tests/currency_wars/aha.rs) | [本体](../../../core/battle/src/characters/elation/aha.rs) · [玩法](../../../core/battle/src/currency_wars/characters/elation/aha.rs) | 静读 | 占位者死亡后清空归属，已有占位仍在。复活后再触发一次，核对新增占位归属和上限。 |
+| [002 翡翠](../../../core/battle/tests/currency_wars/jade.rs) | [本体](../../../core/battle/src/characters/erudition/jade.rs) · [玩法](../../../core/battle/src/currency_wars/characters/erudition/jade_back.rs) | 静读 | 契约第 3 次计时结束时按全队选取对象。让原承契者暂时离场，改签再回场，检查是否同时享受两份效果。 |
+| [003 阿格莱雅](../../../core/battle/tests/currency_wars/aglaea.rs) | [本体](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs) · [玩法](../../../core/battle/src/currency_wars/characters/remembrance/aglaea.rs) | 静读 | 额外标记由独立状态记录。带标记转阶段再攻击，核对标记和普通减益是否按同一规则保留。倒计时重置另测。 |
+| [004 不死途](../../../core/battle/tests/currency_wars/ashveil.rs) | [本体](../../../core/battle/src/characters/hunt/ashveil.rs) · [玩法](../../../core/battle/src/currency_wars/characters/hunt/ashveil_back.rs) | 静读 | 诱饵转移通过全敌方选择目标。旧目标暂时不可选，转移后再恢复，检查两个目标能否同时触发诱饵。 |
+| [005 卡芙卡](../../../core/battle/tests/currency_wars/kafka.rs) | [本体](../../../core/battle/src/characters/nihility/kafka.rs) · [玩法](../../../core/battle/src/currency_wars/characters/nihility/kafka.rs) | 静读 | 来源阵亡后队伍加成到期，复活时重新选取前排。让一名队友错过重挂再回场，检查其加成。 |
+| [006 克拉拉](../../../core/battle/tests/currency_wars/clara.rs) | [本体](../../../core/battle/src/characters/destruction/clara.rs) · [玩法](../../../core/battle/src/currency_wars/characters/destruction/clara_back.rs) | 静读 | 前台按 AttackCompleted，后台按 AfterFrontTargetAttacked 结算。群攻首个受击者死亡时比较计数与反击入队时点。 |
+| [007 丹恒·饮月](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs) | [本体](../../../core/battle/src/characters/destruction/imbibitor_lunae.rs) · [玩法](../../../core/battle/src/currency_wars/characters/destruction/imbibitor_lunae.rs) | 排查 | 复活前已入队的追加仍执行。计数归零，未见负数。见下文。 |
+| [008 丹恒·腾荒](../../../core/battle/tests/currency_wars/permansor_terrae.rs) | [玩法](../../../core/battle/src/currency_wars/characters/preservation/permansor_terrae.rs) | 静读 | 切换战友时检查旧战友处于不可选状态的情况，恢复后核对增益和龙灵实际保护的对象。 |
+| [009 雪衣](../../../core/battle/tests/currency_wars/xueyi.rs) | [本体](../../../core/battle/src/characters/destruction/xueyi/karma.rs) · [玩法](../../../core/battle/src/currency_wars/characters/destruction/xueyi.rs) | 复现 | 货币战争中击杀触发转阶段，满层恶报没有立即触发追加。 |
+| [010 白厄](../../../core/battle/tests/currency_wars/phainon.rs) | [本体](../../../core/battle/src/characters/destruction/phainon/khaslana.rs) · [玩法](../../../core/battle/src/currency_wars/characters/destruction/phainon/khaslana.rs) | 静读 | 六魂前后台分别在 DamageResolved 和 Hit 累加。把非命中伤害混入同一行动，比较累加范围。 |
+| [011 帕姆王](../../../core/battle/tests/currency_wars/pom_pom.rs) | [玩法](../../../core/battle/src/currency_wars/characters/pam.rs) | 静读 | 终结技第 11 击后的真伤快照与清零之间插入缇宝的量子附伤，检查这笔伤害是否进入任一轮统计。 |
+| [012 寒鸦](../../../core/battle/tests/currency_wars/hanya.rs) | [本体](../../../core/battle/src/characters/harmony/hanya.rs) · [玩法](../../../core/battle/src/currency_wars/characters/harmony/hanya.rs) | 静读 | 承负触发奇数次时重新施加，比较本体和后台下一次回点的计数起点。 |
+| [013 缇宝](../../../core/battle/tests/currency_wars/tribbie.rs) | [本体](../../../core/battle/src/characters/harmony/tribbie.rs) · [玩法](../../../core/battle/src/currency_wars/characters/harmony/tribbie.rs) | 静读 | 友方终结技触发次数受限。缇宝在自己下次开大前死亡并复活，检查同一队友能否再次触发。 |
+| [014 风堇](../../../core/battle/tests/currency_wars/hyacine.rs) | [本体](../../../core/battle/src/characters/remembrance/hyacine.rs) · [玩法](../../../core/battle/src/currency_wars/characters/remembrance/hyacine.rs) | 静读 | 群体失血逐人触发治疗。互换队伍顺序，比较后受击者的治疗溢出和实际损失。 |
+| [015 千冶·刃](../../../core/battle/tests/currency_wars/blade_sp.rs) | [本体](../../../core/battle/src/characters/nihility/blade_sp.rs) · [玩法](../../../core/battle/src/currency_wars/characters/nihility/blade_sp.rs) | 静读 | 首段攒满 9 层，后续段在追加出队前结束领域。检查追加执行时是否仍具备条件。 |
+| [016 砂金·戏浪](../../../core/battle/tests/currency_wars/aventurine_sp.rs) | [本体](../../../core/battle/src/characters/elation/aventurine_sp/rules.rs) · [玩法](../../../core/battle/src/currency_wars/characters/elation/aventurine_sp.rs) | 静读 | 同一行动兼具追击和直接行动标记时，核对追击组结束与 ActionEnd 是否重复结算旧梦。 |
+| [017 希露瓦](../../../core/battle/tests/currency_wars/serval.rs) | [本体](../../../core/battle/src/characters/erudition/serval.rs) · [玩法](../../../core/battle/src/currency_wars/characters/erudition/serval.rs) | 静读 | 延长触电后引爆并击杀末个目标，检查天赋附伤与二魂回能的先后。 |
+| [018 刃](../../../core/battle/tests/currency_wars/blade_lineup.rs) | [本体](../../../core/battle/src/characters/destruction/blade.rs) · [玩法](../../../core/battle/src/currency_wars/characters/destruction/blade.rs) | 复现 | 追加在受控期间未执行，解控后连续受击仍停在满充能。 |
+| [019 藿藿](../../../core/battle/tests/currency_wars/huohuo.rs) | [本体](../../../core/battle/src/characters/abundance/huohuo.rs) · [玩法](../../../core/battle/src/currency_wars/characters/abundance/huohuo/talents.rs) | 静读 | 后台符咒在 HpLost 处理，二魂在进入不可战斗前介入。多人濒死时核对群疗、保命和消耗次数。 |
+| [020 砂金](../../../core/battle/tests/currency_wars/aventurine.rs) | [本体](../../../core/battle/src/characters/preservation/aventurine.rs) · [玩法](../../../core/battle/src/currency_wars/characters/preservation/aventurine.rs) | 静读 | 受击前记录护盾。让第一段破盾、段间重新套盾，检查第二段盲注依据哪个快照。 |
+| [021 黄泉](../../../core/battle/tests/currency_wars/acheron.rs) | [本体](../../../core/battle/src/characters/nihility/acheron/resources.rs) · [玩法](../../../core/battle/src/currency_wars/characters/nihility/acheron.rs) | 复现 | 转阶段后目标有 6 层集真赤，另有 3 层待分配。分配时点待核实。 |
+| [022 昔涟](../../../core/battle/tests/currency_wars/cyrene.rs) | [本体](../../../core/battle/src/characters/remembrance/cyrene.rs) · [玩法](../../../core/battle/src/currency_wars/characters/remembrance/cyrene.rs) | 静读 | 忆灵第二次行动需要可选敌人。行动与转阶段重叠时，检查新目标出现后能否继续释放。 |
+| [023 姬子·启行](../../../core/battle/tests/currency_wars/himeko_nova.rs) | [本体](../../../core/battle/src/characters/erudition/himeko_departure.rs) · [玩法](../../../core/battle/src/currency_wars/characters/erudition/himeko_departure.rs) | 静读 | 首次支援前本体已挂加成，玩法暴伤在 other_effects 中施加。比较首击与次击实际暴伤。 |
+| [024 镜流](../../../core/battle/tests/currency_wars/jingliu.rs) | [本体](../../../core/battle/src/characters/destruction/jingliu.rs) · [玩法](../../../core/battle/src/currency_wars/characters/destruction/jingliu.rs) | 复现 | 第二次战技触发转阶段，朔望达到 2 层仍未进入强化状态。 |
+| [025 符玄](../../../core/battle/tests/currency_wars/fu_xuan.rs) | [本体](../../../core/battle/src/characters/preservation/fu_xuan.rs) · [玩法](../../../core/battle/src/currency_wars/characters/preservation/fu_xuan.rs) | 复现 | 阵亡后即时复活，符玄自身保留穷观阵及生命加成，队友已清除。 |
+| [026 乱破](../../../core/battle/tests/currency_wars/rappa.rs) | [本体](../../../core/battle/src/characters/erudition/rappa.rs) · [玩法](../../../core/battle/src/currency_wars/characters/erudition/rappa.rs) | 复现 | 强化结束时受限队友仍保留速度加成。观测截止时其限制仍在。 |
+| [027 爻光](../../../core/battle/tests/currency_wars/yao_guang.rs) | [本体](../../../core/battle/src/characters/elation/yao_guang.rs) · [玩法](../../../core/battle/src/currency_wars/characters/elation/yao_guang.rs) | 静读 | 付费攻击多段间重新选敌，让目标存活但不可选，检查后段的目标和消耗。 |
+| [028 银狼 LV.999](../../../core/battle/tests/currency_wars/silver_wolf_999.rs) | [本体](../../../core/battle/src/characters/elation/silver_wolf_999/runtime.rs) · [玩法](../../../core/battle/src/currency_wars/characters/elation/silver_wolf_999.rs) | 复现 | 额外行动跨波时，同一个回合末计时增益比对照多剩 1 次。需确认跨波时钟。 |
+| [029 罗刹](../../../core/battle/tests/currency_wars/luocha.rs) | [本体](../../../core/battle/src/characters/abundance/luocha.rs) · [玩法](../../../core/battle/src/currency_wars/characters/abundance/luocha.rs) | 复现 | 罗刹阵亡后结界消失，曾受限的队友解控后仍保留结界效果。 |
+| [030 椒丘](../../../core/battle/tests/currency_wars/jiaoqiu.rs) | [本体](../../../core/battle/src/characters/nihility/jiaoqiu.rs) · [玩法](../../../core/battle/src/currency_wars/characters/nihility/jiaoqiu.rs) | 静读 | 领域光环覆盖存活敌人，最高烬煨层数统计依赖可选敌人。令最高层目标暂时不可选，核对伤害取值。 |
+| [031 飞霄](../../../core/battle/tests/currency_wars/feixiao.rs) | [本体](../../../core/battle/src/characters/hunt/feixiao/ultimate.rs) · [玩法](../../../core/battle/src/currency_wars/characters/hunt/feixiao.rs) | 静读 | 主目标在连击中途死亡时，核对当段扩散、后续段、终结一击，以及 ActionEnd 能否使功勋从 19 到 20。 |
