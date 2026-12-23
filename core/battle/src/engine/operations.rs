@@ -991,7 +991,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 上次的排列仅用于复用字符串容量，先按本次入场顺序写入，再稳定排序。
         let mut count = 0;
-        for (_, u) in self.active_axes() {
+        // 轮次轴有独立实体时也向策略展示，调度仍按轮次边界处理。
+        let clock = &self.axes[COUNTDOWN];
+        let visible_clock = matches!(clock.kind, AxisKind::Independent(_)).then_some(clock);
+        for u in visible_clock
+            .into_iter()
+            .chain(self.active_axes().map(|(_, axis)| axis))
+        {
             let mut slot = axis.get_mut(count);
             let mut name = slot
                 .as_deref_mut()

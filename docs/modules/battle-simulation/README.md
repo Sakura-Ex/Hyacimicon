@@ -51,6 +51,18 @@
 - 战斗单位的监听按当前场上实例匹配。补位或换波后，同名单位分别计算使用次数和剩余期限。
 - 传统召唤物的监听绑定其自身 ID。组装时用 `add_summon_with_listener` 一起登记召唤物和监听。例如[机械猎犬](../../../core/battle/src/currency_wars/characters/destruction/svarog_parts.rs)监听前台失血，消耗主人持有的充能，提前自己的行动。监听的使用次数、期限与主人的监听分别管理。
 
+## 货币战争复活倒计时
+
+在场景的 `mechanics.currency_wars_revival` 配置 `charges`、`hp_fraction` 和 `av_penalty`，分别指定每名参战队员的复活次数、恢复生命上限比例和每次请求扣除的行动值。配置由组装方提供，敌人和忆灵不继承队员规则。个人 `revival` 配置优先，旧场景显式指定非零罚时也会安装[复活倒计时](../../../core/battle/src/engine/currency_wars/revival.rs)。
+
+独立单位使用现有轮次轴 `$countdown`。策略通过 `observation.axis` 查看它，剩余行动值与 `cycle_remaining_av` 同源。它在开场效果前就位，归零时沿用轮次结算顺序。
+
+1. 保命成功时保留复活次数和轮次余额。
+2. 角色进入无法战斗状态后先结算 `Death` 监听。角色仍无法战斗且有剩余次数时，倒计时单位触发复活，扣除自身当前轮的行动值，再派发 `Revive`。
+3. 同一动作击倒多人时逐人结算，最多扣光当前轮。罚时不推进实际时间，也不挪动其他行动条。下一轮重新装载轮次额度，每名队员的剩余次数延续到下一轮。
+
+没有玩法配置且个人复活免罚时，保留普通复活，行动条上省去独立倒计时单位。显式配置样例见[复活与轮次余额](../../../core/battle/examples/revival-budget.json)。
+
 ## 关联计时条
 
 [计时条](../../../core/battle/src/engine/timeline/timer.rs)按主人实例和名称复用。主人暂离时暂停，回来后接着计时。它在行动条上显示为 `主人 ID/名称`，召唤物拉条对它无效。到期不消耗自然回合或动作次数。

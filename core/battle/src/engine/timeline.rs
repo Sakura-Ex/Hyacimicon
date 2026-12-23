@@ -15,8 +15,6 @@ pub struct Timeline {
     pub now: f64,
     /// 当前倒计时轮次的内部索引，从零开始。
     pub cycle: usize,
-    /// 累计实际扣除的当前轮罚时。
-    pub penalty: f64,
     /// 各倒计时轮次的初始额度。
     budgets: Vec<f64>,
     /// Sum of the later allowances in battle order, validated on cycle entry.
@@ -48,7 +46,6 @@ impl Timeline {
         Ok(Self {
             now: 0.0,
             cycle: 0,
-            penalty: 0.0,
             budgets: allowances.to_vec(),
             later_allowances,
         })
@@ -57,10 +54,6 @@ impl Timeline {
     pub fn now(&self) -> f64 {
         self.now
     }
-    /// 返回累计实际扣除的复活罚时。
-    pub fn penalty(&self) -> f64 {
-        self.penalty
-    }
     /// 当前轮的初始额度。
     pub fn budget(&self) -> f64 {
         self.budgets[self.cycle]
@@ -68,16 +61,6 @@ impl Timeline {
     /// 当前轮余额与后续轮初始额度之和。
     pub fn remaining_total(&self, current: f64) -> f64 {
         current + self.later_allowances
-    }
-    /// 最多扣光当前轮额度，累计并返回实际扣除量。
-    pub fn penalize(&mut self, remaining: &mut f64, amount: f64) -> Result<f64, String> {
-        if !amount.is_finite() || amount < 0.0 {
-            return Err("revival AV penalty must be finite and non-negative".into());
-        }
-        let applied = amount.min(*remaining);
-        self.penalty = finite(self.penalty + applied, "cumulative revival AV penalty")?;
-        *remaining -= applied;
-        Ok(applied)
     }
     /// 推进实际 AV，行动条统一更新各自的距离。
     pub fn advance(&mut self, delta: f64) -> Result<(), String> {

@@ -72,7 +72,7 @@ pub struct Observation {
     pub ally_skill_points: u8,
     /// 敌方当前共享战技点。
     pub enemy_skill_points: u8,
-    /// 按等待 AV 排序的存活单位普通行动位置。
+    /// 按等待 AV 排序的行动轴，包含独立单位与关联计时条。
     pub axis: Vec<AxisPosition>,
     /// 已经入场的单位，死亡记录保留。
     pub units: Vec<UnitResult>,

@@ -10,6 +10,7 @@ pub(super) struct IndependentId(usize);
 pub(super) enum IndependentAction {
     Starskiff(StarskiffState),
     Moment,
+    RevivalCountdown(currency_wars::revival::RevivalCountdown),
 }
 
 #[derive(Clone, Default)]
@@ -30,6 +31,16 @@ impl Independents {
             + usize::from(input.mechanics.aha_moment.is_some())
     }
 
+    pub(super) fn register(&mut self, action: IndependentAction) -> IndependentId {
+        let id = IndependentId(self.entries.len());
+        self.entries.push(action);
+        id
+    }
+
+    pub(super) fn get(&self, id: IndependentId) -> &IndependentAction {
+        &self.entries[id.0]
+    }
+
     pub(super) fn get_mut(&mut self, id: IndependentId) -> &mut IndependentAction {
         &mut self.entries[id.0]
     }
@@ -47,8 +58,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         speed: f64,
         action: IndependentAction,
     ) -> usize {
-        let id = IndependentId(self.independents.entries.len());
-        self.independents.entries.push(action);
+        let id = self.independents.register(action);
         self.append_axis(Axis::new(name, speed, AxisKind::Independent(id)))
     }
 
@@ -56,7 +66,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         match &self.independents.entries[id.0] {
             IndependentAction::Starskiff(_) => self.act_starskiff(id, axis),
             IndependentAction::Moment => self.act_moment(axis),
+            IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),
         }
+    }
+
+    /// 死亡监听全部结束后，独立单位可以响应仍处于无法战斗状态的目标。
+    pub(super) fn notify_independent_death(
+        &mut self,
+        target: usize,
+        action: &str,
+    ) -> Result<bool, String> {
+        for i in 0..self.independents.entries.len() {
+            let id = IndependentId(i);
+            match self.independents.get(id) {
+                IndependentAction::RevivalCountdown(_) => {
+                    if self.revive_from_countdown(id, target, action)? {
+                        return Ok(true);
+                    }
+                }
+                IndependentAction::Starskiff(_) | IndependentAction::Moment => {}
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn record_independent_damage(
@@ -68,7 +99,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for i in 0..self.independents.entries.len() {
             let id = IndependentId(i);
             match &self.independents.entries[i] {
-                IndependentAction::Moment => {}
+                IndependentAction::Moment | IndependentAction::RevivalCountdown(_) => {}
                 IndependentAction::Starskiff(_) => {
                     self.record_starskiff_damage(id, actor, action, amount)?
                 }

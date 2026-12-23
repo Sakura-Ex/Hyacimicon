@@ -2,6 +2,7 @@
 mod combo;
 mod damage;
 mod reporter;
+pub(super) mod revival;
 pub(super) mod starskiff;
 
 pub(super) use damage::CurrencyWarsDamage;

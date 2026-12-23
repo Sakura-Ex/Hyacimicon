@@ -854,7 +854,39 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 分派死亡事件并处理护盾清除、即时复活和当前轮罚时。
+    /// 普通复活和独立单位触发的复活共用恢复流程，保留行动距离。
+    pub(in crate::engine) fn restore_reviving_unit(
+        &mut self,
+        target: usize,
+        _action: &str,
+    ) -> Result<(), String> {
+        let r = self.units[target]
+            .spec
+            .revival
+            .ok_or("revival state missing policy")?;
+        if !(r.hp_fraction > 0.0 && r.hp_fraction <= 1.0) {
+            return Err("revival HP fraction must be in (0, 1]".into());
+        }
+        self.units[target].revivals_left -= 1;
+        self.units[target].hp = finite(
+            self.units[target].health.max_hp * r.hp_fraction,
+            "revival hp",
+        )?
+        .min(self.units[target].health.recoverable_hp_cap);
+        self.sync_restored_hp(target)?;
+        trace!(
+            self,
+            "revive",
+            target,
+            Some(target),
+            Some(_action),
+            Some(self.units[target].hp),
+            None,
+        );
+        Ok(())
+    }
+
+    /// 进入无法战斗后先结算死亡监听，再处理复活或最终退场。
     fn resolve_death(
         &mut self,
         target: usize,
@@ -882,43 +914,10 @@ impl<F: DamageFormula> State<'_, F> {
             context,
         )?;
         self.units[target].shields = Default::default();
-        if self.units[target].revivals_left > 0 {
-            let r = self.units[target]
-                .spec
-                .revival
-                .ok_or("revival state missing policy")?;
-            if !(r.hp_fraction > 0.0 && r.hp_fraction <= 1.0) {
-                return Err("revival HP fraction must be in (0, 1]".into());
+        if self.units[target].revivals_left > 0 && !self.units[target].alive() {
+            if !self.notify_independent_death(target, action)? {
+                self.restore_reviving_unit(target, action)?;
             }
-            self.units[target].revivals_left -= 1;
-            self.units[target].hp = finite(
-                self.units[target].health.max_hp * r.hp_fraction,
-                "revival hp",
-            )?
-            .min(self.units[target].health.recoverable_hp_cap);
-            self.sync_restored_hp(target)?;
-            // Revival preserves distance and clock; only current-cycle AV is charged.
-            let _applied = self
-                .timeline
-                .penalize(&mut self.axes[COUNTDOWN].remaining, r.av_penalty)?;
-            trace!(
-                self,
-                "revive",
-                target,
-                Some(target),
-                Some(action),
-                Some(self.units[target].hp),
-                None,
-            );
-            trace!(
-                self,
-                "revival_av_penalty",
-                target,
-                Some(target),
-                Some(action),
-                Some(_applied),
-                None,
-            );
             return self.dispatch_event(
                 BattleEvent::Revive,
                 Some(target.into()),

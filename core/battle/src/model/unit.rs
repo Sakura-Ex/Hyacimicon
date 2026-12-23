@@ -57,7 +57,7 @@ pub struct Revival {
     pub charges: u8,
     /// 每次复活恢复的生命上限比例。
     pub hp_fraction: f64,
-    /// 复活时请求扣除的当前 Cycle 额度。
+    /// 非零值显式启用货币战争倒计时，复活时最多扣光当前轮余额。
     pub av_penalty: f64,
 }
 

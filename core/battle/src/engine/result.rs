@@ -25,7 +25,7 @@ impl<F: DamageFormula> State<'_, F> {
             outcome,
             termination,
             elapsed_av: self.timeline.now(),
-            penalty_av: self.timeline.penalty(),
+            penalty_av: self.revival_penalty(),
             actions: self.actions,
             waves_cleared,
         }

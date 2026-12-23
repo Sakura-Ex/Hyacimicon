@@ -514,6 +514,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub currency_wars: Vec<CurrencyWarsPanel>,
+    /// 货币战争倒计时的复活规则。参战队员各自计次，个人显式规则优先。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub currency_wars_revival: Option<Revival>,
     /// 与 allies 对齐，省略时按面板行内的出场顺序连续排列。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1009,6 +1015,7 @@ impl Default for Mechanics {
             ally_damage_factor: 1.0,
             ally_damage_percent: Vec::new(),
             currency_wars: Vec::new(),
+            currency_wars_revival: None,
             ally_positions: Vec::new(),
             roster_only: Default::default(),
             ally_target_actions: Default::default(),

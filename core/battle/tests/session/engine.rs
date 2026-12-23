@@ -376,7 +376,39 @@ fn revival_charges_and_penalties_use_a_separate_clock() {
     });
     let mut enemy = unit("enemy", 200.0);
     enemy.actions = vec![action("lethal", vec![damage(10.0, Target::EnemyLowestHp)])];
-    let result = run(scenario(vec![ally], vec![vec![enemy]]));
+    let mut input = scenario(vec![ally], vec![vec![enemy]]);
+    let result = run(input.clone());
+    // 旧场景逐人声明罚时。玩法侧统一安装时应得到同样的死亡、复活和行动顺序。
+    input.mechanics.currency_wars_revival = input.allies[0].revival.take();
+    let shared = run(input.clone());
+    assert_eq!(actions(&shared), actions(&result));
+    close(shared.penalty_av, 60.);
+    assert_eq!(state(&shared, "ally").revivals_left, 0);
+    use battle_core::engine::{BattleSession, BattleStep};
+    let mut session = BattleSession::new(&input, 42).unwrap();
+    loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missing normal turn")
+        };
+        let mut clocks = d.observation.axis.iter().filter(|a| a.id == "$countdown");
+        let clock = clocks.next().unwrap();
+        assert!(clock.summon_owner.is_none() && clocks.next().is_none());
+        close(clock.waiting_av, d.observation.cycle_remaining_av);
+        let id = d.id;
+        if d.point == battle_core::decision::DecisionPoint::NormalTurn {
+            let op = d.legal[0].clone();
+            if op.actor == 0 {
+                close(d.observation.now, 100.);
+                close(clock.waiting_av, input.max_av - 100. - 30.);
+                break;
+            }
+            close(d.observation.now, 50.);
+            close(clock.waiting_av, input.max_av - 50.);
+            session.submit(id, Some(op)).unwrap();
+        } else {
+            session.submit(id, None).unwrap();
+        }
+    }
     assert_eq!(
         actions(&result),
         vec![
@@ -409,6 +441,24 @@ fn revival_penalty_can_exhaust_budget_without_advancing_natural_time() {
     enemy.actions = vec![action("lethal", vec![damage(10.0, Target::EnemyLowestHp)])];
     let mut input = scenario(vec![ally], vec![vec![enemy]]);
     input.max_av = 100.0;
+    input.mechanics.currency_wars_revival = input.allies[0].revival.take();
+    let mut protected = input.clone();
+    protected.max_actions = 1;
+    protected.mechanics.triggers.push(Trigger {
+        subject: Some("ally".into()),
+        ..Trigger::new(
+            "ally",
+            BattleEvent::BeforeIncapacitation,
+            vec![Effect::RestoreEventHp { fraction: 0.5 }],
+        )
+    });
+    let saved = run(protected);
+    close(saved.penalty_av, 0.);
+    assert_eq!(state(&saved, "ally").revivals_left, 1);
+    assert!(!saved
+        .events
+        .iter()
+        .any(|e| matches!(e.kind.as_str(), "death" | "revive" | "revival_av_penalty")));
     let result = run(input);
     close(result.elapsed_av, 50.0);
     close(result.penalty_av, 50.0);
