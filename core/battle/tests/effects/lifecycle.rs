@@ -832,7 +832,7 @@ fn timed_shield_expires_without_removing_opening_shield() {
 }
 
 #[test]
-fn persistent_follow_up_rechecks_each_payment_and_stops_without_progress() {
+fn persistent_follow_up_rechecks_conditions_and_allows_refunds() {
     use battle_core::expression::Expression as E;
     let mut hero = unit("hero", 100.);
     let mut s = scenario(vec![hero.clone()], vec![vec![unit("enemy", 1.)]]);
@@ -843,13 +843,18 @@ fn persistent_follow_up_rechecks_each_payment_and_stops_without_progress() {
         .entry("hero".into())
         .or_default()
         .insert("charge".into(), 15.);
-    s.mechanics.persistent_follow_ups.push(PersistentFollowUp {
+    s.mechanics.persistent_listeners.push(PersistentListener {
         owner: "hero".into(),
-        action: "follow".into(),
-        resource: "charge".into(),
-        reserve: None,
-        threshold: 5.,
-        condition: None,
+        condition: Condition::Compare {
+            left: E::Variable {
+                key: "charge".into(),
+            },
+            comparison: Comparison::GreaterEqual,
+            right: E::Constant { value: 5. },
+        },
+        response: PersistentResponse::FollowUp {
+            action: "follow".into(),
+        },
     });
     // 一个已有请求和持续监听指向同一追击，不能重复入队。
     s.mechanics.register_trigger(hook(
@@ -863,7 +868,7 @@ fn persistent_follow_up_rechecks_each_payment_and_stops_without_progress() {
         BattleEvent::ActionStart,
         vec![request(RequestKind::FollowUp, Some("follow"))],
     ));
-    for (cost, expected, remaining) in [(5., 3, 0.), (0., 1, 15.), (6., 2, 3.)] {
+    for (cost, expected, remaining) in [(5., 3, 0.), (6., 2, 3.)] {
         hero.actions = vec![
             action("basic", vec![]),
             Action {
@@ -934,37 +939,71 @@ fn persistent_follow_up_rechecks_each_payment_and_stops_without_progress() {
         [Some("other"), Some("follow")]
     );
 
-    // 首次追击没有消费。下个自然行动中清空并重新充满同一余额。
+    // 每次消耗后全额返还，敌人被打倒时自然停止，队列无需知道资源变化。
     s.mechanics.triggers.clear();
     s.mechanics
         .dynamic_values
         .get_mut("hero")
         .unwrap()
         .insert("charge".into(), 5.);
-    s.allies[0].actions[1].effects.clear();
-    s.allies[0].actions[0].effects = vec![set(0.), set(5.)];
-    s.max_av = 110.;
-    let r = run(s);
+    s.allies[0].actions[1].effects = vec![set(0.), set(5.), damage(400., Target::AllEnemies)];
+    let r = run(s.clone());
     assert_eq!(r.actions, 3);
+    close(state(&r, "hero").dynamic_values["charge"], 5.);
+    // 直接效果可以多次响应，直到条件失效。
+    s.mechanics.persistent_listeners[0].response = PersistentResponse::Effects {
+        id: "drain".into(),
+        effects: vec![Effect::SetDynamicValue {
+            target: Target::SelfUnit,
+            key: "charge".into(),
+            value: E::Add {
+                left: Box::new(E::Variable {
+                    key: "charge".into(),
+                }),
+                right: Box::new(E::Constant { value: -1. }),
+            },
+        }],
+    };
+    s.mechanics
+        .dynamic_values
+        .get_mut("hero")
+        .unwrap()
+        .insert("charge".into(), 7.);
+    let r = run(s);
+    close(state(&r, "hero").dynamic_values["charge"], 4.);
+    assert_eq!(r.actions, 0);
 }
 
 #[test]
-fn persistent_transition_cannot_repeat_without_clearing_its_condition() {
-    let mut s = scenario(vec![unit("hero", 100.)], vec![vec![unit("enemy", 1.)]]);
-    s.mechanics
-        .persistent_transitions
-        .push(PersistentTransition {
-            owner: "hero".into(),
-            id: "broken_form".into(),
-            condition: Condition::HasSelectableEnemy,
-            effects: vec![Effect::Energy {
-                amount: 1.,
-                target: Target::SelfUnit,
-            }],
+fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
+    for follow in [false, true] {
+        let mut hero = unit("hero", 100.);
+        hero.actions.push(Action {
+            kind: ActionKind::FollowUp,
+            ..action("loop", vec![])
         });
-    let error = simulate_in_memory(&s, 42).unwrap_err();
-    assert!(
-        error.contains("broken_form") && error.contains("did not clear"),
-        "{error}"
-    );
+        let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+        s.max_actions = 20000;
+        s.mechanics.persistent_listeners.push(PersistentListener {
+            owner: "hero".into(),
+            condition: Condition::HasSelectableEnemy,
+            response: if follow {
+                PersistentResponse::FollowUp {
+                    action: "loop".into(),
+                }
+            } else {
+                PersistentResponse::Effects {
+                    id: "loop".into(),
+                    effects: vec![Effect::Energy {
+                        amount: 1.,
+                        target: Target::SelfUnit,
+                    }],
+                }
+            },
+        });
+        let error = simulate_in_memory(&s, 42).unwrap_err();
+        for field in ["10001", "AV 0", "hero", "loop"] {
+            assert!(error.contains(field), "{error}");
+        }
+    }
 }

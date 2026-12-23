@@ -32,17 +32,18 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     }
 }
 
+fn full(cap: f64) -> Condition {
+    Condition::Compare {
+        left: var(KARMA),
+        comparison: Comparison::GreaterEqual,
+        right: n(cap),
+    }
+}
+
 fn ready(cap: f64) -> Effect {
     when(
         Condition::All {
-            conditions: vec![
-                Condition::Compare {
-                    left: var(KARMA),
-                    comparison: Comparison::GreaterEqual,
-                    right: n(cap),
-                },
-                Condition::HasSelectableEnemy,
-            ],
+            conditions: vec![full(cap), Condition::HasSelectableEnemy],
         },
         vec![Effect::RequestUniqueFollowUp {
             action: FOLLOW.into(),
@@ -263,14 +264,12 @@ pub(super) fn install(
         trigger(BattleEvent::WaveStart, vec![ready(cap)]),
         trigger(BattleEvent::EnemyReinforced, vec![ready(cap)]),
     ]);
-    scene.add_persistent_follow_up(PersistentFollowUp {
-        owner,
-        action: FOLLOW.into(),
-        resource: KARMA.into(),
-        threshold: cap,
-        reserve: input.traces.b3.then(|| OVERFLOW.into()),
-        condition: None,
-    });
+    scene.add_persistent_listener(
+        full(cap),
+        PersistentResponse::FollowUp {
+            action: FOLLOW.into(),
+        },
+    );
     scene.add_action(action);
     Ok(())
 }

@@ -713,6 +713,7 @@ pub(super) enum Reaction {
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 #[derive(Clone)]
 pub(super) struct State<'a, F> {
+    pub(super) resolutions: ResolutionBudget<'a>,
     pub(super) form: Option<super::runtime::Form<'a>>,
     pub(super) form_actions: super::runtime::FormActions<'a>,
     pub(super) defeated_enemies: u32,
@@ -1251,6 +1252,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             reaction: None,
             event: EventContext::default(),
             limits: EventLimits::default(),
+            resolutions: ResolutionBudget::default(),
             actions: 0,
             wave: 0,
             sp: [s.ally_skill_points.initial, s.enemy_skill_points.initial],
@@ -1759,5 +1761,39 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
                 ActionKind::Elation => false,
             }
+    }
+}
+
+/// 实际行动值推进后重新计数。换波、插入行动、外部决策和分支复制均保留同刻计数。
+#[derive(Clone, Default)]
+pub(super) struct ResolutionBudget<'a> {
+    av: f64,
+    pub(super) count: u32,
+    recent: std::collections::VecDeque<(&'a str, &'a str)>,
+}
+
+impl<'a, F: DamageFormula> State<'a, F> {
+    /// 每个完整行动和每次持续效果响应占一次。仅在超限时格式化最近的调用记录。
+    pub(super) fn record_resolution(&mut self, owner: &'a str, id: &'a str) -> Result<(), String> {
+        const LIMIT: u32 = 10_000;
+        let budget = &mut self.resolutions;
+        let now = self.timeline.now();
+        if budget.av != now {
+            budget.av = now;
+            budget.count = 0;
+            budget.recent.clear();
+        }
+        budget.count += 1;
+        if budget.recent.len() == 6 {
+            budget.recent.pop_front();
+        }
+        budget.recent.push_back((owner, id));
+        if budget.count > LIMIT {
+            return Err(format!(
+                "resolution limit {LIMIT} exceeded at AV {now} (step {}), recent actions: {:?}",
+                budget.count, budget.recent
+            ));
+        }
+        Ok(())
     }
 }

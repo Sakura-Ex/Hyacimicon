@@ -513,7 +513,13 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         vec![when(entry_condition(), entry_effects(b))],
     );
     // 攻击结算时可能暂时没有目标。阶段切换、换波或补位完成后沿用相同的入态规则。
-    scene.add_transition(FORM, entry_condition(), entry_effects(b));
+    scene.add_persistent_listener(
+        entry_condition(),
+        PersistentResponse::Effects {
+            id: FORM.into(),
+            effects: entry_effects(b),
+        },
+    );
     // 最后一层耗尽后保留转魄，直至本回合的插入终结技全部处理完。
     for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
         let mut effects = vec![when(

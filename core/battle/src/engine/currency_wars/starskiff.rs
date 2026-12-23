@@ -140,6 +140,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let source = Source::Axis(axis);
         trace!(self, "starskiff_turn", source, None, None, None, None);
+        self.record_resolution("starskiff", ACTION)?;
         self.actions += 1;
         self.dispatch_source(BattleEvent::ActionStart, source, ACTION)?;
         self.dispatch_source(BattleEvent::BeforeSkillUse, source, ACTION)?;

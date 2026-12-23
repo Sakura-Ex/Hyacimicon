@@ -273,7 +273,7 @@ impl<'input> BattleSession<'input> {
 /// 急救、同刻空回合与同一动作的连续分段都可能跨越选招暂停。
 #[derive(Clone, Copy, Default)]
 struct BoundaryBudget {
-    last: (u32, f64, usize, usize),
+    last: (u32, f64, usize, usize, u32),
     repeated: u32,
 }
 
@@ -284,6 +284,7 @@ impl BoundaryBudget {
             state.timeline.now(),
             state.timeline.cycle,
             state.wave,
+            state.resolutions.count,
         );
         if self.last != current {
             self.last = current;
@@ -1074,7 +1075,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if self.state.refill_queue()? {
                 continue;
             }
-            if self.state.apply_ready_transition()? {
+            if self.state.apply_ready_effects()? {
                 self.budget.check(&self.state)?;
                 continue;
             }
@@ -1160,7 +1161,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.state.refill_queue()? {
             return Ok(());
         }
-        if self.state.apply_ready_transition()? || self.notify_follow_up_recovery()? {
+        if self.state.apply_ready_effects()? || self.notify_follow_up_recovery()? {
             return Ok(());
         }
         self.state.check_persistent_follow_ups()?;

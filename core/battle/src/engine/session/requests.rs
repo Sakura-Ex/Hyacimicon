@@ -224,7 +224,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 );
                 return Ok(());
             }
-            Some((index, self.state.watched_total(index)))
+            Some(index)
         } else {
             None
         };
@@ -299,12 +299,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         } else {
-            if let Some((index, _)) = watched {
+            if let Some(index) = watched {
                 self.state.listeners.persistent[index].running = true;
             }
             self.state.act(actor, action, mode, primary)?;
-            if let Some((index, before)) = watched {
-                self.state.finish_watched_follow_up(index, before);
+            if let Some(index) = watched {
+                self.state.listeners.persistent[index].running = false;
             }
         }
         if inserted {

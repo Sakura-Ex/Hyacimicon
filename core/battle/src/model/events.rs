@@ -304,46 +304,38 @@ impl Trigger {
     }
 }
 
-/// 持续监听参战队员的追击条件。一个施放者的每个动作只能登记一次。
-///
-/// 调度边界和动作执行前均检查余额、权限、目标及附加条件。追击动作自行
-/// 扣减资源。若结算后主资源和预存资源的总量未减少，暂停该余额下的自动重试，直到余额变化。
-/// 需要逐次保留的独立触发机会应使用另一个动作 ID 和普通事件请求。
+/// 调度边界复查的局面条件。每次响应结算完毕后重新判断，直到条件失效。
+/// 条件从当前局面读取，不依赖瞬时攻击、命中或事件目标。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-pub struct PersistentFollowUp {
+pub struct PersistentListener {
     /// 初始参战队员 ID。
     pub owner: String,
-    /// 已安装的追击动作 ID。
-    pub action: String,
-    /// 本人已初始化的动态资源名。
-    pub resource: String,
-    /// 可选的同单位预存资源。只用于比较动作前后总余额，达标仍只看主资源。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub reserve: Option<String>,
-    /// 余额达到该正数即可申请一次追击。实际扣减量由动作定义。
-    pub threshold: f64,
-    /// 可选的局面条件，例如自身没有冷却状态。读取当前局面，避免依赖命中上下文。
-    pub condition: Option<Condition>,
+    /// 角色自行决定资源阈值、冷却和形态等要求。
+    pub condition: Condition,
+    /// 条件成立时的响应。
+    pub response: PersistentResponse,
 }
 
-/// 参战队员的自动状态转换。条件成立时立即应用效果，不占行动或追击队列。
-/// 效果应使条件失效，例如进入形态后由该形态本身阻止再次进入。
-/// 条件和效果读取当前局面，不能依赖上次攻击的目标与事件上下文。
+/// 直接效果先结清，随后按登记顺序申请追击。两种响应共用同一时刻的结算次数上限。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
-#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-pub struct PersistentTransition {
-    /// 初始参战队员 ID。
-    pub owner: String,
-    /// 诊断记录使用的转换名称。
-    pub id: String,
-    /// 包含资源、形态以及目标可用性等角色要求。
-    pub condition: Condition,
-    /// 按声明顺序执行。引擎先结清由此产生的战场变化，再复查其他规则。
-    pub effects: Vec<Effect>,
+#[cfg_attr(
+    feature = "diagnostics",
+    serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum PersistentResponse {
+    /// 本人可追击且有可选敌人时申请。排队和执行期间按实体和动作去重。
+    FollowUp {
+        /// 本人已安装的追击动作 ID。
+        action: String,
+    },
+    /// 不占行动次数。每次执行后先结清战场变化，允许连续响应。
+    Effects {
+        /// 诊断使用的响应名称。
+        id: String,
+        /// 按声明顺序应用的效果。
+        effects: Vec<Effect>,
+    },
 }

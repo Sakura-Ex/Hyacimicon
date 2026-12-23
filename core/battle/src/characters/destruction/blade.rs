@@ -277,19 +277,24 @@ fn follow(input: &CharacterBuild) -> Action {
     }
 }
 
-/// 只登记消耗充能的动作。低血免费追击独立按每次失血结算。
+/// 满充能追击由持续条件维护，免费追击仍逐次响应低血量事件。
 pub(crate) fn charged_watch(
-    owner: &str,
     limit: f64,
     action: &str,
-) -> crate::model::PersistentFollowUp {
-    crate::model::PersistentFollowUp {
-        owner: owner.into(),
-        resource: CHARGE.into(),
-        reserve: None,
-        threshold: limit,
-        action: action.into(),
-        condition: None,
+) -> (Condition, crate::model::PersistentResponse) {
+    (
+        charge_ready(limit),
+        crate::model::PersistentResponse::FollowUp {
+            action: action.into(),
+        },
+    )
+}
+
+fn charge_ready(limit: f64) -> Condition {
+    Condition::Compare {
+        left: var(CHARGE),
+        comparison: Comparison::GreaterEqual,
+        right: n(limit),
     }
 }
 
@@ -302,11 +307,7 @@ pub(crate) fn request_charged_follow(limit: f64, action: &str) -> Effect {
     when(
         Condition::All {
             conditions: vec![
-                Condition::Compare {
-                    left: var(CHARGE),
-                    comparison: Comparison::Equal,
-                    right: n(limit),
-                },
+                charge_ready(limit),
                 Condition::CanFollowUp,
                 Condition::HasSelectableEnemy,
             ],
@@ -531,7 +532,8 @@ pub(crate) fn install(
                 vec![set(CHARGED, n(0.))],
             ));
         }
-        scene.add_persistent_follow_up(charged_watch(&owner, limit, FOLLOW));
+        let (condition, response) = charged_watch(limit, FOLLOW);
+        scene.add_persistent_listener(condition, response);
         scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),

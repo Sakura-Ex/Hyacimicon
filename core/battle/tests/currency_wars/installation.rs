@@ -155,10 +155,12 @@ fn blade_checks_stars_and_explicit_position_before_installing() {
         .triggers
         .iter()
         .all(|t| t.subject.as_deref() == Some("a")));
-    assert_eq!(s.mechanics.persistent_follow_ups.len(), 1);
-    let watch = &s.mechanics.persistent_follow_ups[0];
+    assert_eq!(s.mechanics.persistent_listeners.len(), 1);
+    let watch = &s.mechanics.persistent_listeners[0];
     assert_eq!(watch.owner, "a");
-    assert_eq!(watch.action, "blade.charged");
+    assert!(
+        matches!(&watch.response,battle_core::model::PersistentResponse::FollowUp{action} if action=="blade.charged")
+    );
     assert_eq!(s.allies[0].actions.len(), 3);
 }
 

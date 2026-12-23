@@ -82,6 +82,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .aha_moment
             .as_ref()
             .ok_or("missing moment configuration")?;
+        self.record_resolution("aha", "aha_moment")?;
         self.actions += 1;
         trace!(
             self,

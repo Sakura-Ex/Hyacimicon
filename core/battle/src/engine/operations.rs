@@ -1359,6 +1359,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 时刻中的连续施放共享一次独立轴行动预算。
         if mode != CastMode::Moment || self.independents.moment_damage.is_none() {
+            self.record_resolution(self.units[actor].spec.id, &action.id)?;
             self.actions += 1;
         }
         let acting_unit = self.acting_unit();

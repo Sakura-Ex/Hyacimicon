@@ -148,7 +148,7 @@ pub(crate) struct BladeFront {
     pub(crate) damage: ModifierDefinition,
     pub(crate) actions: [Action; 2],
     pub(crate) triggers: [Trigger; 2],
-    pub(crate) charged: crate::model::PersistentFollowUp,
+    pub(crate) charged: (Condition, crate::model::PersistentResponse),
 }
 
 pub(crate) fn front(owner: &str, stars: u8) -> Result<BladeFront, String> {
@@ -221,7 +221,7 @@ fn build_front(
             trigger(BattleEvent::TurnStart, vec![set(LEFT, number(2.0))]),
             trigger(BattleEvent::HpLost, on_loss(damage_id.clone(), limit)),
         ],
-        charged: base::charged_watch(owner, limit, NORMAL),
+        charged: base::charged_watch(limit, NORMAL),
         damage_id,
     })
 }

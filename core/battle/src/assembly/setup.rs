@@ -167,32 +167,19 @@ impl CharacterSetup<'_> {
         Some(trigger)
     }
 
-    /// 将持续监听绑定到当前队员，动作和资源在完整阵容建场时核对。
-    pub(crate) fn add_persistent_follow_up(&mut self, rule: crate::model::PersistentFollowUp) {
-        if rule.owner != self.owner() {
-            self.after_install
-                .binding_error
-                .get_or_insert_with(|| "persistent follow-up owner mismatch".into());
-            return;
-        }
-        self.mechanics.persistent_follow_ups.push(rule);
-    }
-
-    /// 绑定本人自动状态转换。即时满足时可与普通技能共用同一条件和效果。
-    pub(crate) fn add_transition(
+    /// 本人与响应分开传入，避免误将其他队员的持续监听绑定到当前角色。
+    pub(crate) fn add_persistent_listener(
         &mut self,
-        id: &str,
         condition: crate::model::Condition,
-        effects: Vec<crate::model::Effect>,
+        response: crate::model::PersistentResponse,
     ) {
         let owner = self.owner().to_owned();
         self.mechanics
-            .persistent_transitions
-            .push(crate::model::PersistentTransition {
+            .persistent_listeners
+            .push(crate::model::PersistentListener {
                 owner,
-                id: id.into(),
                 condition,
-                effects,
+                response,
             });
     }
 
