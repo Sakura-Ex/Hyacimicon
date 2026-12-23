@@ -887,3 +887,44 @@ fn back_rescue_needs_a_selectable_patient_but_only_a_living_enemy() {
         assert_eq!(r.actions, if expected == 0. { 2 } else { 1 });
     }
 }
+
+#[test]
+fn revived_avoidance_also_covers_an_ally_restrained_during_revival() {
+    let mut b = build(1208);
+    b.technique = true;
+    b.traces.b3 = false;
+    let mut s = raw(Front, 1);
+    s.allies[0].initial_hp = 1.;
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.,
+        av_penalty: 0.,
+    });
+    let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger(Trigger::new("a", BattleEvent::WaveStart, vec![hide]));
+    enemy(&mut s, 20000., Target::EnemyLowestHp);
+    let mut s = setup(s, b);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("fx".into()),
+        ..Trigger::new(
+            "a",
+            BattleEvent::Revive,
+            vec![Effect::RevokeModifier {
+                id: "cw/status/hide".into(),
+            }],
+        )
+    });
+    s.waves[0][0].actions[0]
+        .effects
+        .push(damage(100., Target::AllEnemies));
+    let r = simulate(&s, 42).unwrap();
+    let ally = state(&r, "a");
+    assert_eq!(state(&r, "fx").revivals_left, 0);
+    assert!(ally.modifiers.iter().any(|m| m.id == "fu_xuan.avoidance"));
+    assert!(!ally
+        .modifiers
+        .iter()
+        .any(|m| matches!(m.id.as_str(), "fu_xuan_matrix" | "fu_xuan.knowledge")));
+    close(loss(&r, "a"), 82.);
+}

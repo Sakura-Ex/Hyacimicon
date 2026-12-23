@@ -28,6 +28,8 @@ pub enum TargetSide {
 pub enum TargetArea {
     #[default]
     All,
+    /// 在场存活单位，包括临时不可选者。用于入场计数和光环，界外单位仍需单独指定。
+    AllIncludingUnselectable,
     Row(BattleRow),
     /// 指定排的我方阵容角色，排除动态入场的忆灵。
     RosterRow(BattleRow),

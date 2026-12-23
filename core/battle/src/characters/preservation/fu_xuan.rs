@@ -276,6 +276,17 @@ pub(crate) fn ultimate(
     }
 }
 
+/// 复活后常驻减伤重新覆盖在场队友，包括暂时不能被选中的角色与忆灵。
+fn avoidance() -> Effect {
+    Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::AllIncludingUnselectable,
+            ..TargetSelection::new(TargetSide::Friendly)
+        },
+        effects: vec![apply(AURA, ContextTarget)],
+    }
+}
+
 fn matrix(b: &CharacterBuild, ratio: f64, turns: f64) -> Vec<Effect> {
     // 刷新时扣除上一轮鉴知，避免反复施放把生命加成叠回自身。
     let mut effects = vec![
@@ -392,12 +403,7 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
             )],
         );
     }
-    listen(
-        scene,
-        BattleEvent::Revive,
-        true,
-        vec![apply(AURA, AllAllies)],
-    );
+    listen(scene, BattleEvent::Revive, true, vec![avoidance()]);
     Ok(())
 }
 
@@ -462,7 +468,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         },
     )?;
     field(scene, b, ratio)?;
-    let mut opening = vec![set(POINTS, n(1.)), apply(AURA, AllAllies)];
+    let mut opening = vec![set(POINTS, n(1.)), avoidance()];
     if b.technique || b.technique_uses > 0 {
         opening.extend(matrix(b, ratio, 2.));
     }

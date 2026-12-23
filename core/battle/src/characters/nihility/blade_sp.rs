@@ -463,7 +463,7 @@ fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     // 结界销毁关闭能量条，G_EnergyCount 仅在入场时初始化。
     let mut close = vec![remove(ZONE, SelfUnit), apply(LOCK, SelfUnit)];
     if b.eidolons >= 1 {
-        close.push(remove(E1, AllEnemies));
+        close.push(Effect::RevokeModifier { id: E1.into() });
         for event in [
             BattleEvent::WaveStart,
             BattleEvent::EnemyReinforced,
@@ -478,7 +478,7 @@ fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
         }
     }
     if b.traces.b3 {
-        close.push(remove(TEAM, AllAllies));
+        close.push(Effect::RevokeModifier { id: TEAM.into() });
     }
     if b.traces.b1 {
         close.push(floor_energy());

@@ -562,7 +562,11 @@ fn pawn_on_entry(owner: &str, input: &CharacterBuild) -> Effect {
     }];
     enter.extend(pawn(input, 1.));
     Effect::WithTargets {
-        selection: TargetSelection::new(TargetSide::Opposing),
+        // OnEnterBattle 的 AllEnemyWithUnSelectable 与后续创建事件都按入场实例计数。
+        selection: TargetSelection {
+            area: TargetArea::AllIncludingUnselectable,
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
         effects: vec![when(unseen, enter)],
     }
 }

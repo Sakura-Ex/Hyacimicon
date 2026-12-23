@@ -230,3 +230,20 @@ fn jade_counts_only_new_arrivals_after_a_boss_phase_and_refill() {
         close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
     }
 }
+
+#[test]
+fn jade_counts_an_enemy_that_is_unselectable_at_entry() {
+    let mut s = setup(1314, 0., 0);
+    let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger(Trigger::new("f0", BattleEvent::BattleStart, vec![hide]));
+    s.mechanics.register_trigger(Trigger::new(
+        "f0",
+        BattleEvent::WaveStart,
+        vec![Effect::RevokeModifier {
+            id: "cw/status/hide".into(),
+        }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+}

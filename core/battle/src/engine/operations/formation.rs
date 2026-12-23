@@ -433,6 +433,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let selected = match q.area {
                 A::All => true,
+                A::AllIncludingUnselectable => pos != P::Beyond,
                 A::AttackTargets => u.ally != self.units[actor].ally,
                 A::Ally(index) => u.ally && i == index,
                 A::Support => pos == P::Support,
@@ -465,7 +466,10 @@ impl<F: DamageFormula> State<'_, F> {
                     _ => false,
                 },
             };
-            let indirect = matches!(q.area, A::Beyond | A::RosterRowIncludingUnselectable(_));
+            let indirect = matches!(
+                q.area,
+                A::Beyond | A::AllIncludingUnselectable | A::RosterRowIncludingUnselectable(_)
+            );
             if !selected || (!indirect && !self.selectable(actor, i)) {
                 continue;
             }

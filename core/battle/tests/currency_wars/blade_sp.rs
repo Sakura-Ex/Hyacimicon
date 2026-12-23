@@ -691,3 +691,58 @@ fn phasing_the_only_enemy_does_not_drop_a_ready_zone_follow_up() {
         assert!(state(&r, "f0").hp < 100000.);
     }
 }
+
+#[test]
+fn zone_closes_for_restricted_holders_on_timeout_or_death_prevention() {
+    for early in [false, true] {
+        let mut s = raw(Front, 1);
+        s.allies[0].stats.speed = 60.;
+        s.allies[1].stats.speed = 1.;
+        if early {
+            s.waves[0][0].stats.speed = 150.;
+            s.waves[0][0].actions = vec![action("lethal", vec![damage(1500., Target::AllEnemies)])];
+        }
+        let mut b = build(1507, 160.);
+        b.eidolons = 1;
+        b.traces.b3 = true;
+        let mut s = install(s, b, 4);
+        s.max_av = if early { 70. } else { 150. };
+        for owner in ["a", "f0"] {
+            let hide = timed_status(
+                &mut s,
+                &format!("hide_{owner}"),
+                StatusKind::Control,
+                2,
+                &[battle_core::modifiers::Property::Restrict(
+                    Permission::Target,
+                )],
+                None,
+                Target::SelfUnit,
+            )
+            .unwrap();
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("m".into()),
+                ..Trigger::new(owner, BattleEvent::ActionEnd, vec![hide])
+            });
+        }
+        let affected = [
+            ("m", "blade_sp.zone"),
+            ("a", "blade_sp.team"),
+            ("f0", "blade_sp.e1"),
+        ];
+        for (limit, active) in [(1, true), (4, false)] {
+            s.max_actions = limit;
+            let r = simulate(&s, 42).unwrap();
+            for (target, id) in affected {
+                assert_eq!(
+                    state(&r, target).modifiers.iter().any(|m| m.id == id),
+                    active,
+                    "{target} {id} {early}"
+                );
+            }
+            if early && !active {
+                close(state(&r, "m").hp, 500.);
+            }
+        }
+    }
+}
