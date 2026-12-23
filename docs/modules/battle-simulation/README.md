@@ -61,7 +61,11 @@
 
 两个目标各自按实际经过的 AV 倒数，重复暂停同一目标保留原截止时间。暂停轮次期间仍可扣除复活罚时。友方关联计时条继续推进。旧场景的 `suspend_enemy_timeline` 保留组合语义。
 
-**已弃用**　旧类型名 `EnemyTimelineSuspension` 改用 `TimelineSuspension`。从敌方剩余暂停时间推断轮次等待的做法也已弃用。策略可直接读取轮次轴的 `waiting_av`。整队复活规则使用 `mechanics.currency_wars_revival`，逐人重复配置全队罚时的旧写法仅供兼容，个人覆盖仍受支持。
+**已弃用**　旧类型名 `EnemyTimelineSuspension` 改用 `TimelineSuspension`。从敌方剩余暂停时间推断轮次等待的做法也已弃用。仅绑定独立倒计时单位时，策略能在 `observation.axis` 中读取 `$countdown` 的 `waiting_av`。所有场景都可用 `cycle_remaining_av` 和 `cycle_suspension.remaining_av` 计算等待时间。余额为正时取两者之和，余额为零时取零。
+
+条件 `EnemyTimelineSuspended` 和 `CycleCountdownSuspended` 分别检查敌方行动与轮次。单独恢复轮次计时会保留已回答的插入窗口。
+
+整队复活规则使用 `mechanics.currency_wars_revival`，逐人重复配置全队罚时的旧写法仅供兼容，个人覆盖仍受支持。
 
 ## 货币战争复活倒计时
 

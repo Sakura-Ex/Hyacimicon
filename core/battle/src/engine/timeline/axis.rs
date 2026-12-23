@@ -124,17 +124,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn advance_to_next_axis(&mut self) -> Result<Next, String> {
         let enemy_locked = self.enemy_timeline_suspension.active();
         let cycle_locked = self.cycle_suspension.active();
-        let unlock = self
-            .enemy_timeline_suspension
-            .deadline()
-            .min(self.cycle_suspension.deadline());
+        let enemy_unlock = self.enemy_timeline_suspension.deadline();
+        let cycle_unlock = self.cycle_suspension.deadline();
+        let unlock = enemy_unlock.min(cycle_unlock);
         let cycle = if cycle_locked {
             f64::INFINITY
         } else {
             self.cycle_av()
         };
         let mut delta = cycle.min(unlock);
-        let mut next = Next::Boundary;
+        // 单独恢复轮次计时不会解锁敌方请求，沿用本次插入回答。
+        let mut next = if cycle_unlock < enemy_unlock {
+            Next::Continue
+        } else {
+            Next::Boundary
+        };
         let unit_first = self.input.mechanics.unit_before_cycle && cycle < unlock;
         for (i, axis) in self.active_axes() {
             if enemy_locked && axis.is_enemy(&self.units) {

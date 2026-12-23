@@ -94,6 +94,35 @@ fn enemy_actions_and_cycle_can_pause_independently() {
 }
 
 #[test]
+fn resuming_only_the_cycle_preserves_a_declined_insert() {
+    let mut s = locked(15.);
+    s.mechanics.triggers[0].effects = vec![Effect::SuspendCycleCountdown { duration_av: 15. }];
+    s.allies[0].stats.speed = 200.;
+    s.allies[0].initial_energy = 20.;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 20.,
+        ..action("ready", vec![damage(10., Target::AllEnemies)])
+    });
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let BattleStep::Decision(first) = session.advance().unwrap() else {
+        panic!()
+    };
+    assert_eq!(first.point, DecisionPoint::Insert);
+    assert!(!first.legal.is_empty());
+    close(first.observation.cycle_suspension.remaining_av, 15.);
+    close(first.observation.enemy_timeline_suspension.remaining_av, 0.);
+    assert!(first.observation.axis.iter().all(|a| a.id != "$countdown"));
+    let id = first.id;
+    session.submit(id, None).unwrap();
+    let BattleStep::Decision(next) = session.advance().unwrap() else {
+        panic!()
+    };
+    close(next.observation.now, 50.);
+    assert_eq!(next.point, DecisionPoint::NormalTurn);
+}
+
+#[test]
 fn arbitrary_duration_is_validated_and_overlapping_locks_do_not_refresh() {
     for duration in [0., -1., f64::INFINITY, f64::NAN] {
         assert!(simulate(&locked(duration), 42).is_err());

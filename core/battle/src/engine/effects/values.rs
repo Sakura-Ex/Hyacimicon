@@ -223,6 +223,7 @@ impl<F: DamageFormula> State<'_, F> {
                     && self.turn.map(state::NaturalTurn::axis) != Some(axis)
             }),
             Condition::EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
+            Condition::CycleCountdownSuspended => self.cycle_suspension.active(),
             Condition::TeamDamageToEnemy => self.team_damage_to_enemy(actor),
             Condition::TeamAttackHitEnemy => {
                 self.finished_attack_recipients(actor)

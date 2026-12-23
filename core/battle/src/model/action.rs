@@ -859,8 +859,10 @@ pub enum Condition {
     NoReadyEnemy,
     /// 施放前已确定的友方主目标或直接群体辅助目标包含监听者。
     SkillTargetsSelf,
-    /// 敌方自然行动条和倒计时正在暂停。
+    /// 敌方行动暂停时成立。轮次是否暂停由 [Self::CycleCountdownSuspended] 判断。
     EnemyTimelineSuspended,
+    /// 轮次自然推进暂停时成立。检查两项同时暂停可用 [Self::All] 组合两个条件。
+    CycleCountdownSuspended,
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     /// 当前逐目标作用域的接收者是事件来源。
