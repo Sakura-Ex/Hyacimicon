@@ -67,9 +67,10 @@ impl<'a> Axis<'a> {
         }
     }
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {
-        if self.dormant {
-            return false;
-        }
+        !self.dormant && self.owner_present(units)
+    }
+
+    pub(in crate::engine) fn owner_present(&self, units: &[state::CombatUnit<'_>]) -> bool {
         match self.kind {
             AxisKind::Normal(id)
             | AxisKind::Summon { owner: id, .. }

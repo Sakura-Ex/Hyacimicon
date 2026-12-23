@@ -403,7 +403,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .retain(|op| self.units[op.actor].position.is_some());
         self.field.axes.retain(|&i| {
             let axis = &self.axes[i];
-            !axis.is_enemy(&self.units) || axis.active(&self.units)
+            // 休眠轴仍属于场上的主人，补位后可以在原位置重新启用。
+            !axis.is_enemy(&self.units) || axis.owner_present(&self.units)
         });
     }
 
