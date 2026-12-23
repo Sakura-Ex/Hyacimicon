@@ -12,7 +12,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- re
 cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- batch core/battle/examples/duel.json 16 42
 ```
 
-[单挑](../../../core/battle/examples/duel.json)适合检查伤害和行动顺序。[多波战斗](../../../core/battle/examples/team-waves.json)搭配[操作记录](../../../core/battle/examples/team-waves-operations.json)验证选招、目标和换波。批量示例用主种子 42 派生 16 个子种子。查看批次结果时同时检查完成数和未完成数。[那刻夏样例](anaxa-scenario.md)演示排队补位、弹射选敌和配对实验。
+[单挑](../../../core/battle/examples/duel.json)适合检查伤害和行动顺序。[多波战斗](../../../core/battle/examples/team-waves.json)搭配[操作记录](../../../core/battle/examples/team-waves-operations.json)验证选招、目标和换波。批量示例用主种子 42 派生 16 个子种子。查看批次结果时同时检查完成数和未完成数。[那刻夏样例](anaxa-scenario.md)演示排队补位、弹射选敌和额外施放。
 
 ## Rust 接口
 
