@@ -4,26 +4,15 @@
 
 ## 运行和核对
 
-在仓库根目录执行。第一次编译后，配对实验沿用同一份调试版命令行程序。
+从仓库根目录直接运行仓库内的 JSON 样例。
 
 ```powershell
 cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- inspect core/battle/examples/anaxa-s2-full-battle.json
 cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- simulate core/battle/examples/anaxa-s2-full-battle.json 42
 cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- batch core/battle/examples/anaxa-s2-full-battle.json 8 42
-python -B core/battle/tools/evaluate_anaxa.py --count 4
 ```
 
-当前样例以种子 42 运行时，战斗在第 36 个动作后胜利，用时约 1083.33 AV。以 42 为主种子的 8 场批次全部完成。批次派生各场种子，每场结果可能与单局不同。[配对实验](../../../core/battle/tools/evaluate_anaxa.py)让各组使用相同的一组种子，还会对每组重复运行种子 42 并比对完整报告。
-
-## 复建场景
-
-[构建脚本](../../../core/battle/tools/scenarios/anaxa.py)使用 Python 标准库。下面的命令将样例写入临时目录，再运行场景和工具测试。确认差异符合预期后，可用同一脚本更新仓库中的样例。
-
-```powershell
-Set-Location core/battle
-python -B -m tools.scenarios.anaxa (Join-Path $env:TEMP ([IO.Path]::GetRandomFileName() + '.json'))
-python -B -m unittest discover -s tools/tests -q
-```
+当前样例以种子 42 运行时，战斗在第 36 个动作后胜利，用时约 1083.33 AV。以 42 为主种子的 8 场批次全部完成。批次派生各场种子，每场结果可能与单局不同。
 
 ## 样例约定
 
