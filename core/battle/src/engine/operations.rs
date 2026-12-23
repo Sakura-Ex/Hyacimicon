@@ -40,8 +40,8 @@ pub(super) struct ActiveAction<'a> {
     definition: &'a Action,
     /// 追击只继承敌方攻击目标。省略选敌时按动作定义判断。
     accepts_primary: Option<bool>,
-    /// 已执行分段选敌，当前绑定可能只用于回能等后续效果。
-    reselected: bool,
+    /// 分段技能从第一组起按实际命中的目标追击。后段也可能仅用主目标回能。
+    segmented_targeting: bool,
 }
 
 impl ActiveAction<'_> {
@@ -474,7 +474,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 重新选敌和友方技能按实际命中继承。普通动作与连击仍沿用原动作绑定。
         let by_hit = self
             .current_action
-            .is_some_and(|a| a.reselected || self.targets_allies(a.actor, a.definition));
+            .is_some_and(|a| a.segmented_targeting || self.targets_allies(a.actor, a.definition));
         let target = if by_hit {
             self.attack.hit_primary()
         } else {
@@ -1161,6 +1161,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             DecisionPoint::NormalTurn
         };
         self.begin_action(actor, skill, None, mode, primary)?;
+        // 第一次重新选敌前就可能有 AttackFinish，须在执行任何一组效果前确定继承方式。
+        self.track_segment_hits();
         self.advance_turn_segments(
             Segment {
                 actor,
@@ -1200,10 +1202,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.finish_action(actor, skill, None)
     }
 
-    pub(super) fn bind_next_enemy(&mut self, target: Option<usize>) {
-        self.bound_target = target;
+    pub(super) fn track_segment_hits(&mut self) {
         if let Some(active) = &mut self.current_action {
-            active.reselected = true;
+            active.segmented_targeting = true;
         }
     }
 
@@ -1219,7 +1220,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let skill = self.units[actor].spec.actions.get(action);
         if turn.is_some() {
             if let Some(i) = target {
-                self.bind_next_enemy(Some(i));
+                self.bound_target = Some(i);
             } else {
                 self.apply_effects(actor, &skill.id, &skill.effects[offset..=offset])?;
             }
@@ -1345,7 +1346,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: action.kind,
             mode,
             definition: action,
-            reselected: false,
+            segmented_targeting: false,
             accepts_primary: primary_target.map(|i| self.units[i].ally != self.units[actor].ally),
         });
         self.attack.owner = Some(actor);
