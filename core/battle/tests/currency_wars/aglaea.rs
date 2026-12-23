@@ -784,13 +784,24 @@ fn stored_garmentmaker_scenes_recover_only_the_missing_speed_base() {
         } else {
             s.mechanics.base_speed.remove(SPRITE);
         }
-        let bytes = serde_json::to_vec(&s).unwrap();
-        let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
-        let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
-        for input in [&decoded, &file.battle] {
-            let (owner, sprite) = opening_field_speeds(input);
-            close(owner, 172.);
-            close(sprite, expected);
+        // 旧场景直接把角色字段放在 mechanics 下。
+        let mut flat = serde_json::to_value(&s).unwrap();
+        let mechanics = flat["mechanics"].as_object_mut().unwrap();
+        let serde_json::Value::Object(fields) = mechanics.remove("characters").unwrap() else {
+            panic!("missing character settings");
+        };
+        mechanics.extend(fields);
+        for bytes in [
+            serde_json::to_vec(&s).unwrap(),
+            serde_json::to_vec(&flat).unwrap(),
+        ] {
+            let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
+            let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
+            for input in [&decoded, &file.battle] {
+                let (owner, sprite) = opening_field_speeds(input);
+                close(owner, 172.);
+                close(sprite, expected);
+            }
         }
     }
 }
