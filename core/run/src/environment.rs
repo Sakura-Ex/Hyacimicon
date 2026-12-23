@@ -114,6 +114,7 @@ pub enum EnvironmentError {
     InvalidConceptDraw(CharacterId),
     MissingContractDraws,
     InvalidContractEmblem(u32),
+    InvalidEmblemBinding(u32),
     InvalidContractMember {
         plane: u8,
         character: CharacterId,
@@ -358,6 +359,7 @@ impl EnvironmentSelection {
                 return Err(EnvironmentError::Opening(OpeningError::InvalidCosts(costs)));
             }
         }
+        run.check_emblem_bindings(&active.effect)?;
         if inputs.count_crown_income {
             run.enable_crown_income();
         }

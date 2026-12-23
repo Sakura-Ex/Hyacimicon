@@ -26,7 +26,7 @@
 - 120「长线利好」第 30 次付费手刷按原价或已有优惠价扣款，再发 20 金币。第 31 次起手刷最多 1 金币，零价仍免费。
 - 122「联席决策」在 2-6 增加一次投资策略三选一。外层处理策略后调用 `complete_investment`，正式进入 2-6 奖励关，此时仍可选择茶歇。原有三次投资不变。
 - 131「红钻贵族」和 132「蓝钻贵族」在开局分别给一枚红钻（350601）或蓝钻（350602），另给一个简易武装箱。钻石直接进入部品栏，箱子保留到玩家开箱。将 `EquipmentCatalog::S2_DIAMOND_RECIPES` 传给 `EquipmentCatalog::new` 或与其他配方拼接即可使用[第二赛季](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonCraft.json)的 21 对含钻配方。两枚钻石[不分颜色合成财富宝钻](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightCraftConfig.json#L326-L352)。红钻或蓝钻与八种简易装备分别合成阵营或流派星徽，与垃圾袋均合成欢愉星徽，见[星徽配方](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightCraftConfig.json#L513-L656)。箱内候选仍取自装备目录中的简易装备。
-- 2101–2105、2107–2119 的 18 种邀请各给一枚对应星徽。当前按进入 1-1 时发一次处理，可从部品栏穿戴。星徽对应的羁绊人数和战斗加成仍待接入。
+- 2101–2105、2107–2119 的 18 种邀请各给一枚对应星徽。当前按进入 1-1 时发一次处理，可从部品栏穿戴。已登记的星徽按[穿戴与计数](#星徽穿戴与计数)更新人数。
 - 138「成功经验」在商店升至 8 级后的三次正式入场各给 12 经验。例，1-1 结算升到 8 级后，奖励依次在 1-2、1-3 和 1-4 入账。1-3 的投资待选不计次，确认后进入节点才计一次。补给待选和重开战斗均不消耗次数。
 - 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。与神迹或战斗奖励叠加时，试算优先消耗环境次数，再消耗常驻次数。跨位面余额和多重优惠顺序待实测。试算须通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
 - 152「青梅牛马」在 1-1 给两个实习生投影仪。首次同时持有两个三星一费角色时，给一个完美投影仪。卖掉的角色不累计，奖励用完后再次达标也不补发。用 `projector_uses` 查看次数，用 `use_projector` 传入 `ProjectorKind::Intern` 或 `ProjectorKind::Perfect` 和目标实例。
@@ -37,6 +37,18 @@
 
 试算计入首次穿戴当次、奖励关和茶歇，跳过补给和投资待选。重开只看最终结算。只比较相邻两次结算，期间换下再装回同一角色不打断。结算时未上阵、未穿戴或更换角色会中断原进度。多件分别计时。只计实际穿戴，双龙吟复制的装备不再计一次。例如从 2-1 连续穿到 2-7，2-3 补给不计，在 2-4、2-7 各得一枚。计时起点、到账顺序、备战席资格、转手及多件叠加均待实测。
 
+## 星徽穿戴与计数
+
+角色目录用 `bind_s2_roles` 登记本局角色，用 `define_s2_trait` 登记羁绊的赛季编号、类别和门槛，再用 `set_innate_traits` 声明固有成员。把装备目录中对应的物品登记为 `StarEmblem`。例如 118 抽到 355201102 时，对应的赛季羁绊编号为 201102。两份目录按赛季编号配对，调用方无需另传本地羁绊编号。
+
+开局时对已配对的星徽检查本局目录内的全部固有成员。角色身份缺失返回 `MissingS2Roles`。成员不符，或已有配对却缺少合同、邀请发放的那一枚时，返回 `InvalidEmblemBinding`，保留待选。未登记任何配对时仍可只回放物品。
+
+`emblem_trait` 查询本局绑定。按[穿戴教程](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L458844-L458846)，[已上阵](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L461289)的角色穿戴已绑定的星徽后，`trait_status` 增加一名成员。角色的固有、额外和饮月选择已提供该羁绊时只计一人。部品栏、备战席和溢出格不计。换位、升星、出售、卸下或重铸后按装备实例更新，`drain_trait_changes` 只报告净档位变化。未绑定的物品只做装备操作。
+
+玩家调用 `equip_from_bag` 时先核对持有人。已绑定的星徽按[穿戴规则](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightEquipment.json#L9074-L9111)拒绝给已有同羁绊的角色穿戴，也不能给同一人穿[相同星徽](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L474158)。穿戴时合成先检查产物，冲突时原材料不动。普通购买、满席补购和投影仪升星都按保留角色的新星级核对合成后的装备，依原槽位顺序穿戴。饮月的穿戴资格取目标实例的星级，同名备战角色各自判断。冲突的星徽暂按退回部品栏处理，后续可穿戴装备补位，此顺序待实测。
+
+用 `battle_roster(start.id)` 读取当前尝试的羁绊人数和生效门槛。组装时覆盖场景模板的旧值。已接入的战斗机制使用这份名单，不再从星徽重复加人。[运营测试](../../../core/run/tests/environment/emblems.rs)核对穿戴、换位和合成。[组装测试](../../../core/match/tests/character_lineup.rs)从 2108 邀请获得星徽 355100902，核对穿戴、重开和卸下后 100902 的人数依次为 2、2、1。
+
 ## 佩佩与星徽回放
 
 [115「三星佩佩」和 116「粗星佩佩」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L318-L359)分别对应[后台 NPC 4 和 7](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNpcConfig.json#L41-L92)。通过 `EnvironmentInputs.peppy` 传入已揭晓的三枚星徽装备编号，逐槽核对 S2 目录及 `StarEmblem` 类别。用 `RunState::peppy()` 查看各槽当前穿戴或已转移的记录。缺少记录时返回 `MissingPeppyReplay`。星徽编号不在赛季表中时返回 `InvalidPeppyEmblem`，装备目录缺项或类别不符时返回 `MissingEquipment`，转移时点不合法时返回 `InvalidPeppyTransfer`。
@@ -45,7 +57,7 @@ NPC 独立于玩家阵容，试算不占普通格或人口，也不计星徽羁�
 
 [116 的星徽有时落入物品栏](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49775)。用 `transfer_on_entry` 按原槽位预置转移到部品栏的正式入场序号，1 至 20 对应 1-1 至 3-7，`None` 表示保留。115 要求三项均为 `None`。例如 `[Some(3), None, Some(3)]` 在确认投资并进入 1-3 时，依次移走第一个和第三个槽位的星徽，各在部品栏生成一个独立的装备实例。补给待选、锁店跳过发牌和重开战斗都不额外计次。只给策略提供当前局面，转移后可用实例编号在 `equipment()` 查找装备。
 
-转入部品栏后沿用通用装备穿戴流程。当前未检查星徽的专属穿戴限制，例如[星徽 355201102](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightEquipment.json#L9074-L9111) 的 `DressRuleUniqueAndExclusiveTrait`。试算允许重复编号和同次多槽转移，保留移空后的 NPC 记录。真实抽取范围、去重、普通格和人口占用、羁绊计数、掉落概率与时点、是否保留原件及空槽后的去留均待实测。
+转入部品栏后按[星徽穿戴与计数](#星徽穿戴与计数)核对角色和装备。试算允许佩佩携带重复编号的星徽，同一次可转移多槽，保留移空后的 NPC 记录。真实候选、掉落概率和转移时点仍待实测。
 
 ## 敌人词缀与敌后破坏
 

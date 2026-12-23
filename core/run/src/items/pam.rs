@@ -1,5 +1,5 @@
 use super::{Equipment, EquipmentKind, EquipmentLocation};
-use crate::{CharacterId, RunState, UnitId};
+use crate::{CharacterId, RunState};
 
 // 4.7 dfdfe3337 GridFightEquipment.DressRuleRoleOnly
 const PAM: u32 = 604202;
@@ -11,21 +11,8 @@ pub(super) fn implant(id: u32) -> bool {
 }
 
 impl RunState {
-    pub(super) fn can_wear(&self, unit: UnitId, definition: u32) -> bool {
-        !implant(definition) || self.catalog.s2_role(self.unit(unit).character) == Some(PAM)
-    }
-
-    pub(crate) fn return_incompatible_equipment(&mut self, id: UnitId, target: CharacterId) {
-        if self.catalog.s2_role(target) == Some(PAM) {
-            return;
-        }
-        for item in &mut self.items.equipment {
-            if implant(item.definition_id)
-                && matches!(item.location, EquipmentLocation::Equipped { unit, .. } if unit == id)
-            {
-                item.location = EquipmentLocation::Bag;
-            }
-        }
+    pub(super) fn can_wear_implant(&self, character: CharacterId, definition: u32) -> bool {
+        !implant(definition) || self.catalog.s2_role(character) == Some(PAM)
     }
 
     pub(crate) fn pam_trailblaze_power(&self) -> u32 {
@@ -36,7 +23,9 @@ impl RunState {
                 let EquipmentLocation::Equipped { unit, .. } = piece.location else {
                     return None;
                 };
-                if !self.field().contains(&Some(unit)) || !self.can_wear(unit, POWER) {
+                if !self.field().contains(&Some(unit))
+                    || !self.can_wear_implant(self.unit(unit).character, POWER)
+                {
                     return None;
                 }
                 match self.unit(unit).stars {

@@ -8,7 +8,9 @@ pub(super) fn ascended() -> RunState {
     let mut catalog =
         CharacterCatalog::new([0, 0, 1, 2, 3].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     let aha = catalog.character_id(4, 0);
-    let elation = catalog.define_trait(TraitKind::Style, [3, 5, 6, 8]);
+    let elation = catalog
+        .define_s2_trait(200702, TraitKind::Style, [3, 5, 6, 8])
+        .unwrap();
     let moon = catalog.define_trait(TraitKind::Faction, [3, 5, 7, 9]);
     catalog.set_innate_traits(aha, [elation]);
     let mut rules = MoonLordRules::new(aha, elation, moon);
@@ -39,6 +41,28 @@ pub(super) fn place(run: &mut RunState, cost: u8, ordinal: usize, stars: u8) -> 
     let pos = run.board.reward_position();
     run.set_position(pos, Some(id)).unwrap();
     id
+}
+
+#[test]
+fn elation_emblem_counts_the_fielded_wearer_and_returns_when_the_wearer_becomes_aha() {
+    let gear = crate::EquipmentCatalog::new(
+        [],
+        crate::ReforgePool::new(vec![], vec![], vec![], vec![355200702], [51, 52]),
+        Default::default(),
+    );
+    let mut run = ascended().with_equipment_catalog(gear.into());
+    assert!(run.set_shop_progress(2, 0));
+    let five = place(&mut run, 5, 0, 2);
+    let emblem = run.add_equipment(355200702);
+    assert!(run.equip_from_bag(emblem, five));
+    assert_eq!(run.moon_lord_progress().unwrap().elation_stars, 1);
+    run.swap_positions(Bench(0), Field(1)).unwrap();
+    assert_eq!(run.moon_lord_progress().unwrap().elation_stars, 3);
+    run.swap_positions(Bench(0), Field(1)).unwrap();
+    buy(&mut run, 463);
+    assert_eq!(run.unit(five).character, run.catalog().character_id(4, 0));
+    assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
+    assert_eq!(run.moon_lord_progress().unwrap().elation_stars, 1);
 }
 
 #[test]

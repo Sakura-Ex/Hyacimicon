@@ -1033,6 +1033,129 @@ fn hanya_receives_stage_attack_from_the_route_and_acts_from_back_row() {
 }
 
 #[test]
+fn s2_emblem_counts_follow_the_current_attempt_into_battle() {
+    use run_core::{
+        Consumable, CrystalQuality, CrystalReward, EquipmentCatalog, ReforgePool, StandardOpening,
+        TraitKind, TraitStatus,
+        environment::{EnvironmentAction, EnvironmentInputs, EnvironmentSelection},
+        session::BattleStart,
+    };
+
+    let mut catalog =
+        CharacterCatalog::new([2, 2, 0, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 110502, 130602, 140302, 140202])
+        .unwrap();
+    let faction = catalog
+        .define_s2_trait(100902, TraitKind::Faction, [2, 3, 4, 5, 6])
+        .unwrap();
+    let tribbie = catalog.character_id(4, 0);
+    let aglaea = catalog.character_id(5, 0);
+    let reserve = catalog.character_id(2, 1);
+    catalog.set_innate_traits(tribbie, [faction]);
+    catalog.set_innate_traits(reserve, [faction]);
+    let opening = StandardOpening {
+        layout: Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        starting_hp: 100,
+        lineup: [
+            (catalog.character_id(1, 0), Field(0)),
+            (catalog.character_id(1, 1), Field(1)),
+            (catalog.character_id(2, 0), Bench(0)),
+            (reserve, Bench(1)),
+        ],
+        catalog: catalog.into(),
+        bonuses: Default::default(),
+    };
+    let pool = ReforgePool::new(vec![], vec![], vec![], vec![355100902], [90, 91]);
+    let inputs = EnvironmentInputs {
+        equipment: EquipmentCatalog::new([], pool, Default::default()).into(),
+        ..Default::default()
+    };
+    let action = EnvironmentAction {
+        selection_id: 7,
+        revision: 0,
+        option_id: 0,
+    };
+    let (run, route) = EnvironmentSelection::new(7, 2, [2108, 2101, 2102])
+        .unwrap()
+        .choose(action, &opening, &inputs, |_| 0)
+        .unwrap();
+    let mut game = MatchSession::new(run, route).unwrap();
+
+    // Keep the opening costs legal and bring in two registered battle roles as rewards.
+    let drop = game.preparation().unwrap().add_crystal(
+        CrystalQuality::Gold,
+        [
+            CrystalReward::Character(aglaea),
+            CrystalReward::Character(tribbie),
+            CrystalReward::Item(Consumable::RemovalWrench),
+        ],
+    );
+    game.open_crystal(drop).unwrap();
+    game.reposition(Bench(2), Field(0)).unwrap();
+    game.reposition(Bench(3), Field(1)).unwrap();
+    let run = game.preparation().unwrap();
+    let wearer = run.field()[0].unwrap();
+    let emblem = run.equipment()[0];
+    assert_eq!(emblem.definition_id, 355100902);
+    assert_eq!(run.trait_status(faction).members, 1);
+    assert!(run.equip_from_bag(emblem.instance_id, wearer));
+
+    // Only the old trait data survives in the next unassembled template.
+    let mut template = scene();
+    template.allies.truncate(2);
+    let mut check = |game: &MatchSession, start: BattleStart, members, active_threshold| {
+        let expected = [LineupTrait {
+            id: Some(100902),
+            members,
+            active_threshold,
+        }];
+        assert_eq!(
+            game.run().trait_status(faction),
+            TraitStatus {
+                members,
+                active_threshold
+            }
+        );
+        assert_eq!(game.battle_roster(start.id).unwrap().traits, expected);
+        let mut s = template.clone();
+        let mut input = team();
+        input
+            .trait_status
+            .clone_from(&template.mechanics.trait_status);
+        start
+            .install_lineup_with(game, &mut s, input, |_, _| {})
+            .unwrap();
+        assert_eq!(s.mechanics.trait_status, expected);
+        simulate(&s, start.seed).unwrap();
+        template.mechanics.trait_status = s.mechanics.trait_status;
+    };
+    let first = game.start_battle(|| 42).unwrap();
+    check(&game, first, 2, 2);
+    let retry = game.restart_battle().unwrap();
+    assert_eq!(
+        game.battle_roster(first.id).unwrap_err(),
+        "stale battle attempt"
+    );
+    check(&game, retry, 2, 2);
+    game.finish_battle(
+        retry.id,
+        run_core::NodeResult::Win,
+        100.,
+        &mut vec![],
+        |_| 0,
+    )
+    .unwrap();
+    assert!(game.preparation().unwrap().use_removal_wrench(wearer));
+    let next = game.start_battle(|| 43).unwrap();
+    check(&game, next, 1, 0);
+}
+
+#[test]
 fn tribbie_uses_the_same_catalog_entry_for_both_rows() {
     for (field, row) in [(1, BattleRow::Front), (5, BattleRow::Back)] {
         let mut catalog =

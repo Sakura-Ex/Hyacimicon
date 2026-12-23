@@ -11,7 +11,16 @@ pub(super) struct Choice {
 
 impl Choice {
     fn contributes(self, id: TraitId) -> bool {
-        match self.field_stars {
+        self.contributes_at(self.field_stars, id)
+    }
+
+    // 同名备战角色的穿戴资格由自身星级决定。
+    pub(super) fn grants_to(self, unit: &crate::Unit, id: TraitId) -> bool {
+        self.character == unit.character && self.contributes_at(unit.stars, id)
+    }
+
+    fn contributes_at(self, stars: u8, id: TraitId) -> bool {
+        match stars {
             0 => false,
             1 | 2 => self.selected == Some(id),
             _ => self.options.contains(&id),

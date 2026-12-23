@@ -16,7 +16,7 @@ pub use projector::ProjectorKind;
 mod reforge;
 pub use reforge::{EquipmentKind, ReforgePool, ReforgeTarget};
 
-use crate::{RunState, UnitId};
+use crate::{RunState, Unit, UnitId};
 
 const EQUIPMENT_SLOTS: usize = 3;
 
@@ -96,16 +96,16 @@ impl Items {
         })
     }
 
-    fn combine_pair(&mut self, keep: usize, consume: usize) -> bool {
-        let Some(product) = self.catalog.product(
-            self.equipment[keep].definition_id,
-            self.equipment[consume].definition_id,
-        ) else {
-            return false;
-        };
+    fn product(&self, first: usize, second: usize) -> Option<u32> {
+        self.catalog.product(
+            self.equipment[first].definition_id,
+            self.equipment[second].definition_id,
+        )
+    }
+
+    fn combine_pair(&mut self, keep: usize, consume: usize, product: u32) {
         self.equipment[keep].definition_id = product;
         self.equipment.remove(consume);
-        true
     }
 
     pub(crate) fn return_to_bag(&mut self, owner: UnitId) -> std::ops::Range<usize> {
@@ -141,6 +141,7 @@ impl RunState {
     /// 初始化时传入共享定义表。后续动作直接查询该表。
     pub fn with_equipment_catalog(mut self, catalog: std::sync::Arc<EquipmentCatalog>) -> Self {
         self.items.catalog = catalog;
+        self.sync_trait_effects();
         self
     }
 
@@ -208,15 +209,21 @@ impl RunState {
             return false;
         }
         self.items.removal_wrench_uses -= 1;
+        self.sync_trait_effects();
         true
     }
 
     /// 使用指定的精密扳手卸下全部装备，该实例立即可再次使用。
     pub fn use_precision_wrench(&mut self, wrench: ConsumableId, unit: UnitId) -> bool {
-        self.items.consumables.contains(&ConsumableInstance {
+        if !self.items.consumables.contains(&ConsumableInstance {
             id: wrench,
             kind: Consumable::PrecisionWrench,
-        }) && !self.items.return_to_bag(unit).is_empty()
+        }) || self.items.return_to_bag(unit).is_empty()
+        {
+            return false;
+        }
+        self.sync_trait_effects();
+        true
     }
 
     pub fn equipment(&self) -> &[Equipment] {
@@ -244,6 +251,12 @@ impl Items {
     }
 }
 impl RunState {
+    // 已穿戴的装备变更定义时，人口和羁绊都可能变化。
+    fn sync_equipment_effects(&mut self) {
+        self.sync_team_slots();
+        self.sync_trait_effects();
+    }
+
     /// 用两件部品栏装备的实例 ID 合成，产物沿用第一件的 ID。
     pub fn combine_in_bag(&mut self, first_id: u32, second_id: u32) -> bool {
         if first_id == second_id {
@@ -255,11 +268,12 @@ impl RunState {
         ) else {
             return false;
         };
-        let combined = self.items.combine_pair(first, second);
-        if combined {
-            self.sync_team_slots();
-        }
-        combined
+        let Some(product) = self.items.product(first, second) else {
+            return false;
+        };
+        self.items.combine_pair(first, second, product);
+        self.sync_team_slots();
+        true
     }
 
     pub fn equipment_slot_count(&self, unit: UnitId) -> usize {
@@ -267,6 +281,56 @@ impl RunState {
             usize::from(self.unit(unit).stars).min(EQUIPMENT_SLOTS)
         } else {
             EQUIPMENT_SLOTS
+        }
+    }
+
+    /// 只认装备目录中的 S2 星徽和角色目录已声明的对应羁绊。
+    pub fn emblem_trait(&self, definition: u32) -> Option<crate::TraitId> {
+        use crate::traits::emblems::{EMBLEM_OFFSET, emblem_members};
+        emblem_members(definition)?;
+        if self.items.catalog.kind(definition) != Some(EquipmentKind::StarEmblem) {
+            return None;
+        }
+        self.catalog.s2_trait(definition - EMBLEM_OFFSET)
+    }
+
+    fn equipped_slots(
+        &self,
+        unit: UnitId,
+        except: Option<u32>,
+    ) -> [Option<usize>; EQUIPMENT_SLOTS] {
+        let mut slots = [None; EQUIPMENT_SLOTS];
+        for (index, item) in self.equipment().iter().enumerate() {
+            if let EquipmentLocation::Equipped { unit: owner, slot } = item.location
+                && owner == unit
+                && Some(item.instance_id) != except
+            {
+                slots[slot] = Some(index);
+            }
+        }
+        slots
+    }
+
+    fn can_wear(&self, wearer: &Unit, definition: u32, slots: &[Option<usize>]) -> bool {
+        if !self.can_wear_implant(wearer.character, definition) {
+            return false;
+        }
+        let Some(id) = self.emblem_trait(definition) else {
+            return true;
+        };
+        !self.has_trait_without_emblem(wearer, id)
+            && slots
+                .iter()
+                .flatten()
+                .all(|&i| self.equipment()[i].definition_id != definition)
+    }
+
+    /// 神迹变身保留实例。按目标角色核对原装备，不在备战席触发羁绊。
+    pub(crate) fn return_incompatible_equipment(&mut self, id: UnitId, target: Unit) {
+        for index in self.equipped_slots(id, None).into_iter().flatten() {
+            if !self.can_wear(&target, self.equipment()[index].definition_id, &[]) {
+                self.items.equipment[index].location = EquipmentLocation::Bag;
+            }
         }
     }
 
@@ -278,23 +342,26 @@ impl RunState {
         let Some(index) = self.items.bag_index(instance_id) else {
             return false;
         };
-        if !self.can_wear(unit, self.items.equipment[index].definition_id) {
-            return false;
-        }
-
-        let mut slots = [None; EQUIPMENT_SLOTS];
-        for (held, item) in self.items.equipment.iter().enumerate() {
-            if let EquipmentLocation::Equipped { unit: owner, slot } = item.location
-                && owner == unit
-            {
-                slots[slot] = Some(held);
-            }
-        }
-        for held in slots.iter().flatten().copied() {
-            if self.items.combine_pair(held, index) {
-                self.sync_team_slots();
+        let mut slots = self.equipped_slots(unit, None);
+        for (slot, held) in slots.into_iter().enumerate() {
+            let Some(held) = held else { continue };
+            if let Some(product) = self.items.product(held, index) {
+                // 穿戴合成发生在原材料所在槽，确认产物可穿后才消耗材料。
+                slots[slot] = None;
+                if !self.can_wear(self.unit(unit), product, &slots) {
+                    return false;
+                }
+                self.items.combine_pair(held, index, product);
+                self.sync_equipment_effects();
                 return true;
             }
+        }
+        if !self.can_wear(
+            self.unit(unit),
+            self.equipment()[index].definition_id,
+            &slots,
+        ) {
+            return false;
         }
         let Some(slot) = slots[..self.equipment_slot_count(unit)]
             .iter()
@@ -303,6 +370,7 @@ impl RunState {
             return false;
         };
         self.items.equipment[index].location = EquipmentLocation::Equipped { unit, slot };
+        self.sync_trait_effects();
         true
     }
 
@@ -312,6 +380,7 @@ impl RunState {
             return;
         }
         self.items.equipment[index].location = location;
+        self.sync_trait_effects();
     }
 
     pub fn remove_equipment(&mut self, index: usize) -> Equipment {
@@ -319,18 +388,25 @@ impl RunState {
         if removed.definition_id == WEALTH_CROWN {
             self.sync_team_slots();
         }
+        if removed.location != EquipmentLocation::Bag {
+            self.sync_trait_effects();
+        }
         removed
     }
 
-    /// 依角色与原装备槽排序；产物占用较早材料的位置，再将前三件装回角色。
-    pub(crate) fn merge_equipment(&mut self, keep: UnitId, consumed: &[UnitId]) {
-        let equipment = &mut self.items.equipment;
+    /// 依角色与原装备槽排序。产物占用较早材料的位置，再将前三件可穿戴装备装回角色。
+    pub(crate) fn merge_equipment(
+        &mut self,
+        keep: UnitId,
+        target: Unit,
+        consumed: &[(crate::Position, UnitId)],
+    ) {
         let mut ordered = Vec::new();
-        for (index, item) in equipment.iter().enumerate() {
+        for (index, item) in self.equipment().iter().enumerate() {
             if let EquipmentLocation::Equipped { unit, slot } = item.location {
                 let rank = if unit == keep {
                     0
-                } else if let Some(i) = consumed.iter().position(|&id| id == unit) {
+                } else if let Some(i) = consumed.iter().position(|&(_, id)| id == unit) {
                     i + 1
                 } else {
                     continue;
@@ -338,25 +414,39 @@ impl RunState {
                 ordered.push((rank, slot, index));
             }
         }
+        let mut slots = [None; EQUIPMENT_SLOTS];
+        // 两张材料都来自商店时没有新装备，无冲突就保留原槽位。
+        if consumed.is_empty()
+            && ordered.iter().all(|&(_, _, index)| {
+                self.can_wear(&target, self.equipment()[index].definition_id, &slots)
+            })
+        {
+            return;
+        }
         ordered.sort_unstable();
         let mut kept: Vec<usize> = Vec::new();
         let mut used = Vec::new();
         for (_, _, index) in ordered {
-            let definition = equipment[index].definition_id;
-            if let Some((earlier, product)) = kept.iter().find_map(|&previous| {
-                self.items
-                    .catalog
-                    .product(equipment[previous].definition_id, definition)
-                    .map(|product| (previous, product))
-            }) {
-                equipment[earlier].definition_id = product;
+            if !consumed.is_empty()
+                && let Some((earlier, product)) = kept.iter().find_map(|&previous| {
+                    self.items
+                        .product(previous, index)
+                        .map(|product| (previous, product))
+                })
+            {
+                self.items.equipment[earlier].definition_id = product;
                 used.push(index);
             } else {
                 kept.push(index);
             }
         }
-        for (slot, index) in kept.into_iter().enumerate() {
-            equipment[index].location = if slot < EQUIPMENT_SLOTS {
+        for index in kept {
+            let definition = self.equipment()[index].definition_id;
+            self.items.equipment[index].location = if let Some(slot) =
+                slots.iter().position(Option::is_none)
+                && self.can_wear(&target, definition, &slots)
+            {
+                slots[slot] = Some(index);
                 EquipmentLocation::Equipped { unit: keep, slot }
             } else {
                 EquipmentLocation::Bag
@@ -364,7 +454,7 @@ impl RunState {
         }
         used.sort_unstable();
         for index in used.into_iter().rev() {
-            equipment.remove(index);
+            self.items.equipment.remove(index);
         }
         self.sync_team_slots();
     }
@@ -373,13 +463,11 @@ impl RunState {
         match location {
             EquipmentLocation::Bag => true,
             EquipmentLocation::Equipped { unit, slot } => {
-                self.has_unit(unit)
-                    && self.can_wear(unit, item.definition_id)
-                    && slot < self.equipment_slot_count(unit)
-                    && self
-                        .equipment()
-                        .iter()
-                        .all(|e| e.instance_id == item.instance_id || e.location != location)
+                if !self.has_unit(unit) || slot >= self.equipment_slot_count(unit) {
+                    return false;
+                }
+                let slots = self.equipped_slots(unit, Some(item.instance_id));
+                slots[slot].is_none() && self.can_wear(self.unit(unit), item.definition_id, &slots)
             }
         }
     }

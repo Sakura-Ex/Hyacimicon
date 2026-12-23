@@ -3,9 +3,9 @@ use run_core::{
     CrystalReward, EquipmentKind, EquipmentLocation, TraitKind, environment::ContractDraws,
 };
 
-const GUARD: u32 = 355201102;
+pub(super) const GUARD: u32 = 355201102;
 
-fn setup(bound: bool) -> (StandardOpening, EnvironmentInputs) {
+pub(super) fn setup(bound: bool) -> (StandardOpening, EnvironmentInputs) {
     let mut catalog =
         CharacterCatalog::new([4, 2, 1, 1, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     let roles = [

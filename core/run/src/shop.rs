@@ -195,10 +195,7 @@ impl RunState {
 
         // 满席的商店材料直接参与升星，没有临时站位或实例。
         let promoted = first.ok_or(PurchaseError::BenchFull)?;
-        let (_, keep) = promoted;
-        if let Some((position, consumed)) = second {
-            self.consume_promotion_material(keep, position, consumed);
-        } else {
+        if second.is_none() {
             let other = self
                 .offers()
                 .iter()
@@ -219,7 +216,7 @@ impl RunState {
         if let Some(pool) = &mut self.pool {
             pool.acquire_reserved(character, count * offer.copies());
         }
-        self.promote_unit(promoted);
+        self.promote_unit(promoted, second.as_slice());
         Ok((self.finish_promotion(promoted, character), count))
     }
 
@@ -245,35 +242,27 @@ impl RunState {
             })
     }
 
-    pub(crate) fn consume_promotion_material(
+    // 满席补购两张时没有实体材料，仍按升星后的角色核对穿戴资格。
+    pub(crate) fn promote_unit(
         &mut self,
-        keep: UnitId,
-        position: Position,
-        consumed: UnitId,
+        (position, keep): (Position, UnitId),
+        materials: &[(Position, UnitId)],
     ) {
-        self.merge_equipment(keep, &[consumed]);
-        self.write_position(position, None);
-        self.remove_reserved_unit(consumed);
-    }
-
-    pub(crate) fn promote_unit(&mut self, (position, unit): (Position, UnitId)) {
-        self.unit_mut(unit).stars += 1;
+        self.unit_mut(keep).stars += 1;
+        self.merge_equipment(keep, *self.unit(keep), materials);
+        for &(position, id) in materials {
+            self.write_position(position, None);
+            self.remove_reserved_unit(id);
+        }
         if matches!(position, Position::Field(_)) {
-            self.field_unit_promoted(unit);
+            self.field_unit_promoted(keep);
         }
     }
 
     fn merge_three(&mut self, mut copies: [(Position, UnitId); 3]) -> (Position, UnitId) {
         copies.sort_unstable_by_key(|(position, _)| *position);
-        let [survivor, (pos_b, b), (pos_c, c)] = copies;
-        let (_, keep) = survivor;
-        self.merge_equipment(keep, &[b, c]);
-        for (position, id) in [(pos_b, b), (pos_c, c)] {
-            self.write_position(position, None);
-            self.remove_reserved_unit(id);
-        }
-        self.promote_unit(survivor);
-        survivor
+        self.promote_unit(copies[0], &copies[1..]);
+        copies[0]
     }
 
     pub(crate) fn finish_promotion(

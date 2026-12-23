@@ -1,4 +1,5 @@
-use super::{Effect, EnvironmentError, EnvironmentInputs, contract::emblem_members};
+use super::{Effect, EnvironmentError, EnvironmentInputs};
+use crate::traits::emblems::emblem_members;
 use crate::{
     EquipmentKind, RunState,
     items::Items,

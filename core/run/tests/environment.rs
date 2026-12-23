@@ -685,6 +685,9 @@ mod trotter;
 #[path = "environment/concept.rs"]
 mod concept;
 
+#[path = "environment/emblems.rs"]
+mod emblems;
+
 #[path = "environment/contract.rs"]
 mod contract;
 

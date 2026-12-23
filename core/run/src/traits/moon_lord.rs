@@ -113,8 +113,12 @@ impl RunState {
         let rules = self.traits.moon_lord_rules();
         let native = &self.catalog.get(ch).innate_traits;
         let extra = self.extra_traits(ch);
-        let has =
-            |id| native.contains(&id) || extra.contains(&id) || self.imbibitor_contributes(ch, id);
+        let has = |id| {
+            native.contains(&id)
+                || extra.contains(&id)
+                || self.imbibitor_contributes(ch, id)
+                || self.traits.worn_emblems.contains(&(ch, id))
+        };
         (has(rules.elation), has(rules.moon_game))
     }
 

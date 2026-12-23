@@ -1,5 +1,8 @@
 use super::{Effect, EnvironmentError};
-use crate::{CharacterCatalog, CharacterId, RunState};
+use crate::{
+    CharacterCatalog, CharacterId, RunState, TraitId,
+    traits::emblems::{EMBLEM_OFFSET, emblem_members},
+};
 
 /// 118 已揭晓的星徽物品编号和按位面顺序排列的三个局内角色编号。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,6 +43,41 @@ impl ContractDraws {
 }
 
 impl RunState {
+    /// 只有两份目录都登记了同一枚星徽时，才核对该赛季羁绊的固有成员。
+    pub(super) fn check_emblem_bindings(&self, effect: &Effect) -> Result<(), EnvironmentError> {
+        use EnvironmentError::{InvalidEmblemBinding, MissingS2Roles};
+        let mut bound = false;
+        let catalog = self.catalog();
+        for index in 0..catalog.trait_count() {
+            let id = TraitId::from_index(index);
+            let Some(number) = catalog.trait_definition(id).s2_id else {
+                continue;
+            };
+            let definition = EMBLEM_OFFSET + number;
+            let Some(members) = emblem_members(definition) else {
+                continue;
+            };
+            if self.emblem_trait(definition).is_none() {
+                continue;
+            }
+            bound = true;
+            for row in 0..catalog.tier_range(4).end {
+                let ch = catalog.id_at(row);
+                let role = catalog.s2_role(ch).ok_or(MissingS2Roles)?;
+                if members.contains(&role) != catalog.get(ch).innate_traits.contains(&id) {
+                    return Err(InvalidEmblemBinding(definition));
+                }
+            }
+        }
+        if bound
+            && let Effect::Contract(ContractDraws { emblem, .. }) | Effect::Emblem(emblem) = effect
+            && self.emblem_trait(*emblem).is_none()
+        {
+            return Err(InvalidEmblemBinding(*emblem));
+        }
+        Ok(())
+    }
+
     pub(crate) fn enter_environment_boss(&mut self, plane: usize) {
         if let Some(Effect::Contract(draws)) =
             self.environment.as_ref().map(|active| &active.effect)
@@ -47,35 +85,4 @@ impl RunState {
             self.grant_reward_character(draws.boss_recruits[plane]);
         }
     }
-}
-
-// 4.7 S2 赛季物品经装备的 EquipFuncParamList 对应角色的固有 TraitList。
-// 这里只核对固有成员关系，不能据此确定实际抽取池。
-pub(super) fn emblem_members(definition: u32) -> Option<&'static [u32]> {
-    Some(match definition {
-        355100102 => &[121002, 121402, 121502, 121802, 122002, 122102, 122202],
-        355100202 => &[140202, 140402, 140502, 140602, 140902, 141002, 141302],
-        355100302 => &[131302, 150102, 150302, 150402, 150502, 150602, 150702],
-        355100402 => &[110502, 110702, 120302, 122502, 130402, 131502, 140102],
-        355100502 => &[100402, 121302, 122402, 131302, 151002, 604202, 800902],
-        355100602 => &[111202, 131402, 150202, 150302, 151202, 151302],
-        355100802 => &[100502, 131002, 150602, 150702, 800902],
-        355100902 => &[120802, 121702, 130602, 140302, 141202],
-        355101002 => &[130602, 130702, 130802, 132102, 141302],
-        355101202 => &[140402, 140702, currency_wars_rules::PHAINON_ROLE, 141502],
-        355200102 => &[111202, 122002, 122402, 130402, 130902, 140302, 150402],
-        355200202 => &[100502, 110302, 110502, 121002, 121802, 130702, 141002],
-        355200302 => &[100402, 122202, 130802, 131402, 140102, 140602, 150702],
-        355200402 => &[121102, 121202, 121502, 131302, 140202, 140502, 141202],
-        355200502 => &[121402, 122502, 131002, 131502, 131702, 132102],
-        355200602 => &[120402, 140702, 140902, 141302, 141502, 151202],
-        355200702 => &[
-            130602, 150102, 150202, 150602, 151112, 151122, 151132, 151302,
-        ],
-        355200802 => &[110702, 120502, 120802, 122102, 140402],
-        355200902 => &[121702, 150502, 151002, 151202, 800902],
-        355201002 => &[110502, 120302, 121102, 121702, 122202, 140902],
-        355201102 => &[120802, 130402, 150302],
-        _ => return None,
-    })
 }

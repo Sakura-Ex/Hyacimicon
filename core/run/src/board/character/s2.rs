@@ -38,13 +38,21 @@ impl CharacterCatalog {
         if number % 100 != 2 || !range.contains(&number) {
             return Err(format!("invalid S2 trait {number} for {:?}", kind));
         }
-        if self.traits.iter().any(|t| t.s2_id == Some(number)) {
+        if self.s2_trait(number).is_some() {
             return Err(format!("duplicate S2 trait {number}"));
         }
         let id = self.define_trait(kind, thresholds);
         self.traits[id.index()].s2_id = Some(number);
         Ok(id)
     }
+
+    pub(crate) fn s2_trait(&self, number: u32) -> Option<TraitId> {
+        self.traits
+            .iter()
+            .position(|t| t.s2_id == Some(number))
+            .map(TraitId::from_index)
+    }
+
     /// 目录提供方在共享前按本地行顺序绑定一次。可取赛季子集，须覆盖当前目录。
     pub fn bind_s2_roles(&mut self, roles: &[u32]) -> Result<(), S2RoleError> {
         use S2RoleError::*;

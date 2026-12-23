@@ -11,6 +11,7 @@ pub use wish::WishProgress;
 mod phainon;
 mod svarog;
 pub use svarog::SvarogProgress;
+pub(crate) mod emblems;
 mod imbibitor;
 mod targets;
 use std::collections::HashMap;
@@ -74,6 +75,7 @@ pub(crate) struct Traits {
     changes: Vec<TraitThresholdChange>,
     counts: Box<[TraitStatus]>,
     extra: HashMap<CharacterId, Vec<TraitId>>,
+    worn_emblems: Vec<(CharacterId, TraitId)>,
 }
 
 impl Traits {
@@ -95,6 +97,7 @@ impl Traits {
             changes: Vec::new(),
             counts: vec![TraitStatus::default(); catalog.trait_count()].into(),
             extra: HashMap::new(),
+            worn_emblems: Vec::new(),
         }
     }
 }
@@ -202,7 +205,8 @@ impl RunState {
         }
     }
 
-    fn sync_trait_effects(&mut self) {
+    pub(crate) fn sync_trait_effects(&mut self) {
+        self.sync_emblems();
         self.sync_moon_lord();
         self.sync_aha();
         self.sync_garden();
@@ -223,11 +227,7 @@ impl RunState {
             self.unit_mut(back).stars = self.unit(source).stars;
         }
         self.update_imbibitor(None, Some(unit));
-        if self.unit(unit).stars == 3 {
-            self.sync_trait_effects();
-        } else {
-            self.sync_moon_lord();
-        }
+        self.sync_trait_effects();
     }
 
     pub(crate) fn field_traits_changed(

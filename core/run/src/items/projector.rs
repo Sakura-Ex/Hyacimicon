@@ -95,12 +95,8 @@ impl RunState {
                 self.write_position(position, Some(copy));
                 (position, copy)
             }
-            ProjectorPlacement::Promote {
-                survivor,
-                material: (position, consumed),
-            } => {
-                self.consume_promotion_material(survivor.1, position, consumed);
-                self.promote_unit(survivor);
+            ProjectorPlacement::Promote { survivor, material } => {
+                self.promote_unit(survivor, &[material]);
                 if let Some(pool) = &mut self.pool {
                     pool.acquire_reserved(character, 1);
                 }
