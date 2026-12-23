@@ -880,6 +880,49 @@ mod recorded {
     }
 
     #[test]
+    fn a_bounce_keeps_its_frozen_landing_when_a_child_reselects_an_enemy() {
+        for (selector, event, draw, hp) in [
+            (
+                Target::ContextTarget,
+                BattleEvent::AfterAttack,
+                None,
+                [890., 500., 1000.],
+            ),
+            (
+                Target::ContextTarget,
+                BattleEvent::AttackCompleted,
+                None,
+                [890., 500., 1000.],
+            ),
+            (
+                Target::AbilityTarget,
+                BattleEvent::AfterAttack,
+                None,
+                [1000., 390., 1000.],
+            ),
+            (
+                Target::AbilityTarget,
+                BattleEvent::AttackCompleted,
+                Some("c"),
+                [1000., 490., 900.],
+            ),
+        ] {
+            let mut s = scene(vec![Effect::Bounce {
+                hits: 1,
+                repeat_factor: 1.,
+                effects: vec![enemy_segment(), damage(10., selector)],
+            }]);
+            s.waves[0][1].initial_hp = 500.;
+            s.mechanics.triggers[0].event = event;
+            // 弹射落在 A，子效果把后续动作目标改为 B。两者只按实际命中继承。
+            let r = play(&s, Some("a"), None, draw, 1).unwrap();
+            for (id, expected) in ["a", "b", "c"].into_iter().zip(hp) {
+                close(state(&r, id).hp, expected);
+            }
+        }
+    }
+
+    #[test]
     fn invalidated_requests_neither_draw_nor_pay() {
         for reason in ["empty", "locked", "energy", "points"] {
             let mut s = scene(vec![damage(10., Target::AllEnemies)]);

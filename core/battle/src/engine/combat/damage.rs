@@ -461,12 +461,16 @@ impl<F: DamageFormula> State<'_, F> {
         if self.attack.owner != Some(actor) {
             return;
         }
-        if self.bound_target == Some(victim)
-            && self.attack.finished_len.is_none()
-            && (selector == Target::AbilityTarget
-                || (selector == Target::ContextTarget
-                    && self.target_frame.is_some_and(|f| f.from_primary)))
-        {
+        // 直接选中的对象就是本击的主目标。弹射、扩散等上下文保留选人时的中心，
+        // 子效果重新选敌只改变后续 AbilityTarget 的绑定。
+        let primary = match selector {
+            Target::AbilityTarget => true,
+            Target::ContextTarget => self
+                .target_frame
+                .is_some_and(|f| f.from_primary && f.primary == Some(victim)),
+            _ => false,
+        };
+        if primary && self.attack.finished_len.is_none() {
             self.attack.group_primary_hit = Some(victim);
             self.attack.original_hit |= self.attack.original_target == Some(victim);
         }
