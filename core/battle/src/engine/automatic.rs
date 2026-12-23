@@ -7,16 +7,24 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         point: DecisionPoint,
         actor: Option<usize>,
+        whole_battle: bool,
     ) -> Result<Option<BoundOperation>, String> {
         if let Some(i) = actor.filter(|&i| self.transformed(i)) {
-            if self.form_candidates(i, point).next().is_none() {
+            if self.turn_candidates(i, point).next().is_none() {
                 return Ok(None);
             }
             return self.automatic_form_action(i, point).map(Some);
         }
-        let choice = self.legal_operations(point, actor).find(|op| {
-            self.accepts_enhancement(actor, point, op) && self.automatic_choice(actor, op)
-        });
+        let choice = if whole_battle {
+            self.legal_operations(point, actor).find(|op| {
+                self.accepts_enhancement(actor, point, op) && self.automatic_choice(actor, op)
+            })
+        } else {
+            actor.and_then(|i| {
+                self.turn_candidates(i, point)
+                    .find(|op| self.automatic_choice(actor, op))
+            })
+        };
         if choice.is_none() && actor.is_some_and(|i| self.turn_actions(i, point).next().is_some()) {
             return Err("turn policy declined all legal actions".into());
         }
@@ -24,7 +32,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 变身优先表自行判断使用时机。切换强化档位时仍需确保下一档有愿意使用的普攻。
-    fn form_candidates(
+    fn turn_candidates(
         &self,
         actor: usize,
         point: DecisionPoint,
@@ -113,7 +121,7 @@ impl<F: DamageFormula> State<'_, F> {
         let form = self.form.as_ref().ok_or("missing active transformation")?;
         for (id, checks) in &form.rule.actions {
             let action = self.units[actor].spec.actions.find(id, |_| true);
-            let Some(op) = self.form_candidates(actor, point).find(|op| {
+            let Some(op) = self.turn_candidates(actor, point).find(|op| {
                 op.actor == self.observed_actor_index(actor) && Some(op.action) == action
             }) else {
                 continue;
