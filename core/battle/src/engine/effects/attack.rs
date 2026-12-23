@@ -18,7 +18,7 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
     )
 }
 
-// 独立攻击和附伤使用各自的攻击帧。只检查可能追加当前攻击命中的子效果。
+// 独立攻击使用自己的帧。附伤、击破和削韧仍可能增加当前帧累计伤害。
 fn can_extend_attack(effect: &Effect) -> bool {
     extends_frame(effect, 0)
 }
@@ -30,7 +30,16 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
     }
     let nested = |effects: &[Effect]| effects.iter().any(|e| extends_frame(e, depth + 1));
     match effect {
-        Effect::AttackFinish => true,
+        Effect::AttackFinish
+        | Effect::AdditionalDamage { .. }
+        | Effect::AdditionalBreakDamage { .. }
+        | Effect::Toughness { .. }
+        | Effect::DynamicToughness { .. }
+        | Effect::DynamicElementalToughness { .. }
+        | Effect::ElementalToughness { .. }
+        | Effect::ImaginaryToughness { .. }
+        // 评分选敌会读取当前敌人的状态，先沿用本次攻击的目标和计分。
+        | Effect::WithScoredEnemy { .. } => true,
         Effect::Chance { effects, .. }
         | Effect::DynamicChance { effects, .. }
         | Effect::Limited { effects, .. }
@@ -38,7 +47,6 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
         | Effect::WithAttackTypeAlias { effects, .. }
         | Effect::ForEachAttackTarget { effects }
         | Effect::WithTargets { effects, .. }
-        | Effect::WithScoredEnemy { effects, .. }
         | Effect::WithEnemyTargets { effects, .. }
         | Effect::Repeat { effects, .. } => nested(effects),
         Effect::RetargetAttackRandom {

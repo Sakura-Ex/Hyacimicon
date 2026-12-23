@@ -1228,7 +1228,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = segment.actor;
         let skill = self.units[actor].spec.actions.get(segment.action);
         while segment.offset < skill.effects.len() {
-            self.apply_effects(actor, &skill.id, &skill.effects[from..segment.offset])?;
+            let (prefix, following) = skill.effects[from..].split_at(segment.offset - from);
+            self.apply_attack_chunk(actor, &skill.id, prefix, following)?;
             if self.units[actor].alive() && self.has_segment_target(actor) {
                 self.segment = Some(segment);
                 return Ok(());

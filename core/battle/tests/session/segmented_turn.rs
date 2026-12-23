@@ -276,6 +276,34 @@ fn a_scored_ultimate_completes_a_manually_ended_attack_with_no_tail() {
 }
 
 #[test]
+fn scoring_another_enemy_keeps_the_attack_open_with_either_selection_mode() {
+    for manual in [false, true] {
+        let mut s = scene(vec![
+            damage(100., Target::EnemyLowestHp),
+            Effect::AttackFinish,
+            Effect::WithScoredEnemy {
+                key: "score".into(),
+                manual,
+                effects: vec![gain(Target::SelfUnit, -10.)],
+            },
+        ]);
+        s.mechanics.triggers = vec![hook(
+            BattleEvent::AttackCompleted,
+            gain(Target::SelfUnit, 10.),
+        )];
+        s.allies[0].initial_energy = 100.;
+        let action = &mut s.allies[0].actions[0];
+        action.kind = ActionKind::Ultimate;
+        action.energy_cost = 100.;
+        s.allies[0].actions.push(idle());
+        let result = simulate(&s, 42).unwrap();
+        close(state(&result, "first").hp, 800.);
+        close(state(&result, "hero").energy, 10.);
+        assert_eq!(result.actions, 1);
+    }
+}
+
+#[test]
 fn a_resource_only_loop_sees_the_completed_attack_before_the_next_selection() {
     let mut s = scene(vec![
         damage(100., Target::AbilityTarget),
