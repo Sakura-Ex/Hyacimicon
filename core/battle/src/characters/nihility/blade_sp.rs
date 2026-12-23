@@ -242,6 +242,16 @@ fn basic(b: &CharacterBuild) -> Action {
         ],
     )
 }
+
+/// 本体与货币战争前后台共用追击消耗，各自判断当前能否出手。
+pub(crate) fn follow_up_cost(rank: u8) -> f64 {
+    if rank >= 2 {
+        7.
+    } else {
+        9.
+    }
+}
+
 fn skill(b: &CharacterBuild, follow: bool) -> Action {
     let multiplier = 1. + 0.1 * growth(b.levels.skill + 2 * u8::from(b.eidolons >= 5));
     let ty = if follow {
@@ -251,7 +261,7 @@ fn skill(b: &CharacterBuild, follow: bool) -> Action {
     };
     let mut effects = vec![];
     if follow {
-        let cost = if b.eidolons >= 2 { 7. } else { 9. };
+        let cost = follow_up_cost(b.eidolons);
         let talent = 15. + growth(b.levels.talent + 2 * u8::from(b.eidolons >= 3));
         effects.extend([
             set(CHARGE, sub(var(CHARGE), n(cost))),
@@ -319,16 +329,22 @@ fn ultimate(b: &CharacterBuild, level: f64) -> Action {
     action("blade_sp.ultimate", ActionKind::Ultimate, 5., effects)
 }
 
-// 满额后保留多出的充能。每次追击执行时才扣除，追击本身也会再次触发攻击结束。
+// 排队期间退界或降至 1 点生命时保留充能。实际出手才扣除，追击本身也能充能。
 fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
-    let threshold = if b.eidolons >= 2 { 7. } else { 9. };
+    let threshold = follow_up_cost(b.eidolons);
+    let condition = all(vec![
+        active(),
+        enough_hp(),
+        compare(var(CHARGE), Comparison::GreaterEqual, threshold),
+    ]);
+    scene.add_persistent_listener(
+        condition.clone(),
+        PersistentResponse::FollowUp {
+            action: FOLLOW.into(),
+        },
+    );
     let ready = when(
-        all(vec![
-            active(),
-            enough_hp(),
-            compare(var(CHARGE), Comparison::GreaterEqual, threshold),
-            Condition::CanFollowUp,
-        ]),
+        condition,
         vec![Effect::RequestUniqueFollowUp {
             action: FOLLOW.into(),
             inherit_primary: false,
@@ -398,10 +414,9 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
             Condition::EventFlag {
                 flag: EventFlag::TargetIsSelf,
             },
-            vec![update_lock(), ready.clone()],
+            vec![update_lock(), ready],
         )],
     );
-    listen(scene, BattleEvent::ActionEnd, false, vec![ready]);
 }
 fn floor_energy() -> Effect {
     when(

@@ -877,3 +877,31 @@ fn duplicate_charge_rejects_the_whole_pair_and_allows_retry() {
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "moon").dynamic_values[key], 42.);
 }
+
+#[test]
+fn ex_rank_resumes_every_paid_group_after_follow_up_unlock() {
+    let mut b = build(1213);
+    b.ex_rank = true;
+    let mut s = scene(b, 0, TeamBuild::default());
+    s.ally_skill_points = SkillPoints {
+        initial: 10,
+        maximum: 10,
+    };
+    s.allies[1].stats.speed = 200.;
+    s.allies[1].actions = vec![Action {
+        kind: ActionKind::Skill,
+        sp_cost: 10,
+        ..idle()
+    }];
+    s.max_av = 55.;
+    s.max_actions = 10;
+    super::block_follow_until(&mut s, "moon", BattleEvent::BattleStart, None, "friend");
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 3);
+    close(
+        state(&r, "moon").dynamic_values["imbibitor_lunae.spent"],
+        0.,
+    );
+    close(state(&r, "moon").energy, 10.);
+    assert_eq!(r.ally_skill_points, 0);
+}

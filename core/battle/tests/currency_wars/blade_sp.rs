@@ -648,3 +648,46 @@ fn sixth_eidolon_skill_adds_one_extra_charge_in_the_back_row() {
         close(*charge, if rank == 5 { 1. } else { 2. });
     }
 }
+
+#[test]
+fn back_follow_up_resumes_at_its_own_threshold_after_unlock() {
+    for (rank, threshold) in [(0, 9.), (2, 7.)] {
+        let mut b = build(150702, 0.);
+        b.eidolons = rank;
+        let mut s = raw(Back, 1);
+        s.allies[1].stats.speed = 550.;
+        let mut s = install(s, b, 6);
+        s.max_av = 21.;
+        let key = "blade_sp.back.charge";
+        s.mechanics
+            .dynamic_values
+            .get_mut("m")
+            .unwrap()
+            .insert(key.into(), threshold - 1.);
+        super::block_follow_until(&mut s, "m", BattleEvent::BattleStart, None, "a");
+        let r = simulate(&s, 42).unwrap();
+        // 队友攻击后立即解控。自身追击贡献下一轮的一层。
+        assert_eq!(r.actions, 2);
+        close(state(&r, "m").dynamic_values[key], 1.);
+    }
+}
+
+#[test]
+fn phasing_the_only_enemy_does_not_drop_a_ready_zone_follow_up() {
+    for id in [1507, 150702] {
+        let mut s = raw(Front, 1);
+        s.allies[1].stats.speed = 150.;
+        super::phase_first_enemy(&mut s, 1., false);
+        let mut s = install(s, build(id, 160.), 4);
+        s.max_av = 68.;
+        s.mechanics
+            .dynamic_values
+            .entry("m".into())
+            .or_default()
+            .insert("blade_sp.charge".into(), 8.);
+        let r = play(&s, &[U, A]);
+        assert_eq!(r.actions, 3);
+        close(state(&r, "m").dynamic_values["blade_sp.charge"], 1.);
+        assert!(state(&r, "f0").hp < 100000.);
+    }
+}

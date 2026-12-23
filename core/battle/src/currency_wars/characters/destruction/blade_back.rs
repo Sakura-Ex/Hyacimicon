@@ -1,7 +1,7 @@
 //! 4.7 S2 后台刃 120502。dfdfe3337 的 GridFightRoleStar、BackBESkillConfig、
 //! BackRoleRank、RankAttachment 和 BattleEvent_GridFight_S2_Ren_00 的 Ability、Config。
 use crate::{
-    characters::destruction::blade::{consume, hit, splash},
+    characters::destruction::blade::{charged_watch, consume, hit, request_charged_follow, splash},
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Layer, Read},
     model::*,
@@ -259,22 +259,6 @@ fn revive(rank4: bool) -> Effect {
     )
 }
 
-fn follow_up(cap: f64) -> Effect {
-    when(
-        Condition::All {
-            conditions: vec![
-                Condition::HasSelectableEnemy,
-                Condition::CanFollowUp,
-                cmp(var(CHARGE), Comparison::GreaterEqual, n(cap)),
-            ],
-        },
-        vec![Effect::RequestUniqueFollowUp {
-            action: FOLLOW.into(),
-            inherit_primary: false,
-        }],
-    )
-}
-
 fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
     // 26–30 的锁血在 HpLost 内处理，保留已记录的实际失血；700 的 SetHP 随后回满。
     let mut effects = vec![Effect::RestoreEventHp { fraction: 0.001 }];
@@ -299,7 +283,10 @@ fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
                 cmp(var(CHARGE), Comparison::Less, n(cap)),
             ],
         },
-        vec![set(CHARGE, add(var(CHARGE), n(1.))), follow_up(cap)],
+        vec![
+            set(CHARGE, add(var(CHARGE), n(1.))),
+            request_charged_follow(cap, FOLLOW),
+        ],
     ));
     effects
 }
@@ -432,7 +419,7 @@ pub(crate) fn install(
             )],
         ));
     }
-    // 自身回满和增伤不依赖敌人存活。清波或受控时保留待释放次数与满层充能。
+    // 先补发免费终结技、处理低血回满，再申请满充能追击。
     for event in [
         BattleEvent::TurnStart,
         BattleEvent::WaveStart,
@@ -442,9 +429,15 @@ pub(crate) fn install(
         scene.add_trigger(trigger(
             event,
             None,
-            vec![release_ultimate(), revive(rank4), follow_up(cap)],
+            vec![
+                release_ultimate(),
+                revive(rank4),
+                request_charged_follow(cap, FOLLOW),
+            ],
         ));
     }
+    let (condition, response) = charged_watch(cap, FOLLOW);
+    scene.add_persistent_listener(condition, response);
     scene.set_automatic();
     scene.set_trigger_only_ultimate();
     for action in actions(input, i, scene.unit().max_energy) {

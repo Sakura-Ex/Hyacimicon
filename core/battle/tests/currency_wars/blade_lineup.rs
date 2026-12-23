@@ -705,3 +705,22 @@ fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
     close(state(&visible, "blade").dynamic_values["blade.charge"], 0.);
     assert!(loss(&visible, 0) > 0.);
 }
+
+#[test]
+fn back_charge_resumes_after_unlock_before_the_next_turn() {
+    let mut s = scene(build(120502), Back, 1);
+    // 开场和队友耗血的镜像各贡献一点，合计满五点。
+    s.mechanics
+        .dynamic_values
+        .get_mut("blade")
+        .unwrap()
+        .insert("blade.charge".into(), 3.);
+    peer(&mut s, vec![pay(0.1)]);
+    s.max_av = 41.;
+    s.max_actions = 5;
+    super::block_follow_until(&mut s, "blade", BattleEvent::BattleStart, None, "peer");
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(state(&r, "blade").dynamic_values["blade.charge"], 0.);
+    assert!(loss(&r, 0) > 0.);
+}

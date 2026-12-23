@@ -18,6 +18,7 @@ const CHARGE: &str = "imbibitor_lunae.e6";
 const PIERCE: &str = "imbibitor_lunae.penetration";
 const SPENT: &str = "imbibitor_lunae.spent";
 const EX_ATTACK: &str = "imbibitor_lunae.ex_rank";
+const EX_ATTACK_COST: f64 = 5.;
 const EX_BONUS: &str = "imbibitor_lunae.ex_bonus";
 const IMG: Element = Element::Imaginary;
 
@@ -281,13 +282,17 @@ fn set_spent(value: Expr) -> Effect {
     }
 }
 
+fn ex_attack_ready() -> Condition {
+    Condition::Compare {
+        left: spent(),
+        comparison: Comparison::GreaterEqual,
+        right: n(EX_ATTACK_COST),
+    }
+}
+
 fn request_ex_attack() -> Effect {
     conditional(
-        Condition::Compare {
-            left: spent(),
-            comparison: Comparison::GreaterEqual,
-            right: n(5.),
-        },
+        ex_attack_ready(),
         vec![Effect::RequestUniqueFollowUp {
             action: EX_ATTACK.into(),
             inherit_primary: false,
@@ -321,7 +326,7 @@ fn ex_attack(input: &CharacterBuild) -> Action {
         effects: vec![
             set_spent(Expr::Subtract {
                 left: Box::new(spent()),
-                right: Box::new(n(5.)),
+                right: Box::new(n(EX_ATTACK_COST)),
             }),
             add(EX_BONUS, 1.),
             Effect::WithAttackTypeAlias {
@@ -464,14 +469,18 @@ pub(crate) fn install_with(
                 vec![payment, request_ex_attack()],
             )],
         ));
-        // 控制解除、跨波和单次支付超过一轮阈值时重查余量。
-        for event in [
-            BattleEvent::ActionEnd,
-            BattleEvent::TurnStart,
+        // 保留支付和开波时的排队顺序，其他时点由持续监听复查余量。
+        scene.add_trigger(trigger(
             BattleEvent::WaveStart,
-        ] {
-            scene.add_trigger(trigger(event, None, vec![request_ex_attack()]));
-        }
+            None,
+            vec![request_ex_attack()],
+        ));
+        scene.add_persistent_listener(
+            ex_attack_ready(),
+            PersistentResponse::FollowUp {
+                action: EX_ATTACK.into(),
+            },
+        );
         scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),
