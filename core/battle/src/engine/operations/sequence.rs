@@ -171,10 +171,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let skill = self.units[actor].spec.actions.get(action);
         self.begin_action(actor, skill, None, mode, primary)?;
-        // 连击的命中定义在子动作中，队友追击沿用外层动作自动选定的敌人。
-        if let Some(active) = &mut self.current_action {
-            active.accepts_primary = Some(self.bound_target.is_some());
-        }
         self.apply_effects(actor, &skill.id, &skill.effects)?;
         self.advance_combo(
             Segment {

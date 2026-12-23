@@ -120,6 +120,66 @@ fn all_segments_and_the_final_release_share_one_action() {
 }
 
 #[test]
+fn a_released_hit_supplies_the_chase_target_even_when_the_outer_ultimate_is_empty() {
+    for (remaining, choices) in [(1., &[2][..]), (2., &[2, 3, 2][..])] {
+        let mut s = sequence(remaining);
+        s.max_actions = 2;
+        let mut hunter = unit("hunter", 1.);
+        hunter.actions.push(Action {
+            kind: ActionKind::FollowUp,
+            ..action("chase", vec![damage(100., Target::AbilityTarget)])
+        });
+        s.allies.push(hunter);
+        s.waves[0][0].initial_hp = 500.;
+        s.waves[0].push(unit("other", 1.));
+        s.mechanics
+            .charge_sequences
+            .get_mut("hero")
+            .unwrap()
+            .finish
+            .clear();
+        s.allies[0].actions[3].effects = vec![
+            change("stored", -1.),
+            Effect::SelectNextEnemy {
+                target: Target::EnemyLowestHp,
+            },
+            damage(10., Target::AbilityTarget),
+        ];
+        s.mechanics.triggers.push(Trigger {
+            owner: "hunter".into(),
+            subject: Some("hero".into()),
+            event: BattleEvent::AfterAttack,
+            action: None,
+            uses: 0,
+            effects: vec![Effect::RequestFollowUpOnAllyAttack {
+                action: "chase".into(),
+            }],
+            expires_on: None,
+            duration: 0,
+        });
+        for event in [BattleEvent::AfterAttack, BattleEvent::AttackCompleted] {
+            s.mechanics.triggers[0].event = event;
+            for seed in 0..8 {
+                let mut session = BattleSession::new(&s, seed).unwrap();
+                choose(&mut session, DecisionPoint::Insert, 1).unwrap();
+                for &index in choices {
+                    choose(&mut session, DecisionPoint::SegmentTarget, index).unwrap();
+                }
+                while let BattleStep::Decision(d) = session.advance().unwrap() {
+                    assert_eq!(d.point, DecisionPoint::Insert);
+                    let id = d.id;
+                    session.submit(id, None).unwrap();
+                }
+                for r in [session.into_result().unwrap(), simulate(&s, seed).unwrap()] {
+                    close(state(&r, "enemy").hp, 400. - 10. * remaining);
+                    close(state(&r, "other").hp, 1000.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_long_but_decreasing_sequence_still_obeys_the_schedule_budget() {
     let mut s = sequence(6000.);
     s.allies[0].actions[3].effects.truncate(1);
