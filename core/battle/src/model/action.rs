@@ -283,7 +283,20 @@ pub enum Effect {
         max_uses: u32,
         effects: Vec<Effect>,
     },
-    /// 暂停敌方自然行动条和倒计时。暂停期间再次执行保留原剩余时间。
+    /// 暂停敌方行动、敌方关联计时条和主动请求，轮次继续计时。
+    SuspendEnemyActions {
+        /// 有限且为正的实际 AV，重复施加保留剩余时间。
+        duration_av: f64,
+    },
+    /// 暂停轮次轴自然推进。复活仍可扣除本轮余额，剩余暂停时间可以跨轮。
+    SuspendCycleCountdown {
+        /// 有限且为正的实际 AV，重复施加保留剩余时间。
+        duration_av: f64,
+    },
+    /// 同时请求暂停敌方行动和轮次。旧场景沿用 `suspend_enemy_timeline`。
+    ///
+    /// 两个目标各自判断是否已暂停。单独锁定请用 [Self::SuspendEnemyActions]
+    /// 或 [Self::SuspendCycleCountdown]。关联友方的计时条和其他独立单位照常推进。
     SuspendEnemyTimeline {
         /// 有限且大于零的行动值。
         duration_av: f64,
@@ -459,7 +472,14 @@ pub enum Effect {
         /// 依次执行的子效果。
         effects: Vec<Effect>,
     },
-    /// 设置执行者的关联计时条。到期发送 TimerExpired，动作名为 key。
+    /// 创建或重设执行者的关联计时条。相同实例、相同键始终复用一个轴位。
+    ///
+    /// `remaining_av` 在执行效果时求值。正值从现在重新计时，零值取消且不触发到期。
+    /// 续时可读取同名变量，加上延长量后再次设置。计时期间直接写该变量会报错。
+    /// 速度只负责将 AV 换算成观测距离，召唤物拉条对计时条无效。
+    ///
+    /// 归零时派发 [BattleEvent::TimerExpired]。用 [Trigger] 的 `subject` 匹配主人，
+    /// 用 `action` 匹配键名。此效果创建的计时条静默到期，保留已回答的插入窗口。
     SetTimer {
         /// 专用动态变量名，计时期间可读取剩余 AV。
         key: String,

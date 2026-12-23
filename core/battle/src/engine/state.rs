@@ -857,7 +857,8 @@ pub(super) struct State<'a, F> {
     pub(super) summons: Vec<SummonAxis<'a>>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
-    pub(super) enemy_timeline_suspension: EnemyTimelineSuspension,
+    pub(super) enemy_timeline_suspension: TimelineSuspension,
+    pub(super) cycle_suspension: TimelineSuspension,
     /// 按登记顺序排队的后续动作。
     pub(super) pending: PendingQueue,
     /// Permanent-death actions settle before refill and terminal checks.
@@ -1328,7 +1329,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             timers: Vec::new(),
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
-            enemy_timeline_suspension: EnemyTimelineSuspension::default(),
+            enemy_timeline_suspension: TimelineSuspension::default(),
+            cycle_suspension: TimelineSuspension::default(),
             form: None,
             form_actions,
             defeated_enemies: 0,

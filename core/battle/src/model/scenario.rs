@@ -514,7 +514,14 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub currency_wars: Vec<CurrencyWarsPanel>,
-    /// 货币战争倒计时的复活规则。参战队员各自计次，个人显式规则优先。
+    /// 在开场效果前将货币战争复活单位绑定到现有轮次轴 `$countdown`。
+    ///
+    /// [Revival] 提供每人可用次数、生命恢复比例和每次请求扣除的 AV。
+    /// 规则应用于初始参战队员，敌人和忆灵沿用各自配置。显式个人规则优先。
+    /// 保命成功保留次数。死亡监听结算后仍无法战斗时才复活，再派发 [BattleEvent::Revive]。
+    ///
+    /// 同刻多人复活按结算顺序逐人扣减，最多用完本轮余额。实际时间、行动距离
+    /// 及轮次暂停时间均保持不变。累计实际罚时见 [BattleResult::penalty_av]。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")

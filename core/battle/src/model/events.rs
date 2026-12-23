@@ -234,24 +234,30 @@ pub enum RequestKind {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 单位或传统召唤物在匹配事件上执行效果的监听规则。
+///
+/// `owner` 决定谁执行效果，`subject` 筛选事件主体，`action` 筛选动作。
+/// 例如监听 [BattleEvent::TimerExpired] 时，主体为持有计时条的单位，动作名是计时条的键。
+/// 单位监听按场上实例计次。同名单位补位或换波后重新计次。传统召唤物按轴位
+/// 保存自己的监听寿命，主人和召唤物可以分别响应同一事件。
+///
+/// 使用 [Trigger::new] 创建常驻监听。有限次数在执行效果前扣除，
+/// 到期检查先于该事件的监听执行，避免嵌套事件重复使用最后一次机会。
 pub struct Trigger {
     /// 监听器所属的单位或传统召唤物 ID。
     pub owner: String,
     /// 监听或寿命计时匹配的规则事件。
     pub event: BattleEvent,
-    /// Unit-event subject filter; global events require None.
+    /// 事件主体的 ID。省略时不限制主体，全局事件应省略。
     pub subject: Option<String>,
     /// 可选动作标识或该执行者动作列表中的索引。
     pub action: Option<String>,
-    /// Zero means unlimited; positive counts are consumed before dispatch.
+    /// 剩余可触发次数。零表示不限次数。
     pub uses: u32,
     /// 依次执行的子效果。
     pub effects: Vec<Effect>,
-    /// Expire before any listeners of this event. Global ticks apply to present
-    /// owners; unit ticks apply only when the owner is the event subject.
+    /// 触发寿命扣减的事件。全局事件对在场拥有者生效，单位事件要求主体为拥有者。
     pub expires_on: Option<BattleEvent>,
-    /// Initial expiry count. Must be positive when `expires_on` is set. Use
-    /// zero with no expiry event for a listener without a time limit.
+    /// 设置 `expires_on` 时提供正数，常驻监听使用零。
     pub duration: u32,
 }
 

@@ -5,7 +5,8 @@ use crate::engine::*;
 #[derive(Clone)]
 pub(in crate::engine) struct Timer {
     axis: usize,
-    // 计时条按 AV 调度，与轮次倒计时一样使用单位速度。原速用于展示距离。
+    /// 固定截止时刻用于反算剩余 AV，避免逐步扣减的舍入误差拆散同刻事件。
+    /// 主人暂离或所属时间轴暂停时保持原剩余量，按新时钟平移截止时刻。
     deadline: f64,
     pub(in crate::engine) speed: f64,
     pub(in crate::engine) key: String,
@@ -97,7 +98,11 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 先更新全部剩余量，再逐一结算。前一个回调可能重设或取消后一个计时条。
+    /// 先更新全部剩余量，再按登记顺序检查。前一个回调可能重设或取消后一个计时条。
+    ///
+    /// 到期前先休眠轴位，允许监听安全地复用它。附带动作先执行，再广播到期事件。
+    /// 同刻只要有一项附带动作就开放常规插入窗口，全部静默时保留已有回答。
+    /// `locked` 记录刚经过的区间是否暂停敌方行动，解锁点仍按推进前的状态结算。
     pub(super) fn settle_timers(&mut self, locked: bool) -> Result<Option<Next>, String> {
         let mut due = false;
         for timer in &mut self.timers {

@@ -68,6 +68,10 @@ impl<F: DamageFormula> State<'_, F> {
         0.
     }
 
+    /// 在保命、转阶段和死亡监听之后响应本次无法战斗。
+    ///
+    /// 返回真表示独立单位已经恢复生命并完成扣款，调用方随后统一派发复活事件。
+    /// 免罚个人复活交回普通恢复流程。扣款直接改变轮次轴距离，允许暂停期间归零。
     pub(in crate::engine) fn revive_from_countdown(
         &mut self,
         id: IndependentId,

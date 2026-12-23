@@ -6,6 +6,10 @@ use starskiff::StarskiffState;
 #[repr(transparent)]
 pub(super) struct IndependentId(usize);
 
+/// 独立实体拥有自己的机制状态，由轴位或战斗事件驱动。
+///
+/// 星槎和阿哈时刻到点执行自身行为。复活倒计时响应死亡，使用现有轮次轴。
+/// 独立实体的事件入口由此模块分派，普通单位与传统召唤物的配置监听使用 [Trigger]。
 #[derive(Clone)]
 pub(super) enum IndependentAction {
     Starskiff(StarskiffState),

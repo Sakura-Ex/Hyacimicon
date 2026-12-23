@@ -44,6 +44,7 @@ impl<F: DamageFormula> State<'_, F> {
             cycle: self.timeline.cycle + 1,
             cycle_remaining_av: self.cycle_av(),
             enemy_timeline_suspension: self.enemy_timeline_suspension,
+            cycle_suspension: self.cycle_suspension,
             remaining_av: summary.remaining_av,
             outcome: summary.outcome,
             termination: summary.termination,

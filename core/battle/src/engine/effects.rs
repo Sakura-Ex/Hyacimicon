@@ -678,12 +678,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.dispel(actor, recipient, target, kind, order)?;
                 }
             }
-            Effect::SuspendEnemyTimeline { duration_av } => {
+            Effect::SuspendEnemyActions { duration_av }
+            | Effect::SuspendCycleCountdown { duration_av }
+            | Effect::SuspendEnemyTimeline { duration_av } => {
                 if !duration_av.is_finite() || duration_av <= 0.0 {
                     return Err("enemy timeline suspension requires finite positive AV".into());
                 }
-                if !self.enemy_timeline_suspension.active() {
-                    self.enemy_timeline_suspension.remaining_av = duration_av;
+                if !matches!(effect, Effect::SuspendEnemyActions { .. }) {
+                    self.cycle_suspension.start(duration_av);
+                }
+                if !matches!(effect, Effect::SuspendCycleCountdown { .. })
+                    && self.enemy_timeline_suspension.start(duration_av)
+                {
                     trace!(
                         self,
                         "enemy_timeline_suspension_start",

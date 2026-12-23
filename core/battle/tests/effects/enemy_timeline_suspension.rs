@@ -73,6 +73,27 @@ fn time_buffer_precedes_the_cycle_while_allies_keep_moving() {
 }
 
 #[test]
+fn enemy_actions_and_cycle_can_pause_independently() {
+    for (enemy, cycle) in [(25., 0.), (0., 15.), (25., 15.), (15., 25.)] {
+        let mut s = locked(1.);
+        let effects = &mut s.mechanics.triggers[0].effects;
+        effects.clear();
+        if enemy > 0. {
+            effects.push(Effect::SuspendEnemyActions { duration_av: enemy });
+        }
+        if cycle > 0. {
+            effects.push(Effect::SuspendCycleCountdown { duration_av: cycle });
+        }
+        s.waves[0][0].stats.speed = 500.;
+        let result = simulate(&s, 42).unwrap();
+        close(result.elapsed_av, 60. + cycle);
+        // 敌人每 20 AV 行动，轮次优先时截止点上的动作留到下一轮。
+        let turns = ((60. + cycle - enemy) / 20.).ceil() - 1.;
+        close(f64::from(result.actions), turns);
+    }
+}
+
+#[test]
 fn arbitrary_duration_is_validated_and_overlapping_locks_do_not_refresh() {
     for duration in [0., -1., f64::INFINITY, f64::NAN] {
         assert!(simulate(&locked(duration), 42).is_err());

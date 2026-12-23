@@ -1019,7 +1019,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 remaining_distance,
                 speed,
                 waiting_av: u.remaining / u.speed
-                    + if (index == COUNTDOWN && u.remaining > 0.) || u.is_enemy(&self.units) {
+                    + if index == COUNTDOWN && u.remaining > 0. {
+                        self.cycle_suspension.remaining_av
+                    } else if u.is_enemy(&self.units) {
                         self.enemy_timeline_suspension.remaining_av
                     } else {
                         0.0
@@ -1040,6 +1042,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             cycle: self.timeline.cycle + 1,
             cycle_remaining_av: self.cycle_av(),
             enemy_timeline_suspension: self.enemy_timeline_suspension,
+            cycle_suspension: self.cycle_suspension,
             remaining_av: self.timeline.remaining_total(self.cycle_av()),
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],

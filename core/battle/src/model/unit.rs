@@ -48,7 +48,10 @@ pub struct Stats {
     pub shield_bonus: f64,
 }
 
-/// Optional explicit model of immediate revival. It is not inferred from game data.
+/// 一份即时复活规则。每个受益单位独立计算剩余次数，恢复量受可恢复生命上限约束。
+///
+/// 货币战争的整队规则通过 [Mechanics::currency_wars_revival] 提供。
+/// 个人规则用于免罚复活或个别覆盖。旧场景逐人声明非零罚时仍可加载。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
