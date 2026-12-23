@@ -35,7 +35,7 @@
 
 ## 已配置的技能和未使用的接口
 
-最初按战斗核心提交 `f5919bdd` 核查，当前代码入口见[前台刃](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)、[那刻夏场景](../../../core/battle/tools/scenarios/anaxa.py)和[星槎](../../../core/battle/src/engine/currency_wars/starskiff.rs)。合成测试不计入技能使用量。
+最初按战斗核心提交 `f5919bdd` 核查，当前代码入口见[前台刃](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)、[那刻夏场景](../../../core/battle/examples/anaxa-s2-full-battle.json)和[星槎](../../../core/battle/src/engine/currency_wars/starskiff.rs)。合成测试不计入技能使用量。
 
 | 已配置动作 | 当前计数与差异 |
 | --- | --- |

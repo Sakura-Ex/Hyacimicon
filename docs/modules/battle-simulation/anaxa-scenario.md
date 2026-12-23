@@ -4,11 +4,9 @@
 
 ---
 
-## 1. 运行与场景生成
+## 1. 运行静态样例
 
-### 1.1 使用现有场景直接运行
-
-从仓库根目录执行以下命令：
+从仓库根目录直接运行仓库内的 JSON 样例。
 
 ```powershell
 # 1. 解析开发场景并获取场景指纹
@@ -20,17 +18,6 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --lo
 # 3. 蒙特卡洛批次模拟（8 场，主种子 42）
 cargo run -p battle-core --features diagnostics --bin hcwa-battle --release --locked -- batch core/battle/examples/anaxa-s2-full-battle.json 8 42
 ```
-
-### 1.2 重新构建场景配置
-
-场景可通过 Python 构建器脚本基于参数化配置生成：
-
-```powershell
-cd core/battle
-python -m tools.scenarios.anaxa examples/anaxa-s2-full-battle.json
-```
-
-构建器仅依赖 Python 标准库，生成确定性的 JSON 场景文件。
 
 ---
 

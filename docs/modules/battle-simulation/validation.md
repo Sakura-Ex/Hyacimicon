@@ -64,11 +64,6 @@ flowchart TD
         BatchTests["批次蒙特卡洛与种子测试 (batch)"]
     end
 
-    subgraph ToolTests["工具与配置测试 (core/battle/tools/tests/)"]
-        RawConfig["Raw Config 技能编译器解析测试"]
-        RuntimeLowering["运行时效果与弱点生成测试"]
-    end
-
     subgraph Determinism["确定性与精度保障"]
         FloatRoundtrip["浮点序列化往返精度 (float_roundtrip)"]
         SeedIsolation["按用途隔离随机流"]
@@ -117,7 +112,6 @@ flowchart TD
 | `tests/effects/attributes.rs` | 同源击破特攻分别计入增伤和治疗、基本区与额外区、跨单位实时与快照、叠层、移除、到期和循环依赖。 |
 | `tests/effects/property_modifiers.rs` | 覆盖状态（Modifier）生命周期：叠层上限、按来源独立叠加、回合到期扣减、即时监听修改后续同 Action 命中数值。 |
 | `tests/diagnostics/batch.rs` | 核对种子派生参考值、逐场复现、已完成场次的胜负统计、取消与 95% Wilson 区间。 |
-| `tools/tests/` | 核对开发用原始配置转换、表达式解析、效果和弱点转换及那刻夏场景构建。 |
 
 ---
 
@@ -158,55 +152,7 @@ cargo clippy -p battle-core --all-targets --all-features --locked -- -D warnings
 cargo fmt --all -- --check
 ```
 
-### 3.2 Python 配置与工具测试
-
-在 `core/battle/` 目录下运行：
-
-```powershell
-python -m unittest discover -s tools/tests -t . -p "test_*.py"
-```
-
-The 4.7 S2 Welt basic attack was checked against the fixed configuration snapshot
-`dad9155eb00fdeda31fb8456507c53590d49071f`. Save the [base ability][welt-base],
-[S2 ability][welt-s2] and [camera ability][welt-camera] in a local folder. From
-`core/battle`, create `full-entry-request.json` with those paths in `ability_files`,
-`entry` set to `Avatar_Advanced_Welt_00_Skill01_Phase01`,
-`bindings` set to `{"-1126825319":0.9,"1659254037":30}`, `active_points` set to
-`[]` and `hit_energy` set to `0`. These are explicit fixture values. Copy the
-request to `hit-phase-request.json` and change only `entry` to
-`Avatar_Advanced_Welt_00_Skill01_Phase02`.
-
-[welt-base]: https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Advanced/Avatar_Advanced_Welt_00_Ability.json
-[welt-s2]: https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/GridFight/4.7/Avatar_GridFight_S2_Welt_00_Ability.json
-[welt-camera]: https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/Config/ConfigAbility/Avatar/Camera/Advanced/Avatar_Advanced_Welt_00_Camera.json
-
-```powershell
-python -m tools.raw_config ./full-entry-request.json ./full-entry-report.json
-python -m tools.raw_config ./hit-phase-request.json ./hit-phase-report.json
-```
-
-For the inspected basic attack, the two reports have equal `effects`. The
-full-entry report also records the camera and hit-phase references in
-`operations`. Animation waits can use a target alias or a `TargetFetchCaster`
-object with only its type field. The compiler validates those waits,
-`LookAt.Duration`, and visual `TriggerEffect` with `SkillPointEntity` and
-`ForceSimulateImmediately: false` without emitting battle effects or advancing
-action value. A missing ability or an unknown field inside the
-referenced camera payload returns exit code 2 and a source pointer. The
-synthetic Python test exercises both failures without requiring game files.
-
-The compile request and source ability JSON reject duplicate fields and nonzero
-float literals that would round to zero. Diagnostic paths identify the input
-field before lowering.
-
-Set `hit_energy` in the compile request to the resolved receiving-side energy
-amount before the attack's `SPHitRatio` is applied. An explicit `0` is a known
-value, including when a fixture declares no recipient energy. Set it to
-`null` when the amount is unknown. With an unknown amount, the compiler
-accepts a resolved zero ratio and rejects any nonzero ratio at its source
-pointer. Omitting `SPHitRatio` still uses the existing default ratio of 1.
-
-### 3.3 示例场景对照与冒烟测试
+### 3.2 示例场景对照与冒烟测试
 
 使用内建的四个基础场景运行单局与批次模拟（需开启 `diagnostics` 特性），确认无 Panic 与非正常退出：
 

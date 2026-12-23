@@ -149,17 +149,12 @@
 
 ## 复现
 
-在仓库根目录使用 Python 3.10 及以上版本。脚本只在临时目录生成变体，完整报告不一致、回放截断或模拟异常时停止。
+从仓库根目录运行以下命令，核对固定回放和节点结算。[那刻夏静态样例](anaxa-scenario.md)可通过 Rust 命令行进行单局和批次模拟。上面的多组配对结果属于历史记录，对应实验脚本保留在提交 `ad56f315` 中。
 
 ```powershell
 cargo build --offline --locked -p battle-core --features diagnostics --bin hcwa-battle
 cargo run --offline --locked --quiet -p battle-core --features diagnostics --bin hcwa-battle -- replay core/battle/examples/linked-counter.json 42 core/battle/examples/linked-counter-operations.json
-python -B core/battle/tools/evaluate_anaxa.py
-python -B core/battle/tools/evaluate_anaxa.py --budget 1400
-python -B core/battle/tools/evaluate_anaxa.py --budget 1000
 cargo test --offline --locked -p battle-core --test battle
 cargo test --offline --locked -p battle-core --test battle --all-features
 cargo test --offline --locked -p match-core --test ordinary_timed_node --test linked_counter_node
-Set-Location core/battle
-python -B -m unittest tools.tests.test_evaluate_anaxa tools.tests.test_anaxa_full_battle
 ```
