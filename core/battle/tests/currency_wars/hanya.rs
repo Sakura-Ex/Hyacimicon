@@ -776,3 +776,86 @@ fn revival_keeps_backline_haste_out_of_the_permanent_snapshot() {
         }
     }
 }
+
+#[test]
+fn burden_settles_on_the_attack_that_phases_its_target() {
+    for clear in [false, true] {
+        let mut b = build(1215);
+        b.traces.b2 = true;
+        let mut s = base(b, 2);
+        super::phase_first_enemy(&mut s, 30., clear);
+        let mut steps = [
+            (0, ActionKind::Skill, Some("f0")),
+            (1, ActionKind::Basic, None),
+            (0, ActionKind::Basic, Some("f1")),
+        ];
+        for turns in [2, 3] {
+            s.max_actions = turns;
+            let r = super::play(&s, &steps[..turns as usize]);
+            let foe = state(&r, "f0");
+            close(foe.hp, 100000.);
+            assert_eq!(r.ally_skill_points, if turns == 2 { 3 } else { 4 });
+            assert!(!foe
+                .modifiers
+                .iter()
+                .any(|m| matches!(m.id.as_str(), "hanya.announced" | "hanya.counted")));
+            close(
+                foe.dynamic_values["hanya.burden_remaining"],
+                if clear { 0. } else { 1. },
+            );
+            close(foe.dynamic_values["hanya.burden_hits"], 0.);
+        }
+        // 下一阶段真正被击杀时，只有保留承负的敌人能再触发击杀行迹。
+        s.mechanics.enemy_phases.get_mut("f0").unwrap()[0].max_hp = 1.;
+        steps[2].2 = Some("f0");
+        let r = super::play(&s, &steps);
+        assert_eq!(r.ally_skill_points, if clear { 4 } else { 5 });
+    }
+}
+
+#[test]
+fn burden_counts_separate_attack_instances_once_and_consumes_the_last_use_before_phase_change() {
+    let mut s = base(build(1215), 1);
+    s.max_actions = 4;
+    // 战技、两次独立攻击组成的一招、普攻、再一招。只有最后一招触发转阶段。
+    s.allies[1].actions[0].effects = vec![
+        Effect::AttackInstance {
+            effects: vec![damage(10., Target::AllEnemies)]
+        };
+        2
+    ];
+    super::phase_first_enemy(&mut s, 70., false);
+    let r = super::play(
+        &s,
+        &[
+            (0, ActionKind::Skill, Some("f0")),
+            (1, ActionKind::Basic, None),
+            (0, ActionKind::Basic, Some("f0")),
+            (1, ActionKind::Basic, None),
+        ],
+    );
+    let foe = state(&r, "f0");
+    close(foe.hp, 100000.);
+    close(foe.dynamic_values["hanya.burden_remaining"], 0.);
+    assert!(!foe.modifiers.iter().any(|m| m.id == "hanya.burden"));
+    assert_eq!(r.ally_skill_points, 5);
+}
+
+#[test]
+fn back_burden_bonus_damage_phasing_the_target_does_not_block_the_next_use() {
+    let mut s = war(1, 0, 0., 1);
+    // 承负回点附伤跨阶段，下一次队友普攻应从零重新计数。
+    super::phase_first_enemy(&mut s, 300., false);
+    s.max_actions = 3;
+    s.allies[1].stats.speed = 150.;
+    s.allies[1].actions[0].effects.push(Effect::Request {
+        kind: RequestKind::ExtraTurn,
+        action: None,
+        target: Target::SelfUnit,
+    });
+    let r = simulate(&s, 42).unwrap();
+    let foe = state(&r, "f0");
+    close(foe.dynamic_values["hanya.burden_remaining"], 2.);
+    close(foe.dynamic_values["hanya.burden_hits"], 1.);
+    assert_eq!(r.ally_skill_points, 4);
+}

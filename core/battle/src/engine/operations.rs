@@ -1413,6 +1413,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.attack.snapshot.is_some() && !self.attack.completed {
             self.finish_attack(actor, &action.id)?;
         }
+        self.resolve_action_targets(actor, &action.id)?;
         self.current_summon = None;
         if self.units[actor].alive() {
             self.change_points(

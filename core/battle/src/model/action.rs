@@ -456,7 +456,7 @@ pub enum Effect {
         /// 撤销该来源下此 ID 的所有层数。
         id: String,
     },
-    /// 按状态 ID 和来源范围移除状态。
+    /// 按状态 ID 和来源范围移除状态。EventTarget 可以清理待转阶段的原事件目标。
     RemoveModifier {
         /// 所属对象的稳定标识。
         id: String,

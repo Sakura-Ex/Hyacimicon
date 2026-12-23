@@ -358,6 +358,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let recipients =
             if target == Target::EnemyAuraRecipients {
                 self.enemy_aura_recipients(actor)
+            } else if target == Target::EventTarget
+                && self
+                    .event
+                    .target
+                    .is_some_and(|i| self.pending_phases.contains(&i))
+            {
+                // 原施放已经耗尽标记，切换阶段时即使保留状态也不能带到下一条生命。
+                Targets::One(self.event.target)
             } else if target == Target::DefeatedSelf {
                 Targets::One(self.event.target.filter(|&i| {
                     i == actor && self.units[i].hp == 0. && !self.units[i].pending_zero

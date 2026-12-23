@@ -791,6 +791,8 @@ pub(super) struct State<'a, F> {
     pub(super) target_frame: Option<TargetFrame>,
     pub(super) attack_serial: u64,
     pub(super) attack: AttackFrame,
+    /// 只在订阅动作目标结算时收集。攻击帧独立进出，整次施放的预告名单保留到收尾。
+    pub(super) action_targets: Vec<usize>,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
     pub(super) current_summon: Option<SummonId>,
     /// Runtime participants for the current reaction event only.
@@ -1240,6 +1242,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             context_target: None,
             target_frame: None,
             attack_serial: 0,
+            action_targets: Vec::new(),
             attack: AttackFrame {
                 segment_targets: (observes(BattleEvent::AfterBeingAttacked)
                     || observes(BattleEvent::UnitAttacked)

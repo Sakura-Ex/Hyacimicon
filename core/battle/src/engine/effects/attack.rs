@@ -141,6 +141,11 @@ impl<F: DamageFormula> State<'_, F> {
         self.listeners.observes(event)
     }
 
+    fn observes_selection(&self) -> bool {
+        self.has_attack_listener(BattleEvent::BeforeAttackHit)
+            || self.has_attack_listener(BattleEvent::ActionTargetResolved)
+    }
+
     /// 同一段先通知所有新目标，再逐人结算。动态段展开后的单体伤害复用本次通知。
     pub(in crate::engine) fn before_attack_hits(
         &mut self,
@@ -149,10 +154,7 @@ impl<F: DamageFormula> State<'_, F> {
         victims: &[usize],
     ) -> Result<(), String> {
         let event = BattleEvent::BeforeAttackHit;
-        if !self.has_attack_listener(event)
-            || self.event_depth != 0
-            || self.attack.owner != Some(actor)
-        {
+        if !self.observes_selection() || self.event_depth != 0 || self.attack.owner != Some(actor) {
             return Ok(());
         }
         for &victim in victims {
@@ -161,9 +163,44 @@ impl<F: DamageFormula> State<'_, F> {
                 && !self.attack.announced_targets.contains(&victim)
             {
                 self.attack.announced_targets.push(victim);
+                if self.has_attack_listener(BattleEvent::ActionTargetResolved)
+                    && self.acting_unit() == Some(actor)
+                    && !self.action_targets.contains(&victim)
+                {
+                    self.action_targets.push(victim);
+                }
                 self.attack_event(event, actor, action, Some(victim))?;
             }
         }
+        Ok(())
+    }
+
+    /// 事件回调可能改变其他目标的生存状态，逐个结算时只跳过已退场的目标。
+    /// 在原敌人身上读写状态，伤害等选敌效果仍会排除转阶段中的零生命单位。
+    pub(in crate::engine) fn resolve_action_targets(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        for pos in 0..self.action_targets.len() {
+            let target = self.action_targets[pos];
+            if self.units[target].alive() || self.pending_phases.contains(&target) {
+                // 一次施放可有多个独立攻击帧；最后一帧的命中统计不代表整次施放。
+                let source = Some(actor.into());
+                self.dispatch_event(
+                    BattleEvent::ActionTargetResolved,
+                    source,
+                    Some(action),
+                    None,
+                    EventContext {
+                        source,
+                        target: Some(target),
+                        change: EventResult::None,
+                    },
+                )?;
+            }
+        }
+        self.action_targets.clear();
         Ok(())
     }
 
@@ -215,7 +252,7 @@ impl<F: DamageFormula> State<'_, F> {
             ..Default::default()
         });
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)?;
-        if self.has_attack_listener(BattleEvent::BeforeAttackHit)
+        if self.observes_selection()
             && self.event_depth == 0
             && self.attack.boundary != AttackBoundary::Legacy
         {
