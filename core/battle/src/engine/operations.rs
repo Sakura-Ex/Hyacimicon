@@ -770,6 +770,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         actor: usize,
         point: DecisionPoint,
+        automatic: bool,
     ) -> impl Iterator<Item = BoundOperation> + '_ {
         let rule = self.basic_enhancement(actor);
         let tier = if point == DecisionPoint::ExtraTurn {
@@ -777,27 +778,39 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.normal_tier
         };
-        let can_enhance = rule.is_some()
-            && !self.units[actor].modifiers.restricted(Permission::Skill)
-            && self.units[actor].spec.actions.iter().any(|a| {
-                a.kind == ActionKind::Basic
-                    && Some(a.sp_cost) == tier.checked_add(1)
-                    && self.affordable(actor, a, CastMode::Normal)
-            });
         let request_only = self
             .input
             .mechanics
             .request_only_actions
             .get(self.units[actor].spec.id);
+        let selectable = move |a: &Action| {
+            !request_only.is_some_and(|ids| ids.contains(&a.id))
+                && self.assist_rule(actor, &a.id).is_none()
+        };
         let visible = self.observed_actor_index(actor);
+        // 先核对下一档普攻本身。只有自动策略需要同时考虑该档的跳过条件。
+        let can_enhance = rule.is_some()
+            && !self.units[actor].modifiers.restricted(Permission::Skill)
+            && self.units[actor].spec.actions.entries().any(|(action, a)| {
+                a.kind == ActionKind::Basic
+                    && Some(a.sp_cost) == tier.checked_add(1)
+                    && selectable(a)
+                    && self.affordable(actor, a, CastMode::Normal)
+                    && (!automatic
+                        || self.automatic_choice(
+                            Some(actor),
+                            &BoundOperation {
+                                actor: visible,
+                                action,
+                            },
+                        ))
+            });
         let own = self.units[actor]
             .spec
             .actions
             .entries()
             .filter_map(move |(action, a)| {
-                if request_only.is_some_and(|ids| ids.contains(&a.id))
-                    || self.assist_rule(actor, &a.id).is_some()
-                {
+                if !selectable(a) {
                     return None;
                 }
                 let legal = match rule {
@@ -818,14 +831,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 回合操作在前，就绪终结技在后。自动和手动从同一顺序选招。
-    pub(super) fn legal_operations(
+    fn legal_operations(
         &self,
         point: DecisionPoint,
         actor: Option<usize>,
+        automatic: bool,
     ) -> impl Iterator<Item = BoundOperation> + '_ {
         let turns = actor
             .into_iter()
-            .flat_map(move |i| self.turn_actions(i, point));
+            .flat_map(move |i| self.turn_actions(i, point, automatic));
         let ultimates = if point == DecisionPoint::ExtraTurn {
             &[][..]
         } else {
@@ -870,15 +884,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: Option<usize>,
     ) -> Result<Option<BoundOperation>, String> {
         if let Some(i) = actor.filter(|&i| self.transformed(i)) {
-            if self.turn_actions(i, point).next().is_none() {
+            if self.turn_actions(i, point, true).next().is_none() {
                 return Ok(None);
             }
             return self.automatic_form_action(i, point).map(Some);
         }
         let choice = self
-            .legal_operations(point, actor)
+            .legal_operations(point, actor, true)
             .find(|op| self.automatic_choice(actor, op));
-        if choice.is_none() && actor.is_some_and(|i| self.turn_actions(i, point).next().is_some()) {
+        if choice.is_none()
+            && actor.is_some_and(|i| self.turn_actions(i, point, false).next().is_some())
+        {
             return Err("turn policy declined all legal actions".into());
         }
         Ok(choice)
@@ -886,7 +902,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 续选和到期回合只为可实际选择的终结技保留插入窗口。
     pub(super) fn has_insert_choice(&self, automatic: bool) -> bool {
-        self.legal_operations(DecisionPoint::Insert, None)
+        self.legal_operations(DecisionPoint::Insert, None, automatic)
             .any(|op| {
                 (!automatic && !self.is_forced_operation(&op)) || self.automatic_choice(None, &op)
             })
@@ -901,7 +917,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> ManualWindow {
         let legal = &mut buffers.legal;
         legal.clear();
-        let operations = self.legal_operations(point, actor);
+        let operations = self.legal_operations(point, actor, false);
         let mut skipped = false;
         if self.input.mechanics.automatic_allies.is_empty() {
             legal.extend(operations.map(Operation::from));
@@ -928,7 +944,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.input.mechanics.automatic_allies.is_empty() {
             return None;
         }
-        self.legal_operations(DecisionPoint::Insert, None)
+        self.legal_operations(DecisionPoint::Insert, None, true)
             .find(|op| self.is_forced_operation(op) && self.automatic_choice(None, op))
     }
 

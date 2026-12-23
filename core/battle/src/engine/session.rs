@@ -813,7 +813,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
             if self.state.units[i].modifiers.restricted(Permission::Skill)
-                && self.state.turn_actions(i, point).next().is_none()
+                && self
+                    .state
+                    .turn_actions(i, point, automatic)
+                    .next()
+                    .is_none()
             {
                 self.skip_window(point, actor);
                 return Ok(());
@@ -969,7 +973,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
     fn zero_time_due(&self) -> bool {
-        self.state.input.mechanics.unit_before_cycle
+        self.can_start_insert()
             && (self.state.closing_extra_turn.is_some()
                 || self.state.turn.is_some()
                 || self
@@ -1132,7 +1136,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
         if expired {
             if let Some(NaturalTurn::Resolving(axis)) = self.state.turn {
-                let insert_first = input.mechanics.unit_before_cycle
+                // 没有动作额度的终结技不能阻止已到期的回合收尾。
+                let insert_first = self.can_start_insert()
                     && (closing
                         || self.state.has_ready_request()
                         || (window == InsertWindow::Open

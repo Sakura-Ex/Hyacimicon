@@ -139,7 +139,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let form = self.form.as_ref().ok_or("missing active transformation")?;
         for (id, checks) in &form.rule.actions {
             let action = self.units[actor].spec.actions.find(id, |_| true);
-            let Some(op) = self.turn_actions(actor, point).find(|op| {
+            let Some(op) = self.turn_actions(actor, point, true).find(|op| {
                 op.actor == self.observed_actor_index(actor) && Some(op.action) == action
             }) else {
                 continue;

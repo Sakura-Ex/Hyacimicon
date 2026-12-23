@@ -604,3 +604,34 @@ fn an_extra_turn_interrupting_selection_allows_an_ultimate_before_end() {
         close(state(r, "hero").energy, 100.);
     }
 }
+
+#[test]
+fn an_unavailable_insert_cannot_defer_a_turn_at_the_deadline() {
+    let mut s = reinforcement_chain(BattleEvent::TurnEnd);
+    s.max_actions = 1;
+    s.max_av = 100.;
+    s.mechanics.unit_before_cycle = true;
+    s.allies[0].actions[0].energy_gain = 100.;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action("ult", vec![damage(100., Target::AllEnemies)])
+    });
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.outcome, r.actions), (Outcome::Victory, 1));
+        close(state(&r, "hero").energy, 100.);
+    }
+}
+
+#[test]
+fn an_action_limit_before_the_deadline_preserves_the_natural_turn_snapshot() {
+    let mut s = reinforcement_chain(BattleEvent::TurnEnd);
+    s.max_actions = 1;
+    s.max_av = 200.;
+    for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!((r.termination, r.actions), (Termination::ActionLimit, 1));
+        close(r.elapsed_av, 100.);
+        close(state(&r, "boss").hp, 1000.);
+        assert_eq!(r.queue.unwrap().remaining_ids, ["reserve"]);
+    }
+}

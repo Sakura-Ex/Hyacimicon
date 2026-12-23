@@ -94,3 +94,63 @@ fn enhancing_and_attacking_still_costs_one_action() {
     assert_eq!((r.actions, r.ally_skill_points), (1, 0));
     close(state(&r, "boss").hp, 900.);
 }
+
+#[test]
+fn a_request_only_basic_cannot_unlock_a_higher_tier() {
+    let mut s = scene();
+    s.mechanics
+        .request_only_actions
+        .insert("hero".into(), ["enhanced".into()].into());
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!((r.actions, r.ally_skill_points), (1, 1));
+    close(state(&r, "boss").hp, 990.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        if d.point == DecisionPoint::NormalTurn {
+            assert_eq!(
+                d.legal,
+                [Operation {
+                    actor: 0,
+                    action: 1
+                }]
+            );
+            return;
+        }
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    }
+    panic!("missing basic choice");
+}
+
+#[test]
+fn skipping_an_enhanced_basic_does_not_leave_the_automatic_policy_stuck() {
+    let mut s = scene();
+    let mut hold = damage_mark(&mut s, "hold", 0.);
+    if let Effect::AddModifier { target, .. } = &mut hold {
+        *target = Target::SelfUnit;
+    }
+    s.mechanics.triggers.push(Trigger {
+        owner: "hero".into(),
+        event: BattleEvent::BattleStart,
+        subject: None,
+        action: None,
+        uses: 1,
+        duration: 0,
+        expires_on: None,
+        effects: vec![hold],
+    });
+    s.mechanics
+        .auto_skip_with_modifier
+        .insert("hero".into(), [("enhanced".into(), "hold".into())].into());
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "boss").hp, 990.);
+    // 手动施放仍可选择该档。
+    let r = simulate_with_policy(
+        &s,
+        42,
+        &mut || false,
+        &mut |_, _: &Observation, legal: &[Operation]| legal.first().cloned(),
+    )
+    .unwrap();
+    close(state(&r, "boss").hp, 900.);
+}
