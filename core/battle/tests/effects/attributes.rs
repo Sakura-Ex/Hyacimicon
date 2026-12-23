@@ -266,3 +266,80 @@ fn total_read_back_into_same_attribute_rejects_cycle() {
     )];
     assert!(simulate(&s, 7).unwrap_err().contains("cyclic attribute"));
 }
+
+#[test]
+fn live_speed_uses_restored_hp_without_resetting_distance() {
+    use battle_core::expression::TargetHealthField;
+    let cost = Effect::ConsumeHp {
+        cost: HpCost::Max { ratio: 1. },
+        minimum_hp: 0.,
+        target: Target::SelfUnit,
+    };
+    let cases = [
+        (cost.clone(), true, false, 500.),
+        (cost, false, true, 500.),
+        (heal(), false, false, 200.),
+        (
+            Effect::SetHpFraction {
+                fraction: 0.5,
+                target: Target::SelfUnit,
+            },
+            false,
+            false,
+            500.,
+        ),
+    ];
+    for (effect, revive, prevent, hp) in cases {
+        let mut s = setup();
+        s.max_actions = 2;
+        s.waves[0][0].stats.speed = 150.;
+        if revive {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+        }
+        let haste = apply(
+            &mut s,
+            "health_speed",
+            Property::conversion(Speed),
+            times(
+                E::TargetHealth {
+                    target: Target::SelfUnit,
+                    field: TargetHealthField::Hp,
+                },
+                0.1,
+            ),
+        );
+        let hook = |event, subject, effect| Trigger {
+            owner: "hero".into(),
+            event,
+            subject,
+            action: None,
+            uses: 1,
+            expires_on: None,
+            duration: 0,
+            effects: vec![effect],
+        };
+        s.mechanics.triggers.extend([
+            hook(BattleEvent::BattleStart, None, haste),
+            hook(BattleEvent::TurnEnd, Some("enemy".into()), effect),
+        ]);
+        if prevent {
+            s.mechanics.triggers.push(hook(
+                BattleEvent::HpLost,
+                Some("hero".into()),
+                Effect::RestoreEventHp { fraction: 0.5 },
+            ));
+        }
+        let r = simulate(&s, 42).unwrap();
+        let hero = state(&r, "hero");
+        close(hero.hp, hp);
+        let speed = 100. + hp * 0.1;
+        close(hero.speed, speed);
+        // 敌方行动前按 110 速走过的距离保留，之后用恢复生命后的速度。
+        let at = 10000. / 150.;
+        close(r.elapsed_av, at + (10000. - 110. * at) / speed);
+    }
+}
