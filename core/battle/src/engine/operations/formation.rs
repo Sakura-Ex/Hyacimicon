@@ -211,10 +211,15 @@ impl<F: DamageFormula> State<'_, F> {
                         frame.anchor = outer.anchor;
                     }
                     frame.bounce = outer.bounce;
+                    frame.from_primary = outer.from_primary && outer.primary == Some(center);
                 }
                 frame
             }
-            A::Blast | A::Splash => self.target_scope(self.bound_target.filter(opposing), 1),
+            A::Blast | A::Splash => {
+                let mut frame = self.target_scope(self.bound_target.filter(opposing), 1);
+                frame.from_primary = true;
+                frame
+            }
             A::ContextAllyBlast => {
                 let center = self
                     .context_target
