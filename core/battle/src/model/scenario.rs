@@ -621,6 +621,12 @@ pub struct Mechanics {
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按声明顺序执行的规则监听器。
     pub triggers: Vec<Trigger>,
+    /// 按登记顺序复查的资源型追击，空表跳过复查。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub persistent_follow_ups: Vec<PersistentFollowUp>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 单位当前韧性或按单位关联的初始韧性。
     pub toughness: std::collections::BTreeMap<String, f64>,
@@ -1040,6 +1046,7 @@ impl Default for Mechanics {
             assist_skills: Default::default(),
             automatic_allies: Default::default(),
             triggers: vec![],
+            persistent_follow_ups: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),
             elite_enemies: Default::default(),

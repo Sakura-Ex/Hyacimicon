@@ -277,6 +277,21 @@ fn follow(input: &CharacterBuild) -> Action {
     }
 }
 
+/// 只登记消耗充能的动作。低血免费追击独立按每次失血结算。
+pub(crate) fn charged_watch(
+    owner: &str,
+    limit: f64,
+    action: &str,
+) -> crate::model::PersistentFollowUp {
+    crate::model::PersistentFollowUp {
+        owner: owner.into(),
+        resource: CHARGE.into(),
+        threshold: limit,
+        action: action.into(),
+        condition: None,
+    }
+}
+
 fn request_follow(limit: f64) -> Effect {
     request_charged_follow(limit, FOLLOW)
 }
@@ -515,13 +530,7 @@ pub(crate) fn install(
                 vec![set(CHARGED, n(0.))],
             ));
         }
-        for event in [
-            BattleEvent::TurnStart,
-            BattleEvent::WaveStart,
-            BattleEvent::ActionEnd,
-        ] {
-            scene.add_trigger(trigger(event, None, vec![request_follow(limit)]));
-        }
+        scene.add_persistent_follow_up(charged_watch(&owner, limit, FOLLOW));
         scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),

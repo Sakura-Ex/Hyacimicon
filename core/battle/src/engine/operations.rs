@@ -265,6 +265,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if request.summon.is_some() && request.kind != RequestKind::FollowUp {
             return Err("traditional summons cannot request selectable turns".into());
         }
+        if let Some(index) = self.follow_up_watch(&request) {
+            let w = self.listeners.persistent[index];
+            if self.pending.has_follow_up(w.actor, w.action) || !self.watch_ready(index)? {
+                return Ok(false);
+            }
+        }
         if self.pending.duplicate(&request) {
             return Ok(false);
         }
@@ -672,7 +678,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(index)
     }
 
-    fn enqueue_follow_up(&mut self, executor: usize, index: ActionId) -> Result<(), String> {
+    pub(super) fn enqueue_follow_up(
+        &mut self,
+        executor: usize,
+        index: ActionId,
+    ) -> Result<(), String> {
         self.enqueue(Pending {
             actor: executor,
             summon: None,

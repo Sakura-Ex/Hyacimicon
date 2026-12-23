@@ -211,6 +211,23 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
         }
+        let watched = if let Some(index) = self.state.follow_up_watch(&request) {
+            if !self.state.watch_ready(index)? {
+                trace!(
+                    self.state,
+                    "request_invalid",
+                    actor,
+                    None,
+                    Some(&skill.id),
+                    None,
+                    None
+                );
+                return Ok(());
+            }
+            Some((index, self.state.watched_balance(index)))
+        } else {
+            None
+        };
         // 先核对执行资格，作废的请求不推进随机流。
         if reselect && !primary.is_some_and(|i| self.state.is_primary_enemy(actor, i)) {
             primary = self
@@ -282,7 +299,13 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         } else {
+            if let Some((index, _)) = watched {
+                self.state.listeners.persistent[index].running = true;
+            }
             self.state.act(actor, action, mode, primary)?;
+            if let Some((index, before)) = watched {
+                self.state.finish_watched_follow_up(index, before);
+            }
         }
         if inserted {
             self.finish_or_defer_inserted_turn(actor);

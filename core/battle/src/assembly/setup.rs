@@ -167,6 +167,17 @@ impl CharacterSetup<'_> {
         Some(trigger)
     }
 
+    /// 将持续监听绑定到当前队员，动作和资源在完整阵容建场时核对。
+    pub(crate) fn add_persistent_follow_up(&mut self, rule: crate::model::PersistentFollowUp) {
+        if rule.owner != self.owner() {
+            self.after_install
+                .binding_error
+                .get_or_insert_with(|| "persistent follow-up owner mismatch".into());
+            return;
+        }
+        self.mechanics.persistent_follow_ups.push(rule);
+    }
+
     pub(crate) fn add_trigger(&mut self, trigger: Trigger) {
         let Some(trigger) = self.bind_trigger(trigger) else {
             return;

@@ -46,6 +46,7 @@ impl super::CharacterSetup<'_> {
             self.add_action(action);
         }
         self.add_triggers(kit.triggers);
+        self.add_persistent_follow_up(kit.charged);
         Ok(())
     }
 }

@@ -830,3 +830,119 @@ fn timed_shield_expires_without_removing_opening_shield() {
     s.mechanics.opening_ally_shield_percent.push(0);
     assert!(simulate_in_memory(&s, 7).is_err());
 }
+
+#[test]
+fn persistent_follow_up_rechecks_each_payment_and_stops_without_progress() {
+    use battle_core::expression::Expression as E;
+    let mut hero = unit("hero", 100.);
+    let mut s = scenario(vec![hero.clone()], vec![vec![unit("enemy", 1.)]]);
+    s.max_av = 50.;
+    s.max_actions = 8;
+    s.mechanics
+        .dynamic_values
+        .entry("hero".into())
+        .or_default()
+        .insert("charge".into(), 15.);
+    s.mechanics.persistent_follow_ups.push(PersistentFollowUp {
+        owner: "hero".into(),
+        action: "follow".into(),
+        resource: "charge".into(),
+        threshold: 5.,
+        condition: None,
+    });
+    // 一个已有请求和持续监听指向同一追击，不能重复入队。
+    s.mechanics.register_trigger(hook(
+        "hero",
+        BattleEvent::BattleStart,
+        vec![request(RequestKind::FollowUp, Some("follow")); 2],
+    ));
+    // 动作尚未扣费时的嵌套监听也不能为同一条件再占一个队列位置。
+    s.mechanics.register_trigger(Trigger::new(
+        "hero",
+        BattleEvent::ActionStart,
+        vec![request(RequestKind::FollowUp, Some("follow"))],
+    ));
+    for (cost, expected, remaining) in [(5., 3, 0.), (0., 1, 15.), (6., 2, 3.)] {
+        hero.actions = vec![
+            action("basic", vec![]),
+            Action {
+                kind: ActionKind::FollowUp,
+                ..action(
+                    "follow",
+                    vec![Effect::SetDynamicValue {
+                        target: Target::SelfUnit,
+                        key: "charge".into(),
+                        value: E::Add {
+                            left: Box::new(E::Variable {
+                                key: "charge".into(),
+                            }),
+                            right: Box::new(E::Constant { value: -cost }),
+                        },
+                    }],
+                )
+            },
+        ];
+        s.allies[0] = hero.clone();
+        let r = run(s.clone());
+        assert_eq!(r.actions, expected);
+        close(state(&r, "hero").dynamic_values["charge"], remaining);
+        assert_eq!(
+            r.events
+                .iter()
+                .filter(|e| e.kind == "request_queued")
+                .count(),
+            expected as usize
+        );
+    }
+    let set = |value| Effect::SetDynamicValue {
+        key: "charge".into(),
+        target: Target::SelfUnit,
+        value: E::Constant { value },
+    };
+    // 入队后，开战的下一个效果花掉了资源。
+    s.mechanics.triggers[0].effects.push(set(0.));
+    assert_eq!(run(s.clone()).actions, 0);
+
+    // 余额不足不能抢占队列。先执行独立动作，再执行资源达标的追击。
+    s.mechanics.triggers.clear();
+    s.mechanics
+        .dynamic_values
+        .get_mut("hero")
+        .unwrap()
+        .insert("charge".into(), 0.);
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action("other", vec![])
+    });
+    s.mechanics.register_trigger(hook(
+        "hero",
+        BattleEvent::BattleStart,
+        vec![
+            request(RequestKind::FollowUp, Some("follow")),
+            request(RequestKind::FollowUp, Some("other")),
+            set(5.),
+        ],
+    ));
+    let r = run(s.clone());
+    assert_eq!(
+        r.events
+            .iter()
+            .filter(|e| e.kind == "action")
+            .map(|e| e.action.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("other"), Some("follow")]
+    );
+
+    // 首次追击没有消费。下个自然行动中清空并重新充满同一余额。
+    s.mechanics.triggers.clear();
+    s.mechanics
+        .dynamic_values
+        .get_mut("hero")
+        .unwrap()
+        .insert("charge".into(), 5.);
+    s.allies[0].actions[1].effects.clear();
+    s.allies[0].actions[0].effects = vec![set(0.), set(5.)];
+    s.max_av = 110.;
+    let r = run(s);
+    assert_eq!(r.actions, 3);
+}

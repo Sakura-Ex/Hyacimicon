@@ -10,12 +10,18 @@ type Named = BTreeMap<String, f64>;
 #[derive(Clone, Default)]
 pub(in crate::engine) struct DynamicValues {
     named: Named,
+    /// 只对持续监听用到的资源记录变化，识别同一动作内的清空再补满。
+    revisions: Box<[(String, u64)]>,
     pub(in crate::engine) bound: Option<Counters>,
 }
 
 impl From<Named> for DynamicValues {
     fn from(named: Named) -> Self {
-        Self { named, bound: None }
+        Self {
+            named,
+            bound: None,
+            revisions: Box::default(),
+        }
     }
 }
 
@@ -27,6 +33,28 @@ impl Index<ResourceId> for DynamicValues {
 }
 
 impl DynamicValues {
+    /// 返回本场资源的版本下标，同一资源上的多个监听复用版本。
+    pub(in crate::engine) fn track(&mut self, key: &str) -> usize {
+        if let Some(index) = self.revisions.iter().position(|(k, _)| k == key) {
+            return index;
+        }
+        let mut rs = std::mem::take(&mut self.revisions).into_vec();
+        let index = rs.len();
+        rs.push((key.to_owned(), 0));
+        self.revisions = rs.into_boxed_slice();
+        index
+    }
+
+    pub(in crate::engine) fn revision(&self, index: usize) -> u64 {
+        self.revisions[index].1
+    }
+
+    fn changed(&mut self, key: &str) {
+        if let Some((_, revision)) = self.revisions.iter_mut().find(|(k, _)| k == key) {
+            *revision = revision.wrapping_add(1);
+        }
+    }
+
     /// 逐项移走已登记的初值。最后一个键移出后释放空树的根节点。
     pub(in crate::engine) fn bind(
         &mut self,
@@ -68,7 +96,11 @@ impl DynamicValues {
 
     pub(in crate::engine) fn replace(&mut self, id: ResourceId, value: f64) -> f64 {
         let state = self.bound.as_mut().expect("bound resource");
-        std::mem::replace(&mut state[id], value)
+        let old = std::mem::replace(&mut state[id], value);
+        if old != value && !self.revisions.is_empty() {
+            self.changed(self.name(id));
+        }
+        old
     }
 
     pub(in crate::engine) fn get(&self, key: &str) -> Option<&f64> {
@@ -87,7 +119,12 @@ impl DynamicValues {
             self.replace(id, change(self[id]));
         } else {
             let slot = self.named.get_mut(key)?;
-            *slot = change(*slot);
+            let value = change(*slot);
+            // 快照保留正负零的位模式。余额数值变化才重启追击检查。
+            let previous = std::mem::replace(slot, value);
+            if previous != value {
+                self.changed(key);
+            }
         }
         Some(())
     }
@@ -96,12 +133,17 @@ impl DynamicValues {
         if let Some(id) = self.resolve(&key) {
             self.replace(id, value);
         } else {
+            if !self.revisions.is_empty() && self.named.get(&key) != Some(&value) {
+                self.changed(&key);
+            }
             self.named.insert(key, value);
         }
     }
 
     pub(in crate::engine) fn remove(&mut self, key: &str) {
-        self.named.remove(key);
+        if self.named.remove(key).is_some() {
+            self.changed(key);
+        }
     }
 
     fn project(state: &Counters, out: &mut Named) {

@@ -98,6 +98,7 @@ pub(super) enum Subscription<'a, F> {
 pub(super) struct Registry<'a, F> {
     /// 参演角色的属性查询与类型化监听共用一份只读索引，分支会话共享。
     pub(super) performers: std::sync::Arc<performers::Index<'a>>,
+    pub(super) persistent: Vec<FollowUpWatch<'a>>,
     pub(super) hooks: Vec<Hook<'a>>,
     pub(super) names: EventNames<'a>,
     pub(super) by_event: [EventHooks; BattleEvent::COUNT],
@@ -111,7 +112,10 @@ impl<'a, F> Registry<'a, F> {
         scenario: &'a Scenario,
         units: &mut [state::CombatUnit<'a>],
         modifiers: &modifier_index::ModifierIndex<'_>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, String>
+    where
+        F: DamageFormula,
+    {
         let mechanics = &scenario.mechanics;
         for (index, trigger) in mechanics.triggers.iter().enumerate() {
             if trigger.expires_on.is_some() && trigger.duration == 0 {
@@ -129,6 +133,7 @@ impl<'a, F> Registry<'a, F> {
         }; BattleEvent::COUNT];
         let mut registry = Self {
             performers: std::sync::Arc::new(performers::bind(scenario, units, modifiers)?),
+            persistent: Vec::with_capacity(mechanics.persistent_follow_ups.len()),
             hooks: Vec::with_capacity(end),
             names: EventNames::default(),
             by_event,
@@ -151,6 +156,47 @@ impl<'a, F> Registry<'a, F> {
             }
         }
 
+        for rule in &mechanics.persistent_follow_ups {
+            let actor = scenario
+                .participants()
+                .find(|(_, u)| u.id == rule.owner)
+                .map(|(i, _)| i)
+                .ok_or_else(|| format!("unknown persistent follow-up owner {:?}", rule.owner))?;
+            let unit = &units[actor];
+            if !rule.threshold.is_finite()
+                || rule.threshold <= 0.
+                || unit.dynamic_values.get(&rule.resource).is_none()
+            {
+                return Err(format!(
+                    "invalid persistent follow-up resource or threshold for {:?}",
+                    rule.owner
+                ));
+            }
+            let action = State::<F>::follow_up_index(
+                &unit.spec.actions,
+                &rule.owner,
+                &rule.action,
+                "persistent follow-up",
+            )?;
+            if registry
+                .persistent
+                .iter()
+                .any(|w| w.actor == actor && w.action == action)
+            {
+                return Err(format!(
+                    "duplicate persistent follow-up {:?}/{:?}",
+                    rule.owner, rule.action
+                ));
+            }
+            registry.persistent.push(FollowUpWatch {
+                actor,
+                action,
+                rule,
+                revision: units[actor].dynamic_values.track(&rule.resource),
+                running: false,
+                stalled_at: None,
+            });
+        }
         // 倒序插入链首，触发和到期均按原场景顺序遍历。
         for t in mechanics.triggers.iter().rev() {
             registry.register(Subscription::Trigger(t));
@@ -233,5 +279,83 @@ impl<F> State<'_, F> {
             let (owner, callback) = self.listeners.turn_clock[i];
             callback(self, owner, actor);
         }
+    }
+}
+
+/// 追击监听绑定本场动作下标。余额停滞标记随会话分支独立复制。
+#[derive(Clone, Copy)]
+pub(super) struct FollowUpWatch<'a> {
+    pub(super) actor: usize,
+    pub(super) action: ActionId,
+    rule: &'a PersistentFollowUp,
+    pub(super) running: bool,
+    revision: usize,
+    stalled_at: Option<u64>,
+}
+
+impl<'a, F: DamageFormula> State<'a, F> {
+    /// 普通事件可以先申请同一追击。持续监听与事件共用一份排队和执行状态。
+    pub(super) fn follow_up_watch(&self, request: &Pending) -> Option<usize> {
+        if request.kind != RequestKind::FollowUp || request.summon.is_some() {
+            return None;
+        }
+        let action = request.action?;
+        self.listeners
+            .persistent
+            .iter()
+            .position(|w| w.actor == request.actor && w.action == action)
+    }
+
+    pub(super) fn watched_balance(&self, index: usize) -> f64 {
+        let w = self.listeners.persistent[index];
+        self.units[w.actor]
+            .dynamic_values
+            .get(&w.rule.resource)
+            .copied()
+            .unwrap_or(0.)
+    }
+
+    /// 入队和出队使用相同条件。队列中等待时，其他动作可能花掉资源或使目标消失。
+    pub(super) fn watch_ready(&mut self, index: usize) -> Result<bool, String> {
+        let w = self.listeners.persistent[index];
+        let balance = self.watched_balance(index);
+        if w.running
+            || w.stalled_at == Some(self.units[w.actor].dynamic_values.revision(w.revision))
+        {
+            return Ok(false);
+        }
+        self.listeners.persistent[index].stalled_at = None;
+        if balance < w.rule.threshold
+            || !self.can_act(w.actor)
+            || !self.affordable(
+                w.actor,
+                self.units[w.actor].spec.actions.get(w.action),
+                CastMode::Normal,
+            )
+            || !self.has_selectable_enemy(w.actor)
+        {
+            return Ok(false);
+        }
+        match &w.rule.condition {
+            Some(c) => self.condition(w.actor, c),
+            None => Ok(true),
+        }
+    }
+
+    /// 仅在完整结算边界复查。每个动作最多保留一份请求，不在嵌套回调中递归出手。
+    pub(super) fn check_persistent_follow_ups(&mut self) -> Result<(), String> {
+        for index in 0..self.listeners.persistent.len() {
+            let w = self.listeners.persistent[index];
+            self.enqueue_follow_up(w.actor, w.action)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_watched_follow_up(&mut self, index: usize, before: f64) {
+        self.listeners.persistent[index].running = false;
+        let after = self.watched_balance(index);
+        let w = &mut self.listeners.persistent[index];
+        w.stalled_at =
+            (after >= before).then(|| self.units[w.actor].dynamic_values.revision(w.revision));
     }
 }

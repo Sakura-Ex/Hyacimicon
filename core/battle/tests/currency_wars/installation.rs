@@ -148,17 +148,17 @@ fn blade_checks_stars_and_explicit_position_before_installing() {
             .iter()
             .map(|t| t.event)
             .collect::<Vec<_>>(),
-        [
-            BattleEvent::TurnStart,
-            BattleEvent::HpLost,
-            BattleEvent::FollowUpReadyAfterControl
-        ]
+        [BattleEvent::TurnStart, BattleEvent::HpLost]
     );
     assert!(s
         .mechanics
         .triggers
         .iter()
         .all(|t| t.subject.as_deref() == Some("a")));
+    assert_eq!(s.mechanics.persistent_follow_ups.len(), 1);
+    let watch = &s.mechanics.persistent_follow_ups[0];
+    assert_eq!(watch.owner, "a");
+    assert_eq!(watch.action, "blade.charged");
     assert_eq!(s.allies[0].actions.len(), 3);
 }
 

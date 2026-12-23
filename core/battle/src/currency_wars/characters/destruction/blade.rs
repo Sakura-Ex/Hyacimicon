@@ -136,10 +136,7 @@ fn charge(limit: f64) -> Effect {
         compare(CHARGE, Comparison::Less, limit),
         vec![
             change(CHARGE, 1.0),
-            when(
-                compare(CHARGE, Comparison::Equal, limit),
-                vec![request(NORMAL)],
-            ),
+            base::request_charged_follow(limit, NORMAL),
         ],
     )])
 }
@@ -150,7 +147,8 @@ pub(crate) struct BladeFront {
     pub(crate) damage_id: String,
     pub(crate) damage: ModifierDefinition,
     pub(crate) actions: [Action; 2],
-    pub(crate) triggers: [Trigger; 3],
+    pub(crate) triggers: [Trigger; 2],
+    pub(crate) charged: crate::model::PersistentFollowUp,
 }
 
 pub(crate) fn front(owner: &str, stars: u8) -> Result<BladeFront, String> {
@@ -222,12 +220,8 @@ fn build_front(
         triggers: [
             trigger(BattleEvent::TurnStart, vec![set(LEFT, number(2.0))]),
             trigger(BattleEvent::HpLost, on_loss(damage_id.clone(), limit)),
-            // 只复查消耗充能的追击。低血量免费追击属于当次失血，不能补发。
-            trigger(
-                BattleEvent::FollowUpReadyAfterControl,
-                vec![base::request_charged_follow(limit, NORMAL)],
-            ),
         ],
+        charged: base::charged_watch(owner, limit, NORMAL),
         damage_id,
     })
 }
