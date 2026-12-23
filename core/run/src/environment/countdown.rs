@@ -2,20 +2,21 @@ use super::{Effect, RunState, UnitId};
 
 use crate::{CharacterCatalog, CrystalReward, EquipmentCatalog, route::FinishNodeError};
 
-pub(super) fn valid_gift(
+pub(super) fn valid_rewards(
     contents: &[CrystalReward],
+    reserved_coins: u32,
     characters: &CharacterCatalog,
     equipment: &EquipmentCatalog,
 ) -> bool {
     !contents.is_empty()
-        && crate::items::crystal::reward_balance(0, contents).is_some()
+        && crate::items::crystal::reward_balance(reserved_coins, contents).is_some()
         && contents.iter().all(|reward| match reward {
             CrystalReward::Character(id) => id.index() < characters.tier_range(4).end,
             CrystalReward::Equipment(id) => equipment.kind(*id).is_some(),
             CrystalReward::Box(kind) => equipment.can_offer_box(*kind),
             CrystalReward::Coins(amount) => *amount > 0,
             CrystalReward::Item(_) => true,
-            CrystalReward::Crystal(drop) => valid_gift(&drop.contents, characters, equipment),
+            CrystalReward::Crystal(drop) => valid_rewards(&drop.contents, 0, characters, equipment),
         })
 }
 
@@ -44,20 +45,19 @@ impl RunState {
         }
     }
 
-    /// 普通节点沿用已有收入口径。仅在礼物到期时核对本次合计，失败前不改动局面。
+    /// 推进倒计时前核对节点收入和同时到期的奖励，失败时保留当前战斗。
     pub(crate) fn advance_environment_countdown(
         &mut self,
         steps: u8,
         income: u32,
     ) -> Result<Option<GiftPayout>, FinishNodeError> {
+        let after_income = self.coins.checked_add(income);
         match self.environment.as_mut().map(|active| &mut active.effect) {
             Some(Effect::Gift {
                 remaining,
                 contents,
             }) if *remaining > 0 && *remaining <= steps => {
-                let balance = self
-                    .coins
-                    .checked_add(income)
+                let balance = after_income
                     .and_then(|coins| crate::items::crystal::reward_balance(coins, contents))
                     .ok_or(FinishNodeError::GiftBalanceOverflow)?;
                 *remaining = 0;
@@ -66,6 +66,7 @@ impl RunState {
                     balance,
                 }))
             }
+            _ if after_income.is_none() => Err(FinishNodeError::BalanceOverflow),
             Some(Effect::Hero { remaining, .. } | Effect::Gift { remaining, .. }) => {
                 *remaining = remaining.saturating_sub(steps);
                 Ok(None)

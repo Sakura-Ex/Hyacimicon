@@ -31,11 +31,21 @@ pub struct CrystalDrop {
     pub contents: Box<[CrystalReward]>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Crystal {
     id: CrystalId,
     quality: CrystalQuality,
     contents: Box<[CrystalReward]>,
+}
+
+// 晶矿发放时只公开编号和品质，开启后才揭晓内容。
+impl std::fmt::Debug for Crystal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Crystal")
+            .field("id", &self.id)
+            .field("quality", &self.quality)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, Default)]

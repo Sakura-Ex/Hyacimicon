@@ -398,7 +398,7 @@ pub(crate) struct ActiveEnvironment {
     pub(crate) route_step: u8,
 }
 
-// 回放输入预先带有礼物内容。待开盒时，局面诊断只显示剩余步数。
+// 诊断只显示礼物剩余步数。晶矿品质由已发放的待开列表提供。
 impl std::fmt::Debug for ActiveEnvironment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut state = f.debug_struct("ActiveEnvironment");
@@ -407,7 +407,7 @@ impl std::fmt::Debug for ActiveEnvironment {
             .field("id", &self.id);
         if let Effect::Gift { remaining, .. } = &self.effect {
             state.field("gift_wait", remaining);
-        } else {
+        } else if !matches!(self.effect, Effect::CoinCrystals(_)) {
             state.field("effect", &self.effect);
         }
         state.field("route_step", &self.route_step).finish()
@@ -598,7 +598,13 @@ impl ActiveEnvironment {
                     .gift_contents
                     .as_deref()
                     .ok_or(EnvironmentError::MissingGift)?;
-                if !countdown::valid_gift(contents, &opening.catalog, &inputs.equipment) {
+                // 礼物最快在 1-7 到期。即使余额为零，也要能同时发放节点基础金币。
+                if !countdown::valid_rewards(
+                    contents,
+                    crate::route::economy::STANDARD_NODE_GOLD,
+                    &opening.catalog,
+                    &inputs.equipment,
+                ) {
                     return Err(EnvironmentError::InvalidGift);
                 }
                 Effect::Gift {

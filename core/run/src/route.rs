@@ -163,6 +163,7 @@ pub enum NodeOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinishNodeError {
+    BalanceOverflow,
     GiftBalanceOverflow,
     WrongStage(WrongRouteStage),
     InvalidOutcome,

@@ -16,7 +16,7 @@
 ## 已接入效果
 
 - 101「火药味」开局发两个简易武装箱，102「特权阶级」在 2-1 发一个特权武装箱。将对应类型至少含四件装备的目录传给 `equipment`，缺少候选时返回 `MissingBoxOffers`。武装箱先占备战格，满席时进入溢出格。首次查看才抽取四项，确认后获得所选装备。
-- 103「增发货币」在 1-1、2-1 和 3-1 各发一枚晶矿，分别含 6、8、12 金币。通过 `EnvironmentInputs.crystal_qualities` 按位面给出三项品质，缺少时返回 `MissingCrystalQualities`。用 `pending_crystals()` 查看，调用 `MatchSession::open_crystal` 开矿后才入账。金币赐福的白矿仍单独发放。若整枚矿中的直接金币超出余额范围，返回 `None`，保留原矿及全部奖励。消费后可重试。子矿单独开启时再核对余额。
+- 103「增发货币」在 1-1、2-1 和 3-1 各发一枚晶矿，分别含 6、8、12 金币。通过 `EnvironmentInputs.crystal_qualities` 按位面给出三项品质，缺少时返回 `MissingCrystalQualities`。会话诊断不显示预置的品质清单。用 `pending_crystals()` 查看已发放且尚未开启的晶矿及其品质，调用 `MatchSession::open_crystal` 开矿后才入账。金币赐福的白矿仍单独发放。若整枚矿中的直接金币超出余额范围，返回 `None`，保留原矿及全部奖励。消费后可重试。子矿单独开启时再核对余额。
 - [104「深井角斗场」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49743)首次达成五连胜时给一件财富宝钻。奖励关不增加连胜，重开只认最后的有效战果。即使已持有同号装备仍会发放，移除后再达标不补发。按[延迟奖励](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L82-L106)和[物品定义](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightBasicBonusPoolV2.json#L3983-L3990)发放 350701。当前可穿戴，[人口和周期收入](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightEquipment.json#L674-L707)尚未接入。
 - 106「二手市场」手动刷新 20 次发 30 金币和一个可用的员工投影仪。用 `counted_refreshes` 指定仅付费手刷 `PaidOnly` 或包括零价在内的全部手刷 `AllManual`。缺少口径时返回 `MissingRefreshScope`。
 - 107「人身意外险」在 1-9、2-7、3-7 首领前各增加一次补给。试算沿用首领编号，待选时阶段为 `SupplyChoice`、节点为 `Supply`。领取后同编号变为 `Boss`，此时才发牌并计正式入场。全程共六次补给、二十次正式入场，最后一次领取后仍须完成首领战。
@@ -104,11 +104,15 @@ NPC 独立于玩家阵容，试算不占普通格或人口，也不计星徽羁�
 
 ## 命运礼物
 
-[134「命运礼物」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49794)在开局获得一个惊喜盒。按[环境配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L1992-L2014)从 12 步开始，沿用英雄登场的有效节点和完胜计数。`gift_wait()` 返回剩余步数，归零后自动发放一次。即使备战席已满也会开盒，子矿仍需另行开启。
+[134「命运礼物」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49794)在开局获得一个惊喜盒。按[环境配置](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L1992-L2014)从 12 步开始，沿用英雄登场的有效节点和完胜计数。`gift_wait()` 返回剩余步数，归零后自动发放一次。即使备战席已满也会开盒，子矿仍需另行开启。局面和会话诊断只显示待开晶矿的编号及品质，开矿后才返回奖励内容。
 
 复盘时由调用方用 `gift_contents` 提供已核实的非空内容。该输入仅供模拟器结算，策略不得提前读取。每层须有可用的角色、装备或装备箱目录，直接金币必须为正且合计不超过余额上限。没有证据能从同名礼盒确定本环境的奖池，当前不代抽。
 
-仅在礼物到期时合计节点收入与礼物中的直接金币。超过余额上限会返回 `FinishNodeError::GiftBalanceOverflow`，保留原血量、进度、战斗尝试和待发掉落。其他节点沿用原有结算，手动设置余额时需给本次收入留出空间。[测试](../../../core/run/tests/environment/countdown.rs)核对嵌套奖励、完胜和茶歇、满席及溢出失败。
+礼物最快在 1-7 到期，届时至少收入 5 金币。确认环境时，若礼物中的直接金币连这 5 金币都容纳不下，返回 `InvalidGift`。独立开启的子矿单独校验。开战时不检查隐藏的礼物内容，避免提前透露奖励。
+
+路线结算时先检查本次实际收入，含利息和连胜金币。余额溢出时，礼物到期节点返回 `FinishNodeError::GiftBalanceOverflow`，其他节点返回 `FinishNodeError::BalanceOverflow`。两种情况均保留原血量、进度、战斗尝试和待发掉落。
+
+手动设置回放余额时，调用方需为本次收入预留空间，并在备战时保存 `MatchSession` 副本。礼物只剩一步时，任何有效战果都会触发发放。重开或暂离再入都沿用原余额。若结算溢出，回到备战副本修正余额，重新开战并提交原战果。重新开战会签发新编号，旧回执会被拒绝。若零余额也无法容纳该战果的连胜金币和礼物，需核对回放奖励输入并重新开局。[回放测试](../../../core/run/tests/environment/countdown.rs)覆盖溢出恢复、嵌套奖励、完胜、茶歇和满席发放。
 
 ## 人才储备
 

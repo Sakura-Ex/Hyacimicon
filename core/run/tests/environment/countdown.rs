@@ -139,6 +139,8 @@ fn gift_rejects_unresolved_or_invalid_contents_without_closing_selection() {
     for invalid in [
         vec![],
         vec![Coins(0)],
+        vec![Coins(u32::MAX)],
+        vec![Coins(u32::MAX - 5), Coins(1)],
         vec![Coins(1), Coins(u32::MAX)],
         vec![Character(other)],
         vec![Equipment(9001)],
@@ -157,6 +159,76 @@ fn gift_rejects_unresolved_or_invalid_contents_without_closing_selection() {
         );
         assert_eq!(choice.revision(), 0);
     }
+}
+
+#[test]
+fn gift_reserves_the_node_income_but_child_crystals_open_separately() {
+    use run_core::{CrystalDrop, CrystalReward::*};
+    let inputs = EnvironmentInputs {
+        gift_contents: Some(
+            [
+                Coins(u32::MAX - 5),
+                Crystal(CrystalDrop {
+                    quality: CrystalQuality::Gold,
+                    contents: [Coins(u32::MAX)].into(),
+                }),
+            ]
+            .into(),
+        ),
+        ..Default::default()
+    };
+    let mut game = start(134, &inputs);
+    while game.route().current().id != "1-7" {
+        advance(&mut game);
+    }
+    // 战败清空连胜，1-8 从零余额结算，只有 5 金币基础收入。
+    let battle = game.start_battle(|| 57).unwrap();
+    game.finish_battle(battle.id, NodeResult::Loss, 100., &mut vec![], |_| 0)
+        .unwrap();
+    game.preparation().unwrap().set_coins(0);
+    advance(&mut game);
+    assert_eq!(game.run().coins(), u32::MAX);
+    assert_eq!(game.run().gift_wait(), Some(0));
+    let child = game.run().pending_crystals().next().unwrap().0;
+    assert_eq!(game.open_crystal(child), None);
+    game.preparation().unwrap().set_coins(0);
+    assert_eq!(&*game.open_crystal(child).unwrap(), &[Coins(u32::MAX)]);
+}
+
+#[test]
+fn overflowing_node_income_keeps_the_attempt_health_and_gift_countdown() {
+    use run_core::{CrystalDrop, CrystalReward::Coins};
+    let inputs = EnvironmentInputs {
+        gift_contents: Some([Coins(50)].into()),
+        ..Default::default()
+    };
+    let mut game = start(134, &inputs);
+    while game.route().current().id != "1-3" || game.route().stage() != RouteStage::NodeEntered {
+        advance(&mut game);
+    }
+    game.preparation().unwrap().set_coins(u32::MAX);
+    let battle = game.start_battle(|| 58).unwrap();
+    let mut drops = vec![CrystalDrop {
+        quality: CrystalQuality::Blue,
+        contents: [Coins(1)].into(),
+    }];
+    let route = game.route().clone();
+    let health = game.run().health();
+    assert_eq!(
+        game.finish_battle(
+            battle.id,
+            NodeResult::Loss,
+            0.,
+            &mut drops,
+            |_| unreachable!()
+        ),
+        Err(FinishNodeError::BalanceOverflow)
+    );
+    assert_eq!(game.route(), &route);
+    assert_eq!(game.run().health(), health);
+    assert_eq!(game.run().coins(), u32::MAX);
+    assert_eq!(game.run().gift_wait(), Some(8));
+    assert_eq!(drops.len(), 1);
 }
 
 #[test]
@@ -265,6 +337,50 @@ fn gift_overflow_leaves_health_drops_and_the_final_attempt_untouched() {
 }
 
 #[test]
+fn final_gift_step_can_be_replayed_from_preparation_with_a_corrected_balance() {
+    let inputs = EnvironmentInputs {
+        gift_contents: Some([run_core::CrystalReward::Coins(50)].into()),
+        ..Default::default()
+    };
+    let mut game = start(134, &inputs);
+    while game.route().current().id != "1-7" {
+        advance(&mut game);
+    }
+    let win = |game: &mut MatchSession, id| {
+        game.finish_battle(id, NodeResult::Win, 99., &mut vec![], |_| 0)
+    };
+    let fight = game.start_battle(|| 57).unwrap();
+    win(&mut game, fight.id).unwrap();
+    assert_eq!(game.route().current().id, "1-8");
+    assert_eq!(game.run().gift_wait(), Some(1));
+
+    game.preparation().unwrap().set_coins(u32::MAX - 40);
+    let mut checkpoint = game.clone();
+    let fight = game.start_battle(|| 58).unwrap();
+    let overflow = Err(FinishNodeError::GiftBalanceOverflow);
+    assert_eq!(win(&mut game, fight.id), overflow);
+    let retry = game.restart_battle().unwrap();
+    assert_eq!(win(&mut game, retry.id), overflow);
+    game.leave_battle().unwrap();
+    let reentry = game.reenter_battle(|| 59).unwrap();
+    assert_eq!(win(&mut game, reentry.id), overflow);
+    assert_eq!(game.run().coins(), u32::MAX - 40);
+    assert_eq!(game.run().gift_wait(), Some(1));
+
+    checkpoint.preparation().unwrap().set_coins(30);
+    let replay = checkpoint.start_battle(|| 58).unwrap();
+    assert_eq!(
+        win(&mut checkpoint, fight.id),
+        Err(FinishNodeError::StaleAttempt)
+    );
+    win(&mut checkpoint, replay.id).unwrap();
+    assert_eq!(checkpoint.route().current().id, "1-9");
+    assert_eq!(checkpoint.run().gift_wait(), Some(0));
+    // 1-8 保留四连胜，基础收入 5、利息 3、连胜 2，另发礼物 50。
+    assert_eq!(checkpoint.run().coins(), 30 + 5 + 3 + 2 + 50);
+}
+
+#[test]
 fn a_full_bench_does_not_block_the_automatic_gift() {
     use run_core::CrystalReward::{Box, Coins};
     let mut input = box_inputs();
@@ -290,6 +406,41 @@ fn a_full_bench_does_not_block_the_automatic_gift() {
     assert_eq!(game.run().coins(), coins + paid.gold.total() + 7);
     assert!(game.run().overflow().iter().any(Option::is_some));
     assert_eq!(game.run().gift_wait(), Some(0));
+}
+
+#[test]
+fn a_gift_crystal_reveals_its_reward_only_when_opened() {
+    use run_core::{CrystalDrop, CrystalReward::*};
+    let receive = |amount| {
+        let inputs = EnvironmentInputs {
+            gift_contents: Some(
+                [Crystal(CrystalDrop {
+                    quality: CrystalQuality::Gold,
+                    contents: [Coins(amount)].into(),
+                })]
+                .into(),
+            ),
+            ..Default::default()
+        };
+        let mut game = start(134, &inputs);
+        while game.route().current().id != "1-8" {
+            advance(&mut game);
+        }
+        assert_eq!(game.run().gift_wait(), Some(0));
+        game
+    };
+    let first = receive(7);
+    let second = receive(19);
+    assert_eq!(format!("{first:?}"), format!("{second:?}"));
+    assert_eq!(format!("{first:#?}"), format!("{second:#?}"));
+    for (mut game, amount) in [(first, 7), (second, 19)] {
+        let (id, quality) = game.run().pending_crystals().next().unwrap();
+        assert_eq!(quality, CrystalQuality::Gold);
+        let before = game.run().coins();
+        assert_eq!(&*game.open_crystal(id).unwrap(), &[Coins(amount)]);
+        assert_eq!(game.run().coins(), before + amount);
+        assert_eq!(game.open_crystal(id), None);
+    }
 }
 
 #[test]
