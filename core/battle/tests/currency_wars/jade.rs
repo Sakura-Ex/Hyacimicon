@@ -362,3 +362,39 @@ fn scoring_prefers_a_damage_dealer_and_falls_back_after_death() {
     assert!(!state(&r, "carry").alive);
     close(state(&r, "front").speed, 60.);
 }
+
+#[test]
+fn collector_charge_is_spent_only_by_a_follow_up_that_executes() {
+    let mut s = collector_attack(1);
+    s.add_jade_back("jade", 1).unwrap();
+    s.max_actions = 8;
+    s.mechanics
+        .dynamic_values
+        .get_mut("jade")
+        .unwrap()
+        .insert("jade.charge".into(), 7.);
+    s.waves[0][0].stats.speed = 400.;
+    s.waves[0][0].actions = vec![action("wait", vec![])];
+    // 收债人的攻击先将追击排队，再封锁追击。敌人空过后解除限制。
+    super::block_follow_until(&mut s, "jade", BattleEvent::ActionEnd, Some("front"), "f0");
+    for (av, actions, charge, damage) in [(24., 1, 8., 19.), (26., 3, 0., 82.)] {
+        s.max_av = av;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, actions);
+        close(state(&r, "jade").dynamic_values["jade.charge"], charge);
+        close(state(&r, "f0").hp, 100000. - damage);
+    }
+    // 满两组时，每次实际出手分别消费八点，保留溢出。
+    let mut s = party(1);
+    s.add_jade_back("jade", 1).unwrap();
+    s.mechanics
+        .dynamic_values
+        .get_mut("jade")
+        .unwrap()
+        .insert("jade.charge".into(), 17.);
+    s.max_actions = 4;
+    s.max_av = 1.;
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(state(&r, "jade").dynamic_values["jade.charge"], 1.);
+}

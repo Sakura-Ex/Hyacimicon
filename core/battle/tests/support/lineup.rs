@@ -215,3 +215,36 @@ pub(crate) fn phase_first_enemy(s: &mut Scenario, hp: f64, clear_modifiers: bool
         }],
     );
 }
+
+/// 在技能或伤害事件之后解除指定队员的追击限制。解除后不再制造新的攻击事件。
+pub(crate) fn block_follow_until(
+    s: &mut Scenario,
+    owner: &str,
+    start: battle_core::model::BattleEvent,
+    subject: Option<&str>,
+    release: &str,
+) {
+    use battle_core::model::*;
+    let lock = crate::common::restrict_turn(
+        s,
+        "pause_follow",
+        Permission::FollowUp,
+        Target::SelfUnit,
+        None,
+    );
+    s.mechanics.register_trigger(Trigger {
+        subject: subject.map(str::to_owned),
+        uses: 1,
+        ..Trigger::new(owner, start, vec![lock])
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(release.into()),
+        ..Trigger::new(
+            owner,
+            BattleEvent::ActionEnd,
+            vec![Effect::RevokeModifier {
+                id: "cw/status/pause_follow".into(),
+            }],
+        )
+    });
+}

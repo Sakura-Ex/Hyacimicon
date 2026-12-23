@@ -215,3 +215,18 @@ fn burden_counts_application_then_refunds_on_the_next_attack() {
         );
     }
 }
+
+#[test]
+fn jade_counts_only_new_arrivals_after_a_boss_phase_and_refill() {
+    for clear in [false, true] {
+        let mut s = setup(1314, 0., 0);
+        s.mechanics.queue_capacity = Some(2);
+        super::phase_first_enemy(&mut s, 1., clear);
+        s.waves[0][1].initial_hp = 1.;
+        s.allies[1].stats.speed = 500.;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "f0").hp, 100000.);
+        assert!(!state(&r, "f1").alive);
+        close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+    }
+}

@@ -107,6 +107,7 @@ pub(crate) fn install_back(
             .map_err(|_| format!("conflicting Jade rules for {:?}", scene.owner()))?;
     }
     scene.add_triggers(kit.triggers);
+    scene.add_persistent_listener(kit.charged.0, kit.charged.1);
     scene.set_actions(kit.actions.into());
     Ok(())
 }
