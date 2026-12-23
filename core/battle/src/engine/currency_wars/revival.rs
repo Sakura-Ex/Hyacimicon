@@ -55,6 +55,10 @@ impl<F: DamageFormula> State<'_, F> {
                     charged: 0.,
                 }));
             self.axes[COUNTDOWN].kind = AxisKind::Independent(id);
+            self.listeners.register(listeners::Subscription::AfterDeath(
+                id,
+                |state, id, target, action| state.revive_from_countdown(id, target, action),
+            ));
         }
         Ok(())
     }

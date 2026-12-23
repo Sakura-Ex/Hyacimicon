@@ -284,6 +284,7 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
     fn add_team_modifier(&mut self) -> Result<(), String> {
         let effect = self
             .state
+            .listeners
             .performers
             .modifiers
             .get(&self.owner)
@@ -327,7 +328,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 只读取该属性的来源。自身常驻项保留退场后的面板语义。
     pub(super) fn performer_attribute(&self, actor: usize, stat: Attribute, mut bonus: f64) -> f64 {
-        if let Some(entries) = self.performers.attributes.get(&stat) {
+        if let Some(entries) = self.listeners.performers.attributes.get(&stat) {
             for &(owner, scope, rule) in entries {
                 let applies = match scope {
                     Scope::Personal => actor == owner,
@@ -356,8 +357,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.units[actor].ally || self.is_opening_event(actor) {
             return Ok(());
         }
-        for i in 0..E::handlers(&self.performers).len() {
-            let (owner, handler) = E::handlers(&self.performers)[i];
+        for i in 0..E::handlers(&self.listeners.performers).len() {
+            let (owner, handler) = E::handlers(&self.listeners.performers)[i];
             if !self.units[owner].alive() || (E::OWNER_ONLY && owner != actor) {
                 continue;
             }
@@ -385,7 +386,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if actions.get(index).kind != ActionKind::Elation {
             return Ok(index);
         }
-        if let Some(rule) = self.performers.replace.get(&actor).filter(|_| unit.alive()) {
+        if let Some(rule) = self
+            .listeners
+            .performers
+            .replace
+            .get(&actor)
+            .filter(|_| unit.alive())
+        {
             if let Some(id) = rule.replacement(
                 &actions.get(index).id,
                 &self.performer_values(actor),
@@ -400,7 +407,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn pending_performance(&self) -> Result<Option<(usize, ActionId)>, String> {
-        for &(i, base, pending) in &self.performers.pending {
+        for &(i, base, pending) in &self.listeners.performers.pending {
             let unit = &self.units[i];
             if !unit.alive() || !pending(&self.performer_values(i)) || !self.can_act(i) {
                 continue;

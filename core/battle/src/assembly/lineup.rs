@@ -159,7 +159,7 @@ impl Scenario {
             let first_sprite = scene.mechanics.memosprites.len();
             let mut after_install = setup::AfterInstall::default();
             install(&mut scene.character_setup(owner, &mut None, &mut after_install)?)?;
-            after_install.install_snapshots(&mut scene.mechanics.triggers);
+            after_install.finish_listeners(&mut scene.mechanics.triggers)?;
             scene.finish_memosprite_panels(first_sprite);
             scene.mechanics.characters.individual_installed = true;
             Ok(())
@@ -444,7 +444,7 @@ impl Scenario {
                 links.bind_twin_dragons(lineup, pair, &team.input.imbibitor_lunae)?;
             }
             scene.install_team_moment(moment)?;
-            after_install.install_snapshots(&mut scene.mechanics.triggers);
+            after_install.finish_listeners(&mut scene.mechanics.triggers)?;
             scene.finish_memosprite_panels(first_sprite);
             Ok(())
         })

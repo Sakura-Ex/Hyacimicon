@@ -156,7 +156,7 @@ impl CharacterSetup<'_> {
                 expires_on: None,
                 duration: 0,
             };
-        m.triggers.push(listener(
+        m.register_trigger(listener(
             owner,
             BattleEvent::BattleStart,
             None,
@@ -164,7 +164,7 @@ impl CharacterSetup<'_> {
             vec![mark],
         ));
         if !expire.is_empty() {
-            m.triggers.push(listener(
+            m.register_trigger(listener(
                 owner,
                 BattleEvent::Death,
                 Some(&self.allies[self.index].id),
@@ -179,7 +179,7 @@ impl CharacterSetup<'_> {
             let entity = format!("{owner}/khaslana");
             for trigger in triggers {
                 let executor = if trigger.transformed { &entity } else { owner };
-                m.triggers.push(listener(
+                m.register_trigger(listener(
                     executor,
                     trigger.event,
                     Some(executor),
@@ -244,7 +244,9 @@ impl CharacterSetup<'_> {
         // 主人的防御由继承规则计入，忆灵自身的百分比加成按模板白值计算。
         m.base_defense.entry(id.clone()).or_insert(stats.defense);
         m.memosprite_inheritance.insert(id.clone(), inheritance);
-        m.triggers.extend(triggers);
+        for trigger in triggers {
+            m.register_trigger(trigger);
+        }
         let index = m.memosprites.len();
         m.memosprites.push(Memosprite {
             owner: owner.clone(),

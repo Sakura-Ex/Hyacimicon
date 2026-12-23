@@ -61,9 +61,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         name: &'a str,
         speed: f64,
         action: IndependentAction,
-    ) -> usize {
+    ) -> (IndependentId, usize) {
         let id = self.independents.register(action);
-        self.append_axis(Axis::new(name, speed, AxisKind::Independent(id)))
+        (
+            id,
+            self.append_axis(Axis::new(name, speed, AxisKind::Independent(id))),
+        )
     }
 
     pub(super) fn act_independent(&mut self, id: IndependentId, axis: usize) -> Result<(), String> {
@@ -72,43 +75,5 @@ impl<'a, F: DamageFormula> State<'a, F> {
             IndependentAction::Moment => self.act_moment(axis),
             IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),
         }
-    }
-
-    /// 死亡监听全部结束后，独立单位可以响应仍处于无法战斗状态的目标。
-    pub(super) fn notify_independent_death(
-        &mut self,
-        target: usize,
-        action: &str,
-    ) -> Result<bool, String> {
-        for i in 0..self.independents.entries.len() {
-            let id = IndependentId(i);
-            match self.independents.get(id) {
-                IndependentAction::RevivalCountdown(_) => {
-                    if self.revive_from_countdown(id, target, action)? {
-                        return Ok(true);
-                    }
-                }
-                IndependentAction::Starskiff(_) | IndependentAction::Moment => {}
-            }
-        }
-        Ok(false)
-    }
-
-    pub(super) fn record_independent_damage(
-        &mut self,
-        actor: usize,
-        action: &str,
-        amount: f64,
-    ) -> Result<(), String> {
-        for i in 0..self.independents.entries.len() {
-            let id = IndependentId(i);
-            match &self.independents.entries[i] {
-                IndependentAction::Moment | IndependentAction::RevivalCountdown(_) => {}
-                IndependentAction::Starskiff(_) => {
-                    self.record_starskiff_damage(id, actor, action, amount)?
-                }
-            }
-        }
-        Ok(())
     }
 }

@@ -18,7 +18,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.gain_banger(actor, moment::OPENING_BANGER)?;
             }
             self.independents.moment_speed = speed;
-            self.register_independent(MOMENT_AXIS, speed, IndependentAction::Moment);
+            let (id, _) = self.register_independent(MOMENT_AXIS, speed, IndependentAction::Moment);
+            self.listeners
+                .register(listeners::Subscription::Damage(id, |state, id, hit| {
+                    state.record_moment_damage(id, hit)
+                }));
+            self.listeners.register(listeners::Subscription::TurnClock(
+                id,
+                |state, id, actor| state.tick_bangers(id, actor),
+            ));
             self.seed_punchlines(config)?;
             // 万相和结界挂在来源身上，队友也要跟随来源状态刷新速度。
             for (actor, _) in self.input.participants() {
@@ -100,8 +108,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.gain_banger(self.independents.performers[i], consumed)?;
         }
         self.independents.performers.clear();
-        for index in 0..self.performers.after.len() {
-            let (owner, energy) = self.performers.after[index];
+        for index in 0..self.listeners.performers.after.len() {
+            let (owner, energy) = self.listeners.performers.after[index];
             if self.units[owner].alive() {
                 self.change_energy(
                     owner,
@@ -254,7 +262,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 每次命中单独读取，保留视为追加攻击取得的暴伤。
     pub(super) fn elation_hit_stats(&self, attacker: &mut Stats) {
         attacker.damage_bonus = 0.;
-        for value in self.living_support(&self.performers.defense) {
+        for value in self.living_support(&self.listeners.performers.defense) {
             attacker.defense_ignore += value;
         }
     }
@@ -274,14 +282,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return 1.;
         }
-        self.living_support(&self.performers.multiplier).product()
+        self.living_support(&self.listeners.performers.multiplier)
+            .product()
     }
 
     pub(super) fn tracks_elation_speed(&self, actor: usize) -> bool {
         let mechanics = &self.input.mechanics;
         let unit = &self.units[actor];
         // 按安装时的星魂登记，结界到期或来源退场时仍需撤销速度加成。
-        let team_speed = self.performers.team_speed;
+        let team_speed = self.listeners.performers.team_speed;
         unit.ally
             && ((team_speed && (unit.on_row(BattleRow::Front) || unit.on_row(BattleRow::Back)))
                 || (mechanics.aha.is_some()
@@ -345,7 +354,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(super) fn tick_bangers(&mut self, actor: usize) {
+    fn record_moment_damage(
+        &mut self,
+        _: IndependentId,
+        hit: listeners::CalculatedDamage<'_>,
+    ) -> Result<(), String> {
+        if !hit.real && self.units[hit.actor].ally && !self.units[hit.victim].ally {
+            if let Some(total) = &mut self.independents.moment_damage {
+                *total = finite(*total + hit.amount, "moment damage")?;
+            }
+        }
+        Ok(())
+    }
+
+    fn tick_bangers(&mut self, _: IndependentId, actor: usize) {
         self.independents.bangers.retain_mut(|(id, _, left)| {
             if *id == actor {
                 *left -= 1;
@@ -370,22 +392,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.banger(actor)
         };
-        self.performers.points.get(&actor).map_or(points, |rule| {
-            rule.points(points, own_moment(), &self.performer_values(actor))
-        })
+        self.listeners
+            .performers
+            .points
+            .get(&actor)
+            .map_or(points, |rule| {
+                rule.points(points, own_moment(), &self.performer_values(actor))
+            })
     }
 
     pub(super) fn elation_multiplier(&self, actor: usize, points: f64) -> f64 {
         let extra = self
-            .living_support(&self.performers.extra)
+            .living_support(&self.listeners.performers.extra)
             .fold(0., |sum, x| sum + x);
-        let personal = self.performers.merry.get(&actor).map_or(0., |rule| {
-            let kind = self
-                .current_action
-                .filter(|_| self.action_caster() == Some(actor))
-                .map(|a| a.kind);
-            rule.merrymaking(kind, &self.performer_values(actor))
-        });
+        let personal = self
+            .listeners
+            .performers
+            .merry
+            .get(&actor)
+            .map_or(0., |rule| {
+                let kind = self
+                    .current_action
+                    .filter(|_| self.action_caster() == Some(actor))
+                    .map(|a| a.kind);
+                rule.merrymaking(kind, &self.performer_values(actor))
+            });
         self.elation_rules(actor)
             .damage_multiplier(points, extra, personal)
     }
@@ -399,7 +430,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let m = &self.input.mechanics;
         let ratio = if kind == ActionKind::Basic {
-            self.performers.borrow.get(&actor).copied().unwrap_or(0.)
+            self.listeners
+                .performers
+                .borrow
+                .get(&actor)
+                .copied()
+                .unwrap_or(0.)
         } else if mode != CastMode::Moment {
             return Ok(());
         } else {

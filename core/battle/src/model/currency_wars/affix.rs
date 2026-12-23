@@ -173,7 +173,7 @@ impl Scenario {
                 left: Box::new(Expr::InitialMaxHp),
                 right: Box::new(Expr::Constant { value: 0.60 }),
             };
-            m.triggers.push(Trigger {
+            m.register_trigger(Trigger {
                 owner: owner.into(),
                 event: BattleEvent::HpLost,
                 subject: Some(owner.into()),

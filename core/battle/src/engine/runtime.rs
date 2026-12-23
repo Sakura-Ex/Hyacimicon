@@ -27,6 +27,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.units[actor].modifiers.immune(kind)
             || self.companion_immune(actor, kind)
             || self
+                .listeners
                 .performers
                 .immune
                 .get(&actor)
@@ -85,6 +86,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.action_modifier_allows(actor, action)
             && self.form_allows(actor, action)
             && self
+                .listeners
                 .performers
                 .allows
                 .get(&actor)

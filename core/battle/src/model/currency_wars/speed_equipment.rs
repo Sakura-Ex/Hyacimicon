@@ -63,7 +63,7 @@ impl Scenario {
         self.mechanics
             .register_modifier(&id, definition, None)
             .map_err(|id| format!("modifier id already used: {id}"))?;
-        self.mechanics.triggers.push(Trigger {
+        self.mechanics.register_trigger(Trigger {
             owner: owner.into(),
             event,
             subject: (event == BattleEvent::TurnStart).then(|| owner.into()),

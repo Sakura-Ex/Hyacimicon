@@ -72,7 +72,7 @@ impl CharacterSetup<'_> {
         self.check_entity_id(&form.entity_id)?;
         for mut trigger in listeners {
             trigger.owner.clone_from(&form.entity_id);
-            self.mechanics.triggers.push(trigger);
+            self.mechanics.register_trigger(trigger);
         }
         self.mechanics
             .transformations

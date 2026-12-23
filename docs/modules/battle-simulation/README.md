@@ -46,6 +46,8 @@
 
 ## 监听器归属
 
+[登记入口与结算时点](design.md)列出了配置监听、状态时钟、计时条与独立单位的执行约定。新场景可通过 `mechanics.register_trigger(Trigger::on_timer(owner, key, effects))` 登记到期效果。
+
 用 [`Trigger::new`](../../../core/battle/src/model/events.rs) 指定拥有者 ID、事件和效果。默认监听不限次数与期限，按需通过结构体更新语法设置 `subject`、`action`、`uses` 或到期条件。场景仍用原来的 `owner` 字段保存 ID。
 
 - 战斗单位的监听按当前场上实例匹配。补位或换波后，同名单位分别计算使用次数和剩余期限。

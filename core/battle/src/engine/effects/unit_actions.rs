@@ -217,7 +217,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.units[target].ally {
             return None;
         }
-        self.performers.weakness
+        self.listeners.performers.weakness
     }
 
     /// 控制与施放允许退场来源。未指定动作时使用登记的基础欢愉技。
@@ -227,8 +227,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         event: E,
         actor: Option<usize>,
     ) -> Result<(), String> {
-        for i in 0..E::handlers(&self.performers).len() {
-            let (owner, base, handler) = E::handlers(&self.performers)[i];
+        for i in 0..E::handlers(&self.listeners.performers).len() {
+            let (owner, base, handler) = E::handlers(&self.listeners.performers)[i];
             let own = actor == Some(owner);
             let allowed = match E::AUDIENCE {
                 Audience::Caster => own,
@@ -276,6 +276,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         attack: SkillAttack,
     ) -> Result<(), String> {
         let skills = self
+            .listeners
             .performers
             .special
             .get(&actor)
@@ -297,8 +298,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn resume_unit_actions(&mut self) -> Result<(), String> {
-        for index in 0..self.performers.resume.len() {
-            let (i, resume) = self.performers.resume[index];
+        for index in 0..self.listeners.performers.resume.len() {
+            let (i, resume) = self.listeners.performers.resume[index];
             let Some((slot, next)) = resume(&self.performer_values(i))? else {
                 continue;
             };

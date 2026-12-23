@@ -441,6 +441,50 @@ fn only_the_source_membership_controls_whether_a_resolved_hit_counts() {
 }
 
 #[test]
+fn timer_death_revival_and_fleet_each_observe_the_same_hit_once() {
+    let mut s = with_starskiff(vec![unit("member", 1.)], vec![unit("enemy", 1.)]);
+    s.max_av = 110.;
+    s.allies[0].initial_hp = 10.;
+    s.mechanics.currency_wars_revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 5.,
+    });
+    s.mechanics.register_trigger(once(
+        "member",
+        BattleEvent::BattleStart,
+        None,
+        Effect::SetTimer {
+            key: "ping".into(),
+            speed: 100.,
+            remaining_av: battle_core::expression::Expression::Constant { value: 10. },
+        },
+    ));
+    s.mechanics.register_trigger(Trigger::on_timer(
+        "member",
+        "ping",
+        vec![damage(100., Target::SelfUnit)],
+    ));
+    s.mechanics.register_trigger(once(
+        "member",
+        BattleEvent::Revive,
+        Some("member"),
+        Effect::Energy {
+            target: Target::SelfUnit,
+            amount: 7.,
+        },
+    ));
+    let result = simulate(&s, 42).unwrap();
+    // 星槎记录扣血前的 100，复活在死亡结算后扣除 5 AV。计时条不消耗动作。
+    assert_eq!(result.actions, 1);
+    close(result.penalty_av, 5.);
+    close(result.elapsed_av, 105.);
+    close(state(&result, "member").hp, 500.);
+    close(state(&result, "member").energy, 7.);
+    close(state(&result, "enemy").hp, 875.);
+}
+
+#[test]
 fn the_starskiff_and_a_unit_share_the_fractional_deadline_tie_policy() {
     let mut input = with_starskiff(vec![unit("member", 139.0)], vec![unit("enemy", 1.0)]);
     input.mechanics.starskiff.as_mut().unwrap().stats.speed = 139.0;

@@ -1,6 +1,6 @@
 //! 监听器到期、事件分派、复活与回放记录。
+use crate::engine::listeners::HookOwner;
 use crate::engine::operations::Targets;
-use crate::engine::state::HookOwner;
 use crate::engine::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -133,7 +133,7 @@ impl<F: DamageFormula> State<'_, F> {
             );
         }
         let event = BattleEvent::BeforeBeingAttacked;
-        if !self.by_event[event as usize].active(self.hooks.len()) {
+        if !self.listeners.observes(event) {
             return Ok(true);
         }
         if let Source::Unit(actor) = attacker {
@@ -173,7 +173,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn observes_received_attack(&self) -> bool {
         [BattleEvent::AfterBeingAttacked, BattleEvent::UnitAttacked]
             .into_iter()
-            .any(|event| self.by_event[event as usize].active(self.hooks.len()))
+            .any(|event| self.listeners.observes(event))
     }
 
     pub(in crate::engine) fn dispatch_received_attack(
@@ -235,7 +235,7 @@ impl<F: DamageFormula> State<'_, F> {
         if self.units[attacker].ally {
             return Ok(());
         }
-        let observes = |event: BattleEvent| self.by_event[event as usize].active(self.hooks.len());
+        let observes = |event: BattleEvent| self.listeners.observes(event);
         let characters =
             !self.attack.front_character_notified && observes(AfterFrontCharacterAttacked);
         let targets = !self.attack.front_target_notified && observes(AfterFrontTargetAttacked);
@@ -324,12 +324,12 @@ impl<F: DamageFormula> State<'_, F> {
                     self.acting_unit() == Some(i)
                         && rules.turn_ticks_on_actor.contains(self.units[i].spec.id)
                 }));
-        if !self.independents.bangers.is_empty() && (event == BattleEvent::TurnEnd || tick_turn) {
+        if event == BattleEvent::TurnEnd || tick_turn {
             if let Some(actor) = unit {
-                self.tick_bangers(actor);
+                self.notify_turn_clock(actor);
             }
         }
-        if !self.by_event[event as usize].active(self.hooks.len()) {
+        if !self.listeners.observes(event) {
             // 没有回调和计时任务时省去上下文切换，动作与回合的计数边界仍生效。
             self.limits.boundary(event);
             return Ok(());
@@ -381,7 +381,7 @@ impl<F: DamageFormula> State<'_, F> {
         subject_axis: Option<usize>,
         tick_turn: bool,
     ) -> Result<(), String> {
-        let entry = self.by_event[event as usize];
+        let entry = self.listeners.by_event[event as usize];
         let subject_id = subject_axis
             .map(|i| self.axes[i].id)
             .or_else(|| subject.map(|i| self.units[i].spec.id));
@@ -473,7 +473,7 @@ impl<F: DamageFormula> State<'_, F> {
         // events. Global events have no unit subject; absent future-wave owners
         // have not entered the battle and their lifetimes have not started.
         let mut next = entry.expiry;
-        while let Some(t) = self.hooks.get_mut(next) {
+        while let Some(t) = self.listeners.hooks.get_mut(next) {
             next = t.next_expiry;
             if t.clock.remaining == Some(0) {
                 continue;
@@ -494,9 +494,9 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         // 游标保存在当前调用栈，嵌套事件可以独立遍历同一条链。
-        let source_name = action.and_then(|name| self.event_names.lookup(name));
+        let source_name = action.and_then(|name| self.listeners.names.lookup(name));
         let mut next = entry.first;
-        while let Some(t) = self.hooks.get(next) {
+        while let Some(t) = self.listeners.hooks.get(next) {
             let index = next;
             next = t.next;
             if t.clock.remaining == Some(0)
@@ -566,7 +566,7 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     continue;
                 }
-                let t = &mut self.hooks[index];
+                let t = &mut self.listeners.hooks[index];
                 let clock = t.clock_for(owner);
                 if clock.remaining == Some(0) {
                     continue;
@@ -697,12 +697,9 @@ impl<F: DamageFormula> State<'_, F> {
         zero: bool,
     ) -> Result<(), String> {
         let loss = context.value(EventValue::HpLoss, None)?;
-        let hooks = self.by_event[BattleEvent::HpLost as usize];
+        let observes_loss = self.listeners.observes(BattleEvent::HpLost);
         let event = BattleEvent::AllyHpLostOncePerAttack;
-        if loss > 0.
-            && self.units[target].ally
-            && self.by_event[event as usize].active(self.hooks.len())
-        {
+        if loss > 0. && self.units[target].ally && self.listeners.observes(event) {
             let in_attack = context
                 .attack_snapshot()
                 .is_some_and(|hit| self.attack.snapshot.is_some_and(|frame| frame.id == hit.id));
@@ -716,7 +713,7 @@ impl<F: DamageFormula> State<'_, F> {
         if loss > 0.
             && !zero
             && self.units[target].ally
-            && self.by_event[BattleEvent::AllyHpLost as usize].active(self.hooks.len())
+            && self.listeners.observes(BattleEvent::AllyHpLost)
         {
             self.dispatch_event(
                 BattleEvent::AllyHpLost,
@@ -730,7 +727,7 @@ impl<F: DamageFormula> State<'_, F> {
             && self.units[target].alive()
             && self.is_participating_character(target)
             && self.units[target].on_row(BattleRow::Front)
-            && self.by_event[BattleEvent::FrontCharacterHpLost as usize].active(self.hooks.len())
+            && self.listeners.observes(BattleEvent::FrontCharacterHpLost)
         {
             self.dispatch_event(
                 BattleEvent::FrontCharacterHpLost,
@@ -740,7 +737,7 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
         }
-        if loss > 0.0 && hooks.active(self.hooks.len()) {
+        if loss > 0.0 && observes_loss {
             self.dispatch_event(
                 BattleEvent::HpLost,
                 Some(target.into()),
@@ -749,7 +746,7 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
         }
-        if loss > 0. && self.by_event[BattleEvent::UnitHpLost as usize].active(self.hooks.len()) {
+        if loss > 0. && self.listeners.observes(BattleEvent::UnitHpLost) {
             self.dispatch_event(
                 BattleEvent::UnitHpLost,
                 Some(target.into()),
@@ -779,7 +776,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             // 击破等独立伤害也完成结算。复用扣盾扣血时的快照，避免命中监听器的嵌套攻击改写读数。
             let resolved = BattleEvent::DamageResolved;
-            if self.by_event[resolved as usize].active(self.hooks.len()) {
+            if self.listeners.observes(resolved) {
                 self.dispatch_event(resolved, context.source, Some(action), None, context)?;
             }
         }

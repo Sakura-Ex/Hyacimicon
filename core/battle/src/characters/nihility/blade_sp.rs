@@ -468,11 +468,7 @@ fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     if b.traces.b1 {
         close.push(floor_energy());
     }
-    scene.add_trigger(Trigger {
-        subject: Some(scene.owner().into()),
-        action: Some(TIME.into()),
-        ..Trigger::new(scene.owner(), BattleEvent::TimerExpired, close.clone())
-    });
+    scene.add_trigger(Trigger::on_timer(scene.owner(), TIME, close.clone()));
     // 保命会提前结束结界。先恢复生命并取消计时，再移除本人状态。
     close.insert(0, set_remaining(n(0.)));
     close.insert(0, Effect::RestoreEventHp { fraction: 0.5 });

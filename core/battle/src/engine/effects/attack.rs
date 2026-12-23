@@ -138,7 +138,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn has_attack_listener(&self, event: BattleEvent) -> bool {
-        self.by_event[event as usize].active(self.hooks.len())
+        self.listeners.observes(event)
     }
 
     /// 同一段先通知所有新目标，再逐人结算。动态段展开后的单体伤害复用本次通知。
@@ -319,7 +319,7 @@ impl<F: DamageFormula> State<'_, F> {
         following: &[Effect],
     ) -> Result<(), String> {
         if self.attack.completed
-            || (self.performers.attacks.is_empty()
+            || (self.listeners.performers.attacks.is_empty()
                 && !self.has_attack_listener(BattleEvent::AttackCompleted))
         {
             return self.apply_effects(actor, action, effects);

@@ -710,129 +710,6 @@ pub(super) enum Reaction {
         source: Source,
     },
 }
-/// 同一事件分别索引触发和到期，链尾使用监听器总数。
-#[derive(Clone, Copy)]
-pub(super) struct EventHooks {
-    pub(super) first: usize,
-    pub(super) expiry: usize,
-    pub(super) ticks_modifiers: bool,
-}
-
-impl EventHooks {
-    pub(super) fn active(self, end: usize) -> bool {
-        self.first < end || self.expiry < end || self.ticks_modifiers
-    }
-}
-
-/// 单位按场景 ID 匹配当前实例，传统召唤物按本场登记的轴位绑定。
-#[derive(Clone, Copy)]
-pub(super) enum HookOwner {
-    UnitById,
-    Summon(SummonId),
-}
-
-/// 一条监听规则在本场的剩余次数与寿命。
-#[derive(Clone)]
-pub(super) struct Hook<'a> {
-    /// 场景中的只读触发条件与效果。
-    pub(super) spec: &'a Trigger,
-    pub(super) source_name: Option<EventNameId>,
-    pub(super) owner: HookOwner,
-    pub(super) next: usize,
-    pub(super) next_expiry: usize,
-    /// 召唤轴的时钟，或每个单位实例入场时使用的初值。
-    pub(super) clock: HookClock,
-    /// 按运行时下标独立计时，补位和跨波次均使用新下标。
-    pub(super) instance_clocks: std::collections::BTreeMap<usize, HookClock>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct HookClock {
-    /// 剩余触发次数，None 表示无限，Some(0) 表示停用。
-    pub(super) remaining: Option<u32>,
-    /// 剩余或初始寿命事件计数。
-    pub(super) duration: u32,
-}
-
-impl HookClock {
-    pub(super) fn tick(&mut self) {
-        if self.remaining != Some(0) {
-            self.duration -= 1;
-            if self.duration == 0 {
-                self.remaining = Some(0);
-            }
-        }
-    }
-}
-
-impl<'a> Hook<'a> {
-    fn index(
-        mechanics: &'a Mechanics,
-        names: &mut EventNames<'a>,
-    ) -> Result<(Vec<Self>, [EventHooks; BattleEvent::COUNT]), String> {
-        for (index, trigger) in mechanics.triggers.iter().enumerate() {
-            if trigger.expires_on.is_some() && trigger.duration == 0 {
-                return Err(format!(
-                    "mechanics.triggers[{index}].duration must be positive when expires_on is set (owner {:?})",
-                    trigger.owner
-                ));
-            }
-        }
-        let end = mechanics.triggers.len();
-        let mut by_event = [EventHooks {
-            first: end,
-            expiry: end,
-            ticks_modifiers: false,
-        }; BattleEvent::COUNT];
-        if !mechanics.turn_ticks_on_action.is_empty() || !mechanics.turn_ticks_on_actor.is_empty() {
-            by_event[BattleEvent::ActionEnd as usize].ticks_modifiers = true;
-        }
-        for (id, definition) in &mechanics.modifier_definitions {
-            let Some(life) = &definition.lifetime else {
-                continue;
-            };
-            by_event[life.event as usize].ticks_modifiers = true;
-            if life.ticks == 0 {
-                return Err(format!(
-                    "mechanics.modifier_definitions[{id:?}].lifetime.ticks must be positive"
-                ));
-            }
-        }
-        // 倒序插入链首，保证每条链按场景声明顺序执行。
-        let mut hooks = Vec::with_capacity(end);
-        for t in mechanics.triggers.iter().rev() {
-            let index = hooks.len();
-            let next = std::mem::replace(&mut by_event[t.event as usize].first, index);
-            let next_expiry = t.expires_on.map_or(end, |event| {
-                std::mem::replace(&mut by_event[event as usize].expiry, index)
-            });
-            hooks.push(Hook {
-                spec: t,
-                source_name: t.action.as_deref().map(|name| names.bind(name)),
-                owner: HookOwner::UnitById,
-                next,
-                next_expiry,
-                clock: HookClock {
-                    remaining: (t.uses != 0).then_some(t.uses),
-                    duration: t.duration,
-                },
-                instance_clocks: std::collections::BTreeMap::new(),
-            });
-        }
-
-        Ok((hooks, by_event))
-    }
-
-    pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
-        if matches!(self.owner, HookOwner::Summon(_))
-            || (self.spec.uses == 0 && self.spec.expires_on.is_none())
-        {
-            return &mut self.clock;
-        }
-        self.instance_clocks.entry(owner).or_insert(self.clock)
-    }
-}
-
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 #[derive(Clone)]
 pub(super) struct State<'a, F> {
@@ -840,7 +717,6 @@ pub(super) struct State<'a, F> {
     pub(super) form_actions: super::runtime::FormActions<'a>,
     pub(super) defeated_enemies: u32,
     pub(super) companions: Vec<Companion<'a>>,
-    pub(super) performers: std::sync::Arc<super::performers::Index<'a>>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
     pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
@@ -882,9 +758,7 @@ pub(super) struct State<'a, F> {
     /// Turn owner during its opening effects, before selection or action.
     pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
-    pub(super) hooks: Vec<Hook<'a>>,
-    pub(super) event_names: EventNames<'a>,
-    pub(super) by_event: [EventHooks; BattleEvent::COUNT],
+    pub(super) listeners: listeners::Registry<'a, F>,
     /// 嵌套事件的当前深度。
     pub(super) event_depth: u32,
     /// 嵌套效果的当前深度。
@@ -1245,8 +1119,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err("ally_damage_percent must be empty or match allies".into());
         }
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
-        let mut event_names = EventNames::default();
-        let (hooks, by_event) = Hook::index(&s.mechanics, &mut event_names)?;
         Self::validate_reporter_photos(s)?;
         for (id, cost) in &s.mechanics.support_costs {
             if !s.allies.iter().any(|unit| unit.id == *id) || !cost.is_valid() {
@@ -1300,8 +1172,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.absent = !s.is_participant(i);
             units.push(unit);
         }
-        let performers =
-            std::sync::Arc::new(super::performers::bind(s, &mut units, &modifier_index)?);
+        let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
         let element_profiles = Self::prepare_memosprites(s, &units)?;
         for (slot, enemy) in first_wave.iter().take(initial_count).enumerate() {
             let mut unit = CombatUnit::enemy(enemy, slot, &s.mechanics);
@@ -1314,8 +1185,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.bind_form_modifier(&modifier_index);
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
-        let end = hooks.len();
-        let observes = |event: BattleEvent| by_event[event as usize].active(end);
+        let observes = |event| listeners.observes(event);
         Ok(Self {
             input,
             element_profiles,
@@ -1335,7 +1205,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             form_actions,
             defeated_enemies: 0,
             companions,
-            performers,
             pending: Default::default(),
             death_rattles: Default::default(),
             pending_phases: Vec::new(),
@@ -1346,9 +1215,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             continuations: Vec::new(),
             closing_extra_turn: None,
             opening_turn: None,
-            hooks,
-            event_names,
-            by_event,
             event_depth: 0,
             opening_event_actor: None,
             independents: Independents::default(),
@@ -1411,6 +1277,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             attack_type_aliases: Vec::new(),
             has_normal_turn_start_end: observes(BattleEvent::NormalTurnStartEnd),
             has_death_rattle: observes(BattleEvent::DeathRattle),
+            listeners,
             dynamic_scopes: Default::default(),
         })
     }
@@ -1536,11 +1403,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             let index = SummonId(self.summons.len());
-            for hook in &mut self.hooks {
-                if hook.spec.owner == *id {
-                    hook.owner = HookOwner::Summon(index);
-                }
-            }
+            self.listeners.bind_summon(id, index);
             let mut slot = Axis::new(
                 id,
                 stats.speed,

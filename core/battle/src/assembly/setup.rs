@@ -18,15 +18,20 @@ pub(super) type TeamLink = fn(&mut TeamLinkSetup<'_>) -> Result<(), String>;
 pub(super) struct AfterInstall {
     pub links: Vec<TeamLink>,
     speed_snapshots: Vec<(usize, Trigger)>,
+    binding_error: Option<String>,
 }
 
 impl AfterInstall {
     /// 快照保留原登记位置，只跨过同一事件里后来注册的队伍加速。
-    pub(super) fn install_snapshots(&mut self, triggers: &mut Vec<Trigger>) {
+    pub(super) fn finish_listeners(&mut self, triggers: &mut Vec<Trigger>) -> Result<(), String> {
+        if let Some(error) = self.binding_error.take() {
+            return Err(error);
+        }
         self.speed_snapshots.sort_by_key(|(at, _)| *at);
         for (at, snapshot) in self.speed_snapshots.drain(..).rev() {
             triggers.insert(at, snapshot);
         }
+        Ok(())
     }
 }
 
@@ -145,23 +150,28 @@ impl CharacterSetup<'_> {
         self.allies[self.index].actions.push(action);
     }
 
-    fn bind_trigger(&self, mut trigger: Trigger) -> Trigger {
-        debug_assert!(
-            trigger.owner.is_empty() || trigger.owner == self.owner(),
-            "trigger owner {:?} does not match character {:?}",
-            trigger.owner,
-            self.owner()
-        );
+    /// 登记到当前角色，保留原事件主体。归属冲突由装队事务统一报告并回滚。
+    fn bind_trigger(&mut self, mut trigger: Trigger) -> Option<Trigger> {
         let owner = &self.allies[self.index].id;
-        if trigger.owner != *owner {
+        if trigger.owner.is_empty() {
             trigger.owner.clone_from(owner);
+        } else if trigger.owner != *owner {
+            self.after_install.binding_error.get_or_insert_with(|| {
+                format!(
+                    "trigger owner {:?} does not match character {owner:?}",
+                    trigger.owner
+                )
+            });
+            return None;
         }
-        trigger
+        Some(trigger)
     }
 
     pub(crate) fn add_trigger(&mut self, trigger: Trigger) {
-        let trigger = self.bind_trigger(trigger);
-        self.mechanics.triggers.push(trigger);
+        let Some(trigger) = self.bind_trigger(trigger) else {
+            return;
+        };
+        self.mechanics.register_trigger(trigger);
     }
 
     /// 同一事件的队伍加速先于依赖它的速度快照。其他监听之间保持声明顺序。
@@ -180,7 +190,9 @@ impl CharacterSetup<'_> {
             trigger.event,
             BattleEvent::BattleStart | BattleEvent::Revive
         ));
-        let trigger = self.bind_trigger(trigger);
+        let Some(trigger) = self.bind_trigger(trigger) else {
+            return;
+        };
         self.after_install
             .speed_snapshots
             .push((self.mechanics.triggers.len(), trigger));

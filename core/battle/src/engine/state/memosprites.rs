@@ -384,7 +384,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         let event = BattleEvent::MemospriteEnter;
-        if self.by_event[event as usize].active(self.hooks.len()) {
+        if self.listeners.observes(event) {
             self.dispatch_memosprite(event, actor, owner)?;
         }
         Ok(())
@@ -417,7 +417,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.character_sprite_exit(actor)?;
         let event = BattleEvent::MemospriteExit;
-        if self.by_event[event as usize].active(self.hooks.len()) {
+        if self.listeners.observes(event) {
             let owner = self
                 .input
                 .allies

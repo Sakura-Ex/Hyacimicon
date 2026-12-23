@@ -276,3 +276,27 @@ impl Trigger {
         }
     }
 }
+
+impl Mechanics {
+    /// 按登记顺序追加监听，保留相同筛选条件下各自的次数与期限。
+    /// 角色安装使用受限的组装接口。场景规则、装备和联动在确定执行者后使用此入口。
+    pub fn register_trigger(&mut self, trigger: Trigger) {
+        self.triggers.push(trigger);
+    }
+}
+
+impl Trigger {
+    /// 只响应指定实例名下该键的自然到期。取消与重设均不产生到期事件。
+    pub fn on_timer(
+        owner: impl Into<String>,
+        key: impl Into<String>,
+        effects: Vec<Effect>,
+    ) -> Self {
+        let owner = owner.into();
+        Self {
+            subject: Some(owner.clone()),
+            action: Some(key.into()),
+            ..Self::new(owner, BattleEvent::TimerExpired, effects)
+        }
+    }
+}

@@ -193,7 +193,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
 
-            if self.by_event[BattleEvent::BeforeBreak as usize].active(self.hooks.len()) {
+            if self.listeners.observes(BattleEvent::BeforeBreak) {
                 let lives = self.units[recipient].revivals_left;
                 self.dispatch_event(
                     BattleEvent::BeforeBreak,
@@ -510,7 +510,10 @@ impl<F: DamageFormula> State<'_, F> {
         );
         book.attach_break_tick(key, actor, element, s.per_stack, self.actions)?;
         self.has_normal_turn_start_end = true;
-        self.by_event[BattleEvent::NormalTurnStartEnd as usize].ticks_modifiers = true;
+        self.listeners
+            .register(listeners::Subscription::ModifierClock(
+                BattleEvent::NormalTurnStartEnd,
+            ));
         if element == Element::Imaginary {
             self.sync_speeds()?;
         }

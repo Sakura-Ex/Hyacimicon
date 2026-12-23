@@ -175,7 +175,7 @@ impl CharacterSetup<'_> {
     ) -> Result<(), String> {
         let listener = Trigger::new(&summon.id, event, effects);
         self.add_summon(summon)?;
-        self.mechanics.triggers.push(listener);
+        self.mechanics.register_trigger(listener);
         Ok(())
     }
 
