@@ -885,7 +885,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "revival hp",
             )?
             .min(self.units[target].health.recoverable_hp_cap);
-            self.sync_sprite_hp(target);
+            self.sync_restored_hp(target)?;
             // Revival preserves distance and clock; only current-cycle AV is charged.
             let _applied = self
                 .timeline

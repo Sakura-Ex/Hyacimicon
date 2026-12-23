@@ -463,3 +463,47 @@ fn old_performer_flags_recover_the_same_listeners_in_both_forms() {
         assert!(serde_json::from_value::<Scenario>(old).is_err());
     }
 }
+
+#[test]
+fn immediate_revival_restores_the_field_speed_before_the_next_axis_step() {
+    let mut s = elation_scene(
+        vec![(unit("yao", 1.), Front), (unit("wave", 100.), Front)],
+        1,
+        true,
+    );
+    let mut b = elation_build("yao", 1502);
+    b.eidolons = 2;
+    b.technique = true;
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.waves[0][0].stats.speed = 150.;
+    s.install_lineup(&[b, elation_build("wave", 1513)], elation_team(1.))
+        .unwrap();
+    s.mechanics.triggers.push(Trigger {
+        owner: "yao".into(),
+        event: BattleEvent::TurnEnd,
+        subject: Some("f0".into()),
+        action: None,
+        uses: 1,
+        duration: 0,
+        expires_on: None,
+        effects: vec![Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 1. },
+            minimum_hp: 0.,
+            target: Target::SelfUnit,
+        }],
+    });
+    s.max_actions = 3;
+    s.max_av = 90.;
+    let r = simulate(&s, 42).unwrap();
+    let yao = state(&r, "yao");
+    assert_eq!(yao.revivals_left, 0);
+    assert!(yao.alive);
+    close(state(&r, "wave").speed, 112.);
+    // 敌方在 66.67 AV 行动。复活保留已走距离，下一位队员应在 89.29 AV 出手。
+    assert_eq!(r.actions, 3);
+    close(r.elapsed_av, 10000. / 112.);
+}

@@ -15,7 +15,7 @@
 
 团队百分比加速优先使用调用方提供的 `base_speed`。角色安装完成后，缺少白值的参战队员沿用自身正数速度。停用自然回合的零速队员可以省略白值。显式白值须为正数。
 
-后台寒鸦在开场和本人复活时按基本区速度记录后台倍率。组装时让速度快照等到同一事件的队伍加速都生效，寒鸦的三魂、五魂增伤仍按原顺序生效。复活时先移除本人的旧倍率，再记录 `hanya.back.stage`。寒鸦二魂缺省时按角色白值 110 计算，星级和后台倍率各应用一次。计算依据见[速度增幅说明](https://wiki.biligame.com/sr/货币战争/伤害乘区)与[4.7 寒鸦攻略](https://www.miyoushe.com/planet/article/79522204)。[混编与二魂测试](../../../core/battle/tests/currency_wars/hanya.rs)使用合成面板，寒鸦与风堇的组合仍待实机核对。
+后台寒鸦在开场时按基本区速度记录后台倍率。组装时让速度快照等到同一事件的队伍加速都生效，寒鸦的三魂、五魂增伤仍按原顺序生效。复活沿用已有的 `hanya.back.stage` 快照，仅在状态缺失时补建，避免将二魂的临时加速计入常驻倍率。寒鸦二魂缺省时按角色白值 110 计算，星级和后台倍率各应用一次。计算依据见[速度增幅说明](https://wiki.biligame.com/sr/货币战争/伤害乘区)与[4.7 寒鸦攻略](https://www.miyoushe.com/planet/article/79522204)。[混编与二魂测试](../../../core/battle/tests/currency_wars/hanya.rs)使用合成面板，寒鸦与风堇的组合仍待实机核对。
 
 ## 本体与货币战争形态
 
@@ -31,6 +31,8 @@
 本体用 `CharacterSetup` 登记动作、资源与监听。队友技能和忆灵全部登记后，`after_install` 按登记顺序完成联动。开场或复活时，队伍加速用 `add_speed_aura` 登记，依赖这些加速的速度快照用 `add_speed_snapshot` 单独登记。其他监听保持声明顺序。战斗运行时从场景读取动作和规则，技能生效条件按当时的状态求值。
 
 角色声明动作的解锁条件和自动施放偏好。[内置自动战斗](../../../core/battle/src/engine/automatic.rs)从合法操作中选招。以飞霄为例，[玩法技能表](https://wiki.biligame.com/sr/货币战争/飞霄)与[日文技能说明](https://wikiwiki.jp/star-rail/飛霄)列出了破韧前后的倍率差异。模拟器沿用原有偏好，在每段开始前根据当前韧性选择动作。实机自动战斗在特殊状态下的选择仍待核对。
+
+爻光二魂的结界加速需要本人存活。[复活回归](../../../core/battle/tests/currency_wars/yao_guang.rs)检查她即时复活后，队友按恢复的速度走完剩余行动距离。
 
 [形态注册测试](../../../core/battle/tests/characters/registration.rs)检查编号、角色关联和技能复用。飞霄的[本体回归](../../../core/battle/tests/characters/hunt/feixiao.rs)验证飞黄、天赋、连击和分段选择，[玩法回归](../../../core/battle/tests/currency_wars/feixiao.rs)验证战勋、星级赠送、扩散及连续施放。两组通过[同一套场景工具](../../../core/battle/tests/support/lineup.rs)选招和核对战果。
 

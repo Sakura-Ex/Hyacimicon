@@ -87,6 +87,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         op: &BoundOperation,
         rule: &'a AssistSkill,
         primary: Option<usize>,
+        point: DecisionPoint,
         repeat: bool,
     ) -> Result<AssistCast<'a>, String> {
         let owner = op.actor;
@@ -118,7 +119,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 resources::ResourceOrigin::RegularEffect,
             )?;
         }
-        self.act_turn(owner, op.action, CastMode::Prepaid(paid), primary)?;
+        let mode = if point == DecisionPoint::ExtraTurn {
+            CastMode::ExtraTurn(Some(paid))
+        } else {
+            CastMode::Prepaid(paid)
+        };
+        self.act_turn(owner, op.action, mode, primary)?;
         Ok(AssistCast {
             user,
             owner,
