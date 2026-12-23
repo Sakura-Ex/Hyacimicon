@@ -241,6 +241,38 @@ fn countdown_expires_between_turns_and_returns_twenty_energy() {
         state(&after, OWNER).energy,
         state(&before, OWNER).energy + 20.,
     );
+
+    // 62.5 AV 时对召唤物全拉条，不能提前结算阿格莱雅的终结技倒计时。
+    s.waves[0][0].stats.speed = 160.;
+    s.max_av = 99.99;
+    let control = simulate(&s, 42).unwrap();
+    s.mechanics.triggers.push(Trigger {
+        subject: Some("f0".into()),
+        uses: 1,
+        ..Trigger::new(
+            OWNER,
+            BattleEvent::ActionEnd,
+            vec![
+                Effect::AdvanceAxes {
+                    target: Target::SelfUnit,
+                    scope: AxisScope::Summons,
+                    fraction: 1.,
+                },
+                Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                },
+            ],
+        )
+    });
+    let advanced = simulate(&s, 42).unwrap();
+    close(
+        state(&advanced, OWNER).energy,
+        state(&control, OWNER).energy + 1.,
+    );
+    assert!(state(&advanced, SPRITE).alive);
+    s.max_av = 100.01;
+    assert!(!state(&simulate(&s, 42).unwrap(), SPRITE).alive);
 }
 
 #[test]
@@ -404,6 +436,16 @@ fn second_ultimate_restarts_the_clock_heals_and_keeps_the_existing_sprite() {
     close(sprite.hp, sprite.max_hp);
     assert!(sprite.speed >= 35. + 3. * 52.8);
     assert!(state(&r, OWNER).speed > 100.);
+
+    // 敌人在 62.5 AV 出手并为第二次终结技提供能量。重置后从这一刻重新计满 100 AV。
+    s.max_actions = 100;
+    s.max_av = 162.49;
+    let before = simulate(&s, 42).unwrap();
+    assert!(state(&before, SPRITE).alive);
+    s.max_av = 162.51;
+    let after = simulate(&s, 42).unwrap();
+    assert!(!state(&after, SPRITE).alive);
+    assert_eq!(before.actions, after.actions);
 }
 
 #[test]
