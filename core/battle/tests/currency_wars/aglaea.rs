@@ -702,39 +702,69 @@ fn individual_mixed_forms_prepare_both_garmentmakers_in_either_order() {
     }
 }
 
-#[test]
-fn opening_garmentmaker_inherits_the_active_backline_field_speed() {
+fn opening_field_speeds(panel: f64, energy: f64, reverse: bool, observe: bool) -> (f64, f64) {
     use BattleRow::{Back, Front};
-    for energy in [0., 350.] {
-        for reverse in [false, true] {
-            let mut lineup = vec![(unit(OWNER, 100.), Front), (unit("yao", 1.), Back)];
-            if reverse {
-                lineup.reverse();
+    let mut lineup = vec![(unit(OWNER, panel), Front), (unit("yao", 1.), Back)];
+    if reverse {
+        lineup.reverse();
+    }
+    let mut s = super::elation_scene(lineup, 1, false);
+    s.mechanics.base_speed.insert(OWNER.into(), 100.);
+    let mut owner = CharacterBuild::new(OWNER, 140202);
+    owner.technique = true;
+    owner.initial_energy = Some(energy);
+    let mut yao = CharacterBuild::new("yao", 150202);
+    yao.eidolons = 2;
+    s.install_lineup(&[owner, yao], super::elation_team(1.))
+        .unwrap();
+
+    if observe {
+        s.mechanics.triggers.push(Trigger {
+            owner: OWNER.into(),
+            event: BattleEvent::EnergyGained,
+            subject: Some(OWNER.into()),
+            action: None,
+            uses: 0,
+            duration: 0,
+            expires_on: None,
+            effects: vec![Effect::SetDynamicValue {
+                key: "recorded_energy".into(),
+                target: Target::SelfUnit,
+                value: battle_core::expression::Expression::TargetEnergy {
+                    target: Target::SelfUnit,
+                },
+            }],
+        });
+    }
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let BattleStep::Decision(first) = session.advance().unwrap() else {
+        panic!("missing opening decision")
+    };
+    let read_speed = |id| {
+        first
+            .observation
+            .units
+            .iter()
+            .find(|u| u.id == id)
+            .unwrap()
+            .speed
+    };
+
+    (read_speed(OWNER), read_speed(SPRITE))
+}
+
+#[test]
+fn opening_garmentmaker_inherits_the_active_backline_field_speed_once() {
+    for panel in [100., 160.] {
+        for energy in [0., 350.] {
+            for reverse in [false, true] {
+                for observe in [false, true] {
+                    let (owner, sprite) = opening_field_speeds(panel, energy, reverse, observe);
+                    // 主人白值 100，衣匠白值 35。二魂爻光给两者各加一次速度。
+                    close(owner, panel + 100. * 0.12);
+                    close(sprite, panel * 0.35 + 35. * 0.12);
+                }
             }
-            let mut s = super::elation_scene(lineup, 1, false);
-            s.mechanics.base_speed.insert(OWNER.into(), 100.);
-            let mut owner = CharacterBuild::new(OWNER, 140202);
-            owner.technique = true;
-            owner.initial_energy = Some(energy);
-            let mut yao = CharacterBuild::new("yao", 150202);
-            yao.eidolons = 2;
-            s.install_lineup(&[owner, yao], super::elation_team(1.))
-                .unwrap();
-            let mut session = BattleSession::new(&s, 42).unwrap();
-            let BattleStep::Decision(first) = session.advance().unwrap() else {
-                panic!("missing opening decision")
-            };
-            let read_speed = |id| {
-                first
-                    .observation
-                    .units
-                    .iter()
-                    .find(|u| u.id == id)
-                    .unwrap()
-                    .speed
-            };
-            close(read_speed(OWNER), 112.);
-            close(read_speed(SPRITE), 112. * 0.35);
         }
     }
 }

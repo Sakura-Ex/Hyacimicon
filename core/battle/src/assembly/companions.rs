@@ -131,8 +131,8 @@ impl<'a> Companion<'a> {
     pub(crate) fn immune(&self, actor: usize, kind: StatusKind) -> bool {
         self.base.immune(actor, kind)
     }
-    pub(crate) fn enter(&mut self, actor: usize, speed: f64) -> f64 {
-        self.base.enter(actor, speed)
+    pub(crate) fn enter(&mut self, actor: usize) {
+        self.base.enter(actor);
     }
     pub(crate) fn exit(&mut self) -> (&'static str, f64) {
         (Aglaea::EXIT, self.base.exit())

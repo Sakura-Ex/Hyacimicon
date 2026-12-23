@@ -57,11 +57,10 @@ impl<F: DamageFormula> State<'_, F> {
         if self.companions.is_empty() {
             return;
         }
-        let speed = self.axes[self.primary(owner)].speed;
         let Some(w) = self.companions.iter_mut().find(|w| w.owner() == owner) else {
             return;
         };
-        self.units[actor].unmodified_speed = w.enter(actor, speed);
+        w.enter(actor);
         let axis = self.primary(actor);
         self.axes[axis].remaining = 0.;
         self.units[actor].modifiers.speed_dirty = true;
