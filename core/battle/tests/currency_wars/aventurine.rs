@@ -734,3 +734,61 @@ fn winner_does_not_reuse_last_attacks_group_on_a_phasing_enemy() {
         close(state(&r, "f0").hp, 80029.);
     }
 }
+
+#[test]
+fn full_blind_bet_resumes_after_action_end_unlock_without_another_hit() {
+    let mut b = build(1304);
+    b.traces.b2 = true;
+    let mut s = raw(Front, 1);
+    slam(&mut s, 1., 1);
+    s.waves[0][0].stats.speed = 500.;
+    s.max_actions = 10;
+    s.max_av = 41.;
+    // 第二次受击时凑齐十点，直到伤害和行动结束监听都执行完才解除限制。
+    let lock = restrict_turn(
+        &mut s,
+        "freeze",
+        Permission::FollowUp,
+        Target::AllEnemies,
+        None,
+    );
+    s.waves[0][0].actions[0].effects.insert(0, lock);
+    let mut s = install(s, b);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("f0".into()),
+        ..Trigger::new(
+            "f0",
+            BattleEvent::ActionEnd,
+            vec![Effect::RevokeModifier {
+                id: "cw/status/freeze".into(),
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(blind(&r), 3.);
+    close(loss(&r, 0), 1750.);
+}
+
+#[test]
+fn resumed_winner_spends_stakes_before_jackpots_and_rechecks_the_remainder() {
+    for row in [Front, Back] {
+        let mut s = raw(row, 1);
+        s.allies[0].stats.speed = 500.;
+        s.allies[0].actions = vec![idle()];
+        s.allies[3].stats.defense = 100.;
+        s.max_av = 21.;
+        let mut s = install(s, build(130402));
+        let vars = s.mechanics.dynamic_values.entry("av".into()).or_default();
+        vars.insert("aventurine.stake".into(), 11.);
+        vars.insert("aventurine.jackpots".into(), 1.);
+        super::block_follow_until(&mut s, "av", BattleEvent::BattleStart, None, "a");
+        for (limit, left) in [(2, 1.), (8, 0.)] {
+            s.max_actions = limit;
+            let r = simulate(&s, 42).unwrap();
+            let vars = &state(&r, "av").dynamic_values;
+            close(vars["aventurine.stake"], 1.);
+            close(vars["aventurine.jackpots"], left);
+            assert_eq!(r.actions, limit.min(3));
+        }
+    }
+}

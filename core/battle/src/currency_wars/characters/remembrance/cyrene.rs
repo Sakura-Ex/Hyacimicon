@@ -11,6 +11,7 @@ use Target::{AllEnemies, ContextTarget, SelfUnit};
 const WAVE: &str = "cw.cyrene.wave";
 const RELEASE: &str = "cw.cyrene.release";
 const RECORD: &str = "cw.cyrene.record";
+const RELEASE_COST: f64 = 2.;
 const PROGRESS: &str = "cw.cyrene.progress";
 const COUNT: &str = "cw.cyrene.targets";
 const RELEASING: &str = "cw.cyrene.releasing";
@@ -139,7 +140,7 @@ fn release(ice_ratio: f64) -> Action {
     insert(
         RELEASE,
         vec![
-            add(PROGRESS, n(-2.)),
+            add(PROGRESS, n(-RELEASE_COST)),
             set(RELEASING, n(1.)),
             Effect::Repeat {
                 count: n(3.),
@@ -318,6 +319,19 @@ pub(crate) fn install(
     }
     if power > 0. {
         scene.add_action(release(ice_ratio));
+        // 魔灵的本次行动可能打空唯一目标。进度和伤害记录保留至释放实际开始，
+        // 其中包括转阶段时先入队的开波攻击造成的有效伤害。
+        let ready = Condition::Compare {
+            left: read(PROGRESS),
+            comparison: Comparison::GreaterEqual,
+            right: n(RELEASE_COST),
+        };
+        scene.add_persistent_listener(
+            ready.clone(),
+            PersistentResponse::FollowUp {
+                action: RELEASE.into(),
+            },
+        );
         scene.add_trigger(trigger(
             BattleEvent::DamageResolved,
             vec![record([0.08, 0.16, 0.32][i] + 0.08 * power)],
@@ -329,14 +343,7 @@ pub(crate) fn install(
                 vec![
                     add(PROGRESS, n(1.)),
                     when(
-                        vec![
-                            Condition::Compare {
-                                left: read(PROGRESS),
-                                comparison: Comparison::GreaterEqual,
-                                right: n(2.),
-                            },
-                            Condition::HasSelectableEnemy,
-                        ],
+                        vec![ready, Condition::HasSelectableEnemy],
                         vec![request(RELEASE)],
                     ),
                 ],

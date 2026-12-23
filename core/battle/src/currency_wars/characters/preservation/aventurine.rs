@@ -9,6 +9,7 @@ use crate::{
 };
 use Target::{ContextTarget, SelfUnit};
 
+const STAKE_COST: f64 = 10.;
 const STAKE: &str = "aventurine.stake";
 const LAST: &str = "aventurine.last_roll";
 const ROLL: &str = "aventurine.roll";
@@ -132,13 +133,17 @@ fn wager(back: bool) -> Vec<Effect> {
     ]
 }
 
+fn win_ready() -> Condition {
+    Condition::Any {
+        conditions: vec![at_least(STAKE, n(STAKE_COST)), at_least(JACKPOTS, n(1.))],
+    }
+}
+
 fn request_win() -> Effect {
     branch(
         Condition::All {
             conditions: vec![
-                Condition::Any {
-                    conditions: vec![at_least(STAKE, n(10.)), at_least(JACKPOTS, n(1.))],
-                },
+                win_ready(),
                 Condition::HasSelectableEnemy,
                 Condition::CanFollowUp,
             ],
@@ -153,8 +158,8 @@ fn request_win() -> Effect {
 
 fn winner(ratio: f64) -> Action {
     let spend = branch(
-        at_least(STAKE, n(10.)),
-        vec![set(STAKE, add(var(STAKE), n(-10.)))],
+        at_least(STAKE, n(STAKE_COST)),
+        vec![set(STAKE, add(var(STAKE), n(-STAKE_COST)))],
         vec![set(JACKPOTS, add(var(JACKPOTS), n(-1.)))],
     );
     // Insert_Enhance_Phase02 前三名逐人结算三段，其余至多四名按段共同受击。
@@ -224,7 +229,6 @@ fn winner(ratio: f64) -> Action {
             Effect::AttackFinish,
             // 本轮分组到攻击结束为止，转阶段中的目标也要退出分组。
             Effect::RevokeModifier { id: GROUP.into() },
-            request_win(),
         ],
     }
 }
@@ -376,11 +380,15 @@ pub(crate) fn install(
         [12., 15., 21.6][i]
     };
     scene.add_action(winner(ratio));
+    // 赢家通吃与盲注追击彼此独立，兑奖时优先扣筹码，下一次结算再检查剩余奖次。
+    scene.add_persistent_listener(
+        win_ready(),
+        PersistentResponse::FollowUp { action: WIN.into() },
+    );
     for event in [
         BattleEvent::WaveStart,
         BattleEvent::EnemyPhaseChanged,
         BattleEvent::EnemyReinforced,
-        BattleEvent::TurnStart,
     ] {
         scene.add_trigger(trigger(event, vec![request_win()]));
     }
