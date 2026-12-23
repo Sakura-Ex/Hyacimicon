@@ -802,6 +802,23 @@ mod recorded {
     }
 
     #[test]
+    fn a_segmented_action_requires_a_primary_hit_in_its_first_group() {
+        let mut s = scene(vec![
+            damage(10., Target::EnemyLowestHp),
+            Effect::AttackFinish,
+            enemy_segment(),
+            damage(5., Target::AbilityTarget),
+            Effect::AttackFinish,
+        ]);
+        s.waves[0][1].initial_hp = 500.;
+        // 首组打到最低生命的 B，未命中指定的 A。追击独立抽取 B，第二组打 C。
+        let r = replay_assist(&s, Some("a"), &["c"], Some("b"));
+        close(state(&r, "a").hp, 1000.);
+        close(state(&r, "b").hp, 390.);
+        close(state(&r, "c").hp, 995.);
+    }
+
+    #[test]
     fn invalidated_requests_neither_draw_nor_pay() {
         for reason in ["empty", "locked", "energy", "points"] {
             let mut s = scene(vec![damage(10., Target::AllEnemies)]);
