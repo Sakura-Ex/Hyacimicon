@@ -855,6 +855,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             if automatic || point != DecisionPoint::NormalTurn || !self.has_unanswered_insert(false)
             {
+                // 全部回合招式被策略跳过时，先给就绪的终结技一次机会。
+                if actor.is_some_and(|i| {
+                    !self.state.transformed(i) && self.state.turn_actions(i, point).next().is_some()
+                }) {
+                    return Err("turn policy declined all legal actions".into());
+                }
                 self.skip_window(point, actor);
                 return Ok(());
             }

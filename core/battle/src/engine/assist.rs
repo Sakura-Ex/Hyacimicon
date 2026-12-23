@@ -91,6 +91,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         repeat: bool,
     ) -> Result<AssistCast<'a>, String> {
         let owner = op.actor;
+        let action = self.units[owner].spec.actions.get(op.action);
+        // 指定和自动选择的队友都在交权时确定。付款监听可以使其退场，不能改选另一名队友。
+        let primary =
+            if self.targets_allies(owner, action) && action.next_target_segment(0).is_none() {
+                self.bind_primary(owner, action, primary, false)?
+            } else {
+                primary
+            };
         let partner = self.mark_assist(owner, user, rule);
         if user != owner || !rule.self_free {
             self.units[owner]
@@ -108,7 +116,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         // 交权者回能可触发扣费或消耗替代资源的监听。沿用确认助战时的费用和付款记录。
-        let action = self.units[owner].spec.actions.get(op.action);
         let paid = self.pay(owner, action, CastMode::Normal);
         if user != owner && rule.user_energy != 0. {
             self.change_energy(

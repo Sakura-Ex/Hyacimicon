@@ -25,9 +25,6 @@ impl<F: DamageFormula> State<'_, F> {
                     .find(|op| self.automatic_choice(actor, op))
             })
         };
-        if choice.is_none() && actor.is_some_and(|i| self.turn_actions(i, point).next().is_some()) {
-            return Err("turn policy declined all legal actions".into());
-        }
         Ok(choice)
     }
 
@@ -145,19 +142,20 @@ impl<F: DamageFormula> State<'_, F> {
         summon: bool,
     ) -> Result<Option<usize>, String> {
         let friendly = !summon && self.targets_allies(actor, action);
-        let preferred = if friendly {
-            self.preferred_ally(actor, action)?
-        } else if !summon && self.units[actor].ally {
+        if friendly {
+            return self.preferred_ally(actor, action);
+        }
+        let preferred = if !summon && self.units[actor].ally {
             self.preferred_enemy(actor, action)
         } else {
             None
         };
-        Ok(preferred.or_else(|| self.lowest_hp_target(actor, friendly == self.units[actor].ally)))
+        Ok(preferred.or_else(|| self.lowest_hp_target(actor, !self.units[actor].ally)))
     }
 
     fn preferred_ally(&self, actor: usize, action: &Action) -> Result<Option<usize>, String> {
         let Some(weights) = self.front_weights(actor, action) else {
-            return Ok(None);
+            return Ok(self.lowest_hp_target(actor, true));
         };
         let mut best = None;
         for i in self.candidates(actor, true) {

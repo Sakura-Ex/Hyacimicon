@@ -1298,8 +1298,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             None
         } else if assist && primary_target.is_some() {
-            // 交权时已核验主目标。交权回能可能使其退场，保留其余群体效果并跳过失效目标。
-            primary_target.filter(|&i| self.selectable(actor, i))
+            // 交权时已核验。数值表达式仍可读取原对象，具体效果按当前可选性筛选受益者。
+            primary_target
         } else {
             self.bind_primary(actor, action, primary_target, summon.is_some())?
         };
