@@ -67,29 +67,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             })
     }
 
-    /// 登记者优先续上增益。有资格取得额外回合的队员优先交权。
-    pub(super) fn auto_assist(&self, user: Option<usize>, owner: usize, action: &Action) -> bool {
-        let Some(rule) = self.assist_rule(owner, &action.id) else {
-            return true;
-        };
-        let caster = &self.units[owner];
-        if user != Some(owner) {
-            return rule.all_extra
-                || user.is_some_and(|i| rule.partners.iter().any(|p| p == self.units[i].spec.id));
-        }
-        caster
-            .dynamic_values
-            .get(&rule.flag_turns)
-            .copied()
-            .unwrap_or(0.)
-            > 0.
-            || !caster
-                .spec
-                .actions
-                .named(&rule.refresh_action)
-                .any(|(_, a)| self.affordable(owner, a, CastMode::Normal))
-    }
-
     pub(super) fn mark_assist(&mut self, owner: usize, user: usize, rule: &AssistSkill) -> bool {
         let index = rule
             .partners

@@ -104,7 +104,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let broken = self
                     .bound_target
                     .is_some_and(|i| self.units[i].toughness_broken);
-                self.sequence_action(actor, if broken { &rule.broken } else { &rule.intact })?
+                self.sequence_action(actor, automatic::combo_action(rule, broken))?
             };
             let child = self.units[actor].spec.actions.get(id);
             let before = self.sequence_value(actor, &rule.remaining);
@@ -134,10 +134,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let energy = self.sequence_value(actor, &rule.resource);
         let index = match choice {
             Some(index) => index,
-            None if energy > 0. && energy >= f64::from(rule.release_at) => {
-                self.sequence_action(actor, &rule.release)?
-            }
-            None => self.sequence_action(actor, &rule.charge)?,
+            None => self.sequence_action(actor, automatic::charge_action(rule, energy))?,
         };
         let child = self.units[actor].spec.actions.get(index);
         self.apply_effects(actor, &rule.ultimate, &child.effects)?;

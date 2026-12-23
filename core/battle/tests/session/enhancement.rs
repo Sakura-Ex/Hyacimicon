@@ -1,7 +1,7 @@
 //! 强化和取消留在同一次选招内。外部策略反复切换时仍要响应取消并限制空转。
 use crate::common::*;
 use battle_core::{
-    decision::{DecisionPoint, Observation, Operation},
+    decision::{Automatic, DecisionPoint, Observation, Operation},
     engine::{simulate, simulate_with_policy, BattleSession, BattleStep},
     model::*,
 };
@@ -144,6 +144,9 @@ fn skipping_an_enhanced_basic_does_not_leave_the_automatic_policy_stuck() {
         .insert("hero".into(), [("enhanced".into(), "hold".into())].into());
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "boss").hp, 990.);
+    // 外部首项策略仍能选择该档。内置偏好不会删掉手动候选。
+    let first = simulate_with_policy(&s, 42, &mut || false, &mut Automatic).unwrap();
+    close(state(&first, "boss").hp, 900.);
     // 手动施放仍可选择该档。
     let r = simulate_with_policy(
         &s,

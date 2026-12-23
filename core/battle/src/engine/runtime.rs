@@ -1,4 +1,4 @@
-//! 动作合法性、自动偏好和主目标分别求值，手动决策和自动执行共享可选名单。
+//! 动作合法性与主目标绑定。执行前统一校验指定目标，省略时交给内置策略选择。
 use super::*;
 mod transformation;
 pub(super) use transformation::{Form, FormActions};
@@ -39,31 +39,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .any(|i| self.accepts_primary(actor, action, i)))
     }
 
-    pub(super) fn automatic_choice(&self, user: Option<usize>, op: &BoundOperation) -> bool {
-        let actor = self.runtime_actor_index(op.actor);
-        let unit = &self.units[actor];
-        let action = unit.spec.actions.get(op.action);
-        if self
-            .basic_enhancement(actor)
-            .is_some_and(|rule| action.id == rule.cancel)
-            || !self.auto_assist(user, actor, action)
-        {
-            return false;
-        }
-        if let Some(id) = self
-            .input
-            .mechanics
-            .auto_skip_with_modifier
-            .get(unit.spec.id)
-            .and_then(|actions| actions.get(&action.id))
-        {
-            if self.modifier_index.has(&unit.modifiers, id) {
-                return false;
-            }
-        }
-        true
-    }
-
     pub(super) fn bind_primary(
         &self,
         actor: usize,
@@ -77,15 +52,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             return Ok(Some(i));
         }
-        let friendly = !summon && self.targets_allies(actor, action);
-        let preferred = if friendly {
-            self.preferred_ally(actor, action)?
-        } else if !summon && self.units[actor].ally {
-            self.preferred_enemy(actor, action)
-        } else {
-            None
-        };
-        Ok(preferred.or_else(|| self.lowest_hp_target(actor, friendly == self.units[actor].ally)))
+        self.default_primary(actor, action, summon)
     }
 
     /// 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。

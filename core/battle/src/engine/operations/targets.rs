@@ -216,7 +216,11 @@ impl<F: DamageFormula> State<'_, F> {
             .map(|index| (index, self.units[index].spec.id)))
     }
 
-    fn candidates(&self, actor: usize, ally: bool) -> impl Iterator<Item = usize> + '_ {
+    pub(in crate::engine) fn candidates(
+        &self,
+        actor: usize,
+        ally: bool,
+    ) -> impl Iterator<Item = usize> + '_ {
         self.field
             .side(ally)
             .iter()
@@ -234,65 +238,6 @@ impl<F: DamageFormula> State<'_, F> {
             .ally_target_weights
             .get(self.units[actor].spec.id)?
             .get(&action.id)
-    }
-
-    pub(in crate::engine) fn preferred_ally(
-        &self,
-        actor: usize,
-        action: &Action,
-    ) -> Result<Option<usize>, String> {
-        let Some(weights) = self.front_weights(actor, action) else {
-            return Ok(None);
-        };
-        let mut best = None;
-        for i in self.candidates(actor, true) {
-            if !self.accepts_primary(actor, action, i) {
-                continue;
-            }
-            let weight = weights
-                .get(self.units[i].spec.id)
-                .copied()
-                .unwrap_or_default();
-            let score = (weight, self.total(i, Attribute::Attack)?);
-            if best.is_none_or(|(previous, _)| score > previous) {
-                best = Some((score, i));
-            }
-        }
-        Ok(best.map(|(_, i)| i))
-    }
-
-    pub(in crate::engine) fn preferred_enemy(
-        &self,
-        actor: usize,
-        action: &Action,
-    ) -> Option<usize> {
-        let mechanics = &self.input.mechanics;
-        let owner = self.units[actor].spec.id;
-        let marked = |i: usize, id: Option<ModifierId>| {
-            id.is_some_and(|key| self.units[i].modifiers.contains(key))
-        };
-        if let Some(id) = mechanics
-            .strong_enemy_targets
-            .get(owner)
-            .and_then(|a| a.get(&action.id))
-        {
-            let id = self.modifier_index.resolve(id);
-            return self.candidates(actor, false).min_by_key(|&i| {
-                let enemy = self.units[i].spec.id;
-                (
-                    !self.is_boss(enemy),
-                    !self.elite_or_boss(enemy),
-                    !marked(i, id),
-                )
-            });
-        }
-        let id = mechanics
-            .enemy_target_modifiers
-            .get(owner)?
-            .get(&action.id)?;
-        let id = self.modifier_index.resolve(id)?;
-        self.candidates(actor, false)
-            .find(|&i| self.units[i].modifiers.contains(id))
     }
 
     pub(in crate::engine) fn lowest_front_ally(&self, actor: usize) -> Option<usize> {

@@ -831,11 +831,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
             if self.state.units[i].modifiers.restricted(Permission::Skill)
-                && self
-                    .state
-                    .turn_actions(i, point, automatic)
-                    .next()
-                    .is_none()
+                && self.state.turn_actions(i, point).next().is_none()
             {
                 self.skip_window(point, actor);
                 return Ok(());
