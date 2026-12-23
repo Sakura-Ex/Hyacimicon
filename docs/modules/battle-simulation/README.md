@@ -55,7 +55,7 @@
 
 在场景的 `mechanics.currency_wars_revival` 配置 `charges`、`hp_fraction` 和 `av_penalty`，分别指定每名参战队员的复活次数、恢复生命上限比例和每次请求扣除的行动值。配置由组装方提供，敌人和忆灵不继承队员规则。个人 `revival` 配置优先，旧场景显式指定非零罚时也会安装[复活倒计时](../../../core/battle/src/engine/currency_wars/revival.rs)。
 
-独立单位使用现有轮次轴 `$countdown`。启用时将这个 ID 留给倒计时。策略通过 `observation.axis` 查看它，`remaining_distance` 与 `cycle_remaining_av` 同源，`waiting_av` 还计入敌方时间轴的剩余暂停时间。它在开场效果前就位，归零时沿用轮次结算顺序。
+独立单位使用现有轮次轴 `$countdown`。启用时将这个 ID 留给倒计时。策略通过 `observation.axis` 查看它，`remaining_distance` 与 `cycle_remaining_av` 同源，倒计时有余额时，`waiting_av` 还计入敌方时间轴的剩余暂停时间。罚时扣光本轮后，预计等待立即归零，剩余暂停时间延续到下一轮。它在开场效果前就位，归零时沿用轮次结算顺序。
 
 1. 保命成功时保留复活次数和轮次余额。
 2. 角色进入无法战斗状态后先结算 `Death` 监听。角色仍无法战斗且有剩余次数时，倒计时单位触发复活，扣除自身当前轮的行动值，再派发 `Revive`。

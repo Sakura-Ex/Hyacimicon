@@ -106,6 +106,27 @@ fn penalty_spends_only_the_current_budget_and_preserves_the_lock() {
     close(result.penalty_av, 20.0);
     close(result.elapsed_av, 65.0);
     assert_eq!(result.cycle, 2);
+
+    // 同刻行动优先时仍可选招。轮次已经归零，余下暂停时间留给下一轮。
+    s.mechanics.unit_before_cycle = true;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missing deadline decision")
+        };
+        let o = &d.observation;
+        if o.cycle_remaining_av == 0. {
+            close(o.now, 10.);
+            close(o.enemy_timeline_suspension.remaining_av, 15.);
+            let clock = o.axis.iter().find(|a| a.id == "$countdown").unwrap();
+            close(clock.remaining_distance, 0.);
+            close(clock.waiting_av, 0.);
+            break;
+        }
+        let id = d.id;
+        let choice = d.legal.first().cloned();
+        session.submit(id, choice).unwrap();
+    }
 }
 
 #[test]
