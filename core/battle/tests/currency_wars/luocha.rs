@@ -462,15 +462,9 @@ fn enemy_front_attacks_do_not_trigger_the_backline_field() {
     close(state(&r, "luo").dynamic_values["luocha.stacks"], 1.);
 }
 
-#[test]
-fn another_heal_before_the_queue_drains_ends_the_emergency_without_spending() {
-    let mut s = raw(Front, 1);
-    s.waves[0][0].stats.speed = 500.;
-    s.waves[0][0].actions = vec![action("hit", vec![damage(5100., Target::AllEnemies)])];
-    s.max_av = 21.;
-    s.max_actions = 5;
-    let mut s = install(s, build(120302));
+fn heal_after_first_enemy_action(s: &mut Scenario) {
     s.mechanics.register_trigger(Trigger {
+        uses: 1,
         subject: Some("f0".into()),
         ..Trigger::new(
             "a",
@@ -483,6 +477,17 @@ fn another_heal_before_the_queue_drains_ends_the_emergency_without_spending() {
             }],
         )
     });
+}
+
+#[test]
+fn another_heal_before_the_queue_drains_ends_the_emergency_without_spending() {
+    let mut s = raw(Front, 1);
+    s.waves[0][0].stats.speed = 500.;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(5100., Target::AllEnemies)])];
+    s.max_av = 21.;
+    s.max_actions = 5;
+    let mut s = install(s, build(120302));
+    heal_after_first_enemy_action(&mut s);
     let r = simulate(&s, 42).unwrap();
     for id in ["a", "b", "luo"] {
         close(state(&r, id).hp, 5100.);
@@ -532,6 +537,16 @@ fn emergency_waits_for_a_low_patient_to_become_selectable_again() {
     }
 }
 
+fn hit(slot: usize, amount: f64) -> Effect {
+    Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Slot { row: Front, slot },
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![damage(amount, Target::ContextTarget)],
+    }
+}
+
 #[test]
 fn a_revival_drops_the_old_emergency_before_locking_a_new_patient() {
     let mut s = raw(Front, 1);
@@ -540,13 +555,6 @@ fn a_revival_drops_the_old_emergency_before_locking_a_new_patient() {
         hp_fraction: 1.,
         av_penalty: 0.,
     });
-    let hit = |slot, amount| Effect::WithTargets {
-        selection: TargetSelection {
-            area: TargetArea::Slot { row: Front, slot },
-            ..TargetSelection::new(TargetSide::Opposing)
-        },
-        effects: vec![damage(amount, Target::ContextTarget)],
-    };
     s.waves[0][0].stats.speed = 500.;
     s.waves[0][0].actions = vec![action(
         "hit",
@@ -584,4 +592,70 @@ fn a_revival_drops_the_old_emergency_before_locking_a_new_patient() {
     close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
     assert_eq!(r.actions, 2);
     close(state(&r, "luo").energy, 1.);
+}
+
+#[test]
+fn recovery_closes_the_previous_emergency_before_a_new_loss_locks_another_patient() {
+    let mut s = raw(Front, 1);
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 500.;
+    foe.actions = vec![
+        action(
+            "hit",
+            vec![
+                Effect::RequestUniqueFollowUp {
+                    action: "pursue".into(),
+                    inherit_primary: false,
+                },
+                hit(0, 5100.),
+            ],
+        ),
+        Action {
+            kind: ActionKind::FollowUp,
+            ..action("pursue", vec![hit(1, 5900.), hit(0, 200.)])
+        },
+    ];
+    s.max_av = 21.;
+    s.max_actions = 6;
+    let mut s = install(s, build(120302));
+    heal_after_first_enemy_action(&mut s);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(state(&r, "a").hp, 4900.);
+    close(state(&r, "b").hp, 4906.);
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+}
+
+#[test]
+fn cooldown_and_back_skill_start_an_emergency_even_for_a_temporarily_hidden_patient() {
+    for (row, role, heal) in [(Front, 1203, 806.), (Back, 120302, 406.4)] {
+        let mut s = raw(row, 1);
+        s.allies[0].initial_hp = 4906.;
+        s.max_av = 101.;
+        s.max_actions = 6;
+        let mut s = install(s, build(role));
+        if row == Front {
+            s.mechanics
+                .dynamic_values
+                .entry("luo".into())
+                .or_default()
+                .insert("luocha.cooldown".into(), 1.);
+        }
+        let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+        s.mechanics
+            .register_trigger(Trigger::new("a", BattleEvent::BattleStart, vec![hide]));
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("luo".into()),
+            ..Trigger::new(
+                "a",
+                BattleEvent::TurnEnd,
+                vec![Effect::RevokeModifier {
+                    id: "cw/status/hide".into(),
+                }],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "a").hp, 4906. + heal);
+        assert_eq!(r.actions, 1);
+    }
 }

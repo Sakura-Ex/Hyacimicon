@@ -641,7 +641,7 @@ impl PendingQueue {
         self.turns.len() + self.direct_actions.len()
     }
 
-    /// 施放者阵亡时结束本次急救。即刻复活也应接受新的损血目标，其他插入请求保持原顺序。
+    /// 施放者阵亡或结束本次检查时清除急救请求。保留其他插入请求的相对顺序。
     pub(super) fn cancel_emergency_heal(&mut self, actor: usize) {
         self.direct_actions
             .retain(|p| p.kind != RequestKind::EmergencyHeal || p.actor != actor);

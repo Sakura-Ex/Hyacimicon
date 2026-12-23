@@ -792,7 +792,7 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 | `EmergencyHeal` | 有存活敌人和可选的前台友方 | 沿用首次急救锁定的目标，补发时按最低生命比例重选。仅应用效果，行动次数保持不变。 |
 | `Effects` | 所属者存活，其他条件由角色指定 | 直接按顺序执行效果。 |
 
-`RosterHp` 检查指定排存活的阵容角色，排除忆灵和战斗事件。符玄回天按可选前台角色检查，藿藿护灵符用 `include_unselectable` 和 `RosterRowIncludingUnselectable` 同时覆盖仍在前台的受限角色。罗刹沿用 `FrontHpAtMost`，可选前台忆灵也能接受急救。见[各角色边界测试与规则依据](buff-event-audit-031.md#转阶段与持续条件复查)。
+`RosterHp` 检查指定排存活的阵容角色，排除忆灵和战斗事件。符玄回天按可选前台角色检查，藿藿护灵符用 `include_unselectable` 和 `RosterRowIncludingUnselectable` 同时覆盖仍在前台的受限角色。罗刹用 `LivingFrontHpAtMost` 启动并保留检查，按 `FrontHpAtMost` 决定是否能出手，可选前台忆灵也能接受急救。检查结束时 `CancelEmergencyHeal` 撤销施放者尚未执行的急救，防止下一次损血沿用旧目标。见[各角色边界测试与规则依据](buff-event-audit-031.md#转阶段与持续条件复查)。
 
 开发中导出的场景如果含有 `persistent_follow_ups` 或 `persistent_transitions`，请用新版角色组装重新导出。所有响应共用 `persistent_listeners`，资源门槛写在条件里。
 

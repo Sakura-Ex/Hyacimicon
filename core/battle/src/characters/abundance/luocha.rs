@@ -366,7 +366,7 @@ impl Kit {
                 ],
             }
         } else {
-            Condition::FrontHpAtMost { fraction: 0.5 }
+            Condition::LivingFrontHpAtMost { fraction: 0.5 }
         };
         when(
             vec![self.rescue.ready(), low],
@@ -571,8 +571,8 @@ impl Kit {
         if !opening.is_empty() {
             listen(scene, BattleEvent::BattleStart, false, opening);
         }
-        // 其他治疗可能在急救出队前抬起所有目标。即便请求因此取消，也要结束本次扫描。
-        // 暂时不能选中患者时保留本次检查。急救出手仍要求当前有可选患者。
+        // 其他治疗可能在急救出队前抬起所有目标。结束检查时释放旧锁定，下一次损血才能锁定新患者。
+        // 启动和保留检查都允许患者暂时不可选，实际治疗仍要求可选。
         let keep_scanning = Condition::All {
             conditions: vec![
                 self.rescue.ready(),
@@ -585,7 +585,7 @@ impl Kit {
             },
             PersistentResponse::Effects {
                 id: "luocha.end_rescan".into(),
-                effects: vec![set(RESCAN, n(0.))],
+                effects: vec![set(RESCAN, n(0.)), Effect::CancelEmergencyHeal],
             },
         );
         scene.add_persistent_listener(

@@ -762,6 +762,8 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 取消本人尚未执行的急救，连同本次锁定的患者一起释放。其他排队请求保持原顺序。
+    CancelEmergencyHeal,
     /// 免费追加本人的群体战技。传统召唤物使用主人的战技。
     RequestAreaSkill {
         action: String,
