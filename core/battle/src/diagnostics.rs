@@ -100,6 +100,7 @@ pub(crate) fn deserialize_mechanics<'de, D: serde::Deserializer<'de>>(
         .as_object_mut()
         .ok_or_else(|| D::Error::custom("expected a mechanics object"))?;
     migrate_ultimate_resources(mechanics).map_err(D::Error::custom)?;
+    crate::assembly::migrate_legacy_characters(mechanics).map_err(D::Error::custom)?;
     serde_json::from_value(value).map_err(D::Error::custom)
 }
 
@@ -142,6 +143,7 @@ impl ScenarioFile {
                 .transpose()
                 .map_err(|e| e.to_string())?;
         }
+        crate::assembly::migrate_legacy_effects(&mut value)?;
         let battle = serde_json::from_value(value).map_err(|e| e.to_string())?;
         Ok(Self {
             battle,

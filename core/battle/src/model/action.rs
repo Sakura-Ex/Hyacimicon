@@ -168,20 +168,33 @@ pub enum Effect {
         amount: crate::expression::Expression,
     },
     /// 将本人施加在退场目标上的状态转移给单个存活目标。
-    TransferModifier { id: String, target: Target },
+    TransferModifier {
+        id: String,
+        target: Target,
+    },
     /// 在濒死窗口清除可驱散负面，并由目标按自身生命上限治疗自己。
-    PreventDeathHeal { fraction: f64 },
+    PreventDeathHeal {
+        fraction: f64,
+    },
     /// 按施放者表达式结算已确定数值的追加真实伤害。
     TrueDamage {
         amount: crate::expression::Expression,
         target: Target,
     },
     /// 按结算前当前生命值造成真实伤害。
-    FixedDamage { target: Target },
+    FixedDamage {
+        target: Target,
+    },
     /// 对目标造成按其当前生命上限计算的真实伤害。
-    MaxHpTrueDamage { ratio: f64, target: Target },
+    MaxHpTrueDamage {
+        ratio: f64,
+        target: Target,
+    },
     /// 启用同一主人指定动作的空闲召唤轴。立即行动或轴位已满时直接排队。
-    DeploySingleUseSummon { action: String, immediate: bool },
+    DeploySingleUseSummon {
+        action: String,
+        immediate: bool,
+    },
     /// 一次性召唤物的动作末尾标记。此类轴位初始待命，自身行动结束后退场。
     DismissSummon,
     /// 切换常驻召唤物在场状态，或令已在场的召唤物插入一次行动。
@@ -190,12 +203,57 @@ pub enum Effect {
         active: bool,
         immediate: bool,
     },
+    #[cfg_attr(feature = "diagnostics", serde(rename = "wolf_box"))]
+    PerformerArea {
+        technique: bool,
+    },
+    #[cfg_attr(feature = "diagnostics", serde(rename = "wolf_barrage"))]
+    PerformerSequence,
+    /// 共享笑点。在万相期间同一余额按爽点使用。
+    GainPunchlines {
+        amount: f64,
+    },
+    /// 当前动作结束后以指定笑点发动额外时刻，保留共享余额和常规轴进度。
+    ExtraMoment {
+        punchlines: f64,
+    },
+    GainBanger {
+        amount: f64,
+    },
+    BoostMomentSpeed {
+        amount: f64,
+    },
+    AdvanceMoment {
+        fraction: f64,
+    },
+    /// 令使作为独立伤害来源，沿用所在追击的命中流程。
+    EmanatorDamage {
+        ratio: f64,
+    },
+    /// 按时刻基础量、倍率和实时欢愉度结算。
+    ElationDamage {
+        element: crate::elements::Element,
+        ratio: f64,
+        target: Target,
+    },
+    /// 快照本时刻我方非真实伤害，向存活敌人均分。
+    SplitMomentDamage {
+        ratio: f64,
+    },
     /// 主人召唤指定忆灵。同名实例在场时保留其状态。
-    SummonMemosprite { id: String },
+    SummonMemosprite {
+        id: String,
+    },
     /// 主人收回忆灵，或忆灵自行离场。
-    DismissMemosprite { id: String },
+    DismissMemosprite {
+        id: String,
+    },
     /// 从闭区间等概率抽取一个整数，写入施放者的持久变量。
-    RandomInteger { key: String, min: u32, max: u32 },
+    RandomInteger {
+        key: String,
+        min: u32,
+        max: u32,
+    },
     /// 按施放者实时表达式进行一次固定概率判定，保留当前目标上下文。
     DynamicChance {
         probability: crate::expression::Expression,
@@ -214,7 +272,10 @@ pub enum Effect {
         target: Target,
     },
     /// 解除最新可驱散状态，保留其他来源的同名状态。
-    DispelLatest { kind: StatusKind, target: Target },
+    DispelLatest {
+        kind: StatusKind,
+        target: Target,
+    },
     /// 同一持有者、同一范围的相同 key 共享次数，执行前扣次。
     Limited {
         scope: LimitScope,
@@ -292,7 +353,9 @@ pub enum Effect {
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
     /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
-    AttackInstance { effects: Vec<Effect> },
+    AttackInstance {
+        effects: Vec<Effect>,
+    },
     /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
     LinkedAttackInstance {
         memosprite: String,
@@ -351,7 +414,9 @@ pub enum Effect {
         effects: Vec<Effect>,
     },
     /// 回合动作顶层的分段选敌点。手动提交新主目标，自动按指定选择器重选。
-    SelectNextEnemy { target: Target },
+    SelectNextEnemy {
+        target: Target,
+    },
     /// 从存活的命中目标中随机绑定一个。队友在 AfterAttack 中使用收尾时的名单，
     /// 攻击者还可选取自己在收尾回调中追加命中的目标。
     RetargetAttackRandom {
@@ -416,7 +481,9 @@ pub enum Effect {
     },
     /// 有专属资源时补至当前施放门槛，其余目标补满普通能量。
     /// 保留超额余额，施放仍须满足角色形态和状态限制。
-    ActivateUltimate { target: Target },
+    ActivateUltimate {
+        target: Target,
+    },
     /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
     SkillPoints {
         amount: crate::expression::Expression,
@@ -464,15 +531,26 @@ pub enum Effect {
         target: Target,
     },
     /// 在扣血或保命回调内将受影响者的生命提高至指定比例，不套用治疗加成。
-    RestoreEventHp { fraction: f64 },
+    RestoreEventHp {
+        fraction: f64,
+    },
     /// 在扣血或保命回调内将受影响者的生命提高至指定点数，受可回复上限约束。
-    RestoreEventHpPoints { amount: f64 },
+    RestoreEventHpPoints {
+        amount: f64,
+    },
     /// 临时实体在无法战斗前恢复生命并请求收尾。
-    PreventFormDeath { heal_ratio: f64 },
+    PreventFormDeath {
+        heal_ratio: f64,
+    },
     /// 清空目标在本场战斗中累计的实际损血。
-    ResetHpLoss { target: Target },
+    ResetHpLoss {
+        target: Target,
+    },
     /// 按生命上限比例设置生命。下降触发耗血，上升直接恢复。
-    SetHpFraction { fraction: f64, target: Target },
+    SetHpFraction {
+        fraction: f64,
+        target: Target,
+    },
     /// 绕过护盾和伤害倍率，最低保留 minimum_hp 点。设为零时允许归零。
     ConsumeHp {
         cost: HpCost,
@@ -567,7 +645,10 @@ pub enum Effect {
         target: Target,
     },
     /// 从目标的技能与击破持续伤害中等概率、不放回抽取至多 count 个状态，各结算一次。
-    DetonateRandom { count: u32, target: Target },
+    DetonateRandom {
+        count: u32,
+        target: Target,
+    },
     /// 扣除韧性，降至零时触发击破事件。
     Toughness {
         /// 按所属效果解释的数值或变化量。
@@ -644,7 +725,9 @@ pub enum Effect {
         target: Target,
     },
     /// 免费追加本人的群体战技。传统召唤物使用主人的战技。
-    RequestAreaSkill { action: String },
+    RequestAreaSkill {
+        action: String,
+    },
     /// 本人同名追击最多保留一个待执行请求。
     RequestUniqueFollowUp {
         action: String,
@@ -653,11 +736,18 @@ pub enum Effect {
         inherit_primary: bool,
     },
     /// 主人请求指定忆灵追击，或该忆灵请求主人追击。执行者在出队时选择主目标。
-    RequestLinkedFollowUp { memosprite: String, action: String },
+    RequestLinkedFollowUp {
+        memosprite: String,
+        action: String,
+    },
     /// 队友攻击敌人后，本人追击该次攻击的主目标；出队时没有可用主目标则随机选敌。
-    RequestFollowUpOnAllyAttack { action: String },
+    RequestFollowUpOnAllyAttack {
+        action: String,
+    },
     /// 本人完整攻击命中后继承其主目标追击，出队时目标失效则随机改选。
-    RequestFollowUpOnOwnAttack { action: String },
+    RequestFollowUpOnOwnAttack {
+        action: String,
+    },
     /// 前台受击收尾时由后台角色登记对攻击者的反击。
     RequestCounterOnAllyAttacked {
         action: String,
@@ -806,7 +896,10 @@ pub enum Condition {
     },
     /// 当前至少有一个可选敌人，排除等待转阶段和尚未补位的单位。
     HasSelectableEnemy,
+    /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
+    ElationPromoted,
     ExtraTurn,
+    HasBanger,
     /// 当前目标持有监听者施加的指定护盾。
     HasShield {
         target: Target,
@@ -911,6 +1004,8 @@ pub enum ActionKind {
     Ultimate,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,
+    /// 独立时刻调度的欢愉技。
+    Elation,
 }
 
 /// Hit classification is independent of the enclosing skill/action kind.
@@ -932,6 +1027,7 @@ pub enum AttackType {
     Ultimate,
     /// A resolved amount that bypasses the normal damage multipliers.
     TrueDamage,
+    Elation,
 }
 
 /// 保留已组装虚数削韧的输入名称。

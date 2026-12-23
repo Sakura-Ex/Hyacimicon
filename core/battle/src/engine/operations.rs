@@ -13,6 +13,7 @@ pub(super) enum CastMode {
     Normal,
     /// 受控者执行动作，效果由控制者的面板结算。
     Controlled(usize),
+    Moment,
     Prepaid(u8),
     ExtraTurn(Option<u8>),
     FreeUltimate,
@@ -23,7 +24,7 @@ impl CastMode {
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
             Self::FreeUltimate | Self::ExtraSkill | Self::Controlled(_) => 0,
-            Self::Normal | Self::Prepaid(_) | Self::ExtraTurn(_) => action.sp_cost,
+            Self::Normal | Self::Prepaid(_) | Self::ExtraTurn(_) | Self::Moment => action.sp_cost,
         }
     }
 }
@@ -1042,13 +1043,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.mark_assist(actor, actor, rule);
             }
         }
-        self.execute_action(
+        self.begin_elation_borrow(actor, mode, self.units[actor].spec.actions.get(index).kind)?;
+        let result = self.execute_action(
             actor,
             self.units[actor].spec.actions.get(index),
             None,
             mode,
             primary_target,
-        )
+        );
+        self.end_elation_borrow(actor);
+        result
     }
     pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
         let s = &self.summons[i.0];
@@ -1253,6 +1257,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Err("sequence choices require an active ultimate".into());
         }
+        if (action.kind == ActionKind::Elation) != (mode == CastMode::Moment)
+            || (mode == CastMode::Moment
+                && self.independents.moment_damage.is_none()
+                && !self
+                    .input
+                    .mechanics
+                    .elation_skills
+                    .contains_key(self.units[actor].spec.id))
+        {
+            return Err("elation skill requires the independent moment axis".into());
+        }
         // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
         // 群体额外战技没有主目标，跳过默认选敌。
         let segmented =
@@ -1293,7 +1308,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(active) = &mut self.current_action {
             active.spent_sp = spent > 0;
         }
-        self.actions += 1;
+        // 时刻中的连续施放共享一次独立轴行动预算。
+        if mode != CastMode::Moment || self.independents.moment_damage.is_none() {
+            self.actions += 1;
+        }
+        let acting_unit = self.acting_unit();
+        self.character_before(acting_unit, self.units[actor].ally);
         self.dispatch(BattleEvent::ActionStart, Some(actor), Some(&action.id))?;
         // 普通动作和插入动作在同一个动作边界通知已支付的费用。
         self.resource_event(
@@ -1303,6 +1323,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             &action.id,
             f64::from(spent),
         )?;
+        if spent > 0 && acting_unit.is_some() && self.units[actor].ally {
+            self.unit_event(
+                Some(&action.id),
+                super::performers::Spent(spent),
+                Some(actor),
+            )?;
+        }
         if mode != CastMode::FreeUltimate {
             self.resource_event(
                 BattleEvent::EnergySpent,
@@ -1323,6 +1350,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         self.current_summon = summon;
+        self.character_cast(actor, action)?;
         Ok(())
     }
 
@@ -1353,7 +1381,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
         }
-        self.character_end((actor, action, summon.is_none()))?;
+        self.character_end(Some((actor, action, summon.is_none())))?;
         self.dispatch(BattleEvent::ActionEnd, Some(actor), Some(&action.id))?;
         trace!(
             self,

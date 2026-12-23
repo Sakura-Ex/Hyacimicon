@@ -338,6 +338,7 @@ impl<F: DamageFormula> State<'_, F> {
 /// 选招与攻击预告共用能直接确定落点的攻击类型。
 pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     match effect {
+        Effect::PerformerArea { .. } => Some(Target::AllEnemies),
         Effect::Damage {
             hits: 1.., target, ..
         }
@@ -348,6 +349,7 @@ pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
             hits: 1.., target, ..
         }
         | Effect::ElementalDamage { target, .. }
+        | Effect::ElationDamage { target, .. }
         | Effect::TraitDamage { target, .. }
         | Effect::FixedDamage { target }
         | Effect::MaxHpTrueDamage { target, .. } => Some(*target),

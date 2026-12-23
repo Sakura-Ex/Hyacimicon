@@ -1,5 +1,6 @@
 //! 局面运营层组装的单场配置与显式战斗规则。
 use super::*;
+use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
 /// 终结技内部反复选择充能或释放。子动作借用原动作的事件、费用和执行者。
@@ -195,6 +196,26 @@ pub struct EnemyPhase {
     pub clear_modifiers: bool,
 }
 
+type GainEffects = fn(&dyn Values, f64, f64) -> Vec<Effect>;
+
+/// 旧场景分别以实例名和队员下标保存持有者，建场时统一解析。
+pub(crate) enum RuleOwner<'a> {
+    Id(&'a str),
+    Index(usize),
+}
+
+/// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
+#[derive(Clone, Copy)]
+pub(crate) struct DynamicValueRule {
+    pub id: crate::model::performers::ResourceId,
+    /// 此键必须绑定到持有者的终结技资源。
+    pub ultimate_balance: bool,
+    pub on_gain: Option<GainEffects>,
+    /// 用写入前后的实际值判断是否延长本人增益。初值绑定不触发写入。
+    pub extend_buffs: Option<fn(f64, f64) -> bool>,
+    pub damage_bonus: bool,
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -359,6 +380,27 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub starskiff: Option<Starskiff>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub aha_moment: Option<AhaMoment>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub elation_skills: BTreeMap<String, ElationSkillRules>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub aha: Option<AhaStar>,
+    /// 角色组装时登记的规则及装队状态。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "CharacterRules::is_empty")
+    )]
+    pub characters: CharacterRules,
     /// 友方伤害按实际损血占据敌人的可回复生命。
     #[cfg_attr(
         feature = "diagnostics",
@@ -658,6 +700,8 @@ pub struct ResourceDefinition {
     pub initial: f64,
     /// 普通写入上限，须为有限正数。
     pub maximum: f64,
+    /// 受欢愉提拔时使用的写入上限，须大于或等于普通上限。
+    pub promoted_maximum: Option<f64>,
     /// 施放所需余额，须为正数且不超过普通上限。
     pub threshold: f64,
     /// 施放时支付的点数，须为正数且不超过门槛。无费用时免费施放仍须达到门槛。
@@ -675,6 +719,7 @@ impl ResourceDefinition {
             maximum,
             threshold: cost,
             cost: Some(cost),
+            promoted_maximum: None,
             dynamic_key: None,
         }
     }
@@ -714,6 +759,9 @@ impl Scenario {
                 || rule
                     .cost
                     .is_some_and(|cost| !(cost > 0. && cost <= rule.threshold))
+                || rule
+                    .promoted_maximum
+                    .is_some_and(|max| !max.is_finite() || max < rule.maximum)
             {
                 return Err(format!("invalid ultimate resource for {id:?}"));
             }
@@ -936,6 +984,10 @@ impl Default for Mechanics {
             traditional_summons: vec![],
             opening_battle_event: None,
             starskiff: None,
+            aha_moment: None,
+            elation_skills: BTreeMap::new(),
+            aha: None,
+            characters: CharacterRules::default(),
             hp_occupation: None,
             reporter_photos: Default::default(),
             natural_weaknesses: Default::default(),

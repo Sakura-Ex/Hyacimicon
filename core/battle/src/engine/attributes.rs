@@ -46,10 +46,12 @@ impl<F: DamageFormula> State<'_, F> {
         for i in (0..self.speed_targets.len()).rev() {
             let actor = self.speed_targets[i];
             let book = &self.units[actor].modifiers;
-            if !book.needs_speed_update() {
+            let elation_speed = self.tracks_elation_speed(actor);
+            if !elation_speed && !book.needs_speed_update() {
                 continue;
             }
-            if book.speed_dirty
+            if !elation_speed
+                && book.speed_dirty
                 && book.inherited(Attribute::Speed).is_none()
                 && !book.instances.iter().any(|m| m.definition.tracks_speed())
             {
@@ -76,6 +78,48 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(())
+    }
+
+    /// 每次读取持有者当前的修饰器。刷新沿用同一份规则，移除后立即停止加成和分享。
+    /// 来源面板包含常驻和结界增量，分享给本人时也只转化一次。
+    fn field_attribute(
+        &self,
+        actor: usize,
+        stat: Attribute,
+        parent: Option<&Path<'_>>,
+    ) -> Result<f64, String> {
+        if !self.units[actor].ally {
+            return Ok(0.);
+        }
+        let mut total = 0.;
+        let Some(entries) = self.performers.fields.get(&stat) else {
+            return Ok(0.);
+        };
+        for &(owner, field, share, rules) in entries {
+            let source = &self.units[owner];
+            if !source.alive() || !source.modifiers.contains(field) {
+                continue;
+            }
+            let bonus = |i| {
+                rules.map_or(0., |rule| {
+                    rule.bonus(
+                        stat,
+                        self.performer_panel(i, owner),
+                        &self.performer_values(owner),
+                    )
+                })
+            };
+            let mut value = bonus(actor);
+            if share != 0. {
+                let source = self.character_attribute(owner, stat)
+                    + self.shield_attribute(owner, stat)
+                    + bonus(owner);
+                value +=
+                    share * self.modified_attribute(owner, stat, Read::Total, parent, source)?;
+            }
+            total += value;
+        }
+        Ok(total)
     }
 
     /// 倍率只传递相对中性值的变化量，避免重复累加 1。
@@ -322,10 +366,12 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::Defense => stats.defense,
             Attribute::CritRate => stats.crit_rate,
             Attribute::CritDamage => stats.crit_damage,
+            Attribute::Elation => 0.,
             Attribute::DamageBonus => stats.damage_bonus,
             Attribute::HealingBonus => stats.healing_bonus,
             Attribute::EnergyRegenRate => 1.0,
-            Attribute::BreakEffect | Attribute::BreakEfficiency => 0.,
+            Attribute::BreakEffect => unit.borrowed.as_ref().map_or(0., |b| b.break_effect),
+            Attribute::BreakEfficiency => unit.borrowed.as_ref().map_or(0., |b| b.break_efficiency),
             Attribute::EffectHit
             | Attribute::EffectRes
             | Attribute::ControlRes
@@ -342,8 +388,21 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::IncomingHealingBonus => stats.incoming_healing_bonus,
             Attribute::ShieldBonus => stats.shield_bonus,
         };
-        let base = base + self.shield_attribute(actor, stat);
+        let base =
+            base + self.character_attribute(actor, stat) + self.shield_attribute(actor, stat);
+        let base = base + self.field_attribute(actor, stat, parent)?;
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
+        if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
+            if let Some(rule) = self.performers.critical.get(&actor) {
+                return rule.adjust(stat, value, &self.performer_values(actor), &|| {
+                    let crit = Attribute::CritRate;
+                    let raw = stats.crit_rate
+                        + self.character_attribute(actor, crit)
+                        + self.shield_attribute(actor, crit);
+                    self.modified_attribute(actor, crit, read, parent, raw)
+                });
+            }
+        }
         if stat == Attribute::DamageReduction {
             let retained = unit.modifiers.damage_retention(value)?;
             if retained != 1.0 - value {
@@ -375,6 +434,9 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 元素面板替换基础抗性，通用抗性增减和继承仍然生效。
     pub(super) fn resistance(&self, actor: usize, base: f64) -> Result<f64, String> {
+        let base = self
+            .weakness_override(actor)
+            .map_or(base, |adjust| adjust(base));
         self.modified_attribute(actor, Attribute::Resistance, Read::Total, None, base)
     }
 

@@ -1,0 +1,268 @@
+use super::*;
+use crate::elements::ElementProfile;
+use crate::modifiers::ModifierDefinition;
+
+mod common;
+mod destruction;
+mod elation;
+mod erudition;
+mod links;
+mod nihility;
+mod preservation;
+mod remembrance;
+pub(crate) use links::TeamLinkSetup;
+
+pub(super) type TeamLink = fn(&mut TeamLinkSetup<'_>) -> Result<(), String>;
+
+#[derive(Default)]
+pub(super) struct AfterInstall {
+    pub links: Vec<TeamLink>,
+    speed_snapshots: Vec<(usize, Trigger)>,
+}
+
+impl AfterInstall {
+    /// 快照保留原登记位置，只跨过同一事件里后来注册的队伍加速。
+    pub(super) fn install_snapshots(&mut self, triggers: &mut Vec<Trigger>) {
+        self.speed_snapshots.sort_by_key(|(at, _)| *at);
+        for (at, snapshot) in self.speed_snapshots.drain(..).rev() {
+            triggers.insert(at, snapshot);
+        }
+    }
+}
+
+/// 装队端绑定唯一的参战实例。角色只能为该实例登记动作、资源和监听。
+pub(crate) struct CharacterSetup<'a> {
+    index: usize,
+    pub(super) allies: &'a mut [Unit],
+    pub(super) mechanics: &'a mut Mechanics,
+    pub(super) waves: &'a [Vec<Unit>],
+    skill_point_maximum: &'a mut u8,
+    pub(super) moment: &'a mut Option<AhaMoment>,
+    after_install: &'a mut AfterInstall,
+}
+
+impl Scenario {
+    pub(super) fn character_setup<'a>(
+        &'a mut self,
+        owner: &str,
+        moment: &'a mut Option<AhaMoment>,
+        after_install: &'a mut AfterInstall,
+    ) -> Result<CharacterSetup<'a>, String> {
+        let mut matching = self
+            .allies
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.id == owner);
+        let (index, _) = matching
+            .next()
+            .ok_or_else(|| format!("unknown lineup owner {owner:?}"))?;
+        if owner.trim().is_empty() || matching.next().is_some() || !self.is_participant(index) {
+            return Err(format!("expected unique participating owner {owner:?}"));
+        }
+        Ok(CharacterSetup {
+            index,
+            allies: &mut self.allies,
+            mechanics: &mut self.mechanics,
+            waves: &self.waves,
+            skill_point_maximum: &mut self.ally_skill_points.maximum,
+            moment,
+            after_install,
+        })
+    }
+}
+
+impl CharacterSetup<'_> {
+    /// 所有角色完成技能和召唤物登记后，按注册顺序绑定队友效果。
+    pub(crate) fn after_install(&mut self, link: TeamLink) {
+        self.after_install.links.push(link);
+    }
+
+    pub(crate) fn index(&self) -> usize {
+        self.index
+    }
+
+    pub(crate) fn owner(&self) -> &str {
+        &self.unit().id
+    }
+
+    pub(crate) fn unit(&self) -> &Unit {
+        &self.allies[self.index]
+    }
+
+    pub(crate) fn allies(&self) -> &[Unit] {
+        self.allies
+    }
+
+    pub(crate) fn row(&self) -> BattleRow {
+        self.mechanics.ally_row(self.index)
+    }
+
+    pub(crate) fn ally_row(&self, index: usize) -> BattleRow {
+        self.mechanics.ally_row(index)
+    }
+
+    pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
+        self.mechanics.line_row(index)
+    }
+
+    pub(crate) fn panel(&self) -> Option<&CurrencyWarsPanel> {
+        self.mechanics.currency_wars.get(self.index)
+    }
+
+    pub(crate) fn element_profile(&self, id: &str) -> Option<&ElementProfile> {
+        self.mechanics.element_profiles.get(id)
+    }
+
+    pub(crate) fn prepare_element(&mut self, element: crate::elements::Element) {
+        self.mechanics
+            .prepare_element(&self.allies[self.index].id, self.waves, element);
+    }
+
+    pub(crate) fn trait_status(&self) -> &[LineupTrait] {
+        &self.mechanics.trait_status
+    }
+
+    pub(crate) fn participants(&self) -> impl Iterator<Item = (usize, &Unit)> {
+        self.mechanics.participants(self.allies)
+    }
+
+    pub(crate) fn has_unit_id(&self, id: &str) -> bool {
+        self.allies
+            .iter()
+            .chain(self.waves.iter().flatten())
+            .any(|unit| unit.id == id)
+    }
+
+    pub(crate) fn max_wave_size(&self) -> usize {
+        self.waves.iter().map(Vec::len).max().unwrap_or(0)
+    }
+
+    pub(crate) fn set_actions(&mut self, actions: Vec<Action>) {
+        self.allies[self.index].actions = actions;
+    }
+
+    pub(crate) fn add_action(&mut self, action: Action) {
+        self.allies[self.index].actions.push(action);
+    }
+
+    fn bind_trigger(&self, mut trigger: Trigger) -> Trigger {
+        debug_assert!(
+            trigger.owner.is_empty() || trigger.owner == self.owner(),
+            "trigger owner {:?} does not match character {:?}",
+            trigger.owner,
+            self.owner()
+        );
+        let owner = &self.allies[self.index].id;
+        if trigger.owner != *owner {
+            trigger.owner.clone_from(owner);
+        }
+        trigger
+    }
+
+    pub(crate) fn add_trigger(&mut self, trigger: Trigger) {
+        let trigger = self.bind_trigger(trigger);
+        self.mechanics.triggers.push(trigger);
+    }
+
+    /// 同一事件的队伍加速先于依赖它的速度快照。其他监听之间保持声明顺序。
+    pub(crate) fn add_speed_aura(&mut self, trigger: Trigger) {
+        let event = trigger.event;
+        self.add_trigger(trigger);
+        for (at, snapshot) in &mut self.after_install.speed_snapshots {
+            if snapshot.event == event {
+                *at = self.mechanics.triggers.len();
+            }
+        }
+    }
+
+    pub(crate) fn add_speed_snapshot(&mut self, trigger: Trigger) {
+        debug_assert!(matches!(
+            trigger.event,
+            BattleEvent::BattleStart | BattleEvent::Revive
+        ));
+        let trigger = self.bind_trigger(trigger);
+        self.after_install
+            .speed_snapshots
+            .push((self.mechanics.triggers.len(), trigger));
+    }
+
+    pub(crate) fn add_triggers(&mut self, triggers: impl IntoIterator<Item = Trigger>) {
+        for trigger in triggers {
+            self.add_trigger(trigger);
+        }
+    }
+
+    pub(crate) fn register_modifier<'a>(
+        &mut self,
+        id: &'a str,
+        definition: ModifierDefinition,
+        status: Option<StatusRule>,
+    ) -> Result<(), &'a str> {
+        self.mechanics.register_modifier(id, definition, status)
+    }
+
+    pub(crate) fn modifier_id_in_use(&self, id: &str) -> bool {
+        self.mechanics.modifier_id_in_use(id)
+    }
+
+    pub(crate) fn value(&self, key: &str) -> Option<f64> {
+        self.mechanics
+            .dynamic_values
+            .get(self.owner())?
+            .get(key)
+            .copied()
+    }
+
+    pub(crate) fn set_value(&mut self, key: String, value: f64) -> Option<f64> {
+        self.mechanics
+            .dynamic_values
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(key, value)
+    }
+
+    pub(crate) fn set_automatic(&mut self) {
+        self.mechanics
+            .automatic_allies
+            .insert(self.allies[self.index].id.clone());
+    }
+
+    pub(crate) fn set_panel_base(
+        &mut self,
+        front: Option<f64>,
+        back: Option<f64>,
+        correction: f64,
+        per_eidolon: f64,
+    ) -> Result<(), String> {
+        self.mechanics
+            .currency_wars
+            .get_mut(self.index)
+            .ok_or("missing currency wars panel")?
+            .set_base(front, back, correction, per_eidolon);
+        Ok(())
+    }
+
+    /// 前台增幅在本人的基础面板安装成功后叠加。
+    pub(crate) fn add_front_strength(&mut self, bonus: f64) {
+        self.mechanics.currency_wars[self.index].front.bonus += bonus;
+    }
+
+    pub(crate) fn add_back_strength(&mut self, bonus: f64) {
+        self.mechanics.currency_wars[self.index].back.bonus += bonus;
+    }
+
+    pub(crate) fn sync_panel_row(&mut self) {
+        let row = self.row();
+        if let Some(panel) = self.mechanics.currency_wars.get_mut(self.index) {
+            panel.row = row;
+        }
+    }
+
+    pub(crate) fn increase_skill_point_maximum(&mut self, amount: u8) -> Result<u8, String> {
+        *self.skill_point_maximum = self
+            .skill_point_maximum
+            .checked_add(amount)
+            .ok_or("skill point maximum overflow")?;
+        Ok(*self.skill_point_maximum)
+    }
+}

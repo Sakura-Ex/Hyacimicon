@@ -1,0 +1,203 @@
+//! 角色组装、手动选招和伤害观测的共用场景。
+use battle_core::{
+    decision::{Decision, DecisionPoint},
+    elements::Element,
+    engine::{BattleSession, BattleStep},
+    model::{BattleResult, CharacterBuild, Scenario, SkillLevels, Traces, UnitResult},
+};
+
+/// 固定普攻 6 级、战技/终结技/天赋 10 级，关闭三条额外能力。
+/// None 沿用场景或注册表的能量，Some(0.) 验证明确的零能量。
+pub(crate) fn build_at(owner: &str, id: u32, initial_energy: Option<f64>) -> CharacterBuild {
+    let mut b = CharacterBuild::new(owner, id);
+    b.initial_energy = initial_energy;
+    b.traces = Traces {
+        b1: false,
+        b2: false,
+        b3: false,
+    };
+    b.levels = SkillLevels {
+        basic: 6,
+        skill: 10,
+        ultimate: 10,
+        talent: 10,
+        ..Default::default()
+    };
+    b
+}
+
+pub(crate) fn add_elements(s: &mut Scenario, elements: &[Element]) {
+    for profile in s.mechanics.element_profiles.values_mut() {
+        for &element in elements {
+            profile.damage_bonus.insert(element, 0.);
+            profile.resistance.insert(element, 0.);
+        }
+    }
+}
+
+pub(crate) const TARGET_HP: f64 = 100_000.;
+pub(crate) fn target_loss(r: &BattleResult, id: &str) -> f64 {
+    TARGET_HP - crate::common::state(r, id).hp
+}
+
+pub(crate) fn enemy_loss(r: &BattleResult, i: usize) -> f64 {
+    target_loss(r, &format!("f{i}"))
+}
+
+/// 跳过没有合法操作的插入窗口。需要主动放弃的窗口交给用例决定。
+pub(crate) fn next_decision(session: &mut BattleSession<'_>) -> Decision {
+    loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("expected decision")
+        };
+        if d.point != DecisionPoint::Insert || !d.legal.is_empty() {
+            return d.clone();
+        }
+        let id = d.id;
+        session.submit(id, None).unwrap();
+    }
+}
+
+pub(crate) fn observed<'a>(d: &'a Decision, id: &str) -> &'a UnitResult {
+    d.observation
+        .units
+        .iter()
+        .find(|u| u.id == id)
+        .unwrap_or_else(|| panic!("missing {id} at {:?}", d.point))
+}
+
+/// 一组便于手算的量子伤害靶。取消随机幸运一击，保留引擎真实的行动和伤害结算。
+pub(crate) fn quantum_scene(
+    party: Vec<(battle_core::model::Unit, battle_core::model::BattleRow)>,
+    enemies: usize,
+) -> battle_core::model::Scenario {
+    use crate::common::{scenario, unit};
+    use battle_core::{
+        elements::{Element, ElementProfile},
+        model::*,
+    };
+    let (allies, rows): (Vec<_>, Vec<_>) = party.into_iter().unzip();
+    let foes = (0..enemies)
+        .map(|i| {
+            let mut foe = unit(&format!("f{i}"), 1.);
+            foe.stats.max_hp = TARGET_HP;
+            foe.initial_hp = foe.stats.max_hp;
+            foe
+        })
+        .collect();
+    let mut s = scenario(allies, vec![foes]);
+    s.max_actions = 1;
+    s.mechanics.currency_wars = rows
+        .into_iter()
+        .map(|row| CurrencyWarsPanel {
+            row,
+            lucky_hit_rate: 0.,
+            ..Default::default()
+        })
+        .collect();
+    for u in s.allies.iter().chain(&s.waves[0]) {
+        s.mechanics.element_profiles.insert(
+            u.id.clone(),
+            ElementProfile {
+                damage_bonus: [(Element::Quantum, 0.)].into(),
+                resistance: [(Element::Quantum, 0.)].into(),
+            },
+        );
+    }
+    s
+}
+pub(crate) fn play(
+    s: &battle_core::model::Scenario,
+    steps: &[(usize, battle_core::model::ActionKind, Option<&str>)],
+) -> battle_core::model::BattleResult {
+    #[cfg(feature = "diagnostics")]
+    let session = BattleSession::with_trace(s, 42, true).unwrap();
+    #[cfg(not(feature = "diagnostics"))]
+    let session = BattleSession::new(s, 42).unwrap();
+    play_steps(s, session, steps)
+}
+
+pub(crate) fn play_steps(
+    s: &Scenario,
+    mut session: BattleSession<'_>,
+    steps: &[(usize, battle_core::model::ActionKind, Option<&str>)],
+) -> BattleResult {
+    use battle_core::model::ActionKind;
+    let mut commands = steps.iter().peekable();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert
+            && !matches!(commands.peek(), Some((_, ActionKind::Ultimate, _)))
+        {
+            session.submit(id, None).unwrap();
+            continue;
+        }
+        if d.legal.len() == 1
+            && !d.observation.units[d.legal[0].actor].ally
+            && d.point == DecisionPoint::NormalTurn
+        {
+            let op = d.legal[0].clone();
+            session.submit(id, Some(op)).unwrap();
+            continue;
+        }
+        let &(actor, kind, target) = commands.next().expect("missing decision");
+        let op = d
+            .legal
+            .iter()
+            .find(|o| o.actor == actor && s.allies[actor].actions[o.action].kind == kind)
+            .unwrap_or_else(|| panic!("missing {actor} {kind:?} at {:?}: {:?}", d.point, d.legal))
+            .clone();
+        if let Some(t) = target {
+            session.submit_targeted(id, op, t).unwrap();
+        } else {
+            session.submit(id, Some(op)).unwrap();
+        }
+    }
+    assert!(commands.next().is_none());
+    session.into_result().unwrap()
+}
+
+pub(crate) fn elation_scene(
+    party: Vec<(battle_core::model::Unit, battle_core::model::BattleRow)>,
+    foes: usize,
+    base: bool,
+) -> battle_core::model::Scenario {
+    let mut s = quantum_scene(party, foes);
+    if base {
+        s.mechanics.currency_wars.clear();
+    }
+    s.ally_skill_points.initial = 3;
+    for u in &s.allies {
+        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+        s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+    }
+    add_elements(&mut s, &[Element::Imaginary, Element::Physical]);
+    s
+}
+pub(crate) fn elation_team(speed: f64) -> battle_core::model::TeamBuild {
+    use battle_core::model::*;
+    TeamBuild {
+        moment: Some(AhaMoment {
+            speed,
+            base_damage: 100.,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+pub(crate) fn elation_build(owner: &str, id: u32) -> battle_core::model::CharacterBuild {
+    let mut b = build_at(owner, id, Some(0.));
+    b.levels.elation = 10;
+    b
+}
+/// 同一次装队失败后，原场景的阵容、面板、动作和联动都必须保留。
+#[track_caller]
+pub(crate) fn rejected_install(
+    scene: &mut Scenario,
+    install: impl FnOnce(&mut Scenario) -> Result<(), String>,
+) -> String {
+    let before = format!("{scene:?}");
+    let error = install(scene).expect_err("installation unexpectedly succeeded");
+    assert_eq!(format!("{scene:?}"), before, "{error}");
+    error
+}

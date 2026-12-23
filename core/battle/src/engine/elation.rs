@@ -1,0 +1,513 @@
+//! 独立行动轴连续施放已登记的欢愉技。按一次轴行动计入场景预算，
+//! 每个施放者各自触发动作、攻击、受击与收尾事件，排队请求在轴结束后处理。
+use crate::engine::*;
+use crate::model::moment;
+
+impl<'a, F: DamageFormula> State<'a, F> {
+    pub(in crate::engine) fn spawn_moment(&mut self) -> Result<(), String> {
+        if let Some(config) = &self.input.mechanics.aha_moment {
+            config.validate(self.input, self.input.mechanics.aha.as_ref(), true)?;
+            let mut speed = config.speed;
+            let star = self.input.mechanics.aha.as_ref().map(|s| &s.owner);
+            for owner in config.performers.iter().map(|p| &p.owner).chain(star) {
+                let actor = self.participant(owner)?;
+                speed = finite(
+                    speed + self.elation_rules(actor).aha_speed_bonus,
+                    "moment speed",
+                )?;
+                self.gain_banger(actor, moment::OPENING_BANGER)?;
+            }
+            self.independents.moment_speed = speed;
+            self.register_independent(MOMENT_AXIS, speed, IndependentAction::Moment);
+            self.seed_punchlines(config)?;
+            // 万相和结界挂在来源身上，队友也要跟随来源状态刷新速度。
+            for (actor, _) in self.input.participants() {
+                if self.tracks_elation_speed(actor) {
+                    self.prepare_speed(actor, false)?;
+                }
+            }
+        } else if self.input.mechanics.aha.is_some()
+            || !self.input.mechanics.elation_skills.is_empty()
+        {
+            return Err("missing moment for elation skills".into());
+        }
+        Ok(())
+    }
+
+    // 4.7 StageAbility_Elation 的 OnEnterBattle 和 OnListenElationTimeEnd。
+    fn seed_punchlines(&mut self, config: &AhaMoment) -> Result<(), String> {
+        let star = self.input.mechanics.aha.as_ref().map(|s| &s.owner);
+        let mut count = 0;
+        for owner in config.performers.iter().map(|p| &p.owner).chain(star) {
+            if self.units[self.participant(owner)?].alive() {
+                count += 1;
+            }
+        }
+        if count != 0 {
+            self.gain_punchlines(MOMENT_AXIS, f64::from(count))?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn act_moment(&mut self, axis: usize) -> Result<(), String> {
+        self.perform_moment(axis, None)
+    }
+
+    pub(super) fn act_extra_moment(&mut self) -> Result<(), String> {
+        let axis = self
+            .axes
+            .iter()
+            .position(|a| a.id == MOMENT_AXIS)
+            .ok_or("missing moment axis")?;
+        let points = self
+            .independents
+            .extra_moments
+            .pop_front()
+            .ok_or("missing extra moment")?;
+        self.perform_moment(axis, Some(points))
+    }
+
+    fn perform_moment(&mut self, axis: usize, extra: Option<f64>) -> Result<(), String> {
+        let config = self
+            .input
+            .mechanics
+            .aha_moment
+            .as_ref()
+            .ok_or("missing moment configuration")?;
+        self.actions += 1;
+        trace!(
+            self,
+            "aha_moment_start",
+            Source::Axis(axis),
+            None,
+            None,
+            Some(extra.unwrap_or(self.independents.punchlines)),
+            None
+        );
+        self.independents.moment_damage = Some(0.);
+        self.independents.extra_points = extra;
+        let result = moment::perform(self, config, self.input.mechanics.aha.as_ref());
+        let _total = self.independents.moment_damage.take();
+        self.independents.extra_points = None;
+        if extra.is_none() {
+            self.axes[axis].speed = self.independents.moment_speed;
+        }
+        result?;
+        // 额外时刻按指定点数发好活，保留原余额和期间获得的笑点。
+        let consumed = extra.unwrap_or_else(|| std::mem::take(&mut self.independents.punchlines));
+        // 只给实际施放者发放。最后一人结束前，前面参演者仍持有原来的点数。
+        for i in 0..self.independents.performers.len() {
+            self.gain_banger(self.independents.performers[i], consumed)?;
+        }
+        self.independents.performers.clear();
+        for index in 0..self.performers.after.len() {
+            let (owner, energy) = self.performers.after[index];
+            if self.units[owner].alive() {
+                self.change_energy(
+                    owner,
+                    owner,
+                    MOMENT_AXIS,
+                    energy,
+                    resources::ResourceOrigin::RegularEffect,
+                )?;
+            }
+        }
+        if let Some(star) = self
+            .input
+            .mechanics
+            .aha
+            .as_ref()
+            .filter(|c| extra.is_none() && c.full.is_some())
+        {
+            let owner = self.participant(&star.owner)?;
+            self.units[owner]
+                .dynamic_values
+                .update(AHA_THRESHOLD, |_| 0.);
+            if let Some(refund) = star.refund(consumed, self.elation_promoted(owner)) {
+                trace!(
+                    self,
+                    "punchline_refund",
+                    owner,
+                    None,
+                    Some(MOMENT_AXIS),
+                    Some(refund),
+                    None
+                );
+                self.gain_punchlines(MOMENT_AXIS, refund)?;
+            }
+        }
+        self.seed_punchlines(config)?;
+        trace!(
+            self,
+            "aha_moment_end",
+            Source::Axis(axis),
+            None,
+            None,
+            _total,
+            None
+        );
+        Ok(())
+    }
+
+    pub(in crate::engine) fn gain_punchlines(
+        &mut self,
+        action: &str,
+        amount: f64,
+    ) -> Result<(), String> {
+        if !amount.is_finite() || amount < 0. {
+            return Err("invalid punchline gain".into());
+        }
+        if self.input.mechanics.aha_moment.is_none() {
+            return Err("missing moment configuration".into());
+        }
+        let config = self.input.mechanics.aha.as_ref();
+        let total = finite(self.independents.punchlines + amount, "punchlines")?;
+        self.independents.punchlines = total;
+        self.unit_event(Some(action), super::performers::Punchlines(amount), None)?;
+        let Some(config) = config else {
+            #[cfg(feature = "diagnostics")]
+            if let Some(axis) = self.axes.iter().position(|a| a.id == MOMENT_AXIS) {
+                self.emit(
+                    "punchlines",
+                    Source::Axis(axis),
+                    None,
+                    Some(action),
+                    Some(total),
+                    None,
+                );
+            }
+            return Ok(());
+        };
+        let owner = self.participant(&config.owner)?;
+        let unit = &self.units[owner];
+        let used = unit
+            .dynamic_values
+            .get(AHA_THRESHOLD)
+            .is_some_and(|&v| v != 0.);
+        let reward = config
+            .threshold_reward(total, amount, used)
+            .filter(|_| unit.alive());
+        trace!(
+            self,
+            "punchlines",
+            owner,
+            None,
+            Some(action),
+            Some(total),
+            None
+        );
+        if let Some(effects) = reward {
+            self.units[owner]
+                .dynamic_values
+                .insert(AHA_THRESHOLD.into(), 1.);
+            self.apply_effects(owner, action, &effects)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn elation_promoted(&self, actor: usize) -> bool {
+        let m = &self.input.mechanics;
+        let (Some(star), Some(moment), Some(unit)) =
+            (&m.aha, &m.aha_moment, self.input.allies.get(actor))
+        else {
+            return false;
+        };
+        star.promotes(&unit.id, m.ally_row(actor), moment)
+            && self.living_holder(&star.owner, Some(AHA_MANIFOLD))
+    }
+
+    fn living_holder(&self, owner: &str, status: Option<&str>) -> bool {
+        self.living_allies().any(|i| {
+            let unit = &self.units[i];
+            unit.spec.id == owner
+                && status.is_none_or(|id| self.modifier_index.has(&unit.modifiers, id))
+        })
+    }
+
+    pub(in crate::engine) fn emanator(&self) -> Option<usize> {
+        self.living_allies().find(|&i| {
+            self.modifier_index
+                .has(&self.units[i].modifiers, AHA_EMANATOR)
+        })
+    }
+
+    pub(in crate::engine) fn emanator_hit(&self) -> Result<Option<(usize, Element)>, String> {
+        let Some(source) = self.emanator() else {
+            return Ok(None);
+        };
+        let element = self
+            .input
+            .mechanics
+            .aha
+            .as_ref()
+            .and_then(|star| star.emanator_element(self.units[source].spec.id))
+            .ok_or("missing emanator element")?;
+        Ok(Some((source, element)))
+    }
+
+    /// 逐次检查来源存活，结界消失或来源退场时立即反映到下一次命中。
+    fn living_support<'s>(&'s self, entries: &'s [(usize, f64)]) -> impl Iterator<Item = f64> + 's {
+        entries
+            .iter()
+            .filter_map(|&(owner, value)| self.units[owner].alive().then_some(value))
+    }
+    /// 每次命中单独读取，保留视为追加攻击取得的暴伤。
+    pub(super) fn elation_hit_stats(&self, attacker: &mut Stats) {
+        attacker.damage_bonus = 0.;
+        for value in self.living_support(&self.performers.defense) {
+            attacker.defense_ignore += value;
+        }
+    }
+
+    /// 额外时刻中只修正施放者欢愉技的直接伤害。
+    pub(super) fn extra_moment_multiplier(
+        &self,
+        actor: usize,
+        sequence: combat::DamageSequence,
+    ) -> f64 {
+        if self.independents.extra_points.is_none()
+            || self.action_caster() != Some(actor)
+            || !self
+                .current_action
+                .is_some_and(|a| a.kind == ActionKind::Elation)
+            || !matches!(sequence, combat::DamageSequence::Attack(_))
+        {
+            return 1.;
+        }
+        self.living_support(&self.performers.multiplier).product()
+    }
+
+    pub(super) fn tracks_elation_speed(&self, actor: usize) -> bool {
+        let mechanics = &self.input.mechanics;
+        let unit = &self.units[actor];
+        // 按安装时的星魂登记，结界到期或来源退场时仍需撤销速度加成。
+        let team_speed = self.performers.team_speed;
+        unit.ally
+            && ((team_speed && (unit.on_row(BattleRow::Front) || unit.on_row(BattleRow::Back)))
+                || (mechanics.aha.is_some()
+                    && !mechanics.elation_skills.is_empty()
+                    && unit.on_row(BattleRow::Front)))
+    }
+
+    fn elation_rules(&self, actor: usize) -> ElationSkillRules {
+        self.input
+            .mechanics
+            .elation_skills
+            .get(self.units[actor].spec.id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn boost_moment_speed(&mut self, amount: f64) -> Result<(), String> {
+        if amount < 0. || !amount.is_finite() {
+            return Err("invalid temporary moment speed".into());
+        }
+        let axis = self
+            .axes
+            .iter_mut()
+            .find(|a| a.id == MOMENT_AXIS && matches!(a.kind, AxisKind::Independent(_)))
+            .ok_or("missing moment axis")?;
+        axis.speed = finite(axis.speed + amount, "moment speed")?;
+        Ok(())
+    }
+
+    pub(super) fn banger(&self, actor: usize) -> f64 {
+        self.independents
+            .bangers
+            .iter()
+            .filter(|(id, _, _)| *id == actor)
+            .map(|(_, points, _)| *points)
+            .sum()
+    }
+
+    pub(super) fn gain_banger(&mut self, actor: usize, amount: f64) -> Result<(), String> {
+        if !amount.is_finite() || amount < 0. || self.input.mechanics.aha_moment.is_none() {
+            return Err("invalid banger gain or missing moment".into());
+        }
+        if amount == 0. {
+            return Ok(());
+        }
+        let _total = finite(self.banger(actor) + amount, "banger")?;
+        let turns = self.elation_rules(actor).banger_turns();
+        // 同一角色、相同剩余寿命的点数可以合并。其他批次照常独立到期。
+        if let Some((_, points, _)) = self
+            .independents
+            .bangers
+            .iter_mut()
+            .find(|(id, _, left)| *id == actor && *left == turns)
+        {
+            *points += amount;
+        } else {
+            self.independents.bangers.push((actor, amount, turns));
+        }
+        trace!(self, "banger", actor, None, None, Some(_total), None);
+        self.unit_event(None, super::performers::Banger(amount), Some(actor))?;
+        Ok(())
+    }
+
+    pub(super) fn tick_bangers(&mut self, actor: usize) {
+        self.independents.bangers.retain_mut(|(id, _, left)| {
+            if *id == actor {
+                *left -= 1;
+            }
+            *left > 0
+        });
+    }
+
+    pub(super) fn elation_points(&self, actor: usize) -> f64 {
+        let own_moment = || {
+            self.action_caster() == Some(actor)
+                && self
+                    .current_action
+                    .is_some_and(|a| a.mode == CastMode::Moment)
+        };
+        let points = if self.independents.moment_damage.is_some() {
+            self.independents
+                .extra_points
+                .unwrap_or(self.independents.punchlines)
+        } else if own_moment() {
+            self.elation_rules(actor).fixed_punchlines
+        } else {
+            self.banger(actor)
+        };
+        self.performers.points.get(&actor).map_or(points, |rule| {
+            rule.points(points, own_moment(), &self.performer_values(actor))
+        })
+    }
+
+    pub(super) fn elation_multiplier(&self, actor: usize, points: f64) -> f64 {
+        let extra = self
+            .living_support(&self.performers.extra)
+            .fold(0., |sum, x| sum + x);
+        let personal = self.performers.merry.get(&actor).map_or(0., |rule| {
+            let kind = self
+                .current_action
+                .filter(|_| self.action_caster() == Some(actor))
+                .map(|a| a.kind);
+            rule.merrymaking(kind, &self.performer_values(actor))
+        });
+        self.elation_rules(actor)
+            .damage_multiplier(points, extra, personal)
+    }
+
+    /// 以欢愉技为采样边界。同一技能的各段共用快照，下一位重新读取。
+    pub(super) fn begin_elation_borrow(
+        &mut self,
+        actor: usize,
+        mode: CastMode,
+        kind: ActionKind,
+    ) -> Result<(), String> {
+        let m = &self.input.mechanics;
+        let ratio = if kind == ActionKind::Basic {
+            self.performers.borrow.get(&actor).copied().unwrap_or(0.)
+        } else if mode != CastMode::Moment {
+            return Ok(());
+        } else {
+            m.aha
+                .as_ref()
+                .and_then(|star| star.moment_borrow(self.units[actor].spec.id))
+                .unwrap_or_else(|| self.elation_rules(actor).borrow)
+        };
+        if ratio == 0. {
+            return Ok(());
+        }
+        let moment = m.aha_moment.as_ref().ok_or("missing moment")?;
+        let b = if let Some(id) = &moment.bonus_source {
+            let source = self.participant(id)?;
+            let panel = CurrencyWarsDamage::effective_panel(
+                &m.currency_wars[source],
+                &self.units[source].modifiers,
+            )?;
+            AhaBonuses {
+                front_strength: panel.front.bonus,
+                back_strength: panel.back.bonus,
+                damage_bonus: panel.damage_bonus,
+                lucky_hit_rate: panel.lucky_hit_rate,
+                lucky_hit_damage: panel.lucky_hit_damage,
+                break_efficiency: self.total(source, Attribute::BreakEfficiency)?,
+                break_effect: self.total(source, Attribute::BreakEffect)?,
+            }
+        } else {
+            moment.bonuses.clone()
+        };
+        self.units[actor].borrowed = Some(Box::new(b.scaled(ratio)));
+        self.units[actor].modifiers.currency_wars_revision += 1;
+        Ok(())
+    }
+
+    pub(super) fn end_elation_borrow(&mut self, actor: usize) {
+        if self.units[actor].borrowed.take().is_some() {
+            self.units[actor].modifiers.currency_wars_revision += 1;
+        }
+    }
+
+    fn participant(&self, id: &str) -> Result<usize, String> {
+        self.input
+            .participants()
+            .find_map(|(i, u)| (u.id == id).then_some(i))
+            .ok_or_else(|| format!("missing performer {id}"))
+    }
+
+    fn perform_skill(&mut self, actor: usize, id: &str) -> Result<(), String> {
+        if !self.can_act(actor)
+            || !self
+                .field
+                .side(false)
+                .iter()
+                .any(|&i| self.units[i].alive())
+        {
+            return Ok(());
+        }
+        let action = self.units[actor]
+            .spec
+            .actions
+            .find(id, |_| true)
+            .ok_or_else(|| format!("missing elation skill {id}"))?;
+        if let Some(index) = self.moment_action(actor, action)? {
+            self.act(actor, index, CastMode::Moment, None)?;
+            self.independents.performers.push(actor);
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn emanator_bonus(&self, actor: usize, stat: Attribute) -> f64 {
+        let Some(moment) = &self.input.mechanics.aha_moment else {
+            return 0.;
+        };
+        let unit = &self.units[actor];
+        if !unit.ally {
+            return 0.;
+        }
+        let base = if stat == Attribute::Elation {
+            moment
+                .elation
+                .get(unit.spec.id)
+                .copied()
+                .unwrap_or_default()
+        } else {
+            0.
+        };
+        let Some(star) = &self.input.mechanics.aha else {
+            return base;
+        };
+        let active = moment
+            .emanator_status
+            .as_ref()
+            .is_some_and(|id| self.modifier_index.has(&unit.modifiers, id))
+            && self.living_holder(&star.owner, None);
+        let speed = unit
+            .axis
+            .map_or(unit.unmodified_speed, |i| self.axes[i].speed);
+        base + star.bonus(unit.spec.id, stat, speed, active)
+    }
+}
+
+impl<F: DamageFormula> moment::MomentTurn for State<'_, F> {
+    fn promoted(&self, owner: &str) -> Result<bool, String> {
+        Ok(self.elation_promoted(self.participant(owner)?))
+    }
+    fn cast(&mut self, owner: &str, skill: &str) -> Result<(), String> {
+        let actor = self.participant(owner)?;
+        self.perform_skill(actor, skill)
+    }
+}

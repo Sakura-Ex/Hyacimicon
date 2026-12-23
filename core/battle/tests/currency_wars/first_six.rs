@@ -1,0 +1,404 @@
+//! 前六名角色合队，覆盖同乘区、前后台边界和队伍装配顺序。
+use crate::common::*;
+use battle_core::{engine::simulate, model::*};
+use BattleRow::{Back, Front};
+
+fn six(reverse: bool) -> Scenario {
+    let roles = [
+        ("aha", 151112, Front),
+        ("jade", 131402, Back),
+        ("aglaea", 140202, Front),
+        ("wolf", 150402, Back),
+        ("kafka", 100502, Front),
+        ("clara", 110702, Front),
+    ];
+    let mut s = super::quantum_scene(
+        roles
+            .iter()
+            .map(|&(id, _, row)| (unit(id, 100.), row))
+            .collect(),
+        3,
+    );
+    let mut builds = roles.map(|(id, role, _)| CharacterBuild::new(id, role));
+    if reverse {
+        builds.reverse();
+    }
+    s.ally_skill_points.initial = 3;
+    s.max_actions = 45;
+    s.mechanics.base_attack.insert("jade".into(), 7.);
+    for f in &mut s.waves[0] {
+        f.stats.max_hp = 1e9;
+        f.initial_hp = 1e9;
+        f.stats.speed = 85.;
+        f.actions = vec![action("hit", vec![damage(1., Target::AllEnemies); 2])];
+    }
+    let mut team = TeamBuild {
+        moment: Some(AhaMoment {
+            speed: 100.,
+            base_damage: 100.,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    team.svarog.enhancements = vec![3001, 3005, 2006];
+    s.install_lineup(&builds, team).unwrap();
+    s
+}
+
+#[test]
+fn kafka_team_buff_respects_rows_in_a_six_character_party() {
+    let mut s = six(false);
+    s.max_actions = 1;
+    let r = simulate(&s, 42).unwrap();
+    for (id, should_apply) in [
+        ("kafka", true),
+        ("clara", true),
+        ("aglaea", true),
+        ("jade", false),
+        ("wolf", false),
+    ] {
+        assert_eq!(
+            state(&r, id).modifiers.iter().any(|m| m.id == KAFKA_TEAM),
+            should_apply,
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn reversing_builds_preserves_the_complete_fight() {
+    let a = six(false);
+    let b = six(true);
+    for seed in [1, 42, 123] {
+        let r = simulate(&a, seed).unwrap();
+        assert_eq!(r.actions, 45);
+        assert!(state(&r, "f0").hp < 1e9);
+        assert_eq!(
+            format!("{r:?}"),
+            format!("{:?}", simulate(&b, seed).unwrap())
+        );
+    }
+}
+
+#[test]
+fn two_back_row_team_bonuses_add_in_the_same_bucket() {
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("front", 1000.), Front),
+            (unit("jade", 1.), Back),
+            (unit("clara", 1.), Back),
+        ],
+        1,
+    );
+    let builds = [("jade", 131402), ("clara", 110702)].map(|(owner, id)| {
+        let mut b = CharacterBuild::new(owner, id);
+        b.eidolons = 5;
+        b.initial_energy = Some(0.);
+        b
+    });
+    s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
+        .unwrap();
+    s.allies[0].actions = vec![action("probe", vec![damage(100., Target::AllEnemies)])];
+    // 翡翠 3% + 3%，克拉拉 2% + 2%。用两次不同基础伤害抵消固定附伤。
+    let hp = |s: &Scenario| state(&simulate(s, 42).unwrap(), "f0").hp;
+    let first = hp(&s);
+    s.allies[0].actions[0].effects = vec![damage(200., Target::AllEnemies)];
+    close(first - hp(&s), 110.);
+}
+
+#[test]
+fn garmentmaker_name_collision_is_rejected_during_atomic_install() {
+    let mut s = super::quantum_scene(vec![(unit("a", 100.), Front)], 1);
+    s.mechanics.traditional_summons.push(TraditionalSummon {
+        id: "a/garmentmaker".into(),
+        owner: "a".into(),
+        stats: s.allies[0].stats.clone(),
+        action: Action {
+            kind: ActionKind::FollowUp,
+            ..action("call", vec![damage(1., Target::AllEnemies)])
+        },
+    });
+    let before = format!("{s:?}");
+    assert!(s
+        .install_lineup_with_fixed_allies(&[CharacterBuild::new("a", 140202)], TeamBuild::default())
+        .is_err());
+    assert_eq!(format!("{s:?}"), before);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn full_lineup_replays_with_the_same_summons_and_attacks() {
+    let s = six(false);
+    let file = battle_core::diagnostics::ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap())
+        .unwrap();
+    let run = |scene| serde_json::to_value(simulate(scene, 42).unwrap()).unwrap();
+    assert_eq!(run(&s), run(&file.battle));
+}
+
+#[test]
+fn ordering_the_two_single_character_installers_preserves_back_position() {
+    for jade_first in [false, true] {
+        let mut s =
+            super::quantum_scene(vec![(unit("a", 100.), Front), (unit("j", 100.), Back)], 1);
+        s.mechanics.currency_wars.clear();
+        s.mechanics.ally_positions = [Front, Back]
+            .map(|row| BattlePosition::Line { row, slot: 0 })
+            .to_vec();
+        s.allies[0].max_energy = 350.;
+        s.allies[1].max_energy = 140.;
+        for u in &mut s.allies {
+            u.actions.clear();
+        }
+        if jade_first {
+            s.add_jade_back("j", 1).unwrap();
+        }
+        s.add_aglaea("a", 1, AglaeaBuild::default()).unwrap();
+        if !jade_first {
+            s.add_jade_back("j", 1).unwrap();
+        }
+        assert_eq!(s.mechanics.currency_wars[1].row, Back);
+        simulate(&s, 42).unwrap();
+    }
+}
+#[test]
+fn clara_and_kafka_both_scale_from_claras_white_attack() {
+    use battle_core::modifiers::Property;
+    let mut s = super::quantum_scene(vec![(unit("c", 100.), Front), (unit("k", 1.), Front)], 1);
+    s.mechanics.currency_wars.clear();
+    s.mechanics.base_attack.insert("c".into(), 6.);
+    s.allies[0].stats.attack = 10.;
+    let mut clara = CharacterBuild::new("c", 1107);
+    clara.eidolons = 2;
+    clara.initial_energy = Some(110.);
+    clara.traces.b3 = false;
+    clara.levels.talent = 10;
+    clara.levels.ultimate = 10;
+    let hit = timed_status(
+        &mut s,
+        "accuracy",
+        StatusKind::Buff,
+        2,
+        &[Property::EffectHit],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics.triggers.push(Trigger {
+        owner: "c".into(),
+        subject: None,
+        event: BattleEvent::BattleStart,
+        uses: 1,
+        action: None,
+        expires_on: None,
+        duration: 0,
+        effects: vec![hit],
+    });
+    s.install_lineup(
+        &[clara, CharacterBuild::new("k", 1005)],
+        TeamBuild::default(),
+    )
+    .unwrap();
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("attack", vec![damage(1., Target::AllEnemies)])];
+    s.max_av = 60.;
+    s.max_actions = 3;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f0").hp, 100000. - 3.2 * (10. + 6. * 1.3));
+}
+#[test]
+fn ashveil_rank_four_uses_base_attack_without_replacing_the_effective_panel() {
+    let mut s = super::quantum_scene(vec![(unit("w", 100.), Back), (unit("a", 1.), Front)], 1);
+    let mut b = CharacterBuild::new("w", 150402);
+    b.eidolons = 4;
+    b.initial_energy = Some(150.);
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    for (base, expected) in [(6., 111.6), (10., 126.)] {
+        s.mechanics.base_attack.insert("w".into(), base);
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "f0").hp, 100000. - expected * 1.24 * 1.08);
+    }
+}
+#[test]
+fn invalid_base_attack_is_rejected_before_any_action() {
+    for (id, attack) in [
+        ("unknown", 10.),
+        ("a", -1.),
+        ("a", f64::NAN),
+        ("a", f64::INFINITY),
+    ] {
+        let mut s = super::quantum_scene(vec![(unit("a", 100.), Front)], 1);
+        s.mechanics.base_attack.insert(id.into(), attack);
+        assert!(simulate(&s, 42).is_err());
+    }
+}
+
+fn manual_group() -> Vec<Effect> {
+    vec![
+        damage(1., Target::AllEnemies),
+        Effect::AttackFinish,
+        damage(2., Target::AllEnemies),
+        Effect::AttackFinish,
+    ]
+}
+
+#[test]
+fn two_finish_markers_share_one_debt_payment_and_one_bait_reward() {
+    for (id, expected_hp, energy) in [(131402, 980., 0.), (150402, 1000., 8.)] {
+        let mut s = super::quantum_scene(vec![(unit("d", 1.), Back), (unit("a", 800.), Front)], 1);
+        let mut b = CharacterBuild::new("d", id);
+        b.initial_energy = Some(0.);
+        s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+            .unwrap();
+        s.allies[1].actions = vec![action("manual", manual_group())];
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "a").hp, expected_hp);
+        close(state(&r, "d").energy, energy);
+        close(
+            state(&r, "f0").hp,
+            100000. - 3. - if id == 131402 { 16. * 2. * 1.75 } else { 0. },
+        );
+        s.allies[1].actions[0].effects = vec![
+            Effect::AttackInstance {
+                effects: vec![damage(1., Target::AllEnemies)]
+            };
+            2
+        ];
+        let twice = simulate(&s, 42).unwrap();
+        close(state(&twice, "a").hp, 1000. - 2. * (1000. - expected_hp));
+        close(state(&twice, "d").energy, energy * 2.);
+    }
+}
+
+#[test]
+fn team_bonus_expires_with_kafka_and_is_restored_once_on_revival() {
+    for (victim, revive) in [(0, false), (0, true), (1, true)] {
+        let mut s = super::quantum_scene(vec![(unit("k", 1.), Front), (unit("a", 1.), Front)], 1);
+        s.mechanics.currency_wars.clear();
+        s.install_lineup_with_fixed_allies(&[CharacterBuild::new("k", 1005)], TeamBuild::default())
+            .unwrap();
+        s.allies[victim].initial_hp = 1.;
+        if revive {
+            s.allies[victim].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 1.,
+                av_penalty: 0.,
+            });
+        }
+        s.waves[0][0].stats.speed = 200.;
+        s.waves[0][0].actions = vec![action("incoming", vec![damage(5., Target::AllEnemies)])];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(
+            state(&r, "a")
+                .modifiers
+                .iter()
+                .filter(|m| m.id == KAFKA_TEAM)
+                .count(),
+            usize::from(revive),
+            "{victim} {revive}"
+        );
+    }
+}
+
+#[test]
+fn back_clara_rank_two_and_jade_pawn_use_individual_white_attack() {
+    let mut s = super::quantum_scene(vec![(unit("c", 100.), Back), (unit("a", 1.), Front)], 1);
+    let mut b = CharacterBuild::new("c", 110702);
+    b.eidolons = 2;
+    b.initial_energy = Some(0.);
+    s.mechanics.base_attack.insert("c".into(), 6.);
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    close(
+        state(&simulate(&s, 42).unwrap(), "f0").hp,
+        100000. - (10. + 6. * 0.3) * 1.6 * 4. * 2. * 3.45,
+    );
+    let mut j = super::quantum_scene(vec![(unit("j", 1.), Back), (unit("a", 1000.), Front)], 1);
+    j.allies[0].actions.clear();
+    j.allies[1].actions = vec![action("hit", vec![damage(1., Target::AllEnemies)])];
+    j.mechanics.currency_wars[0].eidolons = 1;
+    j.mechanics.base_attack.insert("j".into(), 6.);
+    j.add_jade_back("j", 1).unwrap();
+    j.max_actions = 4;
+    close(
+        state(&simulate(&j, 42).unwrap(), "f0").hp,
+        100000. - 3. * 17. - 6. * (10. + 6. * 0.05) * 1.32,
+    );
+}
+
+#[test]
+fn manual_groups_see_their_own_marks_but_completion_remembers_the_whole_attack() {
+    for groups in [false, true] {
+        let mut s = super::quantum_scene(
+            vec![(unit("watch", 1.), Back), (unit("attacker", 100.), Front)],
+            1,
+        );
+        let mut mark = |id| {
+            let mut effect = damage_mark(&mut s, id, 0.);
+            if let Effect::AddModifier { target, .. } = &mut effect {
+                *target = Target::AllEnemies;
+            }
+            effect
+        };
+        let first = mark("first");
+        let second = mark("second");
+        s.allies[1].actions = vec![action(
+            "double",
+            vec![
+                first,
+                damage(1., Target::AllEnemies),
+                Effect::AttackFinish,
+                Effect::RemoveModifier {
+                    id: "first".into(),
+                    from_any_source: true,
+                    target: Target::AllEnemies,
+                },
+                second,
+                damage(1., Target::AllEnemies),
+                Effect::AttackFinish,
+                Effect::RemoveModifier {
+                    id: "second".into(),
+                    from_any_source: true,
+                    target: Target::AllEnemies,
+                },
+            ],
+        )];
+        let hit = |id: &str| Condition::TeammateAttackHitModifier { id: id.into() };
+        for (event, amount, condition) in [
+            (BattleEvent::AfterAttack, 1., hit("first")),
+            (BattleEvent::AfterAttack, 2., hit("second")),
+            (
+                BattleEvent::AttackCompleted,
+                10.,
+                Condition::All {
+                    conditions: vec![hit("first"), hit("second")],
+                },
+            ),
+        ] {
+            if !groups && event == BattleEvent::AfterAttack {
+                continue;
+            }
+            s.mechanics.triggers.push(Trigger {
+                owner: "watch".into(),
+                event,
+                subject: Some("attacker".into()),
+                action: None,
+                uses: 0,
+                duration: 0,
+                expires_on: None,
+                effects: vec![Effect::Conditional {
+                    condition,
+                    else_effects: vec![],
+                    then_effects: vec![Effect::Energy {
+                        amount,
+                        target: Target::SelfUnit,
+                    }],
+                }],
+            });
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "watch").energy, if groups { 13. } else { 10. });
+        close(super::enemy_loss(&r, 0), 2.);
+        assert!(state(&r, "f0").modifiers.is_empty());
+    }
+}

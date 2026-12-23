@@ -30,6 +30,7 @@ pub enum Attribute {
     BreakEfficiency,
     SuperBreakBonus,
     BreakVulnerability,
+    Elation,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

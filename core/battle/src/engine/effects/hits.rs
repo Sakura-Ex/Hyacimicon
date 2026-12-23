@@ -3,6 +3,9 @@ use super::*;
 use crate::expression::Expression;
 
 pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), String> {
+    if attack_type == AttackType::Elation {
+        return Err("use elation_damage for a moment hit".into());
+    }
     if attack_type == AttackType::Dot {
         return Err("use instant_dot or a periodic modifier for DOT damage".into());
     }
@@ -70,6 +73,40 @@ impl<F: DamageFormula> State<'_, F> {
                 state.finish_damage_batch(action, batch)?;
                 state.end_segment(actor, action, segment)
             },
+        )
+    }
+
+    /// 欢愉技和借用队友面板的附伤共享基础量、欢愉度和元素命中流程。
+    pub(in crate::engine) fn elation_hit(
+        &mut self,
+        actor: usize,
+        action: &str,
+        element: Element,
+        ratio: f64,
+        sequence: DamageSequence,
+        target: Target,
+    ) -> Result<(), String> {
+        let moment = self
+            .input
+            .mechanics
+            .aha_moment
+            .as_ref()
+            .ok_or("missing elation base")?;
+        let base = finite(
+            moment.hit_base(
+                ratio,
+                self.elation_multiplier(actor, self.elation_points(actor)),
+                self.extra_moment_multiplier(actor, sequence),
+                self.total(actor, Attribute::Elation)?,
+            ),
+            "elation damage",
+        )?;
+        self.with_damage_element(
+            actor,
+            action,
+            DamageElement::Fixed { element },
+            AttackType::Elation,
+            |state| state.damage_hits(actor, action, base, sequence, true, target),
         )
     }
 

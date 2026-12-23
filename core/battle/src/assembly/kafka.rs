@@ -1,0 +1,10 @@
+pub const KAFKA_BASIC: &str = "kafka.basic";
+pub const KAFKA_SKILL: &str = "kafka.skill";
+pub const KAFKA_ULTIMATE: &str = "kafka.ultimate";
+pub const KAFKA_FOLLOW_UP: &str = "kafka.follow_up";
+pub const KAFKA_SHOCK: &str = "kafka.shock";
+pub const KAFKA_CHARGE: &str = "kafka.charge";
+pub const KAFKA_DOT_VULNERABILITY: &str = "kafka.dot_vulnerability";
+pub const KAFKA_TEAM: &str = "kafka.team";
+pub const KAFKA_MIND_CONTROL: &str = "kafka.mind_control";
+pub const KAFKA_MIND_BOMB: &str = "kafka.mind_bomb";

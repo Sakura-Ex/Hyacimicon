@@ -11,6 +11,8 @@ mod hits;
 mod status;
 pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult};
 mod events;
+mod unit_actions;
+pub(super) use unit_actions::SkillAttack;
 mod values;
 mod weakness;
 pub(super) use events::Source;
@@ -494,6 +496,118 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         None,
                         None
                     );
+                }
+            }
+            Effect::PerformerArea { technique } => {
+                self.unit_attack(actor, action, SkillAttack::Area { technique })?
+            }
+            Effect::PerformerSequence => self.unit_attack(actor, action, SkillAttack::Sequence)?,
+            Effect::GainPunchlines { amount } => self.gain_punchlines(action, amount)?,
+            Effect::ExtraMoment { punchlines } => {
+                if !punchlines.is_finite()
+                    || punchlines < 0.
+                    || self.input.mechanics.aha_moment.is_none()
+                {
+                    return Err("invalid extra moment".into());
+                }
+                self.independents.extra_moments.push_back(punchlines);
+            }
+            Effect::GainBanger { amount } => self.gain_banger(actor, amount)?,
+            Effect::BoostMomentSpeed { amount } => self.boost_moment_speed(amount)?,
+            Effect::AdvanceMoment { fraction } => {
+                if !(0.0..=1.).contains(&fraction) {
+                    return Err("invalid moment advance".into());
+                }
+                let (index, axis) = self
+                    .axes
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, axis)| {
+                        axis.id == MOMENT_AXIS && matches!(axis.kind, AxisKind::Independent(_))
+                    })
+                    .ok_or("missing moment axis")?;
+                axis.remaining = (axis.remaining - DISTANCE * fraction).max(0.);
+                #[cfg(feature = "diagnostics")]
+                self.emit(
+                    "advance",
+                    actor,
+                    Some(Source::Axis(index)),
+                    Some(action),
+                    Some(self.axes[index].remaining),
+                    None,
+                );
+                #[cfg(not(feature = "diagnostics"))]
+                let _ = index;
+            }
+            Effect::EmanatorDamage { ratio } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid emanator ratio".into());
+                }
+                if let Some((source, element)) = self.emanator_hit()? {
+                    self.attack_type_aliases.push((
+                        source,
+                        AttackType::Elation,
+                        AhaStar::EMANATOR_ALIAS,
+                    ));
+                    let result = self.elation_hit(
+                        source,
+                        action,
+                        element,
+                        ratio,
+                        DamageSequence::Additional {
+                            counts_as_hit: false,
+                        },
+                        Target::AllEnemies,
+                    );
+                    self.attack_type_aliases.pop();
+                    result?;
+                }
+            }
+            Effect::ElationDamage {
+                element,
+                ratio,
+                target,
+            } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid elation ratio".into());
+                }
+                if self.ensure_attack(actor, action)? {
+                    self.elation_hit(
+                        actor,
+                        action,
+                        element,
+                        ratio,
+                        DamageSequence::Attack(1),
+                        target,
+                    )?;
+                }
+            }
+            Effect::SplitMomentDamage { ratio } => {
+                let total = self
+                    .independents
+                    .moment_damage
+                    .ok_or("damage split outside moment")?;
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid moment share".into());
+                }
+                let mut targets = self.targets(actor, action, Target::AllEnemies)?;
+                let count = targets.as_mut_slice().len();
+                if let Some(share) = AhaMoment::split_damage(total, ratio, count) {
+                    let amount = finite(share, "moment share")?;
+                    let saved = self.damage_attack_type.replace(AttackType::TrueDamage);
+                    let result = targets.try_for_each(|victim| {
+                        if self.units[victim].alive() {
+                            self.resolve_hit(
+                                actor.into(),
+                                victim,
+                                action,
+                                DamageResult::plain(amount),
+                            )?;
+                        }
+                        Ok::<_, String>(())
+                    });
+                    self.damage_attack_type = saved;
+                    result?;
                 }
             }
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,

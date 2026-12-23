@@ -172,6 +172,11 @@ impl<F: DamageFormula> State<'_, F> {
                         .delta(Property::DamageBonusAgainstElite)?;
                 }
                 let direct = !ADDITIONAL && self.event_depth == 0;
+                let record = if direct {
+                    self.character_before_hit(actor, action, &mut attacker.damage_bonus)
+                } else {
+                    None
+                };
                 let attack_type = self.hit_attack_type(actor);
                 if can_crit {
                     attacker.crit_rate = self.total(actor, Attribute::CritRate)?;
@@ -209,6 +214,9 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
                     attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
+                }
+                if attack_type == AttackType::Elation {
+                    self.elation_hit_stats(&mut attacker);
                 }
                 let (mut input, retention) =
                     self.hit_input(victim, base, &attacker, self.damage_element)?;
@@ -267,6 +275,10 @@ impl<F: DamageFormula> State<'_, F> {
                         Ok(shared.amount)
                     },
                 )?;
+                // 原目标分摊后的伤害在扣盾扣血、派发受击和死亡事件前入账。
+                if let Some(index) = record {
+                    self.character_record_hit(index, victim, result.amount);
+                }
                 self.stage_hit(
                     batch,
                     actor.into(),
@@ -751,6 +763,11 @@ impl<F: DamageFormula> State<'_, F> {
                     amount *= f64::from(target.taken) / 100.0;
                 }
                 finite(amount, "unit damage")?;
+            }
+            if !real && self.units[actor].ally && !self.units[victim].ally {
+                if let Some(total) = &mut self.independents.moment_damage {
+                    *total = finite(*total + amount, "moment damage")?;
+                }
             }
             self.record_independent_damage(actor, action, amount)?;
         }

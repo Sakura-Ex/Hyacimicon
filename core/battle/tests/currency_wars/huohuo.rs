@@ -1,0 +1,572 @@
+//! 4.7 强化藿藿与 S2 后台。藿藿生命上限 1000，其他队员按用例调整。
+use super::enemy_loss as loss;
+use super::{play, quantum_scene};
+use crate::common::*;
+use battle_core::{elements::Element, engine::simulate, model::*};
+use ActionKind::{Basic, Skill, Ultimate};
+use BattleRow::{Back, Front};
+
+fn build(id: u32) -> CharacterBuild {
+    super::build_at("huo", id, Some(0.))
+}
+fn raw(row: BattleRow, n: usize) -> Scenario {
+    let mut s = quantum_scene(
+        vec![
+            (unit("a", 1.), Front),
+            (unit("b", 1.), Front),
+            (unit("c", 1.), Front),
+            (unit("huo", 100.), row),
+        ],
+        n,
+    );
+    super::add_elements(&mut s, &[Element::Wind]);
+    for u in &s.allies {
+        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+    }
+    s.ally_skill_points.initial = 3;
+    s
+}
+fn install(mut s: Scenario, b: CharacterBuild) -> Scenario {
+    if b.id == 1217 {
+        s.mechanics.currency_wars.clear();
+    }
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    s
+}
+fn scene(b: CharacterBuild, row: BattleRow, n: usize) -> Scenario {
+    install(raw(row, n), b)
+}
+fn strike(s: &mut Scenario, speed: f64) {
+    s.allies[0].stats.speed = speed;
+    s.allies[0].actions = vec![action("strike", vec![damage(100., Target::AllEnemies)])];
+}
+
+#[test]
+fn basic_targets_one_enemy_and_uses_hp_in_both_front_forms() {
+    for (id, stars, power) in [
+        (1217, 1, 1.),
+        (121702, 1, 2.),
+        (121702, 2, 2.8),
+        (121702, 3, 8.),
+    ] {
+        let mut b = build(id);
+        b.stars = stars;
+        let s = scene(b, Front, 2);
+        let r = play(&s, &[(3, Basic, Some("f1"))]);
+        close(loss(&r, 0), 0.);
+        close(loss(&r, 1), 500. * power);
+        close(state(&r, "huo").energy, 20.);
+        assert_eq!(r.ally_skill_points, 4);
+    }
+}
+
+#[test]
+fn enhanced_skill_heals_selected_ally_and_positions_on_both_sides() {
+    for (rank, main, near) in [
+        (0, 880., 704.),
+        (
+            5,
+            968. * (1. + 0.8 * 29. / 30.),
+            774.4 * (1. + 0.8 * 29. / 30.),
+        ),
+    ] {
+        let mut b = build(1217);
+        b.eidolons = rank;
+        let mut s = raw(Front, 1);
+        for u in &mut s.allies[..3] {
+            u.stats.max_hp = 3000.;
+            u.initial_hp = 100.;
+        }
+        s.allies[3].initial_hp = 300.;
+        let s = install(s, b);
+        let r = play(&s, &[(3, Skill, Some("b"))]);
+        close(state(&r, "a").hp, 100. + near);
+        close(state(&r, "b").hp, 100. + main);
+        close(state(&r, "c").hp, 100. + near);
+        close(state(&r, "huo").hp, 300.);
+        close(state(&r, "huo").energy, 30.);
+        assert_eq!(r.ally_skill_points, 2);
+    }
+}
+
+#[test]
+fn ultimate_uses_each_recipients_energy_cap_and_excludes_caster() {
+    for (rank, ratio) in [(0, 0.20), (3, 0.21)] {
+        let mut b = build(1217);
+        b.initial_energy = Some(140.);
+        b.eidolons = rank;
+        let mut s = raw(Front, 1);
+        for (u, cap) in s.allies.iter_mut().zip([100., 159., 160.]) {
+            u.max_energy = cap;
+        }
+        let s = install(s, b);
+        let r = play(&s, &[(3, Ultimate, None)]);
+        for (id, cap) in [("a", 100.), ("b", 159.), ("c", 160.)] {
+            close(state(&r, id).energy, cap * ratio);
+        }
+        close(state(&r, "huo").energy, 5.);
+        close(r.elapsed_av, 0.);
+    }
+}
+
+#[test]
+fn attack_trace_starts_at_160_and_applies_to_ally_attack_only() {
+    for (max_energy, expected) in [(159., 14.), (160., 16.4), (220., 16.4)] {
+        let mut b = build(1217);
+        b.initial_energy = Some(140.);
+        b.traces.b2 = true;
+        let mut s = raw(Front, 1);
+        s.allies[0].stats.speed = 200.;
+        s.allies[0].max_energy = max_energy;
+        s.allies[0].actions = vec![action(
+            "strike",
+            vec![Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 1.,
+                flat: 0.,
+                hits: 1,
+                can_crit: false,
+                target: Target::AllEnemies,
+            }],
+        )];
+        s.max_actions = 2;
+        let r = play(&install(s, b), &[(3, Ultimate, None), (0, Basic, None)]);
+        close(loss(&r, 0), expected);
+    }
+}
+
+#[test]
+fn opening_provision_heals_actor_then_lowest_then_remaining_half_hp_allies() {
+    let mut b = build(1217);
+    b.traces.b1 = true;
+    let mut s = raw(Front, 1);
+    s.allies[0].stats.speed = 200.;
+    s.allies[0].initial_hp = 600.;
+    s.allies[1].initial_hp = 100.;
+    s.allies[2].initial_hp = 500.;
+    let r = simulate(&install(s, b), 42).unwrap();
+    close(state(&r, "a").hp, 765.);
+    close(state(&r, "b").hp, 430.);
+    close(state(&r, "c").hp, 665.);
+    close(state(&r, "huo").energy, 30.);
+}
+
+#[test]
+fn an_inactive_zero_speed_backliner_has_no_inferred_speed_base() {
+    let mut s = raw(Back, 1);
+    s.allies[3].stats.speed = 0.;
+    s.mechanics.inactive_turns.insert("huo".into());
+    s.mechanics.base_speed.remove("huo");
+    let mut b = build(121702);
+    b.eidolons = 1;
+    b.initial_energy = Some(140.);
+    // 零速仍能插入终结技。显式白值按后台倍率换算，错误输入交由引擎拒绝。
+    for base in [None, Some(90.), Some(0.)] {
+        let mut s = s.clone();
+        if let Some(value) = base {
+            s.mechanics.base_speed.insert("huo".into(), value);
+        }
+        let s = install(s, b.clone());
+        assert_eq!(
+            s.mechanics.base_speed.get("huo").copied(),
+            base.map(|v| v * 1.6)
+        );
+        if base == Some(0.) {
+            assert!(simulate(&s, 42).unwrap_err().contains("base_speed"));
+            continue;
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "huo").speed, 0.);
+        close(state(&r, "b").energy, 20.);
+    }
+}
+
+#[test]
+fn back_heal_scales_by_star_and_excludes_the_back_row() {
+    for (stars, heal) in [(1, 165.), (2, 247.5), (3, 330.)] {
+        let mut b = build(121702);
+        b.stars = stars;
+        let mut s = raw(Back, 1);
+        s.allies[0].stats.speed = 400.;
+        for u in &mut s.allies {
+            u.initial_hp = 500.;
+        }
+        let r = simulate(&install(s, b), 42).unwrap();
+        for id in ["a", "b", "c"] {
+            close(state(&r, id).hp, 500. + heal);
+        }
+        close(state(&r, "huo").hp, 500.);
+        close(state(&r, "huo").energy, 3.);
+    }
+}
+
+#[test]
+fn spirit_burn_finds_highest_current_hp_and_adjacent_enemies_without_an_attack() {
+    for (stars, bonus) in [(1, 8.), (2, 12.), (3, 16.)] {
+        let mut b = build(121702);
+        b.stars = stars;
+        let mut s = raw(Back, 4);
+        s.waves[0][1].stats.max_hp = 200000.;
+        s.waves[0][1].initial_hp = 105000.;
+        s.waves[0][3].stats.max_hp = 300000.;
+        strike(&mut s, 130.);
+        let mut s = install(s, b);
+        let before = simulate(&s, 42).unwrap();
+        close(state(&before, "huo").energy, 33.);
+        for i in 0..4 {
+            close(loss(&before, i), if i == 1 { -5000. } else { 0. });
+        }
+        s.max_actions = 2;
+        let r = simulate(&s, 42).unwrap();
+        for i in 0..4 {
+            close(
+                loss(&r, i) - loss(&before, i),
+                100. + if i < 3 { bonus } else { 0. },
+            );
+        }
+    }
+}
+
+#[test]
+fn spirit_burn_stacks_at_three_and_uses_trait_height() {
+    for (threshold, height, layers) in [(0, 2, 0), (2, 1, 2), (6, 1, 7)] {
+        let mut b = build(121702);
+        b.extra_height = height;
+        let mut s = raw(Back, 1);
+        strike(&mut s, 35.);
+        s.install_lineup_with_fixed_allies(
+            &[b],
+            TeamBuild {
+                trait_status: vec![LineupTrait {
+                    id: Some(100902),
+                    members: threshold,
+                    active_threshold: threshold,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        s.max_actions = 5;
+        let r = simulate(&s, 42).unwrap();
+        close(loss(&r, 0), 100. + 3. * (8. + 4. * f64::from(layers)));
+    }
+}
+
+#[test]
+fn back_ultimate_restores_other_allies_energy_and_attack() {
+    for (stars, expected) in [(1, 16.), (2, 18.), (3, 22.)] {
+        let mut b = build(121702);
+        b.initial_energy = Some(140.);
+        b.stars = stars;
+        let mut s = raw(Back, 1);
+        s.allies[0].stats.speed = 400.;
+        s.allies[0].max_energy = 150.;
+        s.allies[0].actions = vec![action(
+            "strike",
+            vec![Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 1.,
+                flat: 0.,
+                hits: 1,
+                can_crit: false,
+                target: Target::AllEnemies,
+            }],
+        )];
+        s.max_actions = 2;
+        let r = simulate(&install(s, b), 42).unwrap();
+        close(loss(&r, 0), expected);
+        close(state(&r, "a").energy, 30.);
+        close(state(&r, "b").energy, 20.);
+        close(state(&r, "huo").energy, 8.);
+    }
+}
+
+#[test]
+fn automatic_forms_replay_all_ranks_and_stars() {
+    for (id, row) in [(1217, Front), (121702, Front), (121702, Back)] {
+        for stars in 1..=if id == 1217 { 1 } else { 3 } {
+            for rank in 0..=6 {
+                let mut b = CharacterBuild::new("huo", id);
+                b.eidolons = rank;
+                b.stars = stars;
+                let mut s = raw(row, 3);
+                strike(&mut s, 135.);
+                s.allies[1].initial_hp = 340.;
+                s.max_actions = 20;
+                for f in &mut s.waves[0] {
+                    f.stats.speed = 90.;
+                    f.actions = vec![action("hit", vec![damage(70., Target::AllEnemies)])];
+                }
+                let s = install(s, b);
+                let r = simulate(&s, 42).unwrap();
+                assert!(r.actions >= 10);
+                assert!(state(&r, "b").hp > 0.);
+                assert_eq!(format!("{r:?}"), format!("{:?}", simulate(&s, 42).unwrap()));
+            }
+        }
+    }
+}
+
+fn attacked(stars: u8, amount: f64, actions: u32) -> BattleResult {
+    let mut b = build(121702);
+    b.stars = stars;
+    let mut s = raw(Back, 1);
+    s.waves[0][0].stats.speed = 600.;
+    s.waves[0][0].actions = vec![action("slam", vec![damage(amount, Target::AllEnemies)])];
+    s.max_actions = actions;
+    s.max_av = 20.;
+    simulate(&install(s, b), 42).unwrap()
+}
+
+#[test]
+fn charm_checks_exact_thirty_percent_and_heals_each_front_ally_once() {
+    for (amount, hp) in [(699., 301.), (700., 790.), (800., 760.)] {
+        let r = attacked(1, amount, 4);
+        for id in ["a", "b", "c"] {
+            close(state(&r, id).hp, hp);
+        }
+        close(state(&r, "huo").hp, 1000. - amount);
+    }
+}
+
+#[test]
+fn charms_save_a_whole_team_but_eventually_run_out() {
+    for stars in 1..=3 {
+        let mut b = build(121702);
+        b.stars = stars;
+        let mut s = raw(Back, 1);
+        s.waves[0][0].stats.speed = 1000.;
+        s.waves[0][0].actions = vec![action("lethal", vec![damage(1500., Target::AllEnemies)])];
+        let mut s = install(s, b);
+        s.max_actions = 12;
+        let count = if stars == 3 { 2. } else { 1. };
+        s.max_av = 10. * count + 1.;
+        let r = simulate(&s, 42).unwrap();
+        for id in ["a", "b", "c"] {
+            assert!(state(&r, id).alive);
+            let expected = [700., 800., 900.][usize::from(stars - 1)];
+            assert!((state(&r, id).hp - expected).abs() <= 1.);
+        }
+        s.max_av += 10.;
+        let r = simulate(&s, 42).unwrap();
+        for id in ["a", "b", "c"] {
+            assert!(!state(&r, id).alive);
+        }
+    }
+}
+
+#[test]
+fn front_second_rank_saves_exactly_two_allies_while_provision_is_active() {
+    let mut b = build(1217);
+    b.eidolons = 2;
+    b.traces.b1 = true;
+    let mut s = raw(Front, 1);
+    s.waves[0][0].stats.speed = 400.;
+    s.waves[0][0].actions = vec![action("lethal", vec![damage(2000., Target::AllEnemies)])];
+    s.max_actions = 6;
+    s.max_av = 30.;
+    let r = simulate(&install(s, b), 42).unwrap();
+    let survivors: Vec<_> = r.units.iter().filter(|u| u.ally && u.alive).collect();
+    assert_eq!(survivors.len(), 2);
+    for u in survivors {
+        close(u.hp, 500.);
+    }
+}
+
+#[test]
+fn back_provision_dispels_six_debuffs_across_team_and_stops() {
+    let mut s = raw(Back, 1);
+    let effects = (0..3)
+        .map(|i| {
+            timed_status(
+                &mut s,
+                &format!("curse{i}"),
+                StatusKind::Debuff,
+                10,
+                &[],
+                None,
+                Target::AllEnemies,
+            )
+            .unwrap()
+        })
+        .collect();
+    s.waves[0][0].stats.speed = 600.;
+    s.waves[0][0].actions = vec![action("curse", effects)];
+    for (u, speed) in s.allies.iter_mut().zip([500., 480., 460.]) {
+        u.stats.speed = speed;
+        u.initial_hp = 400.;
+    }
+    s.max_actions = 4;
+    let r = simulate(&install(s, build(121702)), 42).unwrap();
+    let remaining: usize = ["a", "b", "c"]
+        .iter()
+        .map(|id| {
+            state(&r, id)
+                .modifiers
+                .iter()
+                .filter(|m| m.id.contains("curse"))
+                .count()
+        })
+        .sum();
+    assert_eq!(remaining, 3);
+}
+
+#[test]
+fn spirit_burn_adds_true_damage_only_on_marked_hits_and_never_triggers_itself() {
+    let mut s = raw(Back, 1);
+    s.allies[0].stats.speed = 130.;
+    s.allies[0].actions = vec![action(
+        "two_hits",
+        vec![Effect::AttackInstance {
+            effects: vec![
+                damage(50., Target::AllEnemies),
+                damage(150., Target::AllEnemies),
+            ],
+        }],
+    )];
+    s.waves[0][0].stats.damage_reduction = 0.5;
+    s.max_actions = 2;
+    let r = simulate(&install(s, build(121702)), 42).unwrap();
+    close(loss(&r, 0), 108.);
+}
+
+#[test]
+fn spirit_burn_reduces_the_marked_enemys_damage() {
+    let mut s = raw(Back, 1);
+    s.waves[0][0].stats.speed = 130.;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(100., Target::AllEnemies)])];
+    s.max_actions = 2;
+    let r = simulate(&install(s, build(121702)), 42).unwrap();
+    close(state(&r, "a").hp, 904.);
+}
+
+#[test]
+fn killing_a_holder_moves_burn_to_the_healthiest_unmarked_enemy() {
+    let mut s = raw(Back, 5);
+    for (i, u) in s.waves[0].iter_mut().enumerate() {
+        u.initial_hp = [2000., 3000., 4000., 5000., 6000.][i];
+    }
+    s.allies[0].stats.speed = 130.;
+    s.allies[0].actions = vec![action("kill", vec![damage(7000., Target::AbilityTarget)])];
+    s.max_actions = 2;
+    let s = install(s, build(121702));
+    let r = play(&s, &[(0, Basic, Some("f4"))]);
+    assert!(!state(&r, "f4").alive);
+    for (i, layers) in [0, 0, 1, 1].into_iter().enumerate() {
+        let n: u32 = state(&r, &format!("f{i}"))
+            .modifiers
+            .iter()
+            .filter(|m| m.source == "huo")
+            .map(|m| m.stacks)
+            .sum();
+        assert_eq!(n, layers);
+    }
+}
+
+#[test]
+fn heal_trace_grants_one_energy_per_recipient_including_repeated_heals() {
+    let mut b = build(1217);
+    b.traces.b1 = true;
+    b.traces.b3 = true;
+    let mut s = raw(Front, 1);
+    s.allies[0].stats.speed = 200.;
+    s.allies[0].initial_hp = 100.;
+    let r = simulate(&install(s, b), 42).unwrap();
+    close(state(&r, "a").hp, 595.);
+    close(state(&r, "huo").energy, 33.);
+}
+
+#[test]
+fn back_ultimate_replenishes_charms_before_two_separate_revives() {
+    let mut b = build(121702);
+    b.eidolons = 2;
+    b.initial_energy = Some(140.);
+    let mut s = raw(Back, 1);
+    s.waves[0][0].stats.speed = 1000.;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(2000., Target::AllEnemies)])];
+    let mut s = install(s, b);
+    s.max_actions = 12;
+    for (t, count) in [(11., 3), (21., 3), (31., 2), (41., 0)] {
+        s.max_av = t;
+        let r = simulate(&s, 42).unwrap();
+        let alive = ["a", "b", "c"]
+            .into_iter()
+            .filter(|id| state(&r, id).alive)
+            .count();
+        assert_eq!(alive, count, "t={t}");
+    }
+}
+
+#[test]
+fn back_healing_respects_front_blade_conversion_in_either_install_order() {
+    let mut blade = build(120502);
+    blade.owner = "b".into();
+    let mut members = [blade, build(121702)];
+    for _ in 0..2 {
+        let mut s = raw(Back, 1);
+        s.allies[0].stats.speed = 400.;
+        s.allies[0].initial_hp = 500.;
+        s.install_lineup_with_fixed_allies(&members, TeamBuild::default())
+            .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "a").hp, 665.);
+        close(state(&r, "b").hp, 917.5);
+        members.reverse();
+    }
+}
+
+#[test]
+fn technique_reduces_enemy_attack_for_two_turns() {
+    let mut b = build(1217);
+    b.technique = true;
+    let mut s = raw(Front, 1);
+    s.waves[0][0].stats.speed = 400.;
+    s.waves[0][0].actions = vec![action(
+        "hit",
+        vec![Effect::Damage {
+            scale: Scale::Attack,
+            ratio: 1.,
+            flat: 0.,
+            hits: 1,
+            can_crit: false,
+            target: Target::AllEnemies,
+        }],
+    )];
+    s.max_actions = 3;
+    let r = simulate(&install(s, b), 42).unwrap();
+    close(state(&r, "a").hp, 975.);
+}
+
+#[test]
+fn active_provision_saves_a_skill_point_on_auto_but_allows_manual_refresh() {
+    let mut b = build(1217);
+    b.traces.b1 = true;
+    let mut s = scene(b, Front, 1);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 4);
+    let r = play(&s, &[(3, Skill, Some("b"))]);
+    assert_eq!(r.ally_skill_points, 2);
+    close(state(&r, "huo").dynamic_values["huohuo.divine_turns"], 3.);
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 3);
+}
+
+#[test]
+fn second_attack_can_use_the_last_charm_but_another_hit_cannot() {
+    for (stars, expected) in [(1, false), (3, true)] {
+        let mut b = build(121702);
+        b.stars = stars;
+        let mut s = raw(Back, 1);
+        let attack = Effect::AttackInstance {
+            effects: vec![damage(1500., Target::AllEnemies)],
+        };
+        s.waves[0][0].stats.speed = 600.;
+        s.waves[0][0].actions = vec![action("twice", vec![attack.clone(), attack])];
+        let r = simulate(&install(s, b), 42).unwrap();
+        for id in ["a", "b", "c"] {
+            assert_eq!(state(&r, id).alive, expected);
+        }
+    }
+}

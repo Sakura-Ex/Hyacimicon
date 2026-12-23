@@ -431,6 +431,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         state.settle_enemy_phases()?;
         state.spawn_opening_summons()?;
         state.spawn_independents()?;
+        state.open_characters()?;
         state.settle_enemy_phases()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.settle_enemy_phases()?;
@@ -1103,6 +1104,42 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
 
+        // 变身最后一个回合在开始阶段耗尽本轮额度时，结束监听照常执行。
+        // 最后一击单独计数，有下一轮可用时才补上。
+        if let Some(form) =
+            self.state.form.as_ref().filter(|f| {
+                can_start && !closing && (f.lethal || (f.remaining == 0 && !f.selecting))
+            })
+        {
+            let closing = form.selecting.then_some(form.entity);
+            if self.stop_before_action(cancel) {
+                return Ok(());
+            }
+            self.phase = Phase::Boundary(InsertWindow::Open);
+            self.state.finish_form()?;
+            if let Some(actor) = closing {
+                self.close_extra_turn(actor);
+            }
+            return Ok(());
+        }
+        if can_start {
+            if !self.state.independents.extra_moments.is_empty() {
+                if self.stop_before_action(cancel) {
+                    return Ok(());
+                }
+                self.phase = Phase::Boundary(InsertWindow::Open);
+                return self.state.act_extra_moment();
+            }
+            if let Some((actor, index)) = self.state.pending_performance()? {
+                if self.stop_before_action(cancel) {
+                    return Ok(());
+                }
+                self.phase = Phase::Boundary(InsertWindow::Open);
+                return self.state.act(actor, index, CastMode::Moment, None);
+            }
+        }
+        // 换波和补位已结清。续射在目标出现时入队，执行时再检查动作额度。
+        self.state.resume_unit_actions()?;
         // 续选要启动另一个动作。没有执行额度时，从内到外完成已打开的额外回合。
         if !can_start {
             if let Some((point, actor, ..)) = self.state.continuations.pop() {
@@ -1127,25 +1164,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
 
-        // 变身最后一个回合在开始阶段耗尽本轮额度时，结束监听照常执行。
-        // 最后一击单独计数，有下一轮可用时才补上。
-        if let Some(form) = self
-            .state
-            .form
-            .as_ref()
-            .filter(|f| !closing && (f.lethal || (f.remaining == 0 && !f.selecting)))
-        {
-            let closing = form.selecting.then_some(form.entity);
-            if self.stop_before_action(cancel) {
-                return Ok(());
-            }
-            self.phase = Phase::Boundary(InsertWindow::Open);
-            self.state.finish_form()?;
-            if let Some(actor) = closing {
-                self.close_extra_turn(actor);
-            }
-            return Ok(());
-        }
         if self.state.uninterrupted_turn().is_some() {
             if self.stop_before_action(cancel) {
                 return Ok(());

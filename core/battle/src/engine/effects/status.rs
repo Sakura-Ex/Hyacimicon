@@ -248,6 +248,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && rule.map_or(dot.is_some(), |r| StatusKind::Debuff.includes(r.kind))
             {
                 self.dispatch_debuff(actor, action, recipient)?;
+                if rule.is_some_and(|r| r.kind == StatusKind::Control) {
+                    self.control_applied(actor, recipient, action)?;
+                }
             }
         }
         Ok(())
@@ -318,6 +321,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             id,
             Some(f64::from(stacks)),
         );
+        if self.modifier_index[key]
+            .status
+            .is_some_and(|r| r.kind == StatusKind::Control)
+        {
+            self.control_applied(actor, to, action)?;
+        }
         Ok(())
     }
 
@@ -339,7 +348,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Targets::One(self.event.target.filter(|&i| {
                     i == actor && self.units[i].hp == 0. && !self.units[i].pending_zero
                 }))
-            } else if target == Target::ParticipantRoster {
+            } else if target == Target::ParticipantRoster
+                || target == Target::AllAllies && self.clears_roster(actor, id)
+            {
                 self.input
                     .participants()
                     .map(|(i, _)| i)

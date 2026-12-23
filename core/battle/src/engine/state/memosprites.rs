@@ -357,6 +357,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let actor = self.enter_unit(unit);
         self.sync_sprite_hp(owner);
+        self.character_sprite_enter(owner, actor);
         if self.units[actor].modifiers.speed_dirty {
             self.speed_targets.push(actor);
         }
@@ -414,6 +415,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.status_links.is_empty() {
             self.unbind_status_links(actor)?;
         }
+        self.character_sprite_exit(actor)?;
         let event = BattleEvent::MemospriteExit;
         if self.by_event[event as usize].active(self.hooks.len()) {
             let owner = self

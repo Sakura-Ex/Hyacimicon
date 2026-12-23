@@ -1,12 +1,53 @@
-//! 动作合法性与主目标绑定。执行前统一校验指定目标，省略时交给内置策略选择。
+//! 角色与战斗的静态接点。校验动作和主目标，为内置自动战斗提供候选。
 use super::*;
 mod transformation;
 pub(super) use transformation::{Form, FormActions};
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    pub(super) fn open_characters(&mut self) -> Result<(), String> {
+        if !self.companions.is_empty() {
+            self.companion_open()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn character_attribute(&self, actor: usize, stat: Attribute) -> f64 {
+        let mut bonus = if self.companions.is_empty() {
+            0.
+        } else {
+            self.companion_attribute(actor, stat)
+        };
+        if matches!(stat, Attribute::CritDamage | Attribute::Elation) {
+            bonus += self.emanator_bonus(actor, stat);
+        }
+        self.performer_attribute(actor, stat, bonus)
+    }
+
     pub(super) fn status_immune(&self, actor: usize, kind: StatusKind) -> bool {
         self.units[actor].modifiers.immune(kind)
+            || self.companion_immune(actor, kind)
+            || self
+                .performers
+                .immune
+                .get(&actor)
+                .is_some_and(|check| check(kind, &self.performer_values(actor)))
             || (kind == StatusKind::Control && self.transformed(actor))
+    }
+
+    pub(super) fn clears_roster(&self, actor: usize, id: &str) -> bool {
+        self.input
+            .mechanics
+            .aha
+            .as_ref()
+            .is_some_and(|s| s.clears_roster(self.units[actor].spec.id, id))
+    }
+
+    pub(super) fn ally_choice(&self, actor: usize, action: &Action) -> Option<&'a AhaBuild> {
+        self.input
+            .mechanics
+            .aha
+            .as_ref()?
+            .designation(self.units[actor].spec.id, action)
     }
 
     pub(super) fn accepts_primary(&self, actor: usize, action: &Action, target: usize) -> bool {
@@ -17,7 +58,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && self.units[target].on_row(BattleRow::Front)
                 && self.selectable(actor, target);
         }
-        true
+        self.ally_choice(actor, action).is_none() || self.other_ally(actor, target)
+    }
+
+    fn other_ally(&self, actor: usize, target: usize) -> bool {
+        target != actor && self.input.is_participant(target) && self.selectable(actor, target)
+    }
+
+    pub(super) fn teammates(&self, actor: usize) -> impl Iterator<Item = (usize, &str)> {
+        self.living_participants()
+            .filter(move |&i| i != actor && self.selectable(actor, i))
+            .map(|i| (i, self.units[i].spec.id))
     }
 
     fn action_modifier_allows(&self, actor: usize, action: &Action) -> bool {
@@ -33,10 +84,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
         self.action_modifier_allows(actor, action)
             && self.form_allows(actor, action)
+            && self
+                .performers
+                .allows
+                .get(&actor)
+                .is_none_or(|check| check(&action.id, &self.performer_values(actor)))
+            && self.companions.iter().all(|w| w.allows(actor, &action.id))
+            && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
             && (self.front_weights(actor, action).is_none()
                 || self
                     .living_allies()
                     .any(|i| self.accepts_primary(actor, action, i)))
+    }
+
+    /// 时刻内外都按实际欢愉技检查状态，普通选招的目标和资源条件由各自窗口处理。
+    pub(super) fn moment_action(
+        &self,
+        actor: usize,
+        index: ActionId,
+    ) -> Result<Option<ActionId>, String> {
+        let index = self.performance_index(actor, index)?;
+        let actions = &self.units[actor].spec.actions;
+        Ok(self
+            .action_modifier_allows(actor, actions.get(index))
+            .then_some(index))
     }
 
     pub(super) fn bind_primary(
@@ -56,17 +127,52 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。
-    pub(super) fn character_end(
-        &mut self,
-        (actor, action, unit): (usize, &Action, bool),
-    ) -> Result<(), String> {
-        if unit && action.kind == ActionKind::Ultimate {
-            self.enter_form(actor, &action.id)?;
+    pub(super) fn character_before(&mut self, actor: Option<usize>, ally: bool) {
+        for w in &mut self.companions {
+            w.before(actor, ally);
         }
-        if unit && !self.input.mechanics.currency_wars.is_empty() {
-            self.try_currency_wars_combo(actor, action)?;
+    }
+
+    pub(super) fn character_cast(&mut self, actor: usize, action: &Action) -> Result<(), String> {
+        if self.current_summon.is_none() {
+            self.performer_event(actor, &action.id, super::performers::Cast(action.kind))?;
+            self.unit_event(
+                Some(&action.id),
+                super::performers::Cast(action.kind),
+                Some(actor),
+            )?;
+        }
+        if !self.companions.is_empty() && self.current_summon.is_none() {
+            self.companion_cast(actor, action)?;
         }
         Ok(())
+    }
+
+    pub(super) fn character_end(
+        &mut self,
+        cast: Option<(usize, &Action, bool)>,
+    ) -> Result<(), String> {
+        if let Some((actor, action, unit)) = cast {
+            if unit && action.kind == ActionKind::Ultimate {
+                self.enter_form(actor, &action.id)?;
+            }
+            self.companion_end(actor, action, unit)?;
+            if unit {
+                self.performer_event(actor, &action.id, super::performers::ActionEnd(action.kind))?;
+            }
+            if unit && !self.input.mechanics.currency_wars.is_empty() {
+                self.try_currency_wars_combo(actor, action)?;
+            }
+        } else {
+            for link in &mut self.companions {
+                link.after_action();
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn project_characters(&self, units: &mut [UnitResult]) {
+        self.companion_snapshot(units);
     }
 
     pub(super) fn project_countdowns(&self, axis: &mut Vec<AxisPosition>) {
@@ -79,6 +185,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 speed,
                 waiting_av: form.distance / speed,
             });
+        }
+        for w in &self.companions {
+            let owner = w.owner();
+            if self.units[owner].absent {
+                continue;
+            }
+            if let Some((waiting_av, speed)) = w.countdown(self.timeline.now) {
+                axis.push(AxisPosition {
+                    id: format!("{}/countdown", self.units[owner].spec.id),
+                    summon_owner: None,
+                    remaining_distance: waiting_av * speed,
+                    speed,
+                    waiting_av,
+                });
+            }
         }
     }
 }

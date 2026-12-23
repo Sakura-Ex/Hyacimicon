@@ -1,6 +1,7 @@
 //! 战斗拥有的可变状态、运行时实例和开场初始化。
 mod dynamic;
 mod field;
+use crate::model::performers::ResourceId;
 mod memosprites;
 mod status_links;
 use super::*;
@@ -179,6 +180,7 @@ pub(super) struct UnitSpec<'a> {
 pub(super) enum BalanceStorage<'a> {
     Direct(f64),
     Dynamic(&'a str),
+    Bound(ResourceId),
 }
 
 /// 入场时绑定施放条件。动作权限、表达式和观测均从同一存储位置读取余额。
@@ -186,6 +188,7 @@ pub(super) enum BalanceStorage<'a> {
 pub(super) struct UltimateBalance<'a> {
     pub(super) storage: BalanceStorage<'a>,
     maximum: f64,
+    promoted_maximum: Option<f64>,
     threshold: f64,
     cost: Option<f64>,
     form: Option<&'a UltimateForm>,
@@ -195,7 +198,7 @@ pub(super) struct UltimateBalance<'a> {
 impl<'a> UltimateBalance<'a> {
     pub(super) fn dynamic_key(&self) -> Option<&'a str> {
         match self.storage {
-            BalanceStorage::Direct(_) => None,
+            BalanceStorage::Direct(_) | BalanceStorage::Bound(_) => None,
             BalanceStorage::Dynamic(key) => Some(key),
         }
     }
@@ -208,11 +211,17 @@ impl<'a> UltimateBalance<'a> {
                 .get(key)
                 .copied()
                 .expect("validated resource"),
+            BalanceStorage::Bound(id) => unit.dynamic_values[id],
         }
     }
 
-    pub(super) fn clamp(&self, value: f64) -> f64 {
-        value.clamp(0., self.maximum)
+    /// 上限按写入时的提拔状态选择，状态变化本身不触发写入。
+    pub(super) fn clamp(&self, value: f64, promoted: impl FnOnce() -> bool) -> f64 {
+        let max = self
+            .promoted_maximum
+            .filter(|_| promoted())
+            .unwrap_or(self.maximum);
+        value.clamp(0., max)
     }
 
     /// 仅在通过门槛检查后调用一次。无费用的终结技由角色效果决定何时清算。
@@ -284,6 +293,11 @@ pub(super) struct CombatUnit<'a> {
     pub(super) toughness: f64,
     /// 单位持久变量表或按单位关联的初始变量。
     pub(super) dynamic_values: dynamic::DynamicValues,
+    /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
+    pub(super) value_rules: &'static [DynamicValueRule],
+    pub(super) amplification: Option<&'a dyn crate::model::performers::registration::Amplification>,
+    /// 当前施放期间借用的专属面板。
+    pub(super) borrowed: Option<Box<AhaBonuses>>,
     /// 当前活动属性状态。
     pub(super) modifiers: ModifierBook<'a>,
     /// 本场剩余即时复活次数。
@@ -330,6 +344,7 @@ impl<'a> CombatUnit<'a> {
                         BalanceStorage::Dynamic,
                     ),
                     maximum: rule.maximum,
+                    promoted_maximum: rule.promoted_maximum,
                     threshold: rule.threshold,
                     cost: rule.cost,
                     form: mechanics.resource_forms.get(&unit.id),
@@ -425,6 +440,9 @@ impl<'a> CombatUnit<'a> {
                 .cloned()
                 .unwrap_or_default()
                 .into(),
+            value_rules: &[],
+            amplification: None,
+            borrowed: None,
             modifiers: ModifierBook::default(),
             revivals_left: spec.revival.map_or(0, |r| r.charges),
             spec,
@@ -797,6 +815,8 @@ pub(super) struct State<'a, F> {
     pub(super) form: Option<super::runtime::Form<'a>>,
     pub(super) form_actions: super::runtime::FormActions<'a>,
     pub(super) defeated_enemies: u32,
+    pub(super) companions: Vec<Companion<'a>>,
+    pub(super) performers: std::sync::Arc<super::performers::Index<'a>>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
     pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
@@ -1095,6 +1115,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 validate_action_energy(id, actions)?;
             }
         }
+        let companions = Companion::prepare(s)?;
         let occupation_owner = s
             .mechanics
             .hp_occupation
@@ -1253,6 +1274,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.absent = !s.is_participant(i);
             units.push(unit);
         }
+        let performers =
+            std::sync::Arc::new(super::performers::bind(s, &mut units, &modifier_index)?);
         let element_profiles = Self::prepare_memosprites(s, &units)?;
         for (slot, enemy) in first_wave.iter().take(initial_count).enumerate() {
             let mut unit = CombatUnit::enemy(enemy, slot, &s.mechanics);
@@ -1283,6 +1306,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             form: None,
             form_actions,
             defeated_enemies: 0,
+            companions,
+            performers,
             pending: Default::default(),
             death_rattles: Default::default(),
             pending_phases: Vec::new(),
@@ -1773,6 +1798,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for i in units.len()..count {
             units.push(self.unit_snapshot::<false>(self.runtime_actor_index(i))?);
         }
+        self.project_characters(&mut units);
         Ok(units)
     }
 
@@ -1799,6 +1825,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|modifier| self.modifier_index.snapshot(modifier.state))
                 .collect();
         }
+        self.project_characters(&mut snapshots);
         Ok(snapshots)
     }
 
@@ -1839,6 +1866,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }) && !unit.modifiers.restricted(Permission::Ultimate)
                 }
                 ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
+                ActionKind::Elation => false,
             }
     }
 }

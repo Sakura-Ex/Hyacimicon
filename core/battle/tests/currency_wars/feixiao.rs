@@ -1,0 +1,198 @@
+use super::{enemy_loss, next_decision, observed, play_steps, quantum_scene};
+use crate::{common::*, support::feixiao::*};
+#[cfg(feature = "diagnostics")]
+use battle_core::engine::BattleSession;
+use battle_core::{engine::simulate, model::*};
+use ActionKind::Ultimate;
+use BattleRow::{Back, Front};
+
+const S2: u32 = 122002;
+const MERIT: &str = "feixiao/merit";
+#[test]
+fn attack_groups_and_enemy_count_do_not_multiply_flying_aureus() {
+    for (row, points) in [(Front, 0.5), (Back, 1.)] {
+        let mut s = raw(row, 3);
+        s.allies[1].stats.speed = 200.;
+        s.allies[1].actions = vec![action(
+            "double",
+            vec![
+                damage(1., Target::AllEnemies),
+                Effect::AttackFinish,
+                damage(2., Target::AllEnemies),
+                Effect::AttackFinish,
+            ],
+        )];
+        let s = install(s, build(S2, 0.), 0);
+        let r = simulate(&s, 42).unwrap();
+        close(charge(&r), points);
+    }
+}
+
+#[test]
+fn inactive_back_row_neither_acts_nor_collects_merit() {
+    let s = quantum_scene(
+        vec![(unit("fei", 100.), Back), (unit("ally", 120.), Front)],
+        1,
+    );
+    let s = install(s, build(S2, 0.), 30);
+    assert!(!s.is_participant(0));
+    let r = simulate(&s, 42).unwrap();
+    assert!(!state(&r, "fei").dynamic_values.contains_key(MERIT));
+}
+
+#[test]
+fn mixed_automatic_battles_replay_in_either_build_order() {
+    for stars in 1..=3 {
+        for rank in 0..=6 {
+            let mut s = quantum_scene(
+                vec![
+                    (unit("fei", 104.), Front),
+                    (unit("k", 98.), Front),
+                    (unit("luo", 94.), Back),
+                ],
+                3,
+            );
+            s.max_actions = 26;
+            let mut party = [
+                CharacterBuild::new("fei", S2),
+                CharacterBuild::new("k", 100502),
+                CharacterBuild::new("luo", 120302),
+            ];
+            party[0].stars = stars;
+            party[0].eidolons = rank;
+            let mut other = s.clone();
+            s.install_lineup(&party, TeamBuild::default()).unwrap();
+            party.reverse();
+            other.install_lineup(&party, TeamBuild::default()).unwrap();
+            for seed in [1, 42] {
+                let a = simulate(&s, seed).unwrap();
+                let b = simulate(&other, seed).unwrap();
+                assert!(state(&a, "fei").dynamic_values[MERIT] >= 1.);
+                close(a.elapsed_av, b.elapsed_av);
+                assert_eq!(a.ally_skill_points, b.ally_skill_points);
+                for id in ["fei", "k", "luo", "f0", "f1", "f2"] {
+                    close(state(&a, id).hp, state(&b, id).hp);
+                    assert_eq!(state(&a, id).dynamic_values, state(&b, id).dynamic_values);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn merit_thresholds_change_only_the_next_ultimate() {
+    for (merit, count, all) in [
+        (0, 6, false),
+        (19, 6, false),
+        (20, 9, false),
+        (59, 9, false),
+        (60, 9, true),
+        (119, 9, true),
+        (120, 15, true),
+    ] {
+        let s = install(raw(Front, 3), build(S2, 6.), merit);
+        let r = combo(&s, launch(&s), count, true);
+        close(state(&r, "fei").dynamic_values[MERIT], f64::from(merit + 1));
+        close(charge(&r), 0.);
+        assert!(enemy_loss(&r, 1) > 0.);
+        assert_eq!(enemy_loss(&r, 2) > 0., all);
+    }
+}
+
+#[test]
+fn consecutive_ultimates_read_updated_merit_in_the_same_battle() {
+    use battle_core::decision::DecisionPoint::{Insert, SegmentTarget};
+    for (merit, first, second) in [(19, 6, 9), (59, 9, 9), (119, 9, 15), (121, 15, 15)] {
+        let mut s = install(raw(Front, 3), build(S2, 12.), merit);
+        s.max_actions = 2;
+        let mut session = launch(&s);
+        let mut first_loss = 0.;
+        for (cast, segments) in [first, second].into_iter().enumerate() {
+            if cast == 1 {
+                let d = next_decision(&mut session);
+                assert_eq!(d.point, Insert);
+                close(
+                    observed(&d, "fei").dynamic_values[MERIT],
+                    f64::from(merit + 1),
+                );
+                first_loss = s.waves[0][0].stats.max_hp - observed(&d, "f0").hp;
+                let op = d
+                    .legal
+                    .into_iter()
+                    .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
+                    .unwrap();
+                session.submit_targeted(d.id, op, "f0").unwrap();
+            }
+            for i in 1..=segments {
+                let d = next_decision(&mut session);
+                assert_eq!(d.point, SegmentTarget);
+                assert_eq!(d.observation.segment_index, Some(i));
+                session.submit(d.id, Some(d.legal[0].clone())).unwrap();
+            }
+        }
+        let r = play_steps(&s, session, &[]);
+        close(charge(&r), 0.);
+        close(state(&r, "fei").dynamic_values[MERIT], f64::from(merit + 2));
+        if merit == 59 {
+            assert!(enemy_loss(&r, 2) > 0.);
+        }
+        if merit == 121 {
+            assert!(enemy_loss(&r, 0) > first_loss * 2.);
+        }
+    }
+}
+
+#[test]
+fn star_gifts_select_segments_without_becoming_permanent_merit() {
+    for (stars, initial, segments) in [(1, 19, 6), (2, 9, 6), (2, 10, 9), (3, 0, 9), (3, 90, 15)] {
+        let mut b = build(S2, 6.);
+        b.stars = stars;
+        let s = install(raw(Front, 3), b, initial);
+        let r = combo(&s, launch(&s), segments, true);
+        close(
+            state(&r, "fei").dynamic_values[MERIT],
+            f64::from(initial + 1),
+        );
+    }
+}
+
+#[test]
+fn every_two_merits_above_general_increase_damage_once() {
+    let cast = |merit| {
+        let s = install(raw(Front, 3), build(S2, 6.), merit);
+        combo(&s, launch(&s), 15, true)
+    };
+    let cap = cast(120);
+    let odd = cast(121);
+    let even = cast(122);
+    for i in 0..3 {
+        close(enemy_loss(&cap, i), enemy_loss(&odd, i));
+        close(
+            enemy_loss(&even, i) - enemy_loss(&cap, i),
+            10. * 1.5 * 1.25 * 0.02 * 16.,
+        );
+    }
+    close(enemy_loss(&cap, 0), 10. * 1.5 * 1.25 * (0.9 * 15. + 1.6));
+    close(enemy_loss(&cap, 1), 10. * 1.5 * 1.25 * 0.6 * 16.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn restored_combo_locks_a_nonfirst_target_and_excludes_it_from_secondary_damage() {
+    let s = install(raw(Front, 3), build(S2, 6.), 60);
+    let s: Scenario = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let d = next_decision(&mut session);
+    let op = d
+        .legal
+        .into_iter()
+        .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == Ultimate)
+        .unwrap();
+    session.submit_targeted(d.id, op, "f1").unwrap();
+    let r = combo(&s, session, 9, true);
+    let base = 10. * 1.5 * 1.25;
+    close(enemy_loss(&r, 1), base * (9. * 0.9 + 1.6));
+    for i in [0, 2] {
+        close(enemy_loss(&r, i), base * 10. * 0.6);
+    }
+}

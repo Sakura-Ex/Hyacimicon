@@ -36,7 +36,14 @@ required-features = ["diagnostics"]
 [[test]]
 name = "battle"
 
+[[example]]
+name = "benchmark_fork"
+required-features = ["diagnostics"]
 
 [[example]]
 name = "benchmark_auto"
+required-features = ["diagnostics"]
+
+[[example]]
+name = "benchmark_talents"
 required-features = ["diagnostics"]

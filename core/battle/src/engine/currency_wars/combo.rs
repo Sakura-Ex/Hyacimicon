@@ -18,6 +18,12 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(());
         }
+        // 施放者的连携加成与耗点等来源的动态加成合并判定一次。
+        let companion_rate = self
+            .companions
+            .iter()
+            .find(|w| w.owner() == actor)
+            .map_or(0., |link| link.combo_rate());
         let base_rate = self.units[actor]
             .dynamic_values
             .get(crate::model::CURRENCY_WARS_BASE_COMBO_RATE)
@@ -29,7 +35,7 @@ impl<F: DamageFormula> State<'_, F> {
             .get(key)
             .copied()
             .unwrap_or_default();
-        let rate = (base_rate + bonus).min(1.);
+        let rate = (companion_rate + base_rate + bonus).min(1.);
         if rate > 0. && self.roll_effect(actor, &action.id, actor, rate)? {
             self.units[actor].dynamic_values.update(key, |_| 0.);
             // 插入时重新选招，按实际选择支付战技点。

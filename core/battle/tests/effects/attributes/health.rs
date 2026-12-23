@@ -154,6 +154,20 @@ fn revival_respects_cap_while_costs_use_maximum() {
 }
 
 #[test]
+fn blade_recovery_respects_cap_while_costs_use_maximum() {
+    let mut s = capped_health();
+    s.add_blade_front_talents("hero", 1).unwrap();
+    // 转化队员跳过中途治疗，改用直接恢复验证阈值。
+    s.allies[0].actions[0].effects.remove(3);
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "hero");
+    close(b.max_hp, 400.0);
+    close(b.recoverable_hp_cap, 100.0);
+    close(b.hp, 100.0);
+    close(b.accumulated_hp_loss, 100.);
+}
+
+#[test]
 fn cumulative_loss_is_available_before_rescue_and_resets_explicitly() {
     let mut s = setup();
     s.mechanics.triggers.push(Trigger {
@@ -205,6 +219,23 @@ fn cumulative_loss_is_available_before_rescue_and_resets_explicitly() {
     close(b.dynamic_values["limited"], 900.0);
     close(b.accumulated_hp_loss, 100.0);
     close(b.hp, 300.0);
+}
+
+#[test]
+fn blade_recalculates_support_and_incoming_damage_at_a_new_hp_step() {
+    let mut s = setup();
+    s.allies[0].stats.max_hp = 12000.0;
+    s.allies[0].initial_hp = 12000.0;
+    let bonus = apply(&mut s, "flat", Property::MaxHpFlat, num(2000.0));
+    s.allies[0].actions = vec![action("change", vec![bonus, heal()])];
+    s.add_blade_front_talents("hero", 1).unwrap();
+    s.waves[0][0].stats.speed = 80.0;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(100.0, Target::AllEnemies)])];
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    let b = state(&r, "hero");
+    close(b.accumulated_hp_loss, 52.0 + 102.0);
+    close(b.hp, 12000.0 - 154.0);
 }
 
 #[test]

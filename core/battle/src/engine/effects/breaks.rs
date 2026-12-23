@@ -524,6 +524,9 @@ impl<F: DamageFormula> State<'_, F> {
             None
         );
         self.dispatch_debuff(actor, action, victim)?;
+        if kind == StatusKind::Control {
+            self.control_applied(actor, victim, action)?;
+        }
         Ok(())
     }
 

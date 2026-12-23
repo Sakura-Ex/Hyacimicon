@@ -1,5 +1,7 @@
 //! 战斗组装输入和执行结果的公开入口。
 mod action;
+pub use crate::assembly::*;
+pub(crate) use crate::assembly::{waiting, CharacterSetup, Companion, Team, TeamLinkSetup};
 mod control;
 mod enemy_phases;
 pub use control::*;
@@ -12,12 +14,17 @@ pub const CURRENCY_WARS_COMBO_RATE: &str = "currency_wars.combo_rate";
 mod events;
 mod formation;
 pub use formation::*;
+pub(crate) mod moment;
+pub use moment::*;
+pub(crate) mod performers;
 mod result;
 mod scenario;
 mod unit;
 
 pub use action::*;
-pub use currency_wars_rules::{DamagePercent, LineupTrait};
+pub use currency_wars_rules::{
+    phainon_flame_value, DamagePercent, ImbibitorLunaePath, LineupTrait, SvarogBuild,
+};
 pub use events::*;
 pub use result::*;
 pub use scenario::*;

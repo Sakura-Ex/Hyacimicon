@@ -2,12 +2,17 @@
 use super::*;
 use state::{AttackBoundary, AttackFrame};
 
+mod performers;
+
 pub(super) fn starts_attack(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::Damage { .. }
             | Effect::FixedDamage { .. }
             | Effect::MaxHpTrueDamage { .. }
+            | Effect::ElationDamage { .. }
+            | Effect::PerformerSequence
+            | Effect::PerformerArea { .. }
             | Effect::DynamicDamage { .. }
             | Effect::ElementalDamage { .. }
             | Effect::TraitDamage { .. }
@@ -202,6 +207,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         self.attack_serial += 1;
         self.attack.original_target = self.bound_target;
+        self.character_attack_start(actor, action);
         self.attack.snapshot = Some(state::AttackSnapshot {
             id: self.attack_serial,
             damage_total: 0.,
@@ -312,7 +318,10 @@ impl<F: DamageFormula> State<'_, F> {
         effects: &[Effect],
         following: &[Effect],
     ) -> Result<(), String> {
-        if !self.has_attack_listener(BattleEvent::AttackCompleted) || self.attack.completed {
+        if self.attack.completed
+            || (self.performers.attacks.is_empty()
+                && !self.has_attack_listener(BattleEvent::AttackCompleted))
+        {
             return self.apply_effects(actor, action, effects);
         }
         let end = effects
@@ -341,12 +350,16 @@ impl<F: DamageFormula> State<'_, F> {
         self.complete_attack(actor, action)
     }
 
-    /// 一次完整攻击共用命中名单，完成事件能读取各组命中过的状态。
+    /// 一次完整攻击共用命中名单。先结算附伤，再让完成事件看到各组命中过的状态。
     fn complete_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
-        if self.attack.completed || !self.has_attack_listener(BattleEvent::AttackCompleted) {
+        if self.attack.completed {
             return Ok(());
         }
         self.attack.completed = true;
+        self.performer_attack_completed(actor, action)?;
+        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
+            return Ok(());
+        }
         self.attack
             .hit_modifiers
             .append(&mut self.attack.prior_hit_modifiers);
@@ -377,8 +390,16 @@ impl<F: DamageFormula> State<'_, F> {
     fn finish_attack_group(&mut self, actor: usize, action: &str) -> Result<(), String> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
+        self.character_attack_group_end(actor, action)?;
         let insert_hit = std::mem::take(&mut self.attack.insert_hit);
         self.attack.any_insert_hit |= insert_hit;
+        if self.current_summon.is_none() {
+            self.performer_event(
+                actor,
+                action,
+                crate::engine::performers::AttackEnd(insert_hit),
+            )?;
+        }
         if self.has_attack_listener(BattleEvent::AfterAttack) {
             self.dispatch_attack_finish(BattleEvent::AfterAttack, actor, action)?;
             if self.attack.boundary == AttackBoundary::Manual {

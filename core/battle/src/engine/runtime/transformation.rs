@@ -17,6 +17,7 @@ pub(in crate::engine) struct Form<'a> {
     pub(in crate::engine) lethal: bool,
     pub(in crate::engine) selecting: bool,
     finisher: ActionId,
+    started_at: f64,
 }
 
 impl state::CombatUnit<'_> {
@@ -220,6 +221,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             away,
             rule,
             finisher,
+            started_at: self.timeline.now,
             distance: 0.,
             remaining: rule.turns,
             lethal: false,
@@ -336,6 +338,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
             return Ok(());
         }
+        self.resume_character_countdowns(self.timeline.now - form.started_at);
         self.transfer_controlled_summons(entity, owner);
         self.remove_ally(entity);
         self.units[entity].absent = true;

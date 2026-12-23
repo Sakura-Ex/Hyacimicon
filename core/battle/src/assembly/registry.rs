@@ -1,0 +1,843 @@
+use super::lineup::Team;
+use super::*;
+use crate::elements::Element;
+
+type ConsoleValidator = fn(&CharacterBuild) -> Result<(), String>;
+
+type Installer = fn(
+    &mut CharacterSetup<'_>,
+    &CharacterBuild,
+    &CharacterRegistration,
+    &Team,
+) -> Result<(), String>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharacterForm {
+    Base,
+    FrontReplacement,
+    FrontTalent,
+    /// 同一玩法编号按已有阵位选择技能组。
+    FrontOrBack,
+    Back,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharacterPath {
+    Abundance,
+    Destruction,
+    Hunt,
+    Erudition,
+    Harmony,
+    Nihility,
+    Preservation,
+    Remembrance,
+    Elation,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CharacterRegistration {
+    pub id: u32,
+    pub base_id: u32,
+    /// 玩法专属单位可缺少基础角色命途。
+    pub path: Option<CharacterPath>,
+    pub form: CharacterForm,
+    pub element: Element,
+    /// 未指定场格或面板时使用的默认阵位。
+    pub row: BattleRow,
+    /// 支持重复使用入战秘技的阵位，缺省时最多使用一次。
+    pub repeated_technique_row: Option<BattleRow>,
+    pub(super) growth: Growth,
+    pub(super) max_energy: f64,
+    pub(super) initial_energy: f64,
+    pub(super) install: Installer,
+}
+
+/// 形态继承本体的试用等级。玩法可单独指定星级上限和额外养成选项。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Growth {
+    trial_elation: Option<u8>,
+    pub(super) max_stars: Option<u8>,
+    pub(super) console: Option<ConsoleValidator>,
+}
+
+pub(super) const STANDARD: Growth = Growth {
+    trial_elation: None,
+    max_stars: None,
+    console: None,
+};
+const PERFORMER: Growth = Growth {
+    trial_elation: Some(8),
+    ..STANDARD
+};
+
+impl CharacterRegistration {
+    pub(super) fn trial_levels(&self) -> SkillLevels {
+        let mut levels = SkillLevels::default();
+        if let Some(level) = self.growth.trial_elation {
+            levels.elation = level;
+        }
+        levels
+    }
+}
+
+const YAO_GUANG: CharacterRegistration = CharacterRegistration {
+    id: 1502,
+    growth: PERFORMER,
+    base_id: 1502,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 180.,
+    initial_energy: 0.,
+    install: crate::characters::elation::yao_guang::assembly::install,
+};
+const SILVER_WOLF_999: CharacterRegistration = CharacterRegistration {
+    id: 1506,
+    growth: PERFORMER,
+    base_id: 1506,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 60.,
+    initial_energy: 0.,
+    install: crate::characters::elation::silver_wolf_999::assembly::install,
+};
+const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
+    id: 1513,
+    growth: PERFORMER,
+    base_id: 1513,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: crate::characters::elation::aventurine_sp::assembly::install,
+};
+const AHA: CharacterRegistration = CharacterRegistration {
+    id: 1511,
+    growth: STANDARD,
+    base_id: 1511,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 0.,
+    initial_energy: 0.,
+    install: crate::characters::elation::aha::assembly::install,
+};
+const AGLAEA: CharacterRegistration = CharacterRegistration {
+    id: 1402,
+    growth: STANDARD,
+    base_id: 1402,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Remembrance),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 350.,
+    initial_energy: 0.,
+    install: crate::characters::remembrance::aglaea::assembly::install,
+};
+
+const HIMEKO_DEPARTURE: CharacterRegistration = CharacterRegistration {
+    id: 1510,
+    growth: STANDARD,
+    base_id: 1510,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 150.,
+    initial_energy: 0.,
+    install: crate::characters::erudition::himeko_departure::install,
+};
+
+const CYRENE: CharacterRegistration = CharacterRegistration {
+    id: 1415,
+    growth: STANDARD,
+    base_id: 1415,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Remembrance),
+    form: CharacterForm::Base,
+    element: Element::Ice,
+    row: BattleRow::Front,
+    max_energy: 27.,
+    initial_energy: 0.,
+    install: |scene, input, _, team| {
+        crate::characters::remembrance::cyrene::install(scene, input, team)
+    },
+};
+
+const HYACINE: CharacterRegistration = CharacterRegistration {
+    id: 1409,
+    growth: STANDARD,
+    base_id: 1409,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Remembrance),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| crate::characters::remembrance::hyacine::install(scene, input),
+};
+
+const KAFKA: CharacterRegistration = CharacterRegistration {
+    id: 1005,
+    growth: STANDARD,
+    base_id: 1005,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 120.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::kafka::assembly::install,
+};
+
+const CLARA: CharacterRegistration = CharacterRegistration {
+    id: 1107,
+    growth: STANDARD,
+    base_id: 1107,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 110.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| crate::characters::destruction::clara::install(scene, input),
+};
+
+const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
+    id: 1213,
+    growth: STANDARD,
+    base_id: 1213,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| {
+        crate::characters::destruction::imbibitor_lunae::install(scene, input)
+    },
+};
+
+const XUEYI: CharacterRegistration = CharacterRegistration {
+    id: 1214,
+    growth: STANDARD,
+    base_id: 1214,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 120.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| crate::characters::destruction::xueyi::install(scene, input),
+};
+
+const HANYA: CharacterRegistration = CharacterRegistration {
+    id: 1215,
+    growth: STANDARD,
+    base_id: 1215,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Harmony),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, input, _, team| {
+        crate::characters::harmony::hanya::install(scene, input, &team.input)
+    },
+};
+
+const TRIBBIE: CharacterRegistration = CharacterRegistration {
+    id: 1403,
+    growth: STANDARD,
+    base_id: 1403,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Harmony),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 120.,
+    initial_energy: 0.,
+    install: |scene, input, _, team| {
+        crate::characters::harmony::tribbie::install(scene, input, &team.input)
+    },
+};
+
+const PHAINON: CharacterRegistration = CharacterRegistration {
+    id: 1408,
+    growth: STANDARD,
+    base_id: 1408,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 12.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| {
+        crate::characters::destruction::phainon::install(scene, input, 0.)
+    },
+};
+
+const AVENTURINE: CharacterRegistration = CharacterRegistration {
+    id: 1304,
+    growth: STANDARD,
+    base_id: 1304,
+    repeated_technique_row: Some(BattleRow::Front),
+    path: Some(CharacterPath::Preservation),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 110.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| {
+        crate::characters::preservation::aventurine::install(scene, input)
+    },
+};
+
+const LUOCHA: CharacterRegistration = CharacterRegistration {
+    id: 1203,
+    growth: STANDARD,
+    base_id: 1203,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Abundance),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 100.,
+    initial_energy: 0.,
+    install: |scene, input, _, team| {
+        crate::characters::abundance::luocha::install(scene, input, &team.input)
+    },
+};
+const FEIXIAO: CharacterRegistration = CharacterRegistration {
+    id: 1220,
+    growth: STANDARD,
+    base_id: 1220,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Hunt),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 12.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| {
+        crate::characters::hunt::feixiao::Skills::new(input).install(scene)
+    },
+};
+const JIAOQIU: CharacterRegistration = CharacterRegistration {
+    id: 1218,
+    growth: STANDARD,
+    base_id: 1218,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 100.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::jiaoqiu::install,
+};
+const HUOHUO: CharacterRegistration = CharacterRegistration {
+    id: 1217,
+    growth: STANDARD,
+    base_id: 1217,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Abundance),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| crate::characters::abundance::huohuo::install_front(scene, input),
+};
+
+const FU_XUAN: CharacterRegistration = CharacterRegistration {
+    id: 1208,
+    growth: STANDARD,
+    base_id: 1208,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Preservation),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 135.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| crate::characters::preservation::fu_xuan::install(scene, input),
+};
+
+const RAPPA: CharacterRegistration = CharacterRegistration {
+    id: 1317,
+    growth: STANDARD,
+    base_id: 1317,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| crate::characters::erudition::rappa::install(scene, input),
+};
+
+const JINGLIU: CharacterRegistration = CharacterRegistration {
+    id: 1212,
+    growth: STANDARD,
+    base_id: 1212,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Ice,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| crate::characters::destruction::jingliu::install(scene, input),
+};
+
+const BLADE: CharacterRegistration = CharacterRegistration {
+    id: 1205,
+    growth: STANDARD,
+    base_id: 1205,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Wind,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| {
+        crate::characters::destruction::blade::install(scene, input, false)
+    },
+};
+
+const ACHERON: CharacterRegistration = CharacterRegistration {
+    id: 1308,
+    growth: STANDARD,
+    base_id: 1308,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 9.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::acheron::install,
+};
+
+const BLADE_SP: CharacterRegistration = CharacterRegistration {
+    id: 1507,
+    growth: STANDARD,
+    base_id: 1507,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 160.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::blade_sp::install,
+};
+
+const SERVAL: CharacterRegistration = CharacterRegistration {
+    id: 1103,
+    growth: STANDARD,
+    base_id: 1103,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 100.,
+    initial_energy: 0.,
+    install: crate::characters::erudition::serval::install,
+};
+
+const JADE: CharacterRegistration = CharacterRegistration {
+    id: 1314,
+    growth: STANDARD,
+    base_id: 1314,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 140.,
+    initial_energy: 0.,
+    install: |scene, input, _, team| {
+        crate::characters::erudition::jade::install(scene, input, &team.input)
+    },
+};
+
+const ASHVEIL: CharacterRegistration = CharacterRegistration {
+    id: 1504,
+    growth: STANDARD,
+    base_id: 1504,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Hunt),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 150.,
+    initial_energy: 0.,
+    install: |scene, input, _, _| crate::characters::hunt::ashveil::install(scene, input),
+};
+
+pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    AVENTURINE,
+    CharacterRegistration {
+        id: 130402,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 55.,
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::preservation::aventurine::install(
+                scene,
+                input,
+                &team.input,
+            )
+        },
+        ..AVENTURINE
+    },
+    LUOCHA,
+    CharacterRegistration {
+        id: 120302,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 50.,
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::abundance::luocha::install(scene, input, &team.input)
+        },
+        ..LUOCHA
+    },
+    FEIXIAO,
+    CharacterRegistration {
+        id: 122002,
+        form: CharacterForm::FrontReplacement,
+        install: crate::currency_wars::characters::hunt::feixiao::install,
+        ..FEIXIAO
+    },
+    JIAOQIU,
+    CharacterRegistration {
+        id: 121802,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 50.,
+        install: crate::currency_wars::characters::nihility::jiaoqiu::install,
+        ..JIAOQIU
+    },
+    HUOHUO,
+    CharacterRegistration {
+        id: 121702,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 70.,
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::abundance::huohuo::install(scene, input, &team.input)
+        },
+        ..HUOHUO
+    },
+    FU_XUAN,
+    CharacterRegistration {
+        id: 120802,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 67.5,
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::preservation::fu_xuan::install(scene, input)
+        },
+        ..FU_XUAN
+    },
+    RAPPA,
+    CharacterRegistration {
+        id: 131702,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 70.0,
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::erudition::rappa::install(scene, input)
+        },
+        ..RAPPA
+    },
+    JINGLIU,
+    CharacterRegistration {
+        id: 121202,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 70.,
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::destruction::jingliu::install(scene, input)
+        },
+        ..JINGLIU
+    },
+    BLADE,
+    CharacterRegistration {
+        id: 120502,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 65.,
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::destruction::blade::install(scene, input)
+        },
+        ..BLADE
+    },
+    ACHERON,
+    CharacterRegistration {
+        id: 130802,
+        form: CharacterForm::FrontTalent,
+        install: crate::currency_wars::characters::nihility::acheron::install,
+        ..ACHERON
+    },
+    BLADE_SP,
+    CharacterRegistration {
+        id: 150702,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 80.,
+        install: crate::currency_wars::characters::nihility::blade_sp::install,
+        ..BLADE_SP
+    },
+    YAO_GUANG,
+    CharacterRegistration {
+        id: 150202,
+        form: CharacterForm::Back,
+        row: BattleRow::Back,
+        initial_energy: 90.,
+        install: crate::currency_wars::characters::elation::yao_guang::install,
+        ..YAO_GUANG
+    },
+    SILVER_WOLF_999,
+    CharacterRegistration {
+        id: 150602,
+        growth: Growth {
+            console: Some(
+                crate::currency_wars::characters::elation::silver_wolf_999::validate_console,
+            ),
+            ..SILVER_WOLF_999.growth
+        },
+        form: CharacterForm::FrontTalent,
+        row: BattleRow::Front,
+        initial_energy: 30.,
+        install: crate::currency_wars::characters::elation::silver_wolf_999::install,
+        ..SILVER_WOLF_999
+    },
+    AVENTURINE_SP,
+    CharacterRegistration {
+        id: 151302,
+        form: CharacterForm::FrontTalent,
+        initial_energy: 65.,
+        install: crate::currency_wars::characters::elation::aventurine_sp::install,
+        ..AVENTURINE_SP
+    },
+    AHA,
+    CharacterRegistration {
+        id: 151112,
+        form: CharacterForm::FrontReplacement,
+        install: crate::currency_wars::characters::elation::aha::install,
+        ..AHA
+    },
+    CharacterRegistration {
+        id: 151122,
+        form: CharacterForm::FrontReplacement,
+        install: crate::currency_wars::characters::elation::aha::install,
+        ..AHA
+    },
+    CharacterRegistration {
+        id: 151132,
+        form: CharacterForm::FrontReplacement,
+        install: crate::currency_wars::characters::elation::aha::install,
+        ..AHA
+    },
+    SERVAL,
+    CharacterRegistration {
+        id: 110302,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 50.,
+        install: crate::currency_wars::characters::erudition::serval::install,
+        ..SERVAL
+    },
+    JADE,
+    CharacterRegistration {
+        id: 131402,
+        form: CharacterForm::Back,
+        row: BattleRow::Back,
+        initial_energy: 70.,
+        install: crate::currency_wars::characters::erudition::jade_back::assembly::install,
+        ..JADE
+    },
+    HIMEKO_DEPARTURE,
+    CharacterRegistration {
+        id: 151002,
+        form: CharacterForm::FrontTalent,
+        initial_energy: 75.,
+        install: crate::currency_wars::characters::erudition::himeko_departure::install,
+        ..HIMEKO_DEPARTURE
+    },
+    CYRENE,
+    CharacterRegistration {
+        id: 141502,
+        form: CharacterForm::FrontTalent,
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::remembrance::cyrene::install(scene, input, team)
+        },
+        ..CYRENE
+    },
+    HYACINE,
+    CharacterRegistration {
+        id: 140902,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 70.,
+        install: |scene, input, reg, _| {
+            crate::currency_wars::characters::remembrance::hyacine::install(scene, input, reg)
+        },
+        ..HYACINE
+    },
+    AGLAEA,
+    CharacterRegistration {
+        id: 140202,
+        form: CharacterForm::FrontTalent,
+        initial_energy: 330.,
+        install: crate::currency_wars::characters::remembrance::aglaea::install,
+        ..AGLAEA
+    },
+    ASHVEIL,
+    CharacterRegistration {
+        id: 150402,
+        form: CharacterForm::Back,
+        row: BattleRow::Back,
+        initial_energy: 75.,
+        install: crate::currency_wars::characters::hunt::ashveil_back::assembly::install,
+        ..ASHVEIL
+    },
+    KAFKA,
+    CharacterRegistration {
+        id: 100502,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 60.,
+        install: crate::currency_wars::characters::nihility::kafka::install,
+        ..KAFKA
+    },
+    CLARA,
+    CharacterRegistration {
+        id: 110702,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 55.,
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::destruction::clara_assembly::install(
+                scene,
+                input,
+                &team.input.svarog,
+            )
+        },
+        ..CLARA
+    },
+    IMBIBITOR_LUNAE,
+    CharacterRegistration {
+        id: 121302,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 70.,
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::destruction::imbibitor_lunae::install(
+                scene,
+                input,
+                &team.input,
+            )
+        },
+        ..IMBIBITOR_LUNAE
+    },
+    XUEYI,
+    CharacterRegistration {
+        id: 121402,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 60.,
+        install: |scene, input, _, _| {
+            crate::currency_wars::characters::destruction::xueyi::install(scene, input)
+        },
+        ..XUEYI
+    },
+    HANYA,
+    CharacterRegistration {
+        id: 121502,
+        form: CharacterForm::Back,
+        row: BattleRow::Back,
+        initial_energy: 70.,
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::harmony::hanya::install(scene, input, &team.input)
+        },
+        ..HANYA
+    },
+    TRIBBIE,
+    CharacterRegistration {
+        id: 140302,
+        form: CharacterForm::FrontOrBack,
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::harmony::tribbie::install(scene, input, &team.input)
+        },
+        ..TRIBBIE
+    },
+    PHAINON,
+    CharacterRegistration {
+        id: currency_wars_rules::PHAINON_ROLE,
+        growth: Growth {
+            max_stars: Some(4),
+            ..PHAINON.growth
+        },
+        form: CharacterForm::FrontOrBack,
+        install: |scene, input, _, team| {
+            crate::currency_wars::characters::destruction::phainon::install(
+                scene,
+                input,
+                &team.input,
+            )
+        },
+        ..PHAINON
+    },
+    CharacterRegistration {
+        id: 604202,
+        growth: STANDARD,
+        base_id: 6042,
+        repeated_technique_row: None,
+        path: None,
+        form: CharacterForm::Back,
+        element: Element::Quantum,
+        row: BattleRow::Back,
+        max_energy: 120.,
+        initial_energy: 60.,
+        install: |scene, input, _, _| crate::currency_wars::characters::pam::install(scene, input),
+    },
+    CharacterRegistration {
+        id: 141402,
+        growth: STANDARD,
+        base_id: 1414,
+        repeated_technique_row: None,
+        path: Some(CharacterPath::Preservation),
+        form: CharacterForm::Back,
+        element: Element::Physical,
+        row: BattleRow::Back,
+        max_energy: 135.,
+        initial_energy: 67.5,
+        install: crate::currency_wars::characters::preservation::permansor_terrae::install,
+    },
+];
+
+/// 按要安装的精确编号取形态，未实现的常规角色不自动切换到玩法形态。
+pub fn character_registration(id: u32) -> Option<&'static CharacterRegistration> {
+    CHARACTER_REGISTRY.iter().find(|entry| entry.id == id)
+}
+
+/// 由账号角色编号列出可用形态，包含仅实现玩法形态的角色。
+pub fn character_forms(base_id: u32) -> impl Iterator<Item = &'static CharacterRegistration> {
+    CHARACTER_REGISTRY
+        .iter()
+        .filter(move |entry| entry.base_id == base_id)
+}

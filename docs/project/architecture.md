@@ -87,7 +87,7 @@
 
 ## 技术方案与选型依据
 
-单场模拟使用 Rust 实现的 [`battle-core`](../modules/battle-simulation/README.md)。引擎可以独立运行场景，支持分步决策、会话分支、诊断回放和批量评估。引入其他引擎的规则前，先记录参考版本、适用条件、验证结果和许可证。
+单场模拟使用 Rust 实现的 [`battle-core`](../modules/battle-simulation/README.md)。引擎可以独立运行场景，支持分步决策、会话分支、诊断回放和批量评估。[角色组装](../modules/battle-simulation/characters.md)与引擎位于同一个 crate。组装阶段按编号和阵位选择本体技能或玩法形态，战斗阶段按当前状态计算效果。引入其他引擎的规则前，先记录参考版本、适用条件、验证结果和许可证。
 
 候选技术按用途划分如下：
 

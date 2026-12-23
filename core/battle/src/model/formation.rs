@@ -215,6 +215,17 @@ impl Mechanics {
         !self.roster_only.contains(&index)
     }
 
+    /// 后援和界外不占前后台格。仅未显式站位时按面板确定排。
+    pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
+        if !self.participates(index) {
+            return None;
+        }
+        match self.ally_positions.get(index) {
+            Some(BattlePosition::Support | BattlePosition::Beyond) => None,
+            _ => Some(self.ally_row(index)),
+        }
+    }
+
     pub(crate) fn ally_row(&self, index: usize) -> BattleRow {
         if let Some(BattlePosition::Line { row, .. }) = self.ally_positions.get(index) {
             *row
@@ -281,7 +292,9 @@ impl Mechanics {
                 let action = actions
                     .next()
                     .ok_or_else(|| format!("unknown ally target action {owner:?}/{id:?}"))?;
-                if actions.next().is_some() || matches!(action.kind, ActionKind::FollowUp) {
+                if actions.next().is_some()
+                    || matches!(action.kind, ActionKind::FollowUp | ActionKind::Elation)
+                {
                     return Err(format!(
                         "expected a unique selectable ally target action {owner:?}/{id:?}"
                     ));

@@ -76,7 +76,10 @@ impl<F: DamageFormula> State<'_, F> {
                 return false;
             }
         }
-        true
+        (self.companions.is_empty() || self.companion_auto(actor, action))
+            && self
+                .ally_choice(actor, action)
+                .is_none_or(|b| b.auto_skill(self.sp[self.side(actor)], self.emanator().is_some()))
     }
 
     /// 登记者优先续上增益。有资格取得额外回合的队员优先交权。
@@ -136,6 +139,12 @@ impl<F: DamageFormula> State<'_, F> {
         action: &Action,
         summon: bool,
     ) -> Result<Option<usize>, String> {
+        if let Some(rule) = self.ally_choice(actor, action) {
+            return rule
+                .choose_ally(self.teammates(actor))
+                .map(Some)
+                .ok_or_else(|| "missing selectable teammate".into());
+        }
         let friendly = !summon && self.targets_allies(actor, action);
         let preferred = if friendly {
             self.preferred_ally(actor, action)?
@@ -144,7 +153,9 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             None
         };
-        Ok(preferred.or_else(|| self.lowest_hp_target(actor, friendly == self.units[actor].ally)))
+        Ok(preferred
+            .or_else(|| self.companion_target(actor, action))
+            .or_else(|| self.lowest_hp_target(actor, friendly == self.units[actor].ally)))
     }
 
     fn preferred_ally(&self, actor: usize, action: &Action) -> Result<Option<usize>, String> {

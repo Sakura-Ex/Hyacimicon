@@ -1,0 +1,106 @@
+use crate::model::*;
+
+pub(crate) fn install(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    _: &CharacterRegistration,
+    _: &Team,
+) -> Result<(), String> {
+    install_build(scene, build(input), true)
+}
+
+pub(crate) fn build(input: &CharacterBuild) -> AglaeaBuild {
+    AglaeaBuild {
+        eidolons: input.eidolons,
+        technique: input.technique,
+        break_damage: input.break_damage,
+        ..AglaeaBuild::from_levels(input.levels, input.traces)
+    }
+}
+
+pub(crate) fn install_build(
+    scene: &mut CharacterSetup<'_>,
+    build: AglaeaBuild,
+    prepared: bool,
+) -> Result<(), String> {
+    let id = prepare(scene, build, prepared)?;
+    install_pair(scene, &id, build, None)
+}
+
+pub(crate) fn prepare(
+    scene: &mut CharacterSetup<'_>,
+    build: AglaeaBuild,
+    prepared: bool,
+) -> Result<String, String> {
+    build.validate()?;
+    let unit = scene.unit();
+    let owner = scene.owner();
+    let id = format!("{owner}/garmentmaker");
+    if scene.line_row(scene.index()) != Some(BattleRow::Front)
+        || unit.max_energy != 350.
+        || scene.has_ultimate_resource()
+        || scene.has_aglaea()
+        || scene.memosprite_conflict(&id)
+        || !(unit.actions.is_empty() || waiting(&unit.actions))
+    {
+        return Err(format!("incompatible Aglaea configuration for {owner}"));
+    }
+    if !prepared {
+        scene.prepare_element(crate::elements::Element::Thunder);
+    }
+    Ok(id)
+}
+
+pub(crate) fn install_pair(
+    scene: &mut CharacterSetup<'_>,
+    id: &str,
+    build: AglaeaBuild,
+    stars: Option<u8>,
+) -> Result<(), String> {
+    let unit = scene.unit();
+    let (actions, skill) = super::actions(build, id, unit.max_energy);
+    let (hp_ratio, flat_hp) = build.sprite_hp();
+    let mut stats = unit.stats.clone();
+    stats.speed *= 0.35;
+    stats.taunt = 125.;
+    stats.max_hp = flat_hp;
+    stats.attack = 0.;
+    stats.defense = 0.;
+    stats.crit_rate = 0.;
+    stats.crit_damage = 0.;
+    stats.damage_bonus = 0.;
+    stats.defense_ignore = 0.;
+    stats.resistance_penetration = 0.;
+    let mut rules: Vec<_> = [
+        InheritedStat::Attack,
+        InheritedStat::Defense,
+        InheritedStat::CritRate,
+        InheritedStat::CritDamage,
+        InheritedStat::DamageBonus,
+        InheritedStat::DefenseIgnore,
+        InheritedStat::ResistancePenetration,
+        InheritedStat::BreakEffect,
+    ]
+    .into_iter()
+    .map(|stat| MemospriteInheritance {
+        stat,
+        mode: InheritanceMode::Dynamic,
+        ratio: 1.,
+    })
+    .collect();
+    rules.push(MemospriteInheritance {
+        stat: InheritedStat::MaxHp,
+        mode: InheritanceMode::Dynamic,
+        ratio: hp_ratio,
+    });
+    let position = BattlePosition::Line {
+        row: BattleRow::Front,
+        slot: scene.next_memosprite_slot(),
+    };
+    scene
+        .register_memosprite("garmentmaker", stats, vec![skill], position, rules, vec![])?
+        .set_automatic();
+    scene.set_aglaea(build, stars);
+    scene.set_actions(actions);
+    Ok(())
+}

@@ -1,0 +1,85 @@
+# 角色开发与进度
+
+[单场战斗](README.md)支持两种输入。手写场景直接提供动作和效果。使用已实现的角色时，先由调用方准备参战实例、面板、装备归属、站位和羁绊，再用 [`CharacterBuild` 和 `TeamBuild`](../../../core/battle/src/assembly/lineup.rs) 组装阵容。
+
+## 选择角色和站位
+
+1. 用 `character_registration(id)` 查询实际形态。用 `character_forms(base_id)` 列出同一角色的可用形态。飞霄的本体编号是 `1220`，货币战争形态是 `122002`。丹恒·腾荒和帕姆王当前只有玩法入口。
+2. 给每位队员提供唯一的实例 ID 和一份角色配置。传入星魂加级前的技能等级。省略初始能量时沿用已有面板或试用值，`Some(0.)` 表示明确从零开始。飞霄和黄泉把选定的初值分别用于飞黄和残梦，随后关闭普通能量回复。
+3. 调用 `scene.install_lineup(&builds, team)?`。需要按留场下标安装装备时用 `install_lineup_with_equipment`。合成场景中保留陪练现有动作时用 `install_lineup_with_fixed_allies`。组装失败会保留原场景，比较不同阵容时从未组装的模板分别开始。
+4. 将组装出的场景和种子交给 `battle_core::engine::simulate` 或 `BattleSession`。胜负、资源和触发顺序可参考[混编测试](../../../core/battle/tests/currency_wars/lineup.rs)和[安装冲突测试](../../../core/battle/tests/currency_wars/installation.rs)。
+
+苏乐达升星与整队安装都优先采用显式场格，其次采用已有玩法面板，缺省时取角色注册表的默认排。只有前台技能的玩法角色在后台保留身份和面板，用于羁绊计数，战果中标记为 `absent`。翡翠、不死途和寒鸦的后台形态放到前台时使用本体技能。运营上阵时，同一角色定义在前后台合计最多一人。前台白厄转化其他前台队员。手写场景出现两名前台白厄，或多名角色争用盗火行者的挑战进度时，组装失败。组装器按留场队员的原下标取装备。双龙吟的腾荒由调用方安排上阵，龙灵在战斗中召唤。
+
+逐个安装阿格莱雅时，首次启用玩法面板也会为先前安装的本体衣匠补齐面板。已有独立面板的忆灵保留原配置。
+
+团队百分比加速优先使用调用方提供的 `base_speed`。角色安装完成后，缺少白值的参战队员沿用自身正数速度。停用自然回合的零速队员可以省略白值。显式白值须为正数。
+
+后台寒鸦在开场和本人复活时按基本区速度记录后台倍率。组装时让速度快照等到同一事件的队伍加速都生效，寒鸦的三魂、五魂增伤仍按原顺序生效。复活时先移除本人的旧倍率，再记录 `hanya.back.stage`。寒鸦二魂缺省时按角色白值 110 计算，星级和后台倍率各应用一次。计算依据见[速度增幅说明](https://wiki.biligame.com/sr/货币战争/伤害乘区)与[4.7 寒鸦攻略](https://www.miyoushe.com/planet/article/79522204)。[混编与二魂测试](../../../core/battle/tests/currency_wars/hanya.rs)使用合成面板，寒鸦与风堇的组合仍待实机核对。
+
+## 本体与货币战争形态
+
+同一角色的本体和货币战争形态分别注册，沿用同一个 `battle-core`。本体技能按命途放进 [`characters`](../../../core/battle/src/characters.rs)。玩法替换与专属形态放进 [`currency_wars/characters`](../../../core/battle/src/currency_wars/characters.rs)，有对应命途的角色沿用本体的目录名。注册表用 `id` 选择入口，用 `base_id` 关联同一角色。
+
+| 变化 | 写法 | 例子 |
+| --- | --- | --- |
+| 技能完全相同 | 玩法入口处理面板和羁绊后调用本体安装函数 | [风堇前台](../../../core/battle/src/currency_wars/characters/remembrance/hyacine.rs) |
+| 范围、数值或时机改变 | 在玩法入口指定具体参数或触发条件 | [爻光](../../../core/battle/src/currency_wars/characters/elation/yao_guang.rs)和[砂金](../../../core/battle/src/currency_wars/characters/preservation/aventurine.rs) |
+| 部分动作增加效果 | 先构造本体动作，补上玩法效果后统一安装一次 | [飞霄](../../../core/battle/src/currency_wars/characters/hunt/feixiao.rs)按施放时的战勋计算段数、扩散和倍率 |
+| 整招替换 | 玩法侧构造独立动作，复用本体提供的治疗、驱散等效果 | [罗刹后台](../../../core/battle/src/currency_wars/characters/abundance/luocha.rs) |
+
+本体用 `CharacterSetup` 登记动作、资源与监听。队友技能和忆灵全部登记后，`after_install` 按登记顺序完成联动。开场或复活时，队伍加速用 `add_speed_aura` 登记，依赖这些加速的速度快照用 `add_speed_snapshot` 单独登记。其他监听保持声明顺序。战斗运行时从场景读取动作和规则，技能生效条件按当时的状态求值。
+
+角色声明动作的解锁条件和自动施放偏好。[内置自动战斗](../../../core/battle/src/engine/automatic.rs)从合法操作中选招。以飞霄为例，[玩法技能表](https://wiki.biligame.com/sr/货币战争/飞霄)与[日文技能说明](https://wikiwiki.jp/star-rail/飛霄)列出了破韧前后的倍率差异。模拟器沿用原有偏好，在每段开始前根据当前韧性选择动作。实机自动战斗在特殊状态下的选择仍待核对。
+
+[形态注册测试](../../../core/battle/tests/characters/registration.rs)检查编号、角色关联和技能复用。飞霄的[本体回归](../../../core/battle/tests/characters/hunt/feixiao.rs)验证飞黄、天赋、连击和分段选择，[玩法回归](../../../core/battle/tests/currency_wars/feixiao.rs)验证战勋、星级赠送、扩散及连续施放。两组通过[同一套场景工具](../../../core/battle/tests/support/lineup.rs)选招和核对战果。
+
+## 新增角色
+
+1. 在[注册表](../../../core/battle/src/assembly/registry.rs)分别登记本体与实际支持的玩法形态。按配置指定试用等级、星级上限、可重复使用秘技的阵位和安装入口。
+2. 在对应命途实现技能。优先使用[已有的登记方法](../../../core/battle/src/assembly/setup/common.rs)。跨队员的效果用[整队联动接口](../../../core/battle/src/assembly/setup/links.rs)。需要扩展引擎时，先用最小场景写出能复现差异的测试。
+3. 先测本体，再测玩法差异、临界值和混编顺序。旧版诊断配置由[兼容读取代码](../../../core/battle/src/assembly/legacy.rs)转换。新增状态时一起验证保存、读取和分支试算。
+
+```powershell
+cargo test --locked -p battle-core --all-features characters::
+cargo test --locked -p battle-core --all-features currency_wars::feixiao
+cargo test --locked -p battle-core --all-features currency_wars::lineup
+```
+
+## 已接入角色
+
+按图鉴列出 001 至 031，点击角色名可查看专项回归。下一位是 032 大丽花。表中记录模拟器已实现的范围。实战仍需校准的例子包括阿哈笑点返还取整、雪衣零碎削韧和飞霄主目标提前阵亡时的扩散。
+
+| 角色与回归 | 实现范围 |
+| --- | --- |
+| [001 星神★阿哈](../../../core/battle/tests/currency_wars/aha.rs) | 基础技能、令使、愿望、欠债与压轴。货币战争 151112、151122、151132 各一至三星替换压轴并借用面板 |
+| [002 翡翠](../../../core/battle/tests/currency_wars/jade.rs) | 基础 1314、货币战争智识后台 131402，签约与改签、附伤、扣血、充能、追击、典当、终结技与星魂 |
+| [003 阿格莱雅](../../../core/battle/tests/currency_wars/aglaea.rs) | 常规技能、秘技、行迹、星魂、衣匠与连携，货币战争前台 140202 一至三星的金玫之剑舞和基础连击率 |
+| [004 不死途](../../../core/battle/tests/currency_wars/ashveil.rs) | 基础 1504、货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 |
+| [005 卡芙卡](../../../core/battle/tests/currency_wars/kafka.rs) | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 |
+| [006 克拉拉](../../../core/battle/tests/currency_wars/clara.rs) | 基础 1107、玩法 110702 前后台、一至三星、零至六魂、反击与超级拼装 |
+| [007 丹恒·饮月](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs) | 基础 1213、玩法前台 121302、逆鳞、强化普攻、零至六魂、额外星魂、四项赋能与双龙吟 |
+| [008 丹恒·腾荒](../../../core/battle/tests/currency_wars/permansor_terrae.rs) | 玩法后台 141402 一至三星、自动选同袍、战技、龙灵、零至六魂和双龙吟联动 |
+| [009 雪衣](../../../core/battle/tests/currency_wars/xueyi.rs) | 基础 1214、玩法前台 121402 一至三星、恶报、追击、枷锁灵柩、判官天平、行迹和零至六魂 |
+| [010 白厄](../../../core/battle/tests/currency_wars/phainon.rs) | 基础 1408、玩法 140802 前后台一至四星、变身、薪火、盗火行者、行迹和零至六魂 |
+| [011 帕姆王](../../../core/battle/tests/currency_wars/pom_pom.rs) | 玩法专属量子后台 604202，一至三星、自动战技和终结技、开拓意志、两件专属植入物 |
+| [012 寒鸦](../../../core/battle/tests/currency_wars/hanya.rs) | 常规同谐 1215，货币战争物理后台 121502，承负、秘技、行迹、星魂和一至三星技能 |
+| [013 缇宝](../../../core/battle/tests/currency_wars/tribbie.rs) | 常规同谐 1403、货币战争前后台 140302，结界、追击、火箭零件、身高、行迹与星魂 |
+| [014 风堇](../../../core/battle/tests/currency_wars/hyacine.rs) | 常规记忆 1409、货币战争前后台 140902，小伊卡、累计治疗、雨过天晴、虹、行迹与星魂 |
+| [015 千冶·刃](../../../core/battle/tests/currency_wars/blade_sp.rs) | 常规虚无 1507、货币战争前后台 150702，嘲讽、结界、强化攻击、充能追击、行迹、星魂与淬刀 |
+| [016 砂金·戏浪](../../../core/battle/tests/currency_wars/aventurine_sp.rs) | 常规欢愉 1513、货币战争前台 151302，热意、强化欢愉技、行迹、星魂与开战升星 |
+| [017 希露瓦](../../../core/battle/tests/currency_wars/serval.rs) | 常规智识 1103、货币战争前台 110302，触电、天赋附伤、音阶弹射、电音摇滚、延期与引爆 |
+| [018 刃](../../../core/battle/tests/currency_wars/blade_lineup.rs) | 强化毁灭 1205、货币战争 120502 前后台，地狱变、累计失血、充能追击、低血回满和减伤转增伤 |
+| [019 藿藿](../../../core/battle/tests/currency_wars/huohuo.rs) | 强化丰饶 1217、货币战争 121702，前台禳命、驱散与回能，后台灵灼、护灵符与群疗 |
+| [020 砂金](../../../core/battle/tests/currency_wars/aventurine.rs) | 存护 1304、S2 130402 前后台，坚垣筹码、盲注、惊惶、追加投注与胜者通杀 |
+| [021 黄泉](../../../core/battle/tests/currency_wars/acheron.rs) | 虚无 1308、S2 前台 130802，残梦、集真赤、三斩选人、独立奇缘星魂、五月雨 |
+| [022 昔涟](../../../core/battle/tests/currency_wars/cyrene.rs) | 记忆 1415、S2 前台 141502，追忆、结界、德谬歌、黄金裔祝福与召唤羁绊 |
+| [023 姬子·启行](../../../core/battle/tests/currency_wars/himeko_nova.rs) | 智识 1510、S2 前台 151002，助战技、同行协议、拓星者、开拓银轨 |
+| [024 镜流](../../../core/battle/tests/currency_wars/jingliu.rs) | 毁灭 1212、S2 前后台 121202，转魄、朔望、月色与炼魄伏魔 |
+| [025 符玄](../../../core/battle/tests/currency_wars/fu_xuan.rs) | 存护 1208、S2 120802，穷观阵、分摊、抵控、回天 |
+| [026 乱破](../../../core/battle/tests/currency_wars/rappa.rs) | 智识 1317、S2 131702，结印、分段选敌、附加击破与超击破，一魂退出结印前结算爻光的攻击附伤 |
+| [027 爻光](../../../core/battle/tests/currency_wars/yao_guang.rs) | 欢愉 1502、S2 150202，结界、大吉大利、固定笑点额外时刻 |
+| [028 银狼 LV.999](../../../core/battle/tests/currency_wars/silver_wolf_999.rs) | 欢愉 1506、S2 150602，隐藏分、变身、跨波弹射与控制台 |
+| [029 罗刹](../../../core/battle/tests/currency_wars/luocha.rs) | 丰饶 1203、S2 120302，白花之芽、急救、结界与净化 |
+| [030 椒丘](../../../core/battle/tests/currency_wars/jiaoqiu.rs) | 虚无 1218、S2 121802，烬煨、结界、额外结算持续伤害 |
+| [031 飞霄](../../../core/battle/tests/currency_wars/feixiao.rs) | 巡猎 1220、S2 前台 122002，飞黄、追击、锁定选招、战勋 |

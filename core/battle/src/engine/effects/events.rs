@@ -33,6 +33,13 @@ impl<F: DamageFormula> State<'_, F> {
         source: Source,
         action: &str,
     ) -> Result<(), String> {
+        if matches!(source, Source::Axis(_)) {
+            match event {
+                BattleEvent::ActionStart => self.character_before(None, false),
+                BattleEvent::ActionEnd => self.character_end(None)?,
+                _ => {}
+            }
+        }
         self.dispatch_event(
             event,
             Some(source),
@@ -314,6 +321,11 @@ impl<F: DamageFormula> State<'_, F> {
                     self.acting_unit() == Some(i)
                         && rules.turn_ticks_on_actor.contains(self.units[i].spec.id)
                 }));
+        if !self.independents.bangers.is_empty() && (event == BattleEvent::TurnEnd || tick_turn) {
+            if let Some(actor) = unit {
+                self.tick_bangers(actor);
+            }
+        }
         if !self.by_event[event as usize].active(self.hooks.len()) {
             // 没有回调和计时任务时省去上下文切换，动作与回合的计数边界仍生效。
             self.limits.boundary(event);

@@ -1,0 +1,714 @@
+//! 寒鸦 4.7。攻击10，关闭暴击和幸运一击，按实际施放次数核对承负。
+use super::target_loss as loss;
+use crate::common::*;
+use battle_core::{
+    decision::DecisionPoint,
+    elements::Element,
+    engine::{simulate, BattleSession, BattleStep},
+    model::*,
+};
+use BattleRow::{Back, Front};
+fn build(id: u32) -> CharacterBuild {
+    super::build_at("h", id, Some(0.))
+}
+fn raw(war: bool, n: usize) -> Scenario {
+    let row = if war { Back } else { Front };
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("h", 100.), row),
+            (unit("a", 90.), Front),
+            (unit("b", 1.), Front),
+        ],
+        n,
+    );
+    if !war {
+        s.mechanics.currency_wars.clear();
+    }
+    s.ally_skill_points.initial = 3;
+    for u in &s.allies {
+        s.mechanics.base_attack.insert(u.id.clone(), 10.);
+        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+    }
+    s.allies[1].actions = vec![action("double", vec![damage(10., Target::AllEnemies); 2])];
+    for f in &s.waves[0] {
+        s.mechanics
+            .natural_weaknesses
+            .insert(f.id.clone(), vec![Element::Physical]);
+    }
+    s
+}
+fn base(b: CharacterBuild, n: usize) -> Scenario {
+    let mut s = raw(false, n);
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+    s
+}
+fn manual(s: &Scenario, kind: ActionKind, target: &str) -> BattleResult {
+    let mut session = BattleSession::new(s, 42).unwrap();
+    let mut used = false;
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert && (used || kind != ActionKind::Ultimate) {
+            session.submit(id, None).unwrap();
+        } else if !used {
+            let op = d
+                .legal
+                .iter()
+                .find(|o| o.actor == 0 && s.allies[0].actions[o.action].kind == kind)
+                .unwrap()
+                .clone();
+            session.submit_targeted(id, op, target).unwrap();
+            used = true;
+        } else {
+            let op = d.legal.first().unwrap().clone();
+            if matches!(
+                s.allies[op.actor].actions[op.action].effects.first(),
+                Some(Effect::Damage {
+                    target: Target::AbilityTarget,
+                    ..
+                })
+            ) {
+                session.submit_targeted(id, op, "f0").unwrap();
+            } else {
+                session.submit(id, Some(op)).unwrap();
+            }
+        }
+    }
+    assert!(used);
+    session.into_result().unwrap()
+}
+#[test]
+fn basic_and_skill_hit_the_selected_target_and_pay_correct_resources() {
+    let s = base(build(1215), 2);
+    for (kind, amount, energy, sp) in [
+        (ActionKind::Basic, 10., 20., 4),
+        (ActionKind::Skill, 24., 30., 2),
+    ] {
+        let r = manual(&s, kind, "f1");
+        close(loss(&r, "f0"), 0.);
+        close(loss(&r, "f1"), amount);
+        close(state(&r, "h").energy, energy);
+        assert_eq!(r.ally_skill_points, sp);
+    }
+}
+#[test]
+fn applying_skill_counts_once_and_an_all_target_multihit_counts_once() {
+    let mut s = base(build(1215), 2);
+    s.max_actions = 2;
+    let r = manual(&s, ActionKind::Skill, "f1");
+    assert_eq!(r.ally_skill_points, 3);
+    close(loss(&r, "f1"), 24. + 26.);
+    close(loss(&r, "f0"), 26.);
+    close(state(&r, "h").energy, 30.);
+}
+#[test]
+fn ultimate_selects_a_teammate_and_snapshots_the_casters_speed() {
+    let mut b = build(1215);
+    b.initial_energy = Some(140.);
+    let s = base(b, 1);
+    let r = manual(&s, ActionKind::Ultimate, "b");
+    close(state(&r, "b").speed, 21.);
+    close(state(&r, "a").speed, 90.);
+    close(state(&r, "h").energy, 5.);
+    close(r.elapsed_av, 0.);
+}
+#[test]
+fn only_war_variant_is_backline_and_automatic() {
+    let variants: Vec<_> = character_forms(1215)
+        .map(|v| (v.id, v.row, v.element))
+        .collect();
+    assert!(variants.contains(&(1215, Front, Element::Physical)));
+    assert!(variants.contains(&(121502, Back, Element::Physical)));
+    let s = base(build(1215), 1);
+    assert!(!s.mechanics.automatic_allies.contains("h"));
+}
+fn war(stars: u8, eidolons: u8, energy: f64, n: usize) -> Scenario {
+    let mut s = raw(true, n);
+    let mut b = build(121502);
+    b.stars = stars;
+    b.eidolons = eidolons;
+    b.initial_energy = Some(energy);
+    s.install_lineup_with_fixed_allies(
+        &[b],
+        TeamBuild {
+            level_base_attack: 100.,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    s
+}
+
+#[test]
+fn trace_refund_and_energy_use_the_sp_payout() {
+    let mut b = build(1215);
+    b.traces.b3 = true;
+    let mut s = base(b, 1);
+    s.max_actions = 2;
+    let r = manual(&s, ActionKind::Skill, "f0");
+    close(state(&r, "h").energy, 32.);
+    assert_eq!(r.ally_skill_points, 3);
+}
+
+#[test]
+fn technique_marks_before_the_first_attack_and_rank_six_includes_talent_levels() {
+    for (rank, expected) in [(0, 13.), (6, 11. * 1.43)] {
+        let mut b = build(1215);
+        b.technique = true;
+        b.eidolons = rank;
+        let s = base(b, 1);
+        let r = manual(&s, ActionKind::Basic, "f0");
+        close(loss(&r, "f0"), expected);
+        assert_eq!(r.ally_skill_points, 4);
+    }
+}
+
+#[test]
+fn hitting_a_different_enemy_does_not_count() {
+    let mut s = base(build(1215), 2);
+    s.max_actions = 2;
+    s.allies[1].actions[0].effects = vec![damage(10., Target::AbilityTarget)];
+    let r = manual(&s, ActionKind::Skill, "f1");
+    assert_eq!(r.ally_skill_points, 2);
+    close(loss(&r, "f0"), 10.);
+}
+
+#[test]
+fn three_star_tables_distinguish_primary_and_all_other_targets() {
+    for (stars, spd, strong, primary, splash, combo) in [
+        (1, 160., 1.75, 3.2, 2., 0.15),
+        (2, 200., 2.8, 4., 2.5, 0.2),
+        (3, 240., 5., 5.76, 3.6, 0.3),
+    ] {
+        let s = war(stars, 0, 0., 3);
+        assert!(s.mechanics.automatic_allies.contains("h"));
+        let r = simulate(&s, 42).unwrap();
+        let mut losses = ["f0", "f1", "f2"].map(|id| loss(&r, id));
+        losses.sort_by(f64::total_cmp);
+        for (v, k) in losses.into_iter().zip([splash, splash, primary]) {
+            close(v, 10. * strong * 3. * k);
+        }
+        close(state(&r, "h").speed, spd);
+        close(state(&r, "h").energy, 30.);
+        close(
+            state(&r, "h").dynamic_values[CURRENCY_WARS_BASE_COMBO_RATE],
+            combo,
+        );
+        assert_eq!(r.ally_skill_points, 3);
+    }
+}
+
+#[test]
+fn backline_payout_uses_stage_attack_and_vulnerability() {
+    let mut s = war(1, 0, 0., 1);
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 4);
+    close(loss(&r, "f0"), 168. + (20. * 1.3 + 100. * 3.2) * 1.3);
+}
+
+#[test]
+fn auto_ultimate_splits_speed_between_front_target_and_others() {
+    for (stars, spd, pct, combo) in [
+        (1, 160., 0.2, 0.3),
+        (2, 200., 0.28, 0.45),
+        (3, 240., 0.36, 0.6),
+    ] {
+        let s = war(stars, 0, 140., 1);
+        let r = simulate(&s, 42).unwrap();
+        close(r.elapsed_av, 0.);
+        let mut gains = [state(&r, "a").speed - 90., state(&r, "b").speed - 1.];
+        gains.sort_by(f64::total_cmp);
+        close(gains[0], spd * pct / 2.);
+        close(gains[1], spd * pct);
+        close(state(&r, "h").speed, spd + spd * pct / 2.);
+        let total: f64 = ["a", "b"]
+            .iter()
+            .filter_map(|id| state(&r, id).dynamic_values.get(CURRENCY_WARS_COMBO_RATE))
+            .sum();
+        close(total, combo);
+    }
+}
+
+#[test]
+fn splash_on_burden_buffs_the_entire_cast() {
+    let mut s = base(build(1215), 3);
+    s.max_actions = 2;
+    s.allies[1].actions[0].effects = vec![
+        damage(10., Target::AbilityTarget),
+        Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Splash,
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![damage(10., Target::ContextTarget)],
+        },
+    ];
+    let r = manual(&s, ActionKind::Skill, "f1");
+    close(loss(&r, "f0"), 13.);
+    close(loss(&r, "f1"), 24. + 13.);
+    close(loss(&r, "f2"), 0.);
+    assert_eq!(r.ally_skill_points, 3);
+}
+
+#[test]
+fn follow_up_alone_cannot_cash_in_burden() {
+    let mut s = base(build(1215), 1);
+    s.max_actions = 3;
+    let mut follow = action("follow", vec![damage(10., Target::AllEnemies)]);
+    follow.kind = ActionKind::FollowUp;
+    s.allies[1].actions = vec![
+        action(
+            "call",
+            vec![Effect::Request {
+                kind: RequestKind::FollowUp,
+                action: Some("follow".into()),
+                target: Target::SelfUnit,
+            }],
+        ),
+        follow,
+    ];
+    let r = manual(&s, ActionKind::Skill, "f0");
+    close(loss(&r, "f0"), 34.);
+    assert_eq!(r.ally_skill_points, 2);
+}
+
+#[test]
+fn two_refunds_exhaust_the_base_mark() {
+    let mut b = build(1215);
+    b.traces.b3 = true;
+    let mut s = base(b, 1);
+    s.max_actions = 6;
+    s.allies[1].actions[0].effects.push(Effect::Request {
+        kind: RequestKind::ExtraTurn,
+        action: None,
+        target: Target::SelfUnit,
+    });
+    let r = manual(&s, ActionKind::Skill, "f0");
+    assert_eq!(r.ally_skill_points, 4);
+    close(state(&r, "h").energy, 34.);
+}
+
+#[test]
+fn early_death_with_trace_returns_one_additional_point() {
+    for trace in [false, true] {
+        let mut b = build(1215);
+        b.traces.b2 = trace;
+        let mut s = base(b, 1);
+        s.max_actions = 2;
+        s.waves[0][0].initial_hp = 30.;
+        let r = manual(&s, ActionKind::Skill, "f0");
+        assert_eq!(r.ally_skill_points, 2 + u8::from(trace));
+    }
+}
+
+#[test]
+fn self_haste_needs_only_hanyas_own_speed_base() {
+    for war in [false, true] {
+        let mut s = raw(war, 1);
+        s.mechanics.base_speed.clear();
+        let mut b = build(if war { 121502 } else { 1215 });
+        b.eidolons = 2;
+        if war {
+            b.stars = 2;
+            s.allies[0].stats.speed = 200. * 1.43;
+        }
+        s.install_lineup_with_fixed_allies(
+            &[b],
+            TeamBuild {
+                level_base_attack: 100.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r = if war {
+            simulate(&s, 42).unwrap()
+        } else {
+            manual(&s, ActionKind::Skill, "f0")
+        };
+        close(
+            state(&r, "h").speed,
+            if war { (200. + 22.) * 1.43 * 2. } else { 122. },
+        );
+        assert_eq!(s.mechanics.base_speed.len(), 1);
+    }
+}
+
+#[test]
+fn second_eidolon_haste_starts_after_skill() {
+    let mut b = build(1215);
+    b.eidolons = 2;
+    let s = base(b, 1);
+    let r = manual(&s, ActionKind::Skill, "f0");
+    close(state(&r, "h").speed, 120.);
+}
+
+#[test]
+fn changing_targets_replaces_the_old_mark() {
+    let mut b = build(1215);
+    b.technique = true;
+    let mut s = base(b, 2);
+    s.max_actions = 2;
+    s.allies[1].actions[0].effects = vec![damage(10., Target::AbilityTarget)];
+    let r = manual(&s, ActionKind::Skill, "f1");
+    assert_eq!(r.ally_skill_points, 2);
+    close(loss(&r, "f0"), 10.);
+}
+
+#[test]
+fn backline_independent_bonus_and_talent_do_not_scale_stage_damage() {
+    for (rank, independent, talent) in [(3, 1.03, 1.3), (5, 1.06, 1.3), (6, 1.06, 1.6)] {
+        let mut s = war(1, rank, 0., 1);
+        s.max_actions = 2;
+        s.allies[1].stats.speed = 150.;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 4);
+        close(
+            loss(&r, "f0"),
+            168. * independent + (20. * talent * independent + 320.) * 1.3,
+        );
+    }
+}
+
+#[test]
+fn missing_stage_attack_cannot_silently_disable_the_payout() {
+    let mut s = raw(true, 1);
+    assert!(s
+        .install_lineup_with_fixed_allies(&[build(121502)], TeamBuild::default())
+        .is_err());
+    assert_eq!(s.allies[0].max_energy, 100.);
+}
+
+#[test]
+fn successful_combo_spends_only_the_temporary_chance() {
+    let mut s = war(1, 0, 0., 1);
+    s.mechanics
+        .dynamic_values
+        .get_mut("h")
+        .unwrap()
+        .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "h").energy, 60.);
+    close(
+        state(&r, "h").dynamic_values[CURRENCY_WARS_BASE_COMBO_RATE],
+        0.15,
+    );
+    close(state(&r, "h").dynamic_values[CURRENCY_WARS_COMBO_RATE], 0.);
+}
+
+#[test]
+fn backline_ultimate_prefers_the_weighted_front_unit_and_buffs_attack() {
+    let mut s = raw(true, 1);
+    let mut b = build(121502);
+    b.initial_energy = Some(140.);
+    let mut team = TeamBuild {
+        level_base_attack: 100.,
+        ..Default::default()
+    };
+    team.scores.insert(
+        "b".into(),
+        AllyScore {
+            carry_weight: 3.,
+            ..Default::default()
+        },
+    );
+    s.install_lineup_with_fixed_allies(&[b], team).unwrap();
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "b").speed, 33.);
+    close(state(&r, "a").speed, 106.);
+    close(state(&r, "h").energy, 5.);
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    close(loss(&r, "f0"), 168. * 1.8);
+}
+
+#[test]
+fn third_and_last_backline_payout_exhausts_burden() {
+    let mut s = war(1, 0, 0., 1);
+    s.ally_skill_points.maximum = 10;
+    s.max_actions = 8;
+    s.allies[1].actions[0].effects.push(Effect::Request {
+        kind: RequestKind::ExtraTurn,
+        action: None,
+        target: Target::SelfUnit,
+    });
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.ally_skill_points, 6);
+}
+
+#[test]
+fn first_eidolon_advances_the_caster_when_the_buff_recipient_kills() {
+    for (rank, expected) in [(0, 100.), (1, 10000. / 110.)] {
+        let mut b = build(1215);
+        b.initial_energy = Some(140.);
+        b.eidolons = rank;
+        let mut s = base(b, 2);
+        s.max_actions = 3;
+        s.waves[0][0].initial_hp = 5.;
+        let r = manual(&s, ActionKind::Ultimate, "a");
+        close(r.elapsed_av, expected);
+    }
+}
+
+#[test]
+fn fourth_eidolon_extends_the_ultimate_past_the_second_recipient_turn() {
+    for (rank, expected) in [(0, 90.), (4, 110.)] {
+        let mut b = build(1215);
+        b.initial_energy = Some(140.);
+        b.eidolons = rank;
+        let mut s = base(b, 1);
+        s.max_actions = 5;
+        let r = manual(&s, ActionKind::Ultimate, "a");
+        close(state(&r, "a").speed, expected);
+    }
+}
+
+#[test]
+fn reapplying_to_the_same_enemy_carries_the_odd_count() {
+    let mut s = base(build(1215), 1);
+    s.max_actions = 2;
+    s.allies[1].stats.speed = 1.;
+    let r = manual(&s, ActionKind::Skill, "f0");
+    assert_eq!(r.ally_skill_points, 2);
+    close(loss(&r, "f0"), 24. + 24. * 1.3);
+}
+
+#[test]
+fn trace_attack_bonus_applies_to_the_ally_who_completed_a_pair() {
+    let mut b = build(1215);
+    b.traces.b1 = true;
+    let mut s = base(b, 1);
+    s.max_actions = 3;
+    s.allies[1].actions[0].effects = vec![
+        Effect::Damage {
+            scale: Scale::Attack,
+            ratio: 1.,
+            flat: 0.,
+            hits: 1,
+            can_crit: false,
+            target: Target::AllEnemies,
+        },
+        Effect::Request {
+            kind: RequestKind::ExtraTurn,
+            action: None,
+            target: Target::SelfUnit,
+        },
+    ];
+    let r = manual(&s, ActionKind::Skill, "f0");
+    close(loss(&r, "f0"), 24. + (10. + 11.) * 1.3);
+}
+
+#[test]
+fn lethal_skill_does_not_redirect_burden_to_a_survivor() {
+    let mut s = base(build(1215), 2);
+    s.max_actions = 2;
+    s.waves[0][1].initial_hp = 5.;
+    let r = manual(&s, ActionKind::Skill, "f1");
+    close(loss(&r, "f0"), 20.);
+    assert_eq!(r.ally_skill_points, 2);
+}
+
+#[test]
+fn bounce_uses_the_possible_target_list_even_if_no_hit_lands_on_burden() {
+    let mut s = base(build(1215), 5);
+    s.max_actions = 2;
+    s.allies[1].actions[0].effects = vec![
+        damage(10., Target::AbilityTarget),
+        Effect::Bounce {
+            hits: 2,
+            repeat_factor: 1.,
+            effects: vec![damage(10., Target::ContextTarget)],
+        },
+    ];
+    let mut misses = 0;
+    for target in ["f1", "f2", "f3", "f4"] {
+        let r = manual(&s, ActionKind::Skill, target);
+        if (loss(&r, target) - 24.).abs() < 1e-6 {
+            misses += 1;
+        }
+        assert_eq!(r.ally_skill_points, 3);
+        close(
+            ["f0", "f1", "f2", "f3", "f4"]
+                .iter()
+                .map(|id| loss(&r, id))
+                .sum(),
+            24. + 3. * 13.,
+        );
+    }
+    assert!(misses >= 2);
+}
+
+#[test]
+fn backline_speed_with_a_team_aura_is_independent_of_lineup_order() {
+    for reverse in [false, true] {
+        let mut s = raw(true, 1);
+        s.max_av = 1.;
+        s.allies[0].stats.speed = 143.;
+        s.allies[1].actions.clear();
+        s.mechanics.base_speed.clear();
+        super::add_elements(&mut s, &[Element::Wind]);
+        let mut h = build(121502);
+        h.eidolons = 2;
+        let mut hyacine = super::build_at("a", 140902, Some(0.));
+        hyacine.levels.memosprite_skill = 6;
+        hyacine.levels.memosprite_talent = 6;
+        let mut lineup = [h, hyacine];
+        s.mechanics.ally_positions = [(Back, 0), (Front, 0), (Front, 1)]
+            .map(|(row, slot)| BattlePosition::Line { row, slot })
+            .into();
+        if reverse {
+            s.allies.swap(0, 1);
+            s.mechanics.ally_positions.swap(0, 1);
+            s.mechanics.currency_wars.swap(0, 1);
+            lineup.swap(0, 1);
+        }
+        s.install_lineup_with_fixed_allies(
+            &lineup,
+            TeamBuild {
+                level_base_attack: 100.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for revive in [false, true] {
+            if revive {
+                // 关闭寒鸦的保命监听，确保这次致命伤确实消耗复活次数。
+                s.mechanics
+                    .triggers
+                    .retain(|t| t.owner != "h" || t.event != BattleEvent::HpLost);
+                let hanyas_index = usize::from(reverse);
+                s.allies[hanyas_index].revival = Some(Revival {
+                    charges: 1,
+                    hp_fraction: 0.5,
+                    av_penalty: 0.,
+                });
+                s.mechanics.triggers.push(Trigger {
+                    owner: "h".into(),
+                    event: BattleEvent::WaveStart,
+                    subject: None,
+                    action: None,
+                    uses: 1,
+                    effects: vec![damage(10000., Target::SelfUnit)],
+                    expires_on: None,
+                    duration: 0,
+                });
+            }
+            let r = simulate(&s, 42).unwrap();
+            let h = state(&r, "h");
+            assert!(h.alive);
+            if revive {
+                assert_eq!(h.revivals_left, 0);
+                close(h.hp, h.max_hp * 0.5);
+            }
+            assert_eq!(
+                h.modifiers
+                    .iter()
+                    .filter(|m| m.id == "hanya.back.stage")
+                    .count(),
+                1
+            );
+            close(h.speed, (143. + 110. * 0.2) * 1.6);
+        }
+    }
+}
+
+#[test]
+fn two_star_e2_haste_matches_the_public_200_speed_example() {
+    // 米游社 79522204。输入面板已含二星速度倍率，白值另传。
+    let mut s = raw(true, 1);
+    s.allies[0].stats.speed = 200. * 1.43;
+    s.mechanics.base_speed.insert("h".into(), 110.);
+    let mut b = build(121502);
+    b.stars = 2;
+    b.eidolons = 2;
+    b.initial_energy = Some(110.);
+    s.install_lineup_with_fixed_allies(
+        &[b],
+        TeamBuild {
+            level_base_attack: 100.,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    let speed = (200. + 110. * 0.2) * 1.43 * 2.;
+    close(state(&r, "h").speed, speed);
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    let full = (state(&r, "a").speed - 90.).max(state(&r, "b").speed - 1.);
+    close(full, speed * 0.28);
+}
+
+#[test]
+fn talent_skips_the_granting_turn_then_lasts_two_turns() {
+    let mut s = base(build(1215), 2);
+    s.waves[0][0].initial_hp = 30.;
+    // 首次战技后等待，队友首轮打死带印目标，此后没有刷新增益的机会。
+    s.allies[0].actions.insert(0, idle());
+    for (limit, expected) in [(6, 78.), (8, 98.)] {
+        s.max_actions = limit;
+        let r = manual(&s, ActionKind::Skill, "f0");
+        close(loss(&r, "f1"), expected);
+    }
+}
+
+#[test]
+fn team_bonus_precedes_the_next_allies_opening_hit() {
+    let hit = |rank| {
+        let mut s = raw(true, 1);
+        s.max_av = 1.;
+        s.allies[1].actions.clear();
+        super::add_elements(&mut s, &[Element::Thunder]);
+        let mut h = build(121502);
+        h.eidolons = rank;
+        let mut serval = super::build_at("a", 1103, Some(0.));
+        serval.technique = true;
+        s.install_lineup_with_fixed_allies(
+            &[h, serval],
+            TeamBuild {
+                level_base_attack: 100.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        loss(&r, "f0")
+    };
+    let base = hit(2);
+    assert!(base > 0.);
+    close(hit(3), base * 1.03);
+    close(hit(5), base * 1.06);
+}
+
+#[test]
+fn only_the_speed_snapshot_waits_for_later_team_haste() {
+    for (row, id) in [(Front, 1217), (Back, 121702)] {
+        let mut s = raw(true, 1);
+        s.max_av = 1.;
+        s.allies[1].actions.clear();
+        s.mechanics.ally_positions = [(Back, 0), (Front, 0), (row, 1)]
+            .map(|(row, slot)| BattlePosition::Line { row, slot })
+            .into();
+        super::add_elements(&mut s, &[Element::Thunder, Element::Wind]);
+        let mut h = build(121502);
+        h.eidolons = 3;
+        let mut serval = super::build_at("a", 1103, Some(0.));
+        serval.technique = true;
+        let mut huohuo = super::build_at("b", id, Some(0.));
+        huohuo.eidolons = 1;
+        huohuo.traces.b1 = true;
+        s.install_lineup_with_fixed_allies(
+            &[h, serval, huohuo],
+            TeamBuild {
+                level_base_attack: 100.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        // 希露瓦先攻击，随后藿藿提供 12% 加速。寒鸦的增伤和速度分别在对应时刻生效。
+        close(loss(&r, "f0"), 5. * 1.03);
+        close(state(&r, "h").speed, (100. + 100. * 0.12) * 1.6);
+    }
+}

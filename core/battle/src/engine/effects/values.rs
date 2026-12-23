@@ -1,6 +1,7 @@
 //! 写入动态变量，读取表达式与运行时条件。
 use crate::engine::*;
 use crate::expression::Expression;
+use crate::model::performers::ResourceId;
 
 impl<F: DamageFormula> State<'_, F> {
     /// 常量和当前事件参数在本次写入中共用。属性、生命与变量都属于各自的接收者。
@@ -48,8 +49,13 @@ impl<F: DamageFormula> State<'_, F> {
         key: &str,
         amount: f64,
     ) -> Result<(), String> {
+        if let Some(id) = self.units[recipient].dynamic_values.resolve(key) {
+            return self.write_resource(_actor, recipient, id, amount);
+        }
         let amount = match self.units[recipient].ultimate_resource {
-            Some(balance) if balance.dynamic_key() == Some(key) => balance.clamp(amount),
+            Some(balance) if balance.dynamic_key() == Some(key) => {
+                balance.clamp(amount, || self.elation_promoted(recipient))
+            }
             _ => amount,
         };
         let values = &mut self.units[recipient].dynamic_values;
@@ -66,6 +72,73 @@ impl<F: DamageFormula> State<'_, F> {
             None,
         );
         Ok(())
+    }
+
+    /// 付款、角色事件和场景效果共用的写入顺序。仅诊断和奖励动作需要资源名称。
+    pub(in crate::engine) fn write_resource(
+        &mut self,
+        _actor: usize,
+        recipient: usize,
+        id: ResourceId,
+        amount: f64,
+    ) -> Result<(), String> {
+        let unit = &self.units[recipient];
+        let rule = unit.value_rules.iter().find(|rule| rule.id == id).copied();
+        let amount = match unit.ultimate_resource {
+            Some(balance) if matches!(balance.storage, state::BalanceStorage::Bound(resource) if resource == id) => {
+                balance.clamp(amount, || self.elation_promoted(recipient))
+            }
+            _ => amount,
+        };
+        let values = &mut self.units[recipient].dynamic_values;
+        let old = values.replace(id, amount);
+        trace!(
+            self,
+            "dynamic_value",
+            _actor,
+            Some(recipient),
+            Some(self.units[recipient].dynamic_values.name(id)),
+            Some(amount),
+            None
+        );
+        let Some(rule) = rule.filter(|_| old != amount) else {
+            return Ok(());
+        };
+        // 奖励可再次写入变量或造成伤害，先让嵌套效果看到本次写入和新面板。
+        if rule.damage_bonus {
+            self.units[recipient].modifiers.currency_wars_revision += 1;
+        }
+        if rule
+            .extend_buffs
+            .is_some_and(|trigger| trigger(old, amount))
+        {
+            self.extend_buffs(recipient);
+        }
+        if let Some(on_gain) = rule.on_gain {
+            let unit = &self.units[recipient];
+            if amount > old && unit.alive() {
+                let values = self.performer_values(recipient);
+                let effects = on_gain(&values, old, amount);
+                self.apply_effects(recipient, unit.dynamic_values.name(id), &effects)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn extend_buffs(&mut self, i: usize) {
+        for m in &mut self.units[i].modifiers.instances {
+            if m.dot.is_some()
+                || m.break_tick.is_some()
+                || self.modifier_index[m.state.id]
+                    .status
+                    .is_some_and(|s| s.kind != StatusKind::Buff)
+            {
+                continue;
+            }
+            if let Some(left) = &mut m.state.remaining_ticks {
+                *left = left.saturating_add(1);
+            }
+        }
     }
 
     fn team_damage_to_enemy(&self, actor: usize) -> bool {
@@ -233,7 +306,9 @@ impl<F: DamageFormula> State<'_, F> {
                 .side(!self.units[actor].ally)
                 .iter()
                 .any(|&i| self.is_primary_enemy(actor, i)),
+            Condition::ElationPromoted => self.elation_promoted(actor),
             Condition::ExtraTurn => self.in_extra_turn(actor),
+            Condition::HasBanger => self.banger(actor) > 0.,
             Condition::AbilityTargetHasWeakness { element } => {
                 self.target_has_weakness(self.bound_target, *element, "ability")?
             }
@@ -386,6 +461,9 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(target) = target.filter(|&index| self.units[index].alive()) else {
             return Ok(false);
         };
+        if self.weakness_override(target).is_some() {
+            return Ok(true);
+        }
         let natural = self
             .input
             .mechanics
