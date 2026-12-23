@@ -21,7 +21,17 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(());
             }
         }
-        let mut targets = self.state_targets(actor, action, target)?;
+        // 清理标记时仍能访问刚耗尽一条生命、尚未结算下一阶段的同一敌人。
+        let mut targets = if target == Target::EnemyField {
+            self.field
+                .side(!self.units[actor].ally)
+                .iter()
+                .copied()
+                .filter(|&i| self.units[i].alive() || self.pending_phases.contains(&i))
+                .collect()
+        } else {
+            self.state_targets(actor, action, target)?
+        };
         let recipients: &[usize] = targets.as_mut_slice();
         match value {
             Expression::Constant { .. } | Expression::Event { .. } => {

@@ -329,6 +329,7 @@ pub(crate) fn install_with_rules(
     scene.disable_energy();
     install_modifiers(scene, b)?;
     scene.add_triggers(resources::triggers(b));
+    resources::listen_for_pending(scene);
     let mut ult = ultimate::action(b, on_damage, multiplier);
     if b.technique {
         ult.effects.push(technique(scene, b));

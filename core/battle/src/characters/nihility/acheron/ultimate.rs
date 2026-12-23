@@ -63,14 +63,6 @@ fn area(effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn remove(id: &str) -> Effect {
-    Effect::RemoveModifier {
-        id: id.into(),
-        from_any_source: false,
-        target: AllEnemies,
-    }
-}
-
 pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -> Action {
     let level = input.levels.ultimate + 2 * u8::from(input.eidolons >= 3);
     let rate = (0.72 + 0.048 * growth(level)) * abyss;
@@ -153,8 +145,10 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
         ));
         effects.push(select(true, slash));
     }
-    effects.push(set(AllEnemies, KNOT, n(0.)));
-    effects.push(remove(KNOT));
+    // 4.7 Avatar_Acheron_00_Ability 的 AllEnemyWithUnSelectable 包含切阶段中的敌人。
+    // 同步清理下次选人用的层数与状态，避免旧标记和四相断我的返还叠加。
+    effects.push(set(Target::EnemyField, KNOT, n(0.)));
+    effects.push(Effect::RevokeModifier { id: KNOT.into() });
     // 三斩结束后自动返渡。中途退场仍需清理集真赤与减抗。
     let mut finisher = Vec::new();
     for part in [0.1, 0.9] {
@@ -175,7 +169,7 @@ pub(crate) fn action(input: &CharacterBuild, on_damage: &[Effect], abyss: f64) -
         },
         finisher,
     ));
-    effects.push(remove(RES));
+    effects.push(Effect::RevokeModifier { id: RES.into() });
     effects.extend(resources::finish());
     Action {
         id: ACHERON_ULTIMATE.into(),

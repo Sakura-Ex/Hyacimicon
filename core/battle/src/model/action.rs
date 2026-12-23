@@ -59,6 +59,8 @@ pub enum Target {
     AllAllies,
     /// 仅用于添加和移除状态，覆盖初始参战队员，包含不可选及倒下者。
     ParticipantRoster,
+    /// 仅用于写入敌方状态变量，包含当前在场的不可选敌人和等待转阶段的实例。
+    EnemyField,
     /// 仅用于装卸光环，覆盖在场存活的敌人，包含不可选者。
     EnemyAuraRecipients,
     /// 仅用于移除死亡事件目标自身的状态。

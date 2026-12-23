@@ -1063,3 +1063,87 @@ fn free_ultimate_waives_payment_but_keeps_the_transformation_gate() {
         }
     }
 }
+
+#[test]
+fn finisher_clears_phasing_knots_before_restoring_only_the_overflow() {
+    for id in [1308, 130802] {
+        for (b1, expected) in [(false, 0.), (true, 3.)] {
+            let mut b = build(id);
+            b.traces.b1 = b1;
+            let mut s = full(raw(1), b);
+            s.waves[0][0].initial_hp = 1.;
+            s.mechanics.enemy_phases.insert(
+                "f0".into(),
+                vec![EnemyPhase {
+                    max_hp: 12345.,
+                    ..Default::default()
+                }],
+            );
+            let r = simulate(&s, 42).unwrap();
+            close(state(&r, "f0").hp, 12345.);
+            close(dream(&r), expected);
+            close(knots(&r, "f0"), expected);
+            close(state(&r, "ach").dynamic_values["acheron.pending_knots"], 0.);
+            let marks = state(&r, "f0")
+                .modifiers
+                .iter()
+                .filter(|m| m.id == "acheron.knot")
+                .map(|m| m.stacks)
+                .sum::<u32>();
+            assert_eq!(marks, expected as u32);
+        }
+
+        // 另一名敌人已接收返还，转阶段结束时不能再发一次。
+        let mut b = build(id);
+        b.traces.b1 = true;
+        let mut s = full(raw(2), b);
+        s.waves[0][0].initial_hp = 1.;
+        s.mechanics.enemy_phases.insert(
+            "f0".into(),
+            vec![EnemyPhase {
+                max_hp: 12345.,
+                ..Default::default()
+            }],
+        );
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "f0").hp, 12345.);
+        close(dream(&r), 3.);
+        close(knots(&r, "f0"), 0.);
+        close(knots(&r, "f1"), 3.);
+        close(state(&r, "ach").dynamic_values["acheron.pending_knots"], 0.);
+    }
+}
+
+#[test]
+fn phasing_enemy_loses_debuff_priority_but_keeps_existing_knots() {
+    let mut s = raw(2);
+    s.allies[1].stats.speed = 90.;
+    s.max_actions = 4;
+    s.waves[0][0].initial_hp = 100.;
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 12345.,
+            ..Default::default()
+        }],
+    );
+    let hex = curse(&mut s, "hex", Target::AbilityTarget);
+    s.allies[1].actions = vec![action(
+        "hex_hit",
+        vec![hex, damage(200., Target::AbilityTarget)],
+    )];
+    let r = play(
+        &install(s, build(1308)),
+        &[
+            (0, Skill, Some("f0")),
+            (1, Basic, Some("f0")),
+            (0, Basic, Some("f1")),
+            (1, Basic, Some("f1")),
+        ],
+    );
+    close(state(&r, "f0").hp, 12345.);
+    close(dream(&r), 3.);
+    close(knots(&r, "f0"), 1.);
+    close(knots(&r, "f1"), 2.);
+    close(state(&r, "f0").dynamic_values["acheron.debuff_score"], 0.);
+}
