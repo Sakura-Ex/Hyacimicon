@@ -53,11 +53,13 @@
 
 [115「三星佩佩」和 116「粗星佩佩」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L318-L359)分别对应[后台 NPC 4 和 7](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNpcConfig.json#L41-L92)。通过 `EnvironmentInputs.peppy` 传入已揭晓的三枚星徽装备编号，逐槽核对 S2 目录及 `StarEmblem` 类别。用 `RunState::peppy()` 查看各槽当前穿戴或已转移的记录。缺少记录时返回 `MissingPeppyReplay`。星徽编号不在赛季表中时返回 `InvalidPeppyEmblem`，装备目录缺项或类别不符时返回 `MissingEquipment`，转移时点不合法时返回 `InvalidPeppyTransfer`。
 
-NPC 独立于玩家阵容，试算不占普通格或人口，也不计星徽羁绊和战斗加成。
+佩佩单独保留三个槽，暂不占普通格和人口。默认只回放装备。按[星徽穿戴与计数](#星徽穿戴与计数)登记三槽所用的装备与羁绊，再设置 `EnvironmentInputs.count_peppy_emblems = true`，可试算佩佩对每种仍持有的羁绊贡献一人。同种星徽占两槽只计一次，最后一枚转入部品栏才扣除。缺少对应的羁绊时返回 `InvalidEmblemBinding`，保留待选。
 
 [116 的星徽有时落入物品栏](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49775)。用 `transfer_on_entry` 按原槽位预置转移到部品栏的正式入场序号，1 至 20 对应 1-1 至 3-7，`None` 表示保留。115 要求三项均为 `None`。例如 `[Some(3), None, Some(3)]` 在确认投资并进入 1-3 时，依次移走第一个和第三个槽位的星徽，各在部品栏生成一个独立的装备实例。补给待选、锁店跳过发牌和重开战斗都不额外计次。只给策略提供当前局面，转移后可用实例编号在 `equipment()` 查找装备。
 
-转入部品栏后按[星徽穿戴与计数](#星徽穿戴与计数)核对角色和装备。试算允许佩佩携带重复编号的星徽，同一次可转移多槽，保留移空后的 NPC 记录。真实候选、掉落概率和转移时点仍待实测。
+试算时先完成本次转移，再按剩余星徽结算入场羁绊。两名奇兽花园角色加上佩佩持有的花园星徽可激活三人档。若星徽在 1-2 进入部品栏，花园只在 1-1 充能，保留已获得的首次招聘。玩家重新穿戴后，按实际持有人是否上阵计数。[回归测试](../../../core/run/tests/environment/peppy.rs)覆盖首次入场和下一次入场转移。
+
+试算允许同次转移多槽，保留移空后的佩佩记录。实际抽取范围、去重、普通格和人口占用、佩佩的羁绊贡献、掉落概率、转移与充能的先后顺序、原件保留和空槽后的去留均待实测。
 
 ## 敌人词缀与敌后破坏
 

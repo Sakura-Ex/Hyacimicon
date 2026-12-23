@@ -185,6 +185,8 @@ pub struct EnvironmentInputs {
     pub two_star_trials: Option<TwoStarTrials>,
     /// 115、116 已揭晓的三枚星徽和按槽位预置的转移记录。
     pub peppy: Option<PeppyReplay>,
+    /// 仅用于 115、116 试算。佩佩仍持有的同种星徽合计一名成员。
+    pub count_peppy_emblems: bool,
     /// 已解锁普通光环的两次额外低价刷新，149 每轮由六次延至八次。
     pub extended_spotlight_discount: bool,
     /// 试算同一枚财富宝钻由同一上阵角色连续穿戴，每完成三次备战提供一枚金币。
@@ -945,7 +947,6 @@ impl RunState {
                     *stacks.entry(unit).or_default() += 1;
                 }
             }
-            Effect::Peppy(companion) => companion.enter(entry, &mut self.items),
             Effect::Rotation(rotation) => rotation.current = rotation.costs[entry - 1],
             Effect::Experience { entries_left } if level >= 8 && *entries_left > 0 => {
                 *entries_left -= 1;

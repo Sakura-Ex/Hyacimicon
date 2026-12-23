@@ -69,6 +69,12 @@ impl RunState {
                 }
             }
         }
+        if let Some(emblem) = effect
+            .counted_emblems()
+            .find(|&item| self.emblem_trait(item).is_none())
+        {
+            return Err(InvalidEmblemBinding(emblem));
+        }
         if bound
             && let Effect::Contract(ContractDraws { emblem, .. }) | Effect::Emblem(emblem) = effect
             && self.emblem_trait(*emblem).is_none()

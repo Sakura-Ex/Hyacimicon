@@ -1,4 +1,4 @@
-//! 只登记实际穿戴者独自贡献的人数。固有、额外或百相共吟提供同一羁绊时，沿用原来源。
+//! 同一穿戴者每种星徽只计一人。固有、额外或百相共吟已提供同一羁绊时，沿用原来源。
 use super::update_count;
 use crate::{EquipmentLocation, RunState, TraitId, Unit};
 
@@ -30,6 +30,11 @@ impl RunState {
                 false,
             );
         }
+        let mut record = |holder, id| {
+            if !worn.contains(&(holder, id)) {
+                worn.push((holder, id));
+            }
+        };
         for item in self.equipment() {
             let EquipmentLocation::Equipped { unit, .. } = item.location else {
                 continue;
@@ -38,11 +43,11 @@ impl RunState {
                 && self.field().contains(&Some(unit))
                 && !self.has_trait_without_emblem(self.unit(unit), id)
             {
-                let contribution = (self.unit(unit).character, id);
-                if !worn.contains(&contribution) {
-                    worn.push(contribution);
-                }
+                record(Some(self.unit(unit).character), id);
             }
+        }
+        for id in self.environment_emblems() {
+            record(None, id);
         }
         for &(_, id) in &worn {
             update_count(

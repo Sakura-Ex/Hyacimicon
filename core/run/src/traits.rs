@@ -75,7 +75,8 @@ pub(crate) struct Traits {
     changes: Vec<TraitThresholdChange>,
     counts: Box<[TraitStatus]>,
     extra: HashMap<CharacterId, Vec<TraitId>>,
-    worn_emblems: Vec<(CharacterId, TraitId)>,
+    // None 为独立于上阵角色的环境持有者，同种星徽只贡献一人。
+    worn_emblems: Vec<(Option<CharacterId>, TraitId)>,
 }
 
 impl Traits {

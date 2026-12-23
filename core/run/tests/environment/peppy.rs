@@ -285,3 +285,121 @@ fn a_real_bag_item_tracks_the_wearing_copy_through_moves_sale_and_retry() {
     assert_eq!(game.run().equipment().len(), 2);
     assert_eq!(game.run().peppy(), Some(state));
 }
+
+#[test]
+fn peppy_counts_only_bound_emblems_when_explicitly_enabled() {
+    let (op, mut input, [guard, style, faction]) = emblems::setup();
+    input.peppy = Some(PeppyReplay {
+        emblems: [A, emblems::STYLE, emblems::FACTION],
+        transfer_on_entry: [None; 3],
+    });
+    input.blue_ocean_result = Some(115);
+    let plain = emblems::choose(115, &op, &input);
+    assert_eq!(plain.run().trait_status(guard).members, 0);
+    input.count_peppy_emblems = true;
+    let mut selection = EnvironmentSelection::new(91, 2, [113, 115, 116]).unwrap();
+    let (untyped, _) = contract::setup(true);
+    let before = *selection.options().unwrap();
+    assert_eq!(
+        selection
+            .choose(action(0, 0), &untyped, &input, |_| unreachable!())
+            .unwrap_err(),
+        EnvironmentError::InvalidEmblemBinding(A)
+    );
+    assert_eq!(selection.options(), Some(&before));
+    let (run, route) = selection.choose(action(0, 0), &op, &input, |_| 0).unwrap();
+    let mut game = MatchSession::new(run, route).unwrap();
+    loop {
+        assert_eq!(game.run().trait_status(guard).members, 1);
+        assert_eq!(game.run().trait_status(style).active_threshold, 2);
+        assert_eq!(game.run().trait_status(faction).members, 2);
+        if game.route().stage() == RouteStage::Finished {
+            break;
+        }
+        advance(&mut game);
+    }
+}
+
+#[test]
+fn transferred_slots_stop_counting_only_after_the_last_copy_leaves_peppy() {
+    let (op, mut input, [guard, style, _]) = emblems::setup();
+    input.count_peppy_emblems = true;
+    input.peppy = Some(PeppyReplay {
+        emblems: [A, A, emblems::STYLE],
+        transfer_on_entry: [Some(2), Some(3), Some(2)],
+    });
+    let mut game = emblems::choose(116, &op, &input);
+    assert_eq!(game.run().trait_status(guard).members, 1);
+    assert_eq!(game.run().trait_status(style).members, 2);
+    advance(&mut game);
+    let run = game.preparation().unwrap();
+    assert_eq!(run.trait_status(guard).members, 1);
+    assert_eq!(run.trait_status(style).members, 1);
+    let unit = run.field()[0].unwrap();
+    for i in 0..2 {
+        assert!(run.equip_from_bag(run.equipment()[i].instance_id, unit));
+    }
+    assert_eq!(run.trait_status(guard).active_threshold, 2);
+    assert_eq!(run.trait_status(style).active_threshold, 2);
+    let old = game.start_battle(|| 7).unwrap();
+    let retry = game.restart_battle().unwrap();
+    assert_eq!(
+        game.finish_battle(
+            old.id,
+            NodeResult::Win,
+            100.0,
+            &mut vec![],
+            |_| unreachable!()
+        ),
+        Err(FinishNodeError::StaleAttempt)
+    );
+    game.finish_battle(retry.id, NodeResult::Win, 100.0, &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(game.route().stage(), RouteStage::InvestmentChoice);
+    assert_eq!(game.run().trait_status(guard).members, 2);
+    advance(&mut game);
+    assert_eq!(game.run().equipment().len(), 3);
+    assert_eq!(game.run().trait_status(guard).members, 1);
+    assert_eq!(game.run().trait_status(style).members, 2);
+}
+
+#[test]
+fn garden_uses_the_emblems_that_remain_after_the_entry_transfer() {
+    let mut op = opening();
+    let catalog = std::sync::Arc::get_mut(&mut op.catalog).unwrap();
+    catalog
+        .bind_s2_roles(&[140502, 141302, 120402, 110502, 121102, 120802])
+        .unwrap();
+    let garden = catalog
+        .define_s2_trait(100202, run_core::TraitKind::Faction, [3, 5, 7, 10])
+        .unwrap();
+    for role in [140502, 141302] {
+        catalog.set_innate_traits(catalog.s2_character(role).unwrap(), [garden]);
+    }
+    assert!(catalog.set_garden(garden, &[run_core::ChimeraKind::Ordinary; 3], &[]));
+    let emblem = 355100202;
+    let mut input = EnvironmentInputs {
+        count_peppy_emblems: true,
+        equipment: EquipmentCatalog::new(
+            [],
+            ReforgePool::new(vec![], vec![], vec![], vec![emblem], [51, 52]),
+            Default::default(),
+        )
+        .into(),
+        ..Default::default()
+    };
+    for entry in [1, 2] {
+        input.peppy = Some(PeppyReplay {
+            emblems: [emblem; 3],
+            transfer_on_entry: [Some(entry); 3],
+        });
+        let mut game = emblems::choose(116, &op, &input);
+        let expected = u32::from(entry == 2);
+        let state = game.run().garden().unwrap();
+        assert_eq!((state.pending(), state.energy()), (expected, expected));
+        advance(&mut game);
+        let state = game.run().garden().unwrap();
+        assert_eq!(game.run().trait_status(garden).members, 2);
+        assert_eq!((state.pending(), state.energy()), (expected, expected));
+    }
+}

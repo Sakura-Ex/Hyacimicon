@@ -42,6 +42,7 @@ pub struct Peppy {
 #[derive(Clone)]
 pub(super) struct Companion {
     visible: Peppy,
+    count_emblems: bool,
     transfer_on_entry: [Option<usize>; 3],
 }
 
@@ -83,11 +84,12 @@ impl Companion {
                 npc_id,
                 slots: replay.emblems.map(PeppyEmblem::Worn),
             },
+            count_emblems: inputs.count_peppy_emblems,
             transfer_on_entry: replay.transfer_on_entry,
         }))
     }
 
-    pub(super) fn enter(&mut self, entry: usize, items: &mut Items) {
+    fn enter(&mut self, entry: usize, items: &mut Items) {
         for (slot, due) in self.visible.slots.iter_mut().zip(self.transfer_on_entry) {
             if due == Some(entry)
                 && let PeppyEmblem::Worn(definition) = *slot
@@ -102,7 +104,39 @@ impl Companion {
     }
 }
 
+impl Effect {
+    pub(super) fn counted_emblems(&self) -> impl Iterator<Item = u32> + '_ {
+        let slots = match self {
+            Self::Peppy(p) if p.count_emblems => &p.visible.slots[..],
+            _ => &[],
+        };
+        slots.iter().filter_map(|slot| match slot {
+            PeppyEmblem::Worn(definition) => Some(*definition),
+            PeppyEmblem::Transferred { .. } => None,
+        })
+    }
+}
+
 impl RunState {
+    pub(crate) fn enter_environment_emblems(&mut self, entry: usize) {
+        if let Some(Effect::Peppy(companion)) =
+            self.environment.as_mut().map(|active| &mut active.effect)
+        {
+            companion.enter(entry, &mut self.items);
+            if companion.count_emblems {
+                self.sync_trait_effects();
+            }
+        }
+    }
+
+    /// 只向羁绊模块传递当前生效的羁绊，不传未发生的掉落时间。
+    pub(crate) fn environment_emblems(&self) -> impl Iterator<Item = crate::TraitId> + '_ {
+        self.environment
+            .iter()
+            .flat_map(|active| active.effect.counted_emblems())
+            .filter_map(|definition| self.emblem_trait(definition))
+    }
+
     pub fn peppy(&self) -> Option<Peppy> {
         match &self.environment.as_ref()?.effect {
             Effect::Peppy(companion) => Some(companion.visible),

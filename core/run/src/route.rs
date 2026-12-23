@@ -832,6 +832,8 @@ impl RouteProgress {
             }
             run.enter_environment_plane(plane);
         }
+        // 试算按本次转移后仍持有的星徽结算入场羁绊。
+        run.enter_environment_emblems(self.entered_nodes);
         run.enter_trailblaze_node();
         run.enter_garden_node();
         run.grant_entry_recruits();

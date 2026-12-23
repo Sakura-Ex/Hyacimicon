@@ -117,7 +117,7 @@ impl RunState {
             native.contains(&id)
                 || extra.contains(&id)
                 || self.imbibitor_contributes(ch, id)
-                || self.traits.worn_emblems.contains(&(ch, id))
+                || self.traits.worn_emblems.contains(&(Some(ch), id))
         };
         (has(rules.elation), has(rules.moon_game))
     }
