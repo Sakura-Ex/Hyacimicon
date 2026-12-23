@@ -717,6 +717,13 @@ impl<'a> ModifierBook<'a> {
             })
     }
 
+    /// 此实体是否持有该来源可单独撤销的状态。
+    pub(crate) fn has_source(&self, id: ModifierId, source: usize) -> bool {
+        self.instances
+            .iter()
+            .any(|m| m.state.id == id && !m.shared() && m.source_index == source)
+    }
+
     /// 按 ID 和可选来源移除状态，返回移除数量和是否需要刷新生命上限。
     pub fn remove(&mut self, id: ModifierId, source: Option<usize>) -> (usize, bool) {
         let before = self.instances.len();

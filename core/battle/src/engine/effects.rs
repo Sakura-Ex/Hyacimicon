@@ -305,6 +305,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Effect::AddModifier { .. }
                     | Effect::TransferModifier { .. }
                     | Effect::RemoveModifier { .. }
+                    | Effect::RevokeModifier { .. }
                     | Effect::SetHpFraction { .. }
                     | Effect::ResetHpLoss { .. }
                     | Effect::Speed { .. }
@@ -1002,6 +1003,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref stacks,
                 target,
             } => self.add_modifier(actor, action, id, stacks, target)?,
+            Effect::RevokeModifier { ref id } => self.revoke_modifier(actor, id)?,
             Effect::RemoveModifier {
                 ref id,
                 from_any_source,

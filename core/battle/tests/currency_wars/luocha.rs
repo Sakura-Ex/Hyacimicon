@@ -275,6 +275,70 @@ fn revival_clears_the_expired_field_and_attack_bonus() {
 }
 
 #[test]
+fn field_revocation_preserves_another_source_on_a_restrained_ally() {
+    let mut b = build(1203);
+    b.technique = true;
+    b.eidolons = 1;
+    let mut s = raw(Front, 1);
+    s.allies[2].initial_hp = 6000.;
+    s.allies[2].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.8,
+        av_penalty: 0.,
+    });
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("lethal", vec![damage(6100., Target::AllEnemies)])];
+    s.max_actions = 2;
+    s.max_av = 80.;
+    s.allies[0].initial_hp = 5000.;
+    let mut lock = s.register_restraint().unwrap();
+    if let Effect::AddModifier { target, .. } = &mut lock {
+        *target = Target::EnemyLowestHp;
+    }
+    s.waves[0][0].actions[0].effects.insert(0, lock);
+    let mut s = install(s, b);
+    // 同名的第二份效果来自队友，不能随罗刹的结界一起消失。
+    s.mechanics.register_trigger(Trigger::new(
+        "a",
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "luocha.field".into(),
+            target: Target::SelfUnit,
+            stacks: battle_core::expression::Expression::Constant { value: 1. },
+        }],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("f0".into()),
+        ..Trigger::new(
+            "a",
+            BattleEvent::TurnEnd,
+            vec![Effect::RemoveModifier {
+                id: "cw/status/restraint".into(),
+                from_any_source: true,
+                target: Target::ParticipantRoster,
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    let ally = state(&r, "a");
+    close(ally.hp, 5000.);
+    assert!(!ally.modifiers.iter().any(|m| m.id == "cw/status/restraint"));
+    assert_eq!(
+        ally.modifiers
+            .iter()
+            .filter(|m| m.id == "luocha.field")
+            .map(|m| m.source.as_str())
+            .collect::<Vec<_>>(),
+        ["a"]
+    );
+    let luo = state(&r, "luo");
+    assert!(luo.alive);
+    assert_eq!(luo.revivals_left, 0);
+    close(luo.dynamic_values["luocha.field_turns"], 0.);
+    assert!(!luo.modifiers.iter().any(|m| m.id == "luocha.field"));
+}
+
+#[test]
 fn failed_second_definition_preserves_the_template_for_retry() {
     let mut s = raw(Front, 1);
     let mut b = build(120302);

@@ -330,6 +330,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    /// 直接从状态持有者撤销，沿用普通移除的联动、生命上限刷新与事件记录。
+    pub(super) fn revoke_modifier(&mut self, actor: usize, id: &str) -> Result<(), String> {
+        let Some(key) = self.modifier_index.resolve(id) else {
+            return Ok(());
+        };
+        let holders = self
+            .units
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| u.modifiers.has_source(key, actor).then_some(i))
+            .collect();
+        self.remove_modifier_from_targets(actor, key, Some(actor), None, holders)
+    }
+
     pub(super) fn remove_modifier(
         &mut self,
         actor: usize,

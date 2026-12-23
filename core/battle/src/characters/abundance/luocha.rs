@@ -264,7 +264,13 @@ impl Kit {
         b.eidolons >= 1 || self.damage.is_some() || self.aura_penetration.is_some()
     }
     fn field(&self, b: &CharacterBuild, on: bool) -> Vec<Effect> {
-        let change = if on { apply } else { remove };
+        let change = |id: &str, target| {
+            if on {
+                apply(id, target)
+            } else {
+                Effect::RevokeModifier { id: id.into() }
+            }
+        };
         let mut effects = vec![];
         if self.has_aura(b) {
             effects.push(change(AURA, AllAllies));
@@ -602,9 +608,6 @@ impl Kit {
             }
         }
         let mut clear = self.field(b, false);
-        if self.has_aura(b) {
-            clear.push(remove(AURA, Target::DefeatedSelf));
-        }
         clear.extend([FIELD, STACKS, CD].map(|key| Effect::SetDynamicValue {
             key: key.into(),
             value: n(0.),
