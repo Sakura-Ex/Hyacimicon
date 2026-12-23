@@ -39,8 +39,6 @@ pub(super) struct ActiveAction<'a> {
     definition: &'a Action,
     /// 追击只继承敌方攻击目标。省略选敌时按动作定义判断。
     accepts_primary: Option<bool>,
-    /// 分段技能从第一组起按实际命中的目标追击。后段也可能仅用主目标回能。
-    segmented_targeting: bool,
 }
 
 impl ActiveAction<'_> {
@@ -98,6 +96,14 @@ impl DecisionBuffers {
             units: std::mem::take(&mut decision.observation.units),
         }
     }
+}
+
+/// 回合选招和排队施放共用动作定义。首个分组可在第一次重新选敌前结束。
+fn reselects_enemy(action: &Action) -> bool {
+    action
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::SelectNextEnemy { .. }))
 }
 
 /// 群攻可以直接命中全体，也可以先选中全体再逐个结算。
@@ -471,9 +477,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         // 重新选敌和友方技能按实际命中继承。普通动作与连击仍沿用原动作绑定。
-        let by_hit = self
-            .current_action
-            .is_some_and(|a| a.segmented_targeting || self.targets_allies(a.actor, a.definition));
+        let by_hit = self.current_action.is_some_and(|a| {
+            reselects_enemy(a.definition) || self.targets_allies(a.actor, a.definition)
+        });
         let target = if by_hit {
             self.attack.hit_primary()
         } else {
@@ -1144,11 +1150,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary: Option<usize>,
     ) -> Result<(), String> {
         let skill = self.units[actor].spec.actions.get(action);
-        if !skill
-            .effects
-            .iter()
-            .any(|e| matches!(e, Effect::SelectNextEnemy { .. }))
-        {
+        if !reselects_enemy(skill) {
             return self.act(actor, action, mode, primary);
         }
         let point = if matches!(mode, CastMode::ExtraTurn(_)) {
@@ -1157,8 +1159,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             DecisionPoint::NormalTurn
         };
         self.begin_action(actor, skill, None, mode, primary)?;
-        // 第一次重新选敌前就可能有 AttackFinish，须在执行任何一组效果前确定继承方式。
-        self.track_segment_hits();
         self.advance_turn_segments(
             Segment {
                 actor,
@@ -1196,12 +1196,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.apply_attack_effects(actor, &skill.id, remaining)?;
         }
         self.finish_action(actor, skill, None)
-    }
-
-    pub(super) fn track_segment_hits(&mut self) {
-        if let Some(active) = &mut self.current_action {
-            active.segmented_targeting = true;
-        }
     }
 
     pub(super) fn resume_segment(&mut self, target: Option<usize>) -> Result<(), String> {
@@ -1331,7 +1325,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: action.kind,
             mode,
             definition: action,
-            segmented_targeting: false,
             accepts_primary: primary_target.map(|i| self.units[i].ally != self.units[actor].ally),
         });
         self.attack.owner = Some(actor);
