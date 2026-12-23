@@ -819,6 +819,50 @@ mod recorded {
     }
 
     #[test]
+    fn an_extra_skill_also_tracks_the_first_group_before_retargeting() {
+        let mut s = scene(vec![
+            damage(1., Target::AbilityTarget),
+            Effect::Request {
+                kind: RequestKind::ExtraSkill,
+                target: Target::SelfUnit,
+                action: Some("extra".into()),
+            },
+        ]);
+        s.max_actions = 3;
+        s.waves[0][1].initial_hp = 500.;
+        s.mechanics.triggers[0].action = Some("extra".into());
+        s.allies[0].actions.push(Action {
+            kind: ActionKind::Skill,
+            ..action(
+                "extra",
+                vec![
+                    damage(10., Target::EnemyLowestHp),
+                    Effect::AttackFinish,
+                    enemy_segment(),
+                    damage(5., Target::AbilityTarget),
+                    Effect::AttackFinish,
+                ],
+            )
+        });
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        let skip = json!({"point":"insert","choice":{"kind":"skip"}});
+        let script: ReplayScript = serde_json::from_value(json!({
+            "schema_version":1, "steps":[
+                skip,
+                {"point":"normal_turn","choice":{"kind":"action","actor":"ally","action":"strike","target":"a"}},
+                skip, skip
+            ],
+            "random_outcomes":[{"step":3,"actor":"hunter","action":"chase",
+                "result":{"kind":"uniform_enemy","target":"c"}}]
+        })).unwrap();
+        let replayed = replay(&file, 42, &script).unwrap();
+        let r = replayed.battle_result();
+        close(state(r, "a").hp, 999.);
+        close(state(r, "b").hp, 485.);
+        close(state(r, "c").hp, 900.);
+    }
+
+    #[test]
     fn invalidated_requests_neither_draw_nor_pay() {
         for reason in ["empty", "locked", "energy", "points"] {
             let mut s = scene(vec![damage(10., Target::AllEnemies)]);
