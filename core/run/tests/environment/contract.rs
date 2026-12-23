@@ -227,6 +227,95 @@ fn a_full_bench_keeps_the_reward_and_a_ninth_copy_promotes_before_the_deal() {
 }
 
 #[test]
+fn boss_recruit_cash_and_crown_income_are_checked_before_finishing_the_reward_battle() {
+    use run_core::{CrystalDrop, CrystalQuality, MoonLordRules};
+    let mut catalog =
+        CharacterCatalog::new([3, 2, 0, 1, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 120402, 110502, 121102, 151112])
+        .unwrap();
+    let aha = catalog.s2_character(151112).unwrap();
+    let elation = catalog
+        .define_s2_trait(200702, TraitKind::Style, [2, 4])
+        .unwrap();
+    let moon = catalog.define_trait(TraitKind::Faction, [2, 4]);
+    catalog.set_innate_traits(aha, [elation]);
+    let op = StandardOpening {
+        catalog: catalog.into(),
+        ..opening()
+    };
+    let input = EnvironmentInputs {
+        contract: Some(ContractDraws {
+            emblem: 355200702,
+            boss_recruits: [aha; 3],
+        }),
+        count_crown_income: true,
+        equipment: EquipmentCatalog::new(
+            [],
+            ReforgePool::new(
+                vec![],
+                vec![350701],
+                vec![],
+                vec![355200702],
+                [350601, 350602],
+            ),
+            Default::default(),
+        )
+        .into(),
+        ..Default::default()
+    };
+    let mut game = emblems::choose(118, &op, &input);
+    let run = game.preparation().unwrap();
+    assert!(run.enable_moon_lord(MoonLordRules::new(aha, elation, moon)));
+    while game.route().current().id != "1-6" {
+        advance(&mut game);
+    }
+    let run = game.preparation().unwrap();
+    let crystal = run.add_crystal(CrystalQuality::Gold, vec![CrystalReward::Character(aha); 5]);
+    run.open_crystal(crystal).unwrap();
+    assert_eq!(run.character_cost(aha), 5);
+    let crown = run.add_equipment(350701);
+    assert!(run.equip_from_bag(crown, run.field()[0].unwrap()));
+    advance(&mut game);
+    advance(&mut game);
+    assert_eq!(game.route().current().id, "1-8");
+
+    // 本关收入 12，宝钻第 3 次结算再给 1，紧接着的首领招募折现 5。
+    let saved = game.clone();
+    let mut drops = vec![CrystalDrop {
+        quality: CrystalQuality::Blue,
+        contents: [CrystalReward::Coins(7)].into(),
+    }];
+    game.preparation().unwrap().set_coins(u32::MAX - 17);
+    let start = game.start_battle(|| 18).unwrap();
+    let before = format!("{game:?}");
+    assert_eq!(
+        game.finish_battle(
+            start.id,
+            NodeResult::Win,
+            100.,
+            &mut drops,
+            |_| unreachable!()
+        ),
+        Err(FinishNodeError::BalanceOverflow)
+    );
+    assert_eq!(format!("{game:?}"), before);
+    assert!(game.require_attempt(start.id).is_ok());
+    assert_eq!(drops.len(), 1);
+
+    let mut retry = saved;
+    retry.preparation().unwrap().set_coins(u32::MAX - 18);
+    let start = retry.start_battle(|| 18).unwrap();
+    let (paid, _) = retry
+        .finish_battle(start.id, NodeResult::Win, 100., &mut drops, |_| 0)
+        .unwrap();
+    assert_eq!(paid.gold.total(), 13);
+    assert!(drops.is_empty());
+    assert_eq!(retry.run().coins(), u32::MAX);
+    assert_eq!(retry.route().current().id, "1-9");
+}
+
+#[test]
 fn future_contract_awards_stay_out_of_preparation_diagnostics() {
     let (op, mut input) = setup(true);
     let replay = |inputs: &EnvironmentInputs| {

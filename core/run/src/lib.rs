@@ -154,16 +154,19 @@ impl RunState {
         self.investment_loss_multiplier = multiplier;
     }
 
-    fn settle_combat_health(&mut self, loss: u32) {
+    fn preview_combat_health(&self, loss: u32) -> (u32, bool) {
         let after_loss = i64::from(self.health.current)
             - i64::from(loss) * i64::from(self.investment_loss_multiplier);
         let healing = 2 * u32::from(self.long_campaign);
-        let (hp, used) = final_health(
+        final_health(
             after_loss,
             healing,
             self.health.maximum,
             self.insurance_available,
-        );
+        )
+    }
+
+    fn settle_combat_health(&mut self, (hp, used): (u32, bool)) {
         self.health.current = hp;
         self.insurance_available &= !used;
     }

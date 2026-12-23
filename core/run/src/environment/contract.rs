@@ -84,11 +84,10 @@ impl RunState {
         Ok(())
     }
 
-    pub(crate) fn enter_environment_boss(&mut self, plane: usize) {
-        if let Some(Effect::Contract(draws)) =
-            self.environment.as_ref().map(|active| &active.effect)
-        {
-            self.grant_reward_character(draws.boss_recruits[plane]);
+    pub(crate) fn contract_recruit(&self, plane: usize) -> Option<CharacterId> {
+        match &self.environment.as_ref()?.effect {
+            Effect::Contract(draws) => Some(draws.boss_recruits[plane]),
+            _ => None,
         }
     }
 }

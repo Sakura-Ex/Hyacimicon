@@ -254,11 +254,36 @@ impl RunState {
     pub fn recurring_recruits(&self) -> &[crate::CharacterId] {
         &self.recurring_recruits
     }
+}
 
-    fn grant_entry_recruits(&mut self) {
-        for i in 0..self.recurring_recruits.len() {
-            self.grant_reward_character(self.recurring_recruits[i]);
+// 先确定下一步实际发放的角色，余额校验和发放共用同一份名单。投资、补给待选时不预支招募。
+struct RouteAdvance {
+    index: usize,
+    stage: RouteStage,
+    recruits: Vec<crate::CharacterId>,
+}
+
+impl RouteAdvance {
+    fn new(index: usize, stage: RouteStage, run: &RunState) -> Self {
+        let mut recruits = Vec::new();
+        if stage == RouteStage::NodeEntered {
+            recruits.extend_from_slice(run.recurring_recruits());
+            let node = ROUTE[index];
+            if node.kind == NodeKind::Boss
+                && let Some(ch) = run.contract_recruit(usize::from(node.id.as_bytes()[0] - b'1'))
+            {
+                recruits.push(ch);
+            }
         }
+        Self {
+            index,
+            stage,
+            recruits,
+        }
+    }
+
+    fn fits(&self, run: &RunState, coins: u32) -> bool {
+        run.character_rewards_fit(coins, self.recruits.iter().copied())
     }
 }
 
@@ -274,12 +299,16 @@ impl RouteProgress {
             ..Self::default()
         };
         route.sync_version(run);
-        route.apply_entry(run, below);
+        route.apply_entry(run, Vec::new(), below);
         route
     }
 
     pub fn current(&self) -> RouteNode {
-        let mut node = ROUTE[self.index];
+        self.node_at(self.index)
+    }
+
+    fn node_at(&self, index: usize) -> RouteNode {
+        let mut node = ROUTE[index];
         match self.environment {
             EnvironmentRoute::SupplyBeforeBoss
                 if node.kind == NodeKind::Boss && self.stage == RouteStage::SupplyChoice =>
@@ -490,9 +519,14 @@ impl RouteProgress {
         let steps = 1 + u8::from(perfect_battle);
         let perfect = perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. });
         let settlement = run.preview_with_perfect(event, opening_coins, perfect);
-        let gift = run.advance_environment_countdown(steps, settlement.gold.total())?;
-        if let Some(loss) = health_loss {
-            run.settle_combat_health(loss);
+        let health = health_loss.map(|loss| run.preview_combat_health(loss));
+        let defeated =
+            matches!(outcome, NodeOutcome::Combat { .. }) && matches!(health, Some((0, _)));
+        let next = self.plan_advance(run, defeated);
+        let gift =
+            run.advance_environment_countdown(steps, settlement.gold.total(), &next.recruits)?;
+        if let Some(health) = health {
+            run.settle_combat_health(health);
         }
         run.apply_settlement(event, settlement, perfect);
         for drop in drops.drain(..) {
@@ -507,13 +541,7 @@ impl RouteProgress {
         if outcome == NodeOutcome::TeaBreakClaimed {
             self.tea_break_claimed = true;
         }
-        let next = if matches!(outcome, NodeOutcome::Combat { .. }) && run.health.current == 0 {
-            self.record_step(run);
-            self.stage = RouteStage::Finished;
-            RouteChange::Finished
-        } else {
-            self.advance(run, below)
-        };
+        let next = self.advance(next, run, below);
         Ok((settlement, next))
     }
 
@@ -634,8 +662,9 @@ impl RouteProgress {
                 });
             }
         }
-        self.record_step(run);
-        Ok(self.enter(run, below))
+        let next = RouteAdvance::new(self.index, RouteStage::NodeEntered, run);
+        self.advance_after_external_grant(next, run, below)
+            .map_err(WrongStage)
     }
 
     /// Called after the selected strategy is applied. The result signals node entry.
@@ -646,8 +675,8 @@ impl RouteProgress {
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::InvestmentChoice)?;
         self.require_current(run)?;
-        self.record_step(run);
-        Ok(self.enter(run, below))
+        let next = RouteAdvance::new(self.index, RouteStage::NodeEntered, run);
+        self.advance_after_external_grant(next, run, below)
     }
 
     /// 147 的计奖策略数由策略服务按实际获得结果提供。不能按第几次选择推算。
@@ -665,9 +694,12 @@ impl RouteProgress {
             .checked_mul(2)
             .and_then(|reward| run.coins().checked_add(reward))
             .ok_or(BalanceOverflow)?;
+        let next = RouteAdvance::new(self.index, RouteStage::NodeEntered, run);
+        if !next.fits(run, balance) {
+            return Err(BalanceOverflow);
+        }
         run.set_coins(balance);
-        self.record_step(run);
-        Ok(self.enter(run, below))
+        Ok(self.advance(next, run, below))
     }
 
     /// 选择可见候选中的一组，发放后进入正式节点。
@@ -698,8 +730,13 @@ impl RouteProgress {
                 actual: options[index].equipment.len(),
             });
         }
+        let next = self.plan_advance(run, false);
+        let characters = std::iter::once(option.character).chain(next.recruits.iter().copied());
+        if !run.character_rewards_fit(run.coins(), characters) {
+            return Err(TakeSupplyError::BalanceOverflow);
+        }
         option.grant(run);
-        Ok(self.advance(run, below))
+        Ok(self.advance(next, run, below))
     }
 
     /// 外部已校验补给候选并发放一组奖励后，只推进路线。由本模块发放时使用 take_supply。
@@ -710,7 +747,7 @@ impl RouteProgress {
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::SupplyChoice)?;
         self.require_current(run)?;
-        Ok(self.advance(run, below))
+        self.advance_after_external_grant(self.plan_advance(run, false), run, below)
     }
 
     /// 仅推进已由外层结算的节点，不含胜负和进度。环境倒计时须使用 finish_node。
@@ -723,12 +760,22 @@ impl RouteProgress {
         self.require_current(run)?;
         // 外部已入账后失去人口加成，恢复容量后只重试推进。
         if run.over_population_limit() {
-            return Err(WrongRouteStage {
-                expected: self.stage,
-                actual: RouteStage::Stale,
-            });
+            return Err(self.stale());
         }
-        Ok(self.advance(run, below))
+        self.advance_after_external_grant(self.plan_advance(run, false), run, below)
+    }
+
+    // 外层已经入账。余额与本次入场不相容时，保持待选或当前节点，只重试推进。
+    fn advance_after_external_grant(
+        &mut self,
+        next: RouteAdvance,
+        run: &mut RunState,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<RouteChange, WrongRouteStage> {
+        if !next.fits(run, run.coins()) {
+            return Err(self.stale());
+        }
+        Ok(self.advance(next, run, below))
     }
 
     pub(crate) fn require_stage(&self, expected: RouteStage) -> Result<(), WrongRouteStage> {
@@ -745,10 +792,14 @@ impl RouteProgress {
         if self.version == Self::version_for(run) {
             return Ok(());
         }
-        Err(WrongRouteStage {
+        Err(self.stale())
+    }
+
+    fn stale(&self) -> WrongRouteStage {
+        WrongRouteStage {
             expected: self.stage,
             actual: RouteStage::Stale,
-        })
+        }
     }
 
     pub(crate) fn sync_version(&mut self, run: &RunState) {
@@ -771,20 +822,17 @@ impl RouteProgress {
         }
     }
 
-    fn advance(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
-        self.record_step(run);
+    fn plan_advance(&self, run: &RunState, defeated: bool) -> RouteAdvance {
         // 额外补给和首领共用一个位置。末关也要先进入首领战，再判断路线结束。
         if self.stage == RouteStage::SupplyChoice && ROUTE[self.index].kind == NodeKind::Boss {
-            return self.enter(run, below);
+            return RouteAdvance::new(self.index, RouteStage::NodeEntered, run);
         }
-        if self.index + 1 == ROUTE.len() {
-            self.stage = RouteStage::Finished;
-            return RouteChange::Finished;
+        let index = self.index + 1;
+        if defeated || index == ROUTE.len() {
+            return RouteAdvance::new(self.index, RouteStage::Finished, run);
         }
-
-        self.index += 1;
-        let node = self.current();
-        self.stage = match node.kind {
+        let node = self.node_at(index);
+        let stage = match node.kind {
             NodeKind::Boss if self.environment == EnvironmentRoute::SupplyBeforeBoss => {
                 RouteStage::SupplyChoice
             }
@@ -798,24 +846,42 @@ impl RouteProgress {
                 RouteStage::QualityInvestmentChoice
             }
             _ if node.investment_before_entry => RouteStage::InvestmentChoice,
-            _ => return self.enter(run, below),
+            _ => RouteStage::NodeEntered,
         };
-        RouteChange::ChoiceRequired {
-            node: self.current(),
-            stage: self.stage,
+        RouteAdvance::new(index, stage, run)
+    }
+
+    fn advance(
+        &mut self,
+        next: RouteAdvance,
+        run: &mut RunState,
+        below: impl FnMut(usize) -> usize,
+    ) -> RouteChange {
+        self.record_step(run);
+        self.index = next.index;
+        self.stage = next.stage;
+        match self.stage {
+            RouteStage::Finished => RouteChange::Finished,
+            RouteStage::NodeEntered => {
+                self.entered_nodes += 1;
+                run.enter_svarog_node();
+                run.enter_phainon_node();
+                self.apply_entry(run, next.recruits, below);
+                RouteChange::Entered(self.current())
+            }
+            stage => RouteChange::ChoiceRequired {
+                node: self.current(),
+                stage,
+            },
         }
     }
 
-    fn enter(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
-        self.stage = RouteStage::NodeEntered;
-        self.entered_nodes += 1;
-        run.enter_svarog_node();
-        run.enter_phainon_node();
-        self.apply_entry(run, below);
-        RouteChange::Entered(self.current())
-    }
-
-    fn apply_entry(&self, run: &mut RunState, below: impl FnMut(usize) -> usize) {
+    fn apply_entry(
+        &self,
+        run: &mut RunState,
+        recruits: Vec<crate::CharacterId>,
+        below: impl FnMut(usize) -> usize,
+    ) {
         let node = self.current();
         let plane = match node.id {
             "1-1" => Some(0),
@@ -836,9 +902,8 @@ impl RouteProgress {
         run.enter_environment_emblems(self.entered_nodes);
         run.enter_trailblaze_node();
         run.enter_garden_node();
-        run.grant_entry_recruits();
-        if node.kind == NodeKind::Boss {
-            run.enter_environment_boss(usize::from(node.id.as_bytes()[0] - b'1'));
+        for character in recruits {
+            run.grant_reward_character(character);
         }
         // 先结算入场经验或更新轮岗费用，锁店只跳过发牌。
         run.apply_environment_entry(self.entered_nodes);
@@ -1358,14 +1423,14 @@ mod settlement_tests {
         });
         run.set_health_bonuses(true, true);
         run.set_investment_loss_multiplier(2);
-        run.settle_combat_health(3);
+        run.settle_combat_health(run.preview_combat_health(3));
         assert_eq!((run.health().current, run.insurance_available()), (1, true));
-        run.settle_combat_health(3);
+        run.settle_combat_health(run.preview_combat_health(3));
         assert_eq!(
             (run.health().current, run.insurance_available()),
             (1, false)
         );
-        run.settle_combat_health(3);
+        run.settle_combat_health(run.preview_combat_health(3));
         assert_eq!(run.health().current, 0);
     }
 

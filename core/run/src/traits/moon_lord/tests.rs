@@ -92,6 +92,55 @@ fn crystal_rewards_keep_character_refunds_and_reject_the_whole_batch_on_overflow
 }
 
 #[test]
+fn recurring_refunds_wait_for_the_choice_and_share_one_limit_with_the_supply() {
+    use crate::{
+        SupplyOption,
+        route::{RouteProgress, RouteStage},
+    };
+    let (mut run, rules) = setup();
+    reach_five(&mut run, rules.aha);
+    let mut route = RouteProgress::default();
+    route.complete_node(&mut run, |_| 0).unwrap();
+    run.recurring_recruits.push(rules.aha);
+    run.set_coins(u32::MAX);
+    route.complete_node(&mut run, |_| unreachable!()).unwrap();
+    assert_eq!(route.stage(), RouteStage::InvestmentChoice);
+    assert!(
+        route
+            .complete_investment(&mut run, |_| unreachable!())
+            .is_err()
+    );
+    assert_eq!(route.stage(), RouteStage::InvestmentChoice);
+    run.set_coins(u32::MAX - 5);
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    assert_eq!(run.coins(), u32::MAX);
+
+    run.set_coins(0);
+    for _ in 0..2 {
+        route.start_battle(&run).unwrap();
+        route.complete_node(&mut run, |_| 0).unwrap();
+    }
+    assert_eq!(route.stage(), RouteStage::SupplyChoice);
+    let options = [SupplyOption {
+        character: rules.aha,
+        equipment: &[350701],
+    }];
+    // 单看补给或下个节点的招募均可入账，合计需要十枚金币的余量。
+    run.set_coins(u32::MAX - 9);
+    assert_eq!(
+        route.take_supply(&mut run, &options, 0, |_| unreachable!()),
+        Err(crate::TakeSupplyError::BalanceOverflow)
+    );
+    assert_eq!(run.coins(), u32::MAX - 9);
+    assert!(run.equipment().is_empty());
+    assert_eq!(route.stage(), RouteStage::SupplyChoice);
+    run.set_coins(u32::MAX - 10);
+    route.take_supply(&mut run, &options, 0, |_| 0).unwrap();
+    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.equipment().len(), 1);
+}
+
+#[test]
 fn purchases_and_projectors_fill_power_without_extra_slots_or_hidden_copies() {
     let (mut run, rules) = setup();
     let aha = rules.aha;

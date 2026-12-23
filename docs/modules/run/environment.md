@@ -130,7 +130,7 @@
 
 礼物最快在 1-7 到期，届时至少收入 5 金币。确认环境时，若礼物中的直接金币连这 5 金币都容纳不下，返回 `InvalidGift`。独立开启的子矿单独校验。开战时不检查隐藏的礼物内容，避免提前透露奖励。
 
-路线结算时先检查本次实际收入，含利息和连胜金币。礼物和晶矿还会检查角色折现。已启用月主规则时，重复获得五费阿哈的金币与直接金币分别入账，合计超限时整批保留。余额溢出时，礼物到期节点返回 `FinishNodeError::GiftBalanceOverflow`，其他节点返回 `FinishNodeError::BalanceOverflow`。两种情况均保留原血量、进度、战斗尝试和待发掉落。
+路线结算先合计本关收入、到期礼物和本次自动入场的角色折现。常驻招募先于首领合同发放。若下一步需选择投资或补给，等确认选择时再检查对应招募。战败出局或路线结束时不预留下一关奖励。独立开启晶矿只检查该矿的内容。已启用月主规则时，重复获得五费阿哈的金币与直接金币分别入账，合计超限时整批保留。余额溢出时，礼物到期节点返回 `FinishNodeError::GiftBalanceOverflow`，其他节点返回 `FinishNodeError::BalanceOverflow`。两种情况均保留原血量、进度、战斗尝试和待发掉落。
 
 手动设置回放余额时，调用方需为本次收入预留空间，并在备战时保存 `MatchSession` 副本。礼物只剩一步时，任何有效战果都会触发发放。重开或暂离再入都沿用原余额。若结算溢出，回到备战副本修正余额，重新开战并提交原战果。重新开战会签发新编号，旧回执会被拒绝。若零余额也无法容纳该战果的连胜金币和礼物，需核对回放奖励输入并重新开局。[回放测试](../../../core/run/tests/environment/countdown.rs)覆盖溢出恢复、嵌套奖励、完胜、茶歇和满席发放。
 
@@ -216,7 +216,7 @@
 
 试算在 1-1 把星徽放入部品栏，在 1-9、2-7、3-7 正式进入首领节点时各给一张一星角色牌，先按奖励流程扣库、放置与升星，再自动发牌。满席时允许溢出。重开和离场再入不重发。[合同测试](../../../core/run/tests/environment/contract.rs)覆盖直接选择、蓝海转入、错误重试和连升。
 
-按[赛季物品](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonItem.json)对应的装备参数与[角色固有羁绊](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightRoleBasicInfo.json)核对 21 枚星徽的成员。实际抽取范围、概率、重复限制、星级、扣库和发牌顺序仍待实测。[效果参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L379-L407)中的 6、8、25 含义未明。程序不代抽，也不计算星徽的羁绊人数和战斗加成。
+按[赛季物品](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightSeasonItem.json)对应的装备参数与[角色固有羁绊](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightRoleBasicInfo.json)核对 21 枚星徽的成员。实际抽取范围、概率、重复限制、星级、扣库和发牌顺序仍待实测。[效果参数](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightPortalBuff.json#L379-L407)中的 6、8、25 含义未明。程序不代抽。合同发放的星徽沿用[星徽穿戴与计数](#星徽穿戴与计数)规则，已登记的羁绊由上阵穿戴者贡献人数。合同本身不另加战斗效果。
 
 ## 传入装备目录
 

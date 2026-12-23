@@ -11,6 +11,7 @@ pub struct SupplyOption<'a> {
 pub enum TakeSupplyError {
     WrongStage(WrongRouteStage),
     InvalidChoice,
+    BalanceOverflow,
     UnknownCharacter(CharacterId),
     InvalidEquipmentCount {
         index: usize,

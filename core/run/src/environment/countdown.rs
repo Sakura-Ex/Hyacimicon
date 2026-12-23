@@ -50,38 +50,38 @@ impl RunState {
         &mut self,
         steps: u8,
         income: u32,
+        recruits: &[crate::CharacterId],
     ) -> Result<Option<GiftPayout>, FinishNodeError> {
-        let after_income = self.coins.checked_add(income);
-        let gift_balance = match self.environment.as_ref().map(|active| &active.effect) {
+        let due = match self.environment.as_ref().map(|active| &active.effect) {
             Some(Effect::Gift {
                 remaining,
                 contents,
-            }) if *remaining > 0 && *remaining <= steps => {
-                let balance = after_income
-                    .and_then(|coins| self.checked_reward_balance(coins, contents))
-                    .ok_or(FinishNodeError::GiftBalanceOverflow)?;
-                Some(balance)
-            }
-            _ if after_income.is_none() => return Err(FinishNodeError::BalanceOverflow),
+            }) if *remaining > 0 && *remaining <= steps => Some(contents.as_ref()),
             _ => None,
         };
+        let opens = due.is_some();
+        let balance = self
+            .coins
+            .checked_add(income)
+            .and_then(|coins| self.checked_reward_balance(coins, due.unwrap_or_default(), recruits))
+            .ok_or(if opens {
+                FinishNodeError::GiftBalanceOverflow
+            } else {
+                FinishNodeError::BalanceOverflow
+            })?;
 
-        let effect = self.environment.as_mut().map(|active| &mut active.effect);
-        match (effect, gift_balance) {
-            (
-                Some(Effect::Gift {
-                    remaining,
-                    contents,
-                }),
-                Some(balance),
-            ) => {
+        match self.environment.as_mut().map(|active| &mut active.effect) {
+            Some(Effect::Gift {
+                remaining,
+                contents,
+            }) if opens => {
                 *remaining = 0;
                 Ok(Some(GiftPayout {
                     contents: std::mem::take(contents),
                     balance,
                 }))
             }
-            (Some(Effect::Hero { remaining, .. } | Effect::Gift { remaining, .. }), _) => {
+            Some(Effect::Hero { remaining, .. } | Effect::Gift { remaining, .. }) => {
                 *remaining = remaining.saturating_sub(steps);
                 Ok(None)
             }

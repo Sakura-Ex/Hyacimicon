@@ -95,23 +95,24 @@ impl RunState {
         }
         let pending = &self.crystals.pending;
         let index = pending.iter().position(|crystal| crystal.id == id)?;
-        let balance = self.checked_reward_balance(self.coins, &pending[index].contents)?;
+        let balance = self.checked_reward_balance(self.coins, &pending[index].contents, &[])?;
         let contents = self.crystals.pending.remove(index).contents;
         Some(self.grant_checked_rewards(contents, balance))
     }
 
-    /// 核对直接金币和角色折现的总容量，仅返回直接金币入账后的余额。子矿在开启时核对。
+    /// 按奖励和同次入场的发放顺序核对角色折现，仅返回直接金币入账后的余额。子矿在开启时核对。
     pub(crate) fn checked_reward_balance(
         &self,
         coins: u32,
         rewards: &[CrystalReward],
+        entry_recruits: &[CharacterId],
     ) -> Option<u32> {
         let balance = reward_balance(coins, rewards)?;
         let characters = rewards.iter().filter_map(|reward| match reward {
             CrystalReward::Character(ch) => Some(*ch),
             _ => None,
         });
-        self.character_rewards_fit(balance, characters)
+        self.character_rewards_fit(balance, characters.chain(entry_recruits.iter().copied()))
             .then_some(balance)
     }
 

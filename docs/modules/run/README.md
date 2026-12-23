@@ -510,7 +510,9 @@ let result = simulate(&scene, start.seed)?;
 
 `run.preview_node(event, opening_coins)` 预览收益，`run.settle_node(event, opening_coins)` 在正式完成节点时一次性入账金币与商店经验。两者都返回 `NodeSettlement`，其中 `gold` 包含金币明细和结算后的连胜数，`shop_xp` 是该节点发放的经验。利息取开战余额。开启[财富宝钻试算](environment.md#财富宝钻的周期收入)后，`gold.crown_gold` 与 `gold.miracle_gold` 分开记录，`gold.total()` 包含两项。
 
-上述入账接口要求余额和人口合法。手动设置余额或变更装备后，建议用 `try_settle_node`，遇到 `BalanceOverflow` 或 `PopulationExceeded` 时保留原状态。若外部已入账后才丢失人口加成，`complete_node` 会以 `Stale` 拒绝超限阵容。恢复容量后只重试推进，避免重复入账。
+上述入账接口要求余额和人口合法。手动设置余额或变更装备后，建议用 `try_settle_node`，遇到 `BalanceOverflow` 或 `PopulationExceeded` 时保留原状态。若外部已入账后才丢失人口加成，`complete_node` 会以 `Stale` 拒绝超限阵容。
+
+自动入场会发放常驻招募和首领合同角色。`take_supply` 合并检查补给角色和入场角色的折现，超限时返回 `TakeSupplyError::BalanceOverflow`，保留整组补给。147 的投资奖励同样计入本次余额检查。若外层已发放奖励，`complete_node`、`complete_supply` 及普通和品质投资的完成接口会以 `Stale` 拒绝无法容纳入场折现的推进。恢复容量或余额后只重试推进，避免重复入账。
 
 普通战斗、遭遇和首领使用 `CompletedNode::Battle(NodeResult::Win)` 或 `Loss`，常规奖励关使用 `CompletedNode::Reward(route.current())`。以上均发 2 点经验，并按商店已有规则升级和结转。补给使用 `Supply`，金币与经验均为 0。调用方确定幕后茶歇替代奖励战后，在 1-8、2-6 或 3-6 备战时调用 `MatchSession::claim_tea_break` 或 `RouteProgress::claim_tea_break`。每局限一次，成功按顺序收下本关晶矿并推进，失败保留掉落列表。领取奖励使用 `TeaBreak`，按领取时的金币余额计息，照发该关基础金币和连胜金币，经验为 0。见 4.7 资料快照 `a2fa24d` 的[玩家观察记录](../../game-data/match-observations.md)。
 
