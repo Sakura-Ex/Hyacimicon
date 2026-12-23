@@ -199,15 +199,20 @@ impl<F: DamageFormula> State<'_, F> {
         if !selecting_segment && action.next_target_segment(0).is_some() {
             return Err("segmented ultimate selects targets after launch".into());
         }
-        let friendly = self.targets_allies(actor, action);
-        if !friendly && !combo && !has_bound_enemy_hit(&action.effects, 0) {
+        // 分段窗口由当前选敌效果声明。首段可能选友方，后续段也可以只影响资源。
+        let friendly = !selecting_segment && self.targets_allies(actor, action);
+        if !selecting_segment && !friendly && !combo && !has_bound_enemy_hit(&action.effects, 0) {
             return Err("action does not accept a primary enemy target".into());
         }
-        let forced = self.forced_primary(actor, action);
+        let forced = if selecting_segment {
+            self.active_taunt_source(actor)
+        } else {
+            self.forced_primary(actor, action)
+        };
         Ok(self
             .candidates(actor, friendly == self.units[actor].ally)
             .filter(move |&i| forced.is_none_or(|source| source == i))
-            .filter(move |&i| self.accepts_primary(actor, action, i))
+            .filter(move |&i| selecting_segment || self.accepts_primary(actor, action, i))
             .map(|index| (index, self.units[index].spec.id)))
     }
 

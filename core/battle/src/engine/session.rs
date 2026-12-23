@@ -600,7 +600,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 .primary_candidates(actor, ActionId(op.action))?
                 .filter(|(_, name)| *name == target);
             let (index, _) = matches.next().ok_or_else(|| {
-                let side = if self.state.targets_allies(actor, action) {
+                let side = if point != DecisionPoint::SegmentTarget
+                    && self.state.targets_allies(actor, action)
+                {
                     "ally"
                 } else {
                     "enemy"

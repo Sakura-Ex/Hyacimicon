@@ -13,5 +13,6 @@ mod identifiers;
 mod manual_primary_target;
 #[cfg(feature = "diagnostics")]
 mod runtime_control;
+mod segmented_turn;
 #[cfg(feature = "diagnostics")]
 mod stepping;

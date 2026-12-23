@@ -178,6 +178,7 @@ impl<F: DamageFormula> State<'_, F> {
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
         self.attack_serial += 1;
+        self.attack.original_target = self.bound_target;
         self.attack.snapshot = Some(state::AttackSnapshot {
             id: self.attack_serial,
             damage_total: 0.,
@@ -276,13 +277,29 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         effects: &[Effect],
     ) -> Result<(), String> {
-        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
+        self.apply_attack_chunk(actor, action, effects, &[])
+    }
+
+    /// 后面还有攻击效果时，各组选敌沿用同一攻击帧。剩余效果只改资源或状态时，
+    /// 在最后一次攻击标记处收尾，允许调用方在下一个决策中看到监听结果。
+    pub(in crate::engine) fn apply_attack_chunk(
+        &mut self,
+        actor: usize,
+        action: &str,
+        effects: &[Effect],
+        following: &[Effect],
+    ) -> Result<(), String> {
+        if !self.has_attack_listener(BattleEvent::AttackCompleted) || self.attack.completed {
             return self.apply_effects(actor, action, effects);
         }
-        let Some(last) = effects.iter().rposition(can_extend_attack) else {
+        let end = effects
+            .iter()
+            .rposition(can_extend_attack)
+            .map_or(0, |i| i + 1);
+        if !following.is_empty() && (end == 0 || following.iter().any(can_extend_attack)) {
             return self.apply_effects(actor, action, effects);
-        };
-        let (body, tail) = effects.split_at(last + 1);
+        }
+        let (body, tail) = effects.split_at(end);
         self.apply_effects(actor, action, body)?;
         if self.attack.boundary == AttackBoundary::Manual {
             self.complete_attack(actor, action)?;
@@ -295,15 +312,18 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         action: &str,
     ) -> Result<(), String> {
-        self.finish_attack_group(actor, action)?;
+        if self.attack.boundary != AttackBoundary::Manual {
+            self.finish_attack_group(actor, action)?;
+        }
         self.complete_attack(actor, action)
     }
 
     /// 一次完整攻击共用命中名单，完成事件能读取各组命中过的状态。
     fn complete_attack(&mut self, actor: usize, action: &str) -> Result<(), String> {
-        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
+        if self.attack.completed || !self.has_attack_listener(BattleEvent::AttackCompleted) {
             return Ok(());
         }
+        self.attack.completed = true;
         self.attack
             .hit_modifiers
             .append(&mut self.attack.prior_hit_modifiers);
@@ -319,7 +339,12 @@ impl<F: DamageFormula> State<'_, F> {
         // 嵌套攻击切换整帧。当前帧仅允许追加，故原始名单始终是这段前缀。
         let count = self.attack.targets.len();
         self.attack.finished_len = Some(count);
-        let result = self.attack_event(event, actor, action, self.bound_target);
+        let target = if event == BattleEvent::AttackCompleted {
+            self.attack.original_target
+        } else {
+            self.bound_target
+        };
+        let result = self.attack_event(event, actor, action, target);
         self.attack.targets.truncate(count);
         self.attack.finished_len = None;
         result

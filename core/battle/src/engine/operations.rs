@@ -1153,11 +1153,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = segment.actor;
         let skill = self.units[actor].spec.actions.get(segment.action);
         let remaining = &skill.effects[from..];
-        if let Some(next) = remaining
-            .iter()
-            .position(|e| matches!(e, Effect::SelectNextEnemy { .. }))
-        {
-            self.apply_effects(actor, &skill.id, &remaining[..next])?;
+        if let Some((next, target)) = remaining.iter().enumerate().find_map(|(i, effect)| {
+            if let Effect::SelectNextEnemy { target } = effect {
+                Some((i, *target))
+            } else {
+                None
+            }
+        }) {
+            let (prefix, following) = remaining.split_at(next);
+            self.apply_attack_chunk(actor, &skill.id, prefix, following)?;
+            target.validate_segment_selector()?;
             if self.units[actor].alive() && self.has_segment_target(actor) {
                 segment.offset = from + next;
                 self.segment = Some(segment);
@@ -1342,7 +1347,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &'a Action,
         summon: Option<SummonId>,
     ) -> Result<(), String> {
-        if self.attack.snapshot.is_some() && self.attack.boundary == state::AttackBoundary::Action {
+        if self.attack.snapshot.is_some() && !self.attack.completed {
             self.finish_attack(actor, &action.id)?;
         }
         self.current_summon = None;
