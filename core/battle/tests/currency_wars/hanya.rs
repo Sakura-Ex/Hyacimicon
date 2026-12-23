@@ -859,3 +859,51 @@ fn back_burden_bonus_damage_phasing_the_target_does_not_block_the_next_use() {
     close(foe.dynamic_values["hanya.burden_hits"], 1.);
     assert_eq!(r.ally_skill_points, 4);
 }
+
+#[test]
+fn burden_checks_the_actual_mark_when_a_phase_listener_empties_another_hp_bar() {
+    for (clear, last) in [(false, false), (true, true), (true, false), (false, true)] {
+        for early in [true, false] {
+            let mut b = build(1215);
+            b.traces.b2 = true;
+            let mut s = base(b, 2);
+            super::phase_first_enemy(&mut s, 30., clear);
+            let phases = s.mechanics.enemy_phases.get_mut("f0").unwrap();
+            if !last {
+                phases.push(phases[0].clone());
+            }
+            phases[0].max_hp = 1.;
+            let hit = Trigger {
+                uses: 1,
+                ..Trigger::new(
+                    "a",
+                    BattleEvent::EnemyPhaseChanged,
+                    vec![damage(10., Target::EventTarget)],
+                )
+            };
+            if early {
+                s.mechanics.triggers.insert(0, hit);
+            } else {
+                s.mechanics.register_trigger(hit);
+            }
+            s.max_actions = 2;
+            let r = super::play(
+                &s,
+                &[
+                    (0, ActionKind::Skill, Some("f0")),
+                    (1, ActionKind::Basic, None),
+                ],
+            );
+            let foe = state(&r, "f0");
+            assert_eq!(foe.alive, !last);
+            assert_eq!(r.ally_skill_points, if last && !clear { 4 } else { 3 });
+            if !last {
+                assert_eq!(foe.modifiers.iter().any(|m| m.id == "hanya.burden"), !clear);
+                close(
+                    foe.dynamic_values["hanya.burden_remaining"],
+                    if clear { 0. } else { 1. },
+                );
+            }
+        }
+    }
+}

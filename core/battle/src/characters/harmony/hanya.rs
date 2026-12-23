@@ -204,6 +204,19 @@ fn grant(id: &str, in_turn: &str) -> Effect {
     }
 }
 
+/// 直接读取本次事件目标身上由自己施加的承负。前序监听可能已打空新阶段的生命，
+/// 此时印记仍可保留。击杀也要独立核对印记，防止在清印与清进度之间回点。
+fn marked_target() -> Condition {
+    Condition::Compare {
+        left: Expr::ModifierStacks {
+            id: BURDEN.into(),
+            target: EventTarget,
+        },
+        comparison: Comparison::Greater,
+        right: n(0.),
+    }
+}
+
 /// 4.7 本体与后台的 OnListenAfterSkillUse 对本次施放的主副目标求交，允许已经零血。
 /// 在原目标结算次数，附伤仍由普通存活判定决定，不能打到下一阶段。
 fn settle_burden(input: &CharacterBuild, r: &Rules) -> Effect {
@@ -244,14 +257,7 @@ fn settle_burden(input: &CharacterBuild, r: &Rules) -> Effect {
         vec![remove(BURDEN, EventTarget)],
     ));
     when(
-        Condition::Compare {
-            left: Expr::ModifierStacks {
-                id: BURDEN.into(),
-                target: EventTarget,
-            },
-            comparison: Comparison::Greater,
-            right: n(0.),
-        },
+        marked_target(),
         vec![Effect::Conditional {
             condition: compare(HITS, EventTarget, Comparison::Equal, 1.),
             then_effects: restore,
@@ -335,7 +341,7 @@ pub(crate) fn common(
                 conditions: vec![
                     compare(REMAINING, EventTarget, Comparison::Greater, 0.),
                     Condition::Not {
-                        condition: Box::new(has(BURDEN, EventTarget)),
+                        condition: Box::new(marked_target()),
                     },
                 ],
             },
@@ -463,7 +469,12 @@ pub(crate) fn install(
             BattleEvent::EnemyDefeated,
             false,
             vec![when(
-                compare(REMAINING, EventTarget, Comparison::GreaterEqual, 1.),
+                Condition::All {
+                    conditions: vec![
+                        marked_target(),
+                        compare(REMAINING, EventTarget, Comparison::GreaterEqual, 1.),
+                    ],
+                },
                 vec![Effect::SkillPoints { amount: n(1.) }],
             )],
         ));

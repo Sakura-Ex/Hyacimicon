@@ -247,3 +247,25 @@ fn jade_counts_an_enemy_that_is_unselectable_at_entry() {
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
 }
+
+#[test]
+fn jade_counts_an_arrival_even_if_an_earlier_listener_breaks_the_first_hp_bar() {
+    for clear in [true, false] {
+        let mut s = setup(1314, 0., 0);
+        super::phase_first_enemy(&mut s, 1., clear);
+        s.mechanics.triggers.insert(
+            0,
+            Trigger {
+                uses: 1,
+                ..Trigger::new(
+                    "peer",
+                    BattleEvent::WaveStart,
+                    vec![damage(5., Target::EnemyLowestHp)],
+                )
+            },
+        );
+        let r = simulate(&s, 42).unwrap();
+        assert!(state(&r, "f0").hp > 1.);
+        close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+    }
+}

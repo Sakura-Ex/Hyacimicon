@@ -589,7 +589,12 @@ fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
     if !opening.is_empty() {
         listen(scene, BattleEvent::BattleStart, false, None, opening);
     }
-    for event in [BattleEvent::WaveStart, BattleEvent::EnemyReinforced] {
+    // 先于入场检查的伤害可能让新敌人等待转阶段。恢复后只补记漏掉的实例。
+    for event in [
+        BattleEvent::WaveStart,
+        BattleEvent::EnemyReinforced,
+        BattleEvent::EnemyPhaseChanged,
+    ] {
         let mut effects = vec![];
         if input.traces.b1 {
             effects.push(pawn_on_entry(scene.owner(), input));
@@ -606,14 +611,6 @@ fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
         );
         listen(scene, BattleEvent::TurnStart, false, None, vec![enter_turn]);
     }
-    // 保留与其他阶段响应的先后顺序，回合间的余额由持续监听复查。
-    listen(
-        scene,
-        BattleEvent::EnemyPhaseChanged,
-        false,
-        None,
-        vec![request_follow_up()],
-    );
     let (condition, response) = charged_watch();
     scene.add_persistent_listener(condition, response);
 }
