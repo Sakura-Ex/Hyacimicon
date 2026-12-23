@@ -655,7 +655,7 @@ pub enum Effect {
     /// 主人请求指定忆灵追击，或该忆灵请求主人追击。执行者在出队时选择主目标。
     RequestLinkedFollowUp { memosprite: String, action: String },
     /// 队友攻击敌人后，本人追击该次攻击的主目标；出队时没有可用主目标则随机选敌。
-    /// 分段选敌时，分组追击继承本组最后命中的主目标，完整攻击追击继承已命中的起始主目标。
+    /// 分组追击继承本组最后命中的主目标，完整攻击追击继承已命中的起始主目标。
     RequestFollowUpOnAllyAttack { action: String },
     /// 本人完整攻击命中后继承其主目标追击，出队时目标失效则随机改选。
     RequestFollowUpOnOwnAttack { action: String },
