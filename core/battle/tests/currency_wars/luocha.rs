@@ -492,3 +492,96 @@ fn another_heal_before_the_queue_drains_ends_the_emergency_without_spending() {
     close(vars["luocha.rescan"], 0.);
     assert_eq!(r.actions, 1);
 }
+
+#[test]
+fn emergency_waits_for_a_low_patient_to_become_selectable_again() {
+    for turns in [1, 2] {
+        let mut s = raw(Front, 1);
+        s.allies[0].stats.speed = 500.;
+        let hide = timed_status(
+            &mut s,
+            "hide",
+            StatusKind::Control,
+            turns,
+            &[battle_core::modifiers::Property::Restrict(
+                Permission::Target,
+            )],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        s.allies[0].actions = vec![action(
+            "pay",
+            vec![
+                Effect::ConsumeHp {
+                    cost: HpCost::Max { ratio: 0.51 },
+                    minimum_hp: 1.,
+                    target: Target::SelfUnit,
+                },
+                hide,
+            ],
+        )];
+        s.max_av = 21.;
+        s.max_actions = 5;
+        let r = simulate(&install(s, build(120302)), 42).unwrap();
+        let left = if turns == 1 { 0. } else { 1. };
+        close(state(&r, "a").hp, if turns == 1 { 5706. } else { 4900. });
+        close(state(&r, "luo").dynamic_values["luocha.stacks"], left);
+        close(state(&r, "luo").dynamic_values["luocha.rescan"], left);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
+fn a_revival_drops_the_old_emergency_before_locking_a_new_patient() {
+    let mut s = raw(Front, 1);
+    s.allies[2].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.,
+        av_penalty: 0.,
+    });
+    let hit = |slot, amount| Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Slot { row: Front, slot },
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![damage(amount, Target::ContextTarget)],
+    };
+    s.waves[0][0].stats.speed = 500.;
+    s.waves[0][0].actions = vec![action(
+        "hit",
+        vec![hit(0, 5100.), hit(2, 20000.), hit(1, 5900.)],
+    )];
+    s.max_av = 21.;
+    s.max_actions = 5;
+    let mut s = install(s, build(120302));
+    // 同一施放者已经排队的普通追击继续按原规则执行，不能顺带清理。
+    s.allies[2].actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action(
+            "probe",
+            vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+        )
+    });
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            "luo",
+            BattleEvent::AllyHpLost,
+            vec![Effect::RequestUniqueFollowUp {
+                action: "probe".into(),
+                inherit_primary: false,
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, "luo").revivals_left, 0);
+    close(state(&r, "a").hp, 4900.);
+    close(state(&r, "b").hp, 4906.);
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+    assert_eq!(r.actions, 2);
+    close(state(&r, "luo").energy, 1.);
+}

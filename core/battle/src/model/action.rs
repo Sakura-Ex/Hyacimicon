@@ -880,6 +880,11 @@ pub enum Condition {
     FrontHpAtMost {
         fraction: f64,
     },
+    /// 仍有生命比例不高于阈值的前台友方，包含暂不可选者与忆灵。
+    /// 用于保留待处理的治疗机会，实际选人仍须检查可选性。
+    LivingFrontHpAtMost {
+        fraction: f64,
+    },
     /// 指定排是否存在满足生命比例条件的存活阵容角色。排除忆灵和独立战斗事件。
     /// 对照当前生命与生命上限乘以阈值，精确区分小于和小于等于。
     RosterHp {

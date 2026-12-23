@@ -316,13 +316,20 @@ impl<F: DamageFormula> State<'_, F> {
                 let target = self.context_target.ok_or("missing scoped target")?;
                 self.event.source.and_then(Source::unit) == Some(target)
             }
-            Condition::FrontHpAtMost { fraction } => {
+            Condition::FrontHpAtMost { fraction } | Condition::LivingFrontHpAtMost { fraction } => {
                 if !(0.0..=1.0).contains(fraction) {
                     return Err("front HP threshold must be in [0, 1]".into());
                 }
-                self.lowest_front_ally(actor).is_some_and(|i| {
+                let all_living = matches!(condition, Condition::LivingFrontHpAtMost { .. });
+                self.field.side(self.units[actor].ally).iter().any(|&i| {
                     let unit = &self.units[i];
-                    unit.hp <= unit.health.max_hp * fraction
+                    unit.on_row(BattleRow::Front)
+                        && (if all_living {
+                            unit.alive()
+                        } else {
+                            self.selectable(actor, i)
+                        })
+                        && unit.hp <= unit.health.max_hp * fraction
                 })
             }
             Condition::RosterHp {

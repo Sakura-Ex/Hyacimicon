@@ -385,14 +385,6 @@ impl Kit {
             ],
         )
     }
-    fn can_continue(&self) -> Condition {
-        Condition::All {
-            conditions: vec![
-                self.rescue.ready(),
-                Condition::FrontHpAtMost { fraction: 0.5 },
-            ],
-        }
-    }
     fn emergency(&self, b: &CharacterBuild) -> Action {
         let mut effects = vec![match self.rescue {
             Rescue::Cooldown => set(CD, n(2.)),
@@ -580,10 +572,16 @@ impl Kit {
             listen(scene, BattleEvent::BattleStart, false, opening);
         }
         // 其他治疗可能在急救出队前抬起所有目标。即便请求因此取消，也要结束本次扫描。
-        let can_continue = self.can_continue();
+        // 暂时不能选中患者时保留本次检查。急救出手仍要求当前有可选患者。
+        let keep_scanning = Condition::All {
+            conditions: vec![
+                self.rescue.ready(),
+                Condition::LivingFrontHpAtMost { fraction: 0.5 },
+            ],
+        };
         scene.add_persistent_listener(
             Condition::All {
-                conditions: vec![active(RESCAN), not(can_continue.clone())],
+                conditions: vec![active(RESCAN), not(keep_scanning)],
             },
             PersistentResponse::Effects {
                 id: "luocha.end_rescan".into(),
@@ -592,7 +590,11 @@ impl Kit {
         );
         scene.add_persistent_listener(
             Condition::All {
-                conditions: vec![active(RESCAN), can_continue],
+                conditions: vec![
+                    active(RESCAN),
+                    self.rescue.ready(),
+                    Condition::FrontHpAtMost { fraction: 0.5 },
+                ],
             },
             PersistentResponse::EmergencyHeal {
                 action: EMERGENCY.into(),
