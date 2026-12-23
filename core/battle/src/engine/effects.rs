@@ -155,6 +155,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn with_hit_context(
         &mut self,
         selector: Target,
+        primary: Option<usize>,
         target: usize,
         target_index: usize,
         hit_index: usize,
@@ -163,7 +164,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut frame = self
             .target_frame
             .filter(|_| selector == Target::ContextTarget)
-            .unwrap_or_else(|| self.target_scope(self.bound_target, target_index));
+            .unwrap_or_else(|| self.target_scope(primary, target_index));
         frame.from_primary |= selector == Target::AbilityTarget;
         frame.hit_index = Some(hit_index);
         self.with_target_scope(target, frame, run)
