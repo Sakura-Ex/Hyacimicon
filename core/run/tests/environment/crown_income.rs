@@ -94,6 +94,25 @@ fn settlement_checks_crown_income_before_consuming_progress() {
 }
 
 #[test]
+fn selling_a_crown_holder_requires_room_for_the_full_price() {
+    let mut game = arena(true);
+    let run = game.preparation().unwrap();
+    let holder = run.field()[0].unwrap();
+    let crown = run.equipment()[0];
+    let limit = run.population_limit();
+    run.set_coins(u32::MAX);
+    assert_eq!(run.sell_unit(holder), 0);
+    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.field()[0], Some(holder));
+    assert_eq!(run.equipment(), &[crown]);
+    run.set_coins(u32::MAX - 1);
+    assert_eq!(run.sell_unit(holder), 1);
+    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
+    assert_eq!(run.population_limit(), limit);
+}
+
+#[test]
 fn only_the_same_fielded_holder_and_equipment_continue_the_period() {
     let mut game = arena(true);
     let run = game.preparation().unwrap();

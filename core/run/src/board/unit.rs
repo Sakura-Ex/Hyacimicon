@@ -114,13 +114,15 @@ impl RunState {
         unit.sale_price(self.character_cost(unit.character))
     }
 
-    /// 出售本局存活实例，按装备槽顺序收回装备并返回入账金币。
+    /// 出售后按槽位收回装备。不可出售或余额超限时返回 0，角色和装备留在原位。
     pub fn sell_unit(&mut self, id: UnitId) -> u32 {
-        if !self.has_unit(id) || self.is_summoned(id) {
+        let price = self.sale_price(id);
+        if price == 0 {
             return 0;
         }
-        let price = self.sale_price(id);
-        let balance = self.coins + price;
+        let Some(balance) = self.coins.checked_add(price) else {
+            return 0;
+        };
         self.withdraw_owned_unit(id);
         self.coins = balance;
         price
