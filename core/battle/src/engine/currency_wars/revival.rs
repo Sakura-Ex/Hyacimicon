@@ -9,7 +9,7 @@ pub(in crate::engine) struct RevivalCountdown {
 
 impl<F: DamageFormula> State<'_, F> {
     /// 在开场效果之前安装。队员各自保存次数，后续敌人和忆灵仅使用自己的显式配置。
-    pub(in crate::engine) fn install_revival_countdown(&mut self) {
+    pub(in crate::engine) fn install_revival_countdown(&mut self) -> Result<(), String> {
         let s = self.input;
         if let Some(rule) = &s.mechanics.currency_wars_revival {
             for (i, unit) in self.units.iter_mut().take(s.allies.len()).enumerate() {
@@ -31,6 +31,23 @@ impl<F: DamageFormula> State<'_, F> {
                     .is_some_and(|r| r.charges > 0 && r.av_penalty != 0.)
             });
         if s.mechanics.currency_wars_revival.is_some() || paid {
+            let name = self.axes[COUNTDOWN].id;
+            let rules = &s.mechanics;
+            if s.allies
+                .iter()
+                .chain(s.waves.iter().flatten())
+                .any(|u| u.id == name)
+                || rules.memosprites.iter().any(|m| m.unit.id == name)
+                || rules.traditional_summons.iter().any(|m| m.id == name)
+                || rules.transformations.values().any(|t| t.entity_id == name)
+                || rules.starskiff.as_ref().is_some_and(|a| a.id == name)
+                || rules
+                    .opening_battle_event
+                    .as_ref()
+                    .is_some_and(|a| a.id == name)
+            {
+                return Err(format!("reserved countdown ID: {name}"));
+            }
             let id = self
                 .independents
                 .register(IndependentAction::RevivalCountdown(RevivalCountdown {
@@ -39,6 +56,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }));
             self.axes[COUNTDOWN].kind = AxisKind::Independent(id);
         }
+        Ok(())
     }
 
     pub(in crate::engine) fn revival_penalty(&self) -> f64 {

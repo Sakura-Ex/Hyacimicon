@@ -380,6 +380,9 @@ fn revival_charges_and_penalties_use_a_separate_clock() {
     let result = run(input.clone());
     // 旧场景逐人声明罚时。玩法侧统一安装时应得到同样的死亡、复活和行动顺序。
     input.mechanics.currency_wars_revival = input.allies[0].revival.take();
+    let mut collision = input.clone();
+    collision.allies[0].id = "$countdown".into();
+    assert!(matches!(BattleSession::new(&collision, 42), Err(e) if e.contains("$countdown")));
     let shared = run(input.clone());
     assert_eq!(actions(&shared), actions(&result));
     close(shared.penalty_av, 60.);

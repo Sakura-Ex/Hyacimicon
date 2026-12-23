@@ -32,6 +32,11 @@ fn locked(duration_av: f64) -> Scenario {
 #[test]
 fn time_buffer_precedes_the_cycle_while_allies_keep_moving() {
     let mut s = locked(25.);
+    s.mechanics.currency_wars_revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.,
+        av_penalty: 25.,
+    });
     s.allies[0].stats.speed = 1000.0;
     s.waves[0][0].stats.speed = 500.0;
     let mut session = BattleSession::new(&s, 42).unwrap();
@@ -48,6 +53,9 @@ fn time_buffer_precedes_the_cycle_while_allies_keep_moving() {
                 let enemy = o.axis.iter().find(|a| a.id == "enemy").unwrap();
                 close(enemy.remaining_distance, 10000.0);
                 close(enemy.waiting_av, 35.0);
+                let clock = o.axis.iter().find(|a| a.id == "$countdown").unwrap();
+                close(clock.remaining_distance, 60.);
+                close(clock.waiting_av, 75.);
             }
             if o.now == 30.0 {
                 close(o.cycle_remaining_av, 55.0);

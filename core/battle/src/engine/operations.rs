@@ -993,11 +993,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut count = 0;
         // 轮次轴有独立实体时也向策略展示，调度仍按轮次边界处理。
         let clock = &self.axes[COUNTDOWN];
-        let visible_clock = matches!(clock.kind, AxisKind::Independent(_)).then_some(clock);
-        for u in visible_clock
-            .into_iter()
-            .chain(self.active_axes().map(|(_, axis)| axis))
-        {
+        let visible_clock =
+            matches!(clock.kind, AxisKind::Independent(_)).then_some((COUNTDOWN, clock));
+        for (index, u) in visible_clock.into_iter().chain(self.active_axes()) {
             let mut slot = axis.get_mut(count);
             let mut name = slot
                 .as_deref_mut()
@@ -1021,7 +1019,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 remaining_distance,
                 speed,
                 waiting_av: u.remaining / u.speed
-                    + if u.is_enemy(&self.units) {
+                    + if index == COUNTDOWN || u.is_enemy(&self.units) {
                         self.enemy_timeline_suspension.remaining_av
                     } else {
                         0.0

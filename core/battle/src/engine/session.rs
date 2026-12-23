@@ -430,7 +430,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         for enemy in input.allies.len()..state.units.len() {
             state.initialize_enemy_distance(enemy)?;
         }
-        state.install_revival_countdown();
+        state.install_revival_countdown()?;
         state.apply_opening_effects()?;
         state.settle_enemy_phases()?;
         state.spawn_opening_summons()?;
