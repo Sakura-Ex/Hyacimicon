@@ -720,47 +720,59 @@ fn only_the_speed_snapshot_waits_for_later_team_haste() {
 
 #[test]
 fn revival_keeps_backline_haste_out_of_the_permanent_snapshot() {
-    for remove_haste in [false, true] {
-        let mut s = two_star_e2_scene();
-        s.max_actions = 1;
-        s.mechanics
-            .triggers
-            .retain(|t| t.owner != "h" || t.event != BattleEvent::HpLost);
-        s.allies[0].revival = Some(Revival {
-            charges: 1,
-            hp_fraction: 0.5,
-            av_penalty: 0.,
-        });
-        let mut effects = vec![Effect::ConsumeHp {
-            cost: HpCost::Max { ratio: 1. },
-            minimum_hp: 0.,
-            target: Target::SelfUnit,
-        }];
-        if remove_haste {
-            effects.push(Effect::RemoveModifier {
-                id: "hanya.e2".into(),
-                target: Target::SelfUnit,
-                from_any_source: false,
+    for replace_stage in [false, true] {
+        for remove_haste in [false, true] {
+            let mut s = two_star_e2_scene();
+            s.max_actions = 1;
+            s.mechanics
+                .triggers
+                .retain(|t| t.owner != "h" || t.event != BattleEvent::HpLost);
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
             });
+            let mut effects = vec![Effect::ConsumeHp {
+                cost: HpCost::Max { ratio: 1. },
+                minimum_hp: 0.,
+                target: Target::SelfUnit,
+            }];
+            if replace_stage {
+                effects.insert(
+                    0,
+                    Effect::RemoveModifier {
+                        id: "hanya.back.stage".into(),
+                        target: Target::SelfUnit,
+                        from_any_source: false,
+                    },
+                );
+            }
+            if remove_haste {
+                effects.push(Effect::RemoveModifier {
+                    id: "hanya.e2".into(),
+                    target: Target::SelfUnit,
+                    from_any_source: false,
+                });
+            }
+            s.mechanics.triggers.push(Trigger {
+                event: BattleEvent::ActionEnd,
+                owner: "h".into(),
+                subject: Some("h".into()),
+                action: None,
+                uses: 1,
+                expires_on: None,
+                duration: 0,
+                effects,
+            });
+            let r = simulate(&s, 42).unwrap();
+            let h = state(&r, "h");
+            assert_eq!(h.revivals_left, 0);
+            assert_eq!(
+                h.modifiers.iter().any(|m| m.id == "hanya.e2"),
+                !remove_haste
+            );
+            let haste = if remove_haste { 0. } else { 110. * 0.2 };
+            close(h.speed, (200. + haste) * 1.43 * 2.);
         }
-        s.mechanics.triggers.push(Trigger {
-            event: BattleEvent::ActionEnd,
-            owner: "h".into(),
-            subject: Some("h".into()),
-            action: None,
-            uses: 1,
-            expires_on: None,
-            duration: 0,
-            effects,
-        });
-        let r = simulate(&s, 42).unwrap();
-        let h = state(&r, "h");
-        assert_eq!(h.revivals_left, 0);
-        assert_eq!(
-            h.modifiers.iter().any(|m| m.id == "hanya.e2"),
-            !remove_haste
-        );
-        let haste = if remove_haste { 0. } else { 110. * 0.2 };
-        close(h.speed, (200. + haste) * 1.43 * 2.);
     }
 }

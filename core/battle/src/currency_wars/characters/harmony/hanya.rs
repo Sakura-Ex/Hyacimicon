@@ -2,10 +2,11 @@
 //! 星级参数来自 GridFightBackBESkillConfig，六魂取 GridFightRankSkillModify。
 use crate::{
     characters::harmony::hanya::{
-        apply, bonus, common, hit, mark, n, set, speed, status, trigger, when, Rules,
+        apply, bonus, common, hit, mark, n, set, speed, speed_without_haste, status, trigger, when,
+        Rules,
     },
     expression::{Expression as Expr, TargetContextField},
-    mechanics::attributes::{Attribute, Layer, Read},
+    mechanics::attributes::{Attribute, Layer},
     model::*,
     modifiers::{CurrencyWarsProperty, Property, PropertyChange},
 };
@@ -125,13 +126,14 @@ pub(crate) fn install(
     scene.set_automatic();
     scene.set_value(CURRENCY_WARS_BASE_COMBO_RATE.into(), [0.15, 0.2, 0.3][i]);
     let damage_bonus = [0.3, 0.5, 0.8][i] + if input.eidolons >= 6 { 0.3 } else { 0. };
+    // 入场面板已有星级倍率。二魂按速度白值另加，同时受星级和后台倍率影响。
+    let haste_multiplier = [1.3, 1.43, 1.56][i] * stage_speed;
     common(
         scene,
         input,
         team,
         Rules {
-            // 入场面板已有星级倍率。二魂按速度白值另加，同时受星级和后台倍率影响。
-            haste_multiplier: [1.3, 1.43, 1.56][i] * stage_speed,
+            haste_multiplier,
             skill: SKILL,
             ultimate: ULT,
             kill_buff: KILL,
@@ -159,6 +161,7 @@ pub(crate) fn install(
         duration,
     )?;
     // StageAbility 的速度倍率参与终结技取值，速度转化区排除在外。
+    let stage_base = speed_without_haste(scene, input, haste_multiplier);
     status(
         scene,
         STAGE,
@@ -168,11 +171,7 @@ pub(crate) fn install(
                 layer: Layer::Basic,
             },
             value: Expr::Multiply {
-                left: Expr::Attribute {
-                    stat: Attribute::Speed,
-                    read: Read::Basic,
-                }
-                .into(),
+                left: stage_base.into(),
                 right: n(stage_speed - 1.).into(),
             },
         }],
