@@ -63,6 +63,10 @@ pub enum Expression {
         target: Target,
         ratio: bool,
     },
+    /// 读取目标的韧性上限，已击破时仍可读取。未配置上限时返回错误。
+    TargetMaxToughness {
+        target: Target,
+    },
     /// 读取绑定目标的持久变量，未写入时返回给定初值。
     TargetVariable {
         target: Target,
@@ -196,6 +200,7 @@ pub(crate) enum TargetValue<'a> {
     },
     ModifierStacks(Target, &'a str),
     Toughness(Target, bool),
+    MaxToughness(Target),
     Context(TargetContextField),
 }
 
@@ -271,6 +276,9 @@ impl Expression {
             Self::TargetMaxEnergy { target } => target_value(TargetValue::MaxEnergy(*target))?,
             Self::ModifierStacks { id, target } => {
                 target_value(TargetValue::ModifierStacks(*target, id))?
+            }
+            Self::TargetMaxToughness { target } => {
+                target_value(TargetValue::MaxToughness(*target))?
             }
             Self::TargetToughness { target, ratio } => {
                 target_value(TargetValue::Toughness(*target, *ratio))?

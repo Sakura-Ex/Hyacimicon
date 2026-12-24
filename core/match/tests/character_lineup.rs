@@ -1967,8 +1967,8 @@ fn jingliu_changes_kit_when_repositioned_and_reuses_her_account() {
 }
 
 #[test]
-fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
-    for role in [120802, 131702] {
+fn dual_row_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
+    for role in [120802, 131702, 132102] {
         let mut catalog =
             CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
         catalog
@@ -1995,12 +1995,15 @@ fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
                 }
                 let (_, roster) = ticket.prepare_lineup(&game, &s).unwrap();
                 assert_eq!(roster[1].id, role);
-                if role == 131702 {
+                if matches!(role, 131702 | 132102) {
                     for foe in &mut s.waves[0] {
                         foe.stats.toughness_broken = false;
                         s.mechanics.natural_weaknesses.insert(
                             foe.id.clone(),
-                            vec![battle_core::elements::Element::Imaginary],
+                            vec![
+                                battle_core::elements::Element::Imaginary,
+                                battle_core::elements::Element::Fire,
+                            ],
                         );
                         s.mechanics.toughness.insert(foe.id.clone(), 500.);
                         s.mechanics.max_toughness.insert(foe.id.clone(), 500.);
@@ -2008,7 +2011,7 @@ fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
                 }
                 ticket
                     .install_lineup_with(&game, &mut s, team(), |_, b| {
-                        if b.id == 131702 {
+                        if matches!(b.id, 131702 | 132102) {
                             b.break_damage = Some(BreakDamage {
                                 level_multiplier: 100.,
                                 stance_unit: 10.,
@@ -2043,7 +2046,7 @@ fn fu_xuan_and_rappa_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
             );
             let r = simulate(&s, ticket.seed).unwrap();
             assert!(r.actions >= 2);
-            if role == 131702 {
+            if matches!(role, 131702 | 132102) {
                 assert!(
                     r.units
                         .iter()

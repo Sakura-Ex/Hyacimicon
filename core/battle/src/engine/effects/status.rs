@@ -245,6 +245,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             if summon.is_none()
+                && !entry.weaknesses.is_empty()
+                && self.listeners.observes(BattleEvent::WeaknessApplied)
+            {
+                self.dispatch_event(
+                    BattleEvent::WeaknessApplied,
+                    Some(recipient.into()),
+                    Some(action),
+                    None,
+                    EventContext {
+                        source: Some(actor.into()),
+                        target: Some(recipient),
+                        change: EventResult::None,
+                    },
+                )?;
+            }
+            if summon.is_none()
                 && rule.map_or(dot.is_some(), |r| StatusKind::Debuff.includes(r.kind))
             {
                 self.dispatch_debuff(actor, action, recipient)?;

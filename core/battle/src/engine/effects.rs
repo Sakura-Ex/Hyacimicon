@@ -1414,6 +1414,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )
                 })?;
             }
+            Effect::FixedElementalToughness {
+                source,
+                ref amount,
+                element,
+                ignore_weakness,
+                break_damage,
+                target,
+            } => {
+                let source = self.expression_target(actor, source)?;
+                let mode =
+                    Reduction::elemental(element, ignore_weakness, None, None, break_damage)?;
+                self.hit_targets::<false>(actor, action, target, 1, |state, _| {
+                    let amount = state.evaluate(source, amount)?;
+                    state.reduce_toughness(source, action, amount, Target::ContextTarget, mode)
+                })?;
+            }
             Effect::DynamicElementalToughness {
                 ref amount,
                 hits,
@@ -1427,7 +1443,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let mode = Reduction::elemental(
                     element,
                     ignore_weakness,
-                    efficiency,
+                    Some(efficiency),
                     super_break,
                     break_damage,
                 )?;
@@ -1456,7 +1472,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let mode = Reduction::elemental(
                     element,
                     ignore_weakness,
-                    efficiency,
+                    Some(efficiency),
                     super_break,
                     break_damage,
                 )?;

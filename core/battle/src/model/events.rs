@@ -21,6 +21,9 @@ pub enum BattleEvent {
     EnemyDefeated,
     /// 每次负面或控制状态成功施加或刷新后分派，主体为接收者。
     DebuffApplied,
+    /// 弱点状态成功施加或刷新后分派一次。主体和目标为接收者，来源为施加者。
+    /// 同一状态包含多个属性，或与已有弱点重叠时，仍按一次施加计。
+    WeaknessApplied,
     /// 实体的行动和追击限制均已解除，且已有可选敌人。在调度边界派发一次，
     /// 主体为恢复权限者。角色自行检查资源、目标和已排队动作。
     FollowUpReadyAfterControl,

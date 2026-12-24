@@ -40,6 +40,7 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
         | Effect::Toughness { .. }
         | Effect::DynamicToughness { .. }
         | Effect::DynamicElementalToughness { .. }
+        | Effect::FixedElementalToughness { .. }
         | Effect::ElementalToughness { .. }
         | Effect::ImaginaryToughness { .. }
         // 评分选敌会读取当前敌人的状态，先沿用本次攻击的目标和计分。

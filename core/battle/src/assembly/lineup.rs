@@ -107,6 +107,8 @@ pub struct AllyScore {
 
 #[derive(Clone, Debug, Default)]
 pub struct TeamBuild {
+    /// 以攻击触发本场战斗的队员实例。缺省时按角色的无开战者规则选人。
+    pub initiator: Option<String>,
     /// 本关基础攻击力，供按关卡基础量结算的效果使用。
     pub level_base_attack: f64,
     /// 输入备战永久薪火。角色安装时已加上本场临时薪火。
@@ -130,6 +132,9 @@ pub(crate) struct Team {
     /// 角色安装前，羁绊已交给 trait_status()，时刻由 register_performer 和星神共用。
     pub input: TeamBuild,
     pub elements: BTreeMap<String, Element>,
+    /// 完成转化并确认参战后的角色星级与基础击破面板。
+    pub stars: BTreeMap<String, u8>,
+    pub break_profiles: BTreeMap<String, BreakDamage>,
     pub paths: BTreeMap<String, CharacterPath>,
     /// 入场转化后按留场队员统计，保留同编号装备的实际件数。
     pub equipment_ids: Vec<u32>,
@@ -250,6 +255,8 @@ impl Scenario {
             base_ids: BTreeMap::new(),
             input,
             elements: BTreeMap::new(),
+            stars: BTreeMap::new(),
+            break_profiles: BTreeMap::new(),
             paths: BTreeMap::new(),
             equipment_ids: Vec::new(),
             equipment_counts: BTreeMap::new(),
@@ -370,6 +377,10 @@ impl Scenario {
                         _ => reg,
                     };
                     team.elements.insert(build.owner.clone(), reg.element);
+                    team.stars.insert(build.owner.clone(), build.stars);
+                    if let Some(profile) = build.break_damage {
+                        team.break_profiles.insert(build.owner.clone(), profile);
+                    }
                     if let Some(path) = reg.path {
                         team.paths.insert(build.owner.clone(), path);
                     }

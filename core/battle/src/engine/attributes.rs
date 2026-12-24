@@ -258,6 +258,12 @@ impl<F: DamageFormula> State<'_, F> {
                 TargetValue::Energy(target) => {
                     Ok(self.units[self.expression_target(owner, target)?].energy)
                 }
+                TargetValue::MaxToughness(target) => {
+                    let i = self.expression_target(owner, target)?;
+                    let unit = &self.units[i];
+                    self.checked_gauge(i, unit.toughness, "target toughness")?
+                        .ok_or_else(|| format!("missing max_toughness for {}", unit.spec.id))
+                }
                 TargetValue::Toughness(target, ratio) => {
                     let i = self.expression_target(owner, target)?;
                     let unit = &self.units[i];
@@ -274,7 +280,8 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
+    /// 按表达式所属单位解析单个绑定目标，缺失或传入群体选择器时报错。
+    pub(super) fn expression_target(&self, owner: usize, target: Target) -> Result<usize, String> {
         match target {
             Target::SelfUnit => Ok(owner),
             Target::OwnedMemosprite => self

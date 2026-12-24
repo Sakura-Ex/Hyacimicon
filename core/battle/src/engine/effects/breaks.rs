@@ -5,13 +5,18 @@ mod super_break;
 use crate::modifiers::{Lifetime, ModifierDefinition, PropertyChange, StackMode, TickUnit};
 use std::sync::LazyLock;
 
+/// 一段削韧的结算规则。原始扣韧、旧版虚数击破和通用属性击破共用韧性与事件。
 #[derive(Clone, Copy)]
 pub(super) enum Reduction {
+    /// 仅扣韧并通知击破，不结算属性伤害。
     Raw,
+    /// 使用虚数击破伤害，附带状态由调用方处理。
     Imaginary(BreakDamage),
+    /// 依次处理弱点、削韧效率、击破伤害与异常状态、超击破。
     Elemental {
         element: Element,
-        efficiency: f64,
+        /// 普通削韧加算技能和持有者效率，固定削韧用 None 跳过两者。
+        efficiency: Option<f64>,
         ignore_weakness: f64,
         super_break: Option<f64>,
         profile: BreakDamage,
@@ -19,15 +24,16 @@ pub(super) enum Reduction {
 }
 
 impl Reduction {
+    /// 校验属性削韧参数。固定削韧省略效率，弱点判定与普通削韧相同。
     pub(super) fn elemental(
         element: Element,
         ignore_weakness: f64,
-        efficiency: f64,
+        efficiency: Option<f64>,
         super_break: Option<f64>,
         profile: BreakDamage,
     ) -> Result<Self, String> {
         if !(0.0..=1.0).contains(&ignore_weakness)
-            || !efficiency.is_finite()
+            || efficiency.is_some_and(|v| !v.is_finite())
             || super_break.is_some_and(|v| !v.is_finite() || v < 0.)
         {
             return Err("invalid elemental toughness parameters".into());
@@ -131,7 +137,11 @@ fn definition(element: Element) -> &'static ModifierDefinition {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 扣除韧性，只有当活着的目标韧性从正数降到零时产生击破。
+    /// 逐目标结算一段削韧，仅在存活目标的韧性从正数降到零时产生击破。
+    ///
+    /// 先按本段的弱点和效率确定超击破可用的削韧量，再按锁韧及剩余韧性计算实际扣除量。
+    /// 攻击统计只累计实际扣除量。若本段击破，先处理击破事件、伤害及附带状态，
+    /// 再向同一条生命结算段首已获得的超击破。没有结界时，转化从击破后的下一段开始。
     pub(super) fn reduce_toughness(
         &mut self,
         actor: usize,
@@ -167,15 +177,23 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 None
             };
-            // 打空韧性的这一段不重复转化，后续段各自检查破韧状态。
-            if before == 0.
-                && self.units[recipient].toughness_broken
-                && self.try_super_break(actor, recipient, action, amount, mode)?
-            {
-                continue;
-            }
-            let amount = self.effective_reduction(actor, recipient, amount, mode)?;
-            let after = (before - amount).max(0.0);
+            let broken = before == 0. && self.units[recipient].toughness_broken;
+            let reduction = self.effective_reduction(actor, recipient, amount, mode, broken)?;
+            // 转化取本段可削韧量。锁韧与剩余韧性只限制实际扣除量，击破当段也仅转化一次。
+            let conversion = if broken || before > 0. {
+                self.super_break_snapshot(actor, recipient, reduction, mode, broken)?
+            } else {
+                None
+            };
+            let locked = self.units[recipient]
+                .modifiers
+                .delta(Property::ToughnessLock)?
+                > 0.;
+            let after = if locked {
+                before
+            } else {
+                (before - reduction).max(0.)
+            };
             if before > after
                 && self.units[actor].ally != self.units[recipient].ally
                 && self.attack.is_current(actor, self.event_depth)
@@ -189,6 +207,9 @@ impl<F: DamageFormula> State<'_, F> {
             }
             if !(before > 0.0 && after == 0.0) {
                 self.units[recipient].toughness = after;
+                if let Some(snapshot) = conversion {
+                    self.apply_super_break(actor, recipient, action, snapshot)?;
+                }
                 continue;
             }
 
@@ -255,7 +276,7 @@ impl<F: DamageFormula> State<'_, F> {
                 None,
                 context,
             )?;
-            // Break listeners can kill the target or end its current life by reviving it.
+            // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
             if let Some((amount, snapshot)) = damage.filter(|_| {
                 self.units[recipient].alive()
                     && self.units[recipient].revivals_left == revivals_left
@@ -275,6 +296,12 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     self.apply_break_status(actor, recipient, action, snapshot)?;
                 }
+            }
+            if let Some(snapshot) = conversion.filter(|_| {
+                self.units[recipient].alive()
+                    && self.units[recipient].revivals_left == revivals_left
+            }) {
+                self.apply_super_break(actor, recipient, action, snapshot)?;
             }
         }
         Ok(())
@@ -325,12 +352,14 @@ impl<F: DamageFormula> State<'_, F> {
         self.settle_hp_loss(victim, context, action, &broken)
     }
 
+    /// 未破韧时按实时弱点和无视比例折算，已破韧时按技能全额削韧计算转化。
     fn effective_reduction(
         &self,
         actor: usize,
         recipient: usize,
         amount: f64,
         mode: Reduction,
+        broken: bool,
     ) -> Result<f64, String> {
         if let Reduction::Elemental {
             efficiency,
@@ -339,19 +368,24 @@ impl<F: DamageFormula> State<'_, F> {
             ..
         } = mode
         {
-            let ratio = if ignore_weakness == 1.
+            let ratio = if broken
+                || ignore_weakness == 1.
                 || self.target_has_weakness(Some(recipient), element, "toughness")?
             {
                 1.
             } else {
                 ignore_weakness
             };
-            self.adjusted_reduction(actor, amount * ratio, efficiency)
+            match efficiency {
+                Some(efficiency) => self.adjusted_reduction(actor, amount * ratio, efficiency),
+                None => Ok(amount * ratio),
+            }
         } else {
             Ok(amount)
         }
     }
 
+    /// 合计技能和状态的弱点击破效率。效率降至零以下时本段不削韧。
     fn adjusted_reduction(
         &self,
         actor: usize,
@@ -365,6 +399,7 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    /// 合并养成面板与实时击破特攻，供击破和超击破共用。
     fn break_effect(&self, actor: usize, p: BreakDamage) -> Result<f64, String> {
         let effect = finite(
             p.break_effect + self.total(actor, Attribute::BreakEffect)?,
@@ -376,6 +411,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(effect)
     }
 
+    /// 校验当前韧性与已配置的上限。需要上限的调用方负责报告缺失的目标。
     pub(in crate::engine) fn checked_gauge(
         &self,
         recipient: usize,

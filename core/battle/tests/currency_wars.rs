@@ -11,6 +11,7 @@ mod clara;
 mod combo;
 mod control;
 mod cyrene;
+mod dahlia;
 mod damage;
 mod elation_state;
 mod feixiao;

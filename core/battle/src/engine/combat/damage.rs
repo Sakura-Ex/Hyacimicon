@@ -707,7 +707,11 @@ impl<F: DamageFormula> State<'_, F> {
                 self.incoming_retention(victim)?,
             ),
             BreakPhase::Periodic => (HitKind::Break, unit.toughness_broken, 1.),
-            BreakPhase::Super(_) => (HitKind::SuperBreak, true, self.incoming_retention(victim)?),
+            BreakPhase::Super(_) => (
+                HitKind::SuperBreak,
+                unit.toughness_broken,
+                self.incoming_retention(victim)?,
+            ),
         };
         let defense = self.effective_defense(victim)?;
         let mut vulnerability = self.target_vulnerability(victim, true)?;

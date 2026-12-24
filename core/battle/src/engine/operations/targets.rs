@@ -438,6 +438,10 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
                 target: Target::AbilityTarget,
                 ..
             }
+            | Effect::FixedElementalToughness {
+                target: Target::AbilityTarget,
+                ..
+            }
             | Effect::ElementalToughness {
                 target: Target::AbilityTarget,
                 ..

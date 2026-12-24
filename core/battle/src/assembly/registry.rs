@@ -342,6 +342,19 @@ const FEIXIAO: CharacterRegistration = CharacterRegistration {
         crate::characters::hunt::feixiao::Skills::new(input).install(scene)
     },
 };
+const DAHLIA: CharacterRegistration = CharacterRegistration {
+    id: 1321,
+    growth: STANDARD,
+    base_id: 1321,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::dahlia::install,
+};
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
     id: 1218,
     growth: STANDARD,
@@ -530,6 +543,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         form: CharacterForm::FrontReplacement,
         install: crate::currency_wars::characters::hunt::feixiao::install,
         ..FEIXIAO
+    },
+    DAHLIA,
+    CharacterRegistration {
+        id: 132102,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 65.,
+        install: crate::currency_wars::characters::nihility::dahlia::install,
+        ..DAHLIA
     },
     JIAOQIU,
     CharacterRegistration {

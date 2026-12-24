@@ -11,7 +11,7 @@
 
 每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030 的检查。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
 
-开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 031](priority-checklist.md#图鉴第二十六至三十一位的开场与追击)。
+开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 032](priority-checklist.md#图鉴第二十六至三十二位的开场与追击)。
 
 ## 逐轮迁移
 
@@ -20,6 +20,12 @@
 - 新角色和本轮旧角色的本体、玩法形态共用 [VariableKey、ActionKey、ModifierKey](../../../core/battle/src/model/keys.rs)。名称保留给场景、旧角色、表达式和观测。编号只在所属单位、动作表或当前场景内解释。
 - 迁移过程中，新旧入口共享同一份运行值。检查旧名写入、新入口读取及反向读写，验证重排、换表、快照和分支。专属机制另写用例，通用检查沿用已有测试工具。
 - 每轮登记图鉴号、迁移的全部形态、回归结果和下一组。旧角色迁移不改变五人、十人、二十人检查节点。
+
+| 轮次 | 新角色 | 已迁移旧角色 | 核对结果 |
+| --- | --- | --- | --- |
+| 1 | 032 大丽花 | 001 星神★阿哈，本体 1511 和 151112、151122、151132 各一至三星 | [阿哈专项](../../../core/battle/tests/currency_wars/aha.rs)迁移前后 22 项通过。[大丽花专项](../../../core/battle/tests/currency_wars/dahlia.rs)用阿哈、乱破与前后台大丽花比对反序组装和诊断读回。 |
+
+下一组为 033 赛飞儿与 002 翡翠。下一次五人检查在 035。
 
 ## 统一组装
 
@@ -54,7 +60,7 @@
 
 欢愉角色在组装时确定技能顺序和监听条件。爻光分别配置结界持续时间、回点时机、附伤目标和二魂的生效条件。砂金·戏浪分别配置追击分类、队友奖励和升格加速。银狼 LV.999 按形态确定额外回合是否消耗变身。三人的规则均按实例名绑定，角色组装时写入 `mechanics.characters`。
 
-已盘点 001 至 031。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破和爻光有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流和罗刹已有前后台两套行为。
+已盘点 001 至 032。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破和爻光有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹和大丽花已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)与[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
@@ -84,9 +90,9 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [031 飞霄](#031-飞霄)，下一位是 **032 大丽花**。下表的未确认项保留到第一版验收。
+当前已推进到 [032 大丽花](#032-大丽花)，下一组是 **033 赛飞儿与 002 翡翠**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 031 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 032 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
@@ -121,6 +127,17 @@ scene.install_lineup(&builds, team)?;
 | 029 罗刹 | 丰饶 1203、S2 120302，白花之芽、急救、结界与净化 | [战斗专项](../../../core/battle/tests/currency_wars/luocha.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 自动评分见[清理清单](cleanup.md) |
 | 030 椒丘 | 虚无 1218、S2 121802，烬煨、结界、额外结算持续伤害 | [战斗专项与混编](../../../core/battle/tests/currency_wars/jiaoqiu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 抽取、互妨归属见[清理清单](cleanup.md) |
 | 031 飞霄 | 巡猎 1220、S2 前台 122002，飞黄、追击、锁定选招、战勋 | [战斗专项](../../../core/battle/tests/currency_wars/feixiao.rs)、[整局结算](../../../core/match/tests/character_lineup.rs) | 星级赠送、天将增幅与提前击杀时点见下 |
+| 032 大丽花 | 虚无 1321、S2 前后台 132102，共舞者、结界、败谢、追击与固定削韧 | [战斗专项](../../../core/battle/tests/currency_wars/dahlia.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 击破当段时序与六魂同分选人见下 |
+
+### 032 大丽花
+
+[本体](../../../core/battle/src/characters/nihility/dahlia.rs)与 [S2](../../../core/battle/src/currency_wars/characters/nihility/dahlia.rs)采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337`。本体核对 AvatarSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig 和 Avatar_Constance_00_Ability。玩法核对 GridFightRoleBasicInfo、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig 及 BattleEvent_GridFight_S2_Constance_00_Ability。公开对照见[中文本体](https://wiki.biligame.com/sr/大丽花)、[货币战争图鉴](https://wiki.biligame.com/sr/货币战争/大丽花)与 [Prydwen](https://www.prydwen.gg/star-rail/characters/the-dahlia)。
+
+- 本体优先与发起战斗的队友共舞。组队时用 `TeamBuild.initiator` 指定实例，缺省或失去舞伴时按在场队友的击破特攻选人。秘技开战时展开结界，额外转化限开战者对已击破目标的开场削韧。开战者的攻击由场景或对应角色提供。需要削韧结算时给实际攻击者提供 `CharacterBuild.break_damage`，并设置敌人韧性和弱点。
+- 结界在扩散战技前展开。未破韧时按弱点和无视比例取有效削韧，锁韧期间实际扣除为零，仍可转化有效削韧。对照[锁韧讨论](https://www.reddit.com/r/FireflyMains/comments/1u6dmaa)及[弱点匹配讨论](https://www.reddit.com/r/ConstanceMains/comments/1purs05)。一魂提高同一笔共舞转化的倍率，额外固定削韧逐敌记录，复活和原地转阶段后重置。
+- S2 前后台均按实际参战角色总星级加穿透。前台替换天赋，后台开场自动施放战技并持续展开结界。后台回合开始的追击由配置中的 `MDF_InsertNoCost` 标记免计次，队友攻击触发的追击单独按星级限次。终结技先施加败谢，再对存活目标均分伤害。每个目标各自承受完整削韧。
+- 回归覆盖本体和前后台一至三星、零至六魂、手动分支、自动重放、混编换序与暂离换位。击破当段暂按段首判断转化资格，普通击破先结算，随后按该段有效削韧转化一次。后台六魂使用前台累计有效伤害，同分取站位靠前者。两项保留实战核对，分别用刚好破韧的一击和两名前台同伤的追击录像比对。
+- 本体共舞候选并列也按阵位顺序取首位。自动模式在结界存续时跳过战技，具体选招权重待实战复核。固定队友缺少元素或击破面板时，无法复现其属性相关的固定削韧。
 
 ### 031 飞霄
 
