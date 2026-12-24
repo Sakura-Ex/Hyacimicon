@@ -12,6 +12,7 @@ pub const CURRENCY_WARS_COMBO_RATE: &str = "currency_wars.combo_rate";
 mod events;
 mod formation;
 pub use formation::*;
+pub mod priority;
 mod result;
 mod scenario;
 mod unit;

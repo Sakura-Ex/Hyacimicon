@@ -272,7 +272,6 @@ fn stat_modifier(
             stack_mode: StackMode::AddBySource,
             max_stacks: 2,
             lifetime: None,
-            burn_ratio: None,
             properties: vec![PropertyChange { property, value }],
         },
     );

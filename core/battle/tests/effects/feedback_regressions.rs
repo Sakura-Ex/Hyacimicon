@@ -50,6 +50,7 @@ fn penalty_scenario(penalty: f64) -> Scenario {
         av_penalty: penalty,
     });
     let mut input = scenario(vec![ally], vec![vec![enemy]]);
+    input.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     input.max_av = 100.0;
     input.max_actions = 1;
     input

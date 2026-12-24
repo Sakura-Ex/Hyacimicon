@@ -69,7 +69,7 @@ impl<F: DamageFormula> State<'_, F> {
             members.push(index);
         }
 
-        let _axis = self.register_independent(
+        let (listener, _axis) = self.register_independent(
             id,
             speed,
             IndependentAction::Starskiff(StarskiffState {
@@ -79,6 +79,10 @@ impl<F: DamageFormula> State<'_, F> {
                 damage_total: 0.0,
             }),
         );
+        self.listeners.register(listeners::Subscription::Damage(
+            listener,
+            |state, id, hit| state.record_starskiff_damage(id, hit),
+        ));
         trace!(
             self,
             "starskiff_spawn",
@@ -95,11 +99,17 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn record_starskiff_damage(
         &mut self,
         id: IndependentId,
-        actor: usize,
-        _action: &str,
-        amount: f64,
+        hit: listeners::CalculatedDamage<'_>,
     ) -> Result<(), String> {
-        let IndependentAction::Starskiff(event) = self.independents.get_mut(id);
+        let listeners::CalculatedDamage {
+            actor,
+            action: _action,
+            amount,
+            ..
+        } = hit;
+        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
+            return Err("expected starskiff axis".into());
+        };
         if amount <= 0.0 {
             return Ok(());
         }
@@ -130,11 +140,14 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let source = Source::Axis(axis);
         trace!(self, "starskiff_turn", source, None, None, None, None);
+        self.record_resolution("starskiff", ACTION)?;
         self.actions += 1;
         self.dispatch_source(BattleEvent::ActionStart, source, ACTION)?;
         self.dispatch_source(BattleEvent::BeforeSkillUse, source, ACTION)?;
         trace!(self, "action", source, None, Some(ACTION), None, None);
-        let IndependentAction::Starskiff(event) = self.independents.get_mut(id);
+        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
+            return Err("expected starskiff axis".into());
+        };
         let total = event.damage_total;
         let config = self
             .input
@@ -209,7 +222,9 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
-        let IndependentAction::Starskiff(event) = self.independents.get_mut(id);
+        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
+            return Err("expected starskiff axis".into());
+        };
         event.damage_total = 0.0;
         trace!(
             self,

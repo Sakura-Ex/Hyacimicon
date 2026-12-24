@@ -321,6 +321,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    /// 直接从状态持有者撤销，沿用普通移除的联动、生命上限刷新与事件记录。
+    pub(super) fn revoke_modifier(&mut self, actor: usize, id: &str) -> Result<(), String> {
+        let Some(key) = self.modifier_index.resolve(id) else {
+            return Ok(());
+        };
+        let holders = self
+            .units
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| u.modifiers.has_source(key, actor).then_some(i))
+            .collect();
+        self.remove_modifier_from_targets(actor, key, Some(actor), None, holders)
+    }
+
     pub(super) fn remove_modifier(
         &mut self,
         actor: usize,
@@ -335,6 +349,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let recipients =
             if target == Target::EnemyAuraRecipients {
                 self.enemy_aura_recipients(actor)
+            } else if target == Target::EventTarget
+                && self
+                    .event
+                    .target
+                    .is_some_and(|i| self.pending_phases.contains(&i))
+            {
+                // 原施放已经耗尽标记，切换阶段时即使保留状态也不能带到下一条生命。
+                Targets::One(self.event.target)
             } else if target == Target::DefeatedSelf {
                 Targets::One(self.event.target.filter(|&i| {
                     i == actor && self.units[i].hp == 0. && !self.units[i].pending_zero

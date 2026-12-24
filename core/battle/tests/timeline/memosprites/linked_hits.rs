@@ -47,8 +47,9 @@ fn kill_recall_removes_shared_bonus_before_next_bounce_but_keeps_copy() {
         });
         s.allies[0].actions[0].effects = vec![
             summon(),
-            Effect::Bounce {
-                hits: 3,
+            Effect::DynamicBounce {
+                selection: battle_core::model::BounceSelection::BoundFirst,
+                hits: battle_core::expression::Expression::Constant { value: 3. },
                 repeat_factor: 0.5,
                 effects: vec![Effect::DynamicDamage {
                     scale: Scale::Attack,
@@ -78,8 +79,9 @@ fn lethal_first_bounce_drops_shared_guard_only_after_revival_is_exhausted() {
     enemy.stats.speed = 80.;
     enemy.actions = vec![action(
         "bounce",
-        vec![Effect::Bounce {
-            hits: 2,
+        vec![Effect::DynamicBounce {
+            selection: battle_core::model::BounceSelection::BoundFirst,
+            hits: battle_core::expression::Expression::Constant { value: 2. },
             repeat_factor: 1.,
             effects: vec![damage(40., Target::ContextTarget)],
         }],

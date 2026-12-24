@@ -132,8 +132,12 @@ fn give_enemy_a_burn(input: &mut Scenario) {
                 unit: TickUnit::Owner,
                 ticks: 1,
             }),
-            properties: vec![],
-            burn_ratio: Some(Expression::Constant { value: 10.0 }),
+            properties: vec![battle_core::modifiers::PropertyChange {
+                property: battle_core::modifiers::Property::Dot(
+                    battle_core::elements::Element::Fire,
+                ),
+                value: Expression::Constant { value: 10.0 },
+            }],
         },
     );
     input.mechanics.triggers.push(Trigger {

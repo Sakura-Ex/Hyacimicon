@@ -1,4 +1,5 @@
 //! 监听器到期、事件分派、复活与回放记录。
+use crate::engine::listeners::HookOwner;
 use crate::engine::operations::Targets;
 use crate::engine::*;
 
@@ -66,11 +67,13 @@ impl<F: DamageFormula> State<'_, F> {
                     ..Default::default()
                 },
             ),
-            AxisKind::Independent(_) | AxisKind::Countdown => unreachable!("natural turn"),
+            AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
+                unreachable!("natural turn")
+            }
         }
     }
 
-    /// 先处理适用状态到期，再按声明顺序运行事件监听器。
+    /// 先处理适用状态到期，再按同一事件的优先级和登记顺序运行监听器。
     pub(in crate::engine) fn dispatch(
         &mut self,
         event: BattleEvent,
@@ -79,6 +82,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let source = subject.map(Source::Unit);
         let target = match event {
+            BattleEvent::EnemyEntered => subject,
             BattleEvent::ActionStart | BattleEvent::BeforeSkillUse | BattleEvent::ActionEnd => {
                 self.bound_target
             }
@@ -123,7 +127,7 @@ impl<F: DamageFormula> State<'_, F> {
             );
         }
         let event = BattleEvent::BeforeBeingAttacked;
-        if !self.by_event[event as usize].active(self.hooks.len()) {
+        if !self.listeners.observes(event) {
             return Ok(true);
         }
         if let Source::Unit(actor) = attacker {
@@ -163,7 +167,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn observes_received_attack(&self) -> bool {
         [BattleEvent::AfterBeingAttacked, BattleEvent::UnitAttacked]
             .into_iter()
-            .any(|event| self.by_event[event as usize].active(self.hooks.len()))
+            .any(|event| self.listeners.observes(event))
     }
 
     pub(in crate::engine) fn dispatch_received_attack(
@@ -225,7 +229,7 @@ impl<F: DamageFormula> State<'_, F> {
         if self.units[attacker].ally {
             return Ok(());
         }
-        let observes = |event: BattleEvent| self.by_event[event as usize].active(self.hooks.len());
+        let observes = |event: BattleEvent| self.listeners.observes(event);
         let characters =
             !self.attack.front_character_notified && observes(AfterFrontCharacterAttacked);
         let targets = !self.attack.front_target_notified && observes(AfterFrontTargetAttacked);
@@ -303,18 +307,18 @@ impl<F: DamageFormula> State<'_, F> {
         reaction: Option<Reaction>,
         context: EventContext,
     ) -> Result<(), String> {
+        self.refresh_ordered()?;
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
         let unit = subject.and_then(Source::unit);
         let rules = &self.input.mechanics;
         let tick_turn = event == BattleEvent::ActionEnd
-            && (action.is_some_and(|id| rules.turn_ticks_on_action.contains(id))
-                || unit.is_some_and(|i| {
-                    self.acting_unit() == Some(i)
-                        && rules.turn_ticks_on_actor.contains(self.units[i].spec.id)
-                }));
-        if !self.by_event[event as usize].active(self.hooks.len()) {
+            && unit.is_some_and(|i| {
+                self.acting_unit() == Some(i)
+                    && rules.turn_ticks_on_actor.contains(self.units[i].spec.id)
+            });
+        if !self.listeners.observes(event) {
             // 没有回调和计时任务时省去上下文切换，动作与回合的计数边界仍生效。
             self.limits.boundary(event);
             return Ok(());
@@ -366,7 +370,7 @@ impl<F: DamageFormula> State<'_, F> {
         subject_axis: Option<usize>,
         tick_turn: bool,
     ) -> Result<(), String> {
-        let entry = self.by_event[event as usize];
+        let entry = self.listeners.by_event[event as usize];
         let subject_id = subject_axis
             .map(|i| self.axes[i].id)
             .or_else(|| subject.map(|i| self.units[i].spec.id));
@@ -458,12 +462,12 @@ impl<F: DamageFormula> State<'_, F> {
         // events. Global events have no unit subject; absent future-wave owners
         // have not entered the battle and their lifetimes have not started.
         let mut next = entry.expiry;
-        while let Some(t) = self.hooks.get_mut(next) {
+        while let Some(t) = self.listeners.hooks.get_mut(next) {
             next = t.next_expiry;
             if t.clock.remaining == Some(0) {
                 continue;
             }
-            if let Some(i) = t.summon {
+            if let HookOwner::Summon(i) = t.owner {
                 let axis = self.summons[i.0].axis;
                 if (global || subject_axis == Some(axis)) && self.axes[axis].active(&self.units) {
                     t.clock.tick();
@@ -479,9 +483,9 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         // 游标保存在当前调用栈，嵌套事件可以独立遍历同一条链。
-        let source_name = action.and_then(|name| self.event_names.lookup(name));
+        let source_name = action.and_then(|name| self.listeners.names.lookup(name));
         let mut next = entry.first;
-        while let Some(t) = self.hooks.get(next) {
+        while let Some(t) = self.listeners.hooks.get(next) {
             let index = next;
             next = t.next;
             if t.clock.remaining == Some(0)
@@ -493,26 +497,35 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 continue;
             }
-            // 入退场回调可能收回并重召同名忆灵。即使未指定主体，忆灵自己的监听也绑定到事件实例。
-            let owners: Targets = if recipient_event
-                || (sprite_event && subject_id == Some(&t.spec.owner))
-                || (t.summon.is_none() && t.spec.subject.as_ref() == Some(&t.spec.owner))
-            {
-                // A duplicate ID in another slot or wave cannot take this callback.
-                Targets::One(subject.filter(|_| subject_id == Some(&t.spec.owner)))
-            } else if let Some(i) = t.summon {
-                let axis = &self.axes[self.summons[i.0].axis];
-                if !axis.active(&self.units) {
-                    continue;
+            // 接收者事件、忆灵进退场和本人监听必须绑定事件实例，不能误选同名单位。
+            let subject_owner =
+                || Targets::One(subject.filter(|_| subject_id == Some(&t.spec.owner)));
+            let bind_subject =
+                recipient_event || (sprite_event && subject_id == Some(&t.spec.owner));
+            let (owners, summon) = match t.owner {
+                HookOwner::UnitById
+                    if bind_subject || t.spec.subject.as_ref() == Some(&t.spec.owner) =>
+                {
+                    (subject_owner(), None)
                 }
-                Targets::One(Some(axis.unit()))
-            } else {
-                self.field
-                    .members()
-                    .iter()
-                    .copied()
-                    .filter(|&owner| self.units[owner].spec.id == t.spec.owner)
-                    .collect()
+                HookOwner::UnitById => (
+                    self.field
+                        .members()
+                        .iter()
+                        .copied()
+                        .filter(|&owner| self.units[owner].spec.id == t.spec.owner)
+                        .collect::<Targets>(),
+                    None,
+                ),
+                HookOwner::Summon(i) if bind_subject => (subject_owner(), Some(i)),
+                HookOwner::Summon(i) => {
+                    // 召唤物持有监听和次数，效果仍通过主人读取战斗属性。
+                    let axis = &self.axes[self.summons[i.0].axis];
+                    if !axis.active(&self.units) {
+                        continue;
+                    }
+                    (Targets::One(Some(axis.unit())), Some(i))
+                }
             };
             for owner in owners {
                 if self.units[owner].absent {
@@ -542,7 +555,7 @@ impl<F: DamageFormula> State<'_, F> {
                 {
                     continue;
                 }
-                let t = &mut self.hooks[index];
+                let t = &mut self.listeners.hooks[index];
                 let clock = t.clock_for(owner);
                 if clock.remaining == Some(0) {
                     continue;
@@ -551,7 +564,6 @@ impl<F: DamageFormula> State<'_, F> {
                     *left -= 1;
                 }
                 let effects = &t.spec.effects;
-                let summon = t.summon;
                 #[cfg(feature = "diagnostics")]
                 self.emit(
                     "trigger",
@@ -662,6 +674,8 @@ impl<F: DamageFormula> State<'_, F> {
         if zero {
             self.units[target].pending_zero = true;
         }
+        // 即使没有订阅损血事件，状态监听也应看到每个目标实际扣血的顺序。
+        self.refresh_ordered()?;
         Ok(zero)
     }
 
@@ -674,12 +688,9 @@ impl<F: DamageFormula> State<'_, F> {
         zero: bool,
     ) -> Result<(), String> {
         let loss = context.value(EventValue::HpLoss, None)?;
-        let hooks = self.by_event[BattleEvent::HpLost as usize];
+        let observes_loss = self.listeners.observes(BattleEvent::HpLost);
         let event = BattleEvent::AllyHpLostOncePerAttack;
-        if loss > 0.
-            && self.units[target].ally
-            && self.by_event[event as usize].active(self.hooks.len())
-        {
+        if loss > 0. && self.units[target].ally && self.listeners.observes(event) {
             let in_attack = context
                 .attack_snapshot()
                 .is_some_and(|hit| self.attack.snapshot.is_some_and(|frame| frame.id == hit.id));
@@ -693,7 +704,7 @@ impl<F: DamageFormula> State<'_, F> {
         if loss > 0.
             && !zero
             && self.units[target].ally
-            && self.by_event[BattleEvent::AllyHpLost as usize].active(self.hooks.len())
+            && self.listeners.observes(BattleEvent::AllyHpLost)
         {
             self.dispatch_event(
                 BattleEvent::AllyHpLost,
@@ -707,7 +718,7 @@ impl<F: DamageFormula> State<'_, F> {
             && self.units[target].alive()
             && self.is_participating_character(target)
             && self.units[target].on_row(BattleRow::Front)
-            && self.by_event[BattleEvent::FrontCharacterHpLost as usize].active(self.hooks.len())
+            && self.listeners.observes(BattleEvent::FrontCharacterHpLost)
         {
             self.dispatch_event(
                 BattleEvent::FrontCharacterHpLost,
@@ -717,7 +728,7 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
         }
-        if loss > 0.0 && hooks.active(self.hooks.len()) {
+        if loss > 0.0 && observes_loss {
             self.dispatch_event(
                 BattleEvent::HpLost,
                 Some(target.into()),
@@ -726,7 +737,7 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
         }
-        if loss > 0. && self.by_event[BattleEvent::UnitHpLost as usize].active(self.hooks.len()) {
+        if loss > 0. && self.listeners.observes(BattleEvent::UnitHpLost) {
             self.dispatch_event(
                 BattleEvent::UnitHpLost,
                 Some(target.into()),
@@ -734,6 +745,9 @@ impl<F: DamageFormula> State<'_, F> {
                 Some(Reaction::HpLoss { recipient: target }),
                 context,
             )?;
+        }
+        if loss > 0. {
+            self.notify_hp_change(target, context.source, action)?;
         }
         if matches!(context.change, EventResult::Consumption { .. }) && loss > 0.0 {
             self.dispatch_event(
@@ -756,7 +770,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             // 击破等独立伤害也完成结算。复用扣盾扣血时的快照，避免命中监听器的嵌套攻击改写读数。
             let resolved = BattleEvent::DamageResolved;
-            if self.by_event[resolved as usize].active(self.hooks.len()) {
+            if self.listeners.observes(resolved) {
                 self.dispatch_event(resolved, context.source, Some(action), None, context)?;
             }
         }
@@ -831,7 +845,39 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 分派死亡事件并处理护盾清除、即时复活和当前轮罚时。
+    /// 普通复活和独立单位触发的复活共用恢复流程，保留行动距离。
+    pub(in crate::engine) fn restore_reviving_unit(
+        &mut self,
+        target: usize,
+        _action: &str,
+    ) -> Result<(), String> {
+        let r = self.units[target]
+            .spec
+            .revival
+            .ok_or("revival state missing policy")?;
+        if !(r.hp_fraction > 0.0 && r.hp_fraction <= 1.0) {
+            return Err("revival HP fraction must be in (0, 1]".into());
+        }
+        self.units[target].revivals_left -= 1;
+        self.units[target].hp = finite(
+            self.units[target].health.max_hp * r.hp_fraction,
+            "revival hp",
+        )?
+        .min(self.units[target].health.recoverable_hp_cap);
+        self.sync_restored_hp(target)?;
+        trace!(
+            self,
+            "revive",
+            target,
+            Some(target),
+            Some(_action),
+            Some(self.units[target].hp),
+            None,
+        );
+        self.notify_hp_change(target, Some(target.into()), _action)
+    }
+
+    /// 进入无法战斗后先结算死亡监听，再处理复活或最终退场。
     fn resolve_death(
         &mut self,
         target: usize,
@@ -851,6 +897,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None
         );
+        self.cancel_inserts_on_death(target);
         self.dispatch_event(
             BattleEvent::Death,
             Some(target.into()),
@@ -859,43 +906,10 @@ impl<F: DamageFormula> State<'_, F> {
             context,
         )?;
         self.units[target].shields = Default::default();
-        if self.units[target].revivals_left > 0 {
-            let r = self.units[target]
-                .spec
-                .revival
-                .ok_or("revival state missing policy")?;
-            if !(r.hp_fraction > 0.0 && r.hp_fraction <= 1.0) {
-                return Err("revival HP fraction must be in (0, 1]".into());
+        if self.units[target].revivals_left > 0 && !self.units[target].alive() {
+            if !self.notify_independent_death(target, action)? {
+                self.restore_reviving_unit(target, action)?;
             }
-            self.units[target].revivals_left -= 1;
-            self.units[target].hp = finite(
-                self.units[target].health.max_hp * r.hp_fraction,
-                "revival hp",
-            )?
-            .min(self.units[target].health.recoverable_hp_cap);
-            self.sync_restored_hp(target)?;
-            // Revival preserves distance and clock; only current-cycle AV is charged.
-            let _applied = self
-                .timeline
-                .penalize(&mut self.axes[COUNTDOWN].remaining, r.av_penalty)?;
-            trace!(
-                self,
-                "revive",
-                target,
-                Some(target),
-                Some(action),
-                Some(self.units[target].hp),
-                None,
-            );
-            trace!(
-                self,
-                "revival_av_penalty",
-                target,
-                Some(target),
-                Some(action),
-                Some(_applied),
-                None,
-            );
             return self.dispatch_event(
                 BattleEvent::Revive,
                 Some(target.into()),

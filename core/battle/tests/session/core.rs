@@ -79,6 +79,14 @@ fn timed_trigger_requires_positive_duration_and_unlimited_trigger_still_runs() {
         Some("mechanics.triggers[0].duration must be positive when expires_on is set (owner \"enemy\")"),
     );
 
+    let mut grouped = input.clone();
+    let invalid = grouped.mechanics.triggers.pop().unwrap();
+    grouped.mechanics.register_trigger_at(-70, invalid);
+    let problem = BattleSession::new(&grouped, 7).err().unwrap();
+    assert!(
+        problem.contains("priority_triggers[-70][0].duration"),
+        "{problem}"
+    );
     input.mechanics.triggers[0].duration = 2;
     let timed = simulate(&input, 7).unwrap();
     close(state(&timed, "enemy").energy, 7.0);
@@ -87,6 +95,33 @@ fn timed_trigger_requires_positive_duration_and_unlimited_trigger_still_runs() {
     input.mechanics.triggers[0].duration = 0;
     let unlimited = simulate(&input, 7).unwrap();
     close(state(&unlimited, "enemy").energy, 14.0);
+}
+
+#[test]
+fn invalid_insert_declarations_fail_before_the_first_turn() {
+    let mut s = prepared();
+    let mut effect = Action::insert_effects("save", idle().effects);
+    effect.sp_gain = 1;
+    s.allies[0].actions.push(effect);
+    let problem = |s: &Scenario| {
+        BattleSession::new(s, 7)
+            .err()
+            .expect("应在建场时拒绝无效的插入声明")
+    };
+    assert!(problem(&s).contains("invalid or duplicate inserted effect \"hero\"/\"save\""));
+    s.allies[0].actions[1].sp_gain = 0;
+    assert!(BattleSession::new(&s, 7).is_ok());
+    s.mechanics.set_insert_action_priority(
+        "hero",
+        RequestKind::InsertEffects,
+        "save",
+        InsertActionPriority::Chain,
+    );
+    assert!(problem(&s).contains("insert_action_priorities[\"hero\"][0]"));
+    s.mechanics.insert_action_priorities.clear();
+    s.mechanics
+        .set_insert_ability_priority("hero", "missing", InsertAbilityPriority::HealSelf);
+    assert!(problem(&s).contains("insert_abilities[\"hero\"][\"missing\"]"));
 }
 
 #[test]
@@ -104,7 +139,6 @@ fn ordinary_timed_modifier_requires_positive_ticks() {
                 ticks: 0,
             }),
             properties: vec![],
-            burn_ratio: None,
         },
     );
     input.mechanics.triggers.push(Trigger {

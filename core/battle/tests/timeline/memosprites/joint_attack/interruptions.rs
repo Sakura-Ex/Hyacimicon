@@ -42,8 +42,9 @@ fn recall_in_the_first_hit_does_not_pass_remaining_segments_to_a_replacement() {
         can_crit: false,
         target: Target::AbilityTarget,
     };
-    let bounce = Effect::Bounce {
-        hits: 2,
+    let bounce = Effect::DynamicBounce {
+        selection: battle_core::model::BounceSelection::BoundFirst,
+        hits: battle_core::expression::Expression::Constant { value: 2. },
         repeat_factor: 1.,
         effects: vec![damage(10., Target::ContextTarget)],
     };
@@ -277,7 +278,7 @@ fn a_nested_attack_start_can_recall_the_source_before_element_and_target_rolls()
         target: Target::EnemyRandomUniform,
     };
     for effect in [fixed, dynamic] {
-        let mut s = joint(vec![linked(vec![Effect::WithAttackScope {
+        let mut s = joint(vec![linked(vec![Effect::AttackInstance {
             effects: vec![effect],
         }])]);
         s.max_actions = 1;

@@ -310,6 +310,65 @@ fn hook(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 }
 
 #[test]
+fn discarded_requests_and_pure_effects_only_offer_newly_unlocked_ultimates() {
+    for unlock in [false, true] {
+        let mut hero = unit("hero", 100.);
+        hero.initial_energy = 10.;
+        for (id, energy_cost) in [("ready", 10.), ("later", 20.)] {
+            hero.actions.push(Action {
+                kind: ActionKind::Ultimate,
+                energy_cost,
+                ..action(id, vec![damage(1., Target::AllEnemies)])
+            });
+        }
+        let mut ally = unit("ally", 1.);
+        ally.actions.push(Action {
+            kind: ActionKind::InsertEffects,
+            ..action(
+                "refill",
+                vec![Effect::Energy {
+                    amount: 10.,
+                    target: Target::AllAllies,
+                }],
+            )
+        });
+        let mut s = scenario(vec![hero, ally], vec![vec![unit("enemy", 1.)]]);
+        s.max_av = 10.;
+        let mut effects = vec![Effect::Request {
+            kind: RequestKind::InsertEffects,
+            action: Some("refill".into()),
+            target: Target::SelfUnit,
+        }];
+        if !unlock {
+            effects.push(restrict_turn(
+                &mut s,
+                "lock",
+                Permission::Action,
+                Target::SelfUnit,
+                None,
+            ));
+        }
+        s.mechanics
+            .register_trigger(Trigger::new("ally", BattleEvent::BattleStart, effects));
+        let mut session = BattleSession::new(&s, 7).unwrap();
+        let d = decision(&mut session);
+        assert_eq!(d.legal.len(), 1);
+        assert_eq!(d.legal[0].action, 1);
+        session.submit(d.id, None).unwrap();
+        if unlock {
+            let d = decision(&mut session);
+            assert_eq!(d.legal.len(), 1);
+            assert_eq!(d.legal[0].action, 2);
+            session.submit(d.id, None).unwrap();
+        }
+        assert!(matches!(
+            session.advance().unwrap(),
+            BattleStep::Finished(_)
+        ));
+    }
+}
+
+#[test]
 fn paused_reads_invalid_choices_and_stale_ids_leave_the_decision_unchanged() {
     let mut hero = unit("hero", 100.0);
     let mut skill = action("paid", vec![damage(10.0, Target::AllEnemies)]);
@@ -452,7 +511,6 @@ fn observations_refresh_variables_and_statuses_when_slots_are_reused() {
         s.mechanics.modifier_definitions.insert(
             id.into(),
             ModifierDefinition {
-                burn_ratio: None,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 3,
                 lifetime: Some(Lifetime {
@@ -846,13 +904,13 @@ fn execution_error_ends_the_session_and_cannot_be_retried_on_partially_changed_s
 
 fn exhausted_during_action() -> Scenario {
     let mut hero = unit("hero", 100.0);
-    hero.revival = Some(Revival {
+    hero.actions = vec![action("strike", vec![damage(1.0, Target::AllEnemies)])];
+    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+    s.mechanics.currency_wars_revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.0,
         av_penalty: 50.0,
     });
-    hero.actions = vec![action("strike", vec![damage(1.0, Target::AllEnemies)])];
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
     s.max_av = 150.0;
     s.max_actions = 1;
     // 显式命中监听造成伤害，用于软件调度回归；没有隐含自伤或真实技能认定。
@@ -954,12 +1012,12 @@ fn zero_budget_preserves_insert_priority_and_turn_owned_modifiers_until_followup
             av_penalty: 50.0,
         });
         let mut s = scenario(vec![hero], vec![vec![enemy]]);
+        s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
         s.max_av = 150.0;
         s.mechanics.unit_before_cycle = unit_before_cycle;
         s.mechanics.modifier_definitions.insert(
             "buff".into(),
             ModifierDefinition {
-                burn_ratio: None,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
                 lifetime: Some(Lifetime {

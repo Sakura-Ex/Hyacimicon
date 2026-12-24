@@ -1,13 +1,37 @@
 //! 单局、单位与回放记录的输出格式。
 
-/// 敌方自然行动条和倒计时的暂停状态。
+/// 单一调度目标的暂停状态。敌方行动与轮次各持一份，按实际经过的 AV 独立倒数。
+///
+/// 同一目标在暂停期间再次收到暂停效果时保留原有期限。
+/// 轮次扣款既不消耗暂停时间，也不推进其他行动条。
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
-pub struct EnemyTimelineSuspension {
+pub struct TimelineSuspension {
     /// 剩余锁定时间，单独列出，计量单位为 AV。
     pub remaining_av: f64,
 }
-impl EnemyTimelineSuspension {
+
+impl TimelineSuspension {
+    pub(crate) fn start(&mut self, duration_av: f64) -> bool {
+        if self.active() {
+            return false;
+        }
+        self.remaining_av = duration_av;
+        true
+    }
+
+    pub(crate) fn deadline(&self) -> f64 {
+        if self.active() {
+            self.remaining_av
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    pub(crate) fn elapse(&mut self, delta: f64) {
+        self.remaining_av = (self.remaining_av - delta).max(0.);
+    }
+
     pub(crate) fn active(&self) -> bool {
         self.remaining_av > 0.0
     }
@@ -170,12 +194,18 @@ pub struct BattleResult {
     pub cycle: usize,
     /// 当前轮剩余 AV。
     pub cycle_remaining_av: f64,
-    /// 敌方自然行动条和倒计时的剩余暂停时间。
+    /// 敌方行动暂停的剩余时间，影响敌人的自然行动与主动请求。
     #[cfg_attr(
         feature = "diagnostics",
-        serde(skip_serializing_if = "EnemyTimelineSuspension::unused")
+        serde(skip_serializing_if = "TimelineSuspension::unused")
     )]
-    pub enemy_timeline_suspension: EnemyTimelineSuspension,
+    pub enemy_timeline_suspension: TimelineSuspension,
+    /// 当前轮次轴的暂停时间。罚时可以在暂停期间直接扣减余额。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "TimelineSuspension::unused")
+    )]
+    pub cycle_suspension: TimelineSuspension,
     /// 当前及后续轮次剩余 AV 的合计。
     pub remaining_av: f64,
     /// 实际扣除的复活罚时合计。

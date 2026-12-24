@@ -126,7 +126,9 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         seen: impl Fn(usize) -> bool,
     ) -> Result<Option<(usize, bool)>, String> {
-        let mut candidates = self.targets(actor, action, Target::AllEnemies)?;
+        // 随机抽取沿用入场顺序，群体效果的阵位排序不改变同一随机种子的落点。
+        let mut candidates: operations::Targets =
+            self.candidates(actor, !self.units[actor].ally).collect();
         let pool = candidates.as_mut_slice();
         if pool.is_empty() {
             return Ok(None);

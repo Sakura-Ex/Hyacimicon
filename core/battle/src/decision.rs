@@ -27,7 +27,14 @@ pub enum DecisionPoint {
 }
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
-/// 一名存活单位当前普通行动的位置。
+/// 当前可见的一个排期位置。列表按预计等待 AV 稳定排序。
+///
+/// 普通角色到点取得行动权，召唤物执行自己的动作，独立单位按自身规则响应。
+/// 关联计时条使用 `主人 ID/名称`，轮次独立单位使用 `$countdown`。
+/// 两者都可以参与排序，且不消耗自然回合。策略应从合法操作列表选择动作。
+///
+/// 例如速度为 1 的轮次轴还剩 60 AV，暂停还剩 15 AV，
+/// 则距离为 60，预计等待为 75。若罚时把余额扣光，两项立即归零。
 pub struct AxisPosition {
     /// 传统召唤物所属角色的 ID。
     #[cfg_attr(
@@ -37,11 +44,11 @@ pub struct AxisPosition {
     pub summon_owner: Option<String>,
     /// 所属对象的稳定标识。
     pub id: String,
-    /// 距下次普通行动的剩余距离。
+    /// 到达行动点的剩余距离。暂停期间自然推进量为零。
     pub remaining_distance: f64,
     /// 行动条速度。自然推进期间每 AV 扣除对应距离。
     pub speed: f64,
-    /// 预计等待 AV，敌方自然行动包含剩余暂停时间。
+    /// 预计等待 AV。敌方行动与轮次分别计入各自的暂停时间。
     pub waiting_av: f64,
 }
 #[derive(Clone, Debug)]
@@ -60,19 +67,25 @@ pub struct Observation {
     pub cycle: usize,
     /// 当前轮剩余 AV。
     pub cycle_remaining_av: f64,
-    /// 敌方自然行动条和倒计时的剩余暂停时间。
+    /// 敌方行动暂停的剩余时间，影响敌人的自然行动与主动请求。
     #[cfg_attr(
         feature = "diagnostics",
-        serde(skip_serializing_if = "EnemyTimelineSuspension::unused")
+        serde(skip_serializing_if = "TimelineSuspension::unused")
     )]
-    pub enemy_timeline_suspension: EnemyTimelineSuspension,
+    pub enemy_timeline_suspension: TimelineSuspension,
+    /// 当前轮次轴的暂停时间。罚时可以在暂停期间直接扣减余额。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "TimelineSuspension::unused")
+    )]
+    pub cycle_suspension: TimelineSuspension,
     /// 当前Cycle及后续Cycle的剩余总AV，供外部策略分配预算。
     pub remaining_av: f64,
     /// 我方当前共享战技点。
     pub ally_skill_points: u8,
     /// 敌方当前共享战技点。
     pub enemy_skill_points: u8,
-    /// 按等待 AV 排序的存活单位普通行动位置。
+    /// 按等待 AV 排序的行动轴，包含独立单位与关联计时条。
     pub axis: Vec<AxisPosition>,
     /// 已经入场的单位，死亡记录保留。
     pub units: Vec<UnitResult>,

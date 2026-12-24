@@ -134,8 +134,9 @@ fn two_attacks_in_one_action_reset_counters_and_recipients() {
 #[test]
 fn each_bounce_finishes_one_segment_after_all_its_damage_effects() {
     let mut s = scene(vec![Effect::AttackInstance {
-        effects: vec![Effect::Bounce {
-            hits: 3,
+        effects: vec![Effect::DynamicBounce {
+            selection: battle_core::model::BounceSelection::BoundFirst,
+            hits: battle_core::expression::Expression::Constant { value: 3. },
             repeat_factor: 1.,
             effects: vec![
                 damage(2., Target::ContextTarget),
@@ -227,7 +228,7 @@ fn repeated_finishes() -> Vec<Effect> {
 }
 
 #[test]
-fn explicit_attack_finishes_once_even_with_legacy_finish_markers() {
+fn explicit_attack_finishes_once_even_with_manual_finish_markers() {
     let mut s = scene(vec![Effect::AttackInstance {
         effects: repeated_finishes(),
     }]);
@@ -246,7 +247,7 @@ fn explicit_attack_finishes_once_even_with_legacy_finish_markers() {
 }
 
 #[test]
-fn legacy_finishes_share_counters_but_only_notify_new_recipients() {
+fn manual_finishes_share_counters_but_only_notify_new_recipients() {
     let mut s = scene(repeated_finishes());
     s.mechanics.triggers.extend([receive("a"), receive("b")]);
     let r = check(
@@ -381,8 +382,9 @@ fn early_finish_does_not_hide_the_first_real_attack() {
 fn finish_before_the_first_bounce_hit_preserves_automatic_completion() {
     let effects = vec![Effect::AttackFinish, damage(3., Target::ContextTarget)];
     for bounce in [
-        Effect::Bounce {
-            hits: 1,
+        Effect::DynamicBounce {
+            selection: battle_core::model::BounceSelection::BoundFirst,
+            hits: battle_core::expression::Expression::Constant { value: 1. },
             repeat_factor: 1.,
             effects: effects.clone(),
         },
@@ -412,7 +414,8 @@ fn finish_before_the_first_bounce_hit_preserves_automatic_completion() {
 fn empty_owned_finishes_do_not_create_attack_events() {
     let s = scene(vec![
         Effect::AttackFinish,
-        Effect::WithAttackScope {
+        Effect::Repeat {
+            count: E::Constant { value: 1. },
             effects: vec![Effect::AttackFinish],
         },
     ]);

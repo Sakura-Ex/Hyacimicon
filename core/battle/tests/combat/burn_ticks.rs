@@ -43,7 +43,6 @@ fn modifier(max_stacks: u32, properties: Vec<PropertyChange>) -> ModifierDefinit
         max_stacks,
         properties,
         lifetime: None,
-        burn_ratio: None,
     }
 }
 
@@ -80,7 +79,11 @@ fn burn_case() -> Scenario {
         unit: TickUnit::Owner,
         ticks: 3,
     });
-    burn.burn_ratio = Some(Expression::Constant { value: 3.2 });
+    burn.properties
+        .push(battle_core::modifiers::PropertyChange {
+            property: battle_core::modifiers::Property::Dot(battle_core::elements::Element::Fire),
+            value: Expression::Constant { value: 3.2 },
+        });
     scenario
         .mechanics
         .modifier_definitions
@@ -383,7 +386,7 @@ fn zero_attack_does_not_hide_a_negative_ratio_or_zero_stack_cap() {
         .modifier_definitions
         .get_mut("burn")
         .unwrap();
-    burn.burn_ratio = Some(Expression::Constant { value: -0.1 });
+    burn.properties[0].value = Expression::Constant { value: -0.1 };
     let result = battle_core::engine::simulate(&input, 13);
     assert_eq!(result.unwrap_err(), "Burn ratio must be non-negative");
     input
@@ -393,5 +396,5 @@ fn zero_attack_does_not_hide_a_negative_ratio_or_zero_stack_cap() {
         .unwrap()
         .max_stacks = 0;
     let result = battle_core::engine::simulate(&input, 13);
-    assert_eq!(result.unwrap_err(), "Burn requires a positive stack cap");
+    assert_eq!(result.unwrap_err(), "DOT requires a positive stack cap");
 }

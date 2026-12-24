@@ -472,6 +472,19 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub currency_wars: Vec<CurrencyWarsPanel>,
+    /// 在开场效果前将货币战争复活单位绑定到现有轮次轴 `$countdown`。
+    ///
+    /// [Revival] 提供每人可用次数、生命恢复比例和每次请求扣除的 AV。
+    /// 规则应用于初始参战队员，敌人和忆灵沿用各自配置。显式个人规则优先。
+    /// 保命成功保留次数。死亡监听结算后仍无法战斗时才复活，再派发 [BattleEvent::Revive]。
+    ///
+    /// 同刻多人复活按结算顺序逐人扣减，最多用完本轮余额。实际时间、行动距离
+    /// 及轮次暂停时间均保持不变。累计实际罚时见 [BattleResult::penalty_av]。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub currency_wars_revival: Option<Revival>,
     /// 与 allies 对齐，省略时按面板行内的出场顺序连续排列。
     #[cfg_attr(
         feature = "diagnostics",
@@ -533,13 +546,7 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub uninterruptible_extra_turns: std::collections::BTreeSet<String>,
-    /// 全场按动作 ID 匹配。指定动作结束时，施放者按自身自然回合计时的状态也扣一回合。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
-    )]
-    pub turn_ticks_on_action: std::collections::BTreeSet<String>,
-    /// 指定单位每次行动结束时也扣自身回合。与动作 ID 同时命中时只扣一次。
+    /// 指定执行者行动结束时也扣自身回合。同名动作和关联召唤物各自计时。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
@@ -564,8 +571,32 @@ pub struct Mechanics {
     )]
     pub automatic_allies: std::collections::BTreeSet<String>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
-    /// 按声明顺序执行的规则监听器。
+    /// 默认优先级（零）的监听器，按登记顺序执行。
     pub triggers: Vec<Trigger>,
+    /// 同一事件内的非零优先级。用 [Mechanics::register_trigger_at] 登记。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub priority_triggers: BTreeMap<i32, Vec<Trigger>>,
+    /// 插入能力的执行次序，按执行者和能力 ID 查找。与终结技选招、额外回合排序分开。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub insert_abilities: BTreeMap<String, BTreeMap<String, InsertAbilityRule>>,
+    /// 按执行者声明的插入行动顺序。未指定的终结技和额外回合使用普通优先级。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub insert_action_priorities: BTreeMap<String, Vec<InsertActionRule>>,
+    /// 参战队员在战场结算后持续检查的条件。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub persistent_listeners: Vec<PersistentListener>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 单位当前韧性或按单位关联的初始韧性。
     pub toughness: std::collections::BTreeMap<String, f64>,
@@ -848,9 +879,7 @@ pub struct HpOccupation {
     pub minimum: f64,
     pub phase_retention: f64,
     pub phase_limit: f64,
-    /// 新阶段 ID 对应上一阶段 ID。空表时换波和补位均为独立敌人。
-    #[cfg_attr(feature = "diagnostics", serde(default))]
-    pub previous_phase: std::collections::BTreeMap<String, String>,
+
     /// 禁止占据生命的目标，包括仍由共享生命主单位承受损血的从属单位。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub excluded: std::collections::BTreeSet<String>,
@@ -873,35 +902,7 @@ impl HpOccupation {
         {
             return Err("invalid HP occupation rule".into());
         }
-        let phase = |id: &str| {
-            let mut matches = scene
-                .waves
-                .iter()
-                .enumerate()
-                .flat_map(|(wave, units)| {
-                    units
-                        .iter()
-                        .enumerate()
-                        .map(move |(slot, u)| ((wave, slot), u))
-                })
-                .filter(|(_, unit)| unit.id == id);
-            match (matches.next(), matches.next()) {
-                (Some((i, _)), None) => Ok(i),
-                _ => Err(format!("expected unique enemy phase {id:?}")),
-            }
-        };
-        let mut used = std::collections::BTreeSet::new();
-        for (next, previous) in &self.previous_phase {
-            let (wave, slot) = phase(next)?;
-            let (prior_wave, prior_slot) = phase(previous)?;
-            let ordered = match scene.mechanics.queue_capacity {
-                Some(capacity) => slot >= capacity && slot > prior_slot,
-                None => wave > prior_wave,
-            };
-            if !ordered || !used.insert(previous) {
-                return Err(format!("invalid enemy phase link {previous:?} -> {next:?}"));
-            }
-        }
+
         Ok(index)
     }
 }
@@ -957,6 +958,7 @@ impl Default for Mechanics {
             ally_damage_factor: 1.0,
             ally_damage_percent: Vec::new(),
             currency_wars: Vec::new(),
+            currency_wars_revival: None,
             ally_positions: Vec::new(),
             roster_only: Default::default(),
             ally_target_actions: Default::default(),
@@ -967,13 +969,16 @@ impl Default for Mechanics {
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),
             uninterruptible_extra_turns: Default::default(),
-            turn_ticks_on_action: Default::default(),
             turn_ticks_on_actor: Default::default(),
             auto_skip_with_modifier: Default::default(),
             action_modifier_requirements: Default::default(),
             assist_skills: Default::default(),
             automatic_allies: Default::default(),
             triggers: vec![],
+            priority_triggers: BTreeMap::new(),
+            insert_abilities: BTreeMap::new(),
+            insert_action_priorities: BTreeMap::new(),
+            persistent_listeners: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),
             elite_enemies: Default::default(),

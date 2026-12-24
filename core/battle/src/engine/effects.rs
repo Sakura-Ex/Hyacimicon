@@ -137,12 +137,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    fn with_target_scope(
+    pub(super) fn with_target_scope<T>(
         &mut self,
         target: usize,
         frame: state::TargetFrame,
-        run: impl FnOnce(&mut Self) -> Result<(), String>,
-    ) -> Result<(), String> {
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
         let saved = self.context_target.replace(target);
         let previous = self.target_frame.replace(frame);
         let result = run(self);
@@ -175,7 +175,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let frame = &self.attack;
         let finished = frame.finished_len.map(|len| &frame.targets[..len]);
         if frame.owner == Some(actor) {
-            // 旧的随机改选允许攻击者选到自己在收尾回调中追加命中的单位。
+            // 攻击者随机改选时可选中收尾回调追加命中的单位。
             return Ok(match effect {
                 Effect::RetargetAttackRandom { .. } => &frame.targets,
                 _ => finished.unwrap_or(&frame.targets),
@@ -297,12 +297,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let result = self.apply_effect_inner(actor, action, effect);
         self.effect_depth -= 1;
         result?;
+        self.refresh_ordered()?;
         if !self.speed_targets.is_empty()
             && matches!(
                 effect,
                 Effect::AddModifier { .. }
                     | Effect::TransferModifier { .. }
                     | Effect::RemoveModifier { .. }
+                    | Effect::RevokeModifier { .. }
                     | Effect::SetHpFraction { .. }
                     | Effect::ResetHpLoss { .. }
                     | Effect::Speed { .. }
@@ -368,7 +370,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.attack.guarded_target = self.event.target;
             }
             Effect::PreventDeathHeal { fraction } => {
-                self.prevent_death_heal(action, fraction)?;
+                self.prevent_death_heal(action, fraction, false)?
+            }
+            Effect::PreventDeathHealBeforeDispel { fraction } => {
+                self.prevent_death_heal(action, fraction, true)?
             }
             Effect::TransferModifier { ref id, target } => {
                 self.transfer_modifier(actor, action, id, target)?;
@@ -564,12 +569,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.dispel(actor, recipient, target, kind, order)?;
                 }
             }
-            Effect::SuspendEnemyTimeline { duration_av } => {
+            Effect::SuspendCycleCountdown { duration_av } => {
+                if !duration_av.is_finite() || duration_av <= 0.0 {
+                    return Err("cycle suspension requires finite positive AV".into());
+                }
+                self.cycle_suspension.start(duration_av);
+            }
+            Effect::SuspendEnemyActions { duration_av } => {
                 if !duration_av.is_finite() || duration_av <= 0.0 {
                     return Err("enemy timeline suspension requires finite positive AV".into());
                 }
-                if !self.enemy_timeline_suspension.active() {
-                    self.enemy_timeline_suspension.remaining_av = duration_av;
+                if self.enemy_timeline_suspension.start(duration_av) {
                     trace!(
                         self,
                         "enemy_timeline_suspension_start",
@@ -749,9 +759,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
             }
             Effect::AttackFinish => self.finish_attack_marker(actor, action)?,
-            Effect::WithAttackScope { ref effects } => {
-                self.attack_scope(actor, action, attack::Scope::Legacy(effects))?;
-            }
             Effect::AttackInstance { ref effects } => {
                 self.attack_scope(actor, action, attack::Scope::Explicit(effects))?;
             }
@@ -821,20 +828,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     effects,
                 )?;
             }
-            Effect::Bounce {
-                hits,
-                repeat_factor,
-                ref effects,
-            } => {
-                self.bounce(
-                    actor,
-                    action,
-                    hits,
-                    BounceSelection::BoundFirst,
-                    repeat_factor,
-                    effects,
-                )?;
-            }
+
             Effect::DynamicBounce {
                 ref hits,
                 selection,
@@ -882,6 +876,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref stacks,
                 target,
             } => self.add_modifier(actor, action, id, stacks, target)?,
+            Effect::RevokeModifier { ref id } => self.revoke_modifier(actor, id)?,
             Effect::RemoveModifier {
                 ref id,
                 from_any_source,
@@ -924,6 +919,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.for_each_active(actor, 0..count as u32, |state, _| {
                     state.apply_effects(actor, action, effects)
                 })?;
+            }
+            Effect::SetTimer {
+                ref key,
+                speed,
+                ref remaining_av,
+            } => {
+                let av = self.evaluate(actor, remaining_av)?;
+                if self.units[actor]
+                    .ultimate_resource
+                    .is_some_and(|b| b.dynamic_key() == Some(key))
+                {
+                    return Err(format!("timer conflicts with resource {key:?}"));
+                }
+                self.set_timer(actor, key, speed, av, None)?;
+                self.store_dynamic_value(actor, actor, key, av)?;
             }
             Effect::SetDynamicValue {
                 ref key,
@@ -1358,12 +1368,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.continue_turn = true;
             }
+            Effect::RequestExtraTurn { priority } => {
+                if self.self_summon(Target::SelfUnit).is_some() {
+                    return Err("traditional summons cannot request selectable turns".into());
+                }
+                self.request_extra_turn(actor, priority)?;
+            }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
+            Effect::CancelOrdered { action: ref id } => self.cancel_ordered(actor, id)?,
+            Effect::RequestOrdered {
+                action: ref id,
+                target,
+            } => self.request_ordered(actor, id, target)?,
             Effect::Request {
-                kind: RequestKind::EmergencyHeal,
+                kind: RequestKind::InsertEffects,
                 action: ref requested_action,
                 target,
-            } => self.request_emergency_heal(actor, requested_action.as_deref(), target)?,
+            } => self.request_insert_effects(actor, requested_action.as_deref(), target)?,
             Effect::Request {
                 kind: RequestKind::ExtraSkill,
                 action: ref requested_action,

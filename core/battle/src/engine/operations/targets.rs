@@ -122,6 +122,22 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
+    /// 救援只要求敌人仍存活，即使其暂时不能成为攻击目标。
+    pub(in crate::engine) fn has_living_enemy(&self, actor: usize) -> bool {
+        self.field
+            .side(!self.units[actor].ally)
+            .iter()
+            .any(|&i| self.units[i].alive())
+    }
+
+    /// 条件表达式和解控后的追击复查使用相同的主目标范围。
+    pub(in crate::engine) fn has_selectable_enemy(&self, actor: usize) -> bool {
+        self.field
+            .side(!self.units[actor].ally)
+            .iter()
+            .any(|&i| self.is_primary_enemy(actor, i))
+    }
+
     /// Only living regular opponents may be selected as primary enemies.
     pub(in crate::engine) fn is_primary_enemy(&self, actor: usize, index: usize) -> bool {
         let unit = &self.units[index];
@@ -240,13 +256,6 @@ impl<F: DamageFormula> State<'_, F> {
             .get(&action.id)
     }
 
-    pub(in crate::engine) fn lowest_front_ally(&self, actor: usize) -> Option<usize> {
-        self.lowest_hp_among(
-            self.candidates(actor, self.units[actor].ally)
-                .filter(|&i| self.units[i].on_row(BattleRow::Front)),
-        )
-    }
-
     pub(in crate::engine) fn lowest_hp_target(&self, actor: usize, ally: bool) -> Option<usize> {
         self.lowest_hp_among(self.candidates(actor, ally))
     }
@@ -272,6 +281,7 @@ impl<F: DamageFormula> State<'_, F> {
             Target::ParticipantRoster => {
                 return Err("participant_roster requires a modifier effect".into());
             }
+            Target::EnemyField => return Err("enemy_field requires a dynamic value write".into()),
             Target::EnemyAuraRecipients | Target::DefeatedSelf => {
                 return Err("target requires a compatible modifier effect".into());
             }
@@ -288,7 +298,9 @@ impl<F: DamageFormula> State<'_, F> {
                     .ok_or("context target used outside a retarget scope")?;
                 self.units[index].alive().then_some(index)
             }
-            Target::AbilityTarget => self.bound_target.filter(|&i| self.selectable(actor, i)),
+            Target::AbilityTarget => self
+                .bound_target
+                .filter(|&i| self.can_use_bound_target(actor, action, i)),
             Target::SelfUnit => self.units[actor].alive().then_some(actor),
             Target::OwnedMemosprite => self.owned_memosprite(actor),
             Target::MemospriteOwner => self.memosprite_owner(actor),
@@ -311,7 +323,14 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn all_targets(&self, actor: usize, target: Target) -> Targets {
         let ally = self.units[actor].ally == (target == Target::AllAllies);
-        self.candidates(actor, ally).collect()
+        let mut targets: Targets = self.candidates(actor, ally).collect();
+        targets.as_mut_slice().sort_unstable_by_key(|&i| {
+            super::formation::formation_key(
+                self.units[i].position.unwrap_or(BattlePosition::Beyond),
+                i,
+            )
+        });
+        targets
     }
 
     pub(in crate::engine) fn random_enemy(
@@ -364,8 +383,7 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
     depth < 64
         && effects.iter().any(|effect| match effect {
             Effect::WithScoredEnemy { manual: true, .. } => true,
-            Effect::Bounce { hits: 1.., .. }
-            | Effect::DynamicBounce {
+            Effect::DynamicBounce {
                 selection: BounceSelection::BoundFirst | BounceSelection::PreferUnhit,
                 ..
             }
@@ -439,7 +457,6 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }
             | Effect::LinkedAttackInstance { effects, .. }
-            | Effect::WithAttackScope { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => {
                 bound_enemy_hit(effects, depth + 1, include_area)
             }

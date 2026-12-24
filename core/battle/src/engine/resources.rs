@@ -12,8 +12,7 @@ pub(super) enum ResourceOrigin {
 
 impl<F: DamageFormula> State<'_, F> {
     fn observes_resource(&self, event: BattleEvent) -> bool {
-        let hooks = self.by_event[event as usize];
-        hooks.first < self.hooks.len() || hooks.expiry < self.hooks.len() || hooks.ticks_modifiers
+        self.listeners.observes(event)
     }
 
     /// 时间回调可能改变行动条或排入终结技，返回调度边界重新选取。

@@ -72,8 +72,9 @@ fn count_if(condition: Condition, key: &str) -> Effect {
 fn regular_and_additional_casts_share_all_segments_and_only_pay_the_regular_cost() {
     for points in [0, 1, 3] {
         let mut s = scene(points);
-        s.allies[0].actions[0].effects = vec![Effect::Bounce {
-            hits: 5,
+        s.allies[0].actions[0].effects = vec![Effect::DynamicBounce {
+            selection: battle_core::model::BounceSelection::BoundFirst,
+            hits: battle_core::expression::Expression::Constant { value: 5. },
             repeat_factor: 1.,
             effects: vec![damage(7., Target::ContextTarget)],
         }];

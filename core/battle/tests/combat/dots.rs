@@ -61,7 +61,6 @@ fn scene() -> Scenario {
                     property: Property::Dot(element),
                     value: Expression::Constant { value: 1. },
                 }],
-                burn_ratio: None,
             },
         );
     }
@@ -205,11 +204,9 @@ fn reviving_cancels_remaining_sources() {
     close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 500.);
 }
 #[test]
-fn legacy_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
+fn skill_and_break_burn_both_detonate_and_keep_their_natural_ticks() {
     let mut s = scene();
-    let fire = s.mechanics.modifier_definitions.get_mut("fire").unwrap();
-    fire.properties.clear();
-    fire.burn_ratio = Some(Expression::Constant { value: 1. });
+
     s.waves[0][0].stats.toughness_broken = false;
     s.mechanics.toughness.insert("enemy".into(), 10.);
     s.mechanics.max_toughness.insert("enemy".into(), 20.);
@@ -323,7 +320,11 @@ fn invalid_dot_configuration_fails() {
         .modifier_definitions
         .get_mut("wind")
         .unwrap()
-        .burn_ratio = Some(Expression::Constant { value: 1. });
+        .properties
+        .push(PropertyChange {
+            property: Property::Dot(Fire),
+            value: Expression::Constant { value: 1. },
+        });
     assert!(simulate(&s, 1).is_err());
 }
 

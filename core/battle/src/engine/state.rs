@@ -2,6 +2,8 @@
 mod dynamic;
 mod field;
 mod memosprites;
+mod scheduler;
+pub(super) use scheduler::PendingQueue;
 mod status_links;
 use super::*;
 use field::FieldIndex;
@@ -22,6 +24,15 @@ fn valid_initial_energy(unit: &Unit, effective_max: f64) -> bool {
 
 pub(super) fn validate_action_energy(id: &str, actions: &[Action]) -> Result<(), String> {
     for action in actions {
+        if action.kind == ActionKind::InsertEffects
+            && (!action.valid_insert_effects()
+                || actions.iter().filter(|a| a.id == action.id).count() != 1)
+        {
+            return Err(format!(
+                "invalid or duplicate inserted effect {id:?}/{:?}",
+                action.id
+            ));
+        }
         for (field, value) in [
             ("energy_cost", action.energy_cost),
             ("energy_gain", action.energy_gain),
@@ -48,14 +59,14 @@ pub(super) struct AttackSnapshot {
     pub(super) toughness_loss: f64,
 }
 
-/// 收尾责任由动作、显式实例或旧式手动标记中的一方承担。
+/// 收尾责任由动作、显式实例或手动标记中的一方承担。
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) enum AttackBoundary {
     #[default]
     Action,
     Instance,
-    /// 旧式作用域尚未执行手动标记，退出时不自动收尾。
-    Legacy,
+    /// 监听器中的伤害独立记录目标，完整攻击由显式实例负责收尾。
+    Listener,
     Manual,
 }
 
@@ -76,7 +87,7 @@ pub(super) struct AttackFrame {
     pub(super) group_primary_hit: Option<usize>,
     /// 分组结束事件可多次派发，完整攻击在尾部效果前或动作结束时只结算一次。
     pub(super) completed: bool,
-    /// 兼容先削韧、后以首次伤害开启隐式攻击的动作。
+    /// 首次伤害开启隐式攻击时，一并计入先前的削韧。
     pub(super) opening_toughness_loss: f64,
     pub(super) in_segment: bool,
     /// 此帧由施放者的搭档执行。后续段仅在原出手实例仍可行动时继续。
@@ -92,7 +103,7 @@ pub(super) struct AttackFrame {
     pub(super) segment_targets: Option<Vec<(usize, f64)>>,
     /// 本组首次受击前的（持盾者、施加者、盾编号），破盾不改写快照。
     pub(super) hit_shields: Vec<(usize, usize, u32)>,
-    /// 旧式手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
+    /// 手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
     pub(super) front_character_notified: bool,
     pub(super) insert_hit: bool,
     /// 已结束各组的追击标记，供完整攻击监听器读取。
@@ -449,23 +460,12 @@ impl<'a> CombatUnit<'a> {
         }
     }
 
-    /// 新阶段按自己的生命上限折算占据量。普通换波和补位从下限开始。
-    fn initialize_occupation(
-        &mut self,
-        rule: &HpOccupation,
-        history: &[Self],
-    ) -> Result<(), String> {
+    /// 首次入场、换波和补位均从下限开始。原地转阶段由 retained_occupation 折算。
+    fn initialize_occupation(&mut self, rule: &HpOccupation) -> Result<(), String> {
         if rule.excluded.contains(self.spec.id) {
             return Ok(());
         }
-        let mut ratio = rule.minimum;
-        if let Some(previous) = rule.previous_phase.get(self.spec.id) {
-            let prior = history
-                .iter()
-                .find(|u| !u.ally && u.spec.id == previous.as_str() && !u.alive())
-                .ok_or_else(|| format!("missing completed enemy phase {previous:?}"))?;
-            ratio = prior.retained_occupation(rule);
-        }
+        let ratio = rule.minimum;
         if ratio > 0. {
             self.occupied_hp = ratio;
             self.refresh_hp_limits()?;
@@ -593,76 +593,6 @@ impl NaturalTurn {
     }
 }
 
-enum ReadyRequest {
-    Turn(usize),
-    Action,
-}
-
-/// 额外回合优先，随后按入队顺序执行追击和额外战技。
-#[derive(Clone, Default)]
-pub(super) struct PendingQueue {
-    turns: std::collections::VecDeque<Pending>,
-    direct_actions: std::collections::VecDeque<Pending>,
-}
-
-impl PendingQueue {
-    pub(super) const LIMIT: usize = 10_000;
-
-    pub(super) fn push(&mut self, request: Pending) {
-        match request.kind {
-            RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn => {
-                self.turns.push_back(request)
-            }
-            RequestKind::FollowUp | RequestKind::ExtraSkill | RequestKind::EmergencyHeal => {
-                self.direct_actions.push_back(request)
-            }
-        }
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.turns.len() + self.direct_actions.len()
-    }
-
-    pub(super) fn has_ultimate(&self, actor: usize) -> bool {
-        self.turns
-            .iter()
-            .any(|p| p.actor == actor && p.kind == RequestKind::Ultimate)
-    }
-    pub(super) fn has_follow_up(&self, actor: usize, action: ActionId) -> bool {
-        self.direct_actions.iter().any(|p| {
-            p.kind == RequestKind::FollowUp
-                && p.actor == actor
-                && p.summon.is_none()
-                && p.action == Some(action)
-        })
-    }
-
-    pub(super) fn duplicate(&self, request: &Pending) -> bool {
-        use TargetPolicy::{AllyCounter, Counter};
-        match request.target_policy {
-            _ if request.kind == RequestKind::EmergencyHeal => self
-                .direct_actions
-                .iter()
-                .any(|p| p.kind == RequestKind::EmergencyHeal && p.actor == request.actor),
-            Counter | AllyCounter { .. } => self.direct_actions.iter().any(|p| {
-                p.actor == request.actor
-                    && p.action == request.action
-                    && match (p.target_policy, request.target_policy) {
-                        (Counter, Counter) => true,
-                        (AllyCounter { attack: a, .. }, AllyCounter { attack: b, .. }) => a == b,
-                        _ => false,
-                    }
-            }),
-            _ if request.kind == RequestKind::FreeUltimate => self.turns.iter().any(|p| {
-                p.kind == RequestKind::FreeUltimate
-                    && p.actor == request.actor
-                    && p.action == request.action
-            }),
-            _ => request.kind == RequestKind::Ultimate && self.has_ultimate(request.actor),
-        }
-    }
-}
-
 /// A free action that retains the defeated runtime owner and lethal source.
 #[derive(Clone)]
 pub(super) struct PendingDeathRattle {
@@ -692,123 +622,10 @@ pub(super) enum Reaction {
         source: Source,
     },
 }
-/// 同一事件分别索引触发和到期，链尾使用监听器总数。
-#[derive(Clone, Copy)]
-pub(super) struct EventHooks {
-    pub(super) first: usize,
-    pub(super) expiry: usize,
-    pub(super) ticks_modifiers: bool,
-}
-
-impl EventHooks {
-    pub(super) fn active(self, end: usize) -> bool {
-        self.first < end || self.expiry < end || self.ticks_modifiers
-    }
-}
-
-/// 一条监听规则在本场的剩余次数与寿命。
-#[derive(Clone)]
-pub(super) struct Hook<'a> {
-    /// 场景中的只读触发条件与效果。
-    pub(super) spec: &'a Trigger,
-    pub(super) source_name: Option<EventNameId>,
-    pub(super) summon: Option<SummonId>,
-    pub(super) next: usize,
-    pub(super) next_expiry: usize,
-    /// 召唤轴的时钟，或每个单位实例入场时使用的初值。
-    pub(super) clock: HookClock,
-    /// 按运行时下标独立计时，补位和跨波次均使用新下标。
-    pub(super) instance_clocks: std::collections::BTreeMap<usize, HookClock>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct HookClock {
-    /// 剩余触发次数，None 表示无限，Some(0) 表示停用。
-    pub(super) remaining: Option<u32>,
-    /// 剩余或初始寿命事件计数。
-    pub(super) duration: u32,
-}
-
-impl HookClock {
-    pub(super) fn tick(&mut self) {
-        if self.remaining != Some(0) {
-            self.duration -= 1;
-            if self.duration == 0 {
-                self.remaining = Some(0);
-            }
-        }
-    }
-}
-
-impl<'a> Hook<'a> {
-    fn index(
-        mechanics: &'a Mechanics,
-        names: &mut EventNames<'a>,
-    ) -> Result<(Vec<Self>, [EventHooks; BattleEvent::COUNT]), String> {
-        for (index, trigger) in mechanics.triggers.iter().enumerate() {
-            if trigger.expires_on.is_some() && trigger.duration == 0 {
-                return Err(format!(
-                    "mechanics.triggers[{index}].duration must be positive when expires_on is set (owner {:?})",
-                    trigger.owner
-                ));
-            }
-        }
-        let end = mechanics.triggers.len();
-        let mut by_event = [EventHooks {
-            first: end,
-            expiry: end,
-            ticks_modifiers: false,
-        }; BattleEvent::COUNT];
-        if !mechanics.turn_ticks_on_action.is_empty() || !mechanics.turn_ticks_on_actor.is_empty() {
-            by_event[BattleEvent::ActionEnd as usize].ticks_modifiers = true;
-        }
-        for (id, definition) in &mechanics.modifier_definitions {
-            let Some(life) = &definition.lifetime else {
-                continue;
-            };
-            by_event[life.event as usize].ticks_modifiers = true;
-            if life.ticks == 0 {
-                return Err(format!(
-                    "mechanics.modifier_definitions[{id:?}].lifetime.ticks must be positive"
-                ));
-            }
-        }
-        // 倒序插入链首，保证每条链按场景声明顺序执行。
-        let mut hooks = Vec::with_capacity(end);
-        for t in mechanics.triggers.iter().rev() {
-            let index = hooks.len();
-            let next = std::mem::replace(&mut by_event[t.event as usize].first, index);
-            let next_expiry = t.expires_on.map_or(end, |event| {
-                std::mem::replace(&mut by_event[event as usize].expiry, index)
-            });
-            hooks.push(Hook {
-                spec: t,
-                source_name: t.action.as_deref().map(|name| names.bind(name)),
-                summon: None,
-                next,
-                next_expiry,
-                clock: HookClock {
-                    remaining: (t.uses != 0).then_some(t.uses),
-                    duration: t.duration,
-                },
-                instance_clocks: std::collections::BTreeMap::new(),
-            });
-        }
-
-        Ok((hooks, by_event))
-    }
-
-    pub(super) fn clock_for(&mut self, owner: usize) -> &mut HookClock {
-        if self.summon.is_some() || (self.spec.uses == 0 && self.spec.expires_on.is_none()) {
-            return &mut self.clock;
-        }
-        self.instance_clocks.entry(owner).or_insert(self.clock)
-    }
-}
-
 /// 本场单位、资源、时钟、监听器和随机流的统一存储。
 #[derive(Clone)]
 pub(super) struct State<'a, F> {
+    pub(super) resolutions: ResolutionBudget<'a>,
     pub(super) form: Option<super::runtime::Form<'a>>,
     pub(super) form_actions: super::runtime::FormActions<'a>,
     pub(super) defeated_enemies: u32,
@@ -824,10 +641,12 @@ pub(super) struct State<'a, F> {
     /// 场上单位、行动轴和候选操作，与稳定的历史下标分开管理。
     pub(super) field: FieldIndex,
     pub(super) axes: Vec<Axis<'a>>,
+    pub(super) timers: Vec<timeline::timer::Timer>,
     pub(super) summons: Vec<SummonAxis<'a>>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
-    pub(super) enemy_timeline_suspension: EnemyTimelineSuspension,
+    pub(super) enemy_timeline_suspension: TimelineSuspension,
+    pub(super) cycle_suspension: TimelineSuspension,
     /// 按登记顺序排队的后续动作。
     pub(super) pending: PendingQueue,
     /// Permanent-death actions settle before refill and terminal checks.
@@ -851,9 +670,7 @@ pub(super) struct State<'a, F> {
     /// Turn owner during its opening effects, before selection or action.
     pub(super) opening_turn: Option<usize>,
     /// 本场监听器的剩余次数和寿命。
-    pub(super) hooks: Vec<Hook<'a>>,
-    pub(super) event_names: EventNames<'a>,
-    pub(super) by_event: [EventHooks; BattleEvent::COUNT],
+    pub(super) listeners: listeners::Registry<'a, F>,
     /// 嵌套事件的当前深度。
     pub(super) event_depth: u32,
     /// 嵌套效果的当前深度。
@@ -885,6 +702,8 @@ pub(super) struct State<'a, F> {
     pub(super) target_frame: Option<TargetFrame>,
     pub(super) attack_serial: u64,
     pub(super) attack: AttackFrame,
+    /// 只在订阅动作目标结算时收集。攻击帧独立进出，整次施放的预告名单保留到收尾。
+    pub(super) action_targets: Vec<usize>,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
     pub(super) current_summon: Option<SummonId>,
     /// Runtime participants for the current reaction event only.
@@ -940,78 +759,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         unit.alive()
             && !unit.modifiers.restricted(Permission::Action)
             && (unit.ally || !self.enemy_timeline_suspension.active())
-    }
-
-    /// 插入终结技也能触发这类请求，先执行再恢复原选招。
-    pub(super) fn uninterrupted_turn(&self) -> Option<usize> {
-        let ids = &self.input.mechanics.uninterruptible_extra_turns;
-        if ids.is_empty() {
-            return None;
-        }
-        self.pending.turns.iter().position(|p| {
-            p.kind == RequestKind::ExtraTurn
-                && ids.contains(self.units[p.actor].spec.id)
-                && (self.units[p.actor].ally || !self.enemy_timeline_suspension.active())
-        })
-    }
-
-    /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
-    fn ready_request(&self) -> Option<ReadyRequest> {
-        if let Some(i) = self.uninterrupted_turn() {
-            return Some(ReadyRequest::Turn(i));
-        }
-        let turns = &self.pending.turns;
-        // 同回合续选前可以插入终结技和追击，普通额外回合等本回合结束。
-        let index = if !self.continuations.is_empty() {
-            turns.iter().position(|p| {
-                matches!(p.kind, RequestKind::Ultimate | RequestKind::FreeUltimate)
-                    && (!self.enemy_timeline_suspension.active()
-                        || self.units[p.actor].ally
-                        || !self.units[p.actor].alive())
-            })
-        } else if self.enemy_timeline_suspension.active() {
-            turns
-                .iter()
-                .position(|p| self.units[p.actor].ally || !self.units[p.actor].alive())
-        } else {
-            (!turns.is_empty()).then_some(0)
-        };
-        if let Some(i) = index {
-            return (self.turn.is_none()
-                || matches!(
-                    turns[i].kind,
-                    RequestKind::Ultimate | RequestKind::FreeUltimate
-                ))
-            .then_some(ReadyRequest::Turn(i));
-        }
-        if self.continuations.is_empty() && matches!(self.turn, Some(NaturalTurn::Selecting(_))) {
-            return None;
-        }
-        (!self.pending.direct_actions.is_empty()).then_some(ReadyRequest::Action)
-    }
-    pub(super) fn has_ready_request(&self) -> bool {
-        self.ready_request().is_some()
-    }
-
-    pub(super) fn take_ending_extra_turn(&mut self) -> Option<usize> {
-        let actor = self.closing_extra_turn?;
-        if let Some(ReadyRequest::Turn(i)) = self.ready_request() {
-            if matches!(
-                self.pending.turns[i].kind,
-                RequestKind::Ultimate | RequestKind::FreeUltimate
-            ) {
-                return None;
-            }
-        }
-        self.closing_extra_turn = None;
-        Some(actor)
-    }
-
-    pub(super) fn pop_ready_request(&mut self) -> Option<Pending> {
-        match self.ready_request()? {
-            ReadyRequest::Turn(i) => self.pending.turns.remove(i),
-            ReadyRequest::Action => self.pending.direct_actions.pop_front(),
-        }
     }
 
     /// Read the actor's current stat for a damage, heal, or shield effect.
@@ -1091,7 +838,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for (owner, id) in &s.mechanics.skill_point_substitutes {
             let marker = s.mechanics.modifier_definitions.get(id);
             if !s.allies.iter().any(|unit| unit.id == *owner)
-                || !marker.is_some_and(|m| m.properties.is_empty() && m.burn_ratio.is_none())
+                || !marker.is_some_and(|m| m.properties.is_empty())
                 || s.mechanics.modifier_weaknesses.contains_key(id)
                 || s.mechanics
                     .memosprite_status_links
@@ -1104,6 +851,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         s.validate_enemy_phases()?;
+        scheduler::validate_priorities(s)?;
         let control = Self::prepare_control(s)?;
         for (id, phases) in &s.mechanics.enemy_phases {
             for actions in phases.iter().filter_map(|p| p.actions.as_deref()) {
@@ -1213,8 +961,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err("ally_damage_percent must be empty or match allies".into());
         }
         let timeline = Timeline::new(s.max_av, &s.mechanics.cycles)?;
-        let mut event_names = EventNames::default();
-        let (hooks, by_event) = Hook::index(&s.mechanics, &mut event_names)?;
         Self::validate_reporter_photos(s)?;
         for (id, cost) in &s.mechanics.support_costs {
             if !s.allies.iter().any(|unit| unit.id == *id) || !cost.is_valid() {
@@ -1268,11 +1014,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.absent = !s.is_participant(i);
             units.push(unit);
         }
+        let listeners = listeners::Registry::new(s, &units)?;
         let element_profiles = Self::prepare_memosprites(s, &units)?;
         for (slot, enemy) in first_wave.iter().take(initial_count).enumerate() {
             let mut unit = CombatUnit::enemy(enemy, slot, &s.mechanics);
             if let Some(rule) = &s.mechanics.hp_occupation {
-                unit.initialize_occupation(rule, &units)?;
+                unit.initialize_occupation(rule)?;
             }
             units.push(unit);
         }
@@ -1280,8 +1027,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.bind_form_modifier(&modifier_index);
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
-        let end = hooks.len();
-        let observes = |event: BattleEvent| by_event[event as usize].active(end);
+        let observes = |event| listeners.observes(event);
         Ok(Self {
             input,
             element_profiles,
@@ -1292,9 +1038,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             occupation_owner,
             control,
             axes,
+            timers: Vec::new(),
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
             timeline,
-            enemy_timeline_suspension: EnemyTimelineSuspension::default(),
+            enemy_timeline_suspension: TimelineSuspension::default(),
+            cycle_suspension: TimelineSuspension::default(),
             form: None,
             form_actions,
             defeated_enemies: 0,
@@ -1308,9 +1056,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             continuations: Vec::new(),
             closing_extra_turn: None,
             opening_turn: None,
-            hooks,
-            event_names,
-            by_event,
             event_depth: 0,
             opening_event_actor: None,
             independents: Independents::default(),
@@ -1335,6 +1080,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             context_target: None,
             target_frame: None,
             attack_serial: 0,
+            action_targets: Vec::new(),
             attack: AttackFrame {
                 segment_targets: (observes(BattleEvent::AfterBeingAttacked)
                     || observes(BattleEvent::UnitAttacked)
@@ -1347,6 +1093,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             reaction: None,
             event: EventContext::default(),
             limits: EventLimits::default(),
+            resolutions: ResolutionBudget::default(),
             actions: 0,
             wave: 0,
             sp: [s.ally_skill_points.initial, s.enemy_skill_points.initial],
@@ -1373,6 +1120,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             attack_type_aliases: Vec::new(),
             has_normal_turn_start_end: observes(BattleEvent::NormalTurnStartEnd),
             has_death_rattle: observes(BattleEvent::DeathRattle),
+            listeners,
             dynamic_scopes: Default::default(),
         })
     }
@@ -1488,8 +1236,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     "traditional summon {id} needs a resource-free follow-up"
                 ));
             }
-            let stats = &summon.stats;
-            if !stats.speed.is_finite() || stats.speed <= 0.0 {
+            let speed = summon.speed;
+            if !speed.is_finite() || speed <= 0.0 {
                 return Err(format!(
                     "traditional summon {id} needs finite positive speed"
                 ));
@@ -1498,14 +1246,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             let index = SummonId(self.summons.len());
-            for hook in &mut self.hooks {
-                if hook.spec.owner == *id {
-                    hook.summon = Some(index);
-                }
-            }
+            self.listeners.bind_summon(id, index);
             let mut slot = Axis::new(
                 id,
-                stats.speed,
+                speed,
                 AxisKind::Summon {
                     owner: UnitId(owner),
                     summon: index,
@@ -1613,9 +1357,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 首波结束时清除尚未执行的开场请求，保留其他已登记动作。
     pub(super) fn expire_opening_battle_event(&mut self) {
         if let Some(actor) = self.opening_event_actor {
-            self.pending
-                .direct_actions
-                .retain(|request| request.actor != actor);
+            self.pending.remove_actor(actor);
         }
     }
 
@@ -1724,9 +1466,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 );
             }
         }
-        self.pending
-            .direct_actions
-            .retain(|p| p.actor != owner || p.summon.is_none());
+        self.pending.remove_summons(owner);
     }
 
     /// 新建条目和会话复用的条目共用一份实时字段更新逻辑。
@@ -1854,6 +1594,41 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }) && !unit.modifiers.restricted(Permission::Ultimate)
                 }
                 ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
+                ActionKind::InsertEffects => false,
             }
+    }
+}
+
+/// 实际行动值推进后重新计数。换波、插入行动、外部决策和分支复制均保留同刻计数。
+#[derive(Clone, Default)]
+pub(super) struct ResolutionBudget<'a> {
+    av: f64,
+    pub(super) count: u32,
+    recent: std::collections::VecDeque<(&'a str, &'a str)>,
+}
+
+impl<'a, F: DamageFormula> State<'a, F> {
+    /// 每个完整行动和每次持续效果响应占一次。仅在超限时格式化最近的调用记录。
+    pub(super) fn record_resolution(&mut self, owner: &'a str, id: &'a str) -> Result<(), String> {
+        const LIMIT: u32 = 10_000;
+        let budget = &mut self.resolutions;
+        let now = self.timeline.now();
+        if budget.av != now {
+            budget.av = now;
+            budget.count = 0;
+            budget.recent.clear();
+        }
+        budget.count += 1;
+        if budget.recent.len() == 6 {
+            budget.recent.pop_front();
+        }
+        budget.recent.push_back((owner, id));
+        if budget.count > LIMIT {
+            return Err(format!(
+                "resolution limit {LIMIT} exceeded at AV {now} (step {}), recent actions: {:?}",
+                budget.count, budget.recent
+            ));
+        }
+        Ok(())
     }
 }

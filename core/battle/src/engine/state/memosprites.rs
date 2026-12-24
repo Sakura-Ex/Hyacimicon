@@ -130,6 +130,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for link in &self.hp_inheritance {
             link.refresh(&mut self.units)?;
         }
+        self.refresh_ordered()?;
         Ok(())
     }
 
@@ -383,7 +384,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         );
         let event = BattleEvent::MemospriteEnter;
-        if self.by_event[event as usize].active(self.hooks.len()) {
+        if self.listeners.observes(event) {
             self.dispatch_memosprite(event, actor, owner)?;
         }
         Ok(())
@@ -415,7 +416,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.unbind_status_links(actor)?;
         }
         let event = BattleEvent::MemospriteExit;
-        if self.by_event[event as usize].active(self.hooks.len()) {
+        if self.listeners.observes(event) {
             let owner = self
                 .input
                 .allies

@@ -16,7 +16,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 self.state.axes[axis].remaining = DISTANCE;
                 return Ok(());
             }
-            AxisKind::Countdown => unreachable!("countdown returns Next::Boundary"),
+            AxisKind::Timer { .. } | AxisKind::Countdown => {
+                unreachable!("time boundary cannot take a turn")
+            }
         };
         self.state.turn = Some(NaturalTurn::Resolving(axis));
         trace!(

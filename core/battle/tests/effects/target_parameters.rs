@@ -147,7 +147,6 @@ fn scoped_healing_and_stacks_use_each_recipient() {
             stack_mode: StackMode::AddBySource,
             max_stacks: 3,
             lifetime: None,
-            burn_ratio: None,
             properties: vec![],
         },
     );

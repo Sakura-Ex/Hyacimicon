@@ -85,6 +85,6 @@ pub enum DamageElement {
 pub struct ElementProfile {
     /// Additional element-specific bonus; excludes Stats.damage_bonus and modifiers.
     pub damage_bonus: BTreeMap<Element, f64>,
-    /// Complete resistance by element, replacing the legacy resolved scalar.
+    /// Resistance for each damage element.
     pub resistance: BTreeMap<Element, f64>,
 }

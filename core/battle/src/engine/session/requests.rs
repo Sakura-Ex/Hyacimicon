@@ -50,6 +50,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         selected: Option<(ActionId, &Action)>,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<bool, String> {
+        self.phase = Phase::Boundary(InsertWindow::Open);
         if selected.is_none() {
             trace!(
                 self.state,
@@ -105,6 +106,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
         let actor = request.actor;
+        if request.kind == RequestKind::InsertEffects {
+            return self.state.execute_insert_effects(request);
+        }
         if !self.state.can_execute_request(actor) {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
@@ -130,7 +134,33 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         };
         if let Some(i) = request.summon {
             debug_assert_eq!(action, ActionId(0));
+            self.phase = Phase::Boundary(InsertWindow::Open);
             return self.state.act_summon(i);
+        }
+        let skill = self.state.units[actor].spec.actions.get(action);
+        let watched = if let Some(index) = self.state.request_watch(&request) {
+            if !self.state.watch_can_cast(index)? {
+                trace!(
+                    self.state,
+                    "request_invalid",
+                    actor,
+                    None,
+                    Some(&skill.id),
+                    None,
+                    None
+                );
+                return Ok(());
+            }
+            Some(index)
+        } else {
+            None
+        };
+        let mut primary = request.primary_target;
+        if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
+            primary = self.state.ordered_target(i, primary)?;
+            if primary.is_none() {
+                return Ok(());
+            }
         }
         let mut mode = match request.kind {
             RequestKind::Ultimate | RequestKind::ExtraTurn | RequestKind::FollowUp => {
@@ -138,39 +168,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
             RequestKind::FreeUltimate => CastMode::FreeUltimate,
             RequestKind::ExtraSkill => CastMode::ExtraSkill,
-            RequestKind::EmergencyHeal => {
-                let caster = &self.state.units[actor];
-                if self.state.mutual_controlled(actor)
-                    || caster.modifiers.restricted(Permission::FollowUp)
-                {
-                    return Ok(());
-                }
-                if request.primary_target.is_some_and(|i| {
-                    !self.state.selectable(actor, i)
-                        || self.state.units[i].ally != caster.ally
-                        || !self.state.units[i].on_row(BattleRow::Front)
-                }) {
-                    // 锁定目标失效时解除锁定，续接请求只重选一次。
-                    return self.state.enqueue(Pending {
-                        primary_target: None,
-                        ..request
-                    });
-                }
-                let heal = caster.spec.actions.get(action);
-                let Some(target) = request
-                    .primary_target
-                    .or_else(|| self.state.lowest_front_ally(actor))
-                else {
-                    return Ok(());
-                };
-                // 急救只触发效果，避免额外分派战技、追击和动作结束事件。
-                let previous = self.state.bound_target.replace(target);
-                let result = self.state.apply_effects(actor, &heal.id, &heal.effects);
-                self.state.bound_target = previous;
-                return result;
-            }
+            RequestKind::InsertEffects => unreachable!("pure effects are handled before actions"),
         };
-        let skill = self.state.units[actor].spec.actions.get(action);
         if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {
             return Err("free ultimate requires an ultimate action".into());
         }
@@ -181,7 +180,6 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         {
             return Err("a selection control cannot be a requested action".into());
         }
-        let mut primary = request.primary_target;
         let reselect = matches!(
             request.target_policy,
             state::TargetPolicy::EnemyOrRandom
@@ -230,6 +228,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         }
+        self.phase = Phase::Boundary(InsertWindow::Open);
         let inserted = matches!(
             request.kind,
             RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn
@@ -282,7 +281,13 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         } else {
+            if let Some(index) = watched {
+                self.state.listeners.persistent[index].running = true;
+            }
             self.state.act(actor, action, mode, primary)?;
+            if let Some(index) = watched {
+                self.state.listeners.persistent[index].running = false;
+            }
         }
         if inserted {
             self.finish_or_defer_inserted_turn(actor);

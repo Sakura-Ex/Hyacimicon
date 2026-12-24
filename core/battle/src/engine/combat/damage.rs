@@ -395,7 +395,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Option<usize> {
         let event = BattleEvent::BeforeFrontCharacterDamage;
         if self.units[actor].ally
-            || !self.by_event[event as usize].active(self.hooks.len())
+            || !self.listeners.observes(event)
             || self.attack.guard_offered
             || !self.attack.is_current(actor, self.event_depth)
         {
@@ -770,7 +770,11 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 finite(amount, "unit damage")?;
             }
-            self.record_independent_damage(actor, action, amount)?;
+            self.notify_calculated_damage(listeners::CalculatedDamage {
+                actor,
+                action,
+                amount,
+            })?;
         }
         if self.attack.guarded_target == Some(victim)
             && self.attack_snapshot().is_some()

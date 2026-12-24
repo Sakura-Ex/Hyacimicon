@@ -610,10 +610,10 @@ fn random_target_scope_skips_its_effects_when_no_enemy_remains() {
 
 #[test]
 fn nested_attack_scope_does_not_replace_or_expand_the_outside_hits() {
-    let battle = input(vec![Effect::WithAttackScope {
+    let battle = input(vec![Effect::AttackInstance {
         effects: vec![
             strike(100.0, Target::AbilityTarget, false),
-            Effect::WithAttackScope {
+            Effect::AttackInstance {
                 effects: vec![
                     Effect::WithEnemyTargets {
                         selection: EnemyTargetSelection::RandomUniform,

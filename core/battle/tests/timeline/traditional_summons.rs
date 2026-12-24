@@ -23,7 +23,7 @@ fn opening_summon() -> Scenario {
     input.mechanics.traditional_summons.push(TraditionalSummon {
         id: "summon".into(),
         owner: "owner".into(),
-        stats: unit("unused", 80.0).stats,
+        speed: 80.0,
         action: strike,
     });
     input
@@ -58,7 +58,6 @@ fn summon_uses_owner_stats_and_stacks_but_independent_memosprite_does_not_stack_
     input.mechanics.modifier_definitions.insert(
         "equipment".into(),
         ModifierDefinition {
-            burn_ratio: None,
             stack_mode: StackMode::AddBySource,
             max_stacks: 10,
             lifetime: None,
@@ -108,8 +107,7 @@ fn two_summons_shift_independently_and_leave_the_owner_shield_clock_alone() {
     )];
     let mut fast = input.mechanics.traditional_summons[0].clone();
     fast.id = "fast".into();
-    fast.stats.speed = 160.0;
-    fast.stats.max_hp = 0.0;
+    fast.speed = 160.0;
     fast.action.id = "fast_strike".into();
     fast.action.effects = vec![
         damage(15.0, Target::EnemyLowestHp),
@@ -334,7 +332,7 @@ fn rejects_opening_summons_that_cannot_be_scheduled_unambiguously() {
     assert!(error.contains("unknown ally owner"));
 
     let mut invalid = input.clone();
-    invalid.mechanics.traditional_summons[0].stats.speed = 0.0;
+    invalid.mechanics.traditional_summons[0].speed = 0.0;
     let error = simulate(&invalid, 42).unwrap_err();
     assert!(error.contains("finite positive speed"));
 
@@ -544,7 +542,6 @@ fn all_enemies_condition_ignores_a_summons_self_modifier() {
     input.mechanics.modifier_definitions.insert(
         "mark".into(),
         ModifierDefinition {
-            burn_ratio: None,
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
             lifetime: None,
@@ -686,7 +683,6 @@ fn departed_summon_keeps_its_last_modifier_state() {
     input.mechanics.modifier_definitions.insert(
         "opening_mark".into(),
         ModifierDefinition {
-            burn_ratio: None,
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
             lifetime: Some(Lifetime {
@@ -732,12 +728,9 @@ fn action_ticks_distinguish_the_owner_from_a_summon_using_the_same_name() {
     )
     .unwrap();
     s.allies[0].actions = vec![action("summon_strike", vec![buff])];
-    s.mechanics.turn_ticks_on_actor.insert("owner".into());
-    for (legacy, expected) in [(false, 2), (true, 1)] {
-        if legacy {
-            s.mechanics
-                .turn_ticks_on_action
-                .insert("summon_strike".into());
+    for (tick_owner, expected) in [(false, 3), (true, 2)] {
+        if tick_owner {
+            s.mechanics.turn_ticks_on_actor.insert("owner".into());
         }
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, 2);
@@ -746,8 +739,8 @@ fn action_ticks_distinguish_the_owner_from_a_summon_using_the_same_name() {
             .iter()
             .find(|m| m.id == "cw/status/clock")
             .unwrap();
-        // 主人行动、自然回合各扣一次。只有显式全场规则会匹配借用主人索引的召唤物。
-        assert_eq!(m.remaining_ticks, Some(expected), "legacy={legacy}");
+        // 自然回合扣一次，显式登记主人后再扣一次。召唤物的同名动作不扣。
+        assert_eq!(m.remaining_ticks, Some(expected), "tick_owner={tick_owner}");
     }
     for invalid in ["", "missing", "summon"] {
         s.mechanics.turn_ticks_on_actor = [invalid.into()].into();

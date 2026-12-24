@@ -51,7 +51,6 @@ impl Scenario {
             stack_mode: StackMode::AddBySource,
             max_stacks: u32::MAX,
             lifetime: None,
-            burn_ratio: None,
             properties: parts
                 .iter()
                 .map(|&(property, value)| PropertyChange {
@@ -63,7 +62,7 @@ impl Scenario {
         self.mechanics
             .register_modifier(&id, definition, None)
             .map_err(|id| format!("modifier id already used: {id}"))?;
-        self.mechanics.triggers.push(Trigger {
+        self.mechanics.register_trigger(Trigger {
             owner: owner.into(),
             event,
             subject: (event == BattleEvent::TurnStart).then(|| owner.into()),

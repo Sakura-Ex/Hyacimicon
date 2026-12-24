@@ -28,9 +28,13 @@ pub enum TargetSide {
 pub enum TargetArea {
     #[default]
     All,
+    /// 在场存活单位，包括临时不可选者。用于入场计数和光环，界外单位仍需单独指定。
+    AllIncludingUnselectable,
     Row(BattleRow),
     /// 指定排的我方阵容角色，排除动态入场的忆灵。
     RosterRow(BattleRow),
+    /// 间接效果覆盖该排所有存活阵容角色，包含暂时不可选者，排除忆灵。
+    RosterRowIncludingUnselectable(BattleRow),
     Slot {
         row: BattleRow,
         slot: usize,
@@ -141,6 +145,7 @@ impl TargetSelection {
                         self.area,
                         TargetArea::Ally(_)
                             | TargetArea::RosterRow(_)
+                            | TargetArea::RosterRowIncludingUnselectable(_)
                             | TargetArea::AllyBlast(_)
                             | TargetArea::ContextAllyBlast
                             | TargetArea::Neighbors
