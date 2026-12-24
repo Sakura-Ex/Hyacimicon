@@ -176,7 +176,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 }
                 let Some(target) = request
                     .primary_target
-                    .or_else(|| self.state.lowest_front_ally(actor))
+                    .or_else(|| self.state.emergency_target(actor, action))
                 else {
                     return Ok(());
                 };

@@ -81,6 +81,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn refresh_modified_hp(&mut self, actor: usize) -> Result<(), String> {
+        self.update_modified_hp(actor)?;
+        self.prune_emergency_targets();
+        Ok(())
+    }
+
+    fn update_modified_hp(&mut self, actor: usize) -> Result<(), String> {
         if let Some(link) = self.hp_inheritance.iter().find(|link| link.sprite == actor) {
             return link.refresh(&mut self.units);
         }
@@ -130,6 +136,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for link in &self.hp_inheritance {
             link.refresh(&mut self.units)?;
         }
+        self.prune_emergency_targets();
         Ok(())
     }
 

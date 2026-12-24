@@ -797,7 +797,15 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 | `EmergencyHeal` | 有存活敌人和可选的前台友方 | 沿用首次急救锁定的目标，补发时按最低生命比例重选。仅应用效果，行动次数保持不变。 |
 | `Effects` | 所属者存活，其他条件由角色指定 | 直接按顺序执行效果。 |
 
-`RosterHp` 检查指定排存活的阵容角色，排除忆灵和战斗事件。符玄回天按可选前台角色检查，藿藿护灵符用 `include_unselectable` 和 `RosterRowIncludingUnselectable` 同时覆盖仍在前台的受限角色。罗刹用 `LivingFrontHpAtMost` 启动并保留检查，按 `FrontHpAtMost` 决定是否能出手，可选前台忆灵也能接受急救。检查结束时 `CancelEmergencyHeal` 撤销施放者尚未执行的急救，防止下一次损血沿用旧目标。见[各角色边界测试与规则依据](buff-event-audit-031.md#转阶段与持续条件复查)。
+`RosterHp` 检查指定排存活的阵容角色，排除忆灵和战斗事件。符玄回天按可选前台角色检查，藿藿护灵符用 `include_unselectable` 和 `RosterRowIncludingUnselectable` 同时覆盖仍在前台的受限角色。
+
+### 目标顺序与急救
+
+`AllEnemies` 和 `AllAllies` 沿用阵型选择的阵位顺序，先前台、再后台、最后支援，同排从左到右。弹射按每段实际落点结算，随机抽取仍使用原候选顺序。显式指定主目标优先的扩散保持原有顺序。
+
+罗刹用 `OrderedEmergencyHeal` 保存每名施放者的候选名单。前台友方（含忆灵）损血至半血或以下时登记，重复损血保留原位。恢复到半血以上或阵亡时退出，再次符合条件时排到末尾。受控期间保留名单，暂不可选的患者允许后续患者先接受治疗。
+
+损血时可申请插入。同一施放者只占一个排队位置，当前行动的所有段和 `ActionEnd` 监听结清后才执行急救。出队时按 `FrontHpAtMost`、行动权限和剩余次数复查，优先治疗名单中第一位可选患者。冷却到期或后台战技启动扫描时，若没有可选的登记对象，沿用最低生命比例选人。每次急救完成后重新检查，仍在半血或以下的首位患者可以连续接受治疗。`LivingFrontHpAtMost` 保留暂不可选患者的检查，结束时 `CancelEmergencyHeal` 清空该施放者的名单和待执行急救。见[罗刹回归](buff-event-audit-031.md#029-罗刹的急救)。
 
 开发中导出的场景如果含有 `persistent_follow_ups` 或 `persistent_transitions`，请用新版角色组装重新导出。所有响应共用 `persistent_listeners`，资源门槛写在条件里。
 

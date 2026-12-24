@@ -904,7 +904,8 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None
         );
-        self.pending.cancel_emergency_heal(target);
+        self.cancel_emergency(target);
+        self.prune_emergency_targets();
         self.dispatch_event(
             BattleEvent::Death,
             Some(target.into()),

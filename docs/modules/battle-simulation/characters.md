@@ -122,7 +122,7 @@ scene.install_lineup(&builds, team)?;
 ### 029 罗刹
 
 - [本体](../../../core/battle/src/characters/abundance/luocha.rs)按同一快照的 1203 技能、行迹、星魂和能力配置实现，参照 [Prydwen](https://www.prydwen.gg/star-rail/characters/luocha)。白花之芽叠满展开结界。急救包含恰好半血，二魂读取治疗前生命，低于半血提高治疗，半血及以上给盾。结界治疗按攻击完成触发，群攻按一次处理。
-- [S2 前后台](../../../core/battle/src/currency_wars/characters/abundance/luocha.rs)参照 GridFightFrontSkill、GridFightBackBESkillConfig 和[玩法图鉴](https://wiki.biligame.com/sr/货币战争/罗刹)。开场常驻结界，主动治疗积攒次数，后台上限四层。首次急救锁定损血者，完成或取消后按剩余层数与前台生命比例续救。后台自动治疗最低生命比例前台并净化，结界分别治疗攻击者与其他前台。
+- [S2 前后台](../../../core/battle/src/currency_wars/characters/abundance/luocha.rs)参照 GridFightFrontSkill、GridFightBackBESkillConfig 和[玩法图鉴](https://wiki.biligame.com/sr/货币战争/罗刹)。开场常驻结界，主动治疗积攒次数，后台上限四层。本体和 S2 按[实际损血顺序](design.md#目标顺序与急救)登记急救对象，当前行动结束后再治疗。S2 有剩余次数时可连续急救。后台主动战技治疗最低生命比例前台并净化，结界分别治疗攻击者与其他前台。
 
 ### 028 银狼 LV.999
 

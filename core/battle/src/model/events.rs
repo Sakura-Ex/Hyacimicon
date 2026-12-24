@@ -356,6 +356,14 @@ pub enum PersistentResponse {
         /// 本人已安装的无消耗、无回能、无战技点收益的追击动作 ID。
         action: String,
     },
+    /// 事件申请按首次满足条件的顺序登记前台友方。恢复、阵亡或结束检查时撤销资格。
+    /// 暂时受控不改变顺序。没有可选的登记对象时沿用急救的最低生命比例选择。
+    OrderedEmergencyHeal {
+        /// 纯效果治疗动作，约束同 [PersistentResponse::EmergencyHeal]。
+        action: String,
+        /// 生命比例不高于此值的存活目标保留资格。
+        fraction: f64,
+    },
     /// 不占行动次数。每次执行后先结清战场变化，允许连续响应。
     Effects {
         /// 诊断使用的响应名称。

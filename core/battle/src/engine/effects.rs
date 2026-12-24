@@ -1497,7 +1497,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.continue_turn = true;
             }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
-            Effect::CancelEmergencyHeal => self.pending.cancel_emergency_heal(actor),
+            Effect::CancelEmergencyHeal => self.cancel_emergency(actor),
             Effect::Request {
                 kind: RequestKind::EmergencyHeal,
                 action: ref requested_action,

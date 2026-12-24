@@ -327,6 +327,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let id = requested.ok_or("missing emergency heal action")?;
         let index = Self::emergency_heal_index(&self.units[actor].spec.actions, id)?;
+        // 有序监听在出队时读取仍有效的首位候选，单个请求无需另存锁定。
+        let primary_target =
+            primary_target.filter(|&i| !self.register_emergency_target(actor, index, i));
         if !self.can_act(actor) || self.mutual_controlled(actor) {
             return Ok(());
         }

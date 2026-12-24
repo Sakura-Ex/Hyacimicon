@@ -328,7 +328,14 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn all_targets(&self, actor: usize, target: Target) -> Targets {
         let ally = self.units[actor].ally == (target == Target::AllAllies);
-        self.candidates(actor, ally).collect()
+        let mut targets: Targets = self.candidates(actor, ally).collect();
+        targets.as_mut_slice().sort_unstable_by_key(|&i| {
+            super::formation::formation_key(
+                self.units[i].position.unwrap_or(BattlePosition::Beyond),
+                i,
+            )
+        });
+        targets
     }
 
     pub(in crate::engine) fn random_enemy(

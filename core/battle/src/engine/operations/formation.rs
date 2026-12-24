@@ -3,6 +3,15 @@ use super::*;
 
 const INLINE_CANDIDATES: usize = 8;
 
+/// 群体效果和阵型筛选共用阵位顺序。同排从左到右，同格再按实例排列。
+pub(super) fn formation_key(pos: BattlePosition, i: usize) -> (u8, usize, usize) {
+    match pos {
+        BattlePosition::Line { row, slot } => (u8::from(row == BattleRow::Back), slot, i),
+        BattlePosition::Support => (2, i, i),
+        BattlePosition::Beyond => (3, i, i),
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Candidate {
     key: f64,
@@ -490,7 +499,6 @@ impl<F: DamageFormula> State<'_, F> {
         pos: BattlePosition,
         secondary: bool,
     ) -> Result<Candidate, String> {
-        use BattlePosition as P;
         use TargetOrder as O;
         let u = &self.units[i];
         let key = match order {
@@ -504,11 +512,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
             O::Formation | O::Random | O::HighestScore | O::WeightedScore | O::LowestShield => 0.0,
         };
-        let (row, slot) = match pos {
-            P::Line { row, slot } => (u8::from(row == BattleRow::Back), slot),
-            P::Support => (2, i),
-            P::Beyond => (3, i),
-        };
+        let (row, slot, _) = formation_key(pos, i);
         Ok(Candidate {
             key,
             secondary,

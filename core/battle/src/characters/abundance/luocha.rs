@@ -375,12 +375,8 @@ impl Kit {
                 Effect::Request {
                     kind: RequestKind::EmergencyHeal,
                     action: Some(EMERGENCY.into()),
-                    // 消耗层数的急救优先锁定损血者，续接时再按生命比例选择。
-                    target: if on_loss && matches!(self.rescue, Rescue::Charges { .. }) {
-                        EventTarget
-                    } else {
-                        SelfUnit
-                    },
+                    // 本体和玩法共用损血顺序。冷却到期或后台战技主动扫描时没有事件目标。
+                    target: if on_loss { EventTarget } else { SelfUnit },
                 },
             ],
         )
@@ -398,7 +394,7 @@ impl Kit {
             });
             effects.push(self.gain(b));
         }
-        // 锁定者可能已经恢复，先按当前生命决定是否扣费。仍有次数时由持续监听续救。
+        // 插入时按当前生命复核扣费条件。仍有次数时由持续监听续救。
         let effects = vec![when(
             vec![
                 self.rescue.ready(),
@@ -571,7 +567,7 @@ impl Kit {
         if !opening.is_empty() {
             listen(scene, BattleEvent::BattleStart, false, opening);
         }
-        // 其他治疗可能在急救出队前抬起所有目标。结束检查时释放旧锁定，下一次损血才能锁定新患者。
+        // 其他治疗可能在急救出队前抬起所有目标。结束检查时清空本轮候选。
         // 启动和保留检查都允许患者暂时不可选，实际治疗仍要求可选。
         let keep_scanning = Condition::All {
             conditions: vec![
@@ -581,7 +577,7 @@ impl Kit {
         };
         let finished = vec![active(RESCAN), not(keep_scanning)];
         let cancel = vec![set(RESCAN, n(0.)), Effect::CancelEmergencyHeal];
-        // 治疗后可能紧接着转阶段并再次损血。先释放旧锁定，调度边界再补查其他恢复途径。
+        // 治疗后可能紧接着转阶段并再次损血。先关闭本轮检查，调度边界再补查其他恢复途径。
         listen(
             scene,
             BattleEvent::Heal,
@@ -605,8 +601,9 @@ impl Kit {
                     Condition::FrontHpAtMost { fraction: 0.5 },
                 ],
             },
-            PersistentResponse::EmergencyHeal {
+            PersistentResponse::OrderedEmergencyHeal {
                 action: EMERGENCY.into(),
+                fraction: 0.5,
             },
         );
         listen(

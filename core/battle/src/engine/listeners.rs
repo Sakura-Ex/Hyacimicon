@@ -100,6 +100,7 @@ pub(super) struct Registry<'a, F> {
     pub(super) performers: std::sync::Arc<performers::Index<'a>>,
     effects: Vec<EffectWatch<'a>>,
     pub(super) persistent: Vec<RequestWatch<'a>>,
+    ordered: Vec<OrderedTargets>,
     pub(super) hooks: Vec<Hook<'a>>,
     pub(super) names: EventNames<'a>,
     pub(super) by_event: [EventHooks; BattleEvent::COUNT],
@@ -136,6 +137,7 @@ impl<'a, F> Registry<'a, F> {
             performers: std::sync::Arc::new(performers::bind(scenario, units, modifiers)?),
             effects: vec![],
             persistent: vec![],
+            ordered: vec![],
             hooks: Vec::with_capacity(end),
             names: EventNames::default(),
             by_event,
@@ -211,6 +213,19 @@ impl<'a, F> Registry<'a, F> {
                     RequestKind::EmergencyHeal,
                     State::<F>::emergency_heal_index(actions, action)?,
                 ),
+                PersistentResponse::OrderedEmergencyHeal { action, fraction } => {
+                    if !(0.0..=1.0).contains(fraction) {
+                        return Err("emergency HP threshold must be in [0, 1]".into());
+                    }
+                    let action = State::<F>::emergency_heal_index(actions, action)?;
+                    registry.ordered.push(OrderedTargets {
+                        actor,
+                        action,
+                        fraction: *fraction,
+                        targets: Vec::new(),
+                    });
+                    (RequestKind::EmergencyHeal, action)
+                }
             };
             if registry.persistent.iter().any(|w| {
                 w.actor == actor
@@ -336,7 +351,98 @@ pub(super) struct RequestWatch<'a> {
     pub(super) running: bool,
 }
 
+/// 一份持续监听只占一个插入位置，候选目标按实际结算顺序独立保留。
+#[derive(Clone)]
+struct OrderedTargets {
+    actor: usize,
+    action: ActionId,
+    fraction: f64,
+    targets: Vec<usize>,
+}
+
+impl OrderedTargets {
+    fn eligible(unit: &state::CombatUnit<'_>, fraction: f64) -> bool {
+        unit.alive() && unit.on_row(BattleRow::Front) && unit.hp <= unit.health.max_hp * fraction
+    }
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 先登记再检查行动权限。重复损血不会把同一目标移到队尾。
+    pub(super) fn register_emergency_target(
+        &mut self,
+        actor: usize,
+        action: ActionId,
+        target: usize,
+    ) -> bool {
+        let Some(order) = self
+            .listeners
+            .ordered
+            .iter_mut()
+            .find(|w| w.actor == actor && w.action == action)
+        else {
+            return false;
+        };
+        if self.units[target].ally == self.units[actor].ally
+            && OrderedTargets::eligible(&self.units[target], order.fraction)
+            && !order.targets.contains(&target)
+        {
+            order.targets.push(target);
+        }
+        true
+    }
+
+    /// 生命或上限改变后立即撤销失效资格，避免同一行动内恢复后再次损血继承旧顺序。
+    pub(super) fn prune_emergency_targets(&mut self) {
+        for order in &mut self.listeners.ordered {
+            if order.targets.is_empty() {
+                continue;
+            }
+            let fraction = order.fraction;
+            order
+                .targets
+                .retain(|&i| OrderedTargets::eligible(&self.units[i], fraction));
+            // 最后一名患者恢复后释放队列位置。后续损血应排在期间申请的其他动作之后。
+            if order.targets.is_empty()
+                && !self
+                    .field
+                    .side(self.units[order.actor].ally)
+                    .iter()
+                    .any(|&i| OrderedTargets::eligible(&self.units[i], fraction))
+            {
+                self.pending.cancel_emergency_heal(order.actor);
+            }
+        }
+    }
+
+    /// 取消施放者本轮的全部候选和等待中的急救，其他动作继续排队。
+    pub(super) fn cancel_emergency(&mut self, actor: usize) {
+        self.pending.cancel_emergency_heal(actor);
+        for order in &mut self.listeners.ordered {
+            if order.actor == actor {
+                order.targets.clear();
+            }
+        }
+    }
+
+    /// 临时不可选时允许后续患者先接受治疗，恢复可选后仍沿用原次序。
+    pub(super) fn emergency_target(&self, actor: usize, action: ActionId) -> Option<usize> {
+        let Some(w) = self
+            .listeners
+            .ordered
+            .iter()
+            .find(|w| w.actor == actor && w.action == action)
+        else {
+            return self.lowest_front_ally(actor);
+        };
+        let eligible = |&i: &usize| OrderedTargets::eligible(&self.units[i], w.fraction);
+        w.targets
+            .iter()
+            .copied()
+            .filter(eligible)
+            .find(|&i| self.selectable(actor, i))
+            .or_else(|| self.lowest_front_ally(actor).filter(eligible))
+    }
+
     /// 每次执行一项直接响应，再结清死亡、阶段和补位。条件可以连续成立。
     pub(super) fn apply_ready_effects(&mut self) -> Result<bool, String> {
         for &EffectWatch {
@@ -391,7 +497,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 self.has_living_enemy(w.actor)
             })
-            && (w.kind != RequestKind::EmergencyHeal || self.lowest_front_ally(w.actor).is_some())
+            && (w.kind != RequestKind::EmergencyHeal
+                || self.emergency_target(w.actor, w.action).is_some())
             && self.condition(w.actor, w.condition)?)
     }
     /// 仅在完整结算边界复查。每个动作最多保留一份请求，不在嵌套回调中递归出手。

@@ -51,11 +51,11 @@ pub enum Target {
     EnemyRandomTaunt,
     /// 等概率选择存活敌人。
     EnemyRandomUniform,
-    /// 选择全部存活敌人；状态条件检查其中任意一个。
+    /// 按阵位选择全部可选敌人，同排从左到右。状态条件检查其中任意一个。
     AllEnemies,
     /// 选择生命比例最低的存活友方，包含自身。
     AllyLowestHp,
-    /// 选择全部存活友方，包含自身。
+    /// 按阵位选择全部可选友方，包含自身。同排从左到右。
     AllAllies,
     /// 仅用于添加和移除状态，覆盖初始参战队员，包含不可选及倒下者。
     ParticipantRoster,

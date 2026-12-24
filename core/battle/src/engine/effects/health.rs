@@ -13,6 +13,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 与扣血时一样，更新行动速度并保留已经前进的距离。
     pub(super) fn sync_restored_hp(&mut self, recipient: usize) -> Result<(), String> {
         self.sync_sprite_hp(recipient);
+        self.prune_emergency_targets();
         self.sync_speeds()
     }
 
