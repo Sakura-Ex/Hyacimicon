@@ -31,7 +31,7 @@ const FREE: ModifierKey = ModifierKey::new("sparkle.free_skill");
 const RESERVE: VariableKey = VariableKey::new(0, "sparkle.reserve");
 const SPENT: VariableKey = VariableKey::new(1, "sparkle.spent");
 
-/// 天赋常驻增加两点容量，四魂再加一点。组装时先计入全队上限。
+/// 天赋增加两点战技点上限，四魂再加一点。花火无法战斗后仍沿用组装时的上限。
 pub(crate) fn skill_point_bonus(input: &CharacterBuild) -> u8 {
     2 + u8::from(input.eidolons >= 4)
 }
@@ -470,8 +470,6 @@ pub(crate) fn install_with(
     team: &Team,
     ultimate_extra: Vec<Effect>,
 ) -> Result<(), String> {
-    // PassiveSkill_Listen.OnDestroy 仅取天赋第三参数的负值，四魂额外一点未列入撤回量。
-    scene.lose_skill_point_capacity_on_exit(2);
     statuses(scene, b)?;
     reactions(scene, b);
     targeting(scene, team)?;

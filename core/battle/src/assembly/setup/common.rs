@@ -11,13 +11,6 @@ impl CharacterSetup<'_> {
             .insert(self.allies[self.index].id.clone(), key.into());
     }
 
-    /// 登记本人的在场容量。组装时已计入上限，最终退场才撤回。
-    pub(crate) fn lose_skill_point_capacity_on_exit(&mut self, amount: u8) {
-        self.mechanics
-            .skill_point_capacity_loss
-            .insert(self.allies[self.index].id.clone(), amount);
-    }
-
     /// 在自然回合和额外回合结束时，用当前角色的储备补足共享战技点。
     ///
     /// 执行时按回合来源核对参战身份，排除召唤物行动轴、忆灵和敌方回合。

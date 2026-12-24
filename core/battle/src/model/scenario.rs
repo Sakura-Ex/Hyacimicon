@@ -354,12 +354,6 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub free_skill_modifiers: BTreeMap<String, String>,
-    /// 角色最终退场时从共享战技点上限撤回的点数。即时复活保留原上限。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "BTreeMap::is_empty")
-    )]
-    pub skill_point_capacity_loss: BTreeMap<String, u8>,
     /// 有限敌人队列的在场槽位数。启用时容量须为正，所有敌人按顺序列在唯一一波中。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1134,7 +1128,6 @@ impl Default for Mechanics {
             mind_control_excluded: Default::default(),
             skill_point_substitutes: Default::default(),
             free_skill_modifiers: Default::default(),
-            skill_point_capacity_loss: Default::default(),
             basic_enhancements: Default::default(),
             trait_status: Vec::new(),
             charge_sequences: BTreeMap::new(),

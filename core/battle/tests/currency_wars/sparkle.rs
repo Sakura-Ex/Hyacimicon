@@ -379,7 +379,7 @@ fn an_unbuffed_teammate_does_not_gain_cipher_exposure_from_others() {
 }
 
 #[test]
-fn losing_capacity_clamps_the_balance_without_triggering_spending() {
+fn incapacitation_and_revival_preserve_full_skill_points_without_payment() {
     for rank in [0, 4] {
         let mut s = stage(true);
         s.allies[0].initial_hp = 10.;
@@ -400,8 +400,8 @@ fn losing_capacity_clamps_the_balance_without_triggering_spending() {
         let r = simulate(&s, 42).unwrap();
         close(state(&r, "s").hp, 0.);
         close(state(&r, "a").energy, 0.);
-        // 被动移除只扣天赋两点，四魂额外一点保留。
-        assert_eq!(r.ally_skill_points, if rank == 0 { 5 } else { 6 });
+        // 实测花火无法战斗时，已有战技点不会减少。
+        assert_eq!(r.ally_skill_points, s.ally_skill_points.initial);
         s.allies[0].revival = Some(Revival {
             charges: 1,
             hp_fraction: 1.,

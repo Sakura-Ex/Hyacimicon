@@ -152,7 +152,6 @@ impl Scenario {
             m.enemy_target_modifiers.remove(id);
             m.skill_point_substitutes.remove(id);
             m.free_skill_modifiers.remove(id);
-            m.skill_point_capacity_loss.remove(id);
             m.basic_enhancements.remove(id);
         }
         Ok(converted)

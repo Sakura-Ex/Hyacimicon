@@ -965,18 +965,6 @@ impl<F: DamageFormula> State<'_, F> {
             );
         }
         if self.units[target].ally && !self.units[target].alive() {
-            // 上限下降截去的余额没有支付者，不能触发战技点消耗事件。
-            if let Some(&loss) = self
-                .input
-                .mechanics
-                .skill_point_capacity_loss
-                .get(self.units[target].spec.id)
-            {
-                self.sp_limit[0] = self.sp_limit[0]
-                    .checked_sub(loss)
-                    .ok_or("skill point capacity loss exceeds maximum")?;
-                self.sp[0] = self.sp[0].min(self.sp_limit[0]);
-            }
             self.dismiss_summons(target);
         }
         if !self.units[target].alive() {
