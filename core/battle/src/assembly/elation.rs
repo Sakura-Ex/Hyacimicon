@@ -1,4 +1,5 @@
 //! 组装星神★阿哈，并在整队联动后核对阿哈时刻。
+use crate::characters::elation::aha::aha_keys;
 use crate::model::*;
 
 impl CharacterSetup<'_> {
@@ -44,7 +45,7 @@ impl CharacterSetup<'_> {
         if moment
             .emanator_status
             .as_deref()
-            .is_some_and(|id| id != AHA_EMANATOR)
+            .is_some_and(|id| id != aha_keys::EMANATOR.name())
             || build.carry_weights.values().any(|v| !v.is_finite())
             || self.has_ultimate_resource()
             || self.mechanics.ally_target_actions.contains_key(owner)
@@ -80,29 +81,34 @@ impl CharacterSetup<'_> {
         }
         let kit = crate::characters::elation::aha::base(owner, &build)?;
         for (id, definition) in kit.modifiers {
-            self.register_modifier(&id, definition, None)
+            self.register_modifier(id.name(), definition, None)
                 .map_err(|id| format!("duplicate Aha status {id}"))?;
         }
         for (key, value) in kit.variables {
-            if self.set_value(key.clone(), value).is_some() {
-                return Err(format!("duplicate Aha variable {key}"));
+            if let Err(error) = self.set_variable(key, value) {
+                if self.value(key.name()).is_some() {
+                    return Err(format!("duplicate Aha variable {}", key.name()));
+                }
+                return Err(error);
             }
         }
-        moment.emanator_status = Some(AHA_EMANATOR.into());
-        if let Some((id, stars)) = variant {
-            self.install_aha_front(id, stars, moment, build)?;
+        moment.emanator_status = Some(aha_keys::EMANATOR.into());
+        let finale = if let Some((id, stars)) = variant {
+            self.install_aha_front(id, stars, moment, build)?
         } else {
-            let action = crate::characters::elation::aha::base_finale(build.elation_level)?;
+            let finale = crate::characters::elation::aha::base_finale(build.elation_level)?;
             let config = AhaStar {
                 owner: owner.into(),
                 build,
-                finale: action.id.clone(),
+                finale: finale.id.into(),
                 extended_manifold: false,
                 emanator_elation: 0.,
                 emanator_crit_damage: 0.,
             };
-            self.install_finale(moment, config, action)?;
-        }
+            let id = finale.id;
+            self.install_finale(moment, config, finale.action())?;
+            id
+        };
         let unit = &mut self.allies[index];
         if unit
             .actions
@@ -115,13 +121,20 @@ impl CharacterSetup<'_> {
         unit.actions
             .retain(|a| matches!(a.kind, ActionKind::FollowUp | ActionKind::Elation));
         unit.actions.extend(kit.actions);
-        self.set_ally_target(AHA_SKILL, None);
+        self.set_ally_target(aha_keys::SKILL.name(), None);
         self.register_resource(ResourceDefinition::paid(0., 10., 8.))?;
         self.add_opening(priority::EnterBattle::BeforeBattle, kit.opening);
-        self.set_insert_ability_priority(AHA_FOLLOW_UP, InsertAbilityPriority::Attack);
+        self.set_insert_ability_priority(aha_keys::FOLLOW_UP.name(), InsertAbilityPriority::Attack);
         self.add_triggers(kit.triggers);
-        let config = self.mechanics.aha.as_ref().ok_or("missing Aha sequence")?;
-        let wish = crate::characters::elation::aha::wish_after(owner, &config.finale);
+        if self
+            .mechanics
+            .aha
+            .as_ref()
+            .is_none_or(|star| star.finale != finale.name())
+        {
+            return Err("missing Aha sequence".into());
+        }
+        let wish = crate::characters::elation::aha::wish_after(owner, finale);
         self.add_trigger(wish);
         self.install_aha_debt(eidolons)
     }

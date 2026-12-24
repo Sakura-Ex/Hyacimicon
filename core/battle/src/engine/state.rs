@@ -460,12 +460,7 @@ impl<'a> CombatUnit<'a> {
             energy,
             ultimate_resource: None,
             toughness: mechanics.toughness.get(spec.id).copied().unwrap_or(0.0),
-            dynamic_values: mechanics
-                .dynamic_values
-                .get(spec.id)
-                .cloned()
-                .unwrap_or_default()
-                .into(),
+            dynamic_values: dynamic::DynamicValues::for_owner(mechanics, spec.id),
             value_rules: &[],
             amplification: None,
             borrowed: None,

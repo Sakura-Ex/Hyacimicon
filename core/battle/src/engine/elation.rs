@@ -1,5 +1,6 @@
 //! 独立行动轴连续施放已登记的欢愉技。按一次轴行动计入场景预算，
 //! 每名施放者有独立动作。战场切换后从下一人续放，普通插队等整次时刻收尾。
+use crate::characters::elation::aha::aha_keys;
 use crate::engine::*;
 use crate::model::moment;
 
@@ -186,7 +187,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let owner = self.participant(&star.owner)?;
             self.units[owner]
                 .dynamic_values
-                .update(AHA_THRESHOLD, |_| 0.);
+                .update_key(aha_keys::THRESHOLD, |_| 0.);
             if let Some(refund) = star.refund(consumed, self.elation_promoted(owner)) {
                 trace!(
                     self,
@@ -246,7 +247,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let unit = &self.units[owner];
         let used = unit
             .dynamic_values
-            .get(AHA_THRESHOLD)
+            .get_key(aha_keys::THRESHOLD)
             .is_some_and(|&v| v != 0.);
         let reward = config
             .threshold_reward(total, amount, used)
@@ -263,7 +264,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(effects) = reward {
             self.units[owner]
                 .dynamic_values
-                .insert(AHA_THRESHOLD.into(), 1.);
+                .insert_key(aha_keys::THRESHOLD, 1.);
             self.apply_effects(owner, action, &effects)?;
         }
         Ok(())
@@ -277,7 +278,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return false;
         };
         star.promotes(&unit.id, m.ally_row(actor), moment)
-            && self.living_holder(&star.owner, Some(AHA_MANIFOLD))
+            && self.living_holder(&star.owner, Some(aha_keys::MANIFOLD.name()))
     }
 
     fn living_holder(&self, owner: &str, status: Option<&str>) -> bool {
@@ -291,7 +292,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn emanator(&self) -> Option<usize> {
         self.living_allies().find(|&i| {
             self.modifier_index
-                .has(&self.units[i].modifiers, AHA_EMANATOR)
+                .has(&self.units[i].modifiers, aha_keys::EMANATOR.name())
         })
     }
 

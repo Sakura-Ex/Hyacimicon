@@ -294,6 +294,28 @@ impl CharacterSetup<'_> {
             .copied()
     }
 
+    /// 登记当前持有者的私有变量和场景初值。同名变量或重复槽号会在写入前报错。
+    pub(crate) fn set_variable(&mut self, key: VariableKey, value: f64) -> Result<(), String> {
+        let owner = self.owner().to_owned();
+        if self.value(key.name()).is_some() {
+            return Err(format!("duplicate variable {owner:?}/{}", key.name()));
+        }
+        let keys = self
+            .mechanics
+            .variable_keys
+            .entry(owner.clone())
+            .or_default();
+        if keys
+            .iter()
+            .any(|k| k.index() == key.index() || k.name() == key.name())
+        {
+            return Err(format!("duplicate variable binding {owner:?}/{key:?}"));
+        }
+        keys.push(key);
+        self.set_value(key.into(), value);
+        Ok(())
+    }
+
     pub(crate) fn set_value(&mut self, key: String, value: f64) -> Option<f64> {
         self.mechanics
             .dynamic_values

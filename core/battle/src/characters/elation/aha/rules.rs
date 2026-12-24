@@ -10,10 +10,12 @@ impl AhaStar {
         (self.extended_manifold && self.owner == actor).then_some(1.)
     }
 
+    /// 读取令使的伤害属性，供行迹追加伤害使用。
     pub(crate) fn emanator_element(&self, actor: &str) -> Option<Element> {
         self.build.ally_elements.get(actor).copied()
     }
 
+    /// 判断万相可提拔的星神和参演者，扩展万相允许后台参演。
     pub(crate) fn promotes(&self, id: &str, row: BattleRow, moment: &AhaMoment) -> bool {
         (self.extended_manifold || row == BattleRow::Front)
             && (id == self.owner || moment.performers.iter().any(|p| p.owner == id))
@@ -21,14 +23,18 @@ impl AhaStar {
 
     /// 星神本人施放战技时，使用装队时记录的权重选择令使。
     pub(crate) fn designation(&self, owner: &str, action: &Action) -> Option<&AhaBuild> {
-        (owner == self.owner && action.kind == ActionKind::Skill && action.id == AHA_SKILL)
-            .then_some(&self.build)
+        (owner == self.owner
+            && action.kind == ActionKind::Skill
+            && action.id == aha_keys::SKILL.name())
+        .then_some(&self.build)
     }
 
+    /// 阿哈重新指定令使时清除全队旧令使状态。
     pub(crate) fn clears_roster(&self, owner: &str, id: &str) -> bool {
-        self.owner == owner && id == AHA_EMANATOR
+        self.owner == owner && id == aha_keys::EMANATOR.name()
     }
 
+    /// 合并星神自身的速度档位加成和令使的玩法加成。
     pub(crate) fn bonus(&self, id: &str, stat: Attribute, speed: f64, emanator: bool) -> f64 {
         let speed_bonus = if id == self.owner && self.build.point_b3 {
             if speed >= 150. {
@@ -55,9 +61,11 @@ impl AhaStar {
         gain: f64,
         used: bool,
     ) -> Option<[Effect; 2]> {
-        (!used && gain > 0. && total >= 40.).then(|| [wish(), apply(AHA_CRIT, Target::AllAllies)])
+        (!used && gain > 0. && total >= 40.)
+            .then(|| [wish(), apply(aha_keys::CRIT, Target::AllAllies)])
     }
 
+    /// 受提拔时按本次消耗的整十点数返还笑点。
     pub(crate) fn refund(&self, consumed: f64, promoted: bool) -> Option<f64> {
         // 按本次消耗合计返还整点。4.7 配置给出比例，截断方向待非整十样本确认。
         (promoted && consumed > 0.)
@@ -67,6 +75,7 @@ impl AhaStar {
 }
 
 impl AhaBuild {
+    /// 自动战斗在没有令使或至少有两点战技点时优先施放战技。
     pub(crate) fn auto_skill(&self, points: u8, has_emanator: bool) -> bool {
         points >= 2 || !has_emanator
     }

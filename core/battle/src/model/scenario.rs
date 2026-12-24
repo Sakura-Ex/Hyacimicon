@@ -490,6 +490,9 @@ pub struct Mechanics {
     /// Explicit initial actor variables; missing runtime reads are errors.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub dynamic_values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
+    /// 各实例的私有变量布局。初值统一取自 dynamic_values，旧场景按名称访问。
+    #[cfg_attr(feature = "diagnostics", serde(skip))]
+    pub(crate) variable_keys: BTreeMap<String, Vec<crate::model::VariableKey>>,
     /// Empty uses one cycle of max_av. Otherwise their sum must equal max_av.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub cycles: Vec<f64>,
@@ -1000,6 +1003,7 @@ impl Default for Mechanics {
             base_speed: Default::default(),
             base_defense: Default::default(),
             dynamic_values: Default::default(),
+            variable_keys: Default::default(),
             cycles: vec![],
             ally_damage_factor: 1.0,
             ally_damage_percent: Vec::new(),

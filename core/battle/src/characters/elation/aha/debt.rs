@@ -4,6 +4,7 @@
 //! AvatarSkillTreeConfig 1511601 默认解锁。数值来自配置，待实机核对。
 use crate::model::HpOccupation;
 
+/// 按星魂设置生命占据下限和转阶段保留上限，六魂时两者均为两成。
 pub(crate) fn rule(owner: &str, eidolons: u8) -> Result<HpOccupation, String> {
     let minimum = match eidolons {
         0..=5 => 0.,
