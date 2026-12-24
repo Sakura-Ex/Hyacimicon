@@ -81,6 +81,7 @@ pub(crate) mod erudition {
     pub(crate) mod jade_back;
     pub(crate) mod rappa;
     pub(crate) mod serval;
+    pub(crate) mod the_herta;
 }
 pub(crate) mod harmony {
     pub(crate) mod hanya;

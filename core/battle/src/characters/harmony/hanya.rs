@@ -1,6 +1,8 @@
-//! Avatar_Hanya_00_Ability，承负按施放次数结算。战技伤害后挂印，秘技在首波挂印。
+//! 4.8.0 1d1c113d0，Avatar_Hanya_00_Ability 与 Avatar_Hanya_00_ComplexSkillAI。
+//! 承负按施放次数结算。战技伤害后挂印，秘技在首波挂印。
+use crate::characters::support::{grant as apply, has, when};
 use crate::{
-    characters::{attack_hit, skill_growth_steps as growth},
+    characters::{attack_hit, n, skill_growth_steps as growth},
     elements::Element,
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Layer, Read},
@@ -9,80 +11,66 @@ use crate::{
 };
 use Target::{AbilityTarget, ContextTarget, EventSource, EventTarget, SelfUnit};
 
-const BURDEN: &str = "hanya.burden";
-const CURRENT_TURN: &str = "hanya.current_turn";
-const HITS: &str = "hanya.burden_hits";
-const REMAINING: &str = "hanya.burden_remaining";
-const TALENT: &str = "hanya.talent";
-const TALENT_IN_TURN: &str = "hanya.talent_in_turn";
-const TRACE: &str = "hanya.b1";
-const TRACE_IN_TURN: &str = "hanya.b1_in_turn";
-const ADVANCED: &str = "hanya.e1_used";
-const HASTE: &str = "hanya.e2";
-// 4.7 角色 1215 的速度白值，显式面板白值优先。
-const BASE_SPEED: f64 = 110.;
-const ULT: &str = "hanya.ultimate";
+/// 本体动作对应 121501 至 121503，终结技增益与动作同名、分别登记。
+const BASIC: ActionKey = ActionKey::new("hanya.basic");
+const SKILL: ActionKey = ActionKey::new("hanya.skill");
+const ULT: ActionKey = ActionKey::new("hanya.ultimate");
+const ULT_BUFF: ModifierKey = ModifierKey::new(ULT.name());
 
-pub(crate) fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-pub(crate) fn apply(id: &str, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: id.into(),
-        target,
-        stacks: n(1.),
-    }
-}
-fn remove(id: &str, target: Target) -> Effect {
+/// 两种形态共用的承负，供自动战技识别带印目标。
+pub(crate) const BURDEN: ModifierKey = ModifierKey::new("hanya.burden");
+const CURRENT_TURN: ModifierKey = ModifierKey::new("hanya.current_turn");
+/// 敌人分别记录承负的奇偶进度与回点额度，寒鸦自己记录一魂是否已触发。
+const HITS: VariableKey = VariableKey::new(0, "hanya.burden_hits");
+const REMAINING: VariableKey = VariableKey::new(1, "hanya.burden_remaining");
+const TALENT: ModifierKey = ModifierKey::new("hanya.talent");
+const TALENT_IN_TURN: ModifierKey = ModifierKey::new("hanya.talent_in_turn");
+const TRACE: ModifierKey = ModifierKey::new("hanya.b1");
+const TRACE_IN_TURN: ModifierKey = ModifierKey::new("hanya.b1_in_turn");
+const ADVANCED: VariableKey = VariableKey::new(2, "hanya.e1_used");
+const HASTE: ModifierKey = ModifierKey::new("hanya.e2");
+// 4.8 角色 1215 的速度白值，显式面板白值优先。
+const BASE_SPEED: f64 = 110.;
+
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
         from_any_source: false,
     }
 }
-fn has(id: &str, target: Target) -> Condition {
-    Condition::HasModifier {
-        id: id.into(),
-        target,
-    }
-}
-pub(crate) fn set(key: &str, target: Target, value: Expr) -> Effect {
+/// 在接收者的变量表内求值并写入，供承负与连击率分别累计。
+pub(crate) fn set(key: VariableKey, target: Target, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         value,
         target,
     }
 }
-fn value(key: &str, target: Target) -> Expr {
+fn value(key: VariableKey, target: Target) -> Expr {
     Expr::TargetVariable {
         key: key.into(),
         target,
         default: 0.,
     }
 }
-fn compare(key: &str, target: Target, comparison: Comparison, amount: f64) -> Condition {
+fn compare(key: VariableKey, target: Target, comparison: Comparison, amount: f64) -> Condition {
     Condition::Compare {
         left: value(key, target),
         comparison,
         right: n(amount),
     }
 }
-pub(crate) fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
-    }
-}
+/// 同来源刷新状态，有限持续时间按持有者的回合结束计数。
 pub(crate) fn status(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
     ticks: Option<u32>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties,
                 stack_mode: StackMode::ReplaceBySource,
@@ -132,6 +120,7 @@ pub(crate) fn speed_without_haste(
     }
 }
 
+/// 按施放时寒鸦的基础区速度快照，给接收者增加固定速度。
 pub(crate) fn speed(ratio: f64) -> PropertyChange {
     PropertyChange {
         property: Property::Snapshot {
@@ -144,12 +133,14 @@ pub(crate) fn speed(ratio: f64) -> PropertyChange {
         },
     }
 }
+/// 构造固定数值的属性修正。
 pub(crate) fn bonus(property: Property, amount: f64) -> PropertyChange {
     PropertyChange {
         property,
         value: n(amount),
     }
 }
+/// 按事件来源选择仅监听寒鸦或监听全场，效果归属寒鸦。
 pub(crate) fn trigger(
     scene: &CharacterSetup<'_>,
     event: BattleEvent,
@@ -167,6 +158,7 @@ pub(crate) fn trigger(
         effects,
     }
 }
+/// 按寒鸦的物理直伤和削韧配置生成一次命中。
 pub(crate) fn hit(input: &CharacterBuild, target: Target, ratio: f64, amount: f64) -> Vec<Effect> {
     attack_hit(
         Element::Physical,
@@ -177,6 +169,7 @@ pub(crate) fn hit(input: &CharacterBuild, target: Target, ratio: f64, amount: f6
         input.break_damage,
     )
 }
+/// 新挂承负时写入回点上限，并清空该目标的半次进度。
 pub(crate) fn mark(target: Target, charges: f64) -> Vec<Effect> {
     vec![
         apply(BURDEN, target),
@@ -185,17 +178,17 @@ pub(crate) fn mark(target: Target, charges: f64) -> Vec<Effect> {
     ]
 }
 
+/// 两种形态共享承负和星魂监听，后台回点时按关卡基础攻击力结算附伤。
 pub(crate) struct Rules {
     pub haste_multiplier: f64,
-    pub skill: &'static str,
-    pub ultimate: &'static str,
+    pub ultimate: ActionKey,
     pub damage_bonus: f64,
     pub follow_damage: Option<f64>,
-    pub kill_buff: &'static str,
+    pub kill_buff: ModifierKey,
 }
 
 // 获得增益的当前自然回合不扣时长。跨回合刷新时先移除另一种时长的同一增益。
-fn grant(id: &str, in_turn: &str) -> Effect {
+fn grant(id: ModifierKey, in_turn: ModifierKey) -> Effect {
     Effect::Conditional {
         condition: has(CURRENT_TURN, EventSource),
         then_effects: vec![remove(id, EventSource), apply(in_turn, EventSource)],
@@ -216,7 +209,7 @@ fn marked_target() -> Condition {
     }
 }
 
-/// 4.7 本体与后台的 OnListenAfterSkillUse 对本次施放的主副目标求交，允许已经零血。
+/// 4.8 本体与后台的 OnListenAfterSkillUse 对本次施放的主副目标求交，允许已经零血。
 /// 在原目标结算次数，附伤仍由普通存活判定决定，不能打到下一阶段。
 fn settle_burden(input: &CharacterBuild, r: &Rules) -> Effect {
     let mut restore = vec![
@@ -265,6 +258,7 @@ fn settle_burden(input: &CharacterBuild, r: &Rules) -> Effect {
     )
 }
 
+/// 登记两种形态的终结技选友、承负结算、天赋增伤和前两层星魂。
 pub(crate) fn common(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -276,8 +270,7 @@ pub(crate) fn common(
         .iter()
         .map(|(id, s)| (id.clone(), s.carry_weight))
         .collect();
-    scene.set_ally_target(r.ultimate, Some(weights));
-    scene.prefer_strong_enemy(r.skill, BURDEN);
+    scene.set_ally_target(r.ultimate.name(), Some(weights));
     status(scene, BURDEN, vec![], None)?;
     status(scene, CURRENT_TURN, vec![], Some(1))?;
     scene.add_trigger(trigger(
@@ -415,6 +408,7 @@ pub(crate) fn common(
     Ok(())
 }
 
+/// 按技能等级、行迹和星魂安装前台寒鸦，战技换目标时撤销旧印。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -432,16 +426,15 @@ pub(crate) fn install(
         team,
         Rules {
             haste_multiplier: 1.,
-            skill: "hanya.skill",
             ultimate: ULT,
             damage_bonus: talent,
             follow_damage: None,
-            kill_buff: ULT,
+            kill_buff: ULT_BUFF,
         },
     )?;
     status(
         scene,
-        ULT,
+        ULT_BUFF,
         vec![
             speed(0.15 + 0.005 * ult),
             bonus(Property::AttackAddedRatio, 0.36 + 0.024 * ult),
@@ -487,7 +480,10 @@ pub(crate) fn install(
             }],
         );
     }
-    scene.prefer_enemy("hanya.basic", BURDEN);
+    scene.prefer_strong_enemy(SKILL.name(), BURDEN.name());
+    // Skill01 优先承负（0.8），无印时按单攻（0.2）和物理弱点击破（0.1）选敌。
+    scene.prefer_enemy(BASIC.name(), BURDEN.name());
+    scene.prefer_common_attack(BASIC, Element::Physical, [20, 10], false);
     let mut basic = hit(
         input,
         AbilityTarget,
@@ -528,7 +524,7 @@ pub(crate) fn install(
     skill.push(Effect::AttackFinish);
     scene.set_actions(vec![
         Action {
-            id: "hanya.skill".into(),
+            id: SKILL.into(),
             kind: ActionKind::Skill,
             energy_gain: 30.,
             energy_cost: 0.,
@@ -537,7 +533,7 @@ pub(crate) fn install(
             effects: skill,
         },
         Action {
-            id: "hanya.basic".into(),
+            id: BASIC.into(),
             kind: ActionKind::Basic,
             energy_gain: 20.,
             energy_cost: 0.,
@@ -552,7 +548,7 @@ pub(crate) fn install(
             energy_cost: 140.,
             sp_gain: 0,
             sp_cost: 0,
-            effects: vec![apply(ULT, AbilityTarget)],
+            effects: vec![apply(ULT_BUFF, AbilityTarget)],
         },
     ]);
     Ok(())

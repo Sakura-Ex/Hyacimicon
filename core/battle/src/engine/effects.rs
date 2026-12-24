@@ -375,6 +375,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 effect,
                 Effect::AddModifier { .. }
                     | Effect::TransferModifier { .. }
+                    | Effect::RedistributeModifier { .. }
                     | Effect::RemoveModifier { .. }
                     | Effect::RevokeModifier { .. }
                     | Effect::SetHpFraction { .. }
@@ -449,6 +450,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::PreventDeathHealBeforeDispel { fraction } => {
                 self.prevent_death_heal(action, fraction, true)?
+            }
+            Effect::RedistributeModifier { ref id, from_exit } => {
+                self.redistribute_modifier(actor, action, id, from_exit)?;
             }
             Effect::TransferModifier { ref id, target } => {
                 self.transfer_modifier(actor, action, id, target)?;

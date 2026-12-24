@@ -49,6 +49,7 @@ mod sparkle;
 mod speed;
 mod starskiff;
 mod sunday;
+mod the_herta;
 mod trailblazer;
 mod tribbie;
 mod xueyi;

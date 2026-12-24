@@ -290,6 +290,15 @@ impl<F: DamageFormula> State<'_, F> {
             return self.preferred_ally(actor, action);
         }
         let preferred = if !summon && self.units[actor].ally {
+            if let Some(rule) = self
+                .input
+                .mechanics
+                .enemy_scores
+                .get(self.units[actor].spec.id)
+                .and_then(|actions| actions.get(&action.id))
+            {
+                return self.scored_primary(actor, rule);
+            }
             if let Some(&rule) = self
                 .input
                 .mechanics

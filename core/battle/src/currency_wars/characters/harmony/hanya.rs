@@ -1,26 +1,32 @@
-//! 4.7 S2 BattleEvent_GridFight_S2_Hanya_00_Ability 与同名 Config。
+//! 4.8.0 1d1c113d0，S2 BattleEvent_GridFight_S2_Hanya_00_Ability 与同名 Config。
 //! 星级参数来自 GridFightBackBESkillConfig，六魂取 GridFightRankSkillModify。
 use crate::{
     characters::harmony::hanya::{
-        apply, bonus, common, hit, mark, n, set, speed, speed_without_haste, status, trigger, when,
-        Rules,
+        bonus, common, hit, mark, set, speed, speed_without_haste, status, trigger, Rules, BURDEN,
     },
+    characters::n,
+    characters::support::{grant as apply, when},
     expression::{Expression as Expr, TargetContextField},
     mechanics::attributes::{Attribute, Layer},
     model::*,
     modifiers::{CurrencyWarsProperty, Property, PropertyChange},
 };
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
-const SKILL: &str = "hanya.back.skill";
-const ULT: &str = "hanya.back.ultimate";
-const STAGE: &str = "hanya.back.stage";
-const VULN: &str = "hanya.back.vulnerability";
-const ATK: &str = "hanya.back.attack";
-const SPEED: &str = "hanya.back.speed";
-const OTHER: &str = "hanya.back.other_speed";
-const TEAM: &str = "hanya.back.team";
-const KILL: &str = "hanya.back.e1";
 
+/// 后台连击率沿用玩法共享字段，槽号接续寒鸦本体。
+const COMBO: VariableKey = VariableKey::new(3, CURRENCY_WARS_COMBO_RATE);
+const BASE_COMBO: VariableKey = VariableKey::new(4, CURRENCY_WARS_BASE_COMBO_RATE);
+const SKILL: ActionKey = ActionKey::new("hanya.back.skill");
+const ULT: ActionKey = ActionKey::new("hanya.back.ultimate");
+const STAGE: ModifierKey = ModifierKey::new("hanya.back.stage");
+const VULN: ModifierKey = ModifierKey::new("hanya.back.vulnerability");
+const ATK: ModifierKey = ModifierKey::new("hanya.back.attack");
+const SPEED: ModifierKey = ModifierKey::new("hanya.back.speed");
+const OTHER: ModifierKey = ModifierKey::new("hanya.back.other_speed");
+const TEAM: ModifierKey = ModifierKey::new("hanya.back.team");
+const KILL: ModifierKey = ModifierKey::new("hanya.back.e1");
+
+/// 主目标获得三次回点额度，火令对其他存活敌人逐个结算。
 fn skill(input: &CharacterBuild, i: usize) -> Action {
     // 主目标先受击，火令对其他敌人随机无放回排序。每个存活目标在自身伤害后才获得易伤。
     let mut effects = hit(input, AbilityTarget, [3.2, 4., 5.76][i], 20.);
@@ -57,12 +63,13 @@ fn skill(input: &CharacterBuild, i: usize) -> Action {
     }
 }
 
+/// 指定前台累加连击率并获得完整加速，其他队友获得半额加速。
 fn ultimate(i: usize, eidolons: u8) -> Action {
     let combo = Expr::Minimum {
         left: n(1.).into(),
         right: Expr::Add {
             left: Expr::VariableOrDefault {
-                key: CURRENCY_WARS_COMBO_RATE.into(),
+                key: COMBO.into(),
                 default: 0.,
             }
             .into(),
@@ -71,7 +78,7 @@ fn ultimate(i: usize, eidolons: u8) -> Action {
         .into(),
     };
     let mut effects = vec![
-        set(CURRENCY_WARS_COMBO_RATE, AbilityTarget, combo),
+        set(COMBO, AbilityTarget, combo),
         Effect::RemoveModifier {
             id: SPEED.into(),
             from_any_source: false,
@@ -107,6 +114,7 @@ fn ultimate(i: usize, eidolons: u8) -> Action {
     }
 }
 
+/// 按 GridFightRoleStar 121502 的星级与后台星魂安装寒鸦。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -124,7 +132,19 @@ pub(crate) fn install(
         .set_panel_base(Some(front_base), Some(back_base), 2., 0.)
         .map_err(|_| "missing Hanya panel")?;
     scene.set_automatic();
-    scene.set_value(CURRENCY_WARS_BASE_COMBO_RATE.into(), [0.15, 0.2, 0.3][i]);
+    // Add01_Hanya_BPSkill 无印时强度分乘 0.75。三档中最小的带印优势为 10 分，
+    // 统一加 10 分保留相同排序，Base_GridFight_BE_DefaultAttack 的 1 分只打破平局。
+    scene.set_enemy_score(
+        SKILL,
+        EnemyScore {
+            strength: [40., 60., 100.],
+            neighbors: [0.; 3],
+            modifier: BURDEN.into(),
+            ranges: vec![[1., 2., 10., 10.]],
+            prefer_lowest_hp: true,
+        },
+    );
+    scene.set_value(BASE_COMBO.into(), [0.15, 0.2, 0.3][i]);
     let damage_bonus = [0.3, 0.5, 0.8][i] + if input.eidolons >= 6 { 0.3 } else { 0. };
     // 入场面板已有星级倍率。二魂按速度白值另加，同时受星级和后台倍率影响。
     let haste_multiplier = [1.3, 1.43, 1.56][i] * stage_speed;
@@ -134,7 +154,6 @@ pub(crate) fn install(
         team,
         Rules {
             haste_multiplier,
-            skill: SKILL,
             ultimate: ULT,
             kill_buff: KILL,
             damage_bonus,

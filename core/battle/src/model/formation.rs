@@ -141,6 +141,8 @@ pub enum TargetOrder {
     LowestShield,
     /// 按当前生命值的绝对点数从高到低排列。
     HighestHp,
+    /// 先取最高敌人等级，再取当前生命最高者。同分时等概率抽取一人。
+    StrongestRandom,
     HighestMaxHp,
     /// 从可选敌人中选一个击破扩散中心。邻位占 0.8，属性削韧与敌人强度占 0.2。
     /// 开启后台偏好时，当前生命最低的首名候选额外加 1 分。
@@ -199,7 +201,10 @@ impl TargetSelection {
                 && (friendly || self.area != TargetArea::All || self.count != Some(1)))
             || (matches!(
                 self.order,
-                TargetOrder::HighestScore | TargetOrder::WeightedScore | TargetOrder::LowestShield
+                TargetOrder::HighestScore
+                    | TargetOrder::WeightedScore
+                    | TargetOrder::LowestShield
+                    | TargetOrder::StrongestRandom
             ) && self.count != Some(1))
             || (self.repeat && (self.count.is_none() || self.order != TargetOrder::Random))
             || (friendly
@@ -268,6 +273,42 @@ impl Scenario {
     }
 }
 
+impl EnemyScore {
+    /// 分段允许留空、留间隔或共用端点。按下界检查交叠，保留输入的声明顺序。
+    fn validate_scores(&self) -> Result<(), &'static str> {
+        let mut ranges = self.ranges.clone();
+        ranges.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut previous = f64::NEG_INFINITY;
+        for [lo, hi, start, end] in ranges {
+            if ![lo, hi, start, end].into_iter().all(f64::is_finite)
+                || lo >= hi
+                || !(hi - lo).is_finite()
+                || !((end - start) * (hi - lo)).is_finite()
+            {
+                return Err("invalid enemy score range");
+            }
+            if lo < previous {
+                return Err("overlapping enemy score ranges");
+            }
+            previous = hi;
+        }
+        // 校验各档强度和邻位组合，防止有限分值相加后溢出。
+        for strength in self.strength {
+            for neighbors in self.neighbors {
+                let base = strength + neighbors;
+                if !base.is_finite()
+                    || self.ranges.iter().any(|&[_, _, start, end]| {
+                        !(base + start).is_finite() || !(base + end).is_finite()
+                    })
+                {
+                    return Err("non-finite enemy score");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Mechanics {
     pub(crate) fn uses_instance_resistance(
         &self,
@@ -314,20 +355,57 @@ impl Mechanics {
                 .map_or(BattleRow::Front, |p| p.row)
         }
     }
-    pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
-        let resolve = |owner: &str| {
-            let mut matches = allies
-                .iter()
-                .chain(self.memosprites.iter().map(|s| &s.unit))
-                .filter(|u| u.id == owner);
-            let unit = matches
-                .next()
-                .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
-            if matches.next().is_some() {
-                return Err(format!("ambiguous ally target owner {owner:?}"));
+
+    /// 选敌与选友动作均须唯一归属于一名队员或忆灵。
+    fn target_owner<'a>(&'a self, allies: &'a [Unit], owner: &str) -> Result<&'a Unit, String> {
+        let mut matches = allies
+            .iter()
+            .chain(self.memosprites.iter().map(|s| &s.unit))
+            .filter(|u| u.id == owner);
+        let unit = matches
+            .next()
+            .ok_or_else(|| format!("unknown ally target owner {owner:?}"))?;
+        if matches.next().is_some() {
+            return Err(format!("ambiguous ally target owner {owner:?}"));
+        }
+        Ok(unit)
+    }
+
+    /// 标记优先、强敌优先和分段评分共用同一套动作与状态引用检查。
+    fn validate_enemy_binding(&self, unit: &Unit, id: &str, modifier: &str) -> Result<(), String> {
+        let owner = &unit.id;
+        if owner.is_empty()
+            || id.is_empty()
+            || unit.actions.iter().filter(|a| a.id == id).count() != 1
+            || self
+                .ally_target_actions
+                .get(owner)
+                .is_some_and(|ids| ids.contains(id))
+        {
+            return Err(format!("invalid enemy target action {owner:?}/{id:?}"));
+        }
+        if modifier.is_empty() || !self.modifier_definitions.contains_key(modifier) {
+            return Err(format!("unknown enemy target modifier {modifier:?}"));
+        }
+        Ok(())
+    }
+
+    /// 诊断文件读入和直接建场共用选敌评分的引用与数值检查。
+    pub(crate) fn validate_enemy_scores(&self, allies: &[Unit]) -> Result<(), String> {
+        for (owner, actions) in &self.enemy_scores {
+            let unit = self.target_owner(allies, owner)?;
+            for (id, rule) in actions {
+                self.validate_enemy_binding(unit, id, &rule.modifier)?;
+                rule.validate_scores()
+                    .map_err(|error| format!("{error} for {owner:?}/{id:?}"))?;
             }
-            Ok::<_, String>(unit)
-        };
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_action_targets(&self, allies: &[Unit]) -> Result<(), String> {
+        self.validate_enemy_scores(allies)?;
+        let resolve = |owner: &str| self.target_owner(allies, owner);
         for (owner, rule) in &self.assist_skills {
             let unit = resolve(owner)?;
             let mut actions = unit.actions.iter().filter(|a| a.id == rule.action);
@@ -470,18 +548,8 @@ impl Mechanics {
             .chain(&self.strong_enemy_targets)
         {
             let unit = resolve(owner)?;
-            let friendly = self.ally_target_actions.get(owner);
             for (id, modifier) in bindings {
-                if owner.is_empty()
-                    || id.is_empty()
-                    || unit.actions.iter().filter(|a| a.id == *id).count() != 1
-                    || friendly.is_some_and(|ids| ids.contains(id))
-                {
-                    return Err(format!("invalid enemy target action {owner:?}/{id:?}"));
-                }
-                if modifier.is_empty() || !self.modifier_definitions.contains_key(modifier) {
-                    return Err(format!("unknown enemy target modifier {modifier:?}"));
-                }
+                self.validate_enemy_binding(unit, id, modifier)?;
             }
         }
         Ok(())

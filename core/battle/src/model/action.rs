@@ -179,6 +179,12 @@ pub enum Effect {
         id: String,
         target: Target,
     },
+    /// 按敌人强度、当前生命降序重排本人施加的层数。退场时将事件目标
+    /// 的层数按同一优先级依次填入其余持有者，超过上限的部分继续转移。
+    RedistributeModifier {
+        id: String,
+        from_exit: bool,
+    },
     /// 濒死时先清除可驱散负面，再按自身生命上限治疗自己。
     PreventDeathHeal {
         fraction: f64,

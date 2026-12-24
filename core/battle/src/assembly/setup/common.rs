@@ -4,6 +4,16 @@ use crate::model::ActionKey;
 use std::collections::BTreeMap;
 
 impl CharacterSetup<'_> {
+    /// 将角色的自动选敌曲线绑定到单个动作，手动选敌沿用玩家指定的目标。
+    pub(crate) fn set_enemy_score(&mut self, action: ActionKey, score: crate::model::EnemyScore) {
+        let owner = self.owner().to_owned();
+        self.mechanics
+            .enemy_scores
+            .entry(owner)
+            .or_default()
+            .insert(action.into(), score);
+    }
+
     /// 仅在该动作需要额外选友规则时创建配置。
     fn ally_action_rule(&mut self, action: ActionKey) -> &mut crate::model::AllyActionRule {
         self.mechanics

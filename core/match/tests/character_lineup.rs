@@ -2902,6 +2902,16 @@ fn firefly_activation_follows_reposition_and_reentry() {
 }
 
 #[test]
+fn the_herta_only_participates_after_moving_to_the_front() {
+    check_two_cost_lineup(140102, |s, i, front| {
+        assert_eq!(s.is_participant(i), front);
+        if front {
+            assert_eq!(s.allies[i].max_energy, 220.);
+        }
+    });
+}
+
+#[test]
 fn sunday_remains_active_and_changes_kit_when_repositioned() {
     check_two_cost_lineup(131302, |s, i, front| {
         assert!(s.is_participant(i));

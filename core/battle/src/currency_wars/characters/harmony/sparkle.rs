@@ -4,8 +4,8 @@
 //! 记录溢出和施加谜诡的顺序，在六魂扩散前按星级施加谜语并结算笑点。
 
 use crate::{
-    characters::harmony::{
-        sparkle::{define, install_with},
+    characters::{
+        harmony::sparkle::{define, install_with},
         support::{change, grant, has, revoke, when},
     },
     currency_wars::height,

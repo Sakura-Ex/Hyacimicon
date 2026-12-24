@@ -44,6 +44,16 @@ impl Candidate {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 复用普通、精英、首领三档强度，供状态重排和自动选敌使用。
+    pub(in crate::engine) fn enemy_rank(&self, i: usize) -> usize {
+        let id = self.units[i].spec.id;
+        if self.is_boss(id) {
+            2
+        } else {
+            usize::from(self.elite_or_boss(id))
+        }
+    }
+
     pub(in crate::engine) fn selectable(&self, actor: usize, i: usize) -> bool {
         self.target_in_play(actor, i) && !self.units[i].modifiers.restricted(Permission::Target)
     }
@@ -310,7 +320,10 @@ impl<F: DamageFormula> State<'_, F> {
                     prefer_lowest_hp,
                 },
             )?)
-        } else if matches!(q.order, O::HighestScore | O::LowestShield) {
+        } else if matches!(
+            q.order,
+            O::HighestScore | O::LowestShield | O::StrongestRandom
+        ) {
             // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
             let all = TargetSelection {
                 count: None,
@@ -325,7 +338,9 @@ impl<F: DamageFormula> State<'_, F> {
             for pos in 0..ids.len() {
                 let i = ids[pos];
                 let unit = &self.units[i];
-                let score = if q.order == O::LowestShield {
+                let score = if q.order == O::StrongestRandom {
+                    (self.enemy_rank(i) as f64, unit.hp)
+                } else if q.order == O::LowestShield {
                     let shield = unit.shields.total();
                     (-shield, if shield == 0. { -unit.hp } else { 0. })
                 } else {
@@ -379,6 +394,69 @@ impl<F: DamageFormula> State<'_, F> {
             self.ordered_group(actor, q, indices, &frame)?
         };
         Ok((targets, frame))
+    }
+
+    /// 后台默认攻击按当前生命值选一名加分对象，同血量沿用候选顺序。
+    fn lowest_current_hp(&self, ids: &[usize], enabled: bool) -> Option<usize> {
+        if !enabled {
+            return None;
+        }
+        ids.iter()
+            .copied()
+            .min_by(|&a, &b| self.units[a].hp.total_cmp(&self.units[b].hp))
+    }
+
+    /// 按可选邻位、强度、本人施加的层数和最低生命加分，平分时沿用阵位顺序。
+    pub(in crate::engine) fn scored_primary(
+        &self,
+        actor: usize,
+        rule: &crate::model::EnemyScore,
+    ) -> Result<Option<usize>, String> {
+        let pool = self.ordered_group(
+            actor,
+            TargetSelection::new(TargetSide::Opposing),
+            self.field.side(!self.units[actor].ally),
+            &self.target_scope(None, 1),
+        )?;
+        let ids: Vec<_> = pool.collect();
+        let lowest = self.lowest_current_hp(&ids, rule.prefer_lowest_hp);
+        let key = self
+            .modifier_index
+            .resolve(&rule.modifier)
+            .ok_or_else(|| format!("unknown score modifier {}", rule.modifier))?;
+        let mut best = None;
+        let mut highest = f64::NEG_INFINITY;
+        for &i in &ids {
+            let unit = &self.units[i];
+            let neighbors = ids
+                .iter()
+                .filter(|&&j| {
+                    self.units[j]
+                        .position
+                        .is_some_and(|p| adjacent(p, unit.position))
+                })
+                .count();
+            let stacks = unit
+                .modifiers
+                .instances
+                .iter()
+                .find(|m| m.state.id == key && m.source_index == actor && !m.shared())
+                .map_or(0., |m| f64::from(m.state.stacks));
+            let mut score = rule.strength[self.enemy_rank(i)] + rule.neighbors[neighbors.min(2)];
+            if lowest == Some(i) {
+                score += 1.;
+            }
+            if let Some(&[lo, hi, start, end]) =
+                rule.ranges.iter().find(|r| stacks >= r[0] && stacks < r[1])
+            {
+                score += start + (end - start) * (stacks - lo) / (hi - lo);
+            }
+            if score > highest {
+                highest = score;
+                best = Some(i);
+            }
+        }
+        Ok(best)
     }
 
     /// 普通单攻的选招与选敌共用血量、敌人强度和弱点击破评分。
@@ -522,13 +600,7 @@ impl<F: DamageFormula> State<'_, F> {
             &self.target_scope(None, 1),
         )?;
         let ids = pool.as_mut_slice();
-        let lowest = if prefer_lowest_hp {
-            ids.iter()
-                .copied()
-                .min_by(|&a, &b| self.units[a].hp.total_cmp(&self.units[b].hp))
-        } else {
-            None
-        };
+        let lowest = self.lowest_current_hp(ids, prefer_lowest_hp);
         if weights == [0; 3] {
             let target = lowest.or_else(|| ids.first().copied());
             return Ok(target.map(|i| (i, 100. + f64::from(u8::from(lowest == Some(i))))));
@@ -795,6 +867,7 @@ impl<F: DamageFormula> State<'_, F> {
             O::Formation
             | O::Random
             | O::HighestScore
+            | O::StrongestRandom
             | O::WeightedScore
             | O::LowestShield
             | O::BreakBlast { .. } => 0.0,

@@ -18,6 +18,22 @@ pub struct AllyActionRule {
     pub score_modifiers: Vec<(String, f64, f64)>,
 }
 
+/// 自动选敌评分。强度依次为普通、精英、首领，邻位依次为零至两人。
+/// 层数按本人施加的状态读取，各区间左闭右开，区间内线性插值。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct EnemyScore {
+    /// 后台默认攻击给当前生命最低的可选敌人加一分，同血量取首位。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub prefer_lowest_hp: bool,
+    pub strength: [f64; 3],
+    pub neighbors: [f64; 3],
+    pub modifier: String,
+    /// 每项依次为层数下界、上界、起始分值和结束分值。
+    pub ranges: Vec<[f64; 4]>,
+}
+
 /// 自动战技将最佳扩散目标得分与战技点加分相加，再与普攻最高分比较。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -702,6 +718,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub break_blast_targets: BTreeMap<String, BTreeMap<String, BlastScoring>>,
+    /// 按施放者和动作登记的分段选敌评分。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub enemy_scores: BTreeMap<String, BTreeMap<String, EnemyScore>>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1214,6 +1236,7 @@ impl Default for Mechanics {
             ally_action_rules: Default::default(),
             strong_enemy_targets: Default::default(),
             break_blast_targets: Default::default(),
+            enemy_scores: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),

@@ -148,6 +148,10 @@ pub enum Property {
     Vulnerability,
     /// 每个实例首层额外贡献的通用易伤。
     VulnerabilityOnce,
+    /// 每满一组层数增加一次易伤，余数留到后续叠层。
+    VulnerabilityPerGroup {
+        size: std::num::NonZeroU32,
+    },
     /// 命中持有者时为伤害来源提供增伤，每个实例贡献一次。
     DamageBonusTaken,
     /// 持有者受到的击破易伤，与通用易伤加算。
@@ -261,7 +265,9 @@ impl Property {
             Self::ControlRes => Some(Attribute::ControlRes),
             Self::BreakEfficiency => Some(Attribute::BreakEfficiency),
             Self::SuperBreakBonus => Some(Attribute::SuperBreakBonus),
-            Self::Vulnerability | Self::VulnerabilityOnce => Some(Attribute::Vulnerability),
+            Self::Vulnerability | Self::VulnerabilityOnce | Self::VulnerabilityPerGroup { .. } => {
+                Some(Attribute::Vulnerability)
+            }
             Self::BreakVulnerability => Some(Attribute::BreakVulnerability),
             Self::DamageBonus => Some(Attribute::DamageBonus),
             Self::CritDamage | Self::OverflowCritDamage => Some(Attribute::CritDamage),

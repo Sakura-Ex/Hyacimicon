@@ -40,9 +40,9 @@ pub(crate) mod harmony {
     pub(crate) mod robin;
     pub(crate) mod sparkle;
     pub(crate) mod sunday;
-    pub(crate) mod support;
     pub(crate) mod tribbie;
 }
+pub(crate) mod support;
 pub(crate) mod nihility {
     pub(crate) mod acheron;
     pub(crate) mod blade_sp;

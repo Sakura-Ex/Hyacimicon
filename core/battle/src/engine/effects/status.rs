@@ -367,6 +367,84 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    /// 先固定存活持有者和原层数，再按强度、当前生命分配。
+    /// 仅处理同来源的常驻叠层标记，独立来源和关联副本保留各自的层数。
+    pub(super) fn redistribute_modifier(
+        &mut self,
+        actor: usize,
+        action: &str,
+        id: &str,
+        from_exit: bool,
+    ) -> Result<(), String> {
+        let key = self
+            .modifier_index
+            .resolve(id)
+            .ok_or_else(|| format!("unknown mark {id}"))?;
+        let definition = self.modifier_index[key]
+            .definition
+            .ok_or("missing mark definition")?;
+        if definition.lifetime.is_some()
+            || definition.stack_mode != crate::modifiers::StackMode::AddBySource
+        {
+            return Err(format!("expected a permanent stacking mark: {id}"));
+        }
+        let enemies = self.targets(actor, action, Target::AllEnemies)?;
+        let stacks = |i: usize| {
+            self.units[i]
+                .modifiers
+                .instances
+                .iter()
+                .find(|m| m.state.id == key && m.source_index == actor && !m.shared())
+                .map(|m| m.state.stacks)
+        };
+        let mut holders: Vec<_> = enemies
+            .filter_map(|i| stacks(i).map(|count| (i, count)))
+            .collect();
+        holders.sort_by(|&(a, _), &(b, _)| {
+            self.enemy_rank(b)
+                .cmp(&self.enemy_rank(a))
+                .then_with(|| self.units[b].hp.total_cmp(&self.units[a].hp))
+        });
+        let mut counts: Vec<_> = holders.iter().map(|&(_, count)| count).collect();
+        if from_exit {
+            let Some(mut remaining) = self.event.target.and_then(stacks) else {
+                return Ok(());
+            };
+            for count in &mut counts {
+                let give = remaining.min(definition.max_stacks - *count);
+                remaining -= give;
+                *count += give;
+            }
+            self.remove_modifier_from_targets(
+                actor,
+                key,
+                Some(actor),
+                None,
+                Targets::One(self.event.target),
+            )?;
+        } else {
+            counts.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        for ((i, old), count) in holders.into_iter().zip(counts) {
+            if old == count {
+                continue;
+            }
+            self.with_target_scope(i, self.target_scope(self.bound_target, 1), |state| {
+                state.remove_modifier(actor, action, id, false, Target::ContextTarget)?;
+                state.add_modifier(
+                    actor,
+                    action,
+                    id,
+                    &Expression::Constant {
+                        value: f64::from(count),
+                    },
+                    Target::ContextTarget,
+                )
+            })?;
+        }
+        Ok(())
+    }
+
     /// 转移已有状态快照，不重算层数、剩余寿命或属性值。
     pub(super) fn transfer_modifier(
         &mut self,

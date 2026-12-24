@@ -4,7 +4,7 @@
 //! AvatarSkillConfig 1130601 至 1130604、1130607、同组星魂及行迹。
 //! 幻相随花火计时，谜诡随各持有者计时。命中时按攻击者的谜诡和当前幻相层数计算额外易伤。
 
-use super::support::{change, grant, has, revoke, when};
+use crate::characters::support::{change, grant, has, revoke, when};
 use crate::{
     characters::{attack_hit, n, skill_growth_steps as growth},
     elements::Element,

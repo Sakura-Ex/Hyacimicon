@@ -667,7 +667,32 @@ const SUNDAY: CharacterRegistration = CharacterRegistration {
     },
 };
 
+/// 大黑塔本体与 S2 前台共用技能等级、能量上限与冰属性。
+const THE_HERTA: CharacterRegistration = CharacterRegistration {
+    id: 1401,
+    base_id: 1401,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Erudition),
+    form: CharacterForm::Base,
+    element: Element::Ice,
+    row: BattleRow::Front,
+    max_energy: 220.,
+    initial_energy: 0.,
+    install: |scene, build, _, team| {
+        crate::characters::erudition::the_herta::install_with(scene, build, team, None)
+    },
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    THE_HERTA,
+    CharacterRegistration {
+        id: 140102,
+        form: CharacterForm::FrontTalent,
+        initial_energy: 110.,
+        install: crate::currency_wars::characters::erudition::the_herta::install,
+        ..THE_HERTA
+    },
     SUNDAY,
     CharacterRegistration {
         id: 131302,

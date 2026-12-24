@@ -4,7 +4,7 @@
 //! AvatarSkillTreeConfig 和 AvatarRankConfig。战技和蒙福在施放时选中主人和在场忆灵，
 //! 后召出的忆灵不补领。传统召唤物沿主人结算伤害，行动轴独立。
 
-use super::support::{change, grant, has, revoke, when};
+use crate::characters::support::{change, grant, has, revoke, when};
 use crate::{
     characters::{attack_hit, n, skill_growth_steps as growth},
     elements::Element,

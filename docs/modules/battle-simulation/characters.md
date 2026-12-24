@@ -47,8 +47,9 @@
 | 9 | 040 知更鸟 | 009 雪衣，本体 1214、S2 前台 121402 | [知更鸟](../../../core/battle/tests/currency_wars/robin.rs)检查计时、固定暴击、十人回放和反序混编。[雪衣](../../../core/battle/tests/currency_wars/xueyi.rs)检查选招、恶报、溢出与枷锁灵柩的冲突和分支隔离。 |
 | 10 | 041 流萤 | 010 白厄，本体 1408、S2 前后台 140802 | [流萤](../../../core/battle/tests/currency_wars/firefly.rs)检查倒计时、逐目标转化、复活和反序装队。[白厄](../../../core/battle/tests/currency_wars/phainon.rs)检查变身、守势、行迹与盗取进度。 |
 | 11 | 042 星期日 | 011 帕姆王，S2 后台 604202 | [星期日](../../../core/battle/tests/currency_wars/sunday.rs)检查目标切换、召唤物、速度和回能。[帕姆王](../../../core/battle/tests/currency_wars/pom_pom.rs)检查锁血、真伤、植入物、自动优先级和变量冲突。 |
+| 12 | 043 大黑塔 | 012 寒鸦，本体 1215、S2 121502 | [大黑塔](../../../core/battle/tests/currency_wars/the_herta.rs)检查解读、灵感、混编和回放。[寒鸦](../../../core/battle/tests/currency_wars/hanya.rs)检查承负、选敌和非法评分输入。 |
 
-下一组为 043 大黑塔与 012 寒鸦。下一次定期清理在 045。
+下一组为 044 万敌与 013 缇宝。下一次定期清理在 045。
 
 ## 统一组装
 
@@ -83,7 +84,7 @@
 
 欢愉角色在组装时确定技能顺序和监听条件。爻光分别配置结界持续时间、回点时机、附伤目标和二魂的生效条件。砂金·戏浪分别配置追击分类、队友奖励和升格加速。银狼 LV.999 按形态确定额外回合是否消耗变身。三人的规则均按实例名绑定，角色组装时写入 `mechanics.characters`。
 
-已盘点 001 至 042。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘、飞霄、花火、知更鸟和流萤。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）、云璃和星期日已有前后台两套行为。
+已盘点 001 至 043。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘、飞霄、花火、知更鸟、流萤和大黑塔。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）、云璃和星期日已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)已按 4.8 核对。翡翠本体和后台的动作、状态与数值使用强类型键，保留旧名称供场景与观测使用。对照 `dfdfe3337` 和 `1d1c113d0`，技能倍率、星魂与星级参数保持一致。前后台普攻自动选择扩散中心时评估邻位、量子弱点和击破状态。4.8 后台另给当前生命最低者加分。依据为 Avatar_Jade_00_ComplexSkillAI 和 S2 后台评分，公开对照见[后台图鉴](https://wiki.biligame.com/sr/货币战争/翡翠)及[本体英文说明](https://www.prydwen.gg/star-rail/characters/jade)。
 
@@ -115,9 +116,9 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [042 星期日](#042-星期日)，下一组是 **043 大黑塔与 012 寒鸦**。下表的未确认项保留到第一版验收。
+当前已推进到 [043 大黑塔](#043-大黑塔)，下一组是 **044 万敌与 013 缇宝**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 042 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 043 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
@@ -163,6 +164,17 @@ scene.install_lineup(&builds, team)?;
 | 040 知更鸟 | 本体 1309、S2 前台 130902 一至四星、零至六魂、咏叹调、协奏、附伤和倒计时加速 | [专项和混编](../../../core/battle/tests/currency_wars/robin.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
 | 041 流萤 | 强化本体 1310、S2 前台 131002 一至四星、零至六魂、完全燃烧、超击破和超新星过载 | [专项和混编](../../../core/battle/tests/currency_wars/firefly.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 多段跨击破和开场竞争见下文 |
 | 042 星期日 | 本体 1313、S2 前后台 131302 一至四星、零至六魂、战技拉条、蒙福、召唤轴和忆灵 | [战斗及混编](../../../core/battle/tests/currency_wars/sunday.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 传统轴速度与自动选人待实战对照 |
+| 043 大黑塔 | 本体 1401、S2 前台 140102 一至四星、零至六魂、解读、灵感、谜底、智识与群攻 | [战斗及混编](../../../core/battle/tests/currency_wars/the_herta.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 同强度选敌和强化战技结算待实战核对 |
+
+### 043 大黑塔
+
+**验收状态**　已接入敌方被击败后的解读转移。敌方逃离、进入和结束不可选状态的独立通知尚缺，对应脚本回调待接入。
+
+S2 的 `Skill21_Phase02` 先读取攻击倍率需要的层数，保留旧标记，再依次加天赋 10 层、星魂分支 1 或 15 层和战技模板 1 层。关闭行迹、初始 42 层时，回归检查零魂 54 层、一魂 68 层。此处依据本地 4.8.0 脚本，待实战核准。
+
+- [本体](../../../core/battle/src/characters/erudition/the_herta.rs)按 4.8.0 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、技能脚本与自动选敌配置实现。本体每名敌人入场 1 层解读，每波优先给强敌追加 25 层，上限 42。终结技重排层数并立即行动，普攻可保留灵感。参考 [KQM 大黑塔机制](https://hsr.keqingmains.com/the-herta/)与[中文技能资料](https://wiki.biligame.com/sr/大黑塔)。
+- [S2 前台](../../../core/battle/src/currency_wars/characters/erudition/the_herta.rs)按 GridFightRoleStar、GridFightFrontSkill 和玩法脚本替换天赋。初始 42 层，上限 999。每满 42 层增加一档易伤，四档星级每档分别为 3%、4%、5%、6%。智识与群攻按参战成员去重，四魂加速只看真实命途。后台保留阵容贡献。
+- 自动战技按邻位和强度评分，强化战技另读解读层数。回归覆盖手动选人、击杀转移、终结技重排、寒鸦混编反序组装与诊断回放。同分选敌、连续退场和 S2 强化战技的层数变化保留实战校准。
 
 ### 042 星期日
 
@@ -414,6 +426,8 @@ scene.install_lineup(&builds, team)?;
 - 依据为 4.7 S2 快照 dfdfe3337 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank 及三套 Tribbie Ability。常规机制交叉参考 [TapTap 追击与生命变化实测](https://www.taptap.cn/moment/643883053017464962)、[日文 Wiki 的结界与追击分析](https://wikiwiki.jp/star-rail/トリビー)和 [4399 一魂溢出说明](https://a.4399.cn/gl/48370604_217170.html)。合成回归通过 32 项角色战斗、1 项运营双站位测试。工作区开启诊断通过 1400 项，战斗默认特性通过 739 项，格式及严格 Clippy 通过。
 
 ### 012 寒鸦
+
+- 043 迁移按 4.8.0 核对本体和 S2 三档技能、后台星魂与 GridFightRankSkillModify。动作、状态和变量改用类型化键。前台普攻复用承负与单攻评分。后台事件 62514 增加最低当前生命加分，六魂仍只提高天赋增伤。承负的后台 AI 引用名与施加名有差异，保留带印优先并待实战核对。参考[寒鸦机制解析](https://www.hoyolab.com/article/23465574)。
 
 - [常规寒鸦](../../../core/battle/src/characters/harmony/hanya.rs)通过战技或秘技施加承负，换标时清除旧标。战技首次挂标计一次，从后续命中承负目标的普攻、战技或终结技开始给施放者增伤。每两次施放回一点战技点，常规最多回两次。多段攻击合并计数，追加攻击不计入。同目标重挂保留未凑成一对的那次计数。扩散和弹射检查可选范围，弹射可以触发承负而不实际命中带印敌人。
 - [后台寒鸦](../../../core/battle/src/currency_wars/characters/harmony/hanya.rs)自动施放。战技分别结算主目标及其余敌人的伤害，再给受击者施加易伤。主目标获得三层承负，每次回点消耗一层，并按关卡基础攻击力造成物理附伤。终结技给指定前台连击率和完整加速，其他队友获得一半加速，全队加攻。连击成功后保留基础概率。开场时速度快照读取队友加速，星魂增伤仍按声明顺序生效。复活时保留已有的后台速度快照，避免把二魂临时加速固定在入场倍率里。
