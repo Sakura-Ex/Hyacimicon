@@ -48,6 +48,10 @@ fn base(b: CharacterBuild, n: usize) -> Scenario {
 }
 fn back(stars: u8, rank: u8, n: usize) -> Scenario {
     let mut b = build(140802);
+    b.light_cone = Some(LightConeBuild {
+        id: LightConeId::THUS_BURNS_THE_DAWN,
+        superimposition: 5,
+    });
     b.stars = stars;
     b.eidolons = rank;
     let mut s = raw(BattleRow::Back, n);

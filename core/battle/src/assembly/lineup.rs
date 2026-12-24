@@ -54,6 +54,8 @@ pub struct CharacterBuild {
     pub id: u32,
     pub stars: u8,
     pub eidolons: u8,
+    /// 角色养成中的光锥，默认未提供。光锥独立于货币战争的装备槽位。
+    pub light_cone: Option<LightConeBuild>,
     /// 运营确定的本场实际穿戴装备编号，包含临时替换结果。
     pub equipment_ids: Vec<u32>,
     pub silver_wolf_console: Vec<u32>,
@@ -112,6 +114,7 @@ impl CharacterBuild {
             id,
             stars: 1,
             eidolons: 0,
+            light_cone: None,
             equipment_ids: Vec::new(),
             silver_wolf_console: Vec::new(),
             extra_height: 0,
@@ -704,6 +707,14 @@ impl CharacterBuild {
                 .console
                 .ok_or_else(|| format!("invalid console for {:?}", self.owner))?;
             validate(self)?;
+        }
+        if let Some(cone) = self.light_cone {
+            if !(1..=5).contains(&cone.superimposition) {
+                return Err(format!(
+                    "invalid light cone superimposition {} for {:?}",
+                    cone.superimposition, self.owner
+                ));
+            }
         }
         if !(1..=max_stars).contains(&self.stars)
             || self.eidolons > 6

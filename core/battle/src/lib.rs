@@ -11,7 +11,7 @@ pub mod diagnostics;
 pub mod engine;
 pub mod mechanics;
 pub mod model;
-pub use model::{ImbibitorLunaePath, TwinDragonsBuild};
+pub use model::{ImbibitorLunaePath, LightConeBuild, LightConeId, TwinDragonsBuild};
 
 // 保留现有调用方使用的公开路径；实现统一放在 mechanics。
 pub use mechanics::{dynamic_scope, elements, expression, math, modifiers, weakness};

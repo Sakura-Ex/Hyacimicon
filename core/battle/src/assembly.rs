@@ -8,6 +8,7 @@ mod blade;
 mod elation;
 mod elation_support;
 mod kafka;
+mod light_cone;
 mod lineup;
 mod registry;
 mod rules;
@@ -23,6 +24,7 @@ pub use crate::currency_wars::twin_dragons::TwinDragonsBuild;
 
 pub use ashveil::*;
 pub use kafka::*;
+pub use light_cone::{LightConeBuild, LightConeId};
 pub use lineup::*;
 pub use registry::*;
 pub(crate) use setup::{CharacterSetup, TeamLinkSetup};

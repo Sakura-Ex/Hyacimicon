@@ -9,6 +9,32 @@ use ActionKind::{Basic, Skill, Ultimate};
 use BattleRow::{Back, Front};
 const BASE: u32 = 1313;
 const S2: u32 = 131302;
+
+#[test]
+fn sunday_light_cone_keeps_the_supplied_panel_and_validates_rank() {
+    let mut b = build(S2, 0.);
+    assert_eq!(b.light_cone, None);
+    for superimposition in 0..=6 {
+        b.light_cone = Some(LightConeBuild {
+            id: LightConeId::A_GROUNDED_ASCENT,
+            superimposition,
+        });
+        let mut s = raw(S2, Back);
+        for panel in &mut s.mechanics.currency_wars {
+            panel.independent_multiplier = 0.06;
+        }
+        let result =
+            s.install_lineup_with_fixed_allies(std::slice::from_ref(&b), TeamBuild::default());
+        if matches!(superimposition, 0 | 6) {
+            assert!(result.unwrap_err().contains("superimposition"));
+        } else {
+            result.unwrap();
+            for panel in &s.mechanics.currency_wars {
+                close(panel.independent_multiplier, 0.06);
+            }
+        }
+    }
+}
 fn raw(id: u32, row: BattleRow) -> Scenario {
     let mut s = elation_scene(
         vec![

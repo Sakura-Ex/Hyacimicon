@@ -3,6 +3,22 @@ use crate::common::*;
 use battle_core::{engine::simulate, model::*};
 
 #[test]
+fn light_cone_ids_preserve_raw_numbers_and_leave_zero_for_absence() {
+    const UNKNOWN: Option<LightConeId> = LightConeId::new(u16::MAX);
+    assert_eq!(size_of::<Option<LightConeId>>(), size_of::<u16>());
+    assert_eq!(LightConeId::new(0), None);
+    assert_eq!(UNKNOWN.unwrap().raw(), u16::MAX);
+    assert_eq!(UNKNOWN.unwrap().rarity(), None);
+    assert_eq!(LightConeId::A_GROUNDED_ASCENT.raw(), 23034);
+    assert_eq!(LightConeId::THUS_BURNS_THE_DAWN.raw(), 23044);
+    for (raw, rarity) in [(20000, 3), (21000, 4), (22000, 4), (23000, 5), (24000, 5)] {
+        let id = LightConeId::new(raw).unwrap();
+        assert_eq!(id.series(), raw / 1000);
+        assert_eq!(id.rarity(), Some(rarity));
+    }
+}
+
+#[test]
 fn blade_recovery_is_local_and_resets_each_simulation() {
     let mut ally = unit("ally", 110.);
     ally.actions = vec![action(
