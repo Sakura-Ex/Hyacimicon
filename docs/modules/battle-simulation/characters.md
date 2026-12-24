@@ -38,7 +38,7 @@
 
 [联动接口](../../../core/battle/src/characters/remembrance/links.rs)按用途分为只读查询、局部状态更新、需要战斗操作的事件。回能、召唤、伤害等可以触发嵌套结算，提交操作前释放状态借用，返回后再读取当前绑定。命中记录归产生记录请求的实例，快照按实际主人和在场忆灵投影。
 
-开发用场景改用 `mechanics.characters.links` 和 `Effect::Linked`。含旧 `characters.aglaea` 或旧开场效果的 JSON 需要通过阵容或单角色入口重新生成。Rust 的 `add_base_aglaea` 和 `add_aglaea` 调用方式保持不变。
+开发用场景通过 `install_lineup` 生成。联动配置保存在 `mechanics.characters.links`，开场监听通过 `Effect::Linked` 发送事件。
 
 ### 站位与参战资格
 
@@ -335,7 +335,7 @@ scene.install_lineup(&builds, team)?;
 
 ### 003 阿格莱雅
 
-- [组装](../../../core/battle/src/assembly/aglaea.rs)要求前台角色能量上限 350。常规使用 `add_base_aglaea`，货币战争使用 `add_aglaea`，传入星级和 `AglaeaBuild`。角色生命和速度由组队方计入玩法增幅。玩法入口把初始能量 0 视为使用默认值 330。默认采用试用等级 5/8/8/8、衣匠 5/5，三条行迹开启。可填星魂加级前的等级，显式启用秘技，配置 `break_damage` 和敌方弱点以启用削韧。
+- 使用 `CharacterBuild::new(owner, 1402)` 组装本体，货币战争使用 `140202` 并填写星级。通过 [整队入口](../../../core/battle/src/assembly/lineup.rs) 一次提交。前台能量上限为 350，玩法形态在后台仅计入阵容。玩法形态未指定初始能量时优先采用模板的非零值，缺省取 330。显式传入 `Some(0.)` 可从零能量开始。默认采用试用等级 5/8/8/8、衣匠 5/5，三条行迹开启。可填星魂加级前的等级，显式启用秘技，配置 `break_damage` 和敌方弱点以启用削韧。
 - [基础动作](../../../core/battle/src/characters/remembrance/aglaea.rs)使用已有忆灵与连携接口。[阿格莱雅联动](../../../core/battle/src/characters/remembrance/registry/aglaea.rs)核对主人、衣匠和动作绑定，组合本体、昔涟祝福与可选的剑舞。角色决定进退场时点、连携命中、倒计时和状态投影，通过[战斗操作接口](../../../core/battle/src/engine/companions.rs)执行。衣匠的倒计时速度固定为 100。再次施放终结技刷新倒计时。连携共用一次行动，两方各自攻击，分别结算一魂回能。常规规则参考[游民星空的战技、终结技、强化普攻与星魂分析](https://www.gamersky.com/handbook/202502/1879700.shtml)及 [17173 的技能分析](https://news.17173.com/content/02082025/101504613.shtml)。
 - [金玫之剑舞](../../../core/battle/src/currency_wars/characters/remembrance/aglaea.rs)按目标合计双方连携伤害，按当时剑锋逐层结算真伤，行动结束再兑换强化。观察中可读取剑锋、剑舞层数、速度层数、织线标志和倒计时。普攻和战技完成后按 25%／30%／50% 基础连击率抽取额外回合，羁绊和地格另行组装。
 - 依据 4.7 S2 TurnBasedGameData `dfdfe3337` 的 AvatarSkillConfig、AvatarServantSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig、GridFightRoleStar、GridFightFrontSkill 1402029901 至 1402029903，以及 Avatar_GridFight_S2_Aglaea_00_Ability 和 GridFight_Origin_200402_StageAbility。图鉴索引为 `encyclopedia-4.6.54-679438c4be1c` 的 characters-003。自动治疗参考 Avatar_Aglaea_00_ComplexSkillAI 的 Skill21，该配置采用综合评分，当前阈值为近似。

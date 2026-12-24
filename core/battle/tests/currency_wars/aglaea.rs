@@ -27,15 +27,21 @@ fn fixture(energy: f64, enemies: usize) -> Scenario {
     s
 }
 
+fn war(stars: u8) -> CharacterBuild {
+    let mut b = CharacterBuild::new(OWNER, 140202);
+    b.stars = stars;
+    b
+}
+
 fn base(energy: f64, eidolons: u8, enemies: usize) -> Scenario {
     let mut s = fixture(energy, enemies);
     s.mechanics.currency_wars.clear();
-    s.add_base_aglaea(
-        OWNER,
-        AglaeaBuild {
+    s.install_lineup(
+        &[CharacterBuild {
             eidolons,
-            ..Default::default()
-        },
+            ..CharacterBuild::new(OWNER, 1402)
+        }],
+        TeamBuild::default(),
     )
     .unwrap();
     s
@@ -46,13 +52,12 @@ fn opening_energy_reads_earlier_changes_before_the_technique() {
     // 非零初值避开前台试用面板的 330 能量。衣匠入场后会在 0 AV 行动一次。
     let mut s = fixture(20., 1);
     s.max_av = 1.;
-    s.add_aglaea(
-        OWNER,
-        1,
-        AglaeaBuild {
+    s.install_lineup(
+        &[CharacterBuild {
             technique: true,
-            ..Default::default()
-        },
+            ..war(1)
+        }],
+        TeamBuild::default(),
     )
     .unwrap();
     for (priority, amount) in [(-81, 30.), (-61, -10.)] {
@@ -105,26 +110,37 @@ fn opening_energy_reads_earlier_changes_before_the_technique() {
 fn invalid_installations_are_atomic_and_allow_a_retry() {
     let mut s = fixture(175., 1);
     for stars in [0, 4] {
-        assert!(s.add_aglaea(OWNER, stars, AglaeaBuild::default()).is_err());
+        assert!(s
+            .install_lineup(&[war(stars)], TeamBuild::default())
+            .is_err());
     }
-    assert!(s.add_aglaea("missing", 1, AglaeaBuild::default()).is_err());
     assert!(s
-        .add_aglaea(
-            OWNER,
-            1,
-            AglaeaBuild {
-                eidolons: 7,
-                ..Default::default()
-            }
+        .install_lineup(
+            &[CharacterBuild::new("missing", 140202)],
+            TeamBuild::default()
         )
         .is_err());
+    assert!(s
+        .install_lineup(
+            &[CharacterBuild {
+                eidolons: 7,
+                ..war(1)
+            }],
+            TeamBuild::default()
+        )
+        .is_err());
+    // 本体只接受前台，错误阵位应回滚。
     s.mechanics.currency_wars[0].row = BattleRow::Back;
-    assert!(s.add_aglaea(OWNER, 1, AglaeaBuild::default()).is_err());
+    assert!(s
+        .install_lineup(&[CharacterBuild::new(OWNER, 1402)], TeamBuild::default())
+        .is_err());
     assert!(s.mechanics.memosprites.is_empty());
     assert_eq!(s.allies[0].actions[0].id, "wait");
     s.mechanics.currency_wars[0].row = BattleRow::Front;
-    s.add_aglaea(OWNER, 1, AglaeaBuild::default()).unwrap();
-    assert!(s.add_base_aglaea(OWNER, AglaeaBuild::default()).is_err());
+    s.install_lineup(&[war(1)], TeamBuild::default()).unwrap();
+    assert!(s
+        .install_lineup(&[CharacterBuild::new(OWNER, 1402)], TeamBuild::default())
+        .is_err());
     assert_eq!(s.mechanics.memosprites.len(), 1);
     simulate(&s, 42).unwrap();
 }
@@ -257,7 +273,8 @@ fn star_panels_apply_to_the_front_only_and_can_play_multiple_turns() {
             foe.stats.max_hp = 1e10;
             foe.initial_hp = 1e10;
         }
-        s.add_aglaea(OWNER, stars, AglaeaBuild::default()).unwrap();
+        s.install_lineup(&[war(stars)], TeamBuild::default())
+            .unwrap();
         close(s.mechanics.currency_wars[0].front.base, strength);
         let r = simulate(&s, 42).unwrap();
         assert_eq!(r.actions, 15);
@@ -382,7 +399,8 @@ fn true_damage_on_splash_uses_both_attackers_once_and_pre_conversion_edge() {
             foe.stats.max_hp = 1_000_000.;
             foe.initial_hp = 1_000_000.;
         }
-        s.add_aglaea(OWNER, stars, AglaeaBuild::default()).unwrap();
+        s.install_lineup(&[war(stars)], TeamBuild::default())
+            .unwrap();
         s.mechanics.currency_wars[0].lucky_hit_rate = 0.;
         let r = simulate(&s, 42).unwrap();
         let v = &state(&r, OWNER).dynamic_values;
@@ -422,12 +440,12 @@ fn eidolon_two_counts_ultimate_and_joint_once_each_even_on_two_targets() {
 fn technique_summons_before_the_first_turn_and_the_sprite_spends_no_skill_points() {
     let mut s = fixture(190., 2);
     s.mechanics.currency_wars.clear();
-    s.add_base_aglaea(
-        OWNER,
-        AglaeaBuild {
+    s.install_lineup(
+        &[CharacterBuild {
             technique: true,
-            ..Default::default()
-        },
+            ..CharacterBuild::new(OWNER, 1402)
+        }],
+        TeamBuild::default(),
     )
     .unwrap();
     let r = simulate(&s, 42).unwrap();
@@ -445,7 +463,7 @@ fn technique_summons_before_the_first_turn_and_the_sprite_spends_no_skill_points
 fn extra_turns_can_chain_and_let_the_player_pick_the_next_move() {
     let mut s = fixture(175., 1);
     s.max_actions = 3;
-    s.add_aglaea(OWNER, 3, AglaeaBuild::default()).unwrap();
+    s.install_lineup(&[war(3)], TeamBuild::default()).unwrap();
     s.allies[0].initial_energy = 175.;
     for seed in 0..64 {
         let mut b = BattleSession::new(&s, seed).unwrap();
@@ -547,9 +565,13 @@ fn second_ultimate_restarts_the_clock_heals_and_keeps_the_existing_sprite() {
 
 #[test]
 fn default_currency_wars_energy_is_330_and_preserves_explicit_values() {
-    for (initial, expected) in [(0., 330.), (270., 270.)] {
+    for (initial, override_energy, expected) in
+        [(0., None, 330.), (270., None, 270.), (270., Some(0.), 0.)]
+    {
         let mut s = fixture(initial, 1);
-        s.add_aglaea(OWNER, 1, AglaeaBuild::default()).unwrap();
+        let mut build = war(1);
+        build.initial_energy = override_energy;
+        s.install_lineup(&[build], TeamBuild::default()).unwrap();
         close(s.allies[0].initial_energy, expected);
     }
 }
@@ -565,20 +587,18 @@ fn account_levels_change_damage_hp_and_both_speed_bonuses() {
         s.mechanics.currency_wars.clear();
         s.mechanics.natural_weaknesses.clear();
         s.max_actions = 2;
-        s.add_base_aglaea(
-            OWNER,
-            AglaeaBuild {
-                basic_level: basic,
-                skill_level: skill,
-                ultimate_level: skill,
-                talent_level: skill,
-                memosprite_skill_level: basic,
-                memosprite_talent_level: basic,
-                point_b1: false,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let mut b = CharacterBuild::new(OWNER, 1402);
+        b.levels = SkillLevels {
+            basic,
+            skill,
+            ultimate: skill,
+            talent: skill,
+            memosprite_skill: basic,
+            memosprite_talent: basic,
+            ..Default::default()
+        };
+        b.traces.b1 = false;
+        s.install_lineup(&[b], TeamBuild::default()).unwrap();
         let r = simulate(&s, 42).unwrap();
         close(state(&r, SPRITE).max_hp, hp);
         close(state(&r, SPRITE).speed, sprite_speed);
@@ -596,12 +616,15 @@ fn no_opening_energy_trace_and_no_weakness_data() {
     s.mechanics.currency_wars.clear();
     s.mechanics.natural_weaknesses.clear();
     s.ally_skill_points.initial = 0;
-    s.add_base_aglaea(
-        OWNER,
-        AglaeaBuild {
-            point_b3: false,
-            ..Default::default()
-        },
+    s.install_lineup(
+        &[CharacterBuild {
+            traces: Traces {
+                b3: false,
+                ..Default::default()
+            },
+            ..CharacterBuild::new(OWNER, 1402)
+        }],
+        TeamBuild::default(),
     )
     .unwrap();
     close(state(&simulate(&s, 42).unwrap(), OWNER).energy, 20.);
@@ -620,16 +643,16 @@ fn thunder_toughness_is_twenty_on_center_and_ten_on_splash_for_the_whole_pair() 
             .insert(foe.id.clone(), vec![Element::Thunder]);
     }
     s.max_actions = 2;
-    s.add_base_aglaea(
-        OWNER,
-        AglaeaBuild {
+    s.install_lineup(
+        &[CharacterBuild {
             break_damage: Some(BreakDamage {
                 level_multiplier: 100.,
                 stance_unit: 10.,
                 break_effect: 0.,
             }),
-            ..Default::default()
-        },
+            ..CharacterBuild::new(OWNER, 1402)
+        }],
+        TeamBuild::default(),
     )
     .unwrap();
     let r = simulate(&s, 42).unwrap();
@@ -659,8 +682,14 @@ fn jades_contract_charges_aglaea_once_and_never_charges_the_partner() {
             .resistance
             .insert(Element::Quantum, 0.);
     }
-    s.add_aglaea(OWNER, 1, AglaeaBuild::default()).unwrap();
-    s.add_jade_back_with_collector("jade", 1, OWNER).unwrap();
+    s.install_lineup(
+        &[
+            CharacterBuild::new(OWNER, 140202),
+            CharacterBuild::new("jade", 131402),
+        ],
+        TeamBuild::default(),
+    )
+    .unwrap();
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
     close(state(&r, OWNER).hp, 980.);
@@ -669,22 +698,24 @@ fn jades_contract_charges_aglaea_once_and_never_charges_the_partner() {
 
 #[test]
 fn invalid_account_levels_do_not_partially_install_a_sprite() {
-    for build in [
-        AglaeaBuild {
-            basic_level: 0,
+    for levels in [
+        SkillLevels {
+            basic: 0,
             ..Default::default()
         },
-        AglaeaBuild {
-            skill_level: 11,
+        SkillLevels {
+            skill: 11,
             ..Default::default()
         },
-        AglaeaBuild {
-            memosprite_talent_level: 7,
+        SkillLevels {
+            memosprite_talent: 7,
             ..Default::default()
         },
     ] {
         let mut s = fixture(175., 1);
-        assert!(s.add_aglaea(OWNER, 1, build).is_err());
+        let mut build = CharacterBuild::new(OWNER, 140202);
+        build.levels = levels;
+        assert!(s.install_lineup(&[build], TeamBuild::default()).is_err());
         assert!(s.mechanics.memosprites.is_empty());
         assert!(s.mechanics.characters.links.is_empty());
     }
@@ -722,13 +753,12 @@ fn saved_currency_wars_scene_preserves_actions_and_seeded_results() {
     use battle_core::diagnostics::ScenarioFile;
     let mut s = fixture(350., 2);
     s.max_actions = 5;
-    s.add_aglaea(
-        OWNER,
-        1,
-        AglaeaBuild {
+    s.install_lineup(
+        &[CharacterBuild {
             eidolons: 2,
-            ..Default::default()
-        },
+            ..war(1)
+        }],
+        TeamBuild::default(),
     )
     .unwrap();
     let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
@@ -803,7 +833,7 @@ fn an_unrelated_value_cannot_grant_cyrenes_speed_stacks() {
 }
 
 #[test]
-fn individual_mixed_forms_prepare_both_garmentmakers_in_either_order() {
+fn mixed_lineup_forms_prepare_both_garmentmakers_in_either_order() {
     for base_first in [true, false] {
         let mut s = scenario(
             vec![unit("base", 100.), unit("war", 110.)],
@@ -814,13 +844,14 @@ fn individual_mixed_forms_prepare_both_garmentmakers_in_either_order() {
             u.max_energy = 350.;
             u.actions.clear();
         }
-        for base in [base_first, !base_first] {
-            if base {
-                s.add_base_aglaea("base", AglaeaBuild::default()).unwrap();
-            } else {
-                s.add_aglaea("war", 1, AglaeaBuild::default()).unwrap();
-            }
+        let mut builds = [
+            CharacterBuild::new("base", 1402),
+            CharacterBuild::new("war", 140202),
+        ];
+        if !base_first {
+            builds.reverse();
         }
+        s.install_lineup(&builds, TeamBuild::default()).unwrap();
         simulate(&s, 42).unwrap();
         assert_eq!(s.mechanics.memosprites.len(), 2);
         for sprite in &s.mechanics.memosprites {
@@ -955,23 +986,12 @@ fn mixed_pair_openings_and_projections_stay_with_their_owner() {
         u.initial_energy = 20.;
         u.actions.clear();
     }
-    s.add_base_aglaea(
-        "base",
-        AglaeaBuild {
-            technique: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    s.add_aglaea(
-        "war",
-        1,
-        AglaeaBuild {
-            point_b3: false,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let mut base = CharacterBuild::new("base", 1402);
+    base.technique = true;
+    let mut war = CharacterBuild::new("war", 140202);
+    war.traces.b3 = false;
+    s.install_lineup(&[base, war], TeamBuild::default())
+        .unwrap();
     let result = simulate(&s, 42).unwrap();
     close(state(&result, "base").energy, 215.);
     close(state(&result, "war").energy, 20.);
@@ -1026,4 +1046,16 @@ fn unrelated_sprite_and_its_owner_do_not_inherit_weaving_rules() {
             }
         }
     }
+}
+
+#[test]
+fn back_row_war_form_contributes_only_to_the_roster() {
+    let mut s = fixture(175., 1);
+    s.mechanics.currency_wars[0].row = BattleRow::Back;
+    let mut b = war(1);
+    b.technique = true;
+    s.install_lineup(&[b], TeamBuild::default()).unwrap();
+    assert!(s.mechanics.roster_only.contains(&0));
+    assert!(s.mechanics.memosprites.is_empty());
+    assert!(s.mechanics.characters.links.is_empty());
 }

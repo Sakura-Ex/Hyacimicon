@@ -4,8 +4,8 @@
 use crate::{
     characters::remembrance::aglaea::assembly,
     model::{
-        AglaeaBuild, CharacterBuild, CharacterRegistration, CharacterSetup, Team,
-        AGLAEA_ENHANCED_BASIC, AGLAEA_ULTIMATE,
+        CharacterBuild, CharacterRegistration, CharacterSetup, Team, AGLAEA_ENHANCED_BASIC,
+        AGLAEA_ULTIMATE,
     },
 };
 
@@ -15,22 +15,11 @@ pub(crate) fn install(
     _: &CharacterRegistration,
     _: &Team,
 ) -> Result<(), String> {
-    install_build(scene, input.stars, assembly::build(input), true)
-}
-
-pub(crate) fn install_build(
-    scene: &mut CharacterSetup<'_>,
-    stars: u8,
-    build: AglaeaBuild,
-    prepared: bool,
-) -> Result<(), String> {
+    let stars = input.stars;
+    let build = assembly::build(input);
     let rates = Rates::at(stars)?;
-    let id = assembly::prepare(scene, build, prepared)?;
-    scene.prepare_linked_panel(build.eidolons)?;
+    let id = assembly::prepare(scene, build)?;
     scene.set_panel_base(Some(rates.front), None, 0.25, 0.)?;
-    if !prepared && scene.unit().initial_energy == 0. {
-        scene.set_initial_energy(330.);
-    }
     assembly::install_pair(scene, &id, build, Some(stars))
 }
 

@@ -1,7 +1,6 @@
 //! 角色注册、阵容校验与战斗场景组装。公开类型仍由 model 导出。
 use crate::model::*;
 
-mod aglaea;
 mod aha;
 mod aha_debt;
 mod ashveil;

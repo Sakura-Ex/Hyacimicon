@@ -6,7 +6,9 @@ pub(crate) fn install(
     _: &CharacterRegistration,
     _: &Team,
 ) -> Result<(), String> {
-    install_build(scene, build(input), true)
+    let build = build(input);
+    let id = prepare(scene, build)?;
+    install_pair(scene, &id, build, None)
 }
 
 pub(crate) fn build(input: &CharacterBuild) -> AglaeaBuild {
@@ -18,19 +20,9 @@ pub(crate) fn build(input: &CharacterBuild) -> AglaeaBuild {
     }
 }
 
-pub(crate) fn install_build(
-    scene: &mut CharacterSetup<'_>,
-    build: AglaeaBuild,
-    prepared: bool,
-) -> Result<(), String> {
-    let id = prepare(scene, build, prepared)?;
-    install_pair(scene, &id, build, None)
-}
-
 pub(crate) fn prepare(
     scene: &mut CharacterSetup<'_>,
     build: AglaeaBuild,
-    prepared: bool,
 ) -> Result<String, String> {
     build.validate()?;
     let unit = scene.unit();
@@ -40,12 +32,9 @@ pub(crate) fn prepare(
         || unit.max_energy != 350.
         || scene.has_ultimate_resource()
         || scene.memosprite_conflict(&id)
-        || !(unit.actions.is_empty() || waiting(&unit.actions))
+        || !unit.actions.is_empty()
     {
         return Err(format!("incompatible Aglaea configuration for {owner}"));
-    }
-    if !prepared {
-        scene.prepare_element(crate::elements::Element::Thunder);
     }
     Ok(id)
 }

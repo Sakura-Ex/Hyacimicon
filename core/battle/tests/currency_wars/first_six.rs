@@ -200,7 +200,7 @@ fn full_lineup_replays_with_the_same_summons_and_attacks() {
 }
 
 #[test]
-fn ordering_the_two_single_character_installers_preserves_back_position() {
+fn lineup_input_order_preserves_jades_back_position() {
     for jade_first in [false, true] {
         let mut s =
             super::quantum_scene(vec![(unit("a", 100.), Front), (unit("j", 100.), Back)], 1);
@@ -208,18 +208,14 @@ fn ordering_the_two_single_character_installers_preserves_back_position() {
         s.mechanics.ally_positions = [Front, Back]
             .map(|row| BattlePosition::Line { row, slot: 0 })
             .to_vec();
-        s.allies[0].max_energy = 350.;
-        s.allies[1].max_energy = 140.;
-        for u in &mut s.allies {
-            u.actions.clear();
-        }
+        let mut builds = [
+            CharacterBuild::new("a", 140202),
+            CharacterBuild::new("j", 131402),
+        ];
         if jade_first {
-            s.add_jade_back("j", 1).unwrap();
+            builds.reverse();
         }
-        s.add_aglaea("a", 1, AglaeaBuild::default()).unwrap();
-        if !jade_first {
-            s.add_jade_back("j", 1).unwrap();
-        }
+        s.install_lineup(&builds, TeamBuild::default()).unwrap();
         assert_eq!(s.mechanics.currency_wars[1].row, Back);
         simulate(&s, 42).unwrap();
     }

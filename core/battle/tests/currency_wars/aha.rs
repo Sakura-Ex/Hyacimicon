@@ -158,15 +158,6 @@ fn fixed_allies_reject_character_installers_after_lineup_installation() {
         "lineup already installed"
     );
     assert_eq!(
-        s.add_aglaea("aha", 1, AglaeaBuild::default()).unwrap_err(),
-        "lineup already installed"
-    );
-    assert_eq!(
-        s.add_base_aglaea("aha", AglaeaBuild::default())
-            .unwrap_err(),
-        "lineup already installed"
-    );
-    assert_eq!(
         s.add_jade_back("aha", 1).unwrap_err(),
         "lineup already installed"
     );
