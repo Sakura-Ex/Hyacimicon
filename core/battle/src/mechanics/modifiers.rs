@@ -54,6 +54,12 @@ pub enum Property {
     SuperBreakBonus,
     /// 对入场生命上限的加算比例，负值表示降低。
     MaxHpRatio,
+    /// 对加算后的生命上限整体放大，同类比例相加，随其他生命增益实时更新。
+    MaxHpMultiplier,
+    /// 覆盖最终防御力为零，优先于固定值和百分比加成。
+    ZeroDefense,
+    /// 仅接管回合选招和选敌，保留终结技插入窗口的操作权。
+    AutomaticTurn,
     /// 持有者当前速度严格超过阈值时生效。
     MaxHpRatioAboveSpeed {
         threshold: u16,
@@ -258,7 +264,7 @@ impl Property {
             | Self::Snapshot { target, .. } => Some(target),
             Self::SpeedAddedRatio => Some(Attribute::Speed),
             Self::TauntRatio => Some(Attribute::Taunt),
-            Self::DefenseAddedRatio => Some(Attribute::Defense),
+            Self::DefenseAddedRatio | Self::ZeroDefense => Some(Attribute::Defense),
             Self::EffectHit => Some(Attribute::EffectHit),
             Self::AttackAddedRatio | Self::AttackBonusIfEffectHit { .. } => Some(Attribute::Attack),
             Self::EffectRes => Some(Attribute::EffectRes),
@@ -327,6 +333,7 @@ impl ModifierDefinition {
             matches!(
                 p.property,
                 Property::MaxHpRatio
+                    | Property::MaxHpMultiplier
                     | Property::MaxHpRatioAboveSpeed { .. }
                     | Property::MaxHpFlat
                     | Property::TeamMaxHpConversion
@@ -905,6 +912,15 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 任一有效来源均可限制权限。
+    /// 强制执行本人的回合招式时，助战无法代替该招式，终结技仍沿用原控制权。
+    pub(crate) fn automatic_turn(&self) -> bool {
+        self.instances.iter().any(|m| {
+            m.values
+                .iter()
+                .any(|&(p, v)| p == Property::AutomaticTurn && v > 0.)
+        })
+    }
+
     pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {
         use crate::model::Permission;
         if permission == Permission::Timeline && !self.tracks_timeline {

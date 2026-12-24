@@ -367,6 +367,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let w = self.listeners.persistent[index];
             if (request.kind == RequestKind::FollowUp
                 && self.pending.has_follow_up(w.actor, w.action))
+                || (request.kind == RequestKind::ExtraTurn
+                    && self.pending.has_extra_skill_turn(w.actor, w.action))
                 || !self.watch_can_cast(index)?
             {
                 return Ok(false);
@@ -517,6 +519,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 开战监听和传统召唤物都以主人为 actor，出队时由主人施放。
+    /// 全队增益和覆盖不可选队员的全队光环都无需绑定主目标。
     pub(super) fn request_area_skill(&mut self, actor: usize, id: &str) -> Result<(), String> {
         if !self.units[actor].alive() {
             return Ok(());
@@ -546,7 +549,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     matches!(
                         effect,
                         Effect::AddModifier {
-                            target: Target::AllAllies,
+                            target: Target::AllAllies | Target::TeamAuraRecipients,
                             ..
                         }
                     )

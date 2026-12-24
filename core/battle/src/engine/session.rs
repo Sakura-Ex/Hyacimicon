@@ -858,8 +858,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
         }
-        let (point, actor) = if automatic || actor.is_some_and(|i| self.state.is_automatic_actor(i))
-        {
+        let automatic_turn = actor.is_some_and(|i| {
+            self.state.is_automatic_actor(i) || self.state.units[i].modifiers.automatic_turn()
+        });
+        let (point, actor) = if automatic || automatic_turn {
             if let Some(choice) = self.state.automatic_operation(point, actor, automatic)? {
                 return self.execute_choice(point, Some(choice), None);
             }

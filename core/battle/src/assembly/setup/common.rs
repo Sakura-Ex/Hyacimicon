@@ -373,7 +373,7 @@ impl CharacterSetup<'_> {
     }
 
     /// 各类评分共用一个动作绑定，手动指定目标时沿用玩家选择。
-    fn register_blast(
+    pub(crate) fn register_blast(
         &mut self,
         action: impl Into<String>,
         element: Element,

@@ -28,6 +28,7 @@ pub(crate) mod destruction {
     pub(crate) mod firefly;
     pub(crate) mod imbibitor_lunae;
     pub(crate) mod jingliu;
+    pub(crate) mod mydei;
     pub(crate) mod phainon;
     pub(crate) mod xueyi;
     pub(crate) mod yunli;

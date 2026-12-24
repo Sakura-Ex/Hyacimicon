@@ -164,6 +164,13 @@ impl PendingQueue {
         self.follow_ups(actor, action).next().is_some()
     }
 
+    /// 持续监听的预选回合按招式去重，其他来源的额外回合仍可独立排队。
+    pub(in crate::engine) fn has_extra_skill_turn(&self, actor: usize, action: ActionId) -> bool {
+        self.turns.iter().any(|(_, p)| {
+            p.kind == RequestKind::ExtraTurn && p.actor == actor && p.action == Some(action)
+        })
+    }
+
     pub(in crate::engine) fn duplicate(&self, request: &Pending) -> bool {
         use TargetPolicy::{AllyCounter, Counter};
         match request.target_policy {

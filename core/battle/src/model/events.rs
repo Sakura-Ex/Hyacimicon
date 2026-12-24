@@ -520,6 +520,8 @@ pub enum PersistentResponse {
         /// 本人已安装的追击动作 ID。
         action: String,
     },
+    /// 申请预选战技的额外回合。受控、失去目标或条件失效时等待下个结算边界复查。
+    ExtraTurnSkill { action: String },
     /// 有可选敌人且允许施放终结技时按 [RequestKind::FreeUltimate] 申请插入。
     /// 沿用终结技回合的优先级，免除普通能量和战技点消耗，触发次数由角色在出手时扣除。
     FreeUltimate {

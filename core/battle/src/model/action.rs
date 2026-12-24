@@ -470,6 +470,16 @@ pub enum Effect {
         /// Run in order for each selected opponent still alive when visited.
         effects: Vec<Effect>,
     },
+    /// 先按发数有放回地均匀抽取敌人，再执行起手攻击，最后依次命中预选目标。
+    /// 已失效的落点跳过，所有段与起手共用一次攻击。
+    PreselectedVolley {
+        /// 在起手前求值一次，允许 0 至 255 发。
+        count: crate::expression::Expression,
+        /// 即使发数为零也执行一次的起手效果。
+        opening: Vec<Effect>,
+        /// 每发以 ContextTarget 绑定原目标。
+        effects: Vec<Effect>,
+    },
     /// 弹射在入口求值一次，段数须为 1 至 255 的整数。固定段数使用常量表达式。
     DynamicBounce {
         hits: crate::expression::Expression,

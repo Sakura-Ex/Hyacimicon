@@ -2902,6 +2902,24 @@ fn firefly_activation_follows_reposition_and_reentry() {
 }
 
 #[test]
+fn mydei_stays_in_combat_but_only_front_uses_the_regular_ultimate() {
+    check_two_cost_lineup(140402, |s, i, front| {
+        assert!(s.is_participant(i));
+        assert_eq!(
+            s.mechanics.automatic_allies.contains(&s.allies[i].id),
+            !front
+        );
+        assert_eq!(
+            s.allies[i]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Ultimate),
+            front
+        );
+    });
+}
+
+#[test]
 fn the_herta_only_participates_after_moving_to_the_front() {
     check_two_cost_lineup(140102, |s, i, front| {
         assert_eq!(s.is_participant(i), front);

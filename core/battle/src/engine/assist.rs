@@ -35,6 +35,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     || !unit.ally
                     || !self.input.is_participant(user)
                     || !self.can_act(user)
+                    || unit.modifiers.automatic_turn()
                     || unit.modifiers.restricted(Permission::Skill)
                     || !(unit.on_row(BattleRow::Front)
                         || unit.on_row(BattleRow::Back)

@@ -15,7 +15,7 @@
 
 ## 光锥输入
 
-整队组装使用 `CharacterBuild.light_cone: Option<LightConeBuild>`，未装备传 `None`。光锥独立于局内装备栏，叠影等级取 1 至 5。[LightConeId](../../../core/battle/src/assembly/light_cone.rs) 使用游戏原始非零 `u16` 编号。编号段用于推断星级，光锥是否存在仍以版本数据为准。按实际需要增加具名常量，当前覆盖星期日和白厄的后台光锥。
+整队组装使用 `CharacterBuild.light_cone: Option<LightConeBuild>`，未装备传 `None`。光锥独立于局内装备栏，叠影等级取 1 至 5。[LightConeId](../../../core/battle/src/assembly/light_cone.rs) 使用游戏原始非零 `u16` 编号。编号段用于推断星级，光锥是否存在仍以版本数据为准。按实际需要增加具名常量，当前覆盖星期日、白厄、万敌和缇宝的后台光锥。
 
 角色开发完成后再集中接入光锥效果。当前组装校验叠影，沿用外部传入的面板。后续由战斗侧定义常驻与战斗中触发的效果，接入前核对后台专属效果与普通被动的关系，防止重复计入。账号转换目前会补默认光锥，后续考虑由货币战争适配层按映射补齐，让真实账号与普通战斗保留未装备状态。
 
@@ -48,8 +48,9 @@
 | 10 | 041 流萤 | 010 白厄，本体 1408、S2 前后台 140802 | [流萤](../../../core/battle/tests/currency_wars/firefly.rs)检查倒计时、逐目标转化、复活和反序装队。[白厄](../../../core/battle/tests/currency_wars/phainon.rs)检查变身、守势、行迹与盗取进度。 |
 | 11 | 042 星期日 | 011 帕姆王，S2 后台 604202 | [星期日](../../../core/battle/tests/currency_wars/sunday.rs)检查目标切换、召唤物、速度和回能。[帕姆王](../../../core/battle/tests/currency_wars/pom_pom.rs)检查锁血、真伤、植入物、自动优先级和变量冲突。 |
 | 12 | 043 大黑塔 | 012 寒鸦，本体 1215、S2 121502 | [大黑塔](../../../core/battle/tests/currency_wars/the_herta.rs)检查解读、灵感、混编和回放。[寒鸦](../../../core/battle/tests/currency_wars/hanya.rs)检查承负、选敌和非法评分输入。 |
+| 13 | 044 万敌 | 013 缇宝，本体 1403、S2 前后台 140302 | [万敌](../../../core/battle/tests/currency_wars/mydei.rs)验证血仇、致命伤、充能、混编和换位。[缇宝](../../../core/battle/tests/currency_wars/tribbie.rs)验证光环、火箭落点和零件时序。 |
 
-下一组为 044 万敌与 013 缇宝。下一次定期清理在 045。
+下一组为 045 海瑟音与 014 风堇。完成后执行 045 定期清理。
 
 ## 统一组装
 
@@ -84,7 +85,7 @@
 
 欢愉角色在组装时确定技能顺序和监听条件。爻光分别配置结界持续时间、回点时机、附伤目标和二魂的生效条件。砂金·戏浪分别配置追击分类、队友奖励和升格加速。银狼 LV.999 按形态确定额外回合是否消耗变身。三人的规则均按实例名绑定，角色组装时写入 `mechanics.characters`。
 
-已盘点 001 至 043。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘、飞霄、花火、知更鸟、流萤和大黑塔。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）、云璃和星期日已有前后台两套行为。
+已盘点 001 至 044。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘、飞霄、花火、知更鸟、流萤和大黑塔。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）、云璃、星期日和万敌已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)已按 4.8 核对。翡翠本体和后台的动作、状态与数值使用强类型键，保留旧名称供场景与观测使用。对照 `dfdfe3337` 和 `1d1c113d0`，技能倍率、星魂与星级参数保持一致。前后台普攻自动选择扩散中心时评估邻位、量子弱点和击破状态。4.8 后台另给当前生命最低者加分。依据为 Avatar_Jade_00_ComplexSkillAI 和 S2 后台评分，公开对照见[后台图鉴](https://wiki.biligame.com/sr/货币战争/翡翠)及[本体英文说明](https://www.prydwen.gg/star-rail/characters/jade)。
 
@@ -116,9 +117,9 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [043 大黑塔](#043-大黑塔)，下一组是 **044 万敌与 013 缇宝**。下表的未确认项保留到第一版验收。
+当前已推进到 [044 万敌](#044-万敌)，下一组是 **045 海瑟音与 014 风堇**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 043 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 044 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
@@ -134,7 +135,7 @@ scene.install_lineup(&builds, team)?;
 | 010 白厄 | 基础 1408、玩法 140802 前后台一至四星、变身、薪火、盗火行者、行迹和零至六魂 | [专项及混编](../../../core/battle/tests/currency_wars/phainon.rs)和[备战至重开](../../../core/match/tests/character_lineup.rs) | 自动选招、特殊关进度、转化监听及满星奖励见[清理记录](cleanup.md) |
 | 011 帕姆王 | 玩法专属量子后台 604202，一至三星、自动战技和终结技、开拓意志、两件专属植入物 | [战斗回归](../../../core/battle/tests/currency_wars/pom_pom.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 真伤分母与锁血量纲待实战核准 |
 | 012 寒鸦 | 常规同谐 1215，货币战争物理后台 121502，承负、秘技、行迹、星魂和一至三星技能 | [战斗回归](../../../core/battle/tests/currency_wars/hanya.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 后台转火留印和自动选人待校准 |
-| 013 缇宝 | 常规同谐 1403、货币战争前后台 140302，结界、追击、火箭零件、身高、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/tribbie.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | S2 前台四魂、开局同刻施放与追击零件时点待核 |
+| 013 缇宝 | 常规同谐 1403、货币战争前后台 140302，结界、追击、火箭零件、身高、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/tribbie.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 开局同刻施放与火箭落地时点待实战核准 |
 | 014 风堇 | 常规记忆 1409、货币战争前后台 140902，小伊卡、累计治疗、雨过天晴、虹、行迹与星魂 | [战斗回归](../../../core/battle/tests/currency_wars/hyacine.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 多人同时残血的虹消耗顺序和群疗叠层时点待核 |
 | 015 千冶·刃 | 常规虚无 1507、货币战争前后台 150702，嘲讽、结界、强化攻击、充能追击、行迹、星魂与淬刀 | [战斗回归](../../../core/battle/tests/currency_wars/blade_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 战中装备变化未接入，持刀并列、退界和开场时序待核 |
 | 016 砂金·戏浪 | 常规欢愉 1513、货币战争前台 151302，热意、强化欢愉技、行迹、星魂与开战升星 | [战斗回归](../../../core/battle/tests/currency_wars/aventurine_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 低费角色已验证到安装前，待实跑升星后的技能与核对三赌牌局分档 |
@@ -165,6 +166,14 @@ scene.install_lineup(&builds, team)?;
 | 041 流萤 | 强化本体 1310、S2 前台 131002 一至四星、零至六魂、完全燃烧、超击破和超新星过载 | [专项和混编](../../../core/battle/tests/currency_wars/firefly.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 多段跨击破和开场竞争见下文 |
 | 042 星期日 | 本体 1313、S2 前后台 131302 一至四星、零至六魂、战技拉条、蒙福、召唤轴和忆灵 | [战斗及混编](../../../core/battle/tests/currency_wars/sunday.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 传统轴速度与自动选人待实战对照 |
 | 043 大黑塔 | 本体 1401、S2 前台 140102 一至四星、零至六魂、解读、灵感、谜底、智识与群攻 | [战斗及混编](../../../core/battle/tests/currency_wars/the_herta.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 同强度选敌和强化战技结算待实战核对 |
+| 044 万敌 | 毁灭 1404、S2 前后台 140402 一至四星、零至六魂、血仇、两种强化战技与反击王 | [战斗及混编](../../../core/battle/tests/currency_wars/mydei.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 后台入态生命、同装备数选人和自动评分待实战核准 |
+
+### 044 万敌
+
+- [本体](../../../core/battle/src/characters/destruction/mydei.rs)的 160 能量和 200 点天赋充能分别结算。普通战技可在零战技点时使用。消耗 100 点充能进入血仇，按提高后的上限治疗并拉条。血仇接管回合招式，保留手动终结技和选人。弑神登神消耗 150 点充能，六魂为 100 点，额外回合优先使用最新终结技标记，施放期间暂停充能。首条行迹保留前三次致命伤后的血仇，第四次治疗并退出。
+- [S2](../../../core/battle/src/currency_wars/characters/destruction/mydei.rs)前台按开场生命快照计算受击充能。后台事件 62536 入场开启血仇，前台累计治疗每满 2000 点触发回复。反击激活时从前台反击成员中选装备最多者，同数按最终站位。未激活时取前台一号位。依据 GridFightTraitBasicInfo、GridFightTraitEffect 和队伍传入的成员、装备与激活状态。
+- 本地 `TurnBasedGameData@1d1c113d0` 对齐 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank、GridFightRankSkillModify、GridFightRoleAutoWeight、Mydeimos 技能和 AI 脚本。二魂对后台联动回复乘 1.2，四魂给弑神登神第四参数加 0.2。按 4.8 表值与伤害后的治疗任务取 70% 和 90%，与[公开玩法页面](https://wiki.biligame.com/sr/货币战争/万敌)的 20% 有差异，待实测。常规机制参考 [Prydwen](https://www.prydwen.gg/star-rail/characters/mydei) 和 [TapTap](https://www.taptap.cn/moment/651393655860365879)。
+- 后台入态脚本未见直接补满指令。当前以生命 1000 入场，上限提高至 1500 后当前生命保持 1000，首动消耗 350，获得 70 点充能。若实战保持生命比例，则会剩余 975、获得 105 点充能。保留这组对照。
 
 ### 043 大黑塔
 
@@ -419,6 +428,9 @@ S2 的 `Skill21_Phase02` 先读取攻击倍率需要的层数，保留旧标记�
 本次通过风堇专项 32 项、运营阵容 25 项、工作区开启诊断 1434 项和战斗默认配置 770 项。专项已计入整套回归。公开攻略用于核对常规机制，S2 同刻结算仍需对照录屏，详见[清理记录](cleanup.md)。
 
 ### 013 缇宝
+
+- 044 迁移对照 `dfdfe3337` 与 `1d1c113d0`。本体和 S2 三档技能、星魂、行迹参数一致。四魂在本体神启与后台常驻光环中生效，S2 前台替换神启未包含该子状态。后台事件 62535 按增益类优先级申请终结技。常规追击另参考 [HoYoLAB](https://www.hoyolab.com/article/37302256) 和 [Prydwen](https://www.prydwen.gg/star-rail/characters/tribbie)。
+- 前后台 MissileBarrage 先抽取整批落点，再结算群攻和火箭。失效落点跳过，追击按一次攻击记账。终结技在动作结束时补额外零件，六魂自身追击读取补件后的库存。两人核对 GridFightBackEquipment 的 23038 和 23039，使用具名光锥编号做混编回归。GridFightCyreneModify 和 GridFightSpecialModify 的关联条目指向旧编号，未套用到 S2。
 
 - [常规缇宝](../../../core/battle/src/characters/harmony/tribbie.rs)按本人回合开始扣减神启与结界。自动模式在神启有效时优先普攻，手动可以提前刷新。其他角色各有一次终结技触发追击的额度，缇宝开大重置额度，保留已排队的追击。出队时选取当前敌人，可跨波次。
 - 结界在终结技伤害前开启。一次攻击命中几名敌人就向其中当前生命最高的一名结算几次附伤，先选人再循环。按本次攻击总伤害计算一魂真伤，计入溢出与结界附伤，排除真伤和持续伤害。行迹二实时读取队伍生命上限，排除自身转化所得的部分。行迹三按其他队员命中人数回能。

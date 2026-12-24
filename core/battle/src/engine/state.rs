@@ -542,6 +542,7 @@ impl<'a> CombatUnit<'a> {
         } else {
             base + initial * ratio + flat
         };
+        let maximum = maximum * (1. + self.modifiers.delta(Property::MaxHpMultiplier)?);
         let maximum = finite(maximum, "modified max HP")?;
         if maximum <= 0.0 {
             return Err(format!(

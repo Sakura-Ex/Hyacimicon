@@ -10,6 +10,10 @@ pub struct LightConeId(NonZeroU16);
 impl LightConeId {
     /// 回到大地的飞行。
     pub const A_GROUNDED_ASCENT: Self = Self::new(23034).unwrap();
+    /// 如果时间是一朵花。
+    pub const IF_TIME_WERE_A_FLOWER: Self = Self::new(23038).unwrap();
+    /// 血火啊，燃烧前路。
+    pub const FLAME_OF_BLOOD_BLAZE_MY_PATH: Self = Self::new(23039).unwrap();
     /// 黎明恰如此燃烧。
     pub const THUS_BURNS_THE_DAWN: Self = Self::new(23044).unwrap();
 

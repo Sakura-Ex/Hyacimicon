@@ -21,6 +21,7 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::DotAttack { .. }
             | Effect::DynamicElementalDamage { .. }
             | Effect::DynamicBounce { .. }
+            | Effect::PreselectedVolley { .. }
     )
 }
 

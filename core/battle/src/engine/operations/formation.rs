@@ -107,8 +107,23 @@ impl<F: DamageFormula> State<'_, F> {
         let caster = active.actor;
         if self.event.source.and_then(Source::unit) != Some(caster)
             || self.units[caster].ally != self.units[recipient].ally
-            || !self.selectable(caster, recipient)
         {
+            return Ok(false);
+        }
+        // 全队光环按施加状态时的名单判定，包含暂时不可选的队员。
+        if active.definition.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::AddModifier {
+                    target: Target::TeamAuraRecipients,
+                    ..
+                }
+            )
+        }) && self.team_aura_recipients().any(|i| i == recipient)
+        {
+            return Ok(true);
+        }
+        if !self.selectable(caster, recipient) {
             return Ok(false);
         }
         if self.bound_target == Some(recipient) {
@@ -232,8 +247,11 @@ impl<F: DamageFormula> State<'_, F> {
                     continue;
                 }
                 self.select_group(actor, action, *selection)?.0
-            } else if matches!(effect, Effect::DynamicBounce { .. }) {
-                // 顶层弹射按可选范围预告，段数求值和落点抽取留给实际执行。
+            } else if matches!(
+                effect,
+                Effect::DynamicBounce { .. } | Effect::PreselectedVolley { .. }
+            ) {
+                // 弹射和齐射按可选范围预告，段数求值和落点抽取留给实际执行。
                 self.targets(actor, action, Target::AllEnemies)?
             } else if let Some(target @ (Target::AbilityTarget | Target::AllEnemies)) =
                 targets::direct_attack_target(effect)
@@ -472,7 +490,11 @@ impl<F: DamageFormula> State<'_, F> {
         let breaks = u8::from(matches) + u8::from(unit.toughness_broken);
         let fixed = 100. - rule.weights.into_iter().map(f64::from).sum::<f64>();
         let mut score = fixed.max(0.) + weak * 50. * f64::from(breaks);
-        if single > 0.
+        if (single > 0.
+            || matches!(
+                rule.single,
+                SingleAttackScoring::HealthWithNeighborFactor { .. }
+            ))
             && !matches!(
                 rule.single,
                 SingleAttackScoring::Toughness | SingleAttackScoring::ImplantBlast
@@ -512,6 +534,9 @@ impl<F: DamageFormula> State<'_, F> {
                 weight * health * multiplier
             }
             HealthWithStrength => weight * self.single_health_score(i) + 10. * level,
+            HealthWithNeighborFactor { strength } => {
+                weight * self.single_health_score(i) + f64::from(strength) * level
+            }
             MidHealth => weight * middle,
             MidHealthWithStrength => weight * middle * multiplier + 20. * level,
             Health | HealthWithDotBonus => weight * self.single_health_score(i),
@@ -593,6 +618,11 @@ impl<F: DamageFormula> State<'_, F> {
             ..
         } = scoring;
         let [single, _, neighbor] = weights.map(|w| f64::from(w) / 100.);
+        let neighbor = if matches!(source, SingleAttackScoring::HealthWithNeighborFactor { .. }) {
+            f64::from(weights[2])
+        } else {
+            neighbor
+        };
         let mut pool = self.ordered_group(
             actor,
             TargetSelection::new(TargetSide::Opposing),

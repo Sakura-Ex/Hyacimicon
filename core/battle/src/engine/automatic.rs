@@ -306,7 +306,11 @@ impl<F: DamageFormula> State<'_, F> {
                 .get(self.units[actor].spec.id)
                 .and_then(|actions| actions.get(&action.id))
             {
-                if rule.single == SingleAttackScoring::Health {
+                if matches!(
+                    rule.single,
+                    SingleAttackScoring::Health
+                        | SingleAttackScoring::HealthWithNeighborFactor { .. }
+                ) {
                     if let Some(marked) = self.preferred_enemy(actor, action) {
                         return Ok(Some(marked));
                     }

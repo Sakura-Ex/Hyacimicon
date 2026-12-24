@@ -199,6 +199,13 @@ impl<F: DamageFormula> State<'_, F> {
         target: &Target,
         matches: impl Fn(&state::CombatUnit<'_>) -> bool,
     ) -> Result<bool, String> {
+        // 濒死回调内本人仍持有状态，和 state_targets 对零血实例的写入范围一致。
+        if *target == Target::SelfUnit
+            && self.units[actor].pending_zero
+            && self.event.target == Some(actor)
+        {
+            return Ok(matches(&self.units[actor]));
+        }
         let context = if *target == Target::ContextTarget {
             Some(
                 self.context_target

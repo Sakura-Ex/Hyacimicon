@@ -586,6 +586,21 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
     install: |scene, input, _, _| crate::characters::hunt::ashveil::install(scene, input),
 };
 
+/// 万敌的终结技能量与天赋充能独立结算。
+const MYDEI: CharacterRegistration = CharacterRegistration {
+    id: 1404,
+    base_id: 1404,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 160.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::destruction::mydei::install(scene, build),
+};
+
 /// 云璃最多储存两次终结技的能量，每次消耗由动作声明。
 const YUNLI: CharacterRegistration = CharacterRegistration {
     id: 1221,
@@ -726,6 +741,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 55.,
         install: crate::currency_wars::characters::harmony::sparkle::install,
         ..SPARKLE
+    },
+    MYDEI,
+    CharacterRegistration {
+        id: 140402,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 80.,
+        install: crate::currency_wars::characters::destruction::mydei::install,
+        ..MYDEI
     },
     YUNLI,
     CharacterRegistration {

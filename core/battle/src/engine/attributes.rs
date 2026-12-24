@@ -557,6 +557,7 @@ impl<F: DamageFormula> State<'_, F> {
                                 delta += base_attack() * value * stacks;
                             }
                         }
+                        Property::ZeroDefense if value > 0. => return Ok(0.),
                         Property::DefenseAddedRatio => defense_ratio += value * stacks,
                         Property::OverflowCritDamage => {
                             if read == Read::Basic {

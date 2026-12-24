@@ -1124,6 +1124,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
 
+            Effect::PreselectedVolley {
+                ref count,
+                ref opening,
+                ref effects,
+            } => {
+                let count = self.evaluate(actor, count)?;
+                if !(0.0..=f64::from(u8::MAX)).contains(&count) || count.fract() != 0.0 {
+                    return Err("volley count must be an integer in 0..=255".into());
+                }
+                let mut targets = Vec::with_capacity(count as usize);
+                for _ in 0..count as u8 {
+                    let Some(i) = self.random_enemy(actor, action, Target::EnemyRandomUniform)?
+                    else {
+                        break;
+                    };
+                    targets.push(i);
+                }
+                self.apply_effects(actor, action, opening)?;
+                self.for_each_active(actor, targets.into_iter().enumerate(), |state, (n, i)| {
+                    if state.selectable(actor, i) {
+                        state.apply_to_context_target(actor, action, i, n + 1, effects)?;
+                    }
+                    Ok(())
+                })?;
+            }
             Effect::DynamicBounce {
                 ref hits,
                 selection,

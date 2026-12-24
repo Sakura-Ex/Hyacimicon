@@ -35,6 +35,7 @@ mod jingliu;
 mod kafka;
 mod lineup;
 mod luocha;
+mod mydei;
 mod natasha;
 mod permansor_terrae;
 mod phainon;

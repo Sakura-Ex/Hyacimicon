@@ -106,6 +106,19 @@ impl CharacterSetup<'_> {
         self.mechanics.ally_row(index)
     }
 
+    /// 取得最终排内的零基站位。未显式排阵时沿用战斗初始化的同排顺序。
+    pub(crate) fn line_slot(&self, index: usize) -> Option<usize> {
+        let row = self.line_row(index)?;
+        match self.mechanics.ally_positions.get(index) {
+            Some(crate::model::BattlePosition::Line { slot, .. }) => Some(*slot),
+            _ => Some(
+                (0..index)
+                    .filter(|&i| self.line_row(i) == Some(row))
+                    .count(),
+            ),
+        }
+    }
+
     pub(crate) fn line_row(&self, index: usize) -> Option<BattleRow> {
         self.mechanics.line_row(index)
     }
@@ -322,6 +335,15 @@ impl CharacterSetup<'_> {
             .entry(self.allies[self.index].id.clone())
             .or_default()
             .insert(key, value)
+    }
+
+    /// 将指定招式留给插入请求，普通和额外回合的选招列表都排除该招式。
+    pub(crate) fn request_only(&mut self, action: crate::model::ActionKey) {
+        self.mechanics
+            .request_only_actions
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(action.into());
     }
 
     pub(crate) fn set_automatic(&mut self) {

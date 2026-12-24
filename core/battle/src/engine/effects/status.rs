@@ -18,7 +18,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 全队光环按参战名单覆盖倒下的角色，再补入在场的临时形态和已登记忆灵。
     /// 这两种光环的配置均包含不可选队友，界外站位本身不赋予受益资格。
-    fn team_aura_recipients(&self) -> Targets {
+    pub(in crate::engine) fn team_aura_recipients(&self) -> Targets {
         let sprites = &self.input.mechanics.memosprites;
         self.input
             .participants()

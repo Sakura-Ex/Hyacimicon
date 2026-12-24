@@ -23,6 +23,8 @@ pub enum SingleAttackScoring {
     MidHealth,
     /// 七成生命时得分最高，乘强度系数后另加两成强敌优先分。
     MidHealthWithStrength,
+    /// 单攻和弱点按百分比计，邻位直接乘第三项。强敌每档额外增加指定分值。
+    HealthWithNeighborFactor { strength: u8 },
 }
 
 /// 自动治疗的选招依据。手动操作仍可指定任意合法目标。
@@ -39,14 +41,15 @@ pub enum AutoHeal {
     },
 }
 
-/// 扩散与单攻共用的自动选敌评分。权重依次为单攻、弱点击破和邻位的百分比，剩余份额为固定分。
+/// 扩散与单攻共用的自动选敌评分。权重依次为单攻、弱点击破和邻位。
+/// 默认按百分比计算，HealthWithNeighborFactor 直接读取邻位倍率。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 pub struct BlastScoring {
     /// 攻击元素，用于匹配目标的天然与植入弱点。
     pub element: crate::elements::Element,
-    /// 单攻项的算法，权重为零时不参与评分。
+    /// 单攻项的算法，独立的强敌加分可以在单攻权重为零时生效。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub single: SingleAttackScoring,
     pub weights: [u8; 3],
