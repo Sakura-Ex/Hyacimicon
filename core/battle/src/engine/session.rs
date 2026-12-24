@@ -428,7 +428,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         {
             state.recorded_random = draws.map(super::recorded_rng::RecordedRandom::new);
         }
-        for enemy in input.allies.len()..state.units.len() {
+        let first_wave = input.allies.len()..state.units.len();
+        for enemy in first_wave.clone() {
             state.initialize_enemy_distance(enemy)?;
         }
         state.install_revival_countdown()?;
@@ -442,6 +443,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         state.settle_enemy_phases()?;
         state.dispatch(BattleEvent::CycleStart, None, None)?;
         state.settle_enemy_phases()?;
+        state.notify_enemy_entries(first_wave)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
         state.settle_enemy_phases()?;
         state.queue_opening_battle_event()?;
@@ -1152,9 +1154,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.state.retire_enemies();
             self.state.wave += 1;
+            let first_new = self.state.units.len();
             for (slot, u) in input.waves[self.state.wave].iter().enumerate() {
                 self.state.spawn_enemy(u, slot)?;
             }
+            self.state
+                .notify_enemy_entries(first_new..self.state.units.len())?;
             return self.state.dispatch(BattleEvent::WaveStart, None, None);
         }
         // 补位属于刚刚完成的结算。即便没有下一次行动，也先处理入场监听和连锁击杀。

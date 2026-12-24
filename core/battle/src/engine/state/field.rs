@@ -408,6 +408,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         });
     }
 
+    /// 使用装载时固定的实例区间。前一个回调即使打倒后续敌人，也不能抹去其入场事实。
+    pub(in crate::engine) fn notify_enemy_entries(
+        &mut self,
+        batch: std::ops::Range<usize>,
+    ) -> Result<(), String> {
+        if self.listeners.observes(BattleEvent::EnemyEntered) {
+            for index in batch {
+                self.dispatch(BattleEvent::EnemyEntered, Some(index), None)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 每次只补一批。补位事件可能再次击倒单位，调用方须先处理转阶段、亡语和全灭。
     pub(in crate::engine) fn refill_queue(&mut self) -> Result<bool, String> {
         if self.input.mechanics.queue_capacity.is_none() {
@@ -415,6 +428,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let mut retired = false;
         let previous = self.field.queue_next;
+        let first_new = self.units.len();
         let queue = &self.input.waves[0];
         for slot in 0..self.field.queue_slots.len() {
             if self.field.queue_slots[slot].is_some_and(|i| self.units[i].alive()) {
@@ -444,6 +458,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let reinforced = self.field.queue_next != previous;
         if reinforced {
+            self.notify_enemy_entries(first_new..self.units.len())?;
             self.dispatch(BattleEvent::EnemyReinforced, None, None)?;
         }
         Ok(reinforced)

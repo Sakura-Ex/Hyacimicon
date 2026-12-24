@@ -464,7 +464,9 @@ fn contracts(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, ratio: f64)
         remove(CONTRACT, SelfUnit),
         remove(EXTERNAL, SelfUnit),
         remove(OWN, SelfUnit),
-        remove(COLLECTOR, AllAllies),
+        Effect::RevokeModifier {
+            id: COLLECTOR.into(),
+        },
     ];
     listen(scene, BattleEvent::Death, true, None, clear.clone());
     listen(scene, BattleEvent::Revive, true, None, clear.clone());
@@ -489,7 +491,9 @@ fn contracts(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, ratio: f64)
         None,
         vec![when(
             not(has(CONTRACT, SelfUnit)),
-            vec![remove(COLLECTOR, AllAllies)],
+            vec![Effect::RevokeModifier {
+                id: COLLECTOR.into(),
+            }],
         )],
     );
     let eid = input.eidolons;
@@ -543,34 +547,6 @@ fn contracts(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, ratio: f64)
     }
 }
 
-// 补位时会遍历全部敌人。入场记录随敌方实例保留，各翡翠独立计数，清除状态后仍有效。
-fn pawn_on_entry(owner: &str, input: &CharacterBuild) -> Effect {
-    let key = format!("jade.seen/{owner}");
-    let unseen = Condition::Compare {
-        left: Expr::TargetVariable {
-            target: ContextTarget,
-            key: key.clone(),
-            default: 0.,
-        },
-        comparison: Comparison::Equal,
-        right: n(0.),
-    };
-    let mut enter = vec![Effect::SetDynamicValue {
-        key,
-        target: ContextTarget,
-        value: n(1.),
-    }];
-    enter.extend(pawn(input, 1.));
-    Effect::WithTargets {
-        // OnEnterBattle 的 AllEnemyWithUnSelectable 与后续创建事件都按入场实例计数。
-        selection: TargetSelection {
-            area: TargetArea::AllIncludingUnselectable,
-            ..TargetSelection::new(TargetSide::Opposing)
-        },
-        effects: vec![when(unseen, enter)],
-    }
-}
-
 fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
     let mut opening = vec![];
     if input.traces.b2 {
@@ -589,20 +565,22 @@ fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
     if !opening.is_empty() {
         listen(scene, BattleEvent::BattleStart, false, None, opening);
     }
-    // 先于入场检查的伤害可能让新敌人等待转阶段。恢复后只补记漏掉的实例。
+    // 当票跟随入场实例发放，追击仍在开波、补位和阶段恢复时申请。
     for event in [
         BattleEvent::WaveStart,
         BattleEvent::EnemyReinforced,
         BattleEvent::EnemyPhaseChanged,
     ] {
-        let mut effects = vec![];
-        if input.traces.b1 {
-            effects.push(pawn_on_entry(scene.owner(), input));
-        }
-        effects.push(request_follow_up());
-        listen(scene, event, false, None, effects);
+        listen(scene, event, false, None, vec![request_follow_up()]);
     }
     if input.traces.b1 {
+        listen(
+            scene,
+            BattleEvent::EnemyEntered,
+            false,
+            None,
+            pawn(input, 1.),
+        );
         let enter_turn = when(
             Condition::Any {
                 conditions: vec![has(COLLECTOR, EventSource), has(OWN, EventSource)],
