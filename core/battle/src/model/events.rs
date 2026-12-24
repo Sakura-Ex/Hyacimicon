@@ -64,6 +64,14 @@ pub enum BattleEvent {
     ActionTargetResolved,
     /// 完整动作效果及收益结算后分派。
     ActionEnd,
+    /// 纯效果成功入队。主体是施放者，动作名是能力 ID。有序监听在出队时才选定目标。
+    InsertEffectsQueued,
+    /// 出队初检通过，效果尚未执行。开始监听可能改变施放权限或患者资格，随后再次核验。
+    InsertEffectsStart,
+    /// 纯效果执行完成，已释放占位。监听可按当前场面申请下一次插入。
+    InsertEffectsFinish,
+    /// 已出队的纯效果未通过资格检查，未执行效果。主动撤销或随退场清除的请求不进入此事件。
+    InsertEffectsAbort,
     /// 本击扣盾扣血后分派。
     Hit,
     /// 韧性从正值扣至零时分派。
@@ -76,6 +84,9 @@ pub enum BattleEvent {
     UnitAttacked,
     /// 本人损血响应后通知其他监听者，早于无法战斗判定。
     UnitHpLost,
+    /// 实际扣血、有效治疗、直接提高生命或复活后通知。主体和事件目标均为生命变化者。
+    /// 可依据当前生命复查队伍。需要扣血量或治疗量时分别监听 UnitHpLost 或 Heal。
+    HpChanged,
     /// 敌方攻击扣盾前，主体为本段命中的存活前台角色中生命比例最低者。
     BeforeFrontCharacterDamage,
     /// 存活前台角色实际损血后，允许其他单位响应。
@@ -287,11 +298,159 @@ impl Trigger {
     }
 }
 
+/// 插入行动各自的顺序。普通插入沿用提交顺序，助战和连携按各自档位排队。
+/// 这组键仅用于插入行动，与 [InsertAbilityPriority] 分别比较。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+#[repr(u16)]
+pub enum InsertActionPriority {
+    #[default]
+    Normal = super::priority::InsertAction::Normal as u16,
+    Assist = super::priority::InsertAction::Assist as u16,
+    Chain = super::priority::InsertAction::Chain as u16,
+}
+
+/// 同一技能可以通过不同请求进入调度，例如正常施放和被动触发的免费终结技。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct InsertActionRule {
+    /// 支持终结技、免费终结技、额外回合和明确作为插入行动的额外战技。
+    pub kind: RequestKind,
+    /// 已选定的动作 ID。重新选招的额外回合在 [Effect::RequestExtraTurn] 中指定顺序。
+    pub action: String,
+    pub priority: InsertActionPriority,
+}
+
+/// 同一窗口内插入能力的结算顺序。仅描述排队顺序，目标条件、扣费和效果由能力声明。
+/// 同级按首次成功入队的先后执行。数值来自 4.7 的插入能力表，小值优先。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+#[repr(u32)]
+pub enum InsertAbilityPriority {
+    /// 自身濒危恢复，优先于普通治疗。是否允许受控时执行由能力单独指定。
+    RecoverSelf = super::priority::InsertAbility::RecoverSelf as u32,
+    /// 自身生命回复。
+    HealSelf = super::priority::InsertAbility::HealSelf as u32,
+    /// 救援队友，包括群体治疗。
+    HealAlly = super::priority::InsertAbility::HealAlly as u32,
+    /// 自身增益。
+    BuffSelf = super::priority::InsertAbility::BuffSelf as u32,
+    /// 角色本人插入攻击。
+    Attack = super::priority::InsertAbility::Attack as u32,
+    /// 队友增益。
+    BuffAlly = super::priority::InsertAbility::BuffAlly as u32,
+    /// 使队友发动攻击。
+    AllyAttack = super::priority::InsertAbility::AllyAttack as u32,
+    /// 敌方本人插入攻击。
+    EnemyAttack = super::priority::InsertAbility::EnemyAttack as u32,
+    /// 未分类的插入能力。
+    Unspecified = super::priority::InsertAbility::Unspecified as u32,
+}
+
+/// 纯效果所需的执行权限。调度顺序和施放资格分别声明。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum InsertPermission {
+    /// 施放者能行动且未受控制。单独禁止追击不影响插入治疗。
+    #[default]
+    CanAct,
+    /// 被动恢复在锁血后触发，受控和禁止行动期间仍可执行。死亡或退场时撤销。
+    Alive,
+}
+
+/// 插入能力的排序键和纯效果权限，按执行者与能力 ID 分别登记。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct InsertAbilityRule {
+    pub priority: InsertAbilityPriority,
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub permission: InsertPermission,
+    /// 已绑定的主目标后来被限制指定时仍可执行。初次选人、邻位选择和死亡检查沿用原规则。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub keep_unselectable_target: bool,
+}
+
 impl Mechanics {
-    /// 按登记顺序追加监听，保留相同筛选条件下各自的次数与期限。
+    /// 按登记顺序追加默认优先级的监听，保留相同筛选条件下各自的次数与期限。
     /// 角色安装使用受限的组装接口。场景规则、装备和联动在确定执行者后使用此入口。
     pub fn register_trigger(&mut self, trigger: Trigger) {
         self.triggers.push(trigger);
+    }
+
+    /// 在同一事件内按优先级升序响应，平级沿用登记顺序。状态到期始终先于事件响应。
+    /// 一次响应引发的嵌套事件会先结清，然后才继续处理外层事件。
+    pub fn register_trigger_at(&mut self, priority: i32, trigger: Trigger) {
+        if priority == 0 {
+            self.register_trigger(trigger);
+        } else {
+            self.priority_triggers
+                .entry(priority)
+                .or_default()
+                .push(trigger);
+        }
+    }
+
+    /// 按分派顺序遍历场景声明。建场时按事件建立链表，战斗中无需重排。
+    pub fn triggers_by_priority(&self) -> impl DoubleEndedIterator<Item = &Trigger> {
+        self.priority_triggers
+            .range(..0)
+            .flat_map(|(_, v)| v)
+            .chain(&self.triggers)
+            .chain(self.priority_triggers.range(0..).flat_map(|(_, v)| v))
+    }
+
+    /// 声明一个执行者的一项插入能力的优先级。同名动作在不同角色之间独立。
+    pub fn set_insert_ability_priority(
+        &mut self,
+        owner: &str,
+        action: &str,
+        priority: InsertAbilityPriority,
+    ) -> &mut InsertAbilityRule {
+        self.insert_abilities
+            .entry(owner.into())
+            .or_default()
+            .entry(action.into())
+            .and_modify(|rule| rule.priority = priority)
+            .or_insert(InsertAbilityRule {
+                priority,
+                permission: InsertPermission::default(),
+                keep_unselectable_target: false,
+            })
+    }
+
+    pub(crate) fn insert_ability(&self, owner: &str, action: &str) -> Option<&InsertAbilityRule> {
+        self.insert_abilities.get(owner)?.get(action)
+    }
+
+    /// 为指定执行者、请求方式和动作登记插入行动的次序。同一项再次登记时更新原值。
+    pub fn set_insert_action_priority(
+        &mut self,
+        owner: &str,
+        kind: RequestKind,
+        action: &str,
+        priority: InsertActionPriority,
+    ) {
+        let rules = self
+            .insert_action_priorities
+            .entry(owner.into())
+            .or_default();
+        if let Some(rule) = rules
+            .iter_mut()
+            .find(|r| r.kind == kind && r.action == action)
+        {
+            rule.priority = priority;
+        } else {
+            rules.push(InsertActionRule {
+                kind,
+                action: action.to_owned(),
+                priority,
+            });
+        }
     }
 }
 
@@ -335,6 +494,14 @@ pub enum OrderedSource {
     /// 由 RequestOrdered 显式登记。没有可选候选时，可按指定顺序重新扫描。
     /// 补选必须确定，不支持随机、加权、最高分或最低护盾排序。
     Events { fallback: Option<TargetOrder> },
+    /// 申请时按当前排序固定首个合格实例。执行时复查该实例，失效后下次申请才重选。
+    /// 用于需要保留主目标及其邻位的救援。排序必须确定，复查不消耗随机数。
+    Ranked {
+        order: TargetOrder,
+        /// 将候选限制为参战阵容，排除战斗中入场的忆灵和独立事件。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        roster_only: bool,
+    },
 }
 
 /// 直接效果先结清，随后按登记顺序申请插入动作。各响应共用同一时刻的结算次数上限。
@@ -362,7 +529,7 @@ pub enum PersistentResponse {
         /// 本人已安装的追击动作 ID。
         action: String,
     },
-    /// 在插入窗口执行纯效果，使用无费用、无收益的追击定义。
+    /// 在插入窗口执行 [Action::insert_effects] 声明的零收支效果，执行前复查条件。
     InsertEffects { action: String },
     /// 施放条件由外层监听声明，目标资格独立维护。暂不可选时保留原顺序。
     /// 响应使用 AbilityTarget 读取当前首个可选目标，执行后仍符合条件者保留原位。

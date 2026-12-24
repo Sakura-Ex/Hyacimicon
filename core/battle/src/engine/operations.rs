@@ -1,5 +1,6 @@
 //! 合法操作、操作权与动作入口的资源结算。
 mod formation;
+mod inserts;
 mod mind_control;
 mod sequence;
 mod targets;
@@ -258,24 +259,61 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// Queue an insertion, deduplicating ultimates and like-for-like counters.
     pub(super) fn enqueue(&mut self, request: Pending) -> Result<(), String> {
-        self.enqueue_if_new(request).map(|_| ())
+        self.enqueue_if_new(request, None).map(|_| ())
     }
 
-    fn enqueue_if_new(&mut self, request: Pending) -> Result<bool, String> {
+    /// 没有预选动作时，顺序由发起回合的技能或玩法明确给出。
+    pub(super) fn request_extra_turn(
+        &mut self,
+        actor: usize,
+        priority: InsertActionPriority,
+    ) -> Result<(), String> {
+        self.enqueue_if_new(
+            Pending {
+                actor,
+                kind: RequestKind::ExtraTurn,
+                summon: None,
+                action: None,
+                primary_target: None,
+                target_policy: state::TargetPolicy::Normal,
+            },
+            Some(priority),
+        )
+        .map(|_| ())
+    }
+
+    pub(super) fn enqueue_if_new(
+        &mut self,
+        mut request: Pending,
+        turn: Option<InsertActionPriority>,
+    ) -> Result<bool, String> {
         if request.summon.is_some() && request.kind != RequestKind::FollowUp {
             return Err("traditional summons cannot request selectable turns".into());
+        }
+        if request.kind == RequestKind::InsertEffects
+            && self.event_depth > 0
+            && request
+                .action
+                .is_some_and(|id| self.pending.active_effect == Some((request.actor, id)))
+        {
+            return Ok(false);
+        }
+        if self.pending.duplicate(&request) {
+            return Ok(false);
         }
         if let Some(index) = self.request_watch(&request) {
             let w = self.listeners.persistent[index];
             if (request.kind == RequestKind::FollowUp
                 && self.pending.has_follow_up(w.actor, w.action))
-                || !self.watch_ready(index)?
+                || !self.watch_can_cast(index)?
             {
                 return Ok(false);
             }
-        }
-        if self.pending.duplicate(&request) {
-            return Ok(false);
+            if let Some(i) = w.ordered {
+                if !self.prepare_ordered(i, &mut request)? {
+                    return Ok(false);
+                }
+            }
         }
         if self.pending.len() + self.death_rattles.len() >= state::PendingQueue::LIMIT {
             return Err("pending action limit exceeded".into());
@@ -289,26 +327,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(self.units[request.actor].request_balance(request.kind)),
             None,
         );
-        self.pending.push(request);
+        let queued = if request.kind == RequestKind::InsertEffects
+            && self.listeners.observes(BattleEvent::InsertEffectsQueued)
+        {
+            let id = request.action.ok_or("missing inserted effect action")?;
+            Some((
+                request.actor,
+                &self.units[request.actor].spec.actions.get(id).id,
+                request.primary_target,
+            ))
+        } else {
+            None
+        };
+        self.queue_pending(request, turn);
+        if let Some((actor, id, target)) = queued {
+            self.notify_insert_effect(BattleEvent::InsertEffectsQueued, actor, id, target)?;
+        }
         Ok(true)
     }
 
-    /// 纯效果沿用追击权限，执行时跳过动作收支，定义中也必须明确为零。
+    /// 纯效果借用不可手选的动作槽。执行时跳过动作收支，定义中也必须明确为零。
     pub(super) fn insert_effect_index(
         actions: &ActionTable<'_>,
         id: &str,
     ) -> Result<ActionId, String> {
         let mut actions = actions.named(id);
         let (index, skill) = actions.next().ok_or("unknown inserted effect action")?;
-        let ambiguous = actions.count() != 0;
-        if id.is_empty()
-            || ambiguous
-            || skill.kind != ActionKind::FollowUp
-            || skill.sp_cost != 0
-            || skill.energy_cost != 0.
-            || skill.sp_gain != 0
-            || skill.energy_gain != 0.
-        {
+        if actions.next().is_some() || !skill.valid_insert_effects() {
             return Err("inserted effects require a unique costless effect action".into());
         }
         Ok(index)
@@ -322,15 +367,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let id = requested.ok_or("missing inserted effect action")?;
         let index = Self::insert_effect_index(&self.units[actor].spec.actions, id)?;
-        if !self.can_act(actor) || self.mutual_controlled(actor) {
+        if !self.can_insert_effects(actor, self.units[actor].spec.actions.get(index)) {
             return Ok(());
         }
+        let self_cast = target == Target::SelfUnit;
         let mut targets = self.targets(actor, id, target)?;
         let Some(target) = targets.next() else {
             return Ok(());
         };
         if targets.next().is_some() {
             return Err("inserted effects require a single primary target".into());
+        }
+        // EventTarget 等上下文引用只保证存活。允许保留后续禁选的目标，须先合法锁定。
+        if !self_cast && !self.selectable(actor, target) {
+            return Ok(());
         }
         self.enqueue(Pending {
             actor,
@@ -543,17 +593,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 BattleRow::Back => "request_counter_on_ally_attacked",
             },
         )?;
-        self.enqueue_if_new(Pending {
-            actor,
-            kind: RequestKind::FollowUp,
-            summon: None,
-            action: Some(index),
-            primary_target: Some(attacker),
-            target_policy: state::TargetPolicy::AllyCounter {
-                attack: attack.id,
-                on_invalid,
+        self.enqueue_if_new(
+            Pending {
+                actor,
+                kind: RequestKind::FollowUp,
+                summon: None,
+                action: Some(index),
+                primary_target: Some(attacker),
+                target_policy: state::TargetPolicy::AllyCounter {
+                    attack: attack.id,
+                    on_invalid,
+                },
             },
-        })
+            None,
+        )
     }
 
     fn unique_enemy_action(

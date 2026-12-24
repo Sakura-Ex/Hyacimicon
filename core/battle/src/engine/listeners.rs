@@ -1,6 +1,6 @@
 //! 战斗监听登记表。场景声明与独立单位的原生回调共用战斗实例和登记入口。
 //!
-//! 事件按结算时点索引，普通效果沿用声明顺序。护盾吸收前的伤害、死亡监听后的
+//! 事件按结算时点索引，同优先级的效果沿用声明顺序。护盾吸收前的伤害、死亡监听后的
 //! 复活机会及回合计时各有明确的参数和返回值，不借用含义不同的公开战斗事件。
 //! 登记仅发生在组装或入场阶段。分支会话复制计数和下标，回调不捕获可变状态。
 use super::*;
@@ -121,15 +121,27 @@ impl<'a, F> Registry<'a, F> {
         F: DamageFormula,
     {
         let mechanics = &scenario.mechanics;
-        for (index, trigger) in mechanics.triggers.iter().enumerate() {
-            if trigger.expires_on.is_some() && trigger.duration == 0 {
-                return Err(format!(
-                    "mechanics.triggers[{index}].duration must be positive when expires_on is set (owner {:?})",
-                    trigger.owner
-                ));
+        let mut end = 0;
+        for (priority, triggers) in std::iter::once((None, &mechanics.triggers)).chain(
+            mechanics
+                .priority_triggers
+                .iter()
+                .map(|(&p, group)| (Some(p), group)),
+        ) {
+            end += triggers.len();
+            for (index, trigger) in triggers.iter().enumerate() {
+                if trigger.expires_on.is_some() && trigger.duration == 0 {
+                    let field = priority.map_or_else(
+                        || "triggers".to_owned(),
+                        |p| format!("priority_triggers[{p}]"),
+                    );
+                    return Err(format!(
+                        "mechanics.{field}[{index}].duration must be positive when expires_on is set (owner {:?})",
+                        trigger.owner
+                    ));
+                }
             }
         }
-        let end = mechanics.triggers.len();
         let by_event = [EventHooks {
             first: usize::MAX,
             expiry: usize::MAX,
@@ -272,8 +284,8 @@ impl<'a, F> Registry<'a, F> {
                 running: false,
             });
         }
-        // 倒序插入链首，触发和到期均按原场景顺序遍历。
-        for t in mechanics.triggers.iter().rev() {
+        // 倒序插入链首，保持同级登记顺序。
+        for t in mechanics.triggers_by_priority().rev() {
             registry.register(Subscription::Trigger(t));
         }
         Ok(registry)
@@ -413,46 +425,55 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .position(|w| w.actor == request.actor && w.action == action && w.kind == request.kind)
     }
 
-    /// 入队和出队使用相同条件。等待期间可能失去资源、行动权限或合法目标。
-    pub(super) fn watch_ready(&mut self, index: usize) -> Result<bool, String> {
+    /// 入队和出队复查同一套施放条件。有序目标由请求的选人规则单独复查。
+    pub(super) fn watch_can_cast(&mut self, index: usize) -> Result<bool, String> {
         let w = self.listeners.persistent[index];
-        let mode = if w.kind == RequestKind::FreeUltimate {
-            CastMode::FreeUltimate
+        if w.running {
+            return Ok(false);
+        }
+        let skill = self.units[w.actor].spec.actions.get(w.action);
+        let allowed = if w.kind == RequestKind::InsertEffects {
+            self.can_insert_effects(w.actor, skill)
         } else {
-            CastMode::Normal
+            let mode = if w.kind == RequestKind::FreeUltimate {
+                CastMode::FreeUltimate
+            } else {
+                CastMode::Normal
+            };
+            self.can_act(w.actor) && self.affordable(w.actor, skill, mode)
         };
-        Ok(!w.running
-            && self.can_act(w.actor)
-            && self.affordable(
-                w.actor,
-                self.units[w.actor].spec.actions.get(w.action),
-                mode,
-            )
+        Ok(allowed
             && (if w.needs_enemy_target {
                 self.has_selectable_enemy(w.actor)
             } else {
                 self.has_living_enemy(w.actor)
             })
-            && self.condition(w.actor, w.condition)?
-            && match w.ordered {
-                Some(i) => self.ordered_target(i)?.is_some(),
-                None => true,
-            })
+            && self.condition(w.actor, w.condition)?)
     }
     /// 仅在完整结算边界复查。每个动作最多保留一份请求，不在嵌套回调中递归出手。
-    pub(super) fn check_persistent_requests(&mut self) -> Result<(), String> {
+    /// 若成功入队时触发了回调，则立即返回 true，由会话重新结算清场、阶段和补位。
+    pub(super) fn check_persistent_requests(&mut self) -> Result<bool, String> {
         self.refresh_ordered()?;
         for index in 0..self.listeners.persistent.len() {
             let w = self.listeners.persistent[index];
-            self.enqueue(Pending {
-                actor: w.actor,
-                kind: w.kind,
-                summon: None,
-                action: Some(w.action),
-                primary_target: None,
-                target_policy: state::TargetPolicy::Normal,
-            })?;
+            let added = self.enqueue_if_new(
+                Pending {
+                    actor: w.actor,
+                    kind: w.kind,
+                    summon: None,
+                    action: Some(w.action),
+                    primary_target: None,
+                    target_policy: state::TargetPolicy::Normal,
+                },
+                None,
+            )?;
+            if added
+                && w.kind == RequestKind::InsertEffects
+                && self.listeners.observes(BattleEvent::InsertEffectsQueued)
+            {
+                return Ok(true);
+            }
         }
-        Ok(())
+        Ok(false)
     }
 }

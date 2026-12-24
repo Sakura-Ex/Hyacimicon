@@ -238,15 +238,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(index)
     }
 
-    /// 新动作表改变招式下标。未选招的额外回合和独立召唤物不依赖旧表。
     fn replace_enemy_actions(&mut self, index: usize, actions: &'a [Action]) {
-        self.pending
-            .turns
-            .retain(|p| p.actor != index || p.action.is_none());
-        self.pending
-            .direct_actions
-            .retain(|p| p.actor != index || p.summon.is_some() || p.action.is_none());
-
+        self.pending.replace_actions(index);
         self.field.ultimates.retain(|op| op.actor != index);
         self.units[index].spec.actions = ActionTable::new(actions);
 
@@ -382,8 +375,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.field.ally_count -= 1;
         self.speed_targets.retain(|&i| i != actor);
         self.hp_inheritance.retain(|link| link.sprite != actor);
-        self.pending.turns.retain(|p| p.actor != actor);
-        self.pending.direct_actions.retain(|p| p.actor != actor);
+        self.pending.remove_actor(actor);
         self.field.ultimates.retain(|op| op.actor != actor);
         self.field.axes.retain(|&i| Some(i) != unit.axis);
     }

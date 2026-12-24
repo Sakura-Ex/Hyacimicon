@@ -372,7 +372,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.attack.guarded_target = self.event.target;
             }
             Effect::PreventDeathHeal { fraction } => {
-                self.prevent_death_heal(action, fraction)?;
+                self.prevent_death_heal(action, fraction, false)?
+            }
+            Effect::PreventDeathHealBeforeDispel { fraction } => {
+                self.prevent_death_heal(action, fraction, true)?
             }
             Effect::TransferModifier { ref id, target } => {
                 self.transfer_modifier(actor, action, id, target)?;
@@ -1496,6 +1499,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err("continue_turn requires the acting unit".into());
                 }
                 self.continue_turn = true;
+            }
+            Effect::RequestExtraTurn { priority } => {
+                if self.self_summon(Target::SelfUnit).is_some() {
+                    return Err("traditional summons cannot request selectable turns".into());
+                }
+                self.request_extra_turn(actor, priority)?;
             }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
             Effect::CancelOrdered { action: ref id } => self.cancel_ordered(actor, id)?,

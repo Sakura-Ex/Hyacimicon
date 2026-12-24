@@ -126,6 +126,7 @@ pub(crate) enum Rule<'a> {
     Banger(&'a dyn OnUnit<Banger>),
     Spent(&'a dyn OnUnit<Spent>),
     Control(&'a dyn OnUnit<Control>),
+    /// 敌方补位或换波后，用连携行动接续尚未打完的攻击。
     Continue(Continuation),
     Attack(&'a dyn SpecialAttack),
 }

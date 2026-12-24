@@ -1,4 +1,4 @@
-//! 有序监听只记录目标首次满足条件的顺序。执行权限与调度仍由 RequestWatch 处理。
+//! 有序监听可以维护候选名单，也可以在申请时按指定顺序绑定一名目标。
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -29,7 +29,8 @@ impl<'a> OrderedWatch<'a> {
     ) -> Result<Self, String> {
         if let OrderedSource::Events {
             fallback: Some(order),
-        } = source
+        }
+        | OrderedSource::Ranked { order, .. } = source
         {
             if matches!(
                 order,
@@ -57,12 +58,40 @@ impl<'a> OrderedWatch<'a> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 所有有序请求都要求有符合条件的目标。按当前状态排序的请求固定本次实例，
+    /// 按事件登记的请求保留名单，直到出队才取首个可选目标。
+    pub(in crate::engine) fn prepare_ordered(
+        &mut self,
+        index: usize,
+        request: &mut Pending,
+    ) -> Result<bool, String> {
+        let Some(target) = self.ordered_target(index, None)? else {
+            return Ok(false);
+        };
+        if matches!(
+            self.listeners.ordered[index].rule.source,
+            OrderedSource::Ranked { .. }
+        ) {
+            request.primary_target = Some(target);
+        } else {
+            request.primary_target = None;
+        }
+        Ok(true)
+    }
+
     /// 条件检查只临时绑定候选，返回时恢复外层选人上下文，包括错误路径。
     fn qualifies(&mut self, rule: Rule<'a>, i: usize) -> Result<bool, String> {
         let unit = &self.units[i];
         if !unit.alive()
             || (unit.ally == self.units[rule.actor].ally) != (rule.side == TargetSide::Friendly)
             || rule.row.is_some_and(|row| !unit.on_row(row))
+            || (matches!(
+                rule.source,
+                OrderedSource::Ranked {
+                    roster_only: true,
+                    ..
+                }
+            ) && !self.is_participating_character(i))
         {
             return Ok(false);
         }
@@ -75,6 +104,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn refresh_ordered(&mut self) -> Result<(), String> {
         for index in 0..self.listeners.ordered.len() {
             let rule = self.listeners.ordered[index].rule;
+            if matches!(rule.source, OrderedSource::Ranked { .. }) {
+                continue;
+            }
             let mut pos = 0;
             let had_targets = !self.listeners.ordered[index].targets.is_empty();
             while pos < self.listeners.ordered[index].targets.len() {
@@ -119,11 +151,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         rule: Rule<'a>,
         include_hidden: bool,
     ) -> Result<Option<usize>, String> {
-        let OrderedSource::Events {
-            fallback: Some(order),
-        } = rule.source
-        else {
-            return Ok(None);
+        let order = match rule.source {
+            OrderedSource::Events {
+                fallback: Some(order),
+            }
+            | OrderedSource::Ranked { order, .. } => order,
+            _ => return Ok(None),
         };
         let mut q = TargetSelection::new(rule.side);
         q.area = if include_hidden {
@@ -145,8 +178,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn ordered_target(
         &mut self,
         index: usize,
+        bound: Option<usize>,
     ) -> Result<Option<usize>, String> {
         let rule = self.listeners.ordered[index].rule;
+        if let (OrderedSource::Ranked { .. }, Some(i)) = (rule.source, bound) {
+            let id = &self.units[rule.actor].spec.actions.get(rule.action).id;
+            return Ok((self.can_use_bound_target(rule.actor, id, i)
+                && self.qualifies(rule, i)?)
+            .then_some(i));
+        }
         for pos in 0..self.listeners.ordered[index].targets.len() {
             let i = self.listeners.ordered[index].targets[pos];
             if self.selectable(rule.actor, i) && self.qualifies(rule, i)? {
@@ -176,6 +216,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let index = self.ordered_index(actor, id)?;
         let rule = self.listeners.ordered[index].rule;
         if let Some(target) = target {
+            if matches!(rule.source, OrderedSource::Ranked { .. }) {
+                return Err("ranked listeners select their own targets".into());
+            }
             for i in self.targets(actor, id, target)? {
                 self.observe_target(index, i)?;
             }
@@ -203,7 +246,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    pub(in crate::engine) fn cancel_owner_inserts(&mut self, actor: usize) {
+    pub(in crate::engine) fn cancel_inserts_on_death(&mut self, actor: usize) {
         self.pending.clear_inserts(actor);
         for watch in &mut self.listeners.ordered {
             if watch.rule.actor == actor {

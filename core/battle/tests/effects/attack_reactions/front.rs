@@ -503,7 +503,8 @@ mod recorded {
                 }
                 _ => {}
             }
-            let r = play(&s, None, 3).unwrap();
+            // 作废的反击不会使已放弃的插入窗口重新开放。
+            let r = play(&s, None, 2).unwrap();
             assert_eq!(
                 r.events
                     .iter()

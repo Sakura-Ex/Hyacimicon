@@ -279,6 +279,9 @@ impl<F: DamageFormula> State<'_, F> {
                         && self.units[i].on_row(*row)
                 })
             }
+            Condition::ContextTargetIsCharacter => self
+                .context_target
+                .is_some_and(|i| self.is_participating_character(i)),
             Condition::EventTargetIsCharacter => self
                 .event
                 .target

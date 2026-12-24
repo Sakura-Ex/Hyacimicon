@@ -174,8 +174,12 @@ pub enum Effect {
         id: String,
         target: Target,
     },
-    /// 在濒死窗口清除可驱散负面，并由目标按自身生命上限治疗自己。
+    /// 濒死时先清除可驱散负面，再按自身生命上限治疗自己。
     PreventDeathHeal {
+        fraction: f64,
+    },
+    /// 濒死时先按自身生命上限治疗自己，再清除可驱散负面。治疗读取驱散前的受疗修正。
+    PreventDeathHealBeforeDispel {
         fraction: f64,
     },
     /// 按施放者表达式结算已确定数值的追加真实伤害。
@@ -763,6 +767,11 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 申请本人一个到时再选招的额外回合。优先级仅属于这次请求。
+    /// 同一角色从连击、交权等来源取得的其他回合各自排队。
+    RequestExtraTurn {
+        priority: InsertActionPriority,
+    },
     /// 将目标按实际结算顺序登记到本人指定的有序监听。省略目标时直接申请复查。
     RequestOrdered {
         action: String,
@@ -913,6 +922,8 @@ pub enum Condition {
     EventTargetInTeam,
     /// 事件目标是参战阵容中的角色，含正在结算致命伤的角色。
     EventTargetIsCharacter,
+    /// 当前选人作用域里的目标属于参战阵容，排除忆灵和独立战斗事件。
+    ContextTargetIsCharacter,
     /// 当前正执行一个完整动作，包括其事件回调。
     InAction,
     /// 事件目标是精英或首领。
@@ -1071,6 +1082,8 @@ pub enum ActionKind {
     Ultimate,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,
+    /// 等待插入窗口的纯效果定义，无行动收支和施放事件。由 [Action::insert_effects] 构造。
+    InsertEffects,
     /// 独立时刻调度的欢愉技。
     Elation,
 }
@@ -1135,6 +1148,30 @@ pub struct Action {
 }
 
 impl Action {
+    /// 建立纯效果能力。由 [Effect::request_insert_effects] 或持续监听申请。
+    /// 费用和收益由能力效果自身结算，执行时可以使用申请绑定的 [Target::AbilityTarget]。
+    pub fn insert_effects(id: impl Into<String>, effects: Vec<Effect>) -> Self {
+        Self {
+            id: id.into(),
+            kind: ActionKind::InsertEffects,
+            sp_cost: 0,
+            sp_gain: 0,
+            energy_cost: 0.,
+            energy_gain: 0.,
+            effects,
+        }
+    }
+
+    /// 旧诊断场景允许用零收支追击槽声明纯效果，纯效果本身不结算动作费用。
+    pub(crate) fn valid_insert_effects(&self) -> bool {
+        !self.id.trim().is_empty()
+            && matches!(self.kind, ActionKind::InsertEffects | ActionKind::FollowUp)
+            && self.sp_cost == 0
+            && self.sp_gain == 0
+            && self.energy_cost == 0.
+            && self.energy_gain == 0.
+    }
+
     pub(crate) fn next_target_segment(&self, from: usize) -> Option<usize> {
         if self.kind != ActionKind::Ultimate {
             return None;
@@ -1143,6 +1180,17 @@ impl Action {
             .iter()
             .position(|e| matches!(e, Effect::WithScoredEnemy { manual: true, .. }))
             .map(|offset| from + offset)
+    }
+}
+
+impl Effect {
+    /// 为本人申请一份纯效果插入。同一执行者同一能力最多保留一份，执行时再检查权限。
+    pub fn request_insert_effects(action: impl Into<String>) -> Self {
+        Self::Request {
+            kind: RequestKind::InsertEffects,
+            action: Some(action.into()),
+            target: Target::SelfUnit,
+        }
     }
 }
 

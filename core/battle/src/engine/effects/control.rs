@@ -28,6 +28,35 @@ pub(super) fn dispellable(
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 纯插入效果受行动禁用和控制约束。单独封锁追击时仍可救援。
+    /// 直接读生效中的状态，连同不可驱散的控制、共享状态和击破控制一起检查。
+    pub(in crate::engine) fn can_insert_effects(&self, actor: usize, skill: &Action) -> bool {
+        let unit = &self.units[actor];
+        if self
+            .input
+            .mechanics
+            .insert_ability(unit.spec.id, &skill.id)
+            .is_some_and(|rule| rule.permission == InsertPermission::Alive)
+        {
+            return unit.alive()
+                && (unit.ally || !self.enemy_timeline_suspension.active())
+                && self.character_allows(actor, skill);
+        }
+        self.can_act(actor)
+            && !self.mutual_controlled(actor)
+            && self.character_allows(actor, skill)
+            && !unit
+                .modifiers
+                .instances
+                .iter()
+                .any(|m| match &m.break_tick {
+                    Some(tick) => super::breaks::status_kind(tick.element) == StatusKind::Control,
+                    None => self.modifier_index[m.state.id]
+                        .status
+                        .is_some_and(|rule| rule.kind == StatusKind::Control),
+                })
+    }
+
     /// 记录触发时的持有者，按施加者消耗整组状态，避免误删其他来源。
     fn consume_protection(
         &mut self,

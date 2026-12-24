@@ -619,8 +619,26 @@ pub struct Mechanics {
     )]
     pub automatic_allies: std::collections::BTreeSet<String>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
-    /// 按声明顺序执行的规则监听器。
+    /// 默认优先级（零）的监听器，按登记顺序执行。
     pub triggers: Vec<Trigger>,
+    /// 同一事件内的非零优先级。用 [Mechanics::register_trigger_at] 登记。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub priority_triggers: BTreeMap<i32, Vec<Trigger>>,
+    /// 插入能力的执行次序，按执行者和能力 ID 查找。与终结技选招、额外回合排序分开。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub insert_abilities: BTreeMap<String, BTreeMap<String, InsertAbilityRule>>,
+    /// 按执行者声明的插入行动顺序。未指定的终结技和额外回合使用普通优先级。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub insert_action_priorities: BTreeMap<String, Vec<InsertActionRule>>,
     /// 参战队员在战场结算后持续检查的条件。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1046,6 +1064,9 @@ impl Default for Mechanics {
             assist_skills: Default::default(),
             automatic_allies: Default::default(),
             triggers: vec![],
+            priority_triggers: BTreeMap::new(),
+            insert_abilities: BTreeMap::new(),
+            insert_action_priorities: BTreeMap::new(),
             persistent_listeners: vec![],
             toughness: Default::default(),
             max_toughness: Default::default(),

@@ -313,14 +313,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .any(|&j| self.is_primary_enemy(i, j))
             {
                 self.write_resource(i, i, slot, next)?;
-                self.enqueue(Pending {
-                    actor: i,
-                    summon: None,
-                    kind: RequestKind::ExtraTurn,
-                    action: None,
-                    primary_target: None,
-                    target_policy: state::TargetPolicy::Normal,
-                })?;
+                // 跨波接续尚未打完的攻击，按连携行动排队。普通额外回合由发起者另行申请。
+                self.request_extra_turn(i, InsertActionPriority::Chain)?;
             }
         }
         Ok(())

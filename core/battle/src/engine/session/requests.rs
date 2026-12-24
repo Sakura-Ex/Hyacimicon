@@ -50,6 +50,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         selected: Option<(ActionId, &Action)>,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<bool, String> {
+        self.phase = Phase::Boundary(InsertWindow::Open);
         if selected.is_none() {
             trace!(
                 self.state,
@@ -105,6 +106,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
         let actor = request.actor;
+        if request.kind == RequestKind::InsertEffects {
+            return self.state.execute_insert_effects(request);
+        }
         if !self.state.can_execute_request(actor) {
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
@@ -130,11 +134,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         };
         if let Some(i) = request.summon {
             debug_assert_eq!(action, ActionId(0));
+            self.phase = Phase::Boundary(InsertWindow::Open);
             return self.state.act_summon(i);
         }
         let skill = self.state.units[actor].spec.actions.get(action);
         let watched = if let Some(index) = self.state.request_watch(&request) {
-            if !self.state.watch_ready(index)? {
+            if !self.state.watch_can_cast(index)? {
                 trace!(
                     self.state,
                     "request_invalid",
@@ -152,7 +157,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         };
         let mut primary = request.primary_target;
         if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
-            primary = self.state.ordered_target(i)?;
+            primary = self.state.ordered_target(i, primary)?;
             if primary.is_none() {
                 return Ok(());
             }
@@ -163,26 +168,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
             RequestKind::FreeUltimate => CastMode::FreeUltimate,
             RequestKind::ExtraSkill => CastMode::ExtraSkill,
-            RequestKind::InsertEffects => {
-                let caster = &self.state.units[actor];
-                if !self.state.affordable(actor, skill, CastMode::Normal)
-                    || primary.is_some_and(|i| i != actor && !self.state.selectable(actor, i))
-                {
-                    return Ok(());
-                }
-                // 纯效果只借用主目标，不开启行动或派发追击事件。
-                if let Some(index) = watched {
-                    self.state.record_resolution(caster.spec.id, &skill.id)?;
-                    self.state.listeners.persistent[index].running = true;
-                }
-                let previous = std::mem::replace(&mut self.state.bound_target, primary);
-                let result = self.state.apply_effects(actor, &skill.id, &skill.effects);
-                self.state.bound_target = previous;
-                if let Some(index) = watched {
-                    self.state.listeners.persistent[index].running = false;
-                }
-                return result;
-            }
+            RequestKind::InsertEffects => unreachable!("pure effects are handled before actions"),
         };
         if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {
             return Err("free ultimate requires an ultimate action".into());
@@ -242,6 +228,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         }
+        self.phase = Phase::Boundary(InsertWindow::Open);
         let inserted = matches!(
             request.kind,
             RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn

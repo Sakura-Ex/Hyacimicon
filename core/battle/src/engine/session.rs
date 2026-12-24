@@ -1017,11 +1017,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .has_insert_choice(automatic, &self.declined_inserts)
     }
 
+    /// 插入行动和零收支效果共用同一轮的截止时点，包括复活罚时造成的同刻到期。
+    fn cycle_allows_insert(&self) -> bool {
+        !self.state.exhausted
+            && (self.state.cycle_av() > 0. || self.state.input.mechanics.unit_before_cycle)
+    }
+
     /// 每次独立施放共用动作数和同刻优先级。已经开始的分段施放沿用原额度。
     fn can_start_action(&self) -> bool {
-        self.state.actions < self.state.input.max_actions
-            && !self.state.exhausted
-            && (self.state.cycle_av() > 0. || self.state.input.mechanics.unit_before_cycle)
+        self.state.actions < self.state.input.max_actions && self.cycle_allows_insert()
     }
 
     /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
@@ -1081,11 +1085,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 self.budget.check(&self.state)?;
                 continue;
             }
-            if !self.notify_follow_up_recovery()? {
-                self.state.check_persistent_requests()?;
-                // 开始监听也可能触发复活罚时。在首次施放前重查同刻优先级。
-                return Ok(self.can_start_action());
+            if self.notify_follow_up_recovery()? || self.state.check_persistent_requests()? {
+                self.budget.check(&self.state)?;
+                continue;
             }
+            // 开始监听也可能触发复活罚时。在首次施放前重查同刻优先级。
+            return Ok(self.can_start_action());
         }
     }
 
@@ -1166,10 +1171,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.state.refill_queue()? {
             return Ok(());
         }
-        if self.state.apply_ready_effects()? || self.notify_follow_up_recovery()? {
+        if self.state.apply_ready_effects()?
+            || self.notify_follow_up_recovery()?
+            || self.state.check_persistent_requests()?
+        {
             return Ok(());
         }
-        self.state.check_persistent_requests()?;
         if self.state.exhausted {
             self.conclude(
                 Outcome::Defeat,
@@ -1229,6 +1236,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.state.resume_unit_actions()?;
         // 续选要启动另一个动作。没有执行额度时，从内到外完成已打开的额外回合。
         if !can_start {
+            if self.cycle_allows_insert() {
+                if let Some(request) = self.state.pop_finishing_effect() {
+                    if cancel() {
+                        self.interrupt(Termination::Cancelled);
+                        return Ok(());
+                    }
+                    return self.execute_request(request, automatic, cancel);
+                }
+            }
             if let Some((point, actor, ..)) = self.state.continuations.pop() {
                 if point == DecisionPoint::ExtraTurn {
                     self.close_extra_turn(actor);
@@ -1329,6 +1345,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         if can_insert {
             if let Some(request) = self.state.pop_ready_request() {
+                // 作废和纯效果沿用已回答的窗口。执行请求真正取得行动权时再开新窗口。
+                self.phase = Phase::Boundary(window);
                 self.execute_request(request, automatic, cancel)?;
                 return Ok(());
             }

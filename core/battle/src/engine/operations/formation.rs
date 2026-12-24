@@ -34,14 +34,43 @@ impl Candidate {
 
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn selectable(&self, actor: usize, i: usize) -> bool {
+        self.target_in_play(actor, i) && !self.units[i].modifiers.restricted(Permission::Target)
+    }
+
+    fn target_in_play(&self, actor: usize, i: usize) -> bool {
         let u = &self.units[i];
         u.alive()
-            && !u.modifiers.restricted(Permission::Target)
             && match u.position {
                 Some(BattlePosition::Beyond) => false,
                 Some(BattlePosition::Support) => u.ally == self.units[actor].ally,
                 _ => true,
             }
+    }
+
+    /// 仅允许正在结算的插入能力继续使用已绑定的主目标。
+    /// 等待期间的目标限制不影响该次施放时，其他技能、群选、邻位仍要正常选人。
+    pub(in crate::engine) fn can_use_bound_target(
+        &self,
+        actor: usize,
+        action: &str,
+        i: usize,
+    ) -> bool {
+        if self.selectable(actor, i) {
+            return true;
+        }
+        let Some((owner, id)) = self.pending.active_effect else {
+            return false;
+        };
+        if actor != owner || self.bound_target != Some(i) || !self.target_in_play(actor, i) {
+            return false;
+        }
+        let caster = &self.units[actor].spec;
+        caster.actions.get(id).id == action
+            && self
+                .input
+                .mechanics
+                .insert_ability(caster.id, action)
+                .is_some_and(|rule| rule.keep_unselectable_target)
     }
 
     /// 持续条件和逐目标效果共用同一个阵容与阵位判断。

@@ -1,9 +1,7 @@
 //! 4.7 S2，TurnBasedGameData dfdfe3337。GridFight_00_Basic 4982–5046
 //! 以 ExtraComboRate 初始化层数。GridFight_Origin_200402_StageAbility
 //! 846–1177 的通用监听在普攻或战技施放后判定，成功时将层数还原至基础值。
-use crate::engine::{
-    state::TargetPolicy, Action, ActionKind, DamageFormula, Pending, RequestKind, State,
-};
+use crate::engine::{Action, ActionKind, DamageFormula, InsertActionPriority, State};
 
 impl<F: DamageFormula> State<'_, F> {
     /// 角色本人施放完成后、ActionEnd 前调用。仅有基础连击率时，成功与失败
@@ -39,14 +37,7 @@ impl<F: DamageFormula> State<'_, F> {
         if rate > 0. && self.roll_effect(actor, &action.id, actor, rate)? {
             self.units[actor].dynamic_values.update(key, |_| 0.);
             // 插入时重新选招，按实际选择支付战技点。
-            self.enqueue(Pending {
-                actor,
-                kind: RequestKind::ExtraTurn,
-                summon: None,
-                action: None,
-                primary_target: None,
-                target_policy: TargetPolicy::Normal,
-            })?;
+            self.request_extra_turn(actor, InsertActionPriority::Normal)?;
         }
         Ok(())
     }

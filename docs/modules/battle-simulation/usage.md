@@ -43,7 +43,7 @@ cargo run -p battle-core --features diagnostics --bin hcwa-battle -- replay core
 | 字段 | 用法 |
 | --- | --- |
 | `point` | 填 `normal_turn`、`extra_turn` 或 `insert`，与会话给出的窗口一致。 |
-| `choice` | 选招填 `{"kind":"action","actor":"fighter","action":"skill"}`。每个放弃的插入窗口填 `{"kind":"skip"}`，包括合法列表为空的窗口。`skip` 只接受 `kind` 字段。 |
+| `choice` | 选招填 `{"kind":"action","actor":"fighter","action":"skill"}`。每个放弃的插入窗口填 `{"kind":"skip"}`，包括实际返回且合法列表为空的窗口。作废请求和纯效果后的[重复窗口处理](stepping.md#31-终结技排队与能量扣减时机)与分步会话一致。`skip` 只接受 `kind` 字段。 |
 | `expect` | 可选列表，按填写顺序检查。每项填写 `offset`、`kind`、`actor`、`action` 和 `target`。`offset` 从本步首条事件数起，第一条为 `0`。`action`、`target` 无值时可省略。填写 `amount` 时必须给出数值，按事件自身的单位精确核对。只核对事件身份时省略 `amount`。 |
 
 To select an enemy for an action with an unconditional damage effect bound to `AbilityTarget`,
@@ -344,7 +344,7 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 只看前台阵容角色时用前者，包含前台忆灵时用后者。可在请求中加入 `on_queued` 效果数组，成功登记一次就扣一层。用 `conditional` 在请求前检查余量。见[两种受击范围和扣层示例](../../../core/battle/tests/effects/attack_reactions/front.rs)。
 
-上述请求均使用[直接动作队列](design.md#22-插入动作与回合优先级)。插入窗口新选择的终结技可先于在队反击执行，见[顺序测试](../../../core/battle/tests/effects/attack_reactions.rs)。受击事件绑定局限于本次回调。在嵌套 `hit` 中无法请求外层反击。
+上述请求均使用[插入能力队列](design.md#22-插入动作与回合优先级)。插入窗口新选择的终结技可先于在队反击执行，见[顺序测试](../../../core/battle/tests/effects/attack_reactions.rs)。受击事件绑定局限于本次回调。在嵌套 `hit` 中无法请求外层反击。
 
 为飞霄单独设置飞黄时，在 `mechanics` 中加入 `"resources":{"hunter":{"initial":3.5,"maximum":12,"threshold":6,"cost":6}}`。将 `hunter` 换成唯一的单位 ID。该单位须有终结技，每个终结技的 `energy_cost` 都填 0。初值允许从 0 到上限，门槛须大于 0 且不超过上限，费用须大于 0 且不超过门槛，四项都须为有限数。
 

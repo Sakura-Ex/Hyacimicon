@@ -31,6 +31,329 @@ fn request(kind: RequestKind, name: Option<&str>) -> Effect {
 }
 
 #[test]
+fn listener_priority_is_local_to_the_event_and_stable_within_a_tier() {
+    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("e", 1.)]]);
+    s.max_av = 1.;
+    let gain = |amount| {
+        hook(
+            "a",
+            BattleEvent::BattleStart,
+            vec![Effect::Energy {
+                amount,
+                target: Target::SelfUnit,
+            }],
+        )
+    };
+    // 按实际增减量核对同级次序、普通监听和显式零优先级，以及下一事件的边界。
+    s.mechanics.register_trigger_at(80, gain(-10.));
+    s.mechanics.register_trigger(gain(120.));
+    s.mechanics.register_trigger_at(-50, gain(60.));
+    s.mechanics.register_trigger_at(-50, gain(-90.));
+    s.mechanics.register_trigger_at(0, gain(-80.));
+    s.mechanics.register_trigger_at(
+        -100,
+        hook(
+            "a",
+            BattleEvent::WaveStart,
+            vec![Effect::Energy {
+                amount: 5.,
+                target: Target::SelfUnit,
+            }],
+        ),
+    );
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    let r = run(file.battle);
+    close(state(&r, "a").energy, 15.);
+    assert_eq!(
+        r.events
+            .iter()
+            .filter(|e| e.kind == "energy")
+            .map(|e| e.amount.unwrap())
+            .collect::<Vec<_>>(),
+        [60., -60., 100., -80., -10., 5.]
+    );
+}
+
+#[test]
+fn insert_effects_recheck_control_but_ignore_a_plain_follow_up_restriction() {
+    use battle_core::modifiers::Property;
+    for (status, permission, expected) in [
+        (StatusKind::Control, Permission::FollowUp, 0.),
+        (StatusKind::Debuff, Permission::Action, 0.),
+        (StatusKind::Debuff, Permission::FollowUp, 10.),
+    ] {
+        let mut a = unit("a", 100.);
+        a.actions.push(Action {
+            kind: ActionKind::FollowUp,
+            ..action(
+                "aid",
+                vec![Effect::Energy {
+                    amount: 10.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        let mut s = scenario(vec![a], vec![vec![unit("e", 1.)]]);
+        s.max_av = 1.;
+        let lock = timed_status(
+            &mut s,
+            "hold",
+            status,
+            1,
+            &[Property::Restrict(permission)],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        s.mechanics.register_trigger(hook(
+            "a",
+            BattleEvent::BattleStart,
+            vec![request(RequestKind::InsertEffects, Some("aid")), lock],
+        ));
+        let r = run(s);
+        close(state(&r, "a").energy, expected);
+        assert_eq!(r.actions, 0);
+    }
+}
+
+#[test]
+fn inserted_effects_finish_the_last_action_without_spending_another_action() {
+    let mut a = unit("a", 100.);
+    a.actions = vec![
+        action(
+            "hit",
+            vec![
+                request(RequestKind::FollowUp, Some("again")),
+                request(RequestKind::InsertEffects, Some("aid")),
+            ],
+        ),
+        Action {
+            kind: ActionKind::FollowUp,
+            ..action("again", vec![damage(10., Target::AllEnemies)])
+        },
+        Action {
+            kind: ActionKind::FollowUp,
+            ..action(
+                "aid",
+                vec![Effect::Energy {
+                    amount: 10.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        },
+    ];
+    let mut s = scenario(vec![a], vec![vec![unit("e", 1.)]]);
+    s.max_actions = 1;
+    // 截断与继续执行共用同一队首。优先级更低的效果不能越过尚未出手的追击。
+    s.mechanics
+        .set_insert_ability_priority("a", "aid", InsertAbilityPriority::BuffAlly);
+    let stop = run(s.clone());
+    close(state(&stop, "a").energy, 0.);
+    close(state(&stop, "e").hp, 1000.);
+    s.mechanics
+        .set_insert_ability_priority("a", "aid", InsertAbilityPriority::HealAlly);
+    let r = run(s);
+    assert_eq!(r.actions, 1);
+    close(state(&r, "a").energy, 10.);
+    close(state(&r, "e").hp, 1000.);
+    let end = r
+        .events
+        .iter()
+        .position(|e| e.kind == "action_end")
+        .unwrap();
+    let heal = r
+        .events
+        .iter()
+        .position(|e| e.kind == "energy" && e.action.as_deref() == Some("aid"))
+        .unwrap();
+    assert!(end < heal);
+}
+
+#[test]
+fn bound_patient_must_be_selectable_when_the_request_is_made() {
+    use battle_core::modifiers::Property;
+    for (keep, hide_first) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut caster = unit("medic", 10.);
+        caster.actions.push(Action::insert_effects(
+            "aid",
+            vec![Effect::Heal {
+                scale: Scale::MaxHp,
+                ratio: 0.1,
+                flat: 0.,
+                target: Target::AbilityTarget,
+            }],
+        ));
+        let mut s = scenario(vec![caster, unit("a", 500.)], vec![vec![unit("e", 1.)]]);
+        s.max_actions = 1;
+        let hide = timed_status(
+            &mut s,
+            "hide",
+            StatusKind::Debuff,
+            2,
+            &[Property::Restrict(Permission::Target)],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let pay = Effect::SetHpFraction {
+            fraction: 0.35,
+            target: Target::SelfUnit,
+        };
+        s.allies[1].actions = vec![action(
+            "pay",
+            if hide_first {
+                vec![hide, pay]
+            } else {
+                vec![pay, hide]
+            },
+        )];
+        s.mechanics
+            .set_insert_ability_priority("medic", "aid", InsertAbilityPriority::HealAlly)
+            .keep_unselectable_target = keep;
+        s.mechanics.register_trigger(hook(
+            "medic",
+            BattleEvent::UnitHpLost,
+            vec![Effect::Request {
+                kind: RequestKind::InsertEffects,
+                action: Some("aid".into()),
+                target: Target::EventTarget,
+            }],
+        ));
+        let r = run(s);
+        let allowed = keep && !hide_first;
+        close(state(&r, "a").hp, if allowed { 450. } else { 350. });
+        assert_eq!(
+            r.events.iter().any(|e| e.kind == "insert_effect_start"),
+            allowed
+        );
+    }
+}
+
+#[test]
+fn a_bound_insert_can_abort_at_start_and_only_completes_on_success() {
+    for (interrupt, revive) in [(false, false), (true, false), (true, true)] {
+        let mut caster = unit("caster", 100.);
+        let mut ally = unit("ally", 10.);
+        ally.initial_hp = 300.;
+        caster.actions.push(Action::insert_effects(
+            "aid",
+            vec![Effect::Heal {
+                scale: Scale::MaxHp,
+                ratio: 0.1,
+                flat: 0.,
+                target: Target::AbilityTarget,
+            }],
+        ));
+        let mut s = scenario(vec![caster, ally], vec![vec![unit("e", 1.)]]);
+        s.max_av = 1.;
+        s.mechanics.register_trigger(hook(
+            "caster",
+            BattleEvent::BattleStart,
+            vec![Effect::Request {
+                kind: RequestKind::InsertEffects,
+                action: Some("aid".into()),
+                target: Target::AllyLowestHp,
+            }],
+        ));
+        let energy = |amount| Effect::Energy {
+            amount,
+            target: Target::EventTarget,
+        };
+        let mut start = vec![energy(1.)];
+        if revive {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 1.,
+                av_penalty: 0.,
+            });
+            start.push(Effect::SetHpFraction {
+                fraction: 0.,
+                target: Target::SelfUnit,
+            });
+        } else if interrupt {
+            start.push(restrict_turn(
+                &mut s,
+                "freeze",
+                Permission::Action,
+                Target::SelfUnit,
+                None,
+            ));
+        }
+        for (event, effects) in [
+            (BattleEvent::InsertEffectsQueued, vec![energy(2.)]),
+            (BattleEvent::InsertEffectsStart, start),
+            (BattleEvent::InsertEffectsFinish, vec![energy(10.)]),
+            (BattleEvent::InsertEffectsAbort, vec![energy(20.)]),
+        ] {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("caster".into()),
+                action: Some("aid".into()),
+                ..hook("caster", event, effects)
+            });
+        }
+        let r = run(s);
+        let target = state(&r, "ally");
+        if revive {
+            close(state(&r, "caster").hp, 1000.);
+        }
+        close(target.hp, if interrupt { 300. } else { 400. });
+        close(target.energy, if interrupt { 23. } else { 13. });
+        assert_eq!(r.actions, 0);
+    }
+}
+
+#[test]
+fn inserted_actions_compare_only_their_own_priorities_before_abilities() {
+    let mut a = unit("a", 100.);
+    a.actions = vec![action("selected", vec![damage(1., Target::AllEnemies)])];
+    for id in ["chain", "assist1", "assist2"] {
+        a.actions
+            .push(action(id, vec![damage(1., Target::AllEnemies)]));
+    }
+    a.actions.push(Action::insert_effects(
+        "heal",
+        vec![Effect::Energy {
+            amount: 5.,
+            target: Target::SelfUnit,
+        }],
+    ));
+    let mut s = scenario(vec![a], vec![vec![unit("e", 1.)]]);
+    s.max_av = 1.;
+    s.mechanics
+        .set_insert_ability_priority("a", "heal", InsertAbilityPriority::HealAlly);
+    let mut effects = vec![
+        Effect::request_insert_effects("heal"),
+        Effect::RequestExtraTurn {
+            priority: InsertActionPriority::Chain,
+        },
+    ];
+    for (id, priority) in [
+        ("chain", InsertActionPriority::Chain),
+        ("assist1", InsertActionPriority::Assist),
+        ("assist2", InsertActionPriority::Assist),
+    ] {
+        s.mechanics
+            .set_insert_action_priority("a", RequestKind::ExtraTurn, id, priority);
+        effects.push(request(RequestKind::ExtraTurn, Some(id)));
+    }
+    // 同一执行者的两次未选招回合来自不同来源，后入队的通用连击应排在助战前。
+    effects.push(request(RequestKind::ExtraTurn, None));
+    s.mechanics
+        .register_trigger(hook("a", BattleEvent::BattleStart, effects));
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    let r = run(file.battle);
+    assert_eq!(
+        r.events
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "action" | "energy"))
+            .filter_map(|e| e.action.as_deref())
+            .collect::<Vec<_>>(),
+        ["selected", "assist1", "assist2", "selected", "chain", "heal"]
+    );
+    assert_eq!(r.actions, 5);
+}
+
+#[test]
 fn initialization_and_each_wave_dispatch_real_effects() {
     let mut a = unit("a", 100.0);
     a.actions = vec![action("kill", vec![damage(1000.0, Target::AllEnemies)])];

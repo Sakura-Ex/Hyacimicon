@@ -979,7 +979,8 @@ mod recorded {
                 "energy" => s.allies[1].initial_energy = 19.,
                 _ => s.ally_skill_points.initial = 0,
             }
-            let r = play(&s, None, None, None, 3).unwrap();
+            // 追击作废沿用已放弃的窗口，无需再提交一次跳过。
+            let r = play(&s, None, None, None, 2).unwrap();
             assert_eq!(r.actions, 1, "{reason}");
             close(state(&r, "hunter").energy, s.allies[1].initial_energy);
             assert_eq!(r.ally_skill_points, s.ally_skill_points.initial);

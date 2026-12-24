@@ -3,6 +3,8 @@ mod dynamic;
 mod field;
 use crate::model::performers::ResourceId;
 mod memosprites;
+mod scheduler;
+pub(super) use scheduler::PendingQueue;
 mod status_links;
 use super::*;
 use field::FieldIndex;
@@ -23,6 +25,15 @@ fn valid_initial_energy(unit: &Unit, effective_max: f64) -> bool {
 
 pub(super) fn validate_action_energy(id: &str, actions: &[Action]) -> Result<(), String> {
     for action in actions {
+        if action.kind == ActionKind::InsertEffects
+            && (!action.valid_insert_effects()
+                || actions.iter().filter(|a| a.id == action.id).count() != 1)
+        {
+            return Err(format!(
+                "invalid or duplicate inserted effect {id:?}/{:?}",
+                action.id
+            ));
+        }
         for (field, value) in [
             ("energy_cost", action.energy_cost),
             ("energy_gain", action.energy_gain),
@@ -611,89 +622,6 @@ impl NaturalTurn {
     }
 }
 
-enum ReadyRequest {
-    Turn(usize),
-    Action,
-}
-
-/// 额外回合优先，随后按入队顺序执行追击和额外战技。
-#[derive(Clone, Default)]
-pub(super) struct PendingQueue {
-    turns: std::collections::VecDeque<Pending>,
-    direct_actions: std::collections::VecDeque<Pending>,
-}
-
-impl PendingQueue {
-    pub(super) const LIMIT: usize = 10_000;
-
-    pub(super) fn push(&mut self, request: Pending) {
-        match request.kind {
-            RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn => {
-                self.turns.push_back(request)
-            }
-            RequestKind::FollowUp | RequestKind::ExtraSkill | RequestKind::InsertEffects => {
-                self.direct_actions.push_back(request)
-            }
-        }
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.turns.len() + self.direct_actions.len()
-    }
-
-    /// 只撤销指定监听的插入位置，保持其他请求的相对顺序。
-    pub(super) fn cancel_ordered(&mut self, actor: usize, action: ActionId, kind: RequestKind) {
-        self.direct_actions.retain(|p| {
-            p.actor != actor || p.summon.is_some() || p.action != Some(action) || p.kind != kind
-        });
-    }
-
-    pub(super) fn clear_inserts(&mut self, actor: usize) {
-        self.direct_actions
-            .retain(|p| p.actor != actor || p.kind != RequestKind::InsertEffects);
-    }
-
-    pub(super) fn has_ultimate(&self, actor: usize) -> bool {
-        self.turns
-            .iter()
-            .any(|p| p.actor == actor && p.kind == RequestKind::Ultimate)
-    }
-    pub(super) fn has_follow_up(&self, actor: usize, action: ActionId) -> bool {
-        self.direct_actions.iter().any(|p| {
-            p.kind == RequestKind::FollowUp
-                && p.actor == actor
-                && p.summon.is_none()
-                && p.action == Some(action)
-        })
-    }
-
-    pub(super) fn duplicate(&self, request: &Pending) -> bool {
-        use TargetPolicy::{AllyCounter, Counter};
-        match request.target_policy {
-            _ if request.kind == RequestKind::InsertEffects => {
-                self.direct_actions.iter().any(|p| {
-                    p.kind == request.kind && p.actor == request.actor && p.action == request.action
-                })
-            }
-            Counter | AllyCounter { .. } => self.direct_actions.iter().any(|p| {
-                p.actor == request.actor
-                    && p.action == request.action
-                    && match (p.target_policy, request.target_policy) {
-                        (Counter, Counter) => true,
-                        (AllyCounter { attack: a, .. }, AllyCounter { attack: b, .. }) => a == b,
-                        _ => false,
-                    }
-            }),
-            _ if request.kind == RequestKind::FreeUltimate => self.turns.iter().any(|p| {
-                p.kind == RequestKind::FreeUltimate
-                    && p.actor == request.actor
-                    && p.action == request.action
-            }),
-            _ => request.kind == RequestKind::Ultimate && self.has_ultimate(request.actor),
-        }
-    }
-}
-
 /// A free action that retains the defeated runtime owner and lethal source.
 #[derive(Clone)]
 pub(super) struct PendingDeathRattle {
@@ -863,78 +791,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && (unit.ally || !self.enemy_timeline_suspension.active())
     }
 
-    /// 插入终结技也能触发这类请求，先执行再恢复原选招。
-    pub(super) fn uninterrupted_turn(&self) -> Option<usize> {
-        let ids = &self.input.mechanics.uninterruptible_extra_turns;
-        if ids.is_empty() {
-            return None;
-        }
-        self.pending.turns.iter().position(|p| {
-            p.kind == RequestKind::ExtraTurn
-                && ids.contains(self.units[p.actor].spec.id)
-                && (self.units[p.actor].ally || !self.enemy_timeline_suspension.active())
-        })
-    }
-
-    /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
-    fn ready_request(&self) -> Option<ReadyRequest> {
-        if let Some(i) = self.uninterrupted_turn() {
-            return Some(ReadyRequest::Turn(i));
-        }
-        let turns = &self.pending.turns;
-        // 同回合续选前可以插入终结技和追击，普通额外回合等本回合结束。
-        let index = if !self.continuations.is_empty() {
-            turns.iter().position(|p| {
-                matches!(p.kind, RequestKind::Ultimate | RequestKind::FreeUltimate)
-                    && (!self.enemy_timeline_suspension.active()
-                        || self.units[p.actor].ally
-                        || !self.units[p.actor].alive())
-            })
-        } else if self.enemy_timeline_suspension.active() {
-            turns
-                .iter()
-                .position(|p| self.units[p.actor].ally || !self.units[p.actor].alive())
-        } else {
-            (!turns.is_empty()).then_some(0)
-        };
-        if let Some(i) = index {
-            return (self.turn.is_none()
-                || matches!(
-                    turns[i].kind,
-                    RequestKind::Ultimate | RequestKind::FreeUltimate
-                ))
-            .then_some(ReadyRequest::Turn(i));
-        }
-        if self.continuations.is_empty() && matches!(self.turn, Some(NaturalTurn::Selecting(_))) {
-            return None;
-        }
-        (!self.pending.direct_actions.is_empty()).then_some(ReadyRequest::Action)
-    }
-    pub(super) fn has_ready_request(&self) -> bool {
-        self.ready_request().is_some()
-    }
-
-    pub(super) fn take_ending_extra_turn(&mut self) -> Option<usize> {
-        let actor = self.closing_extra_turn?;
-        if let Some(ReadyRequest::Turn(i)) = self.ready_request() {
-            if matches!(
-                self.pending.turns[i].kind,
-                RequestKind::Ultimate | RequestKind::FreeUltimate
-            ) {
-                return None;
-            }
-        }
-        self.closing_extra_turn = None;
-        Some(actor)
-    }
-
-    pub(super) fn pop_ready_request(&mut self) -> Option<Pending> {
-        match self.ready_request()? {
-            ReadyRequest::Turn(i) => self.pending.turns.remove(i),
-            ReadyRequest::Action => self.pending.direct_actions.pop_front(),
-        }
-    }
-
     /// Read the actor's current stat for a damage, heal, or shield effect.
     pub(super) fn scale(&self, actor: usize, scale: Scale) -> Result<f64, String> {
         match scale {
@@ -1025,6 +881,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         s.validate_enemy_phases()?;
+        scheduler::validate_priorities(s)?;
         let control = Self::prepare_control(s)?;
         for (id, phases) in &s.mechanics.enemy_phases {
             for actions in phases.iter().filter_map(|p| p.actions.as_deref()) {
@@ -1532,9 +1389,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 首波结束时清除尚未执行的开场请求，保留其他已登记动作。
     pub(super) fn expire_opening_battle_event(&mut self) {
         if let Some(actor) = self.opening_event_actor {
-            self.pending
-                .direct_actions
-                .retain(|request| request.actor != actor);
+            self.pending.remove_actor(actor);
         }
     }
 
@@ -1643,9 +1498,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 );
             }
         }
-        self.pending
-            .direct_actions
-            .retain(|p| p.actor != owner || p.summon.is_none());
+        self.pending.remove_summons(owner);
     }
 
     /// 新建条目和会话复用的条目共用一份实时字段更新逻辑。
@@ -1775,7 +1628,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     }) && !unit.modifiers.restricted(Permission::Ultimate)
                 }
                 ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
-                ActionKind::Elation => false,
+                ActionKind::Elation | ActionKind::InsertEffects => false,
             }
     }
 }

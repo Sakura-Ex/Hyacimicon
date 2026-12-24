@@ -298,7 +298,9 @@ impl<F: DamageFormula> State<'_, F> {
                     .ok_or("context target used outside a retarget scope")?;
                 self.units[index].alive().then_some(index)
             }
-            Target::AbilityTarget => self.bound_target.filter(|&i| self.selectable(actor, i)),
+            Target::AbilityTarget => self
+                .bound_target
+                .filter(|&i| self.can_use_bound_target(actor, action, i)),
             Target::SelfUnit => self.units[actor].alive().then_some(actor),
             Target::OwnedMemosprite => self.owned_memosprite(actor),
             Target::MemospriteOwner => self.memosprite_owner(actor),

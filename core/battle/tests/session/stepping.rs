@@ -310,6 +310,65 @@ fn hook(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
 }
 
 #[test]
+fn discarded_requests_and_pure_effects_only_offer_newly_unlocked_ultimates() {
+    for unlock in [false, true] {
+        let mut hero = unit("hero", 100.);
+        hero.initial_energy = 10.;
+        for (id, energy_cost) in [("ready", 10.), ("later", 20.)] {
+            hero.actions.push(Action {
+                kind: ActionKind::Ultimate,
+                energy_cost,
+                ..action(id, vec![damage(1., Target::AllEnemies)])
+            });
+        }
+        let mut ally = unit("ally", 1.);
+        ally.actions.push(Action {
+            kind: ActionKind::FollowUp,
+            ..action(
+                "refill",
+                vec![Effect::Energy {
+                    amount: 10.,
+                    target: Target::AllAllies,
+                }],
+            )
+        });
+        let mut s = scenario(vec![hero, ally], vec![vec![unit("enemy", 1.)]]);
+        s.max_av = 10.;
+        let mut effects = vec![Effect::Request {
+            kind: RequestKind::InsertEffects,
+            action: Some("refill".into()),
+            target: Target::SelfUnit,
+        }];
+        if !unlock {
+            effects.push(restrict_turn(
+                &mut s,
+                "lock",
+                Permission::Action,
+                Target::SelfUnit,
+                None,
+            ));
+        }
+        s.mechanics
+            .register_trigger(Trigger::new("ally", BattleEvent::BattleStart, effects));
+        let mut session = BattleSession::new(&s, 7).unwrap();
+        let d = decision(&mut session);
+        assert_eq!(d.legal.len(), 1);
+        assert_eq!(d.legal[0].action, 1);
+        session.submit(d.id, None).unwrap();
+        if unlock {
+            let d = decision(&mut session);
+            assert_eq!(d.legal.len(), 1);
+            assert_eq!(d.legal[0].action, 2);
+            session.submit(d.id, None).unwrap();
+        }
+        assert!(matches!(
+            session.advance().unwrap(),
+            BattleStep::Finished(_)
+        ));
+    }
+}
+
+#[test]
 fn paused_reads_invalid_choices_and_stale_ids_leave_the_decision_unchanged() {
     let mut hero = unit("hero", 100.0);
     let mut skill = action("paid", vec![damage(10.0, Target::AllEnemies)]);

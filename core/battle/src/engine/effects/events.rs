@@ -80,7 +80,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    /// 先处理适用状态到期，再按声明顺序运行事件监听器。
+    /// 先处理适用状态到期，再按同一事件的优先级和登记顺序运行监听器。
     pub(in crate::engine) fn dispatch(
         &mut self,
         event: BattleEvent,
@@ -759,6 +759,9 @@ impl<F: DamageFormula> State<'_, F> {
                 context,
             )?;
         }
+        if loss > 0. {
+            self.notify_hp_change(target, context.source, action)?;
+        }
         if matches!(context.change, EventResult::Consumption { .. }) && loss > 0.0 {
             self.dispatch_event(
                 BattleEvent::HpConsumed,
@@ -884,7 +887,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(self.units[target].hp),
             None,
         );
-        Ok(())
+        self.notify_hp_change(target, Some(target.into()), _action)
     }
 
     /// 进入无法战斗后先结算死亡监听，再处理复活或最终退场。
@@ -907,7 +910,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None
         );
-        self.cancel_owner_inserts(target);
+        self.cancel_inserts_on_death(target);
         self.dispatch_event(
             BattleEvent::Death,
             Some(target.into()),
