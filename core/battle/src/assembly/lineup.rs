@@ -596,7 +596,7 @@ impl CharacterBuild {
 }
 
 impl BreakDamage {
-    pub(super) fn validate_panel(self) -> Result<(), String> {
+    pub(crate) fn validate_panel(self) -> Result<(), String> {
         if !self.level_multiplier.is_finite()
             || self.level_multiplier <= 0.
             || !self.stance_unit.is_finite()

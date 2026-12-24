@@ -33,11 +33,7 @@ pub(crate) mod preservation {
     pub(crate) mod aventurine;
     pub(crate) mod fu_xuan;
 }
-pub(crate) mod remembrance {
-    pub(crate) mod aglaea;
-    pub(crate) mod cyrene;
-    pub(crate) mod hyacine;
-}
+pub(crate) mod remembrance;
 
 /// 升到 7 至 10 级时每级计 1.25 步，其余每级计 1 步。
 pub(crate) fn skill_growth_steps(level: u8) -> f64 {

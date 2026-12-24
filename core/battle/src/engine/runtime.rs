@@ -84,7 +84,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .allows
                 .get(&actor)
                 .is_none_or(|check| check(&action.id, &self.performer_values(actor)))
-            && self.companions.iter().all(|w| w.allows(actor, &action.id))
+            && self.companions.allows(actor, &action.id)
             && (self.ally_choice(actor, action).is_none() || self.teammates(actor).next().is_some())
             && (self.front_weights(actor, action).is_none()
                 || self
@@ -123,9 +123,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。
     pub(super) fn character_before(&mut self, actor: Option<usize>, ally: bool) {
-        for w in &mut self.companions {
-            w.before(actor, ally);
-        }
+        self.companions.before(actor, ally);
     }
 
     pub(super) fn character_cast(&mut self, actor: usize, action: &Action) -> Result<(), String> {
@@ -159,9 +157,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.try_currency_wars_combo(actor, action)?;
             }
         } else {
-            for link in &mut self.companions {
-                link.after_action();
-            }
+            self.companions.after_action();
         }
         Ok(())
     }

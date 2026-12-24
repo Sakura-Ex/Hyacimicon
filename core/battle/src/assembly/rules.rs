@@ -9,12 +9,12 @@ use super::*;
     serde(default, deny_unknown_fields)
 )]
 pub struct CharacterRules {
-    /// 由 add_base_aglaea / add_aglaea 维护。未装配时不写入场景快照。
+    /// 主人实例对应的联动规则，按场景恢复独立状态。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
-    pub aglaea: std::collections::BTreeMap<String, (AglaeaBuild, Option<u8>)>,
+    pub links: std::collections::BTreeMap<String, LinkBuild>,
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -47,7 +47,7 @@ pub struct CharacterRules {
 #[cfg(feature = "diagnostics")]
 impl CharacterRules {
     pub(crate) fn is_empty(&self) -> bool {
-        self.aglaea.is_empty()
+        self.links.is_empty()
             && self.aventurine_sp.is_none()
             && self.yao_guang.is_none()
             && self.silver_wolf_999.is_none()

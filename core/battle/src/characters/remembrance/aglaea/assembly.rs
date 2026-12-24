@@ -39,7 +39,6 @@ pub(crate) fn prepare(
     if scene.line_row(scene.index()) != Some(BattleRow::Front)
         || unit.max_energy != 350.
         || scene.has_ultimate_resource()
-        || scene.has_aglaea()
         || scene.memosprite_conflict(&id)
         || !(unit.actions.is_empty() || waiting(&unit.actions))
     {
@@ -107,7 +106,7 @@ pub(crate) fn install_pair(
     for (priority, effect) in opening(build, id) {
         scene.add_opening(priority, vec![effect]);
     }
-    scene.set_aglaea(build, stars);
+    scene.register_link(LinkBuild::Weaver(build, stars))?;
     scene.set_actions(actions);
     Ok(())
 }
@@ -119,12 +118,18 @@ fn opening(build: AglaeaBuild, id: &str) -> impl Iterator<Item = (priority::Ente
         build
             .technique
             .then(|| (CreateMemosprite, Effect::SummonMemosprite { id: id.into() })),
-        build
-            .point_b3
-            .then_some((CharacterBuff, Effect::CompanionOpeningEnergy)),
-        build
-            .technique
-            .then_some((CharacterDamage, Effect::CompanionTechnique)),
+        build.point_b3.then_some((
+            CharacterBuff,
+            Effect::Linked {
+                event: LinkSignal::OpeningEnergy,
+            },
+        )),
+        build.technique.then_some((
+            CharacterDamage,
+            Effect::Linked {
+                event: LinkSignal::Technique,
+            },
+        )),
     ]
     .into_iter()
     .flatten()

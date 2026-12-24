@@ -649,7 +649,7 @@ pub(super) struct State<'a, F> {
     pub(super) form: Option<super::runtime::Form<'a>>,
     pub(super) form_actions: super::runtime::FormActions<'a>,
     pub(super) defeated_enemies: u32,
-    pub(super) companions: Vec<Companion<'a>>,
+    pub(super) companions: super::companions::Links<'a>,
     /// 借用的组装后配置。
     pub(super) input: &'a Scenario,
     pub(super) element_profiles: std::borrow::Cow<'a, ElementProfiles>,
@@ -879,7 +879,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 validate_action_energy(id, actions)?;
             }
         }
-        let companions = Companion::prepare(s)?;
+        let companions = super::companions::Links::prepare(s)?;
         let occupation_owner = s
             .mechanics
             .hp_occupation

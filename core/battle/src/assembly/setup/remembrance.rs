@@ -1,8 +1,5 @@
 use super::*;
-use crate::characters::{
-    destruction::phainon,
-    remembrance::{aglaea::Aglaea, cyrene},
-};
+use crate::characters::{destruction::phainon, remembrance::cyrene};
 use crate::elements::Element;
 use std::collections::BTreeMap;
 
@@ -35,7 +32,7 @@ impl Memosprite {
 
 impl CharacterSetup<'_> {
     /// 单人入口可能没有预先建立玩法面板，按各自的实际阵位补齐。
-    pub(crate) fn prepare_aglaea_panel(&mut self, eidolons: u8) -> Result<(), String> {
+    pub(crate) fn prepare_linked_panel(&mut self, eidolons: u8) -> Result<(), String> {
         let m = &mut self.mechanics;
         if m.currency_wars.is_empty() {
             m.currency_wars = (0..self.allies.len())
@@ -44,11 +41,9 @@ impl CharacterSetup<'_> {
                     ..Default::default()
                 })
                 .collect();
-            // 首次启用玩法面板时，先前由本体入口安装的衣匠也需要主人的面板。
+            // 首次启用玩法面板时，先前由本体入口安装的忆灵也需要主人的面板。
             for sprite in &mut m.memosprites {
-                if sprite.currency_wars.is_some()
-                    || !m.characters.aglaea.contains_key(&sprite.owner)
-                    || sprite.unit.id != Aglaea::sprite_id(&sprite.owner)
+                if sprite.currency_wars.is_some() || !m.characters.links.contains_key(&sprite.owner)
                 {
                     continue;
                 }
@@ -56,7 +51,7 @@ impl CharacterSetup<'_> {
                     .allies
                     .iter()
                     .position(|unit| unit.id == sprite.owner)
-                    .ok_or_else(|| format!("missing Garmentmaker owner {:?}", sprite.owner))?;
+                    .ok_or_else(|| format!("missing memosprite owner {:?}", sprite.owner))?;
                 sprite.inherit_panel(&m.currency_wars[owner]);
             }
         }
@@ -64,21 +59,22 @@ impl CharacterSetup<'_> {
         let panel = m
             .currency_wars
             .get_mut(self.index)
-            .ok_or("missing Aglaea panel")?;
+            .ok_or("missing owner panel")?;
         panel.row = row;
         panel.eidolons = eidolons;
         Ok(())
     }
 
-    pub(crate) fn has_aglaea(&self) -> bool {
-        self.mechanics.characters.aglaea.contains_key(self.owner())
-    }
-
-    pub(crate) fn set_aglaea(&mut self, build: AglaeaBuild, stars: Option<u8>) {
-        self.mechanics
-            .characters
-            .aglaea
-            .insert(self.allies[self.index].id.clone(), (build, stars));
+    /// 只允许当前主人登记自身的联动配置。
+    pub(crate) fn register_link(&mut self, build: LinkBuild) -> Result<(), String> {
+        let id = &self.allies[self.index].id;
+        match self.mechanics.characters.links.entry(id.clone()) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(build);
+                Ok(())
+            }
+            _ => Err(format!("duplicate link for {id:?}")),
+        }
     }
 
     pub(crate) fn bind_resource_form(&mut self, form: UltimateForm) {

@@ -26,7 +26,7 @@ pub(crate) fn install_build(
 ) -> Result<(), String> {
     let rates = Rates::at(stars)?;
     let id = assembly::prepare(scene, build, prepared)?;
-    scene.prepare_aglaea_panel(build.eidolons)?;
+    scene.prepare_linked_panel(build.eidolons)?;
     scene.set_panel_base(Some(rates.front), None, 0.25, 0.)?;
     if !prepared && scene.unit().initial_energy == 0. {
         scene.set_initial_energy(330.);

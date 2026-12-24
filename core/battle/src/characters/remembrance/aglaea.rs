@@ -1,8 +1,10 @@
 //! 4.7 dfdfe3337 的 AvatarSkillConfig、AvatarServantSkillConfig 和 AvatarRankConfig。
 //! 星魂三提升普攻、战技和忆灵天赋，星魂五提升终结技、天赋和忆灵技。
 pub(crate) mod assembly;
+mod build;
 mod runtime;
-pub(crate) use runtime::{Aglaea, AttackGroupOutcome};
+pub use build::*;
+pub(super) use runtime::Aglaea;
 
 use crate::model::*;
 use crate::{

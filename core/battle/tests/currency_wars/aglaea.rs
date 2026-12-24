@@ -686,20 +686,15 @@ fn invalid_account_levels_do_not_partially_install_a_sprite() {
         let mut s = fixture(175., 1);
         assert!(s.add_aglaea(OWNER, 1, build).is_err());
         assert!(s.mechanics.memosprites.is_empty());
-        assert!(s.mechanics.characters.aglaea.is_empty());
+        assert!(s.mechanics.characters.links.is_empty());
     }
 }
 
 #[test]
 fn invalid_saved_aglaea_configuration_fails_before_any_action() {
     let mut s = base(175., 0, 1);
-    s.mechanics
-        .characters
-        .aglaea
-        .get_mut(OWNER)
-        .unwrap()
-        .0
-        .basic_level = 0;
+    let LinkBuild::Weaver(build, _) = s.mechanics.characters.links.get_mut(OWNER).unwrap();
+    build.basic_level = 0;
     assert!(BattleSession::new(&s, 42).is_err());
     let mut s = base(175., 0, 1);
     s.mechanics.memosprites.clear();
@@ -928,6 +923,107 @@ fn stored_garmentmaker_scenes_preserve_inherited_and_custom_base_speeds() {
             let (owner, sprite) = opening_field_speeds(input);
             close(owner, 172.);
             close(sprite, expected);
+        }
+    }
+}
+
+#[test]
+fn linked_opening_is_rejected_without_its_owner_rule() {
+    let mut s = fixture(20., 1);
+    s.mechanics.register_trigger_at(
+        -80,
+        Trigger::new(
+            OWNER,
+            BattleEvent::BattleStart,
+            vec![Effect::Linked {
+                event: LinkSignal::OpeningEnergy,
+            }],
+        ),
+    );
+    assert!(BattleSession::new(&s, 42).is_err());
+}
+
+#[test]
+fn mixed_pair_openings_and_projections_stay_with_their_owner() {
+    let mut s = scenario(
+        vec![unit("base", 100.), unit("war", 110.)],
+        vec![vec![unit("foe", 1.)]],
+    );
+    s.max_av = 1.;
+    for u in &mut s.allies {
+        u.max_energy = 350.;
+        u.initial_energy = 20.;
+        u.actions.clear();
+    }
+    s.add_base_aglaea(
+        "base",
+        AglaeaBuild {
+            technique: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    s.add_aglaea(
+        "war",
+        1,
+        AglaeaBuild {
+            point_b3: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, "base").energy, 215.);
+    close(state(&result, "war").energy, 20.);
+    assert!(!state(&result, "base")
+        .dynamic_values
+        .contains_key(AGLAEA_EDGE));
+    assert!(state(&result, "war")
+        .dynamic_values
+        .contains_key(AGLAEA_EDGE));
+    assert!(state(&result, "base/garmentmaker").hp > 0.);
+}
+
+#[test]
+fn unrelated_sprite_and_its_owner_do_not_inherit_weaving_rules() {
+    use BattleRow::Front;
+    for reverse in [false, true] {
+        let mut units = vec![(unit(OWNER, 100.), Front), (unit("healer", 140.), Front)];
+        if reverse {
+            units.reverse();
+        }
+        let mut s = quantum_scene(units, 1);
+        for p in s.mechanics.element_profiles.values_mut() {
+            p.damage_bonus.insert(Element::Wind, 0.);
+            p.resistance.insert(Element::Wind, 0.);
+        }
+        let mut b = CharacterBuild::new(OWNER, 140202);
+        b.technique = true;
+        let mut healer = CharacterBuild::new("healer", 140902);
+        healer.initial_energy = Some(140.);
+        s.install_lineup(&[b, healer], TeamBuild::default())
+            .unwrap();
+        // 风堇以终结技召唤小伊，在衣匠首次倒计时到期前观测。
+        s.max_av = 90.;
+        s.max_actions = 20;
+        let other = &s
+            .mechanics
+            .memosprites
+            .iter()
+            .find(|m| m.owner == "healer")
+            .unwrap()
+            .unit
+            .id;
+        let r = simulate(&s, 42).unwrap();
+        assert!(state(&r, SPRITE)
+            .dynamic_values
+            .contains_key(AGLAEA_SPEED_STACKS));
+        for id in ["healer", other.as_str()] {
+            let u = state(&r, id);
+            assert!(u.hp > 0.);
+            for k in [AGLAEA_SPEED_STACKS, AGLAEA_EDGE, AGLAEA_LAYERS] {
+                assert!(!u.dynamic_values.contains_key(k));
+            }
         }
     }
 }

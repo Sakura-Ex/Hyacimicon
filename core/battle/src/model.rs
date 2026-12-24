@@ -1,7 +1,7 @@
 //! 战斗组装输入和执行结果的公开入口。
 mod action;
 pub use crate::assembly::*;
-pub(crate) use crate::assembly::{waiting, CharacterSetup, Companion, Team, TeamLinkSetup};
+pub(crate) use crate::assembly::{waiting, CharacterSetup, Team, TeamLinkSetup};
 mod control;
 mod enemy_phases;
 pub use control::*;

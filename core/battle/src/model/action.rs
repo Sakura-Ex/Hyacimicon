@@ -246,10 +246,10 @@ pub enum Effect {
     SplitMomentDamage {
         ratio: f64,
     },
-    /// 按主人的组合规则补足开场能量，读取监听执行时的当前余额。
-    CompanionOpeningEnergy,
-    /// 按主人的组合规则结算秘技回能、伤害和标记。忆灵由开场召唤效果提前创建。
-    CompanionTechnique,
+    /// 向施放者登记的联动规则发送角色定义的事件。
+    Linked {
+        event: LinkSignal,
+    },
     /// 主人召唤指定忆灵。同名实例在场时保留其状态。
     SummonMemosprite {
         id: String,

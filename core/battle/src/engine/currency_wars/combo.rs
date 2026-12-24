@@ -17,11 +17,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         // 施放者的连携加成与耗点等来源的动态加成合并判定一次。
-        let companion_rate = self
-            .companions
-            .iter()
-            .find(|w| w.owner() == actor)
-            .map_or(0., |link| link.combo_rate());
+        let companion_rate = self.companions.combo_rate(actor);
         let base_rate = self.units[actor]
             .dynamic_values
             .get(crate::model::CURRENCY_WARS_BASE_COMBO_RATE)
