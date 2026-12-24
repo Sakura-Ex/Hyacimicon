@@ -340,6 +340,21 @@ const AVENTURINE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+/// 4.8.0 白露本体。战技和天赋在三魂升级，普攻和终结技在五魂升级。
+const BAILU: CharacterRegistration = CharacterRegistration {
+    id: 1211,
+    growth: STANDARD,
+    base_id: 1211,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Abundance),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 100.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::abundance::bailu::install(scene, build),
+};
+
 /// 4.8 AvatarConfig 1105。两种站位共享 90 点能量上限。
 const NATASHA: CharacterRegistration = CharacterRegistration {
     id: 1105,
@@ -569,6 +584,15 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
 };
 
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    BAILU,
+    CharacterRegistration {
+        id: 121102,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 50.,
+        install: crate::currency_wars::characters::abundance::install_bailu,
+        ..BAILU
+    },
     NATASHA,
     CharacterRegistration {
         id: 110502,

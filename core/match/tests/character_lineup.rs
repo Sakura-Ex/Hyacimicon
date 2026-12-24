@@ -2676,3 +2676,76 @@ fn natasha_uses_her_base_actions_after_repositioning_and_keeps_kafka_in_front() 
         assert!(r.actions >= 2);
     }
 }
+
+#[test]
+fn bailu_switches_from_permanent_invigoration_to_base_kit_beside_clara() {
+    let mut catalog =
+        CharacterCatalog::new([2, 1, 0, 0, 1].map(|n| vec![CharacterSpec { max_stars: 4 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 121102, 110702])
+        .unwrap();
+    let mut game = paired_at_cost(catalog, 5, 2);
+    for front in [false, true] {
+        let ticket = if front {
+            game.leave_battle().unwrap();
+            game.reposition(Field(5), Field(1)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        } else {
+            game.start_battle(|| 42).unwrap()
+        };
+        let mut s = scene();
+        s.allies.truncate(2);
+        s.max_actions = 1;
+        ticket
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
+            .unwrap();
+        assert_eq!(s.allies[0].max_energy, 110.);
+        assert_eq!(s.mechanics.automatic_allies.contains("right"), !front);
+        assert_eq!(
+            s.allies[1]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Ultimate),
+            front
+        );
+        let hp = s.allies[0].stats.max_hp;
+        let r = simulate(&s, ticket.seed).unwrap();
+        assert_eq!(r.actions, 1);
+        let clara = &r.units[0];
+        assert_eq!(clara.max_hp > hp, !front);
+    }
+}
+
+#[test]
+fn bailu_uses_live_membership_even_below_activation_and_replaces_stale_bindings() {
+    let bonus = |shared: bool| {
+        let mut catalog =
+            CharacterCatalog::new([2, 1, 0, 0, 1].map(|n| vec![CharacterSpec { max_stars: 4 }; n]));
+        let link = catalog
+            .define_s2_trait(100702, run_core::TraitKind::Faction, [3])
+            .unwrap();
+        let source = catalog.character_id(2, 0);
+        let other = if shared {
+            catalog.character_id(5, 0)
+        } else {
+            catalog.character_id(1, 0)
+        };
+        catalog.set_innate_traits(source, [link]);
+        catalog.set_innate_traits(other, [link]);
+        catalog
+            .bind_s2_roles(&[100402, 111202, 121102, 110702])
+            .unwrap();
+        let mut game = paired_at_cost(catalog, 5, 2);
+        let ticket = game.start_battle(|| 42).unwrap();
+        let mut s = scene();
+        s.allies.truncate(2);
+        let mut input = team();
+        input.member_traits.insert("right".into(), vec![100702]);
+        input.member_traits.insert("left".into(), vec![100702]);
+        ticket
+            .install_lineup_with(&game, &mut s, input, |_, _| {})
+            .unwrap();
+        s.mechanics.currency_wars[0].damage_bonus
+    };
+    assert!((bonus(true) - bonus(false) - 0.6).abs() < 1e-9);
+}

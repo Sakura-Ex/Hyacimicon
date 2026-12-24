@@ -95,6 +95,12 @@ impl BattleStartExt for BattleStart {
         let (mut prepared, lineup) = prepare(self, game, scene, members, configure)?;
         merge_svarog(&roster.svarog, &mut team.svarog)?;
         team.trait_status = roster.traits;
+        // 转化前把运营成员与战斗实例一一绑定，后续按实例 ID 查找共享羁绊。
+        team.member_traits = members
+            .iter()
+            .zip(&lineup)
+            .map(|(member, build)| (build.owner.clone(), member.trait_ids.clone()))
+            .collect();
         // 按运营名单计入仅贡献羁绊的成员，星级取本场升星后的值。
         const TRAILBLAZE: u32 = 100502;
         team.trailblaze_stars = team

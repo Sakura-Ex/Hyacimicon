@@ -1,13 +1,16 @@
-//! 4.7 GridFightRoleStar 110702、GridFightFrontSkill 1107020101–0403。
+//! 克拉拉 S2 前台。4.8.0（1d1c113d0） GridFightRoleStar 110702、GridFightFrontSkill 1107020101–0403。
 use crate::{
     characters::destruction::clara::{apply, change, install_with, register, status, Parameters},
     expression::Expression,
-    model::{CharacterBuild, CharacterSetup, Effect, SvarogBuild, Target},
+    model::{
+        CharacterBuild, CharacterSetup, CounterFallback, Effect, ModifierKey, SvarogBuild, Target,
+    },
     modifiers::{CurrencyWarsProperty, ModifierDefinition, Property, StackMode},
 };
 
 pub(crate) use crate::characters::destruction::clara::Upgrades;
 
+/// 读取星级对应的面板与倍率，将超级拼装效果接入本体的前台动作。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -30,15 +33,17 @@ pub(crate) fn install(
         charges: 3.,
         // Avatar_GridFight_S2_Klara_00_Skill02_Phase02 的两组 PerProjectileDamage。
         volley: true,
+        // PassiveSkill01_SelectTarget 在原攻击者失效时从存活敌人中补选。
+        on_invalid: CounterFallback::RandomEnemy,
         before_counter: upgrades.before_counter(),
         after_skill: upgrades.after_skill(),
     };
     install_with(scene, input, &p, &upgrades)
 }
 
-const LUCK: &str = "clara.front.luck";
-const VULNERABILITY: &str = "clara.front.vulnerability";
-const DEFENSE: &str = "clara.front.defense";
+const LUCK: ModifierKey = ModifierKey::new("clara.front.luck");
+const VULNERABILITY: ModifierKey = ModifierKey::new("clara.front.vulnerability");
+const DEFENSE: ModifierKey = ModifierKey::new("clara.front.defense");
 
 impl Upgrades {
     /// GridFightTraitMazebuffS2 110000031–042。同系列取最高级，天命改读 Lv2。

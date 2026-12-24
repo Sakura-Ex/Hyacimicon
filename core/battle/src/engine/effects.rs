@@ -371,6 +371,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.attack.guarded_target = self.event.target;
             }
+            Effect::PreventDeathByHealer { ratio, flat } => {
+                self.prevent_death_by_healer(actor, action, ratio, flat)?
+            }
             Effect::PreventDeathHeal { fraction } => {
                 self.prevent_death_heal(action, fraction, false)?
             }

@@ -1,9 +1,28 @@
 pub(crate) mod abundance {
+    pub(crate) mod bailu;
     pub(crate) mod huohuo;
     pub(crate) mod luocha;
     pub(crate) mod natasha;
 
     use crate::model::*;
+
+    /// 白露 121102 前台沿用本体技能和按星级换算的玩法面板，后台使用战斗事件 62511。
+    pub(crate) fn install_bailu(
+        scene: &mut CharacterSetup<'_>,
+        b: &CharacterBuild,
+        reg: &CharacterRegistration,
+        team: &Team,
+    ) -> Result<(), String> {
+        if scene.row() == BattleRow::Back {
+            return bailu::install(scene, b, reg, team);
+        }
+        install_front_panel(scene, b, 1.)?;
+        scene.set_value(
+            CURRENCY_WARS_BASE_COMBO_RATE.into(),
+            [0.15, 0.2, 0.3, 0.4][usize::from(b.stars - 1)],
+        );
+        crate::characters::abundance::bailu::install(scene, b)
+    }
 
     /// S2 的 110502 默认在后台。前台没有技能替换，沿用本体。
     pub(crate) fn install_natasha(
@@ -15,14 +34,23 @@ pub(crate) mod abundance {
         if scene.row() == BattleRow::Back {
             return natasha::install(scene, b, reg, team);
         }
+        install_front_panel(scene, b, 2.)?;
+        crate::characters::abundance::natasha::install(scene, b)
+    }
+
+    /// 按 S2 共用星级表设置两排基础倍率，并传入各自的伤害修正。
+    fn install_front_panel(
+        scene: &mut CharacterSetup<'_>,
+        b: &CharacterBuild,
+        correction: f64,
+    ) -> Result<(), String> {
         let i = usize::from(b.stars - 1);
         scene.set_panel_base(
             Some([100., 140., 180., 220.][i]),
             Some([125., 175., 225., 275.][i]),
-            2.,
+            correction,
             0.,
-        )?;
-        crate::characters::abundance::natasha::install(scene, b)
+        )
     }
 }
 pub(crate) mod destruction {

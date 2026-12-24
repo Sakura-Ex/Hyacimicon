@@ -1,6 +1,6 @@
 //! 主动耗血绕过护盾。普通治疗与表达式治疗共用加成和溢出计算。
 use crate::engine::*;
-use crate::modifiers::HealingSnapshot;
+use crate::modifiers::{HealingSnapshot, HealingTrigger};
 
 fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
     if finite(value, name)? < 0.0 {
@@ -377,6 +377,25 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
+    /// 按救援者实时面板治疗濒死目标。直接定位归零实例，使其能在恢复可选前接受治疗。
+    pub(super) fn prevent_death_by_healer(
+        &mut self,
+        actor: usize,
+        action: &str,
+        ratio: f64,
+        flat: f64,
+    ) -> Result<(), String> {
+        let Some(Reaction::Prevention { recipient, .. }) = self.reaction else {
+            return Err("rescue requires before_incapacitation".into());
+        };
+        if self.units[recipient].pending_zero {
+            self.dispel_on_revival(recipient)?;
+            let base = self.scale(actor, Scale::MaxHp)? * ratio + flat;
+            self.heal_one(actor, action, recipient, base)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn prevent_death_heal(
         &mut self,
         action: &str,
@@ -459,7 +478,10 @@ impl<F: DamageFormula> State<'_, F> {
             .instances
             .iter_mut()
             .filter_map(|m| {
-                m.healing.as_mut()?.ticked = true;
+                let HealingTrigger::Turn { ticked } = &mut m.healing.as_mut()?.trigger else {
+                    return None;
+                };
+                *ticked = true;
                 Some((m.source_index, m.state.id))
             })
             .collect();
@@ -474,7 +496,10 @@ impl<F: DamageFormula> State<'_, F> {
                 .iter()
                 .find_map(|m| {
                     let tick = m.healing.as_ref()?;
-                    if !tick.ticked || m.source_index != actor || m.state.id != id {
+                    if !matches!(tick.trigger, HealingTrigger::Turn { ticked: true })
+                        || m.source_index != actor
+                        || m.state.id != id
+                    {
                         return None;
                     }
                     let mut snapshot = tick.snapshot;
@@ -485,6 +510,87 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             };
             self.apply_healing(actor, self.modifier_index[id].name, recipient, snapshot)?;
+        }
+        Ok(())
+    }
+
+    /// 整次攻击结束后按来源依次治疗。最后一次治疗及其回调结束后才移除状态。
+    pub(super) fn resolve_hit_healing(&mut self, recipient: usize) -> Result<(), String> {
+        let marks: Vec<_> = self.units[recipient]
+            .modifiers
+            .instances
+            .iter()
+            .filter_map(|m| {
+                matches!(m.healing.as_ref()?.trigger, HealingTrigger::Hit { .. })
+                    .then_some((m.source_index, m.state.id))
+            })
+            .collect();
+        for (actor, id) in marks {
+            if !self.units[recipient].alive() {
+                break;
+            }
+            let find = |m: &crate::modifiers::ModifierInstance<'_>| {
+                m.source_index == actor && m.state.id == id
+            };
+            let Some(heal) = self.units[recipient]
+                .modifiers
+                .instances
+                .iter_mut()
+                .find(|m| find(m))
+                .and_then(|m| m.healing.as_mut())
+            else {
+                continue;
+            };
+            if let HealingTrigger::Hit {
+                remaining: Some(left),
+                ..
+            } = &mut heal.trigger
+            {
+                if *left == 0 {
+                    continue;
+                }
+                *left -= 1;
+            }
+            let snapshot = heal.snapshot;
+            self.apply_healing(actor, self.modifier_index[id].name, recipient, snapshot)?;
+            if self.units[recipient].modifiers.instances.iter().any(|m| {
+                find(m)
+                    && matches!(
+                        m.healing.as_ref().map(|h| h.trigger),
+                        Some(HealingTrigger::Hit {
+                            remaining: Some(0),
+                            ..
+                        })
+                    )
+            }) {
+                self.remove_modifier_from_targets(
+                    actor,
+                    id,
+                    Some(actor),
+                    None,
+                    super::Targets::One(Some(recipient)),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 在状态耗尽、到期或被驱散后按持有者当前生命判定固定回能。
+    pub(super) fn grant_full_hp_energy(
+        &mut self,
+        recipient: usize,
+        id: ModifierId,
+        amount: u8,
+    ) -> Result<(), String> {
+        let unit = &self.units[recipient];
+        if unit.alive() && unit.hp >= unit.health.max_hp {
+            self.change_energy(
+                recipient,
+                recipient,
+                self.modifier_index[id].name,
+                f64::from(amount),
+                resources::ResourceOrigin::FixedEffect,
+            )?;
         }
         Ok(())
     }

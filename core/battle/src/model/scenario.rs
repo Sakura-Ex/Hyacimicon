@@ -3,6 +3,21 @@ use super::*;
 use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
+/// 自动选招时，用当前战技点和带标记的敌人数给群攻评分，再与最佳单攻比较。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct AutoMarkedAttack {
+    /// 参与比较的单攻动作，沿用该动作的选敌评分。
+    pub attack: String,
+    /// 每名可选敌人至多贡献一次标记。
+    pub modifier: String,
+    /// 从零点起的基础分，已包含战技点权重。超过表长时使用末档。
+    pub by_sp: Vec<f64>,
+    /// 从零名起的标记加分，超过表长时使用末档。
+    pub by_count: Vec<f64>,
+}
+
 /// 终结技内部反复选择充能或释放。子动作借用原动作的事件、费用和执行者。
 /// 充能须减少 `remaining`。释放须减少 `resource`，且 `remaining` 只能持平或减少。
 /// 次数耗尽后，若执行者存活、仍有目标和剩余充能，自动释放一次再收尾。
@@ -692,6 +707,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub auto_skip_below_sp: BTreeMap<String, BTreeMap<String, u8>>,
+    /// 按施放者和群攻动作登记自动评分，手动选招与额外施放不读取该表。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_marked_attacks: BTreeMap<String, BTreeMap<String, AutoMarkedAttack>>,
     /// 以当前最低生命比例为依据，按施放者与动作分别配置自动治疗。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1148,6 +1169,7 @@ impl Default for Mechanics {
             turn_ticks_on_actor: Default::default(),
             auto_skip_with_modifier: Default::default(),
             auto_skip_below_sp: Default::default(),
+            auto_marked_attacks: Default::default(),
             auto_healing: Default::default(),
             action_modifier_requirements: Default::default(),
             assist_skills: Default::default(),

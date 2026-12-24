@@ -120,6 +120,15 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
+    /// 登记群攻与单攻的比较规则，分值由角色按技能配置提供。
+    pub(crate) fn auto_marked_attack(&mut self, action: ActionKey, rule: AutoMarkedAttack) {
+        self.mechanics
+            .auto_marked_attacks
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(action.into(), rule);
+    }
+
     /// 每次自动决策时比较可选队友的当前生命比例，包括回合间的终结技窗口。
     pub(crate) fn auto_heal(&mut self, action: ActionKey, rule: AutoHeal) {
         self.mechanics
@@ -352,6 +361,22 @@ impl CharacterSetup<'_> {
     pub(crate) fn add_team_damage_bonus(&mut self, bonus: f64) {
         for panel in &mut self.mechanics.currency_wars {
             panel.damage_bonus += bonus;
+        }
+    }
+
+    /// 给与当前角色至少共享一个羁绊的队员追加增伤。忆灵在组装结束时继承主人面板。
+    pub(crate) fn add_shared_trait_damage_bonus(&mut self, team: &Team, bonus: f64) {
+        let traits = &team.input.member_traits;
+        let Some(own) = traits.get(self.owner()) else {
+            return;
+        };
+        for (unit, panel) in self.allies.iter().zip(&mut self.mechanics.currency_wars) {
+            if traits
+                .get(&unit.id)
+                .is_some_and(|ids| ids.iter().any(|id| own.contains(id)))
+            {
+                panel.damage_bonus += bonus;
+            }
         }
     }
 

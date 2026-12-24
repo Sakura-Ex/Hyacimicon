@@ -349,6 +349,7 @@ impl<F: DamageFormula> State<'_, F> {
                         && compare(unit.hp, *comparison, unit.health.max_hp * fraction)
                 })
             }
+            Condition::CanRescue => self.can_rescue(actor),
             Condition::CanFollowUp => {
                 self.can_act(actor) && !self.units[actor].modifiers.restricted(Permission::FollowUp)
             }

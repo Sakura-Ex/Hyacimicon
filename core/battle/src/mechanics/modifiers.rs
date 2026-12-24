@@ -60,6 +60,13 @@ pub enum Property {
     HealingBonusBelowThirtyPercent,
     /// 按施加时的表达式保存每层基础治疗，持有者自然回合开始时结算。
     PeriodicHealing,
+    /// 每次完整受击后按施加时的治疗面板回复一次，持续至状态移除。
+    HealingOnHit,
+    /// 有次数限制的受击治疗。状态移除时，满血持有者获得指定固定能量。
+    LimitedHealingOnHit {
+        hits: u8,
+        full_hp_energy: u8,
+    },
     /// 按受治疗者当前已损生命比例增加施加者治疗加成。
     HealingBonusPerMissingHpRatio,
     /// 按层加算持有者造成的非真实伤害降低比例。
@@ -176,6 +183,8 @@ pub enum StackMode {
     ReplaceBySource,
     /// 同 ID 同来源叠层并刷新，不同来源共存。
     AddBySource,
+    /// 同源重复施加时延长一个计时单位，保留原先的面板和剩余次数。
+    ExtendBySource,
     /// 同 ID 跨来源替换。
     ReplaceGlobal,
 }
@@ -425,11 +434,33 @@ pub(crate) struct BreakTick {
     pub serial: u64,
 }
 
-/// 回合开始后新挂或刷新的持续治疗从下一回合扣减寿命。
+/// 治疗状态共用来源快照，按自然回合或整次受击分别结算。
 #[derive(Clone)]
 pub(crate) struct ActiveHealing {
     pub snapshot: HealingSnapshot,
-    pub ticked: bool,
+    pub trigger: HealingTrigger,
+}
+
+/// 受击次数独立于剩余回合。自然回合开始后新挂的持续治疗从下回合才开始扣减寿命。
+#[derive(Clone, Copy)]
+pub(crate) enum HealingTrigger {
+    Turn {
+        ticked: bool,
+    },
+    Hit {
+        remaining: Option<u8>,
+        full_hp_energy: u8,
+    },
+}
+
+impl ModifierInstance<'_> {
+    /// 返回移除时按持有者满血条件发放的能量值。
+    pub(crate) fn full_hp_energy(&self) -> u8 {
+        match self.healing.as_ref().map(|heal| heal.trigger) {
+            Some(HealingTrigger::Hit { full_hp_energy, .. }) => full_hp_energy,
+            _ => 0,
+        }
+    }
 }
 
 /// 同一次治疗使用的来源面板。低血加成在每次结算时按目标生命判断。
@@ -782,7 +813,7 @@ impl<'a> ModifierBook<'a> {
         event: BattleEvent,
         subject: Option<usize>,
         owner_is_subject: bool,
-        mut on_expire: impl FnMut(ModifierId),
+        mut on_expire: impl FnMut(ModifierId, u8),
     ) {
         self.instances.retain_mut(|m| {
             if m.ticks_on(event, subject, owner_is_subject) {
@@ -794,7 +825,10 @@ impl<'a> ModifierBook<'a> {
                         .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
                     || m.healing
                         .as_mut()
-                        .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
+                        .is_some_and(|heal| match &mut heal.trigger {
+                            HealingTrigger::Turn { ticked } => !std::mem::take(ticked),
+                            HealingTrigger::Hit { .. } => false,
+                        })
                 {
                     return true;
                 }
@@ -809,7 +843,7 @@ impl<'a> ModifierBook<'a> {
                     if m.has_currency_wars() {
                         self.currency_wars_revision += 1;
                     }
-                    on_expire(m.state.id);
+                    on_expire(m.state.id, m.full_hp_energy());
                     return false;
                 }
             }

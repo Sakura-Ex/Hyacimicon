@@ -688,6 +688,8 @@ pub(super) struct State<'a, F> {
     pub(super) pending: PendingQueue,
     /// Permanent-death actions settle before refill and terminal checks.
     pub(super) death_rattles: std::collections::VecDeque<PendingDeathRattle>,
+    /// 存在受击治疗定义时，即使没有角色监听器也要收集整次攻击的受击者。
+    pub(super) has_hit_healing: bool,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<usize>,
     /// 独立开场事件在执行者表中的索引。
@@ -1066,7 +1068,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
         let observes = |event| listeners.observes(event);
+        let has_hit_healing = s.mechanics.modifier_definitions.values().any(|definition| {
+            definition.properties.iter().any(|change| {
+                matches!(
+                    change.property,
+                    crate::modifiers::Property::HealingOnHit
+                        | crate::modifiers::Property::LimitedHealingOnHit { .. }
+                )
+            })
+        });
         Ok(Self {
+            has_hit_healing,
             input,
             element_profiles,
             #[cfg(feature = "diagnostics")]
@@ -1121,7 +1133,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             attack_serial: 0,
             action_targets: Vec::new(),
             attack: AttackFrame {
-                segment_targets: (observes(BattleEvent::AfterBeingAttacked)
+                segment_targets: (has_hit_healing
+                    || observes(BattleEvent::AfterBeingAttacked)
                     || observes(BattleEvent::UnitAttacked)
                     || observes(BattleEvent::AfterFrontCharacterAttacked)
                     || observes(BattleEvent::AfterFrontTargetAttacked))

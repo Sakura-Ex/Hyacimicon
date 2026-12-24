@@ -181,6 +181,11 @@ pub enum Effect {
     PreventDeathHeal {
         fraction: f64,
     },
+    /// 濒死拦截时先解除负面，再按救援者生命上限的比例和固定值治疗。
+    PreventDeathByHealer {
+        ratio: f64,
+        flat: f64,
+    },
     /// 濒死时先按自身生命上限治疗自己，再清除可驱散负面。治疗读取驱散前的受疗修正。
     PreventDeathHealBeforeDispel {
         fraction: f64,
@@ -989,6 +994,8 @@ pub enum Condition {
     },
     /// 当前持有者具备发起追加攻击的权限。
     CanFollowUp,
+    /// 角色存活、可行动且未受控制，独立于追加攻击权限。
+    CanRescue,
     EventSourceIsTeammate,
     /// 本队角色、忆灵或其召唤物对敌方造成的伤害，包含真实伤害。
     TeamDamageToEnemy,

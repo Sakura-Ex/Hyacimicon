@@ -128,6 +128,9 @@ pub struct TeamBuild {
     pub cipher_bonus_coins: u32,
     /// 按当前运营目录的羁绊下标排列，含未激活的条目。
     pub trait_status: Vec<LineupTrait>,
+    /// 以队员实例 ID 为键，记录运营确认的本场羁绊编号，含追加和未激活的羁绊。
+    /// 直接组装时，未提供编号的队员仅享受无羁绊要求的增伤。
+    pub member_traits: BTreeMap<String, Vec<u32>>,
     /// 开场升星后、转化前开拓银轨成员的总星级，含运营追加的羁绊。
     pub trailblaze_stars: Option<u32>,
     pub imbibitor_lunae: Vec<ImbibitorLunaePath>,

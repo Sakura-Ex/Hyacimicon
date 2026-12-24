@@ -1,21 +1,35 @@
-//! 4.7 GridFightClaraEnhance 3005–3007，GridFightTraitMazebuffS2 110000047–049。
+//! 4.8.0 GridFightClaraEnhance 3005–3007，GridFightTraitMazebuffS2 110000047–049。
 use crate::expression::{Expression as Expr, TargetHealthField};
 use crate::model::*;
 
-const BEETLE: &str = "svarog.beetle.charge";
-const HOUND: &str = "svarog.hound.charge";
-const FAST: &str = "svarog.fast_hand";
-const SLOW: &str = "svarog.slow_hand";
+/// 克拉拉的零号槽记录反击次数。机兵的剩余次数和累计部署次数分别存放。
+const BEETLE: VariableKey = VariableKey::new(1, "svarog.beetle.charge");
+const HOUND: VariableKey = VariableKey::new(2, "svarog.hound.charge");
+const SUPPORT: [(u32, VariableKey, VariableKey); 2] = [
+    (
+        3005,
+        BEETLE,
+        VariableKey::new(3, "svarog.beetle.charge.deployments"),
+    ),
+    (
+        3006,
+        HOUND,
+        VariableKey::new(4, "svarog.hound.charge.deployments"),
+    ),
+];
+const HEAL: ActionKey = ActionKey::new("svarog.hound");
+const FAST: ActionKey = ActionKey::new("svarog.fast_hand");
+const SLOW: ActionKey = ActionKey::new("svarog.slow_hand");
 
 fn number(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn read(key: &str) -> Expr {
+fn read(key: VariableKey) -> Expr {
     Expr::Variable { key: key.into() }
 }
 
-fn change(key: &str, amount: f64) -> Effect {
+fn change(key: VariableKey, amount: f64) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         value: Expr::Add {
@@ -34,7 +48,7 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn charged(key: &str) -> Condition {
+fn charged(key: VariableKey) -> Condition {
     Condition::Compare {
         left: read(key),
         comparison: Comparison::Greater,
@@ -54,13 +68,13 @@ fn fraction(target: Target, ratio: f64) -> Expr {
 
 fn summon(
     owner: &str,
-    action: &str,
+    action: ActionKey,
     slot: usize,
     speed: f64,
     effects: Vec<Effect>,
 ) -> TraditionalSummon {
     TraditionalSummon {
-        id: format!("{action}/{owner}/{slot}"),
+        id: format!("{}/{owner}/{slot}", action.name()),
         owner: owner.into(),
         speed,
         action: Action {
@@ -88,7 +102,7 @@ fn install_hound(scene: &mut CharacterSetup<'_>, ultra: bool) -> Result<(), Stri
             amount: fraction(Target::ContextTarget, ratio),
         }],
     };
-    let hound = summon(scene.owner(), "svarog.hound", 0, speed, vec![heal]);
+    let hound = summon(scene.owner(), HEAL, 0, speed, vec![heal]);
     // Mecha02_00 HPListener 对每次负变化检查现有生命，包含恰好半血。
     let threshold = |comparison, ratio| Condition::Compare {
         left: Expr::TargetHealth {
@@ -120,12 +134,13 @@ fn install_hound(scene: &mut CharacterSetup<'_>, ultra: bool) -> Result<(), Stri
     )
 }
 
+/// 按已选部件登记机兵资源、监听器和召唤物。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, svarog: &SvarogBuild) -> Result<(), String> {
     let ultra = svarog.has(5001);
-    for (id, key) in [(3005, BEETLE), (3006, HOUND)] {
+    for (id, key, count) in SUPPORT {
         if svarog.has(id) {
-            scene.set_value(key.into(), 0.);
-            scene.set_value(format!("{key}.deployments"), 0.);
+            scene.set_variable(key, 0.)?;
+            scene.set_variable(count, 0.)?;
         }
     }
     if svarog.has(3005) {
@@ -175,26 +190,26 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, svarog: &SvarogBuild) -> R
     Ok(())
 }
 
+/// 首次响指部署机兵，后续响指在各自的补充次数上限内恢复充能。
 pub(crate) fn on_snap(svarog: &SvarogBuild) -> Vec<Effect> {
     let mut effects = Vec::new();
     let (amount, limit) = if svarog.has(5001) { (2., 4.) } else { (1., 2.) };
-    for (id, key) in [(3005, BEETLE), (3006, HOUND)] {
+    for (id, key, count) in SUPPORT {
         if !svarog.has(id) {
             continue;
         }
         // Svarog_00_Skill07_SummonSupport 首次生成给 1 点，后续才计入 RecoverCount。
-        let count = format!("{key}.deployments");
         effects.push(Effect::Conditional {
-            condition: charged(&count),
+            condition: charged(count),
             then_effects: vec![when(
                 Condition::Compare {
-                    left: read(&count),
+                    left: read(count),
                     comparison: Comparison::Less,
                     right: number(limit + 1.),
                 },
-                vec![change(key, amount), change(&count, 1.)],
+                vec![change(key, amount), change(count, 1.)],
             )],
-            else_effects: vec![change(key, 1.), change(&count, 1.)],
+            else_effects: vec![change(key, 1.), change(count, 1.)],
         });
     }
     if svarog.has(3007) {

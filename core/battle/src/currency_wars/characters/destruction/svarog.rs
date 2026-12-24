@@ -1,9 +1,10 @@
-//! 4.7 战斗事件 62608。Klara 的 CreateSvarog 在第一波创建事件，默认关闭自然回合。
+//! 4.8.0 战斗事件 62608。Klara 的 CreateSvarog 在第一波创建事件，默认关闭自然回合。
 //! 响指顺序来自 BattleEvent_GridFight_S2_Svarog_00_Skill07_Phase02。
 use crate::expression::Expression;
 use crate::model::*;
 use crate::modifiers::{ModifierDefinition, Property, PropertyChange, StackMode};
 
+/// 响指的行动速度、伤害增益上限和每次触发的拉条与增伤比例。
 struct Snap {
     speed: Option<f64>,
     layers: u32,
@@ -86,7 +87,7 @@ fn register(
         .map_err(|id| format!("conflicting Svarog modifier {id}"))
 }
 
-fn action(id: &str, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind: ActionKind::FollowUp,
@@ -98,12 +99,14 @@ fn action(id: &str, effects: Vec<Effect>) -> Action {
     }
 }
 
+/// 开场与周期响指复用同一组效果。每次叠加一层，层数按施加者独立记录。
 pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Result<(), String> {
     let snap = Snap::new(build);
     let owner = scene.owner().to_owned();
     let mut effects = Vec::new();
     if snap.layers > 0 {
-        let buff = format!("svarog.damage/{owner}");
+        const DAMAGE: ModifierKey = ModifierKey::new("svarog.damage");
+        let buff = format!("{}/{owner}", DAMAGE.name());
         register(
             scene,
             &buff,
@@ -127,7 +130,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Re
         effects.push(Effect::Conditional {
             condition: Condition::HasSelectableEnemy,
             then_effects: vec![Effect::RequestAreaSkill {
-                action: "clara.skill".into(),
+                action: crate::characters::destruction::clara::SKILL.into(),
             }],
             else_effects: vec![],
         });
@@ -142,11 +145,12 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Re
         );
     }
     if let Some(speed) = snap.speed {
+        const SNAP: ActionKey = ActionKey::new("svarog.snap");
         scene.add_summon(TraditionalSummon {
             id: format!("svarog/{owner}"),
             owner,
             speed,
-            action: action("svarog.snap", effects.clone()),
+            action: action(SNAP, effects.clone()),
         })?;
     }
     if build.has(3009) {
@@ -158,7 +162,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Re
 // 110000051 在前台扣血后严格比较 30%。将已触发标记写在克拉拉身上，
 // 同一段群攻的后续受击者也能看到它。响指由克拉拉执行，沿用同一增伤来源。
 fn emergency(scene: &mut CharacterSetup<'_>, effects: Vec<Effect>) -> Result<(), String> {
-    let marker = format!("svarog.emergency/{}", scene.owner());
+    const MARKER: ModifierKey = ModifierKey::new("svarog.emergency");
+    let marker = format!("{}/{}", MARKER.name(), scene.owner());
     register(scene, &marker, 1, vec![])?;
     let mut activate = vec![
         apply(marker.clone(), Target::ContextTarget),
@@ -172,7 +177,7 @@ fn emergency(scene: &mut CharacterSetup<'_>, effects: Vec<Effect>) -> Result<(),
         ),
     ];
     if !effects.is_empty() {
-        const EMERGENCY: &str = "svarog.emergency_snap";
+        const EMERGENCY: ActionKey = ActionKey::new("svarog.emergency_snap");
         scene.add_action(action(EMERGENCY, effects));
         activate.push(Effect::Request {
             kind: RequestKind::FollowUp,

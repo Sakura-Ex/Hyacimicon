@@ -66,6 +66,17 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(rule) = self
             .input
             .mechanics
+            .auto_marked_attacks
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&action.id))
+        {
+            if !self.prefer_marked_attack(actor, rule) {
+                return false;
+            }
+        }
+        if let Some(rule) = self
+            .input
+            .mechanics
             .auto_healing
             .get(unit.spec.id)
             .and_then(|actions| actions.get(&action.id))
@@ -104,6 +115,35 @@ impl<F: DamageFormula> State<'_, F> {
             && self
                 .ally_choice(actor, action)
                 .is_none_or(|b| b.auto_skill(self.sp[self.side(actor)], self.emanator().is_some()))
+    }
+
+    /// 只统计可选敌人，在一次遍历中同时求出单攻最高分。平分沿用动作登记顺序。
+    fn prefer_marked_attack(&self, actor: usize, rule: &AutoMarkedAttack) -> bool {
+        let unit = &self.units[actor];
+        let Some(&scoring) = self
+            .input
+            .mechanics
+            .break_blast_targets
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&rule.attack))
+        else {
+            return false;
+        };
+        let mut marked = 0;
+        let mut best = f64::NEG_INFINITY;
+        for target in self.candidates(actor, !unit.ally) {
+            if self
+                .modifier_index
+                .has(&self.units[target].modifiers, &rule.modifier)
+            {
+                marked += 1;
+            }
+            best = best.max(self.common_attack_score(target, scoring).0);
+        }
+        let points = usize::from(self.sp[self.side(actor)]);
+        let base = rule.by_sp.get(points).or_else(|| rule.by_sp.last());
+        let bonus = rule.by_count.get(marked).or_else(|| rule.by_count.last());
+        matches!((base, bonus), (Some(a), Some(b)) if best.is_finite() && a + b >= best)
     }
 
     /// 与实际选人使用同一批候选，按当前生命比较治疗与普攻。平分沿用动作注册顺序。

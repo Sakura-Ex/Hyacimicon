@@ -187,21 +187,40 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err("summon axis cannot own HP limits".into());
         }
         let mut values = self.modifier_values(actor, id, definition)?;
+        use crate::modifiers::{HealingTrigger, StackMode};
         let mut healing = None;
         for &(property, base) in &values {
-            if property == Property::PeriodicHealing {
-                if healing.is_some()
-                    || summon.is_some()
-                    || !definition.lifetime.as_ref().is_some_and(|life| {
+            let trigger = match property {
+                Property::PeriodicHealing => {
+                    if !definition.lifetime.as_ref().is_some_and(|life| {
                         life.event == BattleEvent::NormalTurnStartEnd
                             && life.unit == crate::modifiers::TickUnit::Owner
                             && life.ticks > 0
-                    })
-                {
-                    return Err(format!("invalid periodic healing definition {id}"));
+                    }) {
+                        return Err(format!("invalid periodic healing definition {id}"));
+                    }
+                    HealingTrigger::Turn { ticked: false }
                 }
-                healing = Some(self.capture_healing(actor, base)?);
+                Property::HealingOnHit => HealingTrigger::Hit {
+                    remaining: None,
+                    full_hp_energy: 0,
+                },
+                Property::LimitedHealingOnHit {
+                    hits,
+                    full_hp_energy,
+                } if hits > 0 => HealingTrigger::Hit {
+                    remaining: Some(hits),
+                    full_hp_energy,
+                },
+                Property::LimitedHealingOnHit { .. } => {
+                    return Err(format!("zero hit count for {id}"))
+                }
+                _ => continue,
+            };
+            if healing.is_some() || summon.is_some() {
+                return Err(format!("invalid healing definition {id}"));
             }
+            healing = Some((self.capture_healing(actor, base)?, trigger));
         }
         let source = self.units[actor].spec.id;
         let dot = definition.dot_spec(id)?;
@@ -225,6 +244,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for (index, &recipient) in recipients.iter().enumerate() {
             if linked && !self.can_act(actor) {
                 break;
+            }
+            if definition.stack_mode == StackMode::ExtendBySource {
+                let book = self.effect_modifiers(recipient, summon);
+                if let Some(existing) = book
+                    .instances
+                    .iter_mut()
+                    .find(|m| m.state.id == key && m.source_index == actor && m.link.is_none())
+                {
+                    let ticks = existing
+                        .state
+                        .remaining_ticks
+                        .as_mut()
+                        .ok_or_else(|| format!("cannot extend permanent modifier {id}"))?;
+                    *ticks = ticks.saturating_add(1);
+                    continue;
+                }
             }
             if let Some(&rule) = rule {
                 if !self.can_apply_modifier(actor, action, id, recipient, summon, rule)? {
@@ -265,11 +300,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 contributions,
                 snapshot,
             );
-            instance.healing = healing.map(|snapshot| {
-                Box::new(crate::modifiers::ActiveHealing {
-                    snapshot,
-                    ticked: false,
-                })
+            instance.healing = healing.map(|(snapshot, trigger)| {
+                Box::new(crate::modifiers::ActiveHealing { snapshot, trigger })
             });
             let _count = instance.state.stacks;
             if self.has_status_links() && summon.is_none() {
@@ -464,7 +496,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for recipient in recipients {
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
-            let (removed, tracks_hp) = self.effect_modifiers(recipient, summon).remove(key, source);
+            let book = self.effect_modifiers(recipient, summon);
+            let energy: Vec<_> = book
+                .instances
+                .iter()
+                .filter(|m| m.state.id == key && source.is_none_or(|i| i == m.source_index))
+                .map(|m| m.full_hp_energy())
+                .filter(|&amount| amount > 0)
+                .collect();
+            let (removed, tracks_hp) = book.remove(key, source);
+            for amount in energy {
+                self.grant_full_hp_energy(recipient, key, amount)?;
+            }
             if self.has_status_links() && removed != 0 && summon.is_none() {
                 self.update_status_links(recipient, key, None)?;
             }

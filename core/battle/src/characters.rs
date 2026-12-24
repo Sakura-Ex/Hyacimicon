@@ -5,11 +5,12 @@ use crate::{
 };
 
 pub(crate) mod abundance {
+    pub(crate) mod bailu;
     pub(crate) mod huohuo;
     pub(crate) mod luocha;
     pub(crate) mod natasha;
 
-    /// 藿藿与娜塔莎共用的生命治疗成长表。输入一级固定值，返回生命倍率与固定值。
+    /// 丰饶角色共用的生命治疗成长表。输入一级固定值，返回生命倍率与固定值。
     pub(super) fn healing(level: u8, base: f64) -> (f64, f64) {
         let i = usize::from(level - 1);
         let ratio = [

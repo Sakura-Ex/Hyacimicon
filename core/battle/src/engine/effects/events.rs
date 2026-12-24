@@ -172,9 +172,10 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 本人受击响应和旁观者共用同一份逐目标名单。
     pub(in crate::engine) fn observes_received_attack(&self) -> bool {
-        [BattleEvent::AfterBeingAttacked, BattleEvent::UnitAttacked]
-            .into_iter()
-            .any(|event| self.listeners.observes(event))
+        self.has_hit_healing
+            || [BattleEvent::AfterBeingAttacked, BattleEvent::UnitAttacked]
+                .into_iter()
+                .any(|event| self.listeners.observes(event))
     }
 
     pub(in crate::engine) fn dispatch_received_attack(
@@ -210,6 +211,9 @@ impl<F: DamageFormula> State<'_, F> {
             },
             context,
         )?;
+        if self.has_hit_healing && self.units[recipient].alive() {
+            self.resolve_hit_healing(recipient)?;
+        }
         if self.units[recipient].alive() {
             self.dispatch_event(
                 BattleEvent::UnitAttacked,
@@ -398,6 +402,7 @@ impl<F: DamageFormula> State<'_, F> {
             let mut expired = vec![];
             let mut any_expired = false;
             let mut deferred_hp = Vec::new();
+            let mut energy = Vec::new();
             let turn_events = [BattleEvent::TurnStart, BattleEvent::TurnEnd];
             for owner in 0..self.units.len() {
                 let unit = &mut self.units[owner];
@@ -406,7 +411,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let owner_is_subject = subject == Some(owner);
                 let before = unit.modifiers.instances.len();
-                let mut record = |_id: ModifierId| {
+                let mut record = |_id: ModifierId, amount: u8| {
+                    if amount > 0 {
+                        energy.push((owner, _id, amount));
+                    }
                     #[cfg(feature = "diagnostics")]
                     if self.trace {
                         expired.push((Source::Unit(owner), _id));
@@ -447,13 +455,16 @@ impl<F: DamageFormula> State<'_, F> {
             for s in &mut self.summons {
                 if self.axes[s.axis].active(&self.units) {
                     s.modifiers
-                        .tick(event, subject, subject_axis == Some(s.axis), |_id| {
+                        .tick(event, subject, subject_axis == Some(s.axis), |_id, _| {
                             #[cfg(feature = "diagnostics")]
                             if self.trace {
                                 expired.push((TraceAxis(s.axis), _id));
                             }
                         });
                 }
+            }
+            for (owner, id, amount) in energy {
+                self.grant_full_hp_energy(owner, id, amount)?;
             }
             #[cfg(feature = "diagnostics")]
             {

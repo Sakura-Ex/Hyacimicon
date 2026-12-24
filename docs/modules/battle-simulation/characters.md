@@ -9,9 +9,9 @@
 3. 遇到无法正确表达的规则，先写一个能区分正确与错误结果的用例。已有功能缺少入口时补接口，缺少结算语义时再扩展引擎。回查此前受影响的角色，确认目标、时点和来源一致后再简化。
 4. 每完成一个角色，更新下表。按[规则验证](../../project/game-rules.md#规则验证)记录实现范围、回归结果、资料或实测依据和待核对项。已有“待实测”项也可凭充分的公开资料确认。
 
-每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030 的检查。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
+每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030、035 的检查。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
 
-开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 036](priority-checklist.md#图鉴第二十六至三十六位的开场与追击)。
+开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 037](priority-checklist.md#图鉴第二十六至三十七位的开场与追击)。
 
 ## 角色数据版本
 
@@ -35,8 +35,9 @@
 | 3 | 034 遐蝶 | 003 阿格莱雅，本体 1402、前台 140202 和衣匠 | [阿格莱雅](../../../core/battle/tests/currency_wars/aglaea.rs)检查手动分支、织线与剑舞观测、各星魂回放。[遐蝶](../../../core/battle/tests/currency_wars/castorice.rs)检查两只忆灵混编与反序组装。 |
 | 4 | 035 开拓者（欢愉） | 004 不死途，本体 1504、前后台 150402 | [不死途](../../../core/battle/tests/currency_wars/ashveil.rs)检查充能与婪酣读回、手动分支和自动选敌。[开拓者](../../../core/battle/tests/currency_wars/trailblazer.rs)检查两人反序组装、星魂、站位和诊断回放。 |
 | 5 | 036 娜塔莎 | 005 卡芙卡，本体 1005、S2 前台 100502 | [混编](../../../core/battle/tests/currency_wars/natasha.rs)检查反序装配、裂伤引爆和自然跳伤。[卡芙卡](../../../core/battle/tests/currency_wars/kafka.rs)检查追击次数、分支隔离与支配分类重配。 |
+| 6 | 037 白露 | 006 克拉拉，本体 1107、S2 前后台 110702 | [混编](../../../core/battle/tests/currency_wars/bailu.rs)检查多段群攻的治疗与反击、反序装配。[克拉拉](../../../core/battle/tests/currency_wars/clara.rs)检查手动分支、自动决策和反击重选。 |
 
-下一组为 037 白露与 006 克拉拉。下一次定期清理在 040。
+下一组为 038 云璃与 007 丹恒·饮月。下一次定期清理在 040。
 
 ## 统一组装
 
@@ -71,7 +72,7 @@
 
 欢愉角色在组装时确定技能顺序和监听条件。爻光分别配置结界持续时间、回点时机、附伤目标和二魂的生效条件。砂金·戏浪分别配置追击分类、队友奖励和升格加速。银狼 LV.999 按形态确定额外回合是否消耗变身。三人的规则均按实例名绑定，角色组装时写入 `mechanics.characters`。
 
-已盘点 001 至 036。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿和娜塔莎有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶和开拓者（欢愉）已有前后台两套行为。
+已盘点 001 至 037。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶和开拓者（欢愉）已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)已按 4.8 核对。翡翠本体和后台的动作、状态与数值使用强类型键，保留旧名称供场景与观测使用。对照 `dfdfe3337` 和 `1d1c113d0`，技能倍率、星魂与星级参数保持一致。前后台普攻自动选择扩散中心时评估邻位、量子弱点和击破状态。4.8 后台另给当前生命最低者加分。依据为 Avatar_Jade_00_ComplexSkillAI 和 S2 后台评分，公开对照见[后台图鉴](https://wiki.biligame.com/sr/货币战争/翡翠)及[本体英文说明](https://www.prydwen.gg/star-rail/characters/jade)。
 
@@ -103,9 +104,9 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [036 娜塔莎](#036-娜塔莎)，下一组是 **037 白露与 006 克拉拉**。下表的未确认项保留到第一版验收。
+当前已推进到 [037 白露](#037-白露)，下一组是 **038 云璃与 007 丹恒·饮月**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 036 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 037 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
@@ -145,6 +146,17 @@ scene.install_lineup(&builds, team)?;
 | 034 遐蝶 | 记忆 1407、S2 前后台 140702，新蕊、死龙、连携、晦翼、龙力和昔涟祝福 | [角色专项](../../../core/battle/tests/currency_wars/castorice.rs)、[忆灵生命](../../../core/battle/tests/timeline/memosprites.rs)、[祝福](../../../core/battle/tests/currency_wars/cyrene.rs) | 见下文 |
 | 035 开拓者（欢愉） | 本体 8009、8010，S2 前后台 800902，指定欢愉技、升格、主播连播 | [专项](../../../core/battle/tests/currency_wars/trailblazer.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
 | 036 娜塔莎 | 本体 1105、S2 110502，一至四星、零至六魂、持续治疗、急救和裂伤 | [专项](../../../core/battle/tests/currency_wars/natasha.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
+| 037 白露 | 本体 1211、S2 121102，一至四星、零至六魂、弹射治疗、生息、致命救治和同羁绊增伤 | [专项](../../../core/battle/tests/currency_wars/bailu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
+
+### 037 白露
+
+按 4.8.0 `TurnBasedGameData@1d1c113d0` 的 AvatarSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig、GridFightBackBESkillConfig、GridFightBackRoleRank 和白露本体、S2 后台战斗脚本核对。
+
+[本体](../../../core/battle/src/characters/abundance/bailu.rs)与 S2 前台共用技能。战技指定首个治疗对象，再独立随机选取两次，允许重复，每次保留上一段的 85%。秘技和终结技赋予生息，一魂在生息消失时检查是否满血。致命救治按白露的面板计算，全场次数由全队共用。参照[白露图鉴](https://wiki.biligame.com/sr/白露)、[英文技能说明](https://www.prydwen.gg/star-rail/characters/bailu)和[受控与救治说明](https://news.17173.com/z/xqtd/content/03212024/144428185.shtml)。
+
+[后台](../../../core/battle/src/currency_wars/characters/abundance/bailu.rs)自动治疗前台。生息常驻，增加生命上限、减伤并在受击后治疗。一魂按目标分别计算满血回能冷却。整局组装把每人实际拥有的羁绊写入 `TeamBuild.member_traits`，白露按共有羁绊追加一次增伤。门槛未达也计入，同一人共享多个羁绊仍只追加一次。参照[货币战争白露](https://wiki.biligame.com/sr/货币战争/白露)。
+
+4.8 本体终结技对已有生息执行 LifeTime 加一。回归验证续期后保留剩余次数和原治疗快照。后台一魂在持续满血时按各自第 1、4、7 回合触发。生命上限增加沿用引擎现有行为，当前生命数值保持不变。实战待核对开场生命比例、多段致命伤的救治顺序及战斗中新增忆灵能否补领常驻生息。
 
 ### 036 娜塔莎
 
@@ -391,10 +403,12 @@ scene.install_lineup(&builds, team)?;
 
 ### 006 克拉拉
 
+- 本体与 S2 前后台的动作、状态、反击次数及改造效果使用强类型键，观测保留原名。自动战技比较战技点、标记人数和普攻最高分。反击目标失效时本体取消，S2 重选。后台反击在整次攻击收尾登记。前台强化反击次数随状态到期清零。S2 前台专用自动评分组为空，暂沿用本体评分。三名敌人带标记时按前一段右端点计分，待实战核对。公开对照见 [Prydwen](https://www.prydwen.gg/star-rail/characters/clara)。
+
 - [基础克拉拉](../../../core/battle/src/characters/destruction/clara.rs)在本人受击前给攻击者挂标，解锁行迹后有机会解除最新一项可驱散负面状态。一次群攻命中多名队员或同一人多段时只登记一次反击。明确分开的攻击分别登记，成功入队扣强化次数。基础终结技提供两次强化反击，六魂额外一次。战技在结算标记伤害后清标，一魂保留。
 - [前台](../../../core/battle/src/currency_wars/characters/destruction/clara_front.rs)和[后台](../../../core/battle/src/currency_wars/characters/destruction/clara_back.rs)都用 110702，默认能量 55/110。前台可以手选普攻或战技，终结技提供三次强化反击。后台按自身速度自动发射导弹，终结技提供四次强化反击，六魂增加两次。后台星魂单独读取，四魂为小队减伤。两种形态的导弹都以四发起步，导弹升级增加群伤次数，标记追伤按总弹数折算成四段。
 - [超级拼装](../../../core/battle/src/currency_wars/characters/destruction/clara_assembly.rs)读取 TeamBuild.svarog.enhancements。每条实际选择加 6% 伤害增幅。23 条配置包括反击、导弹、响指、机兵、战备升级和天命模组。天命切换到二级参数，关联部件提高响指等级，无额外改造计数。史瓦罗默认没有独立自然行动，响指二级起才占用周期行动轴。甲虫、战犬和快慢手的规则见[机兵部件](../../../core/battle/src/currency_wars/characters/destruction/svarog_parts.rs)。
-- 依据 4.7 S2 TurnBasedGameData 快照 dfdfe3337 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank、GridFightRankAttachment、GridFightClaraEnhance、GridFightClaraLinkRelation、GridFightTraitMazebuffS2 及 Klara、Svarog、SvarogPart 战斗配置。节点规则交叉核对[机心巧匠](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E7%BE%81%E7%BB%8A/%E6%9C%BA%E5%BF%83%E5%B7%A7%E5%8C%A0)。
+- 依据 4.8.0 S2 TurnBasedGameData 快照 1d1c113d0 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank、GridFightRankAttachment、GridFightClaraEnhance、GridFightClaraLinkRelation、GridFightTraitMazebuffS2 及 Klara、Svarog、SvarogPart 战斗配置。节点规则交叉核对[机心巧匠](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E7%BE%81%E7%BB%8A/%E6%9C%BA%E5%BF%83%E5%B7%A7%E5%8C%A0)。
 - [运营进度](../run/README.md#机心巧匠)接受已确认的改造选择。仍需核实同色候选权重、首次改造是否计入前三次，以及群攻反击扣层时点、甲虫同血量选人和响指与其他插入动作同帧时的次序。精英目标由场景提供，配置多阶段的敌人也按首领处理。以上回归使用合成场景，实战对照仍保留在第一版验收中。
 
 ### 005 卡芙卡
