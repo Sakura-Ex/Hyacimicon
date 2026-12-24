@@ -24,6 +24,7 @@ const HOLD: &str = "luocha.hold_skill";
 const SKILL: &str = "luocha.skill";
 const RESCAN: &str = "luocha.rescan";
 const EMERGENCY: &str = "luocha.emergency";
+const OPEN_FIELD: &str = "luocha.open_field";
 
 fn read(key: &str) -> Expr {
     Expr::VariableOrDefault {
@@ -289,7 +290,7 @@ impl Kit {
         effects.extend(self.field(b, true));
         effects
     }
-    pub(crate) fn gain(&self, b: &CharacterBuild) -> Effect {
+    pub(crate) fn gain(&self) -> Effect {
         let next = add(read(STACKS), n(1.));
         if let Rescue::Charges { limit, .. } = self.rescue {
             return set(
@@ -305,11 +306,16 @@ impl Kit {
         }
         when(
             vec![not(active(FIELD))],
-            vec![Effect::Conditional {
-                condition: active(STACKS),
-                then_effects: self.open(b),
-                else_effects: vec![set(STACKS, next)],
-            }],
+            vec![
+                set(
+                    STACKS,
+                    Expr::Minimum {
+                        left: next.into(),
+                        right: n(2.).into(),
+                    },
+                ),
+                Effect::request_insert_effects(OPEN_FIELD),
+            ],
         )
     }
     pub(crate) fn treatment(&self, b: &CharacterBuild, target: Target) -> Vec<Effect> {
@@ -390,7 +396,7 @@ impl Kit {
                 amount: n(30.),
                 target: SelfUnit,
             });
-            effects.push(self.gain(b));
+            effects.push(self.gain());
         }
         // 插入时按当前生命复核扣费条件。仍有次数时由持续监听续救。
         let effects = vec![when(
@@ -400,15 +406,7 @@ impl Kit {
             ],
             effects,
         )];
-        Action {
-            id: EMERGENCY.into(),
-            kind: ActionKind::FollowUp,
-            sp_cost: 0,
-            sp_gain: 0,
-            energy_cost: 0.,
-            energy_gain: 0.,
-            effects,
-        }
+        Action::insert_effects(EMERGENCY, effects)
     }
     fn standard_actions(&self, b: &CharacterBuild, ultimate_scale: f64) -> Vec<Action> {
         let e5 = u8::from(b.eidolons >= 5);
@@ -418,7 +416,7 @@ impl Kit {
                 1.2, 1.28, 1.36, 1.44, 1.52, 1.6, 1.7, 1.8, 1.9, 2., 2.08, 2.16,
             ][i];
         let mut effects = self.treatment(b, AbilityTarget);
-        effects.push(self.gain(b));
+        effects.push(self.gain());
         let skill = Action {
             id: SKILL.into(),
             kind: ActionKind::Skill,
@@ -437,12 +435,12 @@ impl Kit {
             target: AllEnemies,
         });
         if matches!(self.rescue, Rescue::Charges { .. }) {
-            effects.push(self.gain(b));
+            effects.push(self.gain());
         }
         effects.extend(hit(b, AllEnemies, AttackType::Ultimate, ultimate, 20.));
         effects.push(Effect::AttackFinish);
         if matches!(self.rescue, Rescue::Cooldown) {
-            effects.push(self.gain(b));
+            effects.push(self.gain());
         }
         let ult = Action {
             id: "luocha.ultimate".into(),
@@ -510,7 +508,7 @@ impl Kit {
         if b.eidolons >= 4 {
             define(scene, FATIGUE, vec![(Property::Fatigue, 0.12)])?;
         }
-        let (actions, control) = match skills {
+        let (mut actions, control) = match skills {
             Skills::Standard { ultimate_scale } => {
                 if b.eidolons >= 6 {
                     define(
@@ -544,6 +542,24 @@ impl Kit {
         };
         let mut ticks = vec![];
         if !self.permanent {
+            // 本体叠满后等待可施放的窗口。结界真正展开时清空层数，解控后无需再获得一层。
+            scene.set_insert_ability_priority(OPEN_FIELD, InsertAbilityPriority::BuffSelf);
+            scene.add_persistent_listener(
+                Condition::All {
+                    conditions: vec![
+                        not(active(FIELD)),
+                        Condition::Compare {
+                            left: read(STACKS),
+                            comparison: Comparison::GreaterEqual,
+                            right: n(2.),
+                        },
+                    ],
+                },
+                PersistentResponse::InsertEffects {
+                    action: OPEN_FIELD.into(),
+                },
+            );
+            actions.push(Action::insert_effects(OPEN_FIELD, self.open(b)));
             let mut expire = vec![set(FIELD, add(read(FIELD), n(-1.)))];
             if self.has_aura(b) {
                 expire.push(when(vec![not(active(FIELD))], self.field(b, false)));
@@ -673,6 +689,7 @@ impl Kit {
         if !revive.is_empty() {
             listen(scene, BattleEvent::Revive, true, revive);
         }
+        scene.set_insert_ability_priority(EMERGENCY, InsertAbilityPriority::HealAlly);
         scene.set_actions(actions);
         Ok(())
     }

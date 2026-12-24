@@ -14,7 +14,7 @@ fn automatic_heal(kit: &Kit, b: &CharacterBuild) -> Action {
         energy_cost: 0.,
         energy_gain: 0.,
         effects: vec![
-            kit.gain(b),
+            kit.gain(),
             Effect::WithTargets {
                 selection: TargetSelection {
                     area: TargetArea::Row(BattleRow::Front),

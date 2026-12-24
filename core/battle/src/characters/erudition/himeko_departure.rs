@@ -549,6 +549,11 @@ pub(crate) fn install_actions(
         listen(scene, BattleEvent::TurnStart, true, rules.turn_start);
     }
     protocol(scene, b, rules.annihilation);
+    scene.set_insert_action_priority(
+        RequestKind::ExtraSkill,
+        ASSIST,
+        InsertActionPriority::Assist,
+    );
     scene.register_assist_skill(rules.skill)?;
     scene.set_actions(vec![
         Action {

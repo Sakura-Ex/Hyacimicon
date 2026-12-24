@@ -28,7 +28,7 @@ fn front(effects: Vec<Effect>) -> Effect {
     }
 }
 
-/// 前台角色跌破 40% 时请求回天。轮到回天时重选最低者，避免相邻治疗后重复扣点。
+/// 申请回天时固定生命比例最低的前台。出队时原目标仍低于 40% 才扣点并治疗其邻位。
 fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
     define(
         scene,
@@ -36,74 +36,65 @@ fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
         vec![prop(Property::DamageBonus, [0.2, 0.4, 0.6][i])],
         2,
     )?;
-    let ready = Condition::All {
-        conditions: vec![
-            compare(var(POINTS), Comparison::Greater, n(0.)),
-            Condition::RosterHp {
-                row: BattleRow::Front,
-                comparison: Comparison::Less,
-                fraction: 0.4,
-                include_unselectable: false,
-            },
-        ],
-    };
+    // CanRunOnUnselectableTarget 只延续这次已申请的回天。扫描时仍需目标可选。
+    scene
+        .set_insert_ability_priority(RESCUE, InsertAbilityPriority::HealAlly)
+        .keep_unselectable_target = true;
     scene.add_persistent_listener(
-        ready.clone(),
-        PersistentResponse::AllyFollowUp {
+        compare(var(POINTS), Comparison::Greater, n(0.)),
+        PersistentResponse::Ordered {
             action: RESCUE.into(),
+            kind: RequestKind::InsertEffects,
+            side: TargetSide::Friendly,
+            row: Some(BattleRow::Front),
+            eligible: Box::new(compare(
+                health(ContextTarget, TargetHealthField::Hp),
+                Comparison::Less,
+                mul(health(ContextTarget, TargetHealthField::MaxHp), 0.4),
+            )),
+            source: OrderedSource::Ranked {
+                order: TargetOrder::LowestHpRatio,
+                roster_only: true,
+            },
         },
     );
-    // 保留开波和损血时的插入顺序。两条路径共用持续监听的入队检查。
+    // 同一次行动内首次符合条件时保留患者。受控和无可选对象时由持续监听补查。
     for event in [BattleEvent::WaveStart, BattleEvent::FrontCharacterHpLost] {
         listen(
             scene,
             event,
             false,
-            vec![Effect::RequestUniqueFollowUp {
+            vec![Effect::RequestOrdered {
                 action: RESCUE.into(),
-                inherit_primary: false,
+                target: None,
             }],
         );
     }
-
-    let heal = Effect::WithTargets {
-        selection: TargetSelection {
-            area: TargetArea::ContextAllyBlast,
-            ..TargetSelection::new(TargetSide::Friendly)
-        },
-        effects: vec![Effect::DynamicHeal {
-            amount: mul(
-                health(ContextTarget, TargetHealthField::MaxHp),
-                [0.4, 0.5, 0.65][i],
-            ),
-            target: ContextTarget,
-        }],
+    let heal = |target| Effect::DynamicHeal {
+        amount: mul(
+            health(target, TargetHealthField::MaxHp),
+            [0.4, 0.5, 0.65][i],
+        ),
+        target,
     };
-    let spend = vec![
-        set(POINTS, add(var(POINTS), n(-1.))),
-        heal,
-        apply(BUFF, AllAllies),
-    ];
-    Ok(Action {
-        id: RESCUE.into(),
-        kind: ActionKind::FollowUp,
-        sp_cost: 0,
-        sp_gain: 0,
-        energy_cost: 0.,
-        energy_gain: 0.,
-        effects: vec![when(
-            vec![ready],
-            vec![Effect::WithTargets {
+    Ok(Action::insert_effects(
+        RESCUE,
+        vec![
+            set(POINTS, add(var(POINTS), n(-1.))),
+            heal(Target::AbilityTarget),
+            Effect::WithTargets {
                 selection: TargetSelection {
-                    area: TargetArea::RosterRow(BattleRow::Front),
-                    order: TargetOrder::LowestHpRatio,
-                    count: Some(1),
+                    area: TargetArea::AbilitySplash,
                     ..TargetSelection::new(TargetSide::Friendly)
                 },
-                effects: spend,
-            }],
-        )],
-    })
+                effects: vec![when(
+                    vec![Condition::ContextTargetIsCharacter],
+                    vec![heal(ContextTarget)],
+                )],
+            },
+            apply(BUFF, AllAllies),
+        ],
+    ))
 }
 
 fn opening(

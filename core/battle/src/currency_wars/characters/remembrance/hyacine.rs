@@ -124,7 +124,8 @@ fn other_than_ica(target: Target) -> Condition {
     }
 }
 
-fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) {
+fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> Action {
+    const HEAL: &str = "hyacine.rainbow_heal";
     scene.set_value(RAINBOW.into(), 1.);
     let mut gain = trigger(
         input,
@@ -152,28 +153,38 @@ fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) {
             target: Target::ContextTarget,
         }],
     );
-    let spend = when(
+    // 生命变化引发全队扫描，申请后保留机会。执行时检查持有层数和施放权限。
+    let charged = Condition::Compare {
+        left: value(RAINBOW),
+        comparison: Comparison::Greater,
+        right: n(0.),
+    };
+    let scan = when(
         vec![
-            Condition::Compare {
-                left: value(RAINBOW),
-                comparison: Comparison::Greater,
-                right: n(0.),
-            },
-            Condition::Compare {
-                left: health(Target::EventTarget, TargetHealthField::Hp),
+            Condition::EventTargetInTeam,
+            Condition::EventTargetIsCharacter,
+            charged.clone(),
+            Condition::RosterHp {
+                row: BattleRow::Front,
                 comparison: Comparison::LessEqual,
-                right: product(health(Target::EventTarget, TargetHealthField::MaxHp), 0.3),
+                fraction: 0.3,
+                include_unselectable: false,
             },
         ],
-        vec![
-            set(RAINBOW, Target::SelfUnit, add(value(RAINBOW), n(-1.))),
-            heal,
-        ],
+        vec![Effect::request_insert_effects(HEAL)],
     );
-    scene.add_triggers([
-        gain,
-        trigger(input, BattleEvent::FrontCharacterHpLost, vec![spend]),
-    ]);
+    scene.set_insert_ability_priority(HEAL, InsertAbilityPriority::HealAlly);
+    scene.add_triggers([gain, trigger(input, BattleEvent::HpChanged, vec![scan])]);
+    Action::insert_effects(
+        HEAL,
+        vec![when(
+            vec![charged],
+            vec![
+                set(RAINBOW, Target::SelfUnit, add(value(RAINBOW), n(-1.))),
+                heal,
+            ],
+        )],
+    )
 }
 
 fn threshold(scene: &CharacterSetup<'_>, id: u32) -> usize {
@@ -284,7 +295,7 @@ pub(crate) fn install(
         }
     }
     scene.prepare_ally_speeds();
-    rainbow(scene, input, i);
+    let rainbow = rainbow(scene, input, i);
     sky(scene, input, i, back, power)?;
     if power > 0. || healing > 0. {
         let id = "hyacine.traits";
@@ -316,5 +327,6 @@ pub(crate) fn install(
     } else {
         base::install(scene, input)?;
     }
+    scene.add_action(rainbow);
     Ok(())
 }

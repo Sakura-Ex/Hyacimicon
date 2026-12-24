@@ -184,10 +184,40 @@ impl CharacterSetup<'_> {
     }
 
     pub(crate) fn add_trigger(&mut self, trigger: Trigger) {
+        self.add_trigger_at(0, trigger);
+    }
+
+    /// 先校验监听归属，再在该事件内指定次序。平级沿用装队顺序。
+    pub(crate) fn add_trigger_at(&mut self, priority: i32, trigger: Trigger) {
         let Some(trigger) = self.bind_trigger(trigger) else {
             return;
         };
-        self.mechanics.register_trigger(trigger);
+        self.mechanics.register_trigger_at(priority, trigger);
+    }
+
+    /// 指定本人一项插入能力的优先级。普通行动和自动选招不读取该值。
+    pub(crate) fn set_insert_ability_priority(
+        &mut self,
+        action: &str,
+        priority: InsertAbilityPriority,
+    ) -> &mut InsertAbilityRule {
+        self.mechanics
+            .set_insert_ability_priority(&self.allies[self.index].id, action, priority)
+    }
+
+    /// 指定本人已有动作的插入顺序。重新选招的回合在请求中声明顺序。
+    pub(crate) fn set_insert_action_priority(
+        &mut self,
+        kind: RequestKind,
+        action: &str,
+        priority: InsertActionPriority,
+    ) {
+        self.mechanics.set_insert_action_priority(
+            &self.allies[self.index].id,
+            kind,
+            action,
+            priority,
+        );
     }
 
     /// 同一事件的队伍加速先于依赖它的速度快照。其他监听之间保持声明顺序。

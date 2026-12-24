@@ -131,8 +131,12 @@ impl Scenario {
             {
                 m.aha_moment = None;
             }
-            m.triggers
-                .retain(|t| t.owner != *id && t.subject.as_ref() != Some(id));
+            for triggers in std::iter::once(&mut m.triggers).chain(m.priority_triggers.values_mut())
+            {
+                triggers.retain(|t| t.owner != *id && t.subject.as_ref() != Some(id));
+            }
+            m.insert_abilities.remove(id);
+            m.insert_action_priorities.remove(id);
             m.element_profiles.remove(id);
             m.base_attack.remove(id);
             m.base_speed.remove(id);

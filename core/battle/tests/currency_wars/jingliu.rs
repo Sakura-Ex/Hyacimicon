@@ -109,6 +109,31 @@ fn second_skill_advances_the_next_action_and_locks_to_free_enhanced_skill() {
     close(state(&r, J).hp, 1000.);
 }
 #[test]
+fn ultimate_during_normal_selection_enters_form_before_selection_resumes() {
+    let mut b = build(1212);
+    b.technique = true;
+    b.initial_energy = Some(125.);
+    let mut s = setup(raw(Front, 1), b);
+    s.max_actions = 3;
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let opening = next(&mut session);
+    assert_eq!(opening.point, DecisionPoint::Insert);
+    session.submit(opening.id, None).unwrap();
+    let initial = cast(&mut session, &s, "ultimate");
+    assert_eq!(initial.point, DecisionPoint::NormalTurn);
+    close(val(seen(&initial, J), "syzygy"), 1.);
+    let resumed = next(&mut session);
+    assert_eq!(resumed.point, DecisionPoint::NormalTurn);
+    close(initial.observation.now, resumed.observation.now);
+    let j = seen(&resumed, J);
+    close(val(j, "syzygy"), 3.);
+    assert!(active(j));
+    assert_eq!(resumed.legal.len(), 1);
+    choice(&s, &resumed, "enhanced");
+    assert_eq!(resumed.observation.ally_skill_points, 3);
+}
+
+#[test]
 fn normal_ultimate_hits_only_adjacent_targets_and_does_not_drain() {
     let mut b = build(1212);
     b.initial_energy = Some(140.);
@@ -679,6 +704,41 @@ fn overcap_from_an_inserted_ultimate_pierces_defense_once() {
         .modifiers
         .iter()
         .any(|m| m.id == "jingliu.defense_ignore"));
+}
+
+#[test]
+fn transmigration_waits_for_control_to_end_without_losing_syzygy() {
+    for release in [false, true] {
+        let mut s = base(1);
+        s.mechanics
+            .dynamic_values
+            .get_mut(J)
+            .unwrap()
+            .insert("jingliu.syzygy".into(), 2.);
+        let freeze = restrict_turn(&mut s, "freeze", Permission::Action, Target::SelfUnit, None);
+        s.mechanics
+            .register_trigger(Trigger::new(J, BattleEvent::BattleStart, vec![freeze]));
+        if release {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("f0".into()),
+                ..Trigger::new(
+                    J,
+                    BattleEvent::ActionEnd,
+                    vec![Effect::RevokeModifier {
+                        id: "cw/status/freeze".into(),
+                    }],
+                )
+            });
+        }
+        s.waves[0][0].stats.speed = 250.;
+        s.max_actions = 1;
+        let r = simulate(&s, 42).unwrap();
+        let j = state(&r, J);
+        assert_eq!(active(j), release);
+        close(val(j, "syzygy"), if release { 3. } else { 2. });
+        close(r.elapsed_av, 40.);
+        assert_eq!(r.actions, 1);
+    }
 }
 
 #[test]

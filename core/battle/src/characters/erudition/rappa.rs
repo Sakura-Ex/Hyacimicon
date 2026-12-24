@@ -419,10 +419,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     let ult = growth(b.levels.ultimate + 2 * e5);
     let mut enter = seal(scene, b, 0.1 + 0.02 * ult)?;
     enter.push(set(INK, n(3.)));
-    enter.push(Effect::Request {
-        kind: RequestKind::ExtraTurn,
-        action: None,
-        target: SelfUnit,
+    enter.push(Effect::RequestExtraTurn {
+        priority: InsertActionPriority::Chain,
     });
     let ultimate = Action {
         id: ULT.into(),

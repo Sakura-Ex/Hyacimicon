@@ -465,25 +465,28 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
             }],
             vec![remove(SPEED, EventTarget)],
         ));
-        listen(
-            scene,
-            BattleEvent::BeforeIncapacitation,
-            false,
-            vec![when(
-                vec![
-                    Condition::EventTargetInTeam,
-                    Condition::EventTargetIsCharacter,
-                    available(TURNS),
-                    available(SAVES),
-                    Condition::Not {
-                        condition: Condition::EventFlag {
-                            flag: EventFlag::HpConsumption,
-                        }
-                        .into(),
-                    },
-                ],
-                save,
-            )],
+        scene.add_trigger_at(
+            -70,
+            listener(
+                scene,
+                BattleEvent::BeforeIncapacitation,
+                false,
+                vec![when(
+                    vec![
+                        Condition::EventTargetInTeam,
+                        Condition::EventTargetIsCharacter,
+                        available(TURNS),
+                        available(SAVES),
+                        Condition::Not {
+                            condition: Condition::EventFlag {
+                                flag: EventFlag::HpConsumption,
+                            }
+                            .into(),
+                        },
+                    ],
+                    save,
+                )],
+            ),
         );
     }
     if b.eidolons >= 6 {

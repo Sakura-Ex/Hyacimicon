@@ -277,6 +277,13 @@ pub(crate) struct MemospriteSetup<'a> {
 }
 
 impl MemospriteSetup<'_> {
+    /// 忆灵的预选额外回合按自己的动作登记，主人和同名其他忆灵分别调度。
+    pub(crate) fn set_extra_turn_priority(&mut self, action: &str, priority: InsertActionPriority) {
+        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        self.mechanics
+            .set_insert_action_priority(&id, RequestKind::ExtraTurn, action, priority);
+    }
+
     pub(crate) fn inherit_base_speed(&mut self, ratio: f64) {
         let m = &mut self.mechanics;
         m.memosprites[self.index].inherit_base_speed(&mut m.base_speed, ratio);

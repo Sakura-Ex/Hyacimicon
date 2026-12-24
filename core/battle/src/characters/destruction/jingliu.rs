@@ -11,6 +11,7 @@ use crate::{
 use Target::{AbilityTarget, ContextTarget, EventSource, SelfUnit};
 
 const FORM: &str = "jingliu.transmigration";
+const ENTER: &str = "jingliu.enter_transmigration";
 const MOON: &str = "jingliu.moonlight";
 const SYZYGY: &str = "jingliu.syzygy";
 const COUNT: &str = "jingliu.loss_count";
@@ -164,10 +165,7 @@ fn entry_effects(b: &CharacterBuild) -> Vec<Effect> {
 fn gain(b: &CharacterBuild) -> Vec<Effect> {
     vec![Effect::Conditional {
         condition: check(SYZYGY, Comparison::Less, syzygy_limit(b)),
-        then_effects: vec![
-            change(SYZYGY, 1.),
-            when(entry_condition(), entry_effects(b)),
-        ],
+        then_effects: vec![change(SYZYGY, 1.), Effect::request_insert_effects(ENTER)],
         else_effects: if b.traces.b3 {
             vec![add(OVERFLOW)]
         } else {
@@ -505,19 +503,18 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         }
     }
     listen(scene, BattleEvent::TurnStart, true, vec![set(TURN, n(1.))]);
-    // 保留原先的开波顺序，让后续开波监听能读取转魄状态。
+    // 达标时登记，实际入态在插入窗口。转阶段暂时失去目标或受控时，保留朔望等待复查。
+    scene.set_insert_ability_priority(ENTER, InsertAbilityPriority::BuffSelf);
     listen(
         scene,
         BattleEvent::WaveStart,
         false,
-        vec![when(entry_condition(), entry_effects(b))],
+        vec![Effect::request_insert_effects(ENTER)],
     );
-    // 攻击结算时可能暂时没有目标。阶段切换、换波或补位完成后沿用相同的入态规则。
     scene.add_persistent_listener(
         entry_condition(),
-        PersistentResponse::Effects {
-            id: FORM.into(),
-            effects: entry_effects(b),
+        PersistentResponse::InsertEffects {
+            action: ENTER.into(),
         },
     );
     // 最后一层耗尽后保留转魄，直至本回合的插入终结技全部处理完。
@@ -552,6 +549,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         normal(b, true),
         enhanced(b),
         ultimate(b, vec![drain()], gain(b)),
+        Action::insert_effects(ENTER, entry_effects(b)),
     ]);
     Ok(())
 }

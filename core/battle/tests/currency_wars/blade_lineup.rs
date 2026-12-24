@@ -298,6 +298,45 @@ fn healing_trace_feeds_the_ultimate_without_lowering_current_hp() {
 }
 
 #[test]
+fn back_recovery_waits_for_the_action_end_and_is_not_a_heal() {
+    for locked in [false, true] {
+        let mut s = scene(build(120502), Back, 1);
+        let mut effects = vec![pay(0.6), pay(0.1)];
+        if locked {
+            effects.insert(
+                0,
+                restrict_turn(&mut s, "lock", Permission::Action, Target::SelfUnit, None),
+            );
+        }
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("peer".into()),
+            ..Trigger::new("blade", BattleEvent::ActionEnd, effects)
+        });
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("blade".into()),
+            ..Trigger::new(
+                "blade",
+                BattleEvent::Heal,
+                vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        peer(&mut s, vec![]);
+        s.max_actions = 1;
+        let r = simulate(&s, 42).unwrap();
+        let blade = state(&r, "blade");
+        // 开场先扣 500，第一次耗血停在 1。第二次耗血尚未回满，无生命可再扣。
+        close(blade.accumulated_hp_loss, 999.);
+        close(blade.hp, 1000.);
+        close(blade.dynamic_values["blade.back.pending_ultimate"], 1.);
+        close(blade.energy, 0.);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
 fn back_low_hp_recovers_then_uses_a_free_ultimate_and_resets_loss() {
     for energy in [0., 130.] {
         let mut b = build(120502);
@@ -543,9 +582,11 @@ fn back_charge_counts_entry_and_four_enhanced_basics_then_follows_before_another
     s.max_actions = 5;
     let r = simulate(&s, 42).unwrap();
     let u = state(&r, "blade");
-    // 四次普攻后剩 100 生命，追击先耗血至 1，触发回满和增伤后才造成伤害。
+    // 四次普攻后剩 100 生命，追击先耗血至 1。三段伤害结束后才回满并获得增伤。
     close(u.hp, 1000.);
-    close(loss(&r, 0), (4. * 1700. * 1.4 + 1800. * 1.5) * 1.75 * 1.5);
+    close(loss(&r, 0), (4. * 1700. + 1800.) * 1.4 * 1.75 * 1.5);
+    assert!(u.modifiers.iter().any(|m| m.id == "blade.back.revive"));
+    close(u.dynamic_values["blade.back.pending_ultimate"], 1.);
     close(u.dynamic_values["blade.charge"], 0.);
     close(r.elapsed_av, 250.);
 }

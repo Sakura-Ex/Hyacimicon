@@ -380,6 +380,52 @@ fn summon_trait_records_only_the_specified_fraction_of_other_healers_overheal() 
     }
 }
 #[test]
+fn two_low_allies_in_one_area_attack_spend_one_rainbow_even_when_two_are_available() {
+    let mut s = install(raw(Front), build(140902));
+    s.mechanics
+        .dynamic_values
+        .get_mut("h")
+        .unwrap()
+        .insert("hyacine.rainbow".into(), 2.);
+    s.waves[0][0].stats.speed = 500.;
+    s.waves[0][0].actions = vec![action("wave", vec![damage(750., Target::AllEnemies)])];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "h").dynamic_values["hyacine.rainbow"], 1.);
+    for id in ["a", "b"] {
+        close(state(&r, id).hp, 550.);
+    }
+    assert_eq!(r.actions, 1);
+}
+
+#[test]
+fn rainbow_scans_the_team_once_and_keeps_its_request_through_an_action_end_heal() {
+    for (initial, cost) in [(1000., 0.75), (250., 0.1)] {
+        let mut s = raw(Front);
+        s.allies[2].initial_hp = initial;
+        s.allies[1].stats.speed = 300.;
+        s.allies[1].actions = vec![action("cost", vec![spend(cost)])];
+        let mut s = install(s, build(140902));
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("a".into()),
+            ..Trigger::new(
+                "a",
+                BattleEvent::ActionEnd,
+                vec![Effect::SetHpFraction {
+                    fraction: 0.5,
+                    target: Target::AllAllies,
+                }],
+            )
+        });
+        let r = play(&s, &[A]);
+        for id in ["a", "b", "h"] {
+            close(state(&r, id).hp, 800.);
+        }
+        close(state(&r, "h").dynamic_values["hyacine.rainbow"], 0.);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
 fn rainbow_is_spent_once_and_does_not_require_a_summoned_sprite() {
     let mut s = raw(Front);
     s.allies[1].stats.speed = 300.;

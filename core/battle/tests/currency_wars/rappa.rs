@@ -131,6 +131,48 @@ fn ultimate_grants_an_immediate_free_enhanced_basic() {
     close(j.dynamic_values["rappa_ink"], 3.);
 }
 #[test]
+fn a_currency_wars_combo_keeps_its_place_before_a_later_ultimate() {
+    let mut b = build(131702);
+    b.initial_energy = Some(120.);
+    let mut s = setup(raw(Front, 1, true), b);
+    s.max_actions = 4;
+    s.mechanics
+        .dynamic_values
+        .entry("r".into())
+        .or_default()
+        .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    for (point, kind) in [
+        (DecisionPoint::NormalTurn, Basic),
+        (DecisionPoint::Insert, Ultimate),
+    ] {
+        let d = next(&mut session);
+        assert_eq!(d.point, point);
+        let op = d
+            .legal
+            .iter()
+            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == kind)
+            .unwrap()
+            .clone();
+        session.submit(d.id, Some(op)).unwrap();
+    }
+    let combo = next(&mut session);
+    assert_eq!(combo.point, DecisionPoint::ExtraTurn);
+    assert!(combo
+        .legal
+        .iter()
+        .any(|op| s.allies[0].actions[op.action].kind == Skill));
+    let r = combo
+        .observation
+        .units
+        .iter()
+        .find(|u| u.id == "r")
+        .unwrap();
+    close(r.dynamic_values["rappa_ink"], 0.);
+    close(r.energy, 140.);
+}
+
+#[test]
 fn enhanced_is_one_action_and_does_not_refund_sp() {
     let r = simulate(&transformed(1, true, 0), 42).unwrap();
     assert_eq!(r.actions, 2);

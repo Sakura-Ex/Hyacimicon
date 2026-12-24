@@ -192,6 +192,30 @@ fn lethal_damage_ends_the_zone_and_heals_once() {
     close(loss(&r, "f0"), 750.);
 }
 #[test]
+fn zone_saves_blade_before_huohuo_e2() {
+    // 藿藿先登记。开界耗血后，敌人连续两次攻击生命比例最低的千冶·刃。
+    let mut s = super::quantum_scene(vec![(unit("huo", 90.), Front), (unit("m", 100.), Front)], 1);
+    super::add_elements(&mut s, &[Element::Fire, Element::Wind]);
+    let mut huo = super::build_at("huo", 121702, Some(0.));
+    huo.eidolons = 2;
+    huo.traces.b1 = true;
+    s.waves[0][0].stats.speed = 300.;
+    s.waves[0][0].actions = vec![action("lethal", vec![damage(1500., Target::EnemyLowestHp)])];
+    s.install_lineup(&[huo, build(150702, 160.)], TeamBuild::default())
+        .unwrap();
+
+    for (actions, remaining) in [(2, 2.), (3, 1.)] {
+        s.max_actions = actions;
+        let r = simulate(&s, 42).unwrap();
+        let blade = state(&r, "m");
+        close(blade.hp, 500.);
+        assert!(!blade.modifiers.iter().any(|m| m.id == "blade_sp.zone"));
+        let values = &state(&r, "huo").dynamic_values;
+        close(values["huohuo.saves"], remaining);
+        close(values["huohuo.divine_turns"], remaining);
+    }
+}
+#[test]
 fn taunt_overrides_weight_but_not_aoe() {
     let mut s = raw(Front, 1);
     s.allies[0].stats.taunt = 0.;

@@ -61,7 +61,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn register_khaslana(
         &mut self,
         form: Transformation,
-        listeners: Vec<Trigger>,
+        listeners: Vec<(i32, Trigger)>,
     ) -> Result<(), String> {
         if form.entity_id != self.khaslana_id() || self.has_transformation() {
             return Err(format!(
@@ -70,9 +70,9 @@ impl CharacterSetup<'_> {
             ));
         }
         self.check_entity_id(&form.entity_id)?;
-        for mut trigger in listeners {
+        for (priority, mut trigger) in listeners {
             trigger.owner.clone_from(&form.entity_id);
-            self.mechanics.register_trigger(trigger);
+            self.mechanics.register_trigger_at(priority, trigger);
         }
         self.mechanics
             .transformations

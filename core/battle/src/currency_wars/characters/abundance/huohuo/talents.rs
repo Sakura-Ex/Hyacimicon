@@ -183,41 +183,42 @@ pub(super) fn install(
     reset.action = Some(ULT.into());
     scene.add_trigger(reset);
     let (ready, effects) = rescue(i);
-    let immediate = when(ready.clone(), effects.clone());
+    const RESCUE: &str = "huohuo.back.rescue";
+    scene.add_action(Action::insert_effects(RESCUE, effects));
+    scene.set_insert_ability_priority(RESCUE, InsertAbilityPriority::HealAlly);
     scene.add_persistent_listener(
         ready,
-        PersistentResponse::Effects {
-            id: "huohuo.back.rescue".into(),
-            effects,
+        PersistentResponse::InsertEffects {
+            action: RESCUE.into(),
         },
     );
-    let mut listen = |event, effects| scene.add_trigger(trigger(event, effects));
-    opening.push(immediate.clone());
-    listen(BattleEvent::BattleStart, opening);
-    listen(
+    opening.push(Effect::request_insert_effects(RESCUE));
+    scene.add_trigger(trigger(BattleEvent::BattleStart, opening));
+    // 持符锁血在逐目标结算时生效。群疗等到动作结束再复查并扣符。
+    scene.add_trigger(trigger(
         BattleEvent::UnitHpLost,
-        vec![protect(
-            CHARMS,
-            vec![Effect::RestoreEventHp { fraction: 0.0001 }],
-        )],
-    );
+        vec![
+            protect(CHARMS, vec![Effect::RestoreEventHp { fraction: 0.0001 }]),
+            Effect::request_insert_effects(RESCUE),
+        ],
+    ));
     if rank2 {
-        listen(
-            BattleEvent::BeforeIncapacitation,
-            vec![protect(
-                REVIVES,
-                vec![
-                    change(REVIVES, -1.),
-                    Effect::PreventDeathHeal { fraction: 0.5 },
-                ],
-            )],
+        // 濒死救援先于普通监听和玩法复活。二魂先治疗，再解除负面。
+        scene.add_trigger_at(
+            -70,
+            trigger(
+                BattleEvent::BeforeIncapacitation,
+                vec![protect(
+                    REVIVES,
+                    vec![
+                        change(REVIVES, -1.),
+                        Effect::PreventDeathHealBeforeDispel { fraction: 0.5 },
+                    ],
+                )],
+            ),
         );
     }
-    // 等同一攻击的目标全部结算后再消耗护灵符。非攻击耗血和转阶段交给持续监听。
-    listen(
-        BattleEvent::UnitAttacked,
-        vec![when(front_character(), vec![immediate])],
-    );
+    let mut listen = |event, effects| scene.add_trigger(trigger(event, effects));
     let front = || Condition::EventSourceOnRow {
         row: BattleRow::Front,
         roster_only: false,

@@ -88,6 +88,44 @@ fn emergency_heal_includes_half_hp_excludes_lethal_and_costs_no_sp() {
     }
 }
 #[test]
+fn a_ready_field_waits_for_control_then_opens_without_another_stack() {
+    for release in [false, true] {
+        let mut s = install(raw(Front, 1), build(1203));
+        s.waves[0][0].stats.speed = 250.;
+        s.mechanics
+            .dynamic_values
+            .entry("luo".into())
+            .or_default()
+            .insert("luocha.stacks".into(), 2.);
+        let lock = restrict_turn(&mut s, "freeze", Permission::Action, Target::SelfUnit, None);
+        s.mechanics
+            .register_trigger(Trigger::new("luo", BattleEvent::BattleStart, vec![lock]));
+        if release {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("f0".into()),
+                ..Trigger::new(
+                    "luo",
+                    BattleEvent::ActionEnd,
+                    vec![Effect::RevokeModifier {
+                        id: "cw/status/freeze".into(),
+                    }],
+                )
+            });
+        }
+        s.max_actions = 1;
+        let r = simulate(&s, 42).unwrap();
+        let vars = &state(&r, "luo").dynamic_values;
+        close(vars["luocha.stacks"], if release { 0. } else { 2. });
+        close(
+            vars.get("luocha.field_turns").copied().unwrap_or(0.),
+            if release { 2. } else { 0. },
+        );
+        close(r.elapsed_av, 40.);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
 fn technique_field_heals_attacker_once_for_an_aoe() {
     for n in [1, 3] {
         let mut s = raw(Front, n);
@@ -662,11 +700,11 @@ fn direct_recovery_releases_only_the_recovered_patient_before_another_loss() {
 }
 
 #[test]
-fn a_new_loss_after_direct_recovery_queues_behind_an_existing_follow_up() {
+fn a_new_loss_after_direct_recovery_uses_heal_priority_then_registration_order() {
     let mut s = raw(Front, 1);
     let foe = &mut s.waves[0][0];
     foe.stats.speed = 500.;
-    // 甲先申请急救，随后直接恢复。乙的申请应排在敌方追击之后，无法抢先救下乙。
+    // 甲先申请急救，随后直接恢复。乙的申请晚于追击，通常抢先救下乙，同级则排在其后。
     foe.actions = vec![
         action(
             "hit",
@@ -690,6 +728,13 @@ fn a_new_loss_after_direct_recovery_queues_behind_an_existing_follow_up() {
     ];
     s.max_av = 21.;
     s.max_actions = 6;
+    let r = simulate(&install(s.clone(), build(120302)), 42).unwrap();
+    assert!(state(&r, "b").alive);
+    close(state(&r, "b").hp, 706.);
+    assert_eq!(r.actions, 2);
+
+    s.mechanics
+        .set_insert_ability_priority("f0", "pursue", InsertAbilityPriority::HealAlly);
     let r = simulate(&install(s, build(120302)), 42).unwrap();
     assert!(!state(&r, "b").alive);
     close(state(&r, "luo").dynamic_values["luocha.stacks"], 1.);

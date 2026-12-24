@@ -154,29 +154,27 @@ fn actions(b: &CharacterBuild) -> Vec<Action> {
     actions
 }
 
-fn passives(b: &CharacterBuild, entity: &str) -> Vec<Trigger> {
+fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
     use BattleEvent::*;
     let me = Some(entity.to_owned());
-    let mut listeners = Vec::new();
-    let mut listen = |event, subject, action: Option<&str>, effects| {
-        listeners.push(Trigger {
-            owner: entity.to_owned(),
-            event,
-            subject,
-            action: action.map(str::to_owned),
-            uses: 0,
-            effects,
-            expires_on: None,
-            duration: 0,
-        })
-    };
-    // 仅致命伤触发保命。第八回合独立执行收尾。
-    listen(
+    // 4.7 MAvatar_Phainon_00_Ultra 在 OnLimboWaitHeal 请求自救和最终一击。
+    let mut rescue = Trigger::new(
+        entity,
         BeforeIncapacitation,
-        me.clone(),
-        None,
         vec![Effect::PreventFormDeath { heal_ratio: 0.25 }],
     );
+    rescue.subject = me.clone();
+    let mut listeners = vec![(-80, rescue)];
+    let mut listen = |event, subject, action: Option<&str>, effects| {
+        listeners.push((
+            0,
+            Trigger {
+                subject,
+                action: action.map(str::to_owned),
+                ..Trigger::new(entity, event, effects)
+            },
+        ))
+    };
     if b.technique {
         listen(WaveStart, None, None, vec![request(TECHNIQUE)]);
     }

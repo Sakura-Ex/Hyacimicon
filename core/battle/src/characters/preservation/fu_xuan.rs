@@ -415,15 +415,31 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
     Ok(())
 }
 
-fn restore(ratio: f64) -> Effect {
+/// 反转在完整动作后按实际已损生命结算。本人死亡时不能借此自救。
+fn restore(scene: &mut CharacterSetup<'_>, ratio: f64) -> Action {
+    const RESTORE: &str = "fu_xuan.restore";
     let hp = health(SelfUnit, TargetHealthField::Hp);
-    when(
-        vec![
-            compare(var(POINTS), Comparison::Greater, n(0.)),
-            compare(hp.clone(), Comparison::Greater, n(0.)),
-            compare(hp.clone(), Comparison::LessEqual, mul(Expr::MaxHp, 0.5)),
-            Condition::CanFollowUp,
-        ],
+    scene.set_insert_ability_priority(RESTORE, InsertAbilityPriority::HealSelf);
+    scene.add_persistent_listener(
+        Condition::All {
+            conditions: vec![
+                compare(var(POINTS), Comparison::Greater, n(0.)),
+                compare(hp.clone(), Comparison::Greater, n(0.)),
+                compare(hp.clone(), Comparison::LessEqual, mul(Expr::MaxHp, 0.5)),
+            ],
+        },
+        PersistentResponse::InsertEffects {
+            action: RESTORE.into(),
+        },
+    );
+    listen(
+        scene,
+        BattleEvent::HpLost,
+        true,
+        vec![Effect::request_insert_effects(RESTORE)],
+    );
+    Action::insert_effects(
+        RESTORE,
         vec![
             set(POINTS, add(var(POINTS), n(-1.))),
             Effect::DynamicHeal {
@@ -483,11 +499,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     if b.technique || b.technique_uses > 0 {
         opening.extend(matrix(b, ratio, 2.));
     }
-    opening.push(restore(heal));
     listen(scene, BattleEvent::BattleStart, false, opening);
-    for event in [BattleEvent::HpLost, BattleEvent::TurnStart] {
-        listen(scene, event, true, vec![restore(heal)]);
-    }
+    let restore = restore(scene, heal);
     let mut skill = vec![];
     if b.traces.b1 {
         skill.push(when(
@@ -512,7 +525,6 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             }],
         });
     }
-    after.push(restore(heal));
     scene.set_actions(vec![
         Action {
             id: SKILL.into(),
@@ -539,6 +551,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             ),
         },
         ultimate(b, damage, 2., 20., after),
+        restore,
     ]);
     Ok(())
 }

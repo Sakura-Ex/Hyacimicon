@@ -121,7 +121,7 @@ scene.install_lineup(&builds, team)?;
 
 ### 029 罗刹
 
-- [本体](../../../core/battle/src/characters/abundance/luocha.rs)按同一快照的 1203 技能、行迹、星魂和能力配置实现，参照 [Prydwen](https://www.prydwen.gg/star-rail/characters/luocha)。白花之芽叠满展开结界。急救包含恰好半血，二魂读取治疗前生命，低于半血提高治疗，半血及以上给盾。结界治疗按攻击完成触发，群攻按一次处理。
+- [本体](../../../core/battle/src/characters/abundance/luocha.rs)按同一快照的 1203 技能、行迹、星魂和能力配置实现，参照 [Prydwen](https://www.prydwen.gg/star-rail/characters/luocha)。白花之芽叠满后申请展开结界，受控期间保留层数，实际开结界时清零。急救包含恰好半血，二魂读取治疗前生命，低于半血提高治疗，半血及以上给盾。结界治疗按攻击完成触发，群攻按一次处理。
 - [S2 前后台](../../../core/battle/src/currency_wars/characters/abundance/luocha.rs)参照 GridFightFrontSkill、GridFightBackBESkillConfig 和[玩法图鉴](https://wiki.biligame.com/sr/货币战争/罗刹)。开场常驻结界，主动治疗积攒次数，后台上限四层。本体和 S2 按[实际损血顺序](design.md#目标顺序与急救)登记急救对象，当前行动结束后再治疗。S2 有剩余次数时可连续急救。后台主动战技治疗最低生命比例前台并净化，结界分别治疗攻击者与其他前台。
 
 ### 028 银狼 LV.999
@@ -130,7 +130,7 @@ scene.install_lineup(&builds, team)?;
 
 - [本体](../../../core/battle/src/characters/elation/silver_wolf_999.rs)按 4.7 `TurnBasedGameData@dfdfe3337` 的 1506 技能、行迹、星魂和角色能力配置实现，参考 [Prydwen](https://www.prydwen.gg/star-rail/characters/silver-wolf-lv-999)。隐藏分独立存储，60 分开放终结技。进入无敌玩家后立即行动，普通欢愉技改为六次弹射。强化普攻按百弹、三次盲盒及尾击结算。清场时保存剩余弹数、盲盒和原回合类型，下一批敌人到场后续打，完成时统一扣次。
 - [S2 前台](../../../core/battle/src/currency_wars/characters/elation/silver_wolf_999.rs)按 GridFightFrontSkill 15060297 至 99 和 GridFightRoleStar 150602 开场加 60 分，额外回合强化普攻免扣次。普攻按星级借用 60%、70%、80%，欢愉技借用 100%。[公开页面](https://wiki.biligame.com/sr/货币战争/银狼LV.999)混有旧赛季升费和不同三星数值，当前采用 4.7 的 1506029703 和 GridFightSPSilverWolfChoose。上阵和升星由[运营选择改件](../run/README.md#银狼-lv999-控制台)。后台只计入阵容。
-- [专项测试](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)覆盖 21 个改件逐项安装及速度、非法组合回滚、变身退出、二魂额外回合和阿哈属性借用。第 25 弹清场时保留 75 弹和 3 个盲盒，续打先开盒。触发位置仍需对照游戏。
+- [专项测试](../../../core/battle/tests/currency_wars/silver_wolf_999.rs)覆盖 21 个改件逐项安装及速度、非法组合回滚、变身退出、二魂额外回合和阿哈属性借用。二魂达分奖励采用普通额外回合顺序，跨波续射使用连携顺序。第 25 弹清场时保留 75 弹和 3 个盲盒，续打先开盒。触发位置仍需对照游戏。
 
 ### 027 爻光
 
@@ -147,14 +147,14 @@ scene.install_lineup(&builds, team)?;
 ### 025 符玄
 
 - [本体](../../../core/battle/src/characters/preservation/fu_xuan.rs)按 4.7 `TurnBasedGameData@dfdfe3337` 的 1208 技能、行迹、星魂及 Avatar_FuXuan_00 配置。穷观阵先分摊，再按承伤者分别计算减伤和护盾。控制抵抗覆盖同一敌方行动，二魂每场一次，在触发行动内保护多人。参考 [KQM](https://hsr.keqingmains.com/fu-xuan/) 与[续阵时点说明](https://m.hupu.com/bbs/62180827.html)。自动战技后接两次普攻，最后一回合续阵仍享受额外回能，未刷新则在回合结束撤阵。
-- [S2](../../../core/battle/src/currency_wars/characters/preservation/fu_xuan.rs)前台调用本体。后台依据 GridFightBackBESkillConfig 12080299xx、98xx、97xx、03xx 和 BattleEvent_GridFight_S2_FuXuan_00 配置。[公开图鉴](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E7%AC%A6%E7%8E%84)的击杀翻转与该快照不同。按 4.7 的穷观万界分摊，反击羁绊 200802 激活时前台一号位承担 60%，其他前台均分余量。分摊损血不重复触发受击回能。回天选择生命比例最低且低于 40% 的前台，治疗本人和邻位。终结技补回天并治疗全前台。
+- [S2](../../../core/battle/src/currency_wars/characters/preservation/fu_xuan.rs)前台调用本体。后台依据 GridFightBackBESkillConfig 12080299xx、98xx、97xx、03xx 和 BattleEvent_GridFight_S2_FuXuan_00 配置。[公开图鉴](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E7%AC%A6%E7%8E%84)的击杀翻转与该快照不同。按 4.7 的穷观万界分摊，反击羁绊 200802 激活时前台一号位承担 60%，其他前台均分余量。分摊损血不重复触发受击回能。回天在申请时锁定生命比例最低且低于 40% 的可选前台，出队时复查同一个人。绑定后才受到指定限制的患者仍可获救。原目标恢复到 40% 或离场后重新申请。治疗时扣点，覆盖目标和相邻队员，排除忆灵。终结技补回天并治疗全前台。
 - 二魂按[分摊段结算](design.md#伤害分摊与死亡时点)。同段多人归零都可获救。4.7 前台 `Avatar_FuXuan_00_Rank02_Insert` 先驱散再按生命上限 70% 回复。后台调用 `StageAbility_61255101_Camera`，先按 100% 回复再驱散。回归给目标挂可驱散的受治疗量降低 50% 与控制，前台最终为 70%，后台为 50%，控制均解除。
 - 同一行动内各目标可在不同段首次获救。当前模拟让已获救者后续致命段保留至多 1 点生命，个人天赋仍可触发。无所属动作的开波伤害在本段结束时清理保护。续阵不会恢复本场已使用的二魂。跨段保底值的实战核验见[清理清单](cleanup.md)。
 
 ### 024 镜流
 
 - [本体](../../../core/battle/src/characters/destruction/jingliu.rs)采用 4.7 `TurnBasedGameData@dfdfe3337` 中 `AvatarEnhancedSkill` 对应的 11212xx 生命倍率、行迹和六个常规星魂，核对 `Avatar_Advanced_Jingliu_00_Ability`。秘技进场回能与朔望只发一次，每波判定冻结。参照 [KQM 强化镜流](https://hsr.keqingmains.com/e/jingliu/)、[TapTap 强化机制解析](https://www.taptap.cn/moment/689744460501747869)和 [Prydwen](https://www.prydwen.gg/star-rail/characters/jingliu)。
-- 本体累计 20 次实际失血补 1 层朔望，同一次攻击按每个失血目标计一次，护盾全吸收不计。达到 2 层后进入转魄并提前行动。强化战技消耗最后一层时，插入终结技可保留转魄与月色。放弃插入后，回合结束时退出。
+- 本体累计 20 次实际失血补 1 层朔望，同一次攻击按每个失血目标计一次，护盾全吸收不计。达到 2 层后申请转魄，具备行动权限和可选敌人时入态并提前行动。选招中插入终结技触发转魄时，恢复选招已经可以使用强化战技。强化战技消耗最后一层时，插入终结技可保留转魄与月色。放弃插入后，回合结束时退出。
 - [S2 前后台](../../../core/battle/src/currency_wars/characters/destruction/jingliu.rs)核对 `GridFightRoleStar`、`GridFightFrontSkill`、`GridFightBackBESkillConfig`、`GridFightBackRoleRank`、两套 S2 Skill21 和[入画奇航图鉴](https://wiki.biligame.com/sr/%E8%B4%A7%E5%B8%81%E6%88%98%E4%BA%89/%E9%95%9C%E6%B5%81)。首次转魄拉条，重入时补朔望、刷新队伍增伤。前台能手动选中心和插大，统计全队失血。后台自动行动，只统计前台失血。两者均按其他前台队员各自实际耗血的 80% 发起治疗，刃会将治疗转成耗血。
 - 前后台清空加成均在原五段主目标和邻位公式内结算。每次连击重新判定耗层和耗血。29 项战斗专项覆盖三档星级、零至六魂重放、数值、续转魄、跨波冻结、连击与刃混编。整局验证同一角色暂离换位后重装。战斗默认 1051 项、全特性 1354 项，整局 59 项，工作区默认 1755 项、全特性 1817 项通过。
 
@@ -195,7 +195,7 @@ scene.install_lineup(&builds, team)?;
 ### 019 藿藿
 
 - 4.7 数据快照 `dfdfe3337`。`SpecialAvatar` 的 3701217 使用强化形态。前台按 `Avatar_Advanced_Huohuo_00_Ability` 和 11217 系列技能、行迹、星魂核对。[4.7 技能说明](https://hsr.gachabase.net/characters/1217/huohuo/release/4.7.0/17128178?lang=chs)与[强化前后对照](https://www.hsrarchive.cc/characters/1217/enhancement-comparison/)可交叉核对禳命的触发和治疗次序。先治疗行动者，再选生命比例最低者，最后按更新后的血量处理半血及以下的队友。[行迹说明](https://shouyou.3dmgame.com/gl/618694.html)用于核对开场回能和能量上限 160 的分界。
-- S2 后台按 `GridFightRoleStar`、`GridFightBackBESkillConfig`、`GridFightBackRoleRank` 和 `BattleEvent_GridFight_S2_Huohuo_00_Ability` 核对。自动战技按当前生命选择主目标，灵灼覆盖相邻单位，身高与缇宝共用羁绊输入。按受击者累计一次攻击的多段伤害，收尾结算真实伤害。护灵符分开记录持有数和全场发放数，按生命比例小于等于 30% 判定。
+- S2 后台按 `GridFightRoleStar`、`GridFightBackBESkillConfig`、`GridFightBackRoleRank` 和 `BattleEvent_GridFight_S2_Huohuo_00_Ability` 核对。自动战技按当前生命选择主目标，灵灼覆盖相邻单位，身高与缇宝共用羁绊输入。按受击者累计一次攻击的多段伤害，收尾结算真实伤害。护灵符分开记录持有数和全场发放数。持符时为受到致命伤的前台阵容角色即时锁血。当前动作结束后复查是否仍有前台队员生命比例不高于 30%，成功群疗时扣符。后台二魂先治疗再驱散。主动耗血只参与低血检查，跳过锁血和二魂救援。
 - 前台自动行动参考 `Avatar_Advanced_Huohuo_00_ComplexSkillAI`。自身回合扣减后仍有禳命且全队高于半血时保留战技点，手动可以提前刷新。自动选人沿用生命比例最低者，邻位收益与受控状态的评分待补齐。灵灼目前计入攻击中主动引爆的持续伤害，排除派生真伤，需对照实战。
 - [23 项战斗专项](../../../core/battle/tests/currency_wars/huohuo.rs)覆盖三个入口的零至六魂重放、各星级、160 能量上限分界、手动刷新、驱散、灵灼转移、群攻与同动作两次攻击、护灵符和二魂、刃的治疗转耗血及逆序组装。[整局换位](../../../core/match/tests/character_lineup.rs)验证从前台转后台后的面板与自动权限。战斗默认 895 项、全特性 1194 项，整局 53 项，工作区默认 1589 项、全特性 1651 项通过。
 
@@ -204,7 +204,7 @@ scene.install_lineup(&builds, team)?;
 - 新增 26 项战斗和 1 项整局回归，覆盖自然与额外回合续选、插入终结技、手动选人、各星级和星魂自动回放、满能后台与暂离换位。战斗集成测试默认 872 项、全特性 1171 项，整局 52 项，工作区默认 1565 项、全特性 1627 项通过。
 - [强化版刃](../../../core/battle/src/characters/destruction/blade.rs)以生命上限计算风伤。战技扣除 30% 生命并进入地狱变，本回合继续选招。无间剑树消耗 10% 生命，不能恢复战技点。大辟万死将当前生命调到一半，本次下降也计入伤害。无尽形寿保留一半计入上限后的失血值，吞忍百死将治疗量的四分之一计入终结技。参考[强化技能说明](https://m.ali213.net/news/gl2506/1670481.html)和[强化机制分析](https://www.taptap.cn/moment/689821978055410062)。
 - [S2 前台](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)终结技改为消耗 20% 生命，治疗和护盾按比例转为耗血。剑葬此身将减伤率转成增伤。低血回满后的免费追击使用专属被动倍率乘天赋倍率，满充能追击只使用天赋倍率。免费追击先耗血，满充能追击在伤害后清充能并耗血。见[前台回放与旧样例](design.md#刃的前台天赋)及[4.7 阵容攻略](https://www.miyoushe.com/dby/article/80151608)。
-- [S2 后台](../../../core/battle/src/currency_wars/characters/destruction/blade_back.rs)开场耗血一半，自动施放无间剑树。同一行动内先合计己方前台受击和主动耗血，再按比例扣血一次，上限为刃生命上限的 25%。低于 1% 时回满，为自己和前台一号位叠加增伤，并请求免费终结技。满能时也只能通过该机制施放。追击先耗血，伤害结算后清空充能。
+- [S2 后台](../../../core/battle/src/currency_wars/characters/destruction/blade_back.rs)开场耗血一半，自动施放无间剑树。同一行动内先合计己方前台受击和主动耗血，再按比例扣血一次，上限为刃生命上限的 25%。低于 1% 时申请恢复，当前动作结束后直接恢复至可回复生命上限，为自己和前台一号位叠加增伤，并请求免费终结技。满能时也只能通过该机制施放。追击先耗血，伤害结算后清空充能。
 - 核对 4.7 `TurnBasedGameData@dfdfe3337` 中的 `AvatarSkillConfig` 11205xx、星魂和行迹、`GridFightRoleStar`、`GridFightFrontSkill`、`GridFightBackBESkillConfig`、`GridFightBackRoleRank` 以及 `Avatar_Advanced_Ren_00`、`Avatar_GridFight_S2_Ren_00`、`BattleEvent_GridFight_S2_Ren_00` 对应的技能执行配置。疑点见[清理清单](cleanup.md#待处理清单)。
 
 ### 017 希露瓦
@@ -239,7 +239,7 @@ scene.install_lineup(&builds, team)?;
 
 小伊卡没有自然回合，拉条无法让它出手。雨过天晴期间它紧跟风堇行动，期间关闭终结技插入窗口。魔灵技按出手前的累计治疗计算伤害，通常扣除 50%，六魂扣除 12%。[TapTap 机制分析](https://www.taptap.cn/moment/674145411430091159)用于核对消耗、累计与回能，[日文攻略](https://wikiwiki.jp/star-rail/ヒアンシー)和[BWIKI](https://wiki.biligame.com/sr/风堇)用于核对魔灵回合和插入限制，[速度行迹分析](https://news.17173.com/content/05152025/091206736.shtml)用于核对速度阈值。
 
-[货币战争](../../../core/battle/src/currency_wars/characters/remembrance/hyacine.rs)按 4.7 S2 的 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank 和前后台能力配置核对。前后台都带虹和速度增益，前台角色失血后生命比例不高于 30% 时消耗虹，按各自生命上限群疗。后台常驻雨过天晴，魔灵在前台。运营传入召唤羁绊，战斗按激活档位计入其他治疗者的治疗量。
+[货币战争](../../../core/battle/src/currency_wars/characters/remembrance/hyacine.rs)按 4.7 S2 的 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank 和前后台能力配置核对。前后台都带虹和速度增益，队员生命变化时扫描可选前台角色。有人生命比例不高于 30% 时申请群疗，轮到执行时检查虹和权限，每次扣一层，按各自生命上限治疗。后台常驻雨过天晴，魔灵在前台。运营传入召唤羁绊，战斗按激活档位计入其他治疗者的治疗量。
 
 本次通过风堇专项 32 项、运营阵容 25 项、工作区开启诊断 1434 项和战斗默认配置 770 项。专项已计入整套回归。公开攻略用于核对常规机制，S2 同刻结算仍需对照录屏，详见[清理记录](cleanup.md)。
 

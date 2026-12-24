@@ -478,6 +478,53 @@ fn heal_trace_grants_one_energy_per_recipient_including_repeated_heals() {
 }
 
 #[test]
+fn back_second_rank_heals_under_the_old_debuff_before_cleansing_it() {
+    use battle_core::{
+        expression::Expression, mechanics::attributes::Attribute, modifiers::Property,
+    };
+    let mut b = build(121702);
+    b.eidolons = 2;
+    let mut s = install(raw(Back, 1), b);
+    s.mechanics
+        .dynamic_values
+        .get_mut("huo")
+        .unwrap()
+        .insert("huohuo.back.charms".into(), 0.);
+    s.allies[0].initial_hp = 200.;
+    let weak = timed_status(
+        &mut s,
+        "reduced",
+        StatusKind::Debuff,
+        3,
+        &[Property::Bonus(Attribute::IncomingHealingBonus)],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    let Effect::AddModifier { id, .. } = &weak else {
+        panic!("missing status")
+    };
+    s.mechanics
+        .modifier_definitions
+        .get_mut(id)
+        .unwrap()
+        .properties[0]
+        .value = Expression::Constant { value: -0.5 };
+    s.waves[0][0].stats.speed = 500.;
+    s.waves[0][0].actions = vec![action(
+        "lethal",
+        vec![weak, damage(2000., Target::EnemyLowestHp)],
+    )];
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "a").hp, 250.);
+    assert!(!state(&r, "a")
+        .modifiers
+        .iter()
+        .any(|m| m.id.ends_with("reduced")));
+    close(state(&r, "huo").dynamic_values["huohuo.back.revives"], 1.);
+}
+
+#[test]
 fn back_ultimate_replenishes_charms_before_two_separate_revives() {
     let mut b = build(121702);
     b.eidolons = 2;
@@ -554,8 +601,40 @@ fn active_provision_saves_a_skill_point_on_auto_but_allows_manual_refresh() {
 }
 
 #[test]
-fn second_attack_can_use_the_last_charm_but_another_hit_cannot() {
-    for (stars, expected) in [(1, false), (3, true)] {
+fn a_charm_is_still_available_when_an_action_end_heal_removes_the_need() {
+    let mut s = raw(Back, 1);
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 600.;
+    foe.actions = vec![action("hit", vec![damage(750., Target::AllEnemies)])];
+    s.max_av = 17.;
+    s.max_actions = 5;
+    let mut s = install(s, build(121702));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("f0".into()),
+        ..Trigger::new(
+            "a",
+            BattleEvent::ActionEnd,
+            vec![Effect::Heal {
+                scale: Scale::MaxHp,
+                ratio: 0.1,
+                flat: 0.,
+                target: Target::AllAllies,
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "a").hp, 350.);
+    close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 1.);
+}
+
+#[test]
+fn a_charm_protects_one_complete_action_and_is_spent_before_the_next() {
+    for (stars, actions, expected, remaining) in [
+        (1, 1, true, 0.),
+        (3, 1, true, 1.),
+        (1, 2, false, 0.),
+        (3, 2, true, 0.),
+    ] {
         let mut b = build(121702);
         b.stars = stars;
         let mut s = raw(Back, 1);
@@ -563,8 +642,18 @@ fn second_attack_can_use_the_last_charm_but_another_hit_cannot() {
             effects: vec![damage(1500., Target::AllEnemies)],
         };
         s.waves[0][0].stats.speed = 600.;
-        s.waves[0][0].actions = vec![action("twice", vec![attack.clone(), attack])];
+        let hits = if actions == 1 {
+            vec![attack.clone(), attack]
+        } else {
+            vec![attack]
+        };
+        s.waves[0][0].actions = vec![action("attack", hits)];
+        s.max_actions = actions;
         let r = simulate(&install(s, b), 42).unwrap();
+        close(
+            state(&r, "huo").dynamic_values["huohuo.back.charms"],
+            remaining,
+        );
         for id in ["a", "b", "c"] {
             assert_eq!(state(&r, id).alive, expected);
         }

@@ -469,6 +469,48 @@ fn a_late_heal_converted_to_blade_hp_loss_can_spend_a_charm_before_the_next_turn
 }
 
 #[test]
+fn self_recovery_precedes_group_rescue_in_either_registration_order() {
+    use BattleRow::{Back, Front};
+    for reverse in [false, true] {
+        let mut fx = unit("fx", 100.);
+        fx.initial_hp = 200.;
+        let mut party = vec![(unit("huo", 100.), Back), (fx, Front)];
+        if reverse {
+            party.reverse();
+        }
+        let mut s = super::quantum_scene(party, 1);
+        super::add_elements(&mut s, &[battle_core::elements::Element::Wind]);
+        s.max_av = 1.;
+        let builds = [
+            super::build_at("huo", 121702, Some(0.)),
+            super::build_at("fx", 120802, Some(0.)),
+        ];
+        s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
+            .unwrap();
+        let owners: Vec<_> = s
+            .mechanics
+            .persistent_listeners
+            .iter()
+            .filter(|w| matches!(w.response, PersistentResponse::InsertEffects { .. }))
+            .map(|w| w.owner.as_str())
+            .collect();
+        assert_eq!(
+            owners,
+            if reverse {
+                ["fx", "huo"]
+            } else {
+                ["huo", "fx"]
+            }
+        );
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "fx").hp, 920.);
+        close(state(&r, "fx").dynamic_values["fu_xuan.huitian"], 0.);
+        close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 1.);
+        assert_eq!(r.actions, 0);
+    }
+}
+
+#[test]
 fn hanya_bonus_after_pam_ultimate_counts_towards_the_next_record() {
     use BattleRow::{Back, Front};
     for reverse in [false, true] {

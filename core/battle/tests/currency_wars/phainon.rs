@@ -742,27 +742,22 @@ fn replacement_removes_the_caster_too_and_has_its_own_health() {
 }
 
 fn monitor_exit(s: &mut Scenario) {
-    // 敌方见证者在换队期间始终在场。个位是濒死次数，十位是死亡，二十是复活。
-    for (event, amount) in [
-        (BattleEvent::BeforeIncapacitation, 1.),
-        (BattleEvent::Death, 10.),
-        (BattleEvent::Revive, 20.),
+    // 敌方见证者在换队期间始终在场。先于 -80 的变身保命记录濒死次数。
+    for (priority, event, amount) in [
+        (-81, BattleEvent::BeforeIncapacitation, 1.),
+        (0, BattleEvent::Death, 10.),
+        (0, BattleEvent::Revive, 20.),
     ] {
-        s.mechanics.triggers.insert(
-            0,
-            Trigger {
-                owner: "f0".into(),
+        s.mechanics.register_trigger_at(
+            priority,
+            Trigger::new(
+                "f0",
                 event,
-                subject: None,
-                action: None,
-                uses: 0,
-                expires_on: None,
-                duration: 0,
-                effects: vec![Effect::Energy {
+                vec![Effect::Energy {
                     amount,
                     target: Target::SelfUnit,
                 }],
-            },
+            ),
         );
     }
 }
@@ -771,13 +766,39 @@ fn lethal_exit_dispatches_prevention_once_but_timeout_skips_it() {
     for fatal in [false, true] {
         let mut s = transformed(if fatal { 4 } else { 9 });
         monitor_exit(&mut s);
+        // 变身保命在监听结束后才回血。后置探针仍能读到前置探针记录的次数。
+        let mut after = Trigger::new(
+            "f0",
+            BattleEvent::BeforeIncapacitation,
+            vec![Effect::SetDynamicValue {
+                key: "after_prevention".into(),
+                value: battle_core::expression::Expression::TargetEnergy {
+                    target: Target::SelfUnit,
+                },
+                target: Target::SelfUnit,
+            }],
+        );
+        after.subject = Some(KHASLANA.into());
+        s.mechanics.register_trigger_at(-79, after);
+        let order: Vec<_> = s
+            .mechanics
+            .triggers_by_priority()
+            .filter(|t| t.event == BattleEvent::BeforeIncapacitation)
+            .map(|t| t.owner.as_str())
+            .collect();
+        assert_eq!(order, ["f0", KHASLANA, "f0"]);
         if fatal {
             let f = &mut s.waves[0][0];
             f.stats.speed = 80.;
             f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];
         }
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "f0").energy, if fatal { 1. } else { 0. });
+        let witness = state(&r, "f0");
+        close(witness.energy, if fatal { 1. } else { 0. });
+        assert_eq!(
+            witness.dynamic_values.get("after_prevention").copied(),
+            fatal.then_some(1.)
+        );
         assert!(state(&r, "p").alive && state(&r, "other").alive);
         assert!(!state(&r, "p").absent && !state(&r, "other").absent && state(&r, KHASLANA).absent);
         close(r.penalty_av, 0.);
@@ -923,9 +944,17 @@ fn replacement_identity_cannot_shadow_a_real_participant() {
 fn removing_the_entity_passive_exposes_actual_death() {
     let mut s = transformed(4);
     monitor_exit(&mut s);
-    s.mechanics
-        .triggers
-        .retain(|t| !(t.owner == KHASLANA && t.event == BattleEvent::BeforeIncapacitation));
+    let listeners = s.mechanics.priority_triggers.get_mut(&-80).unwrap();
+    let index = listeners
+        .iter()
+        .position(|t| {
+            t.owner == KHASLANA
+                && t.subject.as_deref() == Some(KHASLANA)
+                && t.event == BattleEvent::BeforeIncapacitation
+                && matches!(t.effects.as_slice(), [Effect::PreventFormDeath { .. }])
+        })
+        .expect("缺少卡厄斯兰那的变身保命监听");
+    listeners.remove(index);
     let f = &mut s.waves[0][0];
     f.stats.speed = 80.;
     f.actions = vec![action("fatal", vec![damage(10000., Target::AllEnemies)])];

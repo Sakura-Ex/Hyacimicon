@@ -539,6 +539,70 @@ fn an_extra_barrage_resumes_across_two_waves_with_its_original_cost() {
     }
 }
 
+#[test]
+fn reward_and_resumed_barrage_use_distinct_priorities_in_the_same_window() {
+    use battle_core::{decision::DecisionPoint, engine::BattleSession};
+    let mut b = elation_build("wolf", 1506);
+    b.eidolons = 2;
+    let mut probe = unit("probe", 1.);
+    probe.actions = vec![action(
+        "assist",
+        vec![Effect::Energy {
+            amount: 1.,
+            target: Target::SelfUnit,
+        }],
+    )];
+    let mut s = elation_scene(vec![(unit("wolf", 100.), Front), (probe, Front)], 2, true);
+    s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
+        .unwrap();
+    set_counter(&mut s, "score", 119.);
+    let next = s.waves[0].pop().unwrap();
+    s.waves[0][0].initial_hp = 0.01;
+    s.waves.push(vec![next]);
+    s.max_actions = 6;
+    // 探针也不可打断，让两者在同一个执行窗口内比较。变身和首轮弹幕收尾各排一次。
+    s.mechanics
+        .uninterruptible_extra_turns
+        .insert("probe".into());
+    s.mechanics.set_insert_action_priority(
+        "probe",
+        RequestKind::ExtraTurn,
+        "assist",
+        InsertActionPriority::Assist,
+    );
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("wolf".into()),
+        uses: 2,
+        ..Trigger::new(
+            "probe",
+            BattleEvent::ActionEnd,
+            vec![Effect::Request {
+                kind: RequestKind::ExtraTurn,
+                action: Some("assist".into()),
+                target: Target::SelfUnit,
+            }],
+        )
+    });
+    let mut battle = BattleSession::new(&s, 42).unwrap();
+    let mut d = super::next_decision(&mut battle);
+    for (kind, energy) in [(Ultimate, 0.), (Basic, 2.)] {
+        let op = d
+            .legal
+            .iter()
+            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == kind)
+            .unwrap()
+            .clone();
+        battle.submit(d.id, Some(op)).unwrap();
+        d = super::next_decision(&mut battle);
+        assert_eq!(d.point, DecisionPoint::ExtraTurn);
+        close(super::observed(&d, "probe").energy, energy);
+    }
+    close(
+        super::observed(&d, "wolf").dynamic_values["silver_wolf_999/hits"],
+        99.,
+    );
+}
+
 #[cfg(feature = "diagnostics")]
 #[test]
 fn killing_with_the_last_bullet_leaves_only_the_final_hit() {

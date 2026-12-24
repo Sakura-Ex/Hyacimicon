@@ -128,6 +128,7 @@ pub(crate) fn install_ica(
     let mut sprite =
         scene.register_memosprite("ica", stats, vec![action], position, rules, triggers)?;
     sprite.set_automatic();
+    sprite.set_extra_turn_priority(ICA_SKILL, InsertActionPriority::Chain);
     sprite.extra_turns_only();
     Ok(())
 }

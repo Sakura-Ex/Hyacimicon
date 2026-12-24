@@ -19,6 +19,7 @@ const PENDING: &str = "blade.back.pending_ultimate";
 const ABOVE: &str = "blade.back.above_half";
 const PASSIVE: &str = "blade.back.passive";
 const REVIVE: &str = "blade.back.revive";
+const RECOVER: &str = "blade.back.recover";
 const RANK4: &str = "blade.back.rank4";
 
 fn n(value: f64) -> Expr {
@@ -229,7 +230,15 @@ fn release_ultimate() -> Effect {
     )
 }
 
-fn revive(rank4: bool) -> Effect {
+fn request_recovery() -> Effect {
+    when(
+        cmp(hp(), Comparison::Less, mul(Expr::MaxHp, n(0.01))),
+        vec![Effect::request_insert_effects(RECOVER)],
+    )
+}
+
+/// 锁血保留当前实例，插入窗口直接回满生命，再获得一次免费终结技机会。
+fn recover(rank4: bool) -> Action {
     let mut effects = vec![
         Effect::SetHpFraction {
             fraction: 1.,
@@ -252,10 +261,7 @@ fn revive(rank4: bool) -> Effect {
         effects.push(set(ABOVE, n(1.)));
     }
     effects.push(release_ultimate());
-    when(
-        cmp(hp(), Comparison::Less, mul(Expr::MaxHp, n(0.01))),
-        effects,
-    )
+    Action::insert_effects(RECOVER, effects)
 }
 
 fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
@@ -272,7 +278,7 @@ fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
             vec![set(ABOVE, n(0.)), apply(RANK4, SelfUnit)],
         ));
     }
-    effects.push(revive(rank4));
+    effects.push(request_recovery());
     effects.push(when(
         Condition::All {
             conditions: vec![
@@ -430,22 +436,27 @@ pub(crate) fn install(
             None,
             vec![
                 release_ultimate(),
-                revive(rank4),
+                request_recovery(),
                 request_charged_follow(cap, FOLLOW),
             ],
         ));
     }
     // 回满时若全体敌人暂时不可选，恢复后先让终结技截取失血，再结算追击耗血。
+    scene.set_insert_action_priority(RequestKind::FreeUltimate, ULT, InsertActionPriority::Chain);
     scene.add_persistent_listener(
         ultimate_ready(),
         PersistentResponse::FreeUltimate { action: ULT.into() },
     );
     let (condition, response) = charged_watch(cap, FOLLOW);
     scene.add_persistent_listener(condition, response);
+    scene
+        .set_insert_ability_priority(RECOVER, InsertAbilityPriority::RecoverSelf)
+        .permission = InsertPermission::Alive;
     scene.set_automatic();
     scene.set_trigger_only_ultimate();
     for action in actions(input, i, scene.unit().max_energy) {
         scene.add_action(action);
     }
+    scene.add_action(recover(rank4));
     Ok(())
 }

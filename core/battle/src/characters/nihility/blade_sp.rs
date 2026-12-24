@@ -487,12 +487,14 @@ fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     // 保命会提前结束结界。先恢复生命并取消计时，再移除本人状态。
     close.insert(0, set_remaining(n(0.)));
     close.insert(0, Effect::RestoreEventHp { fraction: 0.5 });
-    listen(
-        scene,
+    let mut rescue = Trigger::new(
+        scene.owner(),
         BattleEvent::BeforeIncapacitation,
-        true,
         vec![when(active(), close)],
     );
+    rescue.subject = Some(scene.owner().into());
+    // 4.7 OnLimboWaitHeal：结界自救（-80）先于藿藿二魂救援（-70）。
+    scene.add_trigger_at(-80, rescue);
     for event in [
         BattleEvent::HpLost,
         BattleEvent::Revive,
