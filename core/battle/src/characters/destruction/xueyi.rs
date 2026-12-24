@@ -294,7 +294,6 @@ pub(crate) fn install_with(
                     }),
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
-                    burn_ratio: None,
                 },
                 None,
             )
@@ -380,15 +379,16 @@ pub(crate) fn install_with(
         ));
     }
     if input.technique {
-        opening.push(Effect::Request {
-            kind: RequestKind::FollowUp,
-            action: Some(TECHNIQUE.into()),
-            target: SelfUnit,
-        });
+        scene.add_opening(
+            priority::EnterBattle::CharacterDamage,
+            vec![Effect::Request {
+                kind: RequestKind::FollowUp,
+                action: Some(TECHNIQUE.into()),
+                target: SelfUnit,
+            }],
+        );
     }
-    if !opening.is_empty() {
-        scene.add_trigger(trigger(BattleEvent::BattleStart, None, opening));
-    }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     let mut attacks = actions(input, rules);
     attacks.push(ultimate(input, rules, growth));
     scene.set_actions(attacks);

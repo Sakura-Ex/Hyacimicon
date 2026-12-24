@@ -215,3 +215,170 @@ fn burden_counts_application_then_refunds_on_the_next_attack() {
         );
     }
 }
+
+#[test]
+fn jade_counts_only_new_arrivals_after_a_boss_phase_and_refill() {
+    for clear in [false, true] {
+        let mut s = setup(1314, 0., 0);
+        s.mechanics.queue_capacity = Some(2);
+        super::phase_first_enemy(&mut s, 1., clear);
+        s.waves[0][1].initial_hp = 1.;
+        s.allies[1].stats.speed = 500.;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "f0").hp, 100000.);
+        assert!(!state(&r, "f1").alive);
+        close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+    }
+}
+
+#[test]
+fn jade_counts_an_enemy_that_is_unselectable_at_entry() {
+    let mut s = setup(1314, 0., 0);
+    let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger(Trigger::new("f0", BattleEvent::BattleStart, vec![hide]));
+    s.mechanics.register_trigger(Trigger::new(
+        "f0",
+        BattleEvent::WaveStart,
+        vec![Effect::RevokeModifier {
+            id: "cw/status/hide".into(),
+        }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+}
+
+#[test]
+fn jade_counts_an_arrival_even_if_an_earlier_listener_breaks_the_first_hp_bar() {
+    for clear in [true, false] {
+        let mut s = setup(1314, 0., 0);
+        super::phase_first_enemy(&mut s, 1., clear);
+        s.mechanics.triggers.insert(
+            0,
+            Trigger {
+                uses: 1,
+                ..Trigger::new(
+                    "peer",
+                    BattleEvent::WaveStart,
+                    vec![damage(5., Target::EnemyLowestHp)],
+                )
+            },
+        );
+        let r = simulate(&s, 42).unwrap();
+        assert!(state(&r, "f0").hp > 1.);
+        close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+    }
+}
+
+#[test]
+fn entry_pawn_survives_immediate_kill_in_phase_listener() {
+    for clear in [false, true] {
+        for early in [false, true] {
+            let mut s = setup(1314, 0., 0);
+            super::phase_first_enemy(&mut s, 1., clear);
+            s.mechanics.enemy_phases.get_mut("f0").unwrap()[0].max_hp = 1.;
+            s.mechanics.triggers.insert(
+                0,
+                Trigger {
+                    uses: 1,
+                    ..Trigger::new(
+                        "peer",
+                        BattleEvent::WaveStart,
+                        vec![damage(5., Target::EnemyLowestHp)],
+                    )
+                },
+            );
+            let finish = Trigger {
+                uses: 1,
+                ..Trigger::new(
+                    "peer",
+                    BattleEvent::EnemyPhaseChanged,
+                    vec![damage(5., Target::EventTarget)],
+                )
+            };
+            if early {
+                s.mechanics.triggers.insert(0, finish);
+            } else {
+                s.mechanics.register_trigger(finish);
+            }
+            let r = simulate(&s, 42).unwrap();
+            assert!(!state(&r, "f0").alive);
+            close(state(&r, "main").dynamic_values["jade.pawn"], 3.);
+        }
+    }
+}
+
+#[test]
+fn restored_collector_loses_speed_when_contract_expires() {
+    for lock in [false, true] {
+        let mut s = setup(1314, 0., 0);
+        s.allies[1].stats.speed = 1.;
+        s.mechanics.base_speed.insert("peer".into(), 1.);
+        if lock {
+            let hide = restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("main".into()),
+                uses: 1,
+                ..Trigger::new("peer", BattleEvent::ActionEnd, vec![hide])
+            });
+        }
+        // 角色自己的到期检查已经结束。每次出手前复查契约，解除收债人的临时选敌限制。
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("main".into()),
+            ..Trigger::new(
+                "peer",
+                BattleEvent::BeforeSkillUse,
+                vec![Effect::Conditional {
+                    condition: Condition::HasModifier {
+                        id: "jade.contract".into(),
+                        target: Target::EventSource,
+                    },
+                    then_effects: vec![],
+                    else_effects: vec![Effect::RemoveModifier {
+                        id: "cw/status/hidden".into(),
+                        target: Target::SelfUnit,
+                        from_any_source: true,
+                    }],
+                }],
+            )
+        });
+        s.max_actions = 4;
+        let r = play(
+            &s,
+            &[
+                (0, Skill, Some("peer")),
+                (0, Basic, Some("f0")),
+                (0, Basic, Some("f0")),
+                (0, Basic, Some("f0")),
+            ],
+        );
+        let u = state(&r, "peer");
+        assert!(!u.modifiers.iter().any(|m| m.id == "cw/status/hidden"));
+        assert!(!state(&r, "main")
+            .modifiers
+            .iter()
+            .any(|m| m.id == "jade.contract"));
+        assert!(!u.modifiers.iter().any(|m| m.id == "jade.collector"));
+        close(u.speed, 1.);
+    }
+}
+
+#[test]
+fn entry_pawn_counts_each_instance_in_consecutive_waves() {
+    let mut s = setup(1314, 0., 0);
+    s.waves.push(s.waves[0].clone());
+    s.mechanics.triggers.insert(
+        0,
+        Trigger {
+            uses: 1,
+            ..Trigger::new(
+                "peer",
+                BattleEvent::WaveStart,
+                vec![damage(200000., Target::AllEnemies)],
+            )
+        },
+    );
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.waves_cleared, 1);
+    close(state(&r, "main").dynamic_values["jade.pawn"], 6.);
+}

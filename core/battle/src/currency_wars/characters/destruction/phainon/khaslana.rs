@@ -143,7 +143,6 @@ pub(super) fn install(
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
                     lifetime: None,
-                    burn_ratio: None,
                 },
                 None,
             )
@@ -168,12 +167,8 @@ pub(super) fn install(
         apply(&form_id, Target::SelfUnit),
         apply(&team_id, Target::AllAllies),
     ];
-    let start = trigger(BattleEvent::BattleStart, None, None, opening.clone());
-    if input.eidolons >= 1 {
-        scene.add_speed_aura(start);
-    } else {
-        scene.add_trigger(start);
-    }
+    // 开场增益先于默认档的速度快照，复活时仍按原监听恢复。
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
     scene.add_triggers([
         trigger(BattleEvent::Revive, Some(owner.clone()), None, opening),
         trigger(

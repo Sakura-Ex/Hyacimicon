@@ -3,6 +3,15 @@ use super::*;
 
 const INLINE_CANDIDATES: usize = 8;
 
+/// 群体效果和阵型筛选共用阵位顺序。同排从左到右，同格再按实例排列。
+pub(super) fn formation_key(pos: BattlePosition, i: usize) -> (u8, usize, usize) {
+    match pos {
+        BattlePosition::Line { row, slot } => (u8::from(row == BattleRow::Back), slot, i),
+        BattlePosition::Support => (2, i, i),
+        BattlePosition::Beyond => (3, i, i),
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Candidate {
     key: f64,
@@ -25,14 +34,48 @@ impl Candidate {
 
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn selectable(&self, actor: usize, i: usize) -> bool {
+        self.target_in_play(actor, i) && !self.units[i].modifiers.restricted(Permission::Target)
+    }
+
+    fn target_in_play(&self, actor: usize, i: usize) -> bool {
         let u = &self.units[i];
         u.alive()
-            && !u.modifiers.restricted(Permission::Target)
             && match u.position {
                 Some(BattlePosition::Beyond) => false,
                 Some(BattlePosition::Support) => u.ally == self.units[actor].ally,
                 _ => true,
             }
+    }
+
+    /// 仅允许正在结算的插入能力继续使用已绑定的主目标。
+    /// 等待期间的目标限制不影响该次施放时，其他技能、群选、邻位仍要正常选人。
+    pub(in crate::engine) fn can_use_bound_target(
+        &self,
+        actor: usize,
+        action: &str,
+        i: usize,
+    ) -> bool {
+        if self.selectable(actor, i) {
+            return true;
+        }
+        let Some((owner, id)) = self.pending.active_effect else {
+            return false;
+        };
+        if actor != owner || self.bound_target != Some(i) || !self.target_in_play(actor, i) {
+            return false;
+        }
+        let caster = &self.units[actor].spec;
+        caster.actions.get(id).id == action
+            && self
+                .input
+                .mechanics
+                .insert_ability(caster.id, action)
+                .is_some_and(|rule| rule.keep_unselectable_target)
+    }
+
+    /// 持续条件和逐目标效果共用同一个阵容与阵位判断。
+    pub(in crate::engine) fn roster_on_row(&self, i: usize, row: BattleRow) -> bool {
+        self.is_participating_character(i) && self.units[i].alive() && self.units[i].on_row(row)
     }
 
     /// 施放前只读取已经绑定或可确定的目标，避免预先抽取随机目标。
@@ -166,7 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
                     continue;
                 }
                 self.select_group(actor, action, *selection)?.0
-            } else if matches!(effect, Effect::Bounce { .. } | Effect::DynamicBounce { .. }) {
+            } else if matches!(effect, Effect::DynamicBounce { .. }) {
                 // 顶层弹射按可选范围预告，段数求值和落点抽取留给实际执行。
                 self.targets(actor, action, Target::AllEnemies)?
             } else if let Some(target @ (Target::AbilityTarget | Target::AllEnemies)) =
@@ -428,12 +471,15 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let selected = match q.area {
                 A::All => true,
+                A::AllIncludingUnselectable => pos != P::Beyond,
                 A::AttackTargets => u.ally != self.units[actor].ally,
                 A::Ally(index) => u.ally && i == index,
                 A::Support => pos == P::Support,
                 A::Beyond => pos == P::Beyond,
                 A::Row(row) => matches!(pos, P::Line { row: r, .. } if r == row),
-                A::RosterRow(row) => self.is_participating_character(i) && u.on_row(row),
+                A::RosterRow(row) | A::RosterRowIncludingUnselectable(row) => {
+                    self.roster_on_row(i, row)
+                }
                 A::Slot { row, slot } => pos == P::Line { row, slot },
                 A::Blast | A::ContextBlast | A::AllyBlast(_) | A::ContextAllyBlast
                     if center == Some(i) =>
@@ -458,7 +504,11 @@ impl<F: DamageFormula> State<'_, F> {
                     _ => false,
                 },
             };
-            if !selected || (q.area != A::Beyond && !self.selectable(actor, i)) {
+            let indirect = matches!(
+                q.area,
+                A::Beyond | A::AllIncludingUnselectable | A::RosterRowIncludingUnselectable(_)
+            );
+            if !selected || (!indirect && !self.selectable(actor, i)) {
                 continue;
             }
             let candidate = self.rank_candidate(q.order, i, pos, centered && center != Some(i))?;
@@ -478,7 +528,6 @@ impl<F: DamageFormula> State<'_, F> {
         pos: BattlePosition,
         secondary: bool,
     ) -> Result<Candidate, String> {
-        use BattlePosition as P;
         use TargetOrder as O;
         let u = &self.units[i];
         let key = match order {
@@ -492,11 +541,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
             O::Formation | O::Random | O::HighestScore | O::WeightedScore | O::LowestShield => 0.0,
         };
-        let (row, slot) = match pos {
-            P::Line { row, slot } => (u8::from(row == BattleRow::Back), slot),
-            P::Support => (2, i),
-            P::Beyond => (3, i),
-        };
+        let (row, slot, _) = formation_key(pos, i);
         Ok(Candidate {
             key,
             secondary,

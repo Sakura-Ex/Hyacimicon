@@ -17,6 +17,13 @@
     "initial": 3,
     "maximum": 5
   },
+  "mechanics": {
+    "currency_wars_revival": {
+      "charges": 2,
+      "hp_fraction": 1,
+      "av_penalty": 25
+    }
+  },
   "allies": [
     {
       "id": "reviver",
@@ -45,11 +52,6 @@
       "initial_hp": 100,
       "initial_energy": 0,
       "max_energy": 100,
-      "revival": {
-        "charges": 2,
-        "hp_fraction": 1,
-        "av_penalty": 25
-      },
       "actions": [
         {
           "id": "basic",

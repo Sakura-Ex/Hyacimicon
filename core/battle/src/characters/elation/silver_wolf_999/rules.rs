@@ -28,10 +28,9 @@ pub(super) fn reset() -> Effect {
 fn extra() -> Vec<Effect> {
     vec![
         add(REMAIN, 1.),
-        Effect::Request {
-            kind: RequestKind::ExtraTurn,
-            action: None,
-            target: Target::SelfUnit,
+        // 二魂达分奖励使用普通回合档。跨波续射另走中断动作的连携入口。
+        Effect::RequestExtraTurn {
+            priority: InsertActionPriority::Normal,
         },
     ]
 }

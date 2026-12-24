@@ -155,7 +155,7 @@ fn traditional_summon_reads_owners_current_bonuses() {
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "helper".into(),
         owner: "hero".into(),
-        stats: unit("helper", 150.0).stats,
+        speed: 150.0,
         action: strike,
     });
     close(state(&simulate(&s, 1).unwrap(), "enemy").hp, 850.0);

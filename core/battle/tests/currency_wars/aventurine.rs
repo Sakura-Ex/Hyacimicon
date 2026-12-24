@@ -366,6 +366,12 @@ fn second_ten_in_both_formations_survive_reversed_registration_and_round_trip() 
             s
         };
         let s = make(false);
+        for key in ["blade.charged", "blade.extra"] {
+            assert_eq!(
+                s.mechanics.insert_abilities["blade"][key].priority,
+                InsertAbilityPriority::Attack
+            );
+        }
         let restored: Scenario =
             serde_json::from_slice(&serde_json::to_vec(&make(true)).unwrap()).unwrap();
         for seed in [1, 42, 123] {
@@ -625,6 +631,91 @@ fn winning_and_crossing_seven_points_queue_both_followups_once() {
 }
 
 #[test]
+fn fourth_five_separate_opening_buffs_shields_and_attacks() {
+    for back in [false, true] {
+        let row = if back { Back } else { Front };
+        let roles = [
+            ("av", 1304, row),
+            ("wave", 1513, Front),
+            ("serval", 1103, Front),
+            ("blade", 1205, row),
+            ("huo", 1217, row),
+        ];
+        let mut s = quantum_scene(
+            roles
+                .iter()
+                .map(|&(id, _, row)| (unit(id, 100.), row))
+                .collect(),
+            1,
+        );
+        if !back {
+            s.mechanics.currency_wars.clear();
+        }
+        s.max_av = 1.;
+        super::add_elements(
+            &mut s,
+            &[Element::Wind, Element::Thunder, Element::Imaginary],
+        );
+        for u in &mut s.allies {
+            u.stats.defense = 1000.;
+            s.mechanics.base_attack.insert(u.id.clone(), 10.);
+            s.mechanics.base_speed.insert(u.id.clone(), 100.);
+        }
+        let builds = roles.map(|(id, n, _)| {
+            let mut b = CharacterBuild::new(id, if back { n * 100 + 2 } else { n });
+            b.technique = !back;
+            b.traces.b1 = true;
+            b.traces.b2 = true;
+            b.traces.b3 = true;
+            b
+        });
+        s.install_lineup(
+            &builds,
+            TeamBuild {
+                level_base_attack: 100.,
+                moment: Some(AhaMoment {
+                    speed: 100.,
+                    base_damage: 100.,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let m = &s.mechanics;
+        let opening = |owner: &str, at| {
+            assert!(
+                m.priority_triggers.get(&at).is_some_and(|ts| ts
+                    .iter()
+                    .any(|t| t.owner == owner && t.event == BattleEvent::BattleStart)),
+                "{owner} at {at}"
+            )
+        };
+        for id in ["av", "serval", "blade", "huo"] {
+            opening(id, -80);
+        }
+        opening("av", -79);
+        if !back {
+            for id in ["wave", "serval", "blade"] {
+                opening(id, -60);
+            }
+        }
+        let attack = |owner: &str, key: &str| {
+            assert_eq!(
+                m.insert_abilities[owner][key].priority,
+                InsertAbilityPriority::Attack
+            )
+        };
+        attack("av", "aventurine.follow_up");
+        attack("blade", "blade.follow");
+        if back {
+            attack("av", "aventurine.winner_takes_all");
+        }
+        simulate(&s, 42).unwrap();
+    }
+}
+
+#[test]
 fn repeated_techniques_keep_the_best_roll_and_never_stack_bonuses() {
     let make = |uses: u8| {
         let mut b = build(1304);
@@ -698,5 +789,97 @@ fn an_opening_defense_aura_reaches_the_garmentmaker_in_both_field_orders() {
         close(s.mechanics.base_defense["a/garmentmaker"], 0.);
         close(state(&r, "a/garmentmaker").shield, state(&r, "a").shield);
         close(s.mechanics.base_defense["av"], 500.);
+    }
+}
+
+#[test]
+fn winner_does_not_reuse_last_attacks_group_on_a_phasing_enemy() {
+    let mut b = build(130402);
+    b.initial_energy = Some(110.);
+    let mut s = raw(Back, 4);
+    s.allies[3].stats.defense = 100.;
+    s.allies[3].stats.crit_damage = 0.;
+    s.mechanics.currency_wars[3].lucky_hit_damage = 0.;
+    s.mechanics.currency_wars[3].lucky_hit_rate = 3.;
+    super::phase_first_enemy(&mut s, 10000., false);
+    let mut s = install(s, b);
+    // 两个种子都让 f0 在分组补击中转阶段。下一次兑奖只能吃到本次的三段。
+    for seed in [9, 19] {
+        s.max_actions = 2;
+        let r = simulate(&s, seed).unwrap();
+        let foe = state(&r, "f0");
+        close(foe.hp, 100000.);
+        assert!(!foe
+            .modifiers
+            .iter()
+            .any(|m| m.id == "aventurine.final_group"));
+        let mut again = s.clone();
+        again.max_actions = 3;
+        again
+            .mechanics
+            .dynamic_values
+            .entry("av".into())
+            .or_default()
+            .insert("aventurine.jackpots".into(), 1.);
+        let r = simulate(&again, seed).unwrap();
+        close(state(&r, "f0").hp, 80029.);
+    }
+}
+
+#[test]
+fn full_blind_bet_resumes_after_action_end_unlock_without_another_hit() {
+    let mut b = build(1304);
+    b.traces.b2 = true;
+    let mut s = raw(Front, 1);
+    slam(&mut s, 1., 1);
+    s.waves[0][0].stats.speed = 500.;
+    s.max_actions = 10;
+    s.max_av = 41.;
+    // 第二次受击时凑齐十点，直到伤害和行动结束监听都执行完才解除限制。
+    let lock = restrict_turn(
+        &mut s,
+        "freeze",
+        Permission::FollowUp,
+        Target::AllEnemies,
+        None,
+    );
+    s.waves[0][0].actions[0].effects.insert(0, lock);
+    let mut s = install(s, b);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("f0".into()),
+        ..Trigger::new(
+            "f0",
+            BattleEvent::ActionEnd,
+            vec![Effect::RevokeModifier {
+                id: "cw/status/freeze".into(),
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(blind(&r), 3.);
+    close(loss(&r, 0), 1750.);
+}
+
+#[test]
+fn resumed_winner_spends_stakes_before_jackpots_and_rechecks_the_remainder() {
+    for row in [Front, Back] {
+        let mut s = raw(row, 1);
+        s.allies[0].stats.speed = 500.;
+        s.allies[0].actions = vec![idle()];
+        s.allies[3].stats.defense = 100.;
+        s.max_av = 21.;
+        let mut s = install(s, build(130402));
+        let vars = s.mechanics.dynamic_values.entry("av".into()).or_default();
+        vars.insert("aventurine.stake".into(), 11.);
+        vars.insert("aventurine.jackpots".into(), 1.);
+        super::block_follow_until(&mut s, "av", BattleEvent::BattleStart, None, "a");
+        for (limit, left) in [(2, 1.), (8, 0.)] {
+            s.max_actions = limit;
+            let r = simulate(&s, 42).unwrap();
+            let vars = &state(&r, "av").dynamic_values;
+            close(vars["aventurine.stake"], 1.);
+            close(vars["aventurine.jackpots"], left);
+            assert_eq!(r.actions, limit.min(3));
+        }
     }
 }

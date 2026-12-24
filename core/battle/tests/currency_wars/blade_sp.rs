@@ -137,9 +137,47 @@ fn countdown_at_seventy_expires_before_the_next_normal_turn() {
     let mut s = raw(Front, 1);
     s.allies[0].stats.speed = 60.;
     s.allies[1].stats.speed = 1.;
-    let r = simulate(&install(s, build(1507, 160.), 2), 42).unwrap();
+    let s = install(s, build(1507, 160.), 2);
+    let r = simulate(&s, 42).unwrap();
     close(state(&r, "m").hp, 800.);
     close(loss(&r, "f0"), 750.);
+
+    // 到期发生在两次动作之间。结界自行消失，下一条输入直接选自然回合。
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let BattleStep::Decision(first) = session.advance().unwrap() else {
+        panic!()
+    };
+    let id = first.id;
+    let ult = first
+        .legal
+        .iter()
+        .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == ActionKind::Ultimate)
+        .unwrap()
+        .clone();
+    session.submit(id, Some(ult)).unwrap();
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        if d.observation.now > 0. {
+            assert_eq!(d.point, battle_core::decision::DecisionPoint::NormalTurn);
+            close(d.observation.now, 10_000. / 60.);
+            assert!(d
+                .observation
+                .axis
+                .iter()
+                .all(|a| a.id != "m/blade_sp.remaining_av"));
+            return;
+        }
+        let id = d.id;
+        let timer = d
+            .observation
+            .axis
+            .iter()
+            .find(|a| a.id == "m/blade_sp.remaining_av")
+            .unwrap();
+        assert!(timer.summon_owner.is_none());
+        close(timer.waiting_av, 10_000. / 70.);
+        session.submit(id, None).unwrap();
+    }
+    panic!("缺少结界到期后的自然回合");
 }
 #[test]
 fn lethal_damage_ends_the_zone_and_heals_once() {
@@ -152,6 +190,30 @@ fn lethal_damage_ends_the_zone_and_heals_once() {
     s.max_actions = 3;
     let r = simulate(&s, 42).unwrap();
     close(loss(&r, "f0"), 750.);
+}
+#[test]
+fn zone_saves_blade_before_huohuo_e2() {
+    // 藿藿先登记。开界耗血后，敌人连续两次攻击生命比例最低的千冶·刃。
+    let mut s = super::quantum_scene(vec![(unit("huo", 90.), Front), (unit("m", 100.), Front)], 1);
+    super::add_elements(&mut s, &[Element::Fire, Element::Wind]);
+    let mut huo = super::build_at("huo", 121702, Some(0.));
+    huo.eidolons = 2;
+    huo.traces.b1 = true;
+    s.waves[0][0].stats.speed = 300.;
+    s.waves[0][0].actions = vec![action("lethal", vec![damage(1500., Target::EnemyLowestHp)])];
+    s.install_lineup(&[huo, build(150702, 160.)], TeamBuild::default())
+        .unwrap();
+
+    for (actions, remaining) in [(2, 2.), (3, 1.)] {
+        s.max_actions = actions;
+        let r = simulate(&s, 42).unwrap();
+        let blade = state(&r, "m");
+        close(blade.hp, 500.);
+        assert!(!blade.modifiers.iter().any(|m| m.id == "blade_sp.zone"));
+        let values = &state(&r, "huo").dynamic_values;
+        close(values["huohuo.saves"], remaining);
+        close(values["huohuo.divine_turns"], remaining);
+    }
 }
 #[test]
 fn taunt_overrides_weight_but_not_aoe() {
@@ -291,6 +353,78 @@ fn holder(stars: u8, extra: bool, resist: f64, kill: bool) -> Scenario {
         .unwrap();
     s
 }
+#[test]
+fn third_five_open_with_forge_before_buffs_and_snapshot_after_haste() {
+    for (blade, support) in [(Front, Back), (Back, Front)] {
+        let roles = [
+            ("m", 150702, blade),
+            ("t", 140302, support),
+            ("y", 140902, support),
+            ("h", 121502, Back),
+            ("pam", 604202, Back),
+        ];
+        for reverse in [false, true] {
+            let mut s = super::quantum_scene(
+                roles
+                    .iter()
+                    .map(|&(id, _, row)| (unit(id, 100.), row))
+                    .collect(),
+                1,
+            );
+            s.max_av = 1.;
+            super::add_elements(&mut s, &[Element::Wind, Element::Physical, Element::Fire]);
+            let mut builds = roles.map(|(id, n, _)| CharacterBuild::new(id, n));
+            builds[1].traces.b3 = true;
+            builds[3].eidolons = 3;
+            if reverse {
+                builds.reverse();
+            }
+            s.install_lineup(
+                &builds,
+                TeamBuild {
+                    level_base_attack: 100.,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let m = &s.mechanics;
+            for (id, at) in [
+                ("m", -90),
+                ("m", -80),
+                ("t", -80),
+                ("y", -80),
+                ("h", -80),
+                ("pam", -80),
+            ] {
+                assert!(
+                    m.priority_triggers.get(&at).is_some_and(|ts| ts
+                        .iter()
+                        .any(|t| t.owner == id && t.event == BattleEvent::BattleStart)),
+                    "{id} at {at}"
+                );
+            }
+            let follow = if blade == Front {
+                "blade_sp.follow"
+            } else {
+                "blade_sp.back.follow"
+            };
+            for (owner, key) in [("m", follow), ("t", "tribbie.follow")] {
+                assert_eq!(
+                    m.insert_abilities[owner][key].priority,
+                    InsertAbilityPriority::Attack
+                );
+            }
+            assert_eq!(
+                m.insert_abilities["y"]["hyacine.rainbow_heal"].priority,
+                InsertAbilityPriority::HealAlly
+            );
+            let result = simulate(&s, 42).unwrap();
+            // 寒鸦面板速度 100，风堇的 20% 加速按寒鸦白值 110 计算。
+            close(state(&result, "h").speed, (100. + 110. * 0.2) * 1.6);
+        }
+    }
+}
+
 #[test]
 fn forged_blade_uses_total_equipment_and_only_one_living_target() {
     for (stars, base) in [(1, 0.5), (2, 0.6), (3, 0.8)] {
@@ -608,5 +742,103 @@ fn sixth_eidolon_skill_adds_one_extra_charge_in_the_back_row() {
         let r = simulate(&install(raw(Back, 1), b, 1), 42).unwrap();
         let charge = &state(&r, "m").dynamic_values["blade_sp.back.charge"];
         close(*charge, if rank == 5 { 1. } else { 2. });
+    }
+}
+
+#[test]
+fn back_follow_up_resumes_at_its_own_threshold_after_unlock() {
+    for (rank, threshold) in [(0, 9.), (2, 7.)] {
+        let mut b = build(150702, 0.);
+        b.eidolons = rank;
+        let mut s = raw(Back, 1);
+        s.allies[1].stats.speed = 550.;
+        let mut s = install(s, b, 6);
+        s.max_av = 21.;
+        let key = "blade_sp.back.charge";
+        s.mechanics
+            .dynamic_values
+            .get_mut("m")
+            .unwrap()
+            .insert(key.into(), threshold - 1.);
+        super::block_follow_until(&mut s, "m", BattleEvent::BattleStart, None, "a");
+        let r = simulate(&s, 42).unwrap();
+        // 队友攻击后立即解控。自身追击贡献下一轮的一层。
+        assert_eq!(r.actions, 2);
+        close(state(&r, "m").dynamic_values[key], 1.);
+    }
+}
+
+#[test]
+fn phasing_the_only_enemy_does_not_drop_a_ready_zone_follow_up() {
+    for id in [1507, 150702] {
+        let mut s = raw(Front, 1);
+        s.allies[1].stats.speed = 150.;
+        super::phase_first_enemy(&mut s, 1., false);
+        let mut s = install(s, build(id, 160.), 4);
+        s.max_av = 68.;
+        s.mechanics
+            .dynamic_values
+            .entry("m".into())
+            .or_default()
+            .insert("blade_sp.charge".into(), 8.);
+        let r = play(&s, &[U, A]);
+        assert_eq!(r.actions, 3);
+        close(state(&r, "m").dynamic_values["blade_sp.charge"], 1.);
+        assert!(state(&r, "f0").hp < 100000.);
+    }
+}
+
+#[test]
+fn zone_closes_for_restricted_holders_on_timeout_or_death_prevention() {
+    for early in [false, true] {
+        let mut s = raw(Front, 1);
+        s.allies[0].stats.speed = 60.;
+        s.allies[1].stats.speed = 1.;
+        if early {
+            s.waves[0][0].stats.speed = 150.;
+            s.waves[0][0].actions = vec![action("lethal", vec![damage(1500., Target::AllEnemies)])];
+        }
+        let mut b = build(1507, 160.);
+        b.eidolons = 1;
+        b.traces.b3 = true;
+        let mut s = install(s, b, 4);
+        s.max_av = if early { 70. } else { 150. };
+        for owner in ["a", "f0"] {
+            let hide = timed_status(
+                &mut s,
+                &format!("hide_{owner}"),
+                StatusKind::Control,
+                2,
+                &[battle_core::modifiers::Property::Restrict(
+                    Permission::Target,
+                )],
+                None,
+                Target::SelfUnit,
+            )
+            .unwrap();
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("m".into()),
+                ..Trigger::new(owner, BattleEvent::ActionEnd, vec![hide])
+            });
+        }
+        let affected = [
+            ("m", "blade_sp.zone"),
+            ("a", "blade_sp.team"),
+            ("f0", "blade_sp.e1"),
+        ];
+        for (limit, active) in [(1, true), (4, false)] {
+            s.max_actions = limit;
+            let r = simulate(&s, 42).unwrap();
+            for (target, id) in affected {
+                assert_eq!(
+                    state(&r, target).modifiers.iter().any(|m| m.id == id),
+                    active,
+                    "{target} {id} {early}"
+                );
+            }
+            if early && !active {
+                close(state(&r, "m").hp, 500.);
+            }
+        }
     }
 }

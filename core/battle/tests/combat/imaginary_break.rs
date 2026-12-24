@@ -121,7 +121,6 @@ fn imaginary_break_uses_the_active_defense_ratio() {
     input.mechanics.modifier_definitions.insert(
         "defense_down".into(),
         ModifierDefinition {
-            burn_ratio: None,
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
             lifetime: None,
@@ -302,6 +301,7 @@ fn opening_break_settles_damage_and_shield_for_each_target() {
 fn break_damage_does_not_carry_over_after_a_listener_kills_and_revives_the_target() {
     let target = Target::EnemyLowestHp;
     let mut input = battle(vec![imaginary(10.0, 10.0, target)], 10.0);
+    input.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     input.waves[0][0].revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.0,

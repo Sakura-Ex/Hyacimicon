@@ -128,20 +128,10 @@ pub(crate) fn install(
     })?;
     scene.register_silver_wolf_999(kit)?;
     scene.ensure_base_speed(110.);
-    let trigger = |event, effects| Trigger {
-        owner: b.owner.clone(),
-        event,
-        subject: None,
-        action: None,
-        uses: 0,
-        expires_on: None,
-        duration: 0,
-        effects,
-    };
+
     let firewall = ModifierDefinition {
         stack_mode: StackMode::ReplaceGlobal,
         max_stacks: 1,
-        burn_ratio: None,
         lifetime: Some(crate::modifiers::Lifetime {
             event: BattleEvent::TurnEnd,
             unit: crate::modifiers::TickUnit::Owner,
@@ -155,13 +145,15 @@ pub(crate) fn install(
     scene
         .register_modifier(FIREWALL, firewall, None)
         .map_err(|id| format!("duplicate modifier {id}"))?;
-    scene.add_trigger(trigger(BattleEvent::WaveStart, vec![rules::arm_firewall()]));
+    scene.add_wave_opening(
+        priority::EnterBattle::GlobalBuff,
+        vec![rules::arm_firewall()],
+    );
     let mut start = vec![];
     if kit.speed > 0. {
         let def = ModifierDefinition {
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
-            burn_ratio: None,
             lifetime: None,
             properties: vec![PropertyChange {
                 property: Property::SpeedAddedRatio,
@@ -180,9 +172,7 @@ pub(crate) fn install(
     if let Some(score) = opening_score {
         start.push(rules::gain(score));
     }
-    if !start.is_empty() {
-        scene.add_trigger(trigger(BattleEvent::BattleStart, start));
-    }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, start);
     let normal = |target, ratio| {
         let mut hits = hit(b, target, ratio, 10., false);
         hits.push(Effect::Conditional {
@@ -234,15 +224,17 @@ pub(crate) fn install(
             ActionKind::FollowUp,
             vec![Effect::PerformerArea { technique: true }],
         ));
-        scene.add_trigger(trigger(
-            BattleEvent::WaveStart,
+        scene.add_wave_opening(
+            priority::EnterBattle::CharacterInsert,
             vec![Effect::Request {
                 kind: RequestKind::FollowUp,
                 action: Some(TECH.into()),
                 target: Target::SelfUnit,
             }],
-        ));
+        );
+        scene.set_insert_ability_priority(TECH, InsertAbilityPriority::Attack);
     }
     scene.set_actions(actions);
+    scene.set_insert_ability_priority(BOX, InsertAbilityPriority::Attack);
     scene.register_performer(ELATION)
 }

@@ -131,8 +131,12 @@ impl Scenario {
             {
                 m.aha_moment = None;
             }
-            m.triggers
-                .retain(|t| t.owner != *id && t.subject.as_ref() != Some(id));
+            for triggers in std::iter::once(&mut m.triggers).chain(m.priority_triggers.values_mut())
+            {
+                triggers.retain(|t| t.owner != *id && t.subject.as_ref() != Some(id));
+            }
+            m.insert_abilities.remove(id);
+            m.insert_action_priorities.remove(id);
             m.element_profiles.remove(id);
             m.base_attack.remove(id);
             m.base_speed.remove(id);
@@ -170,7 +174,7 @@ impl CharacterSetup<'_> {
     pub(crate) fn add_front_hp_lost_triggers(&mut self, effects: Vec<Effect>) {
         for (i, unit) in self.allies.iter().enumerate() {
             if self.mechanics.line_row(i) == Some(BattleRow::Front) {
-                self.mechanics.triggers.push(listener(
+                self.mechanics.register_trigger(listener(
                     &unit.id,
                     BattleEvent::HpLost,
                     &unit.id,
@@ -244,7 +248,8 @@ impl TeamLinkSetup<'_> {
         mut link: impl FnMut(MemospriteLink<'_>) -> Result<(), String>,
     ) -> Result<(), String> {
         let m = &mut self.mechanics;
-        for sprite in &m.memosprites {
+        for i in 0..m.memosprites.len() {
+            let sprite = &m.memosprites[i];
             for &modifier in shared {
                 if m.memosprite_status_links.iter().any(|other| {
                     other.memosprite == sprite.unit.id
@@ -264,9 +269,8 @@ impl TeamLinkSetup<'_> {
                 });
             }
             link(MemospriteLink {
-                owner: &sprite.owner,
-                id: &sprite.unit.id,
-                triggers: &mut m.triggers,
+                index: i,
+                mechanics: m,
             })?;
         }
         Ok(())
@@ -288,7 +292,7 @@ impl TeamLinkSetup<'_> {
         };
         entry.insert(twin_dragons::INITIAL_CHARGE);
         for (subject, effects) in [&pair.imbibitor, &pair.companion].into_iter().zip(effects) {
-            m.triggers.push(listener(
+            m.register_trigger(listener(
                 &pair.companion,
                 BattleEvent::ActionEnd,
                 subject,
@@ -301,23 +305,25 @@ impl TeamLinkSetup<'_> {
 
 /// 主人执行效果，监听主体限于这对主人和忆灵。
 pub(crate) struct MemospriteLink<'a> {
-    owner: &'a str,
-    id: &'a str,
-    triggers: &'a mut Vec<Trigger>,
+    index: usize,
+    mechanics: &'a mut Mechanics,
 }
 
 impl MemospriteLink<'_> {
     pub(crate) fn ids(&self) -> (&str, &str) {
-        (self.owner, self.id)
+        let sprite = &self.mechanics.memosprites[self.index];
+        (&sprite.owner, &sprite.unit.id)
     }
 
     pub(crate) fn on_owner(&mut self, event: BattleEvent, effects: Vec<Effect>) {
-        self.triggers
-            .push(listener(self.owner, event, self.owner, effects));
+        let (owner, _) = self.ids();
+        self.mechanics
+            .register_trigger(listener(owner, event, owner, effects));
     }
 
     pub(crate) fn on_sprite(&mut self, event: BattleEvent, effects: Vec<Effect>) {
-        self.triggers
-            .push(listener(self.owner, event, self.id, effects));
+        let (owner, id) = self.ids();
+        self.mechanics
+            .register_trigger(listener(owner, event, id, effects));
     }
 }

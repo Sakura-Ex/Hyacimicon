@@ -31,6 +31,346 @@ fn request(kind: RequestKind, name: Option<&str>) -> Effect {
 }
 
 #[test]
+fn listener_priority_is_local_to_the_event_and_stable_within_a_tier() {
+    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("e", 1.)]]);
+    s.max_av = 1.;
+    let gain = |amount| {
+        hook(
+            "a",
+            BattleEvent::BattleStart,
+            vec![Effect::Energy {
+                amount,
+                target: Target::SelfUnit,
+            }],
+        )
+    };
+    // 按实际增减量核对同级次序、普通监听和显式零优先级，以及下一事件的边界。
+    s.mechanics.register_trigger_at(80, gain(-10.));
+    s.mechanics.register_trigger(gain(120.));
+    s.mechanics.register_trigger_at(-50, gain(60.));
+    s.mechanics.register_trigger_at(-50, gain(-90.));
+    s.mechanics.register_trigger_at(0, gain(-80.));
+    s.mechanics.register_trigger_at(
+        -100,
+        hook(
+            "a",
+            BattleEvent::WaveStart,
+            vec![Effect::Energy {
+                amount: 5.,
+                target: Target::SelfUnit,
+            }],
+        ),
+    );
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    let r = run(file.battle);
+    close(state(&r, "a").energy, 15.);
+    assert_eq!(
+        r.events
+            .iter()
+            .filter(|e| e.kind == "energy")
+            .map(|e| e.amount.unwrap())
+            .collect::<Vec<_>>(),
+        [60., -60., 100., -80., -10., 5.]
+    );
+}
+
+#[test]
+fn insert_effects_recheck_control_but_ignore_a_plain_follow_up_restriction() {
+    use battle_core::modifiers::Property;
+    for (status, permission, expected) in [
+        (StatusKind::Control, Permission::FollowUp, 0.),
+        (StatusKind::Debuff, Permission::Action, 0.),
+        (StatusKind::Debuff, Permission::FollowUp, 10.),
+    ] {
+        let mut a = unit("a", 100.);
+        a.actions.push(Action {
+            kind: ActionKind::InsertEffects,
+            ..action(
+                "aid",
+                vec![Effect::Energy {
+                    amount: 10.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        let mut s = scenario(vec![a], vec![vec![unit("e", 1.)]]);
+        s.max_av = 1.;
+        let lock = timed_status(
+            &mut s,
+            "hold",
+            status,
+            1,
+            &[Property::Restrict(permission)],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        s.mechanics.register_trigger(hook(
+            "a",
+            BattleEvent::BattleStart,
+            vec![request(RequestKind::InsertEffects, Some("aid")), lock],
+        ));
+        let r = run(s);
+        close(state(&r, "a").energy, expected);
+        assert_eq!(r.actions, 0);
+    }
+}
+
+#[test]
+fn pure_effect_request_rejects_a_costless_follow_up() {
+    let mut hero = unit("hero", 100.);
+    hero.actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action("follow", vec![])
+    });
+    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+    s.mechanics.register_trigger(hook(
+        "hero",
+        BattleEvent::BattleStart,
+        vec![Effect::request_insert_effects("follow")],
+    ));
+    assert!(simulate_in_memory(&s, 42)
+        .unwrap_err()
+        .contains("unique costless effect action"));
+}
+#[test]
+fn inserted_effects_finish_the_last_action_without_spending_another_action() {
+    let mut a = unit("a", 100.);
+    a.actions = vec![
+        action(
+            "hit",
+            vec![
+                request(RequestKind::FollowUp, Some("again")),
+                request(RequestKind::InsertEffects, Some("aid")),
+            ],
+        ),
+        Action {
+            kind: ActionKind::InsertEffects,
+            ..action("again", vec![damage(10., Target::AllEnemies)])
+        },
+        Action {
+            kind: ActionKind::InsertEffects,
+            ..action(
+                "aid",
+                vec![Effect::Energy {
+                    amount: 10.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        },
+    ];
+    let mut s = scenario(vec![a], vec![vec![unit("e", 1.)]]);
+    s.max_actions = 1;
+    // 截断与继续执行共用同一队首。优先级更低的效果不能越过尚未出手的追击。
+    s.mechanics
+        .set_insert_ability_priority("a", "aid", InsertAbilityPriority::BuffAlly);
+    let stop = run(s.clone());
+    close(state(&stop, "a").energy, 0.);
+    close(state(&stop, "e").hp, 1000.);
+    s.mechanics
+        .set_insert_ability_priority("a", "aid", InsertAbilityPriority::HealAlly);
+    let r = run(s);
+    assert_eq!(r.actions, 1);
+    close(state(&r, "a").energy, 10.);
+    close(state(&r, "e").hp, 1000.);
+    let end = r
+        .events
+        .iter()
+        .position(|e| e.kind == "action_end")
+        .unwrap();
+    let heal = r
+        .events
+        .iter()
+        .position(|e| e.kind == "energy" && e.action.as_deref() == Some("aid"))
+        .unwrap();
+    assert!(end < heal);
+}
+
+#[test]
+fn bound_patient_must_be_selectable_when_the_request_is_made() {
+    use battle_core::modifiers::Property;
+    for (keep, hide_first) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut caster = unit("medic", 10.);
+        caster.actions.push(Action::insert_effects(
+            "aid",
+            vec![Effect::Heal {
+                scale: Scale::MaxHp,
+                ratio: 0.1,
+                flat: 0.,
+                target: Target::AbilityTarget,
+            }],
+        ));
+        let mut s = scenario(vec![caster, unit("a", 500.)], vec![vec![unit("e", 1.)]]);
+        s.max_actions = 1;
+        let hide = timed_status(
+            &mut s,
+            "hide",
+            StatusKind::Debuff,
+            2,
+            &[Property::Restrict(Permission::Target)],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let pay = Effect::SetHpFraction {
+            fraction: 0.35,
+            target: Target::SelfUnit,
+        };
+        s.allies[1].actions = vec![action(
+            "pay",
+            if hide_first {
+                vec![hide, pay]
+            } else {
+                vec![pay, hide]
+            },
+        )];
+        s.mechanics
+            .set_insert_ability_priority("medic", "aid", InsertAbilityPriority::HealAlly)
+            .keep_unselectable_target = keep;
+        s.mechanics.register_trigger(hook(
+            "medic",
+            BattleEvent::UnitHpLost,
+            vec![Effect::Request {
+                kind: RequestKind::InsertEffects,
+                action: Some("aid".into()),
+                target: Target::EventTarget,
+            }],
+        ));
+        let r = run(s);
+        let allowed = keep && !hide_first;
+        close(state(&r, "a").hp, if allowed { 450. } else { 350. });
+        assert_eq!(
+            r.events.iter().any(|e| e.kind == "insert_effect_start"),
+            allowed
+        );
+    }
+}
+
+#[test]
+fn a_bound_insert_can_abort_at_start_and_only_completes_on_success() {
+    for (interrupt, revive) in [(false, false), (true, false), (true, true)] {
+        let mut caster = unit("caster", 100.);
+        let mut ally = unit("ally", 10.);
+        ally.initial_hp = 300.;
+        caster.actions.push(Action::insert_effects(
+            "aid",
+            vec![Effect::Heal {
+                scale: Scale::MaxHp,
+                ratio: 0.1,
+                flat: 0.,
+                target: Target::AbilityTarget,
+            }],
+        ));
+        let mut s = scenario(vec![caster, ally], vec![vec![unit("e", 1.)]]);
+        s.max_av = 1.;
+        s.mechanics.register_trigger(hook(
+            "caster",
+            BattleEvent::BattleStart,
+            vec![Effect::Request {
+                kind: RequestKind::InsertEffects,
+                action: Some("aid".into()),
+                target: Target::AllyLowestHp,
+            }],
+        ));
+        let energy = |amount| Effect::Energy {
+            amount,
+            target: Target::EventTarget,
+        };
+        let mut start = vec![energy(1.)];
+        if revive {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 1.,
+                av_penalty: 0.,
+            });
+            start.push(Effect::SetHpFraction {
+                fraction: 0.,
+                target: Target::SelfUnit,
+            });
+        } else if interrupt {
+            start.push(restrict_turn(
+                &mut s,
+                "freeze",
+                Permission::Action,
+                Target::SelfUnit,
+                None,
+            ));
+        }
+        for (event, effects) in [
+            (BattleEvent::InsertEffectsQueued, vec![energy(2.)]),
+            (BattleEvent::InsertEffectsStart, start),
+            (BattleEvent::InsertEffectsFinish, vec![energy(10.)]),
+            (BattleEvent::InsertEffectsAbort, vec![energy(20.)]),
+        ] {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("caster".into()),
+                action: Some("aid".into()),
+                ..hook("caster", event, effects)
+            });
+        }
+        let r = run(s);
+        let target = state(&r, "ally");
+        if revive {
+            close(state(&r, "caster").hp, 1000.);
+        }
+        close(target.hp, if interrupt { 300. } else { 400. });
+        close(target.energy, if interrupt { 23. } else { 13. });
+        assert_eq!(r.actions, 0);
+    }
+}
+
+#[test]
+fn inserted_actions_compare_only_their_own_priorities_before_abilities() {
+    let mut a = unit("a", 100.);
+    a.actions = vec![action("selected", vec![damage(1., Target::AllEnemies)])];
+    for id in ["chain", "assist1", "assist2"] {
+        a.actions
+            .push(action(id, vec![damage(1., Target::AllEnemies)]));
+    }
+    a.actions.push(Action::insert_effects(
+        "heal",
+        vec![Effect::Energy {
+            amount: 5.,
+            target: Target::SelfUnit,
+        }],
+    ));
+    let mut s = scenario(vec![a], vec![vec![unit("e", 1.)]]);
+    s.max_av = 1.;
+    s.mechanics
+        .set_insert_ability_priority("a", "heal", InsertAbilityPriority::HealAlly);
+    let mut effects = vec![
+        Effect::request_insert_effects("heal"),
+        Effect::RequestExtraTurn {
+            priority: InsertActionPriority::Chain,
+        },
+    ];
+    for (id, priority) in [
+        ("chain", InsertActionPriority::Chain),
+        ("assist1", InsertActionPriority::Assist),
+        ("assist2", InsertActionPriority::Assist),
+    ] {
+        s.mechanics
+            .set_insert_action_priority("a", RequestKind::ExtraTurn, id, priority);
+        effects.push(request(RequestKind::ExtraTurn, Some(id)));
+    }
+    // 同一执行者的两次未选招回合来自不同来源，后入队的通用连击应排在助战前。
+    effects.push(request(RequestKind::ExtraTurn, None));
+    s.mechanics
+        .register_trigger(hook("a", BattleEvent::BattleStart, effects));
+    let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    let r = run(file.battle);
+    assert_eq!(
+        r.events
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "action" | "energy"))
+            .filter_map(|e| e.action.as_deref())
+            .collect::<Vec<_>>(),
+        ["selected", "assist1", "assist2", "selected", "chain", "heal"]
+    );
+    assert_eq!(r.actions, 5);
+}
+
+#[test]
 fn initialization_and_each_wave_dispatch_real_effects() {
     let mut a = unit("a", 100.0);
     a.actions = vec![action("kill", vec![damage(1000.0, Target::AllEnemies)])];
@@ -210,12 +550,7 @@ fn turn_end_applies_explicit_next_action_shift_after_all_inserts() {
 }
 #[test]
 fn cycle_penalty_1t30_minus_50_caps_at_zero_without_distance_or_time_change() {
-    let mut a = unit("a", 100.0);
-    a.revival = Some(Revival {
-        charges: 1,
-        hp_fraction: 1.0,
-        av_penalty: 50.0,
-    });
+    let a = unit("a", 100.0);
     let mut e = unit("e", 1.0);
     let mut ult = action("kill", vec![damage(1000.0, Target::AllEnemies)]);
     ult.kind = ActionKind::Ultimate;
@@ -223,6 +558,11 @@ fn cycle_penalty_1t30_minus_50_caps_at_zero_without_distance_or_time_change() {
     e.initial_energy = 100.0;
     e.actions.insert(0, ult);
     let mut s = scenario(vec![a], vec![vec![e]]);
+    s.mechanics.currency_wars_revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.0,
+        av_penalty: 50.0,
+    });
     s.max_av = 130.0;
     s.mechanics.cycles = vec![30.0, 100.0];
     s.max_actions = 1;
@@ -520,7 +860,6 @@ fn inserted_turns_are_fifo_before_followups_without_normal_turn_ticks() {
             input.mechanics.modifier_definitions.insert(
                 id.into(),
                 ModifierDefinition {
-                    burn_ratio: None,
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
                     lifetime: Some(Lifetime {
@@ -829,4 +1168,346 @@ fn timed_shield_expires_without_removing_opening_shield() {
     close(state(&r, "a").shield, 250.0);
     s.mechanics.opening_ally_shield_percent.push(0);
     assert!(simulate_in_memory(&s, 7).is_err());
+}
+
+#[test]
+fn persistent_follow_up_rechecks_conditions_and_allows_refunds() {
+    use battle_core::expression::Expression as E;
+    let mut hero = unit("hero", 100.);
+    let mut s = scenario(vec![hero.clone()], vec![vec![unit("enemy", 1.)]]);
+    s.max_av = 50.;
+    s.max_actions = 8;
+    s.mechanics
+        .dynamic_values
+        .entry("hero".into())
+        .or_default()
+        .insert("charge".into(), 15.);
+    s.mechanics.persistent_listeners.push(PersistentListener {
+        owner: "hero".into(),
+        condition: Condition::Compare {
+            left: E::Variable {
+                key: "charge".into(),
+            },
+            comparison: Comparison::GreaterEqual,
+            right: E::Constant { value: 5. },
+        },
+        response: PersistentResponse::FollowUp {
+            action: "follow".into(),
+        },
+    });
+    // 一个已有请求和持续监听指向同一追击，不能重复入队。
+    s.mechanics.register_trigger(hook(
+        "hero",
+        BattleEvent::BattleStart,
+        vec![request(RequestKind::FollowUp, Some("follow")); 2],
+    ));
+    // 动作尚未扣费时的嵌套监听也不能为同一条件再占一个队列位置。
+    s.mechanics.register_trigger(Trigger::new(
+        "hero",
+        BattleEvent::ActionStart,
+        vec![request(RequestKind::FollowUp, Some("follow"))],
+    ));
+    for (cost, expected, remaining) in [(5., 3, 0.), (6., 2, 3.)] {
+        hero.actions = vec![
+            action("basic", vec![]),
+            Action {
+                kind: ActionKind::FollowUp,
+                ..action(
+                    "follow",
+                    vec![Effect::SetDynamicValue {
+                        target: Target::SelfUnit,
+                        key: "charge".into(),
+                        value: E::Add {
+                            left: Box::new(E::Variable {
+                                key: "charge".into(),
+                            }),
+                            right: Box::new(E::Constant { value: -cost }),
+                        },
+                    }],
+                )
+            },
+        ];
+        s.allies[0] = hero.clone();
+        let r = run(s.clone());
+        assert_eq!(r.actions, expected);
+        close(state(&r, "hero").dynamic_values["charge"], remaining);
+        assert_eq!(
+            r.events
+                .iter()
+                .filter(|e| e.kind == "request_queued")
+                .count(),
+            expected as usize
+        );
+    }
+    let set = |value| Effect::SetDynamicValue {
+        key: "charge".into(),
+        target: Target::SelfUnit,
+        value: E::Constant { value },
+    };
+    // 入队后，开战的下一个效果花掉了资源。
+    s.mechanics.triggers[0].effects.push(set(0.));
+    assert_eq!(run(s.clone()).actions, 0);
+
+    // 余额不足不能抢占队列。先执行独立动作，再执行资源达标的追击。
+    s.mechanics.triggers.clear();
+    s.mechanics
+        .dynamic_values
+        .get_mut("hero")
+        .unwrap()
+        .insert("charge".into(), 0.);
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action("other", vec![])
+    });
+    s.mechanics.register_trigger(hook(
+        "hero",
+        BattleEvent::BattleStart,
+        vec![
+            request(RequestKind::FollowUp, Some("follow")),
+            request(RequestKind::FollowUp, Some("other")),
+            set(5.),
+        ],
+    ));
+    let r = run(s.clone());
+    assert_eq!(
+        r.events
+            .iter()
+            .filter(|e| e.kind == "action")
+            .map(|e| e.action.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("other"), Some("follow")]
+    );
+
+    // 每次消耗后全额返还，敌人被打倒时自然停止，队列无需知道资源变化。
+    s.mechanics.triggers.clear();
+    s.mechanics
+        .dynamic_values
+        .get_mut("hero")
+        .unwrap()
+        .insert("charge".into(), 5.);
+    s.allies[0].actions[1].effects = vec![set(0.), set(5.), damage(400., Target::AllEnemies)];
+    let r = run(s.clone());
+    assert_eq!(r.actions, 3);
+    close(state(&r, "hero").dynamic_values["charge"], 5.);
+    // 直接效果可以多次响应，直到条件失效。
+    s.mechanics.persistent_listeners[0].response = PersistentResponse::Effects {
+        id: "drain".into(),
+        effects: vec![Effect::SetDynamicValue {
+            target: Target::SelfUnit,
+            key: "charge".into(),
+            value: E::Add {
+                left: Box::new(E::Variable {
+                    key: "charge".into(),
+                }),
+                right: Box::new(E::Constant { value: -1. }),
+            },
+        }],
+    };
+    s.mechanics
+        .dynamic_values
+        .get_mut("hero")
+        .unwrap()
+        .insert("charge".into(), 7.);
+    let r = run(s);
+    close(state(&r, "hero").dynamic_values["charge"], 4.);
+    assert_eq!(r.actions, 0);
+}
+
+#[test]
+fn ordered_follow_up_binds_the_first_qualifying_enemy_even_on_the_right() {
+    use battle_core::expression::{Expression as E, TargetHealthField};
+    let mut hero = unit("hero", 100.);
+    hero.actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action("mark", vec![damage(20., Target::AbilityTarget)])
+    });
+    let mut s = scenario(vec![hero], vec![vec![unit("left", 1.), unit("right", 1.)]]);
+    s.max_actions = 1;
+    s.max_av = 50.;
+    s.mechanics.persistent_listeners.push(PersistentListener {
+        owner: "hero".into(),
+        condition: Condition::HasSelectableEnemy,
+        response: PersistentResponse::Ordered {
+            action: "mark".into(),
+            kind: RequestKind::FollowUp,
+            side: TargetSide::Opposing,
+            row: None,
+            eligible: Box::new(Condition::Compare {
+                left: E::TargetHealth {
+                    target: Target::ContextTarget,
+                    field: TargetHealthField::Hp,
+                },
+                comparison: Comparison::Less,
+                right: E::Constant { value: 1000. },
+            }),
+            source: OrderedSource::State,
+        },
+    });
+    let hit = |slot| Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Slot {
+                row: BattleRow::Front,
+                slot,
+            },
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![damage(10., Target::ContextTarget)],
+    };
+    s.mechanics
+        .register_trigger(hook("hero", BattleEvent::WaveStart, vec![hit(1), hit(0)]));
+    let r = run(s);
+    assert_eq!(r.actions, 1);
+    close(state(&r, "right").hp, 970.);
+    close(state(&r, "left").hp, 990.);
+}
+
+#[test]
+fn ordered_inserts_are_cancelled_by_owner_and_action_and_do_not_take_a_turn() {
+    let mut s = scenario(
+        vec![unit("hero", 100.), unit("ally", 1.)],
+        vec![vec![unit("enemy", 1.)]],
+    );
+    s.max_av = 50.;
+    let mut requests = vec![];
+    for (id, amount) in [("first", 10.), ("second", 3.)] {
+        s.allies[0].actions.push(Action {
+            kind: ActionKind::InsertEffects,
+            ..action(
+                id,
+                vec![
+                    Effect::Energy {
+                        amount,
+                        target: Target::AbilityTarget,
+                    },
+                    Effect::CancelOrdered { action: id.into() },
+                ],
+            )
+        });
+        s.mechanics.persistent_listeners.push(PersistentListener {
+            owner: "hero".into(),
+            condition: Condition::HasSelectableEnemy,
+            response: PersistentResponse::Ordered {
+                action: id.into(),
+                kind: RequestKind::InsertEffects,
+                side: TargetSide::Friendly,
+                row: None,
+                eligible: Box::new(Condition::HasSelectableEnemy),
+                source: OrderedSource::Events { fallback: None },
+            },
+        });
+        requests.push(Effect::RequestOrdered {
+            action: id.into(),
+            target: Some(Target::ContextTarget),
+        });
+    }
+    requests.push(Effect::CancelOrdered {
+        action: "first".into(),
+    });
+    s.mechanics.register_trigger(hook(
+        "hero",
+        BattleEvent::WaveStart,
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Ally(1),
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: requests,
+        }],
+    ));
+    let r = run(s);
+    assert_eq!(r.actions, 0);
+    close(state(&r, "ally").energy, 3.);
+    close(state(&r, "hero").energy, 0.);
+}
+
+#[test]
+fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
+    for response in [
+        PersistentResponse::FollowUp {
+            action: "loop".into(),
+        },
+        PersistentResponse::AllyFollowUp {
+            action: "loop".into(),
+        },
+        PersistentResponse::InsertEffects {
+            action: "loop".into(),
+        },
+        PersistentResponse::FreeUltimate {
+            action: "loop".into(),
+        },
+        PersistentResponse::Effects {
+            id: "loop".into(),
+            effects: vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+        },
+    ] {
+        let mut hero = unit("hero", 100.);
+        hero.actions.push(Action {
+            kind: match response {
+                PersistentResponse::FreeUltimate { .. } => ActionKind::Ultimate,
+                PersistentResponse::InsertEffects { .. } => ActionKind::InsertEffects,
+                _ => ActionKind::FollowUp,
+            },
+            ..action("loop", vec![])
+        });
+        let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+        s.max_actions = 20000;
+        s.mechanics.persistent_listeners.push(PersistentListener {
+            owner: "hero".into(),
+            condition: Condition::HasSelectableEnemy,
+            response,
+        });
+        let error = simulate_in_memory(&s, 42).unwrap_err();
+        for field in ["10001", "AV 0", "hero", "loop"] {
+            assert!(error.contains(field), "{error}");
+        }
+    }
+}
+
+#[test]
+fn persistent_free_ultimate_waits_for_permission_even_if_already_queued() {
+    for queued in [false, true] {
+        let mut hero = unit("hero", 100.);
+        hero.initial_energy = 8.;
+        hero.actions.push(Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action("ult", vec![damage(1000., Target::AllEnemies)])
+        });
+        let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+        s.max_av = 101.;
+        s.mechanics.persistent_listeners.push(PersistentListener {
+            owner: "hero".into(),
+            condition: Condition::HasSelectableEnemy,
+            response: PersistentResponse::FreeUltimate {
+                action: "ult".into(),
+            },
+        });
+        let block = restrict_turn(
+            &mut s,
+            "block",
+            Permission::Ultimate,
+            Target::SelfUnit,
+            None,
+        );
+        let mut opening = vec![block];
+        if queued {
+            opening.insert(0, request(RequestKind::FreeUltimate, Some("ult")));
+        }
+        s.mechanics
+            .register_trigger(hook("hero", BattleEvent::BattleStart, opening));
+        let r = run(s);
+        assert_eq!(
+            r.events
+                .iter()
+                .filter(|e| e.kind == "action")
+                .map(|e| e.action.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("wait"), Some("ult")]
+        );
+        close(state(&r, "hero").energy, 8.);
+        close(r.elapsed_av, 100.);
+    }
 }

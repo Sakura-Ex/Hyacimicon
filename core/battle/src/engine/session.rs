@@ -270,10 +270,10 @@ impl<'input> BattleSession<'input> {
 }
 
 /// 两次调度之间既没执行动作，也没有推进时间、轮次或波次时累计。
-/// 急救、同刻空回合与同一动作的连续分段都可能跨越选招暂停。
+/// 插入效果、同刻空回合与同一动作的连续分段都可能跨越选招暂停。
 #[derive(Clone, Copy, Default)]
 struct BoundaryBudget {
-    last: (u32, f64, usize, usize),
+    last: (u32, f64, usize, usize, u32),
     repeated: u32,
 }
 
@@ -284,6 +284,7 @@ impl BoundaryBudget {
             state.timeline.now(),
             state.timeline.cycle,
             state.wave,
+            state.resolutions.count,
         );
         if self.last != current {
             self.last = current;
@@ -427,19 +428,21 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         {
             state.recorded_random = draws.map(super::recorded_rng::RecordedRandom::new);
         }
-        for enemy in input.allies.len()..state.units.len() {
+        let first_wave = input.allies.len()..state.units.len();
+        for enemy in first_wave.clone() {
             state.initialize_enemy_distance(enemy)?;
         }
+        state.install_revival_countdown()?;
         state.apply_opening_effects()?;
         state.settle_enemy_phases()?;
         state.spawn_opening_summons()?;
         state.spawn_independents()?;
-        state.open_characters()?;
         state.settle_enemy_phases()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.settle_enemy_phases()?;
         state.dispatch(BattleEvent::CycleStart, None, None)?;
         state.settle_enemy_phases()?;
+        state.notify_enemy_entries(first_wave)?;
         state.dispatch(BattleEvent::WaveStart, None, None)?;
         state.settle_enemy_phases()?;
         state.queue_opening_battle_event()?;
@@ -1013,11 +1016,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .has_insert_choice(automatic, &self.declined_inserts)
     }
 
+    /// 插入行动和零收支效果共用同一轮的截止时点，包括复活罚时造成的同刻到期。
+    fn cycle_allows_insert(&self) -> bool {
+        !self.state.exhausted
+            && (self.state.cycle_av() > 0. || self.state.input.mechanics.unit_before_cycle)
+    }
+
     /// 每次独立施放共用动作数和同刻优先级。已经开始的分段施放沿用原额度。
     fn can_start_action(&self) -> bool {
-        self.state.actions < self.state.input.max_actions
-            && !self.state.exhausted
-            && (self.state.cycle_av() > 0. || self.state.input.mechanics.unit_before_cycle)
+        self.state.actions < self.state.input.max_actions && self.cycle_allows_insert()
     }
 
     /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
@@ -1070,11 +1077,51 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             {
                 return Ok(false);
             }
-            if !self.state.refill_queue()? {
-                // 开始监听也可能触发复活罚时。在首次施放前重查同刻优先级。
-                return Ok(self.can_start_action());
+            if self.state.refill_queue()? {
+                continue;
+            }
+            if self.state.apply_ready_effects()? {
+                self.budget.check(&self.state)?;
+                continue;
+            }
+            if self.notify_follow_up_recovery()? || self.state.check_persistent_requests()? {
+                self.budget.check(&self.state)?;
+                continue;
+            }
+            // 开始监听也可能触发复活罚时。在首次施放前重查同刻优先级。
+            return Ok(self.can_start_action());
+        }
+    }
+
+    /// 处理一名解除限制的实体。返回 true 时重新结算战场，避免跳过新产生的请求。
+    fn notify_follow_up_recovery(&mut self) -> Result<bool, String> {
+        // 一次派发一名主体，允许监听改变战场后先收尾，再复查下一名。
+        // 待执行追击仍在队列中，角色可以按动作去重。没有订阅时跳过扫描。
+        let restored = BattleEvent::FollowUpReadyAfterControl;
+        if self.state.listeners.observes(restored) {
+            for actor in 0..self.state.units.len() {
+                let unit = &self.state.units[actor];
+                if !unit.modifiers.follow_up_recovered() {
+                    continue;
+                }
+                let alive = unit.alive();
+                if alive
+                    && (!self.state.can_act(actor)
+                        || self.state.mutual_controlled(actor)
+                        || !self.state.has_selectable_enemy(actor))
+                {
+                    continue;
+                }
+                self.state.units[actor]
+                    .modifiers
+                    .acknowledge_follow_up_recovery();
+                if alive {
+                    self.state.dispatch(restored, Some(actor), None)?;
+                    return Ok(true);
+                }
             }
         }
+        Ok(false)
     }
 
     /// 行动后的公共边界。亡语、全灭检查、换波、回合收尾和插入按此顺序衔接。
@@ -1111,13 +1158,26 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.state.retire_enemies();
             self.state.wave += 1;
+            let first_new = self.state.units.len();
             for (slot, u) in input.waves[self.state.wave].iter().enumerate() {
                 self.state.spawn_enemy(u, slot)?;
             }
+            self.state
+                .notify_enemy_entries(first_new..self.state.units.len())?;
             return self.state.dispatch(BattleEvent::WaveStart, None, None);
         }
         // 补位属于刚刚完成的结算。即便没有下一次行动，也先处理入场监听和连锁击杀。
         if self.state.refill_queue()? {
+            return Ok(());
+        }
+        // 转阶段、换波和补位已经完成。续放属于已开始的行动，即使只剩最后一次额度也要结清。
+        if let Some(paused) = self.state.independents.paused_moment.take() {
+            return self.state.resume_moment(paused);
+        }
+        if self.state.apply_ready_effects()?
+            || self.notify_follow_up_recovery()?
+            || self.state.check_persistent_requests()?
+        {
             return Ok(());
         }
         if self.state.exhausted {
@@ -1179,6 +1239,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.state.resume_unit_actions()?;
         // 续选要启动另一个动作。没有执行额度时，从内到外完成已打开的额外回合。
         if !can_start {
+            if self.cycle_allows_insert() {
+                if let Some(request) = self.state.pop_finishing_effect() {
+                    if cancel() {
+                        self.interrupt(Termination::Cancelled);
+                        return Ok(());
+                    }
+                    return self.execute_request(request, automatic, cancel);
+                }
+            }
             if let Some((point, actor, ..)) = self.state.continuations.pop() {
                 if point == DecisionPoint::ExtraTurn {
                     self.close_extra_turn(actor);
@@ -1279,6 +1348,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         if can_insert {
             if let Some(request) = self.state.pop_ready_request() {
+                // 作废和纯效果沿用已回答的窗口。执行请求真正取得行动权时再开新窗口。
+                self.phase = Phase::Boundary(window);
                 self.execute_request(request, automatic, cancel)?;
                 return Ok(());
             }
@@ -1318,8 +1389,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         } else if self.state.cycle_av() == 0. && !self.zero_time_due() {
             // 放弃由结束监听新解锁的终结技后，直接结束本轮，避免零时间推进再次询问。
             self.end_cycle(cancel)?;
-        } else if let axis::Next::Act(axis) = self.state.advance_to_next_axis()? {
-            self.start_axis(axis, cancel)?;
+        } else {
+            match self.state.advance_to_next_axis()? {
+                axis::Next::Act(axis) => self.start_axis(axis, cancel)?,
+                axis::Next::Boundary => {}
+                axis::Next::Continue => self.phase = Phase::Boundary(InsertWindow::Answered),
+            }
         }
         Ok(())
     }

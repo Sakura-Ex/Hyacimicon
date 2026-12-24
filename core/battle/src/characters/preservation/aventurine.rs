@@ -11,6 +11,7 @@ use Target::{AbilityTarget, AllAllies, ContextTarget, EventSource, SelfUnit};
 pub(crate) const SKILL: &str = "aventurine.skill";
 pub(crate) const ULT: &str = "aventurine.ultimate";
 pub(crate) const FOLLOW: &str = "aventurine.follow_up";
+const FOLLOW_COST: f64 = 7.;
 pub(crate) const POINTS: &str = "aventurine.points";
 pub(crate) const SHIELD: u32 = 130402;
 const ALLY_COUNT: &str = "aventurine.ally_count";
@@ -203,10 +204,14 @@ fn listen(scene: &mut CharacterSetup<'_>, event: BattleEvent, own: bool, effects
         effects,
     });
 }
+fn blind_ready() -> Condition {
+    cond(POINTS, Comparison::GreaterEqual, FOLLOW_COST)
+}
+
 fn ready() -> Effect {
     when(
         vec![
-            cond(POINTS, Comparison::GreaterEqual, 7.),
+            blind_ready(),
             Condition::HasSelectableEnemy,
             Condition::CanFollowUp,
         ],
@@ -297,7 +302,7 @@ fn ultimate(b: &CharacterBuild, r: Rules) -> Action {
     }
 }
 fn follow(b: &CharacterBuild, r: Rules) -> Action {
-    let mut effects = vec![set(POINTS, add(var(POINTS), n(-7.)))];
+    let mut effects = vec![set(POINTS, add(var(POINTS), n(-FOLLOW_COST)))];
     let e4 = b.eidolons >= 4;
     if e4 {
         effects.push(apply(DEF, SelfUnit));
@@ -353,7 +358,6 @@ fn define(
                 properties,
                 max_stacks: 1,
                 stack_mode: StackMode::ReplaceBySource,
-                burn_ratio: None,
                 lifetime: (ticks > 0).then_some(Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,
@@ -557,12 +561,17 @@ fn talent(scene: &mut CharacterSetup<'_>, r: Rules) {
             )],
         );
     }
+    // 获得盲注和敌人入场时保留原有排队顺序，权限恢复后持续复查余量。
+    scene.add_persistent_listener(
+        blind_ready(),
+        PersistentResponse::FollowUp {
+            action: FOLLOW.into(),
+        },
+    );
     for event in [
-        BattleEvent::TurnStart,
         BattleEvent::WaveStart,
         BattleEvent::EnemyReinforced,
         BattleEvent::EnemyPhaseChanged,
-        BattleEvent::ActionEnd,
     ] {
         listen(scene, event, false, vec![ready()]);
     }
@@ -636,10 +645,15 @@ pub(crate) fn install_with_rules(
     if let Some(uses) = skills.technique_uses {
         opening.extend(technique(scene, uses)?);
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    // 坚垣筹码在全队开场防御增益生效后取值。
     if skills.opening_shield {
-        opening.push(r.team_shield(false, r.opening_factor));
+        scene.add_opening(
+            priority::EnterBattle::LateBuff,
+            vec![r.team_shield(false, r.opening_factor)],
+        );
     }
-    listen(scene, BattleEvent::BattleStart, false, opening);
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     talent(scene, r);
     if skills.basic.is_some() {
         automatic(scene, r)?;

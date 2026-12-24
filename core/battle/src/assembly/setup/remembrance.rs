@@ -24,16 +24,6 @@ impl Heir {
 }
 
 impl Memosprite {
-    pub(in crate::assembly) fn inherit_base_speed(
-        &self,
-        speeds: &mut BTreeMap<String, f64>,
-        ratio: f64,
-    ) {
-        if let Some(&base) = speeds.get(&self.owner) {
-            speeds.entry(self.unit.id.clone()).or_insert(base * ratio);
-        }
-    }
-
     pub(in crate::assembly) fn inherit_panel(&mut self, source: &CurrencyWarsPanel) {
         let mut panel = source.clone();
         if let BattlePosition::Line { row, .. } = self.position {
@@ -156,7 +146,7 @@ impl CharacterSetup<'_> {
                 expires_on: None,
                 duration: 0,
             };
-        m.triggers.push(listener(
+        m.register_trigger(listener(
             owner,
             BattleEvent::BattleStart,
             None,
@@ -164,7 +154,7 @@ impl CharacterSetup<'_> {
             vec![mark],
         ));
         if !expire.is_empty() {
-            m.triggers.push(listener(
+            m.register_trigger(listener(
                 owner,
                 BattleEvent::Death,
                 Some(&self.allies[self.index].id),
@@ -179,7 +169,7 @@ impl CharacterSetup<'_> {
             let entity = format!("{owner}/khaslana");
             for trigger in triggers {
                 let executor = if trigger.transformed { &entity } else { owner };
-                m.triggers.push(listener(
+                m.register_trigger(listener(
                     executor,
                     trigger.event,
                     Some(executor),
@@ -244,7 +234,9 @@ impl CharacterSetup<'_> {
         // 主人的防御由继承规则计入，忆灵自身的百分比加成按模板白值计算。
         m.base_defense.entry(id.clone()).or_insert(stats.defense);
         m.memosprite_inheritance.insert(id.clone(), inheritance);
-        m.triggers.extend(triggers);
+        for trigger in triggers {
+            m.register_trigger(trigger);
+        }
         let index = m.memosprites.len();
         m.memosprites.push(Memosprite {
             owner: owner.clone(),
@@ -275,9 +267,21 @@ pub(crate) struct MemospriteSetup<'a> {
 }
 
 impl MemospriteSetup<'_> {
+    /// 忆灵的预选额外回合按自己的动作登记，主人和同名其他忆灵分别调度。
+    pub(crate) fn set_extra_turn_priority(&mut self, action: &str, priority: InsertActionPriority) {
+        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        self.mechanics
+            .set_insert_action_priority(&id, RequestKind::ExtraTurn, action, priority);
+    }
+
     pub(crate) fn inherit_base_speed(&mut self, ratio: f64) {
         let m = &mut self.mechanics;
-        m.memosprites[self.index].inherit_base_speed(&mut m.base_speed, ratio);
+        let sprite = &m.memosprites[self.index];
+        if let Some(&base) = m.base_speed.get(&sprite.owner) {
+            m.base_speed
+                .entry(sprite.unit.id.clone())
+                .or_insert(base * ratio);
+        }
     }
 
     pub(crate) fn set_automatic(&mut self) {

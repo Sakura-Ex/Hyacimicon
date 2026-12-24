@@ -4,13 +4,6 @@ mod transformation;
 pub(super) use transformation::{Form, FormActions};
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn open_characters(&mut self) -> Result<(), String> {
-        if !self.companions.is_empty() {
-            self.companion_open()?;
-        }
-        Ok(())
-    }
-
     pub(super) fn character_attribute(&self, actor: usize, stat: Attribute) -> f64 {
         let mut bonus = if self.companions.is_empty() {
             0.
@@ -27,6 +20,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.units[actor].modifiers.immune(kind)
             || self.companion_immune(actor, kind)
             || self
+                .listeners
                 .performers
                 .immune
                 .get(&actor)
@@ -85,6 +79,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.action_modifier_allows(actor, action)
             && self.form_allows(actor, action)
             && self
+                .listeners
                 .performers
                 .allows
                 .get(&actor)
@@ -185,21 +180,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 speed,
                 waiting_av: form.distance / speed,
             });
-        }
-        for w in &self.companions {
-            let owner = w.owner();
-            if self.units[owner].absent {
-                continue;
-            }
-            if let Some((waiting_av, speed)) = w.countdown(self.timeline.now) {
-                axis.push(AxisPosition {
-                    id: format!("{}/countdown", self.units[owner].spec.id),
-                    summon_owner: None,
-                    remaining_distance: waiting_av * speed,
-                    speed,
-                    waiting_av,
-                });
-            }
         }
     }
 }

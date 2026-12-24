@@ -296,7 +296,6 @@ fn definition(properties: Vec<PropertyChange>) -> ModifierDefinition {
         stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
         lifetime: None,
-        burn_ratio: None,
     }
 }
 
@@ -334,7 +333,6 @@ fn definitions(
             unit: TickUnit::Owner,
             ticks: 2,
         }),
-        burn_ratio: None,
     };
     let mut aura = vec![change(
         Property::UltimateVulnerability,
@@ -367,7 +365,12 @@ fn definitions(
     result
 }
 
-fn triggers(b: &CharacterBuild, talent: Talent, ultimate: f64) -> Vec<Trigger> {
+fn install_triggers(
+    scene: &mut CharacterSetup<'_>,
+    b: &CharacterBuild,
+    talent: Talent,
+    ultimate: f64,
+) {
     let mut result = vec![];
     let mut listen = |event, own: bool, effects: Vec<Effect>| {
         if !effects.is_empty() {
@@ -394,7 +397,7 @@ fn triggers(b: &CharacterBuild, talent: Talent, ultimate: f64) -> Vec<Trigger> {
             target: SelfUnit,
         });
     }
-    listen(BattleEvent::BattleStart, false, opening);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
 
     if let Some(extra) = talent.turn_start {
         listen(
@@ -521,18 +524,9 @@ fn triggers(b: &CharacterBuild, talent: Talent, ultimate: f64) -> Vec<Trigger> {
     if b.technique {
         let mut effects = hit(b, AllEnemies, AttackType::Maze, 1., 0.);
         effects.extend([Effect::AttackFinish, roll(AllEnemies, 1.)]);
-        result.push(Trigger {
-            owner: String::new(),
-            subject: None,
-            event: BattleEvent::WaveStart,
-            action: None,
-            uses: 1,
-            expires_on: None,
-            duration: 0,
-            effects,
-        });
+        scene.add_opening(priority::EnterBattle::CharacterDamage, effects);
     }
-    result
+    scene.add_triggers(result);
 }
 
 pub(crate) fn install_talent(
@@ -551,7 +545,7 @@ pub(crate) fn install_talent(
             .register_modifier(id, definition, status)
             .map_err(|id| format!("conflicting Jiaoqiu modifier {id}"))?;
     }
-    scene.add_triggers(triggers(b, talent, ultimate));
+    install_triggers(scene, b, talent, ultimate);
     scene.set_actions(actions(b, ultimate));
     Ok(())
 }

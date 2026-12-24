@@ -169,8 +169,9 @@ fn a_bound_primary_and_each_scoped_target_can_have_different_break_flags() {
 
 #[test]
 fn dead_primary_and_dead_context_target_do_not_fall_back_to_a_survivor() {
-    let mut s = ultimate(vec![Effect::Bounce {
-        hits: 1,
+    let mut s = ultimate(vec![Effect::DynamicBounce {
+        selection: battle_core::model::BounceSelection::BoundFirst,
+        hits: battle_core::expression::Expression::Constant { value: 1. },
         repeat_factor: 1.,
         effects: vec![
             damage(2000., Target::ContextTarget),

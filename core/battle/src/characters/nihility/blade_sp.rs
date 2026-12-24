@@ -70,6 +70,13 @@ fn compare(left: Expr, comparison: Comparison, value: f64) -> Condition {
         right: n(value),
     }
 }
+fn set_remaining(remaining_av: Expr) -> Effect {
+    Effect::SetTimer {
+        key: TIME.into(),
+        speed: 70.,
+        remaining_av,
+    }
+}
 fn active() -> Condition {
     compare(var(TIME), Comparison::Greater, 0.)
 }
@@ -134,7 +141,6 @@ fn status(
                 properties,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
-                burn_ratio: None,
                 lifetime: ticks.map(|ticks| Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,
@@ -235,6 +241,16 @@ fn basic(b: &CharacterBuild) -> Action {
         ],
     )
 }
+
+/// 本体与货币战争前后台共用追击消耗，各自判断当前能否出手。
+pub(crate) fn follow_up_cost(rank: u8) -> f64 {
+    if rank >= 2 {
+        7.
+    } else {
+        9.
+    }
+}
+
 fn skill(b: &CharacterBuild, follow: bool) -> Action {
     let multiplier = 1. + 0.1 * growth(b.levels.skill + 2 * u8::from(b.eidolons >= 5));
     let ty = if follow {
@@ -244,7 +260,7 @@ fn skill(b: &CharacterBuild, follow: bool) -> Action {
     };
     let mut effects = vec![];
     if follow {
-        let cost = if b.eidolons >= 2 { 7. } else { 9. };
+        let cost = follow_up_cost(b.eidolons);
         let talent = 15. + growth(b.levels.talent + 2 * u8::from(b.eidolons >= 3));
         effects.extend([
             set(CHARGE, sub(var(CHARGE), n(cost))),
@@ -267,7 +283,7 @@ fn skill(b: &CharacterBuild, follow: bool) -> Action {
         if b.eidolons >= 1 {
             effects.push(when(
                 active(),
-                vec![set(TIME, add(var(TIME), n(0.15 * DURATION)))],
+                vec![set_remaining(add(var(TIME), n(0.15 * DURATION)))],
             ));
         }
         action(FOLLOW, ActionKind::FollowUp, 30., effects)
@@ -286,7 +302,7 @@ fn ultimate(b: &CharacterBuild, level: f64) -> Action {
     let mut open = vec![
         apply(FIRE, AllEnemies),
         consume(0.2),
-        set(TIME, n(DURATION)),
+        set_remaining(n(DURATION)),
         apply(ZONE, SelfUnit),
         update_lock(),
     ];
@@ -312,16 +328,22 @@ fn ultimate(b: &CharacterBuild, level: f64) -> Action {
     action("blade_sp.ultimate", ActionKind::Ultimate, 5., effects)
 }
 
-// 满额后保留多出的充能。每次追击执行时才扣除，追击本身也会再次触发攻击结束。
+// 排队期间退界或降至 1 点生命时保留充能。实际出手才扣除，追击本身也能充能。
 fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
-    let threshold = if b.eidolons >= 2 { 7. } else { 9. };
+    let threshold = follow_up_cost(b.eidolons);
+    let condition = all(vec![
+        active(),
+        enough_hp(),
+        compare(var(CHARGE), Comparison::GreaterEqual, threshold),
+    ]);
+    scene.add_persistent_listener(
+        condition.clone(),
+        PersistentResponse::FollowUp {
+            action: FOLLOW.into(),
+        },
+    );
     let ready = when(
-        all(vec![
-            active(),
-            enough_hp(),
-            compare(var(CHARGE), Comparison::GreaterEqual, threshold),
-            Condition::CanFollowUp,
-        ]),
+        condition,
         vec![Effect::RequestUniqueFollowUp {
             action: FOLLOW.into(),
             inherit_primary: false,
@@ -391,10 +413,9 @@ fn talent(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
             Condition::EventFlag {
                 flag: EventFlag::TargetIsSelf,
             },
-            vec![update_lock(), ready.clone()],
+            vec![update_lock(), ready],
         )],
     );
-    listen(scene, BattleEvent::ActionEnd, false, vec![ready]);
 }
 fn floor_energy() -> Effect {
     when(
@@ -439,13 +460,9 @@ fn energy(scene: &mut CharacterSetup<'_>) {
 }
 fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     // 结界销毁关闭能量条，G_EnergyCount 仅在入场时初始化。
-    let mut close = vec![
-        set(TIME, n(0.)),
-        remove(ZONE, SelfUnit),
-        apply(LOCK, SelfUnit),
-    ];
+    let mut close = vec![remove(ZONE, SelfUnit), apply(LOCK, SelfUnit)];
     if b.eidolons >= 1 {
-        close.push(remove(E1, AllEnemies));
+        close.push(Effect::RevokeModifier { id: E1.into() });
         for event in [
             BattleEvent::WaveStart,
             BattleEvent::EnemyReinforced,
@@ -460,42 +477,23 @@ fn countdown(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
         }
     }
     if b.traces.b3 {
-        close.push(remove(TEAM, AllAllies));
+        close.push(Effect::RevokeModifier { id: TEAM.into() });
     }
     if b.traces.b1 {
         close.push(floor_energy());
     }
-    listen(
-        scene,
-        BattleEvent::TimeAdvanced,
-        false,
-        vec![when(
-            active(),
-            vec![
-                set(
-                    TIME,
-                    sub(
-                        var(TIME),
-                        Expr::Event {
-                            field: EventValue::ElapsedAv,
-                        },
-                    ),
-                ),
-                when(
-                    compare(var(TIME), Comparison::LessEqual, 1e-9),
-                    close.clone(),
-                ),
-            ],
-        )],
-    );
-    // 归零时 HasModifier 不匹配，倒计时仍然可以读取。先恢复生命再移除本人状态。
+    scene.add_trigger(Trigger::on_timer(scene.owner(), TIME, close.clone()));
+    // 保命会提前结束结界。先恢复生命并取消计时，再移除本人状态。
+    close.insert(0, set_remaining(n(0.)));
     close.insert(0, Effect::RestoreEventHp { fraction: 0.5 });
-    listen(
-        scene,
+    let mut rescue = Trigger::new(
+        scene.owner(),
         BattleEvent::BeforeIncapacitation,
-        true,
         vec![when(active(), close)],
     );
+    rescue.subject = Some(scene.owner().into());
+    // 4.7 OnLimboWaitHeal：结界自救（-80）先于藿藿二魂救援（-70）。
+    scene.add_trigger_at(-80, rescue);
     for event in [
         BattleEvent::HpLost,
         BattleEvent::Revive,
@@ -596,7 +594,8 @@ pub(crate) fn install(
         start.extend(toughness(b, AllEnemies, 20.));
     }
     scene.prefer_strong_enemy(BASIC, TAUNT);
-    listen(scene, BattleEvent::BattleStart, false, start);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, start);
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     countdown(scene, b);
     talent(scene, b);
     scene.set_actions(vec![

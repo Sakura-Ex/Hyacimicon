@@ -16,7 +16,6 @@ pub fn war_buff(
             stack_mode: StackMode::AddBySource,
             max_stacks: 10,
             lifetime: None,
-            burn_ratio: None,
             properties: bonuses
                 .iter()
                 .map(|&(kind, value)| PropertyChange {
@@ -163,7 +162,6 @@ pub fn timed_status(
                 unit: TickUnit::Owner,
                 ticks: turns,
             }),
-            burn_ratio: None,
             properties: properties
                 .iter()
                 .map(|property| PropertyChange {
@@ -213,7 +211,6 @@ pub fn damage_mark(s: &mut Scenario, id: &str, bonus: f64) -> Effect {
             stack_mode: StackMode::AddBySource,
             max_stacks: u32::MAX,
             lifetime: None,
-            burn_ratio: None,
             properties: vec![PropertyChange {
                 property: Property::DamageBonus,
                 value: Expression::Constant { value: bonus },

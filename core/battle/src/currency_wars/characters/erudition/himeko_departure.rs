@@ -81,7 +81,6 @@ pub(crate) fn install(
                         value: Expression::Constant { value: crit },
                     })
                     .collect(),
-                burn_ratio: None,
             },
             None,
         )

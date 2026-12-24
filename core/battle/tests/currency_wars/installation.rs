@@ -141,7 +141,26 @@ fn blade_checks_stars_and_explicit_position_before_installing() {
     };
     s.add_blade_front_talents("a", 1).unwrap();
     assert!(s.add_blade_front_talents("a", 1).is_err());
-    assert_eq!(s.mechanics.triggers.len(), 2);
+    use battle_core::model::BattleEvent;
+    assert_eq!(
+        s.mechanics
+            .triggers
+            .iter()
+            .map(|t| t.event)
+            .collect::<Vec<_>>(),
+        [BattleEvent::TurnStart, BattleEvent::HpLost]
+    );
+    assert!(s
+        .mechanics
+        .triggers
+        .iter()
+        .all(|t| t.subject.as_deref() == Some("a")));
+    assert_eq!(s.mechanics.persistent_listeners.len(), 1);
+    let watch = &s.mechanics.persistent_listeners[0];
+    assert_eq!(watch.owner, "a");
+    assert!(
+        matches!(&watch.response,battle_core::model::PersistentResponse::FollowUp{action} if action=="blade.charged")
+    );
     assert_eq!(s.allies[0].actions.len(), 3);
 }
 

@@ -42,6 +42,66 @@ fn base(energy: f64, eidolons: u8, enemies: usize) -> Scenario {
 }
 
 #[test]
+fn opening_energy_reads_earlier_changes_before_the_technique() {
+    // 非零初值避开前台试用面板的 330 能量。衣匠入场后会在 0 AV 行动一次。
+    let mut s = fixture(20., 1);
+    s.max_av = 1.;
+    s.add_aglaea(
+        OWNER,
+        1,
+        AglaeaBuild {
+            technique: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (priority, amount) in [(-81, 30.), (-61, -10.)] {
+        s.mechanics.register_trigger_at(
+            priority,
+            Trigger::new(
+                OWNER,
+                BattleEvent::BattleStart,
+                vec![Effect::Energy {
+                    amount,
+                    target: Target::SelfUnit,
+                }],
+            ),
+        );
+    }
+    let check = |s: &Scenario| {
+        assert_eq!(
+            s.mechanics.priority_triggers[&-92]
+                .iter()
+                .filter(|t| t.owner == OWNER
+                    && matches!(t.effects.as_slice(),[Effect::SummonMemosprite{id}] if id==SPRITE))
+                .count(),
+            1
+        );
+        let r = simulate(s, 42).unwrap();
+        close(state(&r, OWNER).energy, 175. - 10. + 30. + 10.);
+        assert!(state(&r, SPRITE).hp > 0.);
+        assert!(state(&r, "f0").hp < 100_000.);
+        assert_eq!(r.actions, 1);
+    };
+    check(&s);
+    #[cfg(feature = "diagnostics")]
+    {
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
+        check(&file.battle);
+
+        for key in [-92, -80, -60] {
+            s.mechanics.priority_triggers.remove(&key);
+        }
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
+        for key in [-92, -80, -60] {
+            assert!(!file.battle.mechanics.priority_triggers.contains_key(&key));
+        }
+    }
+}
+
+#[test]
 fn invalid_installations_are_atomic_and_allow_a_retry() {
     let mut s = fixture(175., 1);
     for stars in [0, 4] {
@@ -241,6 +301,75 @@ fn countdown_expires_between_turns_and_returns_twenty_energy() {
         state(&after, OWNER).energy,
         state(&before, OWNER).energy + 20.,
     );
+
+    // 62.5 AV 时对召唤物全拉条，不能提前结算阿格莱雅的终结技倒计时。
+    s.waves[0][0].stats.speed = 160.;
+    s.max_av = 99.99;
+    let control = simulate(&s, 42).unwrap();
+    s.mechanics.triggers.push(Trigger {
+        subject: Some("f0".into()),
+        uses: 1,
+        ..Trigger::new(
+            OWNER,
+            BattleEvent::ActionEnd,
+            vec![
+                Effect::AdvanceAxes {
+                    target: Target::SelfUnit,
+                    scope: AxisScope::Summons,
+                    fraction: 1.,
+                },
+                Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                },
+            ],
+        )
+    });
+    let advanced = simulate(&s, 42).unwrap();
+    close(
+        state(&advanced, OWNER).energy,
+        state(&control, OWNER).energy + 1.,
+    );
+    assert!(state(&advanced, SPRITE).alive);
+    s.max_av = 100.01;
+    assert!(!state(&simulate(&s, 42).unwrap(), SPRITE).alive);
+
+    // 62.5 AV 充满能量后先放弃插入。衣匠离场时再次询问，此时可以重新开大。
+    s.mechanics
+        .triggers
+        .last_mut()
+        .unwrap()
+        .effects
+        .push(Effect::Energy {
+            amount: 350.,
+            target: Target::SelfUnit,
+        });
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let mut asked = false;
+    while let BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert {
+            let ult = d
+                .legal
+                .iter()
+                .find(|op| s.allies[0].actions[op.action].id == AGLAEA_ULTIMATE);
+            if d.observation.now == 100. {
+                assert!(!asked && ult.is_some());
+                assert!(d
+                    .observation
+                    .axis
+                    .iter()
+                    .all(|a| a.id != "weaver/countdown"));
+                asked = true;
+            }
+            let choice = ult.filter(|_| d.observation.now == 0.).cloned();
+            session.submit(id, choice).unwrap();
+        } else {
+            let choice = d.legal[0].clone();
+            session.submit(id, Some(choice)).unwrap();
+        }
+    }
+    assert!(asked);
 }
 
 #[test]
@@ -404,6 +533,16 @@ fn second_ultimate_restarts_the_clock_heals_and_keeps_the_existing_sprite() {
     close(sprite.hp, sprite.max_hp);
     assert!(sprite.speed >= 35. + 3. * 52.8);
     assert!(state(&r, OWNER).speed > 100.);
+
+    // 敌人在 62.5 AV 出手并为第二次终结技提供能量。重置后从这一刻重新计满 100 AV。
+    s.max_actions = 100;
+    s.max_av = 162.49;
+    let before = simulate(&s, 42).unwrap();
+    assert!(state(&before, SPRITE).alive);
+    s.max_av = 162.51;
+    let after = simulate(&s, 42).unwrap();
+    assert!(!state(&after, SPRITE).alive);
+    assert_eq!(before.actions, after.actions);
 }
 
 #[test]
@@ -776,32 +915,19 @@ fn opening_garmentmaker_inherits_the_active_backline_field_speed_once() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn stored_garmentmaker_scenes_recover_only_the_missing_speed_base() {
+fn stored_garmentmaker_scenes_preserve_inherited_and_custom_base_speeds() {
     let mut s = opening_field_scene(160., 0., false, true);
-    for (explicit, expected) in [(Some(50.), 62.), (None, 60.2)] {
-        if let Some(speed) = explicit {
-            s.mechanics.base_speed.insert(SPRITE.into(), speed);
-        } else {
-            s.mechanics.base_speed.remove(SPRITE);
-        }
-        // 旧场景直接把角色字段放在 mechanics 下。
-        let mut flat = serde_json::to_value(&s).unwrap();
-        let mechanics = flat["mechanics"].as_object_mut().unwrap();
-        let serde_json::Value::Object(fields) = mechanics.remove("characters").unwrap() else {
-            panic!("missing character settings");
-        };
-        mechanics.extend(fields);
-        for bytes in [
-            serde_json::to_vec(&s).unwrap(),
-            serde_json::to_vec(&flat).unwrap(),
-        ] {
-            let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
-            let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
-            for input in [&decoded, &file.battle] {
-                let (owner, sprite) = opening_field_speeds(input);
-                close(owner, 172.);
-                close(sprite, expected);
-            }
+    close(s.mechanics.base_speed[SPRITE], 35.);
+    for (base, expected) in [(35., 60.2), (50., 62.)] {
+        s.mechanics.base_speed.insert(SPRITE.into(), base);
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
+        let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
+        for input in [&decoded, &file.battle] {
+            close(input.mechanics.base_speed[SPRITE], base);
+            let (owner, sprite) = opening_field_speeds(input);
+            close(owner, 172.);
+            close(sprite, expected);
         }
     }
 }

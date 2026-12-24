@@ -1,6 +1,7 @@
 //! 4.7 GridFightRoleStar 150702，前后台共用 SkillPC01。
 //! 15070201 等八位技能编号属于 S1 的 1507。
 use crate::{
+    characters::nihility::blade_sp as base,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -33,7 +34,6 @@ fn status(
                 properties,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
-                burn_ratio: None,
                 lifetime: None,
             },
             None,
@@ -77,7 +77,7 @@ pub(crate) fn install(
     let star = usize::from(input.stars - 1);
     let back = scene.row() == BattleRow::Back;
     if !back {
-        crate::characters::nihility::blade_sp::install(scene, input, reg, team)?;
+        base::install(scene, input, reg, team)?;
     }
     let base_strength = [175., 245., 400.][star];
     scene.set_panel_base(Some(base_strength), Some(base_strength), 0., 0.)?;
@@ -108,10 +108,9 @@ fn forge(scene: &mut CharacterSetup<'_>, team: &Team, star: usize) -> Result<(),
         "forge",
         vec![bonus(Property::DamageBonus, [0.5, 0.6, 0.8][star] * factor)],
     )?;
-    listen(
-        scene,
-        BattleEvent::BattleStart,
-        None,
+    // ForgeReassign 在普通角色增益和开场攻击之前分配淬刀。
+    scene.add_opening(
+        priority::EnterBattle::StageBuff,
         vec![Effect::WithTargets {
             selection: TargetSelection {
                 area: TargetArea::Ally(holder),
@@ -196,13 +195,6 @@ fn hit(
     }
     effects
 }
-fn threshold(rank: u8) -> f64 {
-    if rank >= 2 {
-        7.
-    } else {
-        9.
-    }
-}
 
 fn skill(input: &CharacterBuild, star: usize, follow: bool) -> Action {
     let kind = if follow {
@@ -213,7 +205,7 @@ fn skill(input: &CharacterBuild, star: usize, follow: bool) -> Action {
     let mut effects = Vec::new();
     // Skill02_Phase02 插入施放时额外回能，常规的 30 点仍然生效。
     if follow {
-        effects.push(change(-threshold(input.eidolons)));
+        effects.push(change(-base::follow_up_cost(input.eidolons)));
         effects.push(Effect::RegenerateEnergy {
             amount: n(25.),
             target: SelfUnit,
@@ -295,8 +287,11 @@ fn install_back(
             "resistance",
             vec![bonus(Property::Bonus(Attribute::Resistance), -0.2)],
         )?;
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
+            vec![apply(&resist, AllEnemies)],
+        );
         for event in [
-            BattleEvent::BattleStart,
             BattleEvent::WaveStart,
             BattleEvent::EnemyReinforced,
             BattleEvent::EnemyPhaseChanged,
@@ -344,10 +339,8 @@ fn install_back(
             },
         ],
     )?;
-    listen(
-        scene,
-        BattleEvent::BattleStart,
-        None,
+    scene.add_opening(
+        priority::EnterBattle::CharacterBuff,
         vec![
             apply(&aura, AllAllies),
             apply(&fury, SelfUnit),
@@ -362,7 +355,20 @@ fn install_back(
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
 
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     scene.set_value(CHARGE.into(), 0.);
+    // 后台常驻结界，追击不耗血，按后台独立充能判断。
+    let charged = Condition::Compare {
+        left: charge(),
+        comparison: Comparison::GreaterEqual,
+        right: n(base::follow_up_cost(rank)),
+    };
+    scene.add_persistent_listener(
+        charged.clone(),
+        PersistentResponse::FollowUp {
+            action: FOLLOW.into(),
+        },
+    );
     listen(
         scene,
         BattleEvent::AttackCompleted,
@@ -382,16 +388,7 @@ fn install_back(
                 },
                 change(1.),
                 when(
-                    Condition::All {
-                        conditions: vec![
-                            Condition::CanFollowUp,
-                            Condition::Compare {
-                                left: charge(),
-                                comparison: Comparison::GreaterEqual,
-                                right: n(threshold(rank)),
-                            },
-                        ],
-                    },
+                    charged,
                     vec![Effect::RequestUniqueFollowUp {
                         action: FOLLOW.into(),
                         inherit_primary: false,

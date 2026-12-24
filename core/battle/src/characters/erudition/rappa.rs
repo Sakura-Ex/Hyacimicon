@@ -99,7 +99,6 @@ pub(crate) fn define(
             unit: TickUnit::Owner,
             ticks,
         }),
-        burn_ratio: None,
     };
     let status = (id == VULN).then_some(StatusRule {
         kind: StatusKind::Debuff,
@@ -357,7 +356,6 @@ fn vulnerability() -> Expr {
 
 fn technique(profile: BreakDamage) -> Vec<Effect> {
     vec![
-        energy(10.),
         toughness(profile, AllEnemies, n(30.), 1., 0., None),
         area(
             TargetArea::All,
@@ -400,11 +398,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     }
     listen(scene, BattleEvent::Break, on_break);
     if b.technique {
-        let opening = b
-            .break_damage
-            .map(technique)
-            .unwrap_or_else(|| vec![energy(10.)]);
-        listen(scene, BattleEvent::BattleStart, opening);
+        scene.add_opening(priority::EnterBattle::CharacterBuff, vec![energy(10.)]);
+        if let Some(profile) = b.break_damage {
+            scene.add_opening(priority::EnterBattle::CharacterDamage, technique(profile));
+        }
     }
     for id in [BASIC, SKILL, ULT, ENHANCED] {
         if !scene.require_action_modifier(id, SEAL, id == ENHANCED) {
@@ -419,10 +416,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     let ult = growth(b.levels.ultimate + 2 * e5);
     let mut enter = seal(scene, b, 0.1 + 0.02 * ult)?;
     enter.push(set(INK, n(3.)));
-    enter.push(Effect::Request {
-        kind: RequestKind::ExtraTurn,
-        action: None,
-        target: SelfUnit,
+    enter.push(Effect::RequestExtraTurn {
+        priority: InsertActionPriority::Chain,
     });
     let ultimate = Action {
         id: ULT.into(),
@@ -438,7 +433,8 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         exit.push(energy(20.));
     }
     if b.eidolons >= 4 {
-        exit.push(remove(TEAM, AllAllies));
+        // 暂不可选的持有者也要在最后一段结算后失去本次强化的加速。
+        exit.push(Effect::RevokeModifier { id: TEAM.into() });
     }
     let mut reset = Vec::new();
     if e6 {

@@ -1,7 +1,7 @@
 //! 4.7 S2 后台刃 120502。dfdfe3337 的 GridFightRoleStar、BackBESkillConfig、
 //! BackRoleRank、RankAttachment 和 BattleEvent_GridFight_S2_Ren_00 的 Ability、Config。
 use crate::{
-    characters::destruction::blade::{consume, hit, splash},
+    characters::destruction::blade::{charged_watch, consume, hit, request_charged_follow, splash},
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Layer, Read},
     model::*,
@@ -19,6 +19,7 @@ const PENDING: &str = "blade.back.pending_ultimate";
 const ABOVE: &str = "blade.back.above_half";
 const PASSIVE: &str = "blade.back.passive";
 const REVIVE: &str = "blade.back.revive";
+const RECOVER: &str = "blade.back.recover";
 const RANK4: &str = "blade.back.rank4";
 
 fn n(value: f64) -> Expr {
@@ -214,14 +215,13 @@ fn settle() -> Effect {
     )
 }
 
+fn ultimate_ready() -> Condition {
+    cmp(var(PENDING), Comparison::Greater, n(0.))
+}
+
 fn release_ultimate() -> Effect {
     when(
-        Condition::All {
-            conditions: vec![
-                Condition::HasSelectableEnemy,
-                cmp(var(PENDING), Comparison::Greater, n(0.)),
-            ],
-        },
+        ultimate_ready(),
         vec![Effect::Request {
             kind: RequestKind::FreeUltimate,
             action: Some(ULT.into()),
@@ -230,7 +230,15 @@ fn release_ultimate() -> Effect {
     )
 }
 
-fn revive(rank4: bool) -> Effect {
+fn request_recovery() -> Effect {
+    when(
+        cmp(hp(), Comparison::Less, mul(Expr::MaxHp, n(0.01))),
+        vec![Effect::request_insert_effects(RECOVER)],
+    )
+}
+
+/// 锁血保留当前实例，插入窗口直接回满生命，再获得一次免费终结技机会。
+fn recover(rank4: bool) -> Action {
     let mut effects = vec![
         Effect::SetHpFraction {
             fraction: 1.,
@@ -253,26 +261,7 @@ fn revive(rank4: bool) -> Effect {
         effects.push(set(ABOVE, n(1.)));
     }
     effects.push(release_ultimate());
-    when(
-        cmp(hp(), Comparison::Less, mul(Expr::MaxHp, n(0.01))),
-        effects,
-    )
-}
-
-fn follow_up(cap: f64) -> Effect {
-    when(
-        Condition::All {
-            conditions: vec![
-                Condition::HasSelectableEnemy,
-                Condition::CanFollowUp,
-                cmp(var(CHARGE), Comparison::GreaterEqual, n(cap)),
-            ],
-        },
-        vec![Effect::RequestUniqueFollowUp {
-            action: FOLLOW.into(),
-            inherit_primary: false,
-        }],
-    )
+    Action::insert_effects(RECOVER, effects)
 }
 
 fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
@@ -289,7 +278,7 @@ fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
             vec![set(ABOVE, n(0.)), apply(RANK4, SelfUnit)],
         ));
     }
-    effects.push(revive(rank4));
+    effects.push(request_recovery());
     effects.push(when(
         Condition::All {
             conditions: vec![
@@ -299,7 +288,10 @@ fn on_loss(cap: f64, rank4: bool) -> Vec<Effect> {
                 cmp(var(CHARGE), Comparison::Less, n(cap)),
             ],
         },
-        vec![set(CHARGE, add(var(CHARGE), n(1.))), follow_up(cap)],
+        vec![
+            set(CHARGE, add(var(CHARGE), n(1.))),
+            request_charged_follow(cap, FOLLOW),
+        ],
     ));
     effects
 }
@@ -341,7 +333,6 @@ pub(crate) fn install(
                     max_stacks,
                     stack_mode: StackMode::AddBySource,
                     lifetime: None,
-                    burn_ratio: None,
                 },
                 None,
             )
@@ -398,8 +389,9 @@ pub(crate) fn install(
         duration: 0,
     };
     let opening = vec![consume(0.5), apply(PASSIVE, SelfUnit)];
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     scene.add_triggers([
-        trigger(BattleEvent::BattleStart, None, opening.clone()),
         trigger(BattleEvent::Revive, Some(&owner), opening),
         trigger(BattleEvent::HpLost, Some(&owner), on_loss(cap, rank4)),
         trigger(BattleEvent::ActionStart, None, vec![set(TOTAL, n(0.))]),
@@ -432,7 +424,7 @@ pub(crate) fn install(
             )],
         ));
     }
-    // 自身回满和增伤不依赖敌人存活。清波或受控时保留待释放次数与满层充能。
+    // 先补发免费终结技、处理低血回满，再申请满充能追击。
     for event in [
         BattleEvent::TurnStart,
         BattleEvent::WaveStart,
@@ -442,13 +434,29 @@ pub(crate) fn install(
         scene.add_trigger(trigger(
             event,
             None,
-            vec![release_ultimate(), revive(rank4), follow_up(cap)],
+            vec![
+                release_ultimate(),
+                request_recovery(),
+                request_charged_follow(cap, FOLLOW),
+            ],
         ));
     }
+    // 回满时若全体敌人暂时不可选，恢复后先让终结技截取失血，再结算追击耗血。
+    scene.set_insert_action_priority(RequestKind::FreeUltimate, ULT, InsertActionPriority::Chain);
+    scene.add_persistent_listener(
+        ultimate_ready(),
+        PersistentResponse::FreeUltimate { action: ULT.into() },
+    );
+    let (condition, response) = charged_watch(cap, FOLLOW);
+    scene.add_persistent_listener(condition, response);
+    scene
+        .set_insert_ability_priority(RECOVER, InsertAbilityPriority::RecoverSelf)
+        .permission = InsertPermission::Alive;
     scene.set_automatic();
     scene.set_trigger_only_ultimate();
     for action in actions(input, i, scene.unit().max_energy) {
         scene.add_action(action);
     }
+    scene.add_action(recover(rank4));
     Ok(())
 }

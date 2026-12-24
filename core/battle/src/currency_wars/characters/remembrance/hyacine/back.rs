@@ -116,11 +116,8 @@ fn passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<()
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
     lock.subject = Some(input.owner.clone());
-    scene.add_triggers([
-        trigger(input, BattleEvent::BattleStart, opening.clone()),
-        trigger(input, BattleEvent::Revive, opening),
-        lock,
-    ]);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
+    scene.add_triggers([trigger(input, BattleEvent::Revive, opening), lock]);
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
     let bonus = 0.03 * f64::from(ranks);
     scene.add_team_multiplier(bonus, bonus);

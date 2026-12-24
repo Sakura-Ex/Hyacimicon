@@ -7,7 +7,7 @@ use crate::{
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
-use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventTarget, SelfUnit};
+use Target::{AbilityTarget, AllEnemies, ContextTarget, EventTarget, SelfUnit};
 
 pub(crate) const MATRIX: &str = "fu_xuan_matrix";
 pub(crate) const GUARD: &str = "fu_xuan_death_guard";
@@ -55,12 +55,8 @@ pub(crate) fn apply(id: &str, target: Target) -> Effect {
         target,
     }
 }
-fn remove(id: &str) -> Effect {
-    Effect::RemoveModifier {
-        id: id.into(),
-        from_any_source: false,
-        target: AllAllies,
-    }
+fn revoke(id: &str) -> Effect {
+    Effect::RevokeModifier { id: id.into() }
 }
 pub(crate) fn has(id: &str, target: Target) -> Condition {
     Condition::HasModifier {
@@ -113,7 +109,6 @@ pub(crate) fn definition(properties: Vec<PropertyChange>, ticks: u32) -> Modifie
         properties,
         max_stacks: 1,
         stack_mode: StackMode::ReplaceBySource,
-        burn_ratio: None,
         lifetime: (ticks > 0).then_some(Lifetime {
             event: BattleEvent::TurnEnd,
             unit: TickUnit::Owner,
@@ -280,6 +275,17 @@ pub(crate) fn ultimate(
     }
 }
 
+/// 阵和常驻减伤覆盖所有在场友方。阵主也要获得阵标记才能在本人回合计时。
+fn field_allies(effects: Vec<Effect>) -> Effect {
+    Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::AllIncludingUnselectable,
+            ..TargetSelection::new(TargetSide::Friendly)
+        },
+        effects,
+    }
+}
+
 fn matrix(b: &CharacterBuild, ratio: f64, turns: f64) -> Vec<Effect> {
     // 刷新时扣除上一轮鉴知，避免反复施放把生命加成叠回自身。
     let mut effects = vec![
@@ -294,15 +300,18 @@ fn matrix(b: &CharacterBuild, ratio: f64, turns: f64) -> Vec<Effect> {
             ),
         ),
         set(TURNS, n(turns)),
-        apply(MATRIX, AllAllies),
-        apply(KNOWLEDGE, AllAllies),
+    ];
+    let mut grants = vec![
+        apply(MATRIX, ContextTarget),
+        apply(KNOWLEDGE, ContextTarget),
     ];
     if b.traces.b3 {
-        effects.push(apply(CONTROL, AllAllies));
+        grants.push(apply(CONTROL, ContextTarget));
     }
     if b.eidolons >= 2 {
-        effects.push(apply(GUARD, AllAllies));
+        grants.push(apply(GUARD, ContextTarget));
     }
+    effects.push(field_allies(grants));
     effects
 }
 
@@ -321,21 +330,27 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
         knowledge.push(prop(Property::CritDamage, 0.3));
     }
     define(scene, KNOWLEDGE, knowledge, 0)?;
-    let mut clear = vec![
-        remove(MATRIX),
-        remove(KNOWLEDGE),
-        set(HP, n(0.)),
-        set(TURNS, n(0.)),
-    ];
+    // 受限的队友和刚阵亡的阵主也可能持有阵。按施加来源撤销整套状态。
+    let mut clear = vec![revoke(MATRIX), revoke(KNOWLEDGE)];
     if b.traces.b3 {
         scene
             .register_control_resist(CONTROL, definition(vec![], 0))
             .map_err(conflict)?;
-        clear.push(remove(CONTROL));
+        clear.push(revoke(CONTROL));
     }
     if b.eidolons >= 2 {
-        clear.push(remove(GUARD));
+        clear.push(revoke(GUARD));
     }
+    // 阵主阵亡时只能通过死亡事件目标写回自身变量，防止复活后再扣一次旧鉴知。
+    let close = |target| {
+        let mut effects = clear.clone();
+        effects.extend([HP, TURNS].map(|key| Effect::SetDynamicValue {
+            key: key.into(),
+            target,
+            value: n(0.),
+        }));
+        effects
+    };
     // 最后一回合选招时旧阵仍有效。自动战斗只在此前的回合跳过续阵。
     const HOLD: &str = "fu_xuan.hold_skill";
     define(scene, HOLD, vec![], 1)?;
@@ -363,11 +378,12 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
                 has(MATRIX, SelfUnit),
                 compare(var(TURNS), Comparison::LessEqual, n(0.)),
             ],
-            clear.clone(),
+            close(SelfUnit),
         )],
     );
-    clear.push(remove(AURA));
-    listen(scene, BattleEvent::Death, true, clear);
+    let mut death = close(EventTarget);
+    death.extend([revoke(HOLD), revoke(AURA)]);
+    listen(scene, BattleEvent::Death, true, death);
     scene.auto_skip_with_modifier(SKILL, HOLD);
     let mut entering = vec![apply(MATRIX, EventTarget), apply(KNOWLEDGE, EventTarget)];
     for (enabled, id) in [(b.traces.b3, CONTROL), (b.eidolons >= 2, GUARD)] {
@@ -393,20 +409,36 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
         scene,
         BattleEvent::Revive,
         true,
-        vec![apply(AURA, AllAllies)],
+        vec![field_allies(vec![apply(AURA, ContextTarget)])],
     );
     Ok(())
 }
 
-fn restore(ratio: f64) -> Effect {
+/// 反转在完整动作后按实际已损生命结算。本人死亡时不能借此自救。
+fn restore(scene: &mut CharacterSetup<'_>, ratio: f64) -> Action {
+    const RESTORE: &str = "fu_xuan.restore";
     let hp = health(SelfUnit, TargetHealthField::Hp);
-    when(
-        vec![
-            compare(var(POINTS), Comparison::Greater, n(0.)),
-            compare(hp.clone(), Comparison::Greater, n(0.)),
-            compare(hp.clone(), Comparison::LessEqual, mul(Expr::MaxHp, 0.5)),
-            Condition::CanFollowUp,
-        ],
+    scene.set_insert_ability_priority(RESTORE, InsertAbilityPriority::HealSelf);
+    scene.add_persistent_listener(
+        Condition::All {
+            conditions: vec![
+                compare(var(POINTS), Comparison::Greater, n(0.)),
+                compare(hp.clone(), Comparison::Greater, n(0.)),
+                compare(hp.clone(), Comparison::LessEqual, mul(Expr::MaxHp, 0.5)),
+            ],
+        },
+        PersistentResponse::InsertEffects {
+            action: RESTORE.into(),
+        },
+    );
+    listen(
+        scene,
+        BattleEvent::HpLost,
+        true,
+        vec![Effect::request_insert_effects(RESTORE)],
+    );
+    Action::insert_effects(
+        RESTORE,
         vec![
             set(POINTS, add(var(POINTS), n(-1.))),
             Effect::DynamicHeal {
@@ -459,15 +491,15 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         },
     )?;
     field(scene, b, ratio)?;
-    let mut opening = vec![set(POINTS, n(1.)), apply(AURA, AllAllies)];
+    let mut opening = vec![
+        set(POINTS, n(1.)),
+        field_allies(vec![apply(AURA, ContextTarget)]),
+    ];
     if b.technique || b.technique_uses > 0 {
         opening.extend(matrix(b, ratio, 2.));
     }
-    opening.push(restore(heal));
-    listen(scene, BattleEvent::BattleStart, false, opening);
-    for event in [BattleEvent::HpLost, BattleEvent::TurnStart] {
-        listen(scene, event, true, vec![restore(heal)]);
-    }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    let restore = restore(scene, heal);
     let mut skill = vec![];
     if b.traces.b1 {
         skill.push(when(
@@ -492,7 +524,6 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             }],
         });
     }
-    after.push(restore(heal));
     scene.set_actions(vec![
         Action {
             id: SKILL.into(),
@@ -519,6 +550,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
             ),
         },
         ultimate(b, damage, 2., 20., after),
+        restore,
     ]);
     Ok(())
 }

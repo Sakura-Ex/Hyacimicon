@@ -233,7 +233,6 @@ fn boost_hero_regeneration(s: &mut Scenario) {
             stack_mode: StackMode::AddBySource,
             max_stacks: 1,
             lifetime: None,
-            burn_ratio: None,
             properties: vec![PropertyChange {
                 property: Property::Bonus(Attribute::EnergyRegenRate),
                 value: num(0.5),
@@ -401,6 +400,7 @@ fn ordinary_and_prepaid_actions_each_report_payment_once() {
 #[test]
 fn elapsed_recharge_ignores_revival_penalty_and_boundary_rechecks() {
     let mut s = scene(vec![damage(1500.0, Target::AllEnemies)]);
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     s.waves[0][0].revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.0,
@@ -465,26 +465,43 @@ fn release_threshold_and_actual_payment_can_differ() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn old_resource_maps_merge_distinct_owners_and_reject_duplicate_balances() {
+fn resource_maps_preserve_thresholds_and_reject_duplicate_owners() {
     use battle_core::diagnostics::ScenarioFile;
     use serde_json::json;
     let mut input = serde_json::to_value(scene(vec![])).unwrap();
-    let map = &mut input["mechanics"];
-    map["ultimate_resources"] = json!({"hero":{"initial":1.5,"maximum":12,"cost":6}});
-    map["resources"] = json!({"helper":{"initial":0,"maximum":10,"threshold":8,"cost":3}});
-    let decode = |v: &serde_json::Value| ScenarioFile::from_slice(&serde_json::to_vec(v).unwrap());
-    let raw: Scenario = serde_json::from_value(input.clone()).unwrap();
-    assert_eq!(raw.mechanics.resources["hero"].threshold, 6.);
-    let game = decode(&input).unwrap().battle;
-    let rules = &game.mechanics.resources;
-    assert_eq!(rules.len(), 2);
-    assert_eq!(rules["hero"].initial, 1.5);
-    assert_eq!(rules["hero"].threshold, 6.);
-    assert_eq!(rules["hero"].cost, Some(6.));
-    assert_eq!(rules["helper"].threshold, 8.);
-    assert_eq!(rules["helper"].cost, Some(3.));
-    input["mechanics"]["ultimate_resources"]["helper"] = json!({"initial":0,"maximum":5,"cost":2});
-    assert!(
-        matches!(decode(&input), Err(reason) if reason.contains("conflicting ultimate resource") && reason.contains("helper"))
-    );
+    input["mechanics"]["resources"] = json!({
+        "hero": {"initial":1.5,"maximum":12,"threshold":6,"cost":6},
+        "helper": {"initial":0,"maximum":10,"threshold":8,"cost":3}
+    });
+    let bytes = serde_json::to_vec(&input).unwrap();
+    let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
+    let file = ScenarioFile::from_slice(&bytes).unwrap();
+    for game in [&decoded, &file.battle] {
+        let rules = &game.mechanics.resources;
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules["hero"].initial, 1.5);
+        assert_eq!(rules["hero"].threshold, 6.);
+        assert_eq!(rules["hero"].cost, Some(6.));
+        assert_eq!(rules["helper"].threshold, 8.);
+        assert_eq!(rules["helper"].cost, Some(3.));
+    }
+
+    input["mechanics"]["ultimate_resources"] =
+        json!({"other":{"initial":1.,"maximum":6.,"cost":6.}});
+    let removed = serde_json::to_vec(&input).unwrap();
+    assert!(serde_json::from_slice::<Scenario>(&removed).is_err());
+    assert!(ScenarioFile::from_slice(&removed).is_err());
+
+    let duplicate = br#"{"mechanics":{"resources":{
+        "helper":{"initial":0,"maximum":10,"threshold":8,"cost":3},
+        "helper":{"initial":0,"maximum":5,"threshold":2,"cost":2}
+    }}}"#;
+    let expected = r#"duplicate scenario key "helper""#;
+    assert!(serde_json::from_slice::<Scenario>(duplicate)
+        .unwrap_err()
+        .to_string()
+        .contains(expected));
+    assert!(ScenarioFile::from_slice(duplicate)
+        .unwrap_err()
+        .contains(expected));
 }

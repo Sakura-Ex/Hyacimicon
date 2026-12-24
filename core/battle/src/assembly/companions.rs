@@ -153,12 +153,9 @@ impl<'a> Companion<'a> {
     pub(crate) fn heal(&self, ratio: f64, max_hp: f64) -> Effect {
         Aglaea::heal(ratio, max_hp)
     }
-    /// 返回是否提前行动、是否重算速度。
-    pub(crate) fn after_cast(&mut self, action: &str, summoned: bool, now: f64) -> (bool, bool) {
-        (
-            self.base.after_cast(action, summoned, now),
-            self.base.supreme(),
-        )
+    /// 返回是否提前行动和本次需要重置的倒计时速度。
+    pub(crate) fn after_cast(&mut self, action: &str, summoned: bool) -> (bool, Option<f64>) {
+        self.base.after_cast(action, summoned)
     }
     pub(crate) fn sprite_energy(&self, actor: usize, action: &str) -> Option<f64> {
         self.base.sprite_energy(actor, action)
@@ -244,16 +241,6 @@ impl<'a> Companion<'a> {
             dance.after_action();
         }
     }
-    pub(crate) fn resume_countdown(&mut self, elapsed: f64) {
-        self.base.resume_countdown(elapsed);
-    }
-    pub(crate) fn countdown(&self, now: f64) -> Option<(f64, f64)> {
-        self.base.countdown(now)
-    }
-    pub(crate) fn expired_sprite(&self, now: f64) -> Option<usize> {
-        self.base.expired_sprite(now)
-    }
-
     /// 多个主人共享一个敌方标记字段。任一有效来源即可点亮。
     pub(crate) fn project(
         all: &[Self],

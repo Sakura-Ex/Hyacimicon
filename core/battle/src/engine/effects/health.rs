@@ -9,10 +9,34 @@ fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 直接设置生命与治疗共用变化通知。不会把锁血、复活或过量治疗计成新的有效治疗。
+    pub(super) fn notify_hp_change(
+        &mut self,
+        recipient: usize,
+        source: Option<Source>,
+        action: &str,
+    ) -> Result<(), String> {
+        if !self.listeners.observes(BattleEvent::HpChanged) {
+            return Ok(());
+        }
+        self.dispatch_event(
+            BattleEvent::HpChanged,
+            Some(recipient.into()),
+            Some(action),
+            None,
+            EventContext {
+                source,
+                target: Some(recipient),
+                change: EventResult::None,
+            },
+        )
+    }
+
     /// 恢复生命可能重新激活队伍加速，也会改变按当前生命实时转化的速度。
     /// 与扣血时一样，更新行动速度并保留已经前进的距离。
     pub(super) fn sync_restored_hp(&mut self, recipient: usize) -> Result<(), String> {
         self.sync_sprite_hp(recipient);
+        self.refresh_ordered()?;
         self.sync_speeds()
     }
 
@@ -46,6 +70,7 @@ impl<F: DamageFormula> State<'_, F> {
                     Some(_restored),
                     None
                 );
+                self.notify_hp_change(recipient, Some(actor.into()), action)?;
             }
         }
         Ok(())
@@ -163,6 +188,9 @@ impl<F: DamageFormula> State<'_, F> {
             Some(_restored),
             None
         );
+        if _restored > 0. {
+            self.notify_hp_change(recipient, Some(_actor.into()), _action)?;
+        }
         Ok(())
     }
 
@@ -179,7 +207,12 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    pub(super) fn prevent_death_heal(&mut self, action: &str, fraction: f64) -> Result<(), String> {
+    pub(super) fn prevent_death_heal(
+        &mut self,
+        action: &str,
+        fraction: f64,
+        heal_first: bool,
+    ) -> Result<(), String> {
         let Some(Reaction::Prevention { recipient, .. }) = self.reaction else {
             return Err("prevent_death_heal requires before_incapacitation".into());
         };
@@ -189,7 +222,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.units[recipient].pending_zero {
             return Ok(());
         }
-        self.revive_with_heal(recipient, action, fraction, false)
+        self.revive_with_heal(recipient, action, fraction, heal_first)
     }
 
     pub(super) fn revive_with_heal(
@@ -272,6 +305,10 @@ impl<F: DamageFormula> State<'_, F> {
             Some(action),
             None,
             context,
-        )
+        )?;
+        if actual > 0. {
+            self.notify_hp_change(recipient, context.source, action)?;
+        }
+        Ok(())
     }
 }

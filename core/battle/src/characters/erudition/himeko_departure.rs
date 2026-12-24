@@ -388,7 +388,6 @@ fn define(
                     unit: TickUnit::Source,
                     ticks: 1,
                 }),
-                burn_ratio: None,
                 max_stacks: 1,
                 stack_mode: StackMode::ReplaceBySource,
             },
@@ -448,7 +447,7 @@ fn passives(
     ];
     let mut opening = enter.clone();
     opening.push(set(USED, n(0.)));
-    listen(scene, BattleEvent::BattleStart, false, opening);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     listen(scene, BattleEvent::Revive, true, enter);
     listen(
         scene,
@@ -506,10 +505,8 @@ fn turns(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, cap: f64) {
         );
     }
     if b.technique {
-        listen(
-            scene,
-            BattleEvent::WaveStart,
-            false,
+        scene.add_wave_opening(
+            priority::EnterBattle::CharacterInsert,
             vec![Effect::RequestAreaSkill {
                 action: SKILL.into(),
             }],
@@ -549,6 +546,11 @@ pub(crate) fn install_actions(
         listen(scene, BattleEvent::TurnStart, true, rules.turn_start);
     }
     protocol(scene, b, rules.annihilation);
+    scene.set_insert_action_priority(
+        RequestKind::ExtraSkill,
+        ASSIST,
+        InsertActionPriority::Assist,
+    );
     scene.register_assist_skill(rules.skill)?;
     scene.set_actions(vec![
         Action {

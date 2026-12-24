@@ -8,18 +8,14 @@ use crate::{
 
 const USES: &str = "xueyi.shackle_coffin_uses";
 
-pub(crate) fn shackle_coffin(stars: u8) -> Result<Effect, String> {
+fn shackle_coffin(stars: u8) -> Result<Effect, String> {
     let (duration_av, limit) = match stars {
         1 => (25., 2.),
         2 => (25., 3.),
         3 => (999., 1.),
         _ => return Err("Xueyi requires 1 to 3 stars".into()),
     };
-    // 旧场景直接在动作或触发器中使用此效果，首次成功时才创建计数。
-    let uses = Expr::VariableOrDefault {
-        key: USES.into(),
-        default: 0.,
-    };
+    let uses = Expr::Variable { key: USES.into() };
     Ok(Effect::Conditional {
         condition: Condition::All {
             conditions: vec![
@@ -34,7 +30,8 @@ pub(crate) fn shackle_coffin(stars: u8) -> Result<Effect, String> {
             ],
         },
         then_effects: vec![
-            Effect::SuspendEnemyTimeline { duration_av },
+            Effect::SuspendEnemyActions { duration_av },
+            Effect::SuspendCycleCountdown { duration_av },
             Effect::SetDynamicValue {
                 key: USES.into(),
                 target: Target::SelfUnit,
@@ -53,6 +50,7 @@ pub(crate) fn install(
     input: &CharacterBuild,
 ) -> Result<(), String> {
     let after_ultimate = shackle_coffin(input.stars)?;
+    scene.set_value(USES.into(), 0.);
     let i = usize::from(input.stars - 1);
     scene.set_panel_base(Some([200., 320., 2000.][i]), None, 1.25, 0.)?;
     let members = |id| {

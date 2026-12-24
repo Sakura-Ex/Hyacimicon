@@ -51,15 +51,17 @@ pub enum Target {
     EnemyRandomTaunt,
     /// 等概率选择存活敌人。
     EnemyRandomUniform,
-    /// 选择全部存活敌人；状态条件检查其中任意一个。
+    /// 按阵位选择全部可选敌人，同排从左到右。状态条件检查其中任意一个。
     AllEnemies,
     /// 选择生命比例最低的存活友方，包含自身。
     AllyLowestHp,
-    /// 选择全部存活友方，包含自身。
+    /// 按阵位选择全部可选友方，包含自身。同排从左到右。
     AllAllies,
     /// 仅用于添加和移除状态，覆盖初始参战队员，包含不可选及倒下者。
     ParticipantRoster,
-    /// 仅用于装卸光环，覆盖在场存活的敌人，包含不可选者。
+    /// 仅用于写入敌方状态变量，包含当前在场的不可选敌人和等待转阶段的实例。
+    EnemyField,
+    /// 用于查询、施加和移除状态，覆盖在场存活的敌人，包含不可选者。
     EnemyAuraRecipients,
     /// 仅用于移除死亡事件目标自身的状态。
     DefeatedSelf,
@@ -172,8 +174,12 @@ pub enum Effect {
         id: String,
         target: Target,
     },
-    /// 在濒死窗口清除可驱散负面，并由目标按自身生命上限治疗自己。
+    /// 濒死时先清除可驱散负面，再按自身生命上限治疗自己。
     PreventDeathHeal {
+        fraction: f64,
+    },
+    /// 濒死时先按自身生命上限治疗自己，再清除可驱散负面。治疗读取驱散前的受疗修正。
+    PreventDeathHealBeforeDispel {
         fraction: f64,
     },
     /// 按施放者表达式结算已确定数值的追加真实伤害。
@@ -240,6 +246,10 @@ pub enum Effect {
     SplitMomentDamage {
         ratio: f64,
     },
+    /// 按主人的组合规则补足开场能量，读取监听执行时的当前余额。
+    CompanionOpeningEnergy,
+    /// 按主人的组合规则结算秘技回能、伤害和标记。忆灵由开场召唤效果提前创建。
+    CompanionTechnique,
     /// 主人召唤指定忆灵。同名实例在场时保留其状态。
     SummonMemosprite {
         id: String,
@@ -283,11 +293,17 @@ pub enum Effect {
         max_uses: u32,
         effects: Vec<Effect>,
     },
-    /// 暂停敌方自然行动条和倒计时。暂停期间再次执行保留原剩余时间。
-    SuspendEnemyTimeline {
-        /// 有限且大于零的行动值。
+    /// 暂停敌方行动、敌方关联计时条和主动请求，轮次继续计时。
+    SuspendEnemyActions {
+        /// 有限且为正的实际 AV，重复施加保留剩余时间。
         duration_av: f64,
     },
+    /// 暂停轮次轴自然推进。复活仍可扣除本轮余额，剩余暂停时间可以跨轮。
+    SuspendCycleCountdown {
+        /// 有限且为正的实际 AV，重复施加保留剩余时间。
+        duration_av: f64,
+    },
+
     /// A fresh invocation frame, removed on return even after a runtime error.
     WithDynamicScope {
         /// 临时变量所属调用范围。
@@ -361,11 +377,6 @@ pub enum Effect {
         memosprite: String,
         effects: Vec<Effect>,
     },
-    /// Track this unit's hit recipients within a group outside or inside an action.
-    WithAttackScope {
-        /// Ordered effects executed with a fresh attack target list.
-        effects: Vec<Effect>,
-    },
     /// Count this source's matching hits as an additional type within the effects.
     WithAttackTypeAlias {
         /// Actual hit classification in the original skill definition.
@@ -398,15 +409,7 @@ pub enum Effect {
         /// Run in order for each selected opponent still alive when visited.
         effects: Vec<Effect>,
     },
-    /// 首段命中主目标，其余段逐段从当前可选敌人中均匀抽取。子效果通过 ContextTarget 引用本段目标。
-    Bounce {
-        /// 总段数，含首段。
-        hits: u8,
-        /// 同一实例每次重复命中的保留比例，子效果通过 RepeatFactor 读取累计系数。
-        repeat_factor: f64,
-        effects: Vec<Effect>,
-    },
-    /// 进入时求值一次，段数须为 1 至 255 的整数。段号和重复命中系数与 Bounce 共用。
+    /// 弹射在入口求值一次，段数须为 1 至 255 的整数。固定段数使用常量表达式。
     DynamicBounce {
         hits: crate::expression::Expression,
         selection: BounceSelection,
@@ -434,7 +437,14 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
-    /// 按状态 ID 和来源范围移除状态。
+    /// 撤销当前施加者在各实体上留下的指定状态。按来源下标匹配，包含
+    /// 不可选、已阵亡和暂时离场的持有者。其他来源、共享状态和独立召唤轴不受影响。
+    /// 同一来源需要分别关闭多个效果时，应给它们分配不同的状态 ID。
+    RevokeModifier {
+        /// 撤销该来源下此 ID 的所有层数。
+        id: String,
+    },
+    /// 按状态 ID 和来源范围移除状态。EventTarget 可以清理待转阶段的原事件目标。
     RemoveModifier {
         /// 所属对象的稳定标识。
         id: String,
@@ -458,6 +468,22 @@ pub enum Effect {
         count: crate::expression::Expression,
         /// 依次执行的子效果。
         effects: Vec<Effect>,
+    },
+    /// 创建或重设执行者的关联计时条。相同实例、相同键始终复用一个轴位。
+    ///
+    /// `remaining_av` 在执行效果时求值。正值从现在重新计时，零值取消且不触发到期。
+    /// 续时可读取同名变量，加上延长量后再次设置。计时期间直接写该变量会报错。
+    /// 速度只负责将 AV 换算成观测距离，召唤物拉条对计时条无效。
+    ///
+    /// 归零时派发 [BattleEvent::TimerExpired]。用 [Trigger] 的 `subject` 匹配主人，
+    /// 用 `action` 匹配键名。此效果创建的计时条静默到期，保留已回答的插入窗口。
+    SetTimer {
+        /// 专用动态变量名，计时期间可读取剩余 AV。
+        key: String,
+        /// 在行动条上显示的固定速度。
+        speed: f64,
+        /// 每次从当前时刻重新计时，零表示取消。
+        remaining_av: crate::expression::Expression,
     },
     /// 按接受者的变量环境计算并写入持久变量。
     SetDynamicValue {
@@ -594,7 +620,6 @@ pub enum Effect {
         mode: ShieldMode,
         amount: crate::expression::Expression,
         /// 施加时求值的最终上限，含护盾量加成。
-        #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "shield_limit"))]
         max_total: crate::expression::Expression,
         duration_turns: u16,
         target: Target,
@@ -715,7 +740,8 @@ pub enum Effect {
     },
     /// 完成本次动作和插队后，在当前自然或额外回合重新选招。
     ContinueTurn,
-    /// 登记后续终结技、额外回合、额外战技或追击。
+    /// 登记后续终结技、额外回合、额外战技、追击或插入效果。
+    /// InsertEffects 由本人执行，target 选择单个主目标，响应中用 AbilityTarget 读取。
     Request {
         /// 本对象的动作、请求或记录类别。
         kind: RequestKind,
@@ -723,6 +749,20 @@ pub enum Effect {
         action: Option<String>,
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
+    },
+    /// 申请本人一个到时再选招的额外回合。优先级仅属于这次请求。
+    /// 同一角色从连击、交权等来源取得的其他回合各自排队。
+    RequestExtraTurn {
+        priority: InsertActionPriority,
+    },
+    /// 将目标按实际结算顺序登记到本人指定的有序监听。省略目标时直接申请复查。
+    RequestOrdered {
+        action: String,
+        target: Option<Target>,
+    },
+    /// 清空本人的指定有序监听及其等待请求，不影响其他动作。
+    CancelOrdered {
+        action: String,
     },
     /// 免费追加本人的群体战技。传统召唤物使用主人的战技。
     RequestAreaSkill {
@@ -830,8 +870,10 @@ pub enum Condition {
     NoReadyEnemy,
     /// 施放前已确定的友方主目标或直接群体辅助目标包含监听者。
     SkillTargetsSelf,
-    /// 敌方自然行动条和倒计时正在暂停。
+    /// 敌方行动暂停时成立。轮次是否暂停由 [Self::CycleCountdownSuspended] 判断。
     EnemyTimelineSuspended,
+    /// 轮次自然推进暂停时成立。检查两项同时暂停可用 [Self::All] 组合两个条件。
+    CycleCountdownSuspended,
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     /// 当前逐目标作用域的接收者是事件来源。
@@ -839,6 +881,20 @@ pub enum Condition {
     /// 可选前台友方中至少一人的生命比例不高于阈值，包含忆灵。
     FrontHpAtMost {
         fraction: f64,
+    },
+    /// 仍有生命比例不高于阈值的前台友方，包含暂不可选者与忆灵。
+    /// 用于保留待处理的治疗机会，实际选人仍须检查可选性。
+    LivingFrontHpAtMost {
+        fraction: f64,
+    },
+    /// 指定排是否存在满足生命比例条件的存活阵容角色。排除忆灵和独立战斗事件。
+    /// 对照当前生命与生命上限乘以阈值，精确区分小于和小于等于。
+    RosterHp {
+        row: BattleRow,
+        comparison: Comparison,
+        fraction: f64,
+        /// 间接治疗可显式纳入处于不可选状态但仍在原格的角色。
+        include_unselectable: bool,
     },
     /// 按事件来源的实时阵位筛选，可限定为阵容角色。
     EventSourceOnRow {
@@ -849,6 +905,8 @@ pub enum Condition {
     EventTargetInTeam,
     /// 事件目标是参战阵容中的角色，含正在结算致命伤的角色。
     EventTargetIsCharacter,
+    /// 当前选人作用域里的目标属于参战阵容，排除忆灵和独立战斗事件。
+    ContextTargetIsCharacter,
     /// 当前正执行一个完整动作，包括其事件回调。
     InAction,
     /// 事件目标是精英或首领。
@@ -895,8 +953,12 @@ pub enum Condition {
     EventTargetHasDot {
         element: crate::elements::Element,
     },
+    /// 当前波次为第二波或之后。首领转阶段与敌人补位不会改变波次。
+    AfterFirstWave,
     /// 当前至少有一个可选敌人，排除等待转阶段和尚未补位的单位。
     HasSelectableEnemy,
+    /// 敌方仍有存活单位，包含暂时不可选的敌人，排除零血等待转阶段者。
+    HasLivingEnemy,
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
     ElationPromoted,
     ExtraTurn,
@@ -1005,6 +1067,8 @@ pub enum ActionKind {
     Ultimate,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,
+    /// 等待插入窗口的纯效果定义，无行动收支和施放事件。由 [Action::insert_effects] 构造。
+    InsertEffects,
     /// 独立时刻调度的欢愉技。
     Elation,
 }
@@ -1069,6 +1133,30 @@ pub struct Action {
 }
 
 impl Action {
+    /// 建立纯效果能力。由 [Effect::request_insert_effects] 或持续监听申请。
+    /// 费用和收益由能力效果自身结算，执行时可以使用申请绑定的 [Target::AbilityTarget]。
+    pub fn insert_effects(id: impl Into<String>, effects: Vec<Effect>) -> Self {
+        Self {
+            id: id.into(),
+            kind: ActionKind::InsertEffects,
+            sp_cost: 0,
+            sp_gain: 0,
+            energy_cost: 0.,
+            energy_gain: 0.,
+            effects,
+        }
+    }
+
+    /// 纯插入效果使用专用动作类型，能量与战技点收支均为零。
+    pub(crate) fn valid_insert_effects(&self) -> bool {
+        !self.id.trim().is_empty()
+            && self.kind == ActionKind::InsertEffects
+            && self.sp_cost == 0
+            && self.sp_gain == 0
+            && self.energy_cost == 0.
+            && self.energy_gain == 0.
+    }
+
     pub(crate) fn next_target_segment(&self, from: usize) -> Option<usize> {
         if self.kind != ActionKind::Ultimate {
             return None;
@@ -1080,20 +1168,13 @@ impl Action {
     }
 }
 
-// 兼容旧回放里直接写成数值的固定上限。
-#[cfg(feature = "diagnostics")]
-fn shield_limit<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<crate::expression::Expression, D::Error> {
-    use crate::expression::Expression;
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Limit {
-        Fixed(f64),
-        Dynamic(Expression),
+impl Effect {
+    /// 为本人申请一份纯效果插入。同一执行者同一能力最多保留一份，执行时再检查权限。
+    pub fn request_insert_effects(action: impl Into<String>) -> Self {
+        Self::Request {
+            kind: RequestKind::InsertEffects,
+            action: Some(action.into()),
+            target: Target::SelfUnit,
+        }
     }
-    Ok(match <Limit as serde::Deserialize>::deserialize(d)? {
-        Limit::Fixed(value) => Expression::Constant { value },
-        Limit::Dynamic(expr) => expr,
-    })
 }

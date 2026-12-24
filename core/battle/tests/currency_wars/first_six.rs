@@ -46,6 +46,70 @@ fn six(reverse: bool) -> Scenario {
 }
 
 #[test]
+fn first_five_register_opening_and_attack_priorities_by_source() {
+    for reverse in [false, true] {
+        let s = six(reverse);
+        let m = &s.mechanics;
+        for (id, action) in [
+            ("aha", AHA_FOLLOW_UP),
+            ("jade", JADE_FOLLOW_UP),
+            ("wolf", ASHVEIL_FOLLOW_UP),
+            ("wolf", ASHVEIL_ENHANCED_FOLLOW_UP),
+            ("kafka", KAFKA_FOLLOW_UP),
+        ] {
+            assert_eq!(
+                m.insert_abilities[id][action].priority,
+                InsertAbilityPriority::Attack
+            );
+        }
+        for (id, at) in [
+            ("aha", -85),
+            ("wolf", -80),
+            ("aglaea", -80),
+            ("kafka", -80),
+            ("jade", -55),
+        ] {
+            assert!(
+                m.priority_triggers[&at]
+                    .iter()
+                    .any(|t| t.owner == id && t.event == BattleEvent::BattleStart),
+                "{id} at {at}"
+            );
+        }
+    }
+    // 本体的开场增益与秘技分开登记，避免把攻击提前到其他角色的增益之前。
+    let ids = [
+        ("jade", 1314),
+        ("aglaea", 1402),
+        ("wolf", 1504),
+        ("kafka", 1005),
+    ];
+    let mut base = super::quantum_scene(
+        ids.iter().map(|&(id, _)| (unit(id, 100.), Front)).collect(),
+        1,
+    );
+    base.mechanics.currency_wars.clear();
+    base.mechanics.base_attack.insert("jade".into(), 7.);
+    let builds = ids.map(|(id, n)| {
+        let mut b = CharacterBuild::new(id, n);
+        b.technique = true;
+        b
+    });
+    base.install_lineup(&builds, TeamBuild::default()).unwrap();
+    for (id, _) in ids {
+        for at in [-80, -60] {
+            assert!(
+                base.mechanics.priority_triggers[&at]
+                    .iter()
+                    .any(|t| t.owner == id && t.event == BattleEvent::BattleStart),
+                "{id} at {at}"
+            );
+        }
+    }
+    simulate(&base, 42).unwrap();
+}
+
+#[test]
 fn kafka_team_buff_respects_rows_in_a_six_character_party() {
     let mut s = six(false);
     s.max_actions = 1;
@@ -112,7 +176,7 @@ fn garmentmaker_name_collision_is_rejected_during_atomic_install() {
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "a/garmentmaker".into(),
         owner: "a".into(),
-        stats: s.allies[0].stats.clone(),
+        speed: s.allies[0].stats.speed,
         action: Action {
             kind: ActionKind::FollowUp,
             ..action("call", vec![damage(1., Target::AllEnemies)])

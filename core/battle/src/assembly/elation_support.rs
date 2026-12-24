@@ -37,22 +37,22 @@ impl CharacterRules {
         &self,
     ) -> impl Iterator<
         Item = (
-            RuleOwner<'_>,
+            &str,
             crate::model::performers::registration::Registration<'_>,
         ),
     > {
         self.aventurine_sp
             .iter()
-            .map(|(id, kit)| (RuleOwner::Id(id), kit.register()))
+            .map(|(id, kit)| (id.as_str(), kit.register()))
             .chain(
                 self.yao_guang
                     .iter()
-                    .map(|kit| (RuleOwner::Id(&kit.owner), kit.register())),
+                    .map(|kit| (kit.owner.as_str(), kit.register())),
             )
             .chain(
                 self.silver_wolf_999
                     .iter()
-                    .map(|(i, kit)| (RuleOwner::Index(*i), kit.register())),
+                    .map(|(id, kit)| (id.as_str(), kit.register())),
             )
     }
 }

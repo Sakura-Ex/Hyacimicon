@@ -79,7 +79,6 @@ fn register(
                 stack_mode: StackMode::AddBySource,
                 max_stacks,
                 lifetime: None,
-                burn_ratio: None,
                 properties,
             },
             None,
@@ -134,24 +133,19 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Re
         });
     }
     if snap.layers > 0 {
-        scene.add_trigger(Trigger {
-            owner: owner.clone(),
-            event: BattleEvent::BattleStart,
-            subject: None,
-            action: None,
-            uses: 1,
-            expires_on: None,
-            duration: 0,
-            effects: effects.clone(),
-        });
+        scene.add_trigger_at(
+            priority::EnterBattle::CharacterBuff as i32,
+            Trigger {
+                uses: 1,
+                ..Trigger::new(&owner, BattleEvent::BattleStart, effects.clone())
+            },
+        );
     }
     if let Some(speed) = snap.speed {
-        let mut stats = scene.unit().stats.clone();
-        stats.speed = speed;
         scene.add_summon(TraditionalSummon {
             id: format!("svarog/{owner}"),
             owner,
-            stats,
+            speed,
             action: action("svarog.snap", effects.clone()),
         })?;
     }

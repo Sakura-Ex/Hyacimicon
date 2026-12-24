@@ -90,6 +90,9 @@ fn technique_hits_every_target_without_weakness_once() {
     let mut b = build(1317);
     b.technique = true;
     let s = setup(raw(Front, 3, false), b);
+    assert!(s.mechanics.priority_triggers[&-60]
+        .iter()
+        .any(|t| t.owner == "r" && t.event == BattleEvent::BattleStart));
     let d = next(&mut BattleSession::new(&s, 42).unwrap());
     let seen = |id: &str| d.observation.units.iter().find(|u| u.id == id).unwrap();
     close(seen("r").energy, 10.);
@@ -130,6 +133,48 @@ fn ultimate_grants_an_immediate_free_enhanced_basic() {
     let j = d.observation.units.iter().find(|u| u.id == "r").unwrap();
     close(j.dynamic_values["rappa_ink"], 3.);
 }
+#[test]
+fn a_currency_wars_combo_keeps_its_place_before_a_later_ultimate() {
+    let mut b = build(131702);
+    b.initial_energy = Some(120.);
+    let mut s = setup(raw(Front, 1, true), b);
+    s.max_actions = 4;
+    s.mechanics
+        .dynamic_values
+        .entry("r".into())
+        .or_default()
+        .insert(CURRENCY_WARS_COMBO_RATE.into(), 1.);
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    for (point, kind) in [
+        (DecisionPoint::NormalTurn, Basic),
+        (DecisionPoint::Insert, Ultimate),
+    ] {
+        let d = next(&mut session);
+        assert_eq!(d.point, point);
+        let op = d
+            .legal
+            .iter()
+            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == kind)
+            .unwrap()
+            .clone();
+        session.submit(d.id, Some(op)).unwrap();
+    }
+    let combo = next(&mut session);
+    assert_eq!(combo.point, DecisionPoint::ExtraTurn);
+    assert!(combo
+        .legal
+        .iter()
+        .any(|op| s.allies[0].actions[op.action].kind == Skill));
+    let r = combo
+        .observation
+        .units
+        .iter()
+        .find(|u| u.id == "r")
+        .unwrap();
+    close(r.dynamic_values["rappa_ink"], 0.);
+    close(r.energy, 140.);
+}
+
 #[test]
 fn enhanced_is_one_action_and_does_not_refund_sp() {
     let r = simulate(&transformed(1, true, 0), 42).unwrap();
@@ -429,4 +474,27 @@ fn vulnerability_scales_in_hundreds_and_caps_at_3200_attack() {
     close(damage(2400.), damage(2499.));
     assert!(damage(2500.) > damage(2499.));
     close(damage(3200.), damage(4000.));
+}
+
+#[test]
+fn seal_exit_revokes_haste_before_restricted_ally_returns() {
+    let mut s = transformed(1, true, 4);
+    s.allies[1].initial_hp = 1.;
+    let mut lock = s.register_restraint().unwrap();
+    if let Effect::AddModifier { target, .. } = &mut lock {
+        *target = Target::EnemyLowestHp;
+    }
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("r".into()),
+        uses: 1,
+        ..Trigger::new("f0", BattleEvent::ActionEnd, vec![lock])
+    });
+    // 到最后一次强化普攻结束时，队友仍然受限。
+    s.max_actions = 4;
+    let r = simulate(&s, 42).unwrap();
+    let ally = state(&r, "a");
+    assert!(ally.modifiers.iter().any(|m| m.id == "cw/status/restraint"));
+    assert!(!ally.modifiers.iter().any(|m| m.id == "rappa.speed"));
+    close(ally.speed, 1.);
+    close(value(&r, "rappa_ink"), 0.);
 }

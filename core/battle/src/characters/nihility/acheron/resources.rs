@@ -144,7 +144,31 @@ fn gain_scored(input: &CharacterBuild, amount: f64, key: &str) -> Effect {
     }
 }
 
-// 退场时可能已无目标。黄泉保留未分配层数，到下一波或增援入场再分配。
+/// 暂时无目标时保留待分配层数。三斩期间的转移由原事件负责，收尾后再补领。
+pub(super) fn listen_for_pending(scene: &mut CharacterSetup<'_>) {
+    scene.add_persistent_listener(
+        Condition::All {
+            conditions: vec![
+                Condition::Compare {
+                    left: read(SelfUnit, PENDING),
+                    comparison: Comparison::Greater,
+                    right: n(0.),
+                },
+                Condition::Compare {
+                    left: read(SelfUnit, ACTIVE),
+                    comparison: Comparison::Equal,
+                    right: n(0.),
+                },
+                Condition::HasSelectableEnemy,
+            ],
+        },
+        PersistentResponse::Effects {
+            id: PENDING.into(),
+            effects: vec![distribute()],
+        },
+    );
+}
+
 fn distribute() -> Effect {
     let mut assign = vec![Effect::Repeat {
         count: read(SelfUnit, PENDING),
@@ -180,12 +204,13 @@ fn settle_debuff(input: &CharacterBuild) -> Effect {
             },
             gain_scored(input, 1., DEBUFF_SCORE),
             set(SelfUnit, DEBUFF_PENDING, n(0.)),
-            set(Target::AllEnemies, DEBUFF_SCORE, n(0.)),
+            // 评分只对本次行动有效，切阶段中的目标也要清零。
+            set(Target::EnemyField, DEBUFF_SCORE, n(0.)),
         ],
     )
 }
 
-// 秘技的 WaveStart 攻击没有普通 ActionStart / ActionEnd。仅包住实际攻击，
+// 秘技的开波攻击没有普通 ActionStart / ActionEnd。仅包住实际攻击，
 // 让同一波次入场时四魂施加的易伤留在计数窗口之外。
 pub(super) fn technique(input: &CharacterBuild, attack: Vec<Effect>) -> Vec<Effect> {
     let mut effects = vec![set(SelfUnit, TECHNIQUE, n(1.))];
@@ -195,7 +220,7 @@ pub(super) fn technique(input: &CharacterBuild, attack: Vec<Effect>) -> Vec<Effe
     effects
 }
 
-pub(crate) fn triggers(input: &CharacterBuild) -> Vec<Trigger> {
+pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
     let trigger = |event, subject, effects| Trigger {
         event,
         subject,
@@ -214,8 +239,8 @@ pub(crate) fn triggers(input: &CharacterBuild) -> Vec<Trigger> {
     if input.traces.b1 {
         opening.extend(gain_highest(input, 5.));
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     let mut rules = vec![
-        trigger(BattleEvent::BattleStart, None, opening),
         trigger(BattleEvent::WaveStart, None, vec![distribute()]),
         trigger(BattleEvent::EnemyReinforced, None, vec![distribute()]),
         trigger(
@@ -283,5 +308,5 @@ pub(crate) fn triggers(input: &CharacterBuild) -> Vec<Trigger> {
             gain_highest(input, 1.),
         ));
     }
-    rules
+    scene.add_triggers(rules);
 }

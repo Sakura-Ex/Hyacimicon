@@ -29,6 +29,7 @@ fn trace_digest() {
         "sweep",
         vec![damage(2000., Target::EnemyRandomUniform)],
     )];
+    queue.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     queue.waves[0][2].revival = Some(Revival {
         charges: 1,
         hp_fraction: 0.5,
@@ -103,13 +104,13 @@ fn elemental_break(element: Element) -> Effect {
 }
 fn compare_prevention() {
     for gate in [None, Some(Target::EventTarget), Some(Target::SelfUnit)] {
-        let mut hero = unit("h", 1.);
-        hero.revival = Some(Revival {
+        let hero = unit("h", 1.);
+        let mut s = scenario(vec![hero], vec![vec![unit("e", 100.)]]);
+        s.mechanics.currency_wars_revival = Some(Revival {
             charges: 1,
             hp_fraction: 0.5,
             av_penalty: 5.,
         });
-        let mut s = scenario(vec![hero], vec![vec![unit("e", 100.)]]);
         s.max_actions = 1;
         s.waves[0][0].actions = vec![action("kill", vec![damage(1200., Target::AllEnemies)])];
         let restore = Effect::RestoreEventHp { fraction: 0.3 };

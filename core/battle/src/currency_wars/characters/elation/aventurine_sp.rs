@@ -4,7 +4,7 @@ use crate::{
     model::*,
 };
 
-pub(crate) const REACTIONS: Reactions = Reactions {
+const REACTIONS: Reactions = Reactions {
     as_follow_up: Activation::Always,
     ally_reward: Activation::Never,
     promotion_bonus: true,

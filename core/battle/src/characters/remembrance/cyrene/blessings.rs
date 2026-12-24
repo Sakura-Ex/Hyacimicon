@@ -48,7 +48,6 @@ fn status(
                         value: n(value),
                     })
                     .collect(),
-                burn_ratio: None,
             },
             None,
         )

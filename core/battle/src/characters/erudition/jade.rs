@@ -11,10 +11,10 @@ use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, S
 
 const SKILL: &str = "jade.skill";
 const TECH: &str = "jade.technique";
-const CHARGE: &str = "jade.charge";
+pub(crate) const CHARGE: &str = "jade.charge";
+const FOLLOW_UP_COST: f64 = 8.;
 const ENHANCED: &str = "jade.enhanced";
 const PAWN: &str = "jade.pawn";
-const SEEN: &str = "jade.seen";
 const CONTRACT: &str = "jade.contract";
 const EXTERNAL: &str = "jade.external_contract";
 const COLLECTOR: &str = "jade.collector";
@@ -105,7 +105,6 @@ fn status(
                 properties,
                 max_stacks,
                 lifetime,
-                burn_ratio: None,
                 stack_mode: if max_stacks > 1 {
                     StackMode::AddBySource
                 } else {
@@ -143,12 +142,22 @@ fn pawn(input: &CharacterBuild, amount: f64) -> Vec<Effect> {
     effects
 }
 
-// 扣费在追击开始。波次清场、被控或排队期间保留充能。
-fn ready() -> Effect {
+// 本体与后台共用满八追击。解控、恢复选敌或上一轮追击结束后复查余额。
+pub(crate) fn charged_watch() -> (Condition, PersistentResponse) {
+    (
+        at_least(CHARGE, FOLLOW_UP_COST),
+        PersistentResponse::FollowUp {
+            action: JADE_FOLLOW_UP.into(),
+        },
+    )
+}
+
+// 保留原事件内的申请顺序，与持续监听共用同一份排队请求。
+pub(crate) fn request_follow_up() -> Effect {
     when(
         Condition::All {
             conditions: vec![
-                at_least(CHARGE, 8.),
+                at_least(CHARGE, FOLLOW_UP_COST),
                 Condition::HasSelectableEnemy,
                 Condition::CanFollowUp,
             ],
@@ -158,6 +167,10 @@ fn ready() -> Effect {
             inherit_primary: false,
         }],
     )
+}
+
+pub(crate) fn spend_charge() -> Effect {
+    set(CHARGE, add(var(CHARGE), n(-FOLLOW_UP_COST)))
 }
 
 fn charge(collector: bool, own: bool, eid: u8) -> Effect {
@@ -181,7 +194,7 @@ fn charge(collector: bool, own: bool, eid: u8) -> Effect {
             comparison: Comparison::Greater,
             right: n(0.),
         },
-        vec![set(CHARGE, add(var(CHARGE), gain)), ready()],
+        vec![set(CHARGE, add(var(CHARGE), gain)), request_follow_up()],
     )
 }
 
@@ -219,7 +232,7 @@ fn hit(
 }
 
 fn follow(input: &CharacterBuild, base: f64, extra: f64) -> Action {
-    let mut effects = vec![set(CHARGE, add(var(CHARGE), n(-8.)))];
+    let mut effects = vec![spend_charge()];
     if input.eidolons >= 1 {
         effects.push(apply(E1, SelfUnit));
     }
@@ -254,7 +267,7 @@ fn follow(input: &CharacterBuild, base: f64, extra: f64) -> Action {
     if input.eidolons >= 1 {
         effects.push(remove(E1, SelfUnit));
     }
-    effects.extend([Effect::AttackFinish, ready()]);
+    effects.push(Effect::AttackFinish);
     Action {
         id: JADE_FOLLOW_UP.into(),
         kind: ActionKind::FollowUp,
@@ -359,9 +372,6 @@ fn statuses(
         pawn_bonus.push(bonus(Property::AttackAddedRatio, 0.005));
     }
     status(scene, PAWN, pawn_bonus, 50, None)?;
-    if input.traces.b1 {
-        status(scene, SEEN, vec![], 1, None)?;
-    }
     // 契约由翡翠的回合计时，队友的收债人标记在其死亡时先移除。
     let clock = Some(Lifetime {
         event: BattleEvent::TurnStart,
@@ -453,7 +463,9 @@ fn contracts(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, ratio: f64)
         remove(CONTRACT, SelfUnit),
         remove(EXTERNAL, SelfUnit),
         remove(OWN, SelfUnit),
-        remove(COLLECTOR, AllAllies),
+        Effect::RevokeModifier {
+            id: COLLECTOR.into(),
+        },
     ];
     listen(scene, BattleEvent::Death, true, None, clear.clone());
     listen(scene, BattleEvent::Revive, true, None, clear.clone());
@@ -478,7 +490,9 @@ fn contracts(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, ratio: f64)
         None,
         vec![when(
             not(has(CONTRACT, SelfUnit)),
-            vec![remove(COLLECTOR, AllAllies)],
+            vec![Effect::RevokeModifier {
+                id: COLLECTOR.into(),
+            }],
         )],
     );
     let eid = input.eidolons;
@@ -533,55 +547,51 @@ fn contracts(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, ratio: f64)
 }
 
 fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
-    let mut opening = vec![];
     if input.traces.b2 {
-        opening.push(Effect::Advance {
-            fraction: 0.5,
-            target: SelfUnit,
-        });
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
+            vec![Effect::Advance {
+                fraction: 0.5,
+                target: SelfUnit,
+            }],
+        );
     }
     if input.technique {
-        opening.push(Effect::Request {
-            kind: RequestKind::FollowUp,
-            action: Some(TECH.into()),
-            target: SelfUnit,
-        });
+        scene.add_opening(
+            priority::EnterBattle::CharacterDamage,
+            vec![Effect::Request {
+                kind: RequestKind::FollowUp,
+                action: Some(TECH.into()),
+                target: SelfUnit,
+            }],
+        );
     }
-    if !opening.is_empty() {
-        listen(scene, BattleEvent::BattleStart, false, None, opening);
+    // 当票跟随入场实例发放，追击仍在开波、补位和阶段恢复时申请。
+    for event in [
+        BattleEvent::WaveStart,
+        BattleEvent::EnemyReinforced,
+        BattleEvent::EnemyPhaseChanged,
+    ] {
+        listen(scene, event, false, None, vec![request_follow_up()]);
     }
-    for event in [BattleEvent::WaveStart, BattleEvent::EnemyReinforced] {
-        let mut effects = vec![];
-        if input.traces.b1 {
-            let mut enter = vec![apply(SEEN, ContextTarget)];
-            enter.extend(pawn(input, 1.));
-            effects.push(Effect::WithTargets {
-                selection: TargetSelection::new(TargetSide::Opposing),
-                effects: vec![when(not(has(SEEN, ContextTarget)), enter)],
-            });
-        }
-        effects.push(ready());
-        listen(scene, event, false, None, effects);
-    }
-    let mut turn = vec![];
     if input.traces.b1 {
-        turn.push(when(
+        listen(
+            scene,
+            BattleEvent::EnemyEntered,
+            false,
+            None,
+            pawn(input, 1.),
+        );
+        let enter_turn = when(
             Condition::Any {
                 conditions: vec![has(COLLECTOR, EventSource), has(OWN, EventSource)],
             },
             pawn(input, 3.),
-        ));
+        );
+        listen(scene, BattleEvent::TurnStart, false, None, vec![enter_turn]);
     }
-    turn.push(ready());
-    listen(scene, BattleEvent::TurnStart, false, None, turn);
-    listen(scene, BattleEvent::TurnEnd, false, None, vec![ready()]);
-    listen(
-        scene,
-        BattleEvent::EnemyPhaseChanged,
-        false,
-        None,
-        vec![ready()],
-    );
+    let (condition, response) = charged_watch();
+    scene.add_persistent_listener(condition, response);
 }
 
 fn targeting(
@@ -642,6 +652,7 @@ pub(crate) fn install(
     statuses(scene, input, talent)?;
     contracts(scene, input, skill);
     passive(scene, input);
+    scene.set_insert_ability_priority(JADE_FOLLOW_UP, InsertAbilityPriority::Attack);
     scene.set_actions(actions(input, talent));
     Ok(())
 }

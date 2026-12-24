@@ -62,9 +62,71 @@ fn later_enemies_honor_inactive_turns_in_waves_and_queue() {
 }
 
 #[test]
-fn emergency_requeue_cannot_evade_the_runtime_budget() {
+fn a_queued_callback_settles_elimination_phase_or_refill_before_the_first_decision() {
+    for next in ["victory", "phase", "reserve"] {
+        let mut hero = unit("hero", 100.);
+        hero.initial_energy = 100.;
+        hero.actions.push(finisher());
+        hero.actions
+            .push(Action::insert_effects("aid", idle().effects));
+        let mut s = scenario(vec![hero], vec![vec![unit("first", 1.)]]);
+        if next == "phase" {
+            s.mechanics.enemy_phases.insert(
+                "first".into(),
+                vec![EnemyPhase {
+                    max_hp: 500.,
+                    ..Default::default()
+                }],
+            );
+        } else if next == "reserve" {
+            s.waves[0].push(unit("reserve", 1.));
+            s.mechanics.queue_capacity = Some(1);
+        }
+        s.mechanics.persistent_listeners.push(PersistentListener {
+            owner: "hero".into(),
+            condition: Condition::HasLivingEnemy,
+            response: PersistentResponse::InsertEffects {
+                action: "aid".into(),
+            },
+        });
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            action: Some("aid".into()),
+            ..trigger(
+                BattleEvent::InsertEffectsQueued,
+                vec![Effect::SetHpFraction {
+                    fraction: 0.,
+                    target: Target::AllEnemies,
+                }],
+            )
+        });
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        if next == "victory" {
+            assert!(matches!(
+                session.advance().unwrap(),
+                BattleStep::Finished(_)
+            ));
+            let r = session.into_result().unwrap();
+            assert_eq!((r.outcome, r.actions), (Outcome::Victory, 0));
+            close(state(&r, "hero").energy, 100.);
+        } else {
+            let BattleStep::Decision(d) = session.advance().unwrap() else {
+                panic!("missing insert")
+            };
+            assert_eq!(d.point, DecisionPoint::Insert);
+            assert!(d.observation.units.iter().any(|u| if next == "phase" {
+                u.id == "first" && u.hp == 500.
+            } else {
+                u.id == "reserve" && u.hp == 1000.
+            }));
+        }
+    }
+}
+
+#[test]
+fn inserted_effect_requeue_cannot_evade_the_runtime_budget() {
     let request = Effect::Request {
-        kind: RequestKind::EmergencyHeal,
+        kind: RequestKind::InsertEffects,
         action: Some("rescue".into()),
         target: Target::SelfUnit,
     };
@@ -72,7 +134,7 @@ fn emergency_requeue_cannot_evade_the_runtime_budget() {
     hero.actions = vec![
         action("start", vec![request.clone()]),
         Action {
-            kind: ActionKind::FollowUp,
+            kind: ActionKind::InsertEffects,
             ..action("rescue", vec![request])
         },
     ];
@@ -91,9 +153,12 @@ fn emergency_requeue_cannot_evade_the_runtime_budget() {
         amount: 3.,
         target: Target::SelfUnit,
     }];
-    let result = simulate(&s, 42).unwrap();
-    assert_eq!(result.actions, 2);
-    close(state(&result, "hero").energy, 3.);
+    for (limit, energy) in [(1, 3.), (2, 6.)] {
+        s.max_actions = limit;
+        let result = simulate(&s, 42).unwrap();
+        assert_eq!(result.actions, limit);
+        close(state(&result, "hero").energy, energy);
+    }
 }
 
 #[test]

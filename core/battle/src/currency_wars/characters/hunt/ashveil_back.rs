@@ -24,6 +24,7 @@ pub(crate) struct Kit {
     pub modifiers: BTreeMap<String, ModifierDefinition>,
     pub bait_actions: [&'static str; 2],
     pub actions: Vec<Action>,
+    pub opening: Vec<Effect>,
     pub triggers: Vec<Trigger>,
 }
 
@@ -130,7 +131,6 @@ pub(crate) fn back(input: &CharacterBuild, energy_cost: f64, enemies: u32) -> Re
     let mut revive = opening.clone();
     revive.extend(mark());
     let triggers = vec![
-        r.trigger(BattleEvent::BattleStart, None, opening),
         r.trigger(BattleEvent::WaveStart, None, mark()),
         r.trigger(BattleEvent::EnemyReinforced, None, mark()),
         r.trigger(BattleEvent::EnemyDefeated, None, enemy_transition.clone()),
@@ -158,6 +158,7 @@ pub(crate) fn back(input: &CharacterBuild, energy_cost: f64, enemies: u32) -> Re
             normal(&r, main),
             enhanced(&r, main, feast, enemies),
         ],
+        opening,
         triggers,
     })
 }

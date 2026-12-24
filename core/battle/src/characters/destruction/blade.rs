@@ -277,21 +277,43 @@ fn follow(input: &CharacterBuild) -> Action {
     }
 }
 
+/// 满充能追击由持续条件维护，免费追击仍逐次响应低血量事件。
+pub(crate) fn charged_watch(
+    limit: f64,
+    action: &str,
+) -> (Condition, crate::model::PersistentResponse) {
+    (
+        charge_ready(limit),
+        crate::model::PersistentResponse::FollowUp {
+            action: action.into(),
+        },
+    )
+}
+
+fn charge_ready(limit: f64) -> Condition {
+    Condition::Compare {
+        left: var(CHARGE),
+        comparison: Comparison::GreaterEqual,
+        right: n(limit),
+    }
+}
+
 fn request_follow(limit: f64) -> Effect {
+    request_charged_follow(limit, FOLLOW)
+}
+
+/// 本体与玩法共用的满充能检查。动作成功执行后才清空充能。
+pub(crate) fn request_charged_follow(limit: f64, action: &str) -> Effect {
     when(
         Condition::All {
             conditions: vec![
-                Condition::Compare {
-                    left: var(CHARGE),
-                    comparison: Comparison::Equal,
-                    right: n(limit),
-                },
+                charge_ready(limit),
                 Condition::CanFollowUp,
                 Condition::HasSelectableEnemy,
             ],
         },
         vec![Effect::RequestUniqueFollowUp {
-            action: FOLLOW.into(),
+            action: action.into(),
             inherit_primary: false,
         }],
     )
@@ -385,7 +407,6 @@ fn register(
                 properties,
                 max_stacks,
                 stack_mode: StackMode::AddBySource,
-                burn_ratio: None,
                 lifetime: turns.map(|ticks| Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,
@@ -489,17 +510,17 @@ pub(crate) fn install(
             vec![apply(TRACES)],
         ));
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     if input.technique {
-        opening.push(consume(0.2));
-        opening.extend(hit(input, AllEnemies, AttackType::Maze, 0.4, n(0.), 0.));
-        opening.push(Effect::AttackFinish);
-    }
-    if !opening.is_empty() {
-        scene.add_trigger(trigger(BattleEvent::BattleStart, None, opening));
+        let mut technique = vec![consume(0.2)];
+        technique.extend(hit(input, AllEnemies, AttackType::Maze, 0.4, n(0.), 0.));
+        technique.push(Effect::AttackFinish);
+        scene.add_opening(priority::EnterBattle::CharacterDamage, technique);
     }
     let mut actions = vec![skill(), basic(input)];
     if let Some(limit) = limit {
         actions.extend([ultimate(input), follow(input)]);
+        scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
         for event in [
             BattleEvent::BeforeBeingAttacked,
             BattleEvent::AfterBeingAttacked,
@@ -510,13 +531,8 @@ pub(crate) fn install(
                 vec![set(CHARGED, n(0.))],
             ));
         }
-        for event in [
-            BattleEvent::TurnStart,
-            BattleEvent::WaveStart,
-            BattleEvent::ActionEnd,
-        ] {
-            scene.add_trigger(trigger(event, None, vec![request_follow(limit)]));
-        }
+        let (condition, response) = charged_watch(limit, FOLLOW);
+        scene.add_persistent_listener(condition, response);
         scene.add_trigger(trigger(
             BattleEvent::Death,
             Some(owner.clone()),

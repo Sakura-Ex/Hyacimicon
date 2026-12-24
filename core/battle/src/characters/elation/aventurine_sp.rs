@@ -56,7 +56,7 @@ pub(crate) struct Reactions {
 }
 
 impl Reactions {
-    pub(crate) fn base(solo: bool, pair: bool) -> Self {
+    fn base(solo: bool, pair: bool) -> Self {
         let trigger = if solo {
             Activation::Always
         } else if pair {
@@ -133,7 +133,6 @@ fn buff(property: Property, value: f64, ticks: u32) -> ModifierDefinition {
     ModifierDefinition {
         stack_mode: StackMode::ReplaceGlobal,
         max_stacks: 1,
-        burn_ratio: None,
         lifetime: Some(Lifetime {
             event: BattleEvent::TurnEnd,
             unit: TickUnit::Owner,
@@ -320,20 +319,14 @@ pub(crate) fn install(
             0.,
             hit(b, Target::AllEnemies, AttackType::Maze, 1., 20.),
         ));
-        scene.add_trigger(Trigger {
-            owner: scene.owner().into(),
-            event: BattleEvent::BattleStart,
-            subject: None,
-            action: None,
-            uses: 0,
-            expires_on: None,
-            duration: 0,
-            effects: vec![Effect::Request {
+        scene.add_opening(
+            priority::EnterBattle::CharacterDamage,
+            vec![Effect::Request {
                 kind: RequestKind::FollowUp,
                 action: Some(TECH.into()),
                 target: Target::SelfUnit,
             }],
-        });
+        );
     }
     scene.set_actions(actions);
     Ok(())

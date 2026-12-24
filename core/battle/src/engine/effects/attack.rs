@@ -18,7 +18,6 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::TraitDamage { .. }
             | Effect::DotAttack { .. }
             | Effect::DynamicElementalDamage { .. }
-            | Effect::Bounce { .. }
             | Effect::DynamicBounce { .. }
     )
 }
@@ -73,7 +72,6 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
 pub(super) enum Scope<'a> {
     Explicit(&'a [Effect]),
     Linked(&'a [Effect]),
-    Legacy(&'a [Effect]),
     Listener(&'a Effect),
 }
 
@@ -138,7 +136,12 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn has_attack_listener(&self, event: BattleEvent) -> bool {
-        self.by_event[event as usize].active(self.hooks.len())
+        self.listeners.observes(event)
+    }
+
+    fn observes_selection(&self) -> bool {
+        self.has_attack_listener(BattleEvent::BeforeAttackHit)
+            || self.has_attack_listener(BattleEvent::ActionTargetResolved)
     }
 
     /// 同一段先通知所有新目标，再逐人结算。动态段展开后的单体伤害复用本次通知。
@@ -149,10 +152,7 @@ impl<F: DamageFormula> State<'_, F> {
         victims: &[usize],
     ) -> Result<(), String> {
         let event = BattleEvent::BeforeAttackHit;
-        if !self.has_attack_listener(event)
-            || self.event_depth != 0
-            || self.attack.owner != Some(actor)
-        {
+        if !self.observes_selection() || self.event_depth != 0 || self.attack.owner != Some(actor) {
             return Ok(());
         }
         for &victim in victims {
@@ -161,9 +161,44 @@ impl<F: DamageFormula> State<'_, F> {
                 && !self.attack.announced_targets.contains(&victim)
             {
                 self.attack.announced_targets.push(victim);
+                if self.has_attack_listener(BattleEvent::ActionTargetResolved)
+                    && self.acting_unit() == Some(actor)
+                    && !self.action_targets.contains(&victim)
+                {
+                    self.action_targets.push(victim);
+                }
                 self.attack_event(event, actor, action, Some(victim))?;
             }
         }
+        Ok(())
+    }
+
+    /// 事件回调可能改变其他目标的生存状态，逐个结算时只跳过已退场的目标。
+    /// 在原敌人身上读写状态，伤害等选敌效果仍会排除转阶段中的零生命单位。
+    pub(in crate::engine) fn resolve_action_targets(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        for pos in 0..self.action_targets.len() {
+            let target = self.action_targets[pos];
+            if self.units[target].alive() || self.pending_phases.contains(&target) {
+                // 一次施放可有多个独立攻击帧；最后一帧的命中统计不代表整次施放。
+                let source = Some(actor.into());
+                self.dispatch_event(
+                    BattleEvent::ActionTargetResolved,
+                    source,
+                    Some(action),
+                    None,
+                    EventContext {
+                        source,
+                        target: Some(target),
+                        change: EventResult::None,
+                    },
+                )?;
+            }
+        }
+        self.action_targets.clear();
         Ok(())
     }
 
@@ -215,9 +250,9 @@ impl<F: DamageFormula> State<'_, F> {
             ..Default::default()
         });
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)?;
-        if self.has_attack_listener(BattleEvent::BeforeAttackHit)
+        if self.observes_selection()
             && self.event_depth == 0
-            && self.attack.boundary != AttackBoundary::Legacy
+            && self.attack.boundary != AttackBoundary::Listener
         {
             self.announce_attack_selection(actor, action, explicit)?;
         }
@@ -276,7 +311,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.attack_event(BattleEvent::AttackSegmentEnd, actor, action, target)
     }
 
-    /// 旧回调的外部标记沿用单独通知。所属攻击尚未开始时，保留后续自动收尾。
+    /// 外层攻击以外的标记单独通知。所属攻击尚未开始时，保留后续自动收尾。
     pub(super) fn finish_attack_marker(
         &mut self,
         actor: usize,
@@ -319,7 +354,7 @@ impl<F: DamageFormula> State<'_, F> {
         following: &[Effect],
     ) -> Result<(), String> {
         if self.attack.completed
-            || (self.performers.attacks.is_empty()
+            || (self.listeners.performers.attacks.is_empty()
                 && !self.has_attack_listener(BattleEvent::AttackCompleted))
         {
             return self.apply_effects(actor, action, effects);
@@ -448,7 +483,7 @@ impl<F: DamageFormula> State<'_, F> {
             linked: matches!(mode, Scope::Linked(_)) || self.is_linked_actor(actor),
             boundary: match mode {
                 Scope::Explicit(_) | Scope::Linked(_) => AttackBoundary::Instance,
-                Scope::Legacy(_) | Scope::Listener(_) => AttackBoundary::Legacy,
+                Scope::Listener(_) => AttackBoundary::Listener,
             },
             segment_targets: self.attack.segment_targets.as_ref().map(|_| Vec::new()),
             ..Default::default()
@@ -459,11 +494,10 @@ impl<F: DamageFormula> State<'_, F> {
                 .start_attack(actor, action, Some(effects))
                 .and_then(|()| self.apply_effects(actor, action, effects))
                 .and_then(|()| self.finish_attack(actor, action)),
-            Scope::Legacy(effects) => self.apply_attack_effects(actor, action, effects),
             // 当前效果已经过递归和步数检查。
             Scope::Listener(effect) => self.apply_effect_inner(actor, action, effect),
         };
-        // 旧的结束监听允许攻击者从本次回调追加命中的目标中随机选人。
+        // 攻击者可从收尾回调追加命中的目标中随机选人。
         if matches!(mode, Scope::Listener(_))
             && parent.finished_len.is_some()
             && parent.owner == Some(actor)

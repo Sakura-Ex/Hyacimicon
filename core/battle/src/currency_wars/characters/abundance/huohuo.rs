@@ -77,7 +77,6 @@ fn define(
             ModifierDefinition {
                 properties,
                 max_stacks: stacks,
-                burn_ratio: None,
                 stack_mode: if stacks > 1 {
                     StackMode::AddBySource
                 } else {
@@ -269,16 +268,10 @@ pub(crate) fn install(
             properties.push(bonus(Property::DamageBonus, 0.5));
         }
         define(scene, TEAM, properties, 1, None)?;
-        for event in [
-            BattleEvent::BattleStart,
-            BattleEvent::Revive,
-            BattleEvent::MemospriteEnter,
-        ] {
-            scene.add_speed_aura(trigger(
-                event,
-                vec![apply(HEAL, SelfUnit), apply(TEAM, Target::AllAllies)],
-            ));
-        }
+        let aura = || vec![apply(HEAL, SelfUnit), apply(TEAM, Target::AllAllies)];
+        scene.add_opening(priority::EnterBattle::CharacterBuff, aura());
+        scene.add_speed_aura(trigger(BattleEvent::Revive, aura()));
+        scene.add_trigger(trigger(BattleEvent::MemospriteEnter, aura()));
     }
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
     let bonus = 0.03 * f64::from(ranks);

@@ -512,10 +512,23 @@ fn rank_two_consecutive_turns_are_not_a_permanent_sp_loop() {
 fn technique_repeats_on_wave_entry_without_spending_a_skill_point() {
     let mut b = build(1510);
     b.technique = true;
-    let r = simulate(&setup(raw(1), b), 42).unwrap();
+    let r = simulate(&setup(raw(1), b.clone()), 42).unwrap();
     assert_eq!(r.ally_skill_points, 3);
     close(value(state(&r, H), "flag_turns"), 3.);
     close(loss(&r, 0), 0.);
+
+    // 首波免费战技、普攻击杀、次波免费战技。普攻已经让旗帜少一回合。
+    let mut s = raw(2);
+    let second = s.waves[0].pop().unwrap();
+    s.waves.push(vec![second]);
+    s.waves[0][0].initial_hp = 1.;
+    s.max_actions = 3;
+    let r = super::play(&setup(s, b), &[(0, ActionKind::Basic, Some("f0"))]);
+    assert_eq!(r.actions, 3);
+    assert!(!state(&r, "f0").alive);
+    assert!(state(&r, "f1").alive);
+    assert_eq!(r.ally_skill_points, 4);
+    close(value(state(&r, H), "flag_turns"), 3.);
 }
 
 #[cfg(feature = "diagnostics")]

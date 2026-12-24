@@ -33,11 +33,6 @@ fn bound_bounces_keep_the_original_reference_and_spread_at_each_landing() {
     for bounce in [
         dynamic(BounceSelection::BoundFirst),
         dynamic(BounceSelection::PreferUnhit),
-        Effect::Bounce {
-            hits: 2,
-            repeat_factor: 1.,
-            effects,
-        },
     ] {
         let mut first = unit("first", 1.);
         first.initial_hp = 9.;
@@ -228,12 +223,12 @@ fn anaxa_starts_a_new_preferred_pool_for_the_extra_skill() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn fixed_bounce_json_and_bound_first_share_the_same_seeded_sequence() {
+fn constant_bounce_round_trip_preserves_the_seeded_sequence() {
     use serde_json::json;
     let enemies = ["a", "b", "c"].map(|id| unit(id, 1.)).to_vec();
-    let legacy = json!({"type":"bounce", "hits":8, "repeat_factor":0.5, "effects":[strike()]});
-    let effect: Effect = serde_json::from_value(legacy.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&effect).unwrap(), legacy);
+    let encoded = json!({"type":"dynamic_bounce", "hits":{"op":"constant","value":8.0},"selection":"bound_first", "repeat_factor":0.5, "effects":[strike()]});
+    let effect: Effect = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&effect).unwrap(), encoded);
     let fixed = single_effect(effect, enemies.clone());
     let dynamic = dynamic_scene(8., BounceSelection::BoundFirst, enemies);
     let trace = |s: &Scenario, seed| {

@@ -93,6 +93,7 @@ pub(crate) struct BaseKit {
     pub actions: Vec<Action>,
     pub modifiers: Vec<(String, ModifierDefinition)>,
     pub variables: Vec<(String, f64)>,
+    pub opening: Vec<Effect>,
     pub triggers: Vec<Trigger>,
 }
 
@@ -141,7 +142,6 @@ fn buff(
         ModifierDefinition {
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
-            burn_ratio: None,
             lifetime: tick.map(|event| Lifetime {
                 event,
                 unit: TickUnit::Owner,
@@ -325,7 +325,6 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
             target: Target::SelfUnit,
         });
     }
-    triggers.push(trigger(owner, BattleEvent::BattleStart, opening));
     if b.point_b2 {
         for event in [BattleEvent::Heal, BattleEvent::ShieldGained] {
             triggers.push(trigger(
@@ -375,6 +374,7 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
             ),
         ],
         variables: vec![(AHA_THRESHOLD.into(), 0.), (B2.into(), 0.)],
+        opening,
         triggers,
     })
 }

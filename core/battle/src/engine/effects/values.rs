@@ -3,6 +3,17 @@ use crate::engine::*;
 use crate::expression::Expression;
 use crate::model::performers::ResourceId;
 
+fn compare(l: f64, comparison: Comparison, r: f64) -> bool {
+    match comparison {
+        Comparison::Equal => l == r,
+        Comparison::NotEqual => l != r,
+        Comparison::Greater => l > r,
+        Comparison::GreaterEqual => l >= r,
+        Comparison::Less => l < r,
+        Comparison::LessEqual => l <= r,
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 常量和当前事件参数在本次写入中共用。属性、生命与变量都属于各自的接收者。
     pub(super) fn set_dynamic_value(
@@ -21,7 +32,17 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(());
             }
         }
-        let mut targets = self.state_targets(actor, action, target)?;
+        // 清理标记时仍能访问刚耗尽一条生命、尚未结算下一阶段的同一敌人。
+        let mut targets = if target == Target::EnemyField {
+            self.field
+                .side(!self.units[actor].ally)
+                .iter()
+                .copied()
+                .filter(|&i| self.units[i].alive() || self.pending_phases.contains(&i))
+                .collect()
+        } else {
+            self.state_targets(actor, action, target)?
+        };
         let recipients: &[usize] = targets.as_mut_slice();
         match value {
             Expression::Constant { .. } | Expression::Event { .. } => {
@@ -43,6 +64,19 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn write_dynamic_value(
+        &mut self,
+        actor: usize,
+        recipient: usize,
+        key: &str,
+        amount: f64,
+    ) -> Result<(), String> {
+        if self.timer_owns_value(recipient, key) {
+            return Err(format!("use SetTimer to change active timer {key:?}"));
+        }
+        self.store_dynamic_value(actor, recipient, key, amount)
+    }
+
+    pub(super) fn store_dynamic_value(
         &mut self,
         _actor: usize,
         recipient: usize,
@@ -151,7 +185,9 @@ impl<F: DamageFormula> State<'_, F> {
             Source::Unit(i) => i,
             Source::Axis(i) => match self.axes[i].kind {
                 AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit.0,
-                AxisKind::Independent(_) | AxisKind::Countdown => return false,
+                AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
+                    return false
+                }
             },
         };
         let team = self.units[actor].ally;
@@ -188,6 +224,7 @@ impl<F: DamageFormula> State<'_, F> {
                 // 持有状态的存活队友即使暂时不可选，状态也仍然有效。
                 Target::AllAllies => u.ally == self.units[actor].ally,
                 Target::AllEnemies => self.is_primary_enemy(actor, i),
+                Target::EnemyAuraRecipients => u.ally != self.units[actor].ally,
                 _ => false,
             };
             selected && u.alive() && matches(u)
@@ -208,6 +245,7 @@ impl<F: DamageFormula> State<'_, F> {
                     && self.turn.map(state::NaturalTurn::axis) != Some(axis)
             }),
             Condition::EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
+            Condition::CycleCountdownSuspended => self.cycle_suspension.active(),
             Condition::TeamDamageToEnemy => self.team_damage_to_enemy(actor),
             Condition::TeamAttackHitEnemy => {
                 self.finished_attack_recipients(actor)
@@ -242,6 +280,9 @@ impl<F: DamageFormula> State<'_, F> {
                         && self.units[i].on_row(*row)
                 })
             }
+            Condition::ContextTargetIsCharacter => self
+                .context_target
+                .is_some_and(|i| self.is_participating_character(i)),
             Condition::EventTargetIsCharacter => self
                 .event
                 .target
@@ -279,13 +320,36 @@ impl<F: DamageFormula> State<'_, F> {
                 let target = self.context_target.ok_or("missing scoped target")?;
                 self.event.source.and_then(Source::unit) == Some(target)
             }
-            Condition::FrontHpAtMost { fraction } => {
+            Condition::FrontHpAtMost { fraction } | Condition::LivingFrontHpAtMost { fraction } => {
                 if !(0.0..=1.0).contains(fraction) {
                     return Err("front HP threshold must be in [0, 1]".into());
                 }
-                self.lowest_front_ally(actor).is_some_and(|i| {
+                let all_living = matches!(condition, Condition::LivingFrontHpAtMost { .. });
+                self.field.side(self.units[actor].ally).iter().any(|&i| {
                     let unit = &self.units[i];
-                    unit.hp <= unit.health.max_hp * fraction
+                    unit.on_row(BattleRow::Front)
+                        && (if all_living {
+                            unit.alive()
+                        } else {
+                            self.selectable(actor, i)
+                        })
+                        && unit.hp <= unit.health.max_hp * fraction
+                })
+            }
+            Condition::RosterHp {
+                row,
+                comparison,
+                fraction,
+                include_unselectable,
+            } => {
+                if !(0.0..=1.0).contains(fraction) {
+                    return Err("roster HP threshold must be in [0, 1]".into());
+                }
+                self.field.side(self.units[actor].ally).iter().any(|&i| {
+                    let unit = &self.units[i];
+                    self.roster_on_row(i, *row)
+                        && (*include_unselectable || self.selectable(actor, i))
+                        && compare(unit.hp, *comparison, unit.health.max_hp * fraction)
                 })
             }
             Condition::CanFollowUp => {
@@ -301,11 +365,9 @@ impl<F: DamageFormula> State<'_, F> {
                 .source
                 .and_then(Source::unit)
                 .is_some_and(|i| i != actor && self.units[i].ally == self.units[actor].ally),
-            Condition::HasSelectableEnemy => self
-                .field
-                .side(!self.units[actor].ally)
-                .iter()
-                .any(|&i| self.is_primary_enemy(actor, i)),
+            Condition::AfterFirstWave => self.wave > 0,
+            Condition::HasSelectableEnemy => self.has_selectable_enemy(actor),
+            Condition::HasLivingEnemy => self.has_living_enemy(actor),
             Condition::ElationPromoted => self.elation_promoted(actor),
             Condition::ExtraTurn => self.in_extra_turn(actor),
             Condition::HasBanger => self.banger(actor) > 0.,
@@ -382,14 +444,7 @@ impl<F: DamageFormula> State<'_, F> {
             } => {
                 let l = self.evaluate(actor, left)?;
                 let r = self.evaluate(actor, right)?;
-                match comparison {
-                    Comparison::Equal => l == r,
-                    Comparison::NotEqual => l != r,
-                    Comparison::Greater => l > r,
-                    Comparison::GreaterEqual => l >= r,
-                    Comparison::Less => l < r,
-                    Comparison::LessEqual => l <= r,
-                }
+                compare(l, *comparison, r)
             }
             Condition::ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
             Condition::ExtraSkill => self

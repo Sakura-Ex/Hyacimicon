@@ -1,0 +1,157 @@
+//! 关联计时条随主人暂离而暂停，归零时结算，不占用自然回合或动作额度。
+use super::axis::Next;
+use crate::engine::*;
+
+#[derive(Clone)]
+pub(in crate::engine) struct Timer {
+    axis: usize,
+    /// 固定截止时刻用于反算剩余 AV，避免逐步扣减的舍入误差拆散同刻事件。
+    /// 主人暂离或所属时间轴暂停时保持原剩余量，按新时钟平移截止时刻。
+    deadline: f64,
+    pub(in crate::engine) speed: f64,
+    pub(in crate::engine) key: String,
+    /// 附带动作时执行一次并开放插入。纯计时条由到期监听负责收尾。
+    action: Option<Box<Effect>>,
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn cancel_timer_action(&mut self, owner: usize, key: &str) {
+        for timer in &self.timers {
+            let axis = &mut self.axes[timer.axis];
+            if timer.key == key
+                && timer.action.is_some()
+                && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
+            {
+                axis.dormant = true;
+            }
+        }
+    }
+
+    pub(in crate::engine) fn timer_owns_value(&self, owner: usize, key: &str) -> bool {
+        self.timers.iter().any(|t| {
+            let axis = &self.axes[t.axis];
+            !axis.dormant
+                && t.action.is_none()
+                && t.key == key
+                && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
+        })
+    }
+
+    /// 同一实例的同名计时条复用轴位。零值直接取消，取消不派发到期事件。
+    pub(in crate::engine) fn set_timer(
+        &mut self,
+        owner: usize,
+        key: &str,
+        speed: f64,
+        remaining_av: f64,
+        action: Option<Effect>,
+    ) -> Result<(), String> {
+        let distance = speed * remaining_av;
+        let deadline = self.timeline.now + remaining_av;
+        if key.trim().is_empty()
+            || !speed.is_finite()
+            || speed <= 0.
+            || remaining_av < 0.
+            || !distance.is_finite()
+            || !deadline.is_finite()
+            || (remaining_av > 0. && distance == 0.)
+        {
+            return Err("timer requires a name, positive speed and finite non-negative AV".into());
+        }
+        let current = self.timers.iter().position(|t| {
+            t.key == key && matches!(self.axes[t.axis].kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
+        });
+        let slot = if let Some(slot) = current {
+            if self.timers[slot].action.is_some() != action.is_some() {
+                return Err(format!("conflicting timer {key:?}"));
+            }
+            slot
+        } else {
+            if remaining_av == 0. {
+                return Ok(());
+            }
+            let slot = self.timers.len();
+            let axis = self.append_axis(Axis::new(
+                self.units[owner].spec.id,
+                1.,
+                AxisKind::Timer {
+                    owner: UnitId(owner),
+                    slot,
+                },
+            ));
+            self.timers.push(Timer {
+                axis,
+                deadline,
+                speed,
+                key: key.to_owned(),
+                action: None,
+            });
+            slot
+        };
+        let timer = &mut self.timers[slot];
+        timer.action = action.map(Box::new);
+        let axis = &mut self.axes[timer.axis];
+        timer.deadline = deadline;
+        timer.speed = speed;
+        axis.remaining = remaining_av;
+        axis.dormant = remaining_av == 0.;
+        Ok(())
+    }
+
+    /// 先更新全部剩余量，再按登记顺序检查。前一个回调可能重设或取消后一个计时条。
+    ///
+    /// 到期前先休眠轴位，允许监听安全地复用它。附带动作先执行，再广播到期事件。
+    /// 同刻只要有一项附带动作就开放常规插入窗口，全部静默时保留已有回答。
+    /// `locked` 记录刚经过的区间是否暂停敌方行动，解锁点仍按推进前的状态结算。
+    pub(super) fn settle_timers(&mut self, locked: bool) -> Result<Option<Next>, String> {
+        let mut due = false;
+        for timer in &mut self.timers {
+            let axis = &mut self.axes[timer.axis];
+            if axis.dormant {
+                continue;
+            }
+            if !axis.active(&self.units) || (axis.is_enemy(&self.units) && locked) {
+                timer.deadline = self.timeline.now + axis.remaining;
+                continue;
+            }
+            // 以固定到期时刻反算，避免反复扣减距离把同刻事件错开。
+            if axis.remaining > 0. {
+                axis.remaining = (timer.deadline - self.timeline.now).max(0.);
+            }
+            let AxisKind::Timer { owner, .. } = axis.kind else {
+                unreachable!()
+            };
+            if timer.action.is_none() {
+                self.units[owner.0]
+                    .dynamic_values
+                    .update(&timer.key, |_| axis.remaining);
+            }
+            due |= axis.remaining == 0.;
+        }
+        if !due {
+            return Ok(None);
+        }
+        let mut next = Next::Continue;
+        for slot in 0..self.timers.len() {
+            let timer = &self.timers[slot];
+            let axis = &mut self.axes[timer.axis];
+            if axis.remaining != 0.
+                || !axis.active(&self.units)
+                || (axis.is_enemy(&self.units) && locked)
+            {
+                continue;
+            }
+            let AxisKind::Timer { owner, .. } = axis.kind else {
+                unreachable!()
+            };
+            axis.dormant = true;
+            let key = timer.key.clone();
+            if let Some(effect) = timer.action.clone() {
+                self.apply_effect(owner.0, &key, &effect)?;
+                next = Next::Boundary;
+            }
+            self.dispatch(BattleEvent::TimerExpired, Some(owner.0), Some(&key))?;
+        }
+        Ok(Some(next))
+    }
+}

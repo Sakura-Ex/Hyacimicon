@@ -30,7 +30,40 @@ fn refill_preserves_runtime_order_for_tied_targets_and_axes() {
     s.ally_skill_points.initial = 1;
     s.mechanics.queue_capacity = Some(2);
     s.max_av = 101.;
+    // 旧敌的计时条在 10 AV 休眠。50 AV 补位后复用，仍应独立调度到 60 AV。
+    let timer = Effect::SetTimer {
+        key: "alarm".into(),
+        speed: 100.,
+        remaining_av: battle_core::expression::Expression::Constant { value: 10. },
+    };
+    s.mechanics.triggers.extend([
+        Trigger::new("old", BattleEvent::BattleStart, vec![timer.clone()]),
+        Trigger {
+            subject: Some("hero".into()),
+            uses: 1,
+            ..Trigger::new("old", BattleEvent::TurnEnd, vec![timer])
+        },
+        Trigger {
+            subject: Some("old".into()),
+            action: Some("alarm".into()),
+            ..Trigger::new(
+                "old",
+                BattleEvent::TimerExpired,
+                vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 1.,
+                }],
+            )
+        },
+    ]);
     let r = simulate(&s, 7, true).unwrap();
+    let times: Vec<_> = r
+        .events
+        .iter()
+        .filter(|e| e.kind == "trigger" && e.action.as_deref() == Some("alarm"))
+        .map(|e| e.av)
+        .collect();
+    assert_eq!(times, [10., 60.]);
     close(state(&r, "first").hp, 0.);
     close(state(&r, "old").hp, 990.);
     close(state(&r, "new").hp, 1000.);
@@ -61,6 +94,7 @@ fn queued_at_deadline(before_cycle: bool, revival: bool, turn_end: Effect) -> Sc
     }
     hero.actions = vec![action("strike", effects)];
     let mut s = scenario(vec![hero], vec![vec![first, unit("e2", 1.0)]]);
+    s.mechanics.currency_wars_revival = revival.then_some(Revival::INDIVIDUAL_ONLY);
     s.max_av = if revival { 150.0 } else { 100.0 };
     s.mechanics.queue_capacity = Some(1);
     s.mechanics.unit_before_cycle = before_cycle;

@@ -369,14 +369,43 @@ fn revival_charges_and_penalties_use_a_separate_clock() {
     ally.stats.max_hp = 10.0;
     ally.initial_hp = 10.0;
     ally.initial_energy = 70.0;
-    ally.revival = Some(Revival {
+    let mut enemy = unit("enemy", 200.0);
+    enemy.actions = vec![action("lethal", vec![damage(10.0, Target::EnemyLowestHp)])];
+    let mut input = scenario(vec![ally], vec![vec![enemy]]);
+    input.mechanics.currency_wars_revival = Some(Revival {
         charges: 2,
         hp_fraction: 1.0,
         av_penalty: 30.0,
     });
-    let mut enemy = unit("enemy", 200.0);
-    enemy.actions = vec![action("lethal", vec![damage(10.0, Target::EnemyLowestHp)])];
-    let result = run(scenario(vec![ally], vec![vec![enemy]]));
+    let mut collision = input.clone();
+    collision.allies[0].id = "$countdown".into();
+    assert!(matches!(BattleSession::new(&collision, 42), Err(e) if e.contains("$countdown")));
+    let result = run(input.clone());
+    use battle_core::engine::{BattleSession, BattleStep};
+    let mut session = BattleSession::new(&input, 42).unwrap();
+    loop {
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("missing normal turn")
+        };
+        let mut clocks = d.observation.axis.iter().filter(|a| a.id == "$countdown");
+        let clock = clocks.next().unwrap();
+        assert!(clock.summon_owner.is_none() && clocks.next().is_none());
+        close(clock.waiting_av, d.observation.cycle_remaining_av);
+        let id = d.id;
+        if d.point == battle_core::decision::DecisionPoint::NormalTurn {
+            let op = d.legal[0].clone();
+            if op.actor == 0 {
+                close(d.observation.now, 100.);
+                close(clock.waiting_av, input.max_av - 100. - 30.);
+                break;
+            }
+            close(d.observation.now, 50.);
+            close(clock.waiting_av, input.max_av - 50.);
+            session.submit(id, Some(op)).unwrap();
+        } else {
+            session.submit(id, None).unwrap();
+        }
+    }
     assert_eq!(
         actions(&result),
         vec![
@@ -396,19 +425,92 @@ fn revival_charges_and_penalties_use_a_separate_clock() {
 }
 
 #[test]
+fn paid_personal_revival_requires_an_explicit_countdown_before_battle() {
+    use battle_core::engine::BattleSession;
+
+    let mut input = scenario(vec![unit("ally", 100.)], vec![vec![unit("enemy", 100.)]]);
+    let mut later = unit("later", 100.);
+    later.revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.,
+        av_penalty: 5.,
+    });
+    input.waves.push(vec![later]);
+    assert!(matches!(
+        BattleSession::new(&input, 42),
+        Err(e) if e.contains("later") && e.contains("mechanics.currency_wars_revival")
+    ));
+    input.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+    assert!(BattleSession::new(&input, 42).is_ok());
+    for invalid in [-1., f64::NAN, f64::INFINITY] {
+        input.waves[1][0].revival.as_mut().unwrap().av_penalty = invalid;
+        assert!(matches!(
+            BattleSession::new(&input, 42),
+            Err(e) if e.contains("revival AV penalty")
+        ));
+    }
+}
+
+#[test]
+fn personal_revival_overrides_team_charges_health_and_penalty() {
+    let mut enemy = unit("enemy", 200.);
+    enemy.actions = vec![action("lethal", vec![damage(1500., Target::AllEnemies)])];
+    let mut input = scenario(vec![unit("ally", 100.)], vec![vec![enemy]]);
+    input.max_actions = 1;
+    input.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    let free = run(input.clone());
+    close(state(&free, "ally").hp, 500.);
+    close(free.penalty_av, 0.);
+
+    input.mechanics.currency_wars_revival = Some(Revival {
+        charges: 2,
+        hp_fraction: 1.,
+        av_penalty: 30.,
+    });
+    for penalty in [0., 5.] {
+        input.allies[0].revival.as_mut().unwrap().av_penalty = penalty;
+        let result = run(input.clone());
+        close(state(&result, "ally").hp, 500.);
+        assert_eq!(state(&result, "ally").revivals_left, 0);
+        close(result.penalty_av, penalty);
+    }
+}
+
+#[test]
 fn revival_penalty_can_exhaust_budget_without_advancing_natural_time() {
     let mut ally = unit("ally", 100.0);
     ally.stats.max_hp = 10.0;
     ally.initial_hp = 10.0;
-    ally.revival = Some(Revival {
+    let mut enemy = unit("enemy", 200.0);
+    enemy.actions = vec![action("lethal", vec![damage(10.0, Target::EnemyLowestHp)])];
+    let mut input = scenario(vec![ally], vec![vec![enemy]]);
+    input.mechanics.currency_wars_revival = Some(Revival {
         charges: 1,
         hp_fraction: 0.5,
         av_penalty: 50.0,
     });
-    let mut enemy = unit("enemy", 200.0);
-    enemy.actions = vec![action("lethal", vec![damage(10.0, Target::EnemyLowestHp)])];
-    let mut input = scenario(vec![ally], vec![vec![enemy]]);
     input.max_av = 100.0;
+    let mut protected = input.clone();
+    protected.max_actions = 1;
+    protected.mechanics.triggers.push(Trigger {
+        subject: Some("ally".into()),
+        ..Trigger::new(
+            "ally",
+            BattleEvent::BeforeIncapacitation,
+            vec![Effect::RestoreEventHp { fraction: 0.5 }],
+        )
+    });
+    let saved = run(protected);
+    close(saved.penalty_av, 0.);
+    assert_eq!(state(&saved, "ally").revivals_left, 1);
+    assert!(!saved
+        .events
+        .iter()
+        .any(|e| matches!(e.kind.as_str(), "death" | "revive" | "revival_av_penalty")));
     let result = run(input);
     close(result.elapsed_av, 50.0);
     close(result.penalty_av, 50.0);
@@ -546,6 +648,7 @@ fn final_elimination_within_one_action_wins_before_its_penalty_budget_check() {
         av_penalty: 1000.0,
     });
     let mut input = scenario(vec![ally], vec![vec![enemy]]);
+    input.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     input.max_av = 101.0;
     let result = run(input);
     // Hit 1 revives at 5 HP; hit 2 kills. The action settles before budget checking.

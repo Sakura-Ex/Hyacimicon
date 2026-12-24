@@ -11,6 +11,7 @@ use Target::{AllEnemies, ContextTarget, SelfUnit};
 const WAVE: &str = "cw.cyrene.wave";
 const RELEASE: &str = "cw.cyrene.release";
 const RECORD: &str = "cw.cyrene.record";
+const RELEASE_COST: f64 = 2.;
 const PROGRESS: &str = "cw.cyrene.progress";
 const COUNT: &str = "cw.cyrene.targets";
 const RELEASING: &str = "cw.cyrene.releasing";
@@ -139,7 +140,7 @@ fn release(ice_ratio: f64) -> Action {
     insert(
         RELEASE,
         vec![
-            add(PROGRESS, n(-2.)),
+            add(PROGRESS, n(-RELEASE_COST)),
             set(RELEASING, n(1.)),
             Effect::Repeat {
                 count: n(3.),
@@ -214,27 +215,20 @@ pub(crate) fn install(
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
                     lifetime: None,
-                    burn_ratio: None,
                 },
                 None,
             )
             .map_err(|id| format!("conflicting Cyrene modifier {id}"))?;
-        for event in [BattleEvent::BattleStart, BattleEvent::Revive] {
-            scene.add_trigger(Trigger {
-                owner: input.owner.clone(),
-                event,
-                subject: (event == BattleEvent::Revive).then(|| input.owner.clone()),
-                action: None,
-                uses: 0,
-                expires_on: None,
-                duration: 0,
-                effects: vec![Effect::AddModifier {
-                    id: SUMMON_HP.into(),
-                    target: SelfUnit,
-                    stacks: n(1.),
-                }],
-            });
-        }
+        let hp = vec![Effect::AddModifier {
+            id: SUMMON_HP.into(),
+            target: SelfUnit,
+            stacks: n(1.),
+        }];
+        scene.add_opening(priority::EnterBattle::CharacterBuff, hp.clone());
+        scene.add_trigger(Trigger {
+            subject: Some(input.owner.clone()),
+            ..Trigger::new(&input.owner, BattleEvent::Revive, hp)
+        });
     }
     base::install_with_field(
         scene,
@@ -300,24 +294,36 @@ pub(crate) fn install(
 
     let ice_ratio = [0.3, 0.4, 0.5][i];
     scene.add_action(wave(i, ice_ratio));
-    for event in [BattleEvent::WaveStart, BattleEvent::EnemyPhaseChanged] {
-        scene.add_trigger(trigger(
-            event,
-            vec![when(
-                vec![Condition::HasSelectableEnemy],
-                vec![
-                    Effect::Dispel {
-                        kind: StatusKind::Control,
-                        count: None,
-                        target: SelfUnit,
-                    },
-                    request(WAVE),
-                ],
-            )],
-        ));
-    }
+    scene.set_insert_ability_priority(WAVE, InsertAbilityPriority::Attack);
+    let entry = vec![when(
+        vec![Condition::HasSelectableEnemy],
+        vec![
+            Effect::Dispel {
+                kind: StatusKind::Control,
+                count: None,
+                target: SelfUnit,
+            },
+            request(WAVE),
+        ],
+    )];
+    scene.add_wave_opening(priority::EnterBattle::CharacterInsert, entry.clone());
+    scene.add_trigger(trigger(BattleEvent::EnemyPhaseChanged, entry));
     if power > 0. {
         scene.add_action(release(ice_ratio));
+        scene.set_insert_ability_priority(RELEASE, InsertAbilityPriority::Attack);
+        // 魔灵的本次行动可能打空唯一目标。进度和伤害记录保留至释放实际开始，
+        // 其中包括转阶段时先入队的开波攻击造成的有效伤害。
+        let ready = Condition::Compare {
+            left: read(PROGRESS),
+            comparison: Comparison::GreaterEqual,
+            right: n(RELEASE_COST),
+        };
+        scene.add_persistent_listener(
+            ready.clone(),
+            PersistentResponse::FollowUp {
+                action: RELEASE.into(),
+            },
+        );
         scene.add_trigger(trigger(
             BattleEvent::DamageResolved,
             vec![record([0.08, 0.16, 0.32][i] + 0.08 * power)],
@@ -329,14 +335,7 @@ pub(crate) fn install(
                 vec![
                     add(PROGRESS, n(1.)),
                     when(
-                        vec![
-                            Condition::Compare {
-                                left: read(PROGRESS),
-                                comparison: Comparison::GreaterEqual,
-                                right: n(2.),
-                            },
-                            Condition::HasSelectableEnemy,
-                        ],
+                        vec![ready, Condition::HasSelectableEnemy],
                         vec![request(RELEASE)],
                     ),
                 ],

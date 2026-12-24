@@ -240,7 +240,6 @@ fn define(
                 }),
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
-                burn_ratio: None,
             },
             status,
         )
@@ -272,7 +271,7 @@ fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(),
     let trigger = |owner: &str, event, effects| Trigger {
         owner: owner.into(),
         event,
-        subject: (event != BattleEvent::BattleStart).then(|| owner.into()),
+        subject: Some(owner.into()),
         action: None,
         uses: 0,
         effects,
@@ -315,18 +314,19 @@ fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(),
             vec![apply(ATTACK, SelfUnit)],
         ));
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     if input.technique {
         dot(scene, MAZE, 0.5, 3, Some(Chance::Base(1.)))?;
-        opening.push(area(
+        let damage = area(
             TargetArea::All,
             true,
             hit(input, ContextTarget, AttackType::Maze, 0.5, 0.),
-        ));
-        // 秘技由开场监听器结算，随机单体直伤后全体判定触电，留给后续攻击触发天赋。
-        opening.push(apply(MAZE, AllEnemies));
-    }
-    if !opening.is_empty() {
-        scene.add_trigger(trigger(scene.owner(), BattleEvent::BattleStart, opening));
+        );
+        // 随机单体直伤后全体判定触电，留给后续攻击触发天赋。
+        scene.add_opening(
+            priority::EnterBattle::CharacterDamage,
+            vec![damage, apply(MAZE, AllEnemies)],
+        );
     }
     Ok(())
 }

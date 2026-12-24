@@ -170,7 +170,7 @@ fn summon_keeps_its_axis_and_hits_with_owners_strength() {
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "summon".into(),
         owner: "hero".into(),
-        stats: unit("unused", 100.0).stats,
+        speed: 100.0,
         action: Action {
             kind: ActionKind::FollowUp,
             ..action("summon_hit", vec![damage(100.0, Target::AllEnemies)])

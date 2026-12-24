@@ -389,7 +389,7 @@ fn the_cycle_priority_also_applies_to_requests_created_by_closing_events() {
         s.allies[0]
             .actions
             .push(action("win", vec![damage(1000., Target::AllEnemies)]));
-        s.allies[0].revival = Some(Revival {
+        s.mechanics.currency_wars_revival = Some(Revival {
             charges: 1,
             hp_fraction: 1.,
             av_penalty: 50.,
@@ -640,6 +640,7 @@ fn revival_deadline(first: bool, extra_turn: bool) -> Scenario {
     let mut s = duel();
     s.max_av = if extra_turn { 50. } else { 150. };
     s.mechanics.unit_before_cycle = first;
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     s.waves[0][0].revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.,
@@ -652,6 +653,44 @@ fn revival_deadline(first: bool, extra_turn: bool) -> Scenario {
             .push(hook("hero", BattleEvent::BattleStart, extra(Some("hit"))));
     }
     s
+}
+
+#[test]
+fn an_insert_at_the_revival_deadline_respects_the_same_cycle_priority_at_the_action_limit() {
+    for first in [false, true] {
+        for extra_turn in [false, true] {
+            let mut s = revival_deadline(first, extra_turn);
+            s.allies[0].actions[0]
+                .effects
+                .push(Effect::request_insert_effects("finish"));
+            s.allies[0].actions.push(Action::insert_effects(
+                "finish",
+                vec![Effect::SetHpFraction {
+                    fraction: 0.,
+                    target: Target::AllEnemies,
+                }],
+            ));
+            for limit in [1, 2] {
+                s.max_actions = limit;
+                for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+                    assert_eq!(result.actions, 1);
+                    if first {
+                        assert_eq!(
+                            result.outcome,
+                            Outcome::Victory,
+                            "limit {limit}, extra {extra_turn}"
+                        );
+                    } else {
+                        assert_eq!(
+                            result.termination,
+                            Termination::AvBudgetExhausted,
+                            "limit {limit}, extra {extra_turn}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

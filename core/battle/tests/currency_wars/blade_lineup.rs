@@ -298,6 +298,45 @@ fn healing_trace_feeds_the_ultimate_without_lowering_current_hp() {
 }
 
 #[test]
+fn back_recovery_waits_for_the_action_end_and_is_not_a_heal() {
+    for locked in [false, true] {
+        let mut s = scene(build(120502), Back, 1);
+        let mut effects = vec![pay(0.6), pay(0.1)];
+        if locked {
+            effects.insert(
+                0,
+                restrict_turn(&mut s, "lock", Permission::Action, Target::SelfUnit, None),
+            );
+        }
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("peer".into()),
+            ..Trigger::new("blade", BattleEvent::ActionEnd, effects)
+        });
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("blade".into()),
+            ..Trigger::new(
+                "blade",
+                BattleEvent::Heal,
+                vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        peer(&mut s, vec![]);
+        s.max_actions = 1;
+        let r = simulate(&s, 42).unwrap();
+        let blade = state(&r, "blade");
+        // 开场先扣 500，第一次耗血停在 1。第二次耗血尚未回满，无生命可再扣。
+        close(blade.accumulated_hp_loss, 999.);
+        close(blade.hp, 1000.);
+        close(blade.dynamic_values["blade.back.pending_ultimate"], 1.);
+        close(blade.energy, 0.);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
 fn back_low_hp_recovers_then_uses_a_free_ultimate_and_resets_loss() {
     for energy in [0., 130.] {
         let mut b = build(120502);
@@ -543,9 +582,240 @@ fn back_charge_counts_entry_and_four_enhanced_basics_then_follows_before_another
     s.max_actions = 5;
     let r = simulate(&s, 42).unwrap();
     let u = state(&r, "blade");
-    // 四次普攻后剩 100 生命，追击先耗血至 1，触发回满和增伤后才造成伤害。
+    // 四次普攻后剩 100 生命，追击先耗血至 1。三段伤害结束后才回满并获得增伤。
     close(u.hp, 1000.);
-    close(loss(&r, 0), (4. * 1700. * 1.4 + 1800. * 1.5) * 1.75 * 1.5);
+    close(loss(&r, 0), (4. * 1700. + 1800.) * 1.4 * 1.75 * 1.5);
+    assert!(u.modifiers.iter().any(|m| m.id == "blade.back.revive"));
+    close(u.dynamic_values["blade.back.pending_ultimate"], 1.);
     close(u.dynamic_values["blade.charge"], 0.);
     close(r.elapsed_av, 250.);
+}
+
+#[test]
+fn front_rechecks_full_charge_without_interrupting_an_open_turn() {
+    for control in [false, true] {
+        let mut b = build(120502);
+        b.traces.b3 = true;
+        let mut s = scene(b, Front, 1);
+        s.max_av = 85.;
+        s.max_actions = 20;
+        s.allies[1].initial_hp = 800.;
+        s.mechanics
+            .dynamic_values
+            .get_mut("blade")
+            .unwrap()
+            .insert("blade.charge".into(), 4.);
+        s.waves[0][0].stats.speed = 500.;
+        s.waves[0][0].actions = vec![action("multi", vec![damage(5., Target::AllEnemies)])];
+        if control {
+            let mut lock = s.register_restraint().unwrap();
+            if let Effect::AddModifier { target, .. } = &mut lock {
+                *target = Target::EnemyLowestHp;
+            }
+            s.mechanics.register_trigger(Trigger {
+                uses: 1,
+                subject: Some("f0".into()),
+                ..Trigger::new("f0", BattleEvent::ActionEnd, vec![lock])
+            });
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("f0".into()),
+                ..Trigger::new(
+                    "peer",
+                    BattleEvent::TurnStart,
+                    vec![Effect::RemoveModifier {
+                        id: "cw/status/restraint".into(),
+                        from_any_source: true,
+                        target: Target::ParticipantRoster,
+                    }],
+                )
+            });
+        }
+        let r = simulate(&s, 42).unwrap();
+        // 第二次敌方回合开始时解控。已开始的自然回合先执行，追击随后消费满层。
+        assert_eq!(r.actions, 5);
+        close(
+            state(&r, "blade").dynamic_values["blade.charge"],
+            if control { 2. } else { 3. },
+        );
+        close(loss(&r, 0), 4095.);
+    }
+}
+
+#[test]
+fn front_waits_for_the_last_restriction_then_follows_without_another_hit() {
+    use battle_core::modifiers::{Lifetime, Property, TickUnit};
+    let mut b = build(120502);
+    b.eidolons = 6;
+    let mut s = scene(b, Front, 1);
+    s.max_av = 45.;
+    s.max_actions = 10;
+    s.allies[1].initial_hp = 800.;
+    s.mechanics
+        .dynamic_values
+        .get_mut("blade")
+        .unwrap()
+        .insert("blade.charge".into(), 3.);
+    s.waves[0][0].stats.speed = 333.;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(5., Target::AllEnemies)])];
+    let mut lock = s.register_restraint().unwrap();
+    if let Effect::AddModifier { target, .. } = &mut lock {
+        *target = Target::EnemyLowestHp;
+    }
+    let mut silence = s.mechanics.modifier_definitions["cw/status/restraint"].clone();
+    silence.properties.truncate(1);
+    silence.properties[0].property = Property::Restrict(Permission::FollowUp);
+    silence.lifetime = None;
+    s.mechanics
+        .modifier_definitions
+        .insert("block_follow".into(), silence);
+    let mut block = lock.clone();
+    if let Effect::AddModifier { id, target, .. } = &mut block {
+        *target = Target::AllyLowestHp;
+        *id = "block_follow".into();
+    }
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some("f0".into()),
+        ..Trigger::new("peer", BattleEvent::ActionEnd, vec![block])
+    });
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some("f0".into()),
+        ..Trigger::new("f0", BattleEvent::ActionEnd, vec![lock])
+    });
+    peer(
+        &mut s,
+        vec![Effect::RemoveModifier {
+            id: "cw/status/restraint".into(),
+            from_any_source: true,
+            target: Target::ParticipantRoster,
+        }],
+    );
+    let blocked = simulate(&s, 42).unwrap();
+    assert_eq!(blocked.actions, 2);
+    close(loss(&blocked, 0), 0.);
+    close(state(&blocked, "blade").dynamic_values["blade.charge"], 4.);
+    // 第二份限制在敌方回合结束后仍生效，到队友行动结束时才解除。
+    s.mechanics
+        .modifier_definitions
+        .get_mut("block_follow")
+        .unwrap()
+        .lifetime = Some(Lifetime {
+        event: BattleEvent::TurnEnd,
+        unit: TickUnit::Source,
+        ticks: 1,
+    });
+    let recovered = simulate(&s, 42).unwrap();
+    assert_eq!(recovered.actions, 3);
+    close(
+        state(&recovered, "blade").dynamic_values["blade.charge"],
+        0.,
+    );
+    assert!(loss(&recovered, 0) > 0.);
+
+    // 解控时唯一敌人仍不可选，等其第二回合结束后再兑现。避免后续再次上控。
+    let mut hidden = s.mechanics.modifier_definitions["block_follow"].clone();
+    hidden.properties[0].property = Property::Restrict(Permission::Target);
+    hidden.lifetime = Some(Lifetime {
+        event: BattleEvent::TurnEnd,
+        unit: TickUnit::Owner,
+        ticks: 2,
+    });
+    s.mechanics
+        .modifier_definitions
+        .insert("hidden".into(), hidden);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some("f0".into()),
+        ..Trigger::new(
+            "f0",
+            BattleEvent::ActionEnd,
+            vec![Effect::AddModifier {
+                id: "hidden".into(),
+                target: Target::SelfUnit,
+                stacks: battle_core::expression::Expression::Constant { value: 1. },
+            }],
+        )
+    });
+    let waiting = simulate(&s, 42).unwrap();
+    assert_eq!(waiting.actions, 2);
+    close(state(&waiting, "blade").dynamic_values["blade.charge"], 4.);
+    s.max_av = 65.;
+    let visible = simulate(&s, 42).unwrap();
+    assert_eq!(visible.actions, 4);
+    close(state(&visible, "blade").dynamic_values["blade.charge"], 0.);
+    assert!(loss(&visible, 0) > 0.);
+}
+
+#[test]
+fn back_charge_resumes_after_unlock_before_the_next_turn() {
+    let mut s = scene(build(120502), Back, 1);
+    // 开场和队友耗血的镜像各贡献一点，合计满五点。
+    s.mechanics
+        .dynamic_values
+        .get_mut("blade")
+        .unwrap()
+        .insert("blade.charge".into(), 3.);
+    peer(&mut s, vec![pay(0.1)]);
+    s.max_av = 41.;
+    s.max_actions = 5;
+    super::block_follow_until(&mut s, "blade", BattleEvent::BattleStart, None, "peer");
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(state(&r, "blade").dynamic_values["blade.charge"], 0.);
+    assert!(loss(&r, 0) > 0.);
+}
+
+#[test]
+fn back_free_ultimate_precedes_the_charged_attack_when_targets_return() {
+    for early in [false, true] {
+        let mut s = scene(build(120502), Back, 1);
+        s.allies[1].initial_hp = 750.;
+        s.mechanics
+            .dynamic_values
+            .get_mut("blade")
+            .unwrap()
+            .insert("blade.charge".into(), 3.);
+        let hide = restrict_turn(
+            &mut s,
+            "hidden",
+            Permission::Target,
+            Target::AllEnemies,
+            None,
+        );
+        peer(&mut s, vec![hide, pay(0.25)]);
+        let show = Trigger {
+            subject: Some("peer".into()),
+            ..Trigger::new(
+                "peer",
+                BattleEvent::ActionEnd,
+                vec![Effect::RevokeModifier {
+                    id: "cw/status/hidden".into(),
+                }],
+            )
+        };
+        if early {
+            s.mechanics.triggers.insert(0, show);
+        } else {
+            s.mechanics.register_trigger(show);
+        }
+        // 先用开场和镜像合计的 750 点失血开大，再把追击的 100 点耗血留给下一次。
+        s.max_av = 41.;
+        for limit in [2, 5] {
+            s.max_actions = limit;
+            let r = simulate(&s, 42).unwrap();
+            let blade = state(&r, "blade");
+            close(blade.dynamic_values["blade.back.pending_ultimate"], 0.);
+            if limit == 2 {
+                close(loss(&r, 0), (2000. + 1.6 * 750.) * 1.75 * 1.5 * 1.5);
+                close(blade.dynamic_values["blade.charge"], 5.);
+                close(blade.accumulated_hp_loss, 0.);
+            } else {
+                assert_eq!(r.actions, 3);
+                close(blade.dynamic_values["blade.charge"], 0.);
+                close(blade.accumulated_hp_loss, 100.);
+                close(blade.hp, 900.);
+            }
+        }
+    }
 }

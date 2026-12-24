@@ -13,7 +13,7 @@
 
 逐个安装阿格莱雅时，首次启用玩法面板也会为先前安装的本体衣匠补齐面板。已有独立面板的忆灵保留原配置。
 
-衣匠的入场速度取阿格莱雅入场面板的 35%。主人有速度白值时，衣匠按同一比例继承白值，显式指定的衣匠白值优先。读取旧场景时按同一规则补齐缺省白值，原始文件指纹保持不变。召唤沿用这份面板，队伍加速按各自白值生效一次。[阿格莱雅攻略](https://www.miyoushe.com/sr/article/61763042)和[日文机制分析](https://mazimenigame.com/hsr-aglaea/)提供本体取值依据。[后台爻光二魂](https://wiki.biligame.com/sr/货币战争/爻光)的 12% 加速用于[混编回归](../../../core/battle/tests/currency_wars/aglaea.rs)，4.7 实机混编时的具体数值仍待核对。
+衣匠的入场速度取阿格莱雅入场面板的 35%。主人有速度白值时，衣匠按同一比例继承白值，显式指定的衣匠白值优先。召唤沿用这份面板，队伍加速按各自白值生效一次。[阿格莱雅攻略](https://www.miyoushe.com/sr/article/61763042)和[日文机制分析](https://mazimenigame.com/hsr-aglaea/)提供本体取值依据。[后台爻光二魂](https://wiki.biligame.com/sr/货币战争/爻光)的 12% 加速用于[混编回归](../../../core/battle/tests/currency_wars/aglaea.rs)，4.7 实机混编时的具体数值仍待核对。
 
 团队百分比加速优先使用调用方提供的 `base_speed`。角色安装完成后，缺少白值的参战队员沿用自身正数速度。停用自然回合的零速队员可以省略白值。显式白值须为正数。
 
@@ -38,11 +38,15 @@
 
 [形态注册测试](../../../core/battle/tests/characters/registration.rs)检查编号、角色关联和技能复用。飞霄的[本体回归](../../../core/battle/tests/characters/hunt/feixiao.rs)验证飞黄、天赋、连击和分段选择，[玩法回归](../../../core/battle/tests/currency_wars/feixiao.rs)验证战勋、星级赠送、扩散及连续施放。两组通过[同一套场景工具](../../../core/battle/tests/support/lineup.rs)选招和核对战果。
 
+## 开场与插入能力
+
+[优先级接入清单](priority-checklist.md)按图鉴列出 31 位角色的登记位置和待核对项。每波开场沿用已登记的档位。实际执行者决定回合计时，敌方行动和轮次分别暂停。罗刹按事件记录急救候选，符玄按排名绑定患者。角色技能通过专用插入效果完成结界和救援。
+
 ## 新增角色
 
 1. 在[注册表](../../../core/battle/src/assembly/registry.rs)分别登记本体与实际支持的玩法形态。按配置指定试用等级、星级上限、可重复使用秘技的阵位和安装入口。
 2. 在对应命途实现技能。优先使用[已有的登记方法](../../../core/battle/src/assembly/setup/common.rs)。跨队员的效果用[整队联动接口](../../../core/battle/src/assembly/setup/links.rs)。需要扩展引擎时，先用最小场景写出能复现差异的测试。
-3. 先测本体，再测玩法差异、临界值和混编顺序。旧版诊断配置由[兼容读取代码](../../../core/battle/src/assembly/legacy.rs)转换。新增状态时一起验证保存、读取和分支试算。
+3. 先测本体，再测玩法差异、临界值和混编顺序。组装时写入角色规则、开场监听和速度白值。场景格式变化后重新导出。新增状态时一起验证保存、读取和分支试算。
 
 ```powershell
 cargo test --locked -p battle-core --all-features characters::

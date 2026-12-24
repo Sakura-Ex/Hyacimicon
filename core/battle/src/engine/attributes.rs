@@ -92,7 +92,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(0.);
         }
         let mut total = 0.;
-        let Some(entries) = self.performers.fields.get(&stat) else {
+        let Some(entries) = self.listeners.performers.fields.get(&stat) else {
             return Ok(0.);
         };
         for &(owner, field, share, rules) in entries {
@@ -393,7 +393,7 @@ impl<F: DamageFormula> State<'_, F> {
         let base = base + self.field_attribute(actor, stat, parent)?;
         let value = self.modified_attribute(actor, stat, read, parent, base)?;
         if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
-            if let Some(rule) = self.performers.critical.get(&actor) {
+            if let Some(rule) = self.listeners.performers.critical.get(&actor) {
                 return rule.adjust(stat, value, &self.performer_values(actor), &|| {
                     let crit = Attribute::CritRate;
                     let raw = stats.crit_rate

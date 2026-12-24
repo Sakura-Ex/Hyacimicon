@@ -88,6 +88,44 @@ fn emergency_heal_includes_half_hp_excludes_lethal_and_costs_no_sp() {
     }
 }
 #[test]
+fn a_ready_field_waits_for_control_then_opens_without_another_stack() {
+    for release in [false, true] {
+        let mut s = install(raw(Front, 1), build(1203));
+        s.waves[0][0].stats.speed = 250.;
+        s.mechanics
+            .dynamic_values
+            .entry("luo".into())
+            .or_default()
+            .insert("luocha.stacks".into(), 2.);
+        let lock = restrict_turn(&mut s, "freeze", Permission::Action, Target::SelfUnit, None);
+        s.mechanics
+            .register_trigger(Trigger::new("luo", BattleEvent::BattleStart, vec![lock]));
+        if release {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("f0".into()),
+                ..Trigger::new(
+                    "luo",
+                    BattleEvent::ActionEnd,
+                    vec![Effect::RevokeModifier {
+                        id: "cw/status/freeze".into(),
+                    }],
+                )
+            });
+        }
+        s.max_actions = 1;
+        let r = simulate(&s, 42).unwrap();
+        let vars = &state(&r, "luo").dynamic_values;
+        close(vars["luocha.stacks"], if release { 0. } else { 2. });
+        close(
+            vars.get("luocha.field_turns").copied().unwrap_or(0.),
+            if release { 2. } else { 0. },
+        );
+        close(r.elapsed_av, 40.);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
 fn technique_field_heals_attacker_once_for_an_aoe() {
     for n in [1, 3] {
         let mut s = raw(Front, n);
@@ -275,6 +313,70 @@ fn revival_clears_the_expired_field_and_attack_bonus() {
 }
 
 #[test]
+fn field_revocation_preserves_another_source_on_a_restrained_ally() {
+    let mut b = build(1203);
+    b.technique = true;
+    b.eidolons = 1;
+    let mut s = raw(Front, 1);
+    s.allies[2].initial_hp = 6000.;
+    s.allies[2].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.8,
+        av_penalty: 0.,
+    });
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("lethal", vec![damage(6100., Target::AllEnemies)])];
+    s.max_actions = 2;
+    s.max_av = 80.;
+    s.allies[0].initial_hp = 5000.;
+    let mut lock = s.register_restraint().unwrap();
+    if let Effect::AddModifier { target, .. } = &mut lock {
+        *target = Target::EnemyLowestHp;
+    }
+    s.waves[0][0].actions[0].effects.insert(0, lock);
+    let mut s = install(s, b);
+    // 同名的第二份效果来自队友，不能随罗刹的结界一起消失。
+    s.mechanics.register_trigger(Trigger::new(
+        "a",
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "luocha.field".into(),
+            target: Target::SelfUnit,
+            stacks: battle_core::expression::Expression::Constant { value: 1. },
+        }],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("f0".into()),
+        ..Trigger::new(
+            "a",
+            BattleEvent::TurnEnd,
+            vec![Effect::RemoveModifier {
+                id: "cw/status/restraint".into(),
+                from_any_source: true,
+                target: Target::ParticipantRoster,
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    let ally = state(&r, "a");
+    close(ally.hp, 5000.);
+    assert!(!ally.modifiers.iter().any(|m| m.id == "cw/status/restraint"));
+    assert_eq!(
+        ally.modifiers
+            .iter()
+            .filter(|m| m.id == "luocha.field")
+            .map(|m| m.source.as_str())
+            .collect::<Vec<_>>(),
+        ["a"]
+    );
+    let luo = state(&r, "luo");
+    assert!(luo.alive);
+    assert_eq!(luo.revivals_left, 0);
+    close(luo.dynamic_values["luocha.field_turns"], 0.);
+    assert!(!luo.modifiers.iter().any(|m| m.id == "luocha.field"));
+}
+
+#[test]
 fn failed_second_definition_preserves_the_template_for_retry() {
     let mut s = raw(Front, 1);
     let mut b = build(120302);
@@ -301,4 +403,504 @@ fn failed_second_definition_preserves_the_template_for_retry() {
         state(&baseline, "luo").dynamic_values
     );
     close(state(&result, "f0").hp, state(&baseline, "f0").hp);
+}
+
+#[test]
+fn emergency_heal_resumes_after_unlock_without_another_hp_loss_or_action() {
+    let mut s = raw(Front, 1);
+    s.allies[1].initial_hp = 9200.;
+    s.waves[0][0].stats.speed = 200.;
+    s.waves[0][0].actions = vec![action("hit", vec![damage(5100., Target::AllEnemies)])];
+    s.max_actions = 6;
+    s.max_av = 80.;
+    let mut s = install(s, build(1203));
+    super::block_follow_until(&mut s, "luo", BattleEvent::BattleStart, None, "f0");
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "b").hp, 4100.);
+    close(state(&r, "a").hp, 5706.);
+    assert_eq!(r.actions, 1);
+    assert_eq!(r.ally_skill_points, 3);
+}
+
+#[test]
+fn control_delays_the_request_without_reordering_patients_in_both_war_rows() {
+    for (row, heal) in [(Front, 806.), (Back, 406.4)] {
+        let mut s = raw(row, 1);
+        s.allies[1].initial_hp = 9200.;
+        let lock = restrict_turn(
+            &mut s,
+            "stop",
+            Permission::FollowUp,
+            Target::AllEnemies,
+            None,
+        );
+        let foe = &mut s.waves[0][0];
+        foe.stats.speed = 500.;
+        // a 先掉到半血，急救已锁定。b 掉得更低，随后罗刹受限，原请求取消。
+        foe.actions = vec![action("hit", vec![damage(5100., Target::AllEnemies), lock])];
+        s.max_actions = 6;
+        s.max_av = 21.;
+        let mut s = install(s, build(120302));
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("f0".into()),
+            ..Trigger::new(
+                "f0",
+                BattleEvent::TurnEnd,
+                vec![Effect::RevokeModifier {
+                    id: "cw/status/stop".into(),
+                }],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "a").hp, 4900. + heal);
+        close(state(&r, "b").hp, 4100.);
+        close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+        assert_eq!(r.actions, 1);
+        assert_eq!(r.ally_skill_points, 3);
+    }
+}
+
+#[test]
+fn back_opening_field_checks_initial_hp_before_any_turn() {
+    for row in [Front, Back] {
+        let mut s = raw(row, 1);
+        s.allies[0].initial_hp = 4900.;
+        s.max_actions = 6;
+        s.max_av = 1.;
+        let r = simulate(&install(s, build(120302)), 42).unwrap();
+        let luo = state(&r, "luo");
+        close(luo.dynamic_values["luocha.field_turns"], 1.);
+        if row == Back {
+            assert!(state(&r, "a").hp > 4900.);
+            close(luo.dynamic_values["luocha.stacks"], 0.);
+        } else {
+            close(state(&r, "a").hp, 4900.);
+            close(luo.dynamic_values["luocha.stacks"], 1.);
+        }
+    }
+}
+#[test]
+fn front_emergency_keeps_the_first_locked_ally_and_does_not_fire_on_initial_hp() {
+    for (initial, damage_taken, expected_a, expected_b, left) in [
+        (9200., 5100., 5706., 4100., 0.),
+        (4900., 0., 10000., 4900., 1.),
+    ] {
+        let mut s = raw(Front, 1);
+        s.allies[1].initial_hp = initial;
+        if damage_taken > 0. {
+            s.waves[0][0].stats.speed = 500.;
+            s.waves[0][0].actions = vec![action(
+                "hit",
+                vec![damage(damage_taken, Target::AllEnemies)],
+            )];
+        }
+        s.max_actions = 6;
+        s.max_av = 21.;
+        let r = simulate(&install(s, build(120302)), 42).unwrap();
+        close(state(&r, "a").hp, expected_a);
+        close(state(&r, "b").hp, expected_b);
+        close(state(&r, "luo").dynamic_values["luocha.stacks"], left);
+    }
+}
+
+#[test]
+fn enemy_front_attacks_do_not_trigger_the_backline_field() {
+    let mut s = raw(Back, 1);
+    let foe = &mut s.waves[0][0];
+    foe.initial_hp = 95000.;
+    foe.stats.speed = 500.;
+    foe.actions = vec![action("hit", vec![damage(2000., Target::AllEnemies)])];
+    s.max_actions = 4;
+    s.max_av = 21.;
+    let r = simulate(&install(s, build(120302)), 42).unwrap();
+    close(state(&r, "a").hp, 8000.);
+    close(state(&r, "b").hp, 8000.);
+    close(state(&r, "f0").hp, 95000.);
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 1.);
+}
+
+fn heal_after_first_enemy_action(s: &mut Scenario) {
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some("f0".into()),
+        ..Trigger::new(
+            "a",
+            BattleEvent::ActionEnd,
+            vec![Effect::Heal {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 200.,
+                target: Target::AllAllies,
+            }],
+        )
+    });
+}
+
+#[test]
+fn emergency_waits_for_the_last_hit_and_action_end_healing_before_spending() {
+    for role in [1203, 120302] {
+        let mut s = raw(Front, 1);
+        s.waves[0][0].stats.speed = 500.;
+        s.waves[0][0].actions = vec![action(
+            "hit",
+            vec![
+                damage(5000., Target::AllEnemies),
+                damage(100., Target::AllEnemies),
+            ],
+        )];
+        s.max_av = 21.;
+        s.max_actions = 5;
+        let mut s = install(s, build(role));
+        heal_after_first_enemy_action(&mut s);
+        let r = simulate(&s, 42).unwrap();
+        for id in ["a", "b", "luo"] {
+            close(state(&r, id).hp, 5100.);
+        }
+        let vars = &state(&r, "luo").dynamic_values;
+        if role == 120302 {
+            close(vars["luocha.stacks"], 1.);
+        } else {
+            assert!(!vars.contains_key("luocha.cooldown"));
+        }
+        close(vars["luocha.rescan"], 0.);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
+fn bounce_rescues_the_first_landing_even_when_it_is_on_the_right() {
+    use battle_core::expression::Expression;
+    let mut s = raw(Back, 1);
+    s.waves[0][0].stats.speed = 500.;
+    s.waves[0][0].actions = vec![action(
+        "hit",
+        vec![Effect::DynamicBounce {
+            hits: Expression::Constant { value: 3. },
+            selection: BounceSelection::RandomCycle,
+            repeat_factor: 1.,
+            effects: vec![damage(5100., Target::ContextTarget)],
+        }],
+    )];
+    s.max_av = 21.;
+    s.max_actions = 5;
+    let mut s = install(s, build(120302));
+    // 后台也可能被抽到。独立标记第一位受伤的前台角色。
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            "luo",
+            BattleEvent::FrontCharacterHpLost,
+            vec![Effect::Energy {
+                amount: 1.,
+                target: Target::EventTarget,
+            }],
+        )
+    });
+    let mut first = [false; 2];
+    for seed in 0..16 {
+        let r = simulate(&s, seed).unwrap();
+        for (i, id) in ["a", "b"].iter().enumerate() {
+            let u = state(&r, id);
+            let marked = u.energy > 0.;
+            first[i] |= marked;
+            close(u.hp, if marked { 5306.4 } else { 4900. });
+        }
+    }
+    assert_eq!(first, [true, true]);
+}
+
+#[test]
+fn emergency_waits_for_a_low_patient_to_become_selectable_again() {
+    for turns in [1, 2] {
+        let mut s = raw(Front, 1);
+        s.allies[0].stats.speed = 500.;
+        let hide = timed_status(
+            &mut s,
+            "hide",
+            StatusKind::Control,
+            turns,
+            &[battle_core::modifiers::Property::Restrict(
+                Permission::Target,
+            )],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        s.allies[0].actions = vec![action(
+            "pay",
+            vec![
+                Effect::ConsumeHp {
+                    cost: HpCost::Max { ratio: 0.51 },
+                    minimum_hp: 1.,
+                    target: Target::SelfUnit,
+                },
+                hide,
+            ],
+        )];
+        s.max_av = 21.;
+        s.max_actions = 5;
+        let r = simulate(&install(s, build(120302)), 42).unwrap();
+        let left = if turns == 1 { 0. } else { 1. };
+        close(state(&r, "a").hp, if turns == 1 { 5706. } else { 4900. });
+        close(state(&r, "luo").dynamic_values["luocha.stacks"], left);
+        close(state(&r, "luo").dynamic_values["luocha.rescan"], left);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+fn hit(slot: usize, amount: f64) -> Effect {
+    Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Slot { row: Front, slot },
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![damage(amount, Target::ContextTarget)],
+    }
+}
+
+#[test]
+fn emergency_uses_formation_for_area_hits_and_actual_order_for_separate_hits() {
+    for role in [1203, 120302] {
+        for area in [true, false] {
+            let mut s = raw(Front, 1);
+            // 入场顺序 a、b，站位 b、a。先达到条件的人血量较高。
+            s.mechanics.ally_positions = [1, 0, 2]
+                .map(|slot| BattlePosition::Line { row: Front, slot })
+                .into();
+            s.allies[0].initial_hp = 9200.;
+            let effects = if area {
+                vec![damage(5100., Target::AllEnemies)]
+            } else {
+                vec![hit(1, 4300.), hit(0, 5900.), hit(1, 100.)]
+            };
+            s.waves[0][0].stats.speed = 500.;
+            s.waves[0][0].actions = vec![action("hit", effects)];
+            s.max_av = 21.;
+            s.max_actions = 6;
+            let r = simulate(&install(s, build(role)), 42).unwrap();
+            close(state(&r, "a").hp, if area { 4100. } else { 5606. });
+            close(state(&r, "b").hp, if area { 5706. } else { 4100. });
+        }
+    }
+}
+
+#[test]
+fn direct_recovery_releases_only_the_recovered_patient_before_another_loss() {
+    for role in [1203, 120302] {
+        let mut s = raw(Front, 1);
+        s.waves[0][0].stats.speed = 500.;
+        s.waves[0][0].actions = vec![action(
+            "hit",
+            vec![
+                hit(0, 5100.),
+                hit(1, 5100.),
+                Effect::WithTargets {
+                    selection: TargetSelection {
+                        area: TargetArea::Slot {
+                            row: Front,
+                            slot: 0,
+                        },
+                        ..TargetSelection::new(TargetSide::Opposing)
+                    },
+                    effects: vec![Effect::SetHpFraction {
+                        fraction: 0.51,
+                        target: Target::ContextTarget,
+                    }],
+                },
+                hit(0, 1000.),
+            ],
+        )];
+        s.max_av = 21.;
+        s.max_actions = 6;
+        let r = simulate(&install(s, build(role)), 42).unwrap();
+        close(state(&r, "a").hp, 4100.);
+        close(state(&r, "b").hp, 5706.);
+    }
+}
+
+#[test]
+fn a_new_loss_after_direct_recovery_uses_heal_priority_then_registration_order() {
+    let mut s = raw(Front, 1);
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 500.;
+    // 甲先申请急救，随后直接恢复。乙的申请晚于追击，通常抢先救下乙，同级则排在其后。
+    foe.actions = vec![
+        action(
+            "hit",
+            vec![
+                hit(0, 5100.),
+                Effect::RequestUniqueFollowUp {
+                    action: "pursue".into(),
+                    inherit_primary: false,
+                },
+                Effect::SetHpFraction {
+                    fraction: 1.,
+                    target: Target::AllEnemies,
+                },
+                hit(1, 5100.),
+            ],
+        ),
+        Action {
+            kind: ActionKind::FollowUp,
+            ..action("pursue", vec![hit(1, 5000.)])
+        },
+    ];
+    s.max_av = 21.;
+    s.max_actions = 6;
+    let r = simulate(&install(s.clone(), build(120302)), 42).unwrap();
+    assert!(state(&r, "b").alive);
+    close(state(&r, "b").hp, 706.);
+    assert_eq!(r.actions, 2);
+
+    s.mechanics
+        .set_insert_ability_priority("f0", "pursue", InsertAbilityPriority::HealAlly);
+    let r = simulate(&install(s, build(120302)), 42).unwrap();
+    assert!(!state(&r, "b").alive);
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 1.);
+    assert_eq!(r.actions, 2);
+}
+
+#[test]
+fn a_revival_drops_the_old_emergency_before_locking_a_new_patient() {
+    let mut s = raw(Front, 1);
+    s.allies[2].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.,
+        av_penalty: 0.,
+    });
+    s.waves[0][0].stats.speed = 500.;
+    s.waves[0][0].actions = vec![action(
+        "hit",
+        vec![hit(0, 5100.), hit(2, 20000.), hit(1, 5900.)],
+    )];
+    s.max_av = 21.;
+    s.max_actions = 5;
+    let mut s = install(s, build(120302));
+    // 同一施放者已经排队的普通追击继续按原规则执行，不能顺带清理。
+    s.allies[2].actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action(
+            "probe",
+            vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+        )
+    });
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            "luo",
+            BattleEvent::AllyHpLost,
+            vec![Effect::RequestUniqueFollowUp {
+                action: "probe".into(),
+                inherit_primary: false,
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, "luo").revivals_left, 0);
+    close(state(&r, "a").hp, 4900.);
+    close(state(&r, "b").hp, 4906.);
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+    assert_eq!(r.actions, 2);
+    close(state(&r, "luo").energy, 1.);
+}
+
+#[test]
+fn recovery_closes_the_previous_emergency_before_a_new_loss_locks_another_patient() {
+    let mut s = raw(Front, 1);
+    let foe = &mut s.waves[0][0];
+    foe.stats.speed = 500.;
+    foe.actions = vec![
+        action(
+            "hit",
+            vec![
+                Effect::RequestUniqueFollowUp {
+                    action: "pursue".into(),
+                    inherit_primary: false,
+                },
+                hit(0, 5100.),
+            ],
+        ),
+        Action {
+            kind: ActionKind::FollowUp,
+            ..action("pursue", vec![hit(1, 5900.), hit(0, 200.)])
+        },
+    ];
+    s.max_av = 21.;
+    s.max_actions = 6;
+    let mut s = install(s, build(120302));
+    heal_after_first_enemy_action(&mut s);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(state(&r, "a").hp, 4900.);
+    close(state(&r, "b").hp, 4906.);
+    close(state(&r, "luo").dynamic_values["luocha.stacks"], 0.);
+}
+
+#[test]
+fn cooldown_and_back_skill_start_an_emergency_even_for_a_temporarily_hidden_patient() {
+    for (row, role, heal) in [(Front, 1203, 806.), (Back, 120302, 406.4)] {
+        let mut s = raw(row, 1);
+        s.allies[0].initial_hp = 4906.;
+        s.max_av = 101.;
+        s.max_actions = 6;
+        let mut s = install(s, build(role));
+        if row == Front {
+            s.mechanics
+                .dynamic_values
+                .entry("luo".into())
+                .or_default()
+                .insert("luocha.cooldown".into(), 1.);
+        }
+        let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+        s.mechanics
+            .register_trigger(Trigger::new("a", BattleEvent::BattleStart, vec![hide]));
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("luo".into()),
+            ..Trigger::new(
+                "a",
+                BattleEvent::TurnEnd,
+                vec![Effect::RevokeModifier {
+                    id: "cw/status/hide".into(),
+                }],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "a").hp, 4906. + heal);
+        assert_eq!(r.actions, 1);
+    }
+}
+
+#[test]
+fn phase_rescue_locks_the_first_loss_after_full_recovery() {
+    let mut s = raw(Front, 1);
+    super::phase_first_enemy(&mut s, 100000., true);
+    s.waves[0][0].stats.speed = 500.;
+    s.waves[0][0].actions = vec![action(
+        "hit",
+        vec![
+            hit(0, 5100.),
+            Effect::ConsumeHp {
+                cost: HpCost::Max { ratio: 1. },
+                minimum_hp: 0.,
+                target: Target::SelfUnit,
+            },
+        ],
+    )];
+    s.max_av = 21.;
+    s.max_actions = 6;
+    let mut s = install(s, build(120302));
+    heal_after_first_enemy_action(&mut s);
+    // 阶段监听早于下一个调度边界。甲已经被治好，新一轮先打乙再打甲。
+    s.mechanics.register_trigger(Trigger::new(
+        "f0",
+        BattleEvent::EnemyPhaseChanged,
+        vec![hit(1, 5900.), hit(0, 200.)],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "a").hp, 4900.);
+    close(state(&r, "b").hp, 4906.);
+    assert_eq!(r.actions, 1);
 }

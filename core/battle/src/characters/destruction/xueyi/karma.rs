@@ -32,17 +32,18 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     }
 }
 
+fn full(cap: f64) -> Condition {
+    Condition::Compare {
+        left: var(KARMA),
+        comparison: Comparison::GreaterEqual,
+        right: n(cap),
+    }
+}
+
 fn ready(cap: f64) -> Effect {
     when(
         Condition::All {
-            conditions: vec![
-                Condition::Compare {
-                    left: var(KARMA),
-                    comparison: Comparison::GreaterEqual,
-                    right: n(cap),
-                },
-                Condition::HasSelectableEnemy,
-            ],
+            conditions: vec![full(cap), Condition::HasSelectableEnemy],
         },
         vec![Effect::RequestUniqueFollowUp {
             action: FOLLOW.into(),
@@ -129,7 +130,7 @@ fn on_attack(rules: &Rules, cap: f64, b3: bool) -> (Effect, Effect) {
     )
 }
 
-fn follow_up(input: &CharacterBuild, rules: &Rules, cap: f64) -> Action {
+fn follow_up(input: &CharacterBuild, rules: &Rules) -> Action {
     // AvatarSkillConfig 121404。
     let level = input.levels.talent + 2 * u8::from(input.eidolons >= 5);
     let factor = 1. + 0.1 * growth(level);
@@ -188,7 +189,7 @@ fn follow_up(input: &CharacterBuild, rules: &Rules, cap: f64) -> Action {
         effects.push(remove(E1));
     }
     if input.traces.b3 {
-        effects.extend([set(KARMA, var(OVERFLOW)), set(OVERFLOW, n(0.)), ready(cap)]);
+        effects.extend([set(KARMA, var(OVERFLOW)), set(OVERFLOW, n(0.))]);
     }
     Action {
         id: FOLLOW.into(),
@@ -207,7 +208,7 @@ pub(super) fn install(
     rules: &Rules,
 ) -> Result<(), String> {
     let cap = if input.eidolons >= 6 { 6. } else { 8. };
-    let action = follow_up(input, rules, cap);
+    let action = follow_up(input, rules);
     if scene.value(KARMA).is_some() || scene.value(OVERFLOW).is_some() {
         return Err(format!(
             "conflicting Xueyi resources for {:?}",
@@ -226,7 +227,6 @@ pub(super) fn install(
                     lifetime: None,
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
-                    burn_ratio: None,
                 },
                 None,
             )
@@ -257,11 +257,19 @@ pub(super) fn install(
             ..trigger(BattleEvent::AttackCompleted, vec![own.clone(), ready(cap)])
         });
     }
+    // 换波和补位的即时申请保留与其他开场动作的先后，持续监听负责补偿遗漏。
     scene.add_triggers([
         trigger(BattleEvent::AttackCompleted, vec![ally]),
         trigger(BattleEvent::WaveStart, vec![ready(cap)]),
         trigger(BattleEvent::EnemyReinforced, vec![ready(cap)]),
     ]);
+    scene.add_persistent_listener(
+        full(cap),
+        PersistentResponse::FollowUp {
+            action: FOLLOW.into(),
+        },
+    );
     scene.add_action(action);
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     Ok(())
 }

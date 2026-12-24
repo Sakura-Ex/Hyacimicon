@@ -183,7 +183,7 @@ fn allied_summon_axis_contributes_its_actual_damage() {
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "drone".into(),
         owner: "friend".into(),
-        stats: unit("drone", 350.).stats,
+        speed: 350.,
         action: strike,
     });
     let r = simulate(&s, 42).unwrap();
@@ -291,6 +291,7 @@ fn implant_adds_back_power_record_ratio_and_energy_after_each_action() {
 #[test]
 fn hp_floor_prevents_death_without_spending_revival() {
     let mut s = party(1, 1, Some(0.));
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     s.allies[0].revival = Some(Revival {
         charges: 1,
         hp_fraction: 0.5,

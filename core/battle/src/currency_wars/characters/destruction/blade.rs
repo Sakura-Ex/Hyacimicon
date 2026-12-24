@@ -8,9 +8,9 @@ use crate::{
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
     model::{
-        Action, ActionKind, AttackType, BattleEvent, BattleRow, CharacterBuild, CharacterSetup,
-        Comparison, Condition, Effect, HpCost, HpStepBonus, LimitScope, RequestKind, Scale,
-        SupportCost, Target, Trigger,
+        priority, Action, ActionKind, AttackType, BattleEvent, BattleRow, CharacterBuild,
+        CharacterSetup, Comparison, Condition, Effect, HpCost, HpStepBonus, LimitScope,
+        RequestKind, Scale, SupportCost, Target, Trigger,
     },
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
@@ -136,10 +136,7 @@ fn charge(limit: f64) -> Effect {
         compare(CHARGE, Comparison::Less, limit),
         vec![
             change(CHARGE, 1.0),
-            when(
-                compare(CHARGE, Comparison::Equal, limit),
-                vec![request(NORMAL)],
-            ),
+            base::request_charged_follow(limit, NORMAL),
         ],
     )])
 }
@@ -151,6 +148,7 @@ pub(crate) struct BladeFront {
     pub(crate) damage: ModifierDefinition,
     pub(crate) actions: [Action; 2],
     pub(crate) triggers: [Trigger; 2],
+    pub(crate) charged: (Condition, crate::model::PersistentResponse),
 }
 
 pub(crate) fn front(owner: &str, stars: u8) -> Result<BladeFront, String> {
@@ -195,7 +193,6 @@ fn build_front(
             stack_mode: StackMode::AddBySource,
             max_stacks: u32::MAX,
             lifetime: None,
-            burn_ratio: None,
             properties: vec![PropertyChange {
                 property: Property::DamageBonus,
                 value: number(bonus),
@@ -223,6 +220,7 @@ fn build_front(
             trigger(BattleEvent::TurnStart, vec![set(LEFT, number(2.0))]),
             trigger(BattleEvent::HpLost, on_loss(damage_id.clone(), limit)),
         ],
+        charged: base::charged_watch(limit, NORMAL),
         damage_id,
     })
 }
@@ -332,7 +330,7 @@ pub(crate) fn install(
         _ => return Err("Blade requires 1 to 3 stars".into()),
     };
     let owner = scene.owner().to_owned();
-    // 秘技也读取减伤转化，开战监听须先于本体的秘技安装。
+    // 减伤转化在开场增益档生效，秘技在后续伤害档读取。
     install_reduction(scene)?;
     base::install(scene, input, true)?;
     let kit = build_front(&owner, input.stars, Some(input))?;
@@ -362,7 +360,6 @@ fn install_reduction(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
                 lifetime: None,
-                burn_ratio: None,
                 properties: vec![
                     PropertyChange {
                         property: Property::DisableDamageReduction,
@@ -383,24 +380,15 @@ fn install_reduction(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
             None,
         )
         .map_err(|id| format!("conflicting Blade modifier {id}"))?;
-    for (event, subject) in [
-        (BattleEvent::BattleStart, None),
-        (BattleEvent::Revive, Some(owner.clone())),
-    ] {
-        scene.add_trigger(Trigger {
-            owner: owner.clone(),
-            event,
-            subject,
-            action: None,
-            uses: 0,
-            expires_on: None,
-            duration: 0,
-            effects: vec![Effect::AddModifier {
-                id: id.clone(),
-                target: Target::SelfUnit,
-                stacks: number(1.),
-            }],
-        });
-    }
+    let effects = vec![Effect::AddModifier {
+        id,
+        target: Target::SelfUnit,
+        stacks: number(1.),
+    }];
+    scene.add_opening(priority::EnterBattle::CharacterBuff, effects.clone());
+    scene.add_trigger(Trigger {
+        subject: Some(owner.clone()),
+        ..Trigger::new(owner, BattleEvent::Revive, effects)
+    });
     Ok(())
 }

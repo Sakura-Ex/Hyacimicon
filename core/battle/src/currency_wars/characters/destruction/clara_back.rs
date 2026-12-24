@@ -53,7 +53,6 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
         stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
         lifetime: None,
-        burn_ratio: None,
     }
 }
 
@@ -308,8 +307,9 @@ pub(crate) fn install(
             ),
         ]);
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
+    scene.set_insert_ability_priority(COUNTER, InsertAbilityPriority::Attack);
     scene.add_triggers([
-        trigger(BattleEvent::BattleStart, None, opening.clone()),
         trigger(BattleEvent::Revive, Some(&owner), opening),
         trigger(
             BattleEvent::AfterFrontTargetAttacked,

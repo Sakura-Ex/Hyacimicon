@@ -195,7 +195,7 @@ fn back_huitian_heals_low_front_and_immediate_neighbors_only() {
         u.initial_hp = 700.;
     }
     s.allies[2].stats.speed = 300.;
-    s.max_actions = 2;
+    s.max_actions = 1;
     s.allies[2].actions = vec![action(
         "pay",
         vec![Effect::ConsumeHp {
@@ -206,10 +206,105 @@ fn back_huitian_heals_low_front_and_immediate_neighbors_only() {
     )];
     let r = simulate(&setup(s, build(120802)), 42).unwrap();
     close(points(&r), 0.);
+    assert_eq!(r.actions, 1);
     close(state(&r, "a").hp, state(&r, "c").hp);
     assert!(state(&r, "a").hp > state(&r, "d").hp);
     assert!(state(&r, "b").hp > 600.);
 }
+#[test]
+fn back_huitian_holds_the_first_valid_patient_and_their_neighbors_until_execution() {
+    let mut s = raw(Back, 4);
+    for u in &mut s.allies[1..] {
+        u.initial_hp = 700.;
+    }
+    s.allies[1].stats.speed = 300.;
+    let set = |fraction| Effect::SetHpFraction {
+        fraction,
+        target: Target::SelfUnit,
+    };
+    s.allies[1].actions = vec![action("pay", vec![set(0.35)])];
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("a".into()),
+        ..Trigger::new("d", BattleEvent::ActionEnd, vec![set(0.1)])
+    });
+    for recovered in [false, true] {
+        let mut s = s.clone();
+        if recovered {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("a".into()),
+                ..Trigger::new("a", BattleEvent::ActionEnd, vec![set(0.4)])
+            });
+        }
+        let r = simulate(&setup(s, build(120802)), 42).unwrap();
+        close(points(&r), 0.);
+        let a = state(&r, "a");
+        let d = state(&r, "d");
+        close(a.hp / a.max_hp, if recovered { 0.4 } else { 0.75 });
+        close(d.hp / d.max_hp, if recovered { 0.5 } else { 0.1 });
+        let (healed, untouched) = if recovered { ("c", "b") } else { ("b", "c") };
+        assert!(state(&r, healed).hp > state(&r, untouched).hp);
+    }
+}
+
+#[test]
+fn bound_patient_death_releases_huitian_even_after_immediate_revival() {
+    for (penalty, revive, again, at_start) in [
+        (0., 0.30, false, false),
+        (1., 0.30, false, false),
+        (1., 1., false, false),
+        (1., 1., true, false),
+        (1., 0.30, false, true),
+    ] {
+        let mut s = raw(Back, 4);
+        for u in &mut s.allies[1..] {
+            u.initial_hp = 700.;
+        }
+        s.allies[1].stats.speed = 300.;
+        if penalty > 0. {
+            s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+        }
+        s.allies[1].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: revive,
+            av_penalty: penalty,
+        });
+        let set = |fraction| Effect::SetHpFraction {
+            fraction,
+            target: Target::SelfUnit,
+        };
+        s.allies[1].actions = vec![action("pay", vec![set(0.35)])];
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("a".into()),
+            ..Trigger::new("d", BattleEvent::ActionEnd, vec![set(0.1)])
+        });
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            subject: Some(if at_start { "fx" } else { "a" }.into()),
+            ..Trigger::new(
+                "a",
+                if at_start {
+                    BattleEvent::InsertEffectsStart
+                } else {
+                    BattleEvent::ActionEnd
+                },
+                if again {
+                    vec![set(0.), set(0.30)]
+                } else {
+                    vec![set(0.)]
+                },
+            )
+        });
+        let r = simulate(&setup(s, build(120802)), 42).unwrap();
+        let a = state(&r, "a");
+        let d = state(&r, "d");
+        close(points(&r), 0.);
+        close(d.hp / d.max_hp, 0.5);
+        close(a.hp / a.max_hp, if again { 0.3 } else { revive });
+        assert!(state(&r, "c").hp > state(&r, "b").hp);
+        assert_eq!(a.revivals_left, 0);
+    }
+}
+
 #[test]
 fn after_refresh_trace_only_grants_extra_energy_on_recast() {
     let mut b = build(1208);
@@ -255,6 +350,74 @@ fn all_ranks_and_forms_simulate_reproducibly() {
             }
         }
     }
+}
+
+#[test]
+fn catalog_021_to_025_opening_buffs_precede_damage_and_assist_requests() {
+    let roles = [
+        ("ach", 1308),
+        ("cyr", 1415),
+        ("him", 1510),
+        ("jl", 1212),
+        ("fx", 1208),
+    ];
+    let mut s = quantum_scene(
+        roles
+            .iter()
+            .map(|&(id, _)| (unit(id, 100.), Front))
+            .collect(),
+        1,
+    );
+    s.mechanics.currency_wars.clear();
+    s.max_av = 1.;
+    use battle_core::elements::Element;
+    super::add_elements(
+        &mut s,
+        &[
+            Element::Thunder,
+            Element::Ice,
+            Element::Fire,
+            Element::Physical,
+            Element::Imaginary,
+            Element::Wind,
+        ],
+    );
+    let builds = roles.map(|(id, role)| {
+        let mut b = CharacterBuild::new(id, role);
+        b.technique = true;
+        b.ex_rank = id == "ach";
+        b
+    });
+    s.install_lineup(&builds, TeamBuild::default()).unwrap();
+    let m = &s.mechanics;
+    let opening = |owner: &str, at| {
+        assert!(
+            m.priority_triggers.get(&at).is_some_and(|ts| ts
+                .iter()
+                .any(|t| t.event == BattleEvent::BattleStart && t.owner == owner)),
+            "{owner} at {at}"
+        )
+    };
+    for (id, _) in roles {
+        opening(id, -80);
+    }
+    opening("ach", -60);
+    opening("him", -55);
+    for (id, key, expected) in [
+        ("ach", "acheron.follow", InsertAbilityPriority::Attack),
+        (
+            "jl",
+            "jingliu.enter_transmigration",
+            InsertAbilityPriority::BuffSelf,
+        ),
+        ("fx", "fu_xuan.restore", InsertAbilityPriority::HealSelf),
+    ] {
+        assert_eq!(m.insert_abilities[id][key].priority, expected);
+    }
+    assert!(m.insert_action_priorities["him"].iter().any(|r| r.action
+        == "himeko_departure.assist"
+        && r.priority == InsertActionPriority::Assist));
+    simulate(&s, 42).unwrap();
 }
 
 #[test]
@@ -316,6 +479,22 @@ fn catalog_021_to_025_assembly_order_and_partial_install_rollback() {
         assert_eq!(callbacks, 0);
         assert!(s.allies.iter().all(|u| u.actions.is_empty()));
         s.install_lineup(&builds, TeamBuild::default()).unwrap();
+        for (id, _) in entries {
+            assert!(
+                s.mechanics.priority_triggers[&-80]
+                    .iter()
+                    .any(|t| t.event == BattleEvent::BattleStart && t.owner == id),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            s.mechanics.insert_abilities["cyr"]["cw.cyrene.wave"].priority,
+            InsertAbilityPriority::Attack
+        );
+        assert_eq!(
+            s.mechanics.insert_abilities["fx"]["fu_xuan.rescue"].priority,
+            InsertAbilityPriority::HealAlly
+        );
         let mut samples = vec![format!("{:?}", s.allies)];
         for seed in [1, 42, 123] {
             let r = simulate(&s, seed).unwrap();
@@ -633,9 +812,14 @@ fn segment_e2_only_heals_once_even_across_separate_hits() {
             .effects
             .push(damage(10000., Target::AllEnemies));
         let r = simulate(&setup(s, b), 42).unwrap();
+        assert_eq!(r.actions, 1);
+        if row == Back {
+            close(points(&r), 0.);
+        }
         for name in ["a", "b"] {
             let u = state(&r, name);
-            close(u.hp, 1.);
+            // 第二击后只剩 1 点。后台回天在行动结束后另外治疗 40%，不影响两段失血。
+            close(u.hp, 1. + if row == Back { u.max_hp * 0.4 } else { 0. });
             close(
                 loss(&r, name),
                 1000. + u.max_hp * if row == Front { 0.7 } else { 1. } - 1.,
@@ -772,4 +956,255 @@ fn segment_lethal_report_occurs_once_per_target() {
     });
     let r = simulate(&setup(s, b), 42).unwrap();
     close(state(&r, "f0").energy, 3.);
+}
+
+#[test]
+fn revival_does_not_reopen_the_expired_matrix() {
+    for id in [1208, 120802] {
+        let mut b = build(id);
+        b.technique = true;
+        b.traces.b3 = true;
+        let mut s = raw(Front, 1);
+        s.allies[0].initial_hp = 1.;
+        enemy(&mut s, 20000., Target::EnemyLowestHp);
+        s.mechanics.currency_wars_revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 1.,
+            av_penalty: 10.,
+        });
+        let r = simulate(&setup(s, b), 42).unwrap();
+        let fx = state(&r, "fx");
+        assert_eq!(fx.revivals_left, 0);
+        close(fx.hp, 1000.);
+        for key in ["fu_xuan.hp_bonus", "fu_xuan.turns"] {
+            close(fx.dynamic_values[key], 0.);
+        }
+        for ally in [fx, state(&r, "a")] {
+            assert!(ally.modifiers.iter().any(|m| m.id == "fu_xuan.avoidance"));
+            assert!(!ally.modifiers.iter().any(|m| matches!(
+                m.id.as_str(),
+                "fu_xuan_matrix" | "fu_xuan.knowledge" | "fu_xuan_control_resist"
+            )));
+        }
+    }
+}
+
+#[test]
+fn back_rescue_rechecks_lowest_front_hp_after_follow_up_permission_returns() {
+    let mut s = raw(Back, 2);
+    s.allies[1].stats.speed = 500.;
+    s.allies[1].actions = vec![action(
+        "pay",
+        vec![Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 0.75 },
+            minimum_hp: 1.,
+            target: Target::SelfUnit,
+        }],
+    )];
+    s.max_actions = 5;
+    s.max_av = 21.;
+    let mut s = setup(s, build(120802));
+    let lock = restrict_turn(
+        &mut s,
+        "freeze",
+        Permission::FollowUp,
+        Target::SelfUnit,
+        None,
+    );
+    s.mechanics
+        .register_trigger(Trigger::new("fx", BattleEvent::BattleStart, vec![lock]));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("a".into()),
+        ..Trigger::new(
+            "fx",
+            BattleEvent::TurnEnd,
+            vec![Effect::RevokeModifier {
+                id: "cw/status/freeze".into(),
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(points(&r), 0.);
+    assert!(state(&r, "a").hp > 600.);
+}
+
+#[test]
+fn back_rescue_needs_a_selectable_patient_but_only_a_living_enemy() {
+    // 一回合的限制在耗血者回合结束时消失，持续监听应在同一行动值补救。
+    for (fraction, hide_turns, expected) in
+        [(0.4, 0, 1.), (0.39, 2, 1.), (0.39, 1, 0.), (0.39, 0, 0.)]
+    {
+        let mut s = raw(Back, 2);
+        s.allies[1].stats.speed = 500.;
+        let mut effects = vec![restrict_turn(
+            &mut s,
+            "hide_foe",
+            Permission::Target,
+            Target::AllEnemies,
+            None,
+        )];
+        if hide_turns > 0 {
+            effects.push(
+                timed_status(
+                    &mut s,
+                    "hide_a",
+                    StatusKind::Control,
+                    hide_turns,
+                    &[battle_core::modifiers::Property::Restrict(
+                        Permission::Target,
+                    )],
+                    None,
+                    Target::SelfUnit,
+                )
+                .unwrap(),
+            );
+        }
+        effects.push(Effect::SetHpFraction {
+            fraction,
+            target: Target::SelfUnit,
+        });
+        s.allies[1].actions = vec![action("pay", effects)];
+        s.max_av = 21.;
+        s.max_actions = 5;
+        let r = simulate(&setup(s, build(120802)), 42).unwrap();
+        assert_eq!(points(&r), expected, "{fraction} with {hide_turns} turns");
+        assert_eq!(r.actions, 1, "回天只结算效果");
+    }
+}
+
+#[test]
+fn back_rescue_keeps_the_registered_patient_when_targeting_is_restricted_later() {
+    let mut s = raw(Back, 2);
+    s.allies[1].stats.speed = 500.;
+    s.allies[2].initial_hp = 650.;
+    let hide = restrict_turn(
+        &mut s,
+        "hide_after",
+        Permission::Target,
+        Target::SelfUnit,
+        None,
+    );
+    s.allies[1].actions = vec![action(
+        "pay",
+        vec![
+            Effect::SetHpFraction {
+                fraction: 0.35,
+                target: Target::SelfUnit,
+            },
+            hide,
+        ],
+    )];
+    let mut s = setup(s, build(120802));
+    // 让目标左右分别紧邻普通队员和忆灵。回天的邻位治疗排除忆灵。
+    s.mechanics.ally_positions = vec![
+        BattlePosition::Line { row: Back, slot: 0 },
+        BattlePosition::Line {
+            row: Front,
+            slot: 1,
+        },
+        BattlePosition::Line {
+            row: Front,
+            slot: 0,
+        },
+    ];
+    s.mechanics.memosprites.push(Memosprite {
+        owner: "a".into(),
+        unit: unit("sprite", 1.),
+        position: BattlePosition::Line {
+            row: Front,
+            slot: 2,
+        },
+        dismiss_on_owner_death: true,
+        currency_wars: Some(s.mechanics.currency_wars[1].clone()),
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        "a",
+        BattleEvent::BattleStart,
+        vec![
+            Effect::SummonMemosprite {
+                id: "sprite".into(),
+            },
+            Effect::SetHpFraction {
+                fraction: 0.5,
+                target: Target::OwnedMemosprite,
+            },
+        ],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(points(&r), 0.);
+    let sprite = state(&r, "sprite");
+    close(sprite.hp / sprite.max_hp, 0.5);
+    let a = state(&r, "a");
+    close(a.hp / a.max_hp, 0.75);
+    let b = state(&r, "b");
+    close(b.hp, b.max_hp);
+    assert_eq!(r.actions, 1);
+}
+
+#[test]
+fn revived_avoidance_also_covers_an_ally_restrained_during_revival() {
+    let mut b = build(1208);
+    b.technique = true;
+    b.traces.b3 = false;
+    let mut s = raw(Front, 1);
+    s.allies[0].initial_hp = 1.;
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.,
+        av_penalty: 0.,
+    });
+    let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger(Trigger::new("a", BattleEvent::WaveStart, vec![hide]));
+    enemy(&mut s, 20000., Target::EnemyLowestHp);
+    let mut s = setup(s, b);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("fx".into()),
+        ..Trigger::new(
+            "a",
+            BattleEvent::Revive,
+            vec![Effect::RevokeModifier {
+                id: "cw/status/hide".into(),
+            }],
+        )
+    });
+    s.waves[0][0].actions[0]
+        .effects
+        .push(damage(100., Target::AllEnemies));
+    let r = simulate(&s, 42).unwrap();
+    let ally = state(&r, "a");
+    assert_eq!(state(&r, "fx").revivals_left, 0);
+    assert!(ally.modifiers.iter().any(|m| m.id == "fu_xuan.avoidance"));
+    assert!(!ally
+        .modifiers
+        .iter()
+        .any(|m| matches!(m.id.as_str(), "fu_xuan_matrix" | "fu_xuan.knowledge")));
+    close(loss(&r, "a"), 82.);
+}
+
+#[test]
+fn matrix_clock_ticks_even_if_owner_cannot_be_targeted_on_cast() {
+    for lock in [false, true] {
+        let mut s = setup(raw(Front, 1), build(1208));
+        if lock {
+            let hide = restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("fx".into()),
+                uses: 1,
+                ..Trigger::new("fx", BattleEvent::BeforeSkillUse, vec![hide])
+            });
+        }
+        s.max_actions = 5;
+        let mut seq = vec![(0, Skill, None)];
+        seq.resize(5, (0, Basic, None));
+        let r = play(&s, &seq);
+        let u = state(&r, "a");
+        let fx = state(&r, "fx");
+        close(u.max_hp, 1000.);
+        close(fx.dynamic_values["fu_xuan.turns"], 0.);
+        assert!(!u
+            .modifiers
+            .iter()
+            .any(|m| matches!(m.id.as_str(), "fu_xuan_matrix" | "fu_xuan.knowledge")));
+    }
 }

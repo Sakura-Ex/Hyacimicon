@@ -11,13 +11,13 @@ fn pending_zero_target_survives_successful_chance_only() {
             (Some(Target::EventTarget), 0., false),
             (Some(Target::AllAllies), 1., false),
         ] {
-            let mut hero = unit("h", 1.);
-            hero.revival = Some(Revival {
+            let hero = unit("h", 1.);
+            let mut s = scenario(vec![hero], vec![vec![unit("e", 100.)]]);
+            s.mechanics.currency_wars_revival = Some(Revival {
                 charges: 1,
                 hp_fraction: 0.5,
                 av_penalty: 5.,
             });
-            let mut s = scenario(vec![hero], vec![vec![unit("e", 100.)]]);
             s.max_actions = 1;
             s.waves[0][0].actions = vec![action("kill", vec![damage(1200., Target::AllEnemies)])];
             let restore = Effect::RestoreEventHp { fraction: 0.3 };

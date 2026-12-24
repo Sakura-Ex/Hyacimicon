@@ -562,8 +562,12 @@ fn burn_rattle_case() -> Scenario {
                 unit: TickUnit::Owner,
                 ticks: 1,
             }),
-            properties: vec![],
-            burn_ratio: Some(Expression::Constant { value: 2.0 }),
+            properties: vec![battle_core::modifiers::PropertyChange {
+                property: battle_core::modifiers::Property::Dot(
+                    battle_core::elements::Element::Fire,
+                ),
+                value: Expression::Constant { value: 2.0 },
+            }],
         },
     );
     input.mechanics.triggers.push(listener(

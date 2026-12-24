@@ -217,7 +217,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.units[target].ally {
             return None;
         }
-        self.performers.weakness
+        self.listeners.performers.weakness
     }
 
     /// 控制与施放允许退场来源。未指定动作时使用登记的基础欢愉技。
@@ -227,8 +227,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         event: E,
         actor: Option<usize>,
     ) -> Result<(), String> {
-        for i in 0..E::handlers(&self.performers).len() {
-            let (owner, base, handler) = E::handlers(&self.performers)[i];
+        for i in 0..E::handlers(&self.listeners.performers).len() {
+            let (owner, base, handler) = E::handlers(&self.listeners.performers)[i];
             let own = actor == Some(owner);
             let allowed = match E::AUDIENCE {
                 Audience::Caster => own,
@@ -276,6 +276,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         attack: SkillAttack,
     ) -> Result<(), String> {
         let skills = self
+            .listeners
             .performers
             .special
             .get(&actor)
@@ -297,8 +298,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn resume_unit_actions(&mut self) -> Result<(), String> {
-        for index in 0..self.performers.resume.len() {
-            let (i, resume) = self.performers.resume[index];
+        for index in 0..self.listeners.performers.resume.len() {
+            let (i, resume) = self.listeners.performers.resume[index];
             let Some((slot, next)) = resume(&self.performer_values(i))? else {
                 continue;
             };
@@ -311,15 +312,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .iter()
                 .any(|&j| self.is_primary_enemy(i, j))
             {
-                self.write_resource(i, i, slot, next)?;
-                self.enqueue(Pending {
-                    actor: i,
-                    summon: None,
-                    kind: RequestKind::ExtraTurn,
-                    action: None,
-                    primary_target: None,
-                    target_policy: state::TargetPolicy::Normal,
-                })?;
+                // 续放回合出队后若又发生清场，下一波可用原进度重新申请。
+                if self.enqueue_if_new(
+                    Pending {
+                        actor: i,
+                        kind: RequestKind::ExtraTurn,
+                        summon: None,
+                        action: None,
+                        primary_target: None,
+                        target_policy: state::TargetPolicy::ResumeTurn,
+                    },
+                    Some(InsertActionPriority::Chain),
+                )? {
+                    self.write_resource(i, i, slot, next)?;
+                }
             }
         }
         Ok(())

@@ -145,6 +145,8 @@ impl CharacterSetup<'_> {
         unit.actions.extend(kit.actions);
         self.set_ally_target(AHA_SKILL, None);
         self.register_resource(ResourceDefinition::paid(build.initial_wish, 10., 8.))?;
+        self.add_opening(priority::EnterBattle::BeforeBattle, kit.opening);
+        self.set_insert_ability_priority(AHA_FOLLOW_UP, InsertAbilityPriority::Attack);
         self.add_triggers(kit.triggers);
         let config = self.mechanics.aha.as_mut().ok_or("missing Aha sequence")?;
         let wish = crate::characters::elation::aha::wish_after(owner, &config.finale);

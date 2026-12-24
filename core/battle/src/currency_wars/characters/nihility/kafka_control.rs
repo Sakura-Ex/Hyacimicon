@@ -29,7 +29,6 @@ pub(super) fn register(scene: &mut CharacterSetup<'_>, stars: u8) -> Result<(), 
                         ticks: 2,
                     }),
                     properties: vec![],
-                    burn_ratio: None,
                 },
                 Some(StatusRule {
                     kind,

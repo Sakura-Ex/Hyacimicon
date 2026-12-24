@@ -198,7 +198,6 @@ pub(crate) fn install(
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
                     lifetime,
-                    burn_ratio: None,
                 },
                 None,
             )
@@ -250,8 +249,8 @@ pub(crate) fn install(
         target: Target::SelfUnit,
         stacks: n(1.),
     };
+    scene.add_opening(priority::EnterBattle::CharacterBuff, vec![boost.clone()]);
     scene.add_triggers([
-        trigger(BattleEvent::BattleStart, None, boost.clone()),
         trigger(BattleEvent::Revive, Some(owner.clone()), boost),
         // StageAbility.LockHP 按生命上限的 0.1% 保底，在退场判定前恢复。
         trigger(

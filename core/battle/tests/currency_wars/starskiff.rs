@@ -300,7 +300,7 @@ fn fleet_burn_and_summon_count_but_an_outsider_cannot_fund_true_damage() {
     input.mechanics.traditional_summons.push(TraditionalSummon {
         id: "summon".into(),
         owner: "member".into(),
-        stats: unit("source", 125.0).stats,
+        speed: 125.0,
         action: summon_attack,
     });
     input.mechanics.modifier_definitions.insert(
@@ -308,13 +308,17 @@ fn fleet_burn_and_summon_count_but_an_outsider_cannot_fund_true_damage() {
         ModifierDefinition {
             stack_mode: StackMode::AddBySource,
             max_stacks: 1,
-            properties: vec![],
+            properties: vec![battle_core::modifiers::PropertyChange {
+                property: battle_core::modifiers::Property::Dot(
+                    battle_core::elements::Element::Fire,
+                ),
+                value: Expression::Constant { value: 7.0 },
+            }],
             lifetime: Some(Lifetime {
                 event: BattleEvent::NormalTurnStartEnd,
                 unit: TickUnit::Owner,
                 ticks: 1,
             }),
-            burn_ratio: Some(Expression::Constant { value: 7.0 }),
         },
     );
     input.mechanics.triggers.push(once(
@@ -438,6 +442,50 @@ fn only_the_source_membership_controls_whether_a_resolved_hit_counts() {
     assert_eq!(result.actions, 1);
     close(state(&result, "member").hp, 900.0);
     close(state(&result, "enemy").hp, 875.0);
+}
+
+#[test]
+fn timer_death_revival_and_fleet_each_observe_the_same_hit_once() {
+    let mut s = with_starskiff(vec![unit("member", 1.)], vec![unit("enemy", 1.)]);
+    s.max_av = 110.;
+    s.allies[0].initial_hp = 10.;
+    s.mechanics.currency_wars_revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 5.,
+    });
+    s.mechanics.register_trigger(once(
+        "member",
+        BattleEvent::BattleStart,
+        None,
+        Effect::SetTimer {
+            key: "ping".into(),
+            speed: 100.,
+            remaining_av: battle_core::expression::Expression::Constant { value: 10. },
+        },
+    ));
+    s.mechanics.register_trigger(Trigger::on_timer(
+        "member",
+        "ping",
+        vec![damage(100., Target::SelfUnit)],
+    ));
+    s.mechanics.register_trigger(once(
+        "member",
+        BattleEvent::Revive,
+        Some("member"),
+        Effect::Energy {
+            target: Target::SelfUnit,
+            amount: 7.,
+        },
+    ));
+    let result = simulate(&s, 42).unwrap();
+    // 星槎记录扣血前的 100，复活在死亡结算后扣除 5 AV。计时条不消耗动作。
+    assert_eq!(result.actions, 1);
+    close(result.penalty_av, 5.);
+    close(result.elapsed_av, 105.);
+    close(state(&result, "member").hp, 500.);
+    close(state(&result, "member").energy, 7.);
+    close(state(&result, "enemy").hp, 875.);
 }
 
 #[test]

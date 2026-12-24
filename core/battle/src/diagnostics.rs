@@ -55,56 +55,15 @@ pub struct ScenarioFile {
     pub settlement: Option<settlement::SettlementPolicy>,
 }
 
-/// 旧回放以 cost 同时作为门槛和费用。保留输入指纹后合并，冲突时拒绝重复余额。
-fn migrate_ultimate_resources(
-    mechanics: &mut serde_json::Map<String, serde_json::Value>,
-) -> Result<(), String> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct LegacyBalance {
-        initial: f64,
-        maximum: f64,
-        cost: f64,
-    }
-    let Some(old) = mechanics.remove("ultimate_resources") else {
-        return Ok(());
-    };
-    let old: std::collections::BTreeMap<String, LegacyBalance> =
-        serde_json::from_value(old).map_err(|e| e.to_string())?;
-    let rules = mechanics
-        .entry("resources")
-        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()))
-        .as_object_mut()
-        .ok_or("expected a resource map")?;
-    for (owner, balance) in old {
-        if rules.contains_key(&owner) {
-            return Err(format!("conflicting ultimate resource for {owner:?}"));
-        }
-        let rule =
-            crate::model::ResourceDefinition::paid(balance.initial, balance.maximum, balance.cost);
-        rules.insert(
-            owner,
-            serde_json::to_value(rule).map_err(|e| e.to_string())?,
-        );
-    }
-    Ok(())
-}
-
 pub(crate) fn deserialize_mechanics<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<crate::model::Mechanics, D::Error> {
     use serde::de::Error;
-    let scenario_json::UniqueValue(mut value) =
-        scenario_json::UniqueValue::deserialize(deserializer)?;
-    let mechanics = value
-        .as_object_mut()
-        .ok_or_else(|| D::Error::custom("expected a mechanics object"))?;
-    migrate_ultimate_resources(mechanics).map_err(D::Error::custom)?;
-    crate::assembly::migrate_legacy_characters(mechanics).map_err(D::Error::custom)?;
-    let mut result: crate::model::Mechanics =
-        serde_json::from_value(value).map_err(D::Error::custom)?;
-    result.restore_memosprite_speeds();
-    Ok(result)
+    let scenario_json::UniqueValue(value) = scenario_json::UniqueValue::deserialize(deserializer)?;
+    if !value.is_object() {
+        return Err(D::Error::custom("expected a mechanics object"));
+    }
+    serde_json::from_value(value).map_err(D::Error::custom)
 }
 
 impl ScenarioFile {
@@ -146,7 +105,6 @@ impl ScenarioFile {
                 .transpose()
                 .map_err(|e| e.to_string())?;
         }
-        crate::assembly::migrate_legacy_effects(&mut value)?;
         let battle = serde_json::from_value(value).map_err(|e| e.to_string())?;
         Ok(Self {
             battle,

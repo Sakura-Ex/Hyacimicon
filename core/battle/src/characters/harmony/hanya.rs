@@ -7,11 +7,9 @@ use crate::{
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
-use Target::{AbilityTarget, AllEnemies, ContextTarget, EventSource, EventTarget, SelfUnit};
+use Target::{AbilityTarget, ContextTarget, EventSource, EventTarget, SelfUnit};
 
 const BURDEN: &str = "hanya.burden";
-const COUNTED: &str = "hanya.counted";
-const ANNOUNCED: &str = "hanya.announced";
 const CURRENT_TURN: &str = "hanya.current_turn";
 const HITS: &str = "hanya.burden_hits";
 const REMAINING: &str = "hanya.burden_remaining";
@@ -89,7 +87,6 @@ pub(crate) fn status(
                 properties,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
-                burn_ratio: None,
                 lifetime: ticks.map(|ticks| Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,
@@ -206,12 +203,27 @@ fn grant(id: &str, in_turn: &str) -> Effect {
     }
 }
 
-fn on_hit(input: &CharacterBuild, r: &Rules) -> Effect {
+/// 直接读取本次事件目标身上由自己施加的承负。前序监听可能已打空新阶段的生命，
+/// 此时印记仍可保留。击杀也要独立核对印记，防止在清印与清进度之间回点。
+fn marked_target() -> Condition {
+    Condition::Compare {
+        left: Expr::ModifierStacks {
+            id: BURDEN.into(),
+            target: EventTarget,
+        },
+        comparison: Comparison::Greater,
+        right: n(0.),
+    }
+}
+
+/// 4.7 本体与后台的 OnListenAfterSkillUse 对本次施放的主副目标求交，允许已经零血。
+/// 在原目标结算次数，附伤仍由普通存活判定决定，不能打到下一阶段。
+fn settle_burden(input: &CharacterBuild, r: &Rules) -> Effect {
     let mut restore = vec![
-        set(HITS, ContextTarget, n(0.)),
+        set(HITS, EventTarget, n(0.)),
         set(
             REMAINING,
-            ContextTarget,
+            EventTarget,
             Expr::Subtract {
                 left: Expr::Variable {
                     key: REMAINING.into(),
@@ -226,7 +238,7 @@ fn on_hit(input: &CharacterBuild, r: &Rules) -> Effect {
         restore.push(Effect::TraitDamage {
             element: Element::Physical,
             amount: flat,
-            target: ContextTarget,
+            target: EventTarget,
         });
     } else {
         if input.traces.b1 {
@@ -240,28 +252,16 @@ fn on_hit(input: &CharacterBuild, r: &Rules) -> Effect {
         }
     }
     restore.push(when(
-        compare(REMAINING, ContextTarget, Comparison::LessEqual, 0.),
-        vec![remove(BURDEN, ContextTarget)],
+        compare(REMAINING, EventTarget, Comparison::LessEqual, 0.),
+        vec![remove(BURDEN, EventTarget)],
     ));
-    // OnListenAfterSkillUse 按施放计数。同一招的多个攻击实例、承负追加伤害共用一次。
     when(
-        Condition::All {
-            conditions: vec![
-                has(BURDEN, ContextTarget),
-                has(ANNOUNCED, ContextTarget),
-                Condition::Not {
-                    condition: Box::new(has(COUNTED, ContextTarget)),
-                },
-            ],
-        },
-        vec![
-            apply(COUNTED, ContextTarget),
-            Effect::Conditional {
-                condition: compare(HITS, ContextTarget, Comparison::Equal, 1.),
-                then_effects: restore,
-                else_effects: vec![set(HITS, ContextTarget, n(1.))],
-            },
-        ],
+        marked_target(),
+        vec![Effect::Conditional {
+            condition: compare(HITS, EventTarget, Comparison::Equal, 1.),
+            then_effects: restore,
+            else_effects: vec![set(HITS, EventTarget, n(1.))],
+        }],
     )
 }
 
@@ -279,8 +279,6 @@ pub(crate) fn common(
     scene.set_ally_target(r.ultimate, Some(weights));
     scene.prefer_strong_enemy(r.skill, BURDEN);
     status(scene, BURDEN, vec![], None)?;
-    status(scene, COUNTED, vec![], None)?;
-    status(scene, ANNOUNCED, vec![], None)?;
     status(scene, CURRENT_TURN, vec![], Some(1))?;
     scene.add_trigger(trigger(
         scene,
@@ -314,47 +312,52 @@ pub(crate) fn common(
             },
         ],
     };
-    // 技能范围预告包含弹射候选。增伤在首段前施加，收尾时仍按同一范围计数。
+    // 首段前发放增伤；全部直接攻击结束后再按本招预告名单计数，包含弹射候选。
     scene.add_trigger(trigger(
         scene,
         BattleEvent::BeforeAttackHit,
         false,
         vec![when(
-            supported.clone(),
-            vec![
-                apply(ANNOUNCED, EventTarget),
-                when(
-                    has(BURDEN, EventTarget),
-                    vec![grant(TALENT, TALENT_IN_TURN)],
-                ),
-            ],
+            Condition::All {
+                conditions: vec![supported.clone(), has(BURDEN, EventTarget)],
+            },
+            vec![grant(TALENT, TALENT_IN_TURN)],
         )],
     ));
     scene.add_trigger(trigger(
         scene,
-        BattleEvent::AttackCompleted,
+        BattleEvent::ActionTargetResolved,
+        false,
+        vec![when(supported, vec![settle_burden(input, &r)])],
+    ));
+    // 转阶段清除印记时一并作废旧进度，避免后续真正击杀误触发回点行迹。
+    scene.add_trigger(trigger(
+        scene,
+        BattleEvent::EnemyPhaseChanged,
         false,
         vec![when(
-            supported,
-            vec![Effect::WithEnemyTargets {
-                selection: EnemyTargetSelection::All,
-                effects: vec![on_hit(input, &r)],
-            }],
+            Condition::All {
+                conditions: vec![
+                    compare(REMAINING, EventTarget, Comparison::Greater, 0.),
+                    Condition::Not {
+                        condition: Box::new(marked_target()),
+                    },
+                ],
+            },
+            vec![
+                set(REMAINING, EventTarget, n(0.)),
+                set(HITS, EventTarget, n(0.)),
+            ],
         )],
-    ));
-    scene.add_trigger(trigger(
-        scene,
-        BattleEvent::ActionEnd,
-        false,
-        vec![remove(COUNTED, AllEnemies), remove(ANNOUNCED, AllEnemies)],
     ));
     scene.add_trigger(trigger(
         scene,
         BattleEvent::Death,
         true,
         vec![
-            set(REMAINING, AllEnemies, n(0.)),
-            remove(BURDEN, AllEnemies),
+            set(REMAINING, Target::EnemyField, n(0.)),
+            set(HITS, Target::EnemyField, n(0.)),
+            Effect::RevokeModifier { id: BURDEN.into() },
         ],
     ));
     if input.eidolons >= 1 {
@@ -465,21 +468,24 @@ pub(crate) fn install(
             BattleEvent::EnemyDefeated,
             false,
             vec![when(
-                compare(REMAINING, EventTarget, Comparison::GreaterEqual, 1.),
+                Condition::All {
+                    conditions: vec![
+                        marked_target(),
+                        compare(REMAINING, EventTarget, Comparison::GreaterEqual, 1.),
+                    ],
+                },
                 vec![Effect::SkillPoints { amount: n(1.) }],
             )],
         ));
     }
     if input.technique {
-        scene.add_trigger(trigger(
-            scene,
-            BattleEvent::BattleStart,
-            false,
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
             vec![Effect::WithEnemyTargets {
                 selection: EnemyTargetSelection::RandomUniform,
                 effects: mark(ContextTarget, 2.),
             }],
-        ));
+        );
     }
     scene.prefer_enemy("hanya.basic", BURDEN);
     let mut basic = hit(
@@ -499,9 +505,9 @@ pub(crate) fn install(
     // 同目标重挂保留半次进度，刷新两次回点额度。收尾再计本次战技，
     // 原进度为 1/4 或 3/4 时当场回一点。换目标才清除旧印与进度。
     let mut replace = vec![
-        set(REMAINING, AllEnemies, n(0.)),
-        set(HITS, AllEnemies, n(0.)),
-        remove(BURDEN, AllEnemies),
+        set(REMAINING, Target::EnemyField, n(0.)),
+        set(HITS, Target::EnemyField, n(0.)),
+        Effect::RevokeModifier { id: BURDEN.into() },
     ];
     replace.extend(mark(AbilityTarget, 2.));
     skill.push(when(

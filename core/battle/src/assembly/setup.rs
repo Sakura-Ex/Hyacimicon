@@ -18,15 +18,20 @@ pub(super) type TeamLink = fn(&mut TeamLinkSetup<'_>) -> Result<(), String>;
 pub(super) struct AfterInstall {
     pub links: Vec<TeamLink>,
     speed_snapshots: Vec<(usize, Trigger)>,
+    binding_error: Option<String>,
 }
 
 impl AfterInstall {
     /// 快照保留原登记位置，只跨过同一事件里后来注册的队伍加速。
-    pub(super) fn install_snapshots(&mut self, triggers: &mut Vec<Trigger>) {
+    pub(super) fn finish_listeners(&mut self, triggers: &mut Vec<Trigger>) -> Result<(), String> {
+        if let Some(error) = self.binding_error.take() {
+            return Err(error);
+        }
         self.speed_snapshots.sort_by_key(|(at, _)| *at);
         for (at, snapshot) in self.speed_snapshots.drain(..).rev() {
             triggers.insert(at, snapshot);
         }
+        Ok(())
     }
 }
 
@@ -145,42 +150,118 @@ impl CharacterSetup<'_> {
         self.allies[self.index].actions.push(action);
     }
 
-    fn bind_trigger(&self, mut trigger: Trigger) -> Trigger {
-        debug_assert!(
-            trigger.owner.is_empty() || trigger.owner == self.owner(),
-            "trigger owner {:?} does not match character {:?}",
-            trigger.owner,
-            self.owner()
-        );
+    /// 登记到当前角色，保留原事件主体。归属冲突由装队事务统一报告并回滚。
+    fn bind_trigger(&mut self, mut trigger: Trigger) -> Option<Trigger> {
         let owner = &self.allies[self.index].id;
-        if trigger.owner != *owner {
+        if trigger.owner.is_empty() {
             trigger.owner.clone_from(owner);
+        } else if trigger.owner != *owner {
+            self.after_install.binding_error.get_or_insert_with(|| {
+                format!(
+                    "trigger owner {:?} does not match character {owner:?}",
+                    trigger.owner
+                )
+            });
+            return None;
         }
-        trigger
+        Some(trigger)
+    }
+
+    /// 本人与响应分开传入，避免误将其他队员的持续监听绑定到当前角色。
+    pub(crate) fn add_persistent_listener(
+        &mut self,
+        condition: crate::model::Condition,
+        response: crate::model::PersistentResponse,
+    ) {
+        let owner = self.owner().to_owned();
+        self.mechanics
+            .persistent_listeners
+            .push(crate::model::PersistentListener {
+                owner,
+                condition,
+                response,
+            });
+    }
+
+    /// 同一角色的开场增益、伤害和插入申请可以分别登记，按各自的开场档位执行。
+    pub(crate) fn add_opening(&mut self, at: priority::EnterBattle, effects: Vec<Effect>) {
+        if !effects.is_empty() {
+            self.add_trigger_at(
+                at as i32,
+                Trigger::new(self.owner(), BattleEvent::BattleStart, effects),
+            );
+        }
+    }
+
+    /// 每波沿用开场档位。后续波次在新敌人入场后执行，平级按站位登记顺序。
+    /// 首波同时派发 BattleStart 和 WaveStart，后者跳过首波以免重复施放。
+    pub(crate) fn add_wave_opening(&mut self, at: priority::EnterBattle, effects: Vec<Effect>) {
+        self.add_opening(at, effects.clone());
+        self.add_trigger_at(
+            at as i32,
+            Trigger::new(
+                self.owner(),
+                BattleEvent::WaveStart,
+                vec![Effect::Conditional {
+                    condition: Condition::AfterFirstWave,
+                    then_effects: effects,
+                    else_effects: vec![],
+                }],
+            ),
+        );
     }
 
     pub(crate) fn add_trigger(&mut self, trigger: Trigger) {
-        let trigger = self.bind_trigger(trigger);
-        self.mechanics.triggers.push(trigger);
+        self.add_trigger_at(0, trigger);
     }
 
-    /// 同一事件的队伍加速先于依赖它的速度快照。其他监听之间保持声明顺序。
+    /// 先校验监听归属，再在该事件内指定次序。平级沿用装队顺序。
+    pub(crate) fn add_trigger_at(&mut self, priority: i32, trigger: Trigger) {
+        let Some(trigger) = self.bind_trigger(trigger) else {
+            return;
+        };
+        self.mechanics.register_trigger_at(priority, trigger);
+    }
+
+    /// 指定本人一项插入能力的优先级。普通行动和自动选招不读取该值。
+    pub(crate) fn set_insert_ability_priority(
+        &mut self,
+        action: &str,
+        priority: InsertAbilityPriority,
+    ) -> &mut InsertAbilityRule {
+        self.mechanics
+            .set_insert_ability_priority(&self.allies[self.index].id, action, priority)
+    }
+
+    /// 指定本人已有动作的插入顺序。重新选招的回合在请求中声明顺序。
+    pub(crate) fn set_insert_action_priority(
+        &mut self,
+        kind: RequestKind,
+        action: &str,
+        priority: InsertActionPriority,
+    ) {
+        self.mechanics.set_insert_action_priority(
+            &self.allies[self.index].id,
+            kind,
+            action,
+            priority,
+        );
+    }
+
+    /// 复活时将快照排在队伍加速之后。开场由 EnterBattle 各档决定顺序。
     pub(crate) fn add_speed_aura(&mut self, trigger: Trigger) {
-        let event = trigger.event;
+        debug_assert_eq!(trigger.event, BattleEvent::Revive);
         self.add_trigger(trigger);
-        for (at, snapshot) in &mut self.after_install.speed_snapshots {
-            if snapshot.event == event {
-                *at = self.mechanics.triggers.len();
-            }
+        for (at, _) in &mut self.after_install.speed_snapshots {
+            *at = self.mechanics.triggers.len();
         }
     }
 
     pub(crate) fn add_speed_snapshot(&mut self, trigger: Trigger) {
-        debug_assert!(matches!(
-            trigger.event,
-            BattleEvent::BattleStart | BattleEvent::Revive
-        ));
-        let trigger = self.bind_trigger(trigger);
+        debug_assert_eq!(trigger.event, BattleEvent::Revive);
+        let Some(trigger) = self.bind_trigger(trigger) else {
+            return;
+        };
         self.after_install
             .speed_snapshots
             .push((self.mechanics.triggers.len(), trigger));

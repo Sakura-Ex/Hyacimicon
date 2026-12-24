@@ -419,3 +419,147 @@ fn exit_refund_reads_remaining_regen_after_shared_links_end() {
         );
     }
 }
+
+#[test]
+fn a_late_heal_converted_to_blade_hp_loss_can_spend_a_charm_before_the_next_turn() {
+    use BattleRow::{Back, Front};
+    let mut s = super::quantum_scene(
+        vec![
+            (unit("ally", 500.), Front),
+            (unit("blade", 1.), Front),
+            (unit("huo", 1.), Back),
+        ],
+        1,
+    );
+    s.allies[1].initial_hp = 500.;
+    for unit in &s.allies {
+        s.mechanics
+            .base_speed
+            .insert(unit.id.clone(), unit.stats.speed);
+    }
+    s.max_av = 21.;
+    s.max_actions = 5;
+    s.install_lineup_with_fixed_allies(
+        &[
+            super::build_at("blade", 120502, Some(0.)),
+            super::build_at("huo", 121702, Some(0.)),
+        ],
+        TeamBuild::default(),
+    )
+    .unwrap();
+    // 开始时的 165 和最后一个行动结束监听的 235 共转为 200 点耗血，刚好到 30%。
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("ally".into()),
+        ..Trigger::new(
+            "ally",
+            BattleEvent::ActionEnd,
+            vec![Effect::Heal {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 235.,
+                target: Target::AllyLowestHp,
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 1);
+    // 护灵符按已损 700 治疗 70%，在刃身上再转成 245 点耗血。
+    close(state(&r, "blade").hp, 55.);
+    close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 0.);
+}
+
+#[test]
+fn self_recovery_precedes_group_rescue_in_either_registration_order() {
+    use BattleRow::{Back, Front};
+    for reverse in [false, true] {
+        let mut fx = unit("fx", 100.);
+        fx.initial_hp = 200.;
+        let mut party = vec![(unit("huo", 100.), Back), (fx, Front)];
+        if reverse {
+            party.reverse();
+        }
+        let mut s = super::quantum_scene(party, 1);
+        super::add_elements(&mut s, &[battle_core::elements::Element::Wind]);
+        s.max_av = 1.;
+        let builds = [
+            super::build_at("huo", 121702, Some(0.)),
+            super::build_at("fx", 120802, Some(0.)),
+        ];
+        s.install_lineup_with_fixed_allies(&builds, TeamBuild::default())
+            .unwrap();
+        let owners: Vec<_> = s
+            .mechanics
+            .persistent_listeners
+            .iter()
+            .filter(|w| matches!(w.response, PersistentResponse::InsertEffects { .. }))
+            .map(|w| w.owner.as_str())
+            .collect();
+        assert_eq!(
+            owners,
+            if reverse {
+                ["fx", "huo"]
+            } else {
+                ["huo", "fx"]
+            }
+        );
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "fx").hp, 920.);
+        close(state(&r, "fx").dynamic_values["fu_xuan.huitian"], 0.);
+        close(state(&r, "huo").dynamic_values["huohuo.back.charms"], 1.);
+        assert_eq!(r.actions, 0);
+    }
+}
+
+#[test]
+fn hanya_bonus_after_pam_ultimate_counts_towards_the_next_record() {
+    use BattleRow::{Back, Front};
+    for reverse in [false, true] {
+        let mut s = super::quantum_scene(
+            vec![
+                (unit("peer", 1.), Front),
+                (unit("h", 200.), Back),
+                (unit("p", 1.), Back),
+            ],
+            1,
+        );
+        s.max_actions = 2;
+        s.ally_skill_points.initial = 2;
+        let mut team = [
+            super::build_at("h", 121502, Some(0.)),
+            super::build_at("p", 604202, Some(0.)),
+        ];
+        if reverse {
+            team.reverse();
+        }
+        s.install_lineup_with_fixed_allies(
+            &team,
+            TeamBuild {
+                level_base_attack: 100.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // 寒鸦先挂承负，帕姆王的终结技是第二次施放。结算后才发放回点及附伤。
+        s.mechanics.register_trigger(Trigger {
+            subject: Some("h".into()),
+            ..Trigger::new(
+                "p",
+                BattleEvent::ActionEnd,
+                vec![Effect::Energy {
+                    amount: 120.,
+                    target: Target::SelfUnit,
+                }],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.ally_skill_points, 3);
+        close(
+            state(&r, "p").dynamic_values["pam.record_damage_snapshot"],
+            0.,
+        );
+        close(
+            state(&r, "p").dynamic_values["pam.record_damage"],
+            320. * 1.3 * 0.3,
+        );
+    }
+}

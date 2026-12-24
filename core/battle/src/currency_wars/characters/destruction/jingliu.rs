@@ -279,7 +279,6 @@ fn definition(properties: Vec<PropertyChange>, turns: Option<u32>) -> ModifierDe
             unit: TickUnit::Owner,
             ticks,
         }),
-        burn_ratio: None,
     }
 }
 
@@ -432,7 +431,7 @@ pub(crate) fn install(
         target: SelfUnit,
     });
 
-    scene.add_trigger(trigger(BattleEvent::BattleStart, None, opening));
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
 
     let mut reset = vec![remove(STATE), remove(MOON), set(MOON, n(0.))];
 

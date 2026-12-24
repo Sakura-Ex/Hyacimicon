@@ -230,7 +230,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut unit = CombatUnit::enemy(spec, slot, &self.input.mechanics);
         if self.occupation_owner.is_some() {
             if let Some(rule) = &self.input.mechanics.hp_occupation {
-                unit.initialize_occupation(rule, &self.units)?;
+                unit.initialize_occupation(rule)?;
             }
         }
         let index = self.enter_unit(unit);
@@ -238,15 +238,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(index)
     }
 
-    /// 新动作表改变招式下标。未选招的额外回合和独立召唤物不依赖旧表。
     fn replace_enemy_actions(&mut self, index: usize, actions: &'a [Action]) {
-        self.pending
-            .turns
-            .retain(|p| p.actor != index || p.action.is_none());
-        self.pending
-            .direct_actions
-            .retain(|p| p.actor != index || p.summon.is_some() || p.action.is_none());
-
+        self.pending.replace_actions(index);
         self.field.ultimates.retain(|op| op.actor != index);
         self.units[index].spec.actions = ActionTable::new(actions);
 
@@ -382,8 +375,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.field.ally_count -= 1;
         self.speed_targets.retain(|&i| i != actor);
         self.hp_inheritance.retain(|link| link.sprite != actor);
-        self.pending.turns.retain(|p| p.actor != actor);
-        self.pending.direct_actions.retain(|p| p.actor != actor);
+        self.pending.remove_actor(actor);
         self.field.ultimates.retain(|op| op.actor != actor);
         self.field.axes.retain(|&i| Some(i) != unit.axis);
     }
@@ -403,8 +395,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .retain(|op| self.units[op.actor].position.is_some());
         self.field.axes.retain(|&i| {
             let axis = &self.axes[i];
-            !axis.is_enemy(&self.units) || axis.active(&self.units)
+            // 休眠轴仍属于场上的主人，补位后可以在原位置重新启用。
+            !axis.is_enemy(&self.units) || axis.owner_present(&self.units)
         });
+    }
+
+    /// 使用装载时固定的实例区间。前一个回调即使打倒后续敌人，也不能抹去其入场事实。
+    pub(in crate::engine) fn notify_enemy_entries(
+        &mut self,
+        batch: std::ops::Range<usize>,
+    ) -> Result<(), String> {
+        if self.listeners.observes(BattleEvent::EnemyEntered) {
+            for index in batch {
+                self.dispatch(BattleEvent::EnemyEntered, Some(index), None)?;
+            }
+        }
+        Ok(())
     }
 
     /// 每次只补一批。补位事件可能再次击倒单位，调用方须先处理转阶段、亡语和全灭。
@@ -414,6 +420,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let mut retired = false;
         let previous = self.field.queue_next;
+        let first_new = self.units.len();
         let queue = &self.input.waves[0];
         for slot in 0..self.field.queue_slots.len() {
             if self.field.queue_slots[slot].is_some_and(|i| self.units[i].alive()) {
@@ -443,6 +450,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let reinforced = self.field.queue_next != previous;
         if reinforced {
+            self.notify_enemy_entries(first_new..self.units.len())?;
             self.dispatch(BattleEvent::EnemyReinforced, None, None)?;
         }
         Ok(reinforced)

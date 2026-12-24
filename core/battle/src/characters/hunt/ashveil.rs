@@ -66,7 +66,7 @@ fn all(conditions: Vec<Condition>) -> Condition {
 
 fn transfer() -> [Effect; 2] {
     [
-        remove(ASHVEIL_BAIT, AllEnemies),
+        remove(ASHVEIL_BAIT, Target::EnemyAuraRecipients),
         apply(ASHVEIL_BAIT, AbilityTarget),
     ]
 }
@@ -137,7 +137,6 @@ pub(crate) fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
         stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
         lifetime: None,
-        burn_ratio: None,
     }
 }
 
@@ -174,11 +173,11 @@ pub(crate) fn energy(amount: f64) -> Effect {
     }
 }
 
-/// 当前饲饵仍在场，或将在本次动作结束后进入下一阶段。
+/// 暂不可选的敌人仍持有饲饵。等待转阶段的原目标也保留唯一标记。
 fn bait_present() -> Condition {
     Condition::Any {
         conditions: vec![
-            has(ASHVEIL_BAIT, AllEnemies),
+            has(ASHVEIL_BAIT, Target::EnemyAuraRecipients),
             Condition::PhasingEnemyHasModifier {
                 id: ASHVEIL_BAIT.into(),
             },
@@ -202,7 +201,7 @@ pub(crate) fn mark() -> Vec<Effect> {
                 effects: vec![apply(ASHVEIL_BAIT, ContextTarget)],
             }],
         ),
-        apply(DEFENSE, AllEnemies),
+        apply(DEFENSE, Target::EnemyAuraRecipients),
     ]
 }
 
@@ -426,8 +425,8 @@ impl Rules<'_> {
 
     pub(crate) fn cleanup(&self) -> Vec<Effect> {
         let mut cleanup = vec![
-            remove(ASHVEIL_BAIT, AllEnemies),
-            remove(DEFENSE, AllEnemies),
+            remove(ASHVEIL_BAIT, Target::EnemyAuraRecipients),
+            remove(DEFENSE, Target::EnemyAuraRecipients),
         ];
         if self.insert_crit.is_some() {
             cleanup.extend([remove(TEAM, AllAllies), remove(INSERT_CRIT, AllAllies)]);
@@ -570,6 +569,9 @@ pub(crate) fn register_rules(
     for action in bait_actions {
         scene.prefer_enemy(action, ASHVEIL_BAIT);
     }
+    for id in [ASHVEIL_FOLLOW_UP, ASHVEIL_ENHANCED_FOLLOW_UP] {
+        scene.set_insert_ability_priority(id, InsertAbilityPriority::Attack);
+    }
     scene.set_value(ASHVEIL_CHARGE.into(), charge);
     scene.set_value(ASHVEIL_GLUTTONY.into(), 0.);
     for (id, definition) in modifiers {
@@ -607,15 +609,11 @@ pub(crate) fn install(
     let mut opening = r.opening();
     opening.extend(mark());
     let revive = opening.clone();
-    if input.technique {
-        opening.extend(r.hit(1., 0., AttackType::Maze, AllEnemies));
-    }
     let mut defeated = mark();
     if input.traces.b1 {
         defeated.push(when(has(INSERT, SelfUnit), r.gain(1.)));
     }
     let mut triggers = vec![
-        r.trigger(BattleEvent::BattleStart, None, opening),
         r.trigger(BattleEvent::WaveStart, None, mark()),
         r.trigger(BattleEvent::EnemyReinforced, None, mark()),
         r.trigger(BattleEvent::EnemyPhaseChanged, None, mark()),
@@ -641,6 +639,13 @@ pub(crate) fn install(
             ASHVEIL_ENHANCED_FOLLOW_UP,
         ],
     )?;
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    if input.technique {
+        scene.add_opening(
+            priority::EnterBattle::CharacterDamage,
+            r.hit(1., 0., AttackType::Maze, AllEnemies),
+        );
+    }
     scene.add_triggers(triggers);
     scene.set_actions(vec![
         r.basic(basic),

@@ -202,12 +202,6 @@ pub struct ModifierDefinition {
     pub lifetime: Option<Lifetime>,
     /// 每层属性贡献表达式。
     pub properties: Vec<PropertyChange>,
-    /// Optional per-stack Fire Burn ratio, with source attack captured on application.
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub burn_ratio: Option<Expression>,
 }
 
 impl Property {
@@ -253,10 +247,7 @@ impl ModifierDefinition {
         &self,
         id: &str,
     ) -> Result<Option<(crate::elements::Element, &Expression)>, String> {
-        let mut dot = self
-            .burn_ratio
-            .as_ref()
-            .map(|ratio| (crate::elements::Element::Fire, ratio));
+        let mut dot = None;
         for change in &self.properties {
             if let Property::Dot(element) | Property::UnscaledDot(element) = change.property {
                 element.validate_dot()?;
@@ -266,22 +257,15 @@ impl ModifierDefinition {
             }
         }
         if dot.is_some() {
-            let kind = if self.burn_ratio.is_some() {
-                "Burn"
-            } else {
-                "DOT"
-            };
             if !self.lifetime.as_ref().is_some_and(|life| {
                 life.event == BattleEvent::NormalTurnStartEnd
                     && life.unit == crate::modifiers::TickUnit::Owner
                     && life.ticks > 0
             }) {
-                return Err(format!(
-                    "{kind} requires a positive owner normal_turn_start_end lifetime"
-                ));
+                return Err("DOT requires a positive owner normal_turn_start_end lifetime".into());
             }
             if self.max_stacks == 0 {
-                return Err(format!("{kind} requires a positive stack cap"));
+                return Err("DOT requires a positive stack cap".into());
             }
         }
         Ok(dot)
@@ -457,6 +441,8 @@ pub(crate) struct ModifierBook<'a> {
     /// 当前所有活动状态实例。
     pub instances: Vec<ModifierInstance<'a>>,
     next_periodic_serial: u64,
+    /// 曾有正值的行动或追击限制。结算到调度边界时合并同批刷新与移除。
+    follow_up_blocked: bool,
     // 状态移除后保留位，读取时只计入本实例的继承值与活动状态。
     touched: u32,
     inherited_mask: u32,
@@ -592,6 +578,13 @@ impl<'a> ModifierBook<'a> {
     }
 
     pub(crate) fn install(&mut self, position: Option<usize>, instance: ModifierInstance<'a>) {
+        use crate::model::Permission;
+        self.follow_up_blocked |= instance.values.iter().any(|&(property, value)| {
+            matches!(
+                property,
+                Property::Restrict(Permission::Action | Permission::FollowUp)
+            ) && value > 0.
+        });
         for change in &instance.definition.properties {
             if let Some(stat) = change.property.attribute() {
                 self.touched |= 1 << stat as u8;
@@ -717,6 +710,13 @@ impl<'a> ModifierBook<'a> {
             })
     }
 
+    /// 此实体是否持有该来源可单独撤销的状态。
+    pub(crate) fn has_source(&self, id: ModifierId, source: usize) -> bool {
+        self.instances
+            .iter()
+            .any(|m| m.state.id == id && !m.shared() && m.source_index == source)
+    }
+
     /// 按 ID 和可选来源移除状态，返回移除数量和是否需要刷新生命上限。
     pub fn remove(&mut self, id: ModifierId, source: Option<usize>) -> (usize, bool) {
         let before = self.instances.len();
@@ -772,6 +772,18 @@ impl<'a> ModifierBook<'a> {
             }
             true
         });
+    }
+
+    /// 统一覆盖驱散、自然到期与替换。暂时没有合法目标时继续等待。
+    pub(crate) fn follow_up_recovered(&self) -> bool {
+        use crate::model::Permission;
+        self.follow_up_blocked
+            && !self.restricted(Permission::Action)
+            && !self.restricted(Permission::FollowUp)
+    }
+
+    pub(crate) fn acknowledge_follow_up_recovery(&mut self) {
+        self.follow_up_blocked = false;
     }
 
     /// 任一有效来源均可限制权限。

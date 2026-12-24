@@ -467,27 +467,26 @@ fn debt_is_based_on_team_hp_loss_with_a_separate_limit_at_phase_change() {
     let enemy = &mut s.waves[0][0];
     enemy.stats.max_hp = 1000.;
     enemy.initial_hp = 1000.;
-    s.waves.push(vec![unit("phase2", 1.)]);
     s.add_aha_debt("aha").unwrap();
-    s.mechanics
-        .hp_occupation
-        .as_mut()
-        .unwrap()
-        .previous_phase
-        .insert("phase2".into(), "f0".into());
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: true,
+        }],
+    );
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "f0").hp, 400.);
     close(state(&r, "f0").recoverable_hp_cap, 850.);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "phase2").recoverable_hp_cap, 900.);
-    close(state(&r, "phase2").hp, 900.);
-    s.mechanics
-        .hp_occupation
-        .as_mut()
-        .unwrap()
-        .previous_phase
-        .clear();
+    assert_eq!(state(&r, "f0").phase, 2);
+    close(state(&r, "f0").recoverable_hp_cap, 900.);
+    close(state(&r, "f0").hp, 900.);
+    s.mechanics.enemy_phases.clear();
+    s.waves.push(vec![unit("phase2", 1.)]);
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "phase2").recoverable_hp_cap, 1000.);
 }
@@ -678,6 +677,95 @@ fn moment_without_aeon_defers_insert_and_follow_up_until_the_last_performer() {
         state(&session.into_result().unwrap(), "foe").hp,
         1000. - 2. * first - 100.,
     );
+}
+
+#[test]
+fn moment_resumes_after_a_phase_and_wave_without_replaying_earlier_skills() {
+    let mut cast = Vec::new();
+    let mut m = moment();
+    for (number, owner, hit) in [(1, "first", 10.), (2, "second", 20.), (3, "last", 30.)] {
+        let mut u = unit(owner, 1.);
+        let mut skill = action(
+            "perform",
+            vec![
+                Effect::Energy {
+                    amount: 10.,
+                    target: Target::SelfUnit,
+                },
+                damage(hit, Target::AllEnemies),
+            ],
+        );
+        skill.kind = ActionKind::Elation;
+        u.actions.push(skill);
+        cast.push((u, Front));
+        m.performers.push(AhaPerformer {
+            owner: owner.into(),
+            number,
+            action: "perform".into(),
+            promoted_action: None,
+        });
+    }
+    cast.push((unit("aha", 1.), Front));
+    let mut s = quantum_scene(cast, 2);
+    let next = s.waves[0].pop().unwrap();
+    s.waves.push(vec![next]);
+    s.waves[0][0].initial_hp = 10.;
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 20.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    s.add_aha("aha", 151122, 1, m).unwrap();
+    s.max_actions = 1;
+    for extra in [false, true] {
+        let mut s = s.clone();
+        if extra {
+            s.mechanics.register_trigger(Trigger::new(
+                "first",
+                BattleEvent::BattleStart,
+                vec![Effect::ExtraMoment { punchlines: 12. }],
+            ));
+        }
+        #[cfg(feature = "diagnostics")]
+        let r = battle_core::diagnostics::simulate(&s, 42, true).unwrap();
+        #[cfg(not(feature = "diagnostics"))]
+        let r = simulate(&s, 42).unwrap();
+        #[cfg(feature = "diagnostics")]
+        {
+            let events = r
+                .events
+                .iter()
+                .filter(|e| e.kind.starts_with("aha_moment_"))
+                .map(|e| e.kind.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                events,
+                [
+                    "aha_moment_start",
+                    "aha_moment_pause",
+                    "aha_moment_resume",
+                    "aha_moment_pause",
+                    "aha_moment_resume",
+                    "aha_moment_end"
+                ]
+            );
+        }
+        assert_eq!(r.actions, 1);
+        close(r.elapsed_av, if extra { 0. } else { 100. });
+        for owner in ["first", "second", "last"] {
+            close(state(&r, owner).energy, 10.);
+        }
+        // 压轴沿用整个时刻的三次伤害，转阶段和换波都不清空累计量。
+        let points = if extra { 12. } else { 4. };
+        close(
+            state(&r, "f1").hp,
+            100_000. - 30. - 280. * (1. + 5. * points / (240. + points)) - (10. + 20. + 30.) * 0.4,
+        );
+    }
 }
 
 #[test]

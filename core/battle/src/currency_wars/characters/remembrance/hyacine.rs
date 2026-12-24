@@ -97,7 +97,6 @@ fn define(
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
                 lifetime: None,
-                burn_ratio: None,
             },
             None,
         )
@@ -124,7 +123,8 @@ fn other_than_ica(target: Target) -> Condition {
     }
 }
 
-fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) {
+fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) -> Action {
+    const HEAL: &str = "hyacine.rainbow_heal";
     scene.set_value(RAINBOW.into(), 1.);
     let mut gain = trigger(
         input,
@@ -152,28 +152,38 @@ fn rainbow(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, i: usize) {
             target: Target::ContextTarget,
         }],
     );
-    let spend = when(
+    // 生命变化引发全队扫描，申请后保留机会。执行时检查持有层数和施放权限。
+    let charged = Condition::Compare {
+        left: value(RAINBOW),
+        comparison: Comparison::Greater,
+        right: n(0.),
+    };
+    let scan = when(
         vec![
-            Condition::Compare {
-                left: value(RAINBOW),
-                comparison: Comparison::Greater,
-                right: n(0.),
-            },
-            Condition::Compare {
-                left: health(Target::EventTarget, TargetHealthField::Hp),
+            Condition::EventTargetInTeam,
+            Condition::EventTargetIsCharacter,
+            charged.clone(),
+            Condition::RosterHp {
+                row: BattleRow::Front,
                 comparison: Comparison::LessEqual,
-                right: product(health(Target::EventTarget, TargetHealthField::MaxHp), 0.3),
+                fraction: 0.3,
+                include_unselectable: false,
             },
         ],
-        vec![
-            set(RAINBOW, Target::SelfUnit, add(value(RAINBOW), n(-1.))),
-            heal,
-        ],
+        vec![Effect::request_insert_effects(HEAL)],
     );
-    scene.add_triggers([
-        gain,
-        trigger(input, BattleEvent::FrontCharacterHpLost, vec![spend]),
-    ]);
+    scene.set_insert_ability_priority(HEAL, InsertAbilityPriority::HealAlly);
+    scene.add_triggers([gain, trigger(input, BattleEvent::HpChanged, vec![scan])]);
+    Action::insert_effects(
+        HEAL,
+        vec![when(
+            vec![charged],
+            vec![
+                set(RAINBOW, Target::SelfUnit, add(value(RAINBOW), n(-1.))),
+                heal,
+            ],
+        )],
+    )
 }
 
 fn threshold(scene: &CharacterSetup<'_>, id: u32) -> usize {
@@ -238,9 +248,9 @@ fn sky(
     );
     mark.subject = Some(format!("{}/ica", input.owner));
     scene.add_trigger(mark);
-    for event in [BattleEvent::BattleStart, BattleEvent::Revive] {
-        scene.add_speed_aura(trigger(input, event, vec![apply(SKY, Target::AllAllies)]));
-    }
+    let sky = vec![apply(SKY, Target::AllAllies)];
+    scene.add_opening(priority::EnterBattle::CharacterBuff, sky.clone());
+    scene.add_speed_aura(trigger(input, BattleEvent::Revive, sky));
     scene.add_trigger(trigger(
         input,
         BattleEvent::MemospriteEnter,
@@ -284,7 +294,7 @@ pub(crate) fn install(
         }
     }
     scene.prepare_ally_speeds();
-    rainbow(scene, input, i);
+    let rainbow = rainbow(scene, input, i);
     sky(scene, input, i, back, power)?;
     if power > 0. || healing > 0. {
         let id = "hyacine.traits";
@@ -302,19 +312,17 @@ pub(crate) fn install(
             vec![apply(id, Target::SelfUnit)],
         );
         revive.subject = Some(input.owner.clone());
-        scene.add_triggers([
-            trigger(
-                input,
-                BattleEvent::BattleStart,
-                vec![apply(id, Target::SelfUnit)],
-            ),
-            revive,
-        ]);
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
+            vec![apply(id, Target::SelfUnit)],
+        );
+        scene.add_trigger(revive);
     }
     if back {
         back::install(scene, input, i)?;
     } else {
         base::install(scene, input)?;
     }
+    scene.add_action(rainbow);
     Ok(())
 }

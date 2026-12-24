@@ -724,7 +724,12 @@ fn each_release_installment_recounts_after_ice_kills_an_enemy() {
     let run = |record| {
         let mut s = summoned(3, 2);
         // 单独施放真实的三段释放，排除开场伤害和忆灵排队对记录值的影响。
+        assert_eq!(
+            s.mechanics.insert_abilities["cy"]["cw.cyrene.release"].priority,
+            InsertAbilityPriority::Attack
+        );
         s.mechanics.triggers.clear();
+        s.mechanics.priority_triggers.clear();
         let release = s.allies[0]
             .actions
             .iter()
@@ -751,5 +756,45 @@ fn each_release_installment_recounts_after_ice_kills_an_enemy() {
     assert!(!state(&ice, "f0").alive);
     for i in [1, 2] {
         close(lost(&full, i) - lost(&ice, i), 150.);
+    }
+}
+
+#[test]
+fn second_sprite_attack_phases_the_only_enemy_then_releases_once_before_normal_turn() {
+    for clear in [false, true] {
+        let mut s = ready(summoned(1, 2), 27.);
+        s.mechanics
+            .dynamic_values
+            .entry("cy".into())
+            .or_default()
+            .insert("cw.cyrene.progress".into(), 1.);
+        super::phase_first_enemy(&mut s, 3000., clear);
+        let mut session = start(&s);
+        let d = next(&mut session);
+        assert_eq!(d.point, DecisionPoint::ExtraTurn);
+        let attack = d
+            .legal
+            .iter()
+            .find(|op| {
+                s.mechanics.memosprites[0].unit.actions[op.action].id == "cyrene.memo_ultimate"
+            })
+            .unwrap()
+            .clone();
+        session.submit(d.id, Some(attack)).unwrap();
+        // 忽略额外的手动终结技窗口。开波攻击和记录释放是两项独立请求。
+        let normal = loop {
+            let d = next(&mut session);
+            if d.point != DecisionPoint::Insert {
+                break d;
+            }
+            session.submit(d.id, None).unwrap();
+        };
+        assert_eq!(normal.point, DecisionPoint::NormalTurn);
+        let cy = observed(&normal, "cy");
+        close(cy.dynamic_values["cw.cyrene.progress"], 0.);
+        close(cy.dynamic_values["cw.cyrene.record"], 0.);
+        let foe = observed(&normal, "f0");
+        // 第二阶段开波后余 89840.13824，随后释放冰伤 1349.9136 和记录的真伤 758.69184。
+        close(foe.hp, 89840.13824 - 1349.9136 - 758.69184);
     }
 }

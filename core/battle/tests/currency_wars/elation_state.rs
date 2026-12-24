@@ -103,7 +103,7 @@ fn writes_and_both_expression_forms_see_the_same_local_or_foreign_value() {
 }
 
 #[test]
-fn every_legacy_heat_counter_must_be_present_at_binding() {
+fn every_registered_heat_counter_must_be_present_at_binding() {
     let s = pair();
     for field in ["heat", "pending", "casts", "ready", "spent", "old_dream"] {
         let mut broken = s.clone();
@@ -211,7 +211,11 @@ fn a_teammates_identically_named_skill_routes_each_event_at_its_own_scope() {
                 Effect::AttackFinish,
             ]);
         }
-        s.allies[0].actions = vec![skill];
+        *s.allies[0]
+            .actions
+            .iter_mut()
+            .find(|a| a.kind == Skill)
+            .unwrap() = skill;
         let before = next_decision(&mut BattleSession::new(&s, 42).unwrap());
         let r = play(&s, &[(0, Skill, None)]);
         // 同名战技不能重置砂金的计数。每组各产生一点热度和笑点，银狼随笑点得分。

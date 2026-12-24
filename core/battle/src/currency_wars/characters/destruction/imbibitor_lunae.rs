@@ -120,6 +120,7 @@ pub(crate) fn install(
     };
     install_with(scene, input, rules)?;
     if counter_enabled {
+        scene.set_insert_ability_priority(COUNTER, InsertAbilityPriority::Attack);
         scene.add_action(counter([6.4, 8., 64.][i], [2.4, 3., 24.][i]));
     }
     Ok(())

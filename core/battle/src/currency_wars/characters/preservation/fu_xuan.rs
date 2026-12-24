@@ -28,29 +28,7 @@ fn front(effects: Vec<Effect>) -> Effect {
     }
 }
 
-// 同一行动可使多人跌破阈值。实际插入时重选最低者，避免重复治疗已被相邻治疗救起的角色。
-fn lowest(effects: Vec<Effect>) -> Effect {
-    Effect::WithTargets {
-        selection: TargetSelection {
-            area: TargetArea::RosterRow(BattleRow::Front),
-            order: TargetOrder::LowestHpRatio,
-            count: Some(1),
-            ..TargetSelection::new(TargetSide::Friendly)
-        },
-        effects: vec![when(
-            vec![
-                compare(var(POINTS), Comparison::Greater, n(0.)),
-                compare(
-                    health(ContextTarget, TargetHealthField::Hp),
-                    Comparison::Less,
-                    mul(health(ContextTarget, TargetHealthField::MaxHp), 0.4),
-                ),
-            ],
-            effects,
-        )],
-    }
-}
-
+/// 申请回天时固定生命比例最低的前台。出队时原目标仍低于 40% 才扣点并治疗其邻位。
 fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
     define(
         scene,
@@ -58,45 +36,67 @@ fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
         vec![prop(Property::DamageBonus, [0.2, 0.4, 0.6][i])],
         2,
     )?;
-    let request = lowest(vec![Effect::RequestUniqueFollowUp {
-        action: RESCUE.into(),
-        inherit_primary: false,
-    }]);
-    for event in [
-        BattleEvent::WaveStart,
-        BattleEvent::FrontCharacterHpLost,
-        BattleEvent::ActionEnd,
-    ] {
-        listen(scene, event, false, vec![request.clone()]);
-    }
-
-    let heal = Effect::WithTargets {
-        selection: TargetSelection {
-            area: TargetArea::ContextAllyBlast,
-            ..TargetSelection::new(TargetSide::Friendly)
+    // CanRunOnUnselectableTarget 只延续这次已申请的回天。扫描时仍需目标可选。
+    scene
+        .set_insert_ability_priority(RESCUE, InsertAbilityPriority::HealAlly)
+        .keep_unselectable_target = true;
+    scene.add_persistent_listener(
+        compare(var(POINTS), Comparison::Greater, n(0.)),
+        PersistentResponse::Ordered {
+            action: RESCUE.into(),
+            kind: RequestKind::InsertEffects,
+            side: TargetSide::Friendly,
+            row: Some(BattleRow::Front),
+            eligible: Box::new(compare(
+                health(ContextTarget, TargetHealthField::Hp),
+                Comparison::Less,
+                mul(health(ContextTarget, TargetHealthField::MaxHp), 0.4),
+            )),
+            source: OrderedSource::Ranked {
+                order: TargetOrder::LowestHpRatio,
+                roster_only: true,
+            },
         },
-        effects: vec![Effect::DynamicHeal {
-            amount: mul(
-                health(ContextTarget, TargetHealthField::MaxHp),
-                [0.4, 0.5, 0.65][i],
-            ),
-            target: ContextTarget,
-        }],
+    );
+    // 同一次行动内首次符合条件时保留患者。受控和无可选对象时由持续监听补查。
+    listen(
+        scene,
+        BattleEvent::FrontCharacterHpLost,
+        false,
+        vec![rescue_request()],
+    );
+    let heal = |target| Effect::DynamicHeal {
+        amount: mul(
+            health(target, TargetHealthField::MaxHp),
+            [0.4, 0.5, 0.65][i],
+        ),
+        target,
     };
-    let spend = vec![
-        set(POINTS, add(var(POINTS), n(-1.))),
-        heal,
-        apply(BUFF, AllAllies),
-    ];
-    Ok(Action {
-        id: RESCUE.into(),
-        kind: ActionKind::FollowUp,
-        sp_cost: 0,
-        sp_gain: 0,
-        energy_cost: 0.,
-        energy_gain: 0.,
-        effects: vec![lowest(spend)],
-    })
+    Ok(Action::insert_effects(
+        RESCUE,
+        vec![
+            set(POINTS, add(var(POINTS), n(-1.))),
+            heal(Target::AbilityTarget),
+            Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::AbilitySplash,
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: vec![when(
+                    vec![Condition::ContextTargetIsCharacter],
+                    vec![heal(ContextTarget)],
+                )],
+            },
+            apply(BUFF, AllAllies),
+        ],
+    ))
+}
+
+fn rescue_request() -> Effect {
+    Effect::RequestOrdered {
+        action: RESCUE.into(),
+        target: None,
+    }
 }
 
 fn opening(
@@ -142,10 +142,8 @@ fn opening(
     if b.eidolons >= 2 {
         line.push(apply(GUARD, ContextTarget));
     }
-    listen(
-        scene,
-        BattleEvent::BattleStart,
-        false,
+    scene.add_opening(
+        priority::EnterBattle::CharacterBuff,
         vec![
             set(POINTS, n(f64::from(b.stars))),
             set(
@@ -220,6 +218,8 @@ pub(crate) fn install(
     let insert = rescue(scene, i)?;
     let shield = [70., 80., 90.][i] * (1. + scene.unit().stats.shield_bonus);
     opening(scene, input, i, shield)?;
+    // 开场先取得回天次数并施加穷观阵，再按入场后的生命比例锁定患者。
+    scene.add_wave_opening(priority::EnterBattle::CharacterBuff, vec![rescue_request()]);
     let heal = front(vec![Effect::DynamicHeal {
         amount: add(
             mul(Expr::MaxHp, [0.04, 0.06, 0.08][i]),

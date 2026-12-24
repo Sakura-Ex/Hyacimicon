@@ -119,7 +119,6 @@ fn define(
                 }),
                 max_stacks: 1,
                 stack_mode: StackMode::ReplaceBySource,
-                burn_ratio: None,
             },
             (id == FATIGUE).then_some(StatusRule {
                 kind: StatusKind::Debuff,
@@ -465,25 +464,28 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
             }],
             vec![remove(SPEED, EventTarget)],
         ));
-        listen(
-            scene,
-            BattleEvent::BeforeIncapacitation,
-            false,
-            vec![when(
-                vec![
-                    Condition::EventTargetInTeam,
-                    Condition::EventTargetIsCharacter,
-                    available(TURNS),
-                    available(SAVES),
-                    Condition::Not {
-                        condition: Condition::EventFlag {
-                            flag: EventFlag::HpConsumption,
-                        }
-                        .into(),
-                    },
-                ],
-                save,
-            )],
+        scene.add_trigger_at(
+            -70,
+            listener(
+                scene,
+                BattleEvent::BeforeIncapacitation,
+                false,
+                vec![when(
+                    vec![
+                        Condition::EventTargetInTeam,
+                        Condition::EventTargetIsCharacter,
+                        available(TURNS),
+                        available(SAVES),
+                        Condition::Not {
+                            condition: Condition::EventFlag {
+                                flag: EventFlag::HpConsumption,
+                            }
+                            .into(),
+                        },
+                    ],
+                    save,
+                )],
+            ),
         );
     }
     if b.eidolons >= 6 {
@@ -504,14 +506,7 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
         )?;
         opening.push(apply(FATIGUE, AllEnemies));
     }
-    if !opening.is_empty() {
-        let start = listener(scene, BattleEvent::BattleStart, false, opening);
-        if b.traces.b1 && b.eidolons >= 1 {
-            scene.add_speed_aura(start);
-        } else {
-            scene.add_trigger(start);
-        }
-    }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     if b.eidolons >= 1 {
         listen(
             scene,

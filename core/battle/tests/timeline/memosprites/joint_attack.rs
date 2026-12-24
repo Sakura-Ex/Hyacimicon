@@ -486,7 +486,7 @@ fn foreign_actions_listeners_and_recursive_linked_sources_cannot_impersonate_the
         .push(TraditionalSummon {
             owner: "owner".into(),
             id: "traditional".into(),
-            stats: unit("traditional", 150.).stats,
+            speed: 150.,
             action: Action {
                 kind: ActionKind::FollowUp,
                 ..action("borrow", vec![assist.clone()])

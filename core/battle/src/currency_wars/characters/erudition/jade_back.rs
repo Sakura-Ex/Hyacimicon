@@ -5,7 +5,7 @@
 //! 星级面板、行迹、光锥与每魂基础修正由组装方提供。未实测的时序见各处注释。
 pub(crate) mod assembly;
 use crate::{
-    characters::attack_damage,
+    characters::{attack_damage, erudition::jade},
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -17,7 +17,6 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-const CHARGE: &str = "jade.charge";
 const ENHANCED: &str = "jade.enhanced";
 const PAWN: &str = "jade.pawn";
 const IN_FOLLOW: &str = "jade.in_follow_up";
@@ -137,7 +136,6 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
         stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
         lifetime: None,
-        burn_ratio: None,
     }
 }
 fn damage(ratio: f64, attack_type: AttackType, target: Target) -> Effect {
@@ -197,6 +195,7 @@ fn ultimate(r: &Rates, energy: f64, ignore: Option<&str>) -> Action {
 fn follow_up(r: &Rates, pawn: &str, boost: Option<&str>, crit: Option<&str>) -> Action {
     // “立即获得”按本次伤害已享受新层处理。计数同步封顶，用于二魂阈值。
     let mut effects = vec![
+        jade::spend_charge(),
         set(IN_FOLLOW, n(1.)),
         apply(pawn, Target::SelfUnit),
         set(
@@ -278,38 +277,29 @@ fn charge(compensate: bool) -> Effect {
     } else {
         count.clone()
     };
-    let mut effects = vec![set(
-        CHARGE,
-        Expr::Minimum {
-            left: Box::new(add(var(CHARGE), gain)),
-            right: Box::new(n(99.)),
-        },
-    )];
-    // 按每满八点付费一次，保留余数。排队期间后续攻击可继续攒点。
-    effects.push(Effect::Repeat {
-        count: Expr::Floor {
-            value: Box::new(Expr::Divide {
-                left: Box::new(var(CHARGE)),
-                right: Box::new(n(8.)),
-            }),
-        },
-        effects: vec![
-            set(CHARGE, add(var(CHARGE), n(-8.))),
-            Effect::Request {
-                kind: RequestKind::FollowUp,
-                action: Some(JADE_FOLLOW_UP.into()),
-                target: Target::SelfUnit,
-            },
+    // 排队和受限期间继续积攒，实际出手时逐次扣八点。
+    when(
+        compare(count, Comparison::Greater, 0.),
+        vec![
+            set(
+                jade::CHARGE,
+                Expr::Minimum {
+                    left: Box::new(add(var(jade::CHARGE), gain)),
+                    right: Box::new(n(99.)),
+                },
+            ),
+            jade::request_follow_up(),
         ],
-    });
-    when(compare(count, Comparison::Greater, 0.), effects)
+    )
 }
 
 pub(crate) struct JadeBack {
     pub(crate) variables: BTreeMap<String, f64>,
     pub(crate) modifiers: BTreeMap<String, ModifierDefinition>,
     pub(crate) actions: [Action; 3],
+    pub(crate) opening: Vec<Effect>,
     pub(crate) triggers: Vec<Trigger>,
+    pub(crate) charged: (Condition, PersistentResponse),
 }
 
 // dfdfe3337 ConfigAI/ComplexSkillAIGlobalGroup/Avatar/Avatar_Jade_00_ComplexSkillAI.json
@@ -337,7 +327,7 @@ pub(crate) fn back(
 ) -> Result<JadeBack, String> {
     let r = Rates::at(stars)?;
     let mut variables = BTreeMap::from([
-        (CHARGE.into(), 0.),
+        (jade::CHARGE.into(), 0.),
         (ENHANCED.into(), 0.),
         (PAWN.into(), 0.),
         (IN_FOLLOW.into(), 0.),
@@ -508,13 +498,14 @@ pub(crate) fn back(
     Ok(JadeBack {
         variables,
         modifiers,
+        charged: jade::charged_watch(),
         actions: [
             basic(&r),
             ultimate(&r, energy, ignore.as_deref()),
             follow_up(&r, &pawn, boost.as_deref(), crit.as_deref()),
         ],
+        opening,
         triggers: vec![
-            trigger(BattleEvent::BattleStart, None, opening),
             trigger(BattleEvent::TurnStart, None, vec![renew]),
             // 1085–1094、1120–1148：前台死亡即解除六魂副本，施加者死亡解除前台契约。
             trigger(BattleEvent::Death, None, vec![when(absent, on_loss)]),

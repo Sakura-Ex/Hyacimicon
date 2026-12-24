@@ -531,8 +531,37 @@ fn shackle_coffin_does_not_refresh_or_spend_a_use_while_active() {
 }
 
 #[cfg(feature = "diagnostics")]
+fn installed_lock(stars: u8, s: &mut Scenario) -> Effect {
+    let built = repeated_ultimates(stars);
+    let key = "xueyi.shackle_coffin_uses";
+    s.mechanics
+        .dynamic_values
+        .entry("hero".into())
+        .or_default()
+        .insert(key.into(), built.mechanics.dynamic_values["x"][key]);
+    let ultimate = built.allies[0]
+        .actions
+        .iter()
+        .find(|a| a.kind == ActionKind::Ultimate)
+        .unwrap();
+    ultimate
+        .effects
+        .iter()
+        .find(|effect| {
+            let Effect::Conditional { then_effects, .. } = effect else {
+                return false;
+            };
+            then_effects
+                .iter()
+                .any(|e| matches!(e, Effect::SuspendEnemyActions { .. }))
+        })
+        .unwrap()
+        .clone()
+}
+
+#[cfg(feature = "diagnostics")]
 #[test]
-fn legacy_nested_shackle_coffin_replays_without_preinitialized_character_state() {
+fn nested_lock_replays_without_spending_a_second_use() {
     use battle_core::diagnostics::{
         replay::{replay, ReplayScript},
         ScenarioFile,
@@ -545,6 +574,7 @@ fn legacy_nested_shackle_coffin_replays_without_preinitialized_character_state()
     for (stars, elapsed) in [(1, 85.), (2, 85.), (3, 1059.)] {
         let mut s = scenario(vec![unit("hero", 1.)], vec![vec![unit("enemy", 1.)]]);
         s.max_av = 60.;
+        let lock = installed_lock(stars, &mut s);
         s.mechanics.triggers.push(Trigger {
             event: BattleEvent::BattleStart,
             owner: "hero".into(),
@@ -555,13 +585,10 @@ fn legacy_nested_shackle_coffin_replays_without_preinitialized_character_state()
             duration: 0,
             effects: vec![Effect::Repeat {
                 count: battle_core::expression::Expression::Constant { value: 2. },
-                effects: vec![],
+                effects: vec![lock],
             }],
         });
-        let mut json = serde_json::to_value(s).unwrap();
-        json["mechanics"]["triggers"][0]["effects"][0]["effects"] =
-            json!([{"type":"shackle_coffin","stars":stars}]);
-        let file = ScenarioFile::from_slice(&serde_json::to_vec(&json).unwrap()).unwrap();
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
         let replayed = replay(&file, 42, &script).unwrap();
         let r = replayed.battle_result();
         close(r.elapsed_av, elapsed);
@@ -574,16 +601,14 @@ fn legacy_nested_shackle_coffin_replays_without_preinitialized_character_state()
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn legacy_shackle_coffin_action_keeps_its_per_battle_limit() {
+fn installed_lock_action_keeps_its_per_battle_limit() {
     use battle_core::diagnostics::ScenarioFile;
     for (stars, uses, elapsed) in [(1, 2., 110.), (2, 3., 135.), (3, 1., 1059.)] {
         let mut s = scenario(vec![unit("hero", 1000.)], vec![vec![unit("enemy", 1.)]]);
         s.max_av = 60.;
-        s.allies[0].actions = vec![action("repeat", vec![])];
-        let mut json = serde_json::to_value(s).unwrap();
-        json["allies"][0]["actions"][0]["effects"] =
-            serde_json::json!([{"type":"shackle_coffin","stars":stars}]);
-        let file = ScenarioFile::from_slice(&serde_json::to_vec(&json).unwrap()).unwrap();
+        let lock = installed_lock(stars, &mut s);
+        s.allies[0].actions = vec![action("repeat", vec![lock])];
+        let file = ScenarioFile::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
         let r = simulate(&file.battle, 42).unwrap();
         close(
             state(&r, "hero").dynamic_values["xueyi.shackle_coffin_uses"],
@@ -604,7 +629,10 @@ fn another_suspension_cannot_spend_xueyis_uses() {
         uses: 1,
         expires_on: None,
         duration: 0,
-        effects: vec![Effect::SuspendEnemyTimeline { duration_av: 15. }],
+        effects: vec![
+            Effect::SuspendEnemyActions { duration_av: 15. },
+            Effect::SuspendCycleCountdown { duration_av: 15. },
+        ],
     });
     let mut first = s.clone();
     first.max_actions = 1;
@@ -631,11 +659,11 @@ fn another_suspension_cannot_spend_xueyis_uses() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn new_scene_contains_generic_suspension_and_no_legacy_effect() {
+fn installed_ultimate_serializes_both_independent_suspensions() {
     let s = repeated_ultimates(2);
     let encoded = serde_json::to_string(&s).unwrap();
-    assert!(encoded.contains(r#""type":"suspend_enemy_timeline""#));
-    assert!(!encoded.contains(r#""type":"shackle_coffin""#));
+    assert!(encoded.contains(r#""type":"suspend_enemy_actions""#));
+    assert!(encoded.contains(r#""type":"suspend_cycle_countdown""#));
     let decoded: Scenario = serde_json::from_str(&encoded).unwrap();
     let r = simulate(&decoded, 42).unwrap();
     close(r.elapsed_av, 135.);
@@ -647,13 +675,17 @@ fn new_scene_contains_generic_suspension_and_no_legacy_effect() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn malformed_legacy_suspension_is_not_silently_accepted() {
+fn scene_rejects_removed_and_malformed_suspensions() {
     use battle_core::diagnostics::ScenarioFile;
     use serde_json::json;
     let mut s = scenario(vec![unit("hero", 100.)], vec![vec![unit("enemy", 1.)]]);
     s.allies[0].actions = vec![action("repeat", vec![])];
     let mut value = serde_json::to_value(s).unwrap();
     for bad in [
+        json!({"type":"shackle_coffin","stars":1}),
+        json!({"type":"suspend_enemy_timeline","duration_av":25.}),
+        json!({"type":"suspend_enemy_actions"}),
+        json!({"type":"suspend_cycle_countdown","duration_av":0.}),
         json!({"type":"shackle_coffin"}),
         json!({"type":"shackle_coffin","stars":4}),
         json!({"type":"shackle_coffin","stars":1,"typo":1}),
@@ -664,4 +696,68 @@ fn malformed_legacy_suspension_is_not_silently_accepted() {
             .and_then(|file| simulate(&file.battle, 42))
             .is_err());
     }
+}
+
+#[test]
+fn full_karma_follows_on_the_new_phase_and_spends_reserve_once() {
+    for (rank, cap, reserve, follow_ups) in [(0, 8., 0., 1), (6, 6., 6., 2)] {
+        let mut b = build(121402);
+        b.eidolons = rank;
+        b.traces.b3 = true;
+        let mut s = scene(b, 1, true, TeamBuild::default());
+        s.max_actions = 4;
+        s.max_av = 65.;
+        teammate(&mut s, false);
+        let values = s.mechanics.dynamic_values.get_mut("x").unwrap();
+        values.insert("xueyi.karma".into(), cap - 1.);
+        values.insert("xueyi.karma_overflow".into(), reserve);
+        s.waves[0][0].initial_hp = 1.;
+        s.mechanics.enemy_phases.insert(
+            "f0".into(),
+            vec![EnemyPhase {
+                max_hp: 12345.,
+                ..Default::default()
+            }],
+        );
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 1 + follow_ups);
+        assert!(state(&r, "f0").hp < 12345.);
+        close(karma(&r), 0.);
+        close(state(&r, "x").dynamic_values["xueyi.karma_overflow"], 0.);
+    }
+}
+
+#[test]
+fn full_karma_keeps_its_place_ahead_of_later_wave_attacks() {
+    let mut s = scene(build(121402), 2, true, TeamBuild::default());
+    teammate(&mut s, false);
+    for foe in &mut s.waves[0] {
+        foe.initial_hp = 1.;
+    }
+    let second = s.waves[0].pop().unwrap();
+    s.waves.push(vec![second]);
+    s.mechanics
+        .dynamic_values
+        .get_mut("x")
+        .unwrap()
+        .insert("xueyi.karma".into(), 7.);
+    // 后登记的开波攻击击杀第一波并叠满恶报。第二波若抢先出手，雪衣将失去追击机会。
+    let mut opening = s.allies[1].actions[0].clone();
+    opening.kind = ActionKind::FollowUp;
+    opening.id = "opening".into();
+    s.allies[1].actions.push(opening);
+    s.mechanics.register_trigger(Trigger::new(
+        "friend",
+        BattleEvent::WaveStart,
+        vec![Effect::Request {
+            kind: RequestKind::FollowUp,
+            action: Some("opening".into()),
+            target: Target::SelfUnit,
+        }],
+    ));
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(karma(&r), 0.);
+    assert!(state(&r, "x").energy > 0.);
 }

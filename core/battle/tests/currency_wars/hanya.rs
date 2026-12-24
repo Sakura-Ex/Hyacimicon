@@ -515,8 +515,9 @@ fn bounce_uses_the_possible_target_list_even_if_no_hit_lands_on_burden() {
     s.max_actions = 2;
     s.allies[1].actions[0].effects = vec![
         damage(10., Target::AbilityTarget),
-        Effect::Bounce {
-            hits: 2,
+        Effect::DynamicBounce {
+            selection: battle_core::model::BounceSelection::BoundFirst,
+            hits: battle_core::expression::Expression::Constant { value: 2. },
             repeat_factor: 1.,
             effects: vec![damage(10., Target::ContextTarget)],
         },
@@ -687,7 +688,7 @@ fn team_bonus_precedes_the_next_allies_opening_hit() {
 }
 
 #[test]
-fn only_the_speed_snapshot_waits_for_later_team_haste() {
+fn team_buffs_precede_technique_damage_and_the_speed_snapshot() {
     for (row, id) in [(Front, 1217), (Back, 121702)] {
         let mut s = raw(true, 1);
         s.max_av = 1.;
@@ -712,7 +713,7 @@ fn only_the_speed_snapshot_waits_for_later_team_haste() {
         )
         .unwrap();
         let r = simulate(&s, 42).unwrap();
-        // 希露瓦先攻击，随后藿藿提供 12% 加速。寒鸦的增伤和速度分别在对应时刻生效。
+        // 寒鸦增伤和藿藿加速先于希露瓦秘技，寒鸦随后按加速后的面板取快照。
         close(loss(&r, "f0"), 5. * 1.03);
         close(state(&r, "h").speed, (100. + 100. * 0.12) * 1.6);
     }
@@ -773,6 +774,137 @@ fn revival_keeps_backline_haste_out_of_the_permanent_snapshot() {
             );
             let haste = if remove_haste { 0. } else { 110. * 0.2 };
             close(h.speed, (200. + haste) * 1.43 * 2.);
+        }
+    }
+}
+
+#[test]
+fn burden_settles_on_the_attack_that_phases_its_target() {
+    for clear in [false, true] {
+        let mut b = build(1215);
+        b.traces.b2 = true;
+        let mut s = base(b, 2);
+        super::phase_first_enemy(&mut s, 30., clear);
+        let mut steps = [
+            (0, ActionKind::Skill, Some("f0")),
+            (1, ActionKind::Basic, None),
+            (0, ActionKind::Basic, Some("f1")),
+        ];
+        for turns in [2, 3] {
+            s.max_actions = turns;
+            let r = super::play(&s, &steps[..turns as usize]);
+            let foe = state(&r, "f0");
+            close(foe.hp, 100000.);
+            assert_eq!(r.ally_skill_points, if turns == 2 { 3 } else { 4 });
+            assert!(!foe
+                .modifiers
+                .iter()
+                .any(|m| matches!(m.id.as_str(), "hanya.announced" | "hanya.counted")));
+            close(
+                foe.dynamic_values["hanya.burden_remaining"],
+                if clear { 0. } else { 1. },
+            );
+            close(foe.dynamic_values["hanya.burden_hits"], 0.);
+        }
+        // 下一阶段真正被击杀时，只有保留承负的敌人能再触发击杀行迹。
+        s.mechanics.enemy_phases.get_mut("f0").unwrap()[0].max_hp = 1.;
+        steps[2].2 = Some("f0");
+        let r = super::play(&s, &steps);
+        assert_eq!(r.ally_skill_points, if clear { 4 } else { 5 });
+    }
+}
+
+#[test]
+fn burden_counts_separate_attack_instances_once_and_consumes_the_last_use_before_phase_change() {
+    let mut s = base(build(1215), 1);
+    s.max_actions = 4;
+    // 战技、两次独立攻击组成的一招、普攻、再一招。只有最后一招触发转阶段。
+    s.allies[1].actions[0].effects = vec![
+        Effect::AttackInstance {
+            effects: vec![damage(10., Target::AllEnemies)]
+        };
+        2
+    ];
+    super::phase_first_enemy(&mut s, 70., false);
+    let r = super::play(
+        &s,
+        &[
+            (0, ActionKind::Skill, Some("f0")),
+            (1, ActionKind::Basic, None),
+            (0, ActionKind::Basic, Some("f0")),
+            (1, ActionKind::Basic, None),
+        ],
+    );
+    let foe = state(&r, "f0");
+    close(foe.hp, 100000.);
+    close(foe.dynamic_values["hanya.burden_remaining"], 0.);
+    assert!(!foe.modifiers.iter().any(|m| m.id == "hanya.burden"));
+    assert_eq!(r.ally_skill_points, 5);
+}
+
+#[test]
+fn back_burden_bonus_damage_phasing_the_target_does_not_block_the_next_use() {
+    let mut s = war(1, 0, 0., 1);
+    // 承负回点附伤跨阶段，下一次队友普攻应从零重新计数。
+    super::phase_first_enemy(&mut s, 300., false);
+    s.max_actions = 3;
+    s.allies[1].stats.speed = 150.;
+    s.allies[1].actions[0].effects.push(Effect::Request {
+        kind: RequestKind::ExtraTurn,
+        action: None,
+        target: Target::SelfUnit,
+    });
+    let r = simulate(&s, 42).unwrap();
+    let foe = state(&r, "f0");
+    close(foe.dynamic_values["hanya.burden_remaining"], 2.);
+    close(foe.dynamic_values["hanya.burden_hits"], 1.);
+    assert_eq!(r.ally_skill_points, 4);
+}
+
+#[test]
+fn burden_checks_the_actual_mark_when_a_phase_listener_empties_another_hp_bar() {
+    for (clear, last) in [(false, false), (true, true), (true, false), (false, true)] {
+        for early in [true, false] {
+            let mut b = build(1215);
+            b.traces.b2 = true;
+            let mut s = base(b, 2);
+            super::phase_first_enemy(&mut s, 30., clear);
+            let phases = s.mechanics.enemy_phases.get_mut("f0").unwrap();
+            if !last {
+                phases.push(phases[0].clone());
+            }
+            phases[0].max_hp = 1.;
+            let hit = Trigger {
+                uses: 1,
+                ..Trigger::new(
+                    "a",
+                    BattleEvent::EnemyPhaseChanged,
+                    vec![damage(10., Target::EventTarget)],
+                )
+            };
+            if early {
+                s.mechanics.triggers.insert(0, hit);
+            } else {
+                s.mechanics.register_trigger(hit);
+            }
+            s.max_actions = 2;
+            let r = super::play(
+                &s,
+                &[
+                    (0, ActionKind::Skill, Some("f0")),
+                    (1, ActionKind::Basic, None),
+                ],
+            );
+            let foe = state(&r, "f0");
+            assert_eq!(foe.alive, !last);
+            assert_eq!(r.ally_skill_points, if last && !clear { 4 } else { 3 });
+            if !last {
+                assert_eq!(foe.modifiers.iter().any(|m| m.id == "hanya.burden"), !clear);
+                close(
+                    foe.dynamic_values["hanya.burden_remaining"],
+                    if clear { 0. } else { 1. },
+                );
+            }
         }
     }
 }

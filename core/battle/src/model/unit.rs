@@ -48,7 +48,10 @@ pub struct Stats {
     pub shield_bonus: f64,
 }
 
-/// Optional explicit model of immediate revival. It is not inferred from game data.
+/// 一份即时复活规则。每个受益单位独立计算剩余次数，恢复量受可恢复生命上限约束。
+///
+/// 货币战争的整队规则通过 [Mechanics::currency_wars_revival] 提供。
+/// 个人规则用于免罚复活或个别覆盖。个人正罚时要求玩法显式安装倒计时。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
@@ -57,8 +60,17 @@ pub struct Revival {
     pub charges: u8,
     /// 每次复活恢复的生命上限比例。
     pub hp_fraction: f64,
-    /// 复活时请求扣除的当前 Cycle 额度。
+    /// 每次请求扣除的 AV，复活时最多扣光当前轮余额。
     pub av_penalty: f64,
+}
+
+impl Revival {
+    /// 用于 currency_wars_revival，安装倒计时，仅允许有个人规则的单位复活。
+    pub const INDIVIDUAL_ONLY: Self = Self {
+        charges: 0,
+        hp_fraction: 1.,
+        av_penalty: 0.,
+    };
 }
 
 #[derive(Clone, Debug)]
@@ -217,8 +229,8 @@ pub struct TraditionalSummon {
     pub id: String,
     /// Stable ID of a regular ally in the starting roster.
     pub owner: String,
-    /// 轴位使用自身的正速度，攻击结算读取主人的战斗属性。
-    pub stats: Stats,
+    /// 行动条速度须为有限正数，攻击结算读取主人的战斗属性。
+    pub speed: f64,
     /// Resource-free follow-up executed automatically on the summon's natural turn.
     pub action: Action,
 }

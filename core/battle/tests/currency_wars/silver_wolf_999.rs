@@ -78,6 +78,38 @@ fn war_score_and_caps_are_independent_of_energy() {
     close(score(&play(&s, &[(0, Ultimate, None)])), 300.);
 }
 #[test]
+fn wave_change_during_resume_start_requeues_the_barrage() {
+    let mut s = elation_scene(vec![(unit("wolf", 100.), Front)], 3, false);
+    s.install_lineup(&[elation_build("wolf", 150602)], elation_team(1.))
+        .unwrap();
+    let mut foes = s.waves.remove(0);
+    for foe in &mut foes[..2] {
+        foe.initial_hp = 0.01;
+    }
+    s.waves = foes.into_iter().map(|foe| vec![foe]).collect();
+    s.max_actions = 3;
+    s.mechanics.triggers.push(Trigger::new(
+        "wolf",
+        BattleEvent::ExtraTurnStart,
+        vec![Effect::Conditional {
+            condition: Condition::AfterFirstWave,
+            then_effects: vec![damage(1., Target::AllEnemies)],
+            else_effects: vec![],
+        }],
+    ));
+    let r = play(
+        &s,
+        &[(0, Ultimate, None), (0, Basic, None), (0, Basic, None)],
+    );
+    assert_eq!(r.waves_cleared, 2);
+    close(r.elapsed_av, 0.);
+    let values = &state(&r, "wolf").dynamic_values;
+    close(values["silver_wolf_999/hits"], 0.);
+    close(values["silver_wolf_999/remain"], 2.);
+    assert!(super::enemy_loss(&r, 2) > 99.);
+}
+
+#[test]
 fn cross_wave_barrage_resumes_at_the_same_av_and_charges_once() {
     let mut s = scene(elation_build("wolf", 150602), 1.);
     let next = s.waves[0].pop().unwrap();
@@ -298,9 +330,12 @@ fn nested_score_rewards_are_local_and_only_cross_new_thresholds() {
 }
 
 #[test]
-fn score_rules_reject_out_of_range_and_absent_owners_before_battle() {
+fn score_rules_reject_unknown_and_absent_owners_before_battle() {
     use battle_core::engine::BattleSession;
-    for (owner, reason) in [(2, "out of bounds"), (1, "not a participant")] {
+    for (owner, reason) in [
+        ("missing", "invalid performer owner"),
+        ("idle", "not a participant"),
+    ] {
         let mut s = elation_scene(
             vec![
                 (unit("wolf", 100.), Front),
@@ -317,7 +352,7 @@ fn score_rules_reject_out_of_range_and_absent_owners_before_battle() {
             elation_team(1.),
         )
         .unwrap();
-        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = owner;
+        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = owner.into();
         let Err(error) = BattleSession::new(&s, 42) else {
             panic!("accepted owner {owner}")
         };
@@ -469,7 +504,7 @@ fn a_valid_participant_cannot_take_over_another_units_score_rules() {
         s.install_lineup_with_fixed_allies(&[elation_build("wolf", id)], elation_team(120.))
             .unwrap();
         BattleSession::new(&s, 42).unwrap();
-        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = 1;
+        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = "peer".into();
         assert!(
             BattleSession::new(&s, 42).is_err(),
             "accepted peer as the score owner for {id}"
@@ -492,7 +527,7 @@ fn a_valid_participant_cannot_take_over_another_units_score_rules() {
         assert!(
             matches!(BattleSession::new(&lookalike, 42), Err(e) if e.contains("invalid dynamic value rule owner"))
         );
-        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = 0;
+        s.mechanics.characters.silver_wolf_999.as_mut().unwrap().0 = "wolf".into();
         BattleSession::new(&s, 42).unwrap();
     }
 }
@@ -537,6 +572,70 @@ fn an_extra_barrage_resumes_across_two_waves_with_its_original_cost() {
         }
         assert!(super::enemy_loss(&r, 2) > 0.);
     }
+}
+
+#[test]
+fn reward_and_resumed_barrage_use_distinct_priorities_in_the_same_window() {
+    use battle_core::{decision::DecisionPoint, engine::BattleSession};
+    let mut b = elation_build("wolf", 1506);
+    b.eidolons = 2;
+    let mut probe = unit("probe", 1.);
+    probe.actions = vec![action(
+        "assist",
+        vec![Effect::Energy {
+            amount: 1.,
+            target: Target::SelfUnit,
+        }],
+    )];
+    let mut s = elation_scene(vec![(unit("wolf", 100.), Front), (probe, Front)], 2, true);
+    s.install_lineup_with_fixed_allies(&[b], elation_team(1.))
+        .unwrap();
+    set_counter(&mut s, "score", 119.);
+    let next = s.waves[0].pop().unwrap();
+    s.waves[0][0].initial_hp = 0.01;
+    s.waves.push(vec![next]);
+    s.max_actions = 6;
+    // 探针也不可打断，让两者在同一个执行窗口内比较。变身和首轮弹幕收尾各排一次。
+    s.mechanics
+        .uninterruptible_extra_turns
+        .insert("probe".into());
+    s.mechanics.set_insert_action_priority(
+        "probe",
+        RequestKind::ExtraTurn,
+        "assist",
+        InsertActionPriority::Assist,
+    );
+    s.mechanics.register_trigger(Trigger {
+        subject: Some("wolf".into()),
+        uses: 2,
+        ..Trigger::new(
+            "probe",
+            BattleEvent::ActionEnd,
+            vec![Effect::Request {
+                kind: RequestKind::ExtraTurn,
+                action: Some("assist".into()),
+                target: Target::SelfUnit,
+            }],
+        )
+    });
+    let mut battle = BattleSession::new(&s, 42).unwrap();
+    let mut d = super::next_decision(&mut battle);
+    for (kind, energy) in [(Ultimate, 0.), (Basic, 2.)] {
+        let op = d
+            .legal
+            .iter()
+            .find(|op| op.actor == 0 && s.allies[0].actions[op.action].kind == kind)
+            .unwrap()
+            .clone();
+        battle.submit(d.id, Some(op)).unwrap();
+        d = super::next_decision(&mut battle);
+        assert_eq!(d.point, DecisionPoint::ExtraTurn);
+        close(super::observed(&d, "probe").energy, energy);
+    }
+    close(
+        super::observed(&d, "wolf").dynamic_values["silver_wolf_999/hits"],
+        99.,
+    );
 }
 
 #[cfg(feature = "diagnostics")]

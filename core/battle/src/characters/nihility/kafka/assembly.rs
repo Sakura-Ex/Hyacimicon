@@ -33,6 +33,9 @@ pub(crate) fn install_kit(scene: &mut CharacterSetup<'_>, kit: Kit) -> Result<()
             .register_modifier(&id, definition, kit.statuses.get(&id).copied())
             .map_err(|_| format!("conflicting Kafka rules for {:?}", scene.owner()))?;
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, kit.opening);
+    scene.add_opening(priority::EnterBattle::CharacterDamage, kit.technique);
+    scene.set_insert_ability_priority(KAFKA_FOLLOW_UP, InsertAbilityPriority::Attack);
     scene.add_triggers(kit.triggers);
     scene.set_actions(kit.actions);
     Ok(())

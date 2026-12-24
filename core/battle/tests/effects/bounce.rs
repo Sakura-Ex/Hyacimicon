@@ -24,8 +24,11 @@ fn strike() -> Effect {
 
 fn scene(hits: u8, effects: Vec<Effect>, enemies: Vec<Unit>) -> Scenario {
     single_effect(
-        Effect::Bounce {
-            hits,
+        Effect::DynamicBounce {
+            selection: battle_core::model::BounceSelection::BoundFirst,
+            hits: battle_core::expression::Expression::Constant {
+                value: f64::from(hits),
+            },
             repeat_factor: 0.5,
             effects,
         },
@@ -76,7 +79,8 @@ fn no_remaining_candidates_stops_before_another_segment() {
 fn rejects_invalid_counts_and_decay() {
     for (hits, factor) in [(0, 1.), (1, -0.1), (2, 1.1), (2, f64::NAN)] {
         let mut s = scene(hits, vec![strike()], vec![unit("last", 1.)]);
-        let Effect::Bounce { repeat_factor, .. } = &mut s.allies[0].actions[0].effects[0] else {
+        let Effect::DynamicBounce { repeat_factor, .. } = &mut s.allies[0].actions[0].effects[0]
+        else {
             unreachable!()
         };
         *repeat_factor = factor;
@@ -255,7 +259,7 @@ fn random_bounce_draws_every_segment_and_blast_uses_its_own_primary_and_distance
     s.mechanics.traditional_summons.push(TraditionalSummon {
         owner: "hero".into(),
         id: "lightning_lord".into(),
-        stats: unit("summon", 120.).stats,
+        speed: 120.,
         action: attack,
     });
     s.max_actions = 1;
@@ -363,8 +367,9 @@ fn same_segment_splash_keeps_the_removed_memosprites_original_slot() {
     let mut enemy = unit("enemy", 80.);
     enemy.actions = vec![action(
         "strike",
-        vec![Effect::Bounce {
-            hits: 1,
+        vec![Effect::DynamicBounce {
+            selection: battle_core::model::BounceSelection::BoundFirst,
+            hits: battle_core::expression::Expression::Constant { value: 1. },
             repeat_factor: 1.,
             effects: vec![
                 damage(10., Target::ContextTarget),
@@ -404,10 +409,10 @@ fn same_segment_splash_keeps_the_removed_memosprites_original_slot() {
 
     // 改为首段击杀 3 号格，次段落到 1 号格的忆灵。扩散按落点原格命中 0 号格。
     s.allies[1].initial_hp = 5.;
-    let Effect::Bounce { hits, .. } = &mut s.waves[0][0].actions[0].effects[0] else {
+    let Effect::DynamicBounce { hits, .. } = &mut s.waves[0][0].actions[0].effects[0] else {
         unreachable!()
     };
-    *hits = 2;
+    *hits = Expression::Constant { value: 2. };
     let r = simulate(&s, 42).unwrap();
     assert!(!state(&r, "far").alive);
     assert!(!state(&r, "sprite").alive);
@@ -451,7 +456,7 @@ fn ally_after_summon_bounces_counts_and_retargets_the_same_distinct_hits() {
     s.mechanics.traditional_summons.push(TraditionalSummon {
         owner: "hero".into(),
         id: "lightning_lord".into(),
-        stats: unit("summon", 120.).stats,
+        speed: 120.,
         action: attack,
     });
     for u in s.allies.iter().chain(s.waves.iter().flatten()) {

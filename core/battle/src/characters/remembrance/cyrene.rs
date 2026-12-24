@@ -143,7 +143,6 @@ fn define(
                 max_stacks,
                 properties,
                 lifetime: None,
-                burn_ratio: None,
                 stack_mode: if max_stacks > 1 {
                     StackMode::AddBySource
                 } else {

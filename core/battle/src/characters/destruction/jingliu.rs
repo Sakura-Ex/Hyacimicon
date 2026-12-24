@@ -11,6 +11,7 @@ use crate::{
 use Target::{AbilityTarget, ContextTarget, EventSource, SelfUnit};
 
 const FORM: &str = "jingliu.transmigration";
+const ENTER: &str = "jingliu.enter_transmigration";
 const MOON: &str = "jingliu.moonlight";
 const SYZYGY: &str = "jingliu.syzygy";
 const COUNT: &str = "jingliu.loss_count";
@@ -87,7 +88,6 @@ fn define(
                 properties,
                 max_stacks: if id == MOON { 5 } else { 1 },
                 stack_mode: StackMode::AddBySource,
-                burn_ratio: None,
                 lifetime: timed.then_some(Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,
@@ -123,48 +123,48 @@ fn syzygy_limit(b: &CharacterBuild) -> f64 {
     }
 }
 
-fn enter(b: &CharacterBuild) -> Effect {
-    when(
-        Condition::All {
-            conditions: vec![
-                check(SYZYGY, Comparison::GreaterEqual, 2.),
-                Condition::Not {
-                    condition: has(FORM, SelfUnit).into(),
-                },
-                Condition::HasSelectableEnemy,
-            ],
-        },
-        vec![
-            add(FORM),
-            set(
-                SYZYGY,
-                Expr::Minimum {
-                    left: Expr::Add {
-                        left: var(SYZYGY).into(),
-                        right: n(if b.eidolons >= 6 { 3. } else { 1. }).into(),
-                    }
-                    .into(),
-                    right: n(syzygy_limit(b)).into(),
-                },
-            ),
-            Effect::Conditional {
-                condition: check(TURN, Comparison::Equal, 1.),
-                then_effects: vec![Effect::AdvanceNext {
-                    fraction: 1.,
-                    target: SelfUnit,
-                }],
-                else_effects: vec![Effect::Advance {
-                    fraction: 1.,
-                    target: SelfUnit,
-                }],
+fn entry_condition() -> Condition {
+    Condition::All {
+        conditions: vec![
+            check(SYZYGY, Comparison::GreaterEqual, 2.),
+            Condition::Not {
+                condition: has(FORM, SelfUnit).into(),
             },
+            Condition::HasSelectableEnemy,
         ],
-    )
+    }
+}
+fn entry_effects(b: &CharacterBuild) -> Vec<Effect> {
+    vec![
+        add(FORM),
+        set(
+            SYZYGY,
+            Expr::Minimum {
+                left: Expr::Add {
+                    left: var(SYZYGY).into(),
+                    right: n(if b.eidolons >= 6 { 3. } else { 1. }).into(),
+                }
+                .into(),
+                right: n(syzygy_limit(b)).into(),
+            },
+        ),
+        Effect::Conditional {
+            condition: check(TURN, Comparison::Equal, 1.),
+            then_effects: vec![Effect::AdvanceNext {
+                fraction: 1.,
+                target: SelfUnit,
+            }],
+            else_effects: vec![Effect::Advance {
+                fraction: 1.,
+                target: SelfUnit,
+            }],
+        },
+    ]
 }
 fn gain(b: &CharacterBuild) -> Vec<Effect> {
     vec![Effect::Conditional {
         condition: check(SYZYGY, Comparison::Less, syzygy_limit(b)),
-        then_effects: vec![change(SYZYGY, 1.), enter(b)],
+        then_effects: vec![change(SYZYGY, 1.), Effect::request_insert_effects(ENTER)],
         else_effects: if b.traces.b3 {
             vec![add(OVERFLOW)]
         } else {
@@ -423,12 +423,10 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
         amount: 15.,
         target: SelfUnit,
     });
-    listen(scene, BattleEvent::BattleStart, false, opening);
-    // 首波也会派发 WaveStart，每波只对当前在场敌人判定一次。
-    listen(
-        scene,
-        BattleEvent::WaveStart,
-        false,
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    // 朔望与能量仅在开战时获得，冻结每波判定一次。
+    scene.add_wave_opening(
+        priority::EnterBattle::CharacterBuff,
         vec![Effect::AddModifier {
             id: FROZEN.into(),
             stacks: n(1.),
@@ -502,7 +500,20 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         }
     }
     listen(scene, BattleEvent::TurnStart, true, vec![set(TURN, n(1.))]);
-    listen(scene, BattleEvent::WaveStart, false, vec![enter(b)]);
+    // 达标时登记，实际入态在插入窗口。转阶段暂时失去目标或受控时，保留朔望等待复查。
+    scene.set_insert_ability_priority(ENTER, InsertAbilityPriority::BuffSelf);
+    listen(
+        scene,
+        BattleEvent::WaveStart,
+        false,
+        vec![Effect::request_insert_effects(ENTER)],
+    );
+    scene.add_persistent_listener(
+        entry_condition(),
+        PersistentResponse::InsertEffects {
+            action: ENTER.into(),
+        },
+    );
     // 最后一层耗尽后保留转魄，直至本回合的插入终结技全部处理完。
     for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
         let mut effects = vec![when(
@@ -535,6 +546,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         normal(b, true),
         enhanced(b),
         ultimate(b, vec![drain()], gain(b)),
+        Action::insert_effects(ENTER, entry_effects(b)),
     ]);
     Ok(())
 }

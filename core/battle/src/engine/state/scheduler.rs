@@ -1,0 +1,340 @@
+//! 插入请求在入队时固定所在队列和次序。窗口决定可执行的队首，执行时再复查资格。
+use super::*;
+use std::collections::VecDeque;
+
+/// 核对声明使用的实际动作表。敌人可以到后续阶段才解锁动作，忆灵和变身有自己的表。
+pub(super) fn validate_priorities(s: &Scenario) -> Result<(), String> {
+    let m = &s.mechanics;
+    let has_action = |owner: &str, id: &str, request: Option<RequestKind>| {
+        let accepts = |action: &Action| {
+            action.id == id
+                && match request {
+                    Some(RequestKind::Ultimate | RequestKind::FreeUltimate) => {
+                        action.kind == ActionKind::Ultimate
+                    }
+                    Some(RequestKind::ExtraSkill) => action.kind == ActionKind::Skill,
+                    Some(RequestKind::ExtraTurn) => {
+                        matches!(action.kind, ActionKind::Basic | ActionKind::Skill)
+                    }
+                    Some(RequestKind::FollowUp | RequestKind::InsertEffects) => false,
+                    None => matches!(
+                        action.kind,
+                        ActionKind::InsertEffects | ActionKind::FollowUp | ActionKind::Skill
+                    ),
+                }
+        };
+        !id.trim().is_empty()
+            && s.allies
+                .iter()
+                .chain(s.waves.iter().flatten())
+                .chain(m.memosprites.iter().map(|sprite| &sprite.unit))
+                .filter(|u| u.id == owner)
+                .map(|u| u.actions.as_slice())
+                .chain(
+                    m.transformations
+                        .values()
+                        .filter(|f| f.entity_id == owner)
+                        .map(|f| f.entity_actions.as_slice()),
+                )
+                .chain(
+                    m.enemy_phases
+                        .get(owner)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|phase| phase.actions.as_deref()),
+                )
+                .flatten()
+                .any(accepts)
+    };
+    for (owner, rules) in &m.insert_action_priorities {
+        for (index, rule) in rules.iter().enumerate() {
+            if !has_action(owner, &rule.action, Some(rule.kind))
+                || rules[..index]
+                    .iter()
+                    .any(|r| r.kind == rule.kind && r.action == rule.action)
+            {
+                return Err(format!("invalid or duplicate insert_action_priorities[{owner:?}][{index}] for {:?} {:?}", rule.kind, rule.action));
+            }
+        }
+    }
+    for (owner, rules) in &m.insert_abilities {
+        for id in rules.keys() {
+            if !has_action(owner, id, None) {
+                return Err(format!("invalid insert_abilities[{owner:?}][{id:?}]"));
+            }
+        }
+    }
+    Ok(())
+}
+
+enum ReadyRequest {
+    Turn(usize),
+    Ability(usize),
+}
+
+/// 插入行动与插入能力分别排队。出队时由 [State::ready_request] 判断当前可用的窗口。
+#[derive(Clone, Default)]
+pub(in crate::engine) struct PendingQueue {
+    /// 一次纯效果内部的嵌套通知仍能看到该请求占用的位置。
+    pub(in crate::engine) active_effect: Option<(usize, ActionId)>,
+    /// 开始通知期间单独保留原目标。嵌套监听可以临时切换选人上下文。
+    pub(in crate::engine) starting_target: Option<usize>,
+    turns: VecDeque<(InsertActionPriority, Pending)>,
+    abilities: VecDeque<(InsertAbilityPriority, Pending)>,
+}
+
+impl PendingQueue {
+    pub(in crate::engine) const LIMIT: usize = 10_000;
+
+    pub(in crate::engine) fn len(&self) -> usize {
+        self.turns.len() + self.abilities.len()
+    }
+
+    /// 换阶段后动作下标失效。未选招的回合和独立召唤物仍沿用自己的请求。
+    pub(in crate::engine) fn replace_actions(&mut self, actor: usize) {
+        self.turns
+            .retain(|(_, p)| p.actor != actor || p.action.is_none());
+        self.abilities
+            .retain(|(_, p)| p.actor != actor || p.summon.is_some() || p.action.is_none());
+    }
+
+    pub(in crate::engine) fn remove_actor(&mut self, actor: usize) {
+        self.clear_inserts(actor);
+        self.turns.retain(|(_, p)| p.actor != actor);
+        self.abilities.retain(|(_, p)| p.actor != actor);
+    }
+
+    pub(in crate::engine) fn remove_summons(&mut self, owner: usize) {
+        self.abilities
+            .retain(|(_, p)| p.actor != owner || p.summon.is_none());
+    }
+
+    /// 只撤销指定监听的插入位置，保持其他请求的相对顺序。
+    pub(in crate::engine) fn cancel_ordered(
+        &mut self,
+        actor: usize,
+        action: ActionId,
+        kind: RequestKind,
+    ) {
+        self.abilities.retain(|(_, p)| {
+            p.actor != actor || p.summon.is_some() || p.action != Some(action) || p.kind != kind
+        });
+    }
+
+    pub(in crate::engine) fn clear_inserts(&mut self, actor: usize) {
+        // 死亡或退场结束本次绑定。复活后可重新申请，不能继承原队列位置。
+        if self.starting_target == Some(actor)
+            || self.active_effect.is_some_and(|(owner, _)| owner == actor)
+        {
+            self.active_effect = None;
+        }
+        self.abilities.retain(|(_, p)| {
+            p.kind != RequestKind::InsertEffects
+                || (p.actor != actor && p.primary_target != Some(actor))
+        });
+    }
+
+    pub(in crate::engine) fn has_ultimate(&self, actor: usize) -> bool {
+        self.turns
+            .iter()
+            .any(|(_, p)| p.actor == actor && p.kind == RequestKind::Ultimate)
+    }
+    pub(in crate::engine) fn has_follow_up(&self, actor: usize, action: ActionId) -> bool {
+        self.abilities.iter().any(|(_, p)| {
+            p.kind == RequestKind::FollowUp
+                && p.actor == actor
+                && p.summon.is_none()
+                && p.action == Some(action)
+        })
+    }
+
+    pub(in crate::engine) fn duplicate(&self, request: &Pending) -> bool {
+        use TargetPolicy::{AllyCounter, Counter};
+        match request.target_policy {
+            TargetPolicy::ResumeTurn => self.turns.iter().any(|(_, p)| {
+                p.actor == request.actor && p.target_policy == TargetPolicy::ResumeTurn
+            }),
+            _ if request.kind == RequestKind::InsertEffects => {
+                self.abilities.iter().any(|(_, p)| {
+                    p.kind == request.kind && p.actor == request.actor && p.action == request.action
+                })
+            }
+            Counter | AllyCounter { .. } => self.abilities.iter().any(|(_, p)| {
+                p.actor == request.actor
+                    && p.action == request.action
+                    && match (p.target_policy, request.target_policy) {
+                        (Counter, Counter) => true,
+                        (AllyCounter { attack: a, .. }, AllyCounter { attack: b, .. }) => a == b,
+                        _ => false,
+                    }
+            }),
+            _ if request.kind == RequestKind::FreeUltimate => self.turns.iter().any(|(_, p)| {
+                p.kind == RequestKind::FreeUltimate
+                    && p.actor == request.actor
+                    && p.action == request.action
+            }),
+            _ => request.kind == RequestKind::Ultimate && self.has_ultimate(request.actor),
+        }
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 动作下标绑定当前执行者的动作表。换阶段时先撤销旧请求，召唤轴不借用主人的动作下标。
+    fn ability_priority(&self, request: &Pending) -> InsertAbilityPriority {
+        let caster = &self.units[request.actor];
+        if let (None, Some(action)) = (request.summon, request.action) {
+            if let Some(rule) = self
+                .input
+                .mechanics
+                .insert_ability(caster.spec.id, &caster.spec.actions.get(action).id)
+            {
+                return rule.priority;
+            }
+        }
+        if request.kind == RequestKind::InsertEffects {
+            InsertAbilityPriority::Unspecified
+        } else if caster.ally {
+            InsertAbilityPriority::Attack
+        } else {
+            InsertAbilityPriority::EnemyAttack
+        }
+    }
+
+    /// 额外战技可以是助战行动，也可以是普通插入能力。按申请方式区分同一招式的不同用途。
+    fn action_priority(&self, request: &Pending) -> Option<InsertActionPriority> {
+        let default = match request.kind {
+            RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn => {
+                Some(InsertActionPriority::Normal)
+            }
+            RequestKind::ExtraSkill => None,
+            RequestKind::FollowUp | RequestKind::InsertEffects => return None,
+        };
+        let Some(action) = request.action else {
+            return default;
+        };
+        let caster = &self.units[request.actor];
+        let Some(rules) = self
+            .input
+            .mechanics
+            .insert_action_priorities
+            .get(caster.spec.id)
+        else {
+            return default;
+        };
+        let id = &caster.spec.actions.get(action).id;
+        rules
+            .iter()
+            .find(|r| r.kind == request.kind && r.action == *id)
+            .map(|r| r.priority)
+            .or(default)
+    }
+
+    /// 在入队时固定优先级，同级按成功入队的次序结算。未选招的回合由发起方标明来源。
+    pub(in crate::engine) fn queue_pending(
+        &mut self,
+        request: Pending,
+        turn: Option<InsertActionPriority>,
+    ) {
+        if let Some(priority) = turn.or_else(|| self.action_priority(&request)) {
+            let turns = &mut self.pending.turns;
+            let at = turns.partition_point(|(key, _)| *key <= priority);
+            turns.insert(at, (priority, request));
+        } else {
+            let priority = self.ability_priority(&request);
+            let abilities = &mut self.pending.abilities;
+            let at = abilities.partition_point(|(key, _)| *key <= priority);
+            abilities.insert(at, (priority, request));
+        }
+    }
+
+    /// 插入终结技也能触发这类请求，先执行再恢复原选招。
+    pub(in crate::engine) fn uninterrupted_turn(&self) -> Option<usize> {
+        let ids = &self.input.mechanics.uninterruptible_extra_turns;
+        if ids.is_empty() {
+            return None;
+        }
+        self.pending.turns.iter().position(|(_, p)| {
+            p.kind == RequestKind::ExtraTurn
+                && ids.contains(self.units[p.actor].spec.id)
+                && (self.units[p.actor].ally || !self.enemy_timeline_suspension.active())
+        })
+    }
+
+    /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
+    fn ready_request(&self) -> Option<ReadyRequest> {
+        if let Some(i) = self.uninterrupted_turn() {
+            return Some(ReadyRequest::Turn(i));
+        }
+        let turns = &self.pending.turns;
+        // 同回合续选前可以插入终结技和追击，普通额外回合等本回合结束。
+        let index = if !self.continuations.is_empty() {
+            turns.iter().position(|(_, p)| {
+                p.kind != RequestKind::ExtraTurn
+                    && (!self.enemy_timeline_suspension.active()
+                        || self.units[p.actor].ally
+                        || !self.units[p.actor].alive())
+            })
+        } else if self.enemy_timeline_suspension.active() {
+            turns
+                .iter()
+                .position(|(_, p)| self.units[p.actor].ally || !self.units[p.actor].alive())
+        } else {
+            (!turns.is_empty()).then_some(0)
+        };
+        if let Some(i) = index {
+            if self.turn.is_none() || turns[i].1.kind != RequestKind::ExtraTurn {
+                return Some(ReadyRequest::Turn(i));
+            }
+            if !matches!(self.turn, Some(NaturalTurn::Selecting(_))) {
+                return None;
+            }
+        }
+        // 选招前先结清形态、结界和治疗。普通追击、额外战技等原回合选招后才可执行。
+        if self.continuations.is_empty() && matches!(self.turn, Some(NaturalTurn::Selecting(_))) {
+            return self
+                .pending
+                .abilities
+                .iter()
+                .position(|(_, p)| p.kind == RequestKind::InsertEffects)
+                .map(ReadyRequest::Ability);
+        }
+        (!self.pending.abilities.is_empty()).then_some(ReadyRequest::Ability(0))
+    }
+    pub(in crate::engine) fn has_ready_request(&self) -> bool {
+        self.ready_request().is_some()
+    }
+
+    pub(in crate::engine) fn take_ending_extra_turn(&mut self) -> Option<usize> {
+        let actor = self.closing_extra_turn?;
+        if let Some(ReadyRequest::Turn(i)) = self.ready_request() {
+            if matches!(
+                self.pending.turns[i].1.kind,
+                RequestKind::Ultimate | RequestKind::FreeUltimate
+            ) {
+                return None;
+            }
+        }
+        self.closing_extra_turn = None;
+        Some(actor)
+    }
+
+    pub(in crate::engine) fn pop_ready_request(&mut self) -> Option<Pending> {
+        match self.ready_request()? {
+            ReadyRequest::Turn(i) => self.pending.turns.remove(i).map(|(_, p)| p),
+            ReadyRequest::Ability(i) => self.pending.abilities.remove(i).map(|(_, p)| p),
+        }
+    }
+
+    /// 动作额度耗尽时也遵守正常队首。纯效果可以收尾，不能越过一次待执行的行动。
+    pub(in crate::engine) fn pop_finishing_effect(&mut self) -> Option<Pending> {
+        let ReadyRequest::Ability(i) = self.ready_request()? else {
+            return None;
+        };
+        if self.closing_extra_turn.is_some()
+            || self.pending.abilities[i].1.kind != RequestKind::InsertEffects
+        {
+            return None;
+        }
+        self.pending.abilities.remove(i).map(|(_, p)| p)
+    }
+}

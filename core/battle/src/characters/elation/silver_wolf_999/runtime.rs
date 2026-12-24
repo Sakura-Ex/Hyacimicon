@@ -138,11 +138,7 @@ const KEYS: [&str; 7] = {
 
 pub(super) fn variables() -> impl Iterator<Item = (&'static str, f64)> {
     KEYS.into_iter().enumerate().map(|(slot, key)| {
-        let initial = if slot == PROBABILITY.index() || slot == ARMED.index() {
-            1.
-        } else {
-            0.
-        };
+        let initial = if slot == PROBABILITY.index() { 1. } else { 0. };
         (key, initial)
     })
 }
@@ -318,7 +314,8 @@ impl SilverWolf999 {
     fn continuation(values: &dyn Values) -> Result<Option<(ResourceId, f64)>, String> {
         let resume = Resume::decode(values.value(CONTINUE));
         match resume {
-            Resume::Waiting { extra } => {
+            // 续射回合可能在选招前作废。进度保留原费用，是否仍在排队由引擎判断。
+            Resume::Waiting { extra } | Resume::Queued { extra } => {
                 resume.barrage(values, extra)?;
                 Ok(Some((CONTINUE, *Resume::Queued { extra }.value())))
             }

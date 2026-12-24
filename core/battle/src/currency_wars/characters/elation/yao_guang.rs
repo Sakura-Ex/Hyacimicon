@@ -4,7 +4,7 @@ use crate::{
     model::*,
 };
 
-pub(crate) const REACTIONS: Reactions = Reactions {
+const REACTIONS: Reactions = Reactions {
     fortune: FortuneTargets::AllHit,
     passive_team_boost: true,
     after_moment_energy: Some(20.),

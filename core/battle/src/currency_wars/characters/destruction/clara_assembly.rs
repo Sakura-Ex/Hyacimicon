@@ -29,7 +29,6 @@ pub(crate) fn install(
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
                     lifetime: None,
-                    burn_ratio: None,
                     properties: vec![PropertyChange {
                         property: Property::DamageBonusAgainstElite,
                         value: Expression::Constant {
@@ -40,20 +39,21 @@ pub(crate) fn install(
                 None,
             )
             .map_err(|id| format!("conflicting Clara modifier {id}"))?;
-        scene.add_trigger(Trigger {
-            owner,
-            event: BattleEvent::BattleStart,
-            subject: None,
-            action: None,
-            uses: 1,
-            expires_on: None,
-            duration: 0,
-            effects: vec![Effect::AddModifier {
-                id,
-                stacks: Expression::Constant { value: 1. },
-                target: Target::SelfUnit,
-            }],
-        });
+        scene.add_trigger_at(
+            priority::EnterBattle::CharacterBuff as i32,
+            Trigger {
+                uses: 1,
+                ..Trigger::new(
+                    owner,
+                    BattleEvent::BattleStart,
+                    vec![Effect::AddModifier {
+                        id,
+                        stacks: Expression::Constant { value: 1. },
+                        target: Target::SelfUnit,
+                    }],
+                )
+            },
+        );
     }
     super::svarog_parts::install(scene, svarog)?;
     super::svarog::install(scene, svarog)

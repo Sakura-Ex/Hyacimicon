@@ -55,11 +55,11 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
-    /// 按队员下标绑定银狼的欢愉规则，持有者的额外回合不可打断。
+    /// 按实例名绑定银狼的欢愉规则，持有者的额外回合不可打断。
     pub(crate) fn register_silver_wolf_999(&mut self, kit: SilverWolf999) -> Result<(), String> {
         self.check_silver_wolf_999()?;
         let owner = &self.allies[self.index].id;
-        self.mechanics.characters.silver_wolf_999 = Some((self.index, kit));
+        self.mechanics.characters.silver_wolf_999 = Some((owner.clone(), kit));
         self.mechanics
             .uninterruptible_extra_turns
             .insert(owner.clone());

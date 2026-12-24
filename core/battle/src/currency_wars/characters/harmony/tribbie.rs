@@ -68,7 +68,6 @@ fn back_passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Resu
                 }],
                 stack_mode: StackMode::AddBySource,
                 max_stacks: 3,
-                burn_ratio: None,
                 lifetime: None,
             },
             None,

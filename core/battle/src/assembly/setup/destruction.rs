@@ -40,20 +40,6 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
-    /// 机械猎犬自行拉条，监听与召唤物一起按克拉拉实例生成。
-    pub(crate) fn add_svarog_hound(&mut self, ultra: bool) -> Result<(), String> {
-        let (hound, mut listener) =
-            crate::currency_wars::characters::destruction::svarog_parts::hound(
-                self.owner(),
-                &self.unit().stats,
-                ultra,
-            );
-        listener.owner.clone_from(&hound.id);
-        self.add_summon(hound)?;
-        self.mechanics.triggers.push(listener);
-        Ok(())
-    }
-
     pub(crate) fn prepare_memosprite_speeds(&mut self) {
         for sprite in &self.mechanics.memosprites {
             self.mechanics
@@ -75,7 +61,8 @@ impl CharacterSetup<'_> {
     pub(crate) fn register_khaslana(
         &mut self,
         form: Transformation,
-        listeners: Vec<Trigger>,
+        listeners: Vec<(i32, Trigger)>,
+        inserts: &[(&str, InsertAbilityPriority)],
     ) -> Result<(), String> {
         if form.entity_id != self.khaslana_id() || self.has_transformation() {
             return Err(format!(
@@ -84,9 +71,13 @@ impl CharacterSetup<'_> {
             ));
         }
         self.check_entity_id(&form.entity_id)?;
-        for mut trigger in listeners {
+        for &(action, at) in inserts {
+            self.mechanics
+                .set_insert_ability_priority(&form.entity_id, action, at);
+        }
+        for (priority, mut trigger) in listeners {
             trigger.owner.clone_from(&form.entity_id);
-            self.mechanics.triggers.push(trigger);
+            self.mechanics.register_trigger_at(priority, trigger);
         }
         self.mechanics
             .transformations
@@ -114,10 +105,7 @@ impl CharacterSetup<'_> {
         self.add_summon(TraditionalSummon {
             id: id.clone(),
             owner: owner.clone(),
-            stats: Stats {
-                speed,
-                ..self.unit().stats.clone()
-            },
+            speed,
             action,
         })?;
         self.mechanics.challenge_reduction = Some((owner, key.into()));

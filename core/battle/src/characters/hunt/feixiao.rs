@@ -142,7 +142,6 @@ fn register(
             ModifierDefinition {
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
-                burn_ratio: None,
                 lifetime: turns.map(|ticks| Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,
@@ -368,10 +367,8 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
         10.,
         b.break_damage,
     );
-    scene.add_trigger(hook(
-        BattleEvent::WaveStart,
-        None,
-        None,
+    scene.add_wave_opening(
+        priority::EnterBattle::CharacterDamage,
         vec![
             apply(CRIT),
             Effect::AttackInstance { effects: hits },
@@ -381,7 +378,7 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
                 from_any_source: false,
             },
         ],
-    ));
+    );
     Ok(())
 }
 
@@ -438,9 +435,8 @@ impl Skills<'_> {
             opening.push(gain(n(1.)));
             technique(scene, b)?;
         }
-        if !opening.is_empty() {
-            scene.add_trigger(hook(BattleEvent::BattleStart, None, None, opening));
-        }
+        scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+        scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
         let chase = follow(scene, b)?;
         scene.set_actions(vec![direct(b, true), direct(b, false), chase]);
         self.ultimate.install(scene, b);

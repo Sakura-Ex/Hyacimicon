@@ -9,6 +9,8 @@ use crate::{
 };
 use Target::{AbilityTarget, AllEnemies, ContextTarget, EventSource, SelfUnit};
 
+const COUNTER: &str = "clara.counter";
+const ENHANCED: &str = "clara.enhanced";
 const MARK: &str = "clara.mark";
 const CHARGE: &str = "clara.charge";
 const GUARD: &str = "clara.guard";
@@ -97,7 +99,6 @@ pub(crate) fn status(properties: Vec<PropertyChange>, turns: Option<u32>) -> Mod
         }),
         stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
-        burn_ratio: None,
     }
 }
 
@@ -224,22 +225,18 @@ fn counter(input: &CharacterBuild, p: &Parameters, upgrades: &Upgrades, enhanced
         }
         effects.push(area(TargetArea::Splash, adjacent));
     }
-    let id = if enhanced {
-        "clara.enhanced"
-    } else {
-        "clara.counter"
-    };
+    let id = if enhanced { ENHANCED } else { COUNTER };
     action(id, ActionKind::FollowUp, 5., effects)
 }
 
 fn reactions(input: &CharacterBuild) -> Vec<Effect> {
     let normal = Effect::RequestFrontCounterOnAllyAttacked {
-        action: "clara.counter".into(),
+        action: COUNTER.into(),
         on_invalid: CounterFallback::Cancel,
         on_queued: vec![],
     };
     let enhanced = Effect::RequestFrontCounterOnAllyAttacked {
-        action: "clara.enhanced".into(),
+        action: ENHANCED.into(),
         on_invalid: CounterFallback::Cancel,
         on_queued: vec![set(
             CHARGE,
@@ -406,8 +403,8 @@ pub(crate) fn install_with(
             vec![apply(REDUCTION, SelfUnit)],
         ));
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     scene.add_triggers([
-        trigger(BattleEvent::BattleStart, None, opening),
         trigger(
             BattleEvent::Revive,
             Some(owner.clone()),
@@ -449,5 +446,8 @@ pub(crate) fn install_with(
         counter(input, p, upgrades, false),
         counter(input, p, upgrades, true),
     ]);
+    for id in [COUNTER, ENHANCED] {
+        scene.set_insert_ability_priority(id, InsertAbilityPriority::Attack);
+    }
     Ok(())
 }
