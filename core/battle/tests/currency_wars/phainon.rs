@@ -346,6 +346,83 @@ fn back_e6_true_damage_tracks_highest_max_hp_even_when_injured() {
         damage * 0.36,
     );
 }
+#[test]
+fn second_five_register_opening_and_attacks_on_the_executing_unit() {
+    use BattleRow::{Back, Front};
+    let ids = [
+        ("clara", 1107),
+        ("moon", 1213),
+        ("xueyi", 1214),
+        ("p", 1408),
+    ];
+    for wars in [false, true] {
+        let mut rows: Vec<_> = ids.iter().map(|&(id, _)| (unit(id, 100.), Front)).collect();
+        if wars {
+            rows[0].1 = Back;
+            rows[3].1 = Back;
+            rows.push((unit("terra", 100.), Back));
+        }
+        let mut s = super::quantum_scene(rows, 2);
+        for foe in &s.waves[0] {
+            s.mechanics.natural_weaknesses.insert(
+                foe.id.clone(),
+                vec![Element::Physical, Element::Quantum, Element::Imaginary],
+            );
+        }
+        let mut builds = ids
+            .map(|(id, n)| {
+                let mut b = CharacterBuild::new(id, if wars { n * 100 + 2 } else { n });
+                b.technique = !wars;
+                b.traces.b1 = true;
+                b.ex_rank = id == "moon";
+                b
+            })
+            .to_vec();
+        let mut team = TeamBuild::default();
+        if wars {
+            let mut terra = CharacterBuild::new("terra", 141402);
+            terra.eidolons = 5;
+            builds.push(terra);
+            builds.reverse();
+            team.imbibitor_lunae = vec![ImbibitorLunaePath::Counter];
+        } else {
+            s.mechanics.currency_wars.clear();
+        }
+        s.install_lineup(&builds, team).unwrap();
+        let m = &s.mechanics;
+        let opening = |id: &str, at| {
+            assert!(
+                m.priority_triggers.get(&at).is_some_and(|ts| ts
+                    .iter()
+                    .any(|t| t.owner == id && t.event == BattleEvent::BattleStart)),
+                "{id} at {at}"
+            )
+        };
+        let attack = |id: &str, key: &str| {
+            assert_eq!(
+                m.insert_abilities[id][key].priority,
+                InsertAbilityPriority::Attack
+            )
+        };
+        for (id, _) in ids {
+            opening(id, -80);
+        }
+        attack("clara", "clara.enhanced");
+        attack("moon", "imbibitor_lunae.ex_rank");
+        attack("xueyi", "xueyi.follow_up");
+        if wars {
+            opening("terra", -80);
+            attack("moon", "imbibitor_lunae.counter");
+        } else {
+            opening("moon", -60);
+            opening("xueyi", -60);
+            attack("clara", "clara.counter");
+            attack(&m.transformations["p"].entity_id, "phainon.counter");
+        }
+        simulate(&s, 42).unwrap();
+    }
+}
+
 #[cfg(feature = "diagnostics")]
 #[test]
 fn first_ten_mixed_rosters_replay_with_reversed_registration() {

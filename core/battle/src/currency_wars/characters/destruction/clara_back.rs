@@ -308,8 +308,9 @@ pub(crate) fn install(
             ),
         ]);
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
+    scene.set_insert_ability_priority(COUNTER, InsertAbilityPriority::Attack);
     scene.add_triggers([
-        trigger(BattleEvent::BattleStart, None, opening.clone()),
         trigger(BattleEvent::Revive, Some(&owner), opening),
         trigger(
             BattleEvent::AfterFrontTargetAttacked,

@@ -218,7 +218,11 @@ fn two_groups_reward_waveflair_twice_but_fortune_only_once() {
             damage(1., Target::AllEnemies),
             Effect::AttackFinish,
         ];
-        s.allies[2].actions = vec![action("double", [group.clone(), group].concat())];
+        *s.allies[2]
+            .actions
+            .iter_mut()
+            .find(|a| a.kind == Basic)
+            .unwrap() = action("double", [group.clone(), group].concat());
         let r = play(&s, &[(2, Basic, None)]);
         close(state(&r, "wave").dynamic_values["aventurine_sp/heat"], 2.);
         close(super::enemy_loss(&r, 0), 4. + 20. * (1. + 100. / 260.));

@@ -181,11 +181,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, svarog: &SvarogBuild) -> R
     if !(3001..=3004).any(|id| svarog.has(id)) {
         let initial = on_snap(svarog);
         if !initial.is_empty() {
-            scene.add_trigger(Trigger::new(
-                scene.owner(),
-                BattleEvent::BattleStart,
-                initial,
-            ));
+            scene.add_opening(priority::EnterBattle::CharacterBuff, initial);
         }
     }
     Ok(())

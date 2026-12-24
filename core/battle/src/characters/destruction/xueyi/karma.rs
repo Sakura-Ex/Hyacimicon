@@ -271,5 +271,6 @@ pub(super) fn install(
         },
     );
     scene.add_action(action);
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     Ok(())
 }

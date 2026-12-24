@@ -293,5 +293,5 @@ pub(super) fn install(
         end_effects,
         remaining_resource: REMAINING.into(),
     };
-    scene.register_khaslana(form, listeners)
+    scene.register_khaslana(form, listeners, &[(COUNTER, InsertAbilityPriority::Attack)])
 }

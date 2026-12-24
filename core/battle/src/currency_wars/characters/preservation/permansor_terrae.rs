@@ -467,16 +467,14 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String>
                     None,
                 )
                 .map_err(conflict)?;
-            scene.add_trigger(listener(
-                BattleEvent::BattleStart,
-                None,
-                None,
+            scene.add_opening(
+                priority::EnterBattle::CharacterBuff,
                 vec![Effect::AddModifier {
                     id,
                     stacks: n(1.),
                     target: Target::AllAllies,
                 }],
-            ));
+            );
         }
     }
     if rank < 6 {

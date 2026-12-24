@@ -62,6 +62,7 @@ impl CharacterSetup<'_> {
         &mut self,
         form: Transformation,
         listeners: Vec<(i32, Trigger)>,
+        inserts: &[(&str, InsertAbilityPriority)],
     ) -> Result<(), String> {
         if form.entity_id != self.khaslana_id() || self.has_transformation() {
             return Err(format!(
@@ -70,6 +71,10 @@ impl CharacterSetup<'_> {
             ));
         }
         self.check_entity_id(&form.entity_id)?;
+        for &(action, at) in inserts {
+            self.mechanics
+                .set_insert_ability_priority(&form.entity_id, action, at);
+        }
         for (priority, mut trigger) in listeners {
             trigger.owner.clone_from(&form.entity_id);
             self.mechanics.register_trigger_at(priority, trigger);

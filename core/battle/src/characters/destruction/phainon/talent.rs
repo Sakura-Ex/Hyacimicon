@@ -78,18 +78,6 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     modifiers(scene, b)?;
     let owner = scene.owner().to_owned();
     let me = Some(owner.clone());
-    let mut listen = |event, subject, action: Option<&str>, effects| {
-        scene.add_trigger(Trigger {
-            owner: owner.clone(),
-            event,
-            subject,
-            action: action.map(str::to_owned),
-            uses: 0,
-            effects,
-            expires_on: None,
-            duration: 0,
-        })
-    };
     let mut opening = vec![];
     if b.traces.b1 {
         opening.push(flame(1.));
@@ -115,10 +103,22 @@ pub(super) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
                 }],
             },
         ]);
-        listen(WaveStart, None, None, vec![request(TECHNIQUE)]);
     }
-    if !opening.is_empty() {
-        listen(BattleStart, None, None, opening);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    let mut listen = |event, subject, action: Option<&str>, effects| {
+        scene.add_trigger(Trigger {
+            owner: owner.clone(),
+            event,
+            subject,
+            action: action.map(str::to_owned),
+            uses: 0,
+            effects,
+            expires_on: None,
+            duration: 0,
+        })
+    };
+    if b.technique {
+        listen(WaveStart, None, None, vec![request(TECHNIQUE)]);
     }
     let enemy = || not(Condition::EventSourceInTeam);
     listen(

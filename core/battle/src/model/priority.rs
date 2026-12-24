@@ -295,13 +295,13 @@ pub enum EnterBattle {
     BeforeBattle = -85,
     /// `CharacterBuffAdv` 待设计。
     EarlyBuff = -81,
-    /// `CharacterBuff` 已接入图鉴前五位的对应开场效果。
+    /// `CharacterBuff` 已接入图鉴前十位的对应开场增益。
     CharacterBuff = -80,
     /// `CharacterLateBuff` 待设计。
     LateBuff = -79,
     /// `StanceBreak` 待设计。
     StanceBreak = -70,
-    /// `AvatarDamage` 已接入图鉴前五位的对应开场效果。
+    /// `AvatarDamage` 已接入前五位的对应开场效果、饮月秘技和雪衣秘技申请。
     CharacterDamage = -60,
     /// `FeverBreak` 待设计。
     FeverBreak = -59,

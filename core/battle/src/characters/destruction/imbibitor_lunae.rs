@@ -557,14 +557,6 @@ pub(crate) fn install_with(
             vec![charge(n(0.))],
         ));
     }
-    if input.technique {
-        opening.push(gain_scales(1.));
-        opening.push(area(
-            TargetArea::All,
-            hit(input, ContextTarget, AttackType::Maze, 1.2, 0.),
-        ));
-        opening.push(Effect::AttackFinish);
-    }
     let max_cost = 3u8
         .checked_add(rules.extra_costs)
         .ok_or("too many enhanced basic tiers")?;
@@ -584,11 +576,23 @@ pub(crate) fn install_with(
     actions.push(ultimate(input, &rules));
     if input.ex_rank {
         actions.push(ex_attack(input));
+        scene.set_insert_ability_priority(EX_ATTACK, InsertAbilityPriority::Attack);
     }
     scene.set_actions(actions);
     opening.extend(rules.opening);
-    if !opening.is_empty() {
-        scene.add_trigger(trigger(BattleEvent::BattleStart, None, opening));
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    if input.technique {
+        scene.add_opening(
+            priority::EnterBattle::CharacterDamage,
+            vec![
+                gain_scales(1.),
+                area(
+                    TargetArea::All,
+                    hit(input, ContextTarget, AttackType::Maze, 1.2, 0.),
+                ),
+                Effect::AttackFinish,
+            ],
+        );
     }
     scene.add_triggers(rules.triggers);
     Ok(())
