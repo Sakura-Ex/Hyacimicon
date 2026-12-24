@@ -312,9 +312,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .iter()
                 .any(|&j| self.is_primary_enemy(i, j))
             {
-                self.write_resource(i, i, slot, next)?;
-                // 跨波接续尚未打完的攻击，按连携行动排队。普通额外回合由发起者另行申请。
-                self.request_extra_turn(i, InsertActionPriority::Chain)?;
+                // 续放回合出队后若又发生清场，下一波可用原进度重新申请。
+                if self.enqueue_if_new(
+                    Pending {
+                        actor: i,
+                        kind: RequestKind::ExtraTurn,
+                        summon: None,
+                        action: None,
+                        primary_target: None,
+                        target_policy: state::TargetPolicy::ResumeTurn,
+                    },
+                    Some(InsertActionPriority::Chain),
+                )? {
+                    self.write_resource(i, i, slot, next)?;
+                }
             }
         }
         Ok(())

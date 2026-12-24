@@ -314,7 +314,8 @@ impl SilverWolf999 {
     fn continuation(values: &dyn Values) -> Result<Option<(ResourceId, f64)>, String> {
         let resume = Resume::decode(values.value(CONTINUE));
         match resume {
-            Resume::Waiting { extra } => {
+            // 续射回合可能在选招前作废。进度保留原费用，是否仍在排队由引擎判断。
+            Resume::Waiting { extra } | Resume::Queued { extra } => {
                 resume.barrage(values, extra)?;
                 Ok(Some((CONTINUE, *Resume::Queued { extra }.value())))
             }

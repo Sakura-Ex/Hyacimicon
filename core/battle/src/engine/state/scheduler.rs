@@ -151,6 +151,9 @@ impl PendingQueue {
     pub(in crate::engine) fn duplicate(&self, request: &Pending) -> bool {
         use TargetPolicy::{AllyCounter, Counter};
         match request.target_policy {
+            TargetPolicy::ResumeTurn => self.turns.iter().any(|(_, p)| {
+                p.actor == request.actor && p.target_policy == TargetPolicy::ResumeTurn
+            }),
             _ if request.kind == RequestKind::InsertEffects => {
                 self.abilities.iter().any(|(_, p)| {
                     p.kind == request.kind && p.actor == request.actor && p.action == request.action

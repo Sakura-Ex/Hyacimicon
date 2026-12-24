@@ -78,6 +78,38 @@ fn war_score_and_caps_are_independent_of_energy() {
     close(score(&play(&s, &[(0, Ultimate, None)])), 300.);
 }
 #[test]
+fn wave_change_during_resume_start_requeues_the_barrage() {
+    let mut s = elation_scene(vec![(unit("wolf", 100.), Front)], 3, false);
+    s.install_lineup(&[elation_build("wolf", 150602)], elation_team(1.))
+        .unwrap();
+    let mut foes = s.waves.remove(0);
+    for foe in &mut foes[..2] {
+        foe.initial_hp = 0.01;
+    }
+    s.waves = foes.into_iter().map(|foe| vec![foe]).collect();
+    s.max_actions = 3;
+    s.mechanics.triggers.push(Trigger::new(
+        "wolf",
+        BattleEvent::ExtraTurnStart,
+        vec![Effect::Conditional {
+            condition: Condition::AfterFirstWave,
+            then_effects: vec![damage(1., Target::AllEnemies)],
+            else_effects: vec![],
+        }],
+    ));
+    let r = play(
+        &s,
+        &[(0, Ultimate, None), (0, Basic, None), (0, Basic, None)],
+    );
+    assert_eq!(r.waves_cleared, 2);
+    close(r.elapsed_av, 0.);
+    let values = &state(&r, "wolf").dynamic_values;
+    close(values["silver_wolf_999/hits"], 0.);
+    close(values["silver_wolf_999/remain"], 2.);
+    assert!(super::enemy_loss(&r, 2) > 99.);
+}
+
+#[test]
 fn cross_wave_barrage_resumes_at_the_same_av_and_charges_once() {
     let mut s = scene(elation_build("wolf", 150602), 1.);
     let next = s.waves[0].pop().unwrap();
