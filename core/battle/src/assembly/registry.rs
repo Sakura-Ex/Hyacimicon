@@ -636,7 +636,31 @@ const ROBIN: CharacterRegistration = CharacterRegistration {
     install: |scene, build, _, _| crate::characters::harmony::robin::install(scene, build),
 };
 
+const FIREFLY: CharacterRegistration = CharacterRegistration {
+    id: 1310,
+    base_id: 1310,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Fire,
+    row: BattleRow::Front,
+    max_energy: 240.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::destruction::firefly::install(scene, build),
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    FIREFLY,
+    CharacterRegistration {
+        id: 131002,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 120.,
+        install: |scene, build, _, _| {
+            crate::currency_wars::characters::destruction::firefly::install(scene, build)
+        },
+        ..FIREFLY
+    },
     ROBIN,
     CharacterRegistration {
         id: 130902,

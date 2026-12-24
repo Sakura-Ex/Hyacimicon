@@ -40,6 +40,10 @@ pub enum Property {
     DotVulnerabilityOnce,
     /// 为持有者的属性削韧段提供额外的超击破转化倍率。
     SuperBreak,
+    /// 技能提供的超击破。按攻击组和目标合并符合条件的削韧段，先于行迹结算。
+    SkillSuperBreak,
+    /// 行迹提供的超击破。每组攻击结束时对各目标独立结算，段首转化条件同普通超击破。
+    AttackSuperBreak,
     /// 仅在削韧段开始时目标已击破才提供的独立倍率，结界无法提前启用这一项。
     SuperBreakBrokenOnly,
     /// 施加者或目标持有正值时，未破韧的有效削韧段也能转为超击破，倍率由技能和状态提供。
@@ -507,6 +511,14 @@ pub(crate) enum InheritedValue {
     Dynamic { owner: usize, ratio: f64 },
 }
 
+/// 同一次遍历分开收集逐段倍率和攻击组倍率，逐段来源保留实例顺序。
+#[derive(Default)]
+pub(crate) struct SuperBreakGrants {
+    pub(crate) segment: Vec<f64>,
+    pub(crate) skill: f64,
+    pub(crate) trace: f64,
+}
+
 #[derive(Clone, Default)]
 /// 单个单位拥有的全部活动属性状态。
 pub(crate) struct ModifierBook<'a> {
@@ -943,20 +955,25 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 按实例顺序收集本段适用的转化倍率。broken 表示段首实际破韧状态，独立于结界。
-    pub(crate) fn super_break_grants(&self, broken: bool) -> Result<Vec<f64>, String> {
-        let mut grants = Vec::new();
+    pub(crate) fn super_break_grants(&self, broken: bool) -> Result<SuperBreakGrants, String> {
+        let mut grants = SuperBreakGrants::default();
         for instance in &self.instances {
             for &(property, value) in &instance.values {
-                if property == Property::SuperBreak
-                    || (broken && property == Property::SuperBreakBrokenOnly)
-                {
-                    let ratio = value * f64::from(instance.state.stacks);
-                    if !ratio.is_finite() || ratio < 0. {
-                        return Err("invalid super break multiplier".into());
-                    }
-                    if ratio > 0. {
-                        grants.push(ratio);
-                    }
+                let grouped = match property {
+                    Property::SuperBreak => None,
+                    Property::SuperBreakBrokenOnly if broken => None,
+                    Property::SkillSuperBreak => Some(&mut grants.skill),
+                    Property::AttackSuperBreak => Some(&mut grants.trace),
+                    _ => continue,
+                };
+                let ratio = value * f64::from(instance.state.stacks);
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid super break multiplier".into());
+                }
+                if let Some(total) = grouped {
+                    *total += ratio;
+                } else if ratio > 0. {
+                    grants.segment.push(ratio);
                 }
             }
         }

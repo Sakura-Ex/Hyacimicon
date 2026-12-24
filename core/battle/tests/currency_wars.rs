@@ -18,6 +18,7 @@ mod dahlia;
 mod damage;
 mod elation_state;
 mod feixiao;
+mod firefly;
 mod first_six;
 mod formation;
 mod front_base;

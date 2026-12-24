@@ -71,6 +71,16 @@ pub(super) enum AttackBoundary {
     Manual,
 }
 
+/// 同一目标本次生命内的攻击组超击破。两项基础伤害均已计入各段的来源乘数。
+#[derive(Clone)]
+pub(super) struct GroupSuperBreak {
+    pub(super) victim: usize,
+    pub(super) lives: u8,
+    pub(super) element: Element,
+    pub(super) skill: f64,
+    pub(super) trace: f64,
+}
+
 /// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。
 #[derive(Clone, Default)]
 pub(super) struct AttackFrame {
@@ -90,6 +100,8 @@ pub(super) struct AttackFrame {
     pub(super) completed: bool,
     /// 首次伤害开启隐式攻击时，一并计入先前的削韧。
     pub(super) opening_toughness_loss: f64,
+    /// 按首次可转化的削韧顺序记录，每次攻击组收尾时取走。
+    pub(super) group_super_breaks: Vec<GroupSuperBreak>,
     pub(super) in_segment: bool,
     /// 此帧由施放者的搭档执行。后续段仅在原出手实例仍可行动时继续。
     pub(super) linked: bool,
@@ -151,6 +163,7 @@ impl AttackFrame {
         self.insert_hit = false;
         self.any_insert_hit = false;
         self.opening_toughness_loss = 0.;
+        self.group_super_breaks.clear();
         self.guard_candidate = None;
         self.guard_offered = false;
         self.guarded_target = None;

@@ -1,5 +1,6 @@
-//! 每个属性削韧段独立判断，按本段开始时的转化来源顺序结算。
+//! 每段独立判断转化资格。普通来源逐段结算，攻击组来源保留到本组结束。
 use super::*;
+use crate::engine::state::{AttackBoundary, GroupSuperBreak};
 
 /// 削韧段开始时的转化来源和攻击侧乘区。目标防御、易伤和破韧状态逐笔读取。
 pub(super) struct SuperBreakSnapshot {
@@ -45,7 +46,12 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let grants = modifiers.super_break_grants(broken)?;
         let super_break = super_break.filter(|&v| v > 0.);
-        if super_break.is_none() && grants.is_empty() {
+        let grouped = (grants.skill > 0. || grants.trace > 0.)
+            && self.attack.is_current(actor, self.event_depth)
+            && self.attack.boundary != AttackBoundary::Listener
+            && self.current_summon.is_none();
+        let immediate = super_break.is_some() || !grants.segment.is_empty();
+        if !immediate && !grouped {
             return Ok(None);
         }
         let effect = self.break_effect(actor, profile)?;
@@ -58,13 +64,54 @@ impl<F: DamageFormula> State<'_, F> {
             "super break base",
         )?;
         let factor = self.formula.snapshot_break_factor(actor, &self.units)?;
-        Ok(Some(SuperBreakSnapshot {
+        if grouped {
+            let lives = self.units[victim].revivals_left;
+            let pending = &mut self.attack.group_super_breaks;
+            let skill = finite(base * factor * grants.skill, "skill super break")?;
+            let trace = finite(base * factor * grants.trace, "trace super break")?;
+            if let Some(entry) = pending.iter_mut().find(|item| {
+                item.victim == victim && item.lives == lives && item.element == element
+            }) {
+                entry.skill = finite(entry.skill + skill, "skill super break")?;
+                entry.trace = finite(entry.trace + trace, "trace super break")?;
+            } else {
+                pending.push(GroupSuperBreak {
+                    victim,
+                    lives,
+                    element,
+                    skill,
+                    trace,
+                });
+            }
+        }
+        Ok(immediate.then_some(SuperBreakSnapshot {
             element,
             base,
             factor,
             skill: super_break,
-            grants,
+            grants: grants.segment,
         }))
+    }
+
+    /// 按目标依次结算技能和行迹。目标复活后跳过复活前积累的伤害。
+    pub(in crate::engine) fn finish_group_super_breaks(
+        &mut self,
+        actor: usize,
+        action: &str,
+    ) -> Result<(), String> {
+        for item in std::mem::take(&mut self.attack.group_super_breaks) {
+            let victim = item.victim;
+            for base in [item.skill, item.trace] {
+                let unit = &self.units[victim];
+                if !unit.alive() || unit.revivals_left != item.lives {
+                    break;
+                }
+                if base > 0. {
+                    self.deal_super_break(actor, victim, action, item.element, base, 1.)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// 按技能、各状态的顺序逐笔结算。目标死亡或复活后停止本段剩余伤害。
@@ -81,28 +128,48 @@ impl<F: DamageFormula> State<'_, F> {
             if !unit.alive() || unit.revivals_left != lives {
                 break;
             }
-            let amount = self.break_amount(
+            self.deal_super_break(
                 actor,
                 victim,
                 action,
                 snapshot.element,
                 finite(snapshot.base * ratio, "super break damage")?,
-                BreakPhase::Super(snapshot.factor),
+                snapshot.factor,
             )?;
-            let (report, broken) = self.apply_damage(
-                HitKind::SuperBreak,
-                actor.into(),
-                victim,
-                action,
-                DamageResult::plain(amount),
-            )?;
-            let context = EventContext {
-                source: Some(actor.into()),
-                target: Some(victim),
-                change: EventResult::Damage(report),
-            };
-            self.settle_hp_loss(victim, context, action, &broken)?;
         }
         Ok(())
+    }
+
+    /// 每笔超击破单独读取目标防御和易伤，并在下一笔前完成损血回调。
+    fn deal_super_break(
+        &mut self,
+        actor: usize,
+        victim: usize,
+        action: &str,
+        element: Element,
+        base: f64,
+        factor: f64,
+    ) -> Result<(), String> {
+        let amount = self.break_amount(
+            actor,
+            victim,
+            action,
+            element,
+            base,
+            BreakPhase::Super(factor),
+        )?;
+        let (report, broken) = self.apply_damage(
+            HitKind::SuperBreak,
+            actor.into(),
+            victim,
+            action,
+            DamageResult::plain(amount),
+        )?;
+        let context = EventContext {
+            source: Some(actor.into()),
+            target: Some(victim),
+            change: EventResult::Damage(report),
+        };
+        self.settle_hp_loss(victim, context, action, &broken)
     }
 }

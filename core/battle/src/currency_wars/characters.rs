@@ -59,6 +59,7 @@ pub(crate) mod destruction {
     pub(crate) mod clara_assembly;
     pub(crate) mod clara_back;
     pub(crate) mod clara_front;
+    pub(crate) mod firefly;
     pub(crate) mod imbibitor_lunae;
     pub(crate) mod jingliu;
     pub(crate) mod phainon;

@@ -1,10 +1,12 @@
-//! 4.7 GridFightRoleStar 140802、GridFightBackBESkillConfig 99/11、
+//! 4.8.0（1d1c113d0）S2 GridFightRoleStar 140802、GridFightBackBESkillConfig 99/11、
 //! GridFightBackRoleRank 14080201–06 和 BattleEvent_GridFight_S2_Phainon_00。
 pub(crate) mod entry;
 
 mod khaslana;
 use crate::model::*;
+pub(crate) use khaslana::SKILL as BACK_SKILL;
 
+/// 前台沿用本体的变身动作，后台直接安装常驻形态。两排按各自星魂结算本场薪火。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,

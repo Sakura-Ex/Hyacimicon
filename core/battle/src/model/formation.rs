@@ -9,6 +9,8 @@ pub enum SingleAttackScoring {
     /// BasePp_Sam_SingleAttack 按韧性和弱点评分。
     #[default]
     Toughness,
+    /// 植入弱点的扩散攻击。综合敌人强度、弱点、锁韧、击破状态和可选邻位数。
+    ImplantBlast,
     /// BasePp_Common_SingleAttack 按当前生命比例及敌人强度评分。
     Health,
     /// 普通单攻评分叠加 Add01_Common_BuffDOT 的一半分值。

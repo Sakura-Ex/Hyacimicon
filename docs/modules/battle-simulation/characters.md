@@ -11,7 +11,7 @@
 
 每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030、035、040 的检查。040 记录见[架构复查](architecture-review-040.md)。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
 
-开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 040](priority-checklist.md#图鉴第二十六至四十位的开场与追击)。
+开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)、[图鉴 026 至 040](priority-checklist.md#图鉴第二十六至四十位的开场与追击)和[图鉴 041](priority-checklist.md#图鉴第四十一位的开场与追击)。
 
 ## 角色数据版本
 
@@ -39,8 +39,9 @@
 | 7 | 038 云璃 | 007 丹恒·饮月，本体 1213、S2 前台 121302 | [云璃](../../../core/battle/tests/currency_wars/yunli.rs)检查格挡、锋还和装备件数。[饮月](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)检查分支独立、六魂和反击计数。 |
 | 8 | 039 花火 | 008 丹恒·腾荒，S2 后台 141402 | [花火](../../../core/battle/tests/currency_wars/sparkle.rs)检查溢出、免耗、身高与笑点。[腾荒](../../../core/battle/tests/currency_wars/permansor_terrae.rs)检查换同袍与龙灵驱散。[混编](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)检查战技点上限、强化档位和合击余量。 |
 | 9 | 040 知更鸟 | 009 雪衣，本体 1214、S2 前台 121402 | [知更鸟](../../../core/battle/tests/currency_wars/robin.rs)检查计时、固定暴击、十人回放和反序混编。[雪衣](../../../core/battle/tests/currency_wars/xueyi.rs)检查选招、恶报、溢出与枷锁灵柩的冲突和分支隔离。 |
+| 10 | 041 流萤 | 010 白厄，本体 1408、S2 前后台 140802 | [流萤](../../../core/battle/tests/currency_wars/firefly.rs)检查倒计时、逐目标转化、复活和反序装队。[白厄](../../../core/battle/tests/currency_wars/phainon.rs)检查变身、守势、行迹与盗取进度。 |
 
-下一组为 041 流萤与 010 白厄。下一次定期清理在 045。
+下一组为 042 星期日与 011 帕姆王。下一次定期清理在 045。
 
 ## 统一组装
 
@@ -75,7 +76,7 @@
 
 欢愉角色在组装时确定技能顺序和监听条件。爻光分别配置结界持续时间、回点时机、附伤目标和二魂的生效条件。砂金·戏浪分别配置追击分类、队友奖励和升格加速。银狼 LV.999 按形态确定额外回合是否消耗变身。三人的规则均按实例名绑定，角色组装时写入 `mechanics.characters`。
 
-已盘点 001 至 040。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘、飞霄、花火和知更鸟。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）和云璃已有前后台两套行为。
+已盘点 001 至 041。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘、飞霄、花火、知更鸟和流萤。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）和云璃已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)已按 4.8 核对。翡翠本体和后台的动作、状态与数值使用强类型键，保留旧名称供场景与观测使用。对照 `dfdfe3337` 和 `1d1c113d0`，技能倍率、星魂与星级参数保持一致。前后台普攻自动选择扩散中心时评估邻位、量子弱点和击破状态。4.8 后台另给当前生命最低者加分。依据为 Avatar_Jade_00_ComplexSkillAI 和 S2 后台评分，公开对照见[后台图鉴](https://wiki.biligame.com/sr/货币战争/翡翠)及[本体英文说明](https://www.prydwen.gg/star-rail/characters/jade)。
 
@@ -107,9 +108,9 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [040 知更鸟](#040-知更鸟)，下一组是 **041 流萤与 010 白厄**。下表的未确认项保留到第一版验收。
+当前已推进到 [041 流萤](#041-流萤)，下一组是 **042 星期日与 011 帕姆王**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 040 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 041 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
@@ -153,6 +154,14 @@ scene.install_lineup(&builds, team)?;
 | 038 云璃 | 本体 1221、S2 122102，前后台一至四星、零至六魂、格挡、勘破、锋还和装备倍率 | [专项](../../../core/battle/tests/currency_wars/yunli.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
 | 039 花火 | 强化本体 1306、S2 前台 130602 一至四星，零至六魂、幻相、谜诡、谜语和战技点储备 | [专项](../../../core/battle/tests/currency_wars/sparkle.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
 | 040 知更鸟 | 本体 1309、S2 前台 130902 一至四星、零至六魂、咏叹调、协奏、附伤和倒计时加速 | [专项和混编](../../../core/battle/tests/currency_wars/robin.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
+| 041 流萤 | 强化本体 1310、S2 前台 131002 一至四星、零至六魂、完全燃烧、超击破和超新星过载 | [专项和混编](../../../core/battle/tests/currency_wars/firefly.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 多段跨击破和开场竞争见下文 |
+
+### 041 流萤
+
+- [本体](../../../core/battle/src/characters/destruction/firefly.rs)用 4.8.0 `TurnBasedGameData@1d1c113d0` 的强化组 11310。用 AvatarEnhancedSkill、AvatarEnhancedSkillTree 和 AvatarEnhancedRank 对照前后差异，再查 AvatarSkillConfig、AvatarRankConfig 和 Avatar_Advanced_Sam_00_Ability。强化战技在伤害前给主目标及邻位植入两回合火弱点。行迹在击破特攻 150% 和 300% 时分别按 100% 和 150% 转化。对照[强化改动](https://esports.gg/news/honkai-star-rail/firefly-novaflare-buffs-4-2/)和[削韧分析](https://www.miyoushe.com/sr/article/60496882)。
+- [天赋与行迹](../../../core/battle/src/characters/destruction/firefly/talent.rs)在开战补足半能量，满能解负面。完全燃烧自带速度 70 的独立倒计时。强化攻击每击破一名敌人延后 10%，本次变身最多三次。二魂的额外回合按自身自然回合重置。秘技每波先植入再伤害。组装传入基础攻击与速度、击破等级系数、单位和面板击破特攻，启用削韧时提供敌方韧性与弱点。
+- [S2 前台](../../../core/battle/src/currency_wars/characters/destruction/firefly.rs)取 GridFightRoleStar、GridFightFrontSkill 13100298 与 13100299 四档。ConfigCharacter 的 SkillPC01 对应 Avatar_GridFight_S2_Sam_00_Ability。首波战吼进入常驻完全燃烧，行动提前 100% 并回满能量。后续波次保留能量。Skill32 的 ComplexSkillAI 归入 DamageAndBuff。强化战技按 Avatar_Sam_00_ComplexSkillAI 的 Skill21Groups 和 LockWeakness 评估敌人强度、邻位、火弱点和锁韧。专项对比普通三敌和边位首领。速度每满 35、30、25、20 点增加一点基础削韧。强化普攻、战技额外固定回能 10、15。超新星过载按 40% 和 60% 分两段攻击全体。
+- [超击破结算](../../../core/battle/src/engine/effects/breaks/super_break.rs)在每段开始判断转化资格，攻击结束按目标分别汇总技能和行迹。回归覆盖开打前已击破、首段击破、末段击破、首笔转化致死后复活。待实战对照大丽花结界下的提前转化、跨击破段计量及多名角色同时开场时的先后。
 
 ### 040 知更鸟
 
@@ -406,9 +415,9 @@ scene.install_lineup(&builds, team)?;
 - [基础角色](../../../core/battle/src/characters/destruction/phainon.rs)用火种发动终结技，变身后用毁伤选招。普通战技获得两点火种，队友施技选中、受敌方技能攻击和行迹回能分别判定。白厄开大后与队友一起暂离。[卡厄斯兰那](../../../core/battle/src/characters/destruction/phainon/khaslana.rs)作为独立实体入场，首回合立即行动，第八回合执行最终一击。自然耗尽时可在最终一击后续期。致命伤由实体自身的濒死监听拦截并提前收尾，随后原队归队。手动模式按形态和毁伤筛选，自动模式优先满额天裁，其次对多个敌人使用守势，否则强化普攻。
 - [玩法角色](../../../core/battle/src/currency_wars/characters/destruction/phainon.rs)共用一个编号。前台在组装时把其他前台队友临时转为薪火，保留运营提供的完整羁绊。[后台卡厄斯兰那](../../../core/battle/src/currency_wars/characters/destruction/phainon/khaslana.rs)常驻原棋子位置，提供全队幸运一击率，自动打出十六次弹射，再按存活人数均分末段。六魂真伤前台取当前生命最高者，后台取本次命中者中生命上限最高者。星级生命、速度及账号白值按有效面板约定传入。
 - [盗火行者](../../../core/battle/src/currency_wars/fire_thief.rs)读取运营提供的 300202。前台随变身出入，后台常驻。每次行动降低挑战进度上限 3 个百分点，通常最多 18，后台二魂最多 28。按全场敌人实例提供 `mechanics.challenge_weights`，空表按等权击败计算。达标返回 `Victory` 和 `ChallengeProgressReached`，保留存活敌人、后续波次与真实击杀数。
-- 依据为 4.7 数据快照 dfdfe3337 的 AvatarSkillConfig、AvatarRankConfig、GridFightRoleStar、GridFightPhanionUniqueTrait、GridFightBackBESkillConfig、GridFightBackRoleRank、前后台 Ability 和 300202 StageAbility。交叉对照[米游社专题](https://www.miyoushe.com/sr/wiki/content/8195/detail?bbs_presentation_style=no_header)和[盗火行者说明](https://wiki.biligame.com/sr/index.php?title=货币战争/羁绊/盗火行者&oldid=106586)。黄金裔高星收益按分档表读取。测试使用合成面板，白厄专项 32 项战斗、3 项运营通过。工作区开启诊断通过 1317 项，战斗默认特性通过 665 项，格式与严格 Clippy 通过。实战校准项见清理记录。
-
-- 4.7 Avatar_Phainon_00_Ability 的最终攻击收尾分支和 Servant_CyreneServant_00_Ability 的白厄增益共同决定自然续期。德谬歌给白厄施加祝福后写入 `phainon.cyrene_renewal`。卡厄斯兰那自然耗尽时续期并补充毁伤，致命伤仍触发退场。四人测试覆盖首次自然续期后遭遇致命伤，另有移除保命监听的对照。手动回放按[临时实体规则](design.md#临时替换与归队)指定执行者。
+- 041 迁移时按 4.8.0 `TurnBasedGameData@1d1c113d0` 复查 AvatarSkillConfig、AvatarRankConfig、GridFightRoleStar、GridFightPhanionUniqueTrait、GridFightBackBESkillConfig、GridFightBackRoleRank、前后台 Ability 和 300202 StageAbility。交叉对照[米游社专题](https://www.miyoushe.com/sr/wiki/content/8195/detail?bbs_presentation_style=no_header)和[盗火行者说明](https://wiki.biligame.com/sr/index.php?title=货币战争/羁绊/盗火行者&oldid=106586)。黄金裔高星收益按分档表读取。
+- 本体、临时实体、后台和盗火行者使用强类型键。队友一次施技多段回能只补一次行迹火种，一魂暴伤在施放终结技时交给变身实体。三敌且毁伤不足四点时，低于 10% 生命自动普攻，手动仍能守势。守势遇致命伤直接结算最终一击。
+- 4.8 Avatar_Phainon_00_Ability 的最终攻击收尾分支和 Servant_CyreneServant_00_Ability 的白厄增益共同决定自然续期。德谬歌给白厄施加祝福后写入 `phainon.cyrene_renewal`。卡厄斯兰那自然耗尽时续期并补充毁伤，致命伤仍触发退场。四人测试覆盖首次自然续期后遭遇致命伤，另有移除保命监听的对照。手动回放按[临时实体规则](design.md#临时替换与归队)指定执行者。
 
 ### 009 雪衣
 

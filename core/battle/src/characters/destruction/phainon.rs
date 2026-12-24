@@ -1,9 +1,10 @@
-//! 4.7 Avatar_Phainon_00_Ability、AvatarSkillConfig 140801–11、AvatarRankConfig 140801–06。
+//! 4.8.0（1d1c113d0）Avatar_Phainon_00_Ability、AvatarSkillConfig 140801–11、AvatarRankConfig 140801–06。
 //! 专属终结技资源负责火种扣费和溢出保留。
 mod actions;
 mod khaslana;
 mod talent;
 use crate::{
+    characters::n,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     model::*,
@@ -11,34 +12,42 @@ use crate::{
 };
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
 
-pub(crate) const BURNING: &str = "phainon.burning";
-const OVERFLOW: &str = "phainon.cyrene_overflow";
-const CYRENE_RENEWAL: &str = "phainon.cyrene_renewal";
-const FORM: &str = "phainon.form";
-const SCOURGE: &str = "phainon.scourge";
-const SPENT: &str = "phainon.spent";
-const B2_USED: &str = "phainon.b2_used";
-const REMAINING: &str = "phainon.remaining";
-const ENEMIES: &str = "phainon.enemies";
-const STACKS: &str = "phainon.fury";
-const ATTACKED: &str = "phainon.attacked";
-const GUARD: &str = "phainon.guard";
-const RAIN: &str = "phainon.rain";
-const TOTAL: &str = "phainon.rain_damage";
-const BASIC: &str = "phainon.enhanced_basic";
-const FINISHER: &str = "phainon.finisher";
-const COUNTER: &str = "phainon.counter";
-const TECHNIQUE: &str = "phainon.technique";
-const SPEED: &str = "phainon.speed";
-const CRIT: &str = "phainon.talent";
-const E1: &str = "phainon.e1";
-const B2: &str = "phainon.b2";
-const B3: &str = "phainon.b3";
+const BURNING_KEY: ModifierKey = ModifierKey::new("phainon.burning");
+/// 昔涟装配接口按场景名称登记祝福。
+pub(crate) const BURNING: &str = BURNING_KEY.name();
+const OVERFLOW: VariableKey = VariableKey::new(9, "phainon.cyrene_overflow");
+const CYRENE_RENEWAL: VariableKey = VariableKey::new(8, "phainon.cyrene_renewal");
+const FORM: ModifierKey = ModifierKey::new("phainon.form");
+const SCOURGE: VariableKey = VariableKey::new(0, "phainon.scourge");
+const SPENT: VariableKey = VariableKey::new(1, "phainon.spent");
+const B2_USED: VariableKey = VariableKey::new(6, "phainon.b2_used");
+const REMAINING: VariableKey = VariableKey::new(2, "phainon.remaining");
+const ENEMIES: VariableKey = VariableKey::new(3, "phainon.enemies");
+const STACKS: VariableKey = VariableKey::new(4, "phainon.fury");
+const ATTACKED: VariableKey = VariableKey::new(7, "phainon.attacked");
+const GUARD: ModifierKey = ModifierKey::new("phainon.guard");
+const RAIN: ActionKey = ActionKey::new("phainon.rain");
+const TOTAL: VariableKey = VariableKey::new(5, "phainon.rain_damage");
+const BASIC: ActionKey = ActionKey::new("phainon.enhanced_basic");
+const FINISHER: ActionKey = ActionKey::new("phainon.finisher");
+const COUNTER: ActionKey = ActionKey::new("phainon.counter");
+const TECHNIQUE: ActionKey = ActionKey::new("phainon.technique");
+const SPEED: ModifierKey = ModifierKey::new("phainon.speed");
+const CRIT: ModifierKey = ModifierKey::new("phainon.talent");
+const E1: ModifierKey = ModifierKey::new("phainon.e1");
+const B2: ModifierKey = ModifierKey::new("phainon.b2");
+const B3: ModifierKey = ModifierKey::new("phainon.b3");
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-fn var(key: &str) -> Expr {
+/// 只写入临时实体。致命退场与昔涟的自然续期互斥。
+const LIMBO: VariableKey = VariableKey::new(12, "phainon.limbo");
+const NORMAL: ActionKey = ActionKey::new("phainon.basic");
+const SKILL: ActionKey = ActionKey::new("phainon.skill");
+const ULTIMATE: ActionKey = ActionKey::new("phainon.ultimate");
+const GUARD_ACTION: ActionKey = ActionKey::new("phainon.guard");
+/// 队友一次施技内首次回能才额外提供火种。
+const ENERGY_READY: VariableKey = VariableKey::new(10, "phainon.energy_ready");
+
+fn var(key: VariableKey) -> Expr {
     Expr::Variable { key: key.into() }
 }
 fn add(a: Expr, b: Expr) -> Expr {
@@ -53,7 +62,7 @@ fn mul(a: Expr, b: Expr) -> Expr {
         right: b.into(),
     }
 }
-fn set(key: &str, value: Expr) -> Effect {
+fn set(key: VariableKey, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         value,
@@ -75,21 +84,21 @@ fn flame(points: f64) -> Effect {
         target: SelfUnit,
     }
 }
-fn apply(id: &str) -> Effect {
+fn apply(id: ModifierKey) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         stacks: n(1.),
         target: SelfUnit,
     }
 }
-fn remove(id: &str) -> Effect {
+fn remove(id: ModifierKey) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         from_any_source: false,
         target: SelfUnit,
     }
 }
-fn has(id: &str) -> Condition {
+fn has(id: ModifierKey) -> Condition {
     Condition::HasModifier {
         id: id.into(),
         target: SelfUnit,
@@ -100,7 +109,7 @@ fn not(condition: Condition) -> Condition {
         condition: condition.into(),
     }
 }
-fn at_least(key: &str, value: f64) -> Condition {
+fn at_least(key: VariableKey, value: f64) -> Condition {
     Condition::Compare {
         left: var(key),
         comparison: Comparison::GreaterEqual,
@@ -114,7 +123,7 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
         else_effects: vec![],
     }
 }
-fn request(action: &str) -> Effect {
+fn request(action: ActionKey) -> Effect {
     Effect::Request {
         kind: RequestKind::FollowUp,
         action: Some(action.into()),
@@ -132,10 +141,10 @@ fn count_enemies() -> Vec<Effect> {
 }
 
 fn growth(level: u8) -> f64 {
-    let steps = level - 1;
-    1. + 0.1 * f64::from(steps) + 0.025 * f64::from(steps.saturating_sub(5).min(4))
+    1. + 0.1 * crate::characters::skill_growth_steps(level)
 }
 
+/// 倒计时基础速度比例，一魂的击杀加速由变身规则另外计算。
 pub(crate) fn form_speed_ratio(input: &CharacterBuild) -> f64 {
     if input.eidolons >= 1 {
         0.66
@@ -170,10 +179,11 @@ pub(crate) fn install(
         B2_USED,
         ATTACKED,
         CYRENE_RENEWAL,
+        OVERFLOW,
+        ENERGY_READY,
+        LIMBO,
     ] {
-        if scene.set_value(key.into(), 0.).is_some() {
-            return Err(format!("conflicting Phainon variable {key:?}"));
-        }
+        scene.set_variable(key, 0.)?;
     }
     scene.register_resource(ResourceDefinition::paid(
         scene.unit().initial_energy,
@@ -186,13 +196,13 @@ pub(crate) fn install(
     khaslana::install(scene, input, base, speed_bonus_ratio)
 }
 
-// 在双方均已组装后绑定。单独启用续期条件的场景仍使用原有变身规则。
+/// 双方组装后把祝福绑定到变身入场。自然续期沿用同一实体及其增益。
 pub(crate) fn link_blessing(links: &mut TeamLinkSetup<'_>) {
     if !links.has_modifier(BURNING) {
         return;
     }
-    links.on_transformation_with_value(CYRENE_RENEWAL, || {
-        when(at_least(CYRENE_RENEWAL, 1.), vec![apply(BURNING)])
+    links.on_transformation_with_value(CYRENE_RENEWAL.name(), || {
+        when(at_least(CYRENE_RENEWAL, 1.), vec![apply(BURNING_KEY)])
     });
 }
 
@@ -204,7 +214,7 @@ pub(crate) struct BlessingTrigger {
     pub(crate) effects: Vec<Effect>,
 }
 
-// 1141521。变身实体继承本体变量，扣费后的火种余额即为本次溢出。
+/// 1141521。变身实体继承本体变量，扣费后的火种余额即为本次溢出。
 pub(crate) fn blessing(scale: f64) -> (ModifierDefinition, [BlessingTrigger; 4]) {
     use crate::mechanics::attributes::Attribute;
     let definition = ModifierDefinition {
@@ -225,16 +235,16 @@ pub(crate) fn blessing(scale: f64) -> (ModifierDefinition, [BlessingTrigger; 4])
             },
         ],
     };
-    let listen = |transformed, event, action, effects| BlessingTrigger {
+    let listen = |transformed, event, action: Option<ActionKey>, effects| BlessingTrigger {
         transformed,
         event,
-        action,
+        action: action.map(ActionKey::name),
         effects: vec![when(at_least(CYRENE_RENEWAL, 1.), effects)],
     };
     let overflow = listen(
         false,
         BattleEvent::ActionStart,
-        Some("phainon.ultimate"),
+        Some(ULTIMATE),
         vec![set(
             OVERFLOW,
             Expr::Minimum {
@@ -248,7 +258,10 @@ pub(crate) fn blessing(scale: f64) -> (ModifierDefinition, [BlessingTrigger; 4])
         true,
         BattleEvent::ActionEnd,
         Some(FINISHER),
-        vec![when(not(at_least(REMAINING, 1.)), vec![gain(n(4.))])],
+        vec![when(
+            talent::all(vec![not(at_least(REMAINING, 1.)), not(at_least(LIMBO, 1.))]),
+            vec![gain(n(4.))],
+        )],
     );
     let extra_turn = listen(
         true,

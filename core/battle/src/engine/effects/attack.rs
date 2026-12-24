@@ -426,10 +426,11 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
-    /// 每个手动标记各结算一组。先结算角色奖励，再通知 AfterAttack 和本组受击者。
+    /// 每组先结算超击破和角色奖励，再通知 AfterAttack 和本组受击者。
     fn finish_attack_group(&mut self, actor: usize, action: &str) -> Result<(), String> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
+        self.finish_group_super_breaks(actor, action)?;
         self.character_attack_group_end(actor, action)?;
         let insert_hit = std::mem::take(&mut self.attack.insert_hit);
         self.attack.any_insert_hit |= insert_hit;

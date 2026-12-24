@@ -1029,7 +1029,9 @@ fn removing_the_entity_passive_exposes_actual_death() {
             t.owner == KHASLANA
                 && t.subject.as_deref() == Some(KHASLANA)
                 && t.event == BattleEvent::BeforeIncapacitation
-                && matches!(t.effects.as_slice(), [Effect::PreventFormDeath { .. }])
+                && t.effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::PreventFormDeath { .. }))
         })
         .expect("缺少卡厄斯兰那的变身保命监听");
     listeners.remove(index);
@@ -1204,6 +1206,202 @@ fn shared_finisher_excludes_a_zero_hp_enemy_before_its_forced_phase_change() {
         close(state(&r, "f0").hp, 1000.);
         for i in 1..n {
             close(loss(&r, i), total / (n - 1) as f64);
+        }
+    }
+}
+
+#[test]
+fn conflicting_transformation_state_rejects_the_whole_lineup() {
+    for key in [
+        "phainon.scourge",
+        "phainon.spent",
+        "phainon.remaining",
+        "phainon.enemies",
+        "phainon.fury",
+        "phainon.rain_damage",
+        "phainon.b2_used",
+        "phainon.attacked",
+        "phainon.cyrene_renewal",
+        "phainon.energy_ready",
+        "phainon.limbo",
+        "phainon.cyrene_overflow",
+    ] {
+        let mut s = raw(BattleRow::Front, 1);
+        s.mechanics.currency_wars.clear();
+        s.mechanics
+            .dynamic_values
+            .entry("p".into())
+            .or_default()
+            .insert(key.into(), 3.);
+        super::rejected_install(&mut s, |s| {
+            s.install_lineup_with_fixed_allies(&[build(1408)], TeamBuild::default())
+        });
+    }
+}
+
+#[test]
+fn a_single_support_action_grants_one_energy_trace_bonus_even_with_two_pulses() {
+    let mut b = build(1408);
+    b.traces.b2 = true;
+    let mut s = base(b, 1);
+    s.allies[1].stats.speed = 250.;
+    s.allies[1].actions = vec![action(
+        "double",
+        vec![
+            Effect::Energy {
+                target: Target::AllAllies,
+                amount: 5.
+            };
+            2
+        ],
+    )];
+    for actions in 1..=2 {
+        s.max_actions = actions;
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(
+            state(&r, "p").ultimate_resource,
+            Some(2. * f64::from(actions))
+        );
+    }
+}
+
+#[test]
+fn preexisting_stolen_progress_rejects_both_rows_without_overwriting_the_template() {
+    for row in [BattleRow::Front, BattleRow::Back] {
+        let mut s = raw(row, 1);
+        s.mechanics
+            .dynamic_values
+            .entry("p".into())
+            .or_default()
+            .insert("fire_thief.stolen".into(), 3.);
+        super::rejected_install(&mut s, |s| {
+            s.install_lineup_with_fixed_allies(&[build(140802)], thief(10))
+        });
+    }
+}
+
+#[test]
+fn fatal_guard_goes_directly_to_finisher_while_surviving_guard_counters() {
+    for fatal in [false, true] {
+        let mut s = transformed(4);
+        s.waves[0][0].actions = vec![action(
+            "attack",
+            vec![damage(if fatal { 100000. } else { 1. }, Target::AllEnemies)],
+        )];
+        for (id, amount) in [("phainon.counter", 1.), ("phainon.finisher", 10.)] {
+            s.mechanics.triggers.push(Trigger {
+                owner: "f0".into(),
+                event: BattleEvent::ActionEnd,
+                subject: Some(KHASLANA.into()),
+                action: Some(id.into()),
+                uses: 0,
+                expires_on: None,
+                duration: 0,
+                effects: vec![Effect::Energy {
+                    amount,
+                    target: Target::SelfUnit,
+                }],
+            });
+        }
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = super::next_decision(&mut session);
+        session.submit(d.id, Some(d.legal[0].clone())).unwrap();
+        let d = super::next_decision(&mut session);
+        let guard = d
+            .legal
+            .iter()
+            .find(|op| {
+                s.mechanics.transformations["p"].entity_actions[op.action].id == "phainon.guard"
+            })
+            .unwrap()
+            .clone();
+        let fork = session.fork().unwrap();
+        for mut branch in [session, fork] {
+            branch.submit(d.id, Some(guard.clone())).unwrap();
+            let r = super::play_steps(&s, branch, &[]);
+            close(state(&r, "f0").energy, if fatal { 10. } else { 1. });
+            assert_eq!(state(&r, KHASLANA).absent, fatal);
+        }
+    }
+}
+
+#[test]
+fn backline_snapshots_and_rank_six_damage_slots_are_exclusive() {
+    for (rank, key) in [(0, "phainon.back.targets"), (6, "phainon.back.damage")] {
+        let mut s = raw(BattleRow::Back, 1);
+        let mut b = build(140802);
+        b.eidolons = rank;
+        s.mechanics
+            .dynamic_values
+            .entry("p".into())
+            .or_default()
+            .insert(key.into(), 3.);
+        super::rejected_install(&mut s, |s| {
+            s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        });
+    }
+}
+
+#[test]
+fn first_eidolon_crit_buff_is_inherited_and_retained_after_normal_exit() {
+    for rank in [0, 1] {
+        let mut b = build(1408);
+        b.eidolons = rank;
+        b.initial_energy = Some(12.);
+        let mut s = base(b, 1);
+        s.max_av = 2000.;
+        for (actions, id) in [(2, KHASLANA), (9, "p")] {
+            s.max_actions = actions;
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(
+                state(&r, id).modifiers.iter().any(|m| m.id == "phainon.e1"),
+                rank == 1,
+                "{id}"
+            );
+        }
+    }
+}
+
+#[test]
+fn low_hp_changes_automatic_guard_but_preserves_manual_access() {
+    // 变身后上限 3700，天裁结束后当前生命 1000 + 740。分别保留 9% 与 11%。
+    for (cost, expected) in [(1740. / 3700. - 0.09, 2.), (1740. / 3700. - 0.11, 3.)] {
+        let mut s = base(build(1408), 3);
+        s.mechanics.resources.get_mut("p").unwrap().initial = 12.;
+        s.max_actions = 3;
+        let form = s.mechanics.transformations.get_mut("p").unwrap();
+        let rain = form
+            .entity_actions
+            .iter_mut()
+            .find(|a| a.id == "phainon.rain")
+            .unwrap();
+        rain.effects.push(Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: cost },
+            minimum_hp: 1.,
+            target: Target::SelfUnit,
+        });
+        let r = simulate(&s, 42).unwrap();
+        close(
+            state(&r, KHASLANA).dynamic_values["phainon.scourge"],
+            expected,
+        );
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = super::next_decision(&mut session);
+        session.submit(d.id, Some(d.legal[0].clone())).unwrap();
+        let form = &s.mechanics.transformations["p"];
+        for choice in ["phainon.rain", "phainon.guard"] {
+            let d = super::next_decision(&mut session);
+            if choice == "phainon.guard" {
+                let k = super::observed(&d, KHASLANA);
+                close(k.hp / k.max_hp, 1740. / 3700. - cost);
+            }
+            let op = d
+                .legal
+                .iter()
+                .find(|op| form.entity_actions[op.action].id == choice)
+                .unwrap()
+                .clone();
+            session.submit(d.id, Some(op)).unwrap();
         }
     }
 }

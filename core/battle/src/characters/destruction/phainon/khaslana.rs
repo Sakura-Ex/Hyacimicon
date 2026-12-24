@@ -143,7 +143,7 @@ fn actions(b: &CharacterBuild) -> Vec<Action> {
     last.push(Effect::AttackFinish);
     let mut actions = vec![
         action(BASIC, ActionKind::Basic, enhanced),
-        action(GUARD, ActionKind::Skill, guard),
+        action(GUARD_ACTION, ActionKind::Skill, guard),
         rain(b, skill),
         counter(b, skill),
         action(FINISHER, ActionKind::FollowUp, last),
@@ -157,20 +157,28 @@ fn actions(b: &CharacterBuild) -> Vec<Action> {
 fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
     use BattleEvent::*;
     let me = Some(entity.to_owned());
-    // 4.7 MAvatar_Phainon_00_Ultra 在 OnLimboWaitHeal 请求自救和最终一击。
+    // MAvatar_Phainon_00_Ultra 在 OnLimboWaitHeal 请求自救和最终一击。
     let mut rescue = Trigger::new(
         entity,
         BeforeIncapacitation,
-        vec![Effect::PreventFormDeath { heal_ratio: 0.25 }],
+        vec![
+            // 濒死时实体生命已归零，按事件目标写入本次变身的退场标记。
+            Effect::SetDynamicValue {
+                key: LIMBO.into(),
+                value: n(1.),
+                target: Target::EventTarget,
+            },
+            Effect::PreventFormDeath { heal_ratio: 0.25 },
+        ],
     );
     rescue.subject = me.clone();
     let mut listeners = vec![(-80, rescue)];
-    let mut listen = |event, subject, action: Option<&str>, effects| {
+    let mut listen = |event, subject, action: Option<ActionKey>, effects| {
         listeners.push((
             0,
             Trigger {
                 subject,
-                action: action.map(str::to_owned),
+                action: action.map(String::from),
                 ..Trigger::new(entity, event, effects)
             },
         ))
@@ -225,6 +233,16 @@ fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
         None,
         vec![when(has(GUARD), vec![fury(), set(ATTACKED, n(1.))])],
     );
+    // 守势在致命伤后解除，敌方行动收尾时不再插入反击。
+    listen(
+        ActionEnd,
+        None,
+        None,
+        vec![when(
+            all(vec![has(GUARD), at_least(LIMBO, 1.)]),
+            vec![remove(GUARD), set(STACKS, n(0.))],
+        )],
+    );
     listen(
         ActionEnd,
         None,
@@ -243,6 +261,7 @@ fn passives(b: &CharacterBuild, entity: &str) -> Vec<(i32, Trigger)> {
     listeners
 }
 
+/// 本体交出行动权后，卡厄斯兰那独立计时。归队交还毁伤，致命伤使最终一击提前。
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -252,9 +271,6 @@ pub(super) fn install(
     let entity_id = scene.khaslana_id();
     let listeners = passives(input, &entity_id);
     let mut enter = vec![gain(n(4.)), apply(FORM)];
-    if input.eidolons >= 1 {
-        enter.push(apply(E1));
-    }
     enter.extend(count_enemies());
     let mut end_effects = vec![Effect::AddModifier {
         id: SPEED.into(),
@@ -285,7 +301,21 @@ pub(super) fn install(
         weakness: Element::Physical,
         actions: vec![
             (RAIN.into(), vec![at_least(SCOURGE, 4.)]),
-            (GUARD.into(), vec![at_least(ENEMIES, 3.)]),
+            // Skill21 的人数和低血量预判只影响自动选择。手动仍可主动使用守势。
+            (
+                GUARD_ACTION.into(),
+                vec![
+                    at_least(ENEMIES, 3.),
+                    Condition::Compare {
+                        left: Expr::TargetHealth {
+                            target: SelfUnit,
+                            field: crate::expression::TargetHealthField::Hp,
+                        },
+                        comparison: Comparison::GreaterEqual,
+                        right: mul(Expr::MaxHp, n(0.1)),
+                    },
+                ],
+            ),
             (BASIC.into(), vec![]),
         ],
         required: [(RAIN.into(), vec![at_least(SCOURGE, 1.)])].into(),
@@ -293,5 +323,9 @@ pub(super) fn install(
         end_effects,
         remaining_resource: REMAINING.into(),
     };
-    scene.register_khaslana(form, listeners, &[(COUNTER, InsertAbilityPriority::Attack)])
+    scene.register_khaslana(
+        form,
+        listeners,
+        &[(COUNTER.name(), InsertAbilityPriority::Attack)],
+    )
 }

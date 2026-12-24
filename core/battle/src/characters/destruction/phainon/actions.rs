@@ -1,7 +1,8 @@
 use super::*;
 use crate::characters::attack_hit;
 
-pub(super) fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
+/// 两种形态共用的无消耗动作，普通战技和普攻分别覆盖战技点消耗和恢复。
+pub(super) fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -71,13 +72,13 @@ pub(super) fn build(b: &CharacterBuild) -> Vec<Action> {
     let mut actions = vec![
         Action {
             sp_cost: 1,
-            ..action("phainon.skill", ActionKind::Skill, strike)
+            ..action(SKILL, ActionKind::Skill, strike)
         },
         Action {
             sp_gain: 1,
-            ..action("phainon.basic", ActionKind::Basic, normal)
+            ..action(NORMAL, ActionKind::Basic, normal)
         },
-        action("phainon.ultimate", ActionKind::Ultimate, vec![]),
+        action(ULTIMATE, ActionKind::Ultimate, vec![]),
     ];
     if b.technique {
         actions.push(technique(b));

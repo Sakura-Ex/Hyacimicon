@@ -2883,6 +2883,24 @@ fn robin_aria_follows_her_front_position_and_preserves_equipment_copies() {
     });
 }
 
+#[test]
+fn firefly_activation_follows_reposition_and_reentry() {
+    check_two_cost_partner(131002, |s, i, front| {
+        assert_eq!(s.is_participant(i), front);
+        if front {
+            assert_eq!(s.allies[i].max_energy, 240.);
+            assert!(
+                s.allies[i]
+                    .actions
+                    .iter()
+                    .any(|a| a.kind == battle_core::model::ActionKind::Ultimate)
+            );
+        } else {
+            assert!(s.allies[i].actions.is_empty());
+        }
+    });
+}
+
 fn check_two_cost_partner(id: u32, check: impl Fn(&Scenario, usize, bool)) {
     let mut catalog =
         CharacterCatalog::new([2, 1, 0, 0, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));

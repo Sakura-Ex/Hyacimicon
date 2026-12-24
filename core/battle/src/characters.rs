@@ -25,6 +25,7 @@ pub(crate) mod abundance {
 pub(crate) mod destruction {
     pub(crate) mod blade;
     pub(crate) mod clara;
+    pub(crate) mod firefly;
     pub(crate) mod imbibitor_lunae;
     pub(crate) mod jingliu;
     pub(crate) mod phainon;

@@ -393,7 +393,12 @@ impl<F: DamageFormula> State<'_, F> {
         let breaks = u8::from(matches) + u8::from(unit.toughness_broken);
         let fixed = 100. - rule.weights.into_iter().map(f64::from).sum::<f64>();
         let mut score = fixed.max(0.) + weak * 50. * f64::from(breaks);
-        if single > 0. && rule.single != SingleAttackScoring::Toughness {
+        if single > 0.
+            && !matches!(
+                rule.single,
+                SingleAttackScoring::Toughness | SingleAttackScoring::ImplantBlast
+            )
+        {
             score += self.weighted_health_score(i, rule.single, single);
         }
         (score, matches)
@@ -431,7 +436,7 @@ impl<F: DamageFormula> State<'_, F> {
             MidHealth => weight * middle,
             MidHealthWithStrength => weight * middle * multiplier + 20. * level,
             Health | HealthWithDotBonus => weight * self.single_health_score(i),
-            Toughness => 0.,
+            Toughness | ImplantBlast => 0.,
         }
     }
 
@@ -449,6 +454,38 @@ impl<F: DamageFormula> State<'_, F> {
             1.25
         };
         health * strength
+    }
+
+    /// 4.8 Skill21Groups 先合计强度、邻位和未击破分，再乘 LockWeakness 的两项系数。
+    /// 锁韧优先于弱点匹配，天然弱点和已植入的弱点使用同一档。
+    fn implant_blast_score(
+        &self,
+        i: usize,
+        matches: bool,
+        neighbors: usize,
+    ) -> Result<f64, String> {
+        let unit = &self.units[i];
+        let (strength, priority) = if self.is_boss(unit.spec.id) {
+            (900., 1.)
+        } else if self.elite_or_boss(unit.spec.id) {
+            (800., 1.)
+        } else {
+            (20., 0.1)
+        };
+        let (weakness, lock) = if unit.modifiers.delta(Property::ToughnessLock)? > 0. {
+            (1., 1.)
+        } else if matches {
+            (4., 10.)
+        } else {
+            (7., 20.)
+        };
+        let area = match neighbors {
+            0 => 1.,
+            1 => 500.,
+            _ => 2000.,
+        };
+        let intact = if unit.toughness_broken { 0. } else { 50. };
+        Ok((strength * weakness + area + intact) * priority * lock)
     }
 
     /// 按 4.8 的单攻、弱点击破及邻位权重选择主目标。
@@ -499,23 +536,22 @@ impl<F: DamageFormula> State<'_, F> {
         let mut best_score = f64::NEG_INFINITY;
         for &i in ids.iter() {
             let unit = &self.units[i];
-            let neighbor_score = if neighbor > 0.
-                && ids
-                    .iter()
+            let neighbors = if neighbor > 0. || source == SingleAttackScoring::ImplantBlast {
+                ids.iter()
                     .filter(|&&j| {
                         self.units[j]
                             .position
                             .is_some_and(|p| adjacent(p, unit.position))
                     })
                     .count()
-                    == 2
-            {
-                100.
             } else {
-                10.
+                0
             };
             let (mut base_score, matches) = self.common_attack_score(i, scoring);
-            base_score += neighbor * neighbor_score;
+            base_score += neighbor * if neighbors == 2 { 100. } else { 10. };
+            if single > 0. && source == SingleAttackScoring::ImplantBlast {
+                base_score += single * self.implant_blast_score(i, matches, neighbors)?;
+            }
             if single > 0. && source == SingleAttackScoring::Toughness {
                 let (base, extra) = if unit.toughness > 0. {
                     (1000., 300.)
