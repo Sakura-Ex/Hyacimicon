@@ -579,13 +579,22 @@ impl Kit {
                 Condition::LivingFrontHpAtMost { fraction: 0.5 },
             ],
         };
+        let finished = vec![active(RESCAN), not(keep_scanning)];
+        let cancel = vec![set(RESCAN, n(0.)), Effect::CancelEmergencyHeal];
+        // 治疗后可能紧接着转阶段并再次损血。先释放旧锁定，调度边界再补查其他恢复途径。
+        listen(
+            scene,
+            BattleEvent::Heal,
+            false,
+            vec![when(finished.clone(), cancel.clone())],
+        );
         scene.add_persistent_listener(
             Condition::All {
-                conditions: vec![active(RESCAN), not(keep_scanning)],
+                conditions: finished,
             },
             PersistentResponse::Effects {
                 id: "luocha.end_rescan".into(),
-                effects: vec![set(RESCAN, n(0.)), Effect::CancelEmergencyHeal],
+                effects: cancel,
             },
         );
         scene.add_persistent_listener(

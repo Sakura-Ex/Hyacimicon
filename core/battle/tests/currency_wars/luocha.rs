@@ -659,3 +659,35 @@ fn cooldown_and_back_skill_start_an_emergency_even_for_a_temporarily_hidden_pati
         assert_eq!(r.actions, 1);
     }
 }
+
+#[test]
+fn phase_rescue_locks_the_first_loss_after_full_recovery() {
+    let mut s = raw(Front, 1);
+    super::phase_first_enemy(&mut s, 100000., true);
+    s.waves[0][0].stats.speed = 500.;
+    s.waves[0][0].actions = vec![action(
+        "hit",
+        vec![
+            hit(0, 5100.),
+            Effect::ConsumeHp {
+                cost: HpCost::Max { ratio: 1. },
+                minimum_hp: 0.,
+                target: Target::SelfUnit,
+            },
+        ],
+    )];
+    s.max_av = 21.;
+    s.max_actions = 6;
+    let mut s = install(s, build(120302));
+    heal_after_first_enemy_action(&mut s);
+    // 阶段监听早于下一个调度边界。甲已经被治好，新一轮先打乙再打甲。
+    s.mechanics.register_trigger(Trigger::new(
+        "f0",
+        BattleEvent::EnemyPhaseChanged,
+        vec![hit(1, 5900.), hit(0, 200.)],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "a").hp, 4900.);
+    close(state(&r, "b").hp, 4906.);
+    assert_eq!(r.actions, 1);
+}
