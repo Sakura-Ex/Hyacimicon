@@ -761,3 +761,54 @@ fn full_karma_keeps_its_place_ahead_of_later_wave_attacks() {
     close(karma(&r), 0.);
     assert!(state(&r, "x").energy > 0.);
 }
+
+#[test]
+fn base_auto_compares_point_scarcity_and_splash_while_manual_keeps_both_actions() {
+    for (targets, points, energy) in [(1, 1, 20.), (3, 5, 30.)] {
+        let mut s = scene(build(1214), targets, true, TeamBuild::default());
+        s.ally_skill_points.initial = points;
+        let auto = simulate(&s, 42).unwrap();
+        close(state(&auto, "x").energy, energy);
+        close(state(&cast(&s, ActionKind::Skill, "f0"), "x").energy, 30.);
+        close(state(&cast(&s, ActionKind::Basic, "f0"), "x").energy, 20.);
+    }
+}
+
+#[test]
+fn typed_karma_overflow_and_coffin_reject_stale_initialization_atomically() {
+    for key in [
+        "xueyi.karma",
+        "xueyi.karma_overflow",
+        "xueyi.shackle_coffin_uses",
+    ] {
+        let mut s = super::quantum_scene(vec![(unit("x", 100.), BattleRow::Front)], 1);
+        let b = super::build_at("x", 121402, Some(120.));
+        s.mechanics
+            .dynamic_values
+            .entry("x".into())
+            .or_default()
+            .insert(key.into(), 4.);
+        super::rejected_install(&mut s, |s| {
+            s.install_lineup(std::slice::from_ref(&b), TeamBuild::default())
+        });
+        s.mechanics.dynamic_values.get_mut("x").unwrap().remove(key);
+        s.install_lineup(&[b], TeamBuild::default()).unwrap();
+        close(s.mechanics.dynamic_values["x"][key], 0.);
+    }
+}
+
+#[test]
+fn choosing_the_ultimate_in_one_fork_does_not_spend_the_other_coffin() {
+    let mut b = build(121402);
+    b.initial_energy = Some(120.);
+    let s = scene(b, 1, true, traits(0, 1));
+    let mut session = battle_core::engine::BattleSession::new(&s, 42).unwrap();
+    super::next_decision(&mut session);
+    let fork = session.fork().unwrap();
+    let ult = super::play_steps(&s, session, &[(0, ActionKind::Ultimate, Some("f0"))]);
+    let basic = super::play_steps(&s, fork, &[(0, ActionKind::Basic, Some("f0"))]);
+    let count = |r| state(r, "x").dynamic_values["xueyi.shackle_coffin_uses"];
+    close(count(&ult), 1.);
+    close(count(&basic), 0.);
+    close(karma(&basic), 1.);
+}

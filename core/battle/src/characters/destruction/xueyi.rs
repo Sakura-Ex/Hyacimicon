@@ -1,4 +1,4 @@
-//! 4.7 Avatar_Xueyi_00_Ability、AvatarSkillConfig 121401–03/07、
+//! 4.8.0（1d1c113d0） Avatar_Xueyi_00_Ability、AvatarSkillConfig 121401–03/07、
 //! AvatarSkillTreeConfig 1214101–02、AvatarRankConfig 121403–05。
 //! AvatarExRankConfig 无 1214 条目。玩法判官天平由前台形态安装。
 mod karma;
@@ -14,35 +14,54 @@ use crate::{
 };
 use Target::{AbilityTarget, ContextTarget, SelfUnit};
 
-const CONVERSION: &str = "xueyi.break_conversion";
-const PASSIVE: &str = "xueyi.break_bonus";
-const E4: &str = "xueyi.e4";
-const BONUS: &str = "xueyi.ultimate_bonus";
-const TRACE: &str = "xueyi.high_toughness";
-const TECHNIQUE: &str = "xueyi.technique";
+const BASIC: ActionKey = ActionKey::new("xueyi.basic");
+const SKILL: ActionKey = ActionKey::new("xueyi.skill");
+const ULTIMATE: ActionKey = ActionKey::new("xueyi.ultimate");
 
+const CONVERSION: ModifierKey = ModifierKey::new("xueyi.break_conversion");
+const PASSIVE: ModifierKey = ModifierKey::new("xueyi.break_bonus");
+const E4: ModifierKey = ModifierKey::new("xueyi.e4");
+const BONUS: ModifierKey = ModifierKey::new("xueyi.ultimate_bonus");
+const TRACE: ModifierKey = ModifierKey::new("xueyi.high_toughness");
+const TECHNIQUE: ActionKey = ActionKey::new("xueyi.technique");
+
+/// 本体和玩法前台共用的攻击参数与触发规则。
 pub(crate) struct Rules {
+    /// 每次弹射的一级倍率，已计入判官天平。
     pub bounce_ratio: f64,
+    /// 收尾全攻的一级倍率，本体没有收尾全攻。
     pub finisher_ratio: Option<f64>,
+    /// 追击额外击破效率。
     pub follow_up_efficiency: f64,
+    /// 追击每次命中的基础削韧。
     pub follow_up_toughness: f64,
+    /// 每次追击的弹射次数。
     pub bounce_hits: u8,
+    /// 玩法天赋常驻的击破特攻加成。
     pub break_bonus: Option<f64>,
+    /// 非量子弱点的削韧比例，终结技与二魂追击取满值。
     pub ignore_weakness: f64,
+    /// 一级终结技倍率。
     pub ultimate_base: f64,
+    /// 终结技每个成长单位增加的倍率。
     pub ultimate_step: f64,
+    /// 终结技削韧增伤系数。
     pub bonus_multiplier: f64,
+    /// 终结技攻击结算后执行的玩法效果。
     pub after_ultimate: Vec<Effect>,
+    /// 队友单次攻击削韧时获得的恶报总层数。
     pub ally_toughness_gain: f64,
+    /// 队友单次攻击未削韧时获得的恶报层数。
     pub ally_hit_gain: Option<f64>,
-    pub prioritize_unbroken: bool,
+    /// 启用本体的选招评分、选敌标记与终结技优先级。
+    pub use_base_ai: bool,
 }
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
 
-fn apply(id: &str) -> Effect {
+fn apply(id: ModifierKey) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         stacks: n(1.),
@@ -50,7 +69,7 @@ fn apply(id: &str) -> Effect {
     }
 }
 
-fn remove(id: &str) -> Effect {
+fn remove(id: ModifierKey) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         from_any_source: false,
@@ -58,7 +77,7 @@ fn remove(id: &str) -> Effect {
     }
 }
 
-fn conditional(left: Expr, comparison: Comparison, threshold: f64, id: &str) -> Effect {
+fn conditional(left: Expr, comparison: Comparison, threshold: f64, id: ModifierKey) -> Effect {
     Effect::Conditional {
         condition: Condition::Compare {
             left,
@@ -108,7 +127,11 @@ fn area(area: TargetArea, effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn actions(input: &CharacterBuild, rules: &Rules) -> Vec<Action> {
+fn actions(
+    scene: &mut CharacterSetup<'_>,
+    input: &CharacterBuild,
+    rules: &Rules,
+) -> Result<Vec<Action>, String> {
     let ignore = rules.ignore_weakness;
     let basic_level = input.levels.basic + u8::from(input.eidolons >= 3);
     let basic = 0.4 + 0.1 * f64::from(basic_level);
@@ -139,19 +162,23 @@ fn actions(input: &CharacterBuild, rules: &Rules) -> Vec<Action> {
     ));
     blast.push(Effect::AttackFinish);
 
-    // 普通回合优先可支付的战技，缺点时普攻。终结技交给插入行动调度。
+    // 自动战斗先检查战技的费用和选招评分，再尝试普攻。
+    let skill_action = Action {
+        id: SKILL.into(),
+        kind: ActionKind::Skill,
+        sp_cost: 1,
+        sp_gain: 0,
+        energy_cost: 0.,
+        energy_gain: 30.,
+        effects: blast,
+    };
+    if rules.use_base_ai {
+        targeting::install(scene, input, &skill_action)?;
+    }
     let mut actions = vec![
+        skill_action,
         Action {
-            id: "xueyi.skill".into(),
-            kind: ActionKind::Skill,
-            sp_cost: 1,
-            sp_gain: 0,
-            energy_cost: 0.,
-            energy_gain: 30.,
-            effects: blast,
-        },
-        Action {
-            id: "xueyi.basic".into(),
+            id: BASIC.into(),
             kind: ActionKind::Basic,
             sp_cost: 0,
             sp_gain: 1,
@@ -177,10 +204,10 @@ fn actions(input: &CharacterBuild, rules: &Rules) -> Vec<Action> {
             ],
         });
     }
-    actions
+    Ok(actions)
 }
 
-// Skill03_AddAttackRatio 在 OnBeforeHit 预估全属性削韧。原表的 30 折合 10 韧性。
+/// Skill03_AddAttackRatio 在 OnBeforeHit 预估全属性削韧。原表的 30 折合 10 韧性。
 fn projected_loss() -> Expr {
     Expr::Minimum {
         left: Box::new(Expr::TargetToughness {
@@ -242,7 +269,7 @@ fn ultimate(input: &CharacterBuild, rules: &Rules, growth: f64) -> Action {
         effects.push(remove(BONUS));
     }
     Action {
-        id: "xueyi.ultimate".into(),
+        id: ULTIMATE.into(),
         kind: ActionKind::Ultimate,
         sp_cost: 0,
         sp_gain: 0,
@@ -252,6 +279,7 @@ fn ultimate(input: &CharacterBuild, rules: &Rules, growth: f64) -> Action {
     }
 }
 
+/// 安装本体。天赋追击弹射三次，队友每次攻击削韧可提供一层恶报。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -270,21 +298,22 @@ pub(crate) fn install(
         after_ultimate: vec![],
         ally_toughness_gain: 1.,
         ally_hit_gain: None,
-        prioritize_unbroken: true,
+        use_base_ai: true,
     };
     install_with(scene, input, &rules)
 }
 
+/// 按形态登记常驻效果、动作和恶报监听，复活时重新应用常驻效果。
 pub(crate) fn install_with(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     rules: &Rules,
 ) -> Result<(), String> {
     let growth = growth(input.levels.ultimate + 2 * u8::from(input.eidolons >= 5));
-    let mut register = |id: &str, property, value, turns: Option<u32>| -> Result<(), String> {
+    let mut register = |id: ModifierKey, property, value, turns: Option<u32>| {
         scene
             .register_modifier(
-                id,
+                id.name(),
                 ModifierDefinition {
                     properties: vec![PropertyChange { property, value }],
                     lifetime: turns.map(|ticks| Lifetime {
@@ -389,11 +418,8 @@ pub(crate) fn install_with(
         );
     }
     scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
-    let mut attacks = actions(input, rules);
+    let mut attacks = actions(scene, input, rules)?;
     attacks.push(ultimate(input, rules, growth));
     scene.set_actions(attacks);
-    if rules.prioritize_unbroken {
-        targeting::install(scene, input)?;
-    }
     karma::install(scene, input, rules)
 }
