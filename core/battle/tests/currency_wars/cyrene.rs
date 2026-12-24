@@ -724,7 +724,12 @@ fn each_release_installment_recounts_after_ice_kills_an_enemy() {
     let run = |record| {
         let mut s = summoned(3, 2);
         // 单独施放真实的三段释放，排除开场伤害和忆灵排队对记录值的影响。
+        assert_eq!(
+            s.mechanics.insert_abilities["cy"]["cw.cyrene.release"].priority,
+            InsertAbilityPriority::Attack
+        );
         s.mechanics.triggers.clear();
+        s.mechanics.priority_triggers.clear();
         let release = s.allies[0]
             .actions
             .iter()

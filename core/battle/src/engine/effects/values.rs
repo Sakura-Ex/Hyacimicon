@@ -364,6 +364,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .source
                 .and_then(Source::unit)
                 .is_some_and(|i| i != actor && self.units[i].ally == self.units[actor].ally),
+            Condition::AfterFirstWave => self.wave > 0,
             Condition::HasSelectableEnemy => self.has_selectable_enemy(actor),
             Condition::HasLivingEnemy => self.has_living_enemy(actor),
             Condition::ElationPromoted => self.elation_promoted(actor),

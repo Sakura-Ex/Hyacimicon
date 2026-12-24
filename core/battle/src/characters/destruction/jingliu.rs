@@ -424,12 +424,10 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
         amount: 15.,
         target: SelfUnit,
     });
-    listen(scene, BattleEvent::BattleStart, false, opening);
-    // 首波也会派发 WaveStart，每波只对当前在场敌人判定一次。
-    listen(
-        scene,
-        BattleEvent::WaveStart,
-        false,
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    // 朔望与能量仅在开战时获得，冻结每波判定一次。
+    scene.add_wave_opening(
+        priority::EnterBattle::CharacterBuff,
         vec![Effect::AddModifier {
             id: FROZEN.into(),
             stacks: n(1.),

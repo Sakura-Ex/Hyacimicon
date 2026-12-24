@@ -350,6 +350,74 @@ fn all_ranks_and_forms_simulate_reproducibly() {
 }
 
 #[test]
+fn catalog_021_to_025_opening_buffs_precede_damage_and_assist_requests() {
+    let roles = [
+        ("ach", 1308),
+        ("cyr", 1415),
+        ("him", 1510),
+        ("jl", 1212),
+        ("fx", 1208),
+    ];
+    let mut s = quantum_scene(
+        roles
+            .iter()
+            .map(|&(id, _)| (unit(id, 100.), Front))
+            .collect(),
+        1,
+    );
+    s.mechanics.currency_wars.clear();
+    s.max_av = 1.;
+    use battle_core::elements::Element;
+    super::add_elements(
+        &mut s,
+        &[
+            Element::Thunder,
+            Element::Ice,
+            Element::Fire,
+            Element::Physical,
+            Element::Imaginary,
+            Element::Wind,
+        ],
+    );
+    let builds = roles.map(|(id, role)| {
+        let mut b = CharacterBuild::new(id, role);
+        b.technique = true;
+        b.ex_rank = id == "ach";
+        b
+    });
+    s.install_lineup(&builds, TeamBuild::default()).unwrap();
+    let m = &s.mechanics;
+    let opening = |owner: &str, at| {
+        assert!(
+            m.priority_triggers.get(&at).is_some_and(|ts| ts
+                .iter()
+                .any(|t| t.event == BattleEvent::BattleStart && t.owner == owner)),
+            "{owner} at {at}"
+        )
+    };
+    for (id, _) in roles {
+        opening(id, -80);
+    }
+    opening("ach", -60);
+    opening("him", -55);
+    for (id, key, expected) in [
+        ("ach", "acheron.follow", InsertAbilityPriority::Attack),
+        (
+            "jl",
+            "jingliu.enter_transmigration",
+            InsertAbilityPriority::BuffSelf,
+        ),
+        ("fx", "fu_xuan.restore", InsertAbilityPriority::HealSelf),
+    ] {
+        assert_eq!(m.insert_abilities[id][key].priority, expected);
+    }
+    assert!(m.insert_action_priorities["him"].iter().any(|r| r.action
+        == "himeko_departure.assist"
+        && r.priority == InsertActionPriority::Assist));
+    simulate(&s, 42).unwrap();
+}
+
+#[test]
 fn catalog_021_to_025_assembly_order_and_partial_install_rollback() {
     use battle_core::elements::Element;
     let entries = [
@@ -408,6 +476,22 @@ fn catalog_021_to_025_assembly_order_and_partial_install_rollback() {
         assert_eq!(callbacks, 0);
         assert!(s.allies.iter().all(|u| u.actions.is_empty()));
         s.install_lineup(&builds, TeamBuild::default()).unwrap();
+        for (id, _) in entries {
+            assert!(
+                s.mechanics.priority_triggers[&-80]
+                    .iter()
+                    .any(|t| t.event == BattleEvent::BattleStart && t.owner == id),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            s.mechanics.insert_abilities["cyr"]["cw.cyrene.wave"].priority,
+            InsertAbilityPriority::Attack
+        );
+        assert_eq!(
+            s.mechanics.insert_abilities["fx"]["fu_xuan.rescue"].priority,
+            InsertAbilityPriority::HealAlly
+        );
         let mut samples = vec![format!("{:?}", s.allies)];
         for seed in [1, 42, 123] {
             let r = simulate(&s, seed).unwrap();

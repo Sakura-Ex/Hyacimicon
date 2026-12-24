@@ -499,7 +499,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     if b.technique || b.technique_uses > 0 {
         opening.extend(matrix(b, ratio, 2.));
     }
-    listen(scene, BattleEvent::BattleStart, false, opening);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     let restore = restore(scene, heal);
     let mut skill = vec![];
     if b.traces.b1 {

@@ -138,7 +138,7 @@ pub(super) fn install(
     if input.technique || input.technique_uses > 0 {
         start.extend(open_field());
     }
-    listen(scene, BattleEvent::BattleStart, None, start);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, start);
     listen(
         scene,
         BattleEvent::TurnStart,

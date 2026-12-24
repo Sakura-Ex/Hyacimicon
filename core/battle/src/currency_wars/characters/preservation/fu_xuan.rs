@@ -59,17 +59,12 @@ fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
         },
     );
     // 同一次行动内首次符合条件时保留患者。受控和无可选对象时由持续监听补查。
-    for event in [BattleEvent::WaveStart, BattleEvent::FrontCharacterHpLost] {
-        listen(
-            scene,
-            event,
-            false,
-            vec![Effect::RequestOrdered {
-                action: RESCUE.into(),
-                target: None,
-            }],
-        );
-    }
+    listen(
+        scene,
+        BattleEvent::FrontCharacterHpLost,
+        false,
+        vec![rescue_request()],
+    );
     let heal = |target| Effect::DynamicHeal {
         amount: mul(
             health(target, TargetHealthField::MaxHp),
@@ -95,6 +90,13 @@ fn rescue(scene: &mut CharacterSetup<'_>, i: usize) -> Result<Action, String> {
             apply(BUFF, AllAllies),
         ],
     ))
+}
+
+fn rescue_request() -> Effect {
+    Effect::RequestOrdered {
+        action: RESCUE.into(),
+        target: None,
+    }
 }
 
 fn opening(
@@ -140,10 +142,8 @@ fn opening(
     if b.eidolons >= 2 {
         line.push(apply(GUARD, ContextTarget));
     }
-    listen(
-        scene,
-        BattleEvent::BattleStart,
-        false,
+    scene.add_opening(
+        priority::EnterBattle::CharacterBuff,
         vec![
             set(POINTS, n(f64::from(b.stars))),
             set(
@@ -218,6 +218,8 @@ pub(crate) fn install(
     let insert = rescue(scene, i)?;
     let shield = [70., 80., 90.][i] * (1. + scene.unit().stats.shield_bonus);
     opening(scene, input, i, shield)?;
+    // 开场先取得回天次数并施加穷观阵，再按入场后的生命比例锁定患者。
+    scene.add_wave_opening(priority::EnterBattle::CharacterBuff, vec![rescue_request()]);
     let heal = front(vec![Effect::DynamicHeal {
         amount: add(
             mul(Expr::MaxHp, [0.04, 0.06, 0.08][i]),

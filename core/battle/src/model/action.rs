@@ -974,6 +974,8 @@ pub enum Condition {
     EventTargetHasDot {
         element: crate::elements::Element,
     },
+    /// 当前波次为第二波或之后。首领转阶段与敌人补位不会改变波次。
+    AfterFirstWave,
     /// 当前至少有一个可选敌人，排除等待转阶段和尚未补位的单位。
     HasSelectableEnemy,
     /// 敌方仍有存活单位，包含暂时不可选的敌人，排除零血等待转阶段者。

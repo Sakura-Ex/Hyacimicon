@@ -448,7 +448,7 @@ fn passives(
     ];
     let mut opening = enter.clone();
     opening.push(set(USED, n(0.)));
-    listen(scene, BattleEvent::BattleStart, false, opening);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     listen(scene, BattleEvent::Revive, true, enter);
     listen(
         scene,
@@ -506,10 +506,8 @@ fn turns(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, cap: f64) {
         );
     }
     if b.technique {
-        listen(
-            scene,
-            BattleEvent::WaveStart,
-            false,
+        scene.add_wave_opening(
+            priority::EnterBattle::CharacterInsert,
             vec![Effect::RequestAreaSkill {
                 action: SKILL.into(),
             }],

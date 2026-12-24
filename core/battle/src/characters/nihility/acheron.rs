@@ -224,11 +224,10 @@ fn install_modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Resu
         scene
             .register_modifier(PASSIVE, definition(properties, 1), None)
             .map_err(conflict)?;
-        scene.add_trigger(trigger(
-            b,
-            BattleEvent::BattleStart,
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
             vec![apply(PASSIVE, SelfUnit)],
-        ));
+        );
     }
     if b.eidolons >= 4 {
         scene
@@ -248,27 +247,22 @@ fn install_modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Resu
                 }),
             )
             .map_err(conflict)?;
-        for event in [
-            BattleEvent::BattleStart,
-            BattleEvent::WaveStart,
-            BattleEvent::EnemyReinforced,
-            BattleEvent::EnemyPhaseChanged,
-        ] {
-            scene.add_trigger(trigger(
-                b,
-                event,
-                vec![Effect::WithTargets {
-                    selection: TargetSelection::new(TargetSide::Opposing),
-                    effects: vec![Effect::Conditional {
-                        condition: Condition::HasModifier {
-                            id: E4.into(),
-                            target: ContextTarget,
-                        },
-                        then_effects: vec![],
-                        else_effects: vec![apply(E4, ContextTarget)],
-                    }],
+        let vulnerability = || {
+            vec![Effect::WithTargets {
+                selection: TargetSelection::new(TargetSide::Opposing),
+                effects: vec![Effect::Conditional {
+                    condition: Condition::HasModifier {
+                        id: E4.into(),
+                        target: ContextTarget,
+                    },
+                    then_effects: vec![],
+                    else_effects: vec![apply(E4, ContextTarget)],
                 }],
-            ));
+            }]
+        };
+        scene.add_wave_opening(priority::EnterBattle::CharacterBuff, vulnerability());
+        for event in [BattleEvent::EnemyReinforced, BattleEvent::EnemyPhaseChanged] {
+            scene.add_trigger(trigger(b, event, vulnerability()));
         }
     }
     Ok(())
@@ -278,11 +272,10 @@ fn technique(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Effect {
     let mut opening = vec![set(SelfUnit, TECH, n(1.))];
     opening.extend(hit(b, AllEnemies, AttackType::Maze, 2., 20.));
     opening.push(Effect::AttackFinish);
-    scene.add_trigger(trigger(
-        b,
-        BattleEvent::WaveStart,
+    scene.add_wave_opening(
+        priority::EnterBattle::CharacterDamage,
         resources::technique(b, opening),
-    ));
+    );
     resources::when_positive(
         read(SelfUnit, TECH),
         vec![
@@ -328,7 +321,7 @@ pub(crate) fn install_with_rules(
     })?;
     scene.disable_energy();
     install_modifiers(scene, b)?;
-    scene.add_triggers(resources::triggers(b));
+    resources::install(scene, b);
     resources::listen_for_pending(scene);
     let mut ult = ultimate::action(b, on_damage, multiplier);
     if b.technique {
@@ -338,6 +331,7 @@ pub(crate) fn install_with_rules(
     if b.ex_rank {
         let follow = pursuit(scene, b, multiplier);
         scene.add_action(follow);
+        scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     }
     Ok(())
 }

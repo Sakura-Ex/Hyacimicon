@@ -220,22 +220,16 @@ pub(crate) fn install(
                 None,
             )
             .map_err(|id| format!("conflicting Cyrene modifier {id}"))?;
-        for event in [BattleEvent::BattleStart, BattleEvent::Revive] {
-            scene.add_trigger(Trigger {
-                owner: input.owner.clone(),
-                event,
-                subject: (event == BattleEvent::Revive).then(|| input.owner.clone()),
-                action: None,
-                uses: 0,
-                expires_on: None,
-                duration: 0,
-                effects: vec![Effect::AddModifier {
-                    id: SUMMON_HP.into(),
-                    target: SelfUnit,
-                    stacks: n(1.),
-                }],
-            });
-        }
+        let hp = vec![Effect::AddModifier {
+            id: SUMMON_HP.into(),
+            target: SelfUnit,
+            stacks: n(1.),
+        }];
+        scene.add_opening(priority::EnterBattle::CharacterBuff, hp.clone());
+        scene.add_trigger(Trigger {
+            subject: Some(input.owner.clone()),
+            ..Trigger::new(&input.owner, BattleEvent::Revive, hp)
+        });
     }
     base::install_with_field(
         scene,
@@ -301,24 +295,23 @@ pub(crate) fn install(
 
     let ice_ratio = [0.3, 0.4, 0.5][i];
     scene.add_action(wave(i, ice_ratio));
-    for event in [BattleEvent::WaveStart, BattleEvent::EnemyPhaseChanged] {
-        scene.add_trigger(trigger(
-            event,
-            vec![when(
-                vec![Condition::HasSelectableEnemy],
-                vec![
-                    Effect::Dispel {
-                        kind: StatusKind::Control,
-                        count: None,
-                        target: SelfUnit,
-                    },
-                    request(WAVE),
-                ],
-            )],
-        ));
-    }
+    scene.set_insert_ability_priority(WAVE, InsertAbilityPriority::Attack);
+    let entry = vec![when(
+        vec![Condition::HasSelectableEnemy],
+        vec![
+            Effect::Dispel {
+                kind: StatusKind::Control,
+                count: None,
+                target: SelfUnit,
+            },
+            request(WAVE),
+        ],
+    )];
+    scene.add_wave_opening(priority::EnterBattle::CharacterInsert, entry.clone());
+    scene.add_trigger(trigger(BattleEvent::EnemyPhaseChanged, entry));
     if power > 0. {
         scene.add_action(release(ice_ratio));
+        scene.set_insert_ability_priority(RELEASE, InsertAbilityPriority::Attack);
         // 魔灵的本次行动可能打空唯一目标。进度和伤害记录保留至释放实际开始，
         // 其中包括转阶段时先入队的开波攻击造成的有效伤害。
         let ready = Condition::Compare {

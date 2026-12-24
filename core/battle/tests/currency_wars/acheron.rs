@@ -254,6 +254,19 @@ fn technique_attacks_each_wave_and_only_once_per_wave() {
     let mut b = build(1308);
     b.technique = true;
     let mut s = raw(1);
+    // 同一波的首领转阶段不会再放秘技。限制行动值，排除首个普通回合的伤害。
+    let mut phase = s.clone();
+    phase.max_av = 1.;
+    phase.waves[0][0].initial_hp = 10.;
+    phase.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 12345.,
+            ..Default::default()
+        }],
+    );
+    let result = simulate(&install(phase, b.clone()), 42).unwrap();
+    close(state(&result, "f0").hp, 12345.);
     let mut second = s.waves[0][0].clone();
     second.id = "next".into();
     s.mechanics

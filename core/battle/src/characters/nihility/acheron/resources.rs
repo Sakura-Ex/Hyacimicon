@@ -210,7 +210,7 @@ fn settle_debuff(input: &CharacterBuild) -> Effect {
     )
 }
 
-// 秘技的 WaveStart 攻击没有普通 ActionStart / ActionEnd。仅包住实际攻击，
+// 秘技的开波攻击没有普通 ActionStart / ActionEnd。仅包住实际攻击，
 // 让同一波次入场时四魂施加的易伤留在计数窗口之外。
 pub(super) fn technique(input: &CharacterBuild, attack: Vec<Effect>) -> Vec<Effect> {
     let mut effects = vec![set(SelfUnit, TECHNIQUE, n(1.))];
@@ -220,7 +220,7 @@ pub(super) fn technique(input: &CharacterBuild, attack: Vec<Effect>) -> Vec<Effe
     effects
 }
 
-pub(crate) fn triggers(input: &CharacterBuild) -> Vec<Trigger> {
+pub(super) fn install(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
     let trigger = |event, subject, effects| Trigger {
         event,
         subject,
@@ -239,8 +239,8 @@ pub(crate) fn triggers(input: &CharacterBuild) -> Vec<Trigger> {
     if input.traces.b1 {
         opening.extend(gain_highest(input, 5.));
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     let mut rules = vec![
-        trigger(BattleEvent::BattleStart, None, opening),
         trigger(BattleEvent::WaveStart, None, vec![distribute()]),
         trigger(BattleEvent::EnemyReinforced, None, vec![distribute()]),
         trigger(
@@ -308,5 +308,5 @@ pub(crate) fn triggers(input: &CharacterBuild) -> Vec<Trigger> {
             gain_highest(input, 1.),
         ));
     }
-    rules
+    scene.add_triggers(rules);
 }
