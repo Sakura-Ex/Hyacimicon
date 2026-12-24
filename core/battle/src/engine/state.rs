@@ -700,6 +700,8 @@ pub(super) struct State<'a, F> {
     pub(super) axes: Vec<Axis<'a>>,
     pub(super) timers: Vec<timeline::timer::Timer>,
     pub(super) summons: Vec<SummonAxis<'a>>,
+    /// 同刻按技能指定顺序行动的轴。开始自然回合时消费，常规同速顺序保持原样。
+    pub(super) ready_group: Vec<usize>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
     pub(super) enemy_timeline_suspension: TimelineSuspension,
@@ -1115,6 +1117,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             axes,
             timers: Vec::new(),
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
+            ready_group: Vec::new(),
             timeline,
             enemy_timeline_suspension: TimelineSuspension::default(),
             cycle_suspension: TimelineSuspension::default(),
@@ -1339,6 +1342,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
                 axis,
+                base_speed: speed,
+                speed_links: Vec::new(),
                 action,
                 modifiers: ModifierBook::default(),
             });

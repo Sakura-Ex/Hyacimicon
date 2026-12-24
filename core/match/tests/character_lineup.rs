@@ -2901,7 +2901,39 @@ fn firefly_activation_follows_reposition_and_reentry() {
     });
 }
 
+#[test]
+fn sunday_remains_active_and_changes_kit_when_repositioned() {
+    check_two_cost_lineup(131302, |s, i, front| {
+        assert!(s.is_participant(i));
+        assert_eq!(s.allies[i].max_energy, 130.);
+        assert_eq!(
+            s.allies[i]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Basic),
+            front
+        );
+        assert!(
+            s.allies[i]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Skill)
+        );
+    });
+}
 fn check_two_cost_partner(id: u32, check: impl Fn(&Scenario, usize, bool)) {
+    check_two_cost_lineup(id, |s, y, front| {
+        check(s, y, front);
+        assert_eq!(
+            s.allies[y]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Skill),
+            front
+        );
+    });
+}
+fn check_two_cost_lineup(id: u32, check: impl Fn(&Scenario, usize, bool)) {
     let mut catalog =
         CharacterCatalog::new([2, 1, 0, 0, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     let paths = [200602, 200402, 201002, 200802].map(|id| {
@@ -2973,13 +3005,6 @@ fn check_two_cost_partner(id: u32, check: impl Fn(&Scenario, usize, bool)) {
         let y = if front { 1 } else { 2 };
         assert_eq!(copies, vec![(0, item), (3 - y, item)]);
         check(&s, y, front);
-        assert_eq!(
-            s.allies[y]
-                .actions
-                .iter()
-                .any(|a| a.kind == ActionKind::Skill),
-            front
-        );
         assert_eq!(game.run().twin_dragons(), Some((moon, terra)));
         assert_eq!(game.run().equipment().len(), 1);
         assert!(simulate(&s, start.seed).unwrap().actions > 0);

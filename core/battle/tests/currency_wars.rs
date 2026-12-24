@@ -48,6 +48,7 @@ mod silver_wolf_999;
 mod sparkle;
 mod speed;
 mod starskiff;
+mod sunday;
 mod trailblazer;
 mod tribbie;
 mod xueyi;

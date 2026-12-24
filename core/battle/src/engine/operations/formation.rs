@@ -122,6 +122,7 @@ impl<F: DamageFormula> State<'_, F> {
             | Effect::MakeTargetReady { target }
             | Effect::Advance { target, .. }
             | Effect::AdvanceAxes { target, .. }
+            | Effect::AdvanceWithSummons { target, .. }
             | Effect::AdvanceNext { target, .. } => Some(*target),
             _ => None,
         };

@@ -4,6 +4,7 @@
 //! AvatarSkillConfig 1130601 至 1130604、1130607、同组星魂及行迹。
 //! 幻相随花火计时，谜诡随各持有者计时。命中时按攻击者的谜诡和当前幻相层数计算额外易伤。
 
+use super::support::{change, grant, has, revoke, when};
 use crate::{
     characters::{attack_hit, n, skill_growth_steps as growth},
     elements::Element,
@@ -35,32 +36,6 @@ pub(crate) fn skill_point_bonus(input: &CharacterBuild) -> u8 {
     2 + u8::from(input.eidolons >= 4)
 }
 
-/// 对指定对象施加一层花火的状态。
-pub(crate) fn grant(key: ModifierKey, target: Target) -> Effect {
-    Effect::AddModifier {
-        id: key.into(),
-        target,
-        stacks: n(1.),
-    }
-}
-
-/// 判断指定对象中是否有人持有该状态。
-pub(crate) fn has(key: ModifierKey, target: Target) -> Condition {
-    Condition::HasModifier {
-        id: key.into(),
-        target,
-    }
-}
-
-/// 条件成立时依次执行本组效果。
-pub(crate) fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
-    Effect::Conditional {
-        condition,
-        then_effects,
-        else_effects: vec![],
-    }
-}
-
 /// 读取施加者本人持有的幻相层数，供敌方光环和谜诡共用。
 fn stacks() -> Expr {
     Expr::ModifierStacks {
@@ -74,14 +49,6 @@ fn scaled(value: Expr, factor: f64) -> Expr {
     Expr::Multiply {
         left: value.into(),
         right: n(factor).into(),
-    }
-}
-
-/// 声明状态每层贡献的固定属性值。
-pub(crate) fn change(property: Property, value: f64) -> PropertyChange {
-    PropertyChange {
-        property,
-        value: n(value),
     }
 }
 
@@ -192,11 +159,6 @@ fn statuses(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
     scene.set_variable(RESERVE, 0.)?;
     scene.refill_skill_points_on_turn_end(RESERVE);
     Ok(())
-}
-
-/// 撤销该花火施加的全部同名状态，包括暂时离场的持有者。
-pub(crate) fn revoke(key: ModifierKey) -> Effect {
-    Effect::RevokeModifier { id: key.into() }
 }
 
 /// 用花火此刻的幻相层数覆盖敌方光环，重复同步时保持相同层数。

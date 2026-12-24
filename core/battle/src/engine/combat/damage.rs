@@ -556,12 +556,26 @@ impl<F: DamageFormula> State<'_, F> {
         finite(general + bonus, "combined resistance penetration")
     }
 
-    /// Compose the source panel for the specified element with active outgoing bonuses.
+    /// 传统召唤物沿用主人面板，只有该轴实际出手时计入额外无视防御。
+    fn attack_defense_ignore(&self, actor: usize) -> Result<f64, String> {
+        let mut value = self.total(actor, Attribute::DefenseIgnore)?;
+        if self
+            .current_summon
+            .is_some_and(|id| self.axes[self.summons[id.0].axis].unit() == actor)
+        {
+            value += self.units[actor]
+                .modifiers
+                .delta(Property::SummonDefenseIgnore)?;
+        }
+        finite(value, "attack defense ignore")
+    }
+
+    /// 合并攻击者的实时面板与对应属性的增益。
     fn attack_stats(&self, actor: usize, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.units[actor].spec.stats.clone();
         stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;
         stats.defense_reduction = self.total(actor, Attribute::DefenseReduction)?;
-        stats.defense_ignore = self.total(actor, Attribute::DefenseIgnore)?;
+        stats.defense_ignore = self.attack_defense_ignore(actor)?;
         stats.resistance_penetration = self.resistance_penetration(actor, element)?;
         stats.independent_multiplier = self.total(actor, Attribute::IndependentMultiplier)?;
         self.element_stats(stats, self.units[self.roster_index(actor)].spec.id, element)
@@ -759,7 +773,7 @@ impl<F: DamageFormula> State<'_, F> {
             defense,
             defense_reduction: self.total(actor, Attribute::DefenseReduction)?
                 + unit.modifiers.delta(Property::DefenseReductionTaken)?,
-            defense_ignore: self.total(actor, Attribute::DefenseIgnore)?,
+            defense_ignore: self.attack_defense_ignore(actor)?,
             resistance: self.resistance(victim, resistance)?,
             resistance_penetration: self.resistance_penetration(actor, Some(element))?,
             damage_bonus: 0.0,

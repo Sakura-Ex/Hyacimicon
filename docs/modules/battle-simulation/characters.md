@@ -11,7 +11,7 @@
 
 每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030、035、040 的检查。040 记录见[架构复查](architecture-review-040.md)。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
 
-开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)、[图鉴 026 至 040](priority-checklist.md#图鉴第二十六至四十位的开场与追击)和[图鉴 041](priority-checklist.md#图鉴第四十一位的开场与追击)。
+开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)、[图鉴 026 至 040](priority-checklist.md#图鉴第二十六至四十位的开场与追击)和[图鉴 041 至 042](priority-checklist.md#图鉴第四十一至四十二位的开场与追击)。
 
 ## 角色数据版本
 
@@ -40,8 +40,9 @@
 | 8 | 039 花火 | 008 丹恒·腾荒，S2 后台 141402 | [花火](../../../core/battle/tests/currency_wars/sparkle.rs)检查溢出、免耗、身高与笑点。[腾荒](../../../core/battle/tests/currency_wars/permansor_terrae.rs)检查换同袍与龙灵驱散。[混编](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)检查战技点上限、强化档位和合击余量。 |
 | 9 | 040 知更鸟 | 009 雪衣，本体 1214、S2 前台 121402 | [知更鸟](../../../core/battle/tests/currency_wars/robin.rs)检查计时、固定暴击、十人回放和反序混编。[雪衣](../../../core/battle/tests/currency_wars/xueyi.rs)检查选招、恶报、溢出与枷锁灵柩的冲突和分支隔离。 |
 | 10 | 041 流萤 | 010 白厄，本体 1408、S2 前后台 140802 | [流萤](../../../core/battle/tests/currency_wars/firefly.rs)检查倒计时、逐目标转化、复活和反序装队。[白厄](../../../core/battle/tests/currency_wars/phainon.rs)检查变身、守势、行迹与盗取进度。 |
+| 11 | 042 星期日 | 011 帕姆王，S2 后台 604202 | [星期日](../../../core/battle/tests/currency_wars/sunday.rs)检查目标切换、召唤物、速度和回能。[帕姆王](../../../core/battle/tests/currency_wars/pom_pom.rs)检查锁血、真伤、植入物、自动优先级和变量冲突。 |
 
-下一组为 042 星期日与 011 帕姆王。下一次定期清理在 045。
+下一组为 043 大黑塔与 012 寒鸦。下一次定期清理在 045。
 
 ## 统一组装
 
@@ -76,7 +77,7 @@
 
 欢愉角色在组装时确定技能顺序和监听条件。爻光分别配置结界持续时间、回点时机、附伤目标和二魂的生效条件。砂金·戏浪分别配置追击分类、队友奖励和升格加速。银狼 LV.999 按形态确定额外回合是否消耗变身。三人的规则均按实例名绑定，角色组装时写入 `mechanics.characters`。
 
-已盘点 001 至 041。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘、飞霄、花火、知更鸟和流萤。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）和云璃已有前后台两套行为。
+已盘点 001 至 042。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘、飞霄、花火、知更鸟和流萤。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）、云璃和星期日已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)已按 4.8 核对。翡翠本体和后台的动作、状态与数值使用强类型键，保留旧名称供场景与观测使用。对照 `dfdfe3337` 和 `1d1c113d0`，技能倍率、星魂与星级参数保持一致。前后台普攻自动选择扩散中心时评估邻位、量子弱点和击破状态。4.8 后台另给当前生命最低者加分。依据为 Avatar_Jade_00_ComplexSkillAI 和 S2 后台评分，公开对照见[后台图鉴](https://wiki.biligame.com/sr/货币战争/翡翠)及[本体英文说明](https://www.prydwen.gg/star-rail/characters/jade)。
 
@@ -108,9 +109,9 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [041 流萤](#041-流萤)，下一组是 **042 星期日与 011 帕姆王**。下表的未确认项保留到第一版验收。
+当前已推进到 [042 星期日](#042-星期日)，下一组是 **043 大黑塔与 012 寒鸦**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 041 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 042 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
@@ -155,6 +156,15 @@ scene.install_lineup(&builds, team)?;
 | 039 花火 | 强化本体 1306、S2 前台 130602 一至四星，零至六魂、幻相、谜诡、谜语和战技点储备 | [专项](../../../core/battle/tests/currency_wars/sparkle.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
 | 040 知更鸟 | 本体 1309、S2 前台 130902 一至四星、零至六魂、咏叹调、协奏、附伤和倒计时加速 | [专项和混编](../../../core/battle/tests/currency_wars/robin.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
 | 041 流萤 | 强化本体 1310、S2 前台 131002 一至四星、零至六魂、完全燃烧、超击破和超新星过载 | [专项和混编](../../../core/battle/tests/currency_wars/firefly.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 多段跨击破和开场竞争见下文 |
+| 042 星期日 | 本体 1313、S2 前后台 131302 一至四星、零至六魂、战技拉条、蒙福、召唤轴和忆灵 | [战斗及混编](../../../core/battle/tests/currency_wars/sunday.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 传统轴速度与自动选人待实战对照 |
+
+### 042 星期日
+
+- [同谐本体](../../../core/battle/src/characters/harmony/sunday.rs)和[技能](../../../core/battle/src/characters/harmony/sunday/actions.rs)按 4.8.0 `TurnBasedGameData@1d1c113d0` 的 AvatarSkillConfig、AvatarSkillTreeConfig、AvatarRankConfig 及 Avatar_Sunday_10_Ability 实现。行迹分别提供 40 点保底、首波 25 点能量及战技净化。每次施放对主目标及当时在场的忆灵各解除最新一条可驱散负面状态。秘技增伤由首个战技或终结技消耗。
+- 战技让非同谐目标先行动，在场召唤物随后行动。传统计时轴沿用主人面板，一魂对本人和召唤物分别提供 16% 与 40% 无视防御。忆灵独立持有增益，后入场时跳过先前的单体加成。交叉核对[行动顺序](https://news.17173.com/z/xqtd/content/11292024/195435167.shtml)、[KQM 星期日](https://hsr.keqingmains.com/q/sunday-quickguide/)和[忆灵机制](https://hsr.keqingmains.com/misc/memosprite-mechanics/)。
+- 蒙福按星期日自己的三次回合开始计时。对自己开大保留原目标，改选他人或星期日无法战斗时撤销原蒙福。二魂首次开大恢复两点战技点，四魂自身回合开始回能，六魂天赋最多三层，溢出暴击率按两倍换算暴伤。
+- [S2](../../../core/battle/src/currency_wars/characters/harmony/sunday.rs)对照 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、GridFightBackRoleRank、GridFightRankAttachment、GridFightRoleAutoWeight、前台与后台 62528 的 Sunday_10 脚本及 ComplexSkillAI。四档基础连击率为 15%、20%、30%、40%。前后台终结技给蒙福者加速，并为全队提供暴伤。后来入场的忆灵可领取全队暴伤。后台自动选择前台角色，战技不耗点，终结技自带 40 点回能保底。前台保底取决于第一行迹。
+- 已查 GridFightBackEquipment。后台光锥 23034 五档全队独立增伤为 6%、9%、12%、15%、18%。当前由有效面板承接，账号光锥及叠影尚未自动传入。GridFightSpecialModify、GridFightCyreneModify、GridFightFrontSpecialSP 中未查到该 S2 角色的额外条目。传统轴同步加速按技能文字实现，脚本明确列出的是主人与忆灵，需实战核对。
 
 ### 041 流萤
 
@@ -405,10 +415,11 @@ scene.install_lineup(&builds, team)?;
 
 ### 011 帕姆王
 
-- [帕姆王](../../../core/battle/src/currency_wars/characters/pam.rs)通过统一注册表安装。6042 用于关联档案，604202 为可组装的货币战争后台编号。按有效面板和星级安装速度倍率、后台强度与伤害修正。4.7 后台星魂列表为空。
+- [帕姆王](../../../core/battle/src/currency_wars/characters/pam.rs)通过统一注册表安装。6042 用于关联档案，604202 为可组装的货币战争后台编号。按有效面板和星级安装速度倍率、后台强度与伤害修正。4.8 后台星魂列表为空。
 - 开局默认 60 能量，上限 120。无死角洗涤分六段攻击全体，攻击完成后施加两回合易伤，回能 60。饱和式大扫除先造成十一段量子伤害，再对当时存活的敌人均分记录值，最后清零。首段至末段独立削韧。两项技能均自动执行。
 - 开拓意志在每笔伤害结算后记录本队角色、忆灵和所属召唤轴对敌方造成的非真实伤害。按护盾吸收与实际扣血之和计入，排除溢出、友伤和独立事件。战技当次不享受新易伤，终结技自身量子伤害计入当次真伤。后台锁血按生命上限的 0.1% 处理。专属植入物及重开规则见[运营交接](../run/README.md#帕姆王专属植入物)。
-- 依据为 4.7 快照 dfdfe3337，GridFightRoleBasicInfo、GridFightRoleStar 的 604202，GridFightBackBESkillConfig 的 604202021 至 023、031 至 033、041 至 043，战斗事件 62560 的 BattleEvent_GridFight_Origin_100502_00、GridFight_Equipment_05 与 GridFightEquipUpgrade。合成场景通过 15 项战斗、5 项运营测试。诊断特性工作区通过 1337 项，战斗默认特性通过 679 项。格式及严格 Clippy 通过。
+- 042 迁移按 4.8.0 `TurnBasedGameData@1d1c113d0` 复查 GridFightRoleBasicInfo、GridFightRoleStar 的 604202，GridFightBackBESkillConfig 的 604202021 至 023、031 至 033、041 至 043，战斗事件 62560 的 BattleEvent_GridFight_Origin_100502_00、GridFight_Equipment_05 与 GridFightEquipUpgrade。九条技能、三档星级和 18 条星魂附加配置与 4.7 一致。两件植入物各增加 20% 后台强度。353201 额外增加 20 个百分点记录比例，行动后回能 10。353202 的临时升级映射由运营维护。
+- 动作、修饰与四个记录变量采用强类型键，保留场景名称。自动终结技登记 DamageAfterHeal。专项覆盖团队优先级、终结技中途击杀、全灭换波、不同生命上限连续致命伤、双植入物和三星 120% 记录比例。
 
 ### 010 白厄
 

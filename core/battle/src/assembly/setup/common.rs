@@ -4,6 +4,49 @@ use crate::model::ActionKey;
 use std::collections::BTreeMap;
 
 impl CharacterSetup<'_> {
+    /// 仅在该动作需要额外选友规则时创建配置。
+    fn ally_action_rule(&mut self, action: ActionKey) -> &mut crate::model::AllyActionRule {
+        self.mechanics
+            .ally_action_rules
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .entry(action.into())
+            .or_default()
+    }
+
+    /// 自动施放该辅助动作时同时检查自身状态和当前可用战技点。
+    pub(crate) fn auto_support(
+        &mut self,
+        action: ActionKey,
+        required: ModifierKey,
+        minimum_sp: u8,
+    ) {
+        self.ally_action_rule(action).required_status = Some((required.into(), minimum_sp));
+    }
+
+    /// 主人可选时隐藏所属忆灵，主人不可选时允许单独选择忆灵。
+    pub(crate) fn merge_memosprite_target(&mut self, action: ActionKey) {
+        self.ally_action_rule(action).merge_memosprite = true;
+    }
+
+    /// 自动回能只考虑仍可充能的其他队友。手动选人沿用动作本身的限制。
+    pub(crate) fn auto_energy_target(&mut self, action: ActionKey) {
+        self.ally_action_rule(action).needs_energy = true;
+    }
+
+    /// 目标带有本人施加的状态时，按登记顺序对当前分数先加后乘。
+    pub(crate) fn ally_score_modifier(
+        &mut self,
+        action: ActionKey,
+        modifier: ModifierKey,
+        add: f64,
+        multiply: f64,
+    ) {
+        self.ally_action_rule(action)
+            .score_modifiers
+            .push((modifier.into(), add, multiply));
+    }
+
     /// 让战技的可用性检查和实际扣费遵循同一免耗条件。
     pub(crate) fn free_skill_while(&mut self, key: ModifierKey) {
         self.mechanics

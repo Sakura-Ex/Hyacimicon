@@ -3,6 +3,21 @@ use super::*;
 use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
+/// 按施放者和动作单独启用的选友规则。空配置沿用动作原有的候选与评分。
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(default, deny_unknown_fields))]
+pub struct AllyActionRule {
+    /// 主人可选时将忆灵合并到主人，手动与自动共用。
+    pub merge_memosprite: bool,
+    /// 自动施放要求的自身状态与最低战技点。
+    pub required_status: Option<(String, u8)>,
+    /// 自动回能只选择其他尚未满能的队友。
+    pub needs_energy: bool,
+    /// 依次检查本人施加的目标状态，按登记顺序先加分再乘倍率。
+    pub score_modifiers: Vec<(String, f64, f64)>,
+}
+
 /// 自动战技将最佳扩散目标得分与战技点加分相加，再与普攻最高分比较。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -663,6 +678,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub ally_preferences: BTreeMap<String, BTreeMap<String, AllyPreference>>,
+    /// 施放者实例和动作对应的额外选友规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub ally_action_rules: BTreeMap<String, BTreeMap<String, AllyActionRule>>,
     /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分优先攻击力高者。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1190,6 +1211,7 @@ impl Default for Mechanics {
             request_only_actions: Default::default(),
             ally_target_weights: Default::default(),
             ally_preferences: Default::default(),
+            ally_action_rules: Default::default(),
             strong_enemy_targets: Default::default(),
             break_blast_targets: Default::default(),
             enemy_target_modifiers: Default::default(),

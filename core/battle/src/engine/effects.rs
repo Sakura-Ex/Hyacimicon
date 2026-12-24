@@ -81,6 +81,40 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
+    /// 先绑定施放时的有效轴，再直接归零。时间线和观测共用本次同刻优先顺序。
+    fn advance_with_summons(&mut self, owner: usize) -> Result<(), String> {
+        let current = self.turn.map(state::NaturalTurn::axis);
+        let sprite = self
+            .owned_memosprite(owner)
+            .and_then(|i| self.units[i].axis);
+        let group = self.units[owner]
+            .axis
+            .into_iter()
+            .chain(
+                self.summons
+                    .iter()
+                    .filter_map(|s| (self.axes[s.axis].unit() == owner).then_some(s.axis)),
+            )
+            .chain(sprite)
+            .filter(|&i| Some(i) != current && self.axes[i].active(&self.units))
+            .collect::<Vec<_>>();
+        for &i in &group {
+            self.check_enemy_spawn_axis(self.axes[i].unit(), 0., self.axes[i].speed)?;
+            self.axes[i].remaining = 0.;
+        }
+        self.ready_group.retain(|i| !group.contains(i));
+        self.ready_group.splice(..0, group);
+        Ok(())
+    }
+
+    /// 休眠模板再次启用时使用原速度，独立于前一次召唤的加速和同刻排期。
+    fn retire_summon_bonuses(&mut self, index: usize) {
+        let summon = &mut self.summons[index];
+        summon.speed_links.clear();
+        self.axes[summon.axis].speed = summon.base_speed;
+        self.ready_group.retain(|&i| i != summon.axis);
+    }
+
     fn shift_axis(
         &mut self,
         _actor: usize,
@@ -100,6 +134,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
             self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
             self.axes[axis].remaining = distance;
+            // 推离行动点就撤销原有顺序，此后普通拉条到零也无法恢复这次优先权。
+            if distance > 0. {
+                self.ready_group.retain(|&i| i != axis);
+                if let AxisKind::Normal(unit) = self.axes[axis].kind {
+                    let remove: Vec<_> = self.units[unit.0]
+                        .modifiers
+                        .instances
+                        .iter()
+                        .filter(|m| {
+                            m.values
+                                .iter()
+                                .any(|&(p, v)| p == Property::RemoveOnDelay && v > 0.)
+                        })
+                        .map(|m| (m.state.id, m.source_index))
+                        .collect();
+                    for (key, source) in remove {
+                        self.remove_modifier_from_targets(
+                            _actor,
+                            key,
+                            Some(source),
+                            None,
+                            Targets::One(Some(unit.0)),
+                        )?;
+                    }
+                }
+            }
         }
         #[cfg(feature = "diagnostics")]
         self.emit(
@@ -309,7 +369,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.effect_depth -= 1;
         result?;
         self.refresh_ordered()?;
-        if !self.speed_targets.is_empty()
+        if (!self.speed_targets.is_empty()
+            || self.summons.iter().any(|s| !s.speed_links.is_empty()))
             && matches!(
                 effect,
                 Effect::AddModifier { .. }
@@ -483,6 +544,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.axes[axis].remaining = DISTANCE;
                     self.axes[axis].next_shift = 0.;
                     self.axes[axis].dormant = !active;
+                    if !active {
+                        self.retire_summon_bonuses(index);
+                    }
                     trace!(
                         self,
                         if active {
@@ -507,6 +571,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 // 插入的即时副本借用动作，保留场上同类召唤物的自然回合。
                 if self.turn.map(state::NaturalTurn::axis) == Some(axis) {
                     self.axes[axis].dormant = true;
+                    self.retire_summon_bonuses(i.0);
                     trace!(
                         self,
                         "summon_despawn",
@@ -1396,6 +1461,38 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )?;
                 }
             }
+            Effect::AdvanceWithSummons {
+                target,
+                ref excluded,
+                ref after,
+            } => {
+                for recipient in self.targets(actor, action, target)? {
+                    if excluded
+                        .iter()
+                        .any(|id| id == self.units[recipient].spec.id)
+                    {
+                        continue;
+                    }
+                    self.advance_with_summons(recipient)?;
+                    let Some(id) = after.as_ref().filter(|_| {
+                        self.units[recipient]
+                            .axis
+                            .is_some_and(|axis| self.ready_group.contains(&axis))
+                    }) else {
+                        continue;
+                    };
+                    let saved = self.context_target.replace(recipient);
+                    let result = self.add_modifier(
+                        actor,
+                        action,
+                        id,
+                        &crate::expression::Expression::Constant { value: 1. },
+                        Target::ContextTarget,
+                    );
+                    self.context_target = saved;
+                    result?;
+                }
+            }
             Effect::AdvanceAxes {
                 fraction,
                 target,
@@ -1433,7 +1530,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             unit.id
                         ));
                     }
-                    if unit.summon().is_none() {
+                    if let Some(i) = unit.summon() {
+                        self.summons[i.0].base_speed = value;
+                    } else {
                         self.units[recipient].unmodified_speed = value;
                         self.units[recipient].modifiers.speed_dirty = true;
                     }

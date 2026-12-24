@@ -378,6 +378,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.pending.remove_actor(actor);
         self.field.ultimates.retain(|op| op.actor != actor);
         self.field.axes.retain(|&i| Some(i) != unit.axis);
+        self.ready_group.retain(|&i| Some(i) != unit.axis);
     }
 
     /// 在复活和亡语结算完成后更新索引，保持同刻行动和随机抽取的顺序。

@@ -290,6 +290,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ),
                 None => None,
             };
+            if summon.is_none()
+                && contributions
+                    .iter()
+                    .any(|&(p, _)| p == Property::SummonSpeedAddedRatio)
+            {
+                for s in &mut self.summons {
+                    let axis = &self.axes[s.axis];
+                    if axis.unit() == recipient
+                        && axis.active(&self.units)
+                        && !s.speed_links.contains(&(key, actor))
+                    {
+                        s.speed_links.push((key, actor));
+                    }
+                }
+            }
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
             let instance = self.effect_modifiers(recipient, summon).apply(

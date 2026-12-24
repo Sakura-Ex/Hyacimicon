@@ -303,6 +303,10 @@ impl<F: DamageFormula> State<'_, F> {
                 .filter(|&i| self.can_use_bound_target(actor, action, i)),
             Target::SelfUnit => self.units[actor].alive().then_some(actor),
             Target::OwnedMemosprite => self.owned_memosprite(actor),
+            Target::AbilityTargetMemosprite => self
+                .bound_target
+                .filter(|&i| self.can_use_bound_target(actor, action, i))
+                .and_then(|i| self.owned_memosprite(i)),
             Target::MemospriteOwner => self.memosprite_owner(actor),
             Target::AllyLowestHp => self.lowest_hp_target(actor, side),
             Target::EnemyLowestHp => self

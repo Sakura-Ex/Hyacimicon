@@ -650,7 +650,32 @@ const FIREFLY: CharacterRegistration = CharacterRegistration {
     install: |scene, build, _, _| crate::characters::destruction::firefly::install(scene, build),
 };
 
+/// 星期日本体和 S2 前后台共用能量上限，玩法初始能量取自 GridFightRoleStar。
+const SUNDAY: CharacterRegistration = CharacterRegistration {
+    id: 1313,
+    base_id: 1313,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Harmony),
+    form: CharacterForm::Base,
+    element: Element::Imaginary,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: |scene, build, _, team| {
+        crate::characters::harmony::sunday::install_with(scene, build, team, None)
+    },
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    SUNDAY,
+    CharacterRegistration {
+        id: 131302,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 65.,
+        install: crate::currency_wars::characters::harmony::sunday::install,
+        ..SUNDAY
+    },
     FIREFLY,
     CharacterRegistration {
         id: 131002,

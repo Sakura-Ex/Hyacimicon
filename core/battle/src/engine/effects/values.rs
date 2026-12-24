@@ -212,6 +212,9 @@ impl<F: DamageFormula> State<'_, F> {
             let selected = match target {
                 Target::SelfUnit => i == actor,
                 Target::OwnedMemosprite => Some(i) == self.owned_memosprite(actor),
+                Target::AbilityTargetMemosprite => {
+                    Some(i) == self.bound_target.and_then(|t| self.owned_memosprite(t))
+                }
                 Target::MemospriteOwner => Some(i) == self.memosprite_owner(actor),
                 Target::ActionCaster => Some(i) == self.action_caster(),
                 Target::EventSource => Some(i) == self.event.source.and_then(Source::unit),
@@ -236,6 +239,19 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<bool, String> {
         Ok(match condition {
             Condition::SkillTargetsSelf => self.skill_targets_ally(actor)?,
+            Condition::AbilityTargetIsMemosprite => self
+                .bound_target
+                .is_some_and(|i| self.units[i].alive() && self.memosprite_owner(i).is_some()),
+            Condition::HasSummon { target } => {
+                let owner = self.expression_target(actor, *target)?;
+                self.units[owner].alive()
+                    && (self.memosprite_owner(owner).is_some()
+                        || self.owned_memosprite(owner).is_some()
+                        || self.summons.iter().any(|s| {
+                            let axis = &self.axes[s.axis];
+                            axis.unit() == owner && axis.active(&self.units)
+                        }))
+            }
             Condition::NoReadyEnemy => !self.active_axes().any(|(axis, a)| {
                 a.remaining == 0.
                     && a.is_enemy(&self.units)
@@ -437,6 +453,9 @@ impl<F: DamageFormula> State<'_, F> {
                 let index = match target {
                     Target::SelfUnit => Some(actor),
                     Target::OwnedMemosprite => self.owned_memosprite(actor),
+                    Target::AbilityTargetMemosprite => {
+                        self.bound_target.and_then(|t| self.owned_memosprite(t))
+                    }
                     Target::MemospriteOwner => self.memosprite_owner(actor),
                     Target::ActionCaster => self.action_caster(),
                     Target::AbilityTarget => self.bound_target,

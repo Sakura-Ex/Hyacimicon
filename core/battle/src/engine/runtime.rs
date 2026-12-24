@@ -44,7 +44,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .designation(self.units[actor].spec.id, action)
     }
 
+    /// 按参战实例和动作查找额外选友约束。
+    pub(super) fn ally_action_rule(
+        &self,
+        actor: usize,
+        action: &Action,
+    ) -> Option<&'a AllyActionRule> {
+        self.input
+            .mechanics
+            .ally_action_rules
+            .get(self.units[actor].spec.id)?
+            .get(&action.id)
+    }
+
     pub(super) fn accepts_primary(&self, actor: usize, action: &Action, target: usize) -> bool {
+        if self
+            .ally_action_rule(actor, action)
+            .is_some_and(|rule| rule.merge_memosprite)
+            && self.memosprite_owner(target).is_some_and(|owner| {
+                self.selectable(actor, owner)
+                    && (self.front_weights(actor, action).is_none()
+                        || self.units[owner].on_row(BattleRow::Front))
+            })
+        {
+            return false;
+        }
         if self.front_weights(actor, action).is_some() {
             return self.units[target].ally
                 && (self.units[actor].position != Some(BattlePosition::Beyond)

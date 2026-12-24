@@ -34,6 +34,8 @@ pub enum Scale {
 pub enum Target {
     /// 主人当前在场的存活忆灵。
     OwnedMemosprite,
+    /// 动作主目标当前在场的存活忆灵。施加状态时只选取这一次召唤的实例。
+    AbilityTargetMemosprite,
     /// 当前忆灵所属的存活初始队员。
     MemospriteOwner,
     /// 事件的实际来源或受影响单位。无对应存活单位时选中集合为空。
@@ -937,6 +939,15 @@ pub enum Effect {
         /// ID of the deceased unit's free follow-up.
         action: String,
     },
+    /// 主人立即行动，当前召唤物按原顺序紧随其后。保留下回合的提前量。
+    AdvanceWithSummons {
+        /// 选择主人，单独选中忆灵时仅调整该忆灵。
+        target: Target,
+        /// 由组装方按技能限制列出的免拉条实例，连同其召唤物一起跳过。
+        excluded: Vec<String>,
+        /// 拉条成功后给主目标附加一层指定状态。
+        after: Option<String>,
+    },
     /// 按角色选择一组行动条，立即调整剩余距离。
     AdvanceAxes {
         /// 标准距离的比例，负数表示延后。
@@ -982,6 +993,10 @@ pub enum Comparison {
 )]
 /// 使用当前动作、命中上下文和变量判断的条件树。
 pub enum Condition {
+    /// 单个绑定目标拥有存活忆灵或在场传统召唤轴。直接选中忆灵时也成立。
+    HasSummon {
+        target: Target,
+    },
     /// 除当前回合外，没有其他已到达行动点的敌方行动轴。
     NoReadyEnemy,
     /// 施放前已确定的友方主目标或直接群体辅助目标包含监听者。
@@ -1102,6 +1117,8 @@ pub enum Condition {
     },
     /// 当前动作的绑定主目标就是条件持有者。
     AbilityTargetIsSelf,
+    /// 主目标是当前在场的忆灵。
+    AbilityTargetIsMemosprite,
     /// 当前动作是免除消耗的终结技。
     IsFreeUltimate,
     /// 本次施放者已有排队中的重放或替代额外回合。

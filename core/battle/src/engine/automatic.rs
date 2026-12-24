@@ -64,6 +64,22 @@ impl<F: DamageFormula> State<'_, F> {
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(op.action);
         let rules = &self.input.mechanics;
+        if let Some(rule) = self.ally_action_rule(actor, action) {
+            if let Some((id, minimum)) = &rule.required_status {
+                if self.sp[self.side(actor)] < *minimum
+                    || !self.modifier_index.has(&unit.modifiers, id)
+                {
+                    return false;
+                }
+            }
+            if rule.needs_energy
+                && !self.candidates(actor, true).any(|i| {
+                    self.accepts_primary(actor, action, i) && self.can_restore_ally_energy(actor, i)
+                })
+            {
+                return false;
+            }
+        }
         if action.kind == ActionKind::Ultimate
             && rules.auto_wait_for_team_action.contains(unit.spec.id)
             && self.condition(actor, &Condition::CurrentActorInTeam) == Ok(true)
@@ -297,7 +313,15 @@ impl<F: DamageFormula> State<'_, F> {
             .or_else(|| self.lowest_hp_target(actor, !self.units[actor].ally)))
     }
 
+    /// 能量槽上限为零的队友使用独立资源，自动回能优先留给有缺口的队友。
+    fn can_restore_ally_energy(&self, actor: usize, target: usize) -> bool {
+        let unit = &self.units[target];
+        actor != target && unit.energy < unit.spec.max_energy
+    }
+
     fn preferred_ally(&mut self, actor: usize, action: &Action) -> Result<Option<usize>, String> {
+        let rule = self.ally_action_rule(actor, action);
+        let needs_energy = rule.is_some_and(|r| r.needs_energy);
         let preference = self
             .input
             .mechanics
@@ -311,6 +335,7 @@ impl<F: DamageFormula> State<'_, F> {
             let mut ids: Vec<_> = self
                 .candidates(actor, true)
                 .filter(|&i| self.accepts_primary(actor, action, i))
+                .filter(|&i| !needs_energy || self.can_restore_ally_energy(actor, i))
                 .collect();
             if ids.is_empty() {
                 return Ok(None);
@@ -319,29 +344,42 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             None
         };
-        let Some(weights) = self
+        let weights = self
             .front_weights(actor, action)
-            .or_else(|| preference.map(|p| &p.weights))
-        else {
+            .or_else(|| preference.map(|p| &p.weights));
+        if weights.is_none() && rule.is_none() {
             return Ok(self.lowest_hp_target(actor, true));
-        };
+        }
         let mut best = None;
         for i in self.candidates(actor, true) {
-            if !self.accepts_primary(actor, action, i) {
+            if !self.accepts_primary(actor, action, i)
+                || (needs_energy && !self.can_restore_ally_energy(actor, i))
+            {
                 continue;
             }
             let weight = weights
-                .get(self.units[i].spec.id)
+                .and_then(|w| w.get(self.units[i].spec.id))
                 .copied()
                 .unwrap_or_default();
             let weight = weight
                 + promoted
                     .filter(|(owner, _)| owner == self.units[i].spec.id)
                     .map_or(0., |(_, bonus)| *bonus);
-            let weight = weight
+            let mut weight = weight
                 + random
                     .filter(|(target, _)| *target == i)
                     .map_or(0., |(_, bonus)| bonus);
+            if let Some(rule) = rule {
+                for (id, add, multiply) in &rule.score_modifiers {
+                    if self
+                        .modifier_index
+                        .resolve(id)
+                        .is_some_and(|key| self.units[i].modifiers.has_source(key, actor))
+                    {
+                        weight = (weight + add) * multiply;
+                    }
+                }
+            }
             let score = (
                 finite(weight, "ally score")?,
                 self.total(i, Attribute::Attack)?,

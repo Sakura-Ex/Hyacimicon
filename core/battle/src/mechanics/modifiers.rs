@@ -85,6 +85,16 @@ pub enum Property {
     Bonus(Attribute),
     /// 每层按持有者基础速度增加，0.12 表示 12%。
     SpeedAddedRatio,
+    /// 按施加时在场的各传统召唤轴自身基础速度加算，寿命跟随主人状态。
+    SummonSpeedAddedRatio,
+    /// 传统召唤物出手时，在主人无视防御的基础上额外加算。
+    SummonDefenseIgnore,
+    /// 正值使整条状态退出忆灵的动态继承与召唤快照，独立施加的状态仍生效。
+    ExcludeFromInheritance,
+    /// 持有者被推离行动点时移除本状态，正常开始行动的清理由回合计时负责。
+    RemoveOnDelay,
+    /// 基本区暴击率超过 100% 的部分按此倍率转到暴伤额外区，每个实例只转一次。
+    OverflowCritDamage,
     /// 每层按持有者入场仇恨值加算，5.0 表示提高 500%。
     TauntRatio,
     /// 正值使持有者的主动单体选敌优先锁定状态来源。
@@ -254,7 +264,7 @@ impl Property {
             Self::Vulnerability | Self::VulnerabilityOnce => Some(Attribute::Vulnerability),
             Self::BreakVulnerability => Some(Attribute::BreakVulnerability),
             Self::DamageBonus => Some(Attribute::DamageBonus),
-            Self::CritDamage => Some(Attribute::CritDamage),
+            Self::CritDamage | Self::OverflowCritDamage => Some(Attribute::CritDamage),
             _ => None,
         }
     }

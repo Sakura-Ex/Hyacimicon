@@ -20,6 +20,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 unreachable!("time boundary cannot take a turn")
             }
         };
+        self.state.ready_group.retain(|&i| i != axis);
         self.state.turn = Some(NaturalTurn::Resolving(axis));
         self.state.natural_roster_spent = 0;
         trace!(
