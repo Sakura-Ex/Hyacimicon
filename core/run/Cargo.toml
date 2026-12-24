@@ -1,0 +1,19 @@
+[package]
+name = "run-core"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.88"
+license.workspace = true
+publish.workspace = true
+description = "Match route and node health settlement for Currency Wars"
+
+[dependencies]
+currency-wars-rules = { path = "../rules" }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[[bench]]
+name = "operations"
+harness = false
