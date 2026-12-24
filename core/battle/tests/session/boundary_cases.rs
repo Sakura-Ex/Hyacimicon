@@ -62,9 +62,9 @@ fn later_enemies_honor_inactive_turns_in_waves_and_queue() {
 }
 
 #[test]
-fn emergency_requeue_cannot_evade_the_runtime_budget() {
+fn inserted_effect_requeue_cannot_evade_the_runtime_budget() {
     let request = Effect::Request {
-        kind: RequestKind::EmergencyHeal,
+        kind: RequestKind::InsertEffects,
         action: Some("rescue".into()),
         target: Target::SelfUnit,
     };

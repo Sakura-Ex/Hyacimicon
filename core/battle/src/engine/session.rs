@@ -270,7 +270,7 @@ impl<'input> BattleSession<'input> {
 }
 
 /// 两次调度之间既没执行动作，也没有推进时间、轮次或波次时累计。
-/// 急救、同刻空回合与同一动作的连续分段都可能跨越选招暂停。
+/// 插入效果、同刻空回合与同一动作的连续分段都可能跨越选招暂停。
 #[derive(Clone, Copy, Default)]
 struct BoundaryBudget {
     last: (u32, f64, usize, usize, u32),

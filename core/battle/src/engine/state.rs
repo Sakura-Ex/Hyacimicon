@@ -631,7 +631,7 @@ impl PendingQueue {
             RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn => {
                 self.turns.push_back(request)
             }
-            RequestKind::FollowUp | RequestKind::ExtraSkill | RequestKind::EmergencyHeal => {
+            RequestKind::FollowUp | RequestKind::ExtraSkill | RequestKind::InsertEffects => {
                 self.direct_actions.push_back(request)
             }
         }
@@ -641,10 +641,16 @@ impl PendingQueue {
         self.turns.len() + self.direct_actions.len()
     }
 
-    /// 施放者阵亡或结束本次检查时清除急救请求。保留其他插入请求的相对顺序。
-    pub(super) fn cancel_emergency_heal(&mut self, actor: usize) {
+    /// 只撤销指定监听的插入位置，保持其他请求的相对顺序。
+    pub(super) fn cancel_ordered(&mut self, actor: usize, action: ActionId, kind: RequestKind) {
+        self.direct_actions.retain(|p| {
+            p.actor != actor || p.summon.is_some() || p.action != Some(action) || p.kind != kind
+        });
+    }
+
+    pub(super) fn clear_inserts(&mut self, actor: usize) {
         self.direct_actions
-            .retain(|p| p.kind != RequestKind::EmergencyHeal || p.actor != actor);
+            .retain(|p| p.actor != actor || p.kind != RequestKind::InsertEffects);
     }
 
     pub(super) fn has_ultimate(&self, actor: usize) -> bool {
@@ -664,10 +670,11 @@ impl PendingQueue {
     pub(super) fn duplicate(&self, request: &Pending) -> bool {
         use TargetPolicy::{AllyCounter, Counter};
         match request.target_policy {
-            _ if request.kind == RequestKind::EmergencyHeal => self
-                .direct_actions
-                .iter()
-                .any(|p| p.kind == RequestKind::EmergencyHeal && p.actor == request.actor),
+            _ if request.kind == RequestKind::InsertEffects => {
+                self.direct_actions.iter().any(|p| {
+                    p.kind == request.kind && p.actor == request.actor && p.action == request.action
+                })
+            }
             Counter | AllyCounter { .. } => self.direct_actions.iter().any(|p| {
                 p.actor == request.actor
                     && p.action == request.action

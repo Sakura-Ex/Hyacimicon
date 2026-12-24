@@ -139,12 +139,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    fn with_target_scope(
+    pub(super) fn with_target_scope<T>(
         &mut self,
         target: usize,
         frame: state::TargetFrame,
-        run: impl FnOnce(&mut Self) -> Result<(), String>,
-    ) -> Result<(), String> {
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
         let saved = self.context_target.replace(target);
         let previous = self.target_frame.replace(frame);
         let result = run(self);
@@ -299,6 +299,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let result = self.apply_effect_inner(actor, action, effect);
         self.effect_depth -= 1;
         result?;
+        self.refresh_ordered()?;
         if !self.speed_targets.is_empty()
             && matches!(
                 effect,
@@ -1497,12 +1498,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.continue_turn = true;
             }
             Effect::RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
-            Effect::CancelEmergencyHeal => self.cancel_emergency(actor),
+            Effect::CancelOrdered { action: ref id } => self.cancel_ordered(actor, id)?,
+            Effect::RequestOrdered {
+                action: ref id,
+                target,
+            } => self.request_ordered(actor, id, target)?,
             Effect::Request {
-                kind: RequestKind::EmergencyHeal,
+                kind: RequestKind::InsertEffects,
                 action: ref requested_action,
                 target,
-            } => self.request_emergency_heal(actor, requested_action.as_deref(), target)?,
+            } => self.request_insert_effects(actor, requested_action.as_deref(), target)?,
             Effect::Request {
                 kind: RequestKind::ExtraSkill,
                 action: ref requested_action,

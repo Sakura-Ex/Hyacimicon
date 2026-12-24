@@ -234,8 +234,8 @@ pub enum RequestKind {
     ExtraTurn,
     /// 复用本人的对敌战技与原主目标，免战技点，在动作边界直接执行。
     ExtraSkill,
-    /// 同一施放者只保留一次急救。EventTarget 锁定损血者，SelfUnit 在执行时重选生命比例最低的前台友方。
-    EmergencyHeal,
+    /// 在行动边界执行指定动作的效果，不计行动次数，不派发施放和行动结束事件。
+    InsertEffects,
     /// 在完整动作边界调度、直接执行的追击。
     FollowUp,
 }
@@ -325,6 +325,18 @@ pub struct PersistentListener {
     pub response: PersistentResponse,
 }
 
+/// 有序监听的候选来源。目标条件始终以 ContextTarget 为当前候选。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum OrderedSource {
+    /// 按条件首次成立的先后登记，同次观察到的目标按阵位排序。
+    State,
+    /// 由 RequestOrdered 显式登记。没有可选候选时，可按指定顺序重新扫描。
+    /// 补选必须确定，不支持随机、加权、最高分或最低护盾排序。
+    Events { fallback: Option<TargetOrder> },
+}
+
 /// 直接效果先结清，随后按登记顺序申请插入动作。各响应共用同一时刻的结算次数上限。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -350,19 +362,20 @@ pub enum PersistentResponse {
         /// 本人已安装的追击动作 ID。
         action: String,
     },
-    /// 按 [RequestKind::EmergencyHeal] 插入纯效果治疗。已排队的首次急救保留锁定目标，
-    /// 补发时重选可选前台友方中生命比例最低者。每名施放者只保留一份急救请求。
-    EmergencyHeal {
-        /// 本人已安装的无消耗、无回能、无战技点收益的追击动作 ID。
+    /// 在插入窗口执行纯效果，使用无费用、无收益的追击定义。
+    InsertEffects { action: String },
+    /// 施放条件由外层监听声明，目标资格独立维护。暂不可选时保留原顺序。
+    /// 响应使用 AbilityTarget 读取当前首个可选目标，执行后仍符合条件者保留原位。
+    Ordered {
         action: String,
-    },
-    /// 事件申请按首次满足条件的顺序登记前台友方。恢复、阵亡或结束检查时撤销资格。
-    /// 暂时受控不改变顺序。没有可选的登记对象时沿用急救的最低生命比例选择。
-    OrderedEmergencyHeal {
-        /// 纯效果治疗动作，约束同 [PersistentResponse::EmergencyHeal]。
-        action: String,
-        /// 生命比例不高于此值的存活目标保留资格。
-        fraction: f64,
+        /// 允许 InsertEffects 或 FollowUp。
+        kind: RequestKind,
+        side: TargetSide,
+        /// 省略时检查该阵营全部在场单位。
+        row: Option<BattleRow>,
+        /// 仅依赖当前状态和 ContextTarget，不能依赖瞬时命中上下文。
+        eligible: Box<Condition>,
+        source: OrderedSource,
     },
     /// 不占行动次数。每次执行后先结清战场变化，允许连续响应。
     Effects {

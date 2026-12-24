@@ -753,7 +753,8 @@ pub enum Effect {
     },
     /// 完成本次动作和插队后，在当前自然或额外回合重新选招。
     ContinueTurn,
-    /// 登记后续终结技、额外回合、额外战技或追击。
+    /// 登记后续终结技、额外回合、额外战技、追击或插入效果。
+    /// InsertEffects 由本人执行，target 选择单个主目标，响应中用 AbilityTarget 读取。
     Request {
         /// 本对象的动作、请求或记录类别。
         kind: RequestKind,
@@ -762,8 +763,15 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
-    /// 取消本人尚未执行的急救，连同本次锁定的患者一起释放。其他排队请求保持原顺序。
-    CancelEmergencyHeal,
+    /// 将目标按实际结算顺序登记到本人指定的有序监听。省略目标时直接申请复查。
+    RequestOrdered {
+        action: String,
+        target: Option<Target>,
+    },
+    /// 清空本人的指定有序监听及其等待请求，不影响其他动作。
+    CancelOrdered {
+        action: String,
+    },
     /// 免费追加本人的群体战技。传统召唤物使用主人的战技。
     RequestAreaSkill {
         action: String,

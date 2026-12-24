@@ -975,6 +975,113 @@ fn persistent_follow_up_rechecks_conditions_and_allows_refunds() {
 }
 
 #[test]
+fn ordered_follow_up_binds_the_first_qualifying_enemy_even_on_the_right() {
+    use battle_core::expression::{Expression as E, TargetHealthField};
+    let mut hero = unit("hero", 100.);
+    hero.actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action("mark", vec![damage(20., Target::AbilityTarget)])
+    });
+    let mut s = scenario(vec![hero], vec![vec![unit("left", 1.), unit("right", 1.)]]);
+    s.max_actions = 1;
+    s.max_av = 50.;
+    s.mechanics.persistent_listeners.push(PersistentListener {
+        owner: "hero".into(),
+        condition: Condition::HasSelectableEnemy,
+        response: PersistentResponse::Ordered {
+            action: "mark".into(),
+            kind: RequestKind::FollowUp,
+            side: TargetSide::Opposing,
+            row: None,
+            eligible: Box::new(Condition::Compare {
+                left: E::TargetHealth {
+                    target: Target::ContextTarget,
+                    field: TargetHealthField::Hp,
+                },
+                comparison: Comparison::Less,
+                right: E::Constant { value: 1000. },
+            }),
+            source: OrderedSource::State,
+        },
+    });
+    let hit = |slot| Effect::WithTargets {
+        selection: TargetSelection {
+            area: TargetArea::Slot {
+                row: BattleRow::Front,
+                slot,
+            },
+            ..TargetSelection::new(TargetSide::Opposing)
+        },
+        effects: vec![damage(10., Target::ContextTarget)],
+    };
+    s.mechanics
+        .register_trigger(hook("hero", BattleEvent::WaveStart, vec![hit(1), hit(0)]));
+    let r = run(s);
+    assert_eq!(r.actions, 1);
+    close(state(&r, "right").hp, 970.);
+    close(state(&r, "left").hp, 990.);
+}
+
+#[test]
+fn ordered_inserts_are_cancelled_by_owner_and_action_and_do_not_take_a_turn() {
+    let mut s = scenario(
+        vec![unit("hero", 100.), unit("ally", 1.)],
+        vec![vec![unit("enemy", 1.)]],
+    );
+    s.max_av = 50.;
+    let mut requests = vec![];
+    for (id, amount) in [("first", 10.), ("second", 3.)] {
+        s.allies[0].actions.push(Action {
+            kind: ActionKind::FollowUp,
+            ..action(
+                id,
+                vec![
+                    Effect::Energy {
+                        amount,
+                        target: Target::AbilityTarget,
+                    },
+                    Effect::CancelOrdered { action: id.into() },
+                ],
+            )
+        });
+        s.mechanics.persistent_listeners.push(PersistentListener {
+            owner: "hero".into(),
+            condition: Condition::HasSelectableEnemy,
+            response: PersistentResponse::Ordered {
+                action: id.into(),
+                kind: RequestKind::InsertEffects,
+                side: TargetSide::Friendly,
+                row: None,
+                eligible: Box::new(Condition::HasSelectableEnemy),
+                source: OrderedSource::Events { fallback: None },
+            },
+        });
+        requests.push(Effect::RequestOrdered {
+            action: id.into(),
+            target: Some(Target::ContextTarget),
+        });
+    }
+    requests.push(Effect::CancelOrdered {
+        action: "first".into(),
+    });
+    s.mechanics.register_trigger(hook(
+        "hero",
+        BattleEvent::WaveStart,
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::Ally(1),
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: requests,
+        }],
+    ));
+    let r = run(s);
+    assert_eq!(r.actions, 0);
+    close(state(&r, "ally").energy, 3.);
+    close(state(&r, "hero").energy, 0.);
+}
+
+#[test]
 fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
     for response in [
         PersistentResponse::FollowUp {
@@ -983,7 +1090,7 @@ fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
         PersistentResponse::AllyFollowUp {
             action: "loop".into(),
         },
-        PersistentResponse::EmergencyHeal {
+        PersistentResponse::InsertEffects {
             action: "loop".into(),
         },
         PersistentResponse::FreeUltimate {

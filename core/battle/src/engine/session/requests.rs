@@ -150,42 +150,32 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         } else {
             None
         };
+        let mut primary = request.primary_target;
+        if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
+            primary = self.state.ordered_target(i)?;
+            if primary.is_none() {
+                return Ok(());
+            }
+        }
         let mut mode = match request.kind {
             RequestKind::Ultimate | RequestKind::ExtraTurn | RequestKind::FollowUp => {
                 CastMode::Normal
             }
             RequestKind::FreeUltimate => CastMode::FreeUltimate,
             RequestKind::ExtraSkill => CastMode::ExtraSkill,
-            RequestKind::EmergencyHeal => {
+            RequestKind::InsertEffects => {
                 let caster = &self.state.units[actor];
-                if self.state.mutual_controlled(actor)
-                    || caster.modifiers.restricted(Permission::FollowUp)
+                if !self.state.affordable(actor, skill, CastMode::Normal)
+                    || primary.is_some_and(|i| i != actor && !self.state.selectable(actor, i))
                 {
                     return Ok(());
                 }
-                if request.primary_target.is_some_and(|i| {
-                    !self.state.selectable(actor, i)
-                        || self.state.units[i].ally != caster.ally
-                        || !self.state.units[i].on_row(BattleRow::Front)
-                }) {
-                    // 锁定目标失效时解除锁定，续接请求只重选一次。
-                    return self.state.enqueue(Pending {
-                        primary_target: None,
-                        ..request
-                    });
-                }
-                let Some(target) = request
-                    .primary_target
-                    .or_else(|| self.state.emergency_target(actor, action))
-                else {
-                    return Ok(());
-                };
-                // 急救只触发效果，避免额外分派战技、追击和动作结束事件。
+                // 纯效果只借用主目标，不开启行动或派发追击事件。
                 if let Some(index) = watched {
                     self.state.record_resolution(caster.spec.id, &skill.id)?;
                     self.state.listeners.persistent[index].running = true;
                 }
-                let previous = self.state.bound_target.replace(target);
+                let previous = std::mem::replace(&mut self.state.bound_target, primary);
                 let result = self.state.apply_effects(actor, &skill.id, &skill.effects);
                 self.state.bound_target = previous;
                 if let Some(index) = watched {
@@ -204,7 +194,6 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         {
             return Err("a selection control cannot be a requested action".into());
         }
-        let mut primary = request.primary_target;
         let reselect = matches!(
             request.target_policy,
             state::TargetPolicy::EnemyOrRandom

@@ -256,13 +256,6 @@ impl<F: DamageFormula> State<'_, F> {
             .get(&action.id)
     }
 
-    pub(in crate::engine) fn lowest_front_ally(&self, actor: usize) -> Option<usize> {
-        self.lowest_hp_among(
-            self.candidates(actor, self.units[actor].ally)
-                .filter(|&i| self.units[i].on_row(BattleRow::Front)),
-        )
-    }
-
     pub(in crate::engine) fn lowest_hp_target(&self, actor: usize, ally: bool) -> Option<usize> {
         self.lowest_hp_among(self.candidates(actor, ally))
     }

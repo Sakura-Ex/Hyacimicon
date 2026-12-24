@@ -314,6 +314,7 @@ impl<F: DamageFormula> State<'_, F> {
         reaction: Option<Reaction>,
         context: EventContext,
     ) -> Result<(), String> {
+        self.refresh_ordered()?;
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
@@ -686,6 +687,8 @@ impl<F: DamageFormula> State<'_, F> {
         if zero {
             self.units[target].pending_zero = true;
         }
+        // 即使没有订阅损血事件，状态监听也应看到每个目标实际扣血的顺序。
+        self.refresh_ordered()?;
         Ok(zero)
     }
 
@@ -904,8 +907,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None
         );
-        self.cancel_emergency(target);
-        self.prune_emergency_targets();
+        self.cancel_owner_inserts(target);
         self.dispatch_event(
             BattleEvent::Death,
             Some(target.into()),

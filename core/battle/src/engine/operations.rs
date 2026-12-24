@@ -293,52 +293,51 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(true)
     }
 
-    /// 普通请求和持续监听共用校验。急救仅应用动作中的效果列表。
-    pub(super) fn emergency_heal_index(
+    /// 纯效果沿用追击权限，执行时跳过动作收支，定义中也必须明确为零。
+    pub(super) fn insert_effect_index(
         actions: &ActionTable<'_>,
         id: &str,
     ) -> Result<ActionId, String> {
         let mut actions = actions.named(id);
-        let (index, heal) = actions.next().ok_or("unknown emergency heal action")?;
+        let (index, skill) = actions.next().ok_or("unknown inserted effect action")?;
         let ambiguous = actions.count() != 0;
         if id.is_empty()
             || ambiguous
-            || heal.kind != ActionKind::FollowUp
-            || heal.sp_cost != 0
-            || heal.energy_cost != 0.
-            || heal.sp_gain != 0
-            || heal.energy_gain != 0.
+            || skill.kind != ActionKind::FollowUp
+            || skill.sp_cost != 0
+            || skill.energy_cost != 0.
+            || skill.sp_gain != 0
+            || skill.energy_gain != 0.
         {
-            return Err("emergency heal requires a unique costless effect action".into());
+            return Err("inserted effects require a unique costless effect action".into());
         }
         Ok(index)
     }
 
-    pub(super) fn request_emergency_heal(
+    pub(super) fn request_insert_effects(
         &mut self,
         actor: usize,
         requested: Option<&str>,
         target: Target,
     ) -> Result<(), String> {
-        let primary_target = match target {
-            Target::SelfUnit => None,
-            Target::EventTarget => Some(self.event.target.ok_or("missing emergency heal target")?),
-            _ => return Err("emergency heal requires self_unit or event_target".into()),
-        };
-        let id = requested.ok_or("missing emergency heal action")?;
-        let index = Self::emergency_heal_index(&self.units[actor].spec.actions, id)?;
-        // 有序监听在出队时读取仍有效的首位候选，单个请求无需另存锁定。
-        let primary_target =
-            primary_target.filter(|&i| !self.register_emergency_target(actor, index, i));
+        let id = requested.ok_or("missing inserted effect action")?;
+        let index = Self::insert_effect_index(&self.units[actor].spec.actions, id)?;
         if !self.can_act(actor) || self.mutual_controlled(actor) {
             return Ok(());
         }
+        let mut targets = self.targets(actor, id, target)?;
+        let Some(target) = targets.next() else {
+            return Ok(());
+        };
+        if targets.next().is_some() {
+            return Err("inserted effects require a single primary target".into());
+        }
         self.enqueue(Pending {
             actor,
-            kind: RequestKind::EmergencyHeal,
+            kind: RequestKind::InsertEffects,
             summon: None,
             action: Some(index),
-            primary_target,
+            primary_target: Some(target),
             target_policy: state::TargetPolicy::Normal,
         })
     }

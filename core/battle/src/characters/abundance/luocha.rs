@@ -372,11 +372,9 @@ impl Kit {
             vec![self.rescue.ready(), low],
             vec![
                 set(RESCAN, n(1.)),
-                Effect::Request {
-                    kind: RequestKind::EmergencyHeal,
-                    action: Some(EMERGENCY.into()),
-                    // 本体和玩法共用损血顺序。冷却到期或后台战技主动扫描时没有事件目标。
-                    target: if on_loss { EventTarget } else { SelfUnit },
+                Effect::RequestOrdered {
+                    action: EMERGENCY.into(),
+                    target: on_loss.then_some(EventTarget),
                 },
             ],
         )
@@ -576,7 +574,12 @@ impl Kit {
             ],
         };
         let finished = vec![active(RESCAN), not(keep_scanning)];
-        let cancel = vec![set(RESCAN, n(0.)), Effect::CancelEmergencyHeal];
+        let cancel = vec![
+            set(RESCAN, n(0.)),
+            Effect::CancelOrdered {
+                action: EMERGENCY.into(),
+            },
+        ];
         // 治疗后可能紧接着转阶段并再次损血。先关闭本轮检查，调度边界再补查其他恢复途径。
         listen(
             scene,
@@ -601,9 +604,15 @@ impl Kit {
                     Condition::FrontHpAtMost { fraction: 0.5 },
                 ],
             },
-            PersistentResponse::OrderedEmergencyHeal {
+            PersistentResponse::Ordered {
                 action: EMERGENCY.into(),
-                fraction: 0.5,
+                kind: RequestKind::InsertEffects,
+                side: TargetSide::Friendly,
+                row: Some(BattleRow::Front),
+                eligible: half(ContextTarget, Comparison::LessEqual).into(),
+                source: OrderedSource::Events {
+                    fallback: Some(TargetOrder::LowestHpRatio),
+                },
             },
         );
         listen(
