@@ -236,7 +236,12 @@ impl Scenario {
         lineup: &[CharacterBuild],
         input: TeamBuild,
     ) -> Result<(), String> {
-        self.install_lineup_with_equipment(lineup, input, |_, _, _| Ok(()))
+        self.install_lineup_with_items(
+            lineup,
+            input,
+            |_| std::iter::empty::<()>(),
+            |_, _, _| Ok(()),
+        )
     }
 
     /// 未列入 lineup 的队友沿用手写配置，随全队一起锁定。
@@ -246,18 +251,37 @@ impl Scenario {
         lineup: &[CharacterBuild],
         input: TeamBuild,
     ) -> Result<(), String> {
-        self.assemble_lineup(lineup, input, LineupMode::WithFixedAllies, |_, _, _| Ok(()))
+        self.assemble_lineup(
+            lineup,
+            input,
+            LineupMode::WithFixedAllies,
+            |_| std::iter::empty::<()>(),
+            |_, _, _| Ok(()),
+        )
     }
 
     /// 一次组装完整阵容。入场转化后、安装角色前，为每位留场者应用装备。
     /// 回调依次接收场景、战斗下标和原阵容下标。
+    /// 回调可调整面板和装备效果，须保留阵容身份、站位、参与资格、星魂、羁绊和普通装备件数。
     pub fn install_lineup_with_equipment(
         &mut self,
         lineup: &[CharacterBuild],
         input: TeamBuild,
         equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.assemble_lineup(lineup, input, LineupMode::Complete, equip)
+        self.install_lineup_with_items(lineup, input, std::iter::once, equip)
+    }
+
+    /// 按留场顺序从原阵容下标取出实际受益的装备，逐件应用到战斗下标。
+    /// 每次回调后立即核对阵容，失败时跳过后续装备并回滚整个场景。
+    pub fn install_lineup_with_items<I: IntoIterator>(
+        &mut self,
+        lineup: &[CharacterBuild],
+        input: TeamBuild,
+        items: impl FnMut(usize) -> I,
+        equip: impl FnMut(&mut Self, usize, I::Item) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.assemble_lineup(lineup, input, LineupMode::Complete, items, equip)
     }
 
     fn require_unassembled(&self) -> Result<(), String> {
@@ -280,12 +304,13 @@ impl Scenario {
         self.apply_soulglad_promotion(lineup, seed)
     }
 
-    fn assemble_lineup(
+    fn assemble_lineup<I: IntoIterator>(
         &mut self,
         lineup: &[CharacterBuild],
         input: TeamBuild,
         mode: LineupMode,
-        mut equip: impl FnMut(&mut Self, usize, usize) -> Result<(), String>,
+        mut items: impl FnMut(usize) -> I,
+        mut equip: impl FnMut(&mut Self, usize, I::Item) -> Result<(), String>,
     ) -> Result<(), String> {
         self.require_unassembled()?;
         // 转化清理按实例 ID 移除配置，必须先排除与敌方共用的 ID。
@@ -439,22 +464,15 @@ impl Scenario {
                     registered.push((i, build, reg));
                 }
             }
+            let mut locked = None;
             for (index, original) in retained.into_iter().enumerate() {
-                if scene.is_participant(index) {
-                    equip(scene, index, original)?;
-                    // 下一件装备和后续技能都按留场下标写入，回调不能调换实例。
-                    if scene.allies.len() != slots.len() {
-                        return Err("equipment changed lineup size".into());
-                    }
-                    for (slot, unit) in slots.iter().zip(&scene.allies) {
-                        let Some(build) = slot else { continue };
-                        if unit.id != build.owner {
-                            return Err(format!(
-                                "equipment changed lineup owner {:?}",
-                                build.owner
-                            ));
-                        }
-                    }
+                if !scene.is_participant(index) {
+                    continue;
+                }
+                for item in items(original) {
+                    let guard = locked.get_or_insert_with(|| EquipmentLineup::capture(scene));
+                    equip(scene, index, item)?;
+                    guard.validate(scene)?;
                 }
             }
             // 转化移除和装备回调都可能改变参与 ID 匹配的名单。
@@ -495,6 +513,72 @@ impl Scenario {
             scene.finish_memosprite_panels(first_sprite);
             Ok(())
         })
+    }
+}
+
+/// 首件装备生效前记录转化后的阵容。面板数值和其他变量仍可由装备调整。
+struct EquipmentLineup {
+    members: Vec<(String, Option<u64>)>,
+    positions: Vec<BattlePosition>,
+    panels: Vec<(BattleRow, u8)>,
+    roster_only: std::collections::BTreeSet<usize>,
+    traits: Vec<LineupTrait>,
+}
+
+impl EquipmentLineup {
+    fn count(m: &Mechanics, owner: &str) -> Option<u64> {
+        m.dynamic_values
+            .get(owner)?
+            .get(CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT)
+            .map(|value| value.to_bits())
+    }
+
+    fn capture(scene: &Scenario) -> Self {
+        let m = &scene.mechanics;
+        Self {
+            members: scene
+                .allies
+                .iter()
+                .map(|unit| (unit.id.clone(), Self::count(m, &unit.id)))
+                .collect(),
+            positions: m.ally_positions.clone(),
+            panels: m
+                .currency_wars
+                .iter()
+                .map(|p| (p.row, p.eidolons))
+                .collect(),
+            roster_only: m.roster_only.clone(),
+            traits: m.trait_status.clone(),
+        }
+    }
+
+    fn validate(&self, scene: &Scenario) -> Result<(), String> {
+        let m = &scene.mechanics;
+        if !m.characters.lineup_installed
+            || m.ally_positions != self.positions
+            || m.roster_only != self.roster_only
+            || m.trait_status != self.traits
+            || m.currency_wars
+                .iter()
+                .map(|p| (p.row, p.eidolons))
+                .ne(self.panels.iter().copied())
+        {
+            return Err("equipment changed lineup configuration".into());
+        }
+        if scene.allies.len() != self.members.len() {
+            return Err("equipment changed lineup size".into());
+        }
+        for ((owner, count), unit) in self.members.iter().zip(&scene.allies) {
+            if unit.id != *owner {
+                return Err(format!("equipment changed lineup owner {owner:?}"));
+            }
+            if Self::count(m, owner) != *count {
+                return Err(format!(
+                    "equipment changed normal equipment count for {owner:?}"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 

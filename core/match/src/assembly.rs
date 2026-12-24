@@ -28,6 +28,7 @@ pub trait BattleStartExt {
         configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
     ) -> Result<(), String>;
     /// 从未计装备的面板安装。每件装备按实际受益者调用一次，保留原实例及穿戴者。
+    /// 每件结算后核对运营确定的阵容、羁绊和普通装备件数。越权修改会中止组装并保留原场景。
     fn install_lineup_with_equipment(
         &self,
         game: &MatchSession,
@@ -88,7 +89,7 @@ impl BattleStartExt for BattleStart {
         scene: &mut Scenario,
         mut team: TeamBuild,
         configure: impl FnMut(run_core::UnitId, &mut CharacterBuild),
-        mut equip: impl FnMut(&mut Scenario, usize, run_core::Equipment) -> Result<(), String>,
+        equip: impl FnMut(&mut Scenario, usize, run_core::Equipment) -> Result<(), String>,
     ) -> Result<(), String> {
         let roster = game.battle_roster(self.id)?;
         let members = &roster.members;
@@ -137,12 +138,12 @@ impl BattleStartExt for BattleStart {
         } else {
             None
         };
-        prepared.install_lineup_with_equipment(&lineup, team, |battle, index, original| {
-            for &item in &members[original].equipment {
-                equip(battle, index, item)?;
-            }
-            Ok(())
-        })?;
+        prepared.install_lineup_with_items(
+            &lineup,
+            team,
+            |original| members[original].equipment.iter().copied(),
+            equip,
+        )?;
         *scene = prepared;
         Ok(())
     }
@@ -262,11 +263,16 @@ fn prepare(
     let weakening = game.run().silver_wolf_weakening(game.route().current().id);
     if weakening != 0 {
         let factor = 1.0 - f64::from(weakening) / 100.0;
+        let mut weakened = std::collections::BTreeSet::new();
         for enemy in prepared.waves.iter_mut().flatten() {
             enemy.stats.max_hp *= factor;
             enemy.initial_hp *= factor;
             enemy.stats.independent_multiplier *= factor;
             enemy.stats.speed *= factor;
+            // 各波实例分别削弱，按名称共享的白值和阶段表只处理一次。
+            if !weakened.insert(enemy.id.as_str()) {
+                continue;
+            }
             if let Some(speed) = prepared.mechanics.base_speed.get_mut(&enemy.id) {
                 *speed *= factor;
             }

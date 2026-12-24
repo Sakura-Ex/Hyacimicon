@@ -510,6 +510,26 @@ fn equipment_and_copy_follow_the_board_member_and_do_not_duplicate_inventory() {
     let start = game.start_battle(|| 42).unwrap();
     let mut s = dragon_scene();
     let before = format!("{s:?}");
+    for swap in [true, false] {
+        let result = start.install_lineup_with_equipment(
+            &game,
+            &mut s,
+            team(),
+            |_, _| {},
+            |scene, i, _| {
+                if i == 0 {
+                    if swap {
+                        scene.mechanics.ally_positions.swap(0, 1);
+                    } else {
+                        scene.mechanics.roster_only.insert(1);
+                    }
+                }
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(format!("{s:?}"), before);
+    }
     let result = start.install_lineup_with_equipment(
         &game,
         &mut s,
@@ -2135,10 +2155,7 @@ fn yao_guang_and_silver_wolf_rebuild_performers_on_reentry() {
     }
 }
 
-#[test]
-fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
-    use match_core::ConsoleTrotters;
-    use run_core::{CrystalDrop, CrystalQuality, CrystalReward};
+fn silver_wolf_attempt() -> (MatchSession, match_core::BattleStart) {
     let mut catalog =
         CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     catalog
@@ -2157,6 +2174,75 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
         prep.choose_silver_wolf_console(choice).unwrap();
     }
     let ticket = game.start_battle(|| 17).unwrap();
+    (game, ticket)
+}
+
+#[test]
+fn silver_wolf_scales_shared_base_speed_just_once_for_two_waves() {
+    let (game, ticket) = silver_wolf_attempt();
+    let mut s = scene();
+    s.allies.truncate(2);
+    let id = s.waves[0][0].id.clone();
+    s.waves[0][0].stats.speed = 100.;
+    s.waves.push(s.waves[0].clone());
+    s.mechanics.base_speed.insert(id.clone(), 100.);
+    s.mechanics.challenge_weights.insert(id.clone(), 17);
+    ticket
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    for wave in &s.waves {
+        assert_eq!(wave[0].stats.speed, 84.);
+    }
+    assert_eq!(s.mechanics.base_speed[&id], 84.);
+    simulate(&s, ticket.seed).unwrap();
+}
+
+#[test]
+fn silver_wolf_second_wave_trotter_does_not_inherit_first_wave_death() {
+    let (mut game, ticket) = silver_wolf_attempt();
+    let mut s = scene();
+    s.allies.truncate(2);
+    let id = s.waves[0][0].id.clone();
+    s.waves[0][0].initial_hp = 0.01;
+    s.waves.push(s.waves[0].clone());
+    s.mechanics.base_speed.insert(id.clone(), 100.);
+    s.mechanics.challenge_weights.insert(id.clone(), 17);
+    let mut rolls = [99, 0].into_iter();
+    let drops = match_core::ConsoleTrotters::prepare(
+        &game,
+        &ticket,
+        &mut s,
+        |_| rolls.next().unwrap(),
+        |enemy| {
+            let mut t = enemy.clone();
+            t.initial_hp = t.stats.max_hp;
+            t
+        },
+    )
+    .unwrap();
+    assert_eq!(drops.ids().len(), 1);
+    assert_eq!(s.mechanics.challenge_weights[&drops.ids()[0]], 17);
+    assert!(s.mechanics.base_speed.contains_key(&id));
+    ticket
+        .install_lineup_with(&game, &mut s, team(), |_, _| {})
+        .unwrap();
+    let r = simulate(&s, ticket.seed).unwrap();
+    assert!(r.units.iter().any(|u| !u.ally && u.id == id && !u.alive));
+    assert!(
+        drops
+            .drops(&mut game, &r.units, |_| panic!(
+                "ordinary enemy awarded a trotter drop"
+            ))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
+    use match_core::ConsoleTrotters;
+    use run_core::{CrystalDrop, CrystalQuality, CrystalReward};
+    let (mut game, ticket) = silver_wolf_attempt();
     let mut s = scene();
     s.allies.truncate(2);
     let original = s.waves[0][0].id.clone();
@@ -2166,6 +2252,19 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
     let ally = s.allies[0].id.clone();
     s.mechanics.turn_ticks_on_actor.insert(ally.clone());
     s.mechanics.turn_ticks_on_actor.insert(original.clone());
+    for p in [-60, 0, 20] {
+        s.mechanics.register_trigger_at(
+            p,
+            Trigger::new(
+                &original,
+                BattleEvent::BattleStart,
+                vec![Effect::Energy {
+                    amount: 10.,
+                    target: Target::SelfUnit,
+                }],
+            ),
+        );
+    }
     let mut preview = s.clone();
     let prepare = |game: &MatchSession, ticket: &match_core::BattleStart, s: &mut Scenario| {
         ConsoleTrotters::prepare(
@@ -2198,6 +2297,11 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
     assert!(!s.mechanics.max_toughness.contains_key(&original));
     assert!(s.mechanics.turn_ticks_on_actor.contains(&ally));
     assert!(!s.mechanics.turn_ticks_on_actor.contains(&original));
+    assert!(
+        !s.mechanics
+            .triggers_by_priority()
+            .any(|t| t.owner == original)
+    );
     assert_eq!(drops.ids(), [original]);
     ticket
         .install_lineup_with(&game, &mut s, team(), |_, _| {})

@@ -401,14 +401,17 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     ) -> Result<Self, String> {
         let weights = &input.mechanics.challenge_weights;
         if !weights.is_empty() {
-            let mut ids = std::collections::BTreeSet::new();
-            for enemy in input.waves.iter().flatten() {
-                if !ids.insert(&enemy.id)
-                    || !weights.contains_key(&enemy.id)
-                    || (weights[&enemy.id] > 0
-                        && (!enemy.initial_hp.is_finite() || enemy.initial_hp <= 0.))
-                {
-                    return Err(format!("invalid challenge weight roster at {}", enemy.id));
+            // 跨波同名敌人共用单只权重，进度仍逐个实例累计。同波编号必须唯一。
+            let mut ids = std::collections::BTreeMap::new();
+            for (wave, enemies) in input.waves.iter().enumerate() {
+                for enemy in enemies {
+                    if ids.insert(&enemy.id, wave) == Some(wave)
+                        || !weights.contains_key(&enemy.id)
+                        || (weights[&enemy.id] > 0
+                            && (!enemy.initial_hp.is_finite() || enemy.initial_hp <= 0.))
+                    {
+                        return Err(format!("invalid challenge weight roster at {}", enemy.id));
+                    }
                 }
             }
             if ids.len() != weights.len() || weights.values().all(|&w| w == 0) {
