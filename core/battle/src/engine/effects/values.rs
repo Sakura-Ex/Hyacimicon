@@ -88,7 +88,9 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let amount = match self.units[recipient].ultimate_resource {
             Some(balance) if balance.dynamic_key() == Some(key) => {
-                balance.clamp(amount, || self.elation_promoted(recipient))
+                balance.clamp(&self.units[recipient], amount, || {
+                    self.elation_promoted(recipient)
+                })
             }
             _ => amount,
         };
@@ -120,7 +122,7 @@ impl<F: DamageFormula> State<'_, F> {
         let rule = unit.value_rules.iter().find(|rule| rule.id == id).copied();
         let amount = match unit.ultimate_resource {
             Some(balance) if matches!(balance.storage, state::BalanceStorage::Bound(resource) if resource == id) => {
-                balance.clamp(amount, || self.elation_promoted(recipient))
+                balance.clamp(unit, amount, || self.elation_promoted(recipient))
             }
             _ => amount,
         };

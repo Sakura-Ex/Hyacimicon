@@ -1,5 +1,6 @@
 //! 4.7 AvatarServantSkillConfig 1141502、1141513–26，AvatarRankConfig 141503。
 //! 1141526 的故事与追忆来源由德谬歌本体维护。
+pub(crate) mod castorice;
 mod cipher;
 pub(crate) use cipher::refresh_cipher;
 
@@ -139,10 +140,10 @@ pub(super) fn install(
 ) -> Result<(), String> {
     let scale = growth(input);
     let roster = scene.cyrene_heirs(team)?;
-    // 1141513、16–18、22–24 需接入对应角色的行动、资源和召唤逻辑。
+    // 1141513、16、18、22–24 需接入对应角色的行动、资源和召唤逻辑。
     for heir in &roster {
         let id = heir.base_id();
-        if !matches!(id, 1402 | 1403 | 1406 | 1408 | 1409 | 1414 | super::BASE_ID) {
+        if !matches!(id, 1402 | 1403 | 1406..=1409 | 1414 | super::BASE_ID) {
             return Err(format!(
                 "Cyrene blessing unavailable for {} (base character {id}): missing recipient mechanics",
                 scene.allies()[heir.index()].id
@@ -152,6 +153,11 @@ pub(super) fn install(
     }
     let ciphers = roster.iter().filter(|heir| heir.base_id() == 1406);
     cipher::install(scene, scale, ciphers.map(|heir| heir.index()))?;
+    if roster.iter().any(|heir| {
+        heir.base_id() == 1407 && scene.line_row(heir.index()) == Some(BattleRow::Front)
+    }) {
+        castorice::install(scene)?;
+    }
     status(
         scene,
         NORMAL,
@@ -294,6 +300,8 @@ pub(super) fn grant(
             ],
             1403 => vec![apply(TRIBBIE, target)],
             1406 => cipher::grant(target),
+            // 后台遐蝶计入黄金裔人数，德谬歌的单体祝福只选择前台。
+            1407 if scene.line_row(i) == Some(BattleRow::Front) => castorice::grant(target, scale),
             _ if is_front_phainon(id, scene.line_row(i)) => vec![
                 set("phainon.cyrene_renewal", 1., target),
                 Effect::UltimateResource {

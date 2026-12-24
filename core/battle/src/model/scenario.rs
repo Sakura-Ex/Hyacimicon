@@ -19,6 +19,42 @@ pub struct ChargeSequence {
     pub finish: Vec<Effect>,
 }
 
+/// 由队员支付资源，为一名前台角色抵挡一次致命伤害。费用按扣血前余额判定。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct FrontLethalGuard {
+    /// 守护者支付费用的变量名。
+    pub resource: String,
+    /// 守护者的整场使用标记，首次保护后置为一。
+    pub used: String,
+    /// 本次保护需要并扣除的资源点数。
+    pub cost: f64,
+    /// 支付后由守护者同步关联状态。
+    pub after_payment: Vec<Effect>,
+}
+
+/// 忆灵在同一攻击内连续消耗生命施放战技，或以普攻结束。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct BreathSequence {
+    /// 可以重复施放的战技。
+    pub breath: String,
+    /// 主动结束连击的普攻。
+    pub claw: String,
+    /// 生命不足且主人无替代资源时取代战技的终演。
+    pub finish: String,
+    /// 主人持有的替代资源键。
+    pub ardor: String,
+    /// 单次战技消耗的生命上限比例。
+    pub cost_fraction: f64,
+    /// 主人记录的忆灵已完成回合数。
+    pub turns: String,
+    /// 到达最后一回合时，战技必须连续施放至终演。
+    pub limit: u8,
+}
+
 /// 一次终结技锁定首选敌人，两种子动作各消耗一段，耗尽后自动执行尾击。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -344,6 +380,30 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub memosprites: Vec<Memosprite>,
+    /// 通过专用补给恢复生命、免疫普通治疗的忆灵实例编号。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub supply_only_memosprites: std::collections::BTreeSet<String>,
+    /// 代偿其他友方致命损血的忆灵及其耗血倍率，按忆灵实例编号索引。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub memosprite_lethal_guards: BTreeMap<String, f64>,
+    /// 按守护者实例编号登记。多个守护者按队伍顺序检查，本次仅支付一份费用。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub front_lethal_guards: BTreeMap<String, FrontLethalGuard>,
+    /// 按忆灵实例编号登记的连续吐息选招规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub breath_sequences: BTreeMap<String, BreathSequence>,
     /// 按忆灵、状态和方向配置共享或复制规则。
     #[cfg_attr(
         feature = "diagnostics",
@@ -560,19 +620,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub strong_enemy_targets: BTreeMap<String, BTreeMap<String, String>>,
-    /// 按我方单位和动作指定击破扩散的攻击属性。仅在省略主目标时自动评分。
+    /// 按队员与动作登记自动选敌的属性和评分权重，仅在省略主目标时使用。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
-    pub break_blast_targets: BTreeMap<String, BTreeMap<String, crate::elements::Element>>,
-    /// 普通扩散按邻位、弱点与击破状态选敌，布尔值指定是否给最低当前生命者加分。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "BTreeMap::is_empty")
-    )]
-    pub weak_break_blast_targets:
-        BTreeMap<String, BTreeMap<String, (crate::elements::Element, bool)>>,
+    pub break_blast_targets: BTreeMap<String, BTreeMap<String, BlastScoring>>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
@@ -695,6 +748,12 @@ pub struct Mechanics {
     )]
     #[cfg_attr(feature = "diagnostics", serde(rename = "ultimate_forms"))]
     pub resource_forms: std::collections::BTreeMap<String, UltimateForm>,
+    /// 按角色实例登记额外容量所需的修饰与生效时的终结技资源上限。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub resource_overflow: BTreeMap<String, (String, f64)>,
     #[cfg_attr(feature = "diagnostics", serde(default))]
     /// 按单位 ID 关联的终结技优先级。
     pub ultimate_priority: std::collections::BTreeMap<String, i32>,
@@ -827,6 +886,18 @@ impl Scenario {
                         "invalid dynamic ultimate threshold for {id:?} ({key:?})"
                     ));
                 }
+            }
+        }
+        for (id, (modifier, maximum)) in &self.mechanics.resource_overflow {
+            if !maximum.is_finite()
+                || !self
+                    .mechanics
+                    .resources
+                    .get(id)
+                    .is_some_and(|r| *maximum > r.maximum)
+                || !self.mechanics.modifier_definitions.contains_key(modifier)
+            {
+                return Err(format!("invalid ultimate resource overflow for {id:?}"));
             }
         }
         for (id, form) in &self.mechanics.resource_forms {
@@ -996,6 +1067,10 @@ impl Default for Mechanics {
             shield_bonuses: Default::default(),
             enemy_spawn_delay_ratios: Vec::new(),
             memosprites: vec![],
+            supply_only_memosprites: Default::default(),
+            memosprite_lethal_guards: Default::default(),
+            front_lethal_guards: Default::default(),
+            breath_sequences: Default::default(),
             memosprite_status_links: vec![],
             memosprite_inheritance: Default::default(),
             traditional_summons: vec![],
@@ -1035,7 +1110,6 @@ impl Default for Mechanics {
             ally_target_weights: Default::default(),
             strong_enemy_targets: Default::default(),
             break_blast_targets: Default::default(),
-            weak_break_blast_targets: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),
@@ -1058,6 +1132,7 @@ impl Default for Mechanics {
             toughness_recovery: Default::default(),
             resources: Default::default(),
             resource_forms: Default::default(),
+            resource_overflow: Default::default(),
             ultimate_priority: Default::default(),
             larger_priority_first: false,
             unit_before_cycle: false,

@@ -620,6 +620,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             Effect::Linked { event } => self.linked_event(actor, event)?,
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,
+            Effect::SummonMemospriteAtHp { ref id, fraction } => {
+                self.summon_memosprite_at_hp(actor, id, Some(fraction))?;
+            }
             Effect::DismissMemosprite { ref id } => self.dismiss_memosprite(actor, id)?,
             Effect::RandomInteger { ref key, min, max } => {
                 let value = f64::from(self.draw_effect_integer(actor, action, min, max)?);
@@ -1139,10 +1142,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base healing")?;
                 self.heal_targets(actor, action, target, base)?;
             }
+            Effect::SetMemospriteHp { ref amount, target } => {
+                let points = self.evaluate(actor, amount)?;
+                self.set_memosprite_hp(actor, action, target, points)?;
+            }
+            Effect::SupplyMemospriteHp { ref amount, target } => {
+                let points = self.evaluate(actor, amount)?;
+                self.supply_memosprite_hp(actor, action, target, points)?;
+            }
             Effect::DynamicHeal { ref amount, target } => {
                 let base = self.evaluate(actor, amount)?;
                 self.heal_targets(actor, action, target, base)?;
             }
+            Effect::ForceDefeatSelf => self.force_defeat_self(actor, action)?,
             Effect::SetHpFraction { fraction, target } => {
                 self.set_hp_fraction(actor, action, target, fraction)?;
             }

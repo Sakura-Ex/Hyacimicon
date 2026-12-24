@@ -1968,7 +1968,7 @@ fn jingliu_changes_kit_when_repositioned_and_reuses_her_account() {
 
 #[test]
 fn dual_row_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
-    for role in [120802, 131702, 132102] {
+    for role in [120802, 131702, 132102, 140702] {
         let mut catalog =
             CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
         catalog
@@ -2042,8 +2042,18 @@ fn dual_row_reposition_rebuilds_kit_and_drops_stale_counter_trait() {
                     .actions
                     .iter()
                     .any(|a| a.kind == ActionKind::Skill),
-                !back
+                !back || role == 140702
             );
+            if role == 140702 {
+                assert_eq!(s.mechanics.automatic_allies.contains("right"), back);
+                assert_eq!(s.mechanics.resources.contains_key("right"), !back);
+                assert_eq!(
+                    s.mechanics.breath_sequences.contains_key("right/dragon"),
+                    !back
+                );
+                assert_eq!(s.mechanics.front_lethal_guards.contains_key("right"), back);
+                assert_eq!(s.mechanics.memosprites.len(), 2);
+            }
             let r = simulate(&s, ticket.seed).unwrap();
             assert!(r.actions >= 2);
             if matches!(role, 131702 | 132102) {

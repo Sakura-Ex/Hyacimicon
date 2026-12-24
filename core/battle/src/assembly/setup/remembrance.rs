@@ -158,6 +158,36 @@ impl CharacterSetup<'_> {
             })
     }
 
+    /// 登记一次前台保命。用当前角色的资源余额和使用标记判定，支付后同步忆灵状态。
+    pub(crate) fn set_front_lethal_guard(
+        &mut self,
+        resource: VariableKey,
+        used: VariableKey,
+        cost: f64,
+        after_payment: Vec<Effect>,
+    ) -> Result<(), String> {
+        let owner = self.owner().to_owned();
+        if !cost.is_finite()
+            || cost <= 0.
+            || resource.name() == used.name()
+            || self.value(resource.name()).is_none()
+            || self.value(used.name()).is_none()
+            || self.mechanics.front_lethal_guards.contains_key(&owner)
+        {
+            return Err(format!("invalid front lethal guard for {owner:?}"));
+        }
+        self.mechanics.front_lethal_guards.insert(
+            owner,
+            FrontLethalGuard {
+                resource: resource.into(),
+                used: used.into(),
+                cost,
+                after_payment,
+            },
+        );
+        Ok(())
+    }
+
     pub(crate) fn memosprite_conflict(&self, id: &str) -> bool {
         self.mechanics
             .memosprites
@@ -229,6 +259,24 @@ pub(crate) struct MemospriteSetup<'a> {
 }
 
 impl MemospriteSetup<'_> {
+    /// 让本忆灵通过专用补给恢复生命，普通治疗跳过它的结算和事件。
+    pub(crate) fn set_supply_only(&mut self) {
+        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        self.mechanics.supply_only_memosprites.insert(id);
+    }
+
+    /// 本忆灵在场时，按指定倍率承担其他友方保留一点生命所需的超额损血。
+    pub(crate) fn set_lethal_guard(&mut self, ratio: f64) {
+        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        self.mechanics.memosprite_lethal_guards.insert(id, ratio);
+    }
+
+    /// 为当前忆灵登记整套吐息规则。每段结束后按生命、主人资源和已完成回合数更新可选动作。
+    pub(crate) fn set_breath_sequence(&mut self, sequence: BreathSequence) {
+        let id = self.mechanics.memosprites[self.index].unit.id.clone();
+        self.mechanics.breath_sequences.insert(id, sequence);
+    }
+
     /// 忆灵的预选额外回合按自己的动作登记，主人和同名其他忆灵分别调度。
     pub(crate) fn set_extra_turn_priority(&mut self, action: &str, priority: InsertActionPriority) {
         let id = self.mechanics.memosprites[self.index].unit.id.clone();

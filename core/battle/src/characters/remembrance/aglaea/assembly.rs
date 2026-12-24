@@ -1,5 +1,7 @@
+//! 组装本体和货币战争前台共用的衣匠模板、连携动作与开战效果。
 use crate::model::*;
 
+/// 组装常规阿格莱雅。货币战争由玩法入口提供星级后调用同一套绑定流程。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -20,6 +22,7 @@ pub(crate) fn build(input: &CharacterBuild) -> AglaeaBuild {
     }
 }
 
+/// 核对主人的排位、能量和动作表，返回该主人独占的衣匠编号。
 pub(crate) fn prepare(
     scene: &mut CharacterSetup<'_>,
     build: AglaeaBuild,
@@ -41,6 +44,7 @@ pub(crate) fn prepare(
 
 const SPEED_RATIO: f64 = 0.35;
 
+/// 登记衣匠的动态继承和独立回合。提供星级时同时启用该主人的剑舞。
 pub(crate) fn install_pair(
     scene: &mut CharacterSetup<'_>,
     id: &str,
@@ -88,8 +92,14 @@ pub(crate) fn install_pair(
         row: BattleRow::Front,
         slot: scene.next_memosprite_slot(),
     };
-    let mut sprite =
-        scene.register_memosprite("garmentmaker", stats, vec![skill], position, rules, vec![])?;
+    let mut sprite = scene.register_memosprite(
+        super::Aglaea::SPRITE_SUFFIX,
+        stats,
+        vec![skill],
+        position,
+        rules,
+        vec![],
+    )?;
     sprite.inherit_base_speed(SPEED_RATIO);
     sprite.set_automatic();
     for (priority, effect) in opening(build, id) {

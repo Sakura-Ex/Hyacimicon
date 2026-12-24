@@ -175,7 +175,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             BalanceStorage::Direct(amount) => amount,
         };
-        let next = balance.clamp(value, || self.elation_promoted(recipient));
+        let next = balance.clamp(unit, value, || self.elation_promoted(recipient));
         balance.storage = BalanceStorage::Direct(next);
         self.units[recipient].ultimate_resource = Some(balance);
         trace!(

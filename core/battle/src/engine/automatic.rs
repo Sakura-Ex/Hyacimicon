@@ -163,28 +163,14 @@ impl<F: DamageFormula> State<'_, F> {
             return self.preferred_ally(actor, action);
         }
         let preferred = if !summon && self.units[actor].ally {
-            if let Some(&element) = self
+            if let Some(&rule) = self
                 .input
                 .mechanics
                 .break_blast_targets
                 .get(self.units[actor].spec.id)
                 .and_then(|actions| actions.get(&action.id))
             {
-                return self.break_blast_target(actor, element, BlastScoring::SingleAttack, false);
-            }
-            if let Some(&(element, prefer_lowest_hp)) = self
-                .input
-                .mechanics
-                .weak_break_blast_targets
-                .get(self.units[actor].spec.id)
-                .and_then(|actions| actions.get(&action.id))
-            {
-                return self.break_blast_target(
-                    actor,
-                    element,
-                    BlastScoring::WeakBreak,
-                    prefer_lowest_hp,
-                );
+                return self.break_blast_target(actor, rule);
             }
             self.preferred_enemy(actor, action)
         } else {

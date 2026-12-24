@@ -803,8 +803,15 @@ impl<F: DamageFormula> State<'_, F> {
         let target = &mut self.units[victim];
         let (absorbed, broken) = target.shields.absorb(amount);
         let incoming = amount - absorbed;
-        let hp_loss = if incoming >= target.hp && self.protected_allies.contains(&(victim, None)) {
-            // 同一行动内已免死一次，后续致死段保留一点生命，不重复治疗。
+        let guard = self.lethal_guard(victim, incoming);
+        let protected = guard.is_some()
+            || (incoming >= self.units[victim].hp
+                && self.units[victim].alive()
+                && (self.protected_allies.contains(&(victim, None))
+                    || self.pay_front_guard(victim, action)?));
+        let target = &mut self.units[victim];
+        let hp_loss = if protected {
+            // 代偿、资源保命或同一行动内已免死时保留一点生命。
             let before = target.hp;
             target.hp = before.min(1.);
             before - target.hp
@@ -815,6 +822,9 @@ impl<F: DamageFormula> State<'_, F> {
         };
         // 同段余下的分摊份额不会再次触发致命伤害。
         let died = hp_loss > 0. && target.hp == 0.0;
+        if let Some((i, cost)) = guard {
+            self.pay_guard_cost(i, action, cost)?;
+        }
         trace!(
             self,
             match kind {

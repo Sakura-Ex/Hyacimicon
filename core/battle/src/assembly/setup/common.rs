@@ -29,6 +29,27 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
+    /// 为已登记的终结技余额配置额外容量。指定修饰存在时提高上限，施放门槛保持原值。
+    pub(crate) fn set_resource_overflow(
+        &mut self,
+        modifier: ModifierKey,
+        maximum: f64,
+    ) -> Result<(), String> {
+        let owner = self.owner().to_owned();
+        let m = &mut self.mechanics;
+        if !maximum.is_finite()
+            || !m.resources.get(&owner).is_some_and(|r| maximum > r.maximum)
+            || m.resource_overflow.contains_key(&owner)
+        {
+            return Err(format!(
+                "invalid or duplicate resource overflow for {owner:?}"
+            ));
+        }
+        m.resource_overflow
+            .insert(owner, (modifier.into(), maximum));
+        Ok(())
+    }
+
     pub(crate) fn set_initial_energy(&mut self, energy: f64) {
         self.allies[self.index].initial_energy = energy;
     }
@@ -77,27 +98,61 @@ impl CharacterSetup<'_> {
             .insert(action.into(), modifier.into());
     }
 
-    /// 为当前队员的动作登记击破扩散属性，省略主目标时按该属性和可命中邻位评分。
+    /// 按单攻和邻位评分选择击破扩散中心。
     pub(crate) fn prefer_break_blast(&mut self, action: ActionKey, element: Element) {
-        self.mechanics
-            .break_blast_targets
-            .entry(self.allies[self.index].id.clone())
-            .or_default()
-            .insert(action.into(), element);
+        self.prefer_weighted_blast(action, element, BlastScoring::BREAK);
     }
 
-    /// 普通扩散优先覆盖左右邻位，再按属性弱点和击破状态评分。后台可启用最低生命加分。
+    /// 按属性弱点、击破状态和邻位评分。后台可启用最低生命加分。
     pub(crate) fn prefer_weak_break_blast(
         &mut self,
         action: ActionKey,
         element: Element,
         prefer_lowest_hp: bool,
     ) {
+        self.register_blast(action, element, BlastScoring::WEAK_BREAK, prefer_lowest_hp);
+    }
+
+    /// 按单攻、弱点击破、邻位三项百分比配置评分，剩余份额为固定分。
+    pub(crate) fn prefer_weighted_blast(
+        &mut self,
+        action: ActionKey,
+        element: Element,
+        weights: [u8; 3],
+    ) {
+        self.register_blast(action, element, weights, false);
+    }
+
+    /// 在相同权重评分上叠加后台最低生命加分。
+    pub(crate) fn prefer_weighted_blast_with_lowest_hp(
+        &mut self,
+        action: ActionKey,
+        element: Element,
+        weights: [u8; 3],
+    ) {
+        self.register_blast(action, element, weights, true);
+    }
+
+    /// 各类评分共用一个动作绑定，手动指定目标时沿用玩家选择。
+    fn register_blast(
+        &mut self,
+        action: ActionKey,
+        element: Element,
+        weights: [u8; 3],
+        prefer_lowest_hp: bool,
+    ) {
         self.mechanics
-            .weak_break_blast_targets
+            .break_blast_targets
             .entry(self.allies[self.index].id.clone())
             .or_default()
-            .insert(action.into(), (element, prefer_lowest_hp));
+            .insert(
+                action.into(),
+                BlastScoring {
+                    element,
+                    weights,
+                    prefer_lowest_hp,
+                },
+            );
     }
 
     pub(crate) fn has_enemy_targets(&self) -> bool {

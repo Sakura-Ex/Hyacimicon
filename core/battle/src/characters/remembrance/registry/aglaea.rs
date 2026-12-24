@@ -2,11 +2,12 @@
 //! 同一场战斗可有多位主人，每位主人独立持有衣匠绑定、织线和连携命中。
 use crate::model::*;
 
-use super::super::aglaea::Aglaea;
+use super::super::aglaea::{weaving_keys as key, Aglaea};
 use super::super::cyrene::blessings;
 use super::super::links::{Battle, Event, Notice, Query};
 use crate::currency_wars::characters::remembrance::aglaea::{PairHits, SwordDance};
 
+/// 把一位主人的本体、衣匠和可选剑舞绑定在一起。连携伤害按目标累计至主人收招。
 #[derive(Clone)]
 pub(super) struct Weaver<'a> {
     base: Aglaea,
@@ -108,7 +109,7 @@ impl<'a> Weaver<'a> {
     fn before_hit(
         &self,
         actor: usize,
-        action: &str,
+        action: ActionKey,
         speed: impl FnOnce() -> f64,
     ) -> Option<(f64, bool)> {
         let bonus = self.base.pair_bonus(actor, action, speed, || {
@@ -140,7 +141,7 @@ impl<'a> Weaver<'a> {
         self.base.maximize_stacks();
     }
     /// 保留首次命中顺序。先按当前层数和剑锋计算伤害，全部结算后再消耗强化。
-    fn true_damage(&mut self, action: &str) -> Option<(u8, Vec<(usize, f64)>)> {
+    fn true_damage(&mut self, action: ActionKey) -> Option<(u8, Vec<(usize, f64)>)> {
         let dance = self.dance.as_mut()?;
         let mut hits = dance.owner_action_end(action, &mut self.pair_hits)?;
         for (_, amount) in &mut hits {
@@ -158,7 +159,8 @@ impl<'a> Weaver<'a> {
             dance.after_action();
         }
     }
-    /// 多个主人共享一个敌方标记字段。任一有效来源即可点亮。
+    /// 将联动状态投影到结果。敌方织线合并所有存活主人，剑舞只写入对应的 S2 主人。
+    /// 衣匠离场后保留的速度层数仍从主人读取，旧实例不再接收更新。
     fn project(all: &[Self], actor: usize, alive: impl Fn(usize) -> bool, out: &mut UnitResult) {
         let values = &mut out.dynamic_values;
         if !out.ally {
@@ -166,13 +168,13 @@ impl<'a> Weaver<'a> {
                 && all
                     .iter()
                     .any(|w| w.base.marked(actor) && alive(w.base.owner()));
-            values.insert(AGLAEA_THREAD.into(), f64::from(u8::from(marked)));
+            values.insert(key::THREAD.into(), f64::from(u8::from(marked)));
         } else if let Some(w) = all.iter().find(|w| w.base.member(actor)) {
-            values.insert(AGLAEA_SPEED_STACKS.into(), f64::from(w.base.speed_stacks()));
+            values.insert(key::SPEED_STACKS.into(), f64::from(w.base.speed_stacks()));
             if actor == w.base.owner() {
                 if let Some(d) = &w.dance {
-                    values.insert(AGLAEA_EDGE.into(), f64::from(d.edge()));
-                    values.insert(AGLAEA_LAYERS.into(), f64::from(d.layers()));
+                    values.insert(key::EDGE.into(), f64::from(d.edge()));
+                    values.insert(key::LAYERS.into(), f64::from(d.layers()));
                 }
             }
         }
@@ -193,12 +195,12 @@ impl<'a> Weaver<'a> {
                 let (current, max) = b.energy(owner);
                 let energy = link.base.opening_energy(current, max);
                 if energy > 0. {
-                    b.recharge(owner, owner, Aglaea::TRACE, energy, true)?;
+                    b.recharge(owner, owner, key::TRACE.name(), energy, true)?;
                 }
             }
             LinkSignal::Technique => {
                 if let Some((energy, attack, target)) = link.base.technique() {
-                    let name = Aglaea::TECHNIQUE;
+                    let name = key::TECHNIQUE.name();
                     b.recharge(owner, owner, name, energy, false)?;
                     b.apply(owner, name, None, attack)?;
                     let mark = b.first(owner, name, target)?;
@@ -231,20 +233,23 @@ impl<'a> Weaver<'a> {
         };
         let owner = w.base.owner();
         let energy = w.base.exit();
-        b.cancel(owner, "countdown");
+        b.cancel(owner, key::COUNTDOWN.name());
         b.refresh(&[owner])?;
         if b.alive(owner) {
-            b.recharge(actor, owner, Aglaea::EXIT, energy, false)?;
+            b.recharge(actor, owner, key::EXIT.name(), energy, false)?;
         }
         Ok(())
     }
     fn cast(b: &mut impl Battle<'a>, actor: usize, a: &Action) -> Result<(), String> {
+        let Some(action) = key::action(&a.id) else {
+            return Ok(());
+        };
         let Some((index, ratio)) = b
             .links()
             .weavers
             .iter()
             .enumerate()
-            .find_map(|(i, w)| w.base.heal_ratio(actor, &a.id).map(|ratio| (i, ratio)))
+            .find_map(|(i, w)| w.base.heal_ratio(actor, action).map(|ratio| (i, ratio)))
         else {
             return Ok(());
         };
@@ -258,11 +263,11 @@ impl<'a> Weaver<'a> {
         }
         let (advance, reset) = b.links_mut().weavers[index]
             .base
-            .after_cast(&a.id, existing.is_none());
+            .after_cast(action, existing.is_none());
         if let Some(speed) = reset {
             b.timer(
                 actor,
-                "countdown",
+                key::COUNTDOWN.name(),
                 speed,
                 Effect::DismissMemosprite { id: id.into() },
             )?;
@@ -273,7 +278,11 @@ impl<'a> Weaver<'a> {
         }
         Ok(())
     }
-    fn group_end(b: &mut impl Battle<'a>, actor: usize, action: &str) -> Result<(), String> {
+    /// 连携的两名攻击者分别收尾。附伤可能导致退场，叠层前须重新读取衣匠绑定。
+    fn group_end(b: &mut impl Battle<'a>, actor: usize, name: &str) -> Result<(), String> {
+        let Some(action) = key::action(name) else {
+            return Ok(());
+        };
         let Some((index, outcome)) = b.links().weavers.iter().enumerate().find_map(|(i, w)| {
             w.base
                 .after_attack_group(actor, action, b.attacked())
@@ -283,12 +292,12 @@ impl<'a> Weaver<'a> {
         };
         let owner = b.links().weavers[index].base.owner();
         if outcome.energy > 0. {
-            b.recharge(actor, owner, action, outcome.energy, false)?;
+            b.recharge(actor, owner, name, outcome.energy, false)?;
         }
         if let Some(target) = outcome.extra_target.filter(|&i| b.alive(i)) {
             b.apply(
                 owner,
-                action,
+                name,
                 Some(target),
                 b.links().weavers[index].base.thread(),
             )?;
@@ -315,11 +324,12 @@ impl<'a> Weaver<'a> {
         )
     }
     fn end(b: &mut impl Battle<'a>, actor: usize, a: &Action, unit: bool) -> Result<(), String> {
+        let action = key::action(&a.id);
         for index in 0..b.links().weavers.len() {
             let link = &b.links().weavers[index];
             let owner = link.base.owner();
             if unit {
-                if let Some(energy) = link.base.sprite_energy(actor, &a.id) {
+                if let Some(energy) = action.and_then(|key| link.base.sprite_energy(actor, key)) {
                     b.recharge(actor, owner, &a.id, energy, false)?;
                 }
                 if let Some(marker) = b.links().weavers[index].blessing(b, actor, a) {
@@ -333,7 +343,9 @@ impl<'a> Weaver<'a> {
                 }
             }
             if unit && owner == actor {
-                if let Some((layers, hits)) = b.links_mut().weavers[index].true_damage(&a.id) {
+                if let Some((layers, hits)) =
+                    action.and_then(|key| b.links_mut().weavers[index].true_damage(key))
+                {
                     for (target, amount) in hits {
                         if amount <= 0. {
                             continue;
@@ -356,7 +368,11 @@ impl<'a> Weaver<'a> {
 impl<'a> Weaver<'a> {
     pub(super) fn query(all: &[Self], q: &mut Query<'_>) {
         match *q {
-            Query::Allows(i, id, ref mut v) => **v &= all.iter().all(|w| w.base.allows(i, id)),
+            Query::Allows(i, id, ref mut v) => {
+                if let Some(action) = key::action(id) {
+                    **v &= all.iter().all(|w| w.base.allows(i, action));
+                }
+            }
             Query::Combo(i, ref mut v) => {
                 **v += all
                     .iter()
@@ -366,10 +382,16 @@ impl<'a> Weaver<'a> {
             Query::Project(i, alive, ref mut out) => Self::project(all, i, alive, out),
             Query::Preferred(i, id, ref mut v) => {
                 if v.is_none() {
-                    **v = all.iter().find_map(|w| w.base.preferred_target(i, id))
+                    **v = key::action(id).and_then(|action| {
+                        all.iter().find_map(|w| w.base.preferred_target(i, action))
+                    })
                 }
             }
-            Query::Auto(i, id, hp, ref mut v) => **v &= all.iter().all(|w| w.base.auto(i, id, hp)),
+            Query::Auto(i, id, hp, ref mut v) => {
+                if let Some(action) = key::action(id) {
+                    **v &= all.iter().all(|w| w.base.auto(i, action, hp));
+                }
+            }
             Query::Immune(i, kind, ref mut v) => **v |= all.iter().any(|w| w.base.immune(i, kind)),
             Query::Attribute {
                 actor,
@@ -387,8 +409,11 @@ impl<'a> Weaver<'a> {
                 }
             }
             Query::Hit(i, id, speed, ref mut bonus, ref mut slot) => {
+                let Some(action) = key::action(id) else {
+                    return;
+                };
                 for (index, w) in all.iter().enumerate() {
-                    if let Some((extra, record)) = w.before_hit(i, id, speed) {
+                    if let Some((extra, record)) = w.before_hit(i, action, speed) {
                         **bonus += extra;
                         if record {
                             **slot = Some(index);
@@ -412,8 +437,11 @@ impl<'a> Weaver<'a> {
                 }
             }
             Notice::Attack(i, id, target) => {
+                let Some(action) = key::action(id) else {
+                    return;
+                };
                 for w in all {
-                    w.base.mark_on_attack(i, id, target)
+                    w.base.mark_on_attack(i, action, target)
                 }
             }
             Notice::Record(index, target, amount) => all[index].record_hit(target, amount),

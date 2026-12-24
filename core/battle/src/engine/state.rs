@@ -219,6 +219,7 @@ pub(super) struct UltimateBalance<'a> {
     cost: Option<f64>,
     form: Option<&'a UltimateForm>,
     form_modifier: Option<ModifierId>,
+    overflow: Option<(ModifierId, f64)>,
 }
 
 impl<'a> UltimateBalance<'a> {
@@ -241,12 +242,21 @@ impl<'a> UltimateBalance<'a> {
         }
     }
 
-    /// 上限按写入时的提拔状态选择，状态变化本身不触发写入。
-    pub(super) fn clamp(&self, value: f64, promoted: impl FnOnce() -> bool) -> f64 {
+    /// 按写入时的提拔与额外容量修饰取最高上限，状态撤回时由角色规则决定余额处理。
+    pub(super) fn clamp(
+        &self,
+        unit: &CombatUnit<'_>,
+        value: f64,
+        promoted: impl FnOnce() -> bool,
+    ) -> f64 {
         let max = self
             .promoted_maximum
             .filter(|_| promoted())
             .unwrap_or(self.maximum);
+        let max = self
+            .overflow
+            .filter(|(id, _)| unit.modifiers.contains(*id))
+            .map_or(max, |(_, capacity)| max.max(capacity));
         value.clamp(0., max)
     }
 
@@ -336,10 +346,18 @@ pub(super) struct CombatUnit<'a> {
 }
 
 impl<'a> CombatUnit<'a> {
-    /// 初始布阵和动态入场均在登记前解析终结技形态所需的状态编号。
-    fn bind_form_modifier(&mut self, index: &super::modifier_index::ModifierIndex<'_>) {
+    /// 初始布阵和动态入场时，解析终结技形态及额外容量的修饰编号。
+    fn bind_resource_modifiers(
+        &mut self,
+        index: &super::modifier_index::ModifierIndex<'_>,
+        mechanics: &Mechanics,
+    ) {
         if let Some(balance) = &mut self.ultimate_resource {
             balance.form_modifier = balance.form.and_then(|form| index.resolve(&form.modifier));
+            balance.overflow = mechanics
+                .resource_overflow
+                .get(self.spec.id)
+                .map(|(name, maximum)| (index.known(name), *maximum));
         }
     }
 
@@ -375,6 +393,7 @@ impl<'a> CombatUnit<'a> {
                     cost: rule.cost,
                     form: mechanics.resource_forms.get(&unit.id),
                     form_modifier: None,
+                    overflow: None,
                 });
         instance
     }
@@ -1041,7 +1060,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units.push(unit);
         }
         for unit in &mut units {
-            unit.bind_form_modifier(&modifier_index);
+            unit.bind_resource_modifiers(&modifier_index, &s.mechanics);
         }
         let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget())?;
         let observes = |event| listeners.observes(event);

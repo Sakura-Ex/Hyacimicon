@@ -254,6 +254,11 @@ pub enum Effect {
     SummonMemosprite {
         id: String,
     },
+    /// 按继承后的生命上限比例召唤忆灵。比例在零到一之间且大于零，入场监听可读到该生命值。
+    SummonMemospriteAtHp {
+        id: String,
+        fraction: f64,
+    },
     /// 主人收回忆灵，或忆灵自行离场。
     DismissMemosprite {
         id: String,
@@ -572,6 +577,8 @@ pub enum Effect {
     ResetHpLoss {
         target: Target,
     },
+    /// 本人直接进入无法战斗，跳过代偿、濒死保命和死亡触发，保留系统复活。
+    ForceDefeatSelf,
     /// 按生命上限比例设置生命。下降触发耗血，上升直接恢复。
     SetHpFraction {
         fraction: f64,
@@ -581,6 +588,16 @@ pub enum Effect {
     ConsumeHp {
         cost: HpCost,
         minimum_hp: f64,
+        target: Target,
+    },
+    /// 将在场忆灵的生命同步为指定正值。按可恢复上限截断，跳过耗血与治疗结算。
+    SetMemospriteHp {
+        amount: crate::expression::Expression,
+        target: Target,
+    },
+    /// 按点数为在场的补给型忆灵恢复生命，仅触发生命变化，跳过治疗加成和治疗事件。
+    SupplyMemospriteHp {
+        amount: crate::expression::Expression,
         target: Target,
     },
     /// 以表达式计算基础治疗量，沿用常规治疗加成与溢出结算。

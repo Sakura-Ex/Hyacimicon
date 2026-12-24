@@ -335,7 +335,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 历史实例和轴只向末尾追加，阵营分区只调整场上名单。
     pub(in crate::engine) fn enter_unit(&mut self, mut unit: CombatUnit<'a>) -> usize {
-        unit.bind_form_modifier(&self.modifier_index);
+        unit.bind_resource_modifiers(&self.modifier_index, &self.input.mechanics);
         let index = self.units.len();
         self.field.register(index, unit.ally);
         for ult in Ultimate::for_unit(index, &unit.spec, &self.input.mechanics) {

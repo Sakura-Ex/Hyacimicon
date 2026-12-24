@@ -77,6 +77,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn character_allows(&self, actor: usize, action: &Action) -> bool {
         self.action_modifier_allows(actor, action)
+            && self.breath_allows(actor, action)
             && self.form_allows(actor, action)
             && self
                 .listeners

@@ -119,7 +119,106 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(true)
     }
 
+    /// 致命伤害先尝试消耗已有余额。随后损血事件按保留一点生命后的实际损失记账。
+    pub(in crate::engine) fn pay_front_guard(
+        &mut self,
+        recipient: usize,
+        action: &str,
+    ) -> Result<bool, String> {
+        let rules = &self.input.mechanics.front_lethal_guards;
+        if rules.is_empty()
+            || !self.is_participating_character(recipient)
+            || !self.units[recipient].on_row(BattleRow::Front)
+        {
+            return Ok(false);
+        }
+        for (owner, ally) in self.input.participants() {
+            let Some(rule) = rules.get(&ally.id) else {
+                continue;
+            };
+            let unit = &self.units[owner];
+            if !unit.alive() {
+                continue;
+            }
+            let values = &unit.dynamic_values;
+            let Some((&balance, &used)) = values.get(&rule.resource).zip(values.get(&rule.used))
+            else {
+                return Err(format!(
+                    "missing front lethal guard variables for {:?}",
+                    ally.id
+                ));
+            };
+            if used != 0. || balance < rule.cost {
+                continue;
+            }
+            self.write_dynamic_value(owner, owner, &rule.used, 1.)?;
+            self.write_dynamic_value(owner, owner, &rule.resource, balance - rule.cost)?;
+            self.apply_effects(owner, action, &rule.after_payment)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// 对护盾结算后的伤害和主动耗血共用代偿判定。只让在场的其他忆灵承担超额部分。
+    pub(in crate::engine) fn lethal_guard(
+        &self,
+        recipient: usize,
+        requested: f64,
+    ) -> Option<(usize, f64)> {
+        let unit = &self.units[recipient];
+        let guards = &self.input.mechanics.memosprite_lethal_guards;
+        if guards.is_empty()
+            || !unit.ally
+            || requested < unit.hp
+            || !unit.alive()
+            || self.protected_allies.contains(&(recipient, None))
+        {
+            return None;
+        }
+        self.field.side(true).iter().copied().find_map(|i| {
+            let guard = &self.units[i];
+            if i == recipient || !guard.alive() {
+                return None;
+            }
+            let ratio = guards.get(guard.spec.id)?;
+            Some((i, (requested - (unit.hp - 1.).max(0.)) * ratio))
+        })
+    }
+
+    /// 代偿直接消耗守护者的生命，避免多个守护者互相转移同一笔损失。
+    pub(in crate::engine) fn pay_guard_cost(
+        &mut self,
+        guard: usize,
+        action: &str,
+        amount: f64,
+    ) -> Result<(), String> {
+        finite(amount, "lethal guard HP cost")?;
+        self.apply_hp_cost(guard, action, guard, amount, 0.)
+    }
+
     fn pay_hp(
+        &mut self,
+        actor: usize,
+        action: &str,
+        recipient: usize,
+        requested: f64,
+        minimum_hp: f64,
+    ) -> Result<(), String> {
+        let guard = self.lethal_guard(recipient, requested);
+        let floor = if guard.is_some() {
+            minimum_hp.max(1.)
+        } else {
+            minimum_hp
+        };
+        self.apply_hp_cost(actor, action, recipient, requested, floor)?;
+        if let Some((i, amount)) = guard.filter(|(i, _)| self.units[*i].alive()) {
+            self.pay_guard_cost(i, action, amount)?;
+        }
+        Ok(())
+    }
+
+    /// 结算已确定保留生命下限的耗血，并派发实付点数。
+    fn apply_hp_cost(
         &mut self,
         actor: usize,
         action: &str,
@@ -194,6 +293,76 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
+    /// 按角色资源同步存活忆灵的生命。该同步与主动耗血、受到治疗分别结算。
+    pub(super) fn set_memosprite_hp(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: Target,
+        points: f64,
+    ) -> Result<(), String> {
+        if !points.is_finite() || points <= 0. {
+            return Err("expected positive memosprite HP".into());
+        }
+        self.for_each_effect_target(actor, action, target, |state, i| {
+            let unit = &mut state.units[i];
+            if !state
+                .input
+                .mechanics
+                .memosprites
+                .iter()
+                .any(|s| s.unit.id == unit.spec.id)
+            {
+                return Err(format!("expected memosprite HP target {:?}", unit.spec.id));
+            }
+            let hp = points.min(unit.health.recoverable_hp_cap);
+            if hp != unit.hp {
+                unit.hp = hp;
+                state.sync_restored_hp(i)?;
+                state.notify_hp_change(i, Some(actor.into()), action)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// 补给按实得点数结算，沿用可恢复上限、生命同步与生命变化通知。
+    pub(super) fn supply_memosprite_hp(
+        &mut self,
+        actor: usize,
+        action: &str,
+        target: Target,
+        points: f64,
+    ) -> Result<(), String> {
+        nonnegative(points, "memosprite HP supply")?;
+        self.for_each_effect_target(actor, action, target, |state, i| {
+            let unit = &mut state.units[i];
+            if !state
+                .input
+                .mechanics
+                .supply_only_memosprites
+                .contains(unit.spec.id)
+            {
+                return Err(format!("unexpected HP supply target {:?}", unit.spec.id));
+            }
+            let actual = points.min((unit.health.recoverable_hp_cap - unit.hp).max(0.));
+            if actual > 0. {
+                unit.hp += actual;
+                state.sync_restored_hp(i)?;
+                trace!(
+                    state,
+                    "restore_hp",
+                    actor,
+                    Some(i),
+                    Some(action),
+                    Some(actual),
+                    None
+                );
+                state.notify_hp_change(i, Some(actor.into()), action)?;
+            }
+            Ok(())
+        })
+    }
+
     pub(super) fn heal_targets(
         &mut self,
         actor: usize,
@@ -262,6 +431,14 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: usize,
         base: f64,
     ) -> Result<(), String> {
+        if self
+            .input
+            .mechanics
+            .supply_only_memosprites
+            .contains(self.units[recipient].spec.id)
+        {
+            return Ok(());
+        }
         let modifiers = &self.units[actor].modifiers;
         let low_hp_bonus = modifiers.delta(Property::HealingBonusBelowHalf)?;
         let missing = 1. - self.units[recipient].hp / self.units[recipient].health.max_hp;

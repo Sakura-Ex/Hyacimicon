@@ -301,9 +301,11 @@ impl<F: DamageFormula> State<'_, F> {
         {
             Targets::One(self.break_blast_target(
                 actor,
-                element,
-                BlastScoring::SingleAttack,
-                prefer_lowest_hp,
+                BlastScoring {
+                    element,
+                    weights: BlastScoring::BREAK,
+                    prefer_lowest_hp,
+                },
             )?)
         } else if matches!(q.order, O::HighestScore | O::LowestShield) {
             // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
@@ -380,10 +382,15 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn break_blast_target(
         &self,
         actor: usize,
-        element: crate::elements::Element,
         scoring: BlastScoring,
-        prefer_lowest_hp: bool,
     ) -> Result<Option<usize>, String> {
+        let BlastScoring {
+            element,
+            weights,
+            prefer_lowest_hp,
+        } = scoring;
+        let [single, weak_break, neighbor] = weights.map(|w| f64::from(w) / 100.);
+        let fixed = 100. - weights.into_iter().map(f64::from).sum::<f64>();
         let mut pool = self.ordered_group(
             actor,
             TargetSelection::new(TargetSide::Opposing),
@@ -411,40 +418,36 @@ impl<F: DamageFormula> State<'_, F> {
             // 未配置属性削韧的场景也能选敌，仍计入战中植入的弱点。
             let natural = self.input.mechanics.natural_weaknesses.get(unit.spec.id);
             let matches = self.matches_weakness(i, element, natural.map_or(&[], Vec::as_slice));
-            let base_score = match scoring {
-                BlastScoring::WeakBreak => {
-                    // BasePp_Common_WeakBreak 的两项各 50 分。零韧性配置不代表已击破。
-                    let weak = if matches { 50. } else { 0. };
-                    let broken = if unit.toughness_broken { 50. } else { 0. };
-                    30. + 0.4 * neighbor_score + 0.3 * (weak + broken)
-                }
-                BlastScoring::SingleAttack => {
-                    let (base, extra) = if unit.toughness > 0. {
-                        (1000., 300.)
-                    } else {
-                        (800., 399.)
-                    };
-                    let locked = unit
-                        .modifiers
-                        .delta(crate::modifiers::Property::ToughnessLock)?
-                        > 0.;
-                    let weakness = if locked {
-                        0.
-                    } else if matches {
-                        1.
-                    } else {
-                        0.1
-                    };
-                    let strength = if self.is_boss(unit.spec.id) {
-                        30.
-                    } else if self.elite_or_boss(unit.spec.id) {
-                        20.
-                    } else {
-                        1.4
-                    };
-                    0.8 * neighbor_score + 0.2 * (base * weakness + extra + strength)
-                }
-            };
+            // BasePp_Common_WeakBreak 的两项各 50 分。零韧性配置不代表已击破。
+            let weak = if matches { 50. } else { 0. };
+            let broken = if unit.toughness_broken { 50. } else { 0. };
+            let mut base_score = fixed + neighbor * neighbor_score + weak_break * (weak + broken);
+            if single > 0. {
+                let (base, extra) = if unit.toughness > 0. {
+                    (1000., 300.)
+                } else {
+                    (800., 399.)
+                };
+                let locked = unit
+                    .modifiers
+                    .delta(crate::modifiers::Property::ToughnessLock)?
+                    > 0.;
+                let weakness = if locked {
+                    0.
+                } else if matches {
+                    1.
+                } else {
+                    0.1
+                };
+                let strength = if self.is_boss(unit.spec.id) {
+                    30.
+                } else if self.elite_or_boss(unit.spec.id) {
+                    20.
+                } else {
+                    1.4
+                };
+                base_score += single * (base * weakness + extra + strength);
+            }
             let bonus = if prefer_lowest_hp && lowest == Some(i) {
                 1.
             } else {
@@ -580,12 +583,17 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let selected = match q.area {
                 A::All => true,
-                A::AllIncludingUnselectable => pos != P::Beyond,
+                // 间接全体可越过暂时的选中限制，后援仍只接受友方全体效果。
+                A::AllIncludingUnselectable => {
+                    pos != P::Beyond && (pos != P::Support || u.ally == self.units[actor].ally)
+                }
                 A::AttackTargets => u.ally != self.units[actor].ally,
                 A::Ally(index) => u.ally && i == index,
                 A::Support => pos == P::Support,
                 A::Beyond => pos == P::Beyond,
-                A::Row(row) => matches!(pos, P::Line { row: r, .. } if r == row),
+                A::Row(row) | A::RowIncludingUnselectable(row) => {
+                    matches!(pos, P::Line { row: r, .. } if r == row)
+                }
                 A::RosterRow(row) | A::RosterRowIncludingUnselectable(row) => {
                     self.roster_on_row(i, row)
                 }
@@ -606,7 +614,10 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let indirect = matches!(
                 q.area,
-                A::Beyond | A::AllIncludingUnselectable | A::RosterRowIncludingUnselectable(_)
+                A::Beyond
+                    | A::AllIncludingUnselectable
+                    | A::RowIncludingUnselectable(_)
+                    | A::RosterRowIncludingUnselectable(_)
             );
             if !selected || (!indirect && !self.selectable(actor, i)) {
                 continue;

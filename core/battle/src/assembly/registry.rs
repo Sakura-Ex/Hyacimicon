@@ -132,6 +132,21 @@ const AHA: CharacterRegistration = CharacterRegistration {
     initial_energy: 0.,
     install: crate::characters::elation::aha::assembly::install,
 };
+/// 4.8 AvatarConfig 1407。遐蝶使用新蕊施放终结技，常规能量上限为零。
+const CASTORICE: CharacterRegistration = CharacterRegistration {
+    id: 1407,
+    growth: STANDARD,
+    base_id: 1407,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Remembrance),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 0.,
+    initial_energy: 0.,
+    install: crate::characters::remembrance::castorice::install,
+};
+
 const AGLAEA: CharacterRegistration = CharacterRegistration {
     id: 1402,
     growth: STANDARD,
@@ -746,6 +761,20 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         },
         ..HYACINE
     },
+    CASTORICE,
+    // GridFightRoleBasicInfo 与 GridFightRoleStar 140702 共用同一个前后台编号。
+    CharacterRegistration {
+        id: 140702,
+        form: CharacterForm::FrontOrBack,
+        install: |scene, input, reg, team| {
+            use crate::currency_wars::characters::remembrance::castorice;
+            match scene.row() {
+                BattleRow::Front => castorice::install(scene, input, reg, team),
+                BattleRow::Back => castorice::back::install(scene, input, reg, team),
+            }
+        },
+        ..CASTORICE
+    },
     AGLAEA,
     CharacterRegistration {
         id: 140202,
@@ -873,6 +902,20 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         install: crate::currency_wars::characters::preservation::permansor_terrae::install,
     },
 ];
+
+impl Team {
+    /// 全局技按账号可用状态安装一次。手写基础场景可从本场参战的角色推断持有状态。
+    pub(super) fn install_global_skills(&self, scene: &mut Scenario) -> Result<(), String> {
+        let ready = self.input.castorice_global_ready.unwrap_or_else(|| {
+            scene.mechanics.currency_wars.is_empty()
+                && self.base_ids().values().any(|&id| id == CASTORICE.base_id)
+        });
+        if ready {
+            crate::characters::remembrance::castorice::global::install(scene)?;
+        }
+        Ok(())
+    }
+}
 
 /// 按要安装的精确编号取形态，未实现的常规角色不自动切换到玩法形态。
 pub fn character_registration(id: u32) -> Option<&'static CharacterRegistration> {

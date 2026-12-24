@@ -1066,6 +1066,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         action: self.sequence_action(segment.actor, id)?.0,
                     });
                 }
+            } else if let Some(rule) = self.breath_sequence(segment.actor, segment.action) {
+                let claw = self
+                    .can_end_breath(segment.actor, rule)
+                    .then_some(rule.claw.as_str());
+                for id in std::iter::once(self.breath_skill(segment.actor, rule)).chain(claw) {
+                    legal.push(Operation {
+                        actor: self.observed_actor_index(segment.actor),
+                        action: self.sequence_action(segment.actor, id)?.0,
+                    });
+                }
             } else if let Some(rule) = self.charge_sequence(segment.actor, segment.action) {
                 self.sequence_choices(segment, rule, &mut legal)?;
             } else {
@@ -1238,7 +1248,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary: Option<usize>,
     ) -> Result<(), String> {
         let skill = self.units[actor].spec.actions.get(action);
-        if !reselects_enemy(skill) {
+        let breath = self.breath_sequence(actor, action);
+        if breath.is_none() && !reselects_enemy(skill) {
             return self.act(actor, action, mode, primary);
         }
         let point = if matches!(mode, CastMode::ExtraTurn(_)) {
@@ -1247,6 +1258,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             DecisionPoint::NormalTurn
         };
         self.begin_action(actor, skill, None, mode, primary)?;
+        if let Some(rule) = breath {
+            let segment = Segment {
+                actor,
+                action,
+                offset: 0,
+                index: 1,
+                turn: Some(point),
+            };
+            return self.advance_breath(segment, rule, Some(action));
+        }
         self.advance_turn_segments(
             Segment {
                 actor,

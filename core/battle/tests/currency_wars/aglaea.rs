@@ -1059,3 +1059,83 @@ fn back_row_war_form_contributes_only_to_the_roster() {
     assert!(s.mechanics.memosprites.is_empty());
     assert!(s.mechanics.characters.links.is_empty());
 }
+
+#[test]
+fn v48_joint_target_is_local_to_each_fork_and_old_names_remain_readable() {
+    for id in [1402, 140202] {
+        let mut s = fixture(350., 3);
+        if id == 1402 {
+            s.mechanics.currency_wars.clear();
+        }
+        s.max_actions = 2;
+        s.install_lineup(&[CharacterBuild::new(OWNER, id)], TeamBuild::default())
+            .unwrap();
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = super::next_decision(&mut session);
+        let ult = d
+            .legal
+            .iter()
+            .find(|op| s.allies[0].actions[op.action].id == "aglaea.ultimate")
+            .unwrap()
+            .clone();
+        session.submit(d.id, Some(ult)).unwrap();
+        let d = super::next_decision(&mut session);
+        assert_eq!(d.legal.len(), 1);
+        assert_eq!(
+            s.allies[0].actions[d.legal[0].action].id,
+            "aglaea.enhanced_basic"
+        );
+        let other = session.fork().unwrap();
+        let attack =
+            |fork, target| super::play_steps(&s, fork, &[(0, ActionKind::Basic, Some(target))]);
+        let left = attack(session, "f0");
+        let right = attack(other, "f2");
+        for (r, marked, untouched) in [(&left, "f0", "f2"), (&right, "f2", "f0")] {
+            close(state(r, marked).dynamic_values["aglaea.thread"], 1.);
+            close(state(r, untouched).dynamic_values["aglaea.thread"], 0.);
+            close(state(r, untouched).hp, 100000.);
+            close(state(r, OWNER).dynamic_values["aglaea.speed_stacks"], 1.);
+            if id == 140202 {
+                close(state(r, OWNER).dynamic_values["aglaea.edge"], 30.);
+                close(state(r, OWNER).dynamic_values["aglaea.layers"], 1.);
+            } else {
+                assert!(!state(r, OWNER).dynamic_values.contains_key("aglaea.edge"));
+            }
+        }
+    }
+}
+
+#[test]
+fn v48_war_and_base_ranks_keep_owner_and_sprite_state_after_replay() {
+    for id in [1402, 140202] {
+        for rank in 0..=6 {
+            let mut s = fixture(350., 3);
+            if id == 1402 {
+                s.mechanics.currency_wars.clear();
+            }
+            s.max_actions = 12;
+            for enemy in &mut s.waves[0] {
+                enemy.stats.max_hp = 1e9;
+                enemy.initial_hp = 1e9;
+            }
+            let mut b = CharacterBuild::new(OWNER, id);
+            b.eidolons = rank;
+            if id == 140202 {
+                b.stars = 1 + rank % 3;
+            }
+            s.install_lineup(&[b], TeamBuild::default()).unwrap();
+            let r = simulate(&s, 42).unwrap();
+            #[cfg(feature = "diagnostics")]
+            let s: Scenario = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            let again = simulate(&s, 42).unwrap();
+            assert_eq!(r.actions, 12);
+            assert!(state(&r, "f0").hp < 1e9);
+            for unit in [OWNER, SPRITE, "f0", "f1", "f2"] {
+                let (a, b) = (state(&r, unit), state(&again, unit));
+                close(a.hp, b.hp);
+                close(a.energy, b.energy);
+                assert_eq!(a.dynamic_values, b.dynamic_values);
+            }
+        }
+    }
+}

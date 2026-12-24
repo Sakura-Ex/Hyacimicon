@@ -1,12 +1,23 @@
 //! 编队格与战斗中的选中规则。格号从零开始，前后台各自编号。
 use super::*;
 
-/// 扩散中心的评分方式。两种方式共用可选名单、邻位和同分顺序。
-pub(crate) enum BlastScoring {
-    /// 邻位与击破单攻评分分别占八成和两成。
-    SingleAttack,
-    /// 邻位占四成，弱点与击破合计占三成，剩余三成为固定分。
-    WeakBreak,
+/// 扩散与单攻共用的自动选敌评分。权重依次为单攻、弱点击破和邻位的百分比，剩余份额为固定分。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct BlastScoring {
+    /// 攻击元素，用于匹配目标的天然与植入弱点。
+    pub element: crate::elements::Element,
+    pub weights: [u8; 3],
+    /// 后台默认选敌对当前生命最低者额外加一分。
+    pub prefer_lowest_hp: bool,
+}
+
+impl BlastScoring {
+    /// 大丽花与击破扩散选择器共用的单攻、邻位权重。
+    pub(crate) const BREAK: [u8; 3] = [20, 0, 80];
+    /// 翡翠的弱点击破、邻位权重，固定分占三成。
+    pub(crate) const WEAK_BREAK: [u8; 3] = [0, 30, 40];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +50,8 @@ pub enum TargetArea {
     /// 在场存活单位，包括临时不可选者。用于入场计数和光环，界外单位仍需单独指定。
     AllIncludingUnselectable,
     Row(BattleRow),
+    /// 间接效果覆盖我方指定排的存活单位，含该排忆灵与暂时不可选者。
+    RowIncludingUnselectable(BattleRow),
     /// 指定排的我方阵容角色，排除动态入场的忆灵。
     RosterRow(BattleRow),
     /// 间接效果覆盖该排所有存活阵容角色，包含暂时不可选者，排除忆灵。
@@ -161,6 +174,7 @@ impl TargetSelection {
                         self.area,
                         TargetArea::Ally(_)
                             | TargetArea::RosterRow(_)
+                            | TargetArea::RowIncludingUnselectable(_)
                             | TargetArea::RosterRowIncludingUnselectable(_)
                             | TargetArea::AllyBlast(_)
                             | TargetArea::ContextAllyBlast
@@ -362,16 +376,10 @@ impl Mechanics {
             Ok(())
         };
         for (owner, actions) in &self.break_blast_targets {
-            for id in actions.keys() {
+            for (id, rule) in actions {
                 validate_blast(owner, id)?;
-            }
-        }
-        for (owner, actions) in &self.weak_break_blast_targets {
-            let other = self.break_blast_targets.get(owner);
-            for id in actions.keys() {
-                validate_blast(owner, id)?;
-                if other.is_some_and(|a| a.contains_key(id)) {
-                    return Err(format!("conflicting blast scoring {owner:?}/{id:?}"));
+                if rule.weights.into_iter().map(u16::from).sum::<u16>() > 100 {
+                    return Err(format!("invalid blast weights {owner:?}/{id:?}"));
                 }
             }
         }

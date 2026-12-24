@@ -849,7 +849,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.pending_phases.push(target);
                 return Ok(());
             }
-            self.resolve_death(target, context, action)?;
+            self.resolve_death(target, context, action, true)?;
             if self.units[target].ally && !self.units[target].alive() {
                 self.retire_after_death(target)?;
             }
@@ -889,12 +889,33 @@ impl<F: DamageFormula> State<'_, F> {
         self.notify_hp_change(target, Some(target.into()), _action)
     }
 
-    /// 进入无法战斗后先结算死亡监听，再处理复活或最终退场。
+    /// 对应 ForceKill 的静默死亡并允许复活。直接归零，保留复活次数消耗和召唤物清理。
+    pub(super) fn force_defeat_self(&mut self, actor: usize, action: &str) -> Result<(), String> {
+        if !self.units[actor].alive() {
+            return Ok(());
+        }
+        self.units[actor].hp = 0.;
+        self.sync_sprite_hp(actor);
+        self.refresh_ordered()?;
+        self.sync_speeds()?;
+        let context = EventContext {
+            target: Some(actor),
+            ..Default::default()
+        };
+        self.resolve_death(actor, context, action, false)?;
+        if self.units[actor].ally && !self.units[actor].alive() {
+            self.retire_after_death(actor)?;
+        }
+        Ok(())
+    }
+
+    /// 普通死亡先通知监听器，静默死亡与普通死亡共用复活和退场处理。
     fn resolve_death(
         &mut self,
         target: usize,
         context: EventContext,
         action: &str,
+        notify_death: bool,
     ) -> Result<(), String> {
         // 施加者死亡后移除伤害监听。已经占据的生命由目标自身持有。
         if self.occupation_owner == Some(target) {
@@ -910,13 +931,15 @@ impl<F: DamageFormula> State<'_, F> {
             None
         );
         self.cancel_inserts_on_death(target);
-        self.dispatch_event(
-            BattleEvent::Death,
-            Some(target.into()),
-            Some(action),
-            None,
-            context,
-        )?;
+        if notify_death {
+            self.dispatch_event(
+                BattleEvent::Death,
+                Some(target.into()),
+                Some(action),
+                None,
+                context,
+            )?;
+        }
         self.units[target].shields = Default::default();
         if self.units[target].revivals_left > 0 && !self.units[target].alive() {
             if !self.notify_independent_death(target, action)? {

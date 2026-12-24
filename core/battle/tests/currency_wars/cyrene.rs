@@ -844,3 +844,61 @@ fn cipher_blessing_switches_both_defense_tiers_when_skill_moves_patron() {
         check(&next(&mut session), "f1", "f0");
     }
 }
+
+#[test]
+fn castorice_overflow_is_spent_at_summon_and_locks_the_enemy_count() {
+    for (foes, grant, expected) in [
+        (2, 17000., 0.36),
+        (3, 17000., 0.12),
+        (2, 45000., 0.72),
+        (3, 339., 0.),
+    ] {
+        let mut s = raw(foes);
+        s.mechanics.currency_wars.clear();
+        for u in &mut s.allies {
+            u.stats.level = 80;
+        }
+        let mut c = super::build_at("ally", 1407, Some(0.));
+        c.levels.memosprite_skill = 6;
+        c.levels.memosprite_talent = 6;
+        s.install_lineup(&[build(1415), c], TeamBuild::default())
+            .unwrap();
+        let mut s = ready(s, 24.);
+        s.mechanics
+            .dynamic_values
+            .get_mut("ally")
+            .unwrap()
+            .insert("castorice/newbud".into(), 34000.);
+        let mut trigger = Trigger::new(
+            "ally",
+            BattleEvent::ActionEnd,
+            vec![Effect::UltimateResource {
+                amount: battle_core::expression::Expression::Constant { value: grant },
+                target: Target::SelfUnit,
+            }],
+        );
+        trigger.subject = Some("cy/cyrene".into());
+        trigger.uses = 1;
+        s.mechanics.triggers.push(trigger);
+        let mut session = start(&s);
+        bless(&mut session, "ally");
+        let d = next(&mut session);
+        let owner = observed(&d, "ally");
+        assert!(owner.modifiers.iter().any(|m| m.id == "cyrene.castorice"));
+        close(
+            owner.ultimate_resource.unwrap(),
+            (34000. + grant).min(68000.),
+        );
+        let op = d
+            .legal
+            .iter()
+            .find(|o| o.actor == 1 && s.allies[1].actions[o.action].kind == Ultimate)
+            .unwrap()
+            .clone();
+        session.submit(d.id, Some(op)).unwrap();
+        let d = next(&mut session);
+        let after = observed(&d, "ally");
+        close(after.ultimate_resource.unwrap(), 0.);
+        close(after.dynamic_values["cyrene.castorice_bonus"], expected);
+    }
+}

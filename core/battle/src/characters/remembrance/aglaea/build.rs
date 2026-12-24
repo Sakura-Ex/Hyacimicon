@@ -1,5 +1,6 @@
+//! 阿格莱雅和衣匠共用的养成输入、动作键与观测键。
 use crate::model::*;
-/// 技能填写星魂加级前的账号等级。默认采用 4.7 试用等级。
+/// 技能填写星魂加级前的账号等级。默认读取队伍通用的技能等级与行迹配置。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
     feature = "diagnostics",
@@ -73,16 +74,56 @@ impl AglaeaBuild {
     }
 }
 
-pub const AGLAEA_BASIC: &str = "aglaea.basic";
-pub const AGLAEA_SKILL: &str = "aglaea.skill";
-pub const AGLAEA_ULTIMATE: &str = "aglaea.ultimate";
-pub const AGLAEA_ENHANCED_BASIC: &str = "aglaea.enhanced_basic";
-pub const GARMENTMAKER_SKILL: &str = "garmentmaker.skill";
+/// 主人与衣匠的动作通过同一张表解析。数值由联动状态持有，输出战斗结果时才写入观测。
+pub(crate) mod weaving_keys {
+    use crate::model::{ActionKey, VariableKey};
 
-/// UnitResult.dynamic_values 中阿格莱雅的剑锋（百分点）与剑舞层数。
-pub const AGLAEA_EDGE: &str = "aglaea.edge";
-pub const AGLAEA_LAYERS: &str = "aglaea.layers";
+    pub(crate) const BASIC: ActionKey = ActionKey::new("aglaea.basic");
+    pub(crate) const SKILL: ActionKey = ActionKey::new("aglaea.skill");
+    pub(crate) const ULTIMATE: ActionKey = ActionKey::new("aglaea.ultimate");
+    pub(crate) const ENHANCED: ActionKey = ActionKey::new("aglaea.enhanced_basic");
+    pub(crate) const SPRITE_SKILL: ActionKey = ActionKey::new("garmentmaker.skill");
+
+    /// 以下动作只用于结算来源和倒计时，不进入可选动作表。
+    pub(crate) const TRACE: ActionKey = ActionKey::new("aglaea.trace");
+    pub(crate) const TECHNIQUE: ActionKey = ActionKey::new("aglaea.technique");
+    pub(crate) const EXIT: ActionKey = ActionKey::new("garmentmaker.exit");
+    pub(crate) const COUNTDOWN: ActionKey = ActionKey::new("countdown");
+
+    pub(crate) const SPEED_STACKS: VariableKey = VariableKey::new(0, "aglaea.speed_stacks");
+    pub(crate) const EDGE: VariableKey = VariableKey::new(1, "aglaea.edge");
+    pub(crate) const LAYERS: VariableKey = VariableKey::new(2, "aglaea.layers");
+    pub(crate) const THREAD: VariableKey = VariableKey::new(3, "aglaea.thread");
+
+    /// 仅识别本体和衣匠的可执行动作，其他角色的通知仍参与剑舞的连续行动判定。
+    pub(crate) fn action(name: &str) -> Option<ActionKey> {
+        match name {
+            super::AGLAEA_BASIC => Some(BASIC),
+            super::AGLAEA_SKILL => Some(SKILL),
+            super::AGLAEA_ULTIMATE => Some(ULTIMATE),
+            super::AGLAEA_ENHANCED_BASIC => Some(ENHANCED),
+            super::GARMENTMAKER_SKILL => Some(SPRITE_SKILL),
+            _ => None,
+        }
+    }
+}
+
+/// 阿格莱雅的普通攻击。
+pub const AGLAEA_BASIC: &str = weaving_keys::BASIC.name();
+/// 召唤或治疗衣匠的战技。
+pub const AGLAEA_SKILL: &str = weaving_keys::SKILL.name();
+/// 进入或刷新至高之姿的终结技。
+pub const AGLAEA_ULTIMATE: &str = weaving_keys::ULTIMATE.name();
+/// 至高之姿下由主人发起的连携普攻。
+pub const AGLAEA_ENHANCED_BASIC: &str = weaving_keys::ENHANCED.name();
+/// 衣匠独立回合使用的忆灵技。
+pub const GARMENTMAKER_SKILL: &str = weaving_keys::SPRITE_SKILL.name();
+
+/// 货币战争主人当前的剑锋，单位为百分点。
+pub const AGLAEA_EDGE: &str = weaving_keys::EDGE.name();
+/// 货币战争主人当前的剑舞层数。
+pub const AGLAEA_LAYERS: &str = weaving_keys::LAYERS.name();
 /// 主人记录衣匠天赋层数（含离场保留值），在场衣匠记录当前层数。
-pub const AGLAEA_SPEED_STACKS: &str = "aglaea.speed_stacks";
+pub const AGLAEA_SPEED_STACKS: &str = weaving_keys::SPEED_STACKS.name();
 /// 敌人身上是否有生效的间隙织线，1 为有，0 为无。
-pub const AGLAEA_THREAD: &str = "aglaea.thread";
+pub const AGLAEA_THREAD: &str = weaving_keys::THREAD.name();

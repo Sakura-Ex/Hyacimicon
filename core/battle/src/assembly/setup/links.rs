@@ -145,6 +145,7 @@ impl Scenario {
             m.resources.remove(id);
             m.automatic_allies.remove(id);
             m.resource_forms.remove(id);
+            m.resource_overflow.remove(id);
             m.ultimate_priority.remove(id);
             m.support_costs.remove(id);
             m.ally_target_actions.remove(id);
