@@ -73,7 +73,7 @@
 
 ## 图鉴第二十一至二十五位的开场与追击
 
-首波依次派发 BattleStart 和 WaveStart。[add_wave_opening](../../../core/battle/src/assembly/setup.rs) 在 BattleStart 使用指定开场档位，WaveStart 通过 AfterFirstWave 从第二波起执行。换阶段和补位分别使用自己的事件。后续波次内各项效果仍按原有的 WaveStart 监听顺序处理。
+首波依次派发 BattleStart 和 WaveStart。[add_wave_opening](../../../core/battle/src/assembly/setup.rs) 在 BattleStart 使用指定开场档位，WaveStart 通过 AfterFirstWave 从第二波起执行。换阶段和补位分别使用自己的事件。从第二波起，每波开场效果在 WaveStart 内沿用各自的开场档位，同档按登记先后。普通 WaveStart 监听保留默认档。
 
 | 角色 | 已接入 | 保留的机制与核对项 |
 |---|---|---|
@@ -99,6 +99,8 @@
 | 031 飞霄 | 开场增益在 −80 生效，秘技每波攻击一次，首波用 −60。天赋追击按 Attack 95 排队。 | 运营传入的功勋在组装时读取。S2 的 −90 回调用于界面显示，保留现有功勋结算。 |
 
 4.7 配置中，`Avatar_Rappa_00_Ability` 第 4384、4618 行分别登记秘技攻击与回能。`Avatar_GlobalSkill_SilverWolf999_00_Ability` 在 −93 登记控制监听。`BattleEvent_GridFight_S2_Luocha_00_Ability` 第 262 至 339 行包含开场申请及插入结束后的 `Luocha_TryFirstAidScan`。多个队友同时以半血入场时的选人顺序仍待实测。回归见[六人混编复查](cleanup.md#六人混编复查)。
+
+[镜流与飞霄换位回归](../../../core/battle/tests/currency_wars/feixiao.rs)固定装队输入，交换两人的实际站位。首波秘技直接清场，两波的攻击开始时都应已冻结目标。4.7 配置 `Avatar_JingLiu_00_Ability` 第 3954 行和 `Avatar_Feixiao_00_Ability` 第 8559 行分别按 −80 和 −60 登记开场效果。后续波次沿用这两个档位是模拟器根据每波效果采用的规则，仍可用实机逐帧校准。
 
 ## 按功能检查
 

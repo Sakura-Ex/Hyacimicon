@@ -193,19 +193,22 @@ impl CharacterSetup<'_> {
         }
     }
 
-    /// 首波按开场档位执行，后续每波在新敌人入场后执行一次。
+    /// 每波沿用开场档位。后续波次在新敌人入场后执行，平级按站位登记顺序。
     /// 首波同时派发 BattleStart 和 WaveStart，后者跳过首波以免重复施放。
     pub(crate) fn add_wave_opening(&mut self, at: priority::EnterBattle, effects: Vec<Effect>) {
         self.add_opening(at, effects.clone());
-        self.add_trigger(Trigger::new(
-            self.owner(),
-            BattleEvent::WaveStart,
-            vec![Effect::Conditional {
-                condition: Condition::AfterFirstWave,
-                then_effects: effects,
-                else_effects: vec![],
-            }],
-        ));
+        self.add_trigger_at(
+            at as i32,
+            Trigger::new(
+                self.owner(),
+                BattleEvent::WaveStart,
+                vec![Effect::Conditional {
+                    condition: Condition::AfterFirstWave,
+                    then_effects: effects,
+                    else_effects: vec![],
+                }],
+            ),
+        );
     }
 
     pub(crate) fn add_trigger(&mut self, trigger: Trigger) {

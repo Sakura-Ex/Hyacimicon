@@ -41,6 +41,48 @@ fn inactive_back_row_neither_acts_nor_collects_merit() {
 }
 
 #[test]
+fn wave_opening_tiers_survive_slot_swaps() {
+    use battle_core::elements::Element;
+    for reverse in [false, true] {
+        let mut party = vec![(unit("jl", 100.), Front), (unit("fei", 100.), Front)];
+        if reverse {
+            party.reverse();
+        }
+        let mut s = quantum_scene(party, 2);
+        s.mechanics.currency_wars.clear();
+        super::add_elements(&mut s, &[Element::Wind, Element::Ice]);
+        let second = s.waves[0].pop().unwrap();
+        s.waves.push(vec![second]);
+        s.waves[0][0].initial_hp = 5.;
+        s.max_av = 1.;
+        let builds = [("jl", 1212), ("fei", 1220)].map(|(owner, id)| {
+            let mut b = CharacterBuild::new(owner, id);
+            b.technique = true;
+            b
+        });
+        s.install_lineup(&builds, TeamBuild::default()).unwrap();
+        // 每次秘技攻击开始时用一点能量记录冻结已生效。首波被直接击杀。
+        s.mechanics.triggers.push(Trigger::new(
+            "jl",
+            BattleEvent::AttackStart,
+            vec![Effect::Conditional {
+                condition: Condition::HasModifier {
+                    id: "jingliu.frozen".into(),
+                    target: Target::AllEnemies,
+                },
+                then_effects: vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                }],
+                else_effects: vec![],
+            }],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "jl").energy, 17.);
+    }
+}
+
+#[test]
 fn catalog_026_to_031_openings_and_inserts_survive_reversed_registration() {
     use battle_core::elements::Element;
     for wars in [false, true] {
