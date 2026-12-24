@@ -798,3 +798,49 @@ fn second_sprite_attack_phases_the_only_enemy_then_releases_once_before_normal_t
         close(foe.hp, 89840.13824 - 1349.9136 - 758.69184);
     }
 }
+
+#[test]
+fn cipher_blessing_switches_both_defense_tiers_when_skill_moves_patron() {
+    for reversed in [false, true] {
+        let mut s = raw(2);
+        s.mechanics.currency_wars.clear();
+        s.waves[0][0].stats.max_hp = 150000.;
+        s.allies[1].stats.speed = 120.;
+        for u in &s.allies {
+            s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+            s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+        }
+        let mut team = [build(1415), super::build_at("ally", 1406, Some(0.))];
+        if reversed {
+            team.reverse();
+        }
+        s.install_lineup(&team, TeamBuild::default()).unwrap();
+        let s = ready(s, 24.);
+        let mut session = start(&s);
+        bless(&mut session, "ally");
+        let check = |d: &Decision, patron: &str, other: &str| {
+            let has = |id: &str, key: &str| observed(d, id).modifiers.iter().any(|m| m.id == key);
+            assert!(has("ally", "cyrene.cipher"));
+            assert!(!has("ally", "cyrene.normal"));
+            for (id, marked) in [(patron, true), (other, false)] {
+                assert_eq!(has(id, "cipher/patron"), marked);
+                assert_eq!(has(id, "cyrene.cipher_patron_def_down"), marked);
+                assert_eq!(has(id, "cyrene.cipher_def_down"), !marked);
+            }
+        };
+        let mut d = next(&mut session);
+        while d.point == DecisionPoint::Insert {
+            session.submit(d.id, None).unwrap();
+            d = next(&mut session);
+        }
+        check(&d, "f0", "f1");
+        let op = d
+            .legal
+            .iter()
+            .find(|o| o.actor == 1 && s.allies[1].actions[o.action].kind == Skill)
+            .unwrap_or_else(|| panic!("{:?} {:?}", d.point, d.legal))
+            .clone();
+        session.submit_targeted(d.id, op, "f1").unwrap();
+        check(&next(&mut session), "f1", "f0");
+    }
+}

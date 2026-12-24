@@ -1,4 +1,6 @@
-use crate::model::*;
+//! 翡翠后台形态的面板、角色变量和签约评分登记。
+use super::{jade, ScopedModifier, IN_FOLLOW};
+use crate::{elements::Element, model::*};
 
 const CORRECTION: f64 = 0.75;
 const PER_EIDOLON: f64 = 0.05;
@@ -40,24 +42,32 @@ pub(crate) fn install(
         .filter(|(i, _)| in_row(*i, BattleRow::Front))
         .filter_map(|(_, unit)| team.input.scores.get_key_value(&unit.id));
     let kit = super::back(owner, input.stars, energy, eidolons, scores)?;
-    if kit.modifiers.keys().any(|id| scene.modifier_id_in_use(id))
-        || kit.variables.keys().any(|key| scene.value(key).is_some())
-    {
-        return Err(format!("conflicting Jade rules for {owner:?}"));
-    }
     // 装备回调结束后按显式站位同步面板排位。
     scene.sync_panel_row();
     scene.set_automatic();
-    for (key, value) in kit.variables {
-        scene.set_value(key, value);
+    // 4.8 的后台普攻追加 DefaultAttack，给当前生命最低的首名候选加一分。
+    scene.prefer_weak_break_blast(jade::BASIC, Element::Quantum, true);
+    for key in [jade::CHARGE, jade::ENHANCED, jade::PAWN, IN_FOLLOW] {
+        scene.set_variable(key, 0.)?;
     }
-    for (id, definition) in kit.modifiers {
+    // 评分绑定候选人的实例编号，由通用选人逻辑按当时的在场名单读取。
+    for (target, score) in kit.scores {
+        if scene.set_value(target_score_key(&target), score).is_some() {
+            return Err(format!("conflicting Jade target score for {target:?}"));
+        }
+    }
+    for (key, definition) in kit.modifiers {
+        let id = ScopedModifier {
+            owner: scene.owner(),
+            key,
+        }
+        .id();
         scene
             .register_modifier(&id, definition, None)
-            .map_err(|_| format!("conflicting Jade rules for {:?}", scene.owner()))?;
+            .map_err(|id| format!("conflicting Jade modifier {id}"))?;
     }
     scene.add_opening(priority::EnterBattle::CharacterInsert, kit.opening);
-    scene.set_insert_ability_priority(JADE_FOLLOW_UP, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(jade::FOLLOW_UP.name(), InsertAbilityPriority::Attack);
     scene.add_triggers(kit.triggers);
     scene.add_persistent_listener(kit.charged.0, kit.charged.1);
     scene.set_actions(kit.actions.into());

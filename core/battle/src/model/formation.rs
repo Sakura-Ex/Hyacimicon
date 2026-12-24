@@ -1,6 +1,14 @@
 //! 编队格与战斗中的选中规则。格号从零开始，前后台各自编号。
 use super::*;
 
+/// 扩散中心的评分方式。两种方式共用可选名单、邻位和同分顺序。
+pub(crate) enum BlastScoring {
+    /// 邻位与击破单攻评分分别占八成和两成。
+    SingleAttack,
+    /// 邻位占四成，弱点与击破合计占三成，剩余三成为固定分。
+    WeakBreak,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -340,17 +348,30 @@ impl Mechanics {
                 }
             }
         }
-        for (owner, actions) in &self.break_blast_targets {
+        let validate_blast = |owner: &str, id: &str| -> Result<(), String> {
             let unit = resolve(owner)?;
+            if id.is_empty()
+                || unit.actions.iter().filter(|a| a.id == id).count() != 1
+                || self
+                    .ally_target_actions
+                    .get(owner)
+                    .is_some_and(|ids| ids.contains(id))
+            {
+                return Err(format!("invalid break blast action {owner:?}/{id:?}"));
+            }
+            Ok(())
+        };
+        for (owner, actions) in &self.break_blast_targets {
             for id in actions.keys() {
-                if id.is_empty()
-                    || unit.actions.iter().filter(|a| a.id == *id).count() != 1
-                    || self
-                        .ally_target_actions
-                        .get(owner)
-                        .is_some_and(|ids| ids.contains(id))
-                {
-                    return Err(format!("invalid break blast action {owner:?}/{id:?}"));
+                validate_blast(owner, id)?;
+            }
+        }
+        for (owner, actions) in &self.weak_break_blast_targets {
+            let other = self.break_blast_targets.get(owner);
+            for id in actions.keys() {
+                validate_blast(owner, id)?;
+                if other.is_some_and(|a| a.contains_key(id)) {
+                    return Err(format!("conflicting blast scoring {owner:?}/{id:?}"));
                 }
             }
         }

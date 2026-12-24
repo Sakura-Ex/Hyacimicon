@@ -7,6 +7,7 @@ mod aventurine_sp;
 mod blade;
 mod blade_lineup;
 mod blade_sp;
+mod cipher;
 mod clara;
 mod combo;
 mod control;

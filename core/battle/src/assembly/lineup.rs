@@ -115,6 +115,10 @@ pub struct TeamBuild {
     pub phainon_flame: u32,
     /// S2 飞霄入战前的累计战勋。战后从本人 `feixiao/merit` 读取含初值的总数。
     pub feixiao_merit: u32,
+    /// S2 赛飞儿入战前累计的翻飞之币充能，战后从本人 `cipher/coins` 读取含初值的总数。
+    pub cipher_coins: u32,
+    /// 运营层按本场生效的 511 专属奇美拉提供的基础充能。仅参与记账倍率计算，跨战累计另存。
+    pub cipher_bonus_coins: u32,
     /// 按当前运营目录的羁绊下标排列，含未激活的条目。
     pub trait_status: Vec<LineupTrait>,
     /// 开场升星后、转化前开拓银轨成员的总星级，含运营追加的羁绊。

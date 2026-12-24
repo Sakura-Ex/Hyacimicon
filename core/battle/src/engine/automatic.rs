@@ -170,7 +170,21 @@ impl<F: DamageFormula> State<'_, F> {
                 .get(self.units[actor].spec.id)
                 .and_then(|actions| actions.get(&action.id))
             {
-                return self.break_blast_target(actor, element, false);
+                return self.break_blast_target(actor, element, BlastScoring::SingleAttack, false);
+            }
+            if let Some(&(element, prefer_lowest_hp)) = self
+                .input
+                .mechanics
+                .weak_break_blast_targets
+                .get(self.units[actor].spec.id)
+                .and_then(|actions| actions.get(&action.id))
+            {
+                return self.break_blast_target(
+                    actor,
+                    element,
+                    BlastScoring::WeakBreak,
+                    prefer_lowest_hp,
+                );
             }
             self.preferred_enemy(actor, action)
         } else {

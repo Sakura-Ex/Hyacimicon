@@ -86,6 +86,20 @@ impl CharacterSetup<'_> {
             .insert(action.into(), element);
     }
 
+    /// 普通扩散优先覆盖左右邻位，再按属性弱点和击破状态评分。后台可启用最低生命加分。
+    pub(crate) fn prefer_weak_break_blast(
+        &mut self,
+        action: ActionKey,
+        element: Element,
+        prefer_lowest_hp: bool,
+    ) {
+        self.mechanics
+            .weak_break_blast_targets
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(action.into(), (element, prefer_lowest_hp));
+    }
+
     pub(crate) fn has_enemy_targets(&self) -> bool {
         self.mechanics
             .enemy_target_modifiers

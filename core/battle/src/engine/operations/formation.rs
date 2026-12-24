@@ -299,7 +299,12 @@ impl<F: DamageFormula> State<'_, F> {
             prefer_lowest_hp,
         } = q.order
         {
-            Targets::One(self.break_blast_target(actor, element, prefer_lowest_hp)?)
+            Targets::One(self.break_blast_target(
+                actor,
+                element,
+                BlastScoring::SingleAttack,
+                prefer_lowest_hp,
+            )?)
         } else if matches!(q.order, O::HighestScore | O::LowestShield) {
             // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
             let all = TargetSelection {
@@ -367,7 +372,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok((targets, frame))
     }
 
-    /// 依据 4.8 的 SelfNeighbour、BasePp_Sam_SingleAttack 和后台 DefaultAttack 选扩散中心。
+    /// 按 4.8 的 SelfNeighbour 和指定的单攻或弱点击破评分选择扩散中心。
     ///
     /// 先按阵位收集存活可选的敌人。后台将最低当前生命的第一名加 1 分，最终同分按阵位取首名。
     /// 两侧都有可选邻位时邻位分为 100，否则为 10。单攻分按当前韧性是否为正分档，
@@ -376,6 +381,7 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         actor: usize,
         element: crate::elements::Element,
+        scoring: BlastScoring,
         prefer_lowest_hp: bool,
     ) -> Result<Option<usize>, String> {
         let mut pool = self.ordered_group(
@@ -402,38 +408,49 @@ impl<F: DamageFormula> State<'_, F> {
                 })
                 .count();
             let neighbor_score = if neighbors == 2 { 100. } else { 10. };
-            let (base, extra) = if unit.toughness > 0. {
-                (1000., 300.)
-            } else {
-                (800., 399.)
-            };
             // 未配置属性削韧的场景也能选敌，仍计入战中植入的弱点。
             let natural = self.input.mechanics.natural_weaknesses.get(unit.spec.id);
-            let locked = unit
-                .modifiers
-                .delta(crate::modifiers::Property::ToughnessLock)?
-                > 0.;
-            let weakness = if locked {
-                0.
-            } else if self.matches_weakness(i, element, natural.map_or(&[], Vec::as_slice)) {
-                1.
-            } else {
-                0.1
+            let matches = self.matches_weakness(i, element, natural.map_or(&[], Vec::as_slice));
+            let base_score = match scoring {
+                BlastScoring::WeakBreak => {
+                    // BasePp_Common_WeakBreak 的两项各 50 分。零韧性配置不代表已击破。
+                    let weak = if matches { 50. } else { 0. };
+                    let broken = if unit.toughness_broken { 50. } else { 0. };
+                    30. + 0.4 * neighbor_score + 0.3 * (weak + broken)
+                }
+                BlastScoring::SingleAttack => {
+                    let (base, extra) = if unit.toughness > 0. {
+                        (1000., 300.)
+                    } else {
+                        (800., 399.)
+                    };
+                    let locked = unit
+                        .modifiers
+                        .delta(crate::modifiers::Property::ToughnessLock)?
+                        > 0.;
+                    let weakness = if locked {
+                        0.
+                    } else if matches {
+                        1.
+                    } else {
+                        0.1
+                    };
+                    let strength = if self.is_boss(unit.spec.id) {
+                        30.
+                    } else if self.elite_or_boss(unit.spec.id) {
+                        20.
+                    } else {
+                        1.4
+                    };
+                    0.8 * neighbor_score + 0.2 * (base * weakness + extra + strength)
+                }
             };
-            let strength = if self.is_boss(unit.spec.id) {
-                30.
-            } else if self.elite_or_boss(unit.spec.id) {
-                20.
-            } else {
-                1.4
-            };
-            let single = base * weakness + extra + strength;
             let bonus = if prefer_lowest_hp && lowest == Some(i) {
                 1.
             } else {
                 0.
             };
-            let score = 0.8 * neighbor_score + 0.2 * single + bonus;
+            let score = base_score + bonus;
             if score > best_score {
                 best = Some(i);
                 best_score = score;

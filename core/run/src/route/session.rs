@@ -95,6 +95,15 @@ pub struct BattleMember {
     pub silver_wolf_console: Vec<u32>,
 }
 
+/// 本局跨战斗保留的累计值。每项都包含进入本场前已结算的部分。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BattleCounters {
+    /// 飞霄实际获得的战勋，星级赠送由战斗另算。
+    pub feixiao_merit: u32,
+    /// 后台赛飞儿通过消灭敌人积攒的翻飞之币充能。
+    pub cipher_coins: u32,
+}
+
 #[derive(Debug)]
 pub struct BattleRoster {
     pub members: Vec<BattleMember>,
@@ -102,6 +111,10 @@ pub struct BattleRoster {
     pub phainon_flame: u32,
     /// 本次尝试开始前已结算的飞霄战勋。
     pub feixiao_merit: u32,
+    /// 本次尝试开始前已结算的赛飞儿翻飞之币充能。
+    pub cipher_coins: u32,
+    /// 当前花园为后台赛飞儿提供的基础点数。暂离后换位重进时重新计算。
+    pub cipher_bonus_coins: u32,
     pub imbibitor_paths: Vec<ImbibitorLunaePath>,
     pub twin_dragons: Option<(crate::UnitId, crate::UnitId)>,
     pub svarog: Vec<u32>,
@@ -155,6 +168,8 @@ impl MatchSession {
             traits,
             phainon_flame: run.phainon_flame(),
             feixiao_merit: run.feixiao_merit(),
+            cipher_coins: run.cipher_coins(),
+            cipher_bonus_coins: run.cipher_bonus_coins(),
             imbibitor_paths: run.imbibitor_paths()?,
             twin_dragons: run.twin_dragons(),
             svarog: if upgrades.active {
@@ -357,9 +372,7 @@ impl MatchSession {
         Ok(self.run.enemy_affixes())
     }
 
-    /// 结算携带飞霄战勋的最终尝试。`merit` 为此前累计值加本场终结技次数，星级赠送由战斗另算。
-    ///
-    /// 先核对回执和累计值，再沿用节点的进度、掉落与路线校验。结算成功后记录一次总数。
+    /// 录入飞霄战勋总数，其他计数沿用此前记录。完整战果使用 [Self::finish_battle_with_counters]。
     pub fn finish_battle_with_merit(
         &mut self,
         id: AttemptId,
@@ -369,21 +382,43 @@ impl MatchSession {
         drops: &mut Vec<CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        let counters = BattleCounters {
+            feixiao_merit: merit,
+            ..self.run.battle_counters
+        };
+        self.finish_battle_with_counters(id, result, progress, counters, drops, below)
+    }
+
+    /// 结算最终尝试的战果和角色累计值。仅当对应的玩法形态参战时允许增加。
+    /// 校验通过后在推进路线前写回，奖励战获得的充能计入紧接着的首领奖励。
+    pub fn finish_battle_with_counters(
+        &mut self,
+        id: AttemptId,
+        result: NodeResult,
+        progress: f64,
+        counters: BattleCounters,
+        drops: &mut Vec<CrystalDrop>,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_attempt(id)?;
-        let previous = self.run.feixiao_merit();
-        if merit < previous || (merit > previous && self.run.feixiao_field().is_none()) {
+        let previous = self.run.battle_counters;
+        if counters.feixiao_merit < previous.feixiao_merit
+            || counters.cipher_coins < previous.cipher_coins
+            || (counters.feixiao_merit > previous.feixiao_merit
+                && self.run.feixiao_field().is_none())
+            || (counters.cipher_coins > previous.cipher_coins && self.run.cipher_field().is_none())
+        {
             return Err(FinishNodeError::InvalidOutcome);
         }
-        let settled = self
-            .route
-            .finish_attempt(&mut self.run, result, progress, drops, below)?;
-        self.run.feixiao_merit = merit;
+        let settled =
+            self.route
+                .finish_attempt(&mut self.run, result, progress, counters, drops, below)?;
         self.run.refresh_companion();
         Ok(settled)
     }
 
-    /// 纯运营模拟按胜负和进度结算，沿用本局已记录的飞霄战勋。
-    /// 录入实际战果时使用 `match_core::BattleStartExt::finish_battle`，由该入口核对并写回战勋。
+    /// 纯运营模拟按胜负和进度结算，沿用本局已记录的战勋和翻飞之币充能。
+    /// 录入实际战果时使用 `match_core::BattleStartExt::finish_battle` 核对并写回累计值。
     /// 掉落由最终尝试提供，失败或过期时保留原列表。
     pub fn finish_battle(
         &mut self,
@@ -393,7 +428,14 @@ impl MatchSession {
         drops: &mut Vec<CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.finish_battle_with_merit(id, result, progress, self.run.feixiao_merit(), drops, below)
+        self.finish_battle_with_counters(
+            id,
+            result,
+            progress,
+            self.run.battle_counters,
+            drops,
+            below,
+        )
     }
 }
 

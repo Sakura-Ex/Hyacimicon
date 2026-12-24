@@ -2410,3 +2410,209 @@ fn feixiao_abstract_node_without_a_battle_log_preserves_recorded_merit() {
         .unwrap();
     assert_eq!(game.run().feixiao_merit(), 5);
 }
+
+#[test]
+fn cipher_commits_only_the_retried_backline_battle_and_restores_its_total() {
+    use run_core::route::FinishNodeError::{InvalidOutcome, StaleAttempt};
+    const KEY: &str = "cipher/coins";
+    for field in [1, 5] {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        catalog
+            .bind_s2_roles(&[100402, 111202, 140602, 140202])
+            .unwrap();
+        let mut game = paired_at_cost(catalog, field, 3);
+        let make = |start: &match_core::BattleStart, game: &MatchSession| {
+            let mut s = scene();
+            s.allies.truncate(2);
+            s.waves[0][0].initial_hp = 1.;
+            let mut t = team();
+            t.cipher_coins = 999;
+            start
+                .install_lineup_with(game, &mut s, t, |_, _| {})
+                .unwrap();
+            s
+        };
+        let first = game.start_battle(|| 42).unwrap();
+        let old = make(&first, &game);
+        let discarded = simulate(&old, first.seed).unwrap();
+        let retry = game.restart_battle().unwrap();
+        assert!(matches!(
+            first.finish_battle(&mut game, &old, &discarded, 100., &mut vec![], |_| 0),
+            Err(StaleAttempt)
+        ));
+        assert_eq!(game.run().cipher_coins(), 0);
+        let s = make(&retry, &game);
+        let mut r = simulate(&s, retry.seed).unwrap();
+        assert_eq!(r.outcome, Outcome::Victory);
+        let owner = r.units.iter().position(|u| u.id == "right").unwrap();
+        if field == 5 {
+            assert_eq!(s.mechanics.dynamic_values["right"][KEY], 0.);
+            assert_eq!(r.units[owner].dynamic_values[KEY], 1.);
+            for invalid in [Some(-1.), Some(0.5), Some(f64::NAN), None] {
+                let map = &mut r.units[owner].dynamic_values;
+                if let Some(value) = invalid {
+                    map.insert(KEY.into(), value);
+                } else {
+                    map.remove(KEY);
+                }
+                assert!(matches!(
+                    retry.finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0),
+                    Err(InvalidOutcome)
+                ));
+                assert_eq!(game.run().cipher_coins(), 0);
+            }
+            r.units[owner].dynamic_values.insert(KEY.into(), 1.);
+        } else {
+            assert!(!r.units[owner].dynamic_values.contains_key(KEY));
+        }
+        retry
+            .finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0)
+            .unwrap();
+        assert!(
+            retry
+                .finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0)
+                .is_err()
+        );
+        assert_eq!(game.run().cipher_coins(), u32::from(field == 5));
+        let next = game.start_battle(|| 43).unwrap();
+        let fresh = make(&next, &game);
+        if field == 5 {
+            assert_eq!(fresh.mechanics.dynamic_values["right"][KEY], 1.);
+        }
+    }
+}
+
+#[test]
+fn cipher_last_reward_battle_can_cross_the_gold_threshold_only_once() {
+    use run_core::{
+        NodeResult, SupplyOption,
+        route::{NodeKind, session::BattleCounters},
+    };
+    let at_boss = |total| {
+        let mut catalog =
+            CharacterCatalog::new([2, 0, 1, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+        catalog
+            .bind_s2_roles(&[100402, 111202, 140602, 140202])
+            .unwrap();
+        let supply = [SupplyOption {
+            character: catalog.character_id(1, 0),
+            equipment: &[10],
+        }];
+        let mut game = paired_at_cost(catalog, 5, 3);
+        while game.route().current().kind != NodeKind::Boss {
+            let node = game.route().current();
+            if node.kind == NodeKind::Supply {
+                game.take_supply(&supply, 0, |_| 0).unwrap();
+                continue;
+            }
+            let first = game.start_battle(|| 42).unwrap();
+            let count = BattleCounters {
+                cipher_coins: if node.kind == NodeKind::Reward {
+                    total
+                } else {
+                    14
+                },
+                ..Default::default()
+            };
+            game.finish_battle_with_counters(
+                first.id,
+                NodeResult::Win,
+                100.,
+                count,
+                &mut vec![],
+                |_| 0,
+            )
+            .unwrap();
+        }
+        let balance = game.run().coins();
+        assert_eq!(game.run().cipher_coins(), total);
+        game.start_battle(|| 42).unwrap();
+        game.restart_battle().unwrap();
+        assert_eq!(game.run().coins(), balance);
+        balance
+    };
+    let base = at_boss(14);
+    assert_eq!(at_boss(15), base + 1);
+    assert_eq!(at_boss(29), base + 1);
+    assert_eq!(at_boss(30), base + 2);
+}
+
+#[test]
+fn garden_cat_adds_luck_and_temporary_coins_without_polluting_the_next_battle() {
+    use run_core::ChimeraKind::{Exclusive, Ordinary};
+    let mut catalog =
+        CharacterCatalog::new([1, 0, 1, 1, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let id = catalog
+        .define_s2_trait(100202, run_core::TraitKind::Faction, [3, 5, 7, 10])
+        .unwrap();
+    assert!(catalog.set_garden(id, &[Ordinary, Exclusive, Exclusive], &[]));
+    for invalid in [
+        &[303, 501][..],
+        &[511, 303, 501],
+        &[303, 511, 511],
+        &[303, 501, 999],
+    ] {
+        assert!(!catalog.bind_s2_chimeras(invalid));
+    }
+    assert!(catalog.bind_s2_chimeras(&[303, 501, 511]));
+    assert!(!catalog.bind_s2_chimeras(&[303, 511, 501]));
+    catalog
+        .bind_s2_roles(&[100402, 140602, 151112, 140202])
+        .unwrap();
+    let lineup = [(5, Field(0)), (4, Field(2)), (3, Field(5)), (1, Bench(0))].map(|(cost, p)| {
+        let character = catalog.character_id(cost, 0);
+        catalog.set_innate_traits(character, [id]);
+        (character, p)
+    });
+    let (mut run, mut route) = RunState::start_standard(
+        Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        catalog.into(),
+        100,
+        lineup,
+        |_| 0,
+    );
+    for _ in 0..2 {
+        let coins = run.coins();
+        route
+            .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
+            .unwrap();
+    }
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    assert_eq!(run.cipher_bonus_coins(), 0);
+    let offer = run.open_recruitment(|_| 0).unwrap();
+    assert!(run.recruit_chimera(offer.choices.into_iter().find(|i| i.index() == 2).unwrap()));
+    assert_eq!(run.cipher_bonus_coins(), 10);
+    assert_eq!(run.garden_lucky_hit_rate(), 0.1);
+    let mut game = MatchSession::new(run, route).unwrap();
+    for count in 0..2 {
+        let start = game.start_battle(|| 42).unwrap();
+        let mut s = scene();
+        s.waves[0][0].initial_hp = 1.;
+        let mut t = team();
+        t.cipher_bonus_coins = 999;
+        start
+            .install_lineup_with(&game, &mut s, t, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            s.mechanics.dynamic_values["back"]["cipher/coins"],
+            f64::from(count)
+        );
+        assert!(
+            s.mechanics
+                .currency_wars
+                .iter()
+                .all(|panel| panel.lucky_hit_rate >= 0.1)
+        );
+        let r = simulate(&s, start.seed).unwrap();
+        start
+            .finish_battle(&mut game, &s, &r, 100., &mut vec![], |_| 0)
+            .unwrap();
+        assert_eq!(game.run().cipher_coins(), count + 1);
+        assert_eq!(game.run().cipher_bonus_coins(), 10);
+    }
+}

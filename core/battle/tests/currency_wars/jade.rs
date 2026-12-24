@@ -456,3 +456,107 @@ fn collector_charge_is_spent_only_by_a_follow_up_that_executes() {
     assert_eq!(r.actions, 2);
     close(state(&r, "jade").dynamic_values["jade.charge"], 1.);
 }
+
+#[test]
+fn named_charge_survives_key_conversion_without_leaking_to_the_collector() {
+    for stars in 1..=3 {
+        let mut s = collector_attack(3);
+        install_jade(&mut s, stars, TeamBuild::default()).unwrap();
+        s.mechanics
+            .dynamic_values
+            .get_mut("jade")
+            .unwrap()
+            .insert("jade.charge".into(), 4.);
+        s.mechanics
+            .dynamic_values
+            .entry("front".into())
+            .or_default()
+            .insert("jade.charge".into(), 19.);
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "jade").dynamic_values["jade.charge"], 7.);
+        close(state(&r, "front").dynamic_values["jade.charge"], 19.);
+        close(state(&r, "front").hp, 980.);
+        #[cfg(feature = "diagnostics")]
+        {
+            let saved: Scenario = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            assert_eq!(
+                serde_json::to_value(&r).unwrap(),
+                serde_json::to_value(simulate(&saved, 42).unwrap()).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn front_contract_and_unassigned_branch_keep_separate_charge_and_speed() {
+    use ActionKind::{Basic, Skill};
+    for id in [1314, 131402] {
+        let mut s = quantum_scene(
+            vec![(unit("jade", 110.), Front), (unit("peer", 100.), Front)],
+            3,
+        );
+        s.ally_skill_points.initial = 3;
+        s.allies[1].actions = vec![action("hit", vec![damage(2., Target::AllEnemies)])];
+        s.max_actions = 2;
+        for u in &s.allies {
+            s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+            s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+        }
+        s.install_lineup_with_fixed_allies(
+            &[super::build_at("jade", id, Some(0.))],
+            TeamBuild::default(),
+        )
+        .unwrap();
+        let mut a = BattleSession::new(&s, 42).unwrap();
+        let _ = super::next_decision(&mut a);
+        let b = a.fork().unwrap();
+        let signed = super::play_steps(&s, a, &[(0, Skill, Some("peer")), (1, Basic, None)]);
+        let unsigned = super::play_steps(&s, b, &[(0, Basic, Some("f0")), (1, Basic, None)]);
+        close(state(&signed, "peer").speed, 130.);
+        close(state(&signed, "peer").hp, 980.);
+        close(state(&unsigned, "peer").speed, 100.);
+        close(state(&unsigned, "peer").hp, 1000.);
+        close(state(&signed, "jade").dynamic_values["jade.charge"], 3.);
+        close(state(&unsigned, "jade").dynamic_values["jade.charge"], 2.);
+    }
+}
+
+#[test]
+fn automatic_blast_can_prefer_quantum_weakness_over_lower_hp() {
+    let mut s = party(4);
+    s.waves[0][1].initial_hp = 90000.;
+    s.mechanics
+        .natural_weaknesses
+        .insert("f2".into(), vec![battle_core::elements::Element::Quantum]);
+    install_jade(&mut s, 1, TeamBuild::default()).unwrap();
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f0").hp, 100000.);
+    close(state(&r, "f1").hp, 90000. - 16. * power(1, 0));
+    close(state(&r, "f2").hp, 100000. - 32. * power(1, 0));
+    close(state(&r, "f3").hp, 100000. - 16. * power(1, 0));
+}
+
+#[test]
+fn automatic_front_basic_hits_a_center_while_manual_can_target_the_edge() {
+    let mut s = quantum_scene(
+        vec![(unit("jade", 110.), Front), (unit("peer", 1.), Front)],
+        3,
+    );
+    s.ally_skill_points.initial = 0;
+    for u in &s.allies {
+        s.mechanics.base_attack.insert(u.id.clone(), u.stats.attack);
+        s.mechanics.base_speed.insert(u.id.clone(), u.stats.speed);
+    }
+    s.install_lineup_with_fixed_allies(
+        &[super::build_at("jade", 131402, Some(0.))],
+        TeamBuild::default(),
+    )
+    .unwrap();
+    let auto = simulate(&s, 42).unwrap();
+    let manual = super::play(&s, &[(0, ActionKind::Basic, Some("f0"))]);
+    close(super::enemy_loss(&auto, 0), 3.);
+    close(super::enemy_loss(&auto, 1), 9.);
+    close(super::enemy_loss(&auto, 2), 3.);
+    close(super::enemy_loss(&manual, 0), 9.);
+    close(super::enemy_loss(&manual, 2), 0.);
+}

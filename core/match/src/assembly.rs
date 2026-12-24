@@ -5,10 +5,11 @@ use battle_core::model::{
 use run_core::{
     CrystalDrop, FRONT_SLOTS, NodeResult, NodeSettlement,
     route::{FinishNodeError, RouteChange},
-    session::{BattleMember, BattleStart, MatchSession},
+    session::{BattleCounters, BattleMember, BattleStart, MatchSession},
 };
 pub trait BattleStartExt {
-    /// 从运营星级的有效面板预览当场星级和试用配置。正式安装仍传原模板。
+    /// 从运营星级的有效面板预览当场星级和试用配置。猫咪神偷的全队幸运一击率
+    /// 由组装时的花园提供，正式安装仍传未加这项增益的原模板。
     fn prepare_lineup(
         &self,
         game: &MatchSession,
@@ -37,8 +38,8 @@ pub trait BattleStartExt {
     ) -> Result<(), String>;
     /// 用当前尝试安装后的场景和最终战果结算节点，进度取本节点的实际计分结果。
     ///
-    /// 胜利和失败均计入战勋。平局、中断、过期回执和非法战勋会在发放掉落前返回错误。
-    /// 飞霄参战时，场景和战果各须有唯一的本人实例及战勋值。下一场自动装入已结算总数。
+    /// 胜负已定时，按原场格核对前台飞霄的战勋和后台赛飞儿的翻飞之币充能。
+    /// 场景和战果各须有唯一的本人实例及对应累计值。任一项无效时保留原记录和掉落。
     fn finish_battle(
         &self,
         game: &mut MatchSession,
@@ -110,6 +111,8 @@ impl BattleStartExt for BattleStart {
             });
         team.phainon_flame = roster.phainon_flame;
         team.feixiao_merit = roster.feixiao_merit;
+        team.cipher_coins = roster.cipher_coins;
+        team.cipher_bonus_coins = roster.cipher_bonus_coins;
         team.level_base_attack = f64::from(self.level_base_attack);
         team.imbibitor_lunae = roster.imbibitor_paths;
         team.twin_dragons = if let Some((moon, companion)) = roster.twin_dragons {
@@ -153,8 +156,24 @@ impl BattleStartExt for BattleStart {
             Outcome::Defeat => NodeResult::Loss,
             Outcome::Draw | Outcome::Incomplete => return Err(FinishNodeError::InvalidOutcome),
         };
-        let merit = settled_merit(game.run(), scene, battle)?;
-        game.finish_battle_with_merit(self.id, result, progress, merit, drops, below)
+        let run = game.run();
+        let counters = BattleCounters {
+            feixiao_merit: settled_counter(
+                scene,
+                battle,
+                run.feixiao_field(),
+                run.feixiao_merit(),
+                "feixiao/merit",
+            )?,
+            cipher_coins: settled_counter(
+                scene,
+                battle,
+                run.cipher_field(),
+                run.cipher_coins(),
+                "cipher/coins",
+            )?,
+        };
+        game.finish_battle_with_counters(self.id, result, progress, counters, drops, below)
     }
 
     fn apply_to(
@@ -223,6 +242,16 @@ fn prepare(
     }
     // 站位、开场效果与装备一起回滚，失败时保留调用方的原始面板。
     let mut prepared = scene.clone();
+    let lucky_hit_rate = game.run().garden_lucky_hit_rate();
+    if lucky_hit_rate > 0. {
+        let panels = &mut prepared.mechanics.currency_wars;
+        if panels.is_empty() {
+            panels.resize_with(members.len(), Default::default);
+        }
+        for panel in panels {
+            panel.lucky_hit_rate += lucky_hit_rate;
+        }
+    }
     start.apply_to(game, &mut prepared.mechanics, &fields)?;
     let weakening = game.run().silver_wolf_weakening(game.route().current().id);
     if weakening != 0 {
@@ -270,17 +299,18 @@ fn prepare(
     Ok((prepared, lineup))
 }
 
-/// 按原场格定位飞霄，再按实例 ID 核对战果。阵亡仍计入本场施放，星级赠送只影响战斗内勋阶。
-fn settled_merit(
-    run: &run_core::RunState,
+/// 按原场格定位持有者，核对开场累计值后按实例读取战后总数。
+/// 阵亡仍计入本场累计。未启用对应形态时沿用此前记录。
+fn settled_counter(
     scene: &Scenario,
     battle: &BattleResult,
+    field: Option<usize>,
+    previous: u32,
+    key: &str,
 ) -> Result<u32, FinishNodeError> {
     use FinishNodeError::InvalidOutcome;
 
-    const MERIT: &str = "feixiao/merit";
-    let previous = run.feixiao_merit();
-    let Some(field) = run.feixiao_field() else {
+    let Some(field) = field else {
         return Ok(previous);
     };
     let positions = &scene.mechanics.ally_positions;
@@ -309,7 +339,7 @@ fn settled_merit(
         .mechanics
         .dynamic_values
         .get(&owner.id)
-        .and_then(|values| values.get(MERIT))
+        .and_then(|values| values.get(key))
         != Some(&initial)
     {
         return Err(InvalidOutcome);
@@ -319,7 +349,7 @@ fn settled_merit(
     if results.next().is_some() || !unit.ally || unit.absent {
         return Err(InvalidOutcome);
     }
-    let &total = unit.dynamic_values.get(MERIT).ok_or(InvalidOutcome)?;
+    let &total = unit.dynamic_values.get(key).ok_or(InvalidOutcome)?;
     if !(initial..=f64::from(u32::MAX)).contains(&total) || total.fract() != 0. {
         return Err(InvalidOutcome);
     }

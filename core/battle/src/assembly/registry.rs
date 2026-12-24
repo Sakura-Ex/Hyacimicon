@@ -355,6 +355,20 @@ const DAHLIA: CharacterRegistration = CharacterRegistration {
     initial_energy: 0.,
     install: crate::characters::nihility::dahlia::install,
 };
+/// 赛飞儿本体和货币战争后台共用量子属性、虚无命途及 130 点能量上限。
+const CIPHER: CharacterRegistration = CharacterRegistration {
+    id: 1406,
+    growth: STANDARD,
+    base_id: 1406,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 130.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::cipher::install,
+};
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
     id: 1218,
     growth: STANDARD,
@@ -551,6 +565,15 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 65.,
         install: crate::currency_wars::characters::nihility::dahlia::install,
         ..DAHLIA
+    },
+    CIPHER,
+    CharacterRegistration {
+        id: 140602,
+        form: CharacterForm::Back,
+        row: BattleRow::Back,
+        initial_energy: 65.,
+        install: crate::currency_wars::characters::nihility::cipher::install,
+        ..CIPHER
     },
     JIAOQIU,
     CharacterRegistration {

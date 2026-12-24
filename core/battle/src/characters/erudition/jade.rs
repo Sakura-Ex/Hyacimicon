@@ -1,4 +1,4 @@
-//! 4.7 dfdfe3337 Avatar_Jade_00_Ability，131401–131407 与 Avatar_Jade_00_ComplexSkillAI。
+//! 4.8.0 1d1c113d0 Avatar_Jade_00_Ability，131401–131407 与 Avatar_Jade_00_ComplexSkillAI。
 use crate::{
     characters::attack_hit,
     elements::{DamageElement, Element},
@@ -9,26 +9,35 @@ use crate::{
 };
 use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, SelfUnit};
 
-/// 翡翠本体与后台形态共用的普攻编号。
-pub const JADE_BASIC: &str = "jade.basic";
-/// 翡翠本体与后台形态共用的终结技编号。
-pub const JADE_ULTIMATE: &str = "jade.ultimate";
-/// 翡翠本体与后台形态共用的天赋追击编号。
-pub const JADE_FOLLOW_UP: &str = "jade.follow_up";
+/// 本体与后台共用的动作键。公开编号沿用原名，供回放与动作查询使用。
+pub(crate) const BASIC: ActionKey = ActionKey::new("jade.basic");
+pub(crate) const ULTIMATE: ActionKey = ActionKey::new("jade.ultimate");
+pub(crate) const FOLLOW_UP: ActionKey = ActionKey::new("jade.follow_up");
+const SKILL: ActionKey = ActionKey::new("jade.skill");
+const TECH: ActionKey = ActionKey::new("jade.technique");
 
-const SKILL: &str = "jade.skill";
-const TECH: &str = "jade.technique";
-pub(crate) const CHARGE: &str = "jade.charge";
+/// 翡翠本体与后台形态共用的普攻编号。
+pub const JADE_BASIC: &str = BASIC.name();
+/// 翡翠本体与后台形态共用的终结技编号。
+pub const JADE_ULTIMATE: &str = ULTIMATE.name();
+/// 翡翠本体与后台形态共用的天赋追击编号。
+pub const JADE_FOLLOW_UP: &str = FOLLOW_UP.name();
+
+/// 天赋充能、剩余强化次数和当票计数在两种形态占用相同的本地槽号。
+pub(crate) const CHARGE: VariableKey = VariableKey::new(0, "jade.charge");
+pub(crate) const ENHANCED: VariableKey = VariableKey::new(1, "jade.enhanced");
+pub(crate) const PAWN: VariableKey = VariableKey::new(2, "jade.pawn");
 const FOLLOW_UP_COST: f64 = 8.;
-const ENHANCED: &str = "jade.enhanced";
-const PAWN: &str = "jade.pawn";
-const CONTRACT: &str = "jade.contract";
-const EXTERNAL: &str = "jade.external_contract";
-const COLLECTOR: &str = "jade.collector";
-const OWN: &str = "jade.self_collector";
-const E1: &str = "jade.e1";
-const E2: &str = "jade.e2";
-const E4: &str = "jade.e4";
+
+/// 当票状态承载属性增益，计数槽记录达到二魂阈值的时机。
+const PAWN_BUFF: ModifierKey = ModifierKey::new(PAWN.name());
+const CONTRACT: ModifierKey = ModifierKey::new("jade.contract");
+const EXTERNAL: ModifierKey = ModifierKey::new("jade.external_contract");
+const COLLECTOR: ModifierKey = ModifierKey::new("jade.collector");
+const OWN: ModifierKey = ModifierKey::new("jade.self_collector");
+const E1: ModifierKey = ModifierKey::new("jade.e1");
+const E2: ModifierKey = ModifierKey::new("jade.e2");
+const E4: ModifierKey = ModifierKey::new("jade.e4");
 const QUANTUM: DamageElement = DamageElement::Fixed {
     element: Element::Quantum,
 };
@@ -36,10 +45,10 @@ const QUANTUM: DamageElement = DamageElement::Fixed {
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
-fn var(key: &str) -> Expr {
+fn var(key: VariableKey) -> Expr {
     Expr::Variable { key: key.into() }
 }
-fn set(key: &str, value: Expr) -> Effect {
+fn set(key: VariableKey, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         key: key.into(),
         target: SelfUnit,
@@ -52,7 +61,7 @@ fn add(left: Expr, right: Expr) -> Expr {
         right: right.into(),
     }
 }
-fn has(id: &str, target: Target) -> Condition {
+fn has(id: ModifierKey, target: Target) -> Condition {
     Condition::HasModifier {
         id: id.into(),
         target,
@@ -63,7 +72,7 @@ fn not(condition: Condition) -> Condition {
         condition: condition.into(),
     }
 }
-fn at_least(key: &str, amount: f64) -> Condition {
+fn at_least(key: VariableKey, amount: f64) -> Condition {
     Condition::Compare {
         left: var(key),
         comparison: Comparison::GreaterEqual,
@@ -77,14 +86,14 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
         else_effects: vec![],
     }
 }
-fn apply(id: &str, target: Target) -> Effect {
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
         stacks: n(1.),
     }
 }
-fn remove(id: &str, target: Target) -> Effect {
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -100,14 +109,14 @@ fn bonus(property: Property, value: f64) -> PropertyChange {
 
 fn status(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
     max_stacks: u32,
     lifetime: Option<Lifetime>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties,
                 max_stacks,
@@ -126,7 +135,7 @@ fn status(
 fn pawn(input: &CharacterBuild, amount: f64) -> Vec<Effect> {
     let mut effects = vec![
         Effect::AddModifier {
-            id: PAWN.into(),
+            id: PAWN_BUFF.into(),
             target: SelfUnit,
             stacks: n(amount),
         },
@@ -149,17 +158,17 @@ fn pawn(input: &CharacterBuild, amount: f64) -> Vec<Effect> {
     effects
 }
 
-// 本体与后台共用满八追击。解控、恢复选敌或上一轮追击结束后复查余额。
+/// 本体与后台共用满八追击。解控、恢复选敌或上一轮追击结束后复查余额。
 pub(crate) fn charged_watch() -> (Condition, PersistentResponse) {
     (
         at_least(CHARGE, FOLLOW_UP_COST),
         PersistentResponse::FollowUp {
-            action: JADE_FOLLOW_UP.into(),
+            action: FOLLOW_UP.into(),
         },
     )
 }
 
-// 保留原事件内的申请顺序，与持续监听共用同一份排队请求。
+/// 保留原事件内的申请顺序，与持续监听共用同一份排队请求。
 pub(crate) fn request_follow_up() -> Effect {
     when(
         Condition::All {
@@ -170,12 +179,13 @@ pub(crate) fn request_follow_up() -> Effect {
             ],
         },
         vec![Effect::RequestUniqueFollowUp {
-            action: JADE_FOLLOW_UP.into(),
+            action: FOLLOW_UP.into(),
             inherit_primary: false,
         }],
     )
 }
 
+/// 实际出手时扣除八点充能，保留排队期间累积的余额。
 pub(crate) fn spend_charge() -> Effect {
     set(CHARGE, add(var(CHARGE), n(-FOLLOW_UP_COST)))
 }
@@ -276,7 +286,7 @@ fn follow(input: &CharacterBuild, base: f64, extra: f64) -> Action {
     }
     effects.push(Effect::AttackFinish);
     Action {
-        id: JADE_FOLLOW_UP.into(),
+        id: FOLLOW_UP.into(),
         kind: ActionKind::FollowUp,
         sp_cost: 0,
         sp_gain: 0,
@@ -333,7 +343,7 @@ fn actions(input: &CharacterBuild, talent: f64) -> Vec<Action> {
             effects: skill,
         },
         Action {
-            id: JADE_BASIC.into(),
+            id: BASIC.into(),
             kind: ActionKind::Basic,
             sp_cost: 0,
             sp_gain: 1,
@@ -342,7 +352,7 @@ fn actions(input: &CharacterBuild, talent: f64) -> Vec<Action> {
             effects: basic,
         },
         Action {
-            id: JADE_ULTIMATE.into(),
+            id: ULTIMATE.into(),
             kind: ActionKind::Ultimate,
             sp_cost: 0,
             sp_gain: 0,
@@ -378,7 +388,7 @@ fn statuses(
     if input.traces.b3 {
         pawn_bonus.push(bonus(Property::AttackAddedRatio, 0.005));
     }
-    status(scene, PAWN, pawn_bonus, 50, None)?;
+    status(scene, PAWN_BUFF, pawn_bonus, 50, None)?;
     // 契约由翡翠的回合计时，队友的收债人标记在其死亡时先移除。
     let clock = Some(Lifetime {
         event: BattleEvent::TurnStart,
@@ -450,14 +460,14 @@ fn listen(
     scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
     own: bool,
-    action: Option<&str>,
+    action: Option<ActionKey>,
     effects: Vec<Effect>,
 ) {
     scene.add_trigger(Trigger {
         owner: scene.owner().into(),
         event,
         subject: own.then(|| scene.owner().into()),
-        action: action.map(str::to_owned),
+        action: action.map(String::from),
         effects,
         uses: 0,
         expires_on: None,
@@ -529,7 +539,7 @@ fn contracts(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, ratio: f64)
         None,
         vec![when(has(OWN, SelfUnit), vec![additional(ratio)])],
     );
-    for action in [JADE_BASIC, JADE_ULTIMATE] {
+    for action in [BASIC, ULTIMATE] {
         listen(
             scene,
             BattleEvent::AttackCompleted,
@@ -638,10 +648,12 @@ fn targeting(
         }
         weights.insert(id.clone(), score);
     }
-    scene.set_ally_target(SKILL, Some(weights));
+    scene.set_ally_target(SKILL.name(), Some(weights));
+    scene.prefer_weak_break_blast(BASIC, Element::Quantum, false);
     Ok(())
 }
 
+/// 为前台翡翠登记动作、契约、充能与当票，自动选人使用队伍提供的评分。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -652,14 +664,12 @@ pub(crate) fn install(
     let skill = 0.05 + 0.1 * growth(input.levels.skill + e3);
     targeting(scene, input, team)?;
     for key in [CHARGE, ENHANCED, PAWN] {
-        if scene.set_value(key.into(), 0.).is_some() {
-            return Err(format!("conflicting Jade resource {key}"));
-        }
+        scene.set_variable(key, 0.)?;
     }
     statuses(scene, input, talent)?;
     contracts(scene, input, skill);
     passive(scene, input);
-    scene.set_insert_ability_priority(JADE_FOLLOW_UP, InsertAbilityPriority::Attack);
+    scene.set_insert_ability_priority(FOLLOW_UP.name(), InsertAbilityPriority::Attack);
     scene.set_actions(actions(input, talent));
     Ok(())
 }

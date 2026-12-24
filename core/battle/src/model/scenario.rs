@@ -566,6 +566,13 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub break_blast_targets: BTreeMap<String, BTreeMap<String, crate::elements::Element>>,
+    /// 普通扩散按邻位、弱点与击破状态选敌，布尔值指定是否给最低当前生命者加分。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub weak_break_blast_targets:
+        BTreeMap<String, BTreeMap<String, (crate::elements::Element, bool)>>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1028,6 +1035,7 @@ impl Default for Mechanics {
             ally_target_weights: Default::default(),
             strong_enemy_targets: Default::default(),
             break_blast_targets: Default::default(),
+            weak_break_blast_targets: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),

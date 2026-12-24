@@ -26,6 +26,7 @@ pub(crate) mod harmony {
 pub(crate) mod nihility {
     pub(crate) mod acheron;
     pub(crate) mod blade_sp;
+    pub(crate) mod cipher;
     pub(crate) mod dahlia;
     pub(crate) mod jiaoqiu;
     pub(crate) mod kafka;
