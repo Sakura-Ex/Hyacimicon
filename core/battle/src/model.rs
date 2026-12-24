@@ -17,6 +17,7 @@ pub use formation::*;
 pub(crate) mod moment;
 pub use moment::*;
 pub(crate) mod performers;
+pub mod priority;
 mod result;
 mod scenario;
 mod unit;
