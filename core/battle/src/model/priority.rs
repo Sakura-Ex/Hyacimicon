@@ -13,7 +13,7 @@ pub enum InsertAction {
     Normal = 0,
     /// `StartElationTime` 有相关机制，调度顺序待核对。
     StartMoment = 50,
-    /// `RestartElationTime` 有相关机制，调度顺序待核对。
+    /// `RestartElationTime` 已接入换波与转阶段续放。跨队列次序待核对。
     RestartMoment = 51,
     /// `Summon_Activity` 有相关机制，调度顺序待核对。
     SummonActivity = 100,

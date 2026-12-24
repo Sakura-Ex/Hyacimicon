@@ -115,22 +115,30 @@ impl AhaMoment {
 pub(crate) trait MomentTurn {
     fn promoted(&self, owner: &str) -> Result<bool, String>;
     fn cast(&mut self, owner: &str, skill: &str) -> Result<(), String>;
+    fn needs_field_update(&self) -> bool;
 }
+
+/// 返回尚未施放的第一项。压轴占最后一位，恢复时才读取升格状态和行动资格。
 pub(crate) fn perform(
     turn: &mut impl MomentTurn,
     moment: &AhaMoment,
     star: Option<&AhaStar>,
-) -> Result<(), String> {
-    for p in &moment.performers {
+    next: usize,
+) -> Result<Option<usize>, String> {
+    for (index, p) in moment.performers.iter().enumerate().skip(next) {
         let skill = if turn.promoted(&p.owner)? {
             p.promoted_action.as_ref().unwrap_or(&p.action)
         } else {
             &p.action
         };
         turn.cast(&p.owner, skill)?;
+        let remaining = index + 1;
+        if (remaining < moment.performers.len() || star.is_some()) && turn.needs_field_update() {
+            return Ok(Some(remaining));
+        }
     }
     if let Some(star) = star {
         turn.cast(&star.owner, &star.finale)?;
     }
-    Ok(())
+    Ok(None)
 }

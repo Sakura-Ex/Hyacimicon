@@ -1170,6 +1170,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.state.refill_queue()? {
             return Ok(());
         }
+        // 转阶段、换波和补位已经完成。续放属于已开始的行动，即使只剩最后一次额度也要结清。
+        if let Some(paused) = self.state.independents.paused_moment.take() {
+            return self.state.resume_moment(paused);
+        }
         if self.state.apply_ready_effects()?
             || self.notify_follow_up_recovery()?
             || self.state.check_persistent_requests()?

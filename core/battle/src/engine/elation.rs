@@ -1,7 +1,16 @@
 //! 独立行动轴连续施放已登记的欢愉技。按一次轴行动计入场景预算，
-//! 每个施放者各自触发动作、攻击、受击与收尾事件，排队请求在轴结束后处理。
+//! 每名施放者有独立动作。战场切换后从下一人续放，普通插队等整次时刻收尾。
 use crate::engine::*;
 use crate::model::moment;
+
+/// 已施放者保留在独立轴的 performers。暂停期间战场事件不计入压轴伤害。
+#[derive(Clone)]
+pub(super) struct PausedMoment {
+    axis: usize,
+    next: usize,
+    damage: f64,
+    extra: Option<f64>,
+}
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn spawn_moment(&mut self) -> Result<(), String> {
@@ -76,12 +85,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn perform_moment(&mut self, axis: usize, extra: Option<f64>) -> Result<(), String> {
-        let config = self
-            .input
-            .mechanics
-            .aha_moment
-            .as_ref()
-            .ok_or("missing moment configuration")?;
         self.record_resolution("aha", "aha_moment")?;
         self.actions += 1;
         trace!(
@@ -93,15 +96,67 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(extra.unwrap_or(self.independents.punchlines)),
             None
         );
-        self.independents.moment_damage = Some(0.);
+        self.play_moment(axis, extra, 0, 0.)
+    }
+
+    /// 续放沿用原来的轴行动。已消耗的动作预算、开场通知和笑点覆盖值均不重置。
+    pub(super) fn resume_moment(&mut self, paused: PausedMoment) -> Result<(), String> {
+        trace!(
+            self,
+            "aha_moment_resume",
+            Source::Axis(paused.axis),
+            None,
+            None,
+            Some(paused.next as f64),
+            None
+        );
+        self.play_moment(paused.axis, paused.extra, paused.next, paused.damage)
+    }
+
+    fn play_moment(
+        &mut self,
+        axis: usize,
+        extra: Option<f64>,
+        next: usize,
+        damage: f64,
+    ) -> Result<(), String> {
+        let config = self
+            .input
+            .mechanics
+            .aha_moment
+            .as_ref()
+            .ok_or("missing moment configuration")?;
+        self.independents.moment_damage = Some(damage);
         self.independents.extra_points = extra;
-        let result = moment::perform(self, config, self.input.mechanics.aha.as_ref());
-        let _total = self.independents.moment_damage.take();
+        let result = moment::perform(self, config, self.input.mechanics.aha.as_ref(), next);
+        let total = self
+            .independents
+            .moment_damage
+            .take()
+            .ok_or("missing moment damage")?;
         self.independents.extra_points = None;
+        if let Some(next) = result? {
+            self.independents.paused_moment = Some(PausedMoment {
+                axis,
+                next,
+                damage: total,
+                extra,
+            });
+            trace!(
+                self,
+                "aha_moment_pause",
+                Source::Axis(axis),
+                None,
+                None,
+                Some(next as f64),
+                None
+            );
+            return Ok(());
+        }
+        self.settle_enemy_phases()?;
         if extra.is_none() {
             self.axes[axis].speed = self.independents.moment_speed;
         }
-        result?;
         // 额外时刻按指定点数发好活，保留原余额和期间获得的笑点。
         let consumed = extra.unwrap_or_else(|| std::mem::take(&mut self.independents.punchlines));
         // 只给实际施放者发放。最后一人结束前，前面参演者仍持有原来的点数。
@@ -152,7 +207,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Source::Axis(axis),
             None,
             None,
-            _total,
+            Some(total),
             None
         );
         Ok(())
@@ -546,5 +601,15 @@ impl<F: DamageFormula> moment::MomentTurn for State<'_, F> {
     fn cast(&mut self, owner: &str, skill: &str) -> Result<(), String> {
         let actor = self.participant(owner)?;
         self.perform_skill(actor, skill)
+    }
+
+    fn needs_field_update(&self) -> bool {
+        !self.pending_phases.is_empty()
+            || (!self
+                .field
+                .side(false)
+                .iter()
+                .any(|&i| self.units[i].alive())
+                && (self.wave + 1 < self.input.waves.len() || self.enemies_present()))
     }
 }

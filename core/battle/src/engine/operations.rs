@@ -1526,6 +1526,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.protected_allies.clear();
         self.current_action = None;
         self.attack.clear_action();
+        // 欢愉时刻先记录下一位施放者，再把转阶段交给战场边界。
+        if self.independents.moment_damage.is_some() {
+            return Ok(());
+        }
         self.settle_enemy_phases()
     }
 }
