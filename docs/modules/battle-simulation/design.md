@@ -525,10 +525,10 @@ flowchart LR
 
 [前台刃](../../../core/battle/src/currency_wars/characters/destruction/blade.rs) 用 Rust 定义星级参数、变量、追击和监听器，安装与测试见[角色开发与进度](characters.md)。
 
-通过 [`Scenario::add_blade_front_talents(owner, stars)`](../../../core/battle/src/model/currency_wars.rs) 为前台队员组装「此身未尽」和「倏忽恩赐」。先提供最终开战生命上限、普通动作、刃的风属性增伤和敌人的风抗。每次转化与受击时按当前生命上限整千档计算转化率与易伤。该入口用于复现早期双天赋场景，按固定倍率结算。完整战斗使用[整队入口](characters.md#018-刃)，传入星级和技能等级。以下两条描述旧样例。
+前台刃使用[整队入口](characters.md#018-刃)，传入星级和技能等级。每次转化与受击时按当前生命上限整千档计算转化率与易伤。
 
 - 生命损失后严格低于 1% 时直接恢复并叠加增伤，归零也先尝试恢复。只有额外追击消耗 `blade.extra_remaining`，入队前扣次，开场和本人自然回合开始时设为 2。
-- `blade.charge` 记录充能。行动内首次损血加一层，达到五层排队一次。两种追击同时满足时，额外追击先入队。两种追击结束均消耗生命，普通追击随后清空充能。两次追击自身的收尾耗血均保留低血判定，暂按不再充能处理。行动外损血沿用 `Limited(Action)` 的限制，跳过充能。
+- `blade.charge` 记录充能。两种追击都先占用本次行动的充能次数。额外追击在首段前耗血，普通追击在攻击结束后清空充能再耗血。耗血仍会触发低血判定。
 - 规则依据为货币战争 4.7 图鉴 `character_details.json` 的刃前台一至三星详述。[录像 11:36](https://www.bilibili.com/video/BV1e1WB6bEe1/?t=696) 可见连续两次追击耗血和充能变化，[14:49](https://www.bilibili.com/video/BV1e1WB6bEe1/?t=889) 可见耗血前后均为一层。[异常录像 00:13](https://www.bilibili.com/video/BV1S3WB6QEBx/?t=13) 已显示两次限制，重复强化提示未展示实际层数。增伤持续叠加、归零恢复、追击优先级和自身耗血不充能均为待复测约定。[组合测试](../../../core/battle/tests/currency_wars/blade.rs)使用合成开场验证永久创伤与噬命的交互。
 
 #### 噬命与连续追击

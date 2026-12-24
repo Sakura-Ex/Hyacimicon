@@ -1,14 +1,16 @@
 use crate::model::*;
 
+/// 按整队养成配置安装本体，压轴使用欢愉技等级。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
     _: &CharacterRegistration,
     team: &Team,
 ) -> Result<(), String> {
-    scene.install_aha_build(prepare(input, team), None, Some(input.eidolons))
+    scene.install_aha_build(prepare(input, team), None, input.eidolons)
 }
 
+/// 应用星魂加级，汇总队友元素与选人权重，供各形态共用。
 pub(crate) fn prepare(input: &CharacterBuild, team: &Team) -> AhaBuild {
     let l = input.levels;
     // AvatarRankConfig 151103、151105。玩法替换的压轴另按星级计算。
@@ -31,6 +33,5 @@ pub(crate) fn prepare(input: &CharacterBuild, team: &Team) -> AhaBuild {
             .iter()
             .map(|(id, score)| (id.clone(), score.carry_weight))
             .collect(),
-        ..Default::default()
     }
 }

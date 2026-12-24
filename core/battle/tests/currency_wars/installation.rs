@@ -3,46 +3,67 @@ use crate::common::*;
 use battle_core::{engine::simulate, model::*};
 
 #[test]
-fn blade_binds_two_owners_and_resets_each_simulation() {
-    let mut s = scenario(
-        vec![unit("first", 100.0), unit("second", 90.0)],
-        vec![vec![unit("enemy", 1.0)]],
-    );
-    s.max_actions = 1;
-    s.allies[0].actions = vec![action(
+fn blade_recovery_is_local_and_resets_each_simulation() {
+    let mut ally = unit("ally", 110.);
+    ally.actions = vec![action(
         "pay",
         vec![Effect::ConsumeHp {
-            cost: HpCost::Max { ratio: 1.0 },
-            minimum_hp: 0.0,
+            cost: HpCost::Max { ratio: 1. },
+            minimum_hp: 1.,
             target: Target::AllAllies,
         }],
     )];
-    s.add_blade_front_talents("first", 3).unwrap();
-    s.add_blade_front_talents("second", 3).unwrap();
+    let mut s = scenario(
+        vec![unit("first", 100.), ally],
+        vec![vec![unit("enemy", 1.)]],
+    );
+    s.max_actions = 1;
+    let blade = CharacterBuild {
+        stars: 3,
+        ..super::build_at("first", 120502, Some(0.))
+    };
+    s.install_lineup_with_fixed_allies(&[blade], TeamBuild::default())
+        .unwrap();
     for _ in 0..2 {
         let r = simulate(&s, 42).unwrap();
-        for owner in ["first", "second"] {
-            let u = state(&r, owner);
-            close(u.hp, 1000.0);
-            assert_eq!(u.modifiers[0].id, format!("cw/blade/{owner}/damage"));
-            assert_eq!(u.modifiers[0].source, owner);
-            close(u.dynamic_values["blade.extra_remaining"], 1.0);
-        }
+        let b = state(&r, "first");
+        close(b.hp, 1000.);
+        let buff = b
+            .modifiers
+            .iter()
+            .find(|m| m.id == "cw/blade/first/damage")
+            .unwrap();
+        assert_eq!(buff.source, "first");
+        close(b.dynamic_values["blade.extra_remaining"], 1.);
+        let other = state(&r, "ally");
+        close(other.hp, 1.);
+        assert!(!other.dynamic_values.contains_key("blade.extra_remaining"));
+        assert!(!other.modifiers.iter().any(|m| m.id == buff.id));
     }
 }
 
 #[test]
 fn rejects_conflicts_before_mutating_the_scene() {
     let mut s = scenario(vec![unit("a", 100.0)], vec![vec![unit("enemy", 1.0)]]);
-    assert!(s.add_blade_front_talents("unknown", 2).is_err());
-    s.mechanics.currency_wars.push(CurrencyWarsPanel {
-        row: BattleRow::Back,
-        ..Default::default()
-    });
-    assert!(s.add_blade_front_talents("a", 2).is_err());
-    s.mechanics.currency_wars.clear();
+    assert!(s
+        .install_lineup(
+            &[CharacterBuild {
+                stars: 2,
+                ..CharacterBuild::new("unknown", 120502)
+            }],
+            TeamBuild::default()
+        )
+        .is_err());
     s.allies[0].actions.push(action("blade.charged", vec![]));
-    assert!(s.add_blade_front_talents("a", 2).is_err());
+    assert!(s
+        .install_lineup(
+            &[CharacterBuild {
+                stars: 2,
+                ..CharacterBuild::new("a", 120502)
+            }],
+            TeamBuild::default()
+        )
+        .is_err());
     assert!(s.mechanics.triggers.is_empty());
     assert!(s.mechanics.modifier_definitions.is_empty());
     assert!(s.mechanics.dynamic_values.is_empty());
@@ -128,40 +149,47 @@ fn life_drain_refreshes_all_living_opponents_and_can_be_removed() {
 fn blade_checks_stars_and_explicit_position_before_installing() {
     let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("e", 1.)]]);
     for stars in [0, 4] {
-        assert!(s.add_blade_front_talents("a", stars).is_err());
+        assert!(s
+            .install_lineup(
+                &[CharacterBuild {
+                    stars,
+                    ..CharacterBuild::new("a", 120502)
+                }],
+                TeamBuild::default()
+            )
+            .is_err());
     }
     s.mechanics.ally_positions.push(BattlePosition::Line {
         row: BattleRow::Back,
         slot: 0,
     });
-    assert!(s.add_blade_front_talents("a", 1).is_err());
+    let mut back = s.clone();
+    back.install_lineup(&[CharacterBuild::new("a", 120502)], TeamBuild::default())
+        .unwrap();
+    assert!(!back.mechanics.support_costs.contains_key("a"));
     s.mechanics.ally_positions[0] = BattlePosition::Line {
         row: BattleRow::Front,
         slot: 0,
     };
-    s.add_blade_front_talents("a", 1).unwrap();
-    assert!(s.add_blade_front_talents("a", 1).is_err());
-    use battle_core::model::BattleEvent;
-    assert_eq!(
-        s.mechanics
+    s.install_lineup(&[CharacterBuild::new("a", 120502)], TeamBuild::default())
+        .unwrap();
+    assert!(s
+        .install_lineup(&[CharacterBuild::new("a", 120502)], TeamBuild::default())
+        .is_err());
+    for event in [BattleEvent::TurnStart, BattleEvent::HpLost] {
+        assert!(s
+            .mechanics
             .triggers
             .iter()
-            .map(|t| t.event)
-            .collect::<Vec<_>>(),
-        [BattleEvent::TurnStart, BattleEvent::HpLost]
-    );
-    assert!(s
-        .mechanics
-        .triggers
-        .iter()
-        .all(|t| t.subject.as_deref() == Some("a")));
+            .any(|t| t.event == event && t.subject.as_deref() == Some("a") && t.owner == "a"));
+    }
     assert_eq!(s.mechanics.persistent_listeners.len(), 1);
     let watch = &s.mechanics.persistent_listeners[0];
     assert_eq!(watch.owner, "a");
     assert!(
         matches!(&watch.response,battle_core::model::PersistentResponse::FollowUp{action} if action=="blade.charged")
     );
-    assert_eq!(s.allies[0].actions.len(), 3);
+    assert_eq!(s.allies[0].actions.len(), 5);
 }
 
 #[test]
@@ -314,7 +342,10 @@ fn jade_contract_checks_status_and_definition_before_writing() {
     s.allies[0].actions.clear();
     s.allies[0].max_energy = 140.;
     check_modifier_conflicts(s, &["cw/jade/jade/collector"], |s| {
-        s.add_jade_back("jade", 1)
+        s.install_lineup_with_fixed_allies(
+            &[CharacterBuild::new("jade", 131402)],
+            TeamBuild::default(),
+        )
     });
 }
 
@@ -323,7 +354,12 @@ fn blade_front_requires_a_participating_front_slot() {
     for position in [BattlePosition::Support, BattlePosition::Beyond] {
         let mut s = scenario(vec![unit("blade", 100.)], vec![vec![unit("foe", 1.)]]);
         s.mechanics.ally_positions = vec![position];
-        super::rejected_install(&mut s, |s| s.add_blade_front_talents("blade", 1));
+        super::rejected_install(&mut s, |s| {
+            s.install_lineup(
+                &[CharacterBuild::new("blade", 120502)],
+                TeamBuild::default(),
+            )
+        });
     }
 }
 
@@ -331,7 +367,10 @@ fn blade_front_requires_a_participating_front_slot() {
 fn blade_front_checks_status_and_definition_before_writing() {
     let s = scenario(vec![unit("blade", 100.)], vec![vec![unit("enemy", 1.)]]);
     check_modifier_conflicts(s, &["cw/blade/blade/damage"], |s| {
-        s.add_blade_front_talents("blade", 1)
+        s.install_lineup(
+            &[CharacterBuild::new("blade", 120502)],
+            TeamBuild::default(),
+        )
     });
 }
 
@@ -562,12 +601,13 @@ fn opposing_ids_are_checked_before_committing_either_installation_path() {
     let team_error = super::rejected_install(&mut s, |s| {
         s.install_lineup(&builds, super::elation_team(100.))
     });
-    let single_error = super::rejected_install(&mut s, |s| s.add_blade_front_talents("hero", 1));
-    assert_eq!(team_error, single_error);
+    let fixed_error = super::rejected_install(&mut s, |s| {
+        s.install_lineup_with_fixed_allies(&builds, super::elation_team(100.))
+    });
+    assert_eq!(team_error, fixed_error);
     assert!(team_error.contains("hero") && team_error.contains("wave 2"));
     s.waves[1][0].id = "f0".into();
-    let mut single = s.clone();
-    single.add_blade_front_talents("hero", 1).unwrap();
+
     s.install_lineup(&builds, super::elation_team(100.))
         .unwrap();
 }

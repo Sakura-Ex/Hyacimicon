@@ -156,7 +156,8 @@ fn revival_respects_cap_while_costs_use_maximum() {
 #[test]
 fn blade_recovery_respects_cap_while_costs_use_maximum() {
     let mut s = capped_health();
-    s.add_blade_front_talents("hero", 1).unwrap();
+    let attack = s.allies[0].actions.remove(0);
+    crate::support::lineup::blade_loss_scene(&mut s, 1, attack);
     // 转化队员跳过中途治疗，改用直接恢复验证阈值。
     s.allies[0].actions[0].effects.remove(3);
     let r = simulate(&s, 42).unwrap();
@@ -228,7 +229,8 @@ fn blade_recalculates_support_and_incoming_damage_at_a_new_hp_step() {
     s.allies[0].initial_hp = 12000.0;
     let bonus = apply(&mut s, "flat", Property::MaxHpFlat, num(2000.0));
     s.allies[0].actions = vec![action("change", vec![bonus, heal()])];
-    s.add_blade_front_talents("hero", 1).unwrap();
+    let attack = s.allies[0].actions.remove(0);
+    crate::support::lineup::blade_loss_scene(&mut s, 1, attack);
     s.waves[0][0].stats.speed = 80.0;
     s.waves[0][0].actions = vec![action("hit", vec![damage(100.0, Target::AllEnemies)])];
     s.max_actions = 2;

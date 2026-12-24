@@ -6,6 +6,7 @@
 //! 取值时点与溢出规则待录像核对。
 use crate::model::{Action, CharacterBuild, CharacterRegistration, CharacterSetup, Team};
 
+/// 使用整队养成配置，按玩法编号和星级替换前台压轴及令使加成。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -13,7 +14,7 @@ pub(crate) fn install(
     team: &Team,
 ) -> Result<(), String> {
     let build = crate::characters::elation::aha::assembly::prepare(input, team);
-    scene.install_aha_build(build, Some((reg.id, input.stars)), Some(input.eidolons))
+    scene.install_aha_build(build, Some((reg.id, input.stars)), input.eidolons)
 }
 
 pub(crate) struct Kit {

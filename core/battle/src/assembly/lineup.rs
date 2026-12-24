@@ -99,6 +99,7 @@ impl CharacterBuild {
 pub struct AllyScore {
     pub carry_weight: f64,
     pub max_skill_tag_weight: f64,
+    /// 角色 AI 的 DamageCarry 标签值，供翡翠等角色选择队友。
     pub damage_carry: f64,
     /// 角色 AI 的 DamageNeedAttack 标签，缺省值由具体选人规则提供。
     pub damage_need_attack: Option<f64>,
@@ -120,6 +121,7 @@ pub struct TeamBuild {
     pub twin_dragons: Option<TwinDragonsBuild>,
     pub svarog: SvarogBuild,
     pub moment: Option<AhaMoment>,
+    /// 按队员实例 ID 提供评分。后台翡翠在开战和重签时从当前前台选人。
     pub scores: BTreeMap<String, AllyScore>,
 }
 
@@ -146,26 +148,6 @@ enum LineupMode {
 }
 
 impl Scenario {
-    pub(super) fn assemble_individual(
-        &mut self,
-        owner: &str,
-        install: impl FnOnce(&mut CharacterSetup<'_>) -> Result<(), String>,
-    ) -> Result<(), String> {
-        if self.mechanics.characters.lineup_installed {
-            return Err("lineup already installed".into());
-        }
-        self.validate_opposing_ids()?;
-        self.assemble(|scene| {
-            let first_sprite = scene.mechanics.memosprites.len();
-            let mut after_install = setup::AfterInstall::default();
-            install(&mut scene.character_setup(owner, &mut None, &mut after_install)?)?;
-            after_install.finish_listeners(&mut scene.mechanics.triggers)?;
-            scene.finish_memosprite_panels(first_sprite);
-            scene.mechanics.characters.individual_installed = true;
-            Ok(())
-        })
-    }
-
     /// 全队增益落定后，仅为本次角色安装新增的忆灵复制一次主人面板。
     fn finish_memosprite_panels(&mut self, first: usize) {
         let m = &mut self.mechanics;
@@ -182,7 +164,7 @@ impl Scenario {
         }
     }
 
-    /// 仅在整次组装成功后替换原场景，单角色入口也共用这个事务边界。
+    /// 装备、角色和队伍联动全部安装成功后再替换原场景。
     fn assemble(
         &mut self,
         install: impl FnOnce(&mut Self) -> Result<(), String>,
@@ -194,6 +176,7 @@ impl Scenario {
     }
 
     /// 每位队员提供一份配置，按 allies 的顺序一次安装全队规则。
+    /// 安装成功后锁定阵容，失败时保留原场景，可更正输入后重试。
     /// 直接组装时由调用方传入原阵容羁绊。整队共享一次时刻输入。
     pub fn install_lineup(
         &mut self,
@@ -225,10 +208,7 @@ impl Scenario {
     }
 
     fn require_unassembled(&self) -> Result<(), String> {
-        if self.mechanics.characters.lineup_installed
-            || self.mechanics.characters.individual_installed
-            || !self.mechanics.roster_only.is_empty()
-        {
+        if self.mechanics.characters.lineup_installed || !self.mechanics.roster_only.is_empty() {
             return Err("lineup already installed".into());
         }
         Ok(())

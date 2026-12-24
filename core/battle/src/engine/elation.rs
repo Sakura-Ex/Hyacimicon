@@ -181,7 +181,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .mechanics
             .aha
             .as_ref()
-            .filter(|c| extra.is_none() && c.full.is_some())
+            .filter(|_| extra.is_none())
         {
             let owner = self.participant(&star.owner)?;
             self.units[owner]

@@ -378,11 +378,19 @@ fn back_clara_rank_two_and_jade_pawn_use_individual_white_attack() {
     j.allies[1].actions = vec![action("hit", vec![damage(1., Target::AllEnemies)])];
     j.mechanics.currency_wars[0].eidolons = 1;
     j.mechanics.base_attack.insert("j".into(), 6.);
-    j.add_jade_back("j", 1).unwrap();
+    j.install_lineup_with_fixed_allies(
+        &[CharacterBuild {
+            eidolons: 1,
+            initial_energy: Some(0.),
+            ..CharacterBuild::new("j", 131402)
+        }],
+        TeamBuild::default(),
+    )
+    .unwrap();
     j.max_actions = 4;
     close(
         state(&simulate(&j, 42).unwrap(), "f0").hp,
-        100000. - 3. * 17. - 6. * (10. + 6. * 0.05) * 1.32,
+        100000. - 3. - (3. * 16. + 6. * (10. + 6. * 0.05) * 1.32) * 2. * 1.8,
     );
 }
 

@@ -63,7 +63,7 @@ let builds: Vec<_> = roster.iter().map(|entry| {
 scene.install_lineup(&builds, team)?;
 ```
 
-- `install_lineup` 和 `install_lineup_with_equipment` 要求每位队员各提供一份配置，包括已上阵但不参战的成员。可乱序传入，组装成功后不能追加或重复安装。对照试算从未组装的模板重新开始。手写陪练场景使用 `install_lineup_with_fixed_allies`，未列出配置的成员按已有动作随整队一起锁定。手写场景的单角色安装入口与整队入口互斥，不能在同一场景中混用。组队后仍可以安装全队词缀。
+- `install_lineup` 和 `install_lineup_with_equipment` 要求每位队员各提供一份配置，包括已上阵但不参战的成员。可乱序传入，组装成功后不能追加或重复安装。对照试算从未组装的模板重新开始。手写陪练场景使用 `install_lineup_with_fixed_allies`，未列出配置的成员按已有动作随整队一起锁定。单人测试同样提交整队输入，阵容中只填一名队员。组队后仍可以安装全队词缀。
 - [注册表](../../../core/battle/src/assembly/registry.rs)用同一个索引登记基础和玩法形态。账号本体和 S2 形态分别按精确编号查找，调用方可用 `character_forms(base_id)` 取得同一角色的已注册形态。131402、150402、121502 在前台分别采用本体 1314、1504、1215，在后台安装赋能。未知编号直接报错。
 - 传入星魂加级前的技能等级和三条行迹，默认使用试用配置。初始能量填 `Some(0.)` 可覆盖玩法默认值。飞霄和黄泉用装队时确定的初值初始化飞黄和残梦。全队配置提供自动选人评分和阿哈时刻的速度、基础伤害等参数。有星神时需要时刻参数，无星神且无参演者时可传同一份参数，组装器会跳过该轴。
 - 装队端按实例 ID 核对参战身份，给每次安装提供绑定本人的 [CharacterSetup](../../../core/battle/src/assembly/setup.rs)。角色用 `unit()`、`participants()` 和只读的 `Team` 查询事实。通过 `set_actions`、`set_value`、`add_trigger` 等方法写入本人。监听的执行者由装配端确定，`subject` 指定事件来自谁。队员下标用于选人和构造效果。
@@ -71,7 +71,7 @@ scene.install_lineup(&builds, team)?;
 - 白厄转化由玩法给出原格号，装队端移除对应队员并保留装备下标。装备回调可以改属性，须保留每一位留场队员的实例 ID 和位置顺序。敌方同名实例可以共存，所有波次敌人的 ID 须与我方分开。阿哈在全员安装后核对预设参演者的技能。任一安装或联动失败，原场景可直接纠正输入并重试。
 - 队伍共用属性先保留显式值和角色自己确定的白值，装队末尾再补齐队友的速度白值。开场或复活的队伍加速用 `add_speed_aura`，依赖它的速度快照单独用 `add_speed_snapshot`。本次新建的忆灵在队伍加成确定后复制主人面板，保留自身所在行。角色为忆灵登记的额外回合计时跟随实际执行者。角色用 `turn_ticks_on_actor` 指定需要在行动结束时扣回合的实例。
 - 同名敌人逐元素使用显式抗性。缺省抗性不同的实例在直伤和击破时分别读取自身数值。旧场景从装配前的模板重建，详见[抗性](architecture-review-030.md#030-同名敌人的抗性)和[计时记录](architecture-review-030.md#030-行动计时与实际执行者)。
-- 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。下面的单角色入口保留给既有场景与精细测试。
+- 角色规则通过[运行时入口](../../../core/battle/src/engine/runtime.rs)接入操作与状态。选人和令使判定见[阿哈规则](../../../core/battle/src/characters/elation/aha/rules.rs)，衣匠、星魂、织线及速度计算见[阿格莱雅运行状态](../../../core/battle/src/characters/remembrance/aglaea/runtime.rs)。引擎保留战斗状态写入、调度、事件和观测转换。
 - [组装回归](../../../core/battle/tests/currency_wars/lineup.rs)覆盖混编、乱序、错误回滚、账号覆盖、快照、共享状态与基础阿哈六魂。对照 b5bbdfde 的三人阵容，种子 1、42、123 各运行 16 次行动，核对行动值、剩余生命、战技点、能量和愿望。
 
 ## 开发记录
@@ -99,7 +99,7 @@ scene.install_lineup(&builds, team)?;
 | 015 千冶·刃 | 常规虚无 1507、货币战争前后台 150702，嘲讽、结界、强化攻击、充能追击、行迹、星魂与淬刀 | [战斗回归](../../../core/battle/tests/currency_wars/blade_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 战中装备变化未接入，持刀并列、退界和开场时序待核 |
 | 016 砂金·戏浪 | 常规欢愉 1513、货币战争前台 151302，热意、强化欢愉技、行迹、星魂与开战升星 | [战斗回归](../../../core/battle/tests/currency_wars/aventurine_sp.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 低费角色已验证到安装前，待实跑升星后的技能与核对三赌牌局分档 |
 | 017 希露瓦 | 常规智识 1103、货币战争前台 110302，触电、天赋附伤、音阶弹射、电音摇滚、延期与引爆 | [战斗回归](../../../core/battle/tests/currency_wars/serval.rs)和[运营交接](../../../core/match/tests/character_lineup.rs) | 音阶封顶、秘技入场天赋和替换战技的触电概率待实测 |
-| 018 刃 | 强化毁灭 1205、货币战争 120502 前后台，地狱变、累计失血、充能追击、低血回满和减伤转增伤 | [整队战斗](../../../core/battle/tests/currency_wars/blade_lineup.rs)、[双天赋样例](../../../core/battle/tests/currency_wars/blade.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 后台锁血记账与护盾吸收、前台两种追击的回能待实测 |
+| 018 刃 | 强化毁灭 1205、货币战争 120502 前后台，地狱变、累计失血、充能追击、低血回满和减伤转增伤 | [整队战斗](../../../core/battle/tests/currency_wars/blade_lineup.rs)、[低血和追击边界](../../../core/battle/tests/currency_wars/blade.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 后台锁血记账与护盾吸收、前台两种追击的回能待实测 |
 | 019 藿藿 | 强化丰饶 1217、货币战争 121702，前台禳命、驱散与回能，后台灵灼、护灵符与群疗 | [专项回归](../../../core/battle/tests/currency_wars/huohuo.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 护灵符与二魂同时可用时的优先级、灵灼跨目标转移待实测 |
 | 020 砂金 | 存护 1304、S2 130402 前后台，坚垣筹码、盲注、惊惶、追加投注与胜者通杀 | [战斗专项及十人混编](../../../core/battle/tests/currency_wars/aventurine.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 秘技权重与保底、自动战技评分、免控时点、追加投注取整待校准 |
 | 021 黄泉 | 虚无 1308、S2 前台 130802，残梦、集真赤、三斩选人、独立奇缘星魂、五月雨 | [专项与混编](../../../core/battle/tests/currency_wars/acheron.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 五月雨品级与抽取时点待校准 |
@@ -213,7 +213,7 @@ scene.install_lineup(&builds, team)?;
 
 - 新增 26 项战斗和 1 项整局回归，覆盖自然与额外回合续选、插入终结技、手动选人、各星级和星魂自动回放、满能后台与暂离换位。战斗集成测试默认 872 项、全特性 1171 项，整局 52 项，工作区默认 1565 项、全特性 1627 项通过。
 - [强化版刃](../../../core/battle/src/characters/destruction/blade.rs)以生命上限计算风伤。战技扣除 30% 生命并进入地狱变，本回合继续选招。无间剑树消耗 10% 生命，不能恢复战技点。大辟万死将当前生命调到一半，本次下降也计入伤害。无尽形寿保留一半计入上限后的失血值，吞忍百死将治疗量的四分之一计入终结技。参考[强化技能说明](https://m.ali213.net/news/gl2506/1670481.html)和[强化机制分析](https://www.taptap.cn/moment/689821978055410062)。
-- [S2 前台](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)终结技改为消耗 20% 生命，治疗和护盾按比例转为耗血。剑葬此身将减伤率转成增伤。低血回满后的免费追击使用专属被动倍率乘天赋倍率，满充能追击只使用天赋倍率。免费追击先耗血，满充能追击在伤害后清充能并耗血。见[前台回放与旧样例](design.md#刃的前台天赋)及[4.7 阵容攻略](https://www.miyoushe.com/dby/article/80151608)。
+- [S2 前台](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)终结技改为消耗 20% 生命，治疗和护盾按比例转为耗血。剑葬此身将减伤率转成增伤。低血回满后的免费追击使用专属被动倍率乘天赋倍率，满充能追击只使用天赋倍率。免费追击先耗血，满充能追击在伤害后清充能并耗血。见[前台回放与追击规则](design.md#刃的前台天赋)及[4.7 阵容攻略](https://www.miyoushe.com/dby/article/80151608)。
 - [S2 后台](../../../core/battle/src/currency_wars/characters/destruction/blade_back.rs)开场耗血一半，自动施放无间剑树。同一行动内先合计己方前台受击和主动耗血，再按比例扣血一次，上限为刃生命上限的 25%。低于 1% 时申请恢复，当前动作结束后直接恢复至可回复生命上限，为自己和前台一号位叠加增伤，并请求免费终结技。满能时也只能通过该机制施放。追击先耗血，伤害结算后清空充能。
 - 核对 4.7 `TurnBasedGameData@dfdfe3337` 中的 `AvatarSkillConfig` 11205xx、星魂和行迹、`GridFightRoleStar`、`GridFightFrontSkill`、`GridFightBackBESkillConfig`、`GridFightBackRoleRank` 以及 `Avatar_Advanced_Ren_00`、`Avatar_GridFight_S2_Ren_00`、`BattleEvent_GridFight_S2_Ren_00` 对应的技能执行配置。疑点见[清理清单](cleanup.md#待处理清单)。
 
@@ -344,14 +344,14 @@ scene.install_lineup(&builds, team)?;
 
 - 阿哈的生命占据按同一首领上阶段的比例继承。零至五魂最多保留 10%，六魂固定保留 20%。[阶段回归](../../../core/battle/tests/currency_wars/aha.rs)覆盖生命上限改变及清除状态。
 
-- [欢愉](../../../core/battle/src/assembly/elation.rs)的 `enable_aha_moment` 允许无星神的队伍单独启用阿哈时刻。按编号连续施放欢愉技，星神在场时最后压轴，期间收到的追击和终结技等到时刻结束。场景提供速度与等级基础伤害。笑点和借用面板由[欢愉结算](#016-砂金戏浪)动态计算。
-- 常规星神使用 `add_base_aha`。货币战争使用 [add_aha_full](../../../core/battle/src/assembly/aha.rs)，自带普通动作的场景可用 `add_aha` 单装玩法压轴。试用角色 3701511 的星魂列表为空，其他星魂配置需另验。
-- [add_jade_back](../../../core/battle/src/assembly/jade.rs) 安装后台形态。可用 `add_jade_back_with_collector` 指定收债人复现战局，或用 `add_jade_back_with_scores` 传入技能标签权重和输出定位。以上均通过场景回归，运营棋盘装配已由 character_lineup 回归覆盖，实机对照待验。
+- [欢愉](../../../core/battle/src/assembly/elation.rs)通过 `TeamBuild.moment` 接收共享轴。没有星神时也可以随整队登记参演者。按编号连续施放欢愉技，星神在场时最后压轴，期间收到的追击和终结技等到时刻结束。场景提供速度与等级基础伤害。笑点和借用面板由[欢愉结算](#016-砂金戏浪)动态计算。
+- 星神★阿哈本体用 1511，货币战争用 151112、151122 或 151132。通过 `TeamBuild.moment` 传入时刻，队友权重取自 `scores`。压轴与欠债随角色一起安装。试用角色 3701511 的星魂列表为空，其他星魂配置需另验。
+- [后台翡翠](../../../core/battle/src/currency_wars/characters/erudition/jade_back/assembly.rs)用 131402。通过 `TeamBuild.scores` 传入队友的技能标签权重和输出定位，开场和重签时按有效前台成员选人。实机对照待验。
 - 资料取自 4.7 S2 的 TurnBasedGameData 版本 `dfdfe3337`。核对 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、AvatarSkillConfig、AvatarSkillTreeConfig、SpecialAvatar，以及 Nihilux_10 的常规和玩法能力、BattleEvent_GridFight_S2_Jade_00_Ability 与 Avatar_Jade_00_ComplexSkillAI。图鉴顺序与文本来自快照 `encyclopedia-4.6.54-679438c4be1c` 的 characters-001、characters-002。
 
 ## 组装入口
 
-整队使用[刃的注册入口](#018-刃)。[双天赋样例](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)接收持有者 ID 和星级，返回追击动作、监听器、增伤状态、初始变量与转化参数。[组装端](../../../core/battle/src/model/currency_wars.rs)提供 `scene.add_blade_front_talents(owner, stars)?`，显式站位优先。调用前准备普通动作、生命上限和双方风属性面板。两种追击在耗血前占用本行动的充能次数，满充能追击在耗血后清空充能。
+[刃](#018-刃)通过 `CharacterBuild` 提供星级和技能等级，形态 120502 按站位选用前台或后台规则。前台的两种追击与常规动作一起安装，见[完整实现](../../../core/battle/src/currency_wars/characters/destruction/blade.rs)。
 
 [词缀与状态](../../../core/battle/src/model/currency_wars/affix.rs)沿用 4.7 图鉴和[面板观察](design.md)。
 

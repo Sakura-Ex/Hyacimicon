@@ -37,7 +37,7 @@ struct Rates {
 }
 
 // docs/game-data/currency-wars-character-data.md，玩法 ID 131402。
-pub(crate) fn strength(stars: u8) -> Result<(f64, f64), String> {
+fn strength(stars: u8) -> Result<(f64, f64), String> {
     match stars {
         1 => Ok((100., 200.)),
         2 => Ok((160., 320.)),
@@ -293,18 +293,18 @@ fn charge(compensate: bool) -> Effect {
     )
 }
 
-pub(crate) struct JadeBack {
-    pub(crate) variables: BTreeMap<String, f64>,
-    pub(crate) modifiers: BTreeMap<String, ModifierDefinition>,
-    pub(crate) actions: [Action; 3],
-    pub(crate) opening: Vec<Effect>,
-    pub(crate) triggers: Vec<Trigger>,
-    pub(crate) charged: (Condition, PersistentResponse),
+struct JadeBack {
+    variables: BTreeMap<String, f64>,
+    modifiers: BTreeMap<String, ModifierDefinition>,
+    actions: [Action; 3],
+    opening: Vec<Effect>,
+    triggers: Vec<Trigger>,
+    charged: (Condition, PersistentResponse),
 }
 
 // dfdfe3337 ConfigAI/ComplexSkillAIGlobalGroup/Avatar/Avatar_Jade_00_ComplexSkillAI.json
 // 168–229。首段缺省 xmin 暂取 0，按端点线性插值。未覆盖的区间不推断分数。
-fn collector_score(input: JadeTargetScore) -> Option<f64> {
+fn collector_score(input: &AllyScore) -> Option<f64> {
     let weight = input.max_skill_tag_weight;
     if !(0.0..=6.0).contains(&weight) {
         return None;
@@ -317,13 +317,12 @@ fn collector_score(input: JadeTargetScore) -> Option<f64> {
     Some((10.0 + weight * 590.0 / 6.0) * factor)
 }
 
-pub(crate) fn back(
+fn back<'a>(
     owner: &str,
     stars: u8,
-    collector: Option<usize>,
     energy: f64,
     eid: u8,
-    scores: &BTreeMap<String, JadeTargetScore>,
+    scores: impl Iterator<Item = (&'a String, &'a AllyScore)>,
 ) -> Result<JadeBack, String> {
     let r = Rates::at(stars)?;
     let mut variables = BTreeMap::from([
@@ -332,7 +331,9 @@ pub(crate) fn back(
         (PAWN.into(), 0.),
         (IN_FOLLOW.into(), 0.),
     ]);
-    for (id, &input) in scores {
+    let mut has_scores = false;
+    for (id, input) in scores {
+        has_scores = true;
         let score = collector_score(input)
             .ok_or_else(|| format!("unsupported Jade AI inputs for {id:?}: {input:?}"))?;
         variables.insert(target_score_key(id), score);
@@ -460,26 +461,20 @@ pub(crate) fn back(
     };
 
     // 68–72、410–422、3421–3447：开战与每个回合开始检查前台契约。
-    // 直接在监听中施加免费用的自动战技。指定人仅覆盖开战选人，重签重新选存活前台。
-    let select = |area, order| Effect::WithTargets {
+    // Add01_Common_RandomWeight01 的 0.001 权重暂只用于最高分并列时破同分。
+    let automatic = Effect::WithTargets {
         selection: TargetSelection {
-            area,
-            order,
+            area: TargetArea::RosterRow(BattleRow::Front),
+            order: if has_scores {
+                TargetOrder::HighestScore
+            } else {
+                TargetOrder::Formation
+            },
             count: Some(1),
             ..TargetSelection::new(TargetSide::Friendly)
         },
-        effects: sign.clone(),
+        effects: sign,
     };
-    // Add01_Common_RandomWeight01 的 0.001 权重暂只用于最高分并列时破同分。
-    let order = if scores.is_empty() {
-        TargetOrder::Formation
-    } else {
-        TargetOrder::HighestScore
-    };
-    let automatic = select(TargetArea::RosterRow(BattleRow::Front), order);
-    if let Some(i) = collector {
-        opening.push(select(TargetArea::Ally(i), TargetOrder::Formation));
-    }
     let absent = missing(&contract, Target::AllAllies);
     let mut retry = on_loss.clone();
     retry.push(automatic);

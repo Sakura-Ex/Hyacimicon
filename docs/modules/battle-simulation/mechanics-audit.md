@@ -37,7 +37,7 @@
 
 | 对象 | 已接入的行为 | 使用入口 |
 | --- | --- | --- |
-| 前台刃 | 低血回复、增伤叠层、额外追击与充能追击。每个自身自然回合刷新两次额外追击额度，后续损血仍可回复并叠增伤 | `add_blade_front_talents` · [组合测试](../../../core/battle/tests/currency_wars/blade.rs) |
+| 前台刃 | 低血回复、增伤叠层、额外追击与充能追击。每个自身自然回合刷新两次额外追击额度，后续损血仍可回复并叠增伤 | `install_lineup`（120502 前台） · [组合测试](../../../core/battle/tests/currency_wars/blade.rs) |
 | 永久创伤、噬命 | 累计实际损血降低可回复上限，噬命可与之组合，保留面板上限 | `add_permanent_wound`、`register_life_drain` · [连续追击案例](design.md#噬命与连续追击) |
 | 辅助机械臂 | 拘束封锁行动和选中，保留原格，施加者被击破时解除 | `register_restraint` · [状态定义](../../../core/battle/src/model/currency_wars/affix.rs) |
 | 雪衣的枷锁灵柩 | 暂停敌方自然行动条，处理锁定期间的追击、反击和倒计时缓冲 | [场景参数](usage.md#雪衣的枷锁灵柩) · [锁定测试](../../../core/battle/tests/effects/enemy_timeline_suspension.rs) |

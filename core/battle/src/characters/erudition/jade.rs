@@ -9,6 +9,13 @@ use crate::{
 };
 use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventSource, SelfUnit};
 
+/// 翡翠本体与后台形态共用的普攻编号。
+pub const JADE_BASIC: &str = "jade.basic";
+/// 翡翠本体与后台形态共用的终结技编号。
+pub const JADE_ULTIMATE: &str = "jade.ultimate";
+/// 翡翠本体与后台形态共用的天赋追击编号。
+pub const JADE_FOLLOW_UP: &str = "jade.follow_up";
+
 const SKILL: &str = "jade.skill";
 const TECH: &str = "jade.technique";
 pub(crate) const CHARGE: &str = "jade.charge";

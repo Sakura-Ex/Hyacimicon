@@ -1,16 +1,8 @@
 use crate::currency_wars::characters::destruction::blade;
 use crate::model::{BattleRow, InsertAbilityPriority};
 
-impl super::Scenario {
-    /// 独立的前台刃合成双天赋样例。调用方提供面板和常规动作，完整角色通过阵容安装。
-    pub fn add_blade_front_talents(&mut self, owner: &str, stars: u8) -> Result<(), String> {
-        self.assemble_individual(owner, |scene| {
-            scene.install_blade_front_talents(blade::front(scene.owner(), stars)?)
-        })
-    }
-}
-
 impl super::CharacterSetup<'_> {
+    /// 为整队组装中的前台刃登记转化、追击与充能监听。
     pub(crate) fn install_blade_front_talents(
         &mut self,
         kit: blade::BladeFront,

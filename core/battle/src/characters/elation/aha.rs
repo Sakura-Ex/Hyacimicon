@@ -23,12 +23,12 @@ pub const AHA_SKILL: &str = "151102";
 pub const AHA_ULTIMATE: &str = "151103";
 pub const AHA_FOLLOW_UP: &str = "151121";
 
-/// 3701511 试用等级，三行迹，零星魂。基础伤害沿用 AhaMoment 中的组装值。
+/// 整队组装生成的阿哈配置。技能等级已含星魂加级，基础伤害由队伍的阿哈时刻提供。
 #[derive(Clone, Debug)]
 #[cfg_attr(
     feature = "diagnostics",
     derive(serde::Deserialize, serde::Serialize),
-    serde(default, deny_unknown_fields)
+    serde(deny_unknown_fields)
 )]
 pub struct AhaBuild {
     pub basic_level: u8,
@@ -36,8 +36,6 @@ pub struct AhaBuild {
     pub skill_level: u8,
     pub ultimate_level: u8,
     pub talent_level: u8,
-    pub initial_wish: f64,
-    pub initial_punchlines: f64,
     pub point_b1: bool,
     pub point_b2: bool,
     pub point_b3: bool,
@@ -48,26 +46,7 @@ pub struct AhaBuild {
     pub break_damage: Option<BreakDamage>,
 }
 
-impl Default for AhaBuild {
-    fn default() -> Self {
-        Self {
-            basic_level: 5,
-            elation_level: 10,
-            skill_level: 8,
-            ultimate_level: 8,
-            talent_level: 8,
-            initial_wish: 0.,
-            initial_punchlines: 0.,
-            point_b1: true,
-            point_b2: true,
-            point_b3: true,
-            ally_elements: BTreeMap::new(),
-            carry_weights: BTreeMap::new(),
-            break_damage: None,
-        }
-    }
-}
-
+/// 星神上阵时登记的完整配置，基础形态和货币战争形态共用。
 #[derive(Clone, Debug)]
 #[cfg_attr(
     feature = "diagnostics",
@@ -75,13 +54,13 @@ impl Default for AhaBuild {
     serde(deny_unknown_fields)
 )]
 pub struct AhaStar {
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub full: Option<AhaBuild>,
+    /// 本体技能、行迹、队友元素与选人权重。
+    pub build: AhaBuild,
+    /// 星神的队员实例编号。
     pub owner: String,
+    /// 在参演者之后施放的压轴动作编号。
     pub finale: String,
+    /// 货币战争形态启用扩展万相，允许后台参演者受提拔。
     pub extended_manifold: bool,
 
     pub emanator_elation: f64,
@@ -316,9 +295,7 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
             }],
         ),
     ];
-    let mut opening = vec![Effect::GainPunchlines {
-        amount: b.initial_punchlines,
-    }];
+    let mut opening = Vec::new();
     if b.point_b3 {
         opening.push(Effect::Advance {
             fraction: 0.3,

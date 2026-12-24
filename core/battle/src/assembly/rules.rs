@@ -39,9 +39,6 @@ pub struct CharacterRules {
     /// 整队组装成功后锁定，包含未安装角色规则的固定队友。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub(super) lineup_installed: bool,
-    /// 手写场景可连续安装单角色，之后不能再整队组装。
-    #[cfg_attr(feature = "diagnostics", serde(default))]
-    pub(super) individual_installed: bool,
 }
 
 #[cfg(feature = "diagnostics")]
@@ -53,6 +50,5 @@ impl CharacterRules {
             && self.silver_wolf_999.is_none()
             && !self.soulglad_applied
             && !self.lineup_installed
-            && !self.individual_installed
     }
 }

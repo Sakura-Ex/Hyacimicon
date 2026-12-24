@@ -11,7 +11,7 @@ impl AhaStar {
     }
 
     pub(crate) fn emanator_element(&self, actor: &str) -> Option<Element> {
-        self.full.as_ref()?.ally_elements.get(actor).copied()
+        self.build.ally_elements.get(actor).copied()
     }
 
     pub(crate) fn promotes(&self, id: &str, row: BattleRow, moment: &AhaMoment) -> bool {
@@ -19,20 +19,18 @@ impl AhaStar {
             && (id == self.owner || moment.performers.iter().any(|p| p.owner == id))
     }
 
+    /// 星神本人施放战技时，使用装队时记录的权重选择令使。
     pub(crate) fn designation(&self, owner: &str, action: &Action) -> Option<&AhaBuild> {
-        if owner == self.owner && action.kind == ActionKind::Skill && action.id == AHA_SKILL {
-            self.full.as_ref()
-        } else {
-            None
-        }
+        (owner == self.owner && action.kind == ActionKind::Skill && action.id == AHA_SKILL)
+            .then_some(&self.build)
     }
 
     pub(crate) fn clears_roster(&self, owner: &str, id: &str) -> bool {
-        self.full.is_some() && self.owner == owner && id == AHA_EMANATOR
+        self.owner == owner && id == AHA_EMANATOR
     }
 
     pub(crate) fn bonus(&self, id: &str, stat: Attribute, speed: f64, emanator: bool) -> f64 {
-        let speed_bonus = if id == self.owner && self.full.as_ref().is_some_and(|b| b.point_b3) {
+        let speed_bonus = if id == self.owner && self.build.point_b3 {
             if speed >= 150. {
                 1.5
             } else if speed >= 125. {
@@ -50,19 +48,19 @@ impl AhaStar {
         }
     }
 
+    /// 笑点增长到四十点且本轮尚未领奖时，获得愿望并提高全队暴击伤害。
     pub(crate) fn threshold_reward(
         &self,
         total: f64,
         gain: f64,
         used: bool,
     ) -> Option<[Effect; 2]> {
-        (self.full.is_some() && !used && gain > 0. && total >= 40.)
-            .then(|| [wish(), apply(AHA_CRIT, Target::AllAllies)])
+        (!used && gain > 0. && total >= 40.).then(|| [wish(), apply(AHA_CRIT, Target::AllAllies)])
     }
 
     pub(crate) fn refund(&self, consumed: f64, promoted: bool) -> Option<f64> {
         // 按本次消耗合计返还整点。4.7 配置给出比例，截断方向待非整十样本确认。
-        (self.full.is_some() && promoted && consumed > 0.)
+        (promoted && consumed > 0.)
             .then_some((consumed / 10.).floor())
             .filter(|v| *v > 0.)
     }
