@@ -5,6 +5,9 @@ mod cipher;
 pub(crate) use cipher::refresh_cipher;
 
 use crate::{
+    characters::preservation::permansor_terrae::{
+        BOND, DRAGON, DRAGON_SHIELD, EARTH, EARTH_ACTIVE, SHIELD_RATIO,
+    },
     expression::Expression as Expr,
     mechanics::attributes::Attribute,
     model::*,
@@ -17,7 +20,6 @@ const ROMANCE: &str = "cyrene.romance";
 pub(crate) const WEAVING: &str = "cyrene.weaving";
 pub(crate) const WEAVE: &str = "cyrene.weave";
 const TRIBBIE: &str = "cyrene.tribbie";
-const EARTH: &str = "cyrene.earth";
 
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
@@ -182,7 +184,7 @@ pub(super) fn install(
     )?;
     status(
         scene,
-        EARTH,
+        EARTH.name(),
         vec![(Property::DamageBonus, 0.12 * scale)],
         None,
     )?;
@@ -195,12 +197,12 @@ pub(super) fn install(
             1408 => vec![set("phainon.cyrene_renewal", 0., SelfUnit)],
             1409 => vec![set("cyrene.sky", 0., SelfUnit)],
             1414 => vec![
-                set("cyrene.earth_active", 0., SelfUnit),
-                set("cyrene.dragon", 0., SelfUnit),
-                set("cyrene.dragon_shield", 0., SelfUnit),
+                set(EARTH_ACTIVE.name(), 0., SelfUnit),
+                set(DRAGON.name(), 0., SelfUnit),
+                set(DRAGON_SHIELD.name(), 0., SelfUnit),
                 Effect::RemoveModifier {
                     id: EARTH.into(),
-                    target: Target::AllAllies,
+                    target: Target::ParticipantRoster,
                     from_any_source: true,
                 },
             ],
@@ -258,8 +260,8 @@ pub(super) fn on_cast(
                 effects.push(ally(
                     i,
                     vec![
-                        set("cyrene.earth_active", 1., ContextTarget),
-                        set("cyrene.dragon", 3., ContextTarget),
+                        set(EARTH_ACTIVE.name(), 1., ContextTarget),
+                        set(DRAGON.name(), 3., ContextTarget),
                     ],
                 ));
                 for (j, _) in scene.participants() {
@@ -267,10 +269,10 @@ pub(super) fn on_cast(
                         effects.push(ally(
                             j,
                             vec![
-                                set("cyrene.shield_ratio", 0.4 * scale, ContextTarget),
+                                set(SHIELD_RATIO, 0.4 * scale, ContextTarget),
                                 when(
-                                    has("twin_dragons.comrade", ContextTarget),
-                                    vec![apply(EARTH, ContextTarget)],
+                                    has(BOND.name(), ContextTarget),
+                                    vec![apply(EARTH.name(), ContextTarget)],
                                 ),
                             ],
                         ));
@@ -314,7 +316,7 @@ pub(super) fn grant(
                 target,
             }],
             1414 => vec![
-                set("cyrene.dragon_shield", 1., target),
+                set(DRAGON_SHIELD.name(), 1., target),
                 Effect::AdvanceAxes {
                     scope: AxisScope::Summons,
                     fraction: 1.,

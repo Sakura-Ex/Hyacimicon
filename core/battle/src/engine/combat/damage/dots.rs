@@ -46,8 +46,13 @@ impl<F: DamageFormula> State<'_, F> {
         multiplier: f64,
     ) -> Result<(math::DamageInput, f64), String> {
         let base = finite(dot.base_per_stack * multiplier, "stacked DOT damage")?;
-        let (mut input, retention) =
-            self.hit_input(victim, base, &dot.attacker, Some(dot.element))?;
+        let (mut input, retention) = self.hit_input(
+            Some(dot.source),
+            victim,
+            base,
+            &dot.attacker,
+            Some(dot.element),
+        )?;
         input.damage_bonus += self.units[dot.source]
             .modifiers
             .bonus_against_dot(&self.units[victim].modifiers)?;

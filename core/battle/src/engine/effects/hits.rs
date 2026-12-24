@@ -53,7 +53,7 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     state.record_attack_recipient(actor, victim, target);
                     let (input, retention) =
-                        state.hit_input(victim, amount, &attacker, Some(element))?;
+                        state.hit_input(Some(actor), victim, amount, &attacker, Some(element))?;
                     let damage = math::damage_with_retention(&input, false, retention)?;
                     let mut hit = DamageResult::plain(damage);
                     state.split_hit(
@@ -63,8 +63,13 @@ impl<F: DamageFormula> State<'_, F> {
                         action,
                         &mut hit,
                         |state, target, _| {
-                            let (input, retention) =
-                                state.hit_input(target, amount, &attacker, Some(element))?;
+                            let (input, retention) = state.hit_input(
+                                Some(actor),
+                                target,
+                                amount,
+                                &attacker,
+                                Some(element),
+                            )?;
                             math::damage_with_retention(&input, false, retention)
                         },
                     )?;

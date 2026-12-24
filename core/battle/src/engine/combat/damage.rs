@@ -219,7 +219,7 @@ impl<F: DamageFormula> State<'_, F> {
                     self.elation_hit_stats(&mut attacker);
                 }
                 let (mut input, retention) =
-                    self.hit_input(victim, base, &attacker, self.damage_element)?;
+                    self.hit_input(Some(actor), victim, base, &attacker, self.damage_element)?;
                 if ultimate {
                     input.vulnerability += self.units[victim]
                         .modifiers
@@ -248,8 +248,13 @@ impl<F: DamageFormula> State<'_, F> {
                     action,
                     &mut result,
                     |state, target, hit| {
-                        let (mut input, retention) =
-                            state.hit_input(target, base, &attacker, state.damage_element)?;
+                        let (mut input, retention) = state.hit_input(
+                            Some(actor),
+                            target,
+                            base,
+                            &attacker,
+                            state.damage_element,
+                        )?;
                         if ultimate {
                             input.vulnerability += state.units[target]
                                 .modifiers
@@ -595,6 +600,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// Combine source inputs with the target's state and retained damage factor.
     pub(in crate::engine) fn hit_input(
         &self,
+        actor: Option<usize>,
         victim: usize,
         base: f64,
         attacker: &Stats,
@@ -617,7 +623,11 @@ impl<F: DamageFormula> State<'_, F> {
             resistance_penetration: attacker.resistance_penetration,
             damage_bonus: attacker.damage_bonus
                 + unit.modifiers.delta(Property::DamageBonusTaken)?,
-            vulnerability: self.target_vulnerability(victim, false)?,
+            vulnerability: self.target_vulnerability(victim, false)?
+                + match actor {
+                    Some(i) => self.total(i, Attribute::OutgoingVulnerability)?,
+                    None => 0.,
+                },
             toughness_broken: unit.toughness_broken,
             damage_reduction: 1.0 - retention,
             independent_multiplier: attacker.independent_multiplier,
@@ -714,7 +724,8 @@ impl<F: DamageFormula> State<'_, F> {
             ),
         };
         let defense = self.effective_defense(victim)?;
-        let mut vulnerability = self.target_vulnerability(victim, true)?;
+        let mut vulnerability = self.target_vulnerability(victim, true)?
+            + self.total(actor, Attribute::OutgoingVulnerability)?;
         if matches!(phase, BreakPhase::Periodic) && element.supports_dot() {
             vulnerability += unit.modifiers.delta(Property::DotVulnerability)?;
         }

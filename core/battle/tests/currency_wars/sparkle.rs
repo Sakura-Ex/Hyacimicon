@@ -1,0 +1,480 @@
+//! 强化花火。按实付战技点计算幻相，区分终结技溢出和回合结束补点。
+use super::{build_at, elation_scene, enemy_loss, play};
+use crate::common::*;
+use battle_core::{
+    engine::{simulate, BattleSession},
+    model::*,
+};
+use ActionKind::{Basic, Skill, Ultimate};
+use BattleRow::{Back, Front};
+
+fn stage(base: bool) -> Scenario {
+    let mut s = elation_scene(
+        vec![
+            (unit("s", 100.), Front),
+            (unit("a", 80.), Front),
+            (unit("b", 90.), Front),
+        ],
+        2,
+        base,
+    );
+    s.allies[1].stats.crit_rate = 1.;
+    s.allies[1].actions = vec![action(
+        "hit",
+        vec![Effect::Damage {
+            scale: Scale::Attack,
+            ratio: 0.,
+            flat: 100.,
+            hits: 1,
+            can_crit: true,
+            target: Target::AllEnemies,
+        }],
+    )];
+    s
+}
+
+fn install(s: &mut Scenario, b: CharacterBuild) {
+    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+        .unwrap();
+}
+
+#[test]
+fn paid_skill_advances_only_the_other_target_and_buffs_their_critical_hit() {
+    for id in [1306, 130602] {
+        let mut s = stage(id == 1306);
+        install(&mut s, build_at("s", id, Some(0.)));
+        s.max_actions = 2;
+        let r = play(&s, &[(0, Skill, Some("a")), (1, Basic, None)]);
+        close(r.elapsed_av, 100.);
+        close(state(&r, "s").energy, 30.);
+        assert_eq!(r.ally_skill_points, 2);
+        for i in 0..2 {
+            close(enemy_loss(&r, i), 269. * 1.04);
+        }
+        s.allies[1].stats.speed = 1.;
+        s.allies[2].stats.speed = 1.;
+        let r = play(&s, &[(0, Skill, Some("s")), (0, Basic, Some("f0"))]);
+        close(r.elapsed_av, 200.);
+        close(state(&r, "s").energy, 50.);
+        assert_eq!(r.ally_skill_points, 3);
+    }
+}
+
+#[test]
+fn single_payment_counts_each_point_before_the_first_hit_and_caps_at_three() {
+    for cost in [0, 1, 2, 3, 5] {
+        let mut s = stage(true);
+        s.ally_skill_points.initial = 5;
+        s.allies[1].stats.speed = 110.;
+        s.allies[1].actions[0].sp_cost = cost;
+        install(&mut s, build_at("s", 1306, Some(0.)));
+        let r = simulate(&s, 42).unwrap();
+        close(
+            enemy_loss(&r, 0),
+            200. * (1. + 0.04 * f64::from(cost.min(3))),
+        );
+        assert_eq!(r.ally_skill_points, 5 - cost);
+    }
+}
+
+#[test]
+fn technique_and_basic_restore_resources_without_counting_as_spending() {
+    let mut s = stage(true);
+    let mut b = build_at("s", 1306, Some(0.));
+    b.technique = true;
+    install(&mut s, b);
+    let r = play(&s, &[(0, Basic, Some("f1"))]);
+    close(state(&r, "s").energy, 40.);
+    assert_eq!(r.ally_skill_points, 7);
+    close(enemy_loss(&r, 0), 0.);
+    close(enemy_loss(&r, 1), 10.);
+}
+
+#[test]
+fn terminal_overflow_refills_after_the_turn_and_only_up_to_the_recorded_amount() {
+    for (initial, expected) in [(0, 2), (2, 4), (5, 7)] {
+        let mut s = stage(true);
+        s.ally_skill_points.initial = initial;
+        s.allies[1].stats.speed = 110.;
+        s.allies[1].actions[0].sp_cost = 4;
+        install(&mut s, build_at("s", 1306, Some(110.)));
+        s.max_actions = 20;
+        s.max_av = 95.;
+        let r = play(&s, &[(0, Ultimate, None), (1, Basic, None)]);
+        close(state(&r, "s").energy, 5.);
+        close(enemy_loss(&r, 0), 260.);
+        assert_eq!(r.ally_skill_points, expected);
+    }
+}
+
+#[test]
+fn capacity_overflow_rolls_back_and_a_retry_does_not_apply_the_bonus_twice() {
+    let mut s = stage(false);
+    s.ally_skill_points.maximum = 253;
+    let mut b = build_at("s", 130602, Some(0.));
+    b.eidolons = 4;
+    super::rejected_install(&mut s, |s| {
+        s.install_lineup_with_fixed_allies(&[b.clone()], TeamBuild::default())
+    });
+    s.ally_skill_points.maximum = 5;
+    install(&mut s, b);
+    assert_eq!(s.ally_skill_points.maximum, 8);
+}
+
+#[test]
+fn s2_riddle_uses_star_and_height_even_without_a_moment() {
+    for stars in 1..=4 {
+        for height in [0, 2] {
+            let mut s = stage(false);
+            s.allies[1].stats.speed = 110.;
+            let mut b = build_at("s", 130602, Some(110.));
+            b.stars = stars;
+            b.extra_height = height;
+            install(&mut s, b);
+            s.max_actions = 2;
+            let r = play(&s, &[(0, Ultimate, None), (1, Basic, None)]);
+            close(
+                enemy_loss(&r, 0),
+                200. * (1. + 0.06 * (f64::from(stars) + f64::from(height))),
+            );
+        }
+    }
+}
+
+#[test]
+fn sparkle_with_aha_grants_punchlines_on_cast_only() {
+    for stars in 1..=4 {
+        let mut s = super::elation_scene(
+            vec![(unit("s", 100.), Front), (unit("aha", 1.), Front)],
+            1,
+            false,
+        );
+        let mut b = build_at("s", 130602, Some(110.));
+        b.stars = stars;
+        s.install_lineup(
+            &[b, build_at("aha", 151112, Some(0.))],
+            super::elation_team(1.),
+        )
+        .unwrap();
+        let r = play(&s, &[(0, Ultimate, None)]);
+        assert_eq!(r.ally_skill_points, 7);
+        #[cfg(feature = "diagnostics")]
+        close(
+            r.events
+                .iter()
+                .rev()
+                .find(|e| e.kind == "punchlines")
+                .unwrap()
+                .amount
+                .unwrap(),
+            1. + 10. * f64::from(stars), // 阿哈入场已有一点。
+        );
+    }
+}
+
+#[test]
+fn rank_and_skill_decisions_are_independent_across_forks() {
+    for rank in 0..=6 {
+        let mut s = stage(true);
+        let mut b = build_at("s", 1306, Some(0.));
+        b.eidolons = rank;
+        install(&mut s, b);
+        assert_eq!(s.ally_skill_points.maximum, if rank >= 4 { 8 } else { 7 });
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = super::next_decision(&mut session);
+        let skill = d
+            .legal
+            .iter()
+            .find(|o| s.allies[0].actions[o.action].kind == Skill)
+            .unwrap()
+            .clone();
+        assert!(session.submit_targeted(d.id, skill, "f0").is_err());
+        let fork = session.fork().unwrap();
+        let a = super::play_steps(&s, session, &[(0, Skill, Some("a"))]);
+        let b = super::play_steps(&s, fork, &[(0, Basic, Some("f0"))]);
+        assert_eq!((a.ally_skill_points, b.ally_skill_points), (2, 4));
+        close(a.elapsed_av, 10000. / if rank > 0 { 115. } else { 100. });
+        close(enemy_loss(&b, 0), if rank >= 3 { 11. } else { 10. });
+    }
+}
+
+#[test]
+fn three_paid_points_make_one_skill_free_even_at_zero_balance() {
+    let mut s = stage(true);
+    s.allies[1].stats.speed = 110.;
+    s.allies[1].actions[0].sp_cost = 3;
+    let mut b = build_at("s", 1306, Some(0.));
+    b.traces.b2 = true;
+    install(&mut s, b);
+    s.max_actions = 2;
+    let r = play(&s, &[(1, Basic, None), (0, Skill, Some("a"))]);
+    assert_eq!(r.ally_skill_points, 0);
+    close(state(&r, "s").energy, 30.);
+}
+
+#[test]
+fn inactive_sparkle_grants_neither_capacity_nor_entry_points() {
+    let mut s = stage(false);
+    s.mechanics.currency_wars[0].row = Back;
+    let mut b = build_at("s", 130602, Some(0.));
+    b.technique = true;
+    b.eidolons = 6;
+    install(&mut s, b);
+    assert_eq!(s.ally_skill_points.maximum, 5);
+    assert_eq!(simulate(&s, 42).unwrap().ally_skill_points, 3);
+}
+
+#[test]
+fn two_ultimates_share_one_ten_point_reserve() {
+    let mut s = stage(true);
+    s.ally_skill_points.initial = 7;
+    s.max_actions = 2;
+    install(&mut s, build_at("s", 1306, Some(110.)));
+    s.mechanics.triggers.push(Trigger {
+        owner: "s".into(),
+        subject: Some("s".into()),
+        action: None,
+        event: BattleEvent::ActionEnd,
+        uses: 1,
+        duration: 0,
+        expires_on: None,
+        effects: vec![Effect::Energy {
+            amount: 110.,
+            target: Target::SelfUnit,
+        }],
+    });
+    let r = play(&s, &[(0, Ultimate, None), (0, Ultimate, None)]);
+    close(state(&r, "s").dynamic_values["sparkle.reserve"], 10.);
+    assert_eq!(r.ally_skill_points, 7);
+}
+
+#[test]
+fn sixth_rank_spreads_dream_in_either_cast_order() {
+    for rank in [5, 6] {
+        for ult_first in [true, false] {
+            let mut s = stage(true);
+            s.max_actions = 3;
+            s.allies[1].stats.speed = 99.;
+            s.allies[2].stats.speed = 1.;
+            let mut b = build_at("s", 1306, Some(if ult_first { 110. } else { 80. }));
+            b.eidolons = rank;
+            install(&mut s, b);
+            let mut moves = [(0, Ultimate, None), (0, Skill, Some("b")), (1, Basic, None)];
+            if !ult_first {
+                moves.swap(0, 1);
+            }
+            let r = play(&s, &moves);
+            let crit = if rank == 6 {
+                2. + 0.264 + 0.486 + 0.30
+            } else {
+                2.
+            };
+            close(enemy_loss(&r, 0), 100. * crit * (1. + 0.044 + 0.0648));
+        }
+    }
+}
+
+#[test]
+fn trace_energy_is_once_per_buffed_spend_and_basic_gets_ten_extra() {
+    let mut s = stage(true);
+    s.ally_skill_points.initial = 5;
+    s.allies[1].actions[0].sp_cost = 3;
+    let mut b = build_at("s", 1306, Some(0.));
+    b.traces.b1 = true;
+    install(&mut s, b);
+    close(state(&play(&s, &[(0, Basic, Some("f0"))]), "s").energy, 30.);
+    s.max_actions = 2;
+    let r = play(&s, &[(0, Skill, Some("a")), (1, Basic, None)]);
+    close(state(&r, "s").energy, 31.);
+}
+
+#[test]
+fn automatic_skill_uses_the_supplied_carry_score() {
+    let mut s = stage(false);
+    let mut team = TeamBuild::default();
+    team.scores.insert(
+        "a".into(),
+        AllyScore {
+            damage_carry: 100.,
+            ..Default::default()
+        },
+    );
+    s.install_lineup_with_fixed_allies(&[build_at("s", 130602, None)], team)
+        .unwrap();
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "s").energy, 85.);
+    assert!(state(&r, "a")
+        .modifiers
+        .iter()
+        .any(|m| m.id == "sparkle.dream"));
+}
+
+#[test]
+fn phase_change_restores_both_auras_without_granting_extra_turns() {
+    for clear in [true, false] {
+        let mut s = stage(false);
+        super::phase_first_enemy(&mut s, 1., clear);
+        s.allies[1].stats.speed = 110.;
+        s.allies[1].actions[0].sp_cost = 1;
+        s.allies[2].stats.speed = 105.;
+        s.allies[2].actions = vec![action("probe", vec![damage(100., Target::AllEnemies)])];
+        install(&mut s, build_at("s", 130602, Some(110.)));
+        s.max_actions = 3;
+        let r = play(
+            &s,
+            &[(0, Ultimate, None), (1, Basic, None), (2, Basic, None)],
+        );
+        close(enemy_loss(&r, 0), 116.);
+        close(enemy_loss(&r, 1), 348.);
+    }
+}
+
+#[test]
+fn riddle_and_illusion_expire_on_separate_turns_of_sparkle() {
+    let mut s = stage(false);
+    s.allies[1].stats.speed = 1.;
+    s.allies[2].stats.speed = 1.;
+    install(&mut s, build_at("s", 130602, Some(110.)));
+    s.max_actions = 20;
+    for turns in 1..=3 {
+        s.max_av = 100. * f64::from(turns) + 1.;
+        let mut commands = vec![(0, Ultimate, None), (0, Skill, Some("s"))];
+        for _ in 1..turns {
+            commands.push((0, Basic, Some("f0")));
+        }
+        let r = play(&s, &commands);
+        let has = |unit, id: &str| state(&r, unit).modifiers.iter().any(|m| m.id == id);
+        assert_eq!(has("s", "sparkle.talent"), turns < 2);
+        assert_eq!(has("f0", "sparkle.vulnerability"), turns < 2);
+        assert_eq!(has("s", "sparkle.riddle"), turns < 3);
+        assert_eq!(has("f0", "sparkle.riddle.vulnerability"), turns < 3);
+        assert!(has("a", "sparkle.cipher"));
+    }
+}
+
+#[test]
+fn an_unbuffed_teammate_does_not_gain_cipher_exposure_from_others() {
+    let mut s = stage(true);
+    s.allies[1].stats.speed = 110.;
+    s.allies[1].actions[0].sp_cost = 1;
+    install(&mut s, build_at("s", 1306, Some(110.)));
+    s.max_actions = 2;
+    let r = play(&s, &[(0, Ultimate, None), (1, Basic, None)]);
+    close(enemy_loss(&r, 0), 220.);
+
+    s.allies[1].actions[0].effects.insert(
+        0,
+        Effect::RemoveModifier {
+            id: "sparkle.cipher".into(),
+            target: Target::SelfUnit,
+            from_any_source: true,
+        },
+    );
+    let r = play(&s, &[(0, Ultimate, None), (1, Basic, None)]);
+    assert!(state(&r, "s")
+        .modifiers
+        .iter()
+        .any(|m| m.id == "sparkle.cipher"));
+    close(enemy_loss(&r, 0), 208.);
+}
+
+#[test]
+fn losing_capacity_clamps_the_balance_without_triggering_spending() {
+    for rank in [0, 4] {
+        let mut s = stage(true);
+        s.allies[0].initial_hp = 10.;
+        s.waves[0][0].stats.speed = 120.;
+        s.waves[0][0].actions = vec![action("hit", vec![damage(200., Target::AllEnemies)])];
+        s.ally_skill_points.initial = if rank == 0 { 7 } else { 8 };
+        let mut b = build_at("s", 1306, Some(0.));
+        b.eidolons = rank;
+        install(&mut s, b);
+        s.mechanics.register_trigger(Trigger::new(
+            "a",
+            BattleEvent::SkillPointsSpent,
+            vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "s").hp, 0.);
+        close(state(&r, "a").energy, 0.);
+        // 被动移除只扣天赋两点，四魂额外一点保留。
+        assert_eq!(r.ally_skill_points, if rank == 0 { 5 } else { 6 });
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 1.,
+            av_penalty: 0.,
+        });
+        let r = simulate(&s, 42).unwrap();
+        assert!(state(&r, "s").hp > 0.);
+        assert_eq!(r.ally_skill_points, s.ally_skill_points.initial);
+    }
+}
+
+#[test]
+fn third_trace_affects_team_attack_but_only_the_buffed_character_gets_penetration() {
+    let mut s = stage(true);
+    let mut b = build_at("s", 1306, Some(0.));
+    b.traces.b3 = true;
+    s.allies[1].stats.crit_rate = 0.;
+    s.allies[1].actions[0].effects = vec![Effect::Damage {
+        scale: Scale::Attack,
+        ratio: 1.,
+        flat: 0.,
+        hits: 1,
+        can_crit: false,
+        target: Target::AllEnemies,
+    }];
+    install(&mut s, b);
+    s.max_actions = 2;
+    let r = play(&s, &[(0, Skill, Some("a")), (1, Basic, None)]);
+    close(enemy_loss(&r, 0), 14.5 * 1.10 * 1.04);
+    s.allies[1].stats.speed = 110.;
+    s.max_actions = 1;
+    let r = simulate(&s, 42).unwrap();
+    close(enemy_loss(&r, 0), 14.5);
+}
+
+#[test]
+fn second_rank_reduces_defense_per_paid_point_through_three_stacks() {
+    for cost in [1, 2, 3, 4] {
+        let mut s = stage(true);
+        s.allies[1].stats.speed = 120.;
+        s.allies[1].actions[0].sp_cost = cost;
+        s.ally_skill_points.initial = 4;
+        s.waves[0][0].stats.defense = 210.;
+        let mut b = build_at("s", 1306, Some(0.));
+        b.eidolons = 2;
+        install(&mut s, b);
+        let r = simulate(&s, 42).unwrap();
+        let stacks = f64::from(cost.min(3));
+        close(
+            enemy_loss(&r, 0),
+            200. * (1. + 0.04 * stacks) / (2. - 0.1 * stacks),
+        );
+    }
+}
+
+#[test]
+fn a_paid_extra_turn_can_unlock_the_next_free_skill() {
+    let mut s = stage(true);
+    s.allies[1].actions[0].sp_cost = 3;
+    let mut b = build_at("s", 1306, Some(0.));
+    b.traces.b2 = true;
+    install(&mut s, b);
+    s.mechanics.register_trigger(Trigger::new(
+        "a",
+        BattleEvent::BattleStart,
+        vec![Effect::Request {
+            kind: RequestKind::ExtraTurn,
+            action: Some("hit".into()),
+            target: Target::SelfUnit,
+        }],
+    ));
+    s.max_actions = 2;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "s").energy, 30.);
+    assert_eq!(r.ally_skill_points, 0);
+}

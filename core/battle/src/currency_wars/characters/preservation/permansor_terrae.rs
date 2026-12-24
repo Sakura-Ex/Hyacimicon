@@ -1,6 +1,15 @@
-//! 4.7 S2 后台腾荒。
+//! 4.8.0（1d1c113d0）S2 后台丹恒·腾荒，角色编号 141402。
+//!
+//! 星级参数取自 GridFightRoleStar 和 GridFightBackBESkillConfig 的
+//! 1414020201–03、1414020401–03。星魂取自 GridFightBackRoleRank 的 14140201–06。
 use crate::{
-    characters::attack_hit,
+    characters::{
+        attack_hit,
+        preservation::permansor_terrae::{
+            BOND, DRAGON, DRAGON_SHIELD, EARTH, EARTH_ACTIVE, SHIELD_RATIO,
+        },
+    },
+    currency_wars::twin_dragons,
     elements::{DamageElement, Element},
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
@@ -9,10 +18,13 @@ use crate::{
 };
 use Target::{AllEnemies, ContextTarget, SelfUnit};
 
-const SKILL: &str = "twin_dragons.skill";
-const SPIRIT: &str = "twin_dragons.spirit";
-const DEPLOYED: &str = "permansor_terrae.deployed";
-const BOND: &str = "twin_dragons.comrade";
+const SKILL: ActionKey = ActionKey::new("twin_dragons.skill");
+const SPIRIT: ActionKey = ActionKey::new("twin_dragons.spirit");
+const DEPLOYED: VariableKey = VariableKey::new(0, "permansor_terrae.deployed");
+const RANK_THREE: ModifierKey = ModifierKey::new("permansor_terrae.rank3");
+const RANK_FIVE: ModifierKey = ModifierKey::new("permansor_terrae.rank5");
+const HALO: ModifierKey = ModifierKey::new("permansor_terrae.vulnerability");
+
 fn n(value: f64) -> Expr {
     Expr::Constant { value }
 }
@@ -47,7 +59,7 @@ fn allies(area: TargetArea, effects: Vec<Effect>) -> Effect {
 fn front(effects: Vec<Effect>) -> Effect {
     allies(TargetArea::Row(BattleRow::Front), effects)
 }
-fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -61,14 +73,14 @@ fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
 fn listener(
     event: BattleEvent,
     subject: Option<&str>,
-    action: Option<&str>,
+    action: Option<ActionKey>,
     effects: Vec<Effect>,
 ) -> Trigger {
     Trigger {
         owner: String::new(),
         event,
         subject: subject.map(String::from),
-        action: action.map(String::from),
+        action: action.map(Into::into),
         uses: 0,
         effects,
         expires_on: None,
@@ -95,6 +107,7 @@ fn has_bond(target: Target) -> Condition {
     }
 }
 
+/// 按腾荒扣除转化部分的攻击力给同袍加攻，随来源面板变化重新求值。
 fn companion_bond(ratio: f64, rank: u8) -> ModifierDefinition {
     let mut properties = vec![PropertyChange {
         property: Property::Conversion {
@@ -127,14 +140,14 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
     }
 }
 
-fn blessing_value(key: &str) -> Expr {
+fn blessing_value(key: VariableKey) -> Expr {
     Expr::VariableOrDefault {
         key: key.into(),
         default: 0.,
     }
 }
 
-fn blessed(key: &str) -> Condition {
+fn blessed(key: VariableKey) -> Condition {
     Condition::Compare {
         left: blessing_value(key),
         comparison: Comparison::Greater,
@@ -144,23 +157,19 @@ fn blessed(key: &str) -> Condition {
 
 fn clear_earth() -> Effect {
     Effect::RemoveModifier {
-        id: "cyrene.earth".into(),
-        target: Target::AllAllies,
+        id: EARTH.into(),
+        target: Target::ParticipantRoster,
         from_any_source: true,
     }
 }
 
+/// 按停云的输出评分组抽取一名前台角色，选中后撤销旧同袍状态并绑定新同袍。
+/// 旧同袍即使暂离或倒下，回场后也不能与新同袍同时触发龙灵提前。
 fn skill(shield: Effect, scored: bool) -> Action {
     action(
         SKILL,
         ActionKind::Skill,
         vec![
-            when(blessed("cyrene.earth_active"), vec![clear_earth()]),
-            Effect::RemoveModifier {
-                id: BOND.into(),
-                target: Target::AllAllies,
-                from_any_source: false,
-            },
             Effect::WithTargets {
                 selection: TargetSelection {
                     area: TargetArea::RosterRow(BattleRow::Front),
@@ -173,15 +182,18 @@ fn skill(shield: Effect, scored: bool) -> Action {
                     ..TargetSelection::new(TargetSide::Friendly)
                 },
                 effects: vec![
+                    // 本次没有可选前台时，保留上次施放的同袍。
+                    when(blessed(EARTH_ACTIVE), vec![clear_earth()]),
+                    Effect::RevokeModifier { id: BOND.into() },
                     Effect::AddModifier {
                         id: BOND.into(),
                         stacks: n(1.),
                         target: ContextTarget,
                     },
                     when(
-                        blessed("cyrene.earth_active"),
+                        blessed(EARTH_ACTIVE),
                         vec![Effect::AddModifier {
-                            id: "cyrene.earth".into(),
+                            id: EARTH.into(),
                             stacks: n(1.),
                             target: ContextTarget,
                         }],
@@ -211,6 +223,7 @@ fn skill(shield: Effect, scored: bool) -> Action {
     )
 }
 
+/// 龙灵先驱散再加盾，随后发动一次四段追击。同袍的附伤沿用自己的属性和暴击。
 fn spirit(
     front_elements: &[(usize, Element)],
     shield: Effect,
@@ -239,8 +252,9 @@ fn spirit(
             _ => 1.,
         };
     for &(i, element) in front_elements {
+        // BattleEventOwner 从 AllTeamMemberWithUnselectable 中查找同袍。
         attack.push(allies(
-            TargetArea::Ally(i),
+            TargetArea::AllyIncludingUnselectable(i),
             vec![when(
                 has_bond(ContextTarget),
                 vec![Effect::AdditionalDamage {
@@ -258,9 +272,9 @@ fn spirit(
         ));
         // 1141525。由同袍出伤，四段攻击结束后读取当下剩余的所有护盾。
         attack.push(when(
-            blessed("cyrene.dragon"),
+            blessed(DRAGON),
             vec![allies(
-                TargetArea::Ally(i),
+                TargetArea::AllyIncludingUnselectable(i),
                 vec![when(
                     has_bond(ContextTarget),
                     vec![Effect::AdditionalDamage {
@@ -273,7 +287,12 @@ fn spirit(
                                 field: crate::expression::TargetHealthField::Shield,
                             }
                             .into(),
-                            right: blessing_value("cyrene.shield_ratio").into(),
+                            // 倍率写在各前台候选人身上，按附伤来源读取。
+                            right: Expr::VariableOrDefault {
+                                key: SHIELD_RATIO.into(),
+                                default: 0.,
+                            }
+                            .into(),
                         },
                         element: DamageElement::Fixed { element },
                         attack_type: AttackType::Pursued,
@@ -289,26 +308,27 @@ fn spirit(
         SPIRIT,
         ActionKind::FollowUp,
         vec![
-            front(vec![
-                Effect::DispelLatest {
+            allies(
+                TargetArea::RowIncludingUnselectable(BattleRow::Front),
+                vec![Effect::DispelLatest {
                     kind: StatusKind::Debuff,
                     target: ContextTarget,
-                },
-                shield,
-            ]),
+                }],
+            ),
+            front(vec![shield]),
             Effect::AttackInstance { effects: attack },
             when(
-                blessed("cyrene.dragon"),
+                blessed(DRAGON),
                 vec![Effect::SetDynamicValue {
-                    key: "cyrene.dragon".into(),
+                    key: DRAGON.into(),
                     target: SelfUnit,
-                    value: plus(blessing_value("cyrene.dragon"), -1.),
+                    value: plus(blessing_value(DRAGON), -1.),
                 }],
             ),
             when(
-                blessed("cyrene.dragon_shield"),
+                blessed(DRAGON_SHIELD),
                 vec![Effect::SetDynamicValue {
-                    key: "cyrene.dragon_shield".into(),
+                    key: DRAGON_SHIELD.into(),
                     target: SelfUnit,
                     value: n(0.),
                 }],
@@ -318,6 +338,7 @@ fn spirit(
     )
 }
 
+/// 安装后台战技与龙灵。双龙吟由运营提供绑定，饮月终结技监听独立按参战实例登记。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -329,7 +350,7 @@ pub(crate) fn install(
     let rank = input.eidolons;
     let bond = companion_bond([0.15, 0.2, 0.3][star], rank);
     scene
-        .register_modifier(BOND, bond, None)
+        .register_modifier(BOND.name(), bond, None)
         .map_err(|_| duplicate)?;
     let healing = team
         .input
@@ -358,13 +379,14 @@ pub(crate) fn install(
         0.
     };
     let skill_ratio = [0.44, 0.66, 0.88][star];
-    let skill_flat = [600., 900., 1200.][star] + bonus;
+    let skill_flat = [600., 900., 1200.][star];
     let strength = [0.8, 1., 1.2][star];
     let total = |stat| Expr::Attribute {
         stat,
         read: Read::Total,
     };
     let amount = |ratio, flat| mul(plus(mul(total(Attribute::Attack), ratio), flat), strength);
+    // StackShield.MaxStack 读取战技基础固定值。治疗赋能只加在每次施加量上。
     let cap = Expr::Multiply {
         left: mul(amount(skill_ratio, skill_flat), 3.).into(),
         right: plus(total(Attribute::ShieldBonus), 1.).into(),
@@ -386,11 +408,11 @@ pub(crate) fn install(
     // S2 龙灵每次出手已有攻击和护盾，指定祝福仅强化下一次出手。
     let spirit_shield = shield(Expr::Multiply {
         left: spirit_amount.into(),
-        right: plus(mul(blessing_value("cyrene.dragon_shield"), 0.5), 1.).into(),
+        right: plus(mul(blessing_value(DRAGON_SHIELD), 0.5), 1.).into(),
     });
     let spirit_action = spirit(&front_elements, spirit_shield, [1., 2., 4.][star], input);
     scene.add_action(skill(
-        shield(amount(skill_ratio, skill_flat)),
+        shield(amount(skill_ratio, skill_flat + bonus)),
         !team.input.scores.is_empty(),
     ));
     scene.set_automatic();
@@ -411,7 +433,26 @@ pub(crate) fn install(
         scene.set_value(target_score_key(id), weight);
     }
 
-    scene.set_value(DEPLOYED.into(), 0.);
+    scene.set_variable(DEPLOYED, 0.)?;
+    if team
+        .input
+        .twin_dragons
+        .as_ref()
+        .is_some_and(|pair| pair.companion == scene.owner())
+    {
+        scene
+            .set_variable(twin_dragons::CHARGE, twin_dragons::INITIAL_CHARGE)
+            .map_err(|_| "conflicting twin dragons charge")?;
+    }
+    if team
+        .base_ids()
+        .values()
+        .any(|&id| id == crate::characters::remembrance::cyrene::BASE_ID)
+    {
+        for key in [EARTH_ACTIVE, DRAGON, DRAGON_SHIELD] {
+            scene.set_variable(key, 0.)?;
+        }
+    }
     scene.add_trigger(listener(
         BattleEvent::ActionEnd,
         Some(scene.owner()),
@@ -430,7 +471,7 @@ pub(crate) fn install(
         if base_id != 1213 || rank == 0 {
             continue;
         }
-        let ultimate = Some(crate::characters::destruction::imbibitor_lunae::ULTIMATE.name());
+        let ultimate = Some(crate::characters::destruction::imbibitor_lunae::ULTIMATE);
         scene.add_trigger(listener(
             BattleEvent::BeforeSkillUse,
             Some(subject),
@@ -449,14 +490,14 @@ pub(crate) fn install(
     install_ranks(scene, rank)
 }
 
+/// 三、五魂分别提供全队增幅。六魂随存活同袍刷新，覆盖暂时不可选的敌人。
 fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String> {
     let conflict = |id: &str| format!("conflicting Permansor Terrae modifier {id}");
-    for level in [3, 5] {
+    for (level, id) in [(3, RANK_THREE), (5, RANK_FIVE)] {
         if rank >= level {
-            let id = format!("permansor_terrae.rank{level}");
             scene
                 .register_modifier(
-                    &id,
+                    id.name(),
                     status(vec![PropertyChange {
                         property: Property::CurrencyWars(CurrencyWarsProperty::IndependentBonus),
                         value: n(0.03),
@@ -467,9 +508,9 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String>
             scene.add_opening(
                 priority::EnterBattle::CharacterBuff,
                 vec![Effect::AddModifier {
-                    id,
+                    id: id.into(),
                     stacks: n(1.),
-                    target: Target::AllAllies,
+                    target: Target::TeamAuraRecipients,
                 }],
             );
         }
@@ -477,10 +518,9 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String>
     if rank < 6 {
         return Ok(());
     }
-    const HALO: &str = "permansor_terrae.vulnerability";
     scene
         .register_modifier(
-            HALO,
+            HALO.name(),
             status(vec![PropertyChange {
                 property: Property::Vulnerability,
                 value: n(0.2),
@@ -493,17 +533,20 @@ fn install_ranks(scene: &mut CharacterSetup<'_>, rank: u8) -> Result<(), String>
         vec![
             Effect::RemoveModifier {
                 id: HALO.into(),
-                target: AllEnemies,
+                target: Target::EnemyAuraRecipients,
                 from_any_source: false,
             },
-            front(vec![when(
-                has_bond(ContextTarget),
-                vec![Effect::AddModifier {
-                    id: HALO.into(),
-                    stacks: n(1.),
-                    target: AllEnemies,
-                }],
-            )]),
+            allies(
+                TargetArea::RosterRowIncludingUnselectable(BattleRow::Front),
+                vec![when(
+                    has_bond(ContextTarget),
+                    vec![Effect::AddModifier {
+                        id: HALO.into(),
+                        stacks: n(1.),
+                        target: Target::EnemyAuraRecipients,
+                    }],
+                )],
+            ),
         ]
     };
     scene.add_trigger(listener(

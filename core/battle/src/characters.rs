@@ -36,6 +36,7 @@ pub(crate) mod erudition;
 pub(crate) mod hunt;
 pub(crate) mod harmony {
     pub(crate) mod hanya;
+    pub(crate) mod sparkle;
     pub(crate) mod tribbie;
 }
 pub(crate) mod nihility {
@@ -49,6 +50,7 @@ pub(crate) mod nihility {
 pub(crate) mod preservation {
     pub(crate) mod aventurine;
     pub(crate) mod fu_xuan;
+    pub(crate) mod permansor_terrae;
 }
 pub(crate) mod remembrance;
 

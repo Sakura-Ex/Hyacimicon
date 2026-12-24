@@ -360,7 +360,8 @@ fn healing_branch_increases_the_companions_speed_and_front_shield() {
     let normal = first(ImbibitorLunaePath::Counter);
     let healed = first(ImbibitorLunaePath::Healing);
     assert!(normal.1 > 0.);
-    assert!(healed.0 > normal.0 && healed.1 > normal.1);
+    assert!(healed.0 > normal.0);
+    close(healed.1, 604.4 * 0.8 * 3.);
 }
 
 fn enhance(
@@ -450,7 +451,7 @@ fn ten_paid_points_guarantee_a_combo_and_six_fresh_scales_before_selection() {
 fn two_actions_charge_the_joint_attack_once_and_shield_only_the_front() {
     for (path, shield) in [
         (ImbibitorLunaePath::Counter, 300.),
-        (ImbibitorLunaePath::Summon, 375.),
+        (ImbibitorLunaePath::Summon, 550.),
     ] {
         let mut s = war(1, 0, path);
         assert_eq!(s.allies.len(), 3);
@@ -631,7 +632,7 @@ fn all_four_explicit_paths_apply_together() {
         }
         s.max_actions = 2;
         let r = simulate(&s, 42).unwrap();
-        close(state(&r, "friend").shield, 450.);
+        close(state(&r, "friend").shield, 800.);
     }
 }
 
@@ -1060,5 +1061,99 @@ fn auto_uses_distinct_health_curves_for_basic_and_enhanced_tiers() {
                 assert!(damage(primary) > damage(i), "tier {points}, enemy {i}");
             }
         }
+    }
+}
+
+#[test]
+fn joint_attack_preserves_the_thirteenth_point() {
+    let mut s = paired(1, 0, vec![], 55.);
+    s.max_actions = 3;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "terra").dynamic_values["twin_dragons.charge"], 1.);
+    close(state(&r, "friend").shield, 300. + 604.4 * 0.8);
+}
+
+#[test]
+fn sparkle_and_both_dragons_use_the_final_capacity_in_either_installation_order() {
+    use BattleRow::{Back, Front};
+    for reverse in [false, true] {
+        let mut s = super::quantum_scene(
+            vec![
+                (unit("moon", 100.), Front),
+                (unit("sparkle", 1.), Front),
+                (unit("terra", 1.), Back),
+            ],
+            3,
+        );
+        let mut moon = build(121302);
+        moon.stars = 3;
+        let mut back = CharacterBuild::new("terra", 141402);
+        back.stars = 3;
+        let mut sparkle = super::build_at("sparkle", 130602, Some(0.));
+        sparkle.eidolons = 4;
+        let mut lineup = [moon, back, sparkle];
+        if reverse {
+            lineup.reverse();
+        }
+        s.ally_skill_points.initial = 5;
+        s.install_lineup(
+            &lineup,
+            TeamBuild {
+                twin_dragons: Some(pair()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(s.ally_skill_points.maximum, 13);
+        assert_eq!(
+            s.allies[0]
+                .actions
+                .iter()
+                .filter(|a| a.kind == ActionKind::Basic)
+                .map(|a| a.sp_cost)
+                .max(),
+            Some(21)
+        );
+        // 自然回合提供三层，预置五层，刚好达到八层上限。
+        s.mechanics.register_trigger(Trigger::new(
+            "moon",
+            BattleEvent::BattleStart,
+            vec![Effect::AddModifier {
+                id: "imbibitor_lunae.scales".into(),
+                stacks: battle_core::expression::Expression::Constant { value: 5. },
+                target: Target::SelfUnit,
+            }],
+        ));
+        s.ally_skill_points.initial = 13;
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let d = enhance(&s, &mut session, 21, DecisionPoint::NormalTurn);
+        session
+            .submit_targeted(d.id, current_basic(&s, &d), "f1")
+            .unwrap();
+        assert!(!matches!(
+            session.advance().unwrap(),
+            BattleStep::Decision(_)
+        ));
+        let result = session.into_result().unwrap();
+        assert_eq!(result.ally_skill_points, 0);
+        close(
+            state(&result, "terra").dynamic_values["twin_dragons.charge"],
+            10.,
+        );
+    }
+}
+
+#[test]
+fn summon_shield_adds_percentage_points_to_base_max_hp_rate() {
+    for (star, rate) in [(1, 0.55), (2, 0.65), (3, 0.80)] {
+        let mut s = war(star, 0, ImbibitorLunaePath::Summon);
+        s.allies[1].stats.max_hp = 1730.;
+        for foe in &mut s.waves[0] {
+            foe.stats.max_hp = 1e8;
+            foe.initial_hp = 1e8;
+        }
+        s.max_actions = 2;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "friend").shield, 1730. * rate);
     }
 }

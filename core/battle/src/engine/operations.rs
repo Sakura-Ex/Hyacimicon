@@ -165,7 +165,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .map(|a| a.actor)
     }
 
-    /// 普攻从自身状态抵扣，返回实际战技点费用和抵扣状态的位置。
+    /// 先检查战技免耗，再计算强化普攻抵扣。返回实付点数和需要扣层的状态位置。
     pub(super) fn sp_payment(
         &self,
         actor: usize,
@@ -173,6 +173,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
     ) -> (u8, Option<usize>) {
         let cost = mode.sp_cost(action);
+        if cost > 0 && action.kind == ActionKind::Skill {
+            let unit = &self.units[actor];
+            if self
+                .input
+                .mechanics
+                .free_skill_modifiers
+                .get(unit.spec.id)
+                .is_some_and(|key| self.modifier_index.has(&unit.modifiers, key))
+            {
+                return (0, None);
+            }
+        }
         if cost == 0 || action.kind != ActionKind::Basic {
             return (cost, None);
         }

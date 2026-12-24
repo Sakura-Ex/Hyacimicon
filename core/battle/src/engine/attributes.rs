@@ -383,6 +383,7 @@ impl<F: DamageFormula> State<'_, F> {
             | Attribute::EffectRes
             | Attribute::ControlRes
             | Attribute::SuperBreakBonus
+            | Attribute::OutgoingVulnerability
             | Attribute::BreakVulnerability => 0.0,
             Attribute::Taunt => stats.taunt,
             Attribute::DefenseReduction => stats.defense_reduction,

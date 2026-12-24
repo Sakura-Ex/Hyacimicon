@@ -385,6 +385,7 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::HasSelectableEnemy => self.has_selectable_enemy(actor),
             Condition::HasLivingEnemy => self.has_living_enemy(actor),
             Condition::ElationPromoted => self.elation_promoted(actor),
+            Condition::HasAhaMoment => self.input.mechanics.aha_moment.is_some(),
             Condition::ExtraTurn => self.in_extra_turn(actor),
             Condition::HasBanger => self.banger(actor) > 0.,
             Condition::AbilityTargetIsSelf => self.bound_target == Some(actor),

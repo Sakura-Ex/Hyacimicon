@@ -43,6 +43,7 @@ mod rappa;
 mod reporter_photos;
 mod serval;
 mod silver_wolf_999;
+mod sparkle;
 mod speed;
 mod starskiff;
 mod trailblazer;

@@ -558,6 +558,20 @@ pub enum Effect {
     SkillPoints {
         amount: crate::expression::Expression,
     },
+    /// 恢复共享战技点，将超出当前上限的部分累加至施放者的储备。
+    RecoverSkillPoints {
+        /// 本次尝试恢复的点数。
+        amount: u8,
+        /// 角色组装时登记的储备变量名。
+        reserve: String,
+        /// 多次溢出合计可保留的点数。
+        cap: u8,
+    },
+    /// 在同阵营参战角色的回合结束事件中逐点消耗储备，直至补满或用尽。
+    RefillSkillPoints {
+        /// 扣减监听者名下的储备变量。
+        reserve: String,
+    },
     /// 按执行者表达式计算固定能量变化。
     DynamicEnergy {
         /// 按所属效果解释的数值或变化量。
@@ -1043,6 +1057,8 @@ pub enum Condition {
     HasLivingEnemy,
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
     ElationPromoted,
+    /// 场景已安装阿哈时刻，可以接收笑点。
+    HasAhaMoment,
     ExtraTurn,
     HasBanger,
     /// 单体目标已登记可独立触发的欢愉技。

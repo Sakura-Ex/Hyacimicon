@@ -466,6 +466,12 @@ impl Scenario {
             for &(i, build, reg) in &registered {
                 team.base_ids.insert(build.owner.clone(), reg.base_id);
                 scene.prepare_character(i, build, reg)?;
+                // 先汇总留场角色的容量，再按最终上限生成各档强化动作。
+                let points = &mut scene.ally_skill_points;
+                points.maximum = points
+                    .maximum
+                    .checked_add((reg.growth.skill_point_bonus)(build))
+                    .ok_or("skill point maximum overflow")?;
             }
             scene.mechanics.validate_positions(slots.len())?;
             let mut moment = team.input.moment.take();

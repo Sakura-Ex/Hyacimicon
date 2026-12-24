@@ -755,6 +755,8 @@ pub(super) struct State<'a, F> {
     pub(super) wave: usize,
     /// 双方当前战技点，零索引为我方。
     pub(super) sp: [u8; 2],
+    /// 双方当前战技点上限，随提供容量的角色退场而变化。
+    pub(super) sp_limit: [u8; 2],
     #[cfg(feature = "diagnostics")]
     /// 是否启用本场诊断回放。
     pub(super) trace: bool,
@@ -1149,6 +1151,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             actions: 0,
             wave: 0,
             sp: [s.ally_skill_points.initial, s.enemy_skill_points.initial],
+            sp_limit: [s.ally_skill_points.maximum, s.enemy_skill_points.maximum],
             #[cfg(feature = "diagnostics")]
             trace,
             #[cfg(feature = "diagnostics")]
@@ -1618,11 +1621,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 按资源侧索引取得共享战技点上限。
     pub(super) fn sp_max(&self, side: usize) -> u8 {
-        if side == 0 {
-            self.input.ally_skill_points.maximum
-        } else {
-            self.input.enemy_skill_points.maximum
-        }
+        self.sp_limit[side]
     }
 
     /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。

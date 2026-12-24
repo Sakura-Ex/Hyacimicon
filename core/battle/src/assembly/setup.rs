@@ -41,7 +41,7 @@ pub(crate) struct CharacterSetup<'a> {
     pub(super) allies: &'a mut [Unit],
     pub(super) mechanics: &'a mut Mechanics,
     pub(super) waves: &'a [Vec<Unit>],
-    skill_point_maximum: &'a mut u8,
+    skill_point_maximum: u8,
     pub(super) moment: &'a mut Option<AhaMoment>,
     after_install: &'a mut AfterInstall,
 }
@@ -69,7 +69,7 @@ impl Scenario {
             allies: &mut self.allies,
             mechanics: &mut self.mechanics,
             waves: &self.waves,
-            skill_point_maximum: &mut self.ally_skill_points.maximum,
+            skill_point_maximum: self.ally_skill_points.maximum,
             moment,
             after_install,
         })
@@ -361,11 +361,8 @@ impl CharacterSetup<'_> {
         }
     }
 
-    pub(crate) fn increase_skill_point_maximum(&mut self, amount: u8) -> Result<u8, String> {
-        *self.skill_point_maximum = self
-            .skill_point_maximum
-            .checked_add(amount)
-            .ok_or("skill point maximum overflow")?;
-        Ok(*self.skill_point_maximum)
+    /// 返回所有留场角色的容量加成生效后的战技点上限。
+    pub(crate) fn skill_point_maximum(&self) -> u8 {
+        self.skill_point_maximum
     }
 }

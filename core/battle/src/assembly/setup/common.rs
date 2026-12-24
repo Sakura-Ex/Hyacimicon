@@ -4,6 +4,35 @@ use crate::model::ActionKey;
 use std::collections::BTreeMap;
 
 impl CharacterSetup<'_> {
+    /// 让战技的可用性检查和实际扣费遵循同一免耗条件。
+    pub(crate) fn free_skill_while(&mut self, key: ModifierKey) {
+        self.mechanics
+            .free_skill_modifiers
+            .insert(self.allies[self.index].id.clone(), key.into());
+    }
+
+    /// 登记本人的在场容量。组装时已计入上限，最终退场才撤回。
+    pub(crate) fn lose_skill_point_capacity_on_exit(&mut self, amount: u8) {
+        self.mechanics
+            .skill_point_capacity_loss
+            .insert(self.allies[self.index].id.clone(), amount);
+    }
+
+    /// 在自然回合和额外回合结束时，用当前角色的储备补足共享战技点。
+    ///
+    /// 执行时按回合来源核对参战身份，排除召唤物行动轴、忆灵和敌方回合。
+    pub(crate) fn refill_skill_points_on_turn_end(&mut self, reserve: VariableKey) {
+        for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
+            self.add_trigger(Trigger::new(
+                self.owner(),
+                event,
+                vec![Effect::RefillSkillPoints {
+                    reserve: reserve.into(),
+                }],
+            ));
+        }
+    }
+
     /// 将逐段选招绑定到当前实例的终结技。子动作只在连续操作中开放。
     pub(crate) fn set_combo_sequence(&mut self, rule: ComboSequence) {
         self.mechanics

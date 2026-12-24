@@ -1319,6 +1319,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     state.activate_ultimate(actor, recipient, action)
                 })?;
             }
+            Effect::RecoverSkillPoints {
+                amount,
+                ref reserve,
+                cap,
+            } => self.recover_skill_points(actor, action, amount, reserve, cap)?,
+            Effect::RefillSkillPoints { ref reserve } => {
+                if self.event.source.and_then(Source::unit).is_some_and(|i| {
+                    self.units[i].ally == self.units[actor].ally
+                        && self.is_participating_character(i)
+                }) {
+                    self.refill_skill_points(actor, action, reserve)?;
+                }
+            }
             Effect::SkillPoints { ref amount } => {
                 let points = self.evaluate(actor, amount)?;
                 self.change_points(

@@ -46,6 +46,15 @@ fn listen(owner: &str, event: BattleEvent, effects: Vec<Effect>) -> Trigger {
     }
 }
 
+/// 三星饮月提高全队上限，并在自身自然回合开始时恢复同样数量的战技点。
+pub(crate) fn skill_point_bonus(input: &CharacterBuild) -> u8 {
+    if input.stars == 3 {
+        5
+    } else {
+        0
+    }
+}
+
 /// 按运营传入的星级与赋能安装前台饮月。腾荒与龙灵由双龙吟的组装流程处理。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
@@ -58,8 +67,8 @@ pub(crate) fn install(
     };
     scene.set_panel_base(Some([200., 320., 2000.][i]), None, 1.25, 0.1)?;
     let owner = scene.owner().to_owned();
-    let extra = if input.stars == 3 { 5 } else { 0 };
-    let maximum = scene.increase_skill_point_maximum(extra)?;
+    let extra = skill_point_bonus(input);
+    let maximum = scene.skill_point_maximum();
     let mut natural = vec![];
     if extra > 0 {
         natural.push(Effect::SkillPoints {

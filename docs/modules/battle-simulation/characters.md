@@ -11,7 +11,7 @@
 
 每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030、035 的检查。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
 
-开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 038](priority-checklist.md#图鉴第二十六至三十八位的开场与追击)。
+开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 039](priority-checklist.md#图鉴第二十六至三十九位的开场与追击)。
 
 ## 角色数据版本
 
@@ -37,8 +37,9 @@
 | 5 | 036 娜塔莎 | 005 卡芙卡，本体 1005、S2 前台 100502 | [混编](../../../core/battle/tests/currency_wars/natasha.rs)检查反序装配、裂伤引爆和自然跳伤。[卡芙卡](../../../core/battle/tests/currency_wars/kafka.rs)检查追击次数、分支隔离与支配分类重配。 |
 | 6 | 037 白露 | 006 克拉拉，本体 1107、S2 前后台 110702 | [混编](../../../core/battle/tests/currency_wars/bailu.rs)检查多段群攻的治疗与反击、反序装配。[克拉拉](../../../core/battle/tests/currency_wars/clara.rs)检查手动分支、自动决策和反击重选。 |
 | 7 | 038 云璃 | 007 丹恒·饮月，本体 1213、S2 前台 121302 | [云璃](../../../core/battle/tests/currency_wars/yunli.rs)检查格挡、锋还和装备件数。[饮月](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)检查分支独立、六魂和反击计数。 |
+| 8 | 039 花火 | 008 丹恒·腾荒，S2 后台 141402 | [花火](../../../core/battle/tests/currency_wars/sparkle.rs)检查溢出、免耗、身高与笑点。[腾荒](../../../core/battle/tests/currency_wars/permansor_terrae.rs)检查换同袍与龙灵驱散。[混编](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)检查战技点上限、强化档位和合击余量。 |
 
-下一组为 039 花火与 008 丹恒·腾荒。下一次定期清理在 040。
+下一组为 040 知更鸟与 009 雪衣。下一次定期清理在 040。
 
 ## 统一组装
 
@@ -73,7 +74,7 @@
 
 欢愉角色在组装时确定技能顺序和监听条件。爻光分别配置结界持续时间、回点时机、附伤目标和二魂的生效条件。砂金·戏浪分别配置追击分类、队友奖励和升格加速。银狼 LV.999 按形态确定额外回合是否消耗变身。三人的规则均按实例名绑定，角色组装时写入 `mechanics.characters`。
 
-已盘点 001 至 038。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）和云璃已有前后台两套行为。
+已盘点 001 至 039。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘、飞霄和花火。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿、娜塔莎和白露有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶、开拓者（欢愉）和云璃已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)已按 4.8 核对。翡翠本体和后台的动作、状态与数值使用强类型键，保留旧名称供场景与观测使用。对照 `dfdfe3337` 和 `1d1c113d0`，技能倍率、星魂与星级参数保持一致。前后台普攻自动选择扩散中心时评估邻位、量子弱点和击破状态。4.8 后台另给当前生命最低者加分。依据为 Avatar_Jade_00_ComplexSkillAI 和 S2 后台评分，公开对照见[后台图鉴](https://wiki.biligame.com/sr/货币战争/翡翠)及[本体英文说明](https://www.prydwen.gg/star-rail/characters/jade)。
 
@@ -105,9 +106,9 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [038 云璃](#038-云璃)，下一组是 **039 花火与 008 丹恒·腾荒**。下表的未确认项保留到第一版验收。
+当前已推进到 [039 花火](#039-花火)，下一组是 **040 知更鸟与 009 雪衣**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 038 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 039 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
@@ -149,6 +150,17 @@ scene.install_lineup(&builds, team)?;
 | 036 娜塔莎 | 本体 1105、S2 110502，一至四星、零至六魂、持续治疗、急救和裂伤 | [专项](../../../core/battle/tests/currency_wars/natasha.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
 | 037 白露 | 本体 1211、S2 121102，一至四星、零至六魂、弹射治疗、生息、致命救治和同羁绊增伤 | [专项](../../../core/battle/tests/currency_wars/bailu.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
 | 038 云璃 | 本体 1221、S2 122102，前后台一至四星、零至六魂、格挡、勘破、锋还和装备倍率 | [专项](../../../core/battle/tests/currency_wars/yunli.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
+| 039 花火 | 强化本体 1306、S2 前台 130602 一至四星，零至六魂、幻相、谜诡、谜语和战技点储备 | [专项](../../../core/battle/tests/currency_wars/sparkle.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
+
+### 039 花火
+
+按 4.8.0 `TurnBasedGameData@1d1c113d0` 核对强化技能组 1130601–07、行迹 11306101–03、星魂 1130601–06 和 GridFightFrontSkill 1306020301–04。参照[英文图鉴](https://wiki.hoyolab.com/pc/hsr/entry/1807?lang=en-us)、[花火](https://wiki.biligame.com/sr/花火)与[货币战争花火](https://wiki.biligame.com/sr/货币战争/花火)。
+
+[强化本体](../../../core/battle/src/characters/harmony/sparkle.rs)增加两点战技点上限，四魂再加一点。整队先汇总上限，饮月再生成强化档位。战技给队友提前 50% 行动，对自己施放时仅获得增益。幻相按实付点数叠至三层。谜诡按攻击者持有状态增加每层易伤。终结技回六点，四魂再回一点，溢出最多存十点。我方角色回合结束时按缺口补点。
+
+[S2 前台](../../../core/battle/src/currency_wars/characters/harmony/sparkle.rs)终结技额外施加谜语，易伤为每星 6% 加每层身高 6%，持续三个花火回合。公开图鉴三星写作 12%，本版 1306020303 取 18%。场上有阿哈时刻时每星获得 10 笑点。后台仅参与运营羁绊统计。
+
+退场按 PassiveSkill_Listen 的 OnDestroy 撤回两点容量，四魂额外一点暂按保留处理，余额超限时截断，未产生支出。即时复活保留完整容量。自动战技沿用队伍输出评分，终结技按 OnlyBuff 排序。真实暴击需求权重、谜语仍生效时终结技评分乘 0.2 对自动插入顺序的影响和四魂退场结果待校准。
 
 ### 038 云璃
 
@@ -398,12 +410,12 @@ scene.install_lineup(&builds, team)?;
 
 ### 008 丹恒·腾荒
 
-- [后台腾荒](../../../core/battle/src/currency_wars/characters/preservation/permansor_terrae.rs)按存护命途注册。运营决定双方上场、装备复制与羁绊，详见[备战规则](../run/README.md)。双龙吟模块只结算绑定、充能和合击。腾荒可独立组装，后台自动施放战技，首次选中同袍时部署龙灵，再次施放保留进度。
+- [后台腾荒](../../../core/battle/src/currency_wars/characters/preservation/permansor_terrae.rs)按存护命途注册。运营决定双方上场、装备复制与羁绊，详见[备战规则](../run/README.md)。[双龙吟](../../../core/battle/src/currency_wars/twin_dragons.rs)按运营绑定结算。初始 8 点，饮月行动加 2 点，腾荒或龙灵行动加 1 点。合击扣 12 点，保留余量。合击盾按各自生命上限的 30% 计算，召唤赋能使一至三星的比例分别升至 55%、65%、80%。治疗赋能增加腾荒每次施盾量，叠盾上限仍按战技基础盾计算。换同袍时清除旧绑定，龙灵驱散包含暂不可选的前台。参照[玩法腾荒](https://wiki.biligame.com/sr/货币战争/丹恒•腾荒)与[双龙吟](https://wiki.biligame.com/sr/货币战争/羁绊/双龙吟)，星级和效果采用 S2 表。腾荒可独立组装，后台自动施放战技，首次选中同袍时部署龙灵，再次施放保留进度。
 - 战技和龙灵共用三回合叠盾，按施加时的攻击力和护盾量加成计算战技三倍上限。同袍攻击开始时龙灵提前 15%。龙灵为前台驱散最新的一个负面效果并加盾，对每名敌人造成四段物理追击，再由同袍按自己的属性、暴击和伤害面板造成一次附伤。传入击破参数时每段物理追击削韧 5。
 - 一魂监听饮月终结技开始并恢复战技点，二魂在终结技结束后拉条，龙灵附伤和基础盾翻倍。三、五魂各提供 3% 全队独立增幅。四魂给同袍减伤。六魂增加附伤倍率和同袍无视防御，随同袍和敌人进出场刷新全敌易伤。
-- 依据 4.7 S2 TurnBasedGameData 版本 dfdfe3337，核对 GridFightBackBESkillConfig 1414020201–03、1414020401–03，GridFightBackRoleRank 14140201–06，BattleEvent_GridFight_S2_DanHengPT_00 的 Ability 与 Config。该后台形态使用战技与龙灵，未注册常规模式基础角色 1414。
+- 依据 4.8.0 S2 `TurnBasedGameData@1d1c113d0`，核对 GridFightBackBESkillConfig 1414020201–03、1414020401–03，GridFightBackRoleRank 14140201–06，BattleEvent_GridFight_S2_DanHengPT_00 的 Ability 与 Config。该后台形态使用战技与龙灵，未注册常规模式基础角色 1414。
 - 自动选人沿用 Avatar_Tingyun_00_ComplexSkillAI 的 Base_Tingyun_CompareDPT。配置给出 DamageNeedAttack 默认 0.1 和 DamageCarry 指数 2。模拟按非负输出评分平方乘标签权重抽取前台，未传评分或全零时等概率抽取。权重组合为推断，真实战力输入和同袍死亡、复活及不可选时的龙灵行为待实战核对。
-- 11 项专项回归通过，覆盖动态盾量、三档行动速度、同袍选人和伤害归属、四段命中、拉条、星魂、固定与动态盾量上限表达式及回放。工作区启用战斗诊断时 1249 项通过，战斗默认配置 608 项通过。
+- 16 项腾荒专项覆盖动态盾量、三档行动速度、同袍选人、四段命中、拉条、星魂、驱散与换人。合击盾按无固定时限、再次合击覆盖处理，跨回合存续待实测。整局和全仓结果见[第八轮迁移](cleanup.md#039-第八轮角色迁移)。
 
 ### 007 丹恒·饮月
 

@@ -55,12 +55,15 @@ pub struct CharacterRegistration {
 /// 形态继承本体的试用等级。玩法可单独指定星级上限和额外养成选项。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Growth {
+    /// 组装动作前计入全队的战技点上限增量。
+    pub(super) skill_point_bonus: fn(&CharacterBuild) -> u8,
     trial_elation: Option<u8>,
     pub(super) max_stars: Option<u8>,
     pub(super) console: Option<ConsoleValidator>,
 }
 
 pub(super) const STANDARD: Growth = Growth {
+    skill_point_bonus: |_| 0,
     trial_elation: None,
     max_stars: None,
     console: None,
@@ -598,7 +601,35 @@ const YUNLI: CharacterRegistration = CharacterRegistration {
     install: |scene, build, _, _| crate::characters::destruction::yunli::install(scene, build),
 };
 
+/// 强化花火沿用账号角色编号，技能等级和星魂取强化技能组。
+const SPARKLE: CharacterRegistration = CharacterRegistration {
+    id: 1306,
+    base_id: 1306,
+    growth: Growth {
+        skill_point_bonus: crate::characters::harmony::sparkle::skill_point_bonus,
+        ..STANDARD
+    },
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Harmony),
+    form: CharacterForm::Base,
+    element: Element::Quantum,
+    row: BattleRow::Front,
+    max_energy: 110.,
+    initial_energy: 0.,
+    install: |scene, build, _, team| {
+        crate::characters::harmony::sparkle::install_with(scene, build, team, vec![])
+    },
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    SPARKLE,
+    CharacterRegistration {
+        id: 130602,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 55.,
+        install: crate::currency_wars::characters::harmony::sparkle::install,
+        ..SPARKLE
+    },
     YUNLI,
     CharacterRegistration {
         id: 122102,
@@ -913,6 +944,11 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     IMBIBITOR_LUNAE,
     CharacterRegistration {
         id: 121302,
+        growth: Growth {
+            skill_point_bonus:
+                crate::currency_wars::characters::destruction::imbibitor_lunae::skill_point_bonus,
+            ..IMBIBITOR_LUNAE.growth
+        },
         form: CharacterForm::FrontReplacement,
         initial_energy: 70.,
         install: |scene, input, _, team| {

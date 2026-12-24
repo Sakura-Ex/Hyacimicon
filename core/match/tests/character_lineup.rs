@@ -2752,6 +2752,19 @@ fn bailu_uses_live_membership_even_below_activation_and_replaces_stale_bindings(
 
 #[test]
 fn yunli_counts_the_actual_equipment_of_both_dragons_and_changes_kit_on_swap() {
+    check_two_cost_partner(122102, |s, y, front| {
+        assert_eq!(s.allies[y].max_energy, if front { 240. } else { 120. });
+    });
+}
+
+#[test]
+fn sparkle_capacity_follows_the_current_position_with_both_dragons() {
+    check_two_cost_partner(130602, |s, _, front| {
+        assert_eq!(s.ally_skill_points.maximum, if front { 7 } else { 5 });
+    });
+}
+
+fn check_two_cost_partner(id: u32, check: impl Fn(&Scenario, usize, bool)) {
     let mut catalog =
         CharacterCatalog::new([2, 1, 0, 0, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     let paths = [200602, 200402, 201002, 200802].map(|id| {
@@ -2760,7 +2773,7 @@ fn yunli_counts_the_actual_equipment_of_both_dragons_and_changes_kit_on_swap() {
             .unwrap()
     });
     catalog
-        .bind_s2_roles(&[100402, 111202, 122102, 121302, 141402])
+        .bind_s2_roles(&[100402, 111202, id, 121302, 141402])
         .unwrap();
     let source = catalog.character_id(5, 0);
     let lineup = [
@@ -2822,7 +2835,7 @@ fn yunli_counts_the_actual_equipment_of_both_dragons_and_changes_kit_on_swap() {
             .unwrap();
         let y = if front { 1 } else { 2 };
         assert_eq!(copies, vec![(0, item), (3 - y, item)]);
-        assert_eq!(s.allies[y].max_energy, if front { 240. } else { 120. });
+        check(&s, y, front);
         assert_eq!(
             s.allies[y]
                 .actions
