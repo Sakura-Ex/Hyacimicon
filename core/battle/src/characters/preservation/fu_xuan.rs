@@ -7,7 +7,7 @@ use crate::{
     model::*,
     modifiers::{Lifetime, ModifierDefinition, Property, PropertyChange, StackMode, TickUnit},
 };
-use Target::{AbilityTarget, AllAllies, AllEnemies, ContextTarget, EventTarget, SelfUnit};
+use Target::{AbilityTarget, AllEnemies, ContextTarget, EventTarget, SelfUnit};
 
 pub(crate) const MATRIX: &str = "fu_xuan_matrix";
 pub(crate) const GUARD: &str = "fu_xuan_death_guard";
@@ -276,14 +276,14 @@ pub(crate) fn ultimate(
     }
 }
 
-/// 复活后常驻减伤重新覆盖在场队友，包括暂时不能被选中的角色与忆灵。
-fn avoidance() -> Effect {
+/// 阵和常驻减伤覆盖所有在场友方。阵主也要获得阵标记才能在本人回合计时。
+fn field_allies(effects: Vec<Effect>) -> Effect {
     Effect::WithTargets {
         selection: TargetSelection {
             area: TargetArea::AllIncludingUnselectable,
             ..TargetSelection::new(TargetSide::Friendly)
         },
-        effects: vec![apply(AURA, ContextTarget)],
+        effects,
     }
 }
 
@@ -301,15 +301,18 @@ fn matrix(b: &CharacterBuild, ratio: f64, turns: f64) -> Vec<Effect> {
             ),
         ),
         set(TURNS, n(turns)),
-        apply(MATRIX, AllAllies),
-        apply(KNOWLEDGE, AllAllies),
+    ];
+    let mut grants = vec![
+        apply(MATRIX, ContextTarget),
+        apply(KNOWLEDGE, ContextTarget),
     ];
     if b.traces.b3 {
-        effects.push(apply(CONTROL, AllAllies));
+        grants.push(apply(CONTROL, ContextTarget));
     }
     if b.eidolons >= 2 {
-        effects.push(apply(GUARD, AllAllies));
+        grants.push(apply(GUARD, ContextTarget));
     }
+    effects.push(field_allies(grants));
     effects
 }
 
@@ -403,7 +406,12 @@ fn field(scene: &mut CharacterSetup<'_>, b: &CharacterBuild, ratio: f64) -> Resu
             )],
         );
     }
-    listen(scene, BattleEvent::Revive, true, vec![avoidance()]);
+    listen(
+        scene,
+        BattleEvent::Revive,
+        true,
+        vec![field_allies(vec![apply(AURA, ContextTarget)])],
+    );
     Ok(())
 }
 
@@ -468,7 +476,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         },
     )?;
     field(scene, b, ratio)?;
-    let mut opening = vec![set(POINTS, n(1.)), avoidance()];
+    let mut opening = vec![
+        set(POINTS, n(1.)),
+        field_allies(vec![apply(AURA, ContextTarget)]),
+    ];
     if b.technique || b.technique_uses > 0 {
         opening.extend(matrix(b, ratio, 2.));
     }

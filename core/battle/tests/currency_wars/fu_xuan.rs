@@ -928,3 +928,30 @@ fn revived_avoidance_also_covers_an_ally_restrained_during_revival() {
         .any(|m| matches!(m.id.as_str(), "fu_xuan_matrix" | "fu_xuan.knowledge")));
     close(loss(&r, "a"), 82.);
 }
+
+#[test]
+fn matrix_clock_ticks_even_if_owner_cannot_be_targeted_on_cast() {
+    for lock in [false, true] {
+        let mut s = setup(raw(Front, 1), build(1208));
+        if lock {
+            let hide = restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
+            s.mechanics.register_trigger(Trigger {
+                subject: Some("fx".into()),
+                uses: 1,
+                ..Trigger::new("fx", BattleEvent::BeforeSkillUse, vec![hide])
+            });
+        }
+        s.max_actions = 5;
+        let mut seq = vec![(0, Skill, None)];
+        seq.resize(5, (0, Basic, None));
+        let r = play(&s, &seq);
+        let u = state(&r, "a");
+        let fx = state(&r, "fx");
+        close(u.max_hp, 1000.);
+        close(fx.dynamic_values["fu_xuan.turns"], 0.);
+        assert!(!u
+            .modifiers
+            .iter()
+            .any(|m| matches!(m.id.as_str(), "fu_xuan_matrix" | "fu_xuan.knowledge")));
+    }
+}
