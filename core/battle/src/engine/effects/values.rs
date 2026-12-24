@@ -224,6 +224,7 @@ impl<F: DamageFormula> State<'_, F> {
                 // 持有状态的存活队友即使暂时不可选，状态也仍然有效。
                 Target::AllAllies => u.ally == self.units[actor].ally,
                 Target::AllEnemies => self.is_primary_enemy(actor, i),
+                Target::EnemyAuraRecipients => u.ally != self.units[actor].ally,
                 _ => false,
             };
             selected && u.alive() && matches(u)

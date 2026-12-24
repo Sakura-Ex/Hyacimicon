@@ -519,6 +519,41 @@ fn empowered_hits_do_not_cross_into_the_next_health_bar() {
 }
 
 #[test]
+fn phase_change_preserves_hidden_bait_on_another_enemy() {
+    let mut s = party(2, 1, 0, 0.);
+    s.waves[0][0].initial_hp = 1.;
+    s.waves[0][1].initial_hp = 2.;
+    s.mechanics.enemy_phases.insert(
+        "f1".into(),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: false,
+        }],
+    );
+    attack(&mut s);
+    let hide = restrict_turn(
+        &mut s,
+        "hidden",
+        Permission::Target,
+        Target::EnemyLowestHp,
+        None,
+    );
+    s.allies[1].actions[0].effects = vec![
+        hide,
+        Effect::AttackInstance {
+            effects: vec![damage(3., Target::AllEnemies)],
+        },
+    ];
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, "f1").phase, 2);
+    let bait = |id| state(&r, id).modifiers.iter().any(|m| m.id == ASHVEIL_BAIT);
+    assert!(bait("f0"));
+    assert!(!bait("f1"));
+}
+
+#[test]
 fn simultaneous_phase_change_and_minion_defeat_do_not_duplicate_bait() {
     for boss in [0, 1] {
         for clear in [false, true] {

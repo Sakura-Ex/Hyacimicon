@@ -322,7 +322,7 @@ scene.install_lineup(&builds, team)?;
 - 按 [角色注册表](../../../core/battle/src/assembly/registry.rs)安装 150402，默认初始能量 75，上限 150。角色面板和小行迹由调用方提供。设置 `CharacterBuild.break_damage` 后启用雷削韧。前台使用[常规形态 1504](../../../core/battle/src/characters/hunt/ashveil.rs)，后台以玩法专属被动替代常规行迹。
 - [玩法规则](../../../core/battle/src/currency_wars/characters/hunt/ashveil_back.rs)依据私有数据快照 `TurnBasedGameData@dfdfe3337` 的 4.7 S2 配置。核对 `GridFightBackBESkillConfig` 中 150402 的十二项技能、`GridFightRoleStar`、`GridFightBackRoleRank` 中 15040201 至 15040206、`GridFightRankSkillModify` 和 `BattleEvent_GridFight_S2_Ashveil_00_Ability`。充能取天赋初始 2、上限 3，二魂婪酣上限 24。三星消耗婪酣的每轮倍率为 3.6，与战技附伤倍率分开。
 - 战技先读取旧饲饵，再转移。前台攻击按命中当时的标记判定，每次攻击固定回能，待执行的同名追击合并。普通追击出手时扣充能。强化追击首击后每轮先扣四层再打两段，敌人全灭时跳过后续攻击。尾击后加层，二魂按整次实际消耗返还并向下取整。
-- [首领原地转阶段](design.md#首领原地转阶段)和实际击杀分别增加两层婪酣。首领等待转阶段时保留饲饵归属，避免同时击杀小怪产生第二个标记。阶段清除状态后重新检查饲饵和减防。独立追击可在下一阶段出手，强化追击的剩余群伤只打仍可选的目标。
+- [首领原地转阶段](design.md#首领原地转阶段)和实际击杀分别增加两层婪酣。首领等待转阶段时保留饲饵归属，避免同时击杀小怪产生第二个标记。另一名敌人转阶段时，[暂不可选的原持有者](../../../core/battle/tests/currency_wars/ashveil.rs)也保留饲饵。转移和撤销覆盖场上暂不可选者，攻击仍按可选目标结算。阶段清除状态后重新检查饲饵和减防。独立追击可在下一阶段出手，强化追击的剩余群伤只打仍可选的目标。
 - 仍需核对自动战技是否始终优先饲饵、连续攻击排队。三魂与五魂同区加算，四魂按攻击白值计算。以上是配置与合成场景回归结果，尚未逐帧对照实战。
 
 ### 003 阿格莱雅

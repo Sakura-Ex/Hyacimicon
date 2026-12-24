@@ -66,7 +66,7 @@ fn all(conditions: Vec<Condition>) -> Condition {
 
 fn transfer() -> [Effect; 2] {
     [
-        remove(ASHVEIL_BAIT, AllEnemies),
+        remove(ASHVEIL_BAIT, Target::EnemyAuraRecipients),
         apply(ASHVEIL_BAIT, AbilityTarget),
     ]
 }
@@ -174,11 +174,11 @@ pub(crate) fn energy(amount: f64) -> Effect {
     }
 }
 
-/// 当前饲饵仍在场，或将在本次动作结束后进入下一阶段。
+/// 暂不可选的敌人仍持有饲饵。等待转阶段的原目标也保留唯一标记。
 fn bait_present() -> Condition {
     Condition::Any {
         conditions: vec![
-            has(ASHVEIL_BAIT, AllEnemies),
+            has(ASHVEIL_BAIT, Target::EnemyAuraRecipients),
             Condition::PhasingEnemyHasModifier {
                 id: ASHVEIL_BAIT.into(),
             },
@@ -202,7 +202,7 @@ pub(crate) fn mark() -> Vec<Effect> {
                 effects: vec![apply(ASHVEIL_BAIT, ContextTarget)],
             }],
         ),
-        apply(DEFENSE, AllEnemies),
+        apply(DEFENSE, Target::EnemyAuraRecipients),
     ]
 }
 
@@ -426,8 +426,8 @@ impl Rules<'_> {
 
     pub(crate) fn cleanup(&self) -> Vec<Effect> {
         let mut cleanup = vec![
-            remove(ASHVEIL_BAIT, AllEnemies),
-            remove(DEFENSE, AllEnemies),
+            remove(ASHVEIL_BAIT, Target::EnemyAuraRecipients),
+            remove(DEFENSE, Target::EnemyAuraRecipients),
         ];
         if self.insert_crit.is_some() {
             cleanup.extend([remove(TEAM, AllAllies), remove(INSERT_CRIT, AllAllies)]);
