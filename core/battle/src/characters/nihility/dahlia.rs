@@ -1,5 +1,5 @@
-//! 大丽花（1321）。4.7 dfdfe3337 的 AvatarSkillConfig、AvatarRankConfig、
-//! AvatarSkillTreeConfig 及 Avatar_Constance_00_Ability。
+//! 大丽花（1321）。4.8 1d1c113d0 的 AvatarSkillConfig、AvatarRankConfig、
+//! AvatarSkillTreeConfig、Avatar_Constance_00_Ability 与同名 ComplexSkillAI。
 //! 共舞与败谢共用参战者的属性表，战斗中重新选人时读取实际击破特攻。
 use crate::{
     characters::{attack_hit, n, skill_growth_steps as growth},

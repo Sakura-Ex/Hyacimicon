@@ -1,6 +1,7 @@
-//! 4.7.0 dfdfe3337，AvatarSkillConfig 151101..104、151129，AvatarSkillTreeConfig
+//! 4.8 1d1c113d0，AvatarSkillConfig 151101..104、151129，AvatarSkillTreeConfig
 //! 1511101..103，Avatar_Nihilux_10_Ability 的 Skill21、PointB2 和 PointB3。
 //! GridFight 覆写保留普通招式。151121 用作 Skill21 独立追击的本地动作 ID。
+//! 两种形态的 Skill01 新增选敌阵型，Skill02 仍为 FriendSelect，排除自身和忆灵。
 pub(crate) mod assembly;
 use crate::{
     elements::Element,
@@ -66,6 +67,9 @@ pub const AHA_FOLLOW_UP: &str = aha_keys::FOLLOW_UP.name();
     serde(deny_unknown_fields)
 )]
 pub struct AhaBuild {
+    /// 星魂数决定入场愿力、万相档位、队友好活当赏和首次终结技奖励。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub eidolons: u8,
     pub basic_level: u8,
     pub elation_level: u8,
     pub skill_level: u8,
@@ -233,30 +237,33 @@ fn growth(level: u8) -> f64 {
         / 100.
 }
 
-/// 按欢愉技等级构造本体压轴，累计伤害分摊比例为两成。
-pub(crate) fn base_finale(level: u8) -> Result<Finale, String> {
-    if !(1..=15).contains(&level) {
-        return Err("invalid elation level".into());
-    }
-    Ok(Finale {
+/// 本体压轴的十级倍率和基础分摊比例。
+pub(crate) fn base_finale() -> Finale {
+    Finale {
         id: aha_keys::FINALE,
-        ratio: 1.5 * growth(level),
+        ratio: 0.6,
         share: 0.2,
-    })
+    }
 }
 /// 压轴动作和愿望触发器共用同一个动作键。
 pub(crate) struct Finale {
     pub id: ActionKey,
-    /// 量子属性群攻倍率。
+    /// 十级欢愉技的量子属性群攻倍率。
     pub ratio: f64,
     /// 群攻后按本次时刻累计伤害分摊的比例。
     pub share: f64,
 }
 
 impl Finale {
-    /// 先结算群攻，再将包含本击的累计伤害按比例分摊。
-    pub(crate) fn action(self) -> Action {
+    /// 两种形态共用 Skill04_Phase02。群攻按等级成长，四魂将原分摊比例乘以 1.25。
+    pub(crate) fn action(self, build: &AhaBuild) -> Action {
         let Self { id, ratio, share } = self;
+        let ratio = ratio * (growth(build.elation_level) / growth(10));
+        let share = if build.eidolons >= 4 {
+            share * 1.25
+        } else {
+            share
+        };
         Action {
             id: id.into(),
             kind: ActionKind::Elation,
@@ -278,6 +285,9 @@ impl Finale {
 
 /// 由加级后的技能等级和行迹构造本体，压轴由各形态单独安装。
 pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
+    if !(1..=15).contains(&b.elation_level) {
+        return Err("invalid elation level".into());
+    }
     if !(1..=10).contains(&b.basic_level)
         || [b.skill_level, b.ultimate_level, b.talent_level]
             .iter()
@@ -367,6 +377,12 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
         ),
     ];
     let mut opening = Vec::new();
+    if b.eidolons >= 1 {
+        opening.push(Effect::UltimateResource {
+            amount: value(5.),
+            target: Target::SelfUnit,
+        });
+    }
     if b.point_b3 {
         opening.push(Effect::Advance {
             fraction: 0.3,
@@ -405,6 +421,28 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
             ..trigger(owner, BattleEvent::ActionEnd, vec![support_used(0.)])
         });
     }
+    // 151131 SkillAeon 的 OnAfterSkillUse 只在本场首次终结技后发放六魂奖励。
+    if b.eidolons >= 6 {
+        triggers.push(Trigger {
+            subject: Some(owner.into()),
+            action: Some(aha_keys::ULTIMATE.into()),
+            uses: 1,
+            ..trigger(
+                owner,
+                BattleEvent::ActionEnd,
+                vec![
+                    Effect::GainPunchlines { amount: 100. },
+                    Effect::AdvanceMoment { fraction: 1. },
+                ],
+            )
+        });
+    }
+    // AvatarSkillConfig 151129 的第二级由二魂解锁。
+    let (crit, ignore) = if b.eidolons >= 2 {
+        (0.20, 0.60)
+    } else {
+        (0.12, 0.30)
+    };
     Ok(BaseKit {
         actions: vec![cast, basic, ultimate, follow],
         modifiers: vec![
@@ -416,8 +454,8 @@ pub(crate) fn base(owner: &str, b: &AhaBuild) -> Result<BaseKit, String> {
             buff(
                 aha_keys::MANIFOLD,
                 &[
-                    (Attribute::CritRate, 0.12),
-                    (Attribute::DefenseIgnore, 0.30),
+                    (Attribute::CritRate, crit),
+                    (Attribute::DefenseIgnore, ignore),
                 ],
                 Some(BattleEvent::TurnStart),
             ),

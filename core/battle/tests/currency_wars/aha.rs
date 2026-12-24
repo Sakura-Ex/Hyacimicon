@@ -4,7 +4,7 @@ use crate::common::*;
 use battle_core::{engine::simulate, model::*};
 use BattleRow::*;
 
-// 4.7 单人开局和每次时刻后补 1 笑点。
+// 4.8 单人开局和每次时刻后补 1 笑点。
 const ONE: f64 = 1. + 5. / 241.;
 const TWO: f64 = 1. + 10. / 242.;
 fn moment() -> AhaMoment {
@@ -860,5 +860,162 @@ fn enemy_phases_inherit_occupation_by_ratio_without_an_old_unit_id() {
         close(boss.recoverable_hp_cap, cap);
         close(boss.hp, cap);
         assert_eq!(r.units.len(), 3);
+    }
+}
+
+#[test]
+fn v48_basic_and_designation_keep_different_target_sets() {
+    use battle_core::engine::BattleSession;
+    for id in [1511, 151112, 151122, 151132] {
+        let mut s = quantum_scene(
+            vec![(unit("aha", 100.), Front), (unit("ally", 1.), Front)],
+            2,
+        );
+        if id == 1511 {
+            s.mechanics.currency_wars.clear();
+        }
+        s.ally_skill_points.initial = 2;
+        install(
+            &mut s,
+            id,
+            1,
+            AhaMoment {
+                speed: 1.,
+                ..moment()
+            },
+        )
+        .unwrap();
+        let mut battle = BattleSession::new(&s, 42).unwrap();
+        let d = super::next_decision(&mut battle);
+        for (action, expected) in [(AHA_BASIC, vec!["f0", "f1"]), (AHA_SKILL, vec!["ally"])] {
+            let op = d
+                .legal
+                .iter()
+                .find(|op| s.allies[op.actor].actions[op.action].id == action)
+                .unwrap();
+            assert_eq!(battle.legal_primary_targets(d.id, op).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn v48_finale_uses_actual_skill_level_and_rank_bonuses() {
+    for (level, rank, ratio, share) in [
+        (1, 0, 0.4, 0.30),
+        (8, 0, 0.7, 0.30),
+        (10, 0, 0.8, 0.30),
+        (10, 1, 0.8, 0.30),
+        (10, 3, 0.84, 0.30),
+        (10, 4, 0.84, 0.375),
+        (10, 5, 0.88, 0.375),
+        (10, 6, 0.88, 0.375),
+    ] {
+        let mut s = scene();
+        let mut b = CharacterBuild::new("aha", 151112);
+        b.eidolons = rank;
+        b.levels.elation = level;
+        b.traces.b3 = false;
+        s.install_lineup(
+            &[b],
+            TeamBuild {
+                moment: Some(moment()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r = simulate(&s, 42).unwrap();
+        close(
+            state(&r, "aha").ultimate_resource.unwrap(),
+            if rank == 0 { 1. } else { 6. },
+        );
+        let merry = if rank == 0 { 1. } else { 1.15 };
+        for foe in ["f0", "f1"] {
+            close(
+                state(&r, foe).hp,
+                // 六魂开战先占据生命上限的两成。
+                (if rank == 6 { 80000. } else { 100000. })
+                    - 175. * ratio * ONE * merry * (1. + share),
+            );
+        }
+    }
+}
+
+#[test]
+fn v48_e6_first_ultimate_advances_the_moment_immediately() {
+    for (rank, expected) in [(5, 80.), (6, 0.)] {
+        let mut s = scene();
+        s.max_actions = 2;
+        s.mechanics.currency_wars[0].eidolons = rank;
+        install(&mut s, 151112, 1, moment()).unwrap();
+        s.mechanics.resources.get_mut("aha").unwrap().initial = 3.;
+        let r = simulate(&s, 42).unwrap();
+        close(r.elapsed_av, expected);
+    }
+}
+
+#[test]
+fn v48_manifold_uses_series_elation_rank_and_base_aha_honors_eidolons() {
+    use battle_core::{
+        expression::Expression, mechanics::attributes::Attribute, modifiers::Property,
+    };
+    for (rank, crit, ignore) in [(1, 0.12, 0.3), (2, 0.2, 0.6)] {
+        let mut s = scene();
+        s.mechanics.currency_wars.clear();
+        let mut b = CharacterBuild::new("aha", 1511);
+        b.eidolons = rank;
+        b.traces.b3 = false;
+        s.install_lineup(
+            &[b],
+            TeamBuild {
+                moment: Some(moment()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let props = &s.mechanics.modifier_definitions[AHA_MANIFOLD].properties;
+        for (stat, expected) in [
+            (Attribute::CritRate, crit),
+            (Attribute::DefenseIgnore, ignore),
+        ] {
+            let p = props
+                .iter()
+                .find(|p| p.property == Property::Bonus(stat))
+                .unwrap();
+            let Expression::Constant { value } = p.value else {
+                panic!("expected fixed bonus")
+            };
+            close(value, expected);
+        }
+        s.max_av = 1.;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "aha").ultimate_resource.unwrap(), 5.);
+    }
+}
+
+#[test]
+fn v48_e4_counts_teammate_banger_once_on_aha_damage() {
+    for rank in [3, 4] {
+        let mut s = quantum_scene(vec![(unit("aha", 1.), Front), (unit("ally", 1.), Front)], 1);
+        s.max_av = 101.;
+        s.max_actions = 10;
+        s.mechanics.currency_wars[0].eidolons = rank;
+        install(&mut s, 151112, 1, moment()).unwrap();
+        let before = simulate(&s, 42).unwrap();
+        s.mechanics.register_trigger_at(
+            -70,
+            Trigger::new(
+                "ally",
+                BattleEvent::BattleStart,
+                vec![Effect::GainBanger { amount: 20. }],
+            ),
+        );
+        let after = simulate(&s, 42).unwrap();
+        let ratio = (100000. - state(&after, "f0").hp) / (100000. - state(&before, "f0").hp);
+        let expected = if rank == 4 {
+            (1. + 5. * 21. / 261.) / ONE
+        } else {
+            1.
+        };
+        close(ratio, expected);
     }
 }

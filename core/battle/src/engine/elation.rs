@@ -459,6 +459,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn elation_multiplier(&self, actor: usize, points: f64) -> f64 {
+        let (merry, echo) = self
+            .input
+            .mechanics
+            .aha
+            .as_ref()
+            .filter(|_| self.units[actor].ally)
+            .map_or((0., 0.), |star| {
+                star.elation_bonuses(
+                    self.units[actor].spec.id,
+                    || self.living_holder(&star.owner, None),
+                    || {
+                        self.independents
+                            .bangers
+                            .iter()
+                            .filter(|(i, _, _)| *i != actor && self.units[*i].alive())
+                            .map(|(_, amount, _)| *amount)
+                            .sum()
+                    },
+                )
+            });
         let extra = self
             .living_support(&self.listeners.performers.extra)
             .fold(0., |sum, x| sum + x);
@@ -475,7 +495,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 rule.merrymaking(kind, &self.performer_values(actor))
             });
         self.elation_rules(actor)
-            .damage_multiplier(points, extra, personal)
+            .damage_multiplier(points + echo, extra + merry, personal)
     }
 
     /// 以欢愉技为采样边界。同一技能的各段共用快照，下一位重新读取。

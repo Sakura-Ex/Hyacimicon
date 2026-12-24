@@ -9,6 +9,16 @@ fn element_mask(elements: impl Iterator<Item = Element>) -> u8 {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 合并给定的自然弱点、实时植入与全属性覆盖。选敌可传空切片，削韧先校验必需输入。
+    pub(in crate::engine) fn matches_weakness(
+        &self,
+        target: usize,
+        element: Element,
+        natural: &[Element],
+    ) -> bool {
+        natural.contains(&element) || self.attached_weaknesses(target).any(|e| e == element)
+    }
+
     /// 自然弱点随入场实例固定，仅附加弱点发生变化时重建观测。
     pub(in crate::engine) fn refresh_weaknesses(
         &self,

@@ -28,13 +28,13 @@ impl CharacterSetup<'_> {
     }
 
     /// 接管队伍的阿哈时刻，安装本体技能、形态压轴和欠债。
-    /// 愿望从零开始，上限十点，终结技消耗八点。开场笑点由战斗事件发放。
+    /// 愿力上限十点，终结技消耗八点。一魂入场获得五点，开场笑点由战斗事件发放。
     pub(crate) fn install_aha_build(
         &mut self,
         mut build: AhaBuild,
         variant: Option<(u32, u8)>,
-        eidolons: u8,
     ) -> Result<(), String> {
+        let eidolons = build.eidolons;
         let mut moment = self
             .moment
             .take()
@@ -96,17 +96,18 @@ impl CharacterSetup<'_> {
         let finale = if let Some((id, stars)) = variant {
             self.install_aha_front(id, stars, moment, build)?
         } else {
-            let finale = crate::characters::elation::aha::base_finale(build.elation_level)?;
+            let finale = crate::characters::elation::aha::base_finale();
+            let id = finale.id;
+            let action = finale.action(&build);
             let config = AhaStar {
                 owner: owner.into(),
                 build,
-                finale: finale.id.into(),
+                finale: id.into(),
                 extended_manifold: false,
                 emanator_elation: 0.,
                 emanator_crit_damage: 0.,
             };
-            let id = finale.id;
-            self.install_finale(moment, config, finale.action())?;
+            self.install_finale(moment, config, action)?;
             id
         };
         let unit = &mut self.allies[index];

@@ -14,16 +14,17 @@ impl CharacterSetup<'_> {
         if self.mechanics.currency_wars.len() != self.allies.len() {
             return Err("missing currency wars panels".into());
         }
+        let id = kit.finale.id;
+        let action = kit.finale.action(&build);
         let config = AhaStar {
             build,
             extended_manifold: true,
             owner: self.owner().into(),
-            finale: kit.finale.id.into(),
+            finale: id.into(),
             emanator_elation: kit.elation,
             emanator_crit_damage: kit.crit_damage,
         };
-        let id = kit.finale.id;
-        self.install_finale(moment, config, kit.finale.action())?;
+        self.install_finale(moment, config, action)?;
         let i = self.index();
         let panel = &mut self.mechanics.currency_wars[i];
         panel.row = BattleRow::Front;

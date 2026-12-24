@@ -506,7 +506,7 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    /// Read current weaknesses for a target that can still receive effects.
+    /// 属性削韧和显式弱点条件要求提供自然弱点，覆盖全部弱点时可直接判定。
     pub(super) fn target_has_weakness(
         &self,
         target: Option<usize>,
@@ -519,17 +519,13 @@ impl<F: DamageFormula> State<'_, F> {
         if self.weakness_override(target).is_some() {
             return Ok(true);
         }
+        let id = self.units[target].spec.id;
         let natural = self
             .input
             .mechanics
             .natural_weaknesses
-            .get(self.units[target].spec.id)
-            .ok_or_else(|| {
-                format!(
-                    "missing natural weaknesses for {scope} target {:?}",
-                    self.units[target].spec.id
-                )
-            })?;
-        Ok(natural.contains(&element) || self.attached_weaknesses(target).any(|e| e == element))
+            .get(id)
+            .ok_or_else(|| format!("missing natural weaknesses for {scope} target {id:?}"))?;
+        Ok(self.matches_weakness(target, element, natural))
     }
 }

@@ -560,6 +560,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub strong_enemy_targets: BTreeMap<String, BTreeMap<String, String>>,
+    /// 按我方单位和动作指定击破扩散的攻击属性。仅在省略主目标时自动评分。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub break_blast_targets: BTreeMap<String, BTreeMap<String, crate::elements::Element>>,
     /// 未指定主目标时，按我方单位 ID 和招式 ID 优先选择持有指定状态的敌人。
     #[cfg_attr(
         feature = "diagnostics",
@@ -597,6 +603,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
     )]
     pub auto_skip_with_modifier: BTreeMap<String, BTreeMap<String, String>>,
+    /// 限制同单位、同动作的状态跳过规则。战技点低于阈值时才跳过，达到阈值时可刷新。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_skip_below_sp: BTreeMap<String, BTreeMap<String, u8>>,
     /// 按单位和动作指定所需状态。true 要求持有，false 要求未持有。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1015,12 +1027,14 @@ impl Default for Mechanics {
             request_only_actions: Default::default(),
             ally_target_weights: Default::default(),
             strong_enemy_targets: Default::default(),
+            break_blast_targets: Default::default(),
             enemy_target_modifiers: Default::default(),
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),
             uninterruptible_extra_turns: Default::default(),
             turn_ticks_on_actor: Default::default(),
             auto_skip_with_modifier: Default::default(),
+            auto_skip_below_sp: Default::default(),
             action_modifier_requirements: Default::default(),
             assist_skills: Default::default(),
             automatic_allies: Default::default(),

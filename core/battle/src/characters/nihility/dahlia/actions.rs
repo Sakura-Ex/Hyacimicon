@@ -34,6 +34,8 @@ fn action(id: ActionKey, kind: ActionKind, energy_gain: f64, effects: Vec<Effect
     }
 }
 
+/// 后台 OnEnterBattle 通过 TurnInsertAction 自动施放 ControlSkill02。
+/// 只给扩散中心评分一次，左右相邻目标由该中心确定。追击每段独立随机选敌。
 fn blast(b: &CharacterBuild, kit: &Kit) -> Vec<Effect> {
     let hit = Effect::WithTargets {
         selection: TargetSelection {
@@ -54,8 +56,15 @@ fn blast(b: &CharacterBuild, kit: &Kit) -> Vec<Effect> {
         ),
     };
     let attack = if kit.back {
-        Effect::WithEnemyTargets {
-            selection: EnemyTargetSelection::RandomUniform,
+        Effect::WithTargets {
+            selection: TargetSelection {
+                order: TargetOrder::BreakBlast {
+                    element: Element::Fire,
+                    prefer_lowest_hp: true,
+                },
+                count: Some(1),
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
             effects: vec![hit],
         }
     } else {
@@ -150,6 +159,15 @@ fn request() -> Effect {
     }
 }
 
+/// 结界存在时，Aura 把 BPSkillPriority 置零，按常规预检比较普攻和战技。
+/// 普攻 BaseWeight 为 100，战技为 50 加 AddNP_Common_BPSkill 的 15%。
+/// 三点时战技为 80 分，四点起为 125 分。结界结束时恢复优先施放战技。
+fn front_auto(scene: &mut CharacterSetup<'_>) {
+    scene.auto_skip_with_modifier(SKILL.name(), ZONE.name());
+    scene.auto_skip_below_sp(SKILL, 4);
+    scene.prefer_break_blast(SKILL, Element::Fire);
+}
+
 /// 后台回合开始的 InsertNoCost 不占队友攻击触发次数。
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
@@ -225,7 +243,7 @@ pub(super) fn install(
         reset.push(when(Condition::CanFollowUp, vec![request()]));
         actions.push(action(WAIT, ActionKind::Basic, 0., vec![]));
     } else {
-        scene.auto_skip_with_modifier(SKILL.name(), ZONE.name());
+        front_auto(scene);
         if b.technique {
             // SkillMazeInLevel 的领域自身不发动攻击。只有触发战斗的角色
             // 在开战削韧时能获得额外倍率，其他人的秘技和后续行动均不继承。

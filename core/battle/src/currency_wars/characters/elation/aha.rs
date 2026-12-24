@@ -1,6 +1,6 @@
-//! 4.7.0 S2，TurnBasedGameData dfdfe3337，ExcelOutput/GridFightRoleStar.json
+//! 4.8 S2，TurnBasedGameData 1d1c113d0，ExcelOutput/GridFightRoleStar.json
 //! 的 FrontPowerBase（151132 三星为 4000），GridFightFrontSkill.json 的 ParamList
-//! （99/98 系列等级 1，20 系列等级 10）。技能文本见数据仓库 8f992be
+//! （99/98 系列等级 1，20 系列以十级为基准，按实际欢愉技等级换算）。技能文本见数据仓库 8f992be
 //! data/encyclopedia/character_details.json characters-001。群攻后取本时刻总量，含本击、
 //! 护盾和溢出，按群攻后仍存活的可选敌人均分。等待转阶段的零血敌人不计入人数，也不承受真伤。
 //! 取值时点与溢出规则待录像核对。
@@ -15,7 +15,7 @@ pub(crate) fn install(
     team: &Team,
 ) -> Result<(), String> {
     let build = crate::characters::elation::aha::assembly::prepare(input, team);
-    scene.install_aha_build(build, Some((reg.id, input.stars)), input.eidolons)
+    scene.install_aha_build(build, Some((reg.id, input.stars)))
 }
 
 /// 按玩法编号和星级选出的压轴、前台强度及令使加成。

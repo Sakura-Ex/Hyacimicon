@@ -1,6 +1,8 @@
-//! 货币战争 S2 大丽花（132102）。4.7 dfdfe3337，GridFightRoleStar、
+//! 货币战争 S2 大丽花（132102）。4.8 1d1c113d0，GridFightRoleStar、
 //! GridFightFrontSkill、GridFightBackBESkillConfig 与 GridFightBackRoleRank。
-//! 前台替换天赋；后台使用常驻结界、独立回合追击和按星级配置的技能。
+//! 前台替换天赋，后台使用常驻结界、独立回合追击和按星级配置的技能。
+//! 4.8 的后台配置仍位于 GridFight/4.7，Skill02 新增
+//! Base_GridFight_BE_DefaultAttack，开场自动施放时参与主目标评分。
 use crate::{characters::nihility::dahlia::Kit, model::*};
 
 /// 开战后共舞者穿透取参战阵容总星级。后台三、五魂各提供一档独立增幅。

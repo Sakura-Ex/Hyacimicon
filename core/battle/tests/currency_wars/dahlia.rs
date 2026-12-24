@@ -537,3 +537,93 @@ fn back_e6_advances_the_highest_damage_front_member() {
     close(ends[0].0, ends[1].0);
     close(ends[0].1 - ends[1].1, 2000.);
 }
+
+#[test]
+fn v48_back_blast_uses_current_hp_to_distinguish_equivalent_centers() {
+    for lower in [1, 2] {
+        let mut s = raw(Back, 4);
+        s.max_av = 1.;
+        // 较低当前生命反而拥有较高生命百分比。两个内侧目标的邻位和削韧条件一致。
+        s.waves[0][lower].initial_hp = 50000.;
+        s.waves[0][lower].stats.max_hp = 50000.;
+        s.waves[0][3 - lower].initial_hp = 75000.;
+        let s = install(s, build(S2));
+        for seed in [1, 2, 42, 123] {
+            let result = simulate(&s, seed).unwrap();
+            for (i, f) in s.waves[0].iter().enumerate() {
+                assert_eq!(
+                    state(&result, &f.id).toughness,
+                    if i.abs_diff(lower) <= 1 { 485. } else { 500. },
+                    "seed {seed} center {lower} victim {i}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn v48_back_blast_favors_two_neighbors_over_one_when_other_scores_match() {
+    let mut s = raw(Back, 3);
+    s.max_av = 1.;
+    let s = install(s, build(S2));
+    for seed in 0..8 {
+        let r = simulate(&s, seed).unwrap();
+        for f in &s.waves[0] {
+            close(state(&r, &f.id).toughness, 485.);
+        }
+    }
+}
+
+#[test]
+fn v48_auto_skill_respects_zone_and_sp_without_restricting_manual_play() {
+    for id in [BASE, S2] {
+        for (zone, points, skill) in [(false, 1, true), (true, 3, false), (true, 4, true)] {
+            let mut s = raw(Front, 3);
+            s.ally_skill_points.initial = points;
+            let mut b = build(id);
+            b.technique = zone;
+            let s = install(s, b);
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(
+                r.ally_skill_points,
+                if skill { points - 1 } else { points + 1 },
+                "{id} zone {zone} sp {points}"
+            );
+            if skill {
+                for foe in &s.waves[0] {
+                    close(state(&r, &foe.id).toughness, 485.);
+                }
+            }
+            let manual = play(&s, &[(0, Skill, Some("f0"))]);
+            close(state(&manual, "f2").toughness, 500.);
+        }
+    }
+}
+#[test]
+fn v48_back_blast_skips_hidden_candidates_and_can_prefer_fire_weakness() {
+    for hide in [false, true] {
+        let mut s = raw(Back, 4);
+        s.max_av = 1.;
+        s.waves[0][1].initial_hp = 50000.;
+        s.waves[0][2].initial_hp = 70000.;
+        if hide {
+            let hidden = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+            s.mechanics.register_trigger_at(
+                -90,
+                Trigger::new("f1", BattleEvent::BattleStart, vec![hidden]),
+            );
+        } else {
+            s.mechanics
+                .natural_weaknesses
+                .get_mut("f1")
+                .unwrap()
+                .clear();
+        }
+        let s = install(s, build(S2));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "f0").toughness, 500.);
+        close(state(&r, "f3").toughness, 485.);
+        if hide {
+            close(state(&r, "f1").hp, 50000.);
+        }
+    }
+}

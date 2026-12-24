@@ -3,6 +3,17 @@ use super::*;
 
 const INLINE_CANDIDATES: usize = 8;
 
+/// 扩散评分与实际命中共用格距判定。空格或不可选单位不使两端靠拢。
+fn adjacent(pos: BattlePosition, anchor: Option<BattlePosition>) -> bool {
+    matches!(
+        (pos, anchor),
+        (
+            BattlePosition::Line { row, slot },
+            Some(BattlePosition::Line { row: other, slot: origin })
+        ) if row == other && slot.abs_diff(origin) == 1
+    )
+}
+
 /// 群体效果和阵型筛选共用阵位顺序。同排从左到右，同格再按实例排列。
 pub(super) fn formation_key(pos: BattlePosition, i: usize) -> (u8, usize, usize) {
     match pos {
@@ -283,7 +294,13 @@ impl<F: DamageFormula> State<'_, F> {
                 .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
             _ => self.field.side(ally),
         };
-        let targets = if matches!(q.order, O::HighestScore | O::LowestShield) {
+        let targets = if let O::BreakBlast {
+            element,
+            prefer_lowest_hp,
+        } = q.order
+        {
+            Targets::One(self.break_blast_target(actor, element, prefer_lowest_hp)?)
+        } else if matches!(q.order, O::HighestScore | O::LowestShield) {
             // 先按阵位固定当前候选，单人或无人有分数时不消耗随机数。
             let all = TargetSelection {
                 count: None,
@@ -348,6 +365,81 @@ impl<F: DamageFormula> State<'_, F> {
             self.ordered_group(actor, q, indices, &frame)?
         };
         Ok((targets, frame))
+    }
+
+    /// 依据 4.8 的 SelfNeighbour、BasePp_Sam_SingleAttack 和后台 DefaultAttack 选扩散中心。
+    ///
+    /// 先按阵位收集存活可选的敌人。后台将最低当前生命的第一名加 1 分，最终同分按阵位取首名。
+    /// 两侧都有可选邻位时邻位分为 100，否则为 10。单攻分按当前韧性是否为正分档，
+    /// 弱点系数只乘第一项。场景的普通、精英和首领分别采用对应类别的首档强度。
+    pub(in crate::engine) fn break_blast_target(
+        &self,
+        actor: usize,
+        element: crate::elements::Element,
+        prefer_lowest_hp: bool,
+    ) -> Result<Option<usize>, String> {
+        let mut pool = self.ordered_group(
+            actor,
+            TargetSelection::new(TargetSide::Opposing),
+            self.field.side(!self.units[actor].ally),
+            &self.target_scope(None, 1),
+        )?;
+        let ids = pool.as_mut_slice();
+        let lowest = ids
+            .iter()
+            .copied()
+            .min_by(|&a, &b| self.units[a].hp.total_cmp(&self.units[b].hp));
+        let mut best = None;
+        let mut best_score = f64::NEG_INFINITY;
+        for &i in ids.iter() {
+            let unit = &self.units[i];
+            let neighbors = ids
+                .iter()
+                .filter(|&&j| {
+                    self.units[j]
+                        .position
+                        .is_some_and(|p| adjacent(p, unit.position))
+                })
+                .count();
+            let neighbor_score = if neighbors == 2 { 100. } else { 10. };
+            let (base, extra) = if unit.toughness > 0. {
+                (1000., 300.)
+            } else {
+                (800., 399.)
+            };
+            // 未配置属性削韧的场景也能选敌，仍计入战中植入的弱点。
+            let natural = self.input.mechanics.natural_weaknesses.get(unit.spec.id);
+            let locked = unit
+                .modifiers
+                .delta(crate::modifiers::Property::ToughnessLock)?
+                > 0.;
+            let weakness = if locked {
+                0.
+            } else if self.matches_weakness(i, element, natural.map_or(&[], Vec::as_slice)) {
+                1.
+            } else {
+                0.1
+            };
+            let strength = if self.is_boss(unit.spec.id) {
+                30.
+            } else if self.elite_or_boss(unit.spec.id) {
+                20.
+            } else {
+                1.4
+            };
+            let single = base * weakness + extra + strength;
+            let bonus = if prefer_lowest_hp && lowest == Some(i) {
+                1.
+            } else {
+                0.
+            };
+            let score = 0.8 * neighbor_score + 0.2 * single + bonus;
+            if score > best_score {
+                best = Some(i);
+                best_score = score;
+            }
+        }
+        Ok(best)
     }
 
     /// 候选数量可能溢出局部数组时，按名额保留排序最靠前的候选。
@@ -493,16 +585,7 @@ impl<F: DamageFormula> State<'_, F> {
                 | A::Neighbors
                 | A::AbilitySplash
                 | A::ContextAllyBlast
-                | A::AllyBlast(_) => match (pos, anchor) {
-                    (
-                        P::Line { row, slot },
-                        Some(P::Line {
-                            row: other,
-                            slot: origin,
-                        }),
-                    ) => row == other && slot.abs_diff(origin) == 1,
-                    _ => false,
-                },
+                | A::AllyBlast(_) => adjacent(pos, anchor),
             };
             let indirect = matches!(
                 q.area,
@@ -539,7 +622,12 @@ impl<F: DamageFormula> State<'_, F> {
             O::Fastest => -u
                 .axis
                 .map_or(u.spec.stats.speed, |axis| self.axes[axis].speed),
-            O::Formation | O::Random | O::HighestScore | O::WeightedScore | O::LowestShield => 0.0,
+            O::Formation
+            | O::Random
+            | O::HighestScore
+            | O::WeightedScore
+            | O::LowestShield
+            | O::BreakBlast { .. } => 0.0,
         };
         let (row, slot, _) = formation_key(pos, i);
         Ok(Candidate {

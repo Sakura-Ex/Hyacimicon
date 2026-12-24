@@ -13,6 +13,13 @@
 
 开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 032](priority-checklist.md#图鉴第二十六至三十二位的开场与追击)。
 
+## 角色数据版本
+
+从 032 大丽花与 001 星神★阿哈这组开始，使用 4.8.0 正式服 `TurnBasedGameData@1d1c113d0`。按提交定位版本，S2 脚本所在的 `GridFight/4.7` 目录在 4.8 继续使用。此前其他角色保留各自记录的验证版本。
+
+- 新角色直接查这版的本体和 S2。迁移旧角色字段时，对照原记录的快照，按角色、技能、等级和星级匹配条目，同时检查行为脚本、目标选择、AI 权重和开场顺序。按实际差异补反例、修正并跑原有专项，记录核对结论。只改了分类或表现的条目保留原有结算。
+- 第一组从 `dfdfe3337` 对照到 `1d1c113d0`。两人的本体和玩法技能倍率未变。阿哈的 151131 标为星神权能（`Aeon`），151120 和 151129 分别为欢愉技和串联欢愉技。S2 的 `LightTeamSelectTarget` 属于普攻阵型，普攻仍选敌，战技仍选自己以外的队友。专项覆盖本体和三个费阶的合法目标。
+
 ## 逐轮迁移
 
 从 032 开始，每轮实现一位新角色，同时按图鉴顺序迁移一位旧角色，直到 001 至 031 全部迁完。先跑旧角色原有专项，保留能区分行为差异的断言。新角色和迁移角色一起通过整队组装、手动与自动战斗、诊断回放和混编检查后，再更新两条进度。
@@ -131,13 +138,14 @@ scene.install_lineup(&builds, team)?;
 
 ### 032 大丽花
 
-[本体](../../../core/battle/src/characters/nihility/dahlia.rs)与 [S2](../../../core/battle/src/currency_wars/characters/nihility/dahlia.rs)采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337`。本体核对 AvatarSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig 和 Avatar_Constance_00_Ability。玩法核对 GridFightRoleBasicInfo、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig 及 BattleEvent_GridFight_S2_Constance_00_Ability。公开对照见[中文本体](https://wiki.biligame.com/sr/大丽花)、[货币战争图鉴](https://wiki.biligame.com/sr/货币战争/大丽花)与 [Prydwen](https://www.prydwen.gg/star-rail/characters/the-dahlia)。
+[本体](../../../core/battle/src/characters/nihility/dahlia.rs)与 [S2](../../../core/battle/src/currency_wars/characters/nihility/dahlia.rs)采用 4.8.0 私有快照 `TurnBasedGameData@1d1c113d0`。本体核对 AvatarSkillConfig、AvatarRankConfig、AvatarSkillTreeConfig 和 Avatar_Constance_00_Ability。玩法核对 GridFightRoleBasicInfo、GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig 及 BattleEvent_GridFight_S2_Constance_00_Ability。公开对照见[中文本体](https://wiki.biligame.com/sr/大丽花)、[货币战争图鉴](https://wiki.biligame.com/sr/货币战争/大丽花)与 [Prydwen](https://www.prydwen.gg/star-rail/characters/the-dahlia)。
 
 - 本体优先与发起战斗的队友共舞。组队时用 `TeamBuild.initiator` 指定实例，缺省或失去舞伴时按在场队友的击破特攻选人。秘技开战时展开结界，额外转化限开战者对已击破目标的开场削韧。开战者的攻击由场景或对应角色提供。需要削韧结算时给实际攻击者提供 `CharacterBuild.break_damage`，并设置敌人韧性和弱点。
 - 结界在扩散战技前展开。未破韧时按弱点和无视比例取有效削韧，锁韧期间实际扣除为零，仍可转化有效削韧。对照[锁韧讨论](https://www.reddit.com/r/FireflyMains/comments/1u6dmaa)及[弱点匹配讨论](https://www.reddit.com/r/ConstanceMains/comments/1purs05)。一魂提高同一笔共舞转化的倍率，额外固定削韧逐敌记录，复活和原地转阶段后重置。
 - S2 前后台均按实际参战角色总星级加穿透。前台替换天赋，后台开场自动施放战技并持续展开结界。后台回合开始的追击由配置中的 `MDF_InsertNoCost` 标记免计次，队友攻击触发的追击单独按星级限次。终结技先施加败谢，再对存活目标均分伤害。每个目标各自承受完整削韧。
 - 回归覆盖本体和前后台一至三星、零至六魂、手动分支、自动重放、混编换序与暂离换位。击破当段暂按段首判断转化资格，普通击破先结算，随后按该段有效削韧转化一次。后台六魂使用前台累计有效伤害，同分取站位靠前者。两项保留实战核对，分别用刚好破韧的一击和两名前台同伤的追击录像比对。
-- 本体共舞候选并列也按阵位顺序取首位。自动模式在结界存续时跳过战技，具体选招权重待实战复核。固定队友缺少元素或击破面板时，无法复现其属性相关的固定削韧。
+- 本体共舞候选并列也按阵位顺序取首位。前台自动在结界存续时，战技点不超过 3 点用普攻，达到 4 点可刷新结界。手动仍可自行选择。后台开场战技按扩散覆盖、火弱点、韧性和敌人强度评分，当前生命值最低者加分，同分按阵位取首位。后续弹射仍走随机选择。
+- 自动行为依据两份 Global_FactorGroups 中的击破与邻位评分及 Sam 单体评分。当前用剩余韧性是否为正和普通、精英、首领分档近似评分。生命值排序方向、同分顺序和刷新阈值待实战复核。固定队友缺少元素或击破面板时，无法复现其属性相关的固定削韧。
 
 ### 031 飞霄
 
@@ -370,7 +378,8 @@ scene.install_lineup(&builds, team)?;
 - 阿哈的生命占据按同一首领上阶段的比例继承。零至五魂最多保留 10%，六魂固定保留 20%。[阶段回归](../../../core/battle/tests/currency_wars/aha.rs)覆盖生命上限改变及清除状态。
 
 - [欢愉](../../../core/battle/src/assembly/elation.rs)通过 `TeamBuild.moment` 接收共享轴。没有星神时也可以随整队登记参演者。按编号连续施放欢愉技，星神在场时最后压轴，期间收到的追击和终结技等到时刻结束。场景提供速度与等级基础伤害。笑点和借用面板由[欢愉结算](#016-砂金戏浪)动态计算。
-- 星神★阿哈本体用 1511，货币战争用 151112、151122 或 151132。通过 `TeamBuild.moment` 传入时刻，队友权重取自 `scores`。压轴与欠债随角色一起安装。试用角色 3701511 的星魂列表为空，其他星魂配置需另验。
+- 星神★阿哈本体用 1511，货币战争用 151112、151122 或 151132。通过 `TeamBuild.moment` 传入时刻，队友权重取自 `scores`。压轴与欠债随角色一起安装。试用角色 3701511 的星魂列表为空。可通过 `AhaBuild.eidolons` 指定零至六魂，默认零魂。
+- 一魂增加开场愿力并在存活时提高全队欢愉伤害相关加成。二魂提高暴击率，串联欢愉技获得防御无视。三魂、五魂各提高一级欢愉技等级。四魂按存活队友的好活当赏修正阿哈伤害和分配比例。六魂首次终结技增加 100 笑点并将阿哈时刻提前 100%。S2 压轴按实际技能等级与星魂加成取值。
 - [后台翡翠](../../../core/battle/src/currency_wars/characters/erudition/jade_back/assembly.rs)用 131402。通过 `TeamBuild.scores` 传入队友的技能标签权重和输出定位，开场和重签时按有效前台成员选人。实机对照待验。
 - 资料取自 4.7 S2 的 TurnBasedGameData 版本 `dfdfe3337`。核对 GridFightRoleStar、GridFightFrontSkill、GridFightBackBESkillConfig、AvatarSkillConfig、AvatarSkillTreeConfig、SpecialAvatar，以及 Nihilux_10 的常规和玩法能力、BattleEvent_GridFight_S2_Jade_00_Ability 与 Avatar_Jade_00_ComplexSkillAI。图鉴顺序与文本来自快照 `encyclopedia-4.6.54-679438c4be1c` 的 characters-001、characters-002。
 

@@ -77,7 +77,15 @@ impl<F: DamageFormula> State<'_, F> {
             .get(unit.spec.id)
             .and_then(|actions| actions.get(&action.id))
         {
-            if self.modifier_index.has(&unit.modifiers, id) {
+            let threshold = self
+                .input
+                .mechanics
+                .auto_skip_below_sp
+                .get(unit.spec.id)
+                .and_then(|actions| actions.get(&action.id));
+            if threshold.is_none_or(|&limit| self.sp[self.side(actor)] < limit)
+                && self.modifier_index.has(&unit.modifiers, id)
+            {
                 return false;
             }
         }
@@ -155,6 +163,15 @@ impl<F: DamageFormula> State<'_, F> {
             return self.preferred_ally(actor, action);
         }
         let preferred = if !summon && self.units[actor].ally {
+            if let Some(&element) = self
+                .input
+                .mechanics
+                .break_blast_targets
+                .get(self.units[actor].spec.id)
+                .and_then(|actions| actions.get(&action.id))
+            {
+                return self.break_blast_target(actor, element, false);
+            }
             self.preferred_enemy(actor, action)
         } else {
             None

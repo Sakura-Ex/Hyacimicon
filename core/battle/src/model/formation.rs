@@ -78,6 +78,12 @@ pub enum TargetOrder {
     /// 按当前生命值的绝对点数从高到低排列。
     HighestHp,
     HighestMaxHp,
+    /// 从可选敌人中选一个击破扩散中心。邻位占 0.8，属性削韧与敌人强度占 0.2。
+    /// 开启后台偏好时，当前生命最低的首名候选额外加 1 分。
+    BreakBlast {
+        element: crate::elements::Element,
+        prefer_lowest_hp: bool,
+    },
     HighestAttack,
     Fastest,
     Random,
@@ -125,6 +131,8 @@ impl TargetSelection {
     pub(crate) fn validate(self) -> Result<(), String> {
         let friendly = self.side == TargetSide::Friendly;
         if self.count == Some(0)
+            || (matches!(self.order, TargetOrder::BreakBlast { .. })
+                && (friendly || self.area != TargetArea::All || self.count != Some(1)))
             || (matches!(
                 self.order,
                 TargetOrder::HighestScore | TargetOrder::WeightedScore | TargetOrder::LowestShield
@@ -315,6 +323,34 @@ impl Mechanics {
                     || weights.values().any(|w| !w.is_finite())
                 {
                     return Err(format!("invalid ally target weights {owner:?}/{id:?}"));
+                }
+            }
+        }
+        for (owner, thresholds) in &self.auto_skip_below_sp {
+            let unit = resolve(owner)?;
+            for id in thresholds.keys() {
+                let modifier = self
+                    .auto_skip_with_modifier
+                    .get(owner)
+                    .and_then(|m| m.get(id));
+                if unit.actions.iter().filter(|a| a.id == *id).count() != 1
+                    || !modifier.is_some_and(|key| self.modifier_definitions.contains_key(key))
+                {
+                    return Err(format!("invalid automatic skip threshold {owner:?}/{id:?}"));
+                }
+            }
+        }
+        for (owner, actions) in &self.break_blast_targets {
+            let unit = resolve(owner)?;
+            for id in actions.keys() {
+                if id.is_empty()
+                    || unit.actions.iter().filter(|a| a.id == *id).count() != 1
+                    || self
+                        .ally_target_actions
+                        .get(owner)
+                        .is_some_and(|ids| ids.contains(id))
+                {
+                    return Err(format!("invalid break blast action {owner:?}/{id:?}"));
                 }
             }
         }

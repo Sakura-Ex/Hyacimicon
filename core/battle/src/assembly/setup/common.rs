@@ -1,4 +1,6 @@
 use super::*;
+use crate::elements::Element;
+use crate::model::ActionKey;
 use std::collections::BTreeMap;
 
 impl CharacterSetup<'_> {
@@ -75,6 +77,15 @@ impl CharacterSetup<'_> {
             .insert(action.into(), modifier.into());
     }
 
+    /// 为当前队员的动作登记击破扩散属性，省略主目标时按该属性和可命中邻位评分。
+    pub(crate) fn prefer_break_blast(&mut self, action: ActionKey, element: Element) {
+        self.mechanics
+            .break_blast_targets
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(action.into(), element);
+    }
+
     pub(crate) fn has_enemy_targets(&self) -> bool {
         self.mechanics
             .enemy_target_modifiers
@@ -87,6 +98,15 @@ impl CharacterSetup<'_> {
             .entry(self.allies[self.index].id.clone())
             .or_default()
             .insert(action.into(), modifier.into());
+    }
+
+    /// 为同一动作的状态跳过规则设置战技点阈值。点数低于阈值且状态生效时才跳过。
+    pub(crate) fn auto_skip_below_sp(&mut self, action: ActionKey, threshold: u8) {
+        self.mechanics
+            .auto_skip_below_sp
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(action.into(), threshold);
     }
 
     pub(crate) fn require_action_modifier(
