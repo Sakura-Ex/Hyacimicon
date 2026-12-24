@@ -1,6 +1,29 @@
 pub(crate) mod abundance {
     pub(crate) mod huohuo;
     pub(crate) mod luocha;
+    pub(crate) mod natasha;
+
+    use crate::model::*;
+
+    /// S2 的 110502 默认在后台。前台没有技能替换，沿用本体。
+    pub(crate) fn install_natasha(
+        scene: &mut CharacterSetup<'_>,
+        b: &CharacterBuild,
+        reg: &CharacterRegistration,
+        team: &Team,
+    ) -> Result<(), String> {
+        if scene.row() == BattleRow::Back {
+            return natasha::install(scene, b, reg, team);
+        }
+        let i = usize::from(b.stars - 1);
+        scene.set_panel_base(
+            Some([100., 140., 180., 220.][i]),
+            Some([125., 175., 225., 275.][i]),
+            2.,
+            0.,
+        )?;
+        crate::characters::abundance::natasha::install(scene, b)
+    }
 }
 pub(crate) mod destruction {
     pub(crate) mod blade;

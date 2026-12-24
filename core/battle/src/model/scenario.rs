@@ -345,6 +345,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub mind_control_resistant: std::collections::BTreeSet<String>,
+    /// 自妨候补实例。可互妨时仍参加互妨抽取，其他自妨候选为空时参加自妨抽取。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub mind_control_fallback: std::collections::BTreeSet<String>,
     /// 受控怪魅惑技能的伤害段数。按敌方实例 ID 配置，缺省一段。
     #[cfg_attr(
         feature = "diagnostics",
@@ -686,6 +692,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub auto_skip_below_sp: BTreeMap<String, BTreeMap<String, u8>>,
+    /// 以当前最低生命比例为依据，按施放者与动作分别配置自动治疗。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_healing: BTreeMap<String, BTreeMap<String, AutoHeal>>,
     /// 按单位和动作指定所需状态。true 要求持有，false 要求未持有。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1067,6 +1079,7 @@ impl Default for Mechanics {
             enemy_phases: Default::default(),
             mind_control: None,
             mind_control_resistant: Default::default(),
+            mind_control_fallback: Default::default(),
             mind_control_hits: Default::default(),
             mind_control_excluded: Default::default(),
             skill_point_substitutes: Default::default(),
@@ -1135,6 +1148,7 @@ impl Default for Mechanics {
             turn_ticks_on_actor: Default::default(),
             auto_skip_with_modifier: Default::default(),
             auto_skip_below_sp: Default::default(),
+            auto_healing: Default::default(),
             action_modifier_requirements: Default::default(),
             assist_skills: Default::default(),
             automatic_allies: Default::default(),

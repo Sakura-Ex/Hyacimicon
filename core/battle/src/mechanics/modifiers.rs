@@ -25,6 +25,11 @@ pub enum Property {
     BreakEfficiency,
     /// 每层按来源攻击力结算的技能持续伤害，支持物理、火、雷、风。
     Dot(crate::elements::Element),
+    /// 裂伤每层按目标当前生命上限的指定百分比结算，属性值为来源攻击力快照的倍率上限。
+    CappedBleed {
+        /// 目标生命上限百分数，10 表示 10%。
+        max_hp_percent: u16,
+    },
     /// 按状态实例结算一次，伤害倍率不乘状态层数。
     UnscaledDot(crate::elements::Element),
     /// 技能持续伤害的增伤，与普通增伤加算。
@@ -51,6 +56,10 @@ pub enum Property {
     },
     /// 治疗生命值不超过上限一半的目标时，加入治疗加成。
     HealingBonusBelowHalf,
+    /// 受治疗者当前生命不超过上限的 30% 时，计入施加者的治疗加成。
+    HealingBonusBelowThirtyPercent,
+    /// 按施加时的表达式保存每层基础治疗，持有者自然回合开始时结算。
+    PeriodicHealing,
     /// 按受治疗者当前已损生命比例增加施加者治疗加成。
     HealingBonusPerMissingHpRatio,
     /// 按层加算持有者造成的非真实伤害降低比例。
@@ -255,11 +264,14 @@ impl ModifierDefinition {
     ) -> Result<Option<(crate::elements::Element, &Expression)>, String> {
         let mut dot = None;
         for change in &self.properties {
-            if let Property::Dot(element) | Property::UnscaledDot(element) = change.property {
-                element.validate_dot()?;
-                if dot.replace((element, &change.value)).is_some() {
-                    return Err(format!("multiple periodic damage definitions in {id}"));
-                }
+            let element = match change.property {
+                Property::Dot(element) | Property::UnscaledDot(element) => element,
+                Property::CappedBleed { .. } => crate::elements::Element::Physical,
+                _ => continue,
+            };
+            element.validate_dot()?;
+            if dot.replace((element, &change.value)).is_some() {
+                return Err(format!("multiple periodic damage definitions in {id}"));
             }
         }
         if dot.is_some() {
@@ -354,6 +366,8 @@ pub(crate) struct ModifierInstance<'a> {
     pub values: Vec<(Property, f64)>,
     /// Frozen outgoing damage inputs for a scheduled Dot.
     pub dot: Option<Box<ActiveDot>>,
+    /// 持续治疗保留施放时的来源面板，受治疗者属性在每跳读取。
+    pub(crate) healing: Option<Box<ActiveHealing>>,
     /// 击破附带状态的元素和每层基础伤害快照。
     pub(crate) break_tick: Option<Box<BreakTick>>,
 }
@@ -409,6 +423,23 @@ pub(crate) struct BreakTick {
     pub action: u32,
     pub ticked: bool,
     pub serial: u64,
+}
+
+/// 回合开始后新挂或刷新的持续治疗从下一回合扣减寿命。
+#[derive(Clone)]
+pub(crate) struct ActiveHealing {
+    pub snapshot: HealingSnapshot,
+    pub ticked: bool,
+}
+
+/// 同一次治疗使用的来源面板。低血加成在每次结算时按目标生命判断。
+#[derive(Clone, Copy)]
+pub(crate) struct HealingSnapshot {
+    pub base: f64,
+    pub outgoing: f64,
+    pub below_half: f64,
+    pub below_thirty: f64,
+    pub per_missing: f64,
 }
 
 /// The snapshot and timer state of an applied Dot.
@@ -525,7 +556,7 @@ impl<'a> ModifierBook<'a> {
         }
     }
 
-    /// 按 ID、来源和叠层规则施加状态，返回最终层数。
+    /// 按 ID、来源和叠层规则施加状态，返回本次写入的实例以绑定持续效果。
     pub fn apply(
         &mut self,
         id: ModifierId,
@@ -534,7 +565,7 @@ impl<'a> ModifierBook<'a> {
         definition: &'a ModifierDefinition,
         values: Vec<(Property, f64)>,
         dot: Option<DotSnapshot>,
-    ) -> u32 {
+    ) -> &mut ModifierInstance<'a> {
         let (source_index, source) = source;
         let position = self.instances.iter().position(|m| {
             m.state.id == id
@@ -577,10 +608,12 @@ impl<'a> ModifierBook<'a> {
             definition,
             values,
             dot,
+            healing: None,
             break_tick: None,
         };
+        let index = position.unwrap_or(self.instances.len());
         self.install(position, instance);
-        stacks
+        &mut self.instances[index]
     }
 
     pub(crate) fn install(&mut self, position: Option<usize>, instance: ModifierInstance<'a>) {
@@ -631,6 +664,7 @@ impl<'a> ModifierBook<'a> {
                 definition: source.definition,
                 values: source.values.clone(),
                 dot: None,
+                healing: source.healing.clone(),
                 break_tick: None,
             },
         );
@@ -756,6 +790,9 @@ impl<'a> ModifierBook<'a> {
                     .as_mut()
                     .is_some_and(|dot| !std::mem::take(&mut dot.ticked))
                     || m.break_tick
+                        .as_mut()
+                        .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
+                    || m.healing
                         .as_mut()
                         .is_some_and(|tick| !std::mem::take(&mut tick.ticked))
                 {

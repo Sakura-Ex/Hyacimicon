@@ -11,6 +11,22 @@ pub enum SingleAttackScoring {
     Toughness,
     /// BasePp_Common_SingleAttack 按当前生命比例及敌人强度评分。
     Health,
+    /// 普通单攻评分叠加 Add01_Common_BuffDOT 的一半分值。
+    HealthWithDotBonus,
+}
+
+/// 自动治疗的选招依据。手动操作仍可指定任意合法目标。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum AutoHeal {
+    /// 最低生命比例达到阈值或更低时施放。
+    AtMost(f64),
+    /// 以最低生命比例在折线各点间插值，与普通单攻的最高分比较。
+    CompareAttack {
+        curve: Vec<(f64, f64)>,
+        attack: String,
+    },
 }
 
 /// 扩散与单攻共用的自动选敌评分。权重依次为单攻、弱点击破和邻位的百分比，剩余份额为固定分。

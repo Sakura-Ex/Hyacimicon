@@ -63,6 +63,17 @@ impl<F: DamageFormula> State<'_, F> {
         let actor = self.runtime_actor_index(op.actor);
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(op.action);
+        if let Some(rule) = self
+            .input
+            .mechanics
+            .auto_healing
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&action.id))
+        {
+            if !self.should_heal(actor, rule) {
+                return false;
+            }
+        }
         if self
             .basic_enhancement(actor)
             .is_some_and(|rule| action.id == rule.cancel)
@@ -93,6 +104,42 @@ impl<F: DamageFormula> State<'_, F> {
             && self
                 .ally_choice(actor, action)
                 .is_none_or(|b| b.auto_skill(self.sp[self.side(actor)], self.emanator().is_some()))
+    }
+
+    /// 与实际选人使用同一批候选，按当前生命比较治疗与普攻。平分沿用动作注册顺序。
+    fn should_heal(&self, actor: usize, rule: &AutoHeal) -> bool {
+        let unit = &self.units[actor];
+        let Some(i) = self.lowest_hp_target(actor, unit.ally) else {
+            return false;
+        };
+        let patient = &self.units[i];
+        let hp = patient.hp / patient.health.max_hp;
+        match rule {
+            AutoHeal::AtMost(limit) => hp <= *limit,
+            AutoHeal::CompareAttack { curve, attack } => {
+                let Some(score) = curve.windows(2).find_map(|pair| {
+                    let (x, y) = pair[0];
+                    let (end, value) = pair[1];
+                    (x <= hp && hp <= end && x < end)
+                        .then(|| y + (value - y) * (hp - x) / (end - x))
+                }) else {
+                    return false;
+                };
+                let Some(&scoring) = self
+                    .input
+                    .mechanics
+                    .break_blast_targets
+                    .get(unit.spec.id)
+                    .and_then(|actions| actions.get(attack))
+                else {
+                    return false;
+                };
+                score > 0.
+                    && self
+                        .candidates(actor, !unit.ally)
+                        .all(|target| self.common_attack_score(target, scoring).0 <= score)
+            }
+        }
     }
 
     /// 登记者优先续上增益。有资格取得额外回合的队员优先交权。

@@ -1,4 +1,4 @@
-//! 4.7 S2 前台 100502。TurnBasedGameData dfdfe3337。
+//! 4.8.0 S2 前台 100502。TurnBasedGameData@1d1c113d0。
 //! GridFightRoleStar、GridFightFrontSkill 1005020401–03。
 //! 技能替换仅覆盖强化天赋；支配由独立的心控安装入口提供。
 use crate::{
@@ -6,6 +6,7 @@ use crate::{
     model::{CharacterBuild, CharacterRegistration, CharacterSetup, Team},
 };
 
+/// 按星级安装前台强度、群体追击和支配。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -38,7 +39,7 @@ fn front(stars: u8) -> Result<Front, String> {
         talent: Talent {
             base,
             growth: base * 0.1,
-            // 3253–3980。前八段之后先施加触电并引爆，再执行末段。
+            // Avatar_GridFight_S2_Kafka_00_Ability。前八段之后先施加触电并引爆，再执行末段。
             before_shock: &[0.03, 0.03, 0.03, 0.07, 0.07, 0.07, 0.1, 0.1],
             after_shock: 0.5,
             group: true,

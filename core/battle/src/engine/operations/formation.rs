@@ -379,6 +379,41 @@ impl<F: DamageFormula> State<'_, F> {
         Ok((targets, frame))
     }
 
+    /// 普通单攻的选招与选敌共用血量、敌人强度和弱点击破评分。
+    pub(in crate::engine) fn common_attack_score(
+        &self,
+        i: usize,
+        rule: BlastScoring,
+    ) -> (f64, bool) {
+        let unit = &self.units[i];
+        let [single, weak, _] = rule.weights.map(|weight| f64::from(weight) / 100.);
+        let natural = self.input.mechanics.natural_weaknesses.get(unit.spec.id);
+        let matches = self.matches_weakness(i, rule.element, natural.map_or(&[], Vec::as_slice));
+        let breaks = u8::from(matches) + u8::from(unit.toughness_broken);
+        let fixed = 100. - rule.weights.into_iter().map(f64::from).sum::<f64>();
+        let mut score = fixed + weak * 50. * f64::from(breaks);
+        if single > 0. && rule.single != SingleAttackScoring::Toughness {
+            score += single * self.single_health_score(i);
+        }
+        (score, matches)
+    }
+
+    /// BasePp_Common_SingleAttack 在两成生命以内取满分，之后线性下降到满血的 1 分。
+    fn single_health_score(&self, i: usize) -> f64 {
+        let unit = &self.units[i];
+        let ratio = (unit.hp / unit.health.max_hp).clamp(0.2, 1.);
+        let health = 1. + 99. * (1. - ratio) / 0.8;
+        // 普通、精英、首领分别按 1、3、4 档。
+        let strength = if self.is_boss(unit.spec.id) {
+            0.7
+        } else if self.elite_or_boss(unit.spec.id) {
+            0.9
+        } else {
+            1.25
+        };
+        health * strength
+    }
+
     /// 按 4.8 的单攻、弱点击破及邻位权重选择主目标。
     ///
     /// 先按阵位收集存活可选的敌人。后台将最低当前生命的第一名加 1 分，最终同分按阵位取首名。
@@ -390,13 +425,12 @@ impl<F: DamageFormula> State<'_, F> {
         scoring: BlastScoring,
     ) -> Result<Option<usize>, String> {
         let BlastScoring {
-            element,
             single: source,
             weights,
             prefer_lowest_hp,
+            ..
         } = scoring;
-        let [single, weak_break, neighbor] = weights.map(|w| f64::from(w) / 100.);
-        let fixed = 100. - weights.into_iter().map(f64::from).sum::<f64>();
+        let [single, _, neighbor] = weights.map(|w| f64::from(w) / 100.);
         let mut pool = self.ordered_group(
             actor,
             TargetSelection::new(TargetSide::Opposing),
@@ -433,28 +467,9 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 10.
             };
-            // 未配置属性削韧的场景也能选敌，仍计入战中植入的弱点。
-            let natural = self.input.mechanics.natural_weaknesses.get(unit.spec.id);
-            let matches = self.matches_weakness(i, element, natural.map_or(&[], Vec::as_slice));
-            // BasePp_Common_WeakBreak 的两项各 50 分。零韧性配置不代表已击破。
-            let weak = if matches { 50. } else { 0. };
-            let broken = if unit.toughness_broken { 50. } else { 0. };
-            let mut base_score = fixed + neighbor * neighbor_score + weak_break * (weak + broken);
-            if single > 0. && source == SingleAttackScoring::Health {
-                // 4.8 Global_FactorGroups 的 BasePp_Common_SingleAttack：
-                // 两成生命以内取满分，之后线性下降到满血的 1 分。
-                let ratio = (unit.hp / unit.health.max_hp).clamp(0.2, 1.);
-                let health = 1. + 99. * (1. - ratio) / 0.8;
-                // 沿用击破评分的强度映射，普通、精英、首领分别按 1、3、4 档。
-                let strength = if self.is_boss(unit.spec.id) {
-                    0.7
-                } else if self.elite_or_boss(unit.spec.id) {
-                    0.9
-                } else {
-                    1.25
-                };
-                base_score += single * health * strength;
-            } else if single > 0. {
+            let (mut base_score, matches) = self.common_attack_score(i, scoring);
+            base_score += neighbor * neighbor_score;
+            if single > 0. && source == SingleAttackScoring::Toughness {
                 let (base, extra) = if unit.toughness > 0. {
                     (1000., 300.)
                 } else {
@@ -479,6 +494,16 @@ impl<F: DamageFormula> State<'_, F> {
                     1.4
                 };
                 base_score += single * (base * weakness + extra + strength);
+            }
+            // STAT_DOT 只判断有无，多个来源和层数共用一次加分。
+            if source == SingleAttackScoring::HealthWithDotBonus
+                && unit
+                    .modifiers
+                    .instances
+                    .iter()
+                    .any(|m| m.dot_element().is_some())
+            {
+                base_score += 50.;
             }
             let bonus = if lowest == Some(i) { 1. } else { 0. };
             let score = base_score + bonus;

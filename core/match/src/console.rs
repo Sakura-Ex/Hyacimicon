@@ -26,6 +26,7 @@ fn clear_enemy(mechanics: &mut Mechanics, id: &str) {
     mechanics.resources.remove(id);
     mechanics.mind_control_resistant.remove(id);
     mechanics.mind_control_hits.remove(id);
+    mechanics.mind_control_fallback.remove(id);
     mechanics.mind_control_excluded.remove(id);
     mechanics.shield_bonuses.remove(id);
     mechanics.inactive_turns.remove(id);

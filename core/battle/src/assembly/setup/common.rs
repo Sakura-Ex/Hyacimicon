@@ -120,6 +120,15 @@ impl CharacterSetup<'_> {
         Ok(())
     }
 
+    /// 每次自动决策时比较可选队友的当前生命比例，包括回合间的终结技窗口。
+    pub(crate) fn auto_heal(&mut self, action: ActionKey, rule: AutoHeal) {
+        self.mechanics
+            .auto_healing
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(action.into(), rule);
+    }
+
     pub(crate) fn set_ally_target(&mut self, action: &str, weights: Option<BTreeMap<String, f64>>) {
         let owner = &self.allies[self.index].id;
         self.mechanics
@@ -219,6 +228,22 @@ impl CharacterSetup<'_> {
             [single, weakness, 0],
             prefer_lowest_hp,
             SingleAttackScoring::Health,
+        );
+    }
+
+    /// 按普通单攻和邻位评分，目标带任意来源的持续伤害时加五十分。
+    pub(crate) fn prefer_dot_blast(
+        &mut self,
+        action: ActionKey,
+        element: Element,
+        weights: [u8; 3],
+    ) {
+        self.register_blast(
+            action,
+            element,
+            weights,
+            false,
+            SingleAttackScoring::HealthWithDotBonus,
         );
     }
 

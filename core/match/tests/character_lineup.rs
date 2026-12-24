@@ -2640,3 +2640,39 @@ fn garden_cat_adds_luck_and_temporary_coins_without_polluting_the_next_battle() 
         assert_eq!(game.run().cipher_bonus_coins(), 10);
     }
 }
+
+#[test]
+fn natasha_uses_her_base_actions_after_repositioning_and_keeps_kafka_in_front() {
+    let mut catalog =
+        CharacterCatalog::new([2, 1, 0, 0, 1].map(|n| vec![CharacterSpec { max_stars: 4 }; n]));
+    catalog
+        .bind_s2_roles(&[100402, 111202, 110502, 100502])
+        .unwrap();
+    let mut game = paired_at_cost(catalog, 5, 2);
+    for front in [false, true] {
+        let ticket = if front {
+            game.leave_battle().unwrap();
+            game.reposition(Field(5), Field(1)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        } else {
+            game.start_battle(|| 42).unwrap()
+        };
+        let mut s = scene();
+        s.allies.truncate(2);
+        ticket
+            .install_lineup_with(&game, &mut s, team(), |_, _| {})
+            .unwrap();
+        assert_eq!(s.allies[1].max_energy, 90.);
+        assert_eq!(s.mechanics.automatic_allies.contains("right"), !front);
+        assert_eq!(
+            s.allies[1]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Skill),
+            front
+        );
+        assert_eq!(s.mechanics.mind_control.as_ref().unwrap().owner, "left");
+        let r = simulate(&s, ticket.seed).unwrap();
+        assert!(r.actions >= 2);
+    }
+}

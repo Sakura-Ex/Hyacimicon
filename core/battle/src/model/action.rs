@@ -936,6 +936,8 @@ pub enum Condition {
     CycleCountdownSuspended,
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
+    /// 事件来源为对方单位，排除独立战斗事件和没有单位来源的轴。
+    EventSourceIsEnemy,
     /// 当前逐目标作用域的接收者是事件来源。
     ContextTargetIsEventSource,
     /// 可选前台友方中至少一人的生命比例不高于阈值，包含忆灵。

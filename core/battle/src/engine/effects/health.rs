@@ -1,5 +1,6 @@
 //! 主动耗血绕过护盾。普通治疗与表达式治疗共用加成和溢出计算。
 use crate::engine::*;
+use crate::modifiers::HealingSnapshot;
 
 fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
     if finite(value, name)? < 0.0 {
@@ -431,6 +432,71 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: usize,
         base: f64,
     ) -> Result<(), String> {
+        let snapshot = self.capture_healing(actor, base)?;
+        self.apply_healing(actor, action, recipient, snapshot)
+    }
+
+    /// 保存来源生命换算后的基础量及治疗属性。刷新时使用新面板。
+    pub(super) fn capture_healing(
+        &self,
+        actor: usize,
+        base: f64,
+    ) -> Result<HealingSnapshot, String> {
+        let modifiers = &self.units[actor].modifiers;
+        Ok(HealingSnapshot {
+            base: nonnegative(base, "base healing")?,
+            outgoing: self.total(actor, Attribute::HealingBonus)?,
+            below_half: modifiers.delta(Property::HealingBonusBelowHalf)?,
+            below_thirty: modifiers.delta(Property::HealingBonusBelowThirtyPercent)?,
+            per_missing: modifiers.delta(Property::HealingBonusPerMissingHpRatio)?,
+        })
+    }
+
+    /// 在持有者的自然回合结算持续治疗。来源退场后沿用所存面板。
+    pub(in crate::engine) fn tick_healing(&mut self, recipient: usize) -> Result<(), String> {
+        let ticks: Vec<_> = self.units[recipient]
+            .modifiers
+            .instances
+            .iter_mut()
+            .filter_map(|m| {
+                m.healing.as_mut()?.ticked = true;
+                Some((m.source_index, m.state.id))
+            })
+            .collect();
+        for (actor, id) in ticks {
+            if !self.units[recipient].alive() {
+                break;
+            }
+            // 前一跳的治疗事件可能已经移除或刷新同一目标的下一项持续治疗。
+            let Some(snapshot) = self.units[recipient]
+                .modifiers
+                .instances
+                .iter()
+                .find_map(|m| {
+                    let tick = m.healing.as_ref()?;
+                    if !tick.ticked || m.source_index != actor || m.state.id != id {
+                        return None;
+                    }
+                    let mut snapshot = tick.snapshot;
+                    snapshot.base *= f64::from(m.state.stacks);
+                    Some(snapshot)
+                })
+            else {
+                continue;
+            };
+            self.apply_healing(actor, self.modifier_index[id].name, recipient, snapshot)?;
+        }
+        Ok(())
+    }
+
+    /// 直接治疗和持续治疗共用锁血、溢出、有效治疗与事件通知。
+    fn apply_healing(
+        &mut self,
+        actor: usize,
+        action: &str,
+        recipient: usize,
+        snapshot: HealingSnapshot,
+    ) -> Result<(), String> {
         if self
             .input
             .mechanics
@@ -439,19 +505,17 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(());
         }
-        let modifiers = &self.units[actor].modifiers;
-        let low_hp_bonus = modifiers.delta(Property::HealingBonusBelowHalf)?;
-        let missing = 1. - self.units[recipient].hp / self.units[recipient].health.max_hp;
-        let outgoing = self.total(actor, Attribute::HealingBonus)?
-            + missing * modifiers.delta(Property::HealingBonusPerMissingHpRatio)?;
         let incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
         let unit = &self.units[recipient];
-        let outgoing = if unit.hp <= unit.health.max_hp * 0.5 {
-            outgoing + low_hp_bonus
-        } else {
-            outgoing
-        };
-        let raw = math::heal(base, outgoing, incoming)?;
+        let missing = 1. - unit.hp / unit.health.max_hp;
+        let mut outgoing = snapshot.outgoing + missing * snapshot.per_missing;
+        if unit.hp <= unit.health.max_hp * 0.5 {
+            outgoing += snapshot.below_half;
+        }
+        if unit.hp <= unit.health.max_hp * 0.3 {
+            outgoing += snapshot.below_thirty;
+        }
+        let raw = math::heal(snapshot.base, outgoing, incoming)?;
         if self.convert_support(recipient, action, raw)? {
             return Ok(());
         }

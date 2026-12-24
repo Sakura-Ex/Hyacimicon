@@ -1,10 +1,10 @@
-//! 强化卡芙卡。4.7 TurnBasedGameData dfdfe3337。
+//! 强化卡芙卡。4.8.0 TurnBasedGameData@1d1c113d0。
 //! AvatarEnhancedSkill、AvatarSkillConfig 1100501–04/07、
 //! AvatarRankConfig 1100501–06、AvatarSkillTreeConfig 11005101–03。
 //! 行号对应 Avatar_Advanced_Kafka_00_Ability.json。
 pub(crate) mod assembly;
 use crate::{
-    characters::{attack_hit, skill_growth_steps as growth},
+    characters::{attack_hit, n, skill_growth_steps as growth},
     elements::Element,
     expression::Expression as Expr,
     model::*,
@@ -13,15 +13,34 @@ use crate::{
 use std::collections::BTreeMap;
 use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
+/// 卡芙卡普攻。
+pub(crate) const BASIC: ActionKey = ActionKey::new("kafka.basic");
+/// 卡芙卡战技。
+pub(crate) const SKILL: ActionKey = ActionKey::new("kafka.skill");
+/// 卡芙卡终结技。
+pub(crate) const ULTIMATE: ActionKey = ActionKey::new("kafka.ultimate");
+/// 卡芙卡天赋追击。
+pub(crate) const FOLLOW_UP: ActionKey = ActionKey::new("kafka.follow_up");
+/// 卡芙卡触电。
+pub(crate) const SHOCK: ModifierKey = ModifierKey::new("kafka.shock");
+/// 卡芙卡追击充能。
+pub(crate) const CHARGE: VariableKey = VariableKey::new(0, "kafka.charge");
+/// 卡芙卡一魂持续伤害易伤。
+pub(crate) const DOT_VULNERABILITY: ModifierKey = ModifierKey::new("kafka.dot_vulnerability");
+/// 卡芙卡行迹与二魂队伍增益。
+pub(crate) const TEAM: ModifierKey = ModifierKey::new("kafka.team");
+
+/// 本体与前台共用的技能、开场效果和状态定义。
 pub(crate) struct Kit {
     pub actions: Vec<Action>,
     pub opening: Vec<Effect>,
     pub technique: Vec<Effect>,
     pub triggers: Vec<Trigger>,
-    pub modifiers: BTreeMap<String, ModifierDefinition>,
-    pub statuses: BTreeMap<String, StatusRule>,
+    pub modifiers: BTreeMap<ModifierKey, ModifierDefinition>,
+    pub statuses: BTreeMap<ModifierKey, StatusRule>,
 }
 
+/// 追击按天赋等级成长，触电前后的分段由所在形态指定。
 #[derive(Clone, Copy)]
 pub(crate) struct Talent {
     pub base: f64,
@@ -108,7 +127,7 @@ impl Rates {
 
     fn vulnerability(&self, target: Target) -> Vec<Effect> {
         if self.eidolons >= 1 {
-            vec![apply(KAFKA_DOT_VULNERABILITY, target)]
+            vec![apply(DOT_VULNERABILITY, target)]
         } else {
             Vec::new()
         }
@@ -122,7 +141,7 @@ impl Rates {
         Action {
             sp_gain: 1,
             energy_gain: 20.,
-            ..action(KAFKA_BASIC, ActionKind::Basic, effects)
+            ..action(BASIC, ActionKind::Basic, effects)
         }
     }
 
@@ -152,7 +171,7 @@ impl Rates {
         Action {
             sp_cost: 1,
             energy_gain: 30.,
-            ..action(KAFKA_SKILL, ActionKind::Skill, effects)
+            ..action(SKILL, ActionKind::Skill, effects)
         }
     }
 
@@ -160,7 +179,7 @@ impl Rates {
         // 1333–1669。直伤后施加触电，随后引爆全部持续伤害，三行迹再恢复充能。
         let mut effects = self.vulnerability(AllEnemies);
         effects.extend(self.hit(AllEnemies, AttackType::Ultimate, self.ultimate, 20.));
-        effects.push(apply(KAFKA_SHOCK, AllEnemies));
+        effects.push(apply(SHOCK, AllEnemies));
         effects.push(detonate(AllEnemies, self.ultimate_detonate));
         if self.traces.b3 {
             effects.push(change_charge(1.));
@@ -168,7 +187,7 @@ impl Rates {
         Action {
             energy_cost: 120.,
             energy_gain: 5.,
-            ..action(KAFKA_ULTIMATE, ActionKind::Ultimate, effects)
+            ..action(ULTIMATE, ActionKind::Ultimate, effects)
         }
     }
 
@@ -189,7 +208,7 @@ impl Rates {
                 10. * fraction,
             ));
         }
-        effects.push(apply(KAFKA_SHOCK, target));
+        effects.push(apply(SHOCK, target));
         if self.traces.b3 {
             effects.push(detonate(target, 0.8));
         }
@@ -204,7 +223,7 @@ impl Rates {
         }
         Action {
             energy_gain: 10.,
-            ..action(KAFKA_FOLLOW_UP, ActionKind::FollowUp, effects)
+            ..action(FOLLOW_UP, ActionKind::FollowUp, effects)
         }
     }
 
@@ -213,19 +232,13 @@ impl Rates {
         let mut effects = self.vulnerability(AllEnemies);
         effects.extend(self.hit(AllEnemies, AttackType::Maze, 0.5, 20.));
         effects.push(Effect::AttackFinish);
-        effects.push(apply(KAFKA_SHOCK, AllEnemies));
+        effects.push(apply(SHOCK, AllEnemies));
         effects
     }
 }
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-
 fn charge() -> Expr {
-    Expr::Variable {
-        key: KAFKA_CHARGE.into(),
-    }
+    Expr::Variable { key: CHARGE.into() }
 }
 
 fn change_charge(delta: f64) -> Effect {
@@ -234,7 +247,7 @@ fn change_charge(delta: f64) -> Effect {
         right: Box::new(n(delta)),
     };
     Effect::SetDynamicValue {
-        key: KAFKA_CHARGE.into(),
+        key: CHARGE.into(),
         value: Expr::Minimum {
             left: Box::new(n(2.)),
             right: Box::new(Expr::Maximum {
@@ -246,7 +259,7 @@ fn change_charge(delta: f64) -> Effect {
     }
 }
 
-fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
+fn action(id: ActionKey, kind: ActionKind, effects: Vec<Effect>) -> Action {
     Action {
         id: id.into(),
         kind,
@@ -258,7 +271,7 @@ fn action(id: &str, kind: ActionKind, effects: Vec<Effect>) -> Action {
     }
 }
 
-fn apply(id: &str, target: Target) -> Effect {
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
@@ -323,6 +336,7 @@ fn owner_ticks(event: BattleEvent, ticks: u32) -> Option<Lifetime> {
     })
 }
 
+/// 根据强化技能等级、星魂和行迹构建技能，前台替换追击参数。
 pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit {
     let r = Rates::new(input, replacement.unwrap_or(BASE_TALENT));
     let mut modifiers = BTreeMap::new();
@@ -333,7 +347,7 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
         chance: Some(Chance::Base(1.)),
     };
     modifiers.insert(
-        KAFKA_SHOCK.into(),
+        SHOCK,
         status(
             vec![change(Property::Dot(Element::Thunder), r.shock)],
             owner_ticks(
@@ -342,16 +356,16 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
             ),
         ),
     );
-    statuses.insert(KAFKA_SHOCK.into(), debuff);
+    statuses.insert(SHOCK, debuff);
     if r.eidolons >= 1 {
         modifiers.insert(
-            KAFKA_DOT_VULNERABILITY.into(),
+            DOT_VULNERABILITY,
             status(
                 vec![change(Property::DotVulnerability, 0.3)],
                 owner_ticks(BattleEvent::TurnEnd, 2),
             ),
         );
-        statuses.insert(KAFKA_DOT_VULNERABILITY.into(), debuff);
+        statuses.insert(DOT_VULNERABILITY, debuff);
     }
 
     let trigger = |event, subject: Option<&str>, effects| Trigger {
@@ -386,7 +400,7 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
             unit: TickUnit::Source,
             ticks: 1,
         };
-        modifiers.insert(KAFKA_TEAM.into(), status(team, Some(lifetime)));
+        modifiers.insert(TEAM, status(team, Some(lifetime)));
         // 前台包含忆灵。复活和入场时只给缺少增益的单位补发。
         let grant = Effect::WithTargets {
             selection: TargetSelection {
@@ -396,11 +410,11 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
             effects: vec![when(
                 Condition::Not {
                     condition: Box::new(Condition::HasModifier {
-                        id: KAFKA_TEAM.into(),
+                        id: TEAM.into(),
                         target: ContextTarget,
                     }),
                 },
-                vec![apply(KAFKA_TEAM, ContextTarget)],
+                vec![apply(TEAM, ContextTarget)],
             )],
         };
         opening.push(grant.clone());
@@ -419,7 +433,7 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
 
     // 两种天赋的 AbilityOwnerInsertCount 均为 1。普通形态继承主目标，玩法形态使用群攻。
     let request = Effect::RequestUniqueFollowUp {
-        action: KAFKA_FOLLOW_UP.into(),
+        action: FOLLOW_UP.into(),
         inherit_primary: !r.talent.group,
     };
     triggers.push(trigger(

@@ -11,7 +11,7 @@
 
 每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030 的检查。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
 
-开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 035](priority-checklist.md#图鉴第二十六至三十五位的开场与追击)。
+开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 036](priority-checklist.md#图鉴第二十六至三十六位的开场与追击)。
 
 ## 角色数据版本
 
@@ -34,8 +34,9 @@
 | 2 | 033 赛飞儿 | 002 翡翠，本体 1314、前后台 131402 | [翡翠专项](../../../core/battle/tests/currency_wars/jade.rs)检查充能读回、分支和契约。[赛飞儿专项](../../../core/battle/tests/currency_wars/cipher.rs)覆盖两人换位混编、反序组装和诊断回放。 |
 | 3 | 034 遐蝶 | 003 阿格莱雅，本体 1402、前台 140202 和衣匠 | [阿格莱雅](../../../core/battle/tests/currency_wars/aglaea.rs)检查手动分支、织线与剑舞观测、各星魂回放。[遐蝶](../../../core/battle/tests/currency_wars/castorice.rs)检查两只忆灵混编与反序组装。 |
 | 4 | 035 开拓者（欢愉） | 004 不死途，本体 1504、前后台 150402 | [不死途](../../../core/battle/tests/currency_wars/ashveil.rs)检查充能与婪酣读回、手动分支和自动选敌。[开拓者](../../../core/battle/tests/currency_wars/trailblazer.rs)检查两人反序组装、星魂、站位和诊断回放。 |
+| 5 | 036 娜塔莎 | 005 卡芙卡，本体 1005、S2 前台 100502 | [混编](../../../core/battle/tests/currency_wars/natasha.rs)检查反序装配、裂伤引爆和自然跳伤。[卡芙卡](../../../core/battle/tests/currency_wars/kafka.rs)检查追击次数、分支隔离与支配分类重配。 |
 
-下一组为 036 娜塔莎与 005 卡芙卡。下一次定期清理在 040。
+下一组为 037 白露与 006 克拉拉。下一次定期清理在 040。
 
 ## 统一组装
 
@@ -70,7 +71,7 @@
 
 欢愉角色在组装时确定技能顺序和监听条件。爻光分别配置结界持续时间、回点时机、附伤目标和二魂的生效条件。砂金·戏浪分别配置追击分类、队友奖励和升格加速。银狼 LV.999 按形态确定额外回合是否消耗变身。三人的规则均按实例名绑定，角色组装时写入 `mechanics.characters`。
 
-已盘点 001 至 035。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光和赛飞儿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶和开拓者（欢愉）已有前后台两套行为。
+已盘点 001 至 036。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光、赛飞儿和娜塔莎有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶和开拓者（欢愉）已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)已按 4.8 核对。翡翠本体和后台的动作、状态与数值使用强类型键，保留旧名称供场景与观测使用。对照 `dfdfe3337` 和 `1d1c113d0`，技能倍率、星魂与星级参数保持一致。前后台普攻自动选择扩散中心时评估邻位、量子弱点和击破状态。4.8 后台另给当前生命最低者加分。依据为 Avatar_Jade_00_ComplexSkillAI 和 S2 后台评分，公开对照见[后台图鉴](https://wiki.biligame.com/sr/货币战争/翡翠)及[本体英文说明](https://www.prydwen.gg/star-rail/characters/jade)。
 
@@ -102,9 +103,9 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [035 开拓者（欢愉）](#035-开拓者欢愉)，下一组是 **036 娜塔莎与 005 卡芙卡**。下表的未确认项保留到第一版验收。
+当前已推进到 [036 娜塔莎](#036-娜塔莎)，下一组是 **037 白露与 006 克拉拉**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 035 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 036 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
@@ -143,6 +144,15 @@ scene.install_lineup(&builds, team)?;
 | 033 赛飞儿 | 虚无 1406、S2 后台 140602，老主顾、记录、追击、真伤与翻飞之币 | [战斗专项](../../../core/battle/tests/currency_wars/cipher.rs)、[昔涟祝福](../../../core/battle/tests/currency_wars/cyrene.rs)、[整局累计](../../../core/match/tests/character_lineup.rs) | 终结技中途击杀、同生命上限换标与自动选招待实战对照 |
 | 034 遐蝶 | 记忆 1407、S2 前后台 140702，新蕊、死龙、连携、晦翼、龙力和昔涟祝福 | [角色专项](../../../core/battle/tests/currency_wars/castorice.rs)、[忆灵生命](../../../core/battle/tests/timeline/memosprites.rs)、[祝福](../../../core/battle/tests/currency_wars/cyrene.rs) | 见下文 |
 | 035 开拓者（欢愉） | 本体 8009、8010，S2 前后台 800902，指定欢愉技、升格、主播连播 | [专项](../../../core/battle/tests/currency_wars/trailblazer.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
+| 036 娜塔莎 | 本体 1105、S2 110502，一至四星、零至六魂、持续治疗、急救和裂伤 | [专项](../../../core/battle/tests/currency_wars/natasha.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
+
+### 036 娜塔莎
+
+按 4.8.0 `TurnBasedGameData@1d1c113d0` 的角色技能、行迹、星魂、S2 星级和后台战斗事件 62503 核对。[本体](../../../core/battle/src/characters/abundance/natasha.rs)和 S2 前台共用技能。战技持续治疗与二魂分别计时，施放时保留治疗者面板，每跳重判目标当前生命比例。生命恰为 30% 时仍有天赋加成。对照[娜塔莎图鉴](https://wiki.biligame.com/sr/娜塔莎)和 [HoYoLAB 机制分析](https://www.hoyolab.com/article/20568663)。
+
+[后台](../../../core/battle/src/currency_wars/characters/abundance/natasha.rs)自动扩散普攻并施加裂伤，终结技治疗前台并逐人驱散，持续治疗每跳读取治疗者当前加成。急救最多三次，敌人死亡从零回充时立即检查最低生命比例的前台角色。裂伤按施加时攻击力封顶，自然跳伤和卡芙卡引爆都读取当前阶段生命上限。公开对照见[货币战争娜塔莎](https://wiki.biligame.com/sr/货币战争/娜塔莎)。
+
+实战待核对一魂受控期间的自救、回合开始时持续治疗与其他效果的先后、自动治疗临界选择。当前前台终结技在最低生命比例不高于 50% 时自动释放。
 
 ### 035 开拓者（欢愉）
 
@@ -389,10 +399,13 @@ scene.install_lineup(&builds, team)?;
 
 ### 005 卡芙卡
 
+- 本体和 S2 前台的动作、状态、追击次数与支配登记使用强类型键，观测与回放保留原名。对照 4.7 `dfdfe3337`，4.8 强化技能、星魂、行迹及一至三星倍率相同。自动战技对带持续伤害的敌人加 50 分，手动选敌优先。公开对照见 [Prydwen](https://www.prydwen.gg/star-rail/characters/kafka) 与[货币战争卡芙卡](https://wiki.biligame.com/sr/货币战争/卡芙卡)。
+- [怪物配置入口](../../../core/battle/src/currency_wars/characters/nihility/kafka_control.rs) `Mechanics::configure_kafka_enemy` 按实例替换旧分类和魅惑段数。4.8 新增唯一编号 300303 至 300305 为自妨候补。首领不能互妨，仍可自妨。自妨优先选常规目标，再选候补。
+
 - [基础技能](../../../core/battle/src/characters/nihility/kafka.rs)按强化版实现。基础追击沿用队友主目标，[货币战争前台](../../../core/battle/src/currency_wars/characters/nihility/kafka.rs)换成群攻并逐人判触电。同一时刻最多排队一次，最多存两次机会。本人回合末和解锁对应行迹后的终结技各恢复一次。
 - [心控](../../../core/battle/src/engine/operations/mind_control.rs)按场景敌方实例 ID 读取 Mechanics。mind_control_excluded 排除选人，mind_control_resistant 在缺少可互妨目标时允许自妨。其余默认可互妨。受控者立即行动，攻击其他敌人中当前生命值最高者。mind_control_hits 指定魅惑技能段数，默认一段，均分伤害后引爆一次。自妨保留原行动，孤立的互妨对象仍替换行动。
 - 互妨直伤按卡芙卡面板计算，命中归受控者。自妨和孤立自伤归卡芙卡，引爆沿用各持续伤害的原来源。四魂据此判断回能。首领转阶段不发击杀奖励。回归覆盖多段互妨、补位重选、手选目标、自动战斗和回放。
-- 依据 4.7 S2 TurnBasedGameData 快照 dfdfe3337 的 AvatarSkillConfig（1100501 至 1100504、1100507）、AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Advanced_Kafka_00_Ability、Avatar_GridFight_S2_Kafka_00_Ability、GridFightRoleStar、GridFightRankAttachment 与 GridFightFrontSkill（1005020401 至 03、1005029901 至 03）。强化技能文本参照[卡芙卡图鉴](https://wiki.biligame.com/sr/%E5%8D%A1%E8%8A%99%E5%8D%A1)。
+- 依据 4.8.0 S2 TurnBasedGameData 快照 1d1c113d0 的 AvatarSkillConfig（1100501 至 1100504、1100507）、AvatarRankConfig、AvatarSkillTreeConfig、Avatar_Advanced_Kafka_00_Ability、Avatar_GridFight_S2_Kafka_00_Ability、GridFightRoleStar、GridFightRankAttachment 与 GridFightFrontSkill（1005020401 至 03、1005029901 至 03）。强化技能文本参照[卡芙卡图鉴](https://wiki.biligame.com/sr/%E5%8D%A1%E8%8A%99%E5%8D%A1)。
 - 第一版待核对实际怪物的魅惑技能、免疫和排除名单，按怪物配置接入场景。用实战对照同血量选敌、自动战技选择和秘技削韧。命中达标的攻击加成按受益者攻击白值计算。常规增益覆盖前台及前台忆灵。
 
 ### 004 不死途

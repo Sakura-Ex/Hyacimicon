@@ -227,7 +227,18 @@ impl<F: DamageFormula> State<'_, F> {
             else {
                 continue;
             };
-            let dot = dot.clone();
+            let mut dot = dot.clone();
+            // 自然跳伤和引爆均重读目标生命上限，来源攻击力上限沿用施加时的快照。
+            if dot.element == Element::Physical {
+                let definition = self.units[victim].modifiers.instances[position].definition;
+                for change in &definition.properties {
+                    if let Property::CappedBleed { max_hp_percent } = change.property {
+                        let hp = self.scale(victim, Scale::MaxHp)?;
+                        let base = hp * f64::from(max_hp_percent) / 100.;
+                        dot.base_per_stack = dot.base_per_stack.min(base);
+                    }
+                }
+            }
             if detonation.is_none() {
                 if let Some(dot) = &mut self.units[victim].modifiers.instances[position].dot {
                     dot.ticked = true;

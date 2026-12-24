@@ -12,10 +12,11 @@ impl CharacterSetup<'_> {
             .insert(id.into(), elements);
     }
 
+    /// 将互妨、自妨的状态键与支配动作绑定到同一位施加者。
     pub(crate) fn register_mind_control(
         &mut self,
-        mutual: &str,
-        self_harm: &str,
+        mutual: ModifierKey,
+        self_harm: ModifierKey,
         action: Action,
     ) -> Result<(), String> {
         if self.mechanics.mind_control.is_some() {

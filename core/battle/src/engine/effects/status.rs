@@ -80,7 +80,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|p| {
                 !matches!(
                     p.property,
-                    Property::Conversion { .. } | Property::Dot(_) | Property::UnscaledDot(_)
+                    Property::Conversion { .. }
+                        | Property::Dot(_)
+                        | Property::UnscaledDot(_)
+                        | Property::CappedBleed { .. }
                 )
             })
             .map(|property| {
@@ -184,6 +187,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err("summon axis cannot own HP limits".into());
         }
         let mut values = self.modifier_values(actor, id, definition)?;
+        let mut healing = None;
+        for &(property, base) in &values {
+            if property == Property::PeriodicHealing {
+                if healing.is_some()
+                    || summon.is_some()
+                    || !definition.lifetime.as_ref().is_some_and(|life| {
+                        life.event == BattleEvent::NormalTurnStartEnd
+                            && life.unit == crate::modifiers::TickUnit::Owner
+                            && life.ticks > 0
+                    })
+                {
+                    return Err(format!("invalid periodic healing definition {id}"));
+                }
+                healing = Some(self.capture_healing(actor, base)?);
+            }
+        }
         let source = self.units[actor].spec.id;
         let dot = definition.dot_spec(id)?;
         let rule = entry.status;
@@ -238,7 +257,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             };
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
-            let _count = self.effect_modifiers(recipient, summon).apply(
+            let instance = self.effect_modifiers(recipient, summon).apply(
                 key,
                 (actor, source),
                 count as u32,
@@ -246,6 +265,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 contributions,
                 snapshot,
             );
+            instance.healing = healing.map(|snapshot| {
+                Box::new(crate::modifiers::ActiveHealing {
+                    snapshot,
+                    ticked: false,
+                })
+            });
+            let _count = instance.state.stacks;
             if self.has_status_links() && summon.is_none() {
                 self.update_status_links(recipient, key, Some(actor))?;
             }
@@ -318,7 +344,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         else {
             return Ok(());
         };
-        if instance.dot.is_some() || instance.break_tick.is_some() {
+        if instance.dot.is_some() || instance.break_tick.is_some() || instance.healing.is_some() {
             return Err("cannot transfer periodic or break snapshots".into());
         }
         let mut targets = self.targets(actor, action, target)?;

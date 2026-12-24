@@ -39,6 +39,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             self.state.control_turn_start(actor)?;
         }
         let frozen = if summon.is_none() && self.state.has_normal_turn_start_end {
+            self.state.tick_healing(actor)?;
             self.state.resolve_dots(actor, None)?;
             self.state.tick_breaks(actor)?
         } else {

@@ -340,6 +340,20 @@ const AVENTURINE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+/// 4.8 AvatarConfig 1105。两种站位共享 90 点能量上限。
+const NATASHA: CharacterRegistration = CharacterRegistration {
+    id: 1105,
+    growth: STANDARD,
+    base_id: 1105,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Abundance),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 90.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::abundance::natasha::install(scene, build),
+};
 const LUOCHA: CharacterRegistration = CharacterRegistration {
     id: 1203,
     growth: STANDARD,
@@ -555,6 +569,15 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
 };
 
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    NATASHA,
+    CharacterRegistration {
+        id: 110502,
+        form: CharacterForm::FrontOrBack,
+        row: BattleRow::Back,
+        initial_energy: 60.,
+        install: crate::currency_wars::characters::abundance::install_natasha,
+        ..NATASHA
+    },
     AVENTURINE,
     CharacterRegistration {
         id: 130402,
