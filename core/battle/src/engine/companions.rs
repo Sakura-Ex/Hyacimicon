@@ -14,30 +14,36 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(super) fn companion_open(&mut self) -> Result<(), String> {
-        for index in 0..self.companions.len() {
-            let owner = self.companions[index].owner();
-            let unit = &self.units[owner];
-            if !unit.alive() {
-                continue;
-            }
-            let link = &self.companions[index];
-            let (source, energy) = link.opening_energy(unit.energy, unit.spec.max_energy);
-            let technique = link.technique();
-            if energy > 0. {
-                self.change_energy(owner, owner, source, energy, FixedEffect)?;
-            }
-            if let Some((name, energy, attack, target)) = technique {
-                let id = self.companions[index].sprite_id();
-                self.summon_memosprite(owner, id)?;
-                self.change_energy(owner, owner, name, energy, RegularEffect)?;
-                self.apply_effects(owner, name, &[attack])?;
-                let mark = self.targets(owner, name, target)?.next();
-                self.companions[index].mark_after_technique(mark);
-            }
+    fn opening_link(&self, owner: usize) -> Result<usize, String> {
+        self.companions
+            .iter()
+            .position(|c| c.owner() == owner)
+            .ok_or_else(|| format!("missing companion for {:?}", self.units[owner].spec.id))
+    }
+
+    pub(super) fn companion_opening_energy(&mut self, owner: usize) -> Result<(), String> {
+        let link = &self.companions[self.opening_link(owner)?];
+        let unit = &self.units[owner];
+        let (source, energy) = link.opening_energy(unit.energy, unit.spec.max_energy);
+        if energy > 0. {
+            self.change_energy(owner, owner, source, energy, FixedEffect)?;
         }
         Ok(())
     }
+
+    pub(super) fn companion_technique(&mut self, owner: usize) -> Result<(), String> {
+        let index = self.opening_link(owner)?;
+        let link = &self.companions[index];
+        if let Some((name, energy, attack, target)) = link.technique() {
+            self.summon_memosprite(owner, link.sprite_id())?;
+            self.change_energy(owner, owner, name, energy, RegularEffect)?;
+            self.apply_effects(owner, name, &[attack])?;
+            let mark = self.targets(owner, name, target)?.next();
+            self.companions[index].mark_after_technique(mark);
+        }
+        Ok(())
+    }
+
     pub(super) fn companion_target(&self, actor: usize, action: &Action) -> Option<usize> {
         self.companions
             .iter()

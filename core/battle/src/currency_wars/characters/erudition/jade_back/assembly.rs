@@ -106,6 +106,8 @@ pub(crate) fn install_back(
             .register_modifier(&id, definition, None)
             .map_err(|_| format!("conflicting Jade rules for {:?}", scene.owner()))?;
     }
+    scene.add_opening(priority::EnterBattle::CharacterInsert, kit.opening);
+    scene.set_insert_ability_priority(JADE_FOLLOW_UP, InsertAbilityPriority::Attack);
     scene.add_triggers(kit.triggers);
     scene.add_persistent_listener(kit.charged.0, kit.charged.1);
     scene.set_actions(kit.actions.into());

@@ -246,6 +246,10 @@ pub enum Effect {
     SplitMomentDamage {
         ratio: f64,
     },
+    /// 按主人的组合规则补足开场能量，读取监听执行时的当前余额。
+    CompanionOpeningEnergy,
+    /// 按主人的组合规则召唤忆灵、施放秘技并确定标记目标。
+    CompanionTechnique,
     /// 主人召唤指定忆灵。同名实例在场时保留其状态。
     SummonMemosprite {
         id: String,

@@ -15,6 +15,8 @@ use Target::{AbilityTarget, AllEnemies, ContextTarget, SelfUnit};
 
 pub(crate) struct Kit {
     pub actions: Vec<Action>,
+    pub opening: Vec<Effect>,
+    pub technique: Vec<Effect>,
     pub triggers: Vec<Trigger>,
     pub modifiers: BTreeMap<String, ModifierDefinition>,
     pub statuses: BTreeMap<String, StatusRule>,
@@ -410,12 +412,11 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
         ));
         triggers.push(trigger(BattleEvent::Revive, None, vec![grant]));
     }
-    if input.technique {
-        opening.extend(r.technique());
-    }
-    if !opening.is_empty() {
-        triggers.push(trigger(BattleEvent::BattleStart, None, opening));
-    }
+    let technique = if input.technique {
+        r.technique()
+    } else {
+        vec![]
+    };
 
     // 两种天赋的 AbilityOwnerInsertCount 均为 1。普通形态继承主目标，玩法形态使用群攻。
     let request = Effect::RequestUniqueFollowUp {
@@ -484,6 +485,8 @@ pub(crate) fn build(input: &CharacterBuild, replacement: Option<Talent>) -> Kit 
     }
     Kit {
         actions: vec![r.skill(), r.basic(), r.ultimate(), r.follow_up()],
+        opening,
+        technique,
         triggers,
         modifiers,
         statuses,

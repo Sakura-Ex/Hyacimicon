@@ -570,6 +570,9 @@ pub(crate) fn register_rules(
     for action in bait_actions {
         scene.prefer_enemy(action, ASHVEIL_BAIT);
     }
+    for id in [ASHVEIL_FOLLOW_UP, ASHVEIL_ENHANCED_FOLLOW_UP] {
+        scene.set_insert_ability_priority(id, InsertAbilityPriority::Attack);
+    }
     scene.set_value(ASHVEIL_CHARGE.into(), charge);
     scene.set_value(ASHVEIL_GLUTTONY.into(), 0.);
     for (id, definition) in modifiers {
@@ -607,15 +610,11 @@ pub(crate) fn install(
     let mut opening = r.opening();
     opening.extend(mark());
     let revive = opening.clone();
-    if input.technique {
-        opening.extend(r.hit(1., 0., AttackType::Maze, AllEnemies));
-    }
     let mut defeated = mark();
     if input.traces.b1 {
         defeated.push(when(has(INSERT, SelfUnit), r.gain(1.)));
     }
     let mut triggers = vec![
-        r.trigger(BattleEvent::BattleStart, None, opening),
         r.trigger(BattleEvent::WaveStart, None, mark()),
         r.trigger(BattleEvent::EnemyReinforced, None, mark()),
         r.trigger(BattleEvent::EnemyPhaseChanged, None, mark()),
@@ -641,6 +640,13 @@ pub(crate) fn install(
             ASHVEIL_ENHANCED_FOLLOW_UP,
         ],
     )?;
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    if input.technique {
+        scene.add_opening(
+            priority::EnterBattle::CharacterDamage,
+            r.hit(1., 0., AttackType::Maze, AllEnemies),
+        );
+    }
     scene.add_triggers(triggers);
     scene.set_actions(vec![
         r.basic(basic),

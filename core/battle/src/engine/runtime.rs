@@ -4,13 +4,6 @@ mod transformation;
 pub(super) use transformation::{Form, FormActions};
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn open_characters(&mut self) -> Result<(), String> {
-        if !self.companions.is_empty() {
-            self.companion_open()?;
-        }
-        Ok(())
-    }
-
     pub(super) fn character_attribute(&self, actor: usize, stat: Attribute) -> f64 {
         let mut bonus = if self.companions.is_empty() {
             0.

@@ -548,22 +548,24 @@ fn contracts(scene: &mut CharacterSetup<'_>, input: &CharacterBuild, ratio: f64)
 }
 
 fn passive(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) {
-    let mut opening = vec![];
     if input.traces.b2 {
-        opening.push(Effect::Advance {
-            fraction: 0.5,
-            target: SelfUnit,
-        });
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
+            vec![Effect::Advance {
+                fraction: 0.5,
+                target: SelfUnit,
+            }],
+        );
     }
     if input.technique {
-        opening.push(Effect::Request {
-            kind: RequestKind::FollowUp,
-            action: Some(TECH.into()),
-            target: SelfUnit,
-        });
-    }
-    if !opening.is_empty() {
-        listen(scene, BattleEvent::BattleStart, false, None, opening);
+        scene.add_opening(
+            priority::EnterBattle::CharacterDamage,
+            vec![Effect::Request {
+                kind: RequestKind::FollowUp,
+                action: Some(TECH.into()),
+                target: SelfUnit,
+            }],
+        );
     }
     // 当票跟随入场实例发放，追击仍在开波、补位和阶段恢复时申请。
     for event in [
@@ -651,6 +653,7 @@ pub(crate) fn install(
     statuses(scene, input, talent)?;
     contracts(scene, input, skill);
     passive(scene, input);
+    scene.set_insert_ability_priority(JADE_FOLLOW_UP, InsertAbilityPriority::Attack);
     scene.set_actions(actions(input, talent));
     Ok(())
 }

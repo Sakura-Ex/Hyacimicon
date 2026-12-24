@@ -104,7 +104,25 @@ pub(crate) fn install_pair(
         scene.register_memosprite("garmentmaker", stats, vec![skill], position, rules, vec![])?;
     sprite.inherit_base_speed(SPEED_RATIO);
     sprite.set_automatic();
+    for (priority, effect) in opening(build) {
+        scene.add_opening(priority, vec![effect]);
+    }
     scene.set_aglaea(build, stars);
     scene.set_actions(actions);
     Ok(())
+}
+
+/// 本体与 S2 开场均先按实时余额补能，再在秘技档召唤衣匠并攻击。
+pub(crate) fn opening(build: AglaeaBuild) -> impl Iterator<Item = (priority::EnterBattle, Effect)> {
+    use priority::EnterBattle::{CharacterBuff, CharacterDamage};
+    [
+        build
+            .point_b3
+            .then_some((CharacterBuff, Effect::CompanionOpeningEnergy)),
+        build
+            .technique
+            .then_some((CharacterDamage, Effect::CompanionTechnique)),
+    ]
+    .into_iter()
+    .flatten()
 }

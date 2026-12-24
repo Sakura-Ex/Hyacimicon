@@ -183,6 +183,16 @@ impl CharacterSetup<'_> {
             });
     }
 
+    /// 同一角色的开场增益、伤害和插入申请可以分别登记，按各自的开场档位执行。
+    pub(crate) fn add_opening(&mut self, at: priority::EnterBattle, effects: Vec<Effect>) {
+        if !effects.is_empty() {
+            self.add_trigger_at(
+                at as i32,
+                Trigger::new(self.owner(), BattleEvent::BattleStart, effects),
+            );
+        }
+    }
+
     pub(crate) fn add_trigger(&mut self, trigger: Trigger) {
         self.add_trigger_at(0, trigger);
     }

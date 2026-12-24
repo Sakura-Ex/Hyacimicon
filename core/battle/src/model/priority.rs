@@ -291,21 +291,21 @@ pub enum EnterBattle {
     SharedHp = -91,
     /// `LevelBuff` 待设计。
     StageBuff = -90,
-    /// `CharacterBeforeBattle` 待设计。
+    /// `CharacterBeforeBattle` 已接入图鉴前五位的对应开场效果。
     BeforeBattle = -85,
     /// `CharacterBuffAdv` 待设计。
     EarlyBuff = -81,
-    /// `CharacterBuff` 待设计。
+    /// `CharacterBuff` 已接入图鉴前五位的对应开场效果。
     CharacterBuff = -80,
     /// `CharacterLateBuff` 待设计。
     LateBuff = -79,
     /// `StanceBreak` 待设计。
     StanceBreak = -70,
-    /// `AvatarDamage` 待设计。
+    /// `AvatarDamage` 已接入图鉴前五位的对应开场效果。
     CharacterDamage = -60,
     /// `FeverBreak` 待设计。
     FeverBreak = -59,
-    /// `AvatarInsertAbility` 待设计。
+    /// `AvatarInsertAbility` 已接入图鉴前五位的对应开场效果。
     CharacterInsert = -55,
     /// `MonsterDamage` 待设计。
     EnemyDamage = -50,

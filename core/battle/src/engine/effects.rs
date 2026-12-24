@@ -618,6 +618,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     result?;
                 }
             }
+            Effect::CompanionOpeningEnergy => self.companion_opening_energy(actor)?,
+            Effect::CompanionTechnique => self.companion_technique(actor)?,
             Effect::SummonMemosprite { ref id } => self.summon_memosprite(actor, id)?,
             Effect::DismissMemosprite { ref id } => self.dismiss_memosprite(actor, id)?,
             Effect::RandomInteger { ref key, min, max } => {

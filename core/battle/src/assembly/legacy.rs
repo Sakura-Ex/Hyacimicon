@@ -66,6 +66,34 @@ pub(crate) fn migrate_legacy_characters(
 }
 
 impl crate::model::Mechanics {
+    /// 旧场景由引擎在开场前调用组合技能。读取时只补缺少的监听，保留新版场景的显式次序。
+    pub(crate) fn restore_companion_openings(&mut self) {
+        use crate::{
+            characters::remembrance::aglaea::assembly::opening,
+            model::{BattleEvent, Trigger},
+        };
+        let mut missing = Vec::new();
+        for (owner, &(build, _)) in &self.characters.aglaea {
+            for (at, effect) in opening(build) {
+                if !self.triggers_by_priority().any(|t| {
+                    t.owner == *owner
+                        && t.event == BattleEvent::BattleStart
+                        && t.effects
+                            .iter()
+                            .any(|e| std::mem::discriminant(e) == std::mem::discriminant(&effect))
+                }) {
+                    missing.push((
+                        at,
+                        Trigger::new(owner, BattleEvent::BattleStart, vec![effect]),
+                    ));
+                }
+            }
+        }
+        for (at, trigger) in missing {
+            self.register_trigger_at(at as i32, trigger);
+        }
+    }
+
     /// 已组装的旧场景绕过角色安装。按主人补齐缺省的速度白值，保留独立配置。
     pub(crate) fn restore_memosprite_speeds(&mut self) {
         use crate::characters::remembrance::aglaea::{assembly::SPEED_RATIO, Aglaea};

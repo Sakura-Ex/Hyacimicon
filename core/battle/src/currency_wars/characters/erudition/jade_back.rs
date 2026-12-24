@@ -298,6 +298,7 @@ pub(crate) struct JadeBack {
     pub(crate) variables: BTreeMap<String, f64>,
     pub(crate) modifiers: BTreeMap<String, ModifierDefinition>,
     pub(crate) actions: [Action; 3],
+    pub(crate) opening: Vec<Effect>,
     pub(crate) triggers: Vec<Trigger>,
     pub(crate) charged: (Condition, PersistentResponse),
 }
@@ -504,8 +505,8 @@ pub(crate) fn back(
             ultimate(&r, energy, ignore.as_deref()),
             follow_up(&r, &pawn, boost.as_deref(), crit.as_deref()),
         ],
+        opening,
         triggers: vec![
-            trigger(BattleEvent::BattleStart, None, opening),
             trigger(BattleEvent::TurnStart, None, vec![renew]),
             // 1085–1094、1120–1148：前台死亡即解除六魂副本，施加者死亡解除前台契约。
             trigger(BattleEvent::Death, None, vec![when(absent, on_loss)]),

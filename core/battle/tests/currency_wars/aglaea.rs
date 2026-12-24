@@ -42,6 +42,59 @@ fn base(energy: f64, eidolons: u8, enemies: usize) -> Scenario {
 }
 
 #[test]
+fn opening_energy_reads_earlier_changes_before_the_technique() {
+    // 非零初值避开前台试用面板的 330 能量。衣匠入场后会在 0 AV 行动一次。
+    let mut s = fixture(20., 1);
+    s.max_av = 1.;
+    s.add_aglaea(
+        OWNER,
+        1,
+        AglaeaBuild {
+            technique: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (priority, amount) in [(-81, 30.), (-61, -10.)] {
+        s.mechanics.register_trigger_at(
+            priority,
+            Trigger::new(
+                OWNER,
+                BattleEvent::BattleStart,
+                vec![Effect::Energy {
+                    amount,
+                    target: Target::SelfUnit,
+                }],
+            ),
+        );
+    }
+    let check = |s: &Scenario| {
+        let r = simulate(s, 42).unwrap();
+        close(state(&r, OWNER).energy, 175. - 10. + 30. + 10.);
+        assert!(state(&r, SPRITE).hp > 0.);
+        assert!(state(&r, "f0").hp < 100_000.);
+        assert_eq!(r.actions, 1);
+    };
+    check(&s);
+    #[cfg(feature = "diagnostics")]
+    {
+        // 新版场景往返不重复登记。旧版未保存开场监听，读取时补齐。
+        for legacy in [false, true] {
+            if legacy {
+                for key in [-80, -60] {
+                    s.mechanics.priority_triggers.remove(&key);
+                }
+            }
+            let file = battle_core::diagnostics::ScenarioFile::from_slice(
+                &serde_json::to_vec(&s).unwrap(),
+            )
+            .unwrap();
+            check(&file.battle);
+        }
+    }
+}
+
+#[test]
 fn invalid_installations_are_atomic_and_allow_a_retry() {
     let mut s = fixture(175., 1);
     for stars in [0, 4] {

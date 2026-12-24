@@ -104,6 +104,7 @@ pub(crate) fn deserialize_mechanics<'de, D: serde::Deserializer<'de>>(
     let mut result: crate::model::Mechanics =
         serde_json::from_value(value).map_err(D::Error::custom)?;
     result.restore_memosprite_speeds();
+    result.restore_companion_openings();
     Ok(result)
 }
 

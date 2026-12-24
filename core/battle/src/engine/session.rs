@@ -437,7 +437,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         state.settle_enemy_phases()?;
         state.spawn_opening_summons()?;
         state.spawn_independents()?;
-        state.open_characters()?;
         state.settle_enemy_phases()?;
         state.dispatch(BattleEvent::BattleStart, None, None)?;
         state.settle_enemy_phases()?;

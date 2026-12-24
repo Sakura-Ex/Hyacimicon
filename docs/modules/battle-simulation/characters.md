@@ -11,6 +11,8 @@
 
 每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030 的检查。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
 
+图鉴 001 至 005 的开场档位、追击分类与待核实项见[优先级接入清单](priority-checklist.md#图鉴前五位的开场与追击)。
+
 ## 统一组装
 
 [`assembly`](../../../core/battle/src/assembly.rs) 按[注册表](../../../core/battle/src/assembly/registry.rs)选择本体或玩法形态，集中处理养成、站位与组装校验。调用方继续通过 `battle_core::model` 访问 `CharacterBuild`、`TeamBuild` 和阵容安装入口。组装完成后，引擎按场景中的动作、效果与规则推进。
