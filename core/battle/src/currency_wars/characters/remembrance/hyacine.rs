@@ -249,9 +249,9 @@ fn sky(
     );
     mark.subject = Some(format!("{}/ica", input.owner));
     scene.add_trigger(mark);
-    for event in [BattleEvent::BattleStart, BattleEvent::Revive] {
-        scene.add_speed_aura(trigger(input, event, vec![apply(SKY, Target::AllAllies)]));
-    }
+    let sky = vec![apply(SKY, Target::AllAllies)];
+    scene.add_opening(priority::EnterBattle::CharacterBuff, sky.clone());
+    scene.add_speed_aura(trigger(input, BattleEvent::Revive, sky));
     scene.add_trigger(trigger(
         input,
         BattleEvent::MemospriteEnter,
@@ -313,14 +313,11 @@ pub(crate) fn install(
             vec![apply(id, Target::SelfUnit)],
         );
         revive.subject = Some(input.owner.clone());
-        scene.add_triggers([
-            trigger(
-                input,
-                BattleEvent::BattleStart,
-                vec![apply(id, Target::SelfUnit)],
-            ),
-            revive,
-        ]);
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
+            vec![apply(id, Target::SelfUnit)],
+        );
+        scene.add_trigger(revive);
     }
     if back {
         back::install(scene, input, i)?;

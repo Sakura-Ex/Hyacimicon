@@ -595,7 +595,8 @@ pub(crate) fn install(
         start.extend(toughness(b, AllEnemies, 20.));
     }
     scene.prefer_strong_enemy(BASIC, TAUNT);
-    listen(scene, BattleEvent::BattleStart, false, start);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, start);
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     countdown(scene, b);
     talent(scene, b);
     scene.set_actions(vec![

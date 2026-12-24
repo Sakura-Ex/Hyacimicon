@@ -480,15 +480,13 @@ pub(crate) fn install(
         ));
     }
     if input.technique {
-        scene.add_trigger(trigger(
-            scene,
-            BattleEvent::BattleStart,
-            false,
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
             vec![Effect::WithEnemyTargets {
                 selection: EnemyTargetSelection::RandomUniform,
                 effects: mark(ContextTarget, 2.),
             }],
-        ));
+        );
     }
     scene.prefer_enemy("hanya.basic", BURDEN);
     let mut basic = hit(

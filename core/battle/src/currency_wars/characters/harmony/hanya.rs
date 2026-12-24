@@ -189,14 +189,9 @@ pub(crate) fn install(
         let independent = Property::CurrencyWars(CurrencyWarsProperty::IndependentBonus);
         let amount = if input.eidolons >= 5 { 0.06 } else { 0.03 };
         status(scene, TEAM, vec![bonus(independent, amount)], None)?;
-        for event in [BattleEvent::BattleStart, BattleEvent::Revive] {
-            scene.add_trigger(trigger(
-                scene,
-                event,
-                false,
-                vec![apply(TEAM, Target::AllAllies)],
-            ));
-        }
+        let team = vec![apply(TEAM, Target::AllAllies)];
+        scene.add_opening(priority::EnterBattle::CharacterBuff, team.clone());
+        scene.add_trigger(trigger(scene, BattleEvent::Revive, false, team));
     }
     // 后台倍率是入场快照。复活保留常驻状态，重新取值会把战技的二魂加速也固定下来。
     scene.add_speed_snapshot(trigger(

@@ -289,13 +289,13 @@ pub enum EnterBattle {
     CreateMemosprite = -92,
     /// `DefineHPSharedGroup` 待设计。
     SharedHp = -91,
-    /// `LevelBuff` 待设计。
+    /// `LevelBuff` 已接入千冶·刃的淬刀分配。
     StageBuff = -90,
     /// `CharacterBeforeBattle` 已接入图鉴前五位的对应开场效果。
     BeforeBattle = -85,
     /// `CharacterBuffAdv` 待设计。
     EarlyBuff = -81,
-    /// `CharacterBuff` 已接入图鉴前十位的对应开场增益。
+    /// `CharacterBuff` 已接入图鉴前十五位的对应开场增益。
     CharacterBuff = -80,
     /// `CharacterLateBuff` 待设计。
     LateBuff = -79,

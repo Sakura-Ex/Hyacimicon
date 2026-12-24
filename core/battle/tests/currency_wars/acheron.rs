@@ -242,6 +242,9 @@ fn abyss_counts_a_backline_nihility_but_not_an_inactive_kafka() {
         .unwrap();
         // 保留命途和站位，隔离千冶·刃的开场增益和攻击后附伤。
         s.mechanics.triggers.retain(|t| t.owner != "ally");
+        for triggers in s.mechanics.priority_triggers.values_mut() {
+            triggers.retain(|t| t.owner != "ally");
+        }
         let r = play(&s, &[(0, Basic, Some("f0"))]);
         close(loss(&r, 0), 10. * 2.1 * 1.5 * ratio);
     }

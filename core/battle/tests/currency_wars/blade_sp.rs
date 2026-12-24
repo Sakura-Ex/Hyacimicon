@@ -354,6 +354,78 @@ fn holder(stars: u8, extra: bool, resist: f64, kill: bool) -> Scenario {
     s
 }
 #[test]
+fn third_five_open_with_forge_before_buffs_and_snapshot_after_haste() {
+    for (blade, support) in [(Front, Back), (Back, Front)] {
+        let roles = [
+            ("m", 150702, blade),
+            ("t", 140302, support),
+            ("y", 140902, support),
+            ("h", 121502, Back),
+            ("pam", 604202, Back),
+        ];
+        for reverse in [false, true] {
+            let mut s = super::quantum_scene(
+                roles
+                    .iter()
+                    .map(|&(id, _, row)| (unit(id, 100.), row))
+                    .collect(),
+                1,
+            );
+            s.max_av = 1.;
+            super::add_elements(&mut s, &[Element::Wind, Element::Physical, Element::Fire]);
+            let mut builds = roles.map(|(id, n, _)| CharacterBuild::new(id, n));
+            builds[1].traces.b3 = true;
+            builds[3].eidolons = 3;
+            if reverse {
+                builds.reverse();
+            }
+            s.install_lineup(
+                &builds,
+                TeamBuild {
+                    level_base_attack: 100.,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let m = &s.mechanics;
+            for (id, at) in [
+                ("m", -90),
+                ("m", -80),
+                ("t", -80),
+                ("y", -80),
+                ("h", -80),
+                ("pam", -80),
+            ] {
+                assert!(
+                    m.priority_triggers.get(&at).is_some_and(|ts| ts
+                        .iter()
+                        .any(|t| t.owner == id && t.event == BattleEvent::BattleStart)),
+                    "{id} at {at}"
+                );
+            }
+            let follow = if blade == Front {
+                "blade_sp.follow"
+            } else {
+                "blade_sp.back.follow"
+            };
+            for (owner, key) in [("m", follow), ("t", "tribbie.follow")] {
+                assert_eq!(
+                    m.insert_abilities[owner][key].priority,
+                    InsertAbilityPriority::Attack
+                );
+            }
+            assert_eq!(
+                m.insert_abilities["y"]["hyacine.rainbow_heal"].priority,
+                InsertAbilityPriority::HealAlly
+            );
+            let result = simulate(&s, 42).unwrap();
+            // 寒鸦面板速度 100，风堇的 20% 加速按寒鸦白值 110 计算。
+            close(state(&result, "h").speed, (100. + 110. * 0.2) * 1.6);
+        }
+    }
+}
+
+#[test]
 fn forged_blade_uses_total_equipment_and_only_one_living_target() {
     for (stars, base) in [(1, 0.5), (2, 0.6), (3, 0.8)] {
         for extra in [false, true] {

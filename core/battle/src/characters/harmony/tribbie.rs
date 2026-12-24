@@ -518,9 +518,7 @@ pub(crate) fn common(
     if input.eidolons >= 6 {
         opening.push(apply("tribbie.e6", SelfUnit));
     }
-    if !opening.is_empty() {
-        listen(scene, BattleEvent::BattleStart, false, opening);
-    }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     let mut ultimate = vec![
         remove(USED, AllAllies),
         apply(ZONE, SelfUnit),
@@ -585,6 +583,7 @@ pub(crate) fn common(
         },
     ]);
     scene.set_actions(actions);
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     Ok(())
 }
 

@@ -109,10 +109,9 @@ fn forge(scene: &mut CharacterSetup<'_>, team: &Team, star: usize) -> Result<(),
         "forge",
         vec![bonus(Property::DamageBonus, [0.5, 0.6, 0.8][star] * factor)],
     )?;
-    listen(
-        scene,
-        BattleEvent::BattleStart,
-        None,
+    // ForgeReassign 在普通角色增益和开场攻击之前分配淬刀。
+    scene.add_opening(
+        priority::EnterBattle::StageBuff,
         vec![Effect::WithTargets {
             selection: TargetSelection {
                 area: TargetArea::Ally(holder),
@@ -289,8 +288,11 @@ fn install_back(
             "resistance",
             vec![bonus(Property::Bonus(Attribute::Resistance), -0.2)],
         )?;
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
+            vec![apply(&resist, AllEnemies)],
+        );
         for event in [
-            BattleEvent::BattleStart,
             BattleEvent::WaveStart,
             BattleEvent::EnemyReinforced,
             BattleEvent::EnemyPhaseChanged,
@@ -338,10 +340,8 @@ fn install_back(
             },
         ],
     )?;
-    listen(
-        scene,
-        BattleEvent::BattleStart,
-        None,
+    scene.add_opening(
+        priority::EnterBattle::CharacterBuff,
         vec![
             apply(&aura, AllAllies),
             apply(&fury, SelfUnit),
@@ -356,6 +356,7 @@ fn install_back(
         vec![Effect::RestoreEventHp { fraction: 0.001 }],
     );
 
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     scene.set_value(CHARGE.into(), 0.);
     // 后台常驻结界，追击不耗血，按后台独立充能判断。
     let charged = Condition::Compare {

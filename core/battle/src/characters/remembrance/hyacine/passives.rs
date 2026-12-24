@@ -62,10 +62,8 @@ pub(super) fn traces(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> 
     if !properties.is_empty() {
         status(scene, TRACES, properties, 1, None)?;
 
-        listen(
-            scene,
-            BattleEvent::BattleStart,
-            None,
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
             vec![apply(TRACES, SelfUnit)],
         );
     }
@@ -84,10 +82,8 @@ pub(super) fn traces(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> 
         )?;
 
         // 治疗先于生命上限提高，战斗开始时的治疗同样进入累计记录。
-        listen(
-            scene,
-            BattleEvent::BattleStart,
-            None,
+        scene.add_opening(
+            priority::EnterBattle::CharacterBuff,
             vec![heal(AllAllies, 0.3, 600.), apply(TECHNIQUE, AllAllies)],
         );
     }
