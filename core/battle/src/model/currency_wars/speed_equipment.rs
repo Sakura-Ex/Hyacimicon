@@ -51,7 +51,6 @@ impl Scenario {
             stack_mode: StackMode::AddBySource,
             max_stacks: u32::MAX,
             lifetime: None,
-            burn_ratio: None,
             properties: parts
                 .iter()
                 .map(|&(property, value)| PropertyChange {

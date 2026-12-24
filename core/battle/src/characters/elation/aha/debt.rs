@@ -16,7 +16,6 @@ pub(crate) fn rule(owner: &str, eidolons: u8) -> Result<HpOccupation, String> {
         minimum,
         phase_retention: 1.,
         phase_limit: if eidolons == 6 { minimum } else { 0.10 },
-        previous_phase: Default::default(),
         excluded: Default::default(),
     })
 }

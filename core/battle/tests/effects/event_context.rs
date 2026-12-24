@@ -350,6 +350,7 @@ fn lethal_case(amount: f64) -> Scenario {
     let mut enemy = unit("enemy", 100.0);
     enemy.actions = vec![action("strike", vec![damage(amount, Target::AllEnemies)])];
     let mut s = scenario(vec![hero, unit("helper", 2.0)], vec![vec![enemy]]);
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     s.max_actions = 1;
     s.mechanics.triggers = vec![
         hook("helper", BattleEvent::Death, vec![reward(1.0)]),

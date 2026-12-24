@@ -55,7 +55,6 @@ fn modifiers(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), S
                             value: n(value),
                         })
                         .collect(),
-                    burn_ratio: None,
                 },
                 None,
             )

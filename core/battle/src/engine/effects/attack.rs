@@ -18,7 +18,6 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
             | Effect::TraitDamage { .. }
             | Effect::DotAttack { .. }
             | Effect::DynamicElementalDamage { .. }
-            | Effect::Bounce { .. }
             | Effect::DynamicBounce { .. }
     )
 }
@@ -73,7 +72,6 @@ fn extends_frame(effect: &Effect, depth: usize) -> bool {
 pub(super) enum Scope<'a> {
     Explicit(&'a [Effect]),
     Linked(&'a [Effect]),
-    Legacy(&'a [Effect]),
     Listener(&'a Effect),
 }
 
@@ -254,7 +252,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)?;
         if self.observes_selection()
             && self.event_depth == 0
-            && self.attack.boundary != AttackBoundary::Legacy
+            && self.attack.boundary != AttackBoundary::Listener
         {
             self.announce_attack_selection(actor, action, explicit)?;
         }
@@ -313,7 +311,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.attack_event(BattleEvent::AttackSegmentEnd, actor, action, target)
     }
 
-    /// 旧回调的外部标记沿用单独通知。所属攻击尚未开始时，保留后续自动收尾。
+    /// 外层攻击以外的标记单独通知。所属攻击尚未开始时，保留后续自动收尾。
     pub(super) fn finish_attack_marker(
         &mut self,
         actor: usize,
@@ -485,7 +483,7 @@ impl<F: DamageFormula> State<'_, F> {
             linked: matches!(mode, Scope::Linked(_)) || self.is_linked_actor(actor),
             boundary: match mode {
                 Scope::Explicit(_) | Scope::Linked(_) => AttackBoundary::Instance,
-                Scope::Legacy(_) | Scope::Listener(_) => AttackBoundary::Legacy,
+                Scope::Listener(_) => AttackBoundary::Listener,
             },
             segment_targets: self.attack.segment_targets.as_ref().map(|_| Vec::new()),
             ..Default::default()
@@ -496,11 +494,10 @@ impl<F: DamageFormula> State<'_, F> {
                 .start_attack(actor, action, Some(effects))
                 .and_then(|()| self.apply_effects(actor, action, effects))
                 .and_then(|()| self.finish_attack(actor, action)),
-            Scope::Legacy(effects) => self.apply_attack_effects(actor, action, effects),
             // 当前效果已经过递归和步数检查。
             Scope::Listener(effect) => self.apply_effect_inner(actor, action, effect),
         };
-        // 旧的结束监听允许攻击者从本次回调追加命中的目标中随机选人。
+        // 攻击者可从收尾回调追加命中的目标中随机选人。
         if matches!(mode, Scope::Listener(_))
             && parent.finished_len.is_some()
             && parent.owner == Some(actor)

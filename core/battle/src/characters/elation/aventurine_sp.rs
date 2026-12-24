@@ -56,7 +56,7 @@ pub(crate) struct Reactions {
 }
 
 impl Reactions {
-    pub(crate) fn base(solo: bool, pair: bool) -> Self {
+    fn base(solo: bool, pair: bool) -> Self {
         let trigger = if solo {
             Activation::Always
         } else if pair {
@@ -133,7 +133,6 @@ fn buff(property: Property, value: f64, ticks: u32) -> ModifierDefinition {
     ModifierDefinition {
         stack_mode: StackMode::ReplaceGlobal,
         max_stacks: 1,
-        burn_ratio: None,
         lifetime: Some(Lifetime {
             event: BattleEvent::TurnEnd,
             unit: TickUnit::Owner,

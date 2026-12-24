@@ -305,6 +305,7 @@ fn trials_replay_by_index_and_interleaved_runs_do_not_leak_state() {
 fn batch_summaries_match_full_results_through_revival_and_refills() {
     for queued in [false, true] {
         let mut input = scenario(1000., 0.);
+        input.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
         input.waves[0][0].revival = Some(Revival {
             charges: 1,
             hp_fraction: 0.5,

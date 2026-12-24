@@ -178,7 +178,7 @@
         }
       }
     ],
-    "ultimate_resources": {"observer": {"initial": 4, "maximum": 12, "cost": 6}},
+    "resources": {"observer": {"initial": 4, "maximum": 12, "threshold": 6, "cost": 6}},
     "triggers": [
       {
         "owner": "owner", "event": "battle_start", "uses": 0, "duration": 0,

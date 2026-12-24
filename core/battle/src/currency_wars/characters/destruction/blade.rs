@@ -193,7 +193,6 @@ fn build_front(
             stack_mode: StackMode::AddBySource,
             max_stacks: u32::MAX,
             lifetime: None,
-            burn_ratio: None,
             properties: vec![PropertyChange {
                 property: Property::DamageBonus,
                 value: number(bonus),
@@ -361,7 +360,6 @@ fn install_reduction(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
                 lifetime: None,
-                burn_ratio: None,
                 properties: vec![
                     PropertyChange {
                         property: Property::DisableDamageReduction,

@@ -159,7 +159,7 @@ impl<'a, F> Registry<'a, F> {
             after_death: Vec::new(),
             turn_clock: Vec::new(),
         };
-        if !mechanics.turn_ticks_on_action.is_empty() || !mechanics.turn_ticks_on_actor.is_empty() {
+        if !mechanics.turn_ticks_on_actor.is_empty() {
             registry.register(Subscription::ModifierClock(BattleEvent::ActionEnd));
         }
         for (id, definition) in &mechanics.modifier_definitions {

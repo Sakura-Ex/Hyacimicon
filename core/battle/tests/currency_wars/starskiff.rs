@@ -300,7 +300,7 @@ fn fleet_burn_and_summon_count_but_an_outsider_cannot_fund_true_damage() {
     input.mechanics.traditional_summons.push(TraditionalSummon {
         id: "summon".into(),
         owner: "member".into(),
-        stats: unit("source", 125.0).stats,
+        speed: 125.0,
         action: summon_attack,
     });
     input.mechanics.modifier_definitions.insert(
@@ -308,13 +308,17 @@ fn fleet_burn_and_summon_count_but_an_outsider_cannot_fund_true_damage() {
         ModifierDefinition {
             stack_mode: StackMode::AddBySource,
             max_stacks: 1,
-            properties: vec![],
+            properties: vec![battle_core::modifiers::PropertyChange {
+                property: battle_core::modifiers::Property::Dot(
+                    battle_core::elements::Element::Fire,
+                ),
+                value: Expression::Constant { value: 7.0 },
+            }],
             lifetime: Some(Lifetime {
                 event: BattleEvent::NormalTurnStartEnd,
                 unit: TickUnit::Owner,
                 ticks: 1,
             }),
-            burn_ratio: Some(Expression::Constant { value: 7.0 }),
         },
     );
     input.mechanics.triggers.push(once(

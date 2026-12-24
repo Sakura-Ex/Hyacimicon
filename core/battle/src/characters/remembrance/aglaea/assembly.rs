@@ -51,7 +51,7 @@ pub(crate) fn prepare(
     Ok(id)
 }
 
-pub(crate) const SPEED_RATIO: f64 = 0.35;
+const SPEED_RATIO: f64 = 0.35;
 
 pub(crate) fn install_pair(
     scene: &mut CharacterSetup<'_>,
@@ -113,10 +113,7 @@ pub(crate) fn install_pair(
 }
 
 /// 秘技初始化时先召唤衣匠，使其能接收开场护盾。补能和攻击分别在各自档位结算。
-pub(crate) fn opening(
-    build: AglaeaBuild,
-    id: &str,
-) -> impl Iterator<Item = (priority::EnterBattle, Effect)> {
+fn opening(build: AglaeaBuild, id: &str) -> impl Iterator<Item = (priority::EnterBattle, Effect)> {
     use priority::EnterBattle::{CharacterBuff, CharacterDamage, CreateMemosprite};
     [
         build

@@ -139,7 +139,6 @@ fn ordinary_timed_modifier_requires_positive_ticks() {
                 ticks: 0,
             }),
             properties: vec![],
-            burn_ratio: None,
         },
     );
     input.mechanics.triggers.push(Trigger {

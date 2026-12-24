@@ -230,7 +230,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut unit = CombatUnit::enemy(spec, slot, &self.input.mechanics);
         if self.occupation_owner.is_some() {
             if let Some(rule) = &self.input.mechanics.hp_occupation {
-                unit.initialize_occupation(rule, &self.units)?;
+                unit.initialize_occupation(rule)?;
             }
         }
         let index = self.enter_unit(unit);

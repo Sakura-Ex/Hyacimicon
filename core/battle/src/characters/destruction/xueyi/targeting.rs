@@ -54,7 +54,6 @@ pub(super) fn install(
                     max_stacks: 1,
                     lifetime: None,
                     properties: vec![],
-                    burn_ratio: None,
                 },
                 None,
             )

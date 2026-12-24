@@ -88,7 +88,6 @@ fn shield_ceiling_tracks_in_battle_attack_and_shield_bonus() {
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
             lifetime: None,
-            burn_ratio: None,
             properties: [(Attribute::Attack, 1000.), (Attribute::ShieldBonus, 0.25)]
                 .map(|(stat, value)| PropertyChange {
                     property: Property::Bonus(stat),
@@ -170,14 +169,14 @@ fn second_rank_doubles_only_the_spirit_shield() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn dynamic_shield_limit_round_trips_and_legacy_number_still_loads() {
+fn fixed_and_dynamic_shield_limits_round_trip_as_expressions() {
     let mut s = solo(2, 6);
     s.max_actions = 8;
     let bytes = serde_json::to_vec(&s).unwrap();
     let restored: Scenario = serde_json::from_slice(&bytes).unwrap();
     let run = |scene| serde_json::to_value(simulate(scene, 42).unwrap()).unwrap();
     assert_eq!(run(&s), run(&restored));
-    let mut old = serde_json::to_value(Effect::LayeredShield {
+    let mut encoded = serde_json::to_value(Effect::LayeredShield {
         key: 1,
         mode: ShieldMode::Stack,
         amount: Expression::Constant { value: 2. },
@@ -186,14 +185,16 @@ fn dynamic_shield_limit_round_trips_and_legacy_number_still_loads() {
         target: Target::SelfUnit,
     })
     .unwrap();
-    old["max_total"] = serde_json::json!(3.);
+
     assert!(matches!(
-        serde_json::from_value::<Effect>(old).unwrap(),
+        serde_json::from_value::<Effect>(encoded.clone()).unwrap(),
         Effect::LayeredShield {
             max_total: Expression::Constant { value: 3. },
             ..
         }
     ));
+    encoded["max_total"] = serde_json::json!(3.);
+    assert!(serde_json::from_value::<Effect>(encoded).is_err());
 }
 
 #[test]

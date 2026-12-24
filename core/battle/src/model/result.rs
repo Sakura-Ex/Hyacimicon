@@ -10,11 +10,6 @@ pub struct TimelineSuspension {
     /// 剩余锁定时间，单独列出，计量单位为 AV。
     pub remaining_av: f64,
 }
-/// 兼容旧代码的名称。轮次暂停请读取 `cycle_suspension`。
-#[deprecated(
-    note = "改用 TimelineSuspension，分别读取 enemy_timeline_suspension 和 cycle_suspension"
-)]
-pub type EnemyTimelineSuspension = TimelineSuspension;
 
 impl TimelineSuspension {
     pub(crate) fn start(&mut self, duration_av: f64) -> bool {

@@ -1,4 +1,4 @@
-//! 4.7 S2 后台腾荒。动作与同袍沿用旧 ID，兼容已有回放。
+//! 4.7 S2 后台腾荒。
 use crate::{
     characters::attack_hit,
     elements::{DamageElement, Element},
@@ -124,7 +124,6 @@ fn status(properties: Vec<PropertyChange>) -> ModifierDefinition {
         stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
         lifetime: None,
-        burn_ratio: None,
     }
 }
 
@@ -389,8 +388,6 @@ pub(crate) fn install(
         left: spirit_amount.into(),
         right: plus(mul(blessing_value("cyrene.dragon_shield"), 0.5), 1.).into(),
     });
-    let mut spirit_stats = scene.unit().stats.clone();
-    spirit_stats.speed = [220., 280., 340.][star];
     let spirit_action = spirit(&front_elements, spirit_shield, [1., 2., 4.][star], input);
     scene.add_action(skill(
         shield(amount(skill_ratio, skill_flat)),
@@ -401,7 +398,7 @@ pub(crate) fn install(
         .add_summon(TraditionalSummon {
             id: SPIRIT.into(),
             owner: scene.owner().into(),
-            stats: spirit_stats,
+            speed: [220., 280., 340.][star],
             action: spirit_action,
         })
         .map_err(|_| duplicate)?;

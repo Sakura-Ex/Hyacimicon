@@ -103,7 +103,6 @@ fn define(
                     .collect(),
                 max_stacks: 1,
                 stack_mode: StackMode::ReplaceBySource,
-                burn_ratio: None,
                 lifetime: (id == RES).then_some(Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,

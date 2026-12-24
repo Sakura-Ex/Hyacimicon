@@ -140,7 +140,6 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
             | Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }
-            | Effect::WithAttackScope { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => has_area_attack(effects, depth + 1),
             Effect::Conditional {
                 then_effects,

@@ -366,7 +366,6 @@ fn register(
                 }),
                 stack_mode: StackMode::AddBySource,
                 max_stacks,
-                burn_ratio: None,
             },
             None,
         )

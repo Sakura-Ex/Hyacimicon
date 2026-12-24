@@ -198,12 +198,6 @@ pub struct EnemyPhase {
 
 type GainEffects = fn(&dyn Values, f64, f64) -> Vec<Effect>;
 
-/// 旧场景分别以实例名和队员下标保存持有者，建场时统一解析。
-pub(crate) enum RuleOwner<'a> {
-    Id(&'a str),
-    Index(usize),
-}
-
 /// 持有者的变量写入规则。伤害加成同时声明该变量是面板缓存的依赖。
 #[derive(Clone, Copy)]
 pub(crate) struct DynamicValueRule {
@@ -588,13 +582,7 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub uninterruptible_extra_turns: std::collections::BTreeSet<String>,
-    /// 全场按动作 ID 匹配。指定动作结束时，施放者按自身自然回合计时的状态也扣一回合。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
-    )]
-    pub turn_ticks_on_action: std::collections::BTreeSet<String>,
-    /// 指定单位每次行动结束时也扣自身回合。与动作 ID 同时命中时只扣一次。
+    /// 指定执行者行动结束时也扣自身回合。同名动作和关联召唤物各自计时。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
@@ -933,9 +921,7 @@ pub struct HpOccupation {
     pub minimum: f64,
     pub phase_retention: f64,
     pub phase_limit: f64,
-    /// 新阶段 ID 对应上一阶段 ID。空表时换波和补位均为独立敌人。
-    #[cfg_attr(feature = "diagnostics", serde(default))]
-    pub previous_phase: std::collections::BTreeMap<String, String>,
+
     /// 禁止占据生命的目标，包括仍由共享生命主单位承受损血的从属单位。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub excluded: std::collections::BTreeSet<String>,
@@ -958,35 +944,7 @@ impl HpOccupation {
         {
             return Err("invalid HP occupation rule".into());
         }
-        let phase = |id: &str| {
-            let mut matches = scene
-                .waves
-                .iter()
-                .enumerate()
-                .flat_map(|(wave, units)| {
-                    units
-                        .iter()
-                        .enumerate()
-                        .map(move |(slot, u)| ((wave, slot), u))
-                })
-                .filter(|(_, unit)| unit.id == id);
-            match (matches.next(), matches.next()) {
-                (Some((i, _)), None) => Ok(i),
-                _ => Err(format!("expected unique enemy phase {id:?}")),
-            }
-        };
-        let mut used = std::collections::BTreeSet::new();
-        for (next, previous) in &self.previous_phase {
-            let (wave, slot) = phase(next)?;
-            let (prior_wave, prior_slot) = phase(previous)?;
-            let ordered = match scene.mechanics.queue_capacity {
-                Some(capacity) => slot >= capacity && slot > prior_slot,
-                None => wave > prior_wave,
-            };
-            if !ordered || !used.insert(previous) {
-                return Err(format!("invalid enemy phase link {previous:?} -> {next:?}"));
-            }
-        }
+
         Ok(index)
     }
 }
@@ -1057,7 +1015,6 @@ impl Default for Mechanics {
             inactive_turns: Default::default(),
             trigger_only_ultimates: Default::default(),
             uninterruptible_extra_turns: Default::default(),
-            turn_ticks_on_action: Default::default(),
             turn_ticks_on_actor: Default::default(),
             auto_skip_with_modifier: Default::default(),
             action_modifier_requirements: Default::default(),

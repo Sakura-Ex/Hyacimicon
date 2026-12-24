@@ -54,25 +54,23 @@
 - 战斗单位的监听按当前场上实例匹配。补位或换波后，同名单位分别计算使用次数和剩余期限。
 - 传统召唤物的监听绑定其自身 ID。组装时用 `add_summon_with_listener` 一起登记召唤物和监听。例如[机械猎犬](../../../core/battle/src/currency_wars/characters/destruction/svarog_parts.rs)监听前台失血，消耗主人持有的充能，提前自己的行动。监听的使用次数、期限与主人的监听分别管理。
 
-## 行动轴暂停与旧接口迁移
+## 行动轴暂停
 
 | 意图 | 效果 | 策略读取 |
 | --- | --- | --- |
 | 暂停敌方行动和敌方关联计时条 | `SuspendEnemyActions` | `enemy_timeline_suspension.remaining_av` |
 | 暂停轮次自然计时 | `SuspendCycleCountdown` | `cycle_suspension.remaining_av` |
-| 同时请求两种暂停 | `SuspendEnemyTimeline` | 分别读取上述两个值 |
+| 同时暂停 | 依次声明上述两项效果 | 分别读取两份 `TimelineSuspension` |
 
-两个目标各自按实际经过的 AV 倒数，重复暂停同一目标保留原截止时间。暂停轮次期间仍可扣除复活罚时。友方关联计时条继续推进。旧场景的 `suspend_enemy_timeline` 保留组合语义。
+两个目标各自按实际经过的 AV 倒数，重复暂停同一目标保留原截止时间。暂停轮次期间仍可扣除复活罚时。友方关联计时条继续推进。
 
-**已弃用**　旧类型名 `EnemyTimelineSuspension` 改用 `TimelineSuspension`。从敌方剩余暂停时间推断轮次等待的做法也已弃用。仅绑定独立倒计时单位时，策略能在 `observation.axis` 中读取 `$countdown` 的 `waiting_av`。所有场景都可用 `cycle_remaining_av` 和 `cycle_suspension.remaining_av` 计算等待时间。余额为正时取两者之和，余额为零时取零。
+仅绑定独立倒计时单位时，策略能在 `observation.axis` 中读取 `$countdown` 的 `waiting_av`。所有场景都可用 `cycle_remaining_av` 和 `cycle_suspension.remaining_av` 计算等待时间。余额为正时取两者之和，余额为零时取零。
 
 条件 `EnemyTimelineSuspended` 和 `CycleCountdownSuspended` 分别检查敌方行动与轮次。单独恢复轮次计时会保留已回答的插入窗口。
 
-整队复活规则使用 `mechanics.currency_wars_revival`，逐人重复配置全队罚时的旧写法仅供兼容，个人覆盖仍受支持。
-
 ## 货币战争复活倒计时
 
-在场景的 `mechanics.currency_wars_revival` 配置 `charges`、`hp_fraction` 和 `av_penalty`，分别指定每名参战队员的复活次数、恢复生命上限比例和每次请求扣除的行动值。配置由组装方提供，敌人和忆灵不继承队员规则。个人 `revival` 配置优先，旧场景显式指定非零罚时也会安装[复活倒计时](../../../core/battle/src/engine/currency_wars/revival.rs)。
+在场景的 `mechanics.currency_wars_revival` 配置 `charges`、`hp_fraction` 和 `av_penalty`，分别指定每名参战队员的复活次数、恢复生命上限比例和每次请求扣除的行动值。配置由组装方提供，敌人和忆灵不继承队员规则。个人 `revival` 配置优先。正罚时要求显式配置[复活倒计时](../../../core/battle/src/engine/currency_wars/revival.rs)。仅个别单位有复活能力时，整队规则可设为 `Revival::INDIVIDUAL_ONLY`，再为这些单位设置个人规则。免费复活可以独立使用。
 
 独立单位使用现有轮次轴 `$countdown`。启用时将这个 ID 留给倒计时。策略通过 `observation.axis` 查看它，`remaining_distance` 与 `cycle_remaining_av` 同源，倒计时有余额时，`waiting_av` 还计入轮次轴自身的剩余暂停时间。罚时扣光本轮后，预计等待立即归零，剩余暂停时间延续到下一轮。它在开场效果前就位，归零时沿用轮次结算顺序。
 

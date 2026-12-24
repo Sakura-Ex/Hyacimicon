@@ -105,7 +105,6 @@ fn status(
                 properties,
                 max_stacks,
                 lifetime,
-                burn_ratio: None,
                 stack_mode: if max_stacks > 1 {
                     StackMode::AddBySource
                 } else {

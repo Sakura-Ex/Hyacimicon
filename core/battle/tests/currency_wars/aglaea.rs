@@ -86,18 +86,17 @@ fn opening_energy_reads_earlier_changes_before_the_technique() {
     check(&s);
     #[cfg(feature = "diagnostics")]
     {
-        // 新版场景往返不重复登记。旧版未保存开场监听，读取时补齐。
-        for legacy in [false, true] {
-            if legacy {
-                for key in [-92, -80, -60] {
-                    s.mechanics.priority_triggers.remove(&key);
-                }
-            }
-            let file = battle_core::diagnostics::ScenarioFile::from_slice(
-                &serde_json::to_vec(&s).unwrap(),
-            )
-            .unwrap();
-            check(&file.battle);
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
+        check(&file.battle);
+
+        for key in [-92, -80, -60] {
+            s.mechanics.priority_triggers.remove(&key);
+        }
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
+        for key in [-92, -80, -60] {
+            assert!(!file.battle.mechanics.priority_triggers.contains_key(&key));
         }
     }
 }
@@ -916,32 +915,19 @@ fn opening_garmentmaker_inherits_the_active_backline_field_speed_once() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn stored_garmentmaker_scenes_recover_only_the_missing_speed_base() {
+fn stored_garmentmaker_scenes_preserve_inherited_and_custom_base_speeds() {
     let mut s = opening_field_scene(160., 0., false, true);
-    for (explicit, expected) in [(Some(50.), 62.), (None, 60.2)] {
-        if let Some(speed) = explicit {
-            s.mechanics.base_speed.insert(SPRITE.into(), speed);
-        } else {
-            s.mechanics.base_speed.remove(SPRITE);
-        }
-        // 旧场景直接把角色字段放在 mechanics 下。
-        let mut flat = serde_json::to_value(&s).unwrap();
-        let mechanics = flat["mechanics"].as_object_mut().unwrap();
-        let serde_json::Value::Object(fields) = mechanics.remove("characters").unwrap() else {
-            panic!("missing character settings");
-        };
-        mechanics.extend(fields);
-        for bytes in [
-            serde_json::to_vec(&s).unwrap(),
-            serde_json::to_vec(&flat).unwrap(),
-        ] {
-            let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
-            let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
-            for input in [&decoded, &file.battle] {
-                let (owner, sprite) = opening_field_speeds(input);
-                close(owner, 172.);
-                close(sprite, expected);
-            }
+    close(s.mechanics.base_speed[SPRITE], 35.);
+    for (base, expected) in [(35., 60.2), (50., 62.)] {
+        s.mechanics.base_speed.insert(SPRITE.into(), base);
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
+        let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
+        for input in [&decoded, &file.battle] {
+            close(input.mechanics.base_speed[SPRITE], base);
+            let (owner, sprite) = opening_field_speeds(input);
+            close(owner, 172.);
+            close(sprite, expected);
         }
     }
 }

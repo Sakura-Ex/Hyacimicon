@@ -24,7 +24,10 @@ fn locked(duration_av: f64) -> Scenario {
     s.max_av = 60.0;
     s.mechanics.triggers.push(opening(
         "hero",
-        vec![Effect::SuspendEnemyTimeline { duration_av }],
+        vec![
+            Effect::SuspendEnemyActions { duration_av },
+            Effect::SuspendCycleCountdown { duration_av },
+        ],
     ));
     s
 }
@@ -130,7 +133,10 @@ fn arbitrary_duration_is_validated_and_overlapping_locks_do_not_refresh() {
     let mut s = locked(17.5);
     s.mechanics.triggers.push(opening(
         "hero",
-        vec![Effect::SuspendEnemyTimeline { duration_av: 100. }],
+        vec![
+            Effect::SuspendEnemyActions { duration_av: 100. },
+            Effect::SuspendCycleCountdown { duration_av: 100. },
+        ],
     ));
     let r = simulate(&s, 42).unwrap();
     close(r.elapsed_av, 77.5);
@@ -141,6 +147,7 @@ fn penalty_spends_only_the_current_budget_and_preserves_the_lock() {
     let mut s = locked(25.);
     s.mechanics.cycles = vec![20.0, 40.0];
     s.allies[0].stats.speed = 1000.0;
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     s.waves[0][0].revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.0,
@@ -224,13 +231,16 @@ fn ultimate_locks_enemy_and_countdown_but_not_the_summon() {
         energy_cost: 20.0,
         ..action(
             "punishment",
-            vec![Effect::SuspendEnemyTimeline { duration_av: 25. }],
+            vec![
+                Effect::SuspendEnemyActions { duration_av: 25. },
+                Effect::SuspendCycleCountdown { duration_av: 25. },
+            ],
         )
     });
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "summon".into(),
         owner: "hero".into(),
-        stats: unit("axis", 500.0).stats,
+        speed: 500.0,
         action: Action {
             kind: ActionKind::FollowUp,
             ..action("follow", vec![damage(50.0, Target::AllEnemies)])

@@ -103,7 +103,7 @@ fn writes_and_both_expression_forms_see_the_same_local_or_foreign_value() {
 }
 
 #[test]
-fn every_legacy_heat_counter_must_be_present_at_binding() {
+fn every_registered_heat_counter_must_be_present_at_binding() {
     let s = pair();
     for field in ["heat", "pending", "casts", "ready", "spent", "old_dream"] {
         let mut broken = s.clone();

@@ -142,7 +142,6 @@ fn register(
             ModifierDefinition {
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
-                burn_ratio: None,
                 lifetime: turns.map(|ticks| Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,

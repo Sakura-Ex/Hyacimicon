@@ -323,7 +323,7 @@ fn discarded_requests_and_pure_effects_only_offer_newly_unlocked_ultimates() {
         }
         let mut ally = unit("ally", 1.);
         ally.actions.push(Action {
-            kind: ActionKind::FollowUp,
+            kind: ActionKind::InsertEffects,
             ..action(
                 "refill",
                 vec![Effect::Energy {
@@ -511,7 +511,6 @@ fn observations_refresh_variables_and_statuses_when_slots_are_reused() {
         s.mechanics.modifier_definitions.insert(
             id.into(),
             ModifierDefinition {
-                burn_ratio: None,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 3,
                 lifetime: Some(Lifetime {
@@ -905,13 +904,13 @@ fn execution_error_ends_the_session_and_cannot_be_retried_on_partially_changed_s
 
 fn exhausted_during_action() -> Scenario {
     let mut hero = unit("hero", 100.0);
-    hero.revival = Some(Revival {
+    hero.actions = vec![action("strike", vec![damage(1.0, Target::AllEnemies)])];
+    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
+    s.mechanics.currency_wars_revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.0,
         av_penalty: 50.0,
     });
-    hero.actions = vec![action("strike", vec![damage(1.0, Target::AllEnemies)])];
-    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.0)]]);
     s.max_av = 150.0;
     s.max_actions = 1;
     // 显式命中监听造成伤害，用于软件调度回归；没有隐含自伤或真实技能认定。
@@ -1013,12 +1012,12 @@ fn zero_budget_preserves_insert_priority_and_turn_owned_modifiers_until_followup
             av_penalty: 50.0,
         });
         let mut s = scenario(vec![hero], vec![vec![enemy]]);
+        s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
         s.max_av = 150.0;
         s.mechanics.unit_before_cycle = unit_before_cycle;
         s.mechanics.modifier_definitions.insert(
             "buff".into(),
             ModifierDefinition {
-                burn_ratio: None,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
                 lifetime: Some(Lifetime {

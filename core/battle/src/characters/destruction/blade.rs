@@ -407,7 +407,6 @@ fn register(
                 properties,
                 max_stacks,
                 stack_mode: StackMode::AddBySource,
-                burn_ratio: None,
                 lifetime: turns.map(|ticks| Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,

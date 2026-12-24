@@ -645,7 +645,7 @@ fn backline_ultimate_restores_rainbows_up_to_four() {
 #[test]
 fn sprite_action_names_do_not_shorten_another_actors_buff() {
     for (id, skill) in [(1409, "ica.skill"), (1415, "cyrene.memo_skill")] {
-        for (name, legacy) in [(skill, false), ("ordinary", false), (skill, true)] {
+        for (name, tick_ally) in [(skill, false), ("ordinary", false), (skill, true)] {
             for (cap, ticks) in [(1, 2), (6, 1)] {
                 let mut s = scenario(
                     vec![unit("ally", 110.), unit("owner", 100.)],
@@ -664,8 +664,8 @@ fn sprite_action_names_do_not_shorten_another_actors_buff() {
                 )
                 .unwrap();
                 s.allies[0].actions = vec![action(name, vec![buff])];
-                if legacy {
-                    s.mechanics.turn_ticks_on_action.insert(name.into());
+                if tick_ally {
+                    s.mechanics.turn_ticks_on_actor.insert("ally".into());
                 }
                 let mut owner = CharacterBuild::new("owner", id);
                 owner.initial_energy = Some(0.);
@@ -683,14 +683,14 @@ fn sprite_action_names_do_not_shorten_another_actors_buff() {
                     .iter()
                     .find(|m| m.id == "cw/status/clock")
                     .and_then(|m| m.remaining_ticks);
-                let expected = if legacy {
+                let expected = if tick_ally {
                     (ticks == 2).then_some(1)
                 } else {
                     Some(ticks)
                 };
                 assert_eq!(
                     remaining, expected,
-                    "role {id} action {name} explicit {legacy} cap {cap}"
+                    "role {id} action {name} tick_ally {tick_ally} cap {cap}"
                 );
             }
         }

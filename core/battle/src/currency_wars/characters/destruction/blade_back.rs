@@ -333,7 +333,6 @@ pub(crate) fn install(
                     max_stacks,
                     stack_mode: StackMode::AddBySource,
                     lifetime: None,
-                    burn_ratio: None,
                 },
                 None,
             )

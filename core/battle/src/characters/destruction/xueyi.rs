@@ -294,7 +294,6 @@ pub(crate) fn install_with(
                     }),
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
-                    burn_ratio: None,
                 },
                 None,
             )

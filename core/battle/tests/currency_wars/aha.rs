@@ -467,27 +467,26 @@ fn debt_is_based_on_team_hp_loss_with_a_separate_limit_at_phase_change() {
     let enemy = &mut s.waves[0][0];
     enemy.stats.max_hp = 1000.;
     enemy.initial_hp = 1000.;
-    s.waves.push(vec![unit("phase2", 1.)]);
     s.add_aha_debt("aha").unwrap();
-    s.mechanics
-        .hp_occupation
-        .as_mut()
-        .unwrap()
-        .previous_phase
-        .insert("phase2".into(), "f0".into());
+    s.mechanics.enemy_phases.insert(
+        "f0".into(),
+        vec![EnemyPhase {
+            max_hp: 1000.,
+            toughness: None,
+            actions: None,
+            clear_modifiers: true,
+        }],
+    );
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "f0").hp, 400.);
     close(state(&r, "f0").recoverable_hp_cap, 850.);
     s.max_actions = 2;
     let r = simulate(&s, 42).unwrap();
-    close(state(&r, "phase2").recoverable_hp_cap, 900.);
-    close(state(&r, "phase2").hp, 900.);
-    s.mechanics
-        .hp_occupation
-        .as_mut()
-        .unwrap()
-        .previous_phase
-        .clear();
+    assert_eq!(state(&r, "f0").phase, 2);
+    close(state(&r, "f0").recoverable_hp_cap, 900.);
+    close(state(&r, "f0").hp, 900.);
+    s.mechanics.enemy_phases.clear();
+    s.waves.push(vec![unit("phase2", 1.)]);
     let r = simulate(&s, 42).unwrap();
     close(state(&r, "phase2").recoverable_hp_cap, 1000.);
 }

@@ -389,7 +389,7 @@ fn the_cycle_priority_also_applies_to_requests_created_by_closing_events() {
         s.allies[0]
             .actions
             .push(action("win", vec![damage(1000., Target::AllEnemies)]));
-        s.allies[0].revival = Some(Revival {
+        s.mechanics.currency_wars_revival = Some(Revival {
             charges: 1,
             hp_fraction: 1.,
             av_penalty: 50.,
@@ -640,6 +640,7 @@ fn revival_deadline(first: bool, extra_turn: bool) -> Scenario {
     let mut s = duel();
     s.max_av = if extra_turn { 50. } else { 150. };
     s.mechanics.unit_before_cycle = first;
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     s.waves[0][0].revival = Some(Revival {
         charges: 1,
         hp_fraction: 1.,

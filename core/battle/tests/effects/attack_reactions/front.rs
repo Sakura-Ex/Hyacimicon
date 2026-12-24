@@ -237,7 +237,7 @@ fn personal_and_nested_reactions_never_impersonate_the_team_counter() {
     s.mechanics.traditional_summons.push(TraditionalSummon {
         owner: "defender".into(),
         id: "axis".into(),
-        stats: unit("axis", 1.).stats,
+        speed: 1.,
         action: Action {
             kind: ActionKind::FollowUp,
             ..action("pulse", vec![])

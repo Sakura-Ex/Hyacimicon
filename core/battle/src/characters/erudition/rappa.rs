@@ -99,7 +99,6 @@ pub(crate) fn define(
             unit: TickUnit::Owner,
             ticks,
         }),
-        burn_ratio: None,
     };
     let status = (id == VULN).then_some(StatusRule {
         kind: StatusKind::Debuff,

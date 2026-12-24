@@ -27,7 +27,6 @@ pub(crate) fn modifiers(input: &CharacterBuild) -> BTreeMap<String, ModifierDefi
             stack_mode: StackMode::ReplaceBySource,
             lifetime: None,
             max_stacks: 1,
-            burn_ratio: None,
             properties: vec![PropertyChange {
                 property: Property::Bonus(Attribute::Resistance),
                 value: n(-0.1 - 0.01 * talent),
@@ -45,7 +44,6 @@ pub(crate) fn modifiers(input: &CharacterBuild) -> BTreeMap<String, ModifierDefi
                     ticks: 3,
                 }),
                 max_stacks: 3,
-                burn_ratio: None,
                 properties: vec![PropertyChange {
                     property: Property::DamageBonus,
                     value: n(0.3),

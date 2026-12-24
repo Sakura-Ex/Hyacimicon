@@ -198,7 +198,6 @@ pub(crate) fn install(
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
                     lifetime,
-                    burn_ratio: None,
                 },
                 None,
             )

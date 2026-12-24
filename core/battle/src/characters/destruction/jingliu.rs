@@ -88,7 +88,6 @@ fn define(
                 properties,
                 max_stacks: if id == MOON { 5 } else { 1 },
                 stack_mode: StackMode::AddBySource,
-                burn_ratio: None,
                 lifetime: timed.then_some(Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,

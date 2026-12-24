@@ -388,7 +388,6 @@ fn define(
                     unit: TickUnit::Source,
                     ticks: 1,
                 }),
-                burn_ratio: None,
                 max_stacks: 1,
                 stack_mode: StackMode::ReplaceBySource,
             },

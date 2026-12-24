@@ -224,7 +224,6 @@ pub(crate) fn blessing(scale: f64) -> (ModifierDefinition, [BlessingTrigger; 4])
                 value: mul(var(OVERFLOW), n(0.06 * scale)),
             },
         ],
-        burn_ratio: None,
     };
     let listen = |transformed, event, action, effects| BlessingTrigger {
         transformed,

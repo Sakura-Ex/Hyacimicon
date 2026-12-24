@@ -79,7 +79,6 @@ fn register(
                 stack_mode: StackMode::AddBySource,
                 max_stacks,
                 lifetime: None,
-                burn_ratio: None,
                 properties,
             },
             None,
@@ -143,12 +142,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, build: &SvarogBuild) -> Re
         );
     }
     if let Some(speed) = snap.speed {
-        let mut stats = scene.unit().stats.clone();
-        stats.speed = speed;
         scene.add_summon(TraditionalSummon {
             id: format!("svarog/{owner}"),
             owner,
-            stats,
+            speed,
             action: action("svarog.snap", effects.clone()),
         })?;
     }

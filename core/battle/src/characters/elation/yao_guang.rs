@@ -419,7 +419,6 @@ fn statuses(
                 ModifierDefinition {
                     stack_mode: StackMode::ReplaceGlobal,
                     max_stacks: 1,
-                    burn_ratio: None,
                     lifetime,
                     properties,
                 },

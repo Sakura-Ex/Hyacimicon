@@ -94,6 +94,7 @@ fn queued_at_deadline(before_cycle: bool, revival: bool, turn_end: Effect) -> Sc
     }
     hero.actions = vec![action("strike", effects)];
     let mut s = scenario(vec![hero], vec![vec![first, unit("e2", 1.0)]]);
+    s.mechanics.currency_wars_revival = revival.then_some(Revival::INDIVIDUAL_ONLY);
     s.max_av = if revival { 150.0 } else { 100.0 };
     s.mechanics.queue_capacity = Some(1);
     s.mechanics.unit_before_cycle = before_cycle;

@@ -296,7 +296,6 @@ fn definition(properties: Vec<PropertyChange>) -> ModifierDefinition {
         stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
         lifetime: None,
-        burn_ratio: None,
     }
 }
 
@@ -334,7 +333,6 @@ fn definitions(
             unit: TickUnit::Owner,
             ticks: 2,
         }),
-        burn_ratio: None,
     };
     let mut aura = vec![change(
         Property::UltimateVulnerability,

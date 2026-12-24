@@ -240,7 +240,6 @@ fn define(
                 }),
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
-                burn_ratio: None,
             },
             status,
         )

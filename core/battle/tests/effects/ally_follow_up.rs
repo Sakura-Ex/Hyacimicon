@@ -195,7 +195,6 @@ fn feixiao_chase_uses_wind_attack_and_refreshes_a_two_turn_damage_bonus() {
                 unit: TickUnit::Owner,
                 ticks: 2,
             }),
-            burn_ratio: None,
             properties: vec![PropertyChange {
                 property: Property::DamageBonus,
                 value: E::Constant { value: 0.6 },
@@ -403,7 +402,7 @@ fn a_teammates_traditional_summon_leaves_the_listener_in_control_of_its_own_foll
     s.mechanics.traditional_summons.push(TraditionalSummon {
         owner: "ally".into(),
         id: "summon".into(),
-        stats: unit("summon", 120.).stats,
+        speed: 120.,
         action: Action {
             kind: ActionKind::FollowUp,
             ..action("pulse", vec![damage(10., Target::AbilityTarget)])
@@ -485,8 +484,9 @@ mod recorded {
 
     #[test]
     fn follows_the_manual_primary_after_a_bounce_changes_center() {
-        let mut s = scene(vec![Effect::Bounce {
-            hits: 2,
+        let mut s = scene(vec![Effect::DynamicBounce {
+            selection: battle_core::model::BounceSelection::BoundFirst,
+            hits: battle_core::expression::Expression::Constant { value: 2. },
             repeat_factor: 1.,
             effects: vec![damage(10., Target::ContextTarget)],
         }]);
@@ -907,8 +907,9 @@ mod recorded {
                 [1000., 490., 900.],
             ),
         ] {
-            let mut s = scene(vec![Effect::Bounce {
-                hits: 1,
+            let mut s = scene(vec![Effect::DynamicBounce {
+                selection: battle_core::model::BounceSelection::BoundFirst,
+                hits: battle_core::expression::Expression::Constant { value: 1. },
                 repeat_factor: 1.,
                 effects: vec![enemy_segment(), damage(10., selector)],
             }]);

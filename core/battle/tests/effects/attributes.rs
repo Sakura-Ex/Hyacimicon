@@ -25,7 +25,6 @@ fn apply(s: &mut Scenario, id: &str, property: Property, value: E) -> Effect {
             stack_mode: StackMode::AddBySource,
             max_stacks: 2,
             lifetime: None,
-            burn_ratio: None,
             properties: vec![PropertyChange { property, value }],
         },
     );

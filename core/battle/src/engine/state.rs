@@ -60,14 +60,14 @@ pub(super) struct AttackSnapshot {
     pub(super) toughness_loss: f64,
 }
 
-/// 收尾责任由动作、显式实例或旧式手动标记中的一方承担。
+/// 收尾责任由动作、显式实例或手动标记中的一方承担。
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) enum AttackBoundary {
     #[default]
     Action,
     Instance,
-    /// 旧式作用域尚未执行手动标记，退出时不自动收尾。
-    Legacy,
+    /// 监听器中的伤害独立记录目标，完整攻击由显式实例负责收尾。
+    Listener,
     Manual,
 }
 
@@ -88,7 +88,7 @@ pub(super) struct AttackFrame {
     pub(super) group_primary_hit: Option<usize>,
     /// 分组结束事件可多次派发，完整攻击在尾部效果前或动作结束时只结算一次。
     pub(super) completed: bool,
-    /// 兼容先削韧、后以首次伤害开启隐式攻击的动作。
+    /// 首次伤害开启隐式攻击时，一并计入先前的削韧。
     pub(super) opening_toughness_loss: f64,
     pub(super) in_segment: bool,
     /// 此帧由施放者的搭档执行。后续段仅在原出手实例仍可行动时继续。
@@ -104,7 +104,7 @@ pub(super) struct AttackFrame {
     pub(super) segment_targets: Option<Vec<(usize, f64)>>,
     /// 本组首次受击前的（持盾者、施加者、盾编号），破盾不改写快照。
     pub(super) hit_shields: Vec<(usize, usize, u32)>,
-    /// 旧式手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
+    /// 手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
     pub(super) front_character_notified: bool,
     pub(super) insert_hit: bool,
     /// 已结束各组的追击标记，供完整攻击监听器读取。
@@ -478,23 +478,12 @@ impl<'a> CombatUnit<'a> {
         }
     }
 
-    /// 新阶段按自己的生命上限折算占据量。普通换波和补位从下限开始。
-    fn initialize_occupation(
-        &mut self,
-        rule: &HpOccupation,
-        history: &[Self],
-    ) -> Result<(), String> {
+    /// 首次入场、换波和补位均从下限开始。原地转阶段由 retained_occupation 折算。
+    fn initialize_occupation(&mut self, rule: &HpOccupation) -> Result<(), String> {
         if rule.excluded.contains(self.spec.id) {
             return Ok(());
         }
-        let mut ratio = rule.minimum;
-        if let Some(previous) = rule.previous_phase.get(self.spec.id) {
-            let prior = history
-                .iter()
-                .find(|u| !u.ally && u.spec.id == previous.as_str() && !u.alive())
-                .ok_or_else(|| format!("missing completed enemy phase {previous:?}"))?;
-            ratio = prior.retained_occupation(rule);
-        }
+        let ratio = rule.minimum;
         if ratio > 0. {
             self.occupied_hp = ratio;
             self.refresh_hp_limits()?;
@@ -870,7 +859,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for (owner, id) in &s.mechanics.skill_point_substitutes {
             let marker = s.mechanics.modifier_definitions.get(id);
             if !s.allies.iter().any(|unit| unit.id == *owner)
-                || !marker.is_some_and(|m| m.properties.is_empty() && m.burn_ratio.is_none())
+                || !marker.is_some_and(|m| m.properties.is_empty())
                 || s.mechanics.modifier_weaknesses.contains_key(id)
                 || s.mechanics
                     .memosprite_status_links
@@ -1052,7 +1041,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for (slot, enemy) in first_wave.iter().take(initial_count).enumerate() {
             let mut unit = CombatUnit::enemy(enemy, slot, &s.mechanics);
             if let Some(rule) = &s.mechanics.hp_occupation {
-                unit.initialize_occupation(rule, &units)?;
+                unit.initialize_occupation(rule)?;
             }
             units.push(unit);
         }
@@ -1270,8 +1259,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     "traditional summon {id} needs a resource-free follow-up"
                 ));
             }
-            let stats = &summon.stats;
-            if !stats.speed.is_finite() || stats.speed <= 0.0 {
+            let speed = summon.speed;
+            if !speed.is_finite() || speed <= 0.0 {
                 return Err(format!(
                     "traditional summon {id} needs finite positive speed"
                 ));
@@ -1283,7 +1272,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.listeners.bind_summon(id, index);
             let mut slot = Axis::new(
                 id,
-                stats.speed,
+                speed,
                 AxisKind::Summon {
                     owner: UnitId(owner),
                     summon: index,

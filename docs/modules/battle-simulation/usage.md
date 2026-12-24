@@ -212,7 +212,7 @@ assembled positive speed.
 
 在 `conditional` 的 `condition` 中填 `{"type":"toughness_broken","target":"ability_target"}`，可根据主目标当前是否已击破选择倍率或削韧量。逐目标循环用 `context_target`。也可以检查 `self_unit`、`event_source`、`event_target`。缺少主目标、事件对象或对应单位已退场时条件为假。离开当前目标作用域使用 `context_target`、传入群体或需要重新选人的选择器会报错。手选主目标的动作仍需有可绑定的效果，例如循环后的单体尾击。
 
-[结算规则](design.md#七属性击破与削韧)和[回归测试](validation.md#七属性击破与削韧)涵盖首次击破和附带状态。已算好削韧量的旧场景可以继续使用 `toughness` 或下节的 `imaginary_toughness`，两者保留原有行为。
+[结算规则](design.md#七属性击破与削韧)和[回归测试](validation.md#七属性击破与削韧)涵盖首次击破和附带状态。已算好削韧量时可使用 `toughness` 或下节的 `imaginary_toughness`。
 
 #### 超击破
 
@@ -231,7 +231,7 @@ assembled positive speed.
 }
 ```
 
-省略 `super_break` 或填 0 可关闭技能自带的转化。旧 JSON 可直接使用，Rust 构造 `Effect::ElementalToughness` 时对应填写 `super_break: None`。状态可以提供以下属性，数值均按小数填写。
+省略 `super_break` 或填 0 可关闭技能自带的转化。Rust 构造 `Effect::ElementalToughness` 时对应填写 `super_break: None`。状态可以提供以下属性，数值均按小数填写。
 
 | 属性 | 持有者 | 效果 |
 | --- | --- | --- |
@@ -316,7 +316,7 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 #### 弹射与额外战技
 
-[那刻夏样例](../../../core/battle/examples/anaxa-s2-full-battle.json)中 `140502_skill` 用 `dynamic_bounce`，将 `hits` 设为常量 5，`selection` 设为 `prefer_unhit`。如果一段内还要削韧，就让直伤与削韧共同使用 `context_target`。首段也随机时改为 `random`，每次落点周围的扩散范围用 `context_blast` 或 `context_splash`。固定首段、后续全体随机且段数固定的动作可以继续用 `bounce`。见[弹射选人规则](design.md#弹射分段)。
+[那刻夏样例](../../../core/battle/examples/anaxa-s2-full-battle.json)中 `140502_skill` 用 `dynamic_bounce`，将 `hits` 设为常量 5，`selection` 设为 `prefer_unhit`。如果一段内还要削韧，就让直伤与削韧共同使用 `context_target`。首段也随机时改为 `random`，每次落点周围的扩散范围用 `context_blast` 或 `context_splash`。固定首段、后续全体随机时使用 `bound_first`，固定段数用 `constant` 表达式。见[弹射选人规则](design.md#弹射分段)。
 
 需要免费追加同一个战技时，在本人普攻或战技的条件监听中登记 `{"type":"request","kind":"extra_skill","action":"140502_skill","target":"self_unit"}`。用 `{"type":"extra_skill"}` 条件识别本次是否为额外施放。两次施放分别计算攻击和回能，额外施放免战技点。见[严格回放与资源对照](model-evaluation.md#多角色回放)。
 
@@ -330,7 +330,7 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 在攻击者的 `after_attack` 监听结束后，按首次命中顺序对仍存活的敌方受击者逐个派发 `after_being_attacked`。持续伤害单独结算，跳过受击通知。
 
-旧配置用 `with_attack_scope` 隔离名单并手动调用 `attack_finish`。每次手动收尾通知上次收尾以来新增的受击者。普通动作在首次命中前遇到空的收尾标记仍保留自动收尾。
+使用 `attack_instance` 隔离名单并自动收尾。普通动作可用 `attack_finish` 标出分组边界。每次手动收尾通知上次收尾以来新增的受击者。普通动作在首次命中前遇到空的收尾标记仍保留自动收尾。
 
 `after_being_attacked` 交给受击者本人的监听器。天赋给自己回能时选择 `self_unit`。每个运行时实例单独记录触发次数与到期时间。按受击计时的状态按运行时实例识别持有者和来源。
 
@@ -348,7 +348,7 @@ Direct hits and Burn read the holder's active reductions at damage time.
 
 为飞霄单独设置飞黄时，在 `mechanics` 中加入 `"resources":{"hunter":{"initial":3.5,"maximum":12,"threshold":6,"cost":6}}`。将 `hunter` 换成唯一的单位 ID。该单位须有终结技，每个终结技的 `energy_cost` 都填 0。初值允许从 0 到上限，门槛须大于 0 且不超过上限，费用须大于 0 且不超过门槛，四项都须为有限数。
 
-读取旧场景时，`ultimate_resources` 的费用同时用作门槛和实付点数。同一单位同时出现在两张表会报错。组装后的角色配置和装队记录保存在 `mechanics.characters`。旧场景可沿用原来的字段位置，同一场景应统一使用一种格式。
+资源统一放在 `mechanics.resources`，分别声明启动门槛 `threshold` 和实付点数 `cost`。组装后的角色配置和装队记录保存在 `mechanics.characters`。诊断文件直接读取当前结构，修改规则后请从组装入口重新导出。
 
 在持有者的 `after_attack` 监听器中按攻击来源过滤。以下效果给监听者增加半点，后台攻击可将 `value` 改为 1。目标须有专属资源，填负数可以扣减。
 
@@ -478,7 +478,7 @@ Fire resolution still requires same-battle observations.
 }
 ```
 
-`dot` 可选 `physical`、`fire`、`thunder`、`wind`。每个状态最多配置一项持续伤害。旧配置的 `burn_ratio` 等效于火属性技能持续伤害。
+`dot` 可选 `physical`、`fire`、`thunder`、`wind`。每个状态最多配置一项持续伤害。火属性技能灼烧使用 `Property::Dot(Element::Fire)`。
 
 下面的效果先立即造成一段雷属性持续伤害，再按四倍引爆目标身上已有的持续伤害。第一段不挂状态。给 `detonate` 增加 `"element":"thunder"` 可仅引爆触电。倍率使用非负有限数，0 倍引爆跳过结算。
 
@@ -493,7 +493,7 @@ Fire resolution still requires same-battle observations.
 
 #### Fire Burn on a natural turn
 
-Set `burn_ratio` on a modifier definition to an expression for Fire damage
+Set the Fire `dot` property on a modifier definition to an expression for damage
 per stack, as a multiple of the applying unit's attack. Provide that unit's
 Fire damage bonus and the recipient's Fire resistance in `element_profiles`.
 Use a positive owner `normal_turn_start_end` lifetime. The stack mode and
@@ -543,7 +543,7 @@ for the replay and the game comparison.
 
 #### 传统召唤物
 
-`mechanics.traditional_summons` 为开战时仍存活的主人配置召唤物，召唤物在 `BattleStart` 前入场。每条配置包含非空且全场唯一的 `id`、开战我方名单中的主人 `owner`、调度参数 `stats` 以及一个自动执行的 `action`。为兼容现有场景，输入沿用 `Stats` 结构。引擎仅读取 `stats.speed`，其值须为有限正数。`action.kind` 设为 `follow_up`，`sp_cost`、`sp_gain`、`energy_cost` 和 `energy_gain` 均填 `0`。
+`mechanics.traditional_summons` 为开战时仍存活的主人配置召唤物，召唤物在 `BattleStart` 前入场。每条配置包含非空且全场唯一的 `id`、开战我方名单中的主人 `owner`、行动条速度 `speed` 和自动执行的 `action`。`speed` 须为有限正数。`action.kind` 设为 `follow_up`，`sp_cost`、`sp_gain`、`energy_cost` 和 `energy_gain` 均填 `0`。
 
 用 `elemental_damage` 表达元素伤害，并将 `attack_type` 设为 `pursued`，命中时会带上追击类型供监听器筛选。`mechanics.element_profiles` 以单位 ID 为键，每个可能使用的元素都需要主人对应的 `damage_bonus` 和每个可能命中目标对应的 `resistance`。
 
@@ -602,7 +602,7 @@ try {
 
 [前台雪衣](../../../core/battle/src/currency_wars/characters/destruction/xueyi.rs)在终结技中请求暂停敌方行动轴。一星每场 2 次，每次 25 AV。二星每场 3 次，每次 25 AV。三星每场 1 次，持续 999 AV。计次保存在雪衣自己的动态变量 `xueyi.shackle_coffin_uses`。已有暂停时再次施放不刷新时间，也不消耗次数。基础形态 1214 不附加此效果。
 
-通用效果 `Effect::SuspendEnemyTimeline { duration_av: 25.0 }` 接收正且有限的行动值。诊断 JSON 写成 `{"type":"suspend_enemy_timeline","duration_av":25.0}`。旧场景中的 `{"type":"shackle_coffin","stars":1}` 仍可通过 `ScenarioFile::from_slice` 读取。新观测与结果使用 `enemy_timeline_suspension.remaining_av` 表示剩余时间，使用次数见施放者的 `dynamic_values`。没有成功触发过时，次数键缺省为零。直接反序列化 Effect 不经过旧格式转换。新诊断事件名为 `enemy_timeline_suspension_start` 和 `enemy_timeline_suspension_end`。
+在同一个条件分支依次声明 `{"type":"suspend_enemy_actions","duration_av":25.0}` 和 `{"type":"suspend_cycle_countdown","duration_av":25.0}`。时长须为有限正数。观测与结果中的 `enemy_timeline_suspension.remaining_av` 和 `cycle_suspension.remaining_av` 分别给出两条轴的剩余暂停时间。S2 雪衣组装时将次数初始化为零。敌方行动轴暂停开始和结束时记录 `enemy_timeline_suspension_start` 和 `enemy_timeline_suspension_end`。
 
 持续时间与次数来自 4.7 S2 TurnBasedGameData 版本 dfdfe3337 的 GridFightFrontSkill 1214020301 至 1214020303，详见[雪衣回归](../../../core/battle/tests/currency_wars/xueyi.rs)和[调度回归](../../../core/battle/tests/effects/enemy_timeline_suspension.rs)。
 

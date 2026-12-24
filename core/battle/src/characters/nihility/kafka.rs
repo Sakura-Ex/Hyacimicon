@@ -312,7 +312,6 @@ fn status(properties: Vec<PropertyChange>, lifetime: Option<Lifetime>) -> Modifi
         lifetime,
         stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
-        burn_ratio: None,
     }
 }
 

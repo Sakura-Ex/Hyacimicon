@@ -84,7 +84,7 @@ fn insert_effects_recheck_control_but_ignore_a_plain_follow_up_restriction() {
     ] {
         let mut a = unit("a", 100.);
         a.actions.push(Action {
-            kind: ActionKind::FollowUp,
+            kind: ActionKind::InsertEffects,
             ..action(
                 "aid",
                 vec![Effect::Energy {
@@ -117,6 +117,23 @@ fn insert_effects_recheck_control_but_ignore_a_plain_follow_up_restriction() {
 }
 
 #[test]
+fn pure_effect_request_rejects_a_costless_follow_up() {
+    let mut hero = unit("hero", 100.);
+    hero.actions.push(Action {
+        kind: ActionKind::FollowUp,
+        ..action("follow", vec![])
+    });
+    let mut s = scenario(vec![hero], vec![vec![unit("enemy", 1.)]]);
+    s.mechanics.register_trigger(hook(
+        "hero",
+        BattleEvent::BattleStart,
+        vec![Effect::request_insert_effects("follow")],
+    ));
+    assert!(simulate_in_memory(&s, 42)
+        .unwrap_err()
+        .contains("unique costless effect action"));
+}
+#[test]
 fn inserted_effects_finish_the_last_action_without_spending_another_action() {
     let mut a = unit("a", 100.);
     a.actions = vec![
@@ -128,11 +145,11 @@ fn inserted_effects_finish_the_last_action_without_spending_another_action() {
             ],
         ),
         Action {
-            kind: ActionKind::FollowUp,
+            kind: ActionKind::InsertEffects,
             ..action("again", vec![damage(10., Target::AllEnemies)])
         },
         Action {
-            kind: ActionKind::FollowUp,
+            kind: ActionKind::InsertEffects,
             ..action(
                 "aid",
                 vec![Effect::Energy {
@@ -533,12 +550,7 @@ fn turn_end_applies_explicit_next_action_shift_after_all_inserts() {
 }
 #[test]
 fn cycle_penalty_1t30_minus_50_caps_at_zero_without_distance_or_time_change() {
-    let mut a = unit("a", 100.0);
-    a.revival = Some(Revival {
-        charges: 1,
-        hp_fraction: 1.0,
-        av_penalty: 50.0,
-    });
+    let a = unit("a", 100.0);
     let mut e = unit("e", 1.0);
     let mut ult = action("kill", vec![damage(1000.0, Target::AllEnemies)]);
     ult.kind = ActionKind::Ultimate;
@@ -546,6 +558,11 @@ fn cycle_penalty_1t30_minus_50_caps_at_zero_without_distance_or_time_change() {
     e.initial_energy = 100.0;
     e.actions.insert(0, ult);
     let mut s = scenario(vec![a], vec![vec![e]]);
+    s.mechanics.currency_wars_revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 1.0,
+        av_penalty: 50.0,
+    });
     s.max_av = 130.0;
     s.mechanics.cycles = vec![30.0, 100.0];
     s.max_actions = 1;
@@ -843,7 +860,6 @@ fn inserted_turns_are_fifo_before_followups_without_normal_turn_ticks() {
             input.mechanics.modifier_definitions.insert(
                 id.into(),
                 ModifierDefinition {
-                    burn_ratio: None,
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
                     lifetime: Some(Lifetime {
@@ -1355,7 +1371,7 @@ fn ordered_inserts_are_cancelled_by_owner_and_action_and_do_not_take_a_turn() {
     let mut requests = vec![];
     for (id, amount) in [("first", 10.), ("second", 3.)] {
         s.allies[0].actions.push(Action {
-            kind: ActionKind::FollowUp,
+            kind: ActionKind::InsertEffects,
             ..action(
                 id,
                 vec![
@@ -1429,10 +1445,10 @@ fn endless_effects_and_follow_ups_report_the_same_resolution_limit() {
     ] {
         let mut hero = unit("hero", 100.);
         hero.actions.push(Action {
-            kind: if matches!(response, PersistentResponse::FreeUltimate { .. }) {
-                ActionKind::Ultimate
-            } else {
-                ActionKind::FollowUp
+            kind: match response {
+                PersistentResponse::FreeUltimate { .. } => ActionKind::Ultimate,
+                PersistentResponse::InsertEffects { .. } => ActionKind::InsertEffects,
+                _ => ActionKind::FollowUp,
             },
             ..action("loop", vec![])
         });

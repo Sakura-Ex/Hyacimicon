@@ -29,7 +29,7 @@ pub struct CharacterRules {
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub silver_wolf_999: Option<(usize, SilverWolf999)>,
+    pub silver_wolf_999: Option<(String, SilverWolf999)>,
     /// 面板已按苏乐达畅饮升星。预览可继续安装本次配置，不能再次升星。
     #[cfg_attr(
         feature = "diagnostics",

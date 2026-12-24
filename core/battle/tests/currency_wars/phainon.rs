@@ -312,7 +312,7 @@ fn temporary_flame_added_to_permanent_without_installing_absent_ally() {
     assert_eq!(s.allies.len(), 1);
     assert!(s.mechanics.memosprites.is_empty());
     close(s.mechanics.currency_wars[0].damage_bonus, 0.36);
-    close(s.mechanics.traditional_summons[0].stats.speed, 236.);
+    close(s.mechanics.traditional_summons[0].speed, 236.);
     assert!(simulate(&s, 42).is_ok());
 }
 #[test]
@@ -630,7 +630,7 @@ fn front_only_summons_while_transformed_and_back_rank_six_flame_is_temporary() {
         let back = row == BattleRow::Back;
         assert_eq!(s.mechanics.controlled_summons["p.fire_thief"], back);
         close(
-            s.mechanics.traditional_summons[0].stats.speed,
+            s.mechanics.traditional_summons[0].speed,
             if back { 300. } else { 236. },
         );
         if !back {
@@ -916,6 +916,7 @@ fn replay_requires_the_new_actor_id_and_preserves_target_choice() {
 fn original_team_keeps_hp_energy_and_revival_while_away() {
     let mut s = transformed(4);
     s.allies[0].initial_hp = 430.;
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     s.allies[0].revival = Some(Revival {
         charges: 1,
         hp_fraction: 0.5,

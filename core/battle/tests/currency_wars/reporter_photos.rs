@@ -324,7 +324,7 @@ fn a_lethal_traditional_summon_hit_marks_its_living_avatar_owner() {
     input.mechanics.traditional_summons.push(TraditionalSummon {
         id: "summon".into(),
         owner: "alice".into(),
-        stats: unit("source", 200.0).stats,
+        speed: 200.0,
         action: Action {
             kind: ActionKind::FollowUp,
             ..action("summon_strike", vec![damage(150.0, Target::AllEnemies)])

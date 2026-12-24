@@ -202,12 +202,6 @@ pub struct ModifierDefinition {
     pub lifetime: Option<Lifetime>,
     /// 每层属性贡献表达式。
     pub properties: Vec<PropertyChange>,
-    /// Optional per-stack Fire Burn ratio, with source attack captured on application.
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub burn_ratio: Option<Expression>,
 }
 
 impl Property {
@@ -253,10 +247,7 @@ impl ModifierDefinition {
         &self,
         id: &str,
     ) -> Result<Option<(crate::elements::Element, &Expression)>, String> {
-        let mut dot = self
-            .burn_ratio
-            .as_ref()
-            .map(|ratio| (crate::elements::Element::Fire, ratio));
+        let mut dot = None;
         for change in &self.properties {
             if let Property::Dot(element) | Property::UnscaledDot(element) = change.property {
                 element.validate_dot()?;
@@ -266,22 +257,15 @@ impl ModifierDefinition {
             }
         }
         if dot.is_some() {
-            let kind = if self.burn_ratio.is_some() {
-                "Burn"
-            } else {
-                "DOT"
-            };
             if !self.lifetime.as_ref().is_some_and(|life| {
                 life.event == BattleEvent::NormalTurnStartEnd
                     && life.unit == crate::modifiers::TickUnit::Owner
                     && life.ticks > 0
             }) {
-                return Err(format!(
-                    "{kind} requires a positive owner normal_turn_start_end lifetime"
-                ));
+                return Err("DOT requires a positive owner normal_turn_start_end lifetime".into());
             }
             if self.max_stacks == 0 {
-                return Err(format!("{kind} requires a positive stack cap"));
+                return Err("DOT requires a positive stack cap".into());
             }
         }
         Ok(dot)

@@ -248,7 +248,6 @@ fn trace_two_updates_when_an_ally_gains_max_hp_during_zone() {
             stack_mode: StackMode::AddBySource,
             max_stacks: 1,
             lifetime: None,
-            burn_ratio: None,
             properties: vec![PropertyChange {
                 property: Property::MaxHpFlat,
                 value: Expression::Constant { value: 500. },

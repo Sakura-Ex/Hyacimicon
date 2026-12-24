@@ -134,7 +134,7 @@ fn inserted_effect_requeue_cannot_evade_the_runtime_budget() {
     hero.actions = vec![
         action("start", vec![request.clone()]),
         Action {
-            kind: ActionKind::FollowUp,
+            kind: ActionKind::InsertEffects,
             ..action("rescue", vec![request])
         },
     ];

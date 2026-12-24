@@ -515,8 +515,9 @@ fn bounce_uses_the_possible_target_list_even_if_no_hit_lands_on_burden() {
     s.max_actions = 2;
     s.allies[1].actions[0].effects = vec![
         damage(10., Target::AbilityTarget),
-        Effect::Bounce {
-            hits: 2,
+        Effect::DynamicBounce {
+            selection: battle_core::model::BounceSelection::BoundFirst,
+            hits: battle_core::expression::Expression::Constant { value: 2. },
             repeat_factor: 1.,
             effects: vec![damage(10., Target::ContextTarget)],
         },

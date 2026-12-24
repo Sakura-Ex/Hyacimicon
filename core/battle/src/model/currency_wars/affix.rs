@@ -69,7 +69,6 @@ impl Scenario {
                     unit: TickUnit::Source,
                     ticks: 1,
                 }),
-                burn_ratio: None,
                 properties: [Permission::Action, Permission::Target]
                     .into_iter()
                     .map(|permission| PropertyChange {
@@ -95,7 +94,6 @@ impl Scenario {
                 stack_mode: StackMode::ReplaceGlobal,
                 max_stacks: 1,
                 lifetime: None,
-                burn_ratio: None,
                 properties: vec![PropertyChange {
                     property: Property::RecoverableHpReduction,
                     value: Expr::Constant { value: 0.30 },
@@ -153,7 +151,6 @@ impl Scenario {
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
                     lifetime: None,
-                    burn_ratio: None,
                     properties: vec![PropertyChange {
                         property: Property::RecoverableHpReduction,
                         value: Expr::Divide {

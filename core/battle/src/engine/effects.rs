@@ -177,7 +177,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let frame = &self.attack;
         let finished = frame.finished_len.map(|len| &frame.targets[..len]);
         if frame.owner == Some(actor) {
-            // 旧的随机改选允许攻击者选到自己在收尾回调中追加命中的单位。
+            // 攻击者随机改选时可选中收尾回调追加命中的单位。
             return Ok(match effect {
                 Effect::RetargetAttackRandom { .. } => &frame.targets,
                 _ => finished.unwrap_or(&frame.targets),
@@ -685,18 +685,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.dispel(actor, recipient, target, kind, order)?;
                 }
             }
-            Effect::SuspendEnemyActions { duration_av }
-            | Effect::SuspendCycleCountdown { duration_av }
-            | Effect::SuspendEnemyTimeline { duration_av } => {
+            Effect::SuspendCycleCountdown { duration_av } => {
+                if !duration_av.is_finite() || duration_av <= 0.0 {
+                    return Err("cycle suspension requires finite positive AV".into());
+                }
+                self.cycle_suspension.start(duration_av);
+            }
+            Effect::SuspendEnemyActions { duration_av } => {
                 if !duration_av.is_finite() || duration_av <= 0.0 {
                     return Err("enemy timeline suspension requires finite positive AV".into());
                 }
-                if !matches!(effect, Effect::SuspendEnemyActions { .. }) {
-                    self.cycle_suspension.start(duration_av);
-                }
-                if !matches!(effect, Effect::SuspendCycleCountdown { .. })
-                    && self.enemy_timeline_suspension.start(duration_av)
-                {
+                if self.enemy_timeline_suspension.start(duration_av) {
                     trace!(
                         self,
                         "enemy_timeline_suspension_start",
@@ -876,9 +875,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
             }
             Effect::AttackFinish => self.finish_attack_marker(actor, action)?,
-            Effect::WithAttackScope { ref effects } => {
-                self.attack_scope(actor, action, attack::Scope::Legacy(effects))?;
-            }
             Effect::AttackInstance { ref effects } => {
                 self.attack_scope(actor, action, attack::Scope::Explicit(effects))?;
             }
@@ -948,20 +944,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     effects,
                 )?;
             }
-            Effect::Bounce {
-                hits,
-                repeat_factor,
-                ref effects,
-            } => {
-                self.bounce(
-                    actor,
-                    action,
-                    hits,
-                    BounceSelection::BoundFirst,
-                    repeat_factor,
-                    effects,
-                )?;
-            }
+
             Effect::DynamicBounce {
                 ref hits,
                 selection,

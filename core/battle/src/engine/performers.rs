@@ -96,14 +96,12 @@ pub(super) fn bind<'a>(
     modifiers: &super::modifier_index::ModifierIndex<'_>,
 ) -> Result<Index<'a>, String> {
     let mut index = Index::default();
-    for (source, registration) in s.mechanics.characters.performer_listeners() {
-        let owner = match source {
-            RuleOwner::Id(id) => s
-                .participants()
-                .find_map(|(i, u)| (u.id == id).then_some(i))
-                .ok_or_else(|| format!("invalid performer owner {id:?}"))?,
-            RuleOwner::Index(i) => i,
-        };
+    for (id, registration) in s.mechanics.characters.performer_listeners() {
+        let owner = s
+            .allies
+            .iter()
+            .position(|u| u.id == id)
+            .ok_or_else(|| format!("invalid performer owner {id:?}"))?;
         let unit = units.get_mut(owner).ok_or_else(|| {
             format!(
                 "invalid dynamic value rule owner {owner}: out of bounds for {} allies",

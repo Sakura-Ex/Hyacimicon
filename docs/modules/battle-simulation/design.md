@@ -266,7 +266,7 @@ flowchart LR
 
 `BeforeAttackHit` 在命中前通知预告目标，可以提前施加本次攻击的增伤。`ActionTargetResolved` 在本次施放的直接攻击全部收尾后、动作收益之前，按首次预告顺序逐目标结算一次。一个动作的多次独立攻击共用这份名单，嵌套监听造成的伤害单独处理。名单保留尚待转阶段的敌人，已经退场的敌人走击杀事件。寒鸦用这份名单结算承负，见[寒鸦测试](../../../core/battle/tests/currency_wars/hanya.rs)。
 
-`AttackCompleted` 在一个攻击编号结束时派发一次。翡翠的签约扣血与附伤、不死途的饲饵回能、卡芙卡的追击和前台克拉拉的反击按这个边界结算。克拉拉直接检查本次命中名单，避免将受击状态带到下一次攻击。旧式 `AfterAttack` 仍按手动收尾标记分组通知。
+`AttackCompleted` 在一个攻击编号结束时派发一次。翡翠的签约扣血与附伤、不死途的饲饵回能、卡芙卡的追击和前台克拉拉的反击按这个边界结算。克拉拉直接检查本次命中名单，避免将受击状态带到下一次攻击。`AfterAttack` 仍按手动收尾标记分组通知。
 
 同阵营监听者可在 `AttackCompleted` 或 `AfterAttack` 直接回调中只读本次攻击的去重名单。按命中时人数计数用 `TargetCount`，已阵亡者仍计入。对存活目标逐人结算用 `ForEachAttackTarget`，随机选一人用 `RetargetAttackRandom`。前者按首次命中顺序处理，后者每次抽取前重新筛选存活者。队友的附伤以监听者为来源，`EventSource` 仍指向触发这次收尾的攻击者。嵌套攻击使用自己的名单。
 
@@ -274,7 +274,7 @@ flowchart LR
 
 `AttackFrame` 集中保存当前攻击的编号快照、归属、段状态、名单与收尾方式。嵌套攻击切换整帧，返回后恢复。收尾期间，原名单按首次命中顺序保存在列表前缀，回调只向末尾追加，返回后截去临时追加项。普通动作复用名单容量。
 
-隐式攻击在首次命中前遇到 `AttackFinish` 会跳过该标记，即使弹射已经开段也保留自动收尾。旧动作在首次命中后执行过 `AttackFinish` 时沿用手动边界，每次通知该边界前新增的存活受击者，累计统计保留到动作结束。`WithAttackScope` 和监听器里的普通伤害沿用各自的独立名单，需要完整起止事件时使用 `AttackInstance`。外部监听单独发出的旧式 `AttackFinish` 沿用无攻击编号的通知，不读取外层名单。
+隐式攻击在首次命中前遇到 `AttackFinish` 会跳过该标记，即使弹射已经开段也保留自动收尾。普通动作在首次命中后执行过 `AttackFinish` 时沿用手动边界，每次通知该边界前新增的存活受击者，累计统计保留到动作结束。监听器里的普通伤害有独立名单，需要完整起止事件时使用 `AttackInstance`。外部监听单独发出的旧式 `AttackFinish` 沿用无攻击编号的通知，不读取外层名单。
 
 #### 附加伤害
 
@@ -377,7 +377,7 @@ flowchart LR
 
 - 每个阶段的 `max_hp` 是应用状态与生命占据前的生命上限。`actions` 可替换整套动作，省略时沿用上一阶段。替换动作时更新终结技候选，取消已按旧动作下标排队的请求。默认保留状态，`clear_modifiers` 可清空当前状态。阶段共用实例 ID、站位和行动条。观测与战果的 `phase` 从 1 开始。
 - 保命判定后生命仍为零且还有下一阶段时，保留槽位，跳过死亡、击杀、亡语、复活与退场。本次攻击余段无法打进下一条血。按玩家确认的强制顺序，当前完整动作的 `ActionEnd` 结算完毕即恢复同批首领，再按归零顺序逐个派发 `EnemyPhaseChanged`。已排队的终结技、追击等独立动作均须等转阶段结束。一次动作内的多段伤害沿用该动作的结算边界。回合开始的周期伤害在该批结算结束后切换阶段，新阶段沿用本次选招机会。
-- 阿哈按上一阶段的占据比例应用保留率和上下限，再按新生命上限换算。原有 `HpOccupation.previous_phase` 仅供跨实例旧场景关联占据记录。需要区分转阶段与击杀时使用 `enemy_phases`。
+- 阿哈按上一阶段的占据比例应用保留率和上下限，再按新生命上限换算。使用 `enemy_phases` 配置同一首领的阶段。换波和补位的新实例从占据下限开始。
 - 依据私有快照 `TurnBasedGameData@dfdfe3337` 的 `GlobalTaskListTemplate.json` 中 `Monster_ChangePhase` 及 4.7 的 `Avatar_GridFight_S2_Nihilux_10_Ability.json`。通用模板在恢复生命、重置韧性前后分别发出事件 13 和 8。周期伤害触发转阶段后如何继续当前自然回合采用模拟约定。具体首领的选择性驱散、行动条重排和专属阶段行为仍需按配置核对。
 
 [阶段回归](../../../core/battle/tests/effects/event_context/enemy_phases.rs)覆盖复活、亡语、同批转阶段、补位、状态清除、技能替换、决策与回放。
@@ -465,7 +465,7 @@ flowchart LR
 
 #### 弹射分段
 
-`Bounce` 把一次攻击拆成 `hits` 段（1 至 255）。第一段使用动作绑定的敌方主目标。若开始时主目标已不可选，跳过这次弹射。之后每段从当时可选的敌人中等概率抽取一个，允许重复，无人可选时停止。击杀、退场和即时复活在下一次抽取前生效。固定参数的普通攻击仍走原有结算路径。
+使用 `DynamicBounce` 的 `BoundFirst` 时首段命中动作主目标，若主目标已不可选则跳过弹射。之后每段从当前可选敌人中等概率抽取，允许重复，无人可选时停止。击杀、退场和即时复活在下一次抽取前生效。
 
 `DynamicBounce` 在入口求值一次 `hits`，要求结果为 1 至 255 的整数。本轮段数在执行期间保持不变。按 `selection` 选择各段落点。
 
@@ -481,7 +481,7 @@ flowchart LR
 
 段内用 `ContextTarget` 让伤害和削韧指向同一实例。直接伤害公式中的 `is_primary` 和 `distance` 在固定弹射、`bound_first`、`prefer_unhit` 中始终以原主目标和原格为参照，`random` 按各段落点计算。进入 `ContextBlast` 或 `ContextSplash` 后，两项都按本段落点的原格计算。表达式 `TargetContext` 提供本次弹射的段号 `bounce_index`（从 1 开始）、本轮此前选中该实例的次数 `previous_hits` 和累计系数 `repeat_factor`。子效果自己的 `hit_index` 仍按子效果计数。
 
-例如，将 `Bounce.repeat_factor` 设为 0.5，给 `DynamicDamage.ratio` 填入 `{"op":"target_context","field":"repeat_factor"}`，同一实例前三次受到的攻击倍率分别为 100%、50%、25%。直接填固定削韧值时，削韧量保持不变。保留比例允许 0 至 1。分段规则是面向 4.7 的模拟器配置，具体技能的选人和倍率待实测。
+例如，将 `DynamicBounce.repeat_factor` 设为 0.5，给 `DynamicDamage.ratio` 填入 `{"op":"target_context","field":"repeat_factor"}`，同一实例前三次受到的攻击倍率分别为 100%、50%、25%。直接填固定削韧值时，削韧量保持不变。保留比例允许 0 至 1。分段规则是面向 4.7 的模拟器配置，具体技能的选人和倍率待实测。
 
 #### 逐目标技能参数
 
@@ -820,7 +820,7 @@ $$\text{Damage} = \text{Base} \times (1 + \text{DmgBonus}) \times \text{Independ
 
 ### 纯插入效果
 
-用 `Action::insert_effects` 定义效果，用 `Effect::request_insert_effects` 或持续监听申请。动作本身的能量、战技点收支均为零。技能内部可以显式治疗、消耗层数或回能。旧场景的零收支追击定义仍可用作插入效果。新声明使用独立的 `ActionKind::InsertEffects`，避免被手选或作为普通追击施放。
+用 `Action::insert_effects` 定义效果，用 `Effect::request_insert_effects` 或持续监听申请。动作本身的能量、战技点收支均为零。技能内部可以显式治疗、消耗层数或回能。纯效果必须使用 `ActionKind::InsertEffects`，追击使用 `ActionKind::FollowUp`。
 
 [插入执行器](../../../core/battle/src/engine/operations/inserts.rs)按以下顺序处理一次请求。
 

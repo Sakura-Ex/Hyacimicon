@@ -143,7 +143,6 @@ fn source_timed_receiver_modifier_uses_the_applying_instance() {
                     ticks: 1,
                 }),
                 properties: vec![],
-                burn_ratio: None,
             },
         );
         // 仅先行动的实例施加状态，两个同名单位都能收到全局事件。
@@ -229,7 +228,10 @@ fn a_counter_queued_before_the_lock_is_discarded_at_execution() {
     for locked in [false, true] {
         let mut effects = vec![damage(10.0, Target::AbilityTarget), Effect::AttackFinish];
         if locked {
-            effects.push(Effect::SuspendEnemyTimeline { duration_av: 25. });
+            effects.extend([
+                Effect::SuspendEnemyActions { duration_av: 25. },
+                Effect::SuspendCycleCountdown { duration_av: 25. },
+            ]);
         }
         let mut input = scenario(vec![enemy_with_attack(effects)], vec![vec![defender()]]);
         input.max_av = 60.0;
@@ -321,7 +323,6 @@ fn guarded_duel(base_reduction: f64, guard_reduction: f64) -> Scenario {
                     value: guard_reduction,
                 },
             }],
-            burn_ratio: None,
         },
     );
     input.mechanics.triggers.push(hook(

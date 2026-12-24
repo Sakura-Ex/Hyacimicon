@@ -40,8 +40,6 @@ fn clear_enemy(mechanics: &mut Mechanics, id: &str) {
     mechanics.triggers.retain(|trigger| trigger.owner != id);
     if let Some(rule) = &mut mechanics.hp_occupation {
         rule.excluded.remove(id);
-        rule.previous_phase
-            .retain(|next, previous| next != id && previous.as_str() != id);
     }
 }
 

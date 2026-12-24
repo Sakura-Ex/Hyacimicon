@@ -142,7 +142,6 @@ fn buff(
         ModifierDefinition {
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
-            burn_ratio: None,
             lifetime: tick.map(|event| Lifetime {
                 event,
                 unit: TickUnit::Owner,

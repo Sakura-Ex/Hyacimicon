@@ -132,7 +132,6 @@ pub(crate) fn install(
     let firewall = ModifierDefinition {
         stack_mode: StackMode::ReplaceGlobal,
         max_stacks: 1,
-        burn_ratio: None,
         lifetime: Some(crate::modifiers::Lifetime {
             event: BattleEvent::TurnEnd,
             unit: crate::modifiers::TickUnit::Owner,
@@ -155,7 +154,6 @@ pub(crate) fn install(
         let def = ModifierDefinition {
             stack_mode: StackMode::ReplaceGlobal,
             max_stacks: 1,
-            burn_ratio: None,
             lifetime: None,
             properties: vec![PropertyChange {
                 property: Property::SpeedAddedRatio,

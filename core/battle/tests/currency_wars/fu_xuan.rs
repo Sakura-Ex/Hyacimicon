@@ -260,6 +260,9 @@ fn bound_patient_death_releases_huitian_even_after_immediate_revival() {
             u.initial_hp = 700.;
         }
         s.allies[1].stats.speed = 300.;
+        if penalty > 0. {
+            s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+        }
         s.allies[1].revival = Some(Revival {
             charges: 1,
             hp_fraction: revive,

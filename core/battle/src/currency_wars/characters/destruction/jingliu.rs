@@ -279,7 +279,6 @@ fn definition(properties: Vec<PropertyChange>, turns: Option<u32>) -> ModifierDe
             unit: TickUnit::Owner,
             ticks,
         }),
-        burn_ratio: None,
     }
 }
 

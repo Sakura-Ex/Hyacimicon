@@ -321,11 +321,10 @@ impl<F: DamageFormula> State<'_, F> {
         let unit = subject.and_then(Source::unit);
         let rules = &self.input.mechanics;
         let tick_turn = event == BattleEvent::ActionEnd
-            && (action.is_some_and(|id| rules.turn_ticks_on_action.contains(id))
-                || unit.is_some_and(|i| {
-                    self.acting_unit() == Some(i)
-                        && rules.turn_ticks_on_actor.contains(self.units[i].spec.id)
-                }));
+            && unit.is_some_and(|i| {
+                self.acting_unit() == Some(i)
+                    && rules.turn_ticks_on_actor.contains(self.units[i].spec.id)
+            });
         if event == BattleEvent::TurnEnd || tick_turn {
             if let Some(actor) = unit {
                 self.notify_turn_clock(actor);

@@ -192,7 +192,6 @@ pub(crate) fn install(
                         property: Property::Dot(Thunder),
                         value: n(ratio),
                     }],
-                    burn_ratio: None,
                 },
                 Some(StatusRule {
                     kind: StatusKind::Debuff,

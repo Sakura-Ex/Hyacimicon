@@ -417,7 +417,7 @@ fn a_snapshot_cannot_move_the_field_to_another_performer() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn old_performer_flags_recover_the_same_listeners_in_both_forms() {
+fn performer_rules_round_trip_in_both_forms() {
     for (variant, row, ids) in [
         (false, Front, [1502, 1513, 1506]),
         (true, Back, [150202, 151302, 150602]),
@@ -437,34 +437,14 @@ fn old_performer_flags_recover_the_same_listeners_in_both_forms() {
             elation_build("wolf", ids[2]),
         ];
         scene.install_lineup(&party, elation_team(1.)).unwrap();
-        let mut old = serde_json::to_value(&scene).unwrap();
-        let map = old["mechanics"].as_object_mut().unwrap();
-        let characters = map.remove("characters").unwrap();
-        map.extend(characters.as_object().unwrap().clone());
-
-        let yao = map["yao_guang"].as_object_mut().unwrap();
-        yao.remove("reactions");
-        yao.insert("war".into(), variant.into());
-        yao.insert("recover_sp".into(), false.into());
-        let wave = map["aventurine_sp"][1].as_object_mut().unwrap();
-        wave.remove("reactions");
-        for (key, value) in [("war", variant), ("solo", false), ("pair", false)] {
-            wave.insert(key.into(), value.into());
+        let bytes = serde_json::to_vec(&scene).unwrap();
+        let decoded: Scenario = serde_json::from_slice(&bytes).unwrap();
+        let file = battle_core::diagnostics::ScenarioFile::from_slice(&bytes).unwrap();
+        let expected = serde_json::to_value(&scene.mechanics.characters).unwrap();
+        for input in [&decoded, &file.battle] {
+            let rules = serde_json::to_value(&input.mechanics.characters).unwrap();
+            assert_eq!(rules, expected);
         }
-        let wolf = map["silver_wolf_999"][1].as_object_mut().unwrap();
-        wolf.remove("preserve_extra_turns");
-        wolf.insert("war".into(), variant.into());
-
-        let restored: Scenario = serde_json::from_value(old.clone()).unwrap();
-        assert_eq!(
-            serde_json::to_value(&restored).unwrap()["mechanics"]["characters"],
-            characters
-        );
-        let mut mixed = old.clone();
-        mixed["mechanics"]["characters"] = characters;
-        assert!(serde_json::from_value::<Scenario>(mixed).is_err());
-        old["mechanics"]["silver_wolf_999"][1]["preserve_extra_turns"] = true.into();
-        assert!(serde_json::from_value::<Scenario>(old).is_err());
     }
 }
 

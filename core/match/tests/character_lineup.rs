@@ -2136,7 +2136,8 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
     s.mechanics.elite_enemies.insert(original.clone());
     s.mechanics.toughness.insert(original.clone(), 90.);
     s.mechanics.max_toughness.insert(original.clone(), 120.);
-    s.mechanics.turn_ticks_on_action.insert(original.clone());
+    let ally = s.allies[0].id.clone();
+    s.mechanics.turn_ticks_on_actor.insert(ally.clone());
     s.mechanics.turn_ticks_on_actor.insert(original.clone());
     let mut preview = s.clone();
     let prepare = |game: &MatchSession, ticket: &match_core::BattleStart, s: &mut Scenario| {
@@ -2168,7 +2169,7 @@ fn silver_wolf_weakening_and_trotter_drops_follow_the_current_attempt() {
     assert!(!s.mechanics.elite_enemies.contains(&original));
     assert!(!s.mechanics.toughness.contains_key(&original));
     assert!(!s.mechanics.max_toughness.contains_key(&original));
-    assert!(s.mechanics.turn_ticks_on_action.contains(&original));
+    assert!(s.mechanics.turn_ticks_on_actor.contains(&ally));
     assert!(!s.mechanics.turn_ticks_on_actor.contains(&original));
     assert_eq!(drops.ids(), [original]);
     ticket

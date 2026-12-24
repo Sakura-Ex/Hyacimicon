@@ -54,7 +54,6 @@ fn fraction(target: Target, ratio: f64) -> Expr {
 
 fn summon(
     owner: &str,
-    stats: &Stats,
     action: &str,
     slot: usize,
     speed: f64,
@@ -63,10 +62,7 @@ fn summon(
     TraditionalSummon {
         id: format!("{action}/{owner}/{slot}"),
         owner: owner.into(),
-        stats: Stats {
-            speed,
-            ..stats.clone()
-        },
+        speed,
         action: Action {
             id: action.into(),
             kind: ActionKind::FollowUp,
@@ -92,14 +88,7 @@ fn install_hound(scene: &mut CharacterSetup<'_>, ultra: bool) -> Result<(), Stri
             amount: fraction(Target::ContextTarget, ratio),
         }],
     };
-    let hound = summon(
-        scene.owner(),
-        &scene.unit().stats,
-        "svarog.hound",
-        0,
-        speed,
-        vec![heal],
-    );
+    let hound = summon(scene.owner(), "svarog.hound", 0, speed, vec![heal]);
     // Mecha02_00 HPListener 对每次负变化检查现有生命，包含恰好半血。
     let threshold = |comparison, ratio| Condition::Compare {
         left: Expr::TargetHealth {
@@ -162,7 +151,6 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, svarog: &SvarogBuild) -> R
             for slot in 0..count {
                 scene.add_summon(summon(
                     scene.owner(),
-                    &scene.unit().stats,
                     action,
                     slot,
                     speed,

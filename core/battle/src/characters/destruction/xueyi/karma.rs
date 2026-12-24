@@ -227,7 +227,6 @@ pub(super) fn install(
                     lifetime: None,
                     stack_mode: StackMode::ReplaceBySource,
                     max_stacks: 1,
-                    burn_ratio: None,
                 },
                 None,
             )

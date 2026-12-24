@@ -160,7 +160,6 @@ fn status(
                     StackMode::ReplaceBySource
                 },
                 max_stacks,
-                burn_ratio: None,
                 lifetime: ticks.map(|ticks| Lifetime {
                     event: BattleEvent::TurnStart,
                     unit: TickUnit::Source,

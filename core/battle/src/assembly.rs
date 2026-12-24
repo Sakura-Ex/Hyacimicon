@@ -12,10 +12,6 @@ mod elation;
 mod elation_support;
 mod jade;
 mod kafka;
-#[cfg(feature = "diagnostics")]
-mod legacy;
-#[cfg(feature = "diagnostics")]
-pub(crate) use legacy::{migrate_legacy_characters, migrate_legacy_effects};
 mod lineup;
 mod registry;
 mod rules;

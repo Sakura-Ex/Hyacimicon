@@ -77,7 +77,6 @@ fn define(
             ModifierDefinition {
                 properties,
                 max_stacks: stacks,
-                burn_ratio: None,
                 stack_mode: if stacks > 1 {
                     StackMode::AddBySource
                 } else {

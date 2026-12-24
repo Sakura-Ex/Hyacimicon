@@ -209,7 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
                     continue;
                 }
                 self.select_group(actor, action, *selection)?.0
-            } else if matches!(effect, Effect::Bounce { .. } | Effect::DynamicBounce { .. }) {
+            } else if matches!(effect, Effect::DynamicBounce { .. }) {
                 // 顶层弹射按可选范围预告，段数求值和落点抽取留给实际执行。
                 self.targets(actor, action, Target::AllEnemies)?
             } else if let Some(target @ (Target::AbilityTarget | Target::AllEnemies)) =

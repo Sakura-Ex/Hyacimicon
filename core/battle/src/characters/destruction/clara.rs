@@ -99,7 +99,6 @@ pub(crate) fn status(properties: Vec<PropertyChange>, turns: Option<u32>) -> Mod
         }),
         stack_mode: StackMode::ReplaceBySource,
         max_stacks: 1,
-        burn_ratio: None,
     }
 }
 

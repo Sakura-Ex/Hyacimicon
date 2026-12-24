@@ -124,7 +124,6 @@ fn definition(element: Element) -> &'static ModifierDefinition {
                     },
                 }),
                 properties,
-                burn_ratio: None,
             }
         })
     });

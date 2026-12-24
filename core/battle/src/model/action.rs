@@ -303,14 +303,7 @@ pub enum Effect {
         /// 有限且为正的实际 AV，重复施加保留剩余时间。
         duration_av: f64,
     },
-    /// 同时请求暂停敌方行动和轮次。旧场景沿用 `suspend_enemy_timeline`。
-    ///
-    /// 两个目标各自判断是否已暂停。单独锁定请用 [Self::SuspendEnemyActions]
-    /// 或 [Self::SuspendCycleCountdown]。关联友方的计时条和其他独立单位照常推进。
-    SuspendEnemyTimeline {
-        /// 有限且大于零的行动值。
-        duration_av: f64,
-    },
+
     /// A fresh invocation frame, removed on return even after a runtime error.
     WithDynamicScope {
         /// 临时变量所属调用范围。
@@ -384,11 +377,6 @@ pub enum Effect {
         memosprite: String,
         effects: Vec<Effect>,
     },
-    /// Track this unit's hit recipients within a group outside or inside an action.
-    WithAttackScope {
-        /// Ordered effects executed with a fresh attack target list.
-        effects: Vec<Effect>,
-    },
     /// Count this source's matching hits as an additional type within the effects.
     WithAttackTypeAlias {
         /// Actual hit classification in the original skill definition.
@@ -421,15 +409,7 @@ pub enum Effect {
         /// Run in order for each selected opponent still alive when visited.
         effects: Vec<Effect>,
     },
-    /// 首段命中主目标，其余段逐段从当前可选敌人中均匀抽取。子效果通过 ContextTarget 引用本段目标。
-    Bounce {
-        /// 总段数，含首段。
-        hits: u8,
-        /// 同一实例每次重复命中的保留比例，子效果通过 RepeatFactor 读取累计系数。
-        repeat_factor: f64,
-        effects: Vec<Effect>,
-    },
-    /// 进入时求值一次，段数须为 1 至 255 的整数。段号和重复命中系数与 Bounce 共用。
+    /// 弹射在入口求值一次，段数须为 1 至 255 的整数。固定段数使用常量表达式。
     DynamicBounce {
         hits: crate::expression::Expression,
         selection: BounceSelection,
@@ -640,7 +620,6 @@ pub enum Effect {
         mode: ShieldMode,
         amount: crate::expression::Expression,
         /// 施加时求值的最终上限，含护盾量加成。
-        #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "shield_limit"))]
         max_total: crate::expression::Expression,
         duration_turns: u16,
         target: Target,
@@ -1168,10 +1147,10 @@ impl Action {
         }
     }
 
-    /// 旧诊断场景允许用零收支追击槽声明纯效果，纯效果本身不结算动作费用。
+    /// 纯插入效果使用专用动作类型，能量与战技点收支均为零。
     pub(crate) fn valid_insert_effects(&self) -> bool {
         !self.id.trim().is_empty()
-            && matches!(self.kind, ActionKind::InsertEffects | ActionKind::FollowUp)
+            && self.kind == ActionKind::InsertEffects
             && self.sp_cost == 0
             && self.sp_gain == 0
             && self.energy_cost == 0.
@@ -1198,22 +1177,4 @@ impl Effect {
             target: Target::SelfUnit,
         }
     }
-}
-
-// 兼容旧回放里直接写成数值的固定上限。
-#[cfg(feature = "diagnostics")]
-fn shield_limit<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<crate::expression::Expression, D::Error> {
-    use crate::expression::Expression;
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Limit {
-        Fixed(f64),
-        Dynamic(Expression),
-    }
-    Ok(match <Limit as serde::Deserialize>::deserialize(d)? {
-        Limit::Fixed(value) => Expression::Constant { value },
-        Limit::Dynamic(expr) => expr,
-    })
 }

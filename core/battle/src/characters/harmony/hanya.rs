@@ -87,7 +87,6 @@ pub(crate) fn status(
                 properties,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
-                burn_ratio: None,
                 lifetime: ticks.map(|ticks| Lifetime {
                     event: BattleEvent::TurnEnd,
                     unit: TickUnit::Owner,

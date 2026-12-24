@@ -34,7 +34,6 @@ fn status(
                 properties,
                 stack_mode: StackMode::ReplaceBySource,
                 max_stacks: 1,
-                burn_ratio: None,
                 lifetime: None,
             },
             None,

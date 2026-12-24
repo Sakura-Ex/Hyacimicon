@@ -176,7 +176,7 @@ fn garmentmaker_name_collision_is_rejected_during_atomic_install() {
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "a/garmentmaker".into(),
         owner: "a".into(),
-        stats: s.allies[0].stats.clone(),
+        speed: s.allies[0].stats.speed,
         action: Action {
             kind: ActionKind::FollowUp,
             ..action("call", vec![damage(1., Target::AllEnemies)])

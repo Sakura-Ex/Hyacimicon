@@ -119,7 +119,6 @@ fn define(
                 }),
                 max_stacks: 1,
                 stack_mode: StackMode::ReplaceBySource,
-                burn_ratio: None,
             },
             (id == FATIGUE).then_some(StatusRule {
                 kind: StatusKind::Debuff,

@@ -188,7 +188,6 @@ fn definition(properties: Vec<PropertyChange>, max_stacks: u32) -> ModifierDefin
         properties,
         stack_mode: StackMode::ReplaceBySource,
         max_stacks,
-        burn_ratio: None,
         lifetime: None,
     }
 }

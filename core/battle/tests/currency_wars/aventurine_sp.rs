@@ -510,7 +510,7 @@ fn a_summon_using_a_frontline_ally_as_its_source_does_not_build_heat() {
     s.mechanics.traditional_summons.push(TraditionalSummon {
         id: "guest".into(),
         owner: "peer".into(),
-        stats: unit("unused", 300.).stats,
+        speed: 300.,
         action: Action {
             kind: ActionKind::FollowUp,
             ..action("double", vec![damage(3., Target::AllEnemies)])

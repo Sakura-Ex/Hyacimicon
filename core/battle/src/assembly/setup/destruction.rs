@@ -105,10 +105,7 @@ impl CharacterSetup<'_> {
         self.add_summon(TraditionalSummon {
             id: id.clone(),
             owner: owner.clone(),
-            stats: Stats {
-                speed,
-                ..self.unit().stats.clone()
-            },
+            speed,
             action,
         })?;
         self.mechanics.challenge_reduction = Some((owner, key.into()));

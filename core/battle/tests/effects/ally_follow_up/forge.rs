@@ -78,7 +78,6 @@ fn scene_with_blade(initial: f64) -> Scenario {
             stack_mode: StackMode::ReplaceBySource,
             max_stacks: 1,
             lifetime: None,
-            burn_ratio: None,
             properties: vec![
                 PropertyChange {
                     property: Property::DefenseAddedRatio,

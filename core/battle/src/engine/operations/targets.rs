@@ -385,8 +385,7 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
     depth < 64
         && effects.iter().any(|effect| match effect {
             Effect::WithScoredEnemy { manual: true, .. } => true,
-            Effect::Bounce { hits: 1.., .. }
-            | Effect::DynamicBounce {
+            Effect::DynamicBounce {
                 selection: BounceSelection::BoundFirst | BounceSelection::PreferUnhit,
                 ..
             }
@@ -460,7 +459,6 @@ fn bound_enemy_hit(effects: &[Effect], depth: usize, include_area: bool) -> bool
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }
             | Effect::LinkedAttackInstance { effects, .. }
-            | Effect::WithAttackScope { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => {
                 bound_enemy_hit(effects, depth + 1, include_area)
             }

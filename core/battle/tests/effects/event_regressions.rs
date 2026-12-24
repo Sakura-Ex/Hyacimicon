@@ -268,6 +268,7 @@ fn revival_allows_a_new_death_transition_on_the_next_hit() {
         av_penalty: 10.0,
     });
     let mut s = scenario(vec![a], vec![vec![e]]);
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
     s.mechanics.triggers = vec![hook(
         "e",
         BattleEvent::Death,
