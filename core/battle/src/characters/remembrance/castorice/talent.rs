@@ -327,22 +327,13 @@ pub(super) fn install(
             HEAL,
             Some((Property::Bonus(Attribute::IncomingHealingBonus), 0.2)),
         )?;
-        let party = |effect| Effect::WithTargets {
-            selection: TargetSelection {
-                area: TargetArea::AllIncludingUnselectable,
-                ..TargetSelection::new(TargetSide::Friendly)
-            },
-            effects: vec![effect],
-        };
-        opening.push(party(apply(HEAL, ContextTarget)));
+        // 本体与 S2 前台四魂均含不可选友方，只排除战斗事件。按来源撤销可覆盖界外忆灵。
+        opening.push(apply(HEAL, Target::TeamAuraRecipients));
         listen(
             scene,
             BattleEvent::Death,
             Some(&b.owner),
-            vec![
-                party(remove(HEAL, ContextTarget)),
-                remove(HEAL, Target::DefeatedSelf),
-            ],
+            vec![Effect::RevokeModifier { id: HEAL.into() }],
         );
         listen(
             scene,
@@ -350,7 +341,7 @@ pub(super) fn install(
             None,
             vec![when(
                 Condition::EventTargetInTeam,
-                vec![party(apply(HEAL, ContextTarget))],
+                vec![apply(HEAL, Target::TeamAuraRecipients)],
             )],
         );
         listen(

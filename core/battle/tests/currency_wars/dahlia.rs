@@ -627,3 +627,25 @@ fn v48_back_blast_skips_hidden_candidates_and_can_prefer_fire_weakness() {
         }
     }
 }
+
+#[test]
+fn e2_constant_resistance_reduction_survives_both_phase_policies() {
+    for clear in [true, false] {
+        let mut b = build(BASE);
+        b.eidolons = 2;
+        let mut s = raw(Front, 1);
+        super::phase_first_enemy(&mut s, 1., clear);
+        s.mechanics.enemy_phases.get_mut("f0").unwrap()[0].toughness = Some(500.);
+        s.max_actions = 2;
+        let r = play(&install(s, b), &[(0, Basic, Some("f0")); 2]);
+        let boss = state(&r, "f0");
+        assert_eq!(boss.phase, 2);
+        assert_eq!(
+            boss.modifiers
+                .iter()
+                .filter(|m| m.id == "dahlia/resistance")
+                .count(),
+            1
+        );
+    }
+}

@@ -676,3 +676,19 @@ fn account_ownership_or_an_active_trial_enables_global_rescue() {
         }
     }
 }
+
+#[test]
+fn dragon_exit_clears_domain_even_while_the_boss_awaits_phase_change() {
+    let mut s = raw(Front, 1);
+    super::phase_first_enemy(&mut s, 1., false);
+    let mut s = install(s, build(BASE));
+    prime(&mut s, 34000.);
+    s.max_actions = 3;
+    let r = simulate(&s, 42).unwrap();
+    let boss = state(&r, "f0");
+    assert_eq!(boss.phase, 2);
+    assert!(!boss
+        .modifiers
+        .iter()
+        .any(|m| m.id == "castorice/resistance_down"));
+}

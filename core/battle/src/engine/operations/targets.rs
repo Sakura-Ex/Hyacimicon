@@ -282,7 +282,7 @@ impl<F: DamageFormula> State<'_, F> {
                 return Err("participant_roster requires a modifier effect".into());
             }
             Target::EnemyField => return Err("enemy_field requires a dynamic value write".into()),
-            Target::EnemyAuraRecipients | Target::DefeatedSelf => {
+            Target::TeamAuraRecipients | Target::EnemyAuraRecipients | Target::DefeatedSelf => {
                 return Err("target requires a compatible modifier effect".into());
             }
             Target::EventSource => self

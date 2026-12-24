@@ -3,12 +3,32 @@ use super::*;
 use crate::{expression::Expression, modifiers::ModifierDefinition};
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    fn enemy_aura_recipients(&self, actor: usize) -> Targets {
+    /// 敌方光环只给存活实例。撤销光环、转移唯一标记和清理变量时，还要处理
+    /// 等待转阶段的零血实例，因为下一阶段可以保留原实例的状态。
+    pub(super) fn enemy_field(&self, actor: usize, include_pending: bool) -> Targets {
         self.field
             .side(!self.units[actor].ally)
             .iter()
             .copied()
-            .filter(|&i| self.units[i].alive())
+            .filter(|&i| {
+                self.units[i].alive() || include_pending && self.pending_phases.contains(&i)
+            })
+            .collect()
+    }
+
+    /// 全队光环按参战名单覆盖倒下的角色，再补入在场的临时形态和已登记忆灵。
+    /// 这两种光环的配置均包含不可选队友，界外站位本身不赋予受益资格。
+    fn team_aura_recipients(&self) -> Targets {
+        let sprites = &self.input.mechanics.memosprites;
+        self.input
+            .participants()
+            .map(|(i, _)| i)
+            .chain(self.living_allies().filter(|&i| {
+                let unit = &self.units[i];
+                i >= self.input.allies.len()
+                    && (unit.form_owner.is_some()
+                        || sprites.iter().any(|s| s.unit.id == unit.spec.id))
+            }))
             .collect()
     }
 
@@ -170,7 +190,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         let track_weakness = self.trace && !self.modifier_index[key].weaknesses.is_empty();
         let mut recipients = if target == Target::EnemyAuraRecipients {
-            self.enemy_aura_recipients(actor)
+            self.enemy_field(actor, false)
+        } else if target == Target::TeamAuraRecipients {
+            self.team_aura_recipients()
         } else if target == Target::ParticipantRoster {
             self.input
                 .participants()
@@ -373,7 +395,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
         let recipients =
             if target == Target::EnemyAuraRecipients {
-                self.enemy_aura_recipients(actor)
+                self.enemy_field(actor, true)
             } else if target == Target::EventTarget
                 && self
                     .event

@@ -371,3 +371,62 @@ fn pending_follow_up_waits_for_the_next_wave_after_a_lethal_attack() {
     close(enemy_loss(&r, 1), 15.);
     close(tally(&r), (5. + 15.) * 0.12);
 }
+
+#[test]
+fn patron_is_unique_after_a_simultaneous_phase_change_and_kill() {
+    let mut s = raw(Front, 3);
+    s.waves[0][0].stats.max_hp = 120000.;
+    s.waves[0][1].initial_hp = 1.;
+    super::phase_first_enemy(&mut s, 1., false);
+    s.allies[1].stats.speed = 500.;
+    s.allies[1].actions = vec![action("sweep", vec![damage(5., Target::AllEnemies)])];
+    s.max_actions = 2;
+    let r = simulate(&install(s, build(BASE), 0), 42).unwrap();
+    assert_eq!(state(&r, "f0").phase, 2);
+    assert_eq!(
+        ["f0", "f2"]
+            .iter()
+            .filter(|id| state(&r, id)
+                .modifiers
+                .iter()
+                .any(|m| m.id == "cipher/patron"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn revoke_aura_during_an_attack_includes_zero_hp_pending_boss_only_for_removal() {
+    let mut s = raw(Front, 2);
+    super::phase_first_enemy(&mut s, 1., false);
+    s.max_actions = 2;
+    let mut mark = damage_mark(&mut s, "old", 0.);
+    let mut later = damage_mark(&mut s, "new", 0.);
+    for m in [&mut mark, &mut later] {
+        if let Effect::AddModifier { target, .. } = m {
+            *target = Target::EnemyAuraRecipients;
+        }
+    }
+    s.allies[0].actions = vec![action(
+        "sweep",
+        vec![
+            mark,
+            damage(2., Target::AllEnemies),
+            Effect::RemoveModifier {
+                id: "old".into(),
+                target: Target::EnemyAuraRecipients,
+                from_any_source: true,
+            },
+            later,
+        ],
+    )];
+    s.allies[0].stats.speed = 100.;
+    s.allies[1].stats.speed = 90.;
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, "f0").phase, 2);
+    for (id, expected) in [("f0", false), ("f1", true)] {
+        let has = |key| state(&r, id).modifiers.iter().any(|m| m.id == key);
+        assert!(!has("old"));
+        assert_eq!(has("new"), expected);
+    }
+}

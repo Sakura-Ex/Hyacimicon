@@ -902,3 +902,46 @@ fn castorice_overflow_is_spent_at_summon_and_locks_the_enemy_count() {
         close(after.dynamic_values["cyrene.castorice_bonus"], expected);
     }
 }
+
+#[test]
+fn beyond_sprite_receives_and_loses_castorice_party_healing() {
+    let mut s = raw(1);
+    s.mechanics.currency_wars.clear();
+    let mut c = super::build_at("ally", 1407, Some(0.));
+    c.eidolons = 4;
+    c.levels.memosprite_skill = 6;
+    c.levels.memosprite_talent = 6;
+    s.install_lineup(&[build(1415), c], TeamBuild::default())
+        .unwrap();
+    let mut s = ready(s, 24.);
+    let mut end = Trigger::new(
+        "ally",
+        BattleEvent::ActionEnd,
+        vec![Effect::ConsumeHp {
+            cost: HpCost::Max { ratio: 1. },
+            minimum_hp: 0.,
+            target: Target::SelfUnit,
+        }],
+    );
+    end.subject = Some("cy/cyrene".into());
+    end.uses = 1;
+    s.mechanics.triggers.push(end);
+    let mut session = start(&s);
+    let d = bless(&mut session, "ally");
+    let has = |id| {
+        observed(&d, id)
+            .modifiers
+            .iter()
+            .any(|m| m.id == "castorice/healing")
+    };
+    assert!(has("cy"));
+    assert!(has("cy/cyrene"));
+    let after = next(&mut session);
+    close(observed(&after, "ally").hp, 0.);
+    for id in ["cy", "cy/cyrene"] {
+        assert!(!observed(&after, id)
+            .modifiers
+            .iter()
+            .any(|m| m.id == "castorice/healing"));
+    }
+}

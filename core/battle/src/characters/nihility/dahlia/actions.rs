@@ -7,18 +7,12 @@ const WAIT: ActionKey = ActionKey::new("dahlia.back.wait");
 const TECH: ModifierKey = ModifierKey::new("dahlia/technique");
 const AURA: ModifierKey = ModifierKey::new("dahlia/zone_aura");
 
+/// 结界按 AllTeammateWithUnselectable 覆盖全队，包含已在场的界外忆灵。
 /// 持续时间归大丽花本人，后入场和复活的队员共享同一个到期时点。
 fn deploy() -> Vec<Effect> {
     vec![
         apply(ZONE, SelfUnit),
-        apply(AURA, ParticipantRoster),
-        allies(
-            TargetArea::All,
-            vec![when(
-                not(Condition::ContextTargetIsCharacter),
-                vec![apply(AURA, ContextTarget)],
-            )],
-        ),
+        apply(AURA, Target::TeamAuraRecipients),
     ]
 }
 

@@ -177,6 +177,8 @@ pub(super) fn wilt(kit: &Kit, target: Target, entry: bool, e2: bool) -> Vec<Effe
     effects
 }
 
+/// 二魂的常驻减抗随大丽花在场而生效。切换阶段可能清空首领状态，
+/// 此时只补回减抗，角色创建时触发的短期败谢仍由入场事件施加。
 fn register_wilt(
     scene: &mut CharacterSetup<'_>,
     b: &CharacterBuild,
@@ -223,6 +225,15 @@ fn register_wilt(
         let mut entry = vec![apply(RES, EventTarget)];
         entry.extend(wilt(kit, EventTarget, true, true));
         listen(scene, BattleEvent::EnemyEntered, false, entry);
+        listen(
+            scene,
+            BattleEvent::EnemyPhaseChanged,
+            false,
+            vec![when(
+                not(has(RES, EventTarget)),
+                vec![apply(RES, EventTarget)],
+            )],
+        );
         listen(
             scene,
             BattleEvent::Death,
