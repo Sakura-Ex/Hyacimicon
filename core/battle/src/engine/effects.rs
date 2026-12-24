@@ -948,6 +948,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
             }
             Effect::AttackFinish => self.finish_attack_marker(actor, action)?,
+            Effect::AttackSegment { ref effects } => {
+                if self.ensure_attack(actor, action)? {
+                    let opened = self.begin_segment();
+                    self.apply_effects(actor, action, effects)?;
+                    self.end_segment(actor, action, opened)?;
+                }
+            }
             Effect::AttackInstance { ref effects } => {
                 self.attack_scope(actor, action, attack::Scope::Explicit(effects))?;
             }
@@ -1694,6 +1701,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.apply_effects(actor, action, on_queued)?;
                 }
             }
+            Effect::RequestReactiveFollowUp {
+                action: ref id,
+                prefer_source,
+            } => self.request_reactive_follow_up(actor, id, prefer_source)?,
             Effect::RequestCounter {
                 action: ref requested_action,
             } => {

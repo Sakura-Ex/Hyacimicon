@@ -114,6 +114,10 @@ pub enum Property {
     CritRateAgainstDebuffed,
     /// 正值使终结技命中同时视为追加攻击。
     UltimateAsFollowUp,
+    /// 按普通装备件数选取基础伤害增幅。三件及以上统一读取第三档，忆灵读主人件数。
+    EquipmentDamageBonus {
+        pieces: u8,
+    },
     /// 持有者受击时，与攻击者提供的减防比例加算。
     DefenseReductionTaken,
     /// 当前生命不超过上限一半时额外计入易伤。
@@ -513,6 +517,8 @@ pub(crate) struct ModifierBook<'a> {
     follow_up_blocked: bool,
     // 状态移除后保留位，读取时只计入本实例的继承值与活动状态。
     touched: u32,
+    /// 曾安装按装备件数增伤的状态。和属性标记一样，移除后按当前实例求值。
+    pub(crate) tracks_equipment_damage: bool,
     inherited_mask: u32,
     inherited: Box<[InheritedValue]>,
     pub(crate) base_speed: f64,
@@ -656,6 +662,8 @@ impl<'a> ModifierBook<'a> {
             ) && value > 0.
         });
         for change in &instance.definition.properties {
+            self.tracks_equipment_damage |=
+                matches!(change.property, Property::EquipmentDamageBonus { .. });
             if let Some(stat) = change.property.attribute() {
                 self.touched |= 1 << stat as u8;
                 if stat == Attribute::Speed

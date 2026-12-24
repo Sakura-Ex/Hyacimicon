@@ -8,6 +8,7 @@ pub(super) fn starts_attack(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::Damage { .. }
+            | Effect::AttackSegment { .. }
             | Effect::FixedDamage { .. }
             | Effect::MaxHpTrueDamage { .. }
             | Effect::ElationDamage { .. }

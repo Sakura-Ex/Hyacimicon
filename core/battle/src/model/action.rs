@@ -408,6 +408,10 @@ pub enum Effect {
     },
     /// Source DamagePerformFinish boundary, distinct from completion of Action.
     AttackFinish,
+    /// 同一段内逐目标结算伤害、削韧和状态。所有目标共用段号，结束时分派一次段结束事件。
+    AttackSegment {
+        effects: Vec<Effect>,
+    },
     /// 独立跟踪受击者，进入时分派攻击开始，子效果结束时自动收尾。
     AttackInstance {
         effects: Vec<Effect>,
@@ -876,6 +880,13 @@ pub enum Effect {
         )]
         on_queued: Vec<Effect>,
     },
+    /// 登记一次有主目标的追击。出队时若没有可用的指定目标，随机选择敌人。
+    RequestReactiveFollowUp {
+        /// 施放者已登记的追击动作。
+        action: String,
+        /// 优先攻击当前事件的来源。关闭时直接随机选敌。
+        prefer_source: bool,
+    },
     /// During AfterBeingAttacked, queue a follow-up targeting the actual attacker.
     RequestCounter {
         /// ID of the recipient's follow-up action with a bound primary hit.
@@ -1007,6 +1018,8 @@ pub enum Condition {
     AttackIncludesFollowUp,
     /// 敌方整次攻击命中了存活的前台目标，包含忆灵。
     EnemyAttackHitFront,
+    /// 敌方整次攻击命中过前台阵容角色，忆灵单独受击时不成立。
+    EnemyAttackHitFrontCharacter,
     /// 当前收尾事件的实际命中名单包含监听者。
     AttackHitSelf,
     /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
@@ -1042,6 +1055,12 @@ pub enum Condition {
     IsFreeUltimate,
     /// 本次施放者已有排队中的重放或替代额外回合。
     HasPendingReplay,
+    /// 当前累计量足以支付同名在队追击和下一次追击。取消排队会释放对应额度。
+    CanFundFollowUp {
+        action: String,
+        available: crate::expression::Expression,
+        cost: u32,
+    },
     /// 当前目标持有监听者施加的指定护盾。
     HasShield {
         target: Target,

@@ -49,5 +49,6 @@ mod trailblazer;
 mod tribbie;
 mod xueyi;
 mod yao_guang;
+mod yunli;
 
 use crate::support::lineup::*;

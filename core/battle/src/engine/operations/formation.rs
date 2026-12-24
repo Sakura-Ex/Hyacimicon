@@ -391,11 +391,47 @@ impl<F: DamageFormula> State<'_, F> {
         let matches = self.matches_weakness(i, rule.element, natural.map_or(&[], Vec::as_slice));
         let breaks = u8::from(matches) + u8::from(unit.toughness_broken);
         let fixed = 100. - rule.weights.into_iter().map(f64::from).sum::<f64>();
-        let mut score = fixed + weak * 50. * f64::from(breaks);
+        let mut score = fixed.max(0.) + weak * 50. * f64::from(breaks);
         if single > 0. && rule.single != SingleAttackScoring::Toughness {
-            score += single * self.single_health_score(i);
+            score += self.weighted_health_score(i, rule.single, single);
         }
         (score, matches)
+    }
+
+    /// 按单攻项的生命曲线和强度倍率评分。强敌优先项独立加权，强度每档计一百分。
+    fn weighted_health_score(&self, i: usize, source: SingleAttackScoring, weight: f64) -> f64 {
+        use SingleAttackScoring::*;
+        let unit = &self.units[i];
+        let hp = (unit.hp / unit.health.max_hp).clamp(0., 1.);
+        let (level, multiplier) = if self.is_boss(unit.spec.id) {
+            (4., 3. + 2. / 3.)
+        } else if self.elite_or_boss(unit.spec.id) {
+            (3., 2.)
+        } else {
+            (1., 1.)
+        };
+        let middle = if hp < 0.2 {
+            250. * hp
+        } else if hp <= 0.7 {
+            50. + 100. * (hp - 0.2)
+        } else {
+            100. - 25. * (hp - 0.7) / 0.3
+        };
+        match source {
+            HighHealth => {
+                let health = if hp < 0.1 {
+                    100. * hp
+                } else {
+                    50. + 50. * (hp - 0.1) / 0.9
+                };
+                weight * health * multiplier
+            }
+            HealthWithStrength => weight * self.single_health_score(i) + 10. * level,
+            MidHealth => weight * middle,
+            MidHealthWithStrength => weight * middle * multiplier + 20. * level,
+            Health | HealthWithDotBonus => weight * self.single_health_score(i),
+            Toughness => 0.,
+        }
     }
 
     /// BasePp_Common_SingleAttack 在两成生命以内取满分，之后线性下降到满血的 1 分。
@@ -424,6 +460,15 @@ impl<F: DamageFormula> State<'_, F> {
         actor: usize,
         scoring: BlastScoring,
     ) -> Result<Option<usize>, String> {
+        Ok(self.best_blast(actor, scoring)?.map(|(target, _)| target))
+    }
+
+    /// 自动选招与实际选敌共用候选、邻位判定和分值，平分时保留首个阵位。
+    pub(in crate::engine) fn best_blast(
+        &self,
+        actor: usize,
+        scoring: BlastScoring,
+    ) -> Result<Option<(usize, f64)>, String> {
         let BlastScoring {
             single: source,
             weights,
@@ -446,7 +491,8 @@ impl<F: DamageFormula> State<'_, F> {
             None
         };
         if weights == [0; 3] {
-            return Ok(lowest.or_else(|| ids.first().copied()));
+            let target = lowest.or_else(|| ids.first().copied());
+            return Ok(target.map(|i| (i, 100. + f64::from(u8::from(lowest == Some(i))))));
         }
         let mut best = None;
         let mut best_score = f64::NEG_INFINITY;
@@ -512,7 +558,7 @@ impl<F: DamageFormula> State<'_, F> {
                 best_score = score;
             }
         }
-        Ok(best)
+        Ok(best.map(|i| (i, best_score)))
     }
 
     /// 候选数量可能溢出局部数组时，按名额保留排序最靠前的候选。

@@ -261,6 +261,19 @@ impl<F: DamageFormula> State<'_, F> {
                     && self.units[actor].ally
                     && self.finished_hit_list().is_some()
             }
+            Condition::EnemyAttackHitFrontCharacter => {
+                self.event
+                    .source
+                    .and_then(Source::unit)
+                    .is_some_and(|i| !self.units[i].ally)
+                    && self.units[actor].ally
+                    && self.finished_hit_list().is_some_and(|targets| {
+                        targets.iter().any(|&i| {
+                            self.is_participating_character(i)
+                                && self.units[i].on_row(BattleRow::Front)
+                        })
+                    })
+            }
             Condition::AttackHitSelf => self
                 .finished_hit_list()
                 .is_some_and(|targets| targets.contains(&actor)),
@@ -375,6 +388,20 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::ExtraTurn => self.in_extra_turn(actor),
             Condition::HasBanger => self.banger(actor) > 0.,
             Condition::AbilityTargetIsSelf => self.bound_target == Some(actor),
+            Condition::CanFundFollowUp {
+                action,
+                available,
+                cost,
+            } => {
+                let spec = &self.units[actor].spec;
+                let id =
+                    Self::follow_up_index(&spec.actions, spec.id, action, "reserved follow-up")?;
+                if *cost == 0 {
+                    return Err(format!("invalid follow-up reservation {action:?}"));
+                }
+                let queued = self.pending.follow_ups(actor, id).count();
+                self.evaluate(actor, available)? >= (queued + 1) as f64 * f64::from(*cost)
+            }
             Condition::HasPendingReplay => self
                 .action_caster()
                 .is_some_and(|i| self.pending.has_pending_replay(i)),

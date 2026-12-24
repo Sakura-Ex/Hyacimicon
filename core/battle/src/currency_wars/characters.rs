@@ -65,6 +65,8 @@ pub(crate) mod destruction {
     pub(crate) mod svarog;
     mod svarog_parts;
     pub(crate) mod xueyi;
+    pub(crate) mod yunli;
+    pub(crate) mod yunli_front;
 }
 pub(crate) mod elation {
     pub(crate) mod aha;

@@ -13,6 +13,14 @@ pub enum SingleAttackScoring {
     Health,
     /// 普通单攻评分叠加 Add01_Common_BuffDOT 的一半分值。
     HealthWithDotBonus,
+    /// 生命比例越高分值越高，再乘敌人强度系数。
+    HighHealth,
+    /// 普通单攻评分另加一成强敌优先分。
+    HealthWithStrength,
+    /// 七成生命时得分最高，适用于终结技的单攻项。
+    MidHealth,
+    /// 七成生命时得分最高，乘强度系数后另加两成强敌优先分。
+    MidHealthWithStrength,
 }
 
 /// 自动治疗的选招依据。手动操作仍可指定任意合法目标。
@@ -431,8 +439,26 @@ impl Mechanics {
         for (owner, actions) in &self.break_blast_targets {
             for (id, rule) in actions {
                 validate_blast(owner, id)?;
-                if rule.weights.into_iter().map(u16::from).sum::<u16>() > 100 {
+                // 独立加分项可以令扩散战技总权重超过一百，此时固定分为零。
+                if rule.weights.into_iter().map(u16::from).sum::<u16>() > 100
+                    && !self
+                        .auto_blast_attacks
+                        .get(owner)
+                        .is_some_and(|m| m.contains_key(id))
+                {
                     return Err(format!("invalid blast weights {owner:?}/{id:?}"));
+                }
+            }
+        }
+        for (owner, actions) in &self.auto_blast_attacks {
+            for (id, rule) in actions {
+                if rule.by_sp.is_empty()
+                    || rule.by_sp.iter().any(|v| !v.is_finite())
+                    || !self.break_blast_targets.get(owner).is_some_and(|scores| {
+                        scores.contains_key(id) && scores.contains_key(&rule.attack)
+                    })
+                {
+                    return Err(format!("invalid automatic blast attack {owner:?}/{id:?}"));
                 }
             }
         }

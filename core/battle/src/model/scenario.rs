@@ -3,6 +3,17 @@ use super::*;
 use crate::model::performers::Values;
 use std::collections::BTreeMap;
 
+/// 自动战技将最佳扩散目标得分与战技点加分相加，再与普攻最高分比较。
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+pub struct AutoBlastAttack {
+    /// 参与比较的普攻，沿用该动作的单攻评分。
+    pub attack: String,
+    /// 从零点起各档战技点的加分。超出表长时沿用末档。
+    pub by_sp: Vec<f64>,
+}
+
 /// 自动选招时，用当前战技点和带标记的敌人数给群攻评分，再与最佳单攻比较。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -713,6 +724,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub auto_marked_attacks: BTreeMap<String, BTreeMap<String, AutoMarkedAttack>>,
+    /// 按施放者和动作登记扩散战技的自动选招规则。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub auto_blast_attacks: BTreeMap<String, BTreeMap<String, AutoBlastAttack>>,
     /// 以当前最低生命比例为依据，按施放者与动作分别配置自动治疗。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1170,6 +1187,7 @@ impl Default for Mechanics {
             auto_skip_with_modifier: Default::default(),
             auto_skip_below_sp: Default::default(),
             auto_marked_attacks: Default::default(),
+            auto_blast_attacks: Default::default(),
             auto_healing: Default::default(),
             action_modifier_requirements: Default::default(),
             assist_skills: Default::default(),

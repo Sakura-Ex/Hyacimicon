@@ -197,7 +197,7 @@ pub enum SpecialSkillPoint {
 pub enum AutoUltimate {
     /// `PROG_Default` 待设计。
     Default = 0,
-    /// `OnlyBuff` 待设计。
+    /// `OnlyBuff` 用于云璃本体和前台的格挡终结技。
     Buff = 10,
     /// `DamageAndBuff` 待设计。
     DamageAndBuff = 20,

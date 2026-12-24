@@ -583,7 +583,30 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
     install: |scene, input, _, _| crate::characters::hunt::ashveil::install(scene, input),
 };
 
+/// 云璃最多储存两次终结技的能量，每次消耗由动作声明。
+const YUNLI: CharacterRegistration = CharacterRegistration {
+    id: 1221,
+    growth: STANDARD,
+    base_id: 1221,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Destruction),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 240.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::destruction::yunli::install(scene, build),
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    YUNLI,
+    CharacterRegistration {
+        id: 122102,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 120.,
+        install: crate::currency_wars::characters::destruction::yunli_front::install,
+        ..YUNLI
+    },
     BAILU,
     CharacterRegistration {
         id: 121102,

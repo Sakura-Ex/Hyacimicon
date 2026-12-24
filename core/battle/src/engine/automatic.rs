@@ -63,9 +63,27 @@ impl<F: DamageFormula> State<'_, F> {
         let actor = self.runtime_actor_index(op.actor);
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(op.action);
-        if let Some(rule) = self
-            .input
-            .mechanics
+        let rules = &self.input.mechanics;
+        if let Some(rule) = rules
+            .auto_blast_attacks
+            .get(unit.spec.id)
+            .and_then(|actions| actions.get(&action.id))
+        {
+            let scores = &rules.break_blast_targets[unit.spec.id];
+            let points = usize::from(self.sp[self.side(actor)]);
+            let bonus = rule.by_sp[points.min(rule.by_sp.len() - 1)];
+            let basic = self
+                .candidates(actor, !unit.ally)
+                .map(|i| self.common_attack_score(i, scores[&rule.attack]).0)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let Ok(Some((_, skill))) = self.best_blast(actor, scores[&action.id]) else {
+                return false;
+            };
+            if skill + bonus < basic {
+                return false;
+            }
+        }
+        if let Some(rule) = rules
             .auto_marked_attacks
             .get(unit.spec.id)
             .and_then(|actions| actions.get(&action.id))

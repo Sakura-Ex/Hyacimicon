@@ -146,13 +146,22 @@ impl PendingQueue {
             .iter()
             .any(|(_, p)| p.actor == actor && p.kind == RequestKind::Ultimate)
     }
-    pub(in crate::engine) fn has_follow_up(&self, actor: usize, action: ActionId) -> bool {
-        self.abilities.iter().any(|(_, p)| {
+    /// 统计本人同一动作尚未执行的追击，排除召唤物和其他插入行动。
+    pub(in crate::engine) fn follow_ups(
+        &self,
+        actor: usize,
+        action: ActionId,
+    ) -> impl Iterator<Item = &Pending> {
+        self.abilities.iter().map(|(_, p)| p).filter(move |p| {
             p.kind == RequestKind::FollowUp
                 && p.actor == actor
                 && p.summon.is_none()
                 && p.action == Some(action)
         })
+    }
+
+    pub(in crate::engine) fn has_follow_up(&self, actor: usize, action: ActionId) -> bool {
+        self.follow_ups(actor, action).next().is_some()
     }
 
     pub(in crate::engine) fn duplicate(&self, request: &Pending) -> bool {

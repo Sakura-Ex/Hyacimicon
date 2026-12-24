@@ -54,6 +54,17 @@ impl CharacterSetup<'_> {
         self.allies[self.index].initial_energy = energy;
     }
 
+    /// 形态替换能量条时同时设置上限和开场值，保留调用方显式指定的零能量。
+    pub(crate) fn set_energy_pool(&mut self, maximum: f64, initial: f64) -> Result<(), String> {
+        if !maximum.is_finite() || !(0.0..=maximum).contains(&initial) {
+            return Err(format!("invalid energy pool for {:?}", self.owner()));
+        }
+        let unit = &mut self.allies[self.index];
+        unit.max_energy = maximum;
+        unit.initial_energy = initial;
+        Ok(())
+    }
+
     pub(crate) fn disable_energy(&mut self) {
         let unit = &mut self.allies[self.index];
         unit.max_energy = 0.;
@@ -118,6 +129,25 @@ impl CharacterSetup<'_> {
         p.promoted = None;
         p.random_bonus = Some(bonus);
         Ok(())
+    }
+
+    /// 登记本人终结技的自动施放顺序，优先级的排序方向由场景决定。
+    pub(crate) fn set_auto_ultimate_priority(
+        &mut self,
+        priority: crate::model::priority::AutoUltimate,
+    ) {
+        self.mechanics
+            .ultimate_priority
+            .insert(self.allies[self.index].id.clone(), priority as i32);
+    }
+
+    /// 登记扩散战技与普攻的选招比较，保留手动战斗的全部合法操作。
+    pub(crate) fn auto_blast_attack(&mut self, action: ActionKey, rule: AutoBlastAttack) {
+        self.mechanics
+            .auto_blast_attacks
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(action.into(), rule);
     }
 
     /// 登记群攻与单攻的比较规则，分值由角色按技能配置提供。
@@ -256,10 +286,21 @@ impl CharacterSetup<'_> {
         );
     }
 
+    /// 按已生成的动作登记自动选敌规则，适用于组装时按资源上限展开的多档动作。
+    pub(crate) fn score_enemy_attack(
+        &mut self,
+        action: &Action,
+        element: Element,
+        weights: [u8; 3],
+        single: SingleAttackScoring,
+    ) {
+        self.register_blast(action.id.as_str(), element, weights, false, single);
+    }
+
     /// 各类评分共用一个动作绑定，手动指定目标时沿用玩家选择。
     fn register_blast(
         &mut self,
-        action: ActionKey,
+        action: impl Into<String>,
         element: Element,
         weights: [u8; 3],
         prefer_lowest_hp: bool,

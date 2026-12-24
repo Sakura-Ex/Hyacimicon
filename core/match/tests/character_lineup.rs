@@ -2749,3 +2749,89 @@ fn bailu_uses_live_membership_even_below_activation_and_replaces_stale_bindings(
     };
     assert!((bonus(true) - bonus(false) - 0.6).abs() < 1e-9);
 }
+
+#[test]
+fn yunli_counts_the_actual_equipment_of_both_dragons_and_changes_kit_on_swap() {
+    let mut catalog =
+        CharacterCatalog::new([2, 1, 0, 0, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let paths = [200602, 200402, 201002, 200802].map(|id| {
+        catalog
+            .define_s2_trait(id, run_core::TraitKind::Style, [1])
+            .unwrap()
+    });
+    catalog
+        .bind_s2_roles(&[100402, 111202, 122102, 121302, 141402])
+        .unwrap();
+    let source = catalog.character_id(5, 0);
+    let lineup = [
+        (source, Field(0)),
+        (catalog.character_id(2, 0), Field(5)),
+        (catalog.character_id(1, 0), Bench(0)),
+        (catalog.character_id(1, 1), Bench(1)),
+    ];
+    let (mut run, mut route) = RunState::start_standard(
+        Layout {
+            field: 10,
+            bench: 9,
+            offers: 5,
+        },
+        catalog.into(),
+        100,
+        lineup,
+        |_| 0,
+    );
+    assert!(run.enable_imbibitor(source, paths));
+    let (moon, terra) = run.twin_dragons().unwrap();
+    let choice = run.imbibitor_options()[3];
+    assert!(run.choose_imbibitor_trait(choice));
+    let item = run.add_equipment(353005);
+    assert!(run.equip_from_bag(item, terra));
+    for _ in 0..2 {
+        let coins = run.coins();
+        route
+            .finish_reward_node(&mut run, coins, &mut vec![], |_| 0)
+            .unwrap();
+    }
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    let mut game = MatchSession::new(run, route).unwrap();
+    for front in [false, true] {
+        let start = if front {
+            game.leave_battle().unwrap();
+            game.reposition(Field(5), Field(1)).unwrap();
+            game.reenter_battle(|| 43).unwrap()
+        } else {
+            game.start_battle(|| 42).unwrap()
+        };
+        let mut s = scene();
+        s.mechanics.natural_weaknesses.insert(
+            s.waves[0][0].id.clone(),
+            vec![battle_core::elements::Element::Imaginary],
+        );
+        let mut copies = Vec::new();
+        start
+            .install_lineup_with_equipment(
+                &game,
+                &mut s,
+                team(),
+                |_, _| {},
+                |_, i, e| {
+                    copies.push((i, e.instance_id));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let y = if front { 1 } else { 2 };
+        assert_eq!(copies, vec![(0, item), (3 - y, item)]);
+        assert_eq!(s.allies[y].max_energy, if front { 240. } else { 120. });
+        assert_eq!(
+            s.allies[y]
+                .actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Skill),
+            front
+        );
+        assert_eq!(game.run().twin_dragons(), Some((moon, terra)));
+        assert_eq!(game.run().equipment().len(), 1);
+        assert!(simulate(&s, start.seed).unwrap().actions > 0);
+    }
+}

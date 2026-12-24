@@ -72,6 +72,40 @@ pub struct CharacterBuild {
 }
 
 impl CharacterBuild {
+    /// 按 4.8.0 GridFightEquipment 的 EquipType 统计普通槽位，重复编号逐件计入。
+    /// 植入物使用独立槽位。352901 和 353005 虽在相邻编号段，仍占普通槽。
+    pub(crate) fn normal_equipment_count(&self) -> usize {
+        self.equipment_ids
+            .iter()
+            .filter(|&&id| {
+                !matches!(id,
+                    352301..=352304 | 352401..=352402 | 352404..=352406 |
+                    352501..=352507 | 352601..=352608 | 352701..=352706 |
+                    352801..=352804 | 353001..=353004 | 353101..=353106 |
+                    353201..=353206 | 353301..=353304 | 353401..=353408 |
+                    353501..=353508 | 353601
+                )
+            })
+            .count()
+    }
+
+    /// 用本场普通装备件数替换模板值。未穿戴普通装备时清理旧键，保留队员的其他变量。
+    fn sync_equipment_count(&self, mechanics: &mut Mechanics) {
+        let counts = &mut mechanics.dynamic_values;
+        let key = CURRENCY_WARS_NORMAL_EQUIPMENT_COUNT;
+        let count = self.normal_equipment_count();
+        if count > 0 {
+            counts
+                .entry(self.owner.clone())
+                .or_default()
+                .insert(key.into(), count as f64);
+        } else if let Some(values) = counts.get_mut(&self.owner) {
+            if values.remove(key).is_some() && values.is_empty() {
+                counts.remove(&self.owner);
+            }
+        }
+    }
+
     pub fn new(owner: impl Into<String>, id: u32) -> Self {
         Self {
             owner: owner.into(),
@@ -399,6 +433,7 @@ impl Scenario {
                         team.paths.insert(build.owner.clone(), path);
                     }
                     team.equipment_ids.extend_from_slice(&build.equipment_ids);
+                    build.sync_equipment_count(&mut scene.mechanics);
                     team.equipment_counts
                         .insert(build.owner.clone(), build.equipment_ids.len());
                     registered.push((i, build, reg));

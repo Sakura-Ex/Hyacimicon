@@ -430,7 +430,7 @@ pub(crate) fn install(
         if base_id != 1213 || rank == 0 {
             continue;
         }
-        let ultimate = Some("imbibitor_lunae.ultimate");
+        let ultimate = Some(crate::characters::destruction::imbibitor_lunae::ULTIMATE.name());
         scene.add_trigger(listener(
             BattleEvent::BeforeSkillUse,
             Some(subject),

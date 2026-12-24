@@ -140,6 +140,7 @@ fn has_area_attack(effects: &[Effect], depth: usize) -> bool {
             | Effect::Limited { effects, .. }
             | Effect::WithDynamicScope { effects, .. }
             | Effect::AttackInstance { effects }
+            | Effect::AttackSegment { effects }
             | Effect::WithAttackTypeAlias { effects, .. } => has_area_attack(effects, depth + 1),
             Effect::Conditional {
                 then_effects,
@@ -656,6 +657,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
             },
             None,
         )
+    }
+
+    /// 同一动作等待期间合并重复请求。目标有效性和随机抽取留到执行资格检查之后。
+    pub(super) fn request_reactive_follow_up(
+        &mut self,
+        actor: usize,
+        id: &str,
+        prefer_source: bool,
+    ) -> Result<(), String> {
+        let index = self.unique_enemy_action(
+            actor,
+            id,
+            ActionKind::FollowUp,
+            "request_reactive_follow_up",
+        )?;
+        if self.pending.has_follow_up(actor, index) {
+            return Ok(());
+        }
+        self.enqueue(Pending {
+            actor,
+            summon: None,
+            kind: RequestKind::FollowUp,
+            action: Some(index),
+            primary_target: self
+                .event
+                .source
+                .and_then(Source::unit)
+                .filter(|_| prefer_source),
+            target_policy: state::TargetPolicy::EnemyOrRandom,
+        })
     }
 
     fn unique_enemy_action(
