@@ -119,6 +119,7 @@ impl<F: DamageFormula> State<'_, F> {
             | Effect::UltimateResource { target, .. }
             | Effect::ActivateUltimate { target }
             | Effect::Speed { target, .. }
+            | Effect::MakeTargetReady { target }
             | Effect::Advance { target, .. }
             | Effect::AdvanceAxes { target, .. }
             | Effect::AdvanceNext { target, .. } => Some(*target),

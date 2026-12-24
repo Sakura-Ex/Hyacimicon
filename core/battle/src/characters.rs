@@ -36,6 +36,7 @@ pub(crate) mod erudition;
 pub(crate) mod hunt;
 pub(crate) mod harmony {
     pub(crate) mod hanya;
+    pub(crate) mod robin;
     pub(crate) mod sparkle;
     pub(crate) mod tribbie;
 }

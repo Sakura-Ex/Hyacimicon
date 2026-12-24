@@ -64,6 +64,12 @@ impl<F: DamageFormula> State<'_, F> {
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(op.action);
         let rules = &self.input.mechanics;
+        if action.kind == ActionKind::Ultimate
+            && rules.auto_wait_for_team_action.contains(unit.spec.id)
+            && self.condition(actor, &Condition::CurrentActorInTeam) == Ok(true)
+        {
+            return false;
+        }
         if let Some(rule) = rules
             .auto_blast_attacks
             .get(unit.spec.id)

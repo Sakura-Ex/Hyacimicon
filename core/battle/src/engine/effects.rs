@@ -72,6 +72,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
+    /// 直接归零可抵消超过一条标准路程的延后，保留下回合的提前量。
+    fn make_unit_ready(&mut self, unit: usize) -> Result<(), String> {
+        if let Some(axis) = self.units[unit].axis {
+            self.check_enemy_spawn_axis(unit, 0., self.axes[axis].speed)?;
+            self.axes[axis].remaining = 0.;
+        }
+        Ok(())
+    }
+
     fn shift_axis(
         &mut self,
         _actor: usize,
@@ -821,6 +830,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     None,
                 );
             }
+            Effect::CriticalAdditionalDamage {
+                element,
+                ratio,
+                crit_damage,
+            } => {
+                if !ratio.is_finite() || ratio < 0. || !crit_damage.is_finite() || crit_damage < 0.
+                {
+                    return Err("invalid critical additional damage".into());
+                }
+                self.with_damage_element(
+                    actor,
+                    action,
+                    DamageElement::Fixed { element },
+                    AttackType::Pursued,
+                    |state| {
+                        let base =
+                            finite(state.scale(actor, Scale::Attack)? * ratio, "base damage")?;
+                        state.critical_additional_damage(actor, action, base, crit_damage)
+                    },
+                )?;
+            }
             Effect::AdditionalDamage {
                 from_context,
                 scale,
@@ -1131,6 +1161,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 self.set_timer(actor, key, speed, av, None)?;
                 self.store_dynamic_value(actor, actor, key, av)?;
+            }
+            Effect::SetTimerSpeed { ref key, ref speed } => {
+                let speed = self.evaluate(actor, speed)?;
+                self.set_timer_speed(actor, key, speed)?;
+            }
+            Effect::ActImmediately => self.make_unit_ready(actor)?,
+            Effect::MakeTargetReady { target } => {
+                for recipient in self.targets(actor, action, target)? {
+                    self.make_unit_ready(recipient)?;
+                }
             }
             Effect::SetDynamicValue {
                 ref key,

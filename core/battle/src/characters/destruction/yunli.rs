@@ -335,6 +335,8 @@ fn resolve_parry(b: &CharacterBuild, attacked: bool) -> Vec<Effect> {
 
 /// 每次受击收尾额外恢复十五点能量。六魂在敌方技能结束时补判，
 /// 普通反击和勘破分别按照 AbilityOwnerInsertUnusedCount 的上限一登记。
+/// 选招前开启的格挡从本回合普攻或战技开始计时。收尾时插入的额外战技沿用原回合，
+/// 此时新开的格挡留到下一回合计时。
 fn reactions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     let owner = scene.owner().to_owned();
     let listen = |event, own: bool, effects| Trigger {
@@ -379,8 +381,6 @@ fn reactions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
             )],
         ));
     }
-    // 回合动作之后插入终结技时，当前回合的收尾不计入格挡期限。
-    // 若在回合开始与选招之间插入，则由即将执行的普攻或战技开始计时。
     for event in [
         BattleEvent::TurnStart,
         BattleEvent::ExtraTurnStart,
@@ -388,6 +388,9 @@ fn reactions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     ] {
         let mut conditions = vec![has(PARRY)];
         if event == BattleEvent::ActionStart {
+            conditions.push(Condition::Not {
+                condition: Box::new(Condition::ExtraSkill),
+            });
             conditions.push(Condition::Any {
                 conditions: vec![
                     Condition::ActionKind {

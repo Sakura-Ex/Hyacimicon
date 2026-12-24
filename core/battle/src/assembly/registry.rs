@@ -621,7 +621,30 @@ const SPARKLE: CharacterRegistration = CharacterRegistration {
     },
 };
 
+/// 知更鸟的本体与 S2 前台共享养成和能量上限。
+const ROBIN: CharacterRegistration = CharacterRegistration {
+    id: 1309,
+    base_id: 1309,
+    growth: STANDARD,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Harmony),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 160.,
+    initial_energy: 0.,
+    install: |scene, build, _, _| crate::characters::harmony::robin::install(scene, build),
+};
+
 pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
+    ROBIN,
+    CharacterRegistration {
+        id: 130902,
+        form: CharacterForm::FrontReplacement,
+        initial_energy: 80.,
+        install: crate::currency_wars::characters::harmony::robin::install,
+        ..ROBIN
+    },
     SPARKLE,
     CharacterRegistration {
         id: 130602,

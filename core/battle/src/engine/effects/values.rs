@@ -371,6 +371,18 @@ impl<F: DamageFormula> State<'_, F> {
                     !self.is_opening_event(i) && self.units[i].ally != self.units[actor].ally
                 })
             }
+            Condition::CurrentActorInTeam => self
+                .extra_turns
+                .last()
+                .map(|turn| turn.owner)
+                .or_else(|| self.turn.map(|turn| self.axes[turn.axis()].unit()))
+                .is_some_and(|i| self.units[i].ally == self.units[actor].ally),
+            Condition::TurnRosterSpentAtLeast { amount } => self
+                .extra_turns
+                .last()
+                .map(|turn| turn.roster_spent)
+                .or_else(|| self.turn.map(|_| self.natural_roster_spent))
+                .is_some_and(|spent| spent >= *amount),
             Condition::EventSourceInTeam => {
                 self.event.source.and_then(Source::unit).is_some_and(|i| {
                     !self.is_opening_event(i) && self.units[i].ally == self.units[actor].ally

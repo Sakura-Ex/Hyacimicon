@@ -515,6 +515,8 @@ pub(crate) struct ModifierBook<'a> {
     next_periodic_serial: u64,
     /// 曾有正值的行动或追击限制。结算到调度边界时合并同批刷新与移除。
     follow_up_blocked: bool,
+    /// 行动轴每次推进都要检查暂停。未装过暂停状态的单位可跳过实例遍历。
+    tracks_timeline: bool,
     // 状态移除后保留位，读取时只计入本实例的继承值与活动状态。
     touched: u32,
     /// 曾安装按装备件数增伤的状态。和属性标记一样，移除后按当前实例求值。
@@ -658,10 +660,13 @@ impl<'a> ModifierBook<'a> {
         self.follow_up_blocked |= instance.values.iter().any(|&(property, value)| {
             matches!(
                 property,
-                Property::Restrict(Permission::Action | Permission::FollowUp)
+                Property::Restrict(
+                    Permission::Action | Permission::Timeline | Permission::FollowUp
+                )
             ) && value > 0.
         });
         for change in &instance.definition.properties {
+            self.tracks_timeline |= change.property == Property::Restrict(Permission::Timeline);
             self.tracks_equipment_damage |=
                 matches!(change.property, Property::EquipmentDamageBonus { .. });
             if let Some(stat) = change.property.attribute() {
@@ -873,10 +878,17 @@ impl<'a> ModifierBook<'a> {
 
     /// 任一有效来源均可限制权限。
     pub(crate) fn restricted(&self, permission: crate::model::Permission) -> bool {
+        use crate::model::Permission;
+        if permission == Permission::Timeline && !self.tracks_timeline {
+            return false;
+        }
         self.instances.iter().any(|m| {
-            m.values
-                .iter()
-                .any(|&(p, v)| p == Property::Restrict(permission) && v > 0.0)
+            m.values.iter().any(|&(p, v)| {
+                v > 0.
+                    && (p == Property::Restrict(permission)
+                        || (permission == Permission::Action
+                            && p == Property::Restrict(Permission::Timeline)))
+            })
         })
     }
 

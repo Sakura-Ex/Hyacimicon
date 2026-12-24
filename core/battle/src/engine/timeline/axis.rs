@@ -72,7 +72,10 @@ impl<'a> Axis<'a> {
         }
     }
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {
-        !self.dormant && self.owner_present(units)
+        !self.dormant
+            && self.owner_present(units)
+            && !matches!(self.kind, AxisKind::Normal(id)
+                if units[id.0].modifiers.restricted(Permission::Timeline))
     }
 
     pub(in crate::engine) fn owner_present(&self, units: &[state::CombatUnit<'_>]) -> bool {

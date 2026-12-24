@@ -17,7 +17,8 @@ pub(super) fn validate_elemental_attack(attack_type: AttackType) -> Result<(), S
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// ByBaseDamage 用关卡基础量和目标防御面板，不叠加触发者的输出乘区。
+    /// `ByBaseDamage` 按关卡基础量结算，主目标和分摊者各自提供防御、抗性与易伤。
+    /// 触发者保留命中和击杀归属，伤害公式排除其输出加成，包括花火「谜诡」提供的易伤。
     pub(super) fn trait_hit(
         &mut self,
         actor: usize,
@@ -53,7 +54,7 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     state.record_attack_recipient(actor, victim, target);
                     let (input, retention) =
-                        state.hit_input(Some(actor), victim, amount, &attacker, Some(element))?;
+                        state.hit_input(None, victim, amount, &attacker, Some(element))?;
                     let damage = math::damage_with_retention(&input, false, retention)?;
                     let mut hit = DamageResult::plain(damage);
                     state.split_hit(
@@ -63,13 +64,8 @@ impl<F: DamageFormula> State<'_, F> {
                         action,
                         &mut hit,
                         |state, target, _| {
-                            let (input, retention) = state.hit_input(
-                                Some(actor),
-                                target,
-                                amount,
-                                &attacker,
-                                Some(element),
-                            )?;
+                            let (input, retention) =
+                                state.hit_input(None, target, amount, &attacker, Some(element))?;
                             math::damage_with_retention(&input, false, retention)
                         },
                     )?;

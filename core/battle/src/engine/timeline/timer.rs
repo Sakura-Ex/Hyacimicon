@@ -37,6 +37,42 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
+    /// 变速只改变余下路程的耗时。同刻已经归零的条仍由本轮到期循环结算。
+    pub(in crate::engine) fn set_timer_speed(
+        &mut self,
+        owner: usize,
+        key: &str,
+        speed: f64,
+    ) -> Result<(), String> {
+        if !speed.is_finite() || speed <= 0. {
+            return Err("timer speed must be finite and positive".into());
+        }
+        let Some(timer) = self.timers.iter_mut().find(|timer| {
+            timer.key == key
+                && timer.action.is_none()
+                && matches!(self.axes[timer.axis].kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
+        }) else {
+            return Ok(());
+        };
+        let axis = &mut self.axes[timer.axis];
+        if axis.dormant || axis.remaining == 0. || timer.speed == speed {
+            return Ok(());
+        }
+        let remaining = axis.remaining * timer.speed / speed;
+        let deadline = self.timeline.now + remaining;
+        if !deadline.is_finite() || remaining == 0. {
+            return Err("timer speed produces invalid remaining AV".into());
+        }
+        self.units[owner]
+            .dynamic_values
+            .update(key, |_| remaining)
+            .ok_or_else(|| format!("missing timer value {key:?}"))?;
+        timer.speed = speed;
+        timer.deadline = deadline;
+        axis.remaining = remaining;
+        Ok(())
+    }
+
     /// 同一实例的同名计时条复用轴位。零值直接取消，取消不派发到期事件。
     pub(in crate::engine) fn set_timer(
         &mut self,

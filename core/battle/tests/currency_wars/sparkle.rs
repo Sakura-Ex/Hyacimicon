@@ -478,3 +478,88 @@ fn a_paid_extra_turn_can_unlock_the_next_free_skill() {
     close(state(&r, "s").energy, 30.);
     assert_eq!(r.ally_skill_points, 0);
 }
+
+#[test]
+fn nested_turn_keeps_its_own_spending_separate_from_the_parent() {
+    for (outer, inner, free) in [(3, 0, true), (2, 1, false), (0, 3, true), (2, 0, false)] {
+        let mut s = stage(true);
+        s.ally_skill_points.initial = 5;
+        s.allies[1].stats.speed = 120.;
+        s.allies[1].actions[0].sp_cost = outer;
+        s.allies[2].actions[0].sp_cost = inner;
+        let nested = s.allies[2].actions[0].id.clone();
+        let mut b = build_at("s", 1306, Some(0.));
+        b.traces.b2 = true;
+        install(&mut s, b);
+        s.mechanics.uninterruptible_extra_turns.insert("b".into());
+        s.mechanics.triggers.push(Trigger {
+            owner: "b".into(),
+            subject: Some("a".into()),
+            action: None,
+            event: BattleEvent::ActionEnd,
+            uses: 1,
+            duration: 0,
+            expires_on: None,
+            effects: vec![Effect::Request {
+                kind: RequestKind::ExtraTurn,
+                action: Some(nested),
+                target: Target::SelfUnit,
+            }],
+        });
+        s.max_actions = 3;
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "s").energy, 30.);
+        assert_eq!(
+            r.ally_skill_points,
+            5 - outer - inner - u8::from(!free),
+            "outer {outer}, inner {inner}"
+        );
+    }
+}
+
+#[test]
+fn stage_damage_keeps_enemy_exposure_but_excludes_the_trigger_owners_cipher() {
+    for cipher in [false, true] {
+        for cost in [0, 1] {
+            let mut s = stage(true);
+            s.allies[1].stats.speed = 125.;
+            s.allies[1].actions[0].sp_cost = cost;
+            s.allies[1].actions[0].effects = vec![Effect::TraitDamage {
+                element: battle_core::elements::Element::Physical,
+                amount: 100.,
+                target: Target::AllEnemies,
+            }];
+            install(
+                &mut s,
+                build_at("s", 1306, Some(if cipher { 110. } else { 0. })),
+            );
+            let mut commands = vec![];
+            if cipher {
+                commands.push((0, Ultimate, None));
+            }
+            commands.push((1, Basic, None));
+            s.max_actions = if cipher { 2 } else { 1 };
+            let r = play(&s, &commands);
+            close(enemy_loss(&r, 0), 100. + 4. * f64::from(cost));
+        }
+    }
+}
+
+#[test]
+fn the_free_skill_counts_actual_point_losses_from_cost_and_effect_together() {
+    for (cost, change, expected) in [(1, -2., 2), (1, -1., 2), (1, 1., 4), (0, -3., 2)] {
+        let mut s = stage(true);
+        s.ally_skill_points.initial = 5;
+        s.allies[1].stats.speed = 120.;
+        s.allies[1].actions[0].sp_cost = cost;
+        s.allies[1].actions[0].effects.push(Effect::SkillPoints {
+            amount: battle_core::expression::Expression::Constant { value: change },
+        });
+        let mut b = build_at("s", 1306, Some(0.));
+        b.traces.b2 = true;
+        install(&mut s, b);
+        s.max_actions = 2;
+        let r = play(&s, &[(1, Basic, None), (0, Skill, Some("a"))]);
+        assert_eq!(r.ally_skill_points, expected, "cost {cost} change {change}");
+    }
+}

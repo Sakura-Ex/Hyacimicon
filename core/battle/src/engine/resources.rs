@@ -33,6 +33,8 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(true)
     }
 
+    /// 动作费用传入代付后的实付量，效果扣点传入余额实际减少的点数。
+    /// 每次扣点先计入最内层回合，再通知监听器。仅监听回合结束时也能读到累计值。
     pub(super) fn resource_event(
         &mut self,
         event: BattleEvent,
@@ -41,7 +43,19 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         amount: f64,
     ) -> Result<(), String> {
-        if amount == 0.0 || !self.observes_resource(event) {
+        if amount == 0.0 {
+            return Ok(());
+        }
+        if event == BattleEvent::SkillPointsSpent && self.is_participating_character(actor) {
+            // 两种扣点入口均从 u8 余额取得实付整数。
+            let spent = amount as u32;
+            if let Some(turn) = self.extra_turns.last_mut() {
+                turn.roster_spent += spent;
+            } else if self.turn.is_some() {
+                self.natural_roster_spent += spent;
+            }
+        }
+        if !self.observes_resource(event) {
             return Ok(());
         }
         self.dispatch_event(

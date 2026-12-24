@@ -349,6 +349,13 @@ impl CharacterSetup<'_> {
             .contains_key(self.owner())
     }
 
+    /// 自动终结技等待友方行动结束，以便行动提前覆盖刚行动的队友。
+    pub(crate) fn defer_ultimate_during_team_action(&mut self) {
+        self.mechanics
+            .auto_wait_for_team_action
+            .insert(self.allies[self.index].id.clone());
+    }
+
     pub(crate) fn auto_skip_with_modifier(&mut self, action: &str, modifier: &str) {
         self.mechanics
             .auto_skip_with_modifier

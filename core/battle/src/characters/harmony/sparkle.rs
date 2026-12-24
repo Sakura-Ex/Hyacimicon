@@ -5,7 +5,7 @@
 //! 幻相随花火计时，谜诡随各持有者计时。命中时按攻击者的谜诡和当前幻相层数计算额外易伤。
 
 use crate::{
-    characters::{attack_hit, n, set, skill_growth_steps as growth, var},
+    characters::{attack_hit, n, skill_growth_steps as growth},
     elements::Element,
     expression::{Expression as Expr, TargetContextField},
     mechanics::attributes::{Attribute, Layer, Read},
@@ -29,7 +29,6 @@ const HASTE: ModifierKey = ModifierKey::new("sparkle.speed");
 const ATTACK: ModifierKey = ModifierKey::new("sparkle.attack");
 const FREE: ModifierKey = ModifierKey::new("sparkle.free_skill");
 const RESERVE: VariableKey = VariableKey::new(0, "sparkle.reserve");
-const SPENT: VariableKey = VariableKey::new(1, "sparkle.spent");
 
 /// 天赋增加两点战技点上限，四魂再加一点。花火无法战斗后仍沿用组装时的上限。
 pub(crate) fn skill_point_bonus(input: &CharacterBuild) -> u8 {
@@ -188,7 +187,6 @@ fn statuses(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
     define(scene, EXPOSURE, exposure, None)?;
     if b.traces.b2 {
         define(scene, FREE, vec![], None)?;
-        scene.set_variable(SPENT, 0.)?;
         scene.free_skill_while(FREE);
     }
     scene.set_variable(RESERVE, 0.)?;
@@ -210,59 +208,41 @@ fn exposure(target: Target) -> Effect {
     }
 }
 
-/// 一次扣费按实付点数叠幻相。行迹一按扣费事件回能，行迹二在回合结束时检查总额。
+/// 一次扣费按实付点数叠幻相。行迹一按扣费事件回能。
+/// 行迹二在每个我方角色回合结束时检查该回合的实付总额。额外回合独立结算，
+/// 被打断的回合恢复后继续沿用原来的累计值。
 fn reactions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     let owner = scene.owner().to_owned();
     let listen = |event, own: bool, effects| Trigger {
         subject: own.then(|| owner.clone()),
         ..Trigger::new(&owner, event, effects)
     };
-    let amount = || Expr::Event {
-        field: EventValue::ResourceAmount,
-    };
-    let mut spent = vec![];
     if b.traces.b2 {
-        spent.push(set(
-            SPENT.name(),
-            Expr::Add {
-                left: var(SPENT.name()).into(),
-                right: amount().into(),
-            },
-        ));
-        for event in [BattleEvent::TurnStart, BattleEvent::ExtraTurnStart] {
-            scene.add_trigger(listen(event, false, vec![set(SPENT.name(), n(0.))]));
-        }
         for event in [BattleEvent::TurnEnd, BattleEvent::ExtraTurnEnd] {
             scene.add_trigger(listen(
                 event,
                 false,
-                vec![
-                    when(
-                        Condition::All {
-                            conditions: vec![
-                                Condition::EventSourceInTeam,
-                                Condition::Any {
-                                    conditions: [BattleRow::Front, BattleRow::Back]
-                                        .map(|row| Condition::EventSourceOnRow {
-                                            row,
-                                            roster_only: true,
-                                        })
-                                        .into(),
-                                },
-                                Condition::Compare {
-                                    left: var(SPENT.name()),
-                                    comparison: Comparison::GreaterEqual,
-                                    right: n(3.),
-                                },
-                            ],
-                        },
-                        vec![grant(FREE, SelfUnit)],
-                    ),
-                    set(SPENT.name(), n(0.)),
-                ],
+                vec![when(
+                    Condition::All {
+                        conditions: vec![
+                            Condition::EventSourceInTeam,
+                            Condition::Any {
+                                conditions: [BattleRow::Front, BattleRow::Back]
+                                    .map(|row| Condition::EventSourceOnRow {
+                                        row,
+                                        roster_only: true,
+                                    })
+                                    .into(),
+                            },
+                            Condition::TurnRosterSpentAtLeast { amount: 3 },
+                        ],
+                    },
+                    vec![grant(FREE, SelfUnit)],
+                )],
             ));
         }
     }
+    let mut spent = vec![];
     if b.traces.b1 {
         spent.push(when(
             has(DREAM, EventSource),
@@ -275,7 +255,9 @@ fn reactions(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) {
     spent.push(Effect::AddModifier {
         id: TALENT.into(),
         target: SelfUnit,
-        stacks: amount(),
+        stacks: Expr::Event {
+            field: EventValue::ResourceAmount,
+        },
     });
     spent.push(exposure(EnemyAuraRecipients));
     scene.add_trigger(listen(

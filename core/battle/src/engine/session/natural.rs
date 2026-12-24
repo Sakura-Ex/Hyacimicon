@@ -21,6 +21,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
         };
         self.state.turn = Some(NaturalTurn::Resolving(axis));
+        self.state.natural_roster_spent = 0;
         trace!(
             self.state,
             "normal_turn_start",

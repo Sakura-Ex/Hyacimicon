@@ -2868,6 +2868,21 @@ fn sparkle_capacity_follows_the_current_position_with_both_dragons() {
     });
 }
 
+#[test]
+fn robin_aria_follows_her_front_position_and_preserves_equipment_copies() {
+    check_two_cost_partner(130902, |s, i, front| {
+        if front {
+            assert_eq!(s.allies[i].max_energy, 160.);
+            assert_eq!(s.allies[i].initial_energy, 80.);
+        } else {
+            assert_eq!(s.allies.len(), 3);
+            assert_eq!(s.participants().count(), 2);
+            assert!(!s.is_participant(i));
+            assert!(s.allies[i].actions.is_empty());
+        }
+    });
+}
+
 fn check_two_cost_partner(id: u32, check: impl Fn(&Scenario, usize, bool)) {
     let mut catalog =
         CharacterCatalog::new([2, 1, 0, 0, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));

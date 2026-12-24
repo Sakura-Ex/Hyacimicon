@@ -525,3 +525,44 @@ fn automatic_front_prefers_the_center_and_falls_back_to_basic_without_sp() {
         }
     }
 }
+
+#[test]
+fn extra_cast_during_parry_does_not_start_a_new_turn() {
+    for extra in [false, true] {
+        let mut s = raw(Front, 1);
+        s.allies[1].stats.speed = 120.;
+        s.allies[1].initial_energy = 100.;
+        let mut ult = action(
+            "ult",
+            if extra {
+                vec![Effect::RequestAreaSkill {
+                    action: "area".into(),
+                }]
+            } else {
+                idle().effects
+            },
+        );
+        ult.kind = Ultimate;
+        ult.energy_cost = 100.;
+        let mut skill = action("area", vec![damage(1., Target::AllEnemies)]);
+        skill.kind = Skill;
+        s.allies[1].actions.extend([skill, ult]);
+        let mut b = build(BASE);
+        b.initial_energy = Some(120.);
+        let mut s = install(s, b);
+        s.max_av = 90.;
+        s.max_actions = 10;
+        let r = play(
+            &s,
+            &[(1, Basic, None), (0, Ultimate, None), (1, Ultimate, None)],
+        );
+        assert!(
+            state(&r, "y")
+                .modifiers
+                .iter()
+                .any(|m| m.id == "yunli.parry"),
+            "extra={extra}"
+        );
+        close(enemy_loss(&r, 0), if extra { 1. } else { 0. });
+    }
+}

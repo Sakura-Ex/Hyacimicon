@@ -712,6 +712,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
     )]
     pub turn_ticks_on_actor: std::collections::BTreeSet<String>,
+    /// 这些单位在我方行动期间暂缓自动终结技，保留手动插入窗口。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")
+    )]
+    pub auto_wait_for_team_action: std::collections::BTreeSet<String>,
     /// 自动选招时，持有指定状态的队员跳过对应招式。手动操作仍可刷新。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1191,6 +1197,7 @@ impl Default for Mechanics {
             trigger_only_ultimates: Default::default(),
             uninterruptible_extra_turns: Default::default(),
             turn_ticks_on_actor: Default::default(),
+            auto_wait_for_team_action: Default::default(),
             auto_skip_with_modifier: Default::default(),
             auto_skip_below_sp: Default::default(),
             auto_marked_attacks: Default::default(),

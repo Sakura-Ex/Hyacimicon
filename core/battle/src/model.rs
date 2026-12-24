@@ -17,7 +17,7 @@ mod events;
 mod formation;
 pub use formation::*;
 mod keys;
-pub(crate) use keys::{ActionKey, ModifierKey, VariableKey};
+pub(crate) use keys::{ActionKey, ModifierKey, TimerKey, VariableKey};
 pub(crate) mod moment;
 pub use moment::*;
 pub(crate) mod performers;

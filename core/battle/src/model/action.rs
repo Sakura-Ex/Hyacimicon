@@ -383,6 +383,15 @@ pub enum Effect {
         /// 效果目标选择器或记录中的目标 ID。
         target: Target,
     },
+    /// 对当前选中的目标结算必暴的攻击力附伤。固定暴伤取代攻击者面板，保留目标的暴伤易伤。
+    CriticalAdditionalDamage {
+        /// 伤害属性。
+        element: crate::elements::Element,
+        /// 施加者当前攻击力的倍率。
+        ratio: f64,
+        /// 本次暴击的额外伤害比例。
+        crit_damage: f64,
+    },
     /// 附加一笔元素伤害，沿用父攻击快照，保持段号和受击名单。
     AdditionalDamage {
         /// 由当前选中的单位提供伤害面板并取得伤害归属，保留外层攻击的行动者。
@@ -528,6 +537,23 @@ pub enum Effect {
         speed: f64,
         /// 每次从当前时刻重新计时，零表示取消。
         remaining_av: crate::expression::Expression,
+    },
+    /// 保留剩余路程，按新速度更新执行者的关联计时条及同名剩余行动值。
+    /// 已取消或到期的计时条保持原状。
+    SetTimerSpeed {
+        /// 与 [Self::SetTimer] 使用同一名称。
+        key: String,
+        /// 在执行者的变量环境中计算的正数，包含当前全部加速层数。
+        speed: crate::expression::Expression,
+    },
+    /// 将执行者本人的自然行动距离置零，包括先前累积的延后距离。
+    /// 同刻行动沿用时间线顺序，当前已开始的回合照常收尾。
+    ActImmediately,
+    /// 将选中单位的自然行动距离直接置零，抵消全部延后。独立的召唤物轴和计时条保持原进度。
+    /// 已经开始的回合照常收尾，同刻就绪的单位按时间线顺序行动。
+    MakeTargetReady {
+        /// 选择要立即行动的单位，跳过没有自然行动轴的目标。
+        target: Target,
     },
     /// 按接受者的变量环境计算并写入持久变量。
     SetDynamicValue {
@@ -964,6 +990,15 @@ pub enum Condition {
     EnemyTimelineSuspended,
     /// 轮次自然推进暂停时成立。检查两项同时暂停可用 [Self::All] 组合两个条件。
     CycleCountdownSuspended,
+    /// 当前回合持有者与判断者同阵营。额外回合优先于被打断的自然回合，
+    /// 召唤物按主人判断，回合之间为假。
+    CurrentActorInTeam,
+    /// 当前回合内我方阵容角色实付的战技点达到指定值。插入动作计入所属回合，
+    /// 嵌套额外回合单独累计，回合之间为假。
+    TurnRosterSpentAtLeast {
+        /// 最低实付点数，代付和免耗部分不计入。
+        amount: u32,
+    },
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     /// 事件来源为对方单位，排除独立战斗事件和没有单位来源的轴。

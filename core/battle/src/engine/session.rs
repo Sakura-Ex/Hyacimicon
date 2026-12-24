@@ -506,6 +506,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<BattleStep<'_>, String> {
         if let Err(error) = self.advance_inner(cancel, false) {
+            self.discard_extra_turns();
             self.phase = Phase::Failed(error.clone());
             return Err(error);
         }
@@ -648,6 +649,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .or_else(|| self.state.forced_insert());
         let result = self.execute_choice(point, choice, primary_target);
         if let Err(error) = result {
+            self.discard_extra_turns();
             self.phase = Phase::Failed(error.clone());
             return Err(error);
         }
@@ -802,7 +804,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
     }
 
-    /// 额外回合的结束监听须等待已插入的终结技。普通终结技本身只结束插入动作。
+    /// 完成动作和跳过选招都在此登记收尾。等插入的终结技和结束监听结清后，
+    /// 再弹出本层回合，恢复外层持有人和累计耗点。
     fn close_extra_turn(&mut self, actor: usize) {
         // 即使没有结束监听，也要保留最后一刻的终结技插入机会。
         debug_assert!(self.state.closing_extra_turn.is_none());
@@ -898,8 +901,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.conclude(Outcome::Incomplete, termination, cleared);
     }
 
+    /// 终局或执行失败时丢弃所有未完成的额外回合，保留中断时的战果，跳过结束监听。
+    fn discard_extra_turns(&mut self) {
+        self.state.closing_extra_turn = None;
+        self.state.extra_turns.clear();
+    }
+
     /// 保存本次结算的结果。终局可能打断尚未触发 TurnEnd 的自然回合。
     fn conclude(&mut self, outcome: Outcome, termination: Termination, cleared: usize) {
+        self.discard_extra_turns();
         #[cfg(feature = "diagnostics")]
         if let Some(actor) = self
             .state
@@ -1352,6 +1362,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if let Some(actor) = ending {
             self.state
                 .dispatch(BattleEvent::ExtraTurnEnd, Some(actor), None)?;
+            let owner = self.state.extra_turns.pop().map(|turn| turn.owner);
+            debug_assert_eq!(owner, Some(actor));
             // 监听可能致死、触发亡语、扣除行动值或改变行动权限。
             self.phase = Phase::Boundary(window);
             return Ok(());

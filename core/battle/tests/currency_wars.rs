@@ -41,6 +41,7 @@ mod pom_pom;
 mod rappa;
 #[cfg(feature = "diagnostics")]
 mod reporter_photos;
+mod robin;
 mod serval;
 mod silver_wolf_999;
 mod sparkle;

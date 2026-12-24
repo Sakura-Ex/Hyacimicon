@@ -629,6 +629,13 @@ impl NaturalTurn {
     }
 }
 
+/// 每次额外回合独立记录持有人和我方阵容角色实付的战技点，直到结束监听完成。
+#[derive(Clone, Copy)]
+pub(super) struct ExtraTurn {
+    pub(super) owner: usize,
+    pub(super) roster_spent: u32,
+}
+
 /// A free action that retains the defeated runtime owner and lethal source.
 #[derive(Clone)]
 pub(super) struct PendingDeathRattle {
@@ -697,6 +704,8 @@ pub(super) struct State<'a, F> {
     pub(super) independents: Independents,
     /// 当前自然回合。
     pub(super) turn: Option<NaturalTurn>,
+    /// 本次自然回合内我方阵容角色实付的战技点，嵌套额外回合期间保留。
+    pub(super) natural_roster_spent: u32,
     // 额外回合可能插入尚未确认的自然回合，分别保留费用预览。
     pub(super) normal_tier: u8,
     pub(super) extra_tier: u8,
@@ -704,6 +713,9 @@ pub(super) struct State<'a, F> {
     pub(super) continue_turn: bool,
     /// 插队可能嵌套，按相反顺序恢复选招点、执行者和费用预览。
     pub(super) continuations: Vec<(DecisionPoint, usize, u8, bool)>,
+    /// 从额外回合开始监听到结束监听，最内层回合持有人优先于被打断的自然回合。
+    /// 终结技和追击插入时保留原回合归属。
+    pub(super) extra_turns: Vec<ExtraTurn>,
     /// 完成选招和动作后，等待终结技插入窗口关闭的额外回合主人。
     pub(super) closing_extra_turn: Option<usize>,
     /// Turn owner during its opening effects, before selection or action.
@@ -1101,10 +1113,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             death_rattles: Default::default(),
             pending_phases: Vec::new(),
             turn: None,
+            natural_roster_spent: 0,
             normal_tier: 0,
             extra_tier: 0,
             continue_turn: false,
             continuations: Vec::new(),
+            extra_turns: Vec::new(),
             closing_extra_turn: None,
             opening_turn: None,
             event_depth: 0,

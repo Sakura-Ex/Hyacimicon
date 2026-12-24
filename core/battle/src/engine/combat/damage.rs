@@ -57,7 +57,7 @@ impl<F: DamageFormula> State<'_, F> {
                 action,
                 base,
                 (hits, false, None),
-                can_crit,
+                (can_crit, None),
                 target,
             ),
             DamageSequence::Additional { counts_as_hit } => self.damage_sequence::<true>(
@@ -65,10 +65,28 @@ impl<F: DamageFormula> State<'_, F> {
                 action,
                 base,
                 (1, counts_as_hit, None),
-                can_crit,
+                (can_crit, None),
                 target,
             ),
         }
+    }
+
+    /// 固定暴击参数只传给这一笔附伤，嵌套监听产生的新命中沿用各自动作的面板。
+    pub(in crate::engine) fn critical_additional_damage(
+        &mut self,
+        actor: usize,
+        action: &str,
+        base: f64,
+        crit_damage: f64,
+    ) -> Result<(), String> {
+        self.damage_sequence::<true>(
+            actor,
+            action,
+            base,
+            (1, false, None),
+            (true, Some(crit_damage)),
+            Target::ContextTarget,
+        )
     }
 
     /// 动态段已在外层选好全部目标，逐人求值后交给同一段结算。
@@ -85,7 +103,7 @@ impl<F: DamageFormula> State<'_, F> {
             action,
             base,
             (1, false, Some(batch)),
-            can_crit,
+            (can_crit, None),
             Target::ContextTarget,
         )
     }
@@ -97,13 +115,13 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         base: f64,
         hits: (u8, bool, Option<&mut DamageBatch>),
-        can_crit: bool,
+        critical: (bool, Option<f64>),
         target: Target,
     ) -> Result<(), String> {
         if self.is_linked_actor(actor) {
-            self.damage_targets::<ADDITIONAL, true>(actor, action, base, hits, can_crit, target)
+            self.damage_targets::<ADDITIONAL, true>(actor, action, base, hits, critical, target)
         } else {
-            self.damage_targets::<ADDITIONAL, false>(actor, action, base, hits, can_crit, target)
+            self.damage_targets::<ADDITIONAL, false>(actor, action, base, hits, critical, target)
         }
     }
 
@@ -113,7 +131,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: &str,
         base: f64,
         (hits, counts_as_hit, mut outer): (u8, bool, Option<&mut DamageBatch>),
-        can_crit: bool,
+        (can_crit, fixed_crit_damage): (bool, Option<f64>),
         target: Target,
     ) -> Result<(), String> {
         let factor = if self.units[actor].ally && !self.is_opening_event(actor) {
@@ -217,6 +235,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 if attack_type == AttackType::Elation {
                     self.elation_hit_stats(&mut attacker);
+                }
+                if let Some(damage) = fixed_crit_damage {
+                    attacker.crit_rate = 1.;
+                    attacker.crit_damage = damage;
                 }
                 let (mut input, retention) =
                     self.hit_input(Some(actor), victim, base, &attacker, self.damage_element)?;
