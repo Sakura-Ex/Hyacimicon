@@ -1,6 +1,18 @@
 //! 编队格与战斗中的选中规则。格号从零开始，前后台各自编号。
 use super::*;
 
+/// 4.8 自动选敌的单攻评分来源。旧场景沿用以削韧为主的评分。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum SingleAttackScoring {
+    /// BasePp_Sam_SingleAttack 按韧性和弱点评分。
+    #[default]
+    Toughness,
+    /// BasePp_Common_SingleAttack 按当前生命比例及敌人强度评分。
+    Health,
+}
+
 /// 扩散与单攻共用的自动选敌评分。权重依次为单攻、弱点击破和邻位的百分比，剩余份额为固定分。
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -8,6 +20,9 @@ use super::*;
 pub struct BlastScoring {
     /// 攻击元素，用于匹配目标的天然与植入弱点。
     pub element: crate::elements::Element,
+    /// 单攻项的算法，权重为零时不参与评分。
+    #[cfg_attr(feature = "diagnostics", serde(default))]
+    pub single: SingleAttackScoring,
     pub weights: [u8; 3],
     /// 后台默认选敌对当前生命最低者额外加一分。
     pub prefer_lowest_hp: bool,
@@ -62,6 +77,8 @@ pub enum TargetArea {
     },
     /// 按 Scenario.allies 的稳定下标指定友方，包括后援。
     Ally(usize),
+    /// 按队员下标施加间接效果，可覆盖暂时不可选的队友和后援，排除界外单位。
+    AllyIncludingUnselectable(usize),
     /// 指定队员及其同排左右各一格。选中后援时只作用于本人。
     AllyBlast(usize),
     /// 以当前选中的友方为中心，包含本人及同排左右各一格。
@@ -173,6 +190,7 @@ impl TargetSelection {
                     || matches!(
                         self.area,
                         TargetArea::Ally(_)
+                            | TargetArea::AllyIncludingUnselectable(_)
                             | TargetArea::RosterRow(_)
                             | TargetArea::RowIncludingUnselectable(_)
                             | TargetArea::RosterRowIncludingUnselectable(_)
@@ -333,6 +351,25 @@ impl Mechanics {
                     return Err(format!(
                         "expected a unique selectable ally target action {owner:?}/{id:?}"
                     ));
+                }
+            }
+        }
+        for (owner, actions) in &self.ally_preferences {
+            for (id, p) in actions {
+                if !self
+                    .ally_target_actions
+                    .get(owner)
+                    .is_some_and(|ids| ids.contains(id))
+                    || p.random_bonus
+                        .is_some_and(|bonus| !bonus.is_finite() || p.promoted.is_some())
+                    || p.weights
+                        .values()
+                        .any(|w| !(w + p.random_bonus.unwrap_or_default()).is_finite())
+                    || p.promoted.as_ref().is_some_and(|(target, w)| {
+                        !(p.weights.get(target).copied().unwrap_or_default() + w).is_finite()
+                    })
+                {
+                    return Err(format!("invalid ally preference {owner:?}/{id:?}"));
                 }
             }
         }

@@ -1,4 +1,4 @@
-//! 内置自动战斗。只读战况和候选，返回选招与目标。会话负责操作权和执行。
+//! 内置自动战斗。选招只读战况，执行时按需从目标随机流抽选加分者。
 //! 角色用场景配置提供偏好。外部策略可以独立选择任何合法操作。
 use super::*;
 
@@ -147,7 +147,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 调用方省略主目标时沿用内置选人。显式指定时由执行入口校验。
     pub(super) fn default_primary(
-        &self,
+        &mut self,
         actor: usize,
         action: &Action,
         summon: bool,
@@ -170,6 +170,11 @@ impl<F: DamageFormula> State<'_, F> {
                 .get(self.units[actor].spec.id)
                 .and_then(|actions| actions.get(&action.id))
             {
+                if rule.single == SingleAttackScoring::Health {
+                    if let Some(marked) = self.preferred_enemy(actor, action) {
+                        return Ok(Some(marked));
+                    }
+                }
                 return self.break_blast_target(actor, rule);
             }
             self.preferred_enemy(actor, action)
@@ -181,8 +186,32 @@ impl<F: DamageFormula> State<'_, F> {
             .or_else(|| self.lowest_hp_target(actor, !self.units[actor].ally)))
     }
 
-    fn preferred_ally(&self, actor: usize, action: &Action) -> Result<Option<usize>, String> {
-        let Some(weights) = self.front_weights(actor, action) else {
+    fn preferred_ally(&mut self, actor: usize, action: &Action) -> Result<Option<usize>, String> {
+        let preference = self
+            .input
+            .mechanics
+            .ally_preferences
+            .get(self.units[actor].spec.id)
+            .and_then(|a| a.get(&action.id));
+        let promoted = preference
+            .and_then(|p| p.promoted.as_ref())
+            .filter(|_| self.elation_promoted(actor));
+        let random = if let Some(bonus) = preference.and_then(|p| p.random_bonus) {
+            let mut ids: Vec<_> = self
+                .candidates(actor, true)
+                .filter(|&i| self.accepts_primary(actor, action, i))
+                .collect();
+            if ids.is_empty() {
+                return Ok(None);
+            }
+            Some((self.draw_by_score(actor, &action.id, &mut ids)?, bonus))
+        } else {
+            None
+        };
+        let Some(weights) = self
+            .front_weights(actor, action)
+            .or_else(|| preference.map(|p| &p.weights))
+        else {
             return Ok(self.lowest_hp_target(actor, true));
         };
         let mut best = None;
@@ -194,7 +223,18 @@ impl<F: DamageFormula> State<'_, F> {
                 .get(self.units[i].spec.id)
                 .copied()
                 .unwrap_or_default();
-            let score = (weight, self.total(i, Attribute::Attack)?);
+            let weight = weight
+                + promoted
+                    .filter(|(owner, _)| owner == self.units[i].spec.id)
+                    .map_or(0., |(_, bonus)| *bonus);
+            let weight = weight
+                + random
+                    .filter(|(target, _)| *target == i)
+                    .map_or(0., |(_, bonus)| bonus);
+            let score = (
+                finite(weight, "ally score")?,
+                self.total(i, Attribute::Attack)?,
+            );
             if best.is_none_or(|(previous, _)| score > previous) {
                 best = Some((score, i));
             }

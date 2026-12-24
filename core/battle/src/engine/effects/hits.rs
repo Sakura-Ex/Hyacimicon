@@ -86,6 +86,26 @@ impl<F: DamageFormula> State<'_, F> {
         sequence: DamageSequence,
         target: Target,
     ) -> Result<(), String> {
+        self.elation_hit_at(
+            actor,
+            action,
+            element,
+            (ratio, self.elation_points(actor)),
+            sequence,
+            target,
+        )
+    }
+
+    /// 固定本段使用的笑点或好活当赏，面板及目标防御仍在命中时读取。
+    pub(super) fn elation_hit_at(
+        &mut self,
+        actor: usize,
+        action: &str,
+        element: Element,
+        (ratio, points): (f64, f64),
+        sequence: DamageSequence,
+        target: Target,
+    ) -> Result<(), String> {
         let moment = self
             .input
             .mechanics
@@ -95,7 +115,7 @@ impl<F: DamageFormula> State<'_, F> {
         let base = finite(
             moment.hit_base(
                 ratio,
-                self.elation_multiplier(actor, self.elation_points(actor)),
+                self.elation_multiplier(actor, points),
                 self.extra_moment_multiplier(actor, sequence),
                 self.total(actor, Attribute::Elation)?,
             ),

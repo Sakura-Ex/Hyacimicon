@@ -411,6 +411,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 普通事件可以先申请同一动作。持续监听与事件共用一份排队和执行状态。
     pub(super) fn request_watch(&self, request: &Pending) -> Option<usize> {
+        if request.target_policy == state::TargetPolicy::ReplayUltimate {
+            return None;
+        }
         if !matches!(
             request.kind,
             RequestKind::FollowUp | RequestKind::InsertEffects | RequestKind::FreeUltimate

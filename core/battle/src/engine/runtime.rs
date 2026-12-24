@@ -107,7 +107,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn bind_primary(
-        &self,
+        &mut self,
         actor: usize,
         action: &Action,
         primary: Option<usize>,

@@ -249,6 +249,17 @@ pub(crate) struct DynamicValueRule {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
+/// 仅用于自动选择友方的评分。升格时为指定实例叠加额外权重。
+pub struct AllyPreference {
+    pub weights: BTreeMap<String, f64>,
+    pub promoted: Option<(String, f64)>,
+    /// 按目标输出权重抽取一人后增加的分数，手动指定时跳过抽取。
+    pub random_bonus: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
 pub struct Mechanics {
     /// 按施放者实例登记独占操控的终结技。
@@ -608,6 +619,12 @@ pub struct Mechanics {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub request_only_actions: BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// 允许手动选择所有可选友方，自动操作按施放者与招式读取偏好。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub ally_preferences: BTreeMap<String, BTreeMap<String, AllyPreference>>,
     /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分优先攻击力高者。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1108,6 +1125,7 @@ impl Default for Mechanics {
             ally_target_actions: Default::default(),
             request_only_actions: Default::default(),
             ally_target_weights: Default::default(),
+            ally_preferences: Default::default(),
             strong_enemy_targets: Default::default(),
             break_blast_targets: Default::default(),
             enemy_target_modifiers: Default::default(),

@@ -38,7 +38,7 @@ pub(super) struct ActiveAction<'a> {
     by_summon: bool,
     pub(super) kind: ActionKind,
     pub(super) mode: CastMode,
-    definition: &'a Action,
+    pub(super) definition: &'a Action,
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -259,6 +259,56 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// Queue an insertion, deduplicating ultimates and like-for-like counters.
     pub(super) fn enqueue(&mut self, request: Pending) -> Result<(), String> {
         self.enqueue_if_new(request, None).map(|_| ())
+    }
+
+    /// 使用当前动作的原始定义排队，监听者可以与施放者不同。
+    pub(super) fn replay_ultimate_or_extra_turn(&mut self) -> Result<(), String> {
+        let active = self
+            .current_action
+            .filter(|a| a.kind == ActionKind::Ultimate)
+            .ok_or("replay requires an ultimate")?;
+        let actor = active.actor;
+        if !self.units[actor].alive() || self.pending.has_pending_replay(actor) {
+            return Ok(());
+        }
+        if !self.affordable(actor, active.definition, CastMode::FreeUltimate) {
+            return self.request_replay_turn(actor);
+        }
+        let index = self.units[actor]
+            .spec
+            .actions
+            .find(&active.definition.id, |a| {
+                std::ptr::eq(a, active.definition)
+            })
+            .ok_or("missing replay action")?;
+        self.enqueue_if_new(
+            Pending {
+                actor,
+                kind: RequestKind::FreeUltimate,
+                summon: None,
+                action: Some(index),
+                primary_target: self.bound_target,
+                target_policy: state::TargetPolicy::ReplayUltimate,
+            },
+            Some(InsertActionPriority::Chain),
+        )?;
+        Ok(())
+    }
+
+    /// 原终结技受限时，沿用连播优先级和待执行标记。
+    pub(super) fn request_replay_turn(&mut self, actor: usize) -> Result<(), String> {
+        self.enqueue_if_new(
+            Pending {
+                actor,
+                kind: RequestKind::ExtraTurn,
+                summon: None,
+                action: None,
+                primary_target: None,
+                target_policy: state::TargetPolicy::ReplayUltimate,
+            },
+            Some(InsertActionPriority::Chain),
+        )
+        .map(|_| ())
     }
 
     /// 没有预选动作时，顺序由发起回合的技能或玩法明确给出。
@@ -1403,6 +1453,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if (action.kind == ActionKind::Elation) != (mode == CastMode::Moment)
             || (mode == CastMode::Moment
                 && self.independents.moment_damage.is_none()
+                && self.independents.active_elation.is_none()
                 && !self
                     .input
                     .mechanics

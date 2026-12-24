@@ -521,6 +521,68 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.independents.extra_moments.push_back(punchlines);
             }
             Effect::GainBanger { amount } => self.gain_banger(actor, amount)?,
+            Effect::GiveBanger { target, amount } => {
+                self.for_each_effect_target(actor, action, target, |state, i| {
+                    state.gain_banger(i, amount)
+                })?;
+            }
+            Effect::RequestElation {
+                target,
+                punchlines,
+                promoted_multiplier,
+                promoted_share,
+            } => {
+                self.for_each_effect_target(actor, action, target, |state, i| {
+                    state.request_elation(actor, i, punchlines, promoted_multiplier, promoted_share)
+                })?;
+            }
+            Effect::ReplayUltimateOrExtraTurn => self.replay_ultimate_or_extra_turn()?,
+            Effect::ElationAdditionalDamage {
+                element,
+                ratio,
+                target,
+                highest_banger,
+            } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid elation additional ratio".into());
+                }
+                let points = if highest_banger {
+                    self.highest_banger()
+                } else {
+                    self.banger(actor)
+                };
+                self.elation_hit_at(
+                    actor,
+                    action,
+                    element,
+                    (ratio, points),
+                    DamageSequence::Additional {
+                        counts_as_hit: false,
+                    },
+                    target,
+                )?;
+            }
+            Effect::SplitElationDamage { element, ratio } => {
+                if !ratio.is_finite() || ratio < 0. {
+                    return Err("invalid split elation ratio".into());
+                }
+                if self.ensure_attack(actor, action)? {
+                    let count = self
+                        .targets(actor, action, Target::AllEnemies)?
+                        .as_mut_slice()
+                        .len();
+                    if count > 0 {
+                        self.elation_hit(
+                            actor,
+                            action,
+                            element,
+                            ratio / count as f64,
+                            DamageSequence::Attack(1),
+                            Target::AllEnemies,
+                        )?;
+                    }
+                }
+            }
             Effect::BoostMomentSpeed { amount } => self.boost_moment_speed(amount)?,
             Effect::AdvanceMoment { fraction } => {
                 if !(0.0..=1.).contains(&fraction) {
@@ -591,10 +653,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             Effect::SplitMomentDamage { ratio } => {
-                let total = self
-                    .independents
-                    .moment_damage
-                    .ok_or("damage split outside moment")?;
+                let (total, ratio) = if let Some(cast) = self.independents.active_elation {
+                    cast.split.unwrap_or((0., ratio))
+                } else {
+                    (
+                        self.independents
+                            .moment_damage
+                            .ok_or("damage split outside moment")?,
+                        ratio,
+                    )
+                };
                 if !ratio.is_finite() || ratio < 0. {
                     return Err("invalid moment share".into());
                 }

@@ -156,6 +156,12 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             None
         };
         let mut primary = request.primary_target;
+        let replay = request.target_policy == state::TargetPolicy::ReplayUltimate;
+        if replay {
+            primary = primary.filter(|&i| {
+                self.state.selectable(actor, i) && self.state.accepts_primary(actor, skill, i)
+            });
+        }
         if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
             primary = self.state.ordered_target(i, primary)?;
             if primary.is_none() {
@@ -206,6 +212,9 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 return Ok(());
             }
         } else if !self.state.affordable(actor, skill, mode) {
+            if replay {
+                return self.state.request_replay_turn(actor);
+            }
             trace!(self.state, "request_invalid", actor, None, None, None, None);
             return Ok(());
         }

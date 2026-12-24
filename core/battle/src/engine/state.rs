@@ -583,6 +583,8 @@ impl<'a> CombatUnit<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TargetPolicy {
     Normal,
+    /// 复用终结技原主目标，目标失效时重新选取。
+    ReplayUltimate,
     /// 交权者获得的可插入额外回合，恢复选招时保留来源。
     AssistTurn,
     /// 接续已开始的攻击。同一执行者只保留一个续放回合，普通额外回合独立排队。

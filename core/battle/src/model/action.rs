@@ -226,6 +226,33 @@ pub enum Effect {
     ExtraMoment {
         punchlines: f64,
     },
+    /// 将一批独立计时的好活当赏交给指定目标。
+    GiveBanger {
+        target: Target,
+        amount: f64,
+    },
+    /// 以固定笑点插入目标的欢愉技。升格后指定星神时先强化施放者的欢愉技，
+    /// 再由星神按指定比例均分前一动作的伤害。
+    RequestElation {
+        target: Target,
+        punchlines: f64,
+        promoted_multiplier: f64,
+        promoted_share: f64,
+    },
+    /// 重放当前施放者的终结技。无法重放时改为请求额外回合。
+    ReplayUltimateOrExtraTurn,
+    /// 按自身或存活队友中最高的好活当赏结算欢愉附加伤害。
+    ElationAdditionalDamage {
+        element: crate::elements::Element,
+        ratio: f64,
+        target: Target,
+        highest_banger: bool,
+    },
+    /// 将一段欢愉伤害的总倍率均分给当前可选敌人。
+    SplitElationDamage {
+        element: crate::elements::Element,
+        ratio: f64,
+    },
     GainBanger {
         amount: f64,
     },
@@ -996,6 +1023,16 @@ pub enum Condition {
     ElationPromoted,
     ExtraTurn,
     HasBanger,
+    /// 单体目标已登记可独立触发的欢愉技。
+    HasElationSkill {
+        target: Target,
+    },
+    /// 当前动作的绑定主目标就是条件持有者。
+    AbilityTargetIsSelf,
+    /// 当前动作是免除消耗的终结技。
+    IsFreeUltimate,
+    /// 本次施放者已有排队中的重放或替代额外回合。
+    HasPendingReplay,
     /// 当前目标持有监听者施加的指定护盾。
     HasShield {
         target: Target,

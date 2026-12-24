@@ -4,6 +4,17 @@ use crate::characters::elation::aha::aha_keys;
 use crate::engine::*;
 use crate::model::moment;
 
+/// 单独欢愉技在动作边界执行。联动压轴携带前一动作的伤害快照，可跨波延续。
+#[derive(Clone, Copy)]
+pub(super) struct RequestedElation {
+    actor: usize,
+    points: f64,
+    multiplier: f64,
+    damage: f64,
+    finale: Option<(usize, f64)>,
+    pub(super) split: Option<(f64, f64)>,
+}
+
 /// 已施放者保留在独立轴的 performers。暂停期间战场事件不计入压轴伤害。
 #[derive(Clone)]
 pub(super) struct PausedMoment {
@@ -330,6 +341,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: usize,
         sequence: combat::DamageSequence,
     ) -> f64 {
+        if let Some(cast) = self
+            .independents
+            .active_elation
+            .filter(|c| c.actor == actor && matches!(sequence, combat::DamageSequence::Attack(_)))
+        {
+            return cast.multiplier;
+        }
         if self.independents.extra_points.is_none()
             || self.action_caster() != Some(actor)
             || !self
@@ -417,6 +435,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         hit: listeners::CalculatedDamage<'_>,
     ) -> Result<(), String> {
         if !hit.real && self.units[hit.actor].ally && !self.units[hit.victim].ally {
+            if let Some(cast) = self.independents.active_elation.as_mut().filter(|c| {
+                c.finale.is_some()
+                    && c.actor == hit.actor
+                    && self
+                        .current_action
+                        .is_some_and(|a| a.definition.id == hit.action)
+            }) {
+                cast.damage = finite(cast.damage + hit.amount, "requested elation damage")?;
+            }
             if let Some(total) = &mut self.independents.moment_damage {
                 *total = finite(*total + hit.amount, "moment damage")?;
             }
@@ -433,6 +460,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         });
     }
 
+    /// 取仍在场的参战角色持有的最高好活当赏。多份状态先逐人合并，再取最高值。
+    pub(super) fn highest_banger(&self) -> f64 {
+        self.living_participants()
+            .map(|i| self.banger(i))
+            .fold(0., f64::max)
+    }
+
     pub(super) fn elation_points(&self, actor: usize) -> f64 {
         let own_moment = || {
             self.action_caster() == Some(actor)
@@ -445,7 +479,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .extra_points
                 .unwrap_or(self.independents.punchlines)
         } else if own_moment() {
-            self.elation_rules(actor).fixed_punchlines
+            self.independents
+                .active_elation
+                .filter(|c| c.actor == actor)
+                .map_or_else(|| self.elation_rules(actor).fixed_punchlines, |c| c.points)
         } else {
             self.banger(actor)
         };
@@ -559,6 +596,116 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .participants()
             .find_map(|(i, u)| (u.id == id).then_some(i))
             .ok_or_else(|| format!("missing performer {id}"))
+    }
+
+    /// 按实际施放时的升格状态选择欢愉技，星神使用压轴动作。
+    pub(super) fn elation_skill(&self, owner: &str) -> Option<&'a str> {
+        let m = &self.input.mechanics;
+        if let Some(star) = m.aha.as_ref().filter(|s| s.owner == owner) {
+            return Some(&star.finale);
+        }
+        let p = m
+            .aha_moment
+            .as_ref()?
+            .performers
+            .iter()
+            .find(|p| p.owner == owner)?;
+        if let Some(promoted) = &p.promoted_action {
+            if self.elation_promoted(self.participant(owner).ok()?) {
+                return Some(promoted);
+            }
+        }
+        Some(&p.action)
+    }
+
+    /// 登记一次定点施放。独立请求不消耗全队笑点，也不触发整次时刻的收尾。
+    pub(super) fn request_elation(
+        &mut self,
+        actor: usize,
+        target: usize,
+        points: f64,
+        multiplier: f64,
+        share: f64,
+    ) -> Result<(), String> {
+        if [points, multiplier, share]
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0.)
+        {
+            return Err("invalid requested elation parameters".into());
+        }
+        let owner = self.units[target].spec.id;
+        if self.elation_skill(owner).is_none() {
+            return Err("missing requested elation skill".into());
+        }
+        let pair = actor != target
+            && self.elation_promoted(actor)
+            && self
+                .input
+                .mechanics
+                .aha
+                .as_ref()
+                .is_some_and(|s| s.owner == owner);
+        self.independents
+            .requested_elation
+            .push_back(RequestedElation {
+                actor: if pair { actor } else { target },
+                points,
+                multiplier: if pair { multiplier } else { 1. },
+                damage: 0.,
+                finale: pair.then_some((target, share)),
+                split: None,
+            });
+        Ok(())
+    }
+
+    pub(super) fn act_requested_elation(&mut self) -> Result<(), String> {
+        let request = self
+            .independents
+            .requested_elation
+            .pop_front()
+            .ok_or("missing requested elation")?;
+        let actor = request.actor;
+        if !self.can_act(actor) || !self.has_selectable_enemy(actor) {
+            return Ok(());
+        }
+        let id = self
+            .elation_skill(self.units[actor].spec.id)
+            .ok_or("missing performer")?;
+        let index = self.units[actor]
+            .spec
+            .actions
+            .find(id, |_| true)
+            .ok_or("missing requested skill")?;
+        let Some(index) = self.moment_action(actor, index)? else {
+            return Ok(());
+        };
+        // 升格的前置欢愉技在出手时锁定全队最高值，后续压轴沿用原指定笑点。
+        let fixed_points = request.points;
+        let mut request = request;
+        if request.finale.is_some() {
+            request.points = self.highest_banger();
+        }
+        self.independents.active_elation = Some(request);
+        let result = self.act(actor, index, CastMode::Moment, None);
+        let done = self
+            .independents
+            .active_elation
+            .take()
+            .ok_or("missing elation context")?;
+        result?;
+        if let Some((star, share)) = done.finale {
+            self.independents
+                .requested_elation
+                .push_front(RequestedElation {
+                    actor: star,
+                    points: fixed_points,
+                    multiplier: 1.,
+                    damage: 0.,
+                    finale: None,
+                    split: Some((done.damage, share)),
+                });
+        }
+        Ok(())
     }
 
     fn perform_skill(&mut self, actor: usize, id: &str) -> Result<(), String> {

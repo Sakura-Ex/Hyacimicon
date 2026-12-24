@@ -1220,6 +1220,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
         if can_start {
+            if !self.state.independents.requested_elation.is_empty() {
+                if self.stop_before_action(cancel) {
+                    return Ok(());
+                }
+                self.phase = Phase::Boundary(InsertWindow::Open);
+                return self.state.act_requested_elation();
+            }
             if !self.state.independents.extra_moments.is_empty() {
                 if self.stop_before_action(cancel) {
                     return Ok(());

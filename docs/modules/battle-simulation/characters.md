@@ -11,7 +11,7 @@
 
 每次交付检查[定期清理与遗留问题](cleanup.md)。已完成 001 至 006、010、015、020、025、030 的检查。030 合并执行五人和十人检查，并追加[六人架构复查](architecture-review-030.md)。
 
-开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 034](priority-checklist.md#图鉴第二十六至三十四位的开场与追击)。
+开场档位、追击分类与待核实项见[图鉴 001 至 005](priority-checklist.md#图鉴前五位的开场与追击)、[图鉴 006 至 010](priority-checklist.md#图鉴第六至十位的开场与追击)、[图鉴 011 至 015](priority-checklist.md#图鉴第十一至十五位的开场与追击)、[图鉴 016 至 020](priority-checklist.md#图鉴第十六至二十位的开场与追击)、[图鉴 021 至 025](priority-checklist.md#图鉴第二十一至二十五位的开场与追击)和[图鉴 026 至 035](priority-checklist.md#图鉴第二十六至三十五位的开场与追击)。
 
 ## 角色数据版本
 
@@ -33,8 +33,9 @@
 | 1 | 032 大丽花 | 001 星神★阿哈，本体 1511 和 151112、151122、151132 各一至三星 | [阿哈专项](../../../core/battle/tests/currency_wars/aha.rs)迁移前后 22 项通过。[大丽花专项](../../../core/battle/tests/currency_wars/dahlia.rs)用阿哈、乱破与前后台大丽花比对反序组装和诊断读回。 |
 | 2 | 033 赛飞儿 | 002 翡翠，本体 1314、前后台 131402 | [翡翠专项](../../../core/battle/tests/currency_wars/jade.rs)检查充能读回、分支和契约。[赛飞儿专项](../../../core/battle/tests/currency_wars/cipher.rs)覆盖两人换位混编、反序组装和诊断回放。 |
 | 3 | 034 遐蝶 | 003 阿格莱雅，本体 1402、前台 140202 和衣匠 | [阿格莱雅](../../../core/battle/tests/currency_wars/aglaea.rs)检查手动分支、织线与剑舞观测、各星魂回放。[遐蝶](../../../core/battle/tests/currency_wars/castorice.rs)检查两只忆灵混编与反序组装。 |
+| 4 | 035 开拓者（欢愉） | 004 不死途，本体 1504、前后台 150402 | [不死途](../../../core/battle/tests/currency_wars/ashveil.rs)检查充能与婪酣读回、手动分支和自动选敌。[开拓者](../../../core/battle/tests/currency_wars/trailblazer.rs)检查两人反序组装、星魂、站位和诊断回放。 |
 
-下一组为 035 开拓者（欢愉）与 004 不死途。下一次五人检查在 035。
+下一组为 036 娜塔莎与 005 卡芙卡。下一次定期清理在 040。
 
 ## 统一组装
 
@@ -69,11 +70,11 @@
 
 欢愉角色在组装时确定技能顺序和监听条件。爻光分别配置结界持续时间、回点时机、附伤目标和二魂的生效条件。砂金·戏浪分别配置追击分类、队友奖励和升格加速。银狼 LV.999 按形态确定额外回合是否消耗变身。三人的规则均按实例名绑定，角色组装时写入 `mechanics.characters`。
 
-已盘点 001 至 034。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光和赛飞儿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花和遐蝶已有前后台两套行为。
+已盘点 001 至 035。前台型为阿哈各费阶、阿格莱雅、卡芙卡、饮月、雪衣、砂金·戏浪、希露瓦、黄泉、昔涟、姬子·启行、银狼 LV.999、椒丘和飞霄。帕姆王与腾荒仅后台。翡翠、不死途、寒鸦、藿藿、符玄、乱破、爻光和赛飞儿有前台本体入口。克拉拉、白厄、缇宝、风堇、千冶·刃、刃、砂金、镜流、罗刹、大丽花、遐蝶和开拓者（欢愉）已有前后台两套行为。
 
 [翡翠](../../../core/battle/src/characters/erudition/jade.rs)已按 4.8 核对。翡翠本体和后台的动作、状态与数值使用强类型键，保留旧名称供场景与观测使用。对照 `dfdfe3337` 和 `1d1c113d0`，技能倍率、星魂与星级参数保持一致。前后台普攻自动选择扩散中心时评估邻位、量子弱点和击破状态。4.8 后台另给当前生命最低者加分。依据为 Avatar_Jade_00_ComplexSkillAI 和 S2 后台评分，公开对照见[后台图鉴](https://wiki.biligame.com/sr/货币战争/翡翠)及[本体英文说明](https://www.prydwen.gg/star-rail/characters/jade)。
 
-[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体采用 4.7 私有快照 `TurnBasedGameData@dfdfe3337` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
+[不死途](../../../core/battle/src/characters/hunt/ashveil.rs)本体已核对 4.8.0 私有快照 `TurnBasedGameData@1d1c113d0` 的角色、技能、星魂、行迹和能力配置。秘技按入战效果处理。角色面板与基础速度、攻击白值由调用方提供。[前台本体回归](../../../core/battle/tests/currency_wars/front_base.rs)检查手动选人、追击、能量、零至六魂自动对照，以及不参战的成员是否被排除在受击和全灭判定之外。合成回归不能替代实战数值校准。
 
 
 [CharacterBuild 与 TeamBuild](../../../core/battle/src/assembly/lineup.rs) 供基础战斗和货币战争共用。已有队员实例提供名称、等级和有效面板，角色配置按实例 ID 绑定。所有队员先准备阵位、资源和元素，再按场上顺序安装技能和队友效果。整队安装失败时保留原场景。
@@ -101,16 +102,16 @@ scene.install_lineup(&builds, team)?;
 
 ## 开发记录
 
-当前已推进到 [034 遐蝶](#034-遐蝶)，下一组是 **035 开拓者（欢愉）与 004 不死途**。下表的未确认项保留到第一版验收。
+当前已推进到 [035 开拓者（欢愉）](#035-开拓者欢愉)，下一组是 **036 娜塔莎与 005 卡芙卡**。下表的未确认项保留到第一版验收。
 
-基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 034 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
+基础角色和共享机制按命途放在 [characters](../../../core/battle/src/characters/)，玩法替换与专属形态放在 [currency_wars/characters](../../../core/battle/src/currency_wars/characters/)。场景负责装配和校验。001 至 035 已统一使用绑定本人身份的装配入口。后续角色沿用上述约定。
 
 | 角色 | 实现范围 | 回归 | 规则依据和缺口 |
 | --- | --- | --- | --- |
 | 001 星神★阿哈 | 基础技能、令使、愿望、欠债与压轴。货币战争 151112、151122、151132 各一至三星替换压轴并借用面板 | [阿哈](../../../core/battle/tests/currency_wars/aha.rs)，含无玩法面板、无星神参演、阻止插队和九种组合 | 待实测笑点返还取整、面板取值时点、护盾与溢出伤害的累计口径。动态共享生命池待接入 |
 | 002 翡翠 | 基础 1314、货币战争智识后台 131402，签约与改签、附伤、扣血、充能、追击、典当、终结技与星魂 | [翡翠](../../../core/battle/tests/currency_wars/jade.rs)，含一至三星、自动选人、操作权限与追击边界 | 待实测同分签约、目标离场与改签时点。前台本体的六魂自选收债人和到期回合顺序待校准 |
 | 003 阿格莱雅 | 常规技能、秘技、行迹、星魂、衣匠与连携，货币战争前台 140202 一至三星的金玫之剑舞和基础连击率 | [战斗回归](../../../core/battle/tests/currency_wars/aglaea.rs)与[剑锋结算](../../../core/battle/src/currency_wars/aglaea_tests.rs)，含自动与手动、翡翠同队、存档和削韧 | 资料已核对。自动治疗暂按衣匠生命低于 50% 处理。倒计时同刻优先级、目标提前死亡和主人临时增益对衣匠的继承范围待核对 |
-| 004 不死途 | 基础 1504、货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/match/tests/character_lineup.rs) | 已接入首领原地转阶段。自动选敌待核。独立增幅同区加算 |
+| 004 不死途 | 基础 1504、货币战争巡猎后台 150402，一至三星、战技、终结技、两种追击、队伍暴伤与零至六魂 | [不死途回归](../../../core/battle/tests/currency_wars/ashveil.rs)和[棋盘混编](../../../core/match/tests/character_lineup.rs) | 已接入首领原地转阶段和 4.8 自动选敌。独立增幅同区加算 |
 | 005 卡芙卡 | 强化基础 1005、货币战争前台 100502，一至三星、零至六魂、秘技、追击、引爆与支配 | [专项回归](../../../core/battle/tests/currency_wars/kafka.rs)和[棋盘混编](../../../core/match/tests/character_lineup.rs) | 怪物控制分类与段数需要场景提供，实战对照见下文 |
 | 006 克拉拉 | 基础 1107、玩法 110702 前后台、一至三星、零至六魂、反击与超级拼装 | [专项回归](../../../core/battle/tests/currency_wars/clara.rs)和[棋盘与改造](../../../core/match/tests/character_lineup.rs) | 已接入改造选择与战斗效果。候选抽取及特殊时序见下文 |
 | 007 丹恒·饮月 | 基础 1213、玩法前台 121302、逆鳞、强化普攻、零至六魂、额外星魂、四项赋能与双龙吟 | [专项回归](../../../core/battle/tests/currency_wars/imbibitor_lunae.rs)和[棋盘选羁绊](../../../core/match/tests/character_lineup.rs) | 真实装备效果、反击削韧和回能待核 |
@@ -141,6 +142,16 @@ scene.install_lineup(&builds, team)?;
 | 032 大丽花 | 虚无 1321、S2 前后台 132102，共舞者、结界、败谢、追击与固定削韧 | [战斗专项](../../../core/battle/tests/currency_wars/dahlia.rs)、[暂离换位](../../../core/match/tests/character_lineup.rs) | 击破当段时序与六魂同分选人见下 |
 | 033 赛飞儿 | 虚无 1406、S2 后台 140602，老主顾、记录、追击、真伤与翻飞之币 | [战斗专项](../../../core/battle/tests/currency_wars/cipher.rs)、[昔涟祝福](../../../core/battle/tests/currency_wars/cyrene.rs)、[整局累计](../../../core/match/tests/character_lineup.rs) | 终结技中途击杀、同生命上限换标与自动选招待实战对照 |
 | 034 遐蝶 | 记忆 1407、S2 前后台 140702，新蕊、死龙、连携、晦翼、龙力和昔涟祝福 | [角色专项](../../../core/battle/tests/currency_wars/castorice.rs)、[忆灵生命](../../../core/battle/tests/timeline/memosprites.rs)、[祝福](../../../core/battle/tests/currency_wars/cyrene.rs) | 见下文 |
+| 035 开拓者（欢愉） | 本体 8009、8010，S2 前后台 800902，指定欢愉技、升格、主播连播 | [专项](../../../core/battle/tests/currency_wars/trailblazer.rs)、[整局换位](../../../core/match/tests/character_lineup.rs) | 见下文 |
+
+### 035 开拓者（欢愉）
+
+[本体](../../../core/battle/src/characters/elation/trailblazer.rs)和 [S2](../../../core/battle/src/currency_wars/characters/elation/trailblazer.rs)采用 4.8.0 `TurnBasedGameData@1d1c113d0`。核对男女主角 PlayerBoy_40 和 PlayerGirl_40、S2 前后台战斗脚本、GridFightFrontSkill、GridFightBackBESkillConfig 与星魂表。公开资料见[货币战争图鉴](https://wiki.biligame.com/sr/货币战争/开拓者•欢愉)、[英文机制说明](https://www.icy-veins.com/honkai-star-rail/elation-trailblazer-guide-best-builds)和 [Prydwen](https://www.prydwen.gg/star-rail/characters/trailblazer-elation/)。
+
+- 普攻两段单攻，战技群攻并按队伍最高好活当赏结算附伤。欢愉技先弹射八次，末段由存活可选敌人均分。每次完整攻击后固定回能和获得笑点。
+- 终结技驱散控制、提供暴伤。目标有欢愉技时单独施放一次，保留共享笑点。其他目标行动提前一半。升格后选中星神★阿哈，开拓者先按全队最高好活当赏施放三倍倍率欢愉技，阿哈再按本次伤害的 20% 均分真伤。
+- S2 前台保留本体操作。后台自动施放战技，终结技只选前台。终结技连播按星级最多存一至三点充能，转移人气主播时保留充能。免费重放不再触发自身连播，重放受限时改给额外回合。
+- 秘技按单次抽取模拟，暂用 0 至 99 中达到 60 视作大成功。探险脚本的跨战未中奖次数、保底及概率阈值还需采样核实。自动选友按输出标签、命途、升格和 S2 战力加分计算，待核对同分及权重全零时的分布。重放遇到特殊终结技的交互仍需实战校准。
 
 ### 034 遐蝶
 
@@ -387,10 +398,10 @@ scene.install_lineup(&builds, team)?;
 ### 004 不死途
 
 - 按 [角色注册表](../../../core/battle/src/assembly/registry.rs)安装 150402，默认初始能量 75，上限 150。角色面板和小行迹由调用方提供。设置 `CharacterBuild.break_damage` 后启用雷削韧。前台使用[常规形态 1504](../../../core/battle/src/characters/hunt/ashveil.rs)，后台以玩法专属被动替代常规行迹。
-- [玩法规则](../../../core/battle/src/currency_wars/characters/hunt/ashveil_back.rs)依据私有数据快照 `TurnBasedGameData@dfdfe3337` 的 4.7 S2 配置。核对 `GridFightBackBESkillConfig` 中 150402 的十二项技能、`GridFightRoleStar`、`GridFightBackRoleRank` 中 15040201 至 15040206、`GridFightRankSkillModify` 和 `BattleEvent_GridFight_S2_Ashveil_00_Ability`。充能取天赋初始 2、上限 3，二魂婪酣上限 24。三星消耗婪酣的每轮倍率为 3.6，与战技附伤倍率分开。
+- [玩法规则](../../../core/battle/src/currency_wars/characters/hunt/ashveil_back.rs)按 4.8.0 `TurnBasedGameData@1d1c113d0` 复查，原 4.7 快照 `dfdfe3337` 的技能、星魂、行迹与后台星级倍率沿用。核对 `GridFightBackBESkillConfig` 中 150402 的十二项技能、`GridFightRoleStar`、`GridFightBackRoleRank` 中 15040201 至 15040206、`GridFightRankSkillModify` 和 `BattleEvent_GridFight_S2_Ashveil_00_Ability`。充能取天赋初始 2、上限 3，二魂婪酣上限 24。三星消耗婪酣的每轮倍率为 3.6，与战技附伤倍率分开。
 - 战技先读取旧饲饵，再转移。前台攻击按命中当时的标记判定，每次攻击固定回能，待执行的同名追击合并。普通追击出手时扣充能。强化追击首击后每轮先扣四层再打两段，敌人全灭时跳过后续攻击。尾击后加层，二魂按整次实际消耗返还并向下取整。
 - [首领原地转阶段](design.md#首领原地转阶段)和实际击杀分别增加两层婪酣。首领等待转阶段时保留饲饵归属，避免同时击杀小怪产生第二个标记。另一名敌人转阶段时，[暂不可选的原持有者](../../../core/battle/tests/currency_wars/ashveil.rs)也保留饲饵。转移和撤销覆盖场上暂不可选者，攻击仍按可选目标结算。阶段清除状态后重新检查饲饵和减防。独立追击可在下一阶段出手，强化追击的剩余群伤只打仍可选的目标。
-- 仍需核对自动战技是否始终优先饲饵、连续攻击排队。三魂与五魂同区加算，四魂按攻击白值计算。以上是配置与合成场景回归结果，尚未逐帧对照实战。
+- 自动普攻按生命、强度和雷弱点击破评分，战技与终结技优先可选饲饵。后台额外检查最低当前生命。普攻和战技分开选敌，手动指定的目标优先。普通和强化追击分别等待出手。仍需实战核对普通、精英、首领强度映射及连续受控后的追击顺序。三魂与五魂同区加算，四魂按攻击白值计算。以上是配置与合成场景回归结果，尚未逐帧对照实战。
 
 ### 003 阿格莱雅
 

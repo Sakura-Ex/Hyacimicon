@@ -43,6 +43,7 @@ mod serval;
 mod silver_wolf_999;
 mod speed;
 mod starskiff;
+mod trailblazer;
 mod tribbie;
 mod xueyi;
 mod yao_guang;

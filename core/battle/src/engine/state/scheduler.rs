@@ -134,6 +134,13 @@ impl PendingQueue {
         });
     }
 
+    /// 重放排队至出队期间占用同一个连播名额，额外回合替代项也算在内。
+    pub(in crate::engine) fn has_pending_replay(&self, actor: usize) -> bool {
+        self.turns
+            .iter()
+            .any(|(_, p)| p.actor == actor && p.target_policy == TargetPolicy::ReplayUltimate)
+    }
+
     pub(in crate::engine) fn has_ultimate(&self, actor: usize) -> bool {
         self.turns
             .iter()

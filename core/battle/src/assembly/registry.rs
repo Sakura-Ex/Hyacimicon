@@ -80,6 +80,19 @@ impl CharacterRegistration {
     }
 }
 
+const TRAILBLAZER_ELATION: CharacterRegistration = CharacterRegistration {
+    id: 8009,
+    growth: PERFORMER,
+    base_id: 8009,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Elation),
+    form: CharacterForm::Base,
+    element: Element::Thunder,
+    row: BattleRow::Front,
+    max_energy: 160.,
+    initial_energy: 0.,
+    install: crate::characters::elation::trailblazer::install,
+};
 const YAO_GUANG: CharacterRegistration = CharacterRegistration {
     id: 1502,
     growth: PERFORMER,
@@ -665,6 +678,19 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 80.,
         install: crate::currency_wars::characters::nihility::blade_sp::install,
         ..BLADE_SP
+    },
+    TRAILBLAZER_ELATION,
+    CharacterRegistration {
+        id: 8010,
+        base_id: 8010,
+        ..TRAILBLAZER_ELATION
+    },
+    CharacterRegistration {
+        id: 800902,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 80.,
+        install: crate::currency_wars::characters::elation::trailblazer::install,
+        ..TRAILBLAZER_ELATION
     },
     YAO_GUANG,
     CharacterRegistration {

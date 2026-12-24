@@ -30,6 +30,12 @@
 - 统一撤销范围。撤销敌方状态覆盖等待转阶段的实例，新增状态和伤害继续过滤零血敌人。常驻减抗在清状态后补挂，入场限定效果沿用原触发点。按 4.8 的 `AllTeammateWithUnselectable` 和 `AllLightTeamWithAllLightTeamUnselectable.RemoveBattleEvent`，大丽花结界和遐蝶治疗加成覆盖界外忆灵并按来源撤销。
 - 隔离修复后的五项专项通过，包含上述四项和死龙退场时的境界清理。死龙用例在原版也通过，作为关联回归保留。见[赛飞儿](../../../core/battle/tests/currency_wars/cipher.rs)、[大丽花](../../../core/battle/tests/currency_wars/dahlia.rs)、[昔涟](../../../core/battle/tests/currency_wars/cyrene.rs)和[遐蝶](../../../core/battle/tests/currency_wars/castorice.rs)。
 
+## 035 第四轮角色迁移
+
+- 按 4.8.0 `TurnBasedGameData@1d1c113d0` 新增 035 开拓者（欢愉），迁移 004 不死途。两人共用单攻选敌评分，本体与 S2 同步核对。下一组为 036 娜塔莎与 005 卡芙卡。040 合并五人、十人和架构复查。
+- 验证了指定欢愉技与阿哈时刻分开结算、升格前置攻击读取全队最高值、压轴只取本次前置攻击伤害、跨波续放、连播及额外回合、混编反序装配与前后台换位。见[角色进度](characters.md#035-开拓者欢愉)。
+- 战斗专项 210 项、整局换位专项 1 项通过。工作区默认 2332 项、全特性 2394 项通过。战斗、运营和整局两种严格 Clippy、全特性私有项 Rustdoc 和格式检查通过。
+
 ## 034 第三轮角色迁移
 
 - 依据 4.8.0 `TurnBasedGameData@1d1c113d0` 新增 034 遐蝶，迁移 003 阿格莱雅与衣匠。已接入昔涟对遐蝶的专属祝福。下一组为 035 开拓者（欢愉）与 004 不死途，完成后执行五人清理。

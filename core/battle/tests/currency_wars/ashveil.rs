@@ -1,4 +1,4 @@
-//! 4.7 S2 后台。面板攻击 10，零防零抗，禁用幸运一击。
+//! 4.8 S2 后台。面板攻击 10，零防零抗，禁用幸运一击。
 use super::quantum_scene;
 use crate::common::*;
 use battle_core::{
@@ -455,7 +455,12 @@ fn changing_bait_only_grants_extra_skill_damage_on_the_next_cast() {
     s.waves[0][0].initial_hp = 50000.;
     s.waves[0][1].stats.max_hp = 40000.;
     s.waves[0][1].initial_hp = 40000.;
-    // 取消战技的自动优先级，让默认选敌命中生命比例较低的未标记目标。
+    // 同时取消饲饵偏好和后台单体评分，让默认选敌命中生命比例较低的未标记目标。
+    s.mechanics
+        .break_blast_targets
+        .get_mut("wolf")
+        .unwrap()
+        .remove(ASHVEIL_SKILL);
     s.mechanics
         .enemy_target_modifiers
         .get_mut("wolf")
@@ -679,4 +684,49 @@ fn follow_up_bonus_belongs_to_front_trace_or_back_kit() {
         );
         assert!(state(&r, "f0").hp < 100000. - 3.);
     }
+}
+
+#[test]
+fn back_charge_and_gluttony_are_independent_after_fork_for_every_rank() {
+    for rank in 0..=6 {
+        let mut s = party(2, 1, rank, 0.);
+        attack(&mut s);
+        s.waves[0][1].initial_hp = 90000.;
+        s.max_actions = 2;
+        let mut original = BattleSession::new(&s, 42).unwrap();
+        let _ = super::next_decision(&mut original);
+        let fork = original.fork().unwrap();
+        let run = |session| super::play_steps(&s, session, &[(1, ActionKind::Basic, None)]);
+        let first = run(fork);
+        let second = run(original);
+        let auto = simulate(&s, 42).unwrap();
+        for r in [&first, &second] {
+            let wolf = state(r, "wolf");
+            for key in ["ashveil.charge", "ashveil.gluttony"] {
+                close(
+                    wolf.dynamic_values[key],
+                    state(&auto, "wolf").dynamic_values[key],
+                );
+            }
+            close(wolf.energy, 18.);
+            close(state(r, "f1").hp, state(&auto, "f1").hp);
+            assert!(state(r, "f1").hp < 89997.);
+        }
+    }
+}
+
+#[test]
+fn back_skill_without_bait_bonus_uses_absolute_health_instead_of_ratio() {
+    let mut s = party(2, 1, 0, 0.);
+    s.mechanics
+        .enemy_target_modifiers
+        .get_mut("wolf")
+        .unwrap()
+        .remove(ASHVEIL_SKILL);
+    s.waves[0][0].initial_hp = 50000.;
+    s.waves[0][1].stats.max_hp = 40000.;
+    s.waves[0][1].initial_hp = 40000.;
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, "f0").hp, 50000.);
+    close(state(&r, "f1").hp, 39850.);
 }

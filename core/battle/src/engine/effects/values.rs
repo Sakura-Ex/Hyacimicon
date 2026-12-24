@@ -368,6 +368,16 @@ impl<F: DamageFormula> State<'_, F> {
             Condition::ElationPromoted => self.elation_promoted(actor),
             Condition::ExtraTurn => self.in_extra_turn(actor),
             Condition::HasBanger => self.banger(actor) > 0.,
+            Condition::AbilityTargetIsSelf => self.bound_target == Some(actor),
+            Condition::HasPendingReplay => self
+                .action_caster()
+                .is_some_and(|i| self.pending.has_pending_replay(i)),
+            Condition::HasElationSkill { target } => {
+                self.any_status_target(actor, target, |u| self.elation_skill(u.spec.id).is_some())?
+            }
+            Condition::IsFreeUltimate => self
+                .current_action
+                .is_some_and(|a| a.mode == CastMode::FreeUltimate),
             Condition::AbilityTargetHasWeakness { element } => {
                 self.target_has_weakness(self.bound_target, *element, "ability")?
             }

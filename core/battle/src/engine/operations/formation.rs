@@ -151,7 +151,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             q.validate()?;
             let center = match q.area {
-                TargetArea::Ally(i) => {
+                TargetArea::Ally(i) | TargetArea::AllyIncludingUnselectable(i) => {
                     if i == recipient {
                         return Ok(true);
                     }
@@ -244,7 +244,7 @@ impl<F: DamageFormula> State<'_, F> {
         use TargetArea as A;
         use TargetOrder as O;
         q.validate()?;
-        if let A::Ally(i) | A::AllyBlast(i) = q.area {
+        if let A::Ally(i) | A::AllyIncludingUnselectable(i) | A::AllyBlast(i) = q.area {
             if !self.units[actor].ally || i >= self.input.allies.len() {
                 return Err("selected ally index outside roster".into());
             }
@@ -288,7 +288,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let ally = self.units[actor].ally == (q.side == TargetSide::Friendly);
         let indices = match &q.area {
-            A::Ally(i) => std::slice::from_ref(i),
+            A::Ally(i) | A::AllyIncludingUnselectable(i) => std::slice::from_ref(i),
             A::AttackTargets => self
                 .finished_attack_recipients(actor)
                 .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
@@ -303,6 +303,7 @@ impl<F: DamageFormula> State<'_, F> {
                 actor,
                 BlastScoring {
                     element,
+                    single: SingleAttackScoring::Toughness,
                     weights: BlastScoring::BREAK,
                     prefer_lowest_hp,
                 },
@@ -347,7 +348,11 @@ impl<F: DamageFormula> State<'_, F> {
                 self.draw_group(actor, action, q, &mut ids[..tied])?
             }
         } else if !matches!(q.order, O::Random | O::WeightedScore)
-            && (q.count == Some(1) || matches!(q.area, A::Ally(_) | A::Slot { .. }))
+            && (q.count == Some(1)
+                || matches!(
+                    q.area,
+                    A::Ally(_) | A::AllyIncludingUnselectable(_) | A::Slot { .. }
+                ))
         {
             let mut best = None;
             self.visit_candidates(actor, q, indices, &frame, |candidate| {
@@ -374,11 +379,11 @@ impl<F: DamageFormula> State<'_, F> {
         Ok((targets, frame))
     }
 
-    /// 按 4.8 的 SelfNeighbour 和指定的单攻或弱点击破评分选择扩散中心。
+    /// 按 4.8 的单攻、弱点击破及邻位权重选择主目标。
     ///
     /// 先按阵位收集存活可选的敌人。后台将最低当前生命的第一名加 1 分，最终同分按阵位取首名。
-    /// 两侧都有可选邻位时邻位分为 100，否则为 10。单攻分按当前韧性是否为正分档，
-    /// 弱点系数只乘第一项。场景的普通、精英和首领分别采用对应类别的首档强度。
+    /// 两侧都有可选邻位时邻位分为 100，否则为 10。单攻分可按生命比例或削韧条件计算。
+    /// 场景的普通、精英和首领分别采用对应类别的首档强度。
     pub(in crate::engine) fn break_blast_target(
         &self,
         actor: usize,
@@ -386,6 +391,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<Option<usize>, String> {
         let BlastScoring {
             element,
+            single: source,
             weights,
             prefer_lowest_hp,
         } = scoring;
@@ -398,23 +404,35 @@ impl<F: DamageFormula> State<'_, F> {
             &self.target_scope(None, 1),
         )?;
         let ids = pool.as_mut_slice();
-        let lowest = ids
-            .iter()
-            .copied()
-            .min_by(|&a, &b| self.units[a].hp.total_cmp(&self.units[b].hp));
+        let lowest = if prefer_lowest_hp {
+            ids.iter()
+                .copied()
+                .min_by(|&a, &b| self.units[a].hp.total_cmp(&self.units[b].hp))
+        } else {
+            None
+        };
+        if weights == [0; 3] {
+            return Ok(lowest.or_else(|| ids.first().copied()));
+        }
         let mut best = None;
         let mut best_score = f64::NEG_INFINITY;
         for &i in ids.iter() {
             let unit = &self.units[i];
-            let neighbors = ids
-                .iter()
-                .filter(|&&j| {
-                    self.units[j]
-                        .position
-                        .is_some_and(|p| adjacent(p, unit.position))
-                })
-                .count();
-            let neighbor_score = if neighbors == 2 { 100. } else { 10. };
+            let neighbor_score = if neighbor > 0.
+                && ids
+                    .iter()
+                    .filter(|&&j| {
+                        self.units[j]
+                            .position
+                            .is_some_and(|p| adjacent(p, unit.position))
+                    })
+                    .count()
+                    == 2
+            {
+                100.
+            } else {
+                10.
+            };
             // 未配置属性削韧的场景也能选敌，仍计入战中植入的弱点。
             let natural = self.input.mechanics.natural_weaknesses.get(unit.spec.id);
             let matches = self.matches_weakness(i, element, natural.map_or(&[], Vec::as_slice));
@@ -422,7 +440,21 @@ impl<F: DamageFormula> State<'_, F> {
             let weak = if matches { 50. } else { 0. };
             let broken = if unit.toughness_broken { 50. } else { 0. };
             let mut base_score = fixed + neighbor * neighbor_score + weak_break * (weak + broken);
-            if single > 0. {
+            if single > 0. && source == SingleAttackScoring::Health {
+                // 4.8 Global_FactorGroups 的 BasePp_Common_SingleAttack：
+                // 两成生命以内取满分，之后线性下降到满血的 1 分。
+                let ratio = (unit.hp / unit.health.max_hp).clamp(0.2, 1.);
+                let health = 1. + 99. * (1. - ratio) / 0.8;
+                // 沿用击破评分的强度映射，普通、精英、首领分别按 1、3、4 档。
+                let strength = if self.is_boss(unit.spec.id) {
+                    0.7
+                } else if self.elite_or_boss(unit.spec.id) {
+                    0.9
+                } else {
+                    1.25
+                };
+                base_score += single * health * strength;
+            } else if single > 0. {
                 let (base, extra) = if unit.toughness > 0. {
                     (1000., 300.)
                 } else {
@@ -448,11 +480,7 @@ impl<F: DamageFormula> State<'_, F> {
                 };
                 base_score += single * (base * weakness + extra + strength);
             }
-            let bonus = if prefer_lowest_hp && lowest == Some(i) {
-                1.
-            } else {
-                0.
-            };
+            let bonus = if lowest == Some(i) { 1. } else { 0. };
             let score = base_score + bonus;
             if score > best_score {
                 best = Some(i);
@@ -571,7 +599,10 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let anchor = frame.anchor;
-        let direct = matches!(q.area, A::Slot { .. } | A::Ally(_));
+        let direct = matches!(
+            q.area,
+            A::Slot { .. } | A::Ally(_) | A::AllyIncludingUnselectable(_)
+        );
         let centered = ally_blast || matches!(q.area, A::Blast | A::ContextBlast);
         for &i in indices {
             let u = &self.units[i];
@@ -589,6 +620,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 A::AttackTargets => u.ally != self.units[actor].ally,
                 A::Ally(index) => u.ally && i == index,
+                A::AllyIncludingUnselectable(index) => u.ally && i == index && pos != P::Beyond,
                 A::Support => pos == P::Support,
                 A::Beyond => pos == P::Beyond,
                 A::Row(row) | A::RowIncludingUnselectable(row) => {
@@ -616,6 +648,7 @@ impl<F: DamageFormula> State<'_, F> {
                 q.area,
                 A::Beyond
                     | A::AllIncludingUnselectable
+                    | A::AllyIncludingUnselectable(_)
                     | A::RowIncludingUnselectable(_)
                     | A::RosterRowIncludingUnselectable(_)
             );

@@ -66,6 +66,60 @@ impl CharacterSetup<'_> {
             .insert(self.allies[self.index].id.clone());
     }
 
+    /// 设置自动选友评分，保留手动指定本人或其他站位队友的能力。
+    pub(crate) fn set_ally_preference(
+        &mut self,
+        action: ActionKey,
+        weights: BTreeMap<String, f64>,
+        promoted: Option<(String, f64)>,
+    ) {
+        self.set_ally_target(action.name(), None);
+        self.mechanics
+            .ally_preferences
+            .entry(self.allies[self.index].id.clone())
+            .or_default()
+            .insert(
+                action.name().into(),
+                crate::model::AllyPreference {
+                    weights,
+                    promoted,
+                    random_bonus: None,
+                },
+            );
+    }
+
+    /// 在已有友方评分上改用输出权重抽选加分者。输入为运营合并忆灵后的最终抽样权重。
+    /// 沿用前台限制，自动选人时只在仍可选的实例中抽取。
+    pub(crate) fn set_ally_random_bonus(
+        &mut self,
+        action: ActionKey,
+        scores: BTreeMap<String, f64>,
+        bonus: f64,
+    ) -> Result<(), String> {
+        for (id, weight) in scores {
+            if !weight.is_finite()
+                || weight < 0.
+                || self
+                    .set_value(crate::model::target_score_key(&id), weight)
+                    .is_some()
+            {
+                return Err(format!("invalid or duplicate ally score {id}"));
+            }
+        }
+        let owner = self.allies[self.index].id.clone();
+        let entry = self.mechanics.ally_preferences.entry(owner).or_default();
+        let p = entry
+            .entry(action.name().into())
+            .or_insert_with(|| crate::model::AllyPreference {
+                weights: BTreeMap::new(),
+                promoted: None,
+                random_bonus: None,
+            });
+        p.promoted = None;
+        p.random_bonus = Some(bonus);
+        Ok(())
+    }
+
     pub(crate) fn set_ally_target(&mut self, action: &str, weights: Option<BTreeMap<String, f64>>) {
         let owner = &self.allies[self.index].id;
         self.mechanics
@@ -110,7 +164,13 @@ impl CharacterSetup<'_> {
         element: Element,
         prefer_lowest_hp: bool,
     ) {
-        self.register_blast(action, element, BlastScoring::WEAK_BREAK, prefer_lowest_hp);
+        self.register_blast(
+            action,
+            element,
+            BlastScoring::WEAK_BREAK,
+            prefer_lowest_hp,
+            SingleAttackScoring::Toughness,
+        );
     }
 
     /// 按单攻、弱点击破、邻位三项百分比配置评分，剩余份额为固定分。
@@ -120,7 +180,13 @@ impl CharacterSetup<'_> {
         element: Element,
         weights: [u8; 3],
     ) {
-        self.register_blast(action, element, weights, false);
+        self.register_blast(
+            action,
+            element,
+            weights,
+            false,
+            SingleAttackScoring::Toughness,
+        );
     }
 
     /// 在相同权重评分上叠加后台最低生命加分。
@@ -130,7 +196,30 @@ impl CharacterSetup<'_> {
         element: Element,
         weights: [u8; 3],
     ) {
-        self.register_blast(action, element, weights, true);
+        self.register_blast(
+            action,
+            element,
+            weights,
+            true,
+            SingleAttackScoring::Toughness,
+        );
+    }
+
+    /// 普通单攻按生命比例和弱点击破评分。有可选的优先标记时先取标记目标。
+    pub(crate) fn prefer_common_attack(
+        &mut self,
+        action: ActionKey,
+        element: Element,
+        [single, weakness]: [u8; 2],
+        prefer_lowest_hp: bool,
+    ) {
+        self.register_blast(
+            action,
+            element,
+            [single, weakness, 0],
+            prefer_lowest_hp,
+            SingleAttackScoring::Health,
+        );
     }
 
     /// 各类评分共用一个动作绑定，手动指定目标时沿用玩家选择。
@@ -140,6 +229,7 @@ impl CharacterSetup<'_> {
         element: Element,
         weights: [u8; 3],
         prefer_lowest_hp: bool,
+        single: SingleAttackScoring,
     ) {
         self.mechanics
             .break_blast_targets
@@ -149,6 +239,7 @@ impl CharacterSetup<'_> {
                 action.into(),
                 BlastScoring {
                     element,
+                    single,
                     weights,
                     prefer_lowest_hp,
                 },
