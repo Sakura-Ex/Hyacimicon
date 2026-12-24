@@ -69,6 +69,14 @@ fn opening_energy_reads_earlier_changes_before_the_technique() {
         );
     }
     let check = |s: &Scenario| {
+        assert_eq!(
+            s.mechanics.priority_triggers[&-92]
+                .iter()
+                .filter(|t| t.owner == OWNER
+                    && matches!(t.effects.as_slice(),[Effect::SummonMemosprite{id}] if id==SPRITE))
+                .count(),
+            1
+        );
         let r = simulate(s, 42).unwrap();
         close(state(&r, OWNER).energy, 175. - 10. + 30. + 10.);
         assert!(state(&r, SPRITE).hp > 0.);
@@ -81,7 +89,7 @@ fn opening_energy_reads_earlier_changes_before_the_technique() {
         // 新版场景往返不重复登记。旧版未保存开场监听，读取时补齐。
         for legacy in [false, true] {
             if legacy {
-                for key in [-80, -60] {
+                for key in [-92, -80, -60] {
                     s.mechanics.priority_triggers.remove(&key);
                 }
             }

@@ -507,14 +507,7 @@ fn passives(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Result<(), St
         )?;
         opening.push(apply(FATIGUE, AllEnemies));
     }
-    if !opening.is_empty() {
-        let start = listener(scene, BattleEvent::BattleStart, false, opening);
-        if b.traces.b1 && b.eidolons >= 1 {
-            scene.add_speed_aura(start);
-        } else {
-            scene.add_trigger(start);
-        }
-    }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     if b.eidolons >= 1 {
         listen(
             scene,

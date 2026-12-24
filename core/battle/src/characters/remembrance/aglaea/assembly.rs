@@ -35,7 +35,7 @@ pub(crate) fn prepare(
     build.validate()?;
     let unit = scene.unit();
     let owner = scene.owner();
-    let id = format!("{owner}/garmentmaker");
+    let id = super::Aglaea::sprite_id(owner);
     if scene.line_row(scene.index()) != Some(BattleRow::Front)
         || unit.max_energy != 350.
         || scene.has_ultimate_resource()
@@ -104,7 +104,7 @@ pub(crate) fn install_pair(
         scene.register_memosprite("garmentmaker", stats, vec![skill], position, rules, vec![])?;
     sprite.inherit_base_speed(SPEED_RATIO);
     sprite.set_automatic();
-    for (priority, effect) in opening(build) {
+    for (priority, effect) in opening(build, id) {
         scene.add_opening(priority, vec![effect]);
     }
     scene.set_aglaea(build, stars);
@@ -112,10 +112,16 @@ pub(crate) fn install_pair(
     Ok(())
 }
 
-/// 本体与 S2 开场均先按实时余额补能，再在秘技档召唤衣匠并攻击。
-pub(crate) fn opening(build: AglaeaBuild) -> impl Iterator<Item = (priority::EnterBattle, Effect)> {
-    use priority::EnterBattle::{CharacterBuff, CharacterDamage};
+/// 秘技初始化时先召唤衣匠，使其能接收开场护盾。补能和攻击分别在各自档位结算。
+pub(crate) fn opening(
+    build: AglaeaBuild,
+    id: &str,
+) -> impl Iterator<Item = (priority::EnterBattle, Effect)> {
+    use priority::EnterBattle::{CharacterBuff, CharacterDamage, CreateMemosprite};
     [
+        build
+            .technique
+            .then(|| (CreateMemosprite, Effect::SummonMemosprite { id: id.into() })),
         build
             .point_b3
             .then_some((CharacterBuff, Effect::CompanionOpeningEnergy)),

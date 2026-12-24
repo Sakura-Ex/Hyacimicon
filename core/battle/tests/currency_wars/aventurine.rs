@@ -366,6 +366,12 @@ fn second_ten_in_both_formations_survive_reversed_registration_and_round_trip() 
             s
         };
         let s = make(false);
+        for key in ["blade.charged", "blade.extra"] {
+            assert_eq!(
+                s.mechanics.insert_abilities["blade"][key].priority,
+                InsertAbilityPriority::Attack
+            );
+        }
         let restored: Scenario =
             serde_json::from_slice(&serde_json::to_vec(&make(true)).unwrap()).unwrap();
         for seed in [1, 42, 123] {
@@ -622,6 +628,91 @@ fn winning_and_crossing_seven_points_queue_both_followups_once() {
         }
     }
     assert!(crossed);
+}
+
+#[test]
+fn fourth_five_separate_opening_buffs_shields_and_attacks() {
+    for back in [false, true] {
+        let row = if back { Back } else { Front };
+        let roles = [
+            ("av", 1304, row),
+            ("wave", 1513, Front),
+            ("serval", 1103, Front),
+            ("blade", 1205, row),
+            ("huo", 1217, row),
+        ];
+        let mut s = quantum_scene(
+            roles
+                .iter()
+                .map(|&(id, _, row)| (unit(id, 100.), row))
+                .collect(),
+            1,
+        );
+        if !back {
+            s.mechanics.currency_wars.clear();
+        }
+        s.max_av = 1.;
+        super::add_elements(
+            &mut s,
+            &[Element::Wind, Element::Thunder, Element::Imaginary],
+        );
+        for u in &mut s.allies {
+            u.stats.defense = 1000.;
+            s.mechanics.base_attack.insert(u.id.clone(), 10.);
+            s.mechanics.base_speed.insert(u.id.clone(), 100.);
+        }
+        let builds = roles.map(|(id, n, _)| {
+            let mut b = CharacterBuild::new(id, if back { n * 100 + 2 } else { n });
+            b.technique = !back;
+            b.traces.b1 = true;
+            b.traces.b2 = true;
+            b.traces.b3 = true;
+            b
+        });
+        s.install_lineup(
+            &builds,
+            TeamBuild {
+                level_base_attack: 100.,
+                moment: Some(AhaMoment {
+                    speed: 100.,
+                    base_damage: 100.,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let m = &s.mechanics;
+        let opening = |owner: &str, at| {
+            assert!(
+                m.priority_triggers.get(&at).is_some_and(|ts| ts
+                    .iter()
+                    .any(|t| t.owner == owner && t.event == BattleEvent::BattleStart)),
+                "{owner} at {at}"
+            )
+        };
+        for id in ["av", "serval", "blade", "huo"] {
+            opening(id, -80);
+        }
+        opening("av", -79);
+        if !back {
+            for id in ["wave", "serval", "blade"] {
+                opening(id, -60);
+            }
+        }
+        let attack = |owner: &str, key: &str| {
+            assert_eq!(
+                m.insert_abilities[owner][key].priority,
+                InsertAbilityPriority::Attack
+            )
+        };
+        attack("av", "aventurine.follow_up");
+        attack("blade", "blade.follow");
+        if back {
+            attack("av", "aventurine.winner_takes_all");
+        }
+        simulate(&s, 42).unwrap();
+    }
 }
 
 #[test]

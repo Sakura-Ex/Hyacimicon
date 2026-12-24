@@ -380,6 +380,7 @@ pub(crate) fn install(
         [12., 15., 21.6][i]
     };
     scene.add_action(winner(ratio));
+    scene.set_insert_ability_priority(WIN, InsertAbilityPriority::Attack);
     // 赢家通吃与盲注追击彼此独立，兑奖时优先扣筹码，下一次结算再检查剩余奖次。
     scene.add_persistent_listener(
         win_ready(),

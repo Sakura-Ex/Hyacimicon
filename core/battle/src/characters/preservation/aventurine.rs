@@ -646,10 +646,15 @@ pub(crate) fn install_with_rules(
     if let Some(uses) = skills.technique_uses {
         opening.extend(technique(scene, uses)?);
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
+    // 坚垣筹码在全队开场防御增益生效后取值。
     if skills.opening_shield {
-        opening.push(r.team_shield(false, r.opening_factor));
+        scene.add_opening(
+            priority::EnterBattle::LateBuff,
+            vec![r.team_shield(false, r.opening_factor)],
+        );
     }
-    listen(scene, BattleEvent::BattleStart, false, opening);
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     talent(scene, r);
     if skills.basic.is_some() {
         automatic(scene, r)?;

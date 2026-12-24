@@ -320,20 +320,14 @@ pub(crate) fn install(
             0.,
             hit(b, Target::AllEnemies, AttackType::Maze, 1., 20.),
         ));
-        scene.add_trigger(Trigger {
-            owner: scene.owner().into(),
-            event: BattleEvent::BattleStart,
-            subject: None,
-            action: None,
-            uses: 0,
-            expires_on: None,
-            duration: 0,
-            effects: vec![Effect::Request {
+        scene.add_opening(
+            priority::EnterBattle::CharacterDamage,
+            vec![Effect::Request {
                 kind: RequestKind::FollowUp,
                 action: Some(TECH.into()),
                 target: Target::SelfUnit,
             }],
-        });
+        );
     }
     scene.set_actions(actions);
     Ok(())

@@ -285,7 +285,7 @@ pub enum BattleArea {
 pub enum EnterBattle {
     /// `GlobalBuffInit` 待设计。
     GlobalBuff = -93,
-    /// `ServantCreate` 待设计。
+    /// `ServantCreate` 已接入阿格莱雅秘技的衣匠创建。
     CreateMemosprite = -92,
     /// `DefineHPSharedGroup` 待设计。
     SharedHp = -91,
@@ -295,13 +295,13 @@ pub enum EnterBattle {
     BeforeBattle = -85,
     /// `CharacterBuffAdv` 待设计。
     EarlyBuff = -81,
-    /// `CharacterBuff` 已接入图鉴前十五位的对应开场增益。
+    /// `CharacterBuff` 已接入图鉴前二十位的对应开场增益。
     CharacterBuff = -80,
-    /// `CharacterLateBuff` 待设计。
+    /// `CharacterLateBuff` 已接入砂金开场护盾。
     LateBuff = -79,
     /// `StanceBreak` 待设计。
     StanceBreak = -70,
-    /// `AvatarDamage` 已接入前五位的对应开场效果、饮月秘技和雪衣秘技申请。
+    /// `AvatarDamage` 已接入前二十位的对应开场攻击或申请，实际施放按各自动作结算。
     CharacterDamage = -60,
     /// `FeverBreak` 待设计。
     FeverBreak = -59,
@@ -311,7 +311,7 @@ pub enum EnterBattle {
     EnemyDamage = -50,
     /// `MonsterInsertAbility` 待设计。
     EnemyInsert = -45,
-    /// `PROG_Default` 待设计。
+    /// `PROG_Default` 已接入寒鸦的开场速度快照。
     Default = 0,
     /// `AvatarLateExcute` 待设计。
     LateCharacter = 10001,

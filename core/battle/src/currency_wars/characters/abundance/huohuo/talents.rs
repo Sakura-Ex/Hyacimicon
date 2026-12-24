@@ -193,7 +193,7 @@ pub(super) fn install(
         },
     );
     opening.push(Effect::request_insert_effects(RESCUE));
-    scene.add_trigger(trigger(BattleEvent::BattleStart, opening));
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     // 持符锁血在逐目标结算时生效。群疗等到动作结束再复查并扣符。
     scene.add_trigger(trigger(
         BattleEvent::UnitHpLost,

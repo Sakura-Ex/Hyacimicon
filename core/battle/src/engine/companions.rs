@@ -35,7 +35,6 @@ impl<F: DamageFormula> State<'_, F> {
         let index = self.opening_link(owner)?;
         let link = &self.companions[index];
         if let Some((name, energy, attack, target)) = link.technique() {
-            self.summon_memosprite(owner, link.sprite_id())?;
             self.change_energy(owner, owner, name, energy, RegularEffect)?;
             self.apply_effects(owner, name, &[attack])?;
             let mark = self.targets(owner, name, target)?.next();

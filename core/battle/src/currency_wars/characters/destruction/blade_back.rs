@@ -390,8 +390,9 @@ pub(crate) fn install(
         duration: 0,
     };
     let opening = vec![consume(0.5), apply(PASSIVE, SelfUnit)];
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening.clone());
+    scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
     scene.add_triggers([
-        trigger(BattleEvent::BattleStart, None, opening.clone()),
         trigger(BattleEvent::Revive, Some(&owner), opening),
         trigger(BattleEvent::HpLost, Some(&owner), on_loss(cap, rank4)),
         trigger(BattleEvent::ActionStart, None, vec![set(TOTAL, n(0.))]),

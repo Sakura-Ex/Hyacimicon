@@ -1,5 +1,5 @@
 use crate::currency_wars::characters::destruction::blade;
-use crate::model::BattleRow;
+use crate::model::{BattleRow, InsertAbilityPriority};
 
 impl super::Scenario {
     /// 独立的前台刃合成双天赋样例。调用方提供面板和常规动作，完整角色通过阵容安装。
@@ -43,6 +43,7 @@ impl super::CharacterSetup<'_> {
             .modifier_definitions
             .insert(kit.damage_id, kit.damage);
         for action in kit.actions {
+            self.set_insert_ability_priority(&action.id, InsertAbilityPriority::Attack);
             self.add_action(action);
         }
         self.add_triggers(kit.triggers);

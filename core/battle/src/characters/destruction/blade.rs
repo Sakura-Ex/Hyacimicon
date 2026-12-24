@@ -511,17 +511,17 @@ pub(crate) fn install(
             vec![apply(TRACES)],
         ));
     }
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     if input.technique {
-        opening.push(consume(0.2));
-        opening.extend(hit(input, AllEnemies, AttackType::Maze, 0.4, n(0.), 0.));
-        opening.push(Effect::AttackFinish);
-    }
-    if !opening.is_empty() {
-        scene.add_trigger(trigger(BattleEvent::BattleStart, None, opening));
+        let mut technique = vec![consume(0.2)];
+        technique.extend(hit(input, AllEnemies, AttackType::Maze, 0.4, n(0.), 0.));
+        technique.push(Effect::AttackFinish);
+        scene.add_opening(priority::EnterBattle::CharacterDamage, technique);
     }
     let mut actions = vec![skill(), basic(input)];
     if let Some(limit) = limit {
         actions.extend([ultimate(input), follow(input)]);
+        scene.set_insert_ability_priority(FOLLOW, InsertAbilityPriority::Attack);
         for event in [
             BattleEvent::BeforeBeingAttacked,
             BattleEvent::AfterBeingAttacked,

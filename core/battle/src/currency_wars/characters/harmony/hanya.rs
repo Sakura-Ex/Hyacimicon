@@ -178,12 +178,7 @@ pub(crate) fn install(
         None,
     )?;
     // 只有后台倍率依赖队友的速度加成。星魂增益仍按角色的开场顺序生效。
-    scene.add_speed_snapshot(trigger(
-        scene,
-        BattleEvent::BattleStart,
-        false,
-        vec![apply(STAGE, SelfUnit)],
-    ));
+    scene.add_opening(priority::EnterBattle::Default, vec![apply(STAGE, SelfUnit)]);
     // GridFightBackRoleRank 12150203、12150205 的 AllMemberGeneralPropertyList。
     if input.eidolons >= 3 {
         let independent = Property::CurrencyWars(CurrencyWarsProperty::IndependentBonus);

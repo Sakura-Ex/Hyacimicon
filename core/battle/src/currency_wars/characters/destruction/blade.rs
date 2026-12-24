@@ -8,9 +8,9 @@ use crate::{
     expression::Expression as Expr,
     mechanics::attributes::{Attribute, Layer, Read},
     model::{
-        Action, ActionKind, AttackType, BattleEvent, BattleRow, CharacterBuild, CharacterSetup,
-        Comparison, Condition, Effect, HpCost, HpStepBonus, LimitScope, RequestKind, Scale,
-        SupportCost, Target, Trigger,
+        priority, Action, ActionKind, AttackType, BattleEvent, BattleRow, CharacterBuild,
+        CharacterSetup, Comparison, Condition, Effect, HpCost, HpStepBonus, LimitScope,
+        RequestKind, Scale, SupportCost, Target, Trigger,
     },
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
@@ -331,7 +331,7 @@ pub(crate) fn install(
         _ => return Err("Blade requires 1 to 3 stars".into()),
     };
     let owner = scene.owner().to_owned();
-    // 秘技也读取减伤转化，开战监听须先于本体的秘技安装。
+    // 减伤转化在开场增益档生效，秘技在后续伤害档读取。
     install_reduction(scene)?;
     base::install(scene, input, true)?;
     let kit = build_front(&owner, input.stars, Some(input))?;
@@ -382,24 +382,15 @@ fn install_reduction(scene: &mut CharacterSetup<'_>) -> Result<(), String> {
             None,
         )
         .map_err(|id| format!("conflicting Blade modifier {id}"))?;
-    for (event, subject) in [
-        (BattleEvent::BattleStart, None),
-        (BattleEvent::Revive, Some(owner.clone())),
-    ] {
-        scene.add_trigger(Trigger {
-            owner: owner.clone(),
-            event,
-            subject,
-            action: None,
-            uses: 0,
-            expires_on: None,
-            duration: 0,
-            effects: vec![Effect::AddModifier {
-                id: id.clone(),
-                target: Target::SelfUnit,
-                stacks: number(1.),
-            }],
-        });
-    }
+    let effects = vec![Effect::AddModifier {
+        id,
+        target: Target::SelfUnit,
+        stacks: number(1.),
+    }];
+    scene.add_opening(priority::EnterBattle::CharacterBuff, effects.clone());
+    scene.add_trigger(Trigger {
+        subject: Some(owner.clone()),
+        ..Trigger::new(owner, BattleEvent::Revive, effects)
+    });
     Ok(())
 }

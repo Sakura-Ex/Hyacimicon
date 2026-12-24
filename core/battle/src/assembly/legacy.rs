@@ -69,18 +69,22 @@ impl crate::model::Mechanics {
     /// 旧场景由引擎在开场前调用组合技能。读取时只补缺少的监听，保留新版场景的显式次序。
     pub(crate) fn restore_companion_openings(&mut self) {
         use crate::{
-            characters::remembrance::aglaea::assembly::opening,
-            model::{BattleEvent, Trigger},
+            characters::remembrance::aglaea::{assembly::opening, Aglaea},
+            model::{BattleEvent, Effect, Trigger},
         };
         let mut missing = Vec::new();
         for (owner, &(build, _)) in &self.characters.aglaea {
-            for (at, effect) in opening(build) {
+            for (at, effect) in opening(build, &Aglaea::sprite_id(owner)) {
                 if !self.triggers_by_priority().any(|t| {
                     t.owner == *owner
                         && t.event == BattleEvent::BattleStart
-                        && t.effects
-                            .iter()
-                            .any(|e| std::mem::discriminant(e) == std::mem::discriminant(&effect))
+                        && t.effects.iter().any(|e| match (e, &effect) {
+                            (
+                                Effect::SummonMemosprite { id },
+                                Effect::SummonMemosprite { id: expected },
+                            ) => id == expected,
+                            _ => std::mem::discriminant(e) == std::mem::discriminant(&effect),
+                        })
                 }) {
                     missing.push((
                         at,

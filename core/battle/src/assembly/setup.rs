@@ -230,22 +230,17 @@ impl CharacterSetup<'_> {
         );
     }
 
-    /// 同一事件的队伍加速先于依赖它的速度快照。其他监听之间保持声明顺序。
+    /// 复活时将快照排在队伍加速之后。开场由 EnterBattle 各档决定顺序。
     pub(crate) fn add_speed_aura(&mut self, trigger: Trigger) {
-        let event = trigger.event;
+        debug_assert_eq!(trigger.event, BattleEvent::Revive);
         self.add_trigger(trigger);
-        for (at, snapshot) in &mut self.after_install.speed_snapshots {
-            if snapshot.event == event {
-                *at = self.mechanics.triggers.len();
-            }
+        for (at, _) in &mut self.after_install.speed_snapshots {
+            *at = self.mechanics.triggers.len();
         }
     }
 
     pub(crate) fn add_speed_snapshot(&mut self, trigger: Trigger) {
-        debug_assert!(matches!(
-            trigger.event,
-            BattleEvent::BattleStart | BattleEvent::Revive
-        ));
+        debug_assert_eq!(trigger.event, BattleEvent::Revive);
         let Some(trigger) = self.bind_trigger(trigger) else {
             return;
         };

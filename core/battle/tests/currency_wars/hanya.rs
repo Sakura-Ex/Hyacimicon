@@ -687,7 +687,7 @@ fn team_bonus_precedes_the_next_allies_opening_hit() {
 }
 
 #[test]
-fn only_the_speed_snapshot_waits_for_later_team_haste() {
+fn team_buffs_precede_technique_damage_and_the_speed_snapshot() {
     for (row, id) in [(Front, 1217), (Back, 121702)] {
         let mut s = raw(true, 1);
         s.max_av = 1.;
@@ -712,7 +712,7 @@ fn only_the_speed_snapshot_waits_for_later_team_haste() {
         )
         .unwrap();
         let r = simulate(&s, 42).unwrap();
-        // 希露瓦先攻击，随后藿藿提供 12% 加速。寒鸦的增伤和速度分别在对应时刻生效。
+        // 寒鸦增伤和藿藿加速先于希露瓦秘技，寒鸦随后按加速后的面板取快照。
         close(loss(&r, "f0"), 5. * 1.03);
         close(state(&r, "h").speed, (100. + 100. * 0.12) * 1.6);
     }
