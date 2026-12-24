@@ -904,13 +904,21 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
 ];
 
 impl Team {
-    /// 全局技按账号可用状态安装一次。手写基础场景可从本场参战的角色推断持有状态。
-    pub(super) fn install_global_skills(&self, scene: &mut Scenario) -> Result<(), String> {
-        let ready = self.input.castorice_global_ready.unwrap_or_else(|| {
-            scene.mechanics.currency_wars.is_empty()
-                && self.base_ids().values().any(|&id| id == CASTORICE.base_id)
-        });
-        if ready {
+    /// 按账号持有或试用参战资格安装一次月茧。转化后的队员与养成输入按同一下标对应，
+    /// 保留原始形态编号以区分基础遐蝶和共享基础编号的货币战争棋子。
+    pub(super) fn install_global_skills(
+        &self,
+        scene: &mut Scenario,
+        slots: &[Option<&CharacterBuild>],
+    ) -> Result<(), String> {
+        let owned = self.input.castorice_global_ready;
+        let eligible = owned == Some(true)
+            || scene.participants().any(|(i, unit)| {
+                self.base_ids().get(&unit.id) == Some(&CASTORICE.base_id)
+                    && (self.input.castorice_trial
+                        || owned.is_none() && slots[i].is_some_and(|b| b.id == CASTORICE.id))
+            });
+        if eligible {
             crate::characters::remembrance::castorice::global::install(scene)?;
         }
         Ok(())

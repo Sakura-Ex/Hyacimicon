@@ -520,8 +520,14 @@ fn allied_damage_is_paid_by_the_dragon_but_enemies_cannot_hit_it_directly() {
 }
 
 fn account_scene(avatar: u32, ready: Option<bool>) -> Scenario {
+    global_scene(avatar, ready, false, false)
+}
+
+fn global_scene(avatar: u32, owned: Option<bool>, trial: bool, wars: bool) -> Scenario {
     let mut s = raw(Front, 1);
-    s.mechanics.currency_wars.clear();
+    if !wars {
+        s.mechanics.currency_wars.clear();
+    }
     s.waves[0][0].stats.speed = 300.;
     s.waves[0][0].actions = vec![action("sweep", vec![damage(2000., Target::AllEnemies)])];
     s.install_lineup_with_fixed_allies(
@@ -531,7 +537,8 @@ fn account_scene(avatar: u32, ready: Option<bool>) -> Scenario {
             build_at("c", avatar, Some(0.))
         }],
         TeamBuild {
-            castorice_global_ready: ready,
+            castorice_global_ready: owned,
+            castorice_trial: trial,
             ..Default::default()
         },
     )
@@ -644,4 +651,28 @@ fn third_dragon_turn_forces_breaths_even_after_two_claws() {
         battle_core::engine::BattleStep::Finished(_)
     ));
     close(buds(&battle.into_result().unwrap()), 0.);
+}
+
+#[test]
+fn account_ownership_or_an_active_trial_enables_global_rescue() {
+    for (avatar, owned, trial, wars, expected) in [
+        (BASE, false, true, false, true),
+        (1314, false, true, false, false),
+        (1314, true, false, false, true),
+        (S2, false, false, true, false),
+        (S2, false, true, true, true),
+        (S2, true, false, true, true),
+        (131402, false, true, true, false),
+        (131402, true, false, true, true),
+    ] {
+        let s = global_scene(avatar, Some(owned), trial, wars);
+        let r = simulate(&s, 42).unwrap();
+        for id in ["a", "c"] {
+            assert_eq!(
+                state(&r, id).hp > 0.,
+                expected,
+                "{avatar} {owned} {trial} {id}"
+            );
+        }
+    }
 }

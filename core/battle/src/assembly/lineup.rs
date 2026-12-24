@@ -109,9 +109,11 @@ pub struct AllyScore {
 pub struct TeamBuild {
     /// 账号世界等级。遐蝶在五级及以上按八十级计算新蕊上限，缺省时按在场最高等级推算。
     pub world_level: Option<u8>,
-    /// 账号持有遐蝶且全局保命在本场可用时填 true，未持有、冷却或玩法禁用时填 false。
-    /// 缺省时仅基础战斗中遐蝶本人参战才启用。货币战争后台的保命次数独立计算。
+    /// 账号是否持有遐蝶。持有时所有玩法均启用月茧，无需遐蝶参战。
+    /// 缺省时仅从参战的基础形态（1407）推断持有。显式填 false 仍可通过试用启用。
     pub castorice_global_ready: Option<bool>,
+    /// 本局是否试用遐蝶。试用须有遐蝶实际参战，货币战争前台和后台均可。
+    pub castorice_trial: bool,
     /// 以攻击触发本场战斗的队员实例。缺省时按角色的无开战者规则选人。
     pub initiator: Option<String>,
     /// 本关基础攻击力，供按关卡基础量结算的效果使用。
@@ -443,7 +445,7 @@ impl Scenario {
             if let Some(pair) = &team.input.twin_dragons {
                 links.bind_twin_dragons(lineup, pair, &team.input.imbibitor_lunae)?;
             }
-            team.install_global_skills(scene)?;
+            team.install_global_skills(scene, &slots)?;
             scene.install_team_moment(moment)?;
             after_install.finish_listeners(&mut scene.mechanics.triggers)?;
             scene.finish_memosprite_panels(first_sprite);

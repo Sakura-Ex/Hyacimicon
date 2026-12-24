@@ -1,6 +1,6 @@
 //! 遐蝶全局增益「月茧」。依据 4.8.0 的 AvatarGlobalBuffConfig（1407）与
-//! Avatar_GlobalSkill_Castorice_00_Ability。整队装配决定本场是否启用，
-//! 救援由参战角色本人响应，账号持有但遐蝶未入队时也能生效。
+//! Avatar_GlobalSkill_Castorice_00_Ability。各玩法共用同一资格规则，账号持有
+//! 或本局试用的遐蝶实际参战时启用。救援由参战角色本人响应。
 use super::{apply, has, hp, n, not, remove, when, Expr};
 use crate::{
     model::*,
@@ -78,7 +78,7 @@ fn turn_start() -> Effect {
 }
 
 /// 整队装配完成后调用一次。只给初始参战角色登记监听，排除忆灵与独立战斗事件。
-/// 资格由调用方按账号、阵容与玩法判定，状态名称冲突时拒绝重复安装。
+/// 调用方已核对账号持有或试用参战资格，状态名称冲突时拒绝重复安装。
 pub(crate) fn install(scene: &mut Scenario) -> Result<(), String> {
     let keys = [READY, TRIGGERED, COCOON];
     if let Some(key) = keys
