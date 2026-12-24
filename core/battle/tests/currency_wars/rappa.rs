@@ -90,6 +90,9 @@ fn technique_hits_every_target_without_weakness_once() {
     let mut b = build(1317);
     b.technique = true;
     let s = setup(raw(Front, 3, false), b);
+    assert!(s.mechanics.priority_triggers[&-60]
+        .iter()
+        .any(|t| t.owner == "r" && t.event == BattleEvent::BattleStart));
     let d = next(&mut BattleSession::new(&s, 42).unwrap());
     let seen = |id: &str| d.observation.units.iter().find(|u| u.id == id).unwrap();
     close(seen("r").energy, 10.);

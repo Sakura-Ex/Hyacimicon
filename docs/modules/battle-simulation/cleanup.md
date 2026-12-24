@@ -110,6 +110,12 @@
 - [黄泉](../../../core/battle/tests/currency_wars/acheron.rs)的首波秘技击杀后在新波次再次执行。若同一击触发首领换阶段，新阶段保留完整的 12345 生命。[姬子·启行](../../../core/battle/tests/currency_wars/himeko_nova.rs)用首波免费战技、普攻击杀、次波免费战技检查旗帜回合和战技点。[镜流](../../../core/battle/tests/currency_wars/jingliu.rs)检查第二波冻结与一次性资源。
 - [昔涟](../../../core/battle/tests/currency_wars/cyrene.rs)分别验证转阶段后的开波攻击和记录释放。隔离单个动作时同时处理默认监听和优先级监听，避免开场伤害干扰目标数量。符玄沿用患者失效、受控后恢复和复活重选测试。
 
+### 六人混编复查
+
+- [图鉴 026 至 031 混编](../../../core/battle/tests/currency_wars/feixiao.rs)分别组装本体和 S2 阵容，固定站位并反转注册顺序。核对开场档位和插入能力分类，再用种子 1、42、123 各跑 24 个动作，正反序完整战果一致。
+- [乱破](../../../core/battle/tests/currency_wars/rappa.rs)核对回能与群体削韧分档。[罗刹](../../../core/battle/tests/currency_wars/luocha.rs)对照前后台初始残血，验证后台在首个正常回合前展开结界并消耗一层白花急救。前台保留这一层。
+- 工作区默认 2211 项、全特性 2273 项通过，其中全特性战斗集成测试 1797 项通过。
+
 ### 既有组装与数值复查
 
 从 29606156 检查黄泉、昔涟、姬子·启行、镜流、符玄，并将乱破一起纳入通用接口检查。使用 4.7 `dfdfe3337`。[五人混编](../../../core/battle/tests/currency_wars/fu_xuan.rs)固定站位，正反两种登记顺序对照动作和战果，种子 1、42、123。两种不完整组装均在装备回调前拒绝，原场景可重试。[整局换位](../../../core/match/tests/character_lineup.rs)用干净模板和残留反击羁绊模板对照两人的前后台场景和战果，并接入乱破击破面板与敌方韧性。

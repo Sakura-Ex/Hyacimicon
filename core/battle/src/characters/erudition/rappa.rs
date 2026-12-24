@@ -357,7 +357,6 @@ fn vulnerability() -> Expr {
 
 fn technique(profile: BreakDamage) -> Vec<Effect> {
     vec![
-        energy(10.),
         toughness(profile, AllEnemies, n(30.), 1., 0., None),
         area(
             TargetArea::All,
@@ -400,11 +399,10 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
     }
     listen(scene, BattleEvent::Break, on_break);
     if b.technique {
-        let opening = b
-            .break_damage
-            .map(technique)
-            .unwrap_or_else(|| vec![energy(10.)]);
-        listen(scene, BattleEvent::BattleStart, opening);
+        scene.add_opening(priority::EnterBattle::CharacterBuff, vec![energy(10.)]);
+        if let Some(profile) = b.break_damage {
+            scene.add_opening(priority::EnterBattle::CharacterDamage, technique(profile));
+        }
     }
     for id in [BASIC, SKILL, ULT, ENHANCED] {
         if !scene.require_action_modifier(id, SEAL, id == ENHANCED) {

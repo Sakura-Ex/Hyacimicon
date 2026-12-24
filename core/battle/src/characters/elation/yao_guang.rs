@@ -446,18 +446,12 @@ pub(crate) fn install(
     actions.push(action(SKILL, ActionKind::Skill, 30., field));
     scene.auto_skip_with_modifier(SKILL, FIELD);
     if skills.opening_field {
-        scene.add_trigger(Trigger {
-            owner: scene.owner().into(),
-            event: BattleEvent::BattleStart,
-            subject: None,
-            action: None,
-            uses: 0,
-            expires_on: None,
-            duration: 0,
-            effects: vec![Effect::RequestAreaSkill {
+        scene.add_opening(
+            priority::EnterBattle::CharacterInsert,
+            vec![Effect::RequestAreaSkill {
                 action: SKILL.into(),
             }],
-        });
+        );
     }
     actions.extend([
         basic(b, kit, skills.basic_energy),

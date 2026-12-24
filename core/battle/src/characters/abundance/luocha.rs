@@ -283,10 +283,12 @@ impl Kit {
         effects
     }
     fn open(&self, b: &CharacterBuild) -> Vec<Effect> {
-        let mut effects = vec![
-            set(STACKS, n(self.rescue.initial())),
-            set(FIELD, n(if self.permanent { 1. } else { 2. })),
-        ];
+        let mut effects = vec![set(STACKS, n(self.rescue.initial()))];
+        effects.extend(self.activate_field(b));
+        effects
+    }
+    fn activate_field(&self, b: &CharacterBuild) -> Vec<Effect> {
+        let mut effects = vec![set(FIELD, n(if self.permanent { 1. } else { 2. }))];
         effects.extend(self.field(b, true));
         effects
     }
@@ -359,7 +361,7 @@ impl Kit {
         effects
     }
 
-    /// 开局已有残血不触发急救。损血、冷却结束或后台战技开启本次检查，
+    /// 损血、冷却结束、后台开场结界或后台战技结算后发起检查。
     /// 在排队前记录机会，受控导致未入队或出队作废时仍可续救。
     pub(crate) fn request(&self, on_loss: bool) -> Effect {
         let low = if on_loss {
@@ -508,6 +510,7 @@ impl Kit {
         if b.eidolons >= 4 {
             define(scene, FATIGUE, vec![(Property::Fatigue, 0.12)])?;
         }
+        let insert_field = matches!(&skills, Skills::Automatic(_));
         let (mut actions, control) = match skills {
             Skills::Standard { ultimate_scale } => {
                 if b.eidolons >= 6 {
@@ -575,12 +578,21 @@ impl Kit {
         if !ticks.is_empty() {
             listen(scene, BattleEvent::TurnStart, true, ticks);
         }
-        if self.permanent || b.technique || b.technique_uses > 0 {
+        if insert_field {
+            // 后台结界出队前可能已获得白花，开场先初始化层数，展开时保留当前值。
+            opening.push(set(STACKS, n(self.rescue.initial())));
+            let mut effects = self.activate_field(b);
+            effects.push(self.request(false));
+            scene.set_insert_ability_priority(OPEN_FIELD, InsertAbilityPriority::BuffSelf);
+            actions.push(Action::insert_effects(OPEN_FIELD, effects));
+            scene.add_opening(
+                priority::EnterBattle::CharacterInsert,
+                vec![Effect::request_insert_effects(OPEN_FIELD)],
+            );
+        } else if self.permanent || b.technique || b.technique_uses > 0 {
             opening.extend(self.open(b));
         }
-        if !opening.is_empty() {
-            listen(scene, BattleEvent::BattleStart, false, opening);
-        }
+        scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
         // 其他治疗可能在急救出队前抬起所有目标。结束检查时清空本轮候选。
         // 启动和保留检查都允许患者暂时不可选，实际治疗仍要求可选。
         let keep_scanning = Condition::All {

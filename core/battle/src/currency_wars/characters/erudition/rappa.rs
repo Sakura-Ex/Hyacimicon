@@ -78,7 +78,7 @@ pub(crate) fn install(scene: &mut CharacterSetup<'_>, b: &CharacterBuild) -> Res
         None,
     )?;
     opening.extend([apply(PASSIVE, SelfUnit), apply(SPEED, SelfUnit)]);
-    listen(scene, BattleEvent::BattleStart, opening);
+    scene.add_opening(priority::EnterBattle::CharacterBuff, opening);
     listen(
         scene,
         BattleEvent::Break,

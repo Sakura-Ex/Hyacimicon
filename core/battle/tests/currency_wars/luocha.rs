@@ -461,7 +461,26 @@ fn control_delays_the_request_without_reordering_patients_in_both_war_rows() {
 }
 
 #[test]
-fn war_emergency_keeps_the_first_locked_ally_and_does_not_fire_on_initial_hp() {
+fn back_opening_field_checks_initial_hp_before_any_turn() {
+    for row in [Front, Back] {
+        let mut s = raw(row, 1);
+        s.allies[0].initial_hp = 4900.;
+        s.max_actions = 6;
+        s.max_av = 1.;
+        let r = simulate(&install(s, build(120302)), 42).unwrap();
+        let luo = state(&r, "luo");
+        close(luo.dynamic_values["luocha.field_turns"], 1.);
+        if row == Back {
+            assert!(state(&r, "a").hp > 4900.);
+            close(luo.dynamic_values["luocha.stacks"], 0.);
+        } else {
+            close(state(&r, "a").hp, 4900.);
+            close(luo.dynamic_values["luocha.stacks"], 1.);
+        }
+    }
+}
+#[test]
+fn front_emergency_keeps_the_first_locked_ally_and_does_not_fire_on_initial_hp() {
     for (initial, damage_taken, expected_a, expected_b, left) in [
         (9200., 5100., 5706., 4100., 0.),
         (4900., 0., 10000., 4900., 1.),

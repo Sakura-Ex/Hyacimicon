@@ -138,11 +138,7 @@ const KEYS: [&str; 7] = {
 
 pub(super) fn variables() -> impl Iterator<Item = (&'static str, f64)> {
     KEYS.into_iter().enumerate().map(|(slot, key)| {
-        let initial = if slot == PROBABILITY.index() || slot == ARMED.index() {
-            1.
-        } else {
-            0.
-        };
+        let initial = if slot == PROBABILITY.index() { 1. } else { 0. };
         (key, initial)
     })
 }

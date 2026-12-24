@@ -41,6 +41,115 @@ fn inactive_back_row_neither_acts_nor_collects_merit() {
 }
 
 #[test]
+fn catalog_026_to_031_openings_and_inserts_survive_reversed_registration() {
+    use battle_core::elements::Element;
+    for wars in [false, true] {
+        let support = if wars { Back } else { Front };
+        let roles = [
+            ("r", 1317, support),
+            ("yao", 1502, support),
+            ("sw", 1506, Front),
+            ("luo", 1203, support),
+            ("j", 1218, Front),
+            ("fei", 1220, Front),
+        ];
+        let mut s = quantum_scene(
+            roles
+                .iter()
+                .map(|&(id, _, row)| (unit(id, 100.), row))
+                .collect(),
+            2,
+        );
+        if !wars {
+            s.mechanics.currency_wars.clear();
+        }
+        super::add_elements(
+            &mut s,
+            &[
+                Element::Wind,
+                Element::Fire,
+                Element::Imaginary,
+                Element::Physical,
+                Element::Thunder,
+                Element::Ice,
+            ],
+        );
+        for foe in &mut s.waves[0] {
+            foe.stats.max_hp = 1e8;
+            foe.initial_hp = 1e8;
+            s.mechanics
+                .natural_weaknesses
+                .insert(foe.id.clone(), vec![Element::Imaginary, Element::Wind]);
+        }
+        s.max_actions = 24;
+        s.ally_skill_points.initial = 3;
+        let mut party = roles.map(|(id, n, _)| {
+            let mut b = CharacterBuild::new(id, if wars { n * 100 + 2 } else { n });
+            b.technique = !wars;
+            b.traces.b1 = true;
+            b
+        });
+        let mut reversed = s.clone();
+        s.install_lineup(&party, super::elation_team(100.)).unwrap();
+        party.reverse();
+        reversed
+            .install_lineup(&party, super::elation_team(100.))
+            .unwrap();
+        let m = &s.mechanics;
+        let opening = |owner: &str, at| {
+            assert!(
+                m.priority_triggers.get(&at).is_some_and(|ts| ts
+                    .iter()
+                    .any(|t| t.event == BattleEvent::BattleStart && t.owner == owner)),
+                "{owner} at {at}"
+            )
+        };
+        for id in ["r", "luo", "j", "fei"] {
+            opening(id, -80);
+        }
+        opening("yao", -55);
+        opening("sw", -93);
+        if wars {
+            opening("sw", -80);
+            opening("luo", -55);
+            assert_eq!(
+                m.insert_abilities["luo"]["luocha.open_field"].priority,
+                InsertAbilityPriority::BuffSelf
+            );
+        } else {
+            for id in ["j", "fei"] {
+                opening(id, -60);
+            }
+            opening("sw", -55);
+            assert_eq!(
+                m.insert_abilities["sw"]["silver_wolf_999/technique"].priority,
+                InsertAbilityPriority::Attack
+            );
+        }
+        for (owner, key) in [("sw", "silver_wolf_999/box"), ("fei", "feixiao/follow_up")] {
+            assert_eq!(
+                m.insert_abilities[owner][key].priority,
+                InsertAbilityPriority::Attack
+            );
+        }
+        assert_eq!(
+            m.insert_abilities["luo"]["luocha.emergency"].priority,
+            InsertAbilityPriority::HealAlly
+        );
+        for seed in [1, 42, 123] {
+            let a = simulate(&s, seed).unwrap();
+            let b = simulate(&reversed, seed).unwrap();
+            assert_eq!(a.actions, 24);
+            assert_eq!(
+                format!("{a:?}"),
+                format!("{b:?}"),
+                "wars={wars} seed={seed}"
+            );
+        }
+    }
+}
+
+#[test]
 fn mixed_automatic_battles_replay_in_either_build_order() {
     for stars in 1..=3 {
         for rank in 0..=6 {

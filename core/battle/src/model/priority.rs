@@ -283,7 +283,7 @@ pub enum BattleArea {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum EnterBattle {
-    /// `GlobalBuffInit` 待设计。
+    /// `GlobalBuffInit` 已接入银狼 LV.999 的防火墙监听。
     GlobalBuff = -93,
     /// `ServantCreate` 已接入阿格莱雅秘技的衣匠创建。
     CreateMemosprite = -92,
@@ -295,17 +295,17 @@ pub enum EnterBattle {
     BeforeBattle = -85,
     /// `CharacterBuffAdv` 待设计。
     EarlyBuff = -81,
-    /// `CharacterBuff` 已接入图鉴前二十五位的对应开场增益。
+    /// `CharacterBuff` 已接入图鉴前三十一位的对应开场增益。
     CharacterBuff = -80,
     /// `CharacterLateBuff` 已接入砂金开场护盾。
     LateBuff = -79,
     /// `StanceBreak` 待设计。
     StanceBreak = -70,
-    /// `AvatarDamage` 已接入前二十五位的对应开场攻击或申请，实际施放按各自动作结算。
+    /// `AvatarDamage` 已接入前三十一位的对应开场攻击或申请，实际施放按各自动作结算。
     CharacterDamage = -60,
     /// `FeverBreak` 待设计。
     FeverBreak = -59,
-    /// `AvatarInsertAbility` 已接入翡翠后台签约、昔涟开波追击申请和姬子·启行秘技申请。
+    /// `AvatarInsertAbility` 已接入翡翠后台签约、昔涟开波追击、姬子·启行和银狼 LV.999 秘技、爻光领域及后台罗刹结界的申请。
     CharacterInsert = -55,
     /// `MonsterDamage` 待设计。
     EnemyDamage = -50,
