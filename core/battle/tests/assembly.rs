@@ -12,15 +12,13 @@ use battle_core::{
     modifiers::{ModifierDefinition, Property, PropertyChange, StackMode},
 };
 
-const COUNT: VariableKey = VariableKey::new(0, "count");
-
 const HERO: Identity = Identity {
     base_id: 10,
     path: Some(BattlePath::Harmony),
 };
 
 fn hero(setup: &mut UnitSetup<'_>) -> Result<Vec<Action>, String> {
-    setup.bind_variable(COUNT, 1.)?;
+    setup.variable("count", 1.)?;
     Ok(vec![action(
         "hit",
         vec![damage(100., Target::AbilityTarget)],
@@ -31,7 +29,7 @@ fn cone(setup: &mut UnitSetup<'_>, rank: u8) -> Result<(), String> {
     assert_eq!(setup.identity(), HERO);
     assert!(!setup.unit().actions.is_empty());
     let count = setup.team().filter(|m| m.path == HERO.path).count();
-    let key = setup.bind_variable(COUNT, f64::from(rank) * count as f64)?;
+    let key = setup.variable("count", f64::from(rank) * count as f64)?;
     let id = setup.register_modifier(
         "bonus",
         ModifierDefinition {
@@ -307,7 +305,7 @@ fn forks_share_equipment_and_isolate_live_counts() {
     };
     let light_cone = LightConeRegistration {
         install: |s, _| {
-            let key = s.bind_variable(COUNT, 0.)?;
+            let key = s.variable("count", 0.)?;
             let mut trigger = Trigger::new(
                 "",
                 BattleEvent::ActionEnd,
@@ -403,33 +401,62 @@ fn legacy_scenes_and_invalid_equipment_references() {
 }
 
 #[test]
-fn local_slot_and_name_are_unique_only_inside_each_source() {
-    for install in [
-        (|s: &mut UnitSetup<'_>, _| {
-            s.bind_variable(COUNT, 0.)?;
-            s.bind_variable(VariableKey::new(0, "other"), 1.)?;
-            Ok(())
-        }) as fn(&mut UnitSetup<'_>, u8) -> Result<(), String>,
-        |s, _| {
-            s.bind_variable(COUNT, 0.)?;
-            s.bind_variable(VariableKey::new(255, "count"), 1.)?;
+fn duplicate_local_name_fails_without_changing_the_template() {
+    let cone = LightConeRegistration {
+        install: |s, _| {
+            s.variable("count", 0.)?;
+            s.variable("count", 1.)?;
             Ok(())
         },
-    ] {
-        let input = template();
-        let cones = [LightConeRegistration { install, ..CONE }];
-        let catalog = BattleCatalog::new(&[CHARACTER], &cones).unwrap();
-        let pending = catalog.builder(&input).unit(wearer("a")).unit(wearer("b"));
-        assert!(pending.build().unwrap_err().contains("duplicate"));
-        assert!(input.mechanics.dynamic_values.is_empty());
-    }
+        ..CONE
+    };
+    let input = template();
+    let error = BattleCatalog::new(&[CHARACTER], &[cone])
+        .unwrap()
+        .assemble(&input, &[wearer("a"), wearer("b")])
+        .unwrap_err();
+    assert!(error.contains("duplicate variable lc/201/count"));
+    assert!(input.mechanics.dynamic_values.is_empty());
+}
+
+#[test]
+fn automatic_slots_are_independent_beyond_the_old_u8_limit() {
+    let cone = LightConeRegistration {
+        install: |s, _| {
+            for n in 0..=256 {
+                s.variable(&format!("counter_{n}"), f64::from(n))?;
+            }
+            Ok(())
+        },
+        ..CONE
+    };
+    let mut scene = BattleCatalog::new(&[CHARACTER], &[cone])
+        .unwrap()
+        .assemble(&template(), &[wearer("a"), wearer("b")])
+        .unwrap();
+    let (id, _) = scene.instances().light_cones().next().unwrap();
+    let source = InstanceSource::LightCone(id);
+    let first = scene
+        .instances()
+        .bound_variable(source, "counter_0")
+        .unwrap();
+    let last = scene
+        .instances()
+        .bound_variable(source, "counter_256")
+        .unwrap();
+    scene.allies[0].actions[0]
+        .effects
+        .push(first.set(last.read()));
+    let result = simulate(&scene, 42).unwrap();
+    close(state(&result, "a").dynamic_values["lc/201/counter_0"], 256.);
+    close(state(&result, "b").dynamic_values["lc/201/counter_0"], 0.);
 }
 
 #[test]
 fn named_and_bound_access_share_one_value() {
     let cone = LightConeRegistration {
         install: |s, _| {
-            let key = s.bind_variable(VariableKey::new(255, "count"), 2.)?;
+            let key = s.variable("count", 2.)?;
             s.add_trigger_at(
                 0,
                 Trigger::new(
@@ -477,6 +504,11 @@ fn replay_rejects_invalid_layout() {
         .assemble(&template(), &[wearer("a"), wearer("b")])
         .unwrap();
     let mut encoded = serde_json::to_value(&scene).unwrap();
+    let key = &mut encoded["mechanics"]["instances"]["variables"]["a"][1]["key"];
+    assert!(key.get("local").is_none());
+    key["local"] = serde_json::json!(255);
+    let legacy: Scenario = serde_json::from_value(encoded.clone()).unwrap();
+    close(state(&simulate(&legacy, 42).unwrap(), "a").energy, 6.);
     encoded["mechanics"]["instances"]["variables"]["a"][1]["key"]["slot"] = serde_json::json!(0);
     let invalid: Scenario = serde_json::from_value(encoded).unwrap();
     assert!(simulate(&invalid, 42)
@@ -494,7 +526,7 @@ fn recipient_can_read_the_caster_but_cannot_reuse_its_handle() {
     let (cone, _) = scene.instances().equipped(a).unwrap();
     let key = scene
         .instances()
-        .bound_variable(InstanceSource::LightCone(cone), COUNT)
+        .bound_variable(InstanceSource::LightCone(cone), "count")
         .unwrap();
     scene.allies[0].actions[0]
         .effects

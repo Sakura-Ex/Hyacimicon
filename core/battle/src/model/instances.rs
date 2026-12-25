@@ -71,12 +71,11 @@ pub struct LightConeInstance {
     pub active: bool,
 }
 
-/// 仅在本场及其分支中使用。局部编号和来源用于拒绝错误的槽位访问。
+/// 仅在本场及其分支中使用。按槽号访问并核对来源。
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoundVariable {
     pub(crate) source: InstanceSource,
-    pub(crate) local: u8,
     pub(crate) slot: usize,
 }
 
@@ -186,21 +185,13 @@ impl InstanceTable {
         Some((owner, format!("{namespace}/{local}")))
     }
 
-    /// 在组装完成后按来源和声明查找句柄，供场景规则引用。
-    pub fn bound_variable(
-        &self,
-        source: InstanceSource,
-        local: super::VariableKey,
-    ) -> Option<BoundVariable> {
-        let (owner, name) = self.variable_key(source, local.name())?;
+    /// 在组装完成后按来源和局部名查找句柄，供场景规则引用。
+    pub fn bound_variable(&self, source: InstanceSource, local: &str) -> Option<BoundVariable> {
+        let (owner, name) = self.variable_key(source, local)?;
         self.variables
             .get(owner)?
             .iter()
-            .find(|row| {
-                row.key.source == source
-                    && usize::from(row.key.local) == local.index()
-                    && row.name == name
-            })
+            .find(|row| row.key.source == source && row.name == name)
             .map(|row| row.key)
     }
 
@@ -216,6 +207,7 @@ impl InstanceTable {
             return Ok(());
         }
         for (owner, rows) in &self.variables {
+            let mut names = std::collections::BTreeSet::new();
             for (slot, row) in rows.iter().enumerate() {
                 let key = row.key;
                 let (expected, prefix) =
@@ -229,10 +221,7 @@ impl InstanceTable {
                     || slot != key.slot
                     || !valid_name
                     || matches!(key.source, InstanceSource::LightCone(id) if !self.light_cones[id.0].active)
-                    || rows[..slot].iter().any(|r| {
-                        r.name == row.name
-                            || (r.key.source == key.source && r.key.local == key.local)
-                    })
+                    || !names.insert(&row.name)
                     || scene
                         .mechanics
                         .variable_keys

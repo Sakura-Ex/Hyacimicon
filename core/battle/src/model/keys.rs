@@ -33,7 +33,7 @@ macro_rules! character_key {
     };
 }
 
-/// 局部变量声明。装配时由来源限定作用域，旧式直接登记则由持有者限定。
+/// 旧式私有变量声明，编号由持有者限定。新内容通过 UnitSetup::variable 自动分配槽位。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VariableKey {
     slot: super::performers::ResourceId,

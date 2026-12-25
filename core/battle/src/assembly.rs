@@ -7,13 +7,10 @@ use crate::{
 };
 use std::collections::{btree_map::Entry, BTreeMap};
 
+pub use crate::model::instances::{BattlePath, BoundVariable, Identity};
 use crate::model::instances::{
     CharacterInstance, CharacterInstanceId, InstanceSource, InstanceTable, LightConeInstance,
     VariableBinding, VariableLayout,
-};
-pub use crate::model::{
-    instances::{BattlePath, BoundVariable, Identity},
-    VariableKey,
 };
 
 /// 角色定义编号与本体编号可以不同。角色回调独占动作表的生成权。
@@ -320,38 +317,12 @@ impl<'a> UnitSetup<'a> {
         Ok(id)
     }
 
-    /// 局部编号只在本次安装中唯一，稀疏编号不会为未使用的槽分配空间。
-    pub fn bind_variable(
-        &mut self,
-        local: VariableKey,
-        initial: f64,
-    ) -> Result<BoundVariable, String> {
-        let source = self.source;
-        let number = local.index() as u8;
-        if local.name().trim().is_empty()
-            || self.variables.get(self.owner()).is_some_and(|rows| {
-                rows.iter()
-                    .any(|r| r.key.source == source && r.key.local == number)
-            })
-        {
-            return Err(format!(
-                "invalid or duplicate local variable {source:?}/{number}"
-            ));
+    /// 按当前来源登记变量。槽号由引擎分配，同一来源内的局部名必须唯一。
+    pub fn variable(&mut self, local: &str, initial: f64) -> Result<BoundVariable, String> {
+        if local.trim().is_empty() || !initial.is_finite() {
+            return Err(format!("invalid variable {local:?}"));
         }
-        let name = self.variable(local.name(), initial)?;
-        let rows = self.variables.entry(self.unit.id.clone()).or_default();
-        let key = BoundVariable {
-            source,
-            local: number,
-            slot: rows.len(),
-        };
-        rows.push(VariableBinding { key, name });
-        Ok(key)
-    }
-
-    /// 动态变量按实例保存。返回表达式和效果所用的实际键，禁止覆盖已有初值。
-    pub fn variable(&mut self, local: &str, initial: f64) -> Result<String, String> {
-        let (_, key) = self
+        let (_, name) = self
             .instances
             .variable_key(self.source, local)
             .ok_or("unknown variable source")?;
@@ -360,12 +331,16 @@ impl<'a> UnitSetup<'a> {
             .dynamic_values
             .entry(self.unit.id.clone())
             .or_default();
-        match vars.entry(key.clone()) {
-            Entry::Vacant(slot) if initial.is_finite() => {
-                slot.insert(initial);
-                Ok(key)
-            }
-            _ => Err(format!("invalid or duplicate variable {key}")),
-        }
+        let Entry::Vacant(entry) = vars.entry(name.clone()) else {
+            return Err(format!("duplicate variable {name}"));
+        };
+        entry.insert(initial);
+        let rows = self.variables.entry(self.unit.id.clone()).or_default();
+        let key = BoundVariable {
+            source: self.source,
+            slot: rows.len(),
+        };
+        rows.push(VariableBinding { key, name });
+        Ok(key)
     }
 }
