@@ -1,0 +1,288 @@
+//! 验证持有者局部编号、表达式与观测名称之间的映射。
+use crate::common::{action, scenario, state, unit};
+use battle_core::{
+    engine::simulate,
+    model::{ResourceDefinition, Scenario},
+};
+use battle_core::{
+    expression::Expression,
+    model::{Effect, Target},
+    variables::{VariableDefinition, VariableId, VariableRegistrar},
+};
+
+#[derive(Default)]
+struct Registrar(Vec<(String, f64)>);
+
+impl VariableRegistrar for Registrar {
+    fn variable(&mut self, name: &'static str, initial: f64) -> Result<VariableId, String> {
+        let key = format!("scope.{name}");
+        if self.0.iter().any(|(k, _)| k == &key) {
+            return Err(key);
+        }
+        self.0.push((key.clone(), initial));
+        Ok(VariableId::new((self.0.len() - 1) as u16))
+    }
+}
+
+battle_core::variables! {
+    Fields(enabled: bool) prefix "unit." {
+        count = if enabled { 3. } else { 0. };
+        turns as "remaining" = 1.;
+    }
+}
+
+#[test]
+fn variables_bind_scoped_names_and_reuse_them_for_reads_and_writes() {
+    assert_eq!(Fields::NAMES, ["unit.count", "remaining"]);
+    assert_eq!(Fields::definitions(false)[0].initial, 0.);
+    let mut setup = Registrar::default();
+    let vars = Fields::bind(&mut setup, true).unwrap();
+    assert_eq!(
+        setup.0,
+        [
+            ("scope.unit.count".to_owned(), 3.),
+            ("scope.remaining".to_owned(), 1.)
+        ]
+    );
+    assert_eq!(std::mem::size_of::<VariableId>(), 2);
+    assert_eq!(std::mem::size_of_val(&vars.count), 2);
+    assert_eq!(vars.count.id().index(), 0);
+    assert_eq!(vars.turns.id().index(), 1);
+    assert!(matches!(vars.count.read(), Expression::LocalVariable { id } if id == vars.count.id()));
+    assert!(
+        matches!(vars.count.set(vars.turns.read_or(7.)), Effect::SetLocalVariable {
+        id, value: Expression::LocalVariableOrDefault { id: source, default: 7. }
+    } if id == vars.count.id() && source == vars.turns.id())
+    );
+}
+
+#[test]
+fn variables_reject_invalid_definitions_before_registering_them() {
+    let mut setup = Registrar::default();
+    for (name, initial) in [(" ", 1.), ("count", f64::NAN), ("count", f64::INFINITY)] {
+        assert!((VariableDefinition { name, initial })
+            .bind(&mut setup)
+            .is_err());
+    }
+    assert!(setup.0.is_empty());
+}
+
+#[test]
+fn variables_propagate_alias_collisions_to_the_install_transaction() {
+    battle_core::variables! {
+        Aliases prefix "unit." {
+            count = 1.;
+            other as "unit.count" = 2.;
+        }
+    }
+    let mut setup = Registrar::default();
+    assert!(matches!(Aliases::bind(&mut setup), Err(key) if key == "scope.unit.count"));
+    assert_eq!(setup.0, [("scope.unit.count".to_owned(), 1.)]);
+}
+
+fn num(value: f64) -> Expression {
+    Expression::Constant { value }
+}
+
+fn sample() -> Scenario {
+    let mut s = scenario(
+        vec![unit("a", 100.), unit("b", 90.)],
+        vec![vec![unit("foe", 1.)]],
+    );
+    s.max_actions = 2;
+    for (i, owner) in ["a", "b"].iter().enumerate() {
+        let fields = Fields::bind(&mut s.mechanics.variables_for(owner), i == 0).unwrap();
+        assert_eq!(fields.count.id().index(), 0);
+        s.allies[i].actions = vec![action(
+            "count",
+            vec![
+                fields.count.set(Expression::Add {
+                    left: fields.count.read().into(),
+                    right: fields.turns.read_or(100.).into(),
+                }),
+                Effect::SetDynamicValue {
+                    key: "remaining".into(),
+                    target: Target::SelfUnit,
+                    value: fields.count.read(),
+                },
+                fields.count.set(Expression::Add {
+                    left: fields.turns.read().into(),
+                    right: num(10.).into(),
+                }),
+            ],
+        )];
+    }
+    s
+}
+
+#[test]
+fn local_ids_are_per_owner_and_named_access_uses_the_same_values() {
+    let result = simulate(&sample(), 42).unwrap();
+    for (owner, count, remaining) in [("a", 14., 4.), ("b", 11., 1.)] {
+        let values = &state(&result, owner).dynamic_values;
+        assert_eq!(values["unit.count"], count);
+        assert_eq!(values["remaining"], remaining);
+        assert_eq!(values.len(), 2);
+    }
+}
+
+#[test]
+fn missing_value_uses_default_but_missing_id_is_an_error() {
+    let mut s = sample();
+    s.mechanics
+        .dynamic_values
+        .get_mut("a")
+        .unwrap()
+        .remove("remaining");
+    let result = simulate(&s, 42).unwrap();
+    assert_eq!(state(&result, "a").dynamic_values["unit.count"], 113.);
+    let bad = VariableId::new(u16::MAX);
+    for effect in [
+        Effect::SetLocalVariable {
+            id: bad,
+            value: num(1.),
+        },
+        Effect::SetLocalVariable {
+            id: VariableId::new(0),
+            value: Expression::LocalVariableOrDefault {
+                id: bad,
+                default: 9.,
+            },
+        },
+        Effect::SetLocalVariable {
+            id: VariableId::new(0),
+            value: Expression::LocalVariable {
+                id: VariableId::new(1),
+            },
+        },
+    ] {
+        s.allies[0].actions[0].effects = vec![effect];
+        assert!(simulate(&s, 42).is_err());
+    }
+}
+
+#[test]
+fn slot_256_can_be_written_without_overwriting_slot_zero() {
+    static NAMES: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| (0..=256).map(|i| format!("field_{i}")).collect());
+    let mut s = scenario(vec![unit("a", 100.)], vec![vec![unit("foe", 1.)]]);
+    s.max_actions = 1;
+    let mut last = None;
+    for (i, name) in NAMES.iter().enumerate() {
+        let field = VariableDefinition {
+            name,
+            initial: i as f64,
+        }
+        .bind(&mut s.mechanics.variables_for("a"))
+        .unwrap();
+        assert_eq!(field.id().index(), i);
+        last = Some(field);
+    }
+    let high = last.unwrap();
+    s.allies[0].actions = vec![action(
+        "write",
+        vec![high.set(Expression::Add {
+            left: high.read().into(),
+            right: num(1.).into(),
+        })],
+    )];
+    let result = simulate(&s, 42).unwrap();
+    let values = &state(&result, "a").dynamic_values;
+    assert_eq!(values["field_0"], 0.);
+    assert_eq!(values["field_256"], 257.);
+}
+
+#[test]
+fn local_write_respects_active_timer_ownership() {
+    let mut s = sample();
+    s.allies[0].actions[0].effects = vec![
+        Effect::SetTimer {
+            key: "remaining".into(),
+            speed: 100.,
+            remaining_av: num(30.),
+        },
+        Effect::SetLocalVariable {
+            id: VariableId::new(1),
+            value: num(5.),
+        },
+    ];
+    assert!(simulate(&s, 42).unwrap_err().contains("SetTimer"));
+}
+
+#[test]
+fn local_write_respects_ultimate_resource_limit() {
+    let mut s = sample();
+    s.max_actions = 1;
+    s.allies[0].actions.push(battle_core::model::Action {
+        kind: battle_core::model::ActionKind::Ultimate,
+        ..action("burst", vec![crate::common::damage(5., Target::AllEnemies)])
+    });
+    let mut resource = ResourceDefinition::paid(0., 8., 6.);
+    resource.cost = None;
+    resource.dynamic_key = Some("unit.count".into());
+    s.mechanics.resources.insert("a".into(), resource);
+    let result = simulate(&s, 42).unwrap();
+    assert_eq!(state(&result, "a").dynamic_values["unit.count"], 8.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn serialized_layout_preserves_ids_even_when_names_sort_in_reverse() {
+    let s = sample();
+    let raw = serde_json::to_vec(&s).unwrap();
+    let restored: Scenario = serde_json::from_slice(&raw).unwrap();
+    let run = |s| serde_json::to_value(simulate(s, 42).unwrap()).unwrap();
+    assert_eq!(run(&s), run(&restored));
+}
+
+#[test]
+fn registration_skips_reserved_ids_and_never_reassigns_a_name() {
+    use battle_core::model::{Mechanics, VariableKey};
+    let mut rules = Mechanics::default();
+    rules
+        .register_variable_key("a", VariableKey::new(1, "reserved"))
+        .unwrap();
+    let fields = Fields::bind(&mut rules.variables_for("a"), true).unwrap();
+    assert_eq!(fields.count.id().index(), 0);
+    assert_eq!(fields.turns.id().index(), 2);
+    assert!(rules
+        .register_variable_key("a", VariableKey::new(2, "other"))
+        .is_err());
+    assert!(rules.variables_for("a").variable("reserved", 9.).is_err());
+    assert!(rules.variables_for("a").variable("unit.count", 9.).is_err());
+    assert_eq!(rules.dynamic_values["a"]["unit.count"], 3.);
+    assert_eq!(
+        rules
+            .variables_for("a")
+            .variable("next", 0.)
+            .unwrap()
+            .index(),
+        3
+    );
+    assert!(fields
+        .count
+        .read_or(1.)
+        .evaluate(&|_| panic!("unexpected string lookup"))
+        .is_err());
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn replay_layout_rejects_duplicate_names_and_preserves_holes() {
+    let mut json = serde_json::to_value(sample()).unwrap();
+    let names = &mut json["mechanics"]["variable_keys"]["a"];
+    assert_eq!(*names, serde_json::json!(["unit.count", "remaining"]));
+    *names = serde_json::json!(["unit.count", "unit.count"]);
+    assert!(serde_json::from_value::<Scenario>(json.clone()).is_err());
+    json["mechanics"]["variable_keys"]["a"] = serde_json::json!(["unit.count", null, "remaining"]);
+    let mut s: Scenario = serde_json::from_value(json).unwrap();
+    assert!(simulate(&s, 42).is_err());
+    assert_eq!(
+        s.mechanics
+            .variables_for("a")
+            .variable("gap", 2.)
+            .unwrap()
+            .index(),
+        1
+    );
+}

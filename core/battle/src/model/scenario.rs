@@ -632,8 +632,11 @@ pub struct Mechanics {
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub dynamic_values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
     /// 各实例的私有变量布局。初值统一取自 dynamic_values，旧场景按名称访问。
-    #[cfg_attr(feature = "diagnostics", serde(skip))]
-    pub(crate) variable_keys: BTreeMap<String, Vec<crate::model::VariableKey>>,
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub(crate) variable_keys: BTreeMap<String, crate::variables::VariableLayout>,
     /// Empty uses one cycle of max_av. Otherwise their sum must equal max_av.
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub cycles: Vec<f64>,

@@ -36,15 +36,15 @@ macro_rules! character_key {
 /// 角色私有变量。槽号以持有者为单位，名称用于跨角色访问和场景观测。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VariableKey {
-    slot: super::performers::ResourceId,
+    slot: crate::variables::VariableId,
     name: &'static str,
 }
 
 impl VariableKey {
     /// 按角色本地编号声明变量，同一持有者内的编号和名称分别唯一。
-    pub const fn new(slot: u8, name: &'static str) -> Self {
+    pub const fn new(slot: u16, name: &'static str) -> Self {
         Self {
-            slot: super::performers::ResourceId::new(slot),
+            slot: crate::variables::VariableId::new(slot),
             name,
         }
     }

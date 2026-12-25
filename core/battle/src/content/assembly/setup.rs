@@ -1,6 +1,7 @@
 use super::*;
 use crate::elements::ElementProfile;
 use crate::modifiers::ModifierDefinition;
+use crate::variables::{VariableId, VariableRegistrar};
 
 mod common;
 mod destruction;
@@ -73,6 +74,14 @@ impl Scenario {
             moment,
             after_install,
         })
+    }
+}
+
+/// 将宏声明的变量登记到当前参战实例，与显式变量共用槽位。
+impl VariableRegistrar for CharacterSetup<'_> {
+    fn variable(&mut self, name: &'static str, initial: f64) -> Result<VariableId, String> {
+        let owner = &self.allies[self.index].id;
+        self.mechanics.variables_for(owner).variable(name, initial)
     }
 }
 
@@ -313,18 +322,7 @@ impl CharacterSetup<'_> {
         if self.value(key.name()).is_some() {
             return Err(format!("duplicate variable {owner:?}/{}", key.name()));
         }
-        let keys = self
-            .mechanics
-            .variable_keys
-            .entry(owner.clone())
-            .or_default();
-        if keys
-            .iter()
-            .any(|k| k.index() == key.index() || k.name() == key.name())
-        {
-            return Err(format!("duplicate variable binding {owner:?}/{key:?}"));
-        }
-        keys.push(key);
+        self.mechanics.register_variable_key(&owner, key)?;
         self.set_value(key.into(), value);
         Ok(())
     }

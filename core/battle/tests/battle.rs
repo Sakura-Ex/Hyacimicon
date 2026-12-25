@@ -14,3 +14,4 @@ mod session;
 #[cfg(feature = "roster")]
 mod support;
 mod timeline;
+mod variables;

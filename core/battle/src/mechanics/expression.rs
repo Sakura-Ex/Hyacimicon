@@ -1,8 +1,9 @@
-//! Runtime numeric expressions. Variable lookup is supplied by the owning state.
+//! 计算动态数值。持久变量按求值单位的局部编号或显式名称读取，临时变量从调用帧读取。
 use crate::{
     dynamic_scope::DynamicScope,
     mechanics::attributes::{Attribute, Read},
     model::Target,
+    variables::VariableId,
 };
 
 #[derive(Clone, Debug)]
@@ -87,7 +88,19 @@ pub enum Expression {
         /// 要写入、计算或应用的数值。
         value: f64,
     },
-    /// 读取单位持久变量。
+    /// 按当前求值单位的局部编号读取持久变量。编号未登记或尚无值时返回错误。
+    LocalVariable {
+        /// 装配时由持有者分配的编号。
+        id: VariableId,
+    },
+    /// 仅当已登记的槽位为空时使用默认值。未登记的编号仍返回错误。
+    LocalVariableOrDefault {
+        /// 装配时由持有者分配的编号。
+        id: VariableId,
+        /// 槽位为空时参与计算的数值。
+        default: f64,
+    },
+    /// 按名称读取单位持久变量。
     Variable {
         /// 单位或临时作用域中的变量名。
         key: String,
@@ -186,6 +199,15 @@ pub enum TargetContextField {
     Distance,
 }
 
+/// 持久变量在当前求值单位内的寻址方式。
+#[derive(Clone, Copy)]
+pub(crate) enum VariableRef<'a> {
+    /// 按装配时分配的编号直接访问槽位。
+    Local(VariableId),
+    /// 按场景指定的名称访问变量或资源。
+    Named(&'a str),
+}
+
 pub(crate) enum TargetValue<'a> {
     Variable(Target, &'a str, f64),
     Attribute(Target, Attribute, Read),
@@ -219,18 +241,24 @@ impl Expression {
             read: Read::default(),
         }
     }
-    /// Missing bindings and invalid arithmetic fail; neither becomes a zero value.
+    /// 使用名称查询计算表达式。局部编号需要持有者上下文，缺少上下文时返回错误。
     pub fn evaluate(&self, lookup: &impl Fn(&str) -> Option<f64>) -> Result<f64, String> {
         self.evaluate_with_scopes(lookup, &|_, _| None)
     }
-    /// Transient values require an explicit active frame; no unit fallback.
+    /// 分别查询具名持久变量与临时调用帧。此入口没有持有者布局，无法解析局部编号。
     pub fn evaluate_with_scopes(
         &self,
         lookup: &impl Fn(&str) -> Option<f64>,
         scoped: &impl Fn(DynamicScope, &str) -> Option<f64>,
     ) -> Result<f64, String> {
         self.evaluate_in(
-            lookup,
+            &|variable| match variable {
+                VariableRef::Named(key) => Ok(lookup(key)),
+                VariableRef::Local(id) => Err(format!(
+                    "local variable {} requires owner context",
+                    id.index()
+                )),
+            },
             scoped,
             &|_, _| Err("attribute requires combat context".into()),
             None,
@@ -239,9 +267,10 @@ impl Expression {
         )
     }
 
+    /// 子表达式沿用同一持有者。查询失败直接返回错误，只有成功查询到空值时才允许取默认值。
     pub(crate) fn evaluate_in(
         &self,
-        lookup: &impl Fn(&str) -> Option<f64>,
+        lookup: &impl Fn(VariableRef<'_>) -> Result<Option<f64>, String>,
         scoped: &impl Fn(DynamicScope, &str) -> Option<f64>,
         attribute: &impl Fn(Attribute, Read) -> Result<f64, String>,
         health: Option<HealthValues>,
@@ -294,10 +323,16 @@ impl Expression {
             Self::RecoverableHpCap => hp()?.recoverable_hp_cap,
             Self::AccumulatedHpLoss => hp()?.accumulated_hp_loss,
             Self::Event { field } => event(*field)?,
-            Self::Variable { key } => {
-                lookup(key).ok_or_else(|| format!("unresolved dynamic key {key}"))?
+            Self::LocalVariable { id } => lookup(VariableRef::Local(*id))?
+                .ok_or_else(|| format!("unresolved local variable {}", id.index()))?,
+            Self::LocalVariableOrDefault { id, default } => {
+                lookup(VariableRef::Local(*id))?.unwrap_or(*default)
             }
-            Self::VariableOrDefault { key, default } => lookup(key).unwrap_or(*default),
+            Self::Variable { key } => lookup(VariableRef::Named(key))?
+                .ok_or_else(|| format!("unresolved dynamic key {key}"))?,
+            Self::VariableOrDefault { key, default } => {
+                lookup(VariableRef::Named(key))?.unwrap_or(*default)
+            }
             Self::ScopedVariable { scope, key } => scoped(*scope, key)
                 .ok_or_else(|| format!("unresolved {scope:?} dynamic key {key}"))?,
             Self::Add { left, right } => eval(left)? + eval(right)?,

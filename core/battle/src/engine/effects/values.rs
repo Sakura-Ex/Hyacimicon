@@ -2,6 +2,7 @@
 use crate::engine::*;
 use crate::expression::Expression;
 use crate::model::performers::ResourceId;
+use crate::variables::VariableId;
 
 fn compare(l: f64, comparison: Comparison, r: f64) -> bool {
     match comparison {
@@ -58,6 +59,69 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
+    /// 沿用写入自身的选人规则。求值和限幅成功后才更新槽位，回放记录实际写入量。
+    pub(super) fn set_local_variable(
+        &mut self,
+        actor: usize,
+        action: &str,
+        id: VariableId,
+        value: &Expression,
+    ) -> Result<(), String> {
+        for owner in self.state_targets(actor, action, Target::SelfUnit)? {
+            let amount = self.evaluate(owner, value)?;
+            let amount = self.local_variable_amount(owner, id, amount)?;
+            self.units[owner].dynamic_values.set_local(id, amount)?;
+            #[cfg(feature = "diagnostics")]
+            if self.trace {
+                let name = self.units[owner].dynamic_values.local_name(id)?.to_owned();
+                trace!(
+                    self,
+                    "dynamic_value",
+                    actor,
+                    Some(owner),
+                    Some(&name),
+                    Some(amount),
+                    None,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// 仅本人有生效的纯计时条或具名终结技余额时，才取槽名核对写入规则。
+    fn local_variable_amount(
+        &self,
+        owner: usize,
+        id: VariableId,
+        amount: f64,
+    ) -> Result<f64, String> {
+        let unit = &self.units[owner];
+        let mut timers = self.active_timer_keys(owner).peekable();
+        let balance_key = unit
+            .ultimate_resource
+            .and_then(|balance| balance.dynamic_key());
+        if timers.peek().is_none() && balance_key.is_none() {
+            return Ok(amount);
+        }
+        let key = unit.dynamic_values.local_name(id)?;
+        if timers.any(|timer| timer == key) {
+            return Err(format!("use SetTimer to change active timer {key:?}"));
+        }
+        Ok(self.clamp_dynamic_amount(owner, key, amount))
+    }
+
+    /// 具名动态余额按持有者当前上限限幅。绑定到参演者的余额由资源写入路径处理。
+    fn clamp_dynamic_amount(&self, recipient: usize, key: &str, amount: f64) -> f64 {
+        let unit = &self.units[recipient];
+        match unit.ultimate_resource {
+            Some(balance) if balance.dynamic_key() == Some(key) => {
+                balance.clamp(unit, amount, || self.elation_promoted(recipient))
+            }
+            _ => amount,
+        }
+    }
+
+    /// 按名称写入接收者的持久变量，绑定的参演者资源沿用资源写入规则。
     pub(in crate::engine) fn write_dynamic_value(
         &mut self,
         actor: usize,
@@ -65,12 +129,13 @@ impl<F: DamageFormula> State<'_, F> {
         key: &str,
         amount: f64,
     ) -> Result<(), String> {
-        if self.timer_owns_value(recipient, key) {
+        if self.active_timer_keys(recipient).any(|timer| timer == key) {
             return Err(format!("use SetTimer to change active timer {key:?}"));
         }
         self.store_dynamic_value(actor, recipient, key, amount)
     }
 
+    /// 先分流绑定资源，再对具名动态余额限幅。计时条通过此入口写入自身剩余行动值。
     pub(super) fn store_dynamic_value(
         &mut self,
         _actor: usize,
@@ -81,14 +146,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(id) = self.units[recipient].dynamic_values.resolve(key) {
             return self.write_resource(_actor, recipient, id, amount);
         }
-        let amount = match self.units[recipient].ultimate_resource {
-            Some(balance) if balance.dynamic_key() == Some(key) => {
-                balance.clamp(&self.units[recipient], amount, || {
-                    self.elation_promoted(recipient)
-                })
-            }
-            _ => amount,
-        };
+        let amount = self.clamp_dynamic_amount(recipient, key, amount);
         let values = &mut self.units[recipient].dynamic_values;
         if values.update(key, |_| amount).is_none() {
             values.insert(key.to_owned(), amount);

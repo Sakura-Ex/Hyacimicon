@@ -381,6 +381,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     | Effect::SetHpFraction { .. }
                     | Effect::ResetHpLoss { .. }
                     | Effect::Speed { .. }
+                    | Effect::SetLocalVariable { .. }
                     | Effect::SetDynamicValue { .. }
                     | Effect::RandomInteger { .. }
                     | Effect::SetScopedDynamicValue { .. }
@@ -1262,6 +1263,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 for recipient in self.targets(actor, action, target)? {
                     self.make_unit_ready(recipient)?;
                 }
+            }
+            Effect::SetLocalVariable { id, ref value } => {
+                self.set_local_variable(actor, action, id, value)?
             }
             Effect::SetDynamicValue {
                 ref key,
