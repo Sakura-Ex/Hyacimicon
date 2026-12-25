@@ -559,15 +559,55 @@ fn boss_entry_reserves_cipher_and_recurring_aha_gold_together() {
     reach_five(&mut run, rules.aha);
     run.recurring_recruits.push(rules.aha);
     run.set_coins(u32::MAX - 5);
-    let reserved = run.checked_entry_gold(1, None, None).unwrap();
+    let reserved = run
+        .checked_recruit_gold(1, run.recurring_recruits().iter().copied())
+        .unwrap();
     assert_eq!(reserved, 6);
     assert!(matches!(
         run.advance_environment_countdown(1, 0, reserved),
         Err(crate::route::FinishNodeError::BalanceOverflow)
     ));
     assert_eq!(run.coins(), u32::MAX - 5);
-    assert_eq!(
-        run.checked_entry_gold(1, Some(rules.aha), Some(rules.aha)),
-        Some(16)
+    assert_eq!(run.checked_recruit_gold(1, [rules.aha; 3]), Some(16));
+}
+
+#[test]
+fn character_rewards_preserve_refunds_and_reject_overflow_before_opening() {
+    use crate::{CrystalQuality, CrystalReward};
+    let (mut run, rules) = setup();
+    reach_five(&mut run, rules.aha);
+    let id = run.add_crystal(
+        CrystalQuality::Gold,
+        [CrystalReward::Character(rules.aha), CrystalReward::Coins(2)],
     );
+    run.set_coins(u32::MAX - 6);
+    assert!(run.open_crystal(id).is_none());
+    assert_eq!(run.coins(), u32::MAX - 6);
+    run.set_coins(u32::MAX - 7);
+    run.open_crystal(id).unwrap();
+    assert_eq!(run.coins(), u32::MAX);
+}
+
+#[test]
+fn gift_restores_sold_aha_before_recurring_boss_recruitment() {
+    use crate::CrystalReward;
+    let (mut run, rules) = setup();
+    let body = reach_five(&mut run, rules.aha);
+    run.sell_unit(body);
+    run.recurring_recruits.push(rules.aha);
+    let gift = [CrystalReward::Character(rules.aha)];
+    let recruits = crate::items::crystal::reward_characters(&gift)
+        .chain(run.recurring_recruits().iter().copied());
+    let reserved = run.checked_recruit_gold(1, recruits).unwrap();
+    assert_eq!(reserved, 6);
+    run.set_coins(u32::MAX - 5);
+    assert!(matches!(
+        run.advance_environment_countdown(1, 0, reserved),
+        Err(crate::route::FinishNodeError::BalanceOverflow)
+    ));
+    assert!(run.moon_lord_body(rules.aha).is_none());
+    run.set_coins(u32::MAX - 6);
+    run.grant_checked_rewards(gift.into(), run.coins());
+    run.grant_reward_character(rules.aha);
+    assert_eq!(run.coins(), u32::MAX - 1);
 }

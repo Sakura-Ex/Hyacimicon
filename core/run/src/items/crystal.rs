@@ -83,11 +83,12 @@ impl RunState {
         if !self.bench().contains(&None) {
             return None;
         }
-        let pending = &mut self.crystals.pending;
+        let pending = &self.crystals.pending;
         let index = pending.iter().position(|crystal| crystal.id == id)?;
         // 先核对整枚矿的直接金币奖励，子矿要到下次开启时才检查。
         let balance = reward_balance(self.coins, &pending[index].contents)?;
-        let contents = pending.remove(index).contents;
+        self.checked_recruit_gold(balance, reward_characters(&pending[index].contents))?;
+        let contents = self.crystals.pending.remove(index).contents;
         Some(self.grant_checked_rewards(contents, balance))
     }
 
@@ -97,7 +98,9 @@ impl RunState {
         contents: Box<[CrystalReward]>,
         balance: u32,
     ) -> Box<[GrantedCrystalReward]> {
-        let granted = contents
+        // 先写入直接金币，随后招募产生的返金才能保留。
+        self.coins = balance;
+        contents
             .into_vec()
             .into_iter()
             .map(|reward| match reward {
@@ -122,10 +125,18 @@ impl RunState {
                     GrantedCrystalReward::Item(item)
                 }
             })
-            .collect();
-        self.coins = balance;
-        granted
+            .collect()
     }
+}
+
+/// 仅预览立即发放的角色，子矿在单独开启时再结算。
+pub(crate) fn reward_characters(
+    rewards: &[CrystalReward],
+) -> impl Iterator<Item = CharacterId> + '_ {
+    rewards.iter().filter_map(|reward| match reward {
+        CrystalReward::Character(id) => Some(*id),
+        _ => None,
+    })
 }
 
 pub(crate) fn reward_balance(coins: u32, rewards: &[CrystalReward]) -> Option<u32> {

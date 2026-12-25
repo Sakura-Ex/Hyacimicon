@@ -466,7 +466,11 @@ impl RouteProgress {
         let settlement = run.preview_with_perfect(event, opening_coins, perfect);
         let charge = counters.unwrap_or(run.battle_counters).cipher_coins;
         let (entry_gold, reserved) = self
-            .boss_entry_gold(run, charge, None)
+            .entry_gold(
+                run,
+                charge,
+                crate::items::crystal::reward_characters(run.due_gift(steps)),
+            )
             .ok_or(FinishNodeError::BalanceOverflow)?;
         let gift = run.advance_environment_countdown(steps, settlement.gold.total(), reserved)?;
         // 所有可拒绝本次结算的检查均已完成。下一节点入场时须读到本场累计值。
@@ -687,7 +691,7 @@ impl RouteProgress {
             });
         }
         let (entry_gold, reserved) = self
-            .boss_entry_gold(run, run.cipher_coins(), Some(option.character))
+            .entry_gold(run, run.cipher_coins(), [option.character])
             .ok_or(TakeSupplyError::BalanceOverflow)?;
         run.coins()
             .checked_add(reserved)
@@ -724,7 +728,7 @@ impl RouteProgress {
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
         let (entry_gold, _) = self
-            .boss_entry_gold(run, run.cipher_coins(), None)
+            .entry_gold(run, run.cipher_coins(), [])
             .filter(|(_, reserved)| run.coins().checked_add(*reserved).is_some())
             .ok_or(WrongRouteStage {
                 expected: self.stage,
@@ -771,28 +775,53 @@ impl RouteProgress {
     }
 
     /// 返回直接发放的赛飞儿金币、包含招募返金的总额。返金仍由招募流程发放。
-    fn boss_entry_gold(
+    fn entry_gold(
         &self,
         run: &RunState,
         charge: u32,
-        supply: Option<crate::CharacterId>,
+        before: impl IntoIterator<Item = crate::CharacterId>,
     ) -> Option<(u32, u32)> {
-        // 额外补给与首领共用下标，选完补给才正式入场。
-        let index = if self.environment == EnvironmentRoute::SupplyBeforeBoss {
-            if self.stage != RouteStage::SupplyChoice {
-                return Some((0, 0));
-            }
-            self.index
+        let node = self.next_entry();
+        let mut direct = 0;
+        let mut contract = None;
+        if let Some(node) = node
+            && node.kind == NodeKind::Boss
+        {
+            direct = run.cipher_gold(charge);
+            contract = run.boss_recruit(usize::from(node.id.as_bytes()[0] - b'1'));
+        }
+        let recurring = if node.is_some() {
+            run.recurring_recruits()
         } else {
-            self.index + 1
+            &[]
         };
-        let Some(node) = ROUTE.get(index).filter(|node| node.kind == NodeKind::Boss) else {
-            return Some((0, 0));
-        };
-        let plane = usize::from(node.id.as_bytes()[0] - b'1');
-        let direct = run.cipher_gold(charge);
-        let total = run.checked_entry_gold(direct, supply, run.boss_recruit(plane))?;
+        let total = run.checked_recruit_gold(
+            direct,
+            before
+                .into_iter()
+                .chain(recurring.iter().copied())
+                .chain(contract),
+        )?;
         Some((direct, total))
+    }
+
+    /// 补给与首领共用下标。若下一步停在选择界面，常驻招募要等实际入场。
+    fn next_entry(&self) -> Option<RouteNode> {
+        if self.stage == RouteStage::SupplyChoice && ROUTE[self.index].kind == NodeKind::Boss {
+            return Some(ROUTE[self.index]);
+        }
+        ROUTE.get(self.index + 1)?;
+        let mut next = self.clone();
+        next.index += 1;
+        let node = next.current();
+        if node.investment_before_entry
+            || node.kind == NodeKind::Supply
+            || (node.kind == NodeKind::Boss
+                && self.environment == EnvironmentRoute::SupplyBeforeBoss)
+        {
+            return None;
+        }
+        Some(node)
     }
 
     fn advance(
