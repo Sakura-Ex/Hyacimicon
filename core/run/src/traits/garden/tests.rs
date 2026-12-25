@@ -274,3 +274,30 @@ fn ordinary_absent_and_inactive_targets_preserve_bag_and_garden() {
     assert!(run.use_garden_item(snack, exclusive));
     assert_eq!(run.consumables(), &[before[0], before[2]]);
 }
+
+#[test]
+fn cat_thief_tracks_live_residents_after_merges_and_reactivation() {
+    let (mut catalog, _) = catalog();
+    assert!(catalog.bind_s2_chimeras(&[511, 303, 501, 307]));
+    let mut run = RunState::empty(LAYOUT, catalog.into());
+    assert!(run.set_shop_progress(10, 0));
+    for i in 0..3 {
+        let character = run.catalog().character_id(1, i);
+        let unit = run.insert_unit(Unit {
+            character,
+            stars: 1,
+        });
+        run.set_position(Field(i), Some(unit)).unwrap();
+    }
+    for (qty, rate) in [(1, 0.1), (1, 0.2), (2, 0.3)] {
+        for _ in 0..qty {
+            run.traits.garden.as_mut().unwrap().grant(ChimeraId(0), 1);
+        }
+        assert_eq!(run.garden_lucky_hit_rate(), rate);
+        assert_eq!(run.cipher_bonus_coins(), 0);
+    }
+    run.swap_positions(Field(2), Bench(0)).unwrap();
+    assert_eq!(run.garden_lucky_hit_rate(), 0.);
+    run.swap_positions(Bench(0), Field(2)).unwrap();
+    assert_eq!(run.garden_lucky_hit_rate(), 0.3);
+}

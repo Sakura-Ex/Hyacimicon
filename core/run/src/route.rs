@@ -340,24 +340,25 @@ impl RouteProgress {
         run: &mut RunState,
         result: NodeResult,
         progress: f64,
+        counters: session::BattleCounters,
         drops: &mut Vec<crate::CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        if self.current().kind != NodeKind::Reward {
-            return self.finish_combat_node(run, result, progress, drops, below);
-        }
         self.require_stage(RouteStage::BattleStarted)
             .map_err(FinishNodeError::WrongStage)?;
-        self.settle_valid_stage(
-            run,
+        let outcome = if self.current().kind == NodeKind::Reward {
             NodeOutcome::RewardBattle {
                 result,
                 opening_coins: self.battle_opening_coins,
                 progress_percent: progress,
-            },
-            drops,
-            below,
-        )
+            }
+        } else {
+            NodeOutcome::Combat {
+                result,
+                progress_percent: progress,
+            }
+        };
+        self.settle_valid_stage(run, outcome, Some(counters), drops, below)
     }
 
     fn require_settlement_stage(&self) -> Result<(), WrongRouteStage> {
@@ -387,13 +388,14 @@ impl RouteProgress {
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_settlement_stage()
             .map_err(FinishNodeError::WrongStage)?;
-        self.settle_valid_stage(run, outcome, drops, below)
+        self.settle_valid_stage(run, outcome, None, drops, below)
     }
 
     fn settle_valid_stage(
         &mut self,
         run: &mut RunState,
         outcome: NodeOutcome,
+        counters: Option<session::BattleCounters>,
         drops: &mut Vec<crate::CrystalDrop>,
         mut below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
@@ -460,6 +462,10 @@ impl RouteProgress {
         let perfect = perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. });
         let settlement = run.preview_with_perfect(event, opening_coins, perfect);
         let gift = run.advance_environment_countdown(steps, settlement.gold.total())?;
+        // 所有可拒绝本次结算的检查均已完成。下一节点入场时须读到本场累计值。
+        if let Some(counters) = counters {
+            run.battle_counters = counters;
+        }
         if let Some(loss) = health_loss {
             run.settle_combat_health(loss);
         }
@@ -521,7 +527,7 @@ impl RouteProgress {
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_stage(RouteStage::NodeEntered)
             .map_err(FinishNodeError::WrongStage)?;
-        self.settle_valid_stage(run, NodeOutcome::TeaBreakClaimed, drops, below)
+        self.settle_valid_stage(run, NodeOutcome::TeaBreakClaimed, None, drops, below)
     }
 
     pub fn finish_reward_battle(
@@ -772,6 +778,10 @@ impl RouteProgress {
     }
 
     fn enter(&mut self, run: &mut RunState, below: impl FnMut(usize) -> usize) -> RouteChange {
+        // 额外补给与首领共用路线下标。仅在选完补给、正式进入首领时发放一次。
+        if ROUTE[self.index].kind == NodeKind::Boss {
+            run.grant_cipher_gold();
+        }
         self.stage = RouteStage::NodeEntered;
         self.entered_nodes += 1;
         run.enter_svarog_node();
