@@ -611,3 +611,53 @@ fn gift_restores_sold_aha_before_recurring_boss_recruitment() {
     run.grant_reward_character(rules.aha);
     assert_eq!(run.coins(), u32::MAX - 1);
 }
+
+#[test]
+fn investment_checks_refund_but_lethal_defeat_skips_the_next_entry() {
+    use crate::{
+        CompletedNode, Health, NodeResult,
+        route::{NodeOutcome, RouteChange, RouteProgress, RouteStage},
+    };
+    let (mut run, rules) = setup();
+    reach_five(&mut run, rules.aha);
+    run.set_health(Health {
+        current: 1,
+        maximum: 100,
+    });
+    let mut route = RouteProgress::default();
+    route.complete_node(&mut run, |_| 0).unwrap();
+    route.complete_node(&mut run, |_| 0).unwrap();
+    assert_eq!(route.stage(), RouteStage::InvestmentChoice);
+    run.recurring_recruits.push(rules.aha);
+    run.set_coins(u32::MAX - 4);
+    let before = route.clone();
+    assert_eq!(
+        route
+            .complete_investment(&mut run, |_| 0)
+            .unwrap_err()
+            .actual,
+        RouteStage::BalanceOverflow
+    );
+    assert_eq!(route, before);
+    run.set_coins(u32::MAX - 5);
+    route.complete_investment(&mut run, |_| 0).unwrap();
+    assert_eq!(run.coins(), u32::MAX);
+    let income = run
+        .preview_node(CompletedNode::Battle(NodeResult::Loss), u32::MAX)
+        .gold
+        .total();
+    run.set_coins(u32::MAX - income);
+    route.start_battle(&run).unwrap();
+    let (_, next) = route
+        .finish_node(
+            &mut run,
+            NodeOutcome::Combat {
+                result: NodeResult::Loss,
+                progress_percent: 0.,
+            },
+            |_| 0,
+        )
+        .unwrap();
+    assert_eq!(next, RouteChange::Finished);
+    assert_eq!(run.coins(), u32::MAX);
+}
