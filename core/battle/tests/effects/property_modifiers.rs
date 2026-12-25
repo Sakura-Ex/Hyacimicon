@@ -528,3 +528,20 @@ fn vulnerability_uses_only_the_target_panel_and_active_modifier_sources() {
     assert_eq!(active[0].source, "enemy");
     assert_eq!(active[0].stacks, 1);
 }
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn new_runtime_properties_and_condition_round_trip_json() {
+    for property in [
+        Property::BasicDamageBonus,
+        Property::UltimateOrInsertDefenseIgnore,
+    ] {
+        let json = serde_json::to_string(&property).unwrap();
+        let back: Property = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, property);
+    }
+    let cond = Condition::SingleAllyTarget;
+    let json = serde_json::to_string(&cond).unwrap();
+    let back: Condition = serde_json::from_str(&json).unwrap();
+    assert!(matches!(back, Condition::SingleAllyTarget));
+}

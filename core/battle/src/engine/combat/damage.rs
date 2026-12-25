@@ -214,6 +214,14 @@ impl<F: DamageFormula> State<'_, F> {
                     modifiers.bonus_against_dot(&self.units[victim].modifiers)?;
                 let ultimate =
                     attack_type == AttackType::Ultimate || regarded == Some(AttackType::Ultimate);
+                let basic = direct
+                    && self.attack.owner == Some(actor)
+                    && self
+                        .current_action
+                        .is_some_and(|a| a.kind == ActionKind::Basic);
+                if basic {
+                    attacker.damage_bonus += modifiers.delta(Property::BasicDamageBonus)?;
+                }
                 if can_crit {
                     let bonus = modifiers.delta(Property::CritRateAgainstDebuffed)?;
                     if bonus != 0. && self.debuff_count(victim) > 0 {
@@ -225,13 +233,22 @@ impl<F: DamageFormula> State<'_, F> {
                         modifiers.delta(Property::UltimateResistancePenetration)?;
                     attacker.damage_bonus += modifiers.delta(Property::UltimateDamageBonus)?;
                 }
-                if attack_type == AttackType::Insert || regarded == Some(AttackType::Insert) {
+                let insert =
+                    attack_type == AttackType::Insert || regarded == Some(AttackType::Insert);
+                if insert {
                     // 直接伤害本身算命中，附加伤害按 counts_as_hit 判定。
                     if (!ADDITIONAL || counts_as_hit) && self.attack.owner == Some(actor) {
                         self.attack.insert_hit = true;
                     }
                     attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
                     attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
+                }
+                if ultimate || insert {
+                    attacker.defense_ignore = finite(
+                        attacker.defense_ignore
+                            + modifiers.delta(Property::UltimateOrInsertDefenseIgnore)?,
+                        "ultimate or insert defense ignore",
+                    )?;
                 }
                 if attack_type == AttackType::Elation {
                     self.elation_hit_stats(&mut attacker);
@@ -247,11 +264,6 @@ impl<F: DamageFormula> State<'_, F> {
                         .modifiers
                         .delta(Property::UltimateVulnerability)?;
                 }
-                let basic = direct
-                    && self.attack.owner == Some(actor)
-                    && self
-                        .current_action
-                        .is_some_and(|a| a.kind == ActionKind::Basic);
                 let mut result = self.calculate_damage(HitContext {
                     actor,
                     victim,

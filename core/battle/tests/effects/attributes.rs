@@ -342,3 +342,424 @@ fn live_speed_uses_restored_hp_without_resetting_distance() {
         close(r.elapsed_av, at + (10000. - 110. * at) / speed);
     }
 }
+
+#[test]
+fn basic_damage_bonus_and_scoped_defense_ignore_apply_only_to_matching_hits() {
+    use battle_core::elements::{DamageElement, Element, ElementProfile};
+
+    let hit = |attack_type: AttackType| Effect::ElementalDamage {
+        scale: Scale::Attack,
+        ratio: num(1.0),
+        flat: num(0.0),
+        element: DamageElement::Fixed {
+            element: Element::Physical,
+        },
+        attack_type,
+        can_crit: false,
+        target: Target::AbilityTarget,
+    };
+    let dmg = |bonus: f64, ignore: f64| {
+        100.0 * (1.0 + bonus) * (1000.0 / (1000.0 + 1000.0 * (1.0 - ignore)))
+    };
+    let setup_scene =
+        |mut hero: Unit, enemy: Unit, max_actions: u32, extra_props: Vec<PropertyChange>| {
+            hero.stats.level = 80;
+            hero.stats.attack = 100.0;
+            hero.stats.crit_rate = 0.0;
+            hero.initial_energy = 100.0;
+            hero.max_energy = 100.0;
+            let mut s = scenario(vec![hero], vec![vec![enemy]]);
+            s.max_actions = max_actions;
+            s.mechanics.element_profiles.insert(
+                "hero".into(),
+                ElementProfile {
+                    damage_bonus: [(Element::Physical, 0.0)].into_iter().collect(),
+                    resistance: Default::default(),
+                },
+            );
+            s.mechanics.element_profiles.insert(
+                "enemy".into(),
+                ElementProfile {
+                    damage_bonus: Default::default(),
+                    resistance: [(Element::Physical, 0.0)].into_iter().collect(),
+                },
+            );
+            let mut props = vec![
+                PropertyChange {
+                    property: Property::BasicDamageBonus,
+                    value: num(0.5),
+                },
+                PropertyChange {
+                    property: Property::UltimateOrInsertDefenseIgnore,
+                    value: num(0.25),
+                },
+            ];
+            props.extend(extra_props);
+            s.mechanics.modifier_definitions.insert(
+                "scoped".into(),
+                ModifierDefinition {
+                    stack_mode: StackMode::ReplaceBySource,
+                    max_stacks: 1,
+                    lifetime: None,
+                    properties: props,
+                },
+            );
+            s.mechanics.triggers.push(Trigger {
+                owner: "hero".into(),
+                event: BattleEvent::BattleStart,
+                subject: None,
+                action: None,
+                uses: 1,
+                expires_on: None,
+                duration: 0,
+                effects: vec![Effect::AddModifier {
+                    id: "scoped".into(),
+                    target: Target::SelfUnit,
+                    stacks: num(1.0),
+                }],
+            });
+            s
+        };
+    let make_enemy = || {
+        let mut enemy = unit("enemy", 10.0);
+        enemy.stats.max_hp = 10_000.0;
+        enemy.initial_hp = 10_000.0;
+        enemy.stats.defense = 1000.0;
+        enemy.stats.resistance = 0.0;
+        enemy
+    };
+
+    for (action_id, kind, attack_type, extra_props, expected_loss) in [
+        (
+            "ult",
+            ActionKind::Ultimate,
+            AttackType::Ultimate,
+            vec![],
+            dmg(0.0, 0.25),
+        ),
+        (
+            "ult_as_fua",
+            ActionKind::Ultimate,
+            AttackType::Ultimate,
+            vec![PropertyChange {
+                property: Property::UltimateAsFollowUp,
+                value: num(1.0),
+            }],
+            dmg(0.0, 0.25),
+        ),
+        (
+            "basic",
+            ActionKind::Basic,
+            AttackType::Direct,
+            vec![],
+            dmg(0.5, 0.0),
+        ),
+        (
+            "fua",
+            ActionKind::FollowUp,
+            AttackType::Insert,
+            vec![],
+            dmg(0.0, 0.25),
+        ),
+        (
+            "skill",
+            ActionKind::Skill,
+            AttackType::Direct,
+            vec![],
+            dmg(0.0, 0.0),
+        ),
+    ] {
+        let mut hero = unit("hero", 100.0);
+        hero.actions = if kind == ActionKind::FollowUp {
+            vec![
+                Action {
+                    id: "trigger".into(),
+                    kind: ActionKind::Skill,
+                    sp_cost: 0,
+                    sp_gain: 0,
+                    energy_cost: 0.0,
+                    energy_gain: 0.0,
+                    effects: vec![Effect::Request {
+                        kind: RequestKind::FollowUp,
+                        action: Some("fua".into()),
+                        target: Target::SelfUnit,
+                    }],
+                },
+                Action {
+                    id: action_id.into(),
+                    kind,
+                    sp_cost: 0,
+                    sp_gain: 0,
+                    energy_cost: 0.0,
+                    energy_gain: 0.0,
+                    effects: vec![hit(attack_type)],
+                },
+            ]
+        } else {
+            vec![Action {
+                id: action_id.into(),
+                kind,
+                sp_cost: 0,
+                sp_gain: 0,
+                energy_cost: if kind == ActionKind::Ultimate {
+                    100.0
+                } else {
+                    0.0
+                },
+                energy_gain: 0.0,
+                effects: vec![hit(attack_type)],
+            }]
+        };
+        let s = setup_scene(
+            hero,
+            make_enemy(),
+            if kind == ActionKind::FollowUp { 2 } else { 1 },
+            extra_props,
+        );
+        let r = simulate(&s, 11).unwrap();
+        let loss = 10_000.0 - state(&r, "enemy").hp;
+        close(loss, expected_loss);
+    }
+
+    // AdditionalDamage during a Basic action must NOT receive BasicDamageBonus.
+    let mut hero_add = unit("hero", 100.0);
+    hero_add.actions = vec![Action {
+        id: "basic_with_add".into(),
+        kind: ActionKind::Basic,
+        sp_cost: 0,
+        sp_gain: 0,
+        energy_cost: 0.0,
+        energy_gain: 0.0,
+        effects: vec![
+            hit(AttackType::Direct),
+            Effect::AdditionalDamage {
+                from_context: false,
+                scale: Scale::Attack,
+                ratio: num(1.0),
+                flat: num(0.0),
+                element: DamageElement::Fixed {
+                    element: Element::Physical,
+                },
+                attack_type: AttackType::Pursued,
+                can_crit: false,
+                target: Target::AbilityTarget,
+                counts_as_hit: false,
+            },
+        ],
+    }];
+    let r_add = simulate(&setup_scene(hero_add, make_enemy(), 1, vec![]), 11).unwrap();
+    close(
+        10_000.0 - state(&r_add, "enemy").hp,
+        dmg(0.5, 0.0) + dmg(0.0, 0.0),
+    );
+
+    // LinkedAttackInstance direct hit during a Basic action DOES receive BasicDamageBonus
+    // when the linked partner holds the modifier.
+    let mut hero_link = unit("hero", 100.0);
+    hero_link.actions = vec![Action {
+        id: "basic_linked".into(),
+        kind: ActionKind::Basic,
+        sp_cost: 0,
+        sp_gain: 0,
+        energy_cost: 0.0,
+        energy_gain: 0.0,
+        effects: vec![
+            Effect::SummonMemosprite {
+                id: "hero/pet".into(),
+            },
+            Effect::AttackInstance {
+                effects: vec![hit(AttackType::Direct)],
+            },
+            Effect::LinkedAttackInstance {
+                memosprite: "hero/pet".into(),
+                effects: vec![hit(AttackType::Direct)],
+            },
+        ],
+    }];
+    let mut s_link = setup_scene(hero_link, make_enemy(), 1, vec![]);
+    let mut pet = unit("hero/pet", 50.0);
+    pet.stats.level = 80;
+    pet.stats.attack = 100.0;
+    pet.stats.crit_rate = 0.0;
+    pet.actions = vec![idle()];
+    s_link.mechanics.memosprites.push(Memosprite {
+        owner: "hero".into(),
+        unit: pet,
+        position: BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 1,
+        },
+        dismiss_on_owner_death: true,
+        currency_wars: None,
+    });
+    s_link.mechanics.element_profiles.insert(
+        "hero/pet".into(),
+        ElementProfile {
+            damage_bonus: [(Element::Physical, 0.0)].into_iter().collect(),
+            resistance: Default::default(),
+        },
+    );
+    s_link.mechanics.triggers.push(Trigger {
+        owner: "hero".into(),
+        event: BattleEvent::MemospriteEnter,
+        subject: None,
+        action: None,
+        uses: 1,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::AddModifier {
+            id: "scoped".into(),
+            target: Target::EventTarget,
+            stacks: num(1.0),
+        }],
+    });
+    let r_link = simulate(&s_link, 11).unwrap();
+    close(
+        10_000.0 - state(&r_link, "enemy").hp,
+        dmg(0.5, 0.0) + dmg(0.5, 0.0),
+    );
+}
+
+#[test]
+fn single_ally_target_condition_distinguishes_single_from_aoe_splash_and_enemy() {
+    let mut hero = unit("hero", 100.0);
+    let skill = |id: &str, effects: Vec<Effect>| Action {
+        id: id.into(),
+        kind: ActionKind::Skill,
+        sp_cost: 0,
+        sp_gain: 0,
+        energy_cost: 0.0,
+        energy_gain: 0.0,
+        effects,
+    };
+    hero.actions = vec![
+        skill(
+            "single",
+            vec![Effect::Heal {
+                scale: Scale::MaxHp,
+                ratio: 0.0,
+                flat: 1.0,
+                target: Target::AbilityTarget,
+            }],
+        ),
+        skill(
+            "aoe",
+            vec![Effect::Heal {
+                scale: Scale::MaxHp,
+                ratio: 0.0,
+                flat: 1.0,
+                target: Target::AllAllies,
+            }],
+        ),
+        skill(
+            "splash",
+            vec![
+                Effect::Heal {
+                    scale: Scale::MaxHp,
+                    ratio: 0.0,
+                    flat: 1.0,
+                    target: Target::AbilityTarget,
+                },
+                Effect::WithTargets {
+                    selection: TargetSelection {
+                        area: TargetArea::AbilitySplash,
+                        ..TargetSelection::new(TargetSide::Friendly)
+                    },
+                    effects: vec![Effect::Heal {
+                        scale: Scale::MaxHp,
+                        ratio: 0.0,
+                        flat: 1.0,
+                        target: Target::ContextTarget,
+                    }],
+                },
+            ],
+        ),
+        skill(
+            "row_unselectable",
+            vec![Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::RowIncludingUnselectable(BattleRow::Front),
+                    ..TargetSelection::new(TargetSide::Friendly)
+                },
+                effects: vec![Effect::Heal {
+                    scale: Scale::MaxHp,
+                    ratio: 0.0,
+                    flat: 1.0,
+                    target: Target::ContextTarget,
+                }],
+            }],
+        ),
+        skill(
+            "chance_all",
+            vec![Effect::Chance {
+                chance: Chance::Base(1.0),
+                target: Target::AllAllies,
+                effects: vec![Effect::Heal {
+                    scale: Scale::MaxHp,
+                    ratio: 0.0,
+                    flat: 1.0,
+                    target: Target::ContextTarget,
+                }],
+            }],
+        ),
+        skill(
+            "segment_aoe",
+            vec![Effect::AttackSegment {
+                effects: vec![Effect::Heal {
+                    scale: Scale::MaxHp,
+                    ratio: 0.0,
+                    flat: 1.0,
+                    target: Target::AllAllies,
+                }],
+            }],
+        ),
+        skill("attack", vec![damage(1.0, Target::AbilityTarget)]),
+    ];
+
+    let ally = unit("ally", 1.0);
+    let mut s = scenario(vec![hero, ally], vec![vec![unit("enemy", 1.0)]]);
+    s.max_actions = 1;
+    s.mechanics.triggers.push(Trigger {
+        owner: "hero".into(),
+        event: BattleEvent::ActionEnd,
+        subject: Some("hero".into()),
+        action: None,
+        uses: 0,
+        expires_on: None,
+        duration: 0,
+        effects: vec![Effect::Conditional {
+            condition: Condition::SingleAllyTarget,
+            then_effects: vec![Effect::SetDynamicValue {
+                key: "single_hits".into(),
+                value: num(1.0),
+                target: Target::SelfUnit,
+            }],
+            else_effects: vec![],
+        }],
+    });
+
+    for (action_id, expected) in [
+        ("single", 1.0),
+        ("aoe", 0.0),
+        ("splash", 0.0),
+        ("row_unselectable", 0.0),
+        ("chance_all", 0.0),
+        ("segment_aoe", 0.0),
+        ("attack", 0.0),
+    ] {
+        let mut case = s.clone();
+        case.allies[0].actions.retain(|a| a.id == action_id);
+        if action_id != "attack" {
+            case.mechanics
+                .ally_target_actions
+                .insert("hero".into(), [action_id.into()].into_iter().collect());
+        }
+        let r = simulate(&case, 5).unwrap();
+        let actual = state(&r, "hero")
+            .dynamic_values
+            .get("single_hits")
+            .copied()
+            .unwrap_or(0.0);
+        assert_eq!(actual, expected, "action {action_id}");
+    }
+}

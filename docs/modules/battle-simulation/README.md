@@ -21,7 +21,7 @@ cargo test --locked -p battle-core --no-default-features --features diagnostics
 
 战斗保留一个 crate。调用方从 `battle_core::model` 读取场景类型，从 `battle_core::content` 导入角色与整队组装接口。[入口](../../../core/battle/src/lib.rs)按构建特性选用内置角色或空规则集。
 
-- [content](../../../core/battle/src/content.rs) 管理整队组装、基础角色和玩法形态。角色在这里读取养成配置，生成动作、数值和规则。
+- [content](../../../core/battle/src/content.rs) 管理整队组装、基础角色和玩法形态。角色在这里读取养成配置，生成动作、数值和规则。光锥注册与动态被动见[光锥系统勘察与设计](light-cones.md)。
 - [model](../../../core/battle/src/model.rs) 定义核心所需的场景、结果和规则接口。建场时通过 `Bindings` 读取监听器并绑定联动实例。
 - [engine](../../../core/battle/src/engine.rs) 处理战斗结算。联动的可变状态随战斗分支复制。内容通过回调读取战况和请求操作，不能直接操作引擎状态。
 

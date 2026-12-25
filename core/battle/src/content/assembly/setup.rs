@@ -387,4 +387,20 @@ impl CharacterSetup<'_> {
     pub(crate) fn skill_point_maximum(&self) -> u8 {
         self.skill_point_maximum
     }
+
+    /// 返回当前角色在装配阶段已登记的忆灵实例 ID 列表。
+    pub(crate) fn owned_memosprites(&self) -> Vec<String> {
+        let owner = self.owner();
+        self.mechanics
+            .memosprites
+            .iter()
+            .filter(|sprite| sprite.owner == owner)
+            .map(|sprite| sprite.unit.id.clone())
+            .collect()
+    }
+
+    /// 登记一条主人与所属忆灵之间的状态传递规则。
+    pub(crate) fn link_memosprite_status(&mut self, link: MemospriteStatusLink) {
+        self.mechanics.memosprite_status_links.push(link);
+    }
 }
