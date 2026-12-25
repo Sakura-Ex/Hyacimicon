@@ -105,7 +105,7 @@ struct OwnerVariables<'a> {
 }
 
 impl VariableRegistrar for OwnerVariables<'_> {
-    fn variable(&mut self, name: &'static str, initial: f64) -> Result<VariableId, String> {
+    fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
         let owner = self.owner;
         if owner.trim().is_empty() || name.trim().is_empty() || !initial.is_finite() {
             return Err(format!("invalid variable {owner:?}/{name:?}"));
@@ -157,7 +157,7 @@ impl Mechanics {
 /// 按声明顺序将变量登记到同一持有者，绑定失败由外层装配事务回滚。
 pub trait VariableRegistrar {
     /// 登记名称和初值，返回本持有者内唯一的编号。
-    fn variable(&mut self, name: &'static str, initial: f64) -> Result<VariableId, String>;
+    fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String>;
 }
 
 /// 装配时分配的局部句柄。动作和监听器可以复用同一编号。

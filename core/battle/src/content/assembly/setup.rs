@@ -79,7 +79,7 @@ impl Scenario {
 
 /// 将宏声明的变量登记到当前参战实例，与显式变量共用槽位。
 impl VariableRegistrar for CharacterSetup<'_> {
-    fn variable(&mut self, name: &'static str, initial: f64) -> Result<VariableId, String> {
+    fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
         let owner = &self.allies[self.index].id;
         self.mechanics.variables_for(owner).variable(name, initial)
     }
