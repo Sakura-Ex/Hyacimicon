@@ -1,0 +1,293 @@
+//! 星铁内容装配原型。调用方提供注册表，组装结果只包含已有场景规则。
+//! 角色先生成动作，光锥再登记被动。两个阶段均按场景的参战顺序执行。
+
+use crate::{
+    model::{Action, BattleRow, Mechanics, Scenario, StatusRule, Trigger, Unit},
+    modifiers::ModifierDefinition,
+};
+use std::collections::{btree_map::Entry, BTreeMap};
+
+/// 角色与光锥共用的命途。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BattlePath {
+    Abundance,
+    Destruction,
+    Hunt,
+    Erudition,
+    Harmony,
+    Nihility,
+    Preservation,
+    Remembrance,
+    Elation,
+}
+
+/// 已解析的角色身份。玩法专属单位可以没有命途。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub base_id: u32,
+    pub path: Option<BattlePath>,
+}
+
+/// 角色定义编号与本体编号可以不同。角色回调独占动作表的生成权。
+pub struct CharacterRegistration {
+    pub id: u32,
+    pub identity: Identity,
+    pub install: fn(&mut UnitSetup<'_>) -> Result<Vec<Action>, String>,
+}
+
+/// 光锥只提供动态被动，第二个参数是校验后的叠影等级。
+pub struct LightConeRegistration {
+    pub id: u16,
+    pub path: BattlePath,
+    pub install: fn(&mut UnitSetup<'_>, u8) -> Result<(), String>,
+}
+
+/// 使用注册表中的角色，或沿用手写单位已经提供的动作。
+#[derive(Clone, Copy, Debug)]
+pub enum CharacterSource {
+    Registered(u32),
+    Handwritten(Identity),
+}
+
+/// 装备输入，基础白值和常驻属性已经计入单位面板。
+#[derive(Clone, Copy, Debug)]
+pub struct LightConeBuild {
+    pub id: u16,
+    pub superimposition: u8,
+}
+
+/// 按实例 ID 绑定到一个参战单位。未装备光锥的队友同样参与队伍条件计算。
+#[derive(Clone, Copy, Debug)]
+pub struct UnitBuild<'a> {
+    pub owner: &'a str,
+    pub character: CharacterSource,
+    pub light_cone: Option<LightConeBuild>,
+}
+
+/// 只在装配阶段借用注册内容，可以跨场景复用。空切片表示未加载该类内容。
+pub struct BattleCatalog<'a> {
+    characters: BTreeMap<u32, &'a CharacterRegistration>,
+    cones: BTreeMap<u16, &'a LightConeRegistration>,
+}
+
+impl<'a> BattleCatalog<'a> {
+    /// 重复定义必须在第一次组装前报错，避免注册顺序影响选取结果。
+    pub fn new(
+        characters: &'a [CharacterRegistration],
+        cones: &'a [LightConeRegistration],
+    ) -> Result<Self, String> {
+        let mut catalog = Self {
+            characters: BTreeMap::new(),
+            cones: BTreeMap::new(),
+        };
+        for entry in characters {
+            if entry.id == 0
+                || entry.identity.base_id == 0
+                || catalog.characters.insert(entry.id, entry).is_some()
+            {
+                return Err(format!("invalid or duplicate character {}", entry.id));
+            }
+        }
+        for entry in cones {
+            if entry.id == 0 || catalog.cones.insert(entry.id, entry).is_some() {
+                return Err(format!("invalid or duplicate light cone {}", entry.id));
+            }
+        }
+        Ok(catalog)
+    }
+
+    /// 从未装配模板生成独立场景。先校验完整输入，任何回调失败都不会修改模板。
+    /// 仅占名册的单位不传入。已装备但未登记的光锥会报错，命途不符和后台跳过被动。
+    pub fn assemble(
+        &self,
+        template: &Scenario,
+        builds: &[UnitBuild<'_>],
+    ) -> Result<Scenario, String> {
+        template
+            .mechanics
+            .validate_positions(template.allies.len())?;
+        let mut pending = BTreeMap::new();
+        for build in builds {
+            if build.owner.trim().is_empty() || pending.insert(build.owner, build).is_some() {
+                return Err(format!("invalid or duplicate owner {:?}", build.owner));
+            }
+        }
+        let mut team = Vec::with_capacity(builds.len());
+        for (index, unit) in template.participants() {
+            let build = pending
+                .remove(unit.id.as_str())
+                .ok_or_else(|| format!("missing build for {:?}", unit.id))?;
+            let (identity, character) = match build.character {
+                CharacterSource::Registered(id) => {
+                    let entry = *self
+                        .characters
+                        .get(&id)
+                        .ok_or_else(|| format!("unknown character {id}"))?;
+                    if !unit.actions.is_empty() {
+                        return Err(format!("already configured actions for {:?}", unit.id));
+                    }
+                    (entry.identity, Some(entry))
+                }
+                CharacterSource::Handwritten(identity) => {
+                    if identity.base_id == 0 || unit.actions.is_empty() {
+                        return Err(format!("invalid handwritten unit {:?}", unit.id));
+                    }
+                    (identity, None)
+                }
+            };
+            let cone = if let Some(equipped) = build.light_cone {
+                if !(1..=5).contains(&equipped.superimposition) {
+                    return Err(format!("invalid superimposition for {:?}", unit.id));
+                }
+                let entry = *self
+                    .cones
+                    .get(&equipped.id)
+                    .ok_or_else(|| format!("unknown light cone {}", equipped.id))?;
+                (identity.path == Some(entry.path)
+                    && template.mechanics.ally_row(index) == BattleRow::Front)
+                    .then_some((entry, equipped.superimposition))
+            } else {
+                None
+            };
+            team.push(Member {
+                index,
+                identity,
+                character,
+                cone,
+            });
+        }
+        if let Some(owner) = pending.keys().next() {
+            return Err(format!("unexpected owner {owner:?}"));
+        }
+
+        let mut scene = template.clone();
+        for member in &team {
+            if let Some(character) = member.character {
+                let mut setup = UnitSetup::new(
+                    &mut scene,
+                    member,
+                    &team,
+                    format!("character/{}", character.id),
+                );
+                let actions = (character.install)(&mut setup)?;
+                if actions.is_empty() {
+                    return Err(format!("no actions for {:?}", setup.owner()));
+                }
+                scene.allies[member.index].actions = actions;
+            }
+        }
+        for member in &team {
+            if let Some((cone, rank)) = member.cone {
+                let mut setup =
+                    UnitSetup::new(&mut scene, member, &team, format!("lc/{}", cone.id));
+                (cone.install)(&mut setup, rank)?;
+            }
+        }
+        Ok(scene)
+    }
+}
+
+struct Member<'a> {
+    index: usize,
+    identity: Identity,
+    character: Option<&'a CharacterRegistration>,
+    cone: Option<(&'a LightConeRegistration, u8)>,
+}
+
+/// 当前内容只读单位和队伍身份，通过受限接口登记场景规则。
+pub struct UnitSetup<'a> {
+    unit: &'a Unit,
+    mechanics: &'a mut Mechanics,
+    member: &'a Member<'a>,
+    team: &'a [Member<'a>],
+    source: String,
+}
+
+impl<'a> UnitSetup<'a> {
+    fn new(
+        scene: &'a mut Scenario,
+        member: &'a Member<'a>,
+        team: &'a [Member<'a>],
+        source: String,
+    ) -> Self {
+        Self {
+            unit: &scene.allies[member.index],
+            mechanics: &mut scene.mechanics,
+            member,
+            team,
+            source,
+        }
+    }
+
+    /// 当前参战实例 ID。
+    pub fn owner(&self) -> &str {
+        &self.unit.id
+    }
+
+    /// 光锥装配时可读取已生成的动作，不能改写。
+    pub fn unit(&self) -> &Unit {
+        self.unit
+    }
+
+    /// 获取当前角色的本体编号和命途。
+    pub fn identity(&self) -> Identity {
+        self.member.identity
+    }
+
+    /// 按场景顺序读取参战身份，包含未装备的队友。
+    pub fn team(&self) -> impl Iterator<Item = Identity> + '_ {
+        self.team.iter().map(|m| m.identity)
+    }
+
+    /// 空归属自动绑定本人。事件主体可以是队友，监听器归属不能转给队友。
+    pub fn add_trigger_at(&mut self, priority: i32, mut trigger: Trigger) -> Result<(), String> {
+        if trigger.owner.is_empty() {
+            trigger.owner.clone_from(&self.unit.id);
+        } else if trigger.owner != self.unit.id {
+            return Err(format!(
+                "trigger owner {:?} does not match {:?}",
+                trigger.owner,
+                self.owner()
+            ));
+        }
+        self.mechanics.register_trigger_at(priority, trigger);
+        Ok(())
+    }
+
+    /// 定义按来源与实例隔离。长度前缀避免带分隔符的实例 ID 与局部名相互混淆。
+    pub fn register_modifier(
+        &mut self,
+        local: &str,
+        definition: ModifierDefinition,
+        status: Option<StatusRule>,
+    ) -> Result<String, String> {
+        let id = format!(
+            "{}/{}:{}/{}",
+            self.source,
+            self.owner().len(),
+            self.owner(),
+            local
+        );
+        self.mechanics
+            .register_modifier(&id, definition, status)
+            .map_err(|id| format!("duplicate modifier {id}"))?;
+        Ok(id)
+    }
+
+    /// 动态变量按实例保存。返回表达式和效果所用的实际键，禁止覆盖已有初值。
+    pub fn variable(&mut self, local: &str, initial: f64) -> Result<String, String> {
+        let key = format!("{}/{}", self.source, local);
+        let vars = self
+            .mechanics
+            .dynamic_values
+            .entry(self.unit.id.clone())
+            .or_default();
+        match vars.entry(key.clone()) {
+            Entry::Vacant(slot) if initial.is_finite() => {
+                slot.insert(initial);
+                Ok(key)
+            }
+            _ => Err(format!("invalid or duplicate variable {key}")),
+        }
+    }
+}

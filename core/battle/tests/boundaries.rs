@@ -41,3 +41,17 @@ fn runtime_and_content_use_the_model_without_importing_each_other() {
         }
     }
 }
+
+/// 装配只生成场景。引擎和模型无需访问注册表或内容安装入口。
+#[test]
+fn assembly_does_not_enter_the_runtime() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    check(&src.join("assembly.rs"), &["engine::", "crate::engine"]);
+    for module in ["engine", "model", "mechanics"] {
+        for path in [src.join(module), src.join(module).with_extension("rs")] {
+            if path.exists() {
+                check(&path, &["assembly::", "crate::assembly"]);
+            }
+        }
+    }
+}
