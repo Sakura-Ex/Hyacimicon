@@ -8,3 +8,4 @@ mod effects;
 mod interactions;
 mod session;
 mod timeline;
+mod variables;
