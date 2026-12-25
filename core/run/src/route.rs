@@ -465,8 +465,10 @@ impl RouteProgress {
         let perfect = perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. });
         let settlement = run.preview_with_perfect(event, opening_coins, perfect);
         let charge = counters.unwrap_or(run.battle_counters).cipher_coins;
-        let entry_gold = self.next_cipher_gold(run, charge);
-        let gift = run.advance_environment_countdown(steps, settlement.gold.total(), entry_gold)?;
+        let (entry_gold, reserved) = self
+            .boss_entry_gold(run, charge, None)
+            .ok_or(FinishNodeError::BalanceOverflow)?;
+        let gift = run.advance_environment_countdown(steps, settlement.gold.total(), reserved)?;
         // 所有可拒绝本次结算的检查均已完成。下一节点入场时须读到本场累计值。
         if let Some(counters) = counters {
             run.battle_counters = counters;
@@ -684,20 +686,12 @@ impl RouteProgress {
                 actual: options[index].equipment.len(),
             });
         }
-        let entry_gold = self.next_cipher_gold(run, run.cipher_coins());
-        if entry_gold > 0 {
-            let refund = if run.moon_lord_body(option.character).is_some()
-                && run.character_cost(option.character) == 5
-            {
-                5
-            } else {
-                0
-            };
-            run.coins()
-                .checked_add(refund)
-                .and_then(|coins| coins.checked_add(entry_gold))
-                .ok_or(TakeSupplyError::BalanceOverflow)?;
-        }
+        let (entry_gold, reserved) = self
+            .boss_entry_gold(run, run.cipher_coins(), Some(option.character))
+            .ok_or(TakeSupplyError::BalanceOverflow)?;
+        run.coins()
+            .checked_add(reserved)
+            .ok_or(TakeSupplyError::BalanceOverflow)?;
         option.grant(run);
         Ok(self.advance(run, entry_gold, below))
     }
@@ -729,11 +723,13 @@ impl RouteProgress {
         run: &mut RunState,
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, WrongRouteStage> {
-        let entry_gold = self.next_cipher_gold(run, run.cipher_coins());
-        run.coins().checked_add(entry_gold).ok_or(WrongRouteStage {
-            expected: self.stage,
-            actual: RouteStage::BalanceOverflow,
-        })?;
+        let (entry_gold, _) = self
+            .boss_entry_gold(run, run.cipher_coins(), None)
+            .filter(|(_, reserved)| run.coins().checked_add(*reserved).is_some())
+            .ok_or(WrongRouteStage {
+                expected: self.stage,
+                actual: RouteStage::BalanceOverflow,
+            })?;
         Ok(self.advance(run, entry_gold, below))
     }
 
@@ -774,20 +770,29 @@ impl RouteProgress {
         }
     }
 
-    fn next_cipher_gold(&self, run: &RunState, charge: u32) -> u32 {
+    /// 返回直接发放的赛飞儿金币、包含招募返金的总额。返金仍由招募流程发放。
+    fn boss_entry_gold(
+        &self,
+        run: &RunState,
+        charge: u32,
+        supply: Option<crate::CharacterId>,
+    ) -> Option<(u32, u32)> {
         // 额外补给与首领共用下标，选完补给才正式入场。
-        let enters_boss = if self.environment == EnvironmentRoute::SupplyBeforeBoss {
-            self.stage == RouteStage::SupplyChoice && ROUTE[self.index].kind == NodeKind::Boss
+        let index = if self.environment == EnvironmentRoute::SupplyBeforeBoss {
+            if self.stage != RouteStage::SupplyChoice {
+                return Some((0, 0));
+            }
+            self.index
         } else {
-            ROUTE
-                .get(self.index + 1)
-                .is_some_and(|next| next.kind == NodeKind::Boss)
+            self.index + 1
         };
-        if enters_boss {
-            run.cipher_gold(charge)
-        } else {
-            0
-        }
+        let Some(node) = ROUTE.get(index).filter(|node| node.kind == NodeKind::Boss) else {
+            return Some((0, 0));
+        };
+        let plane = usize::from(node.id.as_bytes()[0] - b'1');
+        let direct = run.cipher_gold(charge);
+        let total = run.checked_entry_gold(direct, supply, run.boss_recruit(plane))?;
+        Some((direct, total))
     }
 
     fn advance(

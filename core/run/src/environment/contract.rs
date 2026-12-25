@@ -40,11 +40,19 @@ impl ContractDraws {
 }
 
 impl RunState {
-    pub(crate) fn enter_environment_boss(&mut self, plane: usize) {
+    pub(crate) fn boss_recruit(&self, plane: usize) -> Option<CharacterId> {
         if let Some(Effect::Contract(draws)) =
             self.environment.as_ref().map(|active| &active.effect)
         {
-            self.grant_reward_character(draws.boss_recruits[plane]);
+            Some(draws.boss_recruits[plane])
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn enter_environment_boss(&mut self, plane: usize) {
+        if let Some(id) = self.boss_recruit(plane) {
+            self.grant_reward_character(id);
         }
     }
 }
