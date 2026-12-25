@@ -13,7 +13,7 @@ const S2: u32 = 131302;
 
 #[test]
 fn sunday_light_cone_keeps_the_supplied_panel_and_validates_rank() {
-    let mut b = build(S2, 0.);
+    let mut b = UnitBuild::from(build(S2, 0.));
     assert_eq!(b.light_cone, None);
     for superimposition in 0..=6 {
         b.light_cone = Some(LightConeBuild {
@@ -24,8 +24,11 @@ fn sunday_light_cone_keeps_the_supplied_panel_and_validates_rank() {
         for panel in &mut s.mechanics.currency_wars {
             panel.independent_multiplier = 0.06;
         }
-        let result =
-            s.install_lineup_with_fixed_allies(std::slice::from_ref(&b), TeamBuild::default());
+        let result = s.install_units_with_fixed_allies(
+            std::slice::from_ref(&b),
+            TeamBuild::default(),
+            super::panel_cones(),
+        );
         if matches!(superimposition, 0 | 6) {
             assert!(result.unwrap_err().contains("superimposition"));
         } else {

@@ -5,6 +5,7 @@ use std::num::NonZeroU16;
 /// 对应 4.8.0 `EquipmentConfig.EquipmentID` 的非零光锥编号。
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct LightConeId(NonZeroU16);
 
 impl LightConeId {
@@ -51,6 +52,7 @@ impl LightConeId {
 
 /// 角色装备的光锥及其叠影等级。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct LightConeBuild {
     /// 光锥编号。
     pub id: LightConeId,

@@ -30,3 +30,8 @@ pub use light_cone::{LightConeBuild, LightConeId};
 pub use lineup::*;
 pub use registry::*;
 pub(crate) use setup::{CharacterSetup, TeamLinkSetup};
+
+mod unit_setup;
+mod units;
+pub use unit_setup::{UnitSetup, UnitSource};
+pub use units::*;

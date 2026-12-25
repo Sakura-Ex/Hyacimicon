@@ -196,8 +196,17 @@ fn witness(event: BattleEvent, subject: &str, amount: f64) -> Trigger {
 #[test]
 fn joint_basic_is_one_action_but_two_attacks_and_two_e1_refunds() {
     for eidolons in [0, 1, 2] {
-        let mut s = base(350., eidolons, 1);
+        let mut s = fixture(350., 1);
+        s.mechanics.currency_wars.clear();
         s.allies.push(unit("observer", 1.));
+        s.install_lineup_with_fixed_allies(
+            &[CharacterBuild {
+                eidolons,
+                ..CharacterBuild::new(OWNER, 1402)
+            }],
+            TeamBuild::default(),
+        )
+        .unwrap();
         s.mechanics.triggers.extend([
             witness(BattleEvent::ActionStart, OWNER, 1.),
             witness(BattleEvent::ActionStart, SPRITE, 3.),

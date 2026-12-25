@@ -48,15 +48,15 @@ fn base(b: CharacterBuild, n: usize) -> Scenario {
     s
 }
 fn back(stars: u8, rank: u8, n: usize) -> Scenario {
-    let mut b = build(140802);
+    let mut b = UnitBuild::from(build(140802));
     b.light_cone = Some(LightConeBuild {
         id: LightConeId::THUS_BURNS_THE_DAWN,
         superimposition: 5,
     });
-    b.stars = stars;
-    b.eidolons = rank;
+    b.character.stars = stars;
+    b.character.eidolons = rank;
     let mut s = raw(BattleRow::Back, n);
-    s.install_lineup_with_fixed_allies(&[b], TeamBuild::default())
+    s.install_units_with_fixed_allies(&[b], TeamBuild::default(), super::panel_cones())
         .unwrap();
     s
 }
@@ -173,7 +173,23 @@ fn price_star_and_chrysos_table_is_not_linear() {
     }
 }
 fn transformed(actions: u32) -> Scenario {
-    let mut s = base(build(1408), 1);
+    transformed_party(actions, false)
+}
+fn transformed_party(actions: u32, full: bool) -> Scenario {
+    let mut s = raw(BattleRow::Front, 1);
+    s.mechanics.currency_wars.clear();
+    if full {
+        for (name, slot) in [("third", 2), ("fourth", 3)] {
+            s.allies.push(unit(name, 200.));
+            s.mechanics.base_speed.insert(name.into(), 200.);
+            s.mechanics.ally_positions.push(BattlePosition::Line {
+                row: BattleRow::Front,
+                slot,
+            });
+        }
+    }
+    s.install_lineup_with_fixed_allies(&[build(1408)], TeamBuild::default())
+        .unwrap();
     s.mechanics.resources.get_mut("p").unwrap().initial = 15.;
     s.max_actions = actions;
     s.max_av = 2000.;
@@ -945,7 +961,9 @@ fn original_team_keeps_hp_energy_and_revival_while_away() {
     close(r.penalty_av, 0.);
 }
 fn with_renewal(actions: u32) -> Scenario {
-    let mut s = transformed(actions);
+    renewal(transformed(actions))
+}
+fn renewal(mut s: Scenario) -> Scenario {
     *s.mechanics
         .dynamic_values
         .get_mut("p")
@@ -1065,15 +1083,7 @@ fn active_thief_uses_replacements_live_progress_for_victory() {
 }
 #[test]
 fn four_party_members_return_after_a_lethal_hit_in_the_renewed_cycle() {
-    let mut s = with_renewal(11);
-    for (name, slot) in [("third", 2), ("fourth", 3)] {
-        s.allies.push(unit(name, 200.));
-        s.mechanics.base_speed.insert(name.into(), 200.);
-        s.mechanics.ally_positions.push(BattlePosition::Line {
-            row: BattleRow::Front,
-            slot,
-        });
-    }
+    let mut s = renewal(transformed_party(11, true));
     let f = &mut s.waves[0][0];
     // 第八回合在 1166.67 AV 打出最终攻击，敌方在 1250 AV 命中同一个临时实体。
     f.stats.speed = 8.;

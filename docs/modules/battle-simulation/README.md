@@ -29,6 +29,14 @@ cargo test --locked -p battle-core --no-default-features --features diagnostics
 
 [边界测试](../../../core/battle/tests/boundaries.rs)检查引用方向。独立验收时可在副本中移走 `src/content.rs` 和 `src/content/`，再执行上面的两条命令。
 
+### 装配角色、光锥和遗器
+
+用 [UnitBuild](../../../core/battle/src/content/assembly/units.rs) 把角色养成、一件可选光锥和按套装汇总的件数交给 `Scenario::install_units`。账号层处理六个槽位和静态面板。战斗按外圈最多四件、位面饰品最多两件校验。每套只传一条，四件套的安装函数同时处理两件和四件效果。纯角色阵容可用 `install_lineup`。运营装备通过 `install_units_with_items` 按转化前的下标取出。
+
+`UnitCatalog` 提供本场用到的光锥和套装规则。缺失或重复的编号会使整队装配回滚。装配先完成入场转化和角色安装，再按场景顺序安装光锥、按编号安装成套遗器，最后绑定队伍联动。前台光锥按角色实际命途激活，后台光锥按后台规则激活。静态面板保留调用方传入的数值。
+
+`Scenario::unit_instance(i)` 用最终友方下标查询养成。手写队友和未参战成员保留下标，查询返回空。战斗效果通过 [UnitSetup](../../../core/battle/src/content/assembly/unit_setup.rs) 登记，修饰器按下标和来源区分，变量按持有者和来源区分。复活时给队伍加速用 `add_speed_aura`，确保速度快照取得加速后的值。参见[整队测试](../../../core/battle/tests/units.rs)。
+
 ### 声明装配变量
 
 [`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId(u16)`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。

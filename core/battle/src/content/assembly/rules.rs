@@ -9,6 +9,9 @@ use super::*;
     serde(default, deny_unknown_fields)
 )]
 pub struct CharacterRules {
+    /// 按最终友方下标保存装配记录。手写队友及未参战成员留空。
+    #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "Vec::is_empty"))]
+    pub(super) units: Vec<Option<UnitInstance>>,
     /// 主人实例对应的联动规则，按场景恢复独立状态。
     #[cfg_attr(
         feature = "diagnostics",
@@ -44,7 +47,8 @@ pub struct CharacterRules {
 #[cfg(feature = "diagnostics")]
 impl CharacterRules {
     pub(crate) fn is_empty(&self) -> bool {
-        self.links.is_empty()
+        self.units.is_empty()
+            && self.links.is_empty()
             && self.aventurine_sp.is_none()
             && self.yao_guang.is_none()
             && self.silver_wolf_999.is_none()
@@ -61,6 +65,7 @@ impl Bindings for CharacterRules {
     }
 
     fn links(&self, scene: &Scenario) -> Result<links::Links, String> {
+        self.validate_units(scene)?;
         self.prepare_links(scene)
     }
 }

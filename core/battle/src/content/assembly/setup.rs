@@ -23,6 +23,12 @@ pub(super) struct AfterInstall {
 }
 
 impl AfterInstall {
+    pub(super) fn after_speed_aura(&mut self, position: usize) {
+        for (at, _) in &mut self.speed_snapshots {
+            *at = position;
+        }
+    }
+
     /// 快照保留原登记位置，只跨过同一事件里后来注册的队伍加速。
     pub(super) fn finish_listeners(&mut self, triggers: &mut Vec<Trigger>) -> Result<(), String> {
         if let Some(error) = self.binding_error.take() {
@@ -50,22 +56,11 @@ pub(crate) struct CharacterSetup<'a> {
 impl Scenario {
     pub(super) fn character_setup<'a>(
         &'a mut self,
-        owner: &str,
+        index: usize,
         moment: &'a mut Option<AhaMoment>,
         after_install: &'a mut AfterInstall,
-    ) -> Result<CharacterSetup<'a>, String> {
-        let mut matching = self
-            .allies
-            .iter()
-            .enumerate()
-            .filter(|(_, u)| u.id == owner);
-        let (index, _) = matching
-            .next()
-            .ok_or_else(|| format!("unknown lineup owner {owner:?}"))?;
-        if owner.trim().is_empty() || matching.next().is_some() || !self.is_participant(index) {
-            return Err(format!("expected unique participating owner {owner:?}"));
-        }
-        Ok(CharacterSetup {
+    ) -> CharacterSetup<'a> {
+        CharacterSetup {
             index,
             allies: &mut self.allies,
             mechanics: &mut self.mechanics,
@@ -73,15 +68,21 @@ impl Scenario {
             skill_point_maximum: self.ally_skill_points.maximum,
             moment,
             after_install,
-        })
+        }
     }
 }
 
 /// 将宏声明的变量登记到当前参战实例，与显式变量共用槽位。
 impl VariableRegistrar for CharacterSetup<'_> {
     fn variable(&mut self, name: &str, initial: f64) -> Result<VariableId, String> {
-        let owner = &self.allies[self.index].id;
-        self.mechanics.variables_for(owner).variable(name, initial)
+        UnitSetup::new(
+            self.index,
+            UnitSource::Character,
+            &self.allies[self.index],
+            self.mechanics,
+            self.after_install,
+        )
+        .variable(name, initial)
     }
 }
 
@@ -274,9 +275,8 @@ impl CharacterSetup<'_> {
     pub(crate) fn add_speed_aura(&mut self, trigger: Trigger) {
         debug_assert_eq!(trigger.event, BattleEvent::Revive);
         self.add_trigger(trigger);
-        for (at, _) in &mut self.after_install.speed_snapshots {
-            *at = self.mechanics.triggers.len();
-        }
+        self.after_install
+            .after_speed_aura(self.mechanics.triggers.len());
     }
 
     pub(crate) fn add_speed_snapshot(&mut self, trigger: Trigger) {

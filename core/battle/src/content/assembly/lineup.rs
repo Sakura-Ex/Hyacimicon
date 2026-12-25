@@ -54,8 +54,6 @@ pub struct CharacterBuild {
     pub id: u32,
     pub stars: u8,
     pub eidolons: u8,
-    /// 角色养成中的光锥，默认未提供。光锥独立于货币战争的装备槽位。
-    pub light_cone: Option<LightConeBuild>,
     /// 运营确定的本场实际穿戴装备编号，包含临时替换结果。
     pub equipment_ids: Vec<u32>,
     pub silver_wolf_console: Vec<u32>,
@@ -114,7 +112,6 @@ impl CharacterBuild {
             id,
             stars: 1,
             eidolons: 0,
-            light_cone: None,
             equipment_ids: Vec::new(),
             silver_wolf_console: Vec::new(),
             extra_height: 0,
@@ -203,6 +200,11 @@ impl Team {
     }
 }
 
+enum Lineup<'a> {
+    Characters(&'a [CharacterBuild]),
+    Units(&'a [UnitBuild], UnitCatalog<'a>),
+}
+
 enum LineupMode {
     Complete,
     WithFixedAllies,
@@ -260,7 +262,7 @@ impl Scenario {
         input: TeamBuild,
     ) -> Result<(), String> {
         self.assemble_lineup(
-            lineup,
+            Lineup::Characters(lineup),
             input,
             LineupMode::WithFixedAllies,
             |_| std::iter::empty::<()>(),
@@ -289,7 +291,63 @@ impl Scenario {
         items: impl FnMut(usize) -> I,
         equip: impl FnMut(&mut Self, usize, I::Item) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.assemble_lineup(lineup, input, LineupMode::Complete, items, equip)
+        self.assemble_lineup(
+            Lineup::Characters(lineup),
+            input,
+            LineupMode::Complete,
+            items,
+            equip,
+        )
+    }
+
+    /// 一次安装全队的角色、光锥和遗器套装。静态面板由调用方提供。
+    pub fn install_units(
+        &mut self,
+        units: &[UnitBuild],
+        input: TeamBuild,
+        catalog: UnitCatalog<'_>,
+    ) -> Result<(), String> {
+        self.install_units_with_items(
+            units,
+            input,
+            catalog,
+            |_| std::iter::empty::<()>(),
+            |_, _, _| Ok(()),
+        )
+    }
+
+    /// 阵容中未提供养成的队友保留手写规则，仍占用其场景下标。
+    pub fn install_units_with_fixed_allies(
+        &mut self,
+        units: &[UnitBuild],
+        input: TeamBuild,
+        catalog: UnitCatalog<'_>,
+    ) -> Result<(), String> {
+        self.assemble_lineup(
+            Lineup::Units(units, catalog),
+            input,
+            LineupMode::WithFixedAllies,
+            |_| std::iter::empty::<()>(),
+            |_, _, _| Ok(()),
+        )
+    }
+
+    /// 运营装备按原阵容下标取出，在安装角色和养成被动前应用到留场单位。
+    pub fn install_units_with_items<I: IntoIterator>(
+        &mut self,
+        units: &[UnitBuild],
+        input: TeamBuild,
+        catalog: UnitCatalog<'_>,
+        items: impl FnMut(usize) -> I,
+        equip: impl FnMut(&mut Self, usize, I::Item) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.assemble_lineup(
+            Lineup::Units(units, catalog),
+            input,
+            LineupMode::Complete,
+            items,
+            equip,
+        )
     }
 
     fn require_unassembled(&self) -> Result<(), String> {
@@ -316,7 +374,7 @@ impl Scenario {
     /// 完整阵容与保留手写队友的阵容共用这一流程，失败时保留原场景。
     fn assemble_lineup<I: IntoIterator>(
         &mut self,
-        lineup: &[CharacterBuild],
+        lineup: Lineup<'_>,
         input: TeamBuild,
         mode: LineupMode,
         mut items: impl FnMut(usize) -> I,
@@ -326,7 +384,15 @@ impl Scenario {
         // 转化清理按实例 ID 移除配置，必须先排除与敌方共用的 ID。
         self.validate_opposing_ids()?;
         // 让沿用布尔开关的角色也识别显式的一次秘技。常规组装直接借用输入。
-        let mut lineup = std::borrow::Cow::Borrowed(lineup);
+        use std::borrow::Cow;
+        let (mut lineup, units, catalog) = match lineup {
+            Lineup::Characters(c) => (Cow::Borrowed(c), &[][..], UnitCatalog::default()),
+            Lineup::Units(units, catalog) => (
+                Cow::Owned(units.iter().map(|u| u.character.clone()).collect()),
+                units,
+                catalog,
+            ),
+        };
         if lineup.iter().any(|b| b.technique_uses > 0 && !b.technique) {
             for b in lineup.to_mut() {
                 b.technique |= b.technique_uses > 0;
@@ -365,7 +431,8 @@ impl Scenario {
                 return Err(format!("invalid ally score for {id:?}"));
             }
         }
-        for build in lineup {
+        let mut retained: Vec<_> = (0..slots.len()).map(|i| (i, None)).collect();
+        for (n, build) in lineup.iter().enumerate() {
             let &i = indices
                 .get(build.owner.as_str())
                 .ok_or_else(|| format!("unknown lineup owner {:?}", build.owner))?;
@@ -373,6 +440,10 @@ impl Scenario {
                 return Err(format!("duplicate lineup owner {:?}", build.owner));
             }
             build.validate()?;
+            if let Some(unit) = units.get(n) {
+                catalog.validate(unit)?;
+                retained[i].1 = Some(unit);
+            }
         }
         if let LineupMode::Complete = mode {
             if let Some(i) = slots.iter().position(Option::is_none) {
@@ -418,7 +489,6 @@ impl Scenario {
                     panel.eidolons = build.eidolons;
                 }
             }
-            let mut retained: Vec<_> = (0..slots.len()).collect();
             let converted = scene.convert_front_allies(&slots, &mut team.input)?;
             for i in converted.into_iter().rev() {
                 scene.allies.remove(i);
@@ -473,7 +543,7 @@ impl Scenario {
                 }
             }
             let mut locked = None;
-            for (index, original) in retained.into_iter().enumerate() {
+            for (index, &(original, _)) in retained.iter().enumerate() {
                 if !scene.is_participant(index) {
                     continue;
                 }
@@ -503,11 +573,22 @@ impl Scenario {
             let mut moment = team.input.moment.take();
             let mut after_install = setup::AfterInstall::default();
             let first_sprite = scene.mechanics.memosprites.len();
-            for (_, build, reg) in registered {
-                let mut setup =
-                    scene.character_setup(&build.owner, &mut moment, &mut after_install)?;
+            for &(i, build, reg) in &registered {
+                let mut setup = scene.character_setup(i, &mut moment, &mut after_install);
                 (reg.install)(&mut setup, build, reg, &team)?;
             }
+            let mut units = vec![None; slots.len()];
+            for (i, build, reg) in registered {
+                units[i] = Some(catalog.install(
+                    scene,
+                    i,
+                    build,
+                    reg,
+                    retained[i].1,
+                    &mut after_install,
+                )?);
+            }
+            scene.mechanics.characters.units = units;
             let mut links = scene.team_link_setup(&team);
             for link in after_install.links.drain(..) {
                 link(&mut links)?;
@@ -712,14 +793,6 @@ impl CharacterBuild {
                 .console
                 .ok_or_else(|| format!("invalid console for {:?}", self.owner))?;
             validate(self)?;
-        }
-        if let Some(cone) = self.light_cone {
-            if !(1..=5).contains(&cone.superimposition) {
-                return Err(format!(
-                    "invalid light cone superimposition {} for {:?}",
-                    cone.superimposition, self.owner
-                ));
-            }
         }
         if !(1..=max_stars).contains(&self.stars)
             || self.eidolons > 6

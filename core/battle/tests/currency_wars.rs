@@ -59,3 +59,25 @@ mod yao_guang;
 mod yunli;
 
 use crate::support::lineup::*;
+
+// 这些角色用例只检查养成输入与面板，显式提供空被动。
+fn panel_cones() -> battle_core::content::UnitCatalog<'static> {
+    use battle_core::content::*;
+    const fn panel(id: LightConeId) -> LightConeRule {
+        LightConeRule {
+            id,
+            target: LightConeTarget::Back,
+            install: |_, _| Ok(()),
+        }
+    }
+    const CONES: &[LightConeRule] = &[
+        panel(LightConeId::A_GROUNDED_ASCENT),
+        panel(LightConeId::THUS_BURNS_THE_DAWN),
+        panel(LightConeId::FLAME_OF_BLOOD_BLAZE_MY_PATH),
+        panel(LightConeId::IF_TIME_WERE_A_FLOWER),
+    ];
+    UnitCatalog {
+        light_cones: CONES,
+        relic_sets: &[],
+    }
+}
