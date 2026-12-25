@@ -40,6 +40,8 @@ fn passive(setup: &mut UnitSetup<'_>, value: u8) -> Result<(), String> {
 }
 const fn rule(id: RelicSetId, kind: RelicKind) -> RelicSetRule {
     RelicSetRule {
+        #[cfg(feature = "diagnostics")]
+        name: "测试套装",
         id,
         kind,
         install: |s, b| {
@@ -50,6 +52,8 @@ const fn rule(id: RelicSetId, kind: RelicKind) -> RelicSetRule {
 }
 const CATALOG: UnitCatalog<'static> = UnitCatalog {
     light_cones: &[LightConeRule {
+        #[cfg(feature = "diagnostics")]
+        name: "测试光锥",
         id: CONE,
         target: LightConeTarget::Front(CharacterPath::Destruction),
         install: |s, b| {
@@ -64,18 +68,16 @@ const CATALOG: UnitCatalog<'static> = UnitCatalog {
         rule(C, RelicKind::Planar),
     ],
 };
-fn build(name: &str, id: u32, rank: u8, sets: &[(RelicSetId, u8)]) -> UnitBuild {
-    UnitBuild {
-        character: CharacterBuild::new(name, id),
-        light_cone: Some(LightConeBuild {
-            id: CONE,
-            superimposition: rank,
-        }),
-        relic_sets: sets
-            .iter()
-            .map(|&(id, pieces)| RelicSetBuild { id, pieces })
-            .collect(),
+fn build(id: u32, rank: u8, sets: &[(RelicSetId, u8)]) -> UnitDefinition {
+    let mut u = UnitDefinition::new(id, unit("", 100.).stats);
+    u.light_cone = Some(LightConeBuild {
+        id: CONE,
+        superimposition: rank,
+    });
+    for (i, &(id, pieces)) in sets.iter().enumerate() {
+        u.relic_sets[i] = Some(RelicSetBuild { id, pieces });
     }
+    u
 }
 fn raw(names: &[&str]) -> Scenario {
     let mut s = scenario(
@@ -90,15 +92,15 @@ fn raw(names: &[&str]) -> Scenario {
 fn owners_and_sources_are_independent_in_battle() {
     let mut s = raw(&["clara", "fixed", "blade"]);
     let builds = [
-        build("blade", 1205, 5, &[(C, 2), (A, 4)]),
-        build("clara", 1107, 1, &[(B, 2), (C, 2), (A, 2)]),
+        (2, build(1205, 5, &[(C, 2), (A, 4)])),
+        (0, build(1107, 1, &[(B, 2), (C, 2), (A, 2)])),
     ];
     s.install_units_with_fixed_allies(&builds, TeamBuild::default(), CATALOG)
         .unwrap();
-    assert_eq!(s.unit_instance(0).unwrap().character_id, 1107);
-    assert!(s.unit_instance(1).is_none());
-    assert_eq!(s.unit_instance(2).unwrap().relic_sets[0].id, A);
-    assert!(s.unit_instance(3).is_none());
+    assert_eq!(s.unit_definition(0).unwrap().character.id, 1107);
+    assert!(s.unit_definition(1).is_none());
+    assert_eq!(s.unit_definition(2).unwrap().relic_sets[0].unwrap().id, A);
+    assert!(s.unit_definition(3).is_none());
     let result = simulate(&s, 42).unwrap();
     for (name, cone, outer) in [("clara", 11., 12.), ("blade", 15., 14.)] {
         let values = &state(&result, name).dynamic_values;
@@ -117,34 +119,37 @@ fn owners_and_sources_are_independent_in_battle() {
 
 #[test]
 fn inactive_sources_keep_metadata() {
-    let mut s = raw(&["sunday"]);
-    let b = build("sunday", 1313, 2, &[(A, 1)]);
+    let mut s = raw(&[]);
+    let b = build(1313, 2, &[]);
     s.install_units(std::slice::from_ref(&b), TeamBuild::default(), CATALOG)
         .unwrap();
-    let instance = s.unit_instance(0).unwrap();
+    let instance = s.unit_definition(0).unwrap();
     assert_eq!(instance.light_cone, b.light_cone);
     assert_eq!(instance.relic_sets, b.relic_sets);
     let result = simulate(&s, 1).unwrap();
-    let values = &state(&result, "sunday").dynamic_values;
+    let values = &state(&result, &s.allies[0].id).dynamic_values;
     assert!(!values.contains_key("cone.stacks") && !values.contains_key("relic.1.stacks"));
 }
 
 #[test]
 fn invalid_catalog_and_slots_allow_retry() {
-    let mut s = raw(&["clara"]);
+    let mut s = raw(&[]);
     for sets in [
         &[(A, 0)][..],
+        &[(A, 1)],
+        &[(A, 3)],
+        &[(A, 4), (B, 2)],
         &[(C, 3)],
         &[(A, 4), (B, 1)],
         &[(A, 2), (A, 2)],
         &[(B, 255)],
     ] {
-        let b = build("clara", 1107, 1, sets);
+        let b = build(1107, 1, sets);
         assert!(s
             .install_units(&[b], TeamBuild::default(), CATALOG)
             .is_err());
     }
-    let builds = [build("clara", 1107, 1, &[(A, 4)])];
+    let builds = [build(1107, 1, &[(A, 4)])];
     let duplicated = [CATALOG.light_cones[0]; 2];
     for light_cones in [&[][..], &duplicated] {
         let catalog = UnitCatalog {
@@ -161,10 +166,12 @@ fn invalid_catalog_and_slots_allow_retry() {
 
 #[test]
 fn failed_passive_rolls_back_character_variables_and_triggers() {
-    let mut s = raw(&["clara"]);
-    let builds = [build("clara", 1107, 1, &[(A, 4)])];
+    let mut s = raw(&[]);
+    let builds = [build(1107, 1, &[(A, 4)])];
     let catalog = UnitCatalog {
         relic_sets: &[RelicSetRule {
+            #[cfg(feature = "diagnostics")]
+            name: "测试套装",
             id: A,
             kind: RelicKind::Cavern,
             install: |setup, _| {
@@ -180,7 +187,7 @@ fn failed_passive_rolls_back_character_variables_and_triggers() {
         .install_units(&builds, TeamBuild::default(), catalog)
         .unwrap_err()
         .contains("trigger owner"));
-    assert!(s.unit_instance(0).is_none());
+    assert!(s.unit_definition(0).is_none());
     assert!(s.mechanics.dynamic_values.is_empty() && s.mechanics.triggers.is_empty());
     s.install_units(&builds, TeamBuild::default(), CATALOG)
         .unwrap();
@@ -189,18 +196,19 @@ fn failed_passive_rolls_back_character_variables_and_triggers() {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn replay_preserves_loadouts_and_rejects_swapped_owners() {
-    let mut s = raw(&["clara", "blade"]);
+    let mut s = raw(&[]);
     s.install_units(
-        &[
-            build("clara", 1107, 1, &[(A, 4)]),
-            build("blade", 1205, 3, &[]),
-        ],
+        &[build(1107, 1, &[(A, 4)]), build(1205, 3, &[])],
         TeamBuild::default(),
         CATALOG,
     )
     .unwrap();
     let mut restored: Scenario = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-    assert_eq!(restored.unit_instance(0), s.unit_instance(0));
+    assert_eq!(restored.unit_definition(0).unwrap().character.id, 1107);
+    let json = serde_json::to_string(&restored).unwrap();
+    for name in ["克拉拉", "测试光锥", "测试套装"] {
+        assert!(json.contains(name), "{name}");
+    }
     simulate(&restored, 2).unwrap();
     restored.allies.push(unit("late", 1.));
     assert!(simulate(&restored, 2)
@@ -214,15 +222,15 @@ fn replay_preserves_loadouts_and_rejects_swapped_owners() {
 #[test]
 fn transformation_reindexes_survivors_and_skips_removed_passives() {
     use BattleRow::*;
-    let mut s = raw(&["fox", "front", "back"]);
+    let mut s = raw(&[]);
     s.mechanics.ally_positions = [(Front, 0), (Front, 1), (Back, 0)]
         .map(|(row, slot)| BattlePosition::Line { row, slot })
         .into();
     let mut seen = vec![];
     let builds = [
-        build("back", 140802, 1, &[(C, 2)]),
-        build("front", 140802, 2, &[]),
-        build("fox", 122002, 3, &[(A, 4)]),
+        build(122002, 3, &[(A, 4)]),
+        build(140802, 2, &[]),
+        build(140802, 1, &[(C, 2)]),
     ];
     s.install_units_with_items(
         &builds,
@@ -236,45 +244,67 @@ fn transformation_reindexes_survivors_and_skips_removed_passives() {
     )
     .unwrap();
     assert_eq!(seen, [(0, 1), (1, 2)]);
-    assert_eq!(s.unit_instance(0).unwrap().owner, "front");
-    assert_eq!(s.unit_instance(1).unwrap().owner, "back");
-    assert!(s.unit_instance(2).is_none());
-    assert!(!s.mechanics.dynamic_values.contains_key("fox"));
-    assert_eq!(s.mechanics.dynamic_values["front"]["cone.stacks"], 2.);
-    assert!(!s.mechanics.dynamic_values["back"].contains_key("cone.stacks"));
+    assert_eq!(
+        s.unit_definition(0)
+            .unwrap()
+            .light_cone
+            .unwrap()
+            .superimposition,
+        2
+    );
+    assert_eq!(
+        s.unit_definition(1)
+            .unwrap()
+            .light_cone
+            .unwrap()
+            .superimposition,
+        1
+    );
+    assert!(s.unit_definition(2).is_none());
+    assert!(!s
+        .mechanics
+        .dynamic_values
+        .contains_key(&UnitDefinition::ally_key(0)));
+    assert_eq!(
+        s.mechanics.dynamic_values[&UnitDefinition::ally_key(1)]["cone.stacks"],
+        2.
+    );
+    assert!(!s.mechanics.dynamic_values[&UnitDefinition::ally_key(2)].contains_key("cone.stacks"));
     simulate(&s, 42).unwrap();
 }
 
 #[test]
 fn non_participant_preserves_hole_and_installs_nothing() {
-    let mut s = raw(&["red", "clara"]);
+    let mut s = raw(&[]);
     s.mechanics.ally_positions = [BattleRow::Back, BattleRow::Front]
         .map(|row| BattlePosition::Line { row, slot: 0 })
         .into();
-    let builds = [
-        build("clara", 1107, 1, &[]),
-        build("red", 140202, 1, &[(A, 4)]),
-    ];
+    let builds = [build(140202, 1, &[(A, 4)]), build(1107, 1, &[])];
     s.install_units(&builds, TeamBuild::default(), CATALOG)
         .unwrap();
-    assert!(s.unit_instance(0).is_none());
-    assert_eq!(s.unit_instance(1).unwrap().owner, "clara");
-    assert!(!s.mechanics.dynamic_values.contains_key("red"));
+    assert!(s.unit_definition(0).is_none());
+    assert_eq!(s.unit_definition(1).unwrap().character.id, 1107);
+    assert!(!s
+        .mechanics
+        .dynamic_values
+        .contains_key(&UnitDefinition::ally_key(0)));
     simulate(&s, 1).unwrap();
 }
 
 #[test]
 fn equipment_revive_speed_precedes_hanya_snapshot() {
-    let mut s = raw(&["h", "clara"]);
+    let mut s = raw(&[]);
     s.mechanics.ally_positions = [BattleRow::Back, BattleRow::Front]
         .map(|row| BattlePosition::Line { row, slot: 0 })
         .into();
     let builds = [
-        CharacterBuild::new("h", 121502).into(),
-        build("clara", 1107, 1, &[]),
+        UnitDefinition::new(121502, unit("", 100.).stats),
+        build(1107, 1, &[]),
     ];
     let catalog = UnitCatalog {
         light_cones: &[LightConeRule {
+            #[cfg(feature = "diagnostics")]
+            name: "测试光锥",
             id: CONE,
             target: LightConeTarget::Front(CharacterPath::Destruction),
             install: |setup, _| {
@@ -323,7 +353,77 @@ fn equipment_revive_speed_precedes_hanya_snapshot() {
         .triggers
         .iter()
         .filter(|t| t.event == BattleEvent::Revive);
-    assert!(order.any(|t| t.owner == "clara"));
-    assert!(order.any(|t| t.owner == "h" && t.subject.as_deref() == Some("h")));
+    assert!(order.any(|t| t.owner == s.allies[1].id));
+    assert!(order.any(|t| t.owner == s.allies[0].id && t.subject.as_ref() == Some(&t.owner)));
     simulate(&s, 42).unwrap();
+}
+
+#[test]
+fn definitions_create_the_panel_preserve_growth_and_distinguish_zero_energy() {
+    for (energy, expected) in [(None, 55.), (Some(0.), 0.), (Some(17.), 17.)] {
+        let mut s = raw(&[]);
+        let mut def = UnitDefinition::new(110702, unit("", 117.).stats);
+        def.initial_hp = 700.;
+        def.initial_energy = energy;
+        def.character.eidolons = 1;
+        def.character.levels.skill = 9;
+        def.character.equipment_ids = vec![123];
+        s.install_units(&[def], TeamBuild::default(), UnitCatalog::default())
+            .unwrap();
+        let ally = &s.allies[0];
+        assert_eq!(ally.id, UnitDefinition::ally_key(0));
+        assert_eq!(ally.stats.speed, 117.);
+        assert_eq!(ally.initial_hp, 700.);
+        assert_eq!(ally.initial_energy, expected);
+        let saved = s.unit_definition(0).unwrap();
+        assert_eq!(saved.initial_energy, energy);
+        assert_eq!(saved.character.eidolons, 1);
+        assert_eq!(saved.character.levels.skill, 9);
+        assert_eq!(saved.character.equipment_ids, [123]);
+        assert!(!ally.actions.is_empty());
+    }
+}
+
+#[test]
+fn complete_definitions_preserve_existing_scenes_and_roll_back_collisions() {
+    let defs = [UnitDefinition::new(1107, unit("", 100.).stats)];
+    let mut existing = raw(&["existing"]);
+    assert!(existing
+        .install_units(&defs, TeamBuild::default(), CATALOG)
+        .is_err());
+    assert_eq!(existing.allies[0].id, "existing");
+    let mut s = raw(&[]);
+    s.waves[0][0].id = UnitDefinition::ally_key(0);
+    assert!(s
+        .install_units(&defs, TeamBuild::default(), CATALOG)
+        .is_err());
+    assert!(s.allies.is_empty());
+    s.waves[0][0].id = "foe".into();
+    s.install_units(&defs, TeamBuild::default(), CATALOG)
+        .unwrap();
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn every_form_has_a_name_and_diagnostics_do_not_control_battle() {
+    assert!(CHARACTER_REGISTRY.iter().all(|r| !r.name.trim().is_empty()));
+    let mut s = raw(&[]);
+    s.install_units(
+        &[build(1107, 3, &[(A, 4), (C, 2)])],
+        TeamBuild::default(),
+        CATALOG,
+    )
+    .unwrap();
+    let json = serde_json::to_string(&s).unwrap();
+    let renamed: Scenario = serde_json::from_str(
+        &json
+            .replace("克拉拉", "展示名")
+            .replace("测试光锥", "显示光锥")
+            .replace("测试套装", "显示套装"),
+    )
+    .unwrap();
+    assert_eq!(
+        format!("{:?}", simulate(&s, 42).unwrap()),
+        format!("{:?}", simulate(&renamed, 42).unwrap())
+    );
 }

@@ -65,6 +65,8 @@ fn panel_cones() -> battle_core::content::UnitCatalog<'static> {
     use battle_core::content::*;
     const fn panel(id: LightConeId) -> LightConeRule {
         LightConeRule {
+            #[cfg(feature = "diagnostics")]
+            name: "面板测试光锥",
             id,
             target: LightConeTarget::Back,
             install: |_, _| Ok(()),
@@ -79,5 +81,19 @@ fn panel_cones() -> battle_core::content::UnitCatalog<'static> {
     UnitCatalog {
         light_cones: CONES,
         relic_sets: &[],
+    }
+}
+
+fn definition(
+    b: battle_core::content::CharacterBuild,
+    unit: &battle_core::model::Unit,
+) -> battle_core::content::UnitDefinition {
+    battle_core::content::UnitDefinition {
+        character: b.config,
+        stats: unit.stats.clone(),
+        initial_hp: unit.initial_hp,
+        initial_energy: b.initial_energy,
+        light_cone: None,
+        relic_sets: [None; 3],
     }
 }

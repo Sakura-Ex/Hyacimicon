@@ -31,11 +31,24 @@ cargo test --locked -p battle-core --no-default-features --features diagnostics
 
 ### 装配角色、光锥和遗器
 
-用 [UnitBuild](../../../core/battle/src/content/assembly/units.rs) 把角色养成、一件可选光锥和按套装汇总的件数交给 `Scenario::install_units`。账号层处理六个槽位和静态面板。战斗按外圈最多四件、位面饰品最多两件校验。每套只传一条，四件套的安装函数同时处理两件和四件效果。纯角色阵容可用 `install_lineup`。运营装备通过 `install_units_with_items` 按转化前的下标取出。
+在友方列表为空的场景上调用 `Scenario::install_units`。每位队员提供一份 [UnitDefinition](../../../core/battle/src/content/assembly/units.rs)，数组顺序就是转化前的阵容顺序。角色编号用于查表，场景自动生成内部标识。队伍联动需要具名引用时，可用 `UnitDefinition::ally_key(输入下标)`。
+
+```rust
+let mut clara = UnitDefinition::new(1107, stats);
+clara.character.eidolons = 1;
+clara.initial_energy = Some(0.);
+scene.install_units(&[clara], TeamBuild::default(), UnitCatalog::default())?;
+```
+
+构造时默认满生命。初始能量为 `None` 时使用实际形态的入场值，`Some(0.)` 表示从零开始。账号层计算静态面板，汇总六个遗器槽位，只传激活的套装。三个可选条目最多容纳两套外圈二件套和一套位面饰品。外圈四件套只传一个四件条目，安装函数同时处理两个档位。
+
+已有手写队友的场景用 `install_units_with_fixed_allies` 传入下标与定义的配对。指定位置使用定义中的面板和资源，其余队友保留手写规则。已有具名角色场景可用 `install_lineup`。运营装备通过 `install_units_with_items` 按转化前的下标取出。
 
 `UnitCatalog` 提供本场用到的光锥和套装规则。缺失或重复的编号会使整队装配回滚。装配先完成入场转化和角色安装，再按场景顺序安装光锥、按编号安装成套遗器，最后绑定队伍联动。前台光锥按角色实际命途激活，后台光锥按后台规则激活。静态面板保留调用方传入的数值。
 
-`Scenario::unit_instance(i)` 用最终友方下标查询养成。手写队友和未参战成员保留下标，查询返回空。战斗效果通过 [UnitSetup](../../../core/battle/src/content/assembly/unit_setup.rs) 登记，修饰器按下标和来源区分，变量按持有者和来源区分。复活时给队伍加速用 `add_speed_aura`，确保速度快照取得加速后的值。参见[整队测试](../../../core/battle/tests/units.rs)。
+`Scenario::unit_definition(i)` 用最终友方下标查询完整定义，角色编号取实际生效形态。手写队友和未参战成员保留下标，查询返回空。战斗效果通过 [UnitSetup](../../../core/battle/src/content/assembly/unit_setup.rs) 登记，修饰器按下标和来源区分，变量按持有者和来源区分。复活时给队伍加速用 `add_speed_aura`，确保速度快照取得加速后的值。参见[整队测试](../../../core/battle/tests/units.rs)。
+
+开启 `diagnostics` 时，角色、光锥和套装注册项提供 `name`。装配后的场景在 `mechanics.characters.names` 中按队员标识保存展示名，套装名称与排序后的套装条目一一对应。运行时按原有编号和规则执行，展示名不参与匹配。
 
 ### 声明装配变量
 

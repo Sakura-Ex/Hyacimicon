@@ -38,9 +38,10 @@ fn base(energy: f64, eidolons: u8, enemies: usize) -> Scenario {
     let mut s = fixture(energy, enemies);
     s.mechanics.currency_wars.clear();
     s.install_lineup(
-        &[CharacterBuild {
-            eidolons,
-            ..CharacterBuild::new(OWNER, 1402)
+        &[{
+            let mut b = CharacterBuild::new(OWNER, 1402);
+            b.eidolons = eidolons;
+            b
         }],
         TeamBuild::default(),
     )
@@ -54,9 +55,10 @@ fn opening_energy_reads_earlier_changes_before_the_technique() {
     let mut s = fixture(20., 1);
     s.max_av = 1.;
     s.install_lineup(
-        &[CharacterBuild {
-            technique: true,
-            ..war(1)
+        &[{
+            let mut b = war(1);
+            b.technique = true;
+            b
         }],
         TeamBuild::default(),
     )
@@ -123,9 +125,10 @@ fn invalid_installations_are_atomic_and_allow_a_retry() {
         .is_err());
     assert!(s
         .install_lineup(
-            &[CharacterBuild {
-                eidolons: 7,
-                ..war(1)
+            &[{
+                let mut b = war(1);
+                b.eidolons = 7;
+                b
             }],
             TeamBuild::default()
         )
@@ -200,9 +203,10 @@ fn joint_basic_is_one_action_but_two_attacks_and_two_e1_refunds() {
         s.mechanics.currency_wars.clear();
         s.allies.push(unit("observer", 1.));
         s.install_lineup_with_fixed_allies(
-            &[CharacterBuild {
-                eidolons,
-                ..CharacterBuild::new(OWNER, 1402)
+            &[{
+                let mut b = CharacterBuild::new(OWNER, 1402);
+                b.eidolons = eidolons;
+                b
             }],
             TeamBuild::default(),
         )
@@ -451,9 +455,10 @@ fn technique_summons_before_the_first_turn_and_the_sprite_spends_no_skill_points
     let mut s = fixture(190., 2);
     s.mechanics.currency_wars.clear();
     s.install_lineup(
-        &[CharacterBuild {
-            technique: true,
-            ..CharacterBuild::new(OWNER, 1402)
+        &[{
+            let mut b = CharacterBuild::new(OWNER, 1402);
+            b.technique = true;
+            b
         }],
         TeamBuild::default(),
     )
@@ -627,12 +632,13 @@ fn no_opening_energy_trace_and_no_weakness_data() {
     s.mechanics.natural_weaknesses.clear();
     s.ally_skill_points.initial = 0;
     s.install_lineup(
-        &[CharacterBuild {
-            traces: Traces {
+        &[{
+            let mut b = CharacterBuild::new(OWNER, 1402);
+            b.traces = Traces {
                 b3: false,
                 ..Default::default()
-            },
-            ..CharacterBuild::new(OWNER, 1402)
+            };
+            b
         }],
         TeamBuild::default(),
     )
@@ -654,13 +660,14 @@ fn thunder_toughness_is_twenty_on_center_and_ten_on_splash_for_the_whole_pair() 
     }
     s.max_actions = 2;
     s.install_lineup(
-        &[CharacterBuild {
-            break_damage: Some(BreakDamage {
+        &[{
+            let mut b = CharacterBuild::new(OWNER, 1402);
+            b.break_damage = Some(BreakDamage {
                 level_multiplier: 100.,
                 stance_unit: 10.,
                 break_effect: 0.,
-            }),
-            ..CharacterBuild::new(OWNER, 1402)
+            });
+            b
         }],
         TeamBuild::default(),
     )
@@ -764,9 +771,10 @@ fn saved_currency_wars_scene_preserves_actions_and_seeded_results() {
     let mut s = fixture(350., 2);
     s.max_actions = 5;
     s.install_lineup(
-        &[CharacterBuild {
-            eidolons: 2,
-            ..war(1)
+        &[{
+            let mut b = war(1);
+            b.eidolons = 2;
+            b
         }],
         TeamBuild::default(),
     )

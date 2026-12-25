@@ -34,9 +34,10 @@ fn blade_recovery_is_local_and_resets_each_simulation() {
         vec![vec![unit("enemy", 1.)]],
     );
     s.max_actions = 1;
-    let blade = CharacterBuild {
-        stars: 3,
-        ..super::build_at("first", 120502, Some(0.))
+    let blade = {
+        let mut b = super::build_at("first", 120502, Some(0.));
+        b.stars = 3;
+        b
     };
     s.install_lineup_with_fixed_allies(&[blade], TeamBuild::default())
         .unwrap();
@@ -63,9 +64,10 @@ fn rejects_conflicts_before_mutating_the_scene() {
     let mut s = scenario(vec![unit("a", 100.0)], vec![vec![unit("enemy", 1.0)]]);
     assert!(s
         .install_lineup(
-            &[CharacterBuild {
-                stars: 2,
-                ..CharacterBuild::new("unknown", 120502)
+            &[{
+                let mut b = CharacterBuild::new("unknown", 120502);
+                b.stars = 2;
+                b
             }],
             TeamBuild::default()
         )
@@ -73,9 +75,10 @@ fn rejects_conflicts_before_mutating_the_scene() {
     s.allies[0].actions.push(action("blade.charged", vec![]));
     assert!(s
         .install_lineup(
-            &[CharacterBuild {
-                stars: 2,
-                ..CharacterBuild::new("a", 120502)
+            &[{
+                let mut b = CharacterBuild::new("a", 120502);
+                b.stars = 2;
+                b
             }],
             TeamBuild::default()
         )
@@ -167,9 +170,10 @@ fn blade_checks_stars_and_explicit_position_before_installing() {
     for stars in [0, 4] {
         assert!(s
             .install_lineup(
-                &[CharacterBuild {
-                    stars,
-                    ..CharacterBuild::new("a", 120502)
+                &[{
+                    let mut b = CharacterBuild::new("a", 120502);
+                    b.stars = stars;
+                    b
                 }],
                 TeamBuild::default()
             )

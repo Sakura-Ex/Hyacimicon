@@ -11,7 +11,10 @@ use super::*;
 pub struct CharacterRules {
     /// 按最终友方下标保存装配记录。手写队友及未参战成员留空。
     #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "Vec::is_empty"))]
-    pub(super) units: Vec<Option<UnitInstance>>,
+    pub(super) units: Vec<(String, Option<UnitDefinition>)>,
+    #[cfg(feature = "diagnostics")]
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) names: std::collections::BTreeMap<String, UnitNames>,
     /// 主人实例对应的联动规则，按场景恢复独立状态。
     #[cfg_attr(
         feature = "diagnostics",
@@ -47,7 +50,8 @@ pub struct CharacterRules {
 #[cfg(feature = "diagnostics")]
 impl CharacterRules {
     pub(crate) fn is_empty(&self) -> bool {
-        self.units.is_empty()
+        self.names.is_empty()
+            && self.units.is_empty()
             && self.links.is_empty()
             && self.aventurine_sp.is_none()
             && self.yao_guang.is_none()

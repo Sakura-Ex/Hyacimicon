@@ -255,9 +255,10 @@ pub(crate) fn blade_loss_scene(s: &mut Scenario, stars: u8, attack: battle_core:
     let [owner] = s.allies.as_slice() else {
         panic!("expected one Blade")
     };
-    let build = CharacterBuild {
-        stars,
-        ..build_at(&owner.id, 120502, Some(0.))
+    let build = {
+        let mut b = build_at(&owner.id, 120502, Some(0.));
+        b.stars = stars;
+        b
     };
     s.install_lineup(&[build], TeamBuild::default()).unwrap();
     s.mechanics.currency_wars[0].lucky_hit_rate = 0.;

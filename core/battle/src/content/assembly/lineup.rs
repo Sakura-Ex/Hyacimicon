@@ -5,6 +5,11 @@ use std::collections::BTreeMap;
 
 /// 星魂加级前的账号等级，默认使用试用等级。
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub struct SkillLevels {
     pub basic: u8,
     pub skill: u8,
@@ -30,6 +35,11 @@ impl Default for SkillLevels {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub struct Traces {
     pub b1: bool,
     pub b2: bool,
@@ -46,10 +56,36 @@ impl Default for Traces {
     }
 }
 
+/// 在具名手写场景中将角色养成绑定到已有队员。完整阵容由 UnitDefinition 自动生成绑定。
 #[derive(Clone, Debug)]
 pub struct CharacterBuild {
     /// 对应 Scenario.allies 中的实例 ID。
     pub owner: String,
+    pub config: CharacterConfig,
+    /// 优先于单位已有能量和玩法初始值，允许明确指定零。
+    pub initial_energy: Option<f64>,
+}
+
+impl std::ops::Deref for CharacterBuild {
+    type Target = CharacterConfig;
+    fn deref(&self) -> &CharacterConfig {
+        &self.config
+    }
+}
+impl std::ops::DerefMut for CharacterBuild {
+    fn deref_mut(&mut self) -> &mut CharacterConfig {
+        &mut self.config
+    }
+}
+
+/// 角色自身的养成和玩法参数。单位身份由装配时的阵容位置确定。
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
+pub struct CharacterConfig {
     /// 基础角色或货币战争形态的编号。
     pub id: u32,
     pub stars: u8,
@@ -67,8 +103,6 @@ pub struct CharacterBuild {
     /// 零沿用 technique，正数指定入战前使用秘技的次数。
     pub technique_uses: u8,
     pub break_damage: Option<BreakDamage>,
-    /// 优先于单位已有能量和玩法初始值，允许明确指定零。
-    pub initial_energy: Option<f64>,
 }
 
 impl CharacterBuild {
@@ -109,6 +143,16 @@ impl CharacterBuild {
     pub fn new(owner: impl Into<String>, id: u32) -> Self {
         Self {
             owner: owner.into(),
+            config: CharacterConfig::new(id),
+            initial_energy: None,
+        }
+    }
+}
+
+impl CharacterConfig {
+    /// 使用对应形态的试用技能等级创建角色养成。
+    pub fn new(id: u32) -> Self {
+        Self {
             id,
             stars: 1,
             eidolons: 0,
@@ -123,7 +167,6 @@ impl CharacterBuild {
             technique: false,
             technique_uses: 0,
             break_damage: None,
-            initial_energy: None,
         }
     }
 }
@@ -202,7 +245,8 @@ impl Team {
 
 enum Lineup<'a> {
     Characters(&'a [CharacterBuild]),
-    Units(&'a [UnitBuild], UnitCatalog<'a>),
+    Units(&'a [UnitDefinition], UnitCatalog<'a>),
+    Fixed(&'a [(usize, UnitDefinition)], UnitCatalog<'a>),
 }
 
 enum LineupMode {
@@ -225,17 +269,6 @@ impl Scenario {
             };
             sprite.inherit_panel(source);
         }
-    }
-
-    /// 装备、角色和队伍联动全部安装成功后再替换原场景。
-    fn assemble(
-        &mut self,
-        install: impl FnOnce(&mut Self) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let mut scene = self.clone();
-        install(&mut scene)?;
-        *self = scene;
-        Ok(())
     }
 
     /// 每位队员提供一份配置，按 allies 的顺序一次安装全队规则。
@@ -300,10 +333,10 @@ impl Scenario {
         )
     }
 
-    /// 一次安装全队的角色、光锥和遗器套装。静态面板由调用方提供。
+    /// 在空友方阵容中按输入顺序创建单位，安装全队角色、光锥和遗器套装。
     pub fn install_units(
         &mut self,
-        units: &[UnitBuild],
+        units: &[UnitDefinition],
         input: TeamBuild,
         catalog: UnitCatalog<'_>,
     ) -> Result<(), String> {
@@ -316,15 +349,15 @@ impl Scenario {
         )
     }
 
-    /// 阵容中未提供养成的队友保留手写规则，仍占用其场景下标。
+    /// 按转化前的场景下标为指定队员安装定义。其余队友沿用手写规则。
     pub fn install_units_with_fixed_allies(
         &mut self,
-        units: &[UnitBuild],
+        units: &[(usize, UnitDefinition)],
         input: TeamBuild,
         catalog: UnitCatalog<'_>,
     ) -> Result<(), String> {
         self.assemble_lineup(
-            Lineup::Units(units, catalog),
+            Lineup::Fixed(units, catalog),
             input,
             LineupMode::WithFixedAllies,
             |_| std::iter::empty::<()>(),
@@ -335,7 +368,7 @@ impl Scenario {
     /// 运营装备按原阵容下标取出，在安装角色和养成被动前应用到留场单位。
     pub fn install_units_with_items<I: IntoIterator>(
         &mut self,
-        units: &[UnitBuild],
+        units: &[UnitDefinition],
         input: TeamBuild,
         catalog: UnitCatalog<'_>,
         items: impl FnMut(usize) -> I,
@@ -381,25 +414,50 @@ impl Scenario {
         mut equip: impl FnMut(&mut Self, usize, I::Item) -> Result<(), String>,
     ) -> Result<(), String> {
         self.require_unassembled()?;
-        // 转化清理按实例 ID 移除配置，必须先排除与敌方共用的 ID。
-        self.validate_opposing_ids()?;
-        // 让沿用布尔开关的角色也识别显式的一次秘技。常规组装直接借用输入。
+        let mut draft = self.clone();
+        let scene = &mut draft;
         use std::borrow::Cow;
         let (mut lineup, units, catalog) = match lineup {
-            Lineup::Characters(c) => (Cow::Borrowed(c), &[][..], UnitCatalog::default()),
-            Lineup::Units(units, catalog) => (
-                Cow::Owned(units.iter().map(|u| u.character.clone()).collect()),
-                units,
-                catalog,
-            ),
+            Lineup::Characters(c) => (Cow::Borrowed(c), Vec::new(), UnitCatalog::default()),
+            Lineup::Units(units, catalog) => {
+                if !scene.allies.is_empty() || units.is_empty() {
+                    return Err("expected non-empty definitions and an empty ally roster".into());
+                }
+                let mut builds = Vec::with_capacity(units.len());
+                for (i, def) in units.iter().enumerate() {
+                    let unit = def.create_unit(i);
+                    builds.push(def.bind(&unit));
+                    scene.allies.push(unit);
+                }
+                (Cow::Owned(builds), units.iter().collect(), catalog)
+            }
+            Lineup::Fixed(entries, catalog) => {
+                let mut builds = Vec::with_capacity(entries.len());
+                for (i, def) in entries {
+                    let unit = scene
+                        .allies
+                        .get_mut(*i)
+                        .ok_or_else(|| format!("unknown ally slot {i}"))?;
+                    unit.stats = def.stats.clone();
+                    unit.initial_hp = def.initial_hp;
+                    unit.initial_energy = 0.;
+                    builds.push(def.bind(unit));
+                }
+                (
+                    Cow::Owned(builds),
+                    entries.iter().map(|(_, u)| u).collect(),
+                    catalog,
+                )
+            }
         };
+        scene.validate_opposing_ids()?;
         if lineup.iter().any(|b| b.technique_uses > 0 && !b.technique) {
             for b in lineup.to_mut() {
                 b.technique |= b.technique_uses > 0;
             }
         }
         let lineup = lineup.as_ref();
-        let mut slots = vec![None; self.allies.len()];
+        let mut slots = vec![None; scene.allies.len()];
         let mut team = Team {
             base_ids: BTreeMap::new(),
             input,
@@ -414,7 +472,7 @@ impl Scenario {
             return Err("invalid level base attack".into());
         }
         let mut indices = BTreeMap::new();
-        for (i, unit) in self.roster() {
+        for (i, unit) in scene.roster() {
             if unit.id.trim().is_empty() || indices.insert(unit.id.as_str(), i).is_some() {
                 return Err(format!("expected unique lineup owner {:?}", unit.id));
             }
@@ -440,168 +498,159 @@ impl Scenario {
                 return Err(format!("duplicate lineup owner {:?}", build.owner));
             }
             build.validate()?;
-            if let Some(unit) = units.get(n) {
+            if let Some(&unit) = units.get(n) {
                 catalog.validate(unit)?;
                 retained[i].1 = Some(unit);
             }
         }
         if let LineupMode::Complete = mode {
             if let Some(i) = slots.iter().position(Option::is_none) {
-                return Err(format!("missing lineup build for {:?}", self.allies[i].id));
+                return Err(format!("missing lineup build for {:?}", scene.allies[i].id));
             }
         }
 
-        self.assemble(|scene| {
-            let m = &mut scene.mechanics;
-            m.characters.lineup_installed = true;
-            m.trait_status = std::mem::take(&mut team.input.trait_status);
-            // 显式场格优先。缺少场格和面板的独立战斗沿用注册表默认排。
-            if m.currency_wars.is_empty()
-                && lineup.iter().any(|b| {
-                    character_registration(b.id).is_some_and(|r| r.form != CharacterForm::Base)
-                })
+        let m = &mut scene.mechanics;
+        m.characters.lineup_installed = true;
+        m.trait_status = std::mem::take(&mut team.input.trait_status);
+        // 显式场格优先。缺少场格和面板的独立战斗沿用注册表默认排。
+        if m.currency_wars.is_empty()
+            && lineup.iter().any(|b| {
+                character_registration(b.id).is_some_and(|r| r.form != CharacterForm::Base)
+            })
+        {
+            m.currency_wars = slots
+                .iter()
+                .enumerate()
+                .map(|(i, &build)| m.lineup_panel(i, build))
+                .collect();
+        }
+        for (i, entry) in slots.iter().enumerate() {
+            let Some(build) = entry else { continue };
+            let row = m
+                .line_row(i)
+                .ok_or_else(|| format!("incompatible position for {:?}", build.owner))?;
+            if build.technique_uses > 1
+                && character_registration(build.id).and_then(|reg| reg.repeated_technique_row)
+                    != Some(row)
             {
-                m.currency_wars = slots
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &build)| m.lineup_panel(i, build))
-                    .collect();
+                return Err(format!(
+                    "repeated technique unsupported for {:?}",
+                    build.owner
+                ));
             }
-            for (i, entry) in slots.iter().enumerate() {
-                let Some(build) = entry else { continue };
-                let row = m
-                    .line_row(i)
-                    .ok_or_else(|| format!("incompatible position for {:?}", build.owner))?;
-                if build.technique_uses > 1
-                    && character_registration(build.id).and_then(|reg| reg.repeated_technique_row)
-                        != Some(row)
-                {
-                    return Err(format!(
-                        "repeated technique unsupported for {:?}",
-                        build.owner
-                    ));
-                }
-                if row == BattleRow::Front && currency_wars_rules::requires_back_row(build.id) {
-                    return Err(format!("back row required for {:?}", build.owner));
-                }
-                if let Some(panel) = m.currency_wars.get_mut(i) {
-                    panel.row = row;
-                    panel.eidolons = build.eidolons;
-                }
+            if row == BattleRow::Front && currency_wars_rules::requires_back_row(build.id) {
+                return Err(format!("back row required for {:?}", build.owner));
             }
-            let converted = scene.convert_front_allies(&slots, &mut team.input)?;
-            for i in converted.into_iter().rev() {
-                scene.allies.remove(i);
-                slots.remove(i);
-                retained.remove(i);
+            if let Some(panel) = m.currency_wars.get_mut(i) {
+                panel.row = row;
+                panel.eidolons = build.eidolons;
             }
-            let mut registered = Vec::new();
-            for (i, entry) in slots.iter().enumerate() {
-                if let Some(build) = *entry {
-                    let reg = character_registration(build.id)
-                        .ok_or_else(|| format!("unsupported character {}", build.id))?;
-                    let reg = match (reg.form, scene.mechanics.ally_row(i)) {
-                        (
-                            CharacterForm::FrontReplacement | CharacterForm::FrontTalent,
-                            BattleRow::Back,
-                        ) => {
-                            let actions = &mut scene.allies[i].actions;
-                            if !actions.is_empty() && !waiting(actions) {
-                                return Err(format!(
-                                    "already configured actions for {:?}",
-                                    build.owner
-                                ));
-                            }
-                            actions.clear();
-                            scene.mechanics.roster_only.insert(i);
-                            team.input.scores.remove(&build.owner);
-                            if let Some(moment) = &mut team.input.moment {
-                                moment.elation.remove(&build.owner);
-                                moment.performers.retain(|p| p.owner != build.owner);
-                            }
-                            continue;
+        }
+        let converted = scene.convert_front_allies(&slots, &mut team.input)?;
+        for i in converted.into_iter().rev() {
+            scene.allies.remove(i);
+            slots.remove(i);
+            retained.remove(i);
+        }
+        let mut registered = Vec::new();
+        for (i, entry) in slots.iter().enumerate() {
+            if let Some(build) = *entry {
+                let reg = character_registration(build.id)
+                    .ok_or_else(|| format!("unsupported character {}", build.id))?;
+                let reg = match (reg.form, scene.mechanics.ally_row(i)) {
+                    (
+                        CharacterForm::FrontReplacement | CharacterForm::FrontTalent,
+                        BattleRow::Back,
+                    ) => {
+                        let actions = &mut scene.allies[i].actions;
+                        if !actions.is_empty() && !waiting(actions) {
+                            return Err(format!(
+                                "already configured actions for {:?}",
+                                build.owner
+                            ));
                         }
-                        (CharacterForm::Back, BattleRow::Front) => {
-                            character_registration(reg.base_id)
-                                .ok_or_else(|| format!("missing base character {}", reg.base_id))?
+                        actions.clear();
+                        scene.mechanics.roster_only.insert(i);
+                        team.input.scores.remove(&build.owner);
+                        if let Some(moment) = &mut team.input.moment {
+                            moment.elation.remove(&build.owner);
+                            moment.performers.retain(|p| p.owner != build.owner);
                         }
-                        _ => reg,
-                    };
-                    team.elements.insert(build.owner.clone(), reg.element);
-                    team.stars.insert(build.owner.clone(), build.stars);
-                    if let Some(profile) = build.break_damage {
-                        team.break_profiles.insert(build.owner.clone(), profile);
+                        continue;
                     }
-                    if let Some(path) = reg.path {
-                        team.paths.insert(build.owner.clone(), path);
-                    }
-                    team.equipment_ids.extend_from_slice(&build.equipment_ids);
-                    build.sync_equipment_count(&mut scene.mechanics);
-                    team.equipment_counts
-                        .insert(build.owner.clone(), build.equipment_ids.len());
-                    registered.push((i, build, reg));
+                    (CharacterForm::Back, BattleRow::Front) => character_registration(reg.base_id)
+                        .ok_or_else(|| format!("missing base character {}", reg.base_id))?,
+                    _ => reg,
+                };
+                team.elements.insert(build.owner.clone(), reg.element);
+                team.stars.insert(build.owner.clone(), build.stars);
+                if let Some(profile) = build.break_damage {
+                    team.break_profiles.insert(build.owner.clone(), profile);
                 }
-            }
-            let mut locked = None;
-            for (index, &(original, _)) in retained.iter().enumerate() {
-                if !scene.is_participant(index) {
-                    continue;
+                if let Some(path) = reg.path {
+                    team.paths.insert(build.owner.clone(), path);
                 }
-                for item in items(original) {
-                    let guard = locked.get_or_insert_with(|| EquipmentLineup::capture(scene));
-                    equip(scene, index, item)?;
-                    guard.validate(scene)?;
-                }
+                team.equipment_ids.extend_from_slice(&build.equipment_ids);
+                build.sync_equipment_count(&mut scene.mechanics);
+                team.equipment_counts
+                    .insert(build.owner.clone(), build.equipment_ids.len());
+                registered.push((i, build, reg));
             }
-            // 转化移除和装备回调都可能改变参与 ID 匹配的名单。
-            scene.validate_opposing_ids()?;
-            let m = &scene.mechanics;
-            if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
-                return Err("currency wars panels must match allies".into());
+        }
+        let mut locked = None;
+        for (index, &(original, _)) in retained.iter().enumerate() {
+            if !scene.is_participant(index) {
+                continue;
             }
-            for &(i, build, reg) in &registered {
-                team.base_ids.insert(build.owner.clone(), reg.base_id);
-                scene.prepare_character(i, build, reg)?;
-                // 先汇总留场角色的容量，再按最终上限生成各档强化动作。
-                let points = &mut scene.ally_skill_points;
-                points.maximum = points
-                    .maximum
-                    .checked_add((reg.growth.skill_point_bonus)(build))
-                    .ok_or("skill point maximum overflow")?;
+            for item in items(original) {
+                let guard = locked.get_or_insert_with(|| EquipmentLineup::capture(scene));
+                equip(scene, index, item)?;
+                guard.validate(scene)?;
             }
-            scene.mechanics.validate_positions(slots.len())?;
-            let mut moment = team.input.moment.take();
-            let mut after_install = setup::AfterInstall::default();
-            let first_sprite = scene.mechanics.memosprites.len();
-            for &(i, build, reg) in &registered {
-                let mut setup = scene.character_setup(i, &mut moment, &mut after_install);
-                (reg.install)(&mut setup, build, reg, &team)?;
-            }
-            let mut units = vec![None; slots.len()];
-            for (i, build, reg) in registered {
-                units[i] = Some(catalog.install(
-                    scene,
-                    i,
-                    build,
-                    reg,
-                    retained[i].1,
-                    &mut after_install,
-                )?);
-            }
-            scene.mechanics.characters.units = units;
-            let mut links = scene.team_link_setup(&team);
-            for link in after_install.links.drain(..) {
-                link(&mut links)?;
-            }
-            if let Some(pair) = &team.input.twin_dragons {
-                links.bind_twin_dragons(lineup, pair, &team.input.imbibitor_lunae)?;
-            }
-            team.install_global_skills(scene, &slots)?;
-            scene.install_team_moment(moment)?;
-            after_install.finish_listeners(&mut scene.mechanics.triggers)?;
-            scene.finish_memosprite_panels(first_sprite);
-            Ok(())
-        })
+        }
+        // 转化移除和装备回调都可能改变参与 ID 匹配的名单。
+        scene.validate_opposing_ids()?;
+        let m = &scene.mechanics;
+        if !m.currency_wars.is_empty() && m.currency_wars.len() != slots.len() {
+            return Err("currency wars panels must match allies".into());
+        }
+        for &(i, build, reg) in &registered {
+            team.base_ids.insert(build.owner.clone(), reg.base_id);
+            scene.prepare_character(i, build, reg)?;
+            // 先汇总留场角色的容量，再按最终上限生成各档强化动作。
+            let points = &mut scene.ally_skill_points;
+            points.maximum = points
+                .maximum
+                .checked_add((reg.growth.skill_point_bonus)(build))
+                .ok_or("skill point maximum overflow")?;
+        }
+        scene.mechanics.validate_positions(slots.len())?;
+        let mut moment = team.input.moment.take();
+        let mut after_install = setup::AfterInstall::default();
+        let first_sprite = scene.mechanics.memosprites.len();
+        for &(i, build, reg) in &registered {
+            let mut setup = scene.character_setup(i, &mut moment, &mut after_install);
+            (reg.install)(&mut setup, build, reg, &team)?;
+        }
+        let mut units: Vec<_> = scene.allies.iter().map(|u| (u.id.clone(), None)).collect();
+        for (i, build, reg) in registered {
+            units[i].1 =
+                Some(catalog.install(scene, i, build, reg, retained[i].1, &mut after_install)?);
+        }
+        scene.mechanics.characters.units = units;
+        let mut links = scene.team_link_setup(&team);
+        for link in after_install.links.drain(..) {
+            link(&mut links)?;
+        }
+        if let Some(pair) = &team.input.twin_dragons {
+            links.bind_twin_dragons(lineup, pair, &team.input.imbibitor_lunae)?;
+        }
+        team.install_global_skills(scene, &slots)?;
+        scene.install_team_moment(moment)?;
+        after_install.finish_listeners(&mut scene.mechanics.triggers)?;
+        scene.finish_memosprite_panels(first_sprite);
+        *self = draft;
+        Ok(())
     }
 }
 

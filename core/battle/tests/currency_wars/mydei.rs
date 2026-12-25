@@ -452,21 +452,21 @@ fn mixed(reverse: bool) -> Scenario {
         3,
         false,
     );
-    let mut m = UnitBuild::from(build_at("m", S2, Some(0.)));
+    let mut m = super::definition(build_at("m", S2, Some(0.)), &s.allies[0]);
     m.light_cone = Some(LightConeBuild {
         id: LightConeId::FLAME_OF_BLOOD_BLAZE_MY_PATH,
         superimposition: 1,
     });
-    let mut t = UnitBuild::from(build_at("t", 140302, Some(120.)));
+    let mut t = super::definition(build_at("t", 140302, Some(120.)), &s.allies[1]);
     t.light_cone = Some(LightConeBuild {
         id: LightConeId::IF_TIME_WERE_A_FLOWER,
         superimposition: 5,
     });
-    let mut team = [m, t];
+    let mut team = [(0, m), (1, t)];
     if reverse {
         team.reverse();
     }
-    s.install_units(&team, TeamBuild::default(), super::panel_cones())
+    s.install_units_with_fixed_allies(&team, TeamBuild::default(), super::panel_cones())
         .unwrap();
     s.max_actions = 8;
     s

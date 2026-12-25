@@ -48,15 +48,15 @@ fn base(b: CharacterBuild, n: usize) -> Scenario {
     s
 }
 fn back(stars: u8, rank: u8, n: usize) -> Scenario {
-    let mut b = UnitBuild::from(build(140802));
+    let mut s = raw(BattleRow::Back, n);
+    let mut b = super::definition(build(140802), &s.allies[0]);
     b.light_cone = Some(LightConeBuild {
         id: LightConeId::THUS_BURNS_THE_DAWN,
         superimposition: 5,
     });
     b.character.stars = stars;
     b.character.eidolons = rank;
-    let mut s = raw(BattleRow::Back, n);
-    s.install_units_with_fixed_allies(&[b], TeamBuild::default(), super::panel_cones())
+    s.install_units_with_fixed_allies(&[(0, b)], TeamBuild::default(), super::panel_cones())
         .unwrap();
     s
 }

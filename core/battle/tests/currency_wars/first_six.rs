@@ -379,10 +379,11 @@ fn back_clara_rank_two_and_jade_pawn_use_individual_white_attack() {
     j.mechanics.currency_wars[0].eidolons = 1;
     j.mechanics.base_attack.insert("j".into(), 6.);
     j.install_lineup_with_fixed_allies(
-        &[CharacterBuild {
-            eidolons: 1,
-            initial_energy: Some(0.),
-            ..CharacterBuild::new("j", 131402)
+        &[{
+            let mut b = CharacterBuild::new("j", 131402);
+            b.eidolons = 1;
+            b.initial_energy = Some(0.);
+            b
         }],
         TeamBuild::default(),
     )

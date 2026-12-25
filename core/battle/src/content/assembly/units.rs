@@ -21,7 +21,7 @@ impl RelicSetId {
     }
 }
 
-/// 同一套装合并为一条，件数包含尚未激活效果的散件。
+/// 同一套装合并为一条，只接收已激活的二件或四件效果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct RelicSetBuild {
@@ -29,33 +29,69 @@ pub struct RelicSetBuild {
     pub pieces: u8,
 }
 
-/// 单位养成。角色提供场景名称，账号层负责六个槽位和静态面板。
+/// 一位队员的完整输入。账号提供静态面板和已激活套装，场景按输入顺序分配身份。
 #[derive(Clone, Debug)]
-pub struct UnitBuild {
-    pub character: CharacterBuild,
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
+pub struct UnitDefinition {
+    pub stats: Stats,
+    pub initial_hp: f64,
+    /// 缺省时使用实际形态的入场能量，显式零值会保留。
+    pub initial_energy: Option<f64>,
+    pub character: CharacterConfig,
     pub light_cone: Option<LightConeBuild>,
-    pub relic_sets: Vec<RelicSetBuild>,
+    /// 最多两套外圈和一套位面饰品。四件套只传一条。
+    pub relic_sets: [Option<RelicSetBuild>; 3],
 }
 
-impl From<CharacterBuild> for UnitBuild {
-    fn from(character: CharacterBuild) -> Self {
+impl UnitDefinition {
+    /// 按角色编号和面板创建满生命、无光锥和套装的单位。
+    pub fn new(id: u32, stats: Stats) -> Self {
         Self {
-            character,
+            initial_hp: stats.max_hp,
+            stats,
+            initial_energy: None,
+            character: CharacterConfig::new(id),
             light_cone: None,
-            relic_sets: Vec::new(),
+            relic_sets: [None; 3],
+        }
+    }
+
+    /// 供队伍联动和具名场景参数按转化前的输入下标引用队员。
+    pub fn ally_key(slot: usize) -> String {
+        format!("ally.{slot}")
+    }
+
+    pub(super) fn create_unit(&self, index: usize) -> Unit {
+        Unit {
+            id: Self::ally_key(index),
+            stats: self.stats.clone(),
+            initial_hp: self.initial_hp,
+            initial_energy: 0.,
+            max_energy: 0.,
+            revival: None,
+            actions: Vec::new(),
+        }
+    }
+    pub(super) fn bind(&self, unit: &Unit) -> CharacterBuild {
+        CharacterBuild {
+            owner: unit.id.clone(),
+            config: self.character.clone(),
+            initial_energy: self.initial_energy,
         }
     }
 }
 
-/// 装配结果。下标和单位内来源共同定位一件光锥或一组套装。
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
-pub struct UnitInstance {
-    pub owner: String,
-    /// 实际安装的角色或玩法形态编号。
-    pub character_id: u32,
-    pub light_cone: Option<LightConeBuild>,
-    pub relic_sets: Vec<RelicSetBuild>,
+/// 诊断场景随队员保存展示名称。回放按编号与已装好的规则执行。
+#[cfg(feature = "diagnostics")]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct UnitNames {
+    character: String,
+    light_cone: Option<String>,
+    relic_sets: [Option<String>; 3],
 }
 
 /// 前台按实际命途激活被动，后台光锥使用独立规则。
@@ -68,6 +104,9 @@ pub enum LightConeTarget {
 /// 一个光锥编号对应一条安装规则。回调读取叠影等级，登记战斗效果。
 #[derive(Clone, Copy)]
 pub struct LightConeRule {
+    /// 诊断场景显示的光锥名称。
+    #[cfg(feature = "diagnostics")]
+    pub name: &'static str,
     pub id: LightConeId,
     pub target: LightConeTarget,
     pub install: fn(&mut UnitSetup<'_>, LightConeBuild) -> Result<(), String>,
@@ -83,6 +122,9 @@ pub enum RelicKind {
 /// 每个已成套来源安装一次，四件时由同一回调处理两档效果。
 #[derive(Clone, Copy)]
 pub struct RelicSetRule {
+    /// 诊断场景显示的套装名称。
+    #[cfg(feature = "diagnostics")]
+    pub name: &'static str,
     pub id: RelicSetId,
     pub kind: RelicKind,
     pub install: fn(&mut UnitSetup<'_>, RelicSetBuild) -> Result<(), String>,
@@ -118,21 +160,35 @@ impl UnitCatalog<'_> {
             id.raw(),
         )
     }
-    pub(super) fn validate(&self, unit: &UnitBuild) -> Result<(), String> {
+    pub(super) fn validate(&self, unit: &UnitDefinition) -> Result<(), String> {
         let build = &unit.character;
+        if !unit.initial_hp.is_finite()
+            || !(0.0..=unit.stats.max_hp).contains(&unit.initial_hp)
+            || unit
+                .initial_energy
+                .is_some_and(|e| !e.is_finite() || e < 0.)
+        {
+            return Err(format!("invalid starting resources for {}", build.id));
+        }
         if let Some(cone) = unit.light_cone {
             if !(1..=5).contains(&cone.superimposition) {
                 return Err(format!(
                     "invalid light cone superimposition {} for {:?}",
-                    cone.superimposition, build.owner
+                    cone.superimposition, build.id
                 ));
             }
             self.cone(cone.id)?;
         }
         let (mut cavern, mut planar) = (4u8, 2u8);
         for (i, set) in unit.relic_sets.iter().enumerate() {
-            if set.pieces == 0 || unit.relic_sets[..i].iter().any(|s| s.id == set.id) {
-                return Err(format!("empty or duplicate relic set {}", set.id.raw()));
+            let Some(set) = set else { continue };
+            if !matches!(set.pieces, 2 | 4)
+                || unit.relic_sets[..i]
+                    .iter()
+                    .flatten()
+                    .any(|s| s.id == set.id)
+            {
+                return Err(format!("invalid or duplicate relic set {}", set.id.raw()));
             }
             let slots = match self.relic(set.id)?.kind {
                 RelicKind::Cavern => &mut cavern,
@@ -140,7 +196,7 @@ impl UnitCatalog<'_> {
             };
             *slots = slots
                 .checked_sub(set.pieces)
-                .ok_or_else(|| format!("too many relic pieces for {:?}", build.owner))?;
+                .ok_or_else(|| format!("too many relic pieces for {:?}", build.id))?;
         }
         Ok(())
     }
@@ -150,16 +206,26 @@ impl UnitCatalog<'_> {
         index: usize,
         build: &CharacterBuild,
         reg: &CharacterRegistration,
-        unit: Option<&UnitBuild>,
+        unit: Option<&UnitDefinition>,
         after_install: &mut setup::AfterInstall,
-    ) -> Result<UnitInstance, String> {
+    ) -> Result<UnitDefinition, String> {
         let row = scene.mechanics.ally_row(index);
 
         let light_cone = unit.and_then(|u| u.light_cone);
-        let mut relic_sets = unit.map(|u| u.relic_sets.clone()).unwrap_or_default();
-        relic_sets.sort_by_key(|s| s.id);
+        let mut relic_sets = unit.map(|u| u.relic_sets).unwrap_or_default();
+        relic_sets.sort_by_key(|s| s.map_or(u32::MAX, |s| u32::from(s.id.raw())));
+        #[cfg(feature = "diagnostics")]
+        let mut names = UnitNames {
+            character: reg.name.into(),
+            light_cone: None,
+            relic_sets: Default::default(),
+        };
         if let Some(cone) = light_cone {
             let rule = self.cone(cone.id)?;
+            #[cfg(feature = "diagnostics")]
+            {
+                names.light_cone = Some(rule.name.into());
+            }
             let target = match row {
                 BattleRow::Front => reg.path.map(LightConeTarget::Front),
                 BattleRow::Back => Some(LightConeTarget::Back),
@@ -177,23 +243,44 @@ impl UnitCatalog<'_> {
                 )?;
             }
         }
-        for &set in &relic_sets {
-            if set.pieces >= 2 {
-                (self.relic(set.id)?.install)(
-                    &mut UnitSetup::new(
-                        index,
-                        UnitSource::RelicSet(set.id),
-                        &scene.allies[index],
-                        &mut scene.mechanics,
-                        after_install,
-                    ),
-                    set,
-                )?;
+        for (slot, &set) in relic_sets.iter().flatten().enumerate() {
+            let rule = self.relic(set.id)?;
+            #[cfg(feature = "diagnostics")]
+            {
+                names.relic_sets[slot] = Some(rule.name.into());
             }
+            (rule.install)(
+                &mut UnitSetup::new(
+                    index,
+                    UnitSource::RelicSet(set.id),
+                    &scene.allies[index],
+                    &mut scene.mechanics,
+                    after_install,
+                ),
+                set,
+            )
+            .map_err(|err| {
+                format!(
+                    "ally {index} relic set #{}, id {}: {err}",
+                    slot + 1,
+                    set.id.raw()
+                )
+            })?;
         }
-        Ok(UnitInstance {
-            owner: build.owner.clone(),
-            character_id: reg.id,
+        #[cfg(feature = "diagnostics")]
+        scene
+            .mechanics
+            .characters
+            .names
+            .insert(build.owner.clone(), names);
+        let ally = &scene.allies[index];
+        let mut character = build.config.clone();
+        character.id = reg.id;
+        Ok(UnitDefinition {
+            stats: unit.map_or(&ally.stats, |u| &u.stats).clone(),
+            initial_hp: unit.map_or(ally.initial_hp, |u| u.initial_hp),
+            initial_energy: build.initial_energy,
+            character,
             light_cone,
             relic_sets,
         })
@@ -202,8 +289,8 @@ impl UnitCatalog<'_> {
 
 impl Scenario {
     /// 读取最终友方下标对应的养成。固定队友、未参战角色和越界下标返回空。
-    pub fn unit_instance(&self, index: usize) -> Option<&UnitInstance> {
-        self.mechanics.characters.units.get(index)?.as_ref()
+    pub fn unit_definition(&self, index: usize) -> Option<&UnitDefinition> {
+        self.mechanics.characters.units.get(index)?.1.as_ref()
     }
 }
 
@@ -215,12 +302,12 @@ impl CharacterRules {
         if self.units.len() != scene.allies.len() || !self.lineup_installed {
             return Err("unit lineup length mismatch".into());
         }
-        for (i, entry) in self.units.iter().enumerate() {
+        for (i, (owner, entry)) in self.units.iter().enumerate() {
+            if scene.allies[i].id != *owner {
+                return Err(format!("invalid owner at {i}"));
+            }
             if let Some(u) = entry {
-                if scene.allies[i].id != u.owner
-                    || !scene.is_participant(i)
-                    || character_registration(u.character_id).is_none()
-                {
+                if !scene.is_participant(i) || character_registration(u.character.id).is_none() {
                     return Err(format!("invalid unit at {i}"));
                 }
             }

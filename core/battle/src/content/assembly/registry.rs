@@ -37,6 +37,9 @@ pub enum CharacterPath {
 #[derive(Clone, Copy, Debug)]
 pub struct CharacterRegistration {
     pub id: u32,
+    /// 诊断输出使用的中文名。同名玩法形态沿用本体名，具体形态由 `id` 区分。
+    #[cfg(feature = "diagnostics")]
+    pub name: &'static str,
     pub base_id: u32,
     /// 玩法专属单位可缺少基础角色命途。
     pub path: Option<CharacterPath>,
@@ -85,6 +88,8 @@ impl CharacterRegistration {
 
 const TRAILBLAZER_ELATION: CharacterRegistration = CharacterRegistration {
     id: 8009,
+    #[cfg(feature = "diagnostics")]
+    name: "开拓者（欢愉·穹）",
     growth: PERFORMER,
     base_id: 8009,
     repeated_technique_row: None,
@@ -98,6 +103,8 @@ const TRAILBLAZER_ELATION: CharacterRegistration = CharacterRegistration {
 };
 const YAO_GUANG: CharacterRegistration = CharacterRegistration {
     id: 1502,
+    #[cfg(feature = "diagnostics")]
+    name: "爻光",
     growth: PERFORMER,
     base_id: 1502,
     repeated_technique_row: None,
@@ -111,6 +118,8 @@ const YAO_GUANG: CharacterRegistration = CharacterRegistration {
 };
 const SILVER_WOLF_999: CharacterRegistration = CharacterRegistration {
     id: 1506,
+    #[cfg(feature = "diagnostics")]
+    name: "银狼LV.999",
     growth: PERFORMER,
     base_id: 1506,
     repeated_technique_row: None,
@@ -124,6 +133,8 @@ const SILVER_WOLF_999: CharacterRegistration = CharacterRegistration {
 };
 const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
     id: 1513,
+    #[cfg(feature = "diagnostics")]
+    name: "砂金·戏浪",
     growth: PERFORMER,
     base_id: 1513,
     repeated_technique_row: None,
@@ -137,6 +148,8 @@ const AVENTURINE_SP: CharacterRegistration = CharacterRegistration {
 };
 const AHA: CharacterRegistration = CharacterRegistration {
     id: 1511,
+    #[cfg(feature = "diagnostics")]
+    name: "星神★阿哈",
     growth: STANDARD,
     base_id: 1511,
     repeated_technique_row: None,
@@ -151,6 +164,8 @@ const AHA: CharacterRegistration = CharacterRegistration {
 /// 4.8 AvatarConfig 1407。遐蝶使用新蕊施放终结技，常规能量上限为零。
 const CASTORICE: CharacterRegistration = CharacterRegistration {
     id: 1407,
+    #[cfg(feature = "diagnostics")]
+    name: "遐蝶",
     growth: STANDARD,
     base_id: 1407,
     repeated_technique_row: None,
@@ -165,6 +180,8 @@ const CASTORICE: CharacterRegistration = CharacterRegistration {
 
 const AGLAEA: CharacterRegistration = CharacterRegistration {
     id: 1402,
+    #[cfg(feature = "diagnostics")]
+    name: "阿格莱雅",
     growth: STANDARD,
     base_id: 1402,
     repeated_technique_row: None,
@@ -179,6 +196,8 @@ const AGLAEA: CharacterRegistration = CharacterRegistration {
 
 const HIMEKO_DEPARTURE: CharacterRegistration = CharacterRegistration {
     id: 1510,
+    #[cfg(feature = "diagnostics")]
+    name: "姬子·启行",
     growth: STANDARD,
     base_id: 1510,
     repeated_technique_row: None,
@@ -193,6 +212,8 @@ const HIMEKO_DEPARTURE: CharacterRegistration = CharacterRegistration {
 
 const CYRENE: CharacterRegistration = CharacterRegistration {
     id: 1415,
+    #[cfg(feature = "diagnostics")]
+    name: "昔涟",
     growth: STANDARD,
     base_id: 1415,
     repeated_technique_row: None,
@@ -209,6 +230,8 @@ const CYRENE: CharacterRegistration = CharacterRegistration {
 
 const HYACINE: CharacterRegistration = CharacterRegistration {
     id: 1409,
+    #[cfg(feature = "diagnostics")]
+    name: "风堇",
     growth: STANDARD,
     base_id: 1409,
     repeated_technique_row: None,
@@ -226,6 +249,8 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
 /// 海瑟音本体。S2 前后台共用物理属性、虚无命途与能量上限。
 const HYSILENS: CharacterRegistration = CharacterRegistration {
     id: 1410,
+    #[cfg(feature = "diagnostics")]
+    name: "海瑟音",
     growth: STANDARD,
     base_id: 1410,
     repeated_technique_row: None,
@@ -240,6 +265,8 @@ const HYSILENS: CharacterRegistration = CharacterRegistration {
 
 const KAFKA: CharacterRegistration = CharacterRegistration {
     id: 1005,
+    #[cfg(feature = "diagnostics")]
+    name: "卡芙卡",
     growth: STANDARD,
     base_id: 1005,
     repeated_technique_row: None,
@@ -254,6 +281,8 @@ const KAFKA: CharacterRegistration = CharacterRegistration {
 
 const CLARA: CharacterRegistration = CharacterRegistration {
     id: 1107,
+    #[cfg(feature = "diagnostics")]
+    name: "克拉拉",
     growth: STANDARD,
     base_id: 1107,
     repeated_technique_row: None,
@@ -270,6 +299,8 @@ const CLARA: CharacterRegistration = CharacterRegistration {
 
 const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
     id: 1213,
+    #[cfg(feature = "diagnostics")]
+    name: "丹恒·饮月",
     growth: STANDARD,
     base_id: 1213,
     repeated_technique_row: None,
@@ -286,6 +317,8 @@ const IMBIBITOR_LUNAE: CharacterRegistration = CharacterRegistration {
 
 const XUEYI: CharacterRegistration = CharacterRegistration {
     id: 1214,
+    #[cfg(feature = "diagnostics")]
+    name: "雪衣",
     growth: STANDARD,
     base_id: 1214,
     repeated_technique_row: None,
@@ -302,6 +335,8 @@ const XUEYI: CharacterRegistration = CharacterRegistration {
 
 const HANYA: CharacterRegistration = CharacterRegistration {
     id: 1215,
+    #[cfg(feature = "diagnostics")]
+    name: "寒鸦",
     growth: STANDARD,
     base_id: 1215,
     repeated_technique_row: None,
@@ -318,6 +353,8 @@ const HANYA: CharacterRegistration = CharacterRegistration {
 
 const TRIBBIE: CharacterRegistration = CharacterRegistration {
     id: 1403,
+    #[cfg(feature = "diagnostics")]
+    name: "缇宝",
     growth: STANDARD,
     base_id: 1403,
     repeated_technique_row: None,
@@ -334,6 +371,8 @@ const TRIBBIE: CharacterRegistration = CharacterRegistration {
 
 const PHAINON: CharacterRegistration = CharacterRegistration {
     id: 1408,
+    #[cfg(feature = "diagnostics")]
+    name: "白厄",
     growth: STANDARD,
     base_id: 1408,
     repeated_technique_row: None,
@@ -350,6 +389,8 @@ const PHAINON: CharacterRegistration = CharacterRegistration {
 
 const AVENTURINE: CharacterRegistration = CharacterRegistration {
     id: 1304,
+    #[cfg(feature = "diagnostics")]
+    name: "砂金",
     growth: STANDARD,
     base_id: 1304,
     repeated_technique_row: Some(BattleRow::Front),
@@ -367,6 +408,8 @@ const AVENTURINE: CharacterRegistration = CharacterRegistration {
 /// 4.8.0 白露本体。战技和天赋在三魂升级，普攻和终结技在五魂升级。
 const BAILU: CharacterRegistration = CharacterRegistration {
     id: 1211,
+    #[cfg(feature = "diagnostics")]
+    name: "白露",
     growth: STANDARD,
     base_id: 1211,
     repeated_technique_row: None,
@@ -384,6 +427,8 @@ const BAILU: CharacterRegistration = CharacterRegistration {
 /// 4.8 AvatarConfig 1105。两种站位共享 90 点能量上限。
 const NATASHA: CharacterRegistration = CharacterRegistration {
     id: 1105,
+    #[cfg(feature = "diagnostics")]
+    name: "娜塔莎",
     growth: STANDARD,
     base_id: 1105,
     repeated_technique_row: None,
@@ -399,6 +444,8 @@ const NATASHA: CharacterRegistration = CharacterRegistration {
 };
 const LUOCHA: CharacterRegistration = CharacterRegistration {
     id: 1203,
+    #[cfg(feature = "diagnostics")]
+    name: "罗刹",
     growth: STANDARD,
     base_id: 1203,
     repeated_technique_row: None,
@@ -414,6 +461,8 @@ const LUOCHA: CharacterRegistration = CharacterRegistration {
 };
 const FEIXIAO: CharacterRegistration = CharacterRegistration {
     id: 1220,
+    #[cfg(feature = "diagnostics")]
+    name: "飞霄",
     growth: STANDARD,
     base_id: 1220,
     repeated_technique_row: None,
@@ -429,6 +478,8 @@ const FEIXIAO: CharacterRegistration = CharacterRegistration {
 };
 const DAHLIA: CharacterRegistration = CharacterRegistration {
     id: 1321,
+    #[cfg(feature = "diagnostics")]
+    name: "大丽花",
     growth: STANDARD,
     base_id: 1321,
     repeated_technique_row: None,
@@ -443,6 +494,8 @@ const DAHLIA: CharacterRegistration = CharacterRegistration {
 /// 赛飞儿本体和货币战争后台共用量子属性、虚无命途及 130 点能量上限。
 const CIPHER: CharacterRegistration = CharacterRegistration {
     id: 1406,
+    #[cfg(feature = "diagnostics")]
+    name: "赛飞儿",
     growth: STANDARD,
     base_id: 1406,
     repeated_technique_row: None,
@@ -456,6 +509,8 @@ const CIPHER: CharacterRegistration = CharacterRegistration {
 };
 const JIAOQIU: CharacterRegistration = CharacterRegistration {
     id: 1218,
+    #[cfg(feature = "diagnostics")]
+    name: "椒丘",
     growth: STANDARD,
     base_id: 1218,
     repeated_technique_row: None,
@@ -469,6 +524,8 @@ const JIAOQIU: CharacterRegistration = CharacterRegistration {
 };
 const HUOHUO: CharacterRegistration = CharacterRegistration {
     id: 1217,
+    #[cfg(feature = "diagnostics")]
+    name: "藿藿",
     growth: STANDARD,
     base_id: 1217,
     repeated_technique_row: None,
@@ -485,6 +542,8 @@ const HUOHUO: CharacterRegistration = CharacterRegistration {
 
 const FU_XUAN: CharacterRegistration = CharacterRegistration {
     id: 1208,
+    #[cfg(feature = "diagnostics")]
+    name: "符玄",
     growth: STANDARD,
     base_id: 1208,
     repeated_technique_row: None,
@@ -501,6 +560,8 @@ const FU_XUAN: CharacterRegistration = CharacterRegistration {
 
 const RAPPA: CharacterRegistration = CharacterRegistration {
     id: 1317,
+    #[cfg(feature = "diagnostics")]
+    name: "乱破",
     growth: STANDARD,
     base_id: 1317,
     repeated_technique_row: None,
@@ -517,6 +578,8 @@ const RAPPA: CharacterRegistration = CharacterRegistration {
 
 const JINGLIU: CharacterRegistration = CharacterRegistration {
     id: 1212,
+    #[cfg(feature = "diagnostics")]
+    name: "镜流",
     growth: STANDARD,
     base_id: 1212,
     repeated_technique_row: None,
@@ -533,6 +596,8 @@ const JINGLIU: CharacterRegistration = CharacterRegistration {
 
 const BLADE: CharacterRegistration = CharacterRegistration {
     id: 1205,
+    #[cfg(feature = "diagnostics")]
+    name: "刃",
     growth: STANDARD,
     base_id: 1205,
     repeated_technique_row: None,
@@ -549,6 +614,8 @@ const BLADE: CharacterRegistration = CharacterRegistration {
 
 const ACHERON: CharacterRegistration = CharacterRegistration {
     id: 1308,
+    #[cfg(feature = "diagnostics")]
+    name: "黄泉",
     growth: STANDARD,
     base_id: 1308,
     repeated_technique_row: None,
@@ -563,6 +630,8 @@ const ACHERON: CharacterRegistration = CharacterRegistration {
 
 const BLADE_SP: CharacterRegistration = CharacterRegistration {
     id: 1507,
+    #[cfg(feature = "diagnostics")]
+    name: "千冶·刃",
     growth: STANDARD,
     base_id: 1507,
     repeated_technique_row: None,
@@ -577,6 +646,8 @@ const BLADE_SP: CharacterRegistration = CharacterRegistration {
 
 const SERVAL: CharacterRegistration = CharacterRegistration {
     id: 1103,
+    #[cfg(feature = "diagnostics")]
+    name: "希露瓦",
     growth: STANDARD,
     base_id: 1103,
     repeated_technique_row: None,
@@ -591,6 +662,8 @@ const SERVAL: CharacterRegistration = CharacterRegistration {
 
 const JADE: CharacterRegistration = CharacterRegistration {
     id: 1314,
+    #[cfg(feature = "diagnostics")]
+    name: "翡翠",
     growth: STANDARD,
     base_id: 1314,
     repeated_technique_row: None,
@@ -607,6 +680,8 @@ const JADE: CharacterRegistration = CharacterRegistration {
 
 const ASHVEIL: CharacterRegistration = CharacterRegistration {
     id: 1504,
+    #[cfg(feature = "diagnostics")]
+    name: "不死途",
     growth: STANDARD,
     base_id: 1504,
     repeated_technique_row: None,
@@ -622,6 +697,8 @@ const ASHVEIL: CharacterRegistration = CharacterRegistration {
 /// 万敌的终结技能量与天赋充能独立结算。
 const MYDEI: CharacterRegistration = CharacterRegistration {
     id: 1404,
+    #[cfg(feature = "diagnostics")]
+    name: "万敌",
     base_id: 1404,
     growth: STANDARD,
     repeated_technique_row: None,
@@ -639,6 +716,8 @@ const MYDEI: CharacterRegistration = CharacterRegistration {
 /// 云璃最多储存两次终结技的能量，每次消耗由动作声明。
 const YUNLI: CharacterRegistration = CharacterRegistration {
     id: 1221,
+    #[cfg(feature = "diagnostics")]
+    name: "云璃",
     growth: STANDARD,
     base_id: 1221,
     repeated_technique_row: None,
@@ -656,6 +735,8 @@ const YUNLI: CharacterRegistration = CharacterRegistration {
 /// 强化花火沿用账号角色编号，技能等级和星魂取强化技能组。
 const SPARKLE: CharacterRegistration = CharacterRegistration {
     id: 1306,
+    #[cfg(feature = "diagnostics")]
+    name: "花火",
     base_id: 1306,
     growth: Growth {
         skill_point_bonus: crate::content::characters::harmony::sparkle::skill_point_bonus,
@@ -676,6 +757,8 @@ const SPARKLE: CharacterRegistration = CharacterRegistration {
 /// 知更鸟的本体与 S2 前台共享养成和能量上限。
 const ROBIN: CharacterRegistration = CharacterRegistration {
     id: 1309,
+    #[cfg(feature = "diagnostics")]
+    name: "知更鸟",
     base_id: 1309,
     growth: STANDARD,
     repeated_technique_row: None,
@@ -690,6 +773,8 @@ const ROBIN: CharacterRegistration = CharacterRegistration {
 
 const FIREFLY: CharacterRegistration = CharacterRegistration {
     id: 1310,
+    #[cfg(feature = "diagnostics")]
+    name: "流萤",
     base_id: 1310,
     growth: STANDARD,
     repeated_technique_row: None,
@@ -707,6 +792,8 @@ const FIREFLY: CharacterRegistration = CharacterRegistration {
 /// 星期日本体和 S2 前后台共用能量上限，玩法初始能量取自 GridFightRoleStar。
 const SUNDAY: CharacterRegistration = CharacterRegistration {
     id: 1313,
+    #[cfg(feature = "diagnostics")]
+    name: "星期日",
     base_id: 1313,
     growth: STANDARD,
     repeated_technique_row: None,
@@ -724,6 +811,8 @@ const SUNDAY: CharacterRegistration = CharacterRegistration {
 /// 大黑塔本体与 S2 前台共用技能等级、能量上限与冰属性。
 const THE_HERTA: CharacterRegistration = CharacterRegistration {
     id: 1401,
+    #[cfg(feature = "diagnostics")]
+    name: "大黑塔",
     base_id: 1401,
     growth: STANDARD,
     repeated_technique_row: None,
@@ -942,11 +1031,15 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     TRAILBLAZER_ELATION,
     CharacterRegistration {
         id: 8010,
+        #[cfg(feature = "diagnostics")]
+        name: "开拓者（欢愉·星）",
         base_id: 8010,
         ..TRAILBLAZER_ELATION
     },
     CharacterRegistration {
         id: 800902,
+        #[cfg(feature = "diagnostics")]
+        name: "开拓者（欢愉）",
         form: CharacterForm::FrontOrBack,
         initial_energy: 80.,
         install: crate::content::currency_wars::characters::elation::trailblazer::install,
@@ -1176,6 +1269,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     },
     CharacterRegistration {
         id: 604202,
+        #[cfg(feature = "diagnostics")]
+        name: "帕姆王",
         growth: STANDARD,
         base_id: 6042,
         repeated_technique_row: None,
@@ -1189,6 +1284,8 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
     },
     CharacterRegistration {
         id: 141402,
+        #[cfg(feature = "diagnostics")]
+        name: "丹恒·腾荒",
         growth: STANDARD,
         base_id: 1414,
         repeated_technique_row: None,

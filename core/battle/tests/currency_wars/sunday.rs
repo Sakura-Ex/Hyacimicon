@@ -13,7 +13,7 @@ const S2: u32 = 131302;
 
 #[test]
 fn sunday_light_cone_keeps_the_supplied_panel_and_validates_rank() {
-    let mut b = UnitBuild::from(build(S2, 0.));
+    let mut b = super::definition(build(S2, 0.), &raw(S2, Back).allies[0]);
     assert_eq!(b.light_cone, None);
     for superimposition in 0..=6 {
         b.light_cone = Some(LightConeBuild {
@@ -25,7 +25,7 @@ fn sunday_light_cone_keeps_the_supplied_panel_and_validates_rank() {
             panel.independent_multiplier = 0.06;
         }
         let result = s.install_units_with_fixed_allies(
-            std::slice::from_ref(&b),
+            &[(0, b.clone())],
             TeamBuild::default(),
             super::panel_cones(),
         );
