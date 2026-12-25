@@ -25,6 +25,20 @@
 cargo test --locked -p battle-core --all-features assembly::
 ```
 
+### 定义、固定实例与分支状态
+
+| 生命周期 | 存放位置 | 维护内容 |
+| --- | --- | --- |
+| 可跨阵容复用的定义 | [BattleCatalog](../../../core/battle/src/assembly.rs) | 按类别和游戏编号登记一次。角色形态编号和本体编号可以不同。安装函数只在组装时调用。 |
+| 本场共享的固定实例 | [Scenario::instances()](../../../core/battle/src/model/instances.rs) | 参战角色、已装备的光锥、持有者、叠影与开场被动资格。未生效的光锥也保留记录。 |
+| 每个分支独立的状态 | [State 与 CombatUnit](../../../core/battle/src/engine/state.rs)、[ModifierBook](../../../core/battle/src/mechanics/modifiers.rs) | 战斗中更新动态变量、活动状态、快照、计时和剩余触发次数。初值来自场景。 |
+
+角色表按参战顺序排列，跳过仅占名册的单位。光锥表只含已装备的行，按角色顺序排列。光锥通过 `owner: CharacterInstanceId` 指向持有者，每个持有者最多一件。实例编号只在本场及其分支间有效，与账号背包编号、场上单位下标和游戏定义编号分开。重新配装请使用原模板，禁止叠加装配，战斗中不换装。
+
+两名角色装备同一光锥时，注册定义只有一条，光锥实例有两行。用 `instances.light_cones()` 遍历，或从角色编号调用 `instances.equipped(id)`。`InstanceSource` 表示登记规则的内容实例，与事件施放者和效果接收者区分。按来源和局部名查询 `variable_key` 得到持有者及变量键，查询 `modifier_id` 得到修饰器编号。键用于查询现有结果，不复制一份光锥计数。详细示例见 [forks_share_equipment_and_isolate_live_counts](../../../core/battle/tests/assembly.rs)。
+
+[BattleSession::fork](../../../core/battle/src/engine/session.rs) 继续借用同一份场景。诊断格式随场景保存实例表，空表省略，旧场景可直接读取。建场检查实例归属、顺序、叠影及生效资格。加载已经展开的场景不重新运行内容回调，也不根据注册表校验具体版本的数值。
+
 ## 运行示例
 
 在仓库根目录执行。下列场景都随代码提供。

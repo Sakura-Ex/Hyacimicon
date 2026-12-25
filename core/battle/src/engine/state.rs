@@ -898,6 +898,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         s.validate_opposing_ids()?;
         s.mechanics.validate_positions(s.allies.len())?;
+        s.instances().validate(s)?;
         s.mechanics.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
         s.validate_basic_enhancements()?;

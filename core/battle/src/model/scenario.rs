@@ -319,6 +319,15 @@ pub struct AllyPreference {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 本场选择的时序、状态、元素和行动规则。
 pub struct Mechanics {
+    /// 装配后冻结的角色与光锥归属，手写场景默认省略。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(
+            default,
+            skip_serializing_if = "super::instances::InstanceTable::is_empty"
+        )
+    )]
+    pub(crate) instances: super::instances::InstanceTable,
     /// 按施放者实例登记独占操控的终结技。
     #[cfg_attr(
         feature = "diagnostics",
@@ -1169,6 +1178,7 @@ impl Default for Mechanics {
     /// 创建所属类型的默认配置或空运行集合。
     fn default() -> Self {
         Self {
+            instances: Default::default(),
             queue_capacity: None,
             enemy_phases: Default::default(),
             mind_control: None,

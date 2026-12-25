@@ -2,8 +2,10 @@
 use crate::common::*;
 use battle_core::{
     assembly::*,
-    engine::simulate,
+    decision::DecisionPoint,
+    engine::{simulate, BattleSession, BattleStep},
     expression::Expression,
+    model::{instances::InstanceSource, ActionKind, Condition},
     model::{
         priority, Action, BattleEvent, BattlePosition, BattleRow, Effect, Scenario, Target, Trigger,
     },
@@ -115,6 +117,7 @@ fn assemble_then_simulate_without_runtime_catalog() {
     {
         let encoded = serde_json::to_string(&built).unwrap();
         let decoded: Scenario = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.instances(), built.instances());
         let replay = simulate(&decoded, 42).unwrap();
         close(state(&replay, "enemy").hp, 880.);
         close(state(&replay, "a").energy, 6.);
@@ -132,10 +135,10 @@ fn handwritten_units_need_no_character_registry_and_share_no_state() {
     let mut b = a;
     b.owner = "b";
     b.light_cone.as_mut().unwrap().superimposition = 5;
-    let built = BattleCatalog::new(&[], &[CONE])
-        .unwrap()
-        .assemble(&input, &[b, a])
-        .unwrap();
+    let definitions = [CONE];
+    let catalog = BattleCatalog::new(&[], &definitions).unwrap();
+    let built = catalog.assemble(&input, &[b, a]).unwrap();
+    assert!(catalog.assemble(&built, &[a, b]).is_err());
     assert_eq!(
         built
             .mechanics
@@ -145,6 +148,25 @@ fn handwritten_units_need_no_character_registry_and_share_no_state() {
         ["a", "b"]
     );
     assert_eq!(built.mechanics.modifier_definitions.len(), 2);
+    let table = built.instances();
+    let cones: Vec<_> = table.light_cones().collect();
+    assert_eq!(cones.len(), 2);
+    assert_ne!(cones[0].0, cones[1].0);
+    for ((id, item), (owner, rank)) in cones.into_iter().zip([("a", 3), ("b", 5)]) {
+        assert!(std::ptr::eq(
+            catalog.light_cone(item.definition_id).unwrap(),
+            &definitions[0]
+        ));
+        assert_eq!(item.superimposition, rank);
+        assert!(item.active);
+        assert_eq!(table.character(item.owner).unwrap().owner, owner);
+        assert_eq!(table.equipped(item.owner).unwrap().0, id);
+        assert!(table.character(item.owner).unwrap().definition_id.is_none());
+        let key = table
+            .modifier_id(InstanceSource::LightCone(id), "bonus")
+            .unwrap();
+        assert!(built.mechanics.modifier_definitions.contains_key(&key));
+    }
     let result = simulate(&built, 1).unwrap();
     close(state(&result, "a").energy, 6.);
     close(state(&result, "b").energy, 10.);
@@ -178,6 +200,11 @@ fn mismatched_and_back_row_skip_only_the_passive() {
         .assemble(&input, &[a, wearer("b")])
         .unwrap();
     assert!(built.mechanics.triggers_by_priority().next().is_none());
+    assert_eq!(built.instances().light_cones().count(), 2);
+    assert!(built
+        .instances()
+        .light_cones()
+        .all(|(_, item)| !item.active));
     assert!(built.allies.iter().all(|u| u.actions[0].id == "hit"));
 }
 
@@ -252,8 +279,121 @@ fn character_only_skips_roster_slots_and_rejects_action_overwrites() {
     let built = catalog.assemble(&input, &[a]).unwrap();
     assert_eq!(built.allies[0].actions[0].id, "hit");
     assert!(built.allies[1].actions.is_empty());
+    assert_eq!(built.instances().characters().count(), 1);
+    assert_eq!(built.instances().light_cones().count(), 0);
     assert!(catalog
         .assemble(&built, &[a])
         .unwrap_err()
         .contains("already configured"));
+}
+
+#[test]
+fn forks_share_equipment_and_isolate_live_counts() {
+    let character = CharacterRegistration {
+        install: |s| {
+            let mut actions = hero(s)?;
+            actions.push(Action {
+                kind: ActionKind::Skill,
+                ..action("skill", vec![damage(10., Target::AbilityTarget)])
+            });
+            Ok(actions)
+        },
+        ..CHARACTER
+    };
+    let light_cone = LightConeRegistration {
+        install: |s, _| {
+            let key = s.variable("count", 0.)?;
+            let mut trigger = Trigger::new(
+                "",
+                BattleEvent::ActionEnd,
+                vec![Effect::Conditional {
+                    condition: Condition::ActionKind {
+                        kind: ActionKind::Skill,
+                    },
+                    then_effects: vec![Effect::SetDynamicValue {
+                        key,
+                        value: Expression::Constant { value: 1. },
+                        target: Target::SelfUnit,
+                    }],
+                    else_effects: vec![],
+                }],
+            );
+            trigger.subject = Some(s.owner().into());
+            s.add_trigger_at(0, trigger)
+        },
+        ..CONE
+    };
+    let scene = BattleCatalog::new(&[character], &[light_cone])
+        .unwrap()
+        .assemble(&template(), &[wearer("b"), wearer("a")])
+        .unwrap();
+    let table = scene.instances();
+    let (actor, a) = table.characters().next().unwrap();
+    assert_eq!(a.owner, "a");
+    assert_eq!(a.definition_id, Some(101));
+    let (cone, _) = table.equipped(actor).unwrap();
+    let (owner, key) = table
+        .variable_key(InstanceSource::LightCone(cone), "count")
+        .unwrap();
+    let (_, character_key) = table
+        .variable_key(InstanceSource::Character(actor), "count")
+        .unwrap();
+    assert_ne!(key, character_key);
+    let mut root = BattleSession::new(&scene, 1).unwrap();
+    let decision = loop {
+        let BattleStep::Decision(d) = root.advance().unwrap() else {
+            panic!("expected turn")
+        };
+        if d.point == DecisionPoint::NormalTurn {
+            break d.clone();
+        }
+        let id = d.id;
+        root.submit(id, None).unwrap();
+    };
+    for (index, expected) in [(1, 1.), (0, 0.)] {
+        let mut branch = root.fork().unwrap();
+        let op = decision
+            .legal
+            .iter()
+            .find(|op| op.action == index)
+            .unwrap()
+            .clone();
+        branch.submit(decision.id, Some(op)).unwrap();
+        while let BattleStep::Decision(d) = branch.advance().unwrap() {
+            let (id, op) = (d.id, d.legal.first().cloned());
+            branch.submit(id, op).unwrap();
+        }
+        let result = branch.into_result().unwrap();
+        let values = &state(&result, owner).dynamic_values;
+        close(values[&key], expected);
+        close(values[&character_key], 1.);
+        close(state(&result, "b").dynamic_values[&key], 0.);
+    }
+    close(scene.mechanics.dynamic_values[owner][&key], 0.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn legacy_scenes_and_invalid_equipment_references() {
+    let input = template();
+    let raw = serde_json::to_value(&input).unwrap();
+    assert!(raw["mechanics"].get("instances").is_none());
+    let old: Scenario = serde_json::from_value(raw).unwrap();
+    assert!(old.instances().is_empty());
+    let built = BattleCatalog::new(&[CHARACTER], &[CONE])
+        .unwrap()
+        .assemble(&old, &[wearer("a"), wearer("b")])
+        .unwrap();
+    let encoded = serde_json::to_value(&built).unwrap();
+    for (field, value) in [
+        ("owner", serde_json::json!(0)),
+        ("owner", serde_json::json!(42)),
+        ("superimposition", serde_json::json!(6)),
+        ("active", serde_json::json!(false)),
+    ] {
+        let mut bad = encoded.clone();
+        bad["mechanics"]["instances"]["light_cones"][1][field] = value;
+        let scene: Scenario = serde_json::from_value(bad).unwrap();
+        assert!(simulate(&scene, 1).is_err(), "{field}");
+    }
 }

@@ -1,32 +1,16 @@
-//! 星铁内容装配原型。调用方提供注册表，组装结果只包含已有场景规则。
+//! 星铁内容装配原型。调用方提供注册表，组装结果保留固定实例表与展开后的场景规则，不持有回调。
 //! 角色先生成动作，光锥再登记被动。两个阶段均按场景的参战顺序执行。
 
 use crate::{
-    model::{Action, BattleRow, Mechanics, Scenario, StatusRule, Trigger, Unit},
+    model::{Action, Mechanics, Scenario, StatusRule, Trigger, Unit},
     modifiers::ModifierDefinition,
 };
 use std::collections::{btree_map::Entry, BTreeMap};
 
-/// 角色与光锥共用的命途。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BattlePath {
-    Abundance,
-    Destruction,
-    Hunt,
-    Erudition,
-    Harmony,
-    Nihility,
-    Preservation,
-    Remembrance,
-    Elation,
-}
-
-/// 已解析的角色身份。玩法专属单位可以没有命途。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Identity {
-    pub base_id: u32,
-    pub path: Option<BattlePath>,
-}
+pub use crate::model::instances::{BattlePath, Identity};
+use crate::model::instances::{
+    CharacterInstance, CharacterInstanceId, InstanceSource, InstanceTable, LightConeInstance,
+};
 
 /// 角色定义编号与本体编号可以不同。角色回调独占动作表的生成权。
 pub struct CharacterRegistration {
@@ -96,6 +80,16 @@ impl<'a> BattleCatalog<'a> {
         Ok(catalog)
     }
 
+    /// 查询实际形态的注册定义。手写角色没有注册编号。
+    pub fn character(&self, id: u32) -> Option<&'a CharacterRegistration> {
+        self.characters.get(&id).copied()
+    }
+
+    /// 查询光锥定义。叠影与持有者由场景实例表提供。
+    pub fn light_cone(&self, id: u16) -> Option<&'a LightConeRegistration> {
+        self.cones.get(&id).copied()
+    }
+
     /// 从未装配模板生成独立场景。先校验完整输入，任何回调失败都不会修改模板。
     /// 仅占名册的单位不传入。已装备但未登记的光锥会报错，命途不符和后台跳过被动。
     pub fn assemble(
@@ -106,27 +100,30 @@ impl<'a> BattleCatalog<'a> {
         template
             .mechanics
             .validate_positions(template.allies.len())?;
+        if !template.instances().is_empty() {
+            return Err("already configured instances; use the original template".into());
+        }
         let mut pending = BTreeMap::new();
         for build in builds {
             if build.owner.trim().is_empty() || pending.insert(build.owner, build).is_some() {
                 return Err(format!("invalid or duplicate owner {:?}", build.owner));
             }
         }
-        let mut team = Vec::with_capacity(builds.len());
+        let mut instances = InstanceTable::default();
+        let mut positions = Vec::with_capacity(builds.len());
         for (index, unit) in template.participants() {
             let build = pending
                 .remove(unit.id.as_str())
                 .ok_or_else(|| format!("missing build for {:?}", unit.id))?;
-            let (identity, character) = match build.character {
+            let (identity, definition_id) = match build.character {
                 CharacterSource::Registered(id) => {
-                    let entry = *self
-                        .characters
-                        .get(&id)
+                    let entry = self
+                        .character(id)
                         .ok_or_else(|| format!("unknown character {id}"))?;
                     if !unit.actions.is_empty() {
                         return Err(format!("already configured actions for {:?}", unit.id));
                     }
-                    (entry.identity, Some(entry))
+                    (entry.identity, Some(entry.id))
                 }
                 CharacterSource::Handwritten(identity) => {
                     if identity.base_id == 0 || unit.actions.is_empty() {
@@ -135,88 +132,98 @@ impl<'a> BattleCatalog<'a> {
                     (identity, None)
                 }
             };
-            let cone = if let Some(equipped) = build.light_cone {
+            let owner = CharacterInstanceId(positions.len());
+            positions.push(index);
+            instances.characters.push(CharacterInstance {
+                owner: unit.id.clone(),
+                definition_id,
+                identity,
+            });
+            if let Some(equipped) = build.light_cone {
                 if !(1..=5).contains(&equipped.superimposition) {
                     return Err(format!("invalid superimposition for {:?}", unit.id));
                 }
-                let entry = *self
-                    .cones
-                    .get(&equipped.id)
+                let entry = self
+                    .light_cone(equipped.id)
                     .ok_or_else(|| format!("unknown light cone {}", equipped.id))?;
-                (identity.path == Some(entry.path)
-                    && template.mechanics.ally_row(index) == BattleRow::Front)
-                    .then_some((entry, equipped.superimposition))
-            } else {
-                None
-            };
-            team.push(Member {
-                index,
-                identity,
-                character,
-                cone,
-            });
+                instances.light_cones.push(LightConeInstance {
+                    owner,
+                    definition_id: entry.id,
+                    path: entry.path,
+                    superimposition: equipped.superimposition,
+                    active: identity.activates(entry.path, template.mechanics.ally_row(index)),
+                });
+            }
         }
         if let Some(owner) = pending.keys().next() {
             return Err(format!("unexpected owner {owner:?}"));
         }
 
         let mut scene = template.clone();
-        for member in &team {
-            if let Some(character) = member.character {
+        for (id, character) in instances.characters() {
+            if let Some(definition_id) = character.definition_id {
+                let index = positions[id.0];
                 let mut setup = UnitSetup::new(
                     &mut scene,
-                    member,
-                    &team,
-                    format!("character/{}", character.id),
+                    index,
+                    character,
+                    &instances,
+                    InstanceSource::Character(id),
                 );
-                let actions = (character.install)(&mut setup)?;
+                let actions = (self.characters[&definition_id].install)(&mut setup)?;
                 if actions.is_empty() {
                     return Err(format!("no actions for {:?}", setup.owner()));
                 }
-                scene.allies[member.index].actions = actions;
+                scene.allies[index].actions = actions;
             }
         }
-        for member in &team {
-            if let Some((cone, rank)) = member.cone {
-                let mut setup =
-                    UnitSetup::new(&mut scene, member, &team, format!("lc/{}", cone.id));
-                (cone.install)(&mut setup, rank)?;
+        for (id, cone) in instances.light_cones() {
+            if cone.active {
+                let index = positions[cone.owner.0];
+                let mut setup = UnitSetup::new(
+                    &mut scene,
+                    index,
+                    &instances.characters[cone.owner.0],
+                    &instances,
+                    InstanceSource::LightCone(id),
+                );
+                (self.cones[&cone.definition_id].install)(&mut setup, cone.superimposition)?;
             }
         }
+        scene.mechanics.instances = instances;
         Ok(scene)
     }
-}
-
-struct Member<'a> {
-    index: usize,
-    identity: Identity,
-    character: Option<&'a CharacterRegistration>,
-    cone: Option<(&'a LightConeRegistration, u8)>,
 }
 
 /// 当前内容只读单位和队伍身份，通过受限接口登记场景规则。
 pub struct UnitSetup<'a> {
     unit: &'a Unit,
     mechanics: &'a mut Mechanics,
-    member: &'a Member<'a>,
-    team: &'a [Member<'a>],
-    source: String,
+    member: &'a CharacterInstance,
+    instances: &'a InstanceTable,
+    source: InstanceSource,
 }
 
 impl<'a> UnitSetup<'a> {
     fn new(
         scene: &'a mut Scenario,
-        member: &'a Member<'a>,
-        team: &'a [Member<'a>],
-        source: String,
+        index: usize,
+        member: &'a CharacterInstance,
+        instances: &'a InstanceTable,
+        source: InstanceSource,
     ) -> Self {
         Self {
-            unit: &scene.allies[member.index],
+            unit: &scene.allies[index],
             mechanics: &mut scene.mechanics,
             member,
-            team,
+            instances,
             source,
         }
+    }
+
+    /// 本次回调所属的固定实例。
+    pub fn source(&self) -> InstanceSource {
+        self.source
     }
 
     /// 当前参战实例 ID。
@@ -236,7 +243,7 @@ impl<'a> UnitSetup<'a> {
 
     /// 按场景顺序读取参战身份，包含未装备的队友。
     pub fn team(&self) -> impl Iterator<Item = Identity> + '_ {
-        self.team.iter().map(|m| m.identity)
+        self.instances.characters().map(|(_, m)| m.identity)
     }
 
     /// 空归属自动绑定本人。事件主体可以是队友，监听器归属不能转给队友。
@@ -261,13 +268,10 @@ impl<'a> UnitSetup<'a> {
         definition: ModifierDefinition,
         status: Option<StatusRule>,
     ) -> Result<String, String> {
-        let id = format!(
-            "{}/{}:{}/{}",
-            self.source,
-            self.owner().len(),
-            self.owner(),
-            local
-        );
+        let id = self
+            .instances
+            .modifier_id(self.source, local)
+            .ok_or("unknown modifier source")?;
         self.mechanics
             .register_modifier(&id, definition, status)
             .map_err(|id| format!("duplicate modifier {id}"))?;
@@ -276,7 +280,10 @@ impl<'a> UnitSetup<'a> {
 
     /// 动态变量按实例保存。返回表达式和效果所用的实际键，禁止覆盖已有初值。
     pub fn variable(&mut self, local: &str, initial: f64) -> Result<String, String> {
-        let key = format!("{}/{}", self.source, local);
+        let (_, key) = self
+            .instances
+            .variable_key(self.source, local)
+            .ok_or("unknown variable source")?;
         let vars = self
             .mechanics
             .dynamic_values
