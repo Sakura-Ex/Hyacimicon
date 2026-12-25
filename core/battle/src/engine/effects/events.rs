@@ -135,7 +135,8 @@ impl<F: DamageFormula> State<'_, F> {
             );
         }
         let event = BattleEvent::BeforeBeingAttacked;
-        if !self.listeners.observes(event) {
+        let first = BattleEvent::BeforeFirstHit;
+        if !self.listeners.observes(event) && !self.listeners.observes(first) {
             return Ok(true);
         }
         if let Source::Unit(actor) = attacker {
@@ -144,6 +145,19 @@ impl<F: DamageFormula> State<'_, F> {
                 || self.attack.targets.contains(&recipient)
             {
                 return Ok(true);
+            }
+        }
+        let context = EventContext {
+            source: Some(attacker),
+            target: Some(recipient),
+            change: self
+                .attack_snapshot()
+                .map_or(EventResult::None, EventResult::Attack),
+        };
+        if self.listeners.observes(first) {
+            self.dispatch_event(first, Some(attacker), Some(action), None, context)?;
+            if !self.units[recipient].alive() || !self.listeners.observes(event) {
+                return Ok(self.units[recipient].alive());
             }
         }
         trace!(
@@ -155,19 +169,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             None,
         );
-        self.dispatch_event(
-            event,
-            Some(recipient.into()),
-            Some(action),
-            None,
-            EventContext {
-                source: Some(attacker),
-                target: Some(recipient),
-                change: self
-                    .attack_snapshot()
-                    .map_or(EventResult::None, EventResult::Attack),
-            },
-        )?;
+        self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)?;
         Ok(self.units[recipient].alive())
     }
 

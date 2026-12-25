@@ -79,6 +79,54 @@ fn scene() -> Scenario {
     s
 }
 #[test]
+fn dynamic_instant_dot_uses_live_ratio_and_allied_bonus_only() {
+    for (owner, expected) in [("b", 23.2), ("enemy", 20.)] {
+        let mut s = scene();
+        s.max_actions = 1;
+        s.mechanics.modifier_definitions.insert(
+            "aura".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::ReplaceBySource,
+                max_stacks: 1,
+                lifetime: None,
+                properties: vec![PropertyChange {
+                    property: Property::IndependentDotBonus,
+                    value: Expression::Constant { value: 0.16 },
+                }],
+            },
+        );
+        s.mechanics.triggers.push(Trigger::new(
+            owner,
+            BattleEvent::BattleStart,
+            vec![Effect::AddModifier {
+                id: "aura".into(),
+                stacks: Expression::Constant { value: 1. },
+                target: Target::SelfUnit,
+            }],
+        ));
+        s.mechanics
+            .dynamic_values
+            .entry("a".into())
+            .or_default()
+            .insert("ratio".into(), 2.);
+        s.allies[0].actions = vec![action(
+            "hit",
+            vec![
+                damage(10., Target::AllEnemies),
+                Effect::DynamicInstantDot {
+                    element: Physical,
+                    ratio: Expression::Variable {
+                        key: "ratio".into(),
+                    },
+                    target: Target::AllEnemies,
+                },
+            ],
+        )];
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, "enemy").hp, 1000. - 10. - expected);
+    }
+}
+#[test]
 fn stacked_and_independent_dots_use_original_sources_and_live_resistance() {
     let mut s = scene();
     s.mechanics

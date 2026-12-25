@@ -34,6 +34,8 @@ pub enum Property {
     UnscaledDot(crate::elements::Element),
     /// 技能持续伤害的增伤，与普通增伤加算。
     DotDamageBonus,
+    /// 持有者在场时为同阵营的技能与击破持续伤害提供独立增幅，按伤害结算时的层数加算。
+    IndependentDotBonus,
     /// 持有者受到的持续伤害易伤，含击破持续伤害。
     DotVulnerability,
     /// 每个实例首层额外贡献的持续伤害易伤。

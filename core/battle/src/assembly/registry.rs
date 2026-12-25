@@ -221,6 +221,21 @@ const HYACINE: CharacterRegistration = CharacterRegistration {
     install: |scene, input, _, _| crate::characters::remembrance::hyacine::install(scene, input),
 };
 
+/// 海瑟音本体。S2 前后台共用物理属性、虚无命途与能量上限。
+const HYSILENS: CharacterRegistration = CharacterRegistration {
+    id: 1410,
+    growth: STANDARD,
+    base_id: 1410,
+    repeated_technique_row: None,
+    path: Some(CharacterPath::Nihility),
+    form: CharacterForm::Base,
+    element: Element::Physical,
+    row: BattleRow::Front,
+    max_energy: 110.,
+    initial_energy: 0.,
+    install: crate::characters::nihility::hysilens::install,
+};
+
 const KAFKA: CharacterRegistration = CharacterRegistration {
     id: 1005,
     growth: STANDARD,
@@ -1038,6 +1053,14 @@ pub static CHARACTER_REGISTRY: &[CharacterRegistration] = &[
         initial_energy: 75.,
         install: crate::currency_wars::characters::hunt::ashveil_back::assembly::install,
         ..ASHVEIL
+    },
+    HYSILENS,
+    CharacterRegistration {
+        id: 141002,
+        form: CharacterForm::FrontOrBack,
+        initial_energy: 55.,
+        install: crate::currency_wars::characters::nihility::hysilens::install,
+        ..HYSILENS
     },
     KAFKA,
     CharacterRegistration {

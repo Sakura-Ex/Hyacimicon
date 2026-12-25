@@ -108,3 +108,8 @@ cargo test --locked -p battle-core --all-features currency_wars::lineup
 | [042 星期日](../../../core/battle/tests/currency_wars/sunday.rs) | 本体 1313、S2 前后台 131302 一至四星、零至六魂、战技拉条、蒙福、召唤轴和忆灵 |
 | [043 大黑塔](../../../core/battle/tests/currency_wars/the_herta.rs) | 本体 1401、S2 前台 140102 一至四星、零至六魂、解读、灵感、谜底、智识与群攻 |
 | [044 万敌](../../../core/battle/tests/currency_wars/mydei.rs) | 毁灭 1404、S2 前后台 140402 一至四星、零至六魂、血仇、两种强化战技与反击王 |
+| [045 海瑟音](../../../core/battle/tests/currency_wars/hysilens.rs) | 虚无 1410、S2 前后台 141002 一至四星、零至六魂、持续伤害补种与引爆、结界追加和众声归海 |
+
+海瑟音按每次攻击实际命中的目标施加天赋。结界按敌人分别计数，在攻击结束或回合初持续伤害结算后追加伤害。S2 组装时，通过 `TeamBuild.hysilens_ultimates` 传入此前的终结技次数，通过 `hysilens_chimera_stars` 传入生效的 503 奇美拉星级。战后从本人 `hysilens.ultimates` 读取累计次数。当前星级决定每次成长的幅度。
+
+整队组装的 `TeamBuild.trait_status` 表示本场全部羁绊。空列表会清空模板中的旧羁绊。风堇据此按当前激活档位累计其他治疗者的治疗量。

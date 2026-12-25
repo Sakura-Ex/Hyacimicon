@@ -1,5 +1,6 @@
-//! 4.7 dfdfe3337 AvatarSkillConfig、AvatarServantSkillConfig、AvatarRankConfig。
-//! Avatar_Hyacine_00_Ability 与 Servant_HyacineServant_00_Ability 决定结算顺序。
+//! 风堇（1409）本体及货币战争前台共用技能。
+//! 依据 4.8.0 1d1c113d0 的 AvatarSkillConfig、AvatarRankConfig、
+//! Avatar_Hyacine_00_Ability 与 ComplexSkillAI。
 mod ica;
 mod passives;
 
@@ -7,6 +8,7 @@ pub(crate) use ica::{ica_skill, install_ica, IcaTalent};
 pub(crate) use passives::eidolons;
 
 use crate::{
+    characters::n,
     elements::{DamageElement, Element},
     expression::{Expression as Expr, TargetHealthField},
     mechanics::attributes::{Attribute, Layer, Read},
@@ -19,19 +21,17 @@ use Target::{
     OwnedMemosprite, SelfUnit,
 };
 
-pub(crate) const HYACINE_BASIC: &str = "hyacine.basic";
-pub(crate) const HYACINE_SKILL: &str = "hyacine.skill";
-pub(crate) const HYACINE_ULTIMATE: &str = "hyacine.ultimate";
-pub(crate) const ICA_SKILL: &str = "ica.skill";
-pub(crate) const HEALING: &str = "hyacine.healing";
+pub(crate) const HYACINE_BASIC: ActionKey = ActionKey::new("hyacine.basic");
+pub(crate) const HYACINE_SKILL: ActionKey = ActionKey::new("hyacine.skill");
+pub(crate) const HYACINE_ULTIMATE: ActionKey = ActionKey::new("hyacine.ultimate");
+pub(crate) const ICA_SKILL: ActionKey = ActionKey::new("ica.skill");
+/// 风堇持有本场累计治疗量，重召小伊卡时保留。
+pub(crate) const HEALING: VariableKey = VariableKey::new(0, "hyacine.healing");
 
-const SUNNY: &str = "hyacine.sunny";
-const ICA: &str = "hyacine.ica";
+const SUNNY: ModifierKey = ModifierKey::new("hyacine.sunny");
+const ICA: ModifierKey = ModifierKey::new("hyacine.ica");
 
-fn n(value: f64) -> Expr {
-    Expr::Constant { value }
-}
-
+/// 将表达式按技能倍率缩放。
 fn mul(left: Expr, factor: f64) -> Expr {
     Expr::Multiply {
         left: left.into(),
@@ -39,6 +39,7 @@ fn mul(left: Expr, factor: f64) -> Expr {
     }
 }
 
+/// 合并比例项与固定项。
 fn add(left: Expr, right: Expr) -> Expr {
     Expr::Add {
         left: left.into(),
@@ -46,6 +47,7 @@ fn add(left: Expr, right: Expr) -> Expr {
     }
 }
 
+/// 在事件结算时判断条件。
 fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     Effect::Conditional {
         condition,
@@ -54,14 +56,16 @@ fn when(condition: Condition, then_effects: Vec<Effect>) -> Effect {
     }
 }
 
-fn has(id: &str, target: Target) -> Condition {
+/// 检查目标身上的指定状态。
+fn has(id: ModifierKey, target: Target) -> Condition {
     Condition::HasModifier {
         id: id.into(),
         target,
     }
 }
 
-fn apply(id: &str, target: Target) -> Effect {
+/// 为目标施加一层状态。
+fn apply(id: ModifierKey, target: Target) -> Effect {
     Effect::AddModifier {
         id: id.into(),
         target,
@@ -69,7 +73,8 @@ fn apply(id: &str, target: Target) -> Effect {
     }
 }
 
-fn remove(id: &str, target: Target) -> Effect {
+/// 移除当前来源施加的状态。
+fn remove(id: ModifierKey, target: Target) -> Effect {
     Effect::RemoveModifier {
         id: id.into(),
         target,
@@ -77,6 +82,7 @@ fn remove(id: &str, target: Target) -> Effect {
     }
 }
 
+/// 逐个处理可选友方，保留各自的治疗事件。
 fn each(effects: Vec<Effect>) -> Effect {
     Effect::WithTargets {
         selection: TargetSelection::new(TargetSide::Friendly),
@@ -84,7 +90,7 @@ fn each(effects: Vec<Effect>) -> Effect {
     }
 }
 
-// 失血来源可能是敌人，阵位限制须检查失血目标。
+/// 按失血者的阵位过滤事件，伤害来源可以是敌人。
 fn on_ally_loss(row: Option<BattleRow>, effect: Effect) -> Effect {
     match row {
         Some(row) => when(Condition::EventTargetOnRow { row }, vec![effect]),
@@ -92,6 +98,7 @@ fn on_ally_loss(row: Option<BattleRow>, effect: Effect) -> Effect {
     }
 }
 
+/// 对小伊卡以外的友方逐个结算。
 fn others(effects: Vec<Effect>) -> Effect {
     each(vec![when(
         Condition::Not {
@@ -101,6 +108,7 @@ fn others(effects: Vec<Effect>) -> Effect {
     )])
 }
 
+/// 构造数值固定的属性变动。
 fn change(property: Property, value: f64) -> PropertyChange {
     PropertyChange {
         property,
@@ -108,16 +116,17 @@ fn change(property: Property, value: f64) -> PropertyChange {
     }
 }
 
+/// 按来源登记状态，同源单层刷新，多层累加。
 fn status(
     scene: &mut CharacterSetup<'_>,
-    id: &str,
+    id: ModifierKey,
     properties: Vec<PropertyChange>,
     max_stacks: u32,
     lifetime: Option<Lifetime>,
 ) -> Result<(), String> {
     scene
         .register_modifier(
-            id,
+            id.name(),
             ModifierDefinition {
                 properties,
                 max_stacks,
@@ -133,6 +142,7 @@ fn status(
         .map_err(|id| format!("conflicting Hyacine modifier {id}"))
 }
 
+/// 以风堇为监听者登记事件。
 fn listen(
     scene: &mut CharacterSetup<'_>,
     event: BattleEvent,
@@ -142,6 +152,7 @@ fn listen(
     scene.add_trigger(listener(scene.owner(), event, subject, effects));
 }
 
+/// 构造风堇或小伊卡的监听，可限定触发事件的单位。
 fn listener(
     owner: &str,
     event: BattleEvent,
@@ -149,17 +160,12 @@ fn listener(
     effects: Vec<Effect>,
 ) -> Trigger {
     Trigger {
-        owner: owner.into(),
-        event,
         subject: subject.map(str::to_owned),
-        action: None,
-        uses: 0,
-        duration: 0,
-        expires_on: None,
-        effects,
+        ..Trigger::new(owner, event, effects)
     }
 }
 
+/// 普攻按生命上限、忆灵技按累计治疗量造成风伤，两者共用削韧规则。
 fn hit(input: &CharacterBuild, target: Target, ratio: f64, flat: Expr) -> Vec<Effect> {
     let mut effects = vec![Effect::ElementalDamage {
         scale: Scale::MaxHp,
@@ -187,6 +193,7 @@ fn hit(input: &CharacterBuild, target: Target, ratio: f64, flat: Expr) -> Vec<Ef
     effects
 }
 
+/// 按施放者的生命上限和固定值治疗。
 fn heal(target: Target, ratio: f64, flat: f64) -> Effect {
     Effect::Heal {
         scale: Scale::MaxHp,
@@ -196,7 +203,7 @@ fn heal(target: Target, ratio: f64, flat: f64) -> Effect {
     }
 }
 
-// 战技和终结技共用成长曲线，按战技普通目标的千分比和固定值换算。
+/// 战技和终结技先召唤并分组治疗，终结技随后进入雨过天晴。
 fn cast(input: &CharacterBuild, ultimate: bool) -> Action {
     let level = if ultimate {
         input.levels.ultimate + 2 * u8::from(input.eidolons >= 3)
@@ -205,7 +212,7 @@ fn cast(input: &CharacterBuild, ultimate: bool) -> Action {
     };
 
     let index = usize::from(level - 1);
-    // 4.7 AvatarSkillConfig 140902、140903，逐级核对 1–12 级。
+    // 4.8 AvatarSkillConfig 140902、140903，逐级核对 1–12 级。
     // 战技 2–9 级为 4.5%/5%/5.5%/6%/6.4%/6.8%/7.2%/7.6%。
     // 对应固定值为 64/82/100/112/124/133/142/151。
     // 战技对小伊卡乘 1.25，终结技对普通目标乘 1.25、对小伊卡乘 1.5。
@@ -256,6 +263,7 @@ fn cast(input: &CharacterBuild, ultimate: bool) -> Action {
     }
 }
 
+/// 安装本体或 S2 前台的技能、行迹、星魂及小伊卡的出入场效果。
 pub(crate) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -277,17 +285,14 @@ pub(crate) fn install(
         ),
     };
 
+    // 普攻按普通单攻与弱点击破评分，BaseWeight 对所有候选相同。
+    scene.prefer_common_attack(HYACINE_BASIC, Element::Wind, [40, 30], false);
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::Heal);
     scene.set_actions(vec![cast(input, false), basic, cast(input, true)]);
 
     let ratio = 0.02 * f64::from(4 + input.levels.memosprite_skill + e3);
-    let clear = if input.eidolons >= 6 { 0.12 } else { 0.5 };
 
-    install_ica(
-        scene,
-        input,
-        ica_skill(input, ratio, clear),
-        ica::talent(input),
-    )?;
+    install_ica(scene, input, ica_skill(input, ratio), ica::talent(input))?;
     passives::traces(scene, input)?;
     if input.eidolons >= 2 {
         scene.prepare_ally_speeds();
@@ -341,14 +346,13 @@ pub(crate) fn install(
 
     // 首次召唤的额外回能由主人持有一次性监听，重召后仍保留使用记录。
     scene.add_trigger(Trigger {
-        owner: input.owner.clone(),
-        event: BattleEvent::MemospriteEnter,
-        subject: Some(id.clone()),
-        action: None,
         uses: 1,
-        duration: 0,
-        expires_on: None,
-        effects: vec![energy(30.)],
+        ..listener(
+            &input.owner,
+            BattleEvent::MemospriteEnter,
+            Some(&id),
+            vec![energy(30.)],
+        )
     });
 
     listen(

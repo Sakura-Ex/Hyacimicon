@@ -1,22 +1,36 @@
+//! 小伊卡（11409）共用行为，依据 4.8.0 的 AvatarServantSkillConfig 与 Servant_HyacineServant_00_Ability。
 use super::*;
 
-const DAMAGE: &str = "hyacine.damage";
-const LOST: &str = "hyacine.lost";
+const DAMAGE: ModifierKey = ModifierKey::new("hyacine.damage");
+const LOST: ModifierKey = ModifierKey::new("hyacine.lost");
 
+const CYRENE_SKY: VariableKey = VariableKey::new(1, "cyrene.sky");
+const CYRENE_RATIO: VariableKey = VariableKey::new(2, "cyrene.sky_ratio");
+
+/// 由本体或 S2 后台提供的小伊卡补疗范围、生命消耗和增伤规则。
 pub(crate) struct IcaTalent {
+    /// 限定失血标记与补疗的阵位，缺省时覆盖全队。
     pub recovery_row: Option<BattleRow>,
+    /// 目标生命不高于一半时的额外治疗加成。
     pub healing_below_half: Option<f64>,
     /// 额外群疗和行动后的追加攻击共用同一触发条件。
     pub extra_condition: Option<Condition>,
+    /// 每次补疗取风堇生命上限的比例。
     pub heal_ratio: f64,
+    /// 每次补疗的固定生命值。
     pub heal_flat: f64,
+    /// 每次补疗检查消耗小伊卡生命上限的比例。
     pub cost: f64,
+    /// 每层提供的增伤比例。
     pub damage_bonus: f64,
+    /// 增伤的最大层数。
     pub stacks: u32,
+    /// 增伤持续的小伊卡行动次数。
     pub ticks: u32,
 }
 
 impl IcaTalent {
+    /// 本体在雨过天晴期间触发，后台常驻。
     fn extra(&self, effect: Effect) -> Effect {
         match &self.extra_condition {
             Some(condition) => when(condition.clone(), vec![effect]),
@@ -25,6 +39,7 @@ impl IcaTalent {
     }
 }
 
+/// 读取风堇的累计治疗量，首次治疗前按零计算。
 fn recorded() -> Expr {
     Expr::VariableOrDefault {
         key: HEALING.into(),
@@ -32,6 +47,7 @@ fn recorded() -> Expr {
     }
 }
 
+/// 将治疗记录写回风堇，表达式在接收者身上求值。
 fn record(target: Target, value: Expr) -> Effect {
     Effect::SetDynamicValue {
         target,
@@ -40,7 +56,9 @@ fn record(target: Target, value: Expr) -> Effect {
     }
 }
 
-pub(crate) fn ica_skill(input: &CharacterBuild, ratio: f64, clear: f64) -> Action {
+/// 按出手前的累计治疗量群攻，随后扣除记录并为风堇回能。
+pub(crate) fn ica_skill(input: &CharacterBuild, ratio: f64) -> Action {
+    let clear = if input.eidolons >= 6 { 0.12 } else { 0.5 };
     let total = Expr::TargetVariable {
         target: MemospriteOwner,
         key: HEALING.into(),
@@ -49,7 +67,6 @@ pub(crate) fn ica_skill(input: &CharacterBuild, ratio: f64, clear: f64) -> Actio
 
     let mut effects = hit(input, AllEnemies, 0., mul(total, ratio));
 
-    // SetDynamicValue 在接收者上求值，累计治疗始终保存在主人实例。
     effects.push(record(MemospriteOwner, mul(recorded(), 1. - clear)));
 
     effects.push(Effect::RegenerateEnergy {
@@ -68,6 +85,7 @@ pub(crate) fn ica_skill(input: &CharacterBuild, ratio: f64, clear: f64) -> Actio
     }
 }
 
+/// 登记位于前台的小伊卡，动态继承主人属性，仅通过连携获得行动。
 pub(crate) fn install_ica(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -128,11 +146,12 @@ pub(crate) fn install_ica(
     let mut sprite =
         scene.register_memosprite("ica", stats, vec![action], position, rules, triggers)?;
     sprite.set_automatic();
-    sprite.set_extra_turn_priority(ICA_SKILL, InsertActionPriority::Chain);
+    sprite.set_extra_turn_priority(ICA_SKILL.name(), InsertActionPriority::Chain);
     sprite.extra_turns_only();
     Ok(())
 }
 
+/// 按本体天赋和忆灵天赋的实际等级分别计算增伤与补疗。
 pub(super) fn talent(input: &CharacterBuild) -> IcaTalent {
     let e5 = u8::from(input.eidolons >= 5);
     let level = f64::from(4 + input.levels.memosprite_talent + e5);
@@ -153,6 +172,7 @@ pub(super) fn talent(input: &CharacterBuild) -> IcaTalent {
     }
 }
 
+/// 一次检查支付一次生命，先治疗失血目标，再按形态结算额外群疗。
 fn recovery(rule: &IcaTalent) -> Effect {
     let heal = |target| Effect::DynamicHeal {
         target,
@@ -187,7 +207,6 @@ fn recovery(rule: &IcaTalent) -> Effect {
         None => (each(marked), heal(AllAllies)),
     };
 
-    // 一次检查只消耗一次生命，随后依次结算失血目标和额外群疗。
     when(
         has(LOST, AllAllies),
         vec![
@@ -202,6 +221,7 @@ fn recovery(rule: &IcaTalent) -> Effect {
     )
 }
 
+/// 安装小伊卡的免疫、失血标记、治疗记录、增伤和连携监听。
 fn common(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -257,12 +277,12 @@ fn common(
     );
 
     // 两个治疗来源共用主人记录，治疗量包含溢出。秘技可在首次召唤前写入。
-    let sky = |key: &str| Expr::VariableOrDefault {
+    let sky = |key: VariableKey| Expr::VariableOrDefault {
         key: key.into(),
         default: 0.,
     };
     let has_sky = || Condition::Compare {
-        left: sky("cyrene.sky"),
+        left: sky(CYRENE_SKY),
         comparison: Comparison::Greater,
         right: n(0.),
     };
@@ -287,9 +307,9 @@ fn common(
                 ],
             },
             vec![Effect::SetDynamicValue {
-                key: "cyrene.sky".into(),
+                key: CYRENE_SKY.into(),
                 target: SelfUnit,
-                value: add(sky("cyrene.sky"), n(-1.)),
+                value: add(sky(CYRENE_SKY), n(-1.)),
             }],
         )],
     );
@@ -307,7 +327,7 @@ fn common(
                                 field: EventValue::Healing,
                             }
                             .into(),
-                            right: sky("cyrene.sky_ratio").into(),
+                            right: sky(CYRENE_RATIO).into(),
                         },
                     ),
                 )],

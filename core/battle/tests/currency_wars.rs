@@ -27,6 +27,7 @@ mod hanya;
 mod himeko_nova;
 mod huohuo;
 mod hyacine;
+mod hysilens;
 mod imbibitor_lunae;
 mod installation;
 mod jade;

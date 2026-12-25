@@ -1601,6 +1601,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.end_segment(actor, action, segment)?;
                 }
             }
+            Effect::DynamicInstantDot {
+                element,
+                ref ratio,
+                target,
+            } => {
+                let ratio = self.evaluate(actor, ratio)?;
+                self.apply_effect_inner(
+                    actor,
+                    action,
+                    &Effect::InstantDot {
+                        element,
+                        ratio,
+                        target,
+                    },
+                )?;
+            }
             Effect::InstantDot {
                 element,
                 ratio,

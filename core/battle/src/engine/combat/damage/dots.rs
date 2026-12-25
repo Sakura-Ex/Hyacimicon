@@ -4,6 +4,16 @@ use crate::engine::*;
 use crate::modifiers::DotSnapshot;
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 同阵营的独立增幅在每笔伤害时读取，覆盖光环生效前已经施加的状态。
+    pub(super) fn team_dot_bonus(&self, actor: usize) -> Result<f64, String> {
+        self.units
+            .iter()
+            .filter(|unit| unit.ally == self.units[actor].ally && unit.alive())
+            .try_fold(0., |sum, unit| {
+                Ok(sum + unit.modifiers.delta(Property::IndependentDotBonus)?)
+            })
+    }
+
     pub(in crate::engine) fn capture_dot(
         &self,
         actor: usize,
@@ -53,6 +63,7 @@ impl<F: DamageFormula> State<'_, F> {
             &dot.attacker,
             Some(dot.element),
         )?;
+        input.independent_multiplier += self.team_dot_bonus(dot.source)?;
         input.damage_bonus += self.units[dot.source]
             .modifiers
             .bonus_against_dot(&self.units[victim].modifiers)?;

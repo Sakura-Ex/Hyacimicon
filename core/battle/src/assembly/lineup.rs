@@ -163,7 +163,12 @@ pub struct TeamBuild {
     pub cipher_coins: u32,
     /// 运营层按本场生效的 511 专属奇美拉提供的基础充能。仅参与记账倍率计算，跨战累计另存。
     pub cipher_bonus_coins: u32,
+    /// S2 海瑟音入战前的累计终结技次数。战后从本人 `hysilens.ultimates` 读取含初值的总数。
+    pub hysilens_ultimates: u32,
+    /// 运营层确认本场生效的海瑟音专属奇美拉 503 星级。未生效时为 0，生效时为 1 至 3。
+    pub hysilens_chimera_stars: u8,
     /// 按当前运营目录的羁绊下标排列，含未激活的条目。
+    /// 空列表表示本场没有羁绊记录，组装时清空场景模板中的旧记录。
     pub trait_status: Vec<LineupTrait>,
     /// 以队员实例 ID 为键，记录运营确认的本场羁绊编号，含追加和未激活的羁绊。
     /// 直接组装时，未提供编号的队员仅享受无羁绊要求的增伤。
@@ -307,6 +312,8 @@ impl Scenario {
         self.apply_soulglad_promotion(lineup, seed)
     }
 
+    /// 在场景副本上按本次整队输入覆盖羁绊，再执行转化、装备和角色安装。
+    /// 完整阵容与保留手写队友的阵容共用这一流程，失败时保留原场景。
     fn assemble_lineup<I: IntoIterator>(
         &mut self,
         lineup: &[CharacterBuild],
@@ -376,9 +383,7 @@ impl Scenario {
         self.assemble(|scene| {
             let m = &mut scene.mechanics;
             m.characters.lineup_installed = true;
-            if !team.input.trait_status.is_empty() {
-                m.trait_status = std::mem::take(&mut team.input.trait_status);
-            }
+            m.trait_status = std::mem::take(&mut team.input.trait_status);
             // 显式场格优先。缺少场格和面板的独立战斗沿用注册表默认排。
             if m.currency_wars.is_empty()
                 && lineup.iter().any(|b| {

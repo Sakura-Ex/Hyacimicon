@@ -1,4 +1,4 @@
-//! 风堇 4.7。千点生命、技能满级、默认关闭行迹，按动作与受疗者核对。
+//! 风堇 4.8。千点生命、技能满级、默认关闭行迹，按动作与受疗者核对。
 use super::play;
 use super::target_loss as loss;
 use crate::common::*;
@@ -300,6 +300,63 @@ fn rainbow_includes_the_thirty_percent_boundary() {
 
 fn tally(r: &BattleResult) -> f64 {
     state(r, "h").dynamic_values["hyacine.healing"]
+}
+
+#[test]
+fn named_healing_input_survives_sprite_installation_and_stays_in_its_branch() {
+    let original = base();
+    let mut fork = original.clone();
+    fork.mechanics
+        .dynamic_values
+        .entry("h".into())
+        .or_default()
+        .insert("hyacine.healing".into(), 123.);
+    let healed = play(&fork, &[S]);
+    close(tally(&healed), 123. + 1020.);
+    close(tally(&play(&original, &[S])), 1020.);
+    close(tally(&play(&fork, &[S])), 1143.);
+}
+
+#[test]
+fn summon_trait_uses_active_tier_and_replaces_stale_inputs() {
+    for (members, tier, retained) in [(0, 0, 0.), (3, 2, 20.), (5, 4, 40.)] {
+        let mut s = raw(Front);
+        s.allies[1].stats.speed = 180.;
+        s.allies[1].actions = vec![action(
+            "other",
+            vec![Effect::Heal {
+                scale: Scale::MaxHp,
+                ratio: 0.,
+                flat: 100.,
+                target: Target::SelfUnit,
+            }],
+        )];
+        let status = |members, active_threshold| LineupTrait {
+            id: Some(200602),
+            members,
+            active_threshold,
+        };
+        s.mechanics.trait_status = vec![status(8, 8)];
+        let team = TeamBuild {
+            trait_status: if members == 0 {
+                vec![]
+            } else {
+                vec![status(members, tier)]
+            },
+            ..Default::default()
+        };
+        s.install_lineup_with_fixed_allies(&[build(140902)], team)
+            .unwrap();
+        let result = play(&s, &[A]);
+        close(
+            state(&result, "h")
+                .dynamic_values
+                .get("hyacine.healing")
+                .copied()
+                .unwrap_or(0.),
+            retained,
+        );
+    }
 }
 #[test]
 fn all_overhealing_counts_including_the_sprite_share() {

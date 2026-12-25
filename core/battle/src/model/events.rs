@@ -137,6 +137,9 @@ pub enum BattleEvent {
     ExtraTurnStart,
     /// 额外回合完成选招或因无招可用而结束。插入终结技已结算，下一额外回合尚未开始。
     ExtraTurnEnd,
+    /// 旁观者在一次攻击首次实际命中敌对目标前响应，主体为攻击者，目标为当次落点。
+    /// 弹射与齐射只通知已选中的受击者。受击者自身的响应由 BeforeBeingAttacked 处理。
+    BeforeFirstHit,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }

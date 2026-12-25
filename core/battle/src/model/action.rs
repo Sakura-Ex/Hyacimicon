@@ -773,6 +773,12 @@ pub enum Effect {
         ratio: f64,
         target: Target,
     },
+    /// 每次执行时重新读取施加者的攻击力倍率，随后对选中目标结算即时持续伤害。
+    DynamicInstantDot {
+        element: crate::elements::Element,
+        ratio: crate::expression::Expression,
+        target: Target,
+    },
     /// 延长目标身上所有同属性技能和击破持续伤害的剩余回合。
     ExtendDot {
         element: crate::elements::Element,

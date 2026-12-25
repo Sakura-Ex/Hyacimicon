@@ -1,10 +1,13 @@
-//! BattleEvent_GridFight_S2_Hyacine_00_Ability 与同名 Config 的 SkillParam 映射。
+//! 货币战争 S2 后台风堇。依据 4.8.0 的 GridFightBackBESkillConfig、
+//! GridFightBackRoleRank 与 BattleEvent_GridFight_S2_Hyacine_00_Ability 及同名配置。
 use super::*;
 use base::{IcaTalent, HYACINE_SKILL};
 
-const POINT: &str = "hyacine.back.point";
-const RANK4: &str = "hyacine.back.rank4";
+const POINT: ModifierKey = ModifierKey::new("hyacine.back.point");
+const RANK1: ModifierKey = ModifierKey::new("hyacine.back.rank1");
+const RANK4: ModifierKey = ModifierKey::new("hyacine.back.rank4");
 
+/// 后台战技和终结技按星级分组治疗，随后净化前台。
 fn action(input: &CharacterBuild, i: usize, ultimate: bool) -> Action {
     let (id, kind, ratio, flat, ica_ratio, ica_flat) = if ultimate {
         (
@@ -64,6 +67,7 @@ fn action(input: &CharacterBuild, i: usize, ultimate: bool) -> Action {
     }
 }
 
+/// 安装常驻行迹、失血保护、全队倍率及限定前台的星魂效果。
 fn passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
     let mut opening = vec![apply(POINT, Target::SelfUnit)];
     // 小伊卡动态继承主人的暴击率、暴击伤害和治疗加成。
@@ -76,11 +80,10 @@ fn passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<()
         ],
     )?;
     if input.eidolons >= 1 {
-        let id = "hyacine.back.rank1";
-        define(scene, id, vec![bonus(Property::MaxHpRatio, 0.5)])?;
+        define(scene, RANK1, vec![bonus(Property::MaxHpRatio, 0.5)])?;
         let front = each(
-            TargetArea::Row(BattleRow::Front),
-            vec![apply(id, Target::ContextTarget)],
+            TargetArea::RowIncludingUnselectable(BattleRow::Front),
+            vec![apply(RANK1, Target::ContextTarget)],
         );
         opening.push(front.clone());
         scene.add_trigger(trigger(input, BattleEvent::MemospriteEnter, vec![front]));
@@ -121,7 +124,7 @@ fn passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<()
     let ranks = u8::from(input.eidolons >= 3) + u8::from(input.eidolons >= 5);
     let bonus = 0.03 * f64::from(ranks);
     scene.add_team_multiplier(bonus, bonus);
-    // 1126、1429 和 6261 都限定前台，包含小伊卡。
+    // 4.8 的一、二、六魂均覆盖暂时不可选的前台与忆灵，事件条件直接检查阵位。
     let row = BattleRow::Front;
     base::eidolons(
         scene,
@@ -131,10 +134,11 @@ fn passives(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<()
             roster_only: false,
         },
         Some(row),
-        |effects| each(TargetArea::Row(row), effects),
+        |effects| each(TargetArea::RowIncludingUnselectable(row), effects),
     )
 }
 
+/// 安装后台自动行动和常驻雨过天晴的小伊卡。
 pub(super) fn install(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
@@ -143,9 +147,9 @@ pub(super) fn install(
     scene.scale_speed([1.6, 2., 2.4][i]);
     scene.set_actions(vec![action(input, i, false), action(input, i, true)]);
     scene.set_automatic();
+    scene.set_auto_ultimate_priority(priority::AutoUltimate::Buff);
     passives(scene, input)?;
-    let clear = if input.eidolons >= 6 { 0.12 } else { 0.5 };
-    let attack = base::ica_skill(input, [0.2, 0.25, 0.35][i], clear);
+    let attack = base::ica_skill(input, [0.2, 0.25, 0.35][i]);
     base::install_ica(
         scene,
         input,

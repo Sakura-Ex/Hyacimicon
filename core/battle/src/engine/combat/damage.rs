@@ -764,7 +764,8 @@ impl<F: DamageFormula> State<'_, F> {
         let defense = self.effective_defense(victim)?;
         let mut vulnerability = self.target_vulnerability(victim, true)?
             + self.total(actor, Attribute::OutgoingVulnerability)?;
-        if matches!(phase, BreakPhase::Periodic) && element.supports_dot() {
+        let periodic = matches!(phase, BreakPhase::Periodic) && element.supports_dot();
+        if periodic {
             vulnerability += unit.modifiers.delta(Property::DotVulnerability)?;
         }
         let attacker = self.units[actor].spec.stats;
@@ -782,7 +783,11 @@ impl<F: DamageFormula> State<'_, F> {
             vulnerability,
             toughness_broken: broken,
             damage_reduction: 0.0,
-            independent_multiplier: 1.0,
+            independent_multiplier: if periodic {
+                1. + self.team_dot_bonus(actor)?
+            } else {
+                1.
+            },
             crit_damage: 0.0,
         };
         let amount = self

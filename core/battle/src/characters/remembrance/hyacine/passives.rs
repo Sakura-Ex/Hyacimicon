@@ -1,10 +1,12 @@
+//! 风堇本体行迹、秘技和前后台共用的星魂监听。
 use super::*;
 
-const TRACES: &str = "hyacine.traces";
-const TECHNIQUE: &str = "hyacine.technique";
-const SPEED: &str = "hyacine.speed";
-const PEN: &str = "hyacine.penetration";
+const TRACES: ModifierKey = ModifierKey::new("hyacine.traces");
+const TECHNIQUE: ModifierKey = ModifierKey::new("hyacine.technique");
+const SPEED: ModifierKey = ModifierKey::new("hyacine.speed");
+const PEN: ModifierKey = ModifierKey::new("hyacine.penetration");
 
+/// 按解锁情况安装行迹，并在首次召唤前结算秘技治疗。
 pub(super) fn traces(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> Result<(), String> {
     let mut properties = vec![];
 
@@ -91,6 +93,7 @@ pub(super) fn traces(scene: &mut CharacterSetup<'_>, input: &CharacterBuild) -> 
     Ok(())
 }
 
+/// 安装一魂攻击后治疗、二魂失血加速与六魂穿透，由形态指定生效范围。
 pub(crate) fn eidolons(
     scene: &mut CharacterSetup<'_>,
     input: &CharacterBuild,
