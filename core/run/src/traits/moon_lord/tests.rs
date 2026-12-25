@@ -661,3 +661,29 @@ fn investment_checks_refund_but_lethal_defeat_skips_the_next_entry() {
     assert_eq!(next, RouteChange::Finished);
     assert_eq!(run.coins(), u32::MAX);
 }
+
+#[test]
+fn crystal_can_promote_aha_straight_to_seven_without_a_refund() {
+    use crate::{CrystalQuality, CrystalReward};
+    let (mut run, rules) = setup();
+    let aha = rules.aha;
+    field(&mut run, aha, 0, 1);
+    for _ in 0..3 {
+        run.grant_reward_character(aha);
+    }
+    for i in 0..3 {
+        let ch = run.catalog().character_id(1, i);
+        field(&mut run, ch, i + 1, 3);
+    }
+    assert_eq!(run.moon_lord_progress().unwrap().power, 4);
+    assert_eq!(run.character_cost(aha), 4);
+    let id = run.add_crystal(
+        CrystalQuality::Gold,
+        [CrystalReward::Character(aha), CrystalReward::Character(aha)],
+    );
+    run.set_coins(u32::MAX);
+    run.open_crystal(id).unwrap();
+    assert_eq!(run.character_cost(aha), 7);
+    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.units().filter(|(_, u)| u.character == aha).count(), 2);
+}

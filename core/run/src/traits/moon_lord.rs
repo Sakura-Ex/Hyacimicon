@@ -161,21 +161,18 @@ impl RunState {
         if lord.progress.cost == 7 {
             return Some(gold);
         }
-        let mut body = lord.body.is_some();
-        let mut power = lord.progress.power;
+        let recruits: Vec<_> = recruits.into_iter().collect();
+        if !recruits.contains(&lord.rules.aha) {
+            return Some(gold);
+        }
+        // 同批招募可能补回本体、改变在场星级或直接升至七费。
+        // 仅涉及阿哈时在副本上复用实际招募逻辑，避免另写一套晋升规则。
+        let mut preview = self.clone();
         let mut total = gold;
         for ch in recruits {
-            if ch != lord.rules.aha {
-                continue;
-            }
-            if !body {
-                body = true;
-                power = power.max(1);
-            } else if power < FULL_POWER {
-                power += 1;
-            } else {
-                total = total.checked_add(5)?;
-            }
+            preview.coins = 0;
+            preview.grant_reward_character(ch);
+            total = total.checked_add(preview.coins)?;
         }
         Some(total)
     }
