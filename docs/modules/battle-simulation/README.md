@@ -10,7 +10,24 @@
 
 ### 声明装配变量
 
-[`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 给名称加上作用域并检查冲突。句柄生成现有表达式和效果，读取使用求值上下文的单位，写入目标是自身。多字段绑定中途失败时由外层装配事务回滚。
+[`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId(u16)`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。
+
+```rust
+use battle_core::{model::Mechanics, variables};
+
+variables! {
+    Fields prefix "skill." {
+        stacks = 0.;
+        limit = 3.;
+    }
+}
+
+let mut rules = Mechanics::default();
+let fields = Fields::bind(&mut rules.variables_for("actor")).unwrap();
+let effect = fields.stacks.set(fields.limit.read());
+```
+
+`read()` 与 `read_or()` 按当前求值单位的编号读取，`set()` 写入施放者自身。不要拿一个持有者的编号指代另一个持有者的同名字段。已登记的空槽可用 `read_or()` 指定默认值，未登记的编号会报错。观测和结果保留变量名，诊断场景同时保存布局，重建时按原编号恢复。需要按名称操作不同单位时，使用具名表达式和效果。
 
 ## 运行示例
 

@@ -194,3 +194,35 @@ fn successive_forks_match_uninterrupted_runs_including_prior_events_and_future_d
         }
     }
 }
+
+#[test]
+fn local_variable_writes_stay_in_the_selected_fork() {
+    use battle_core::variables::VariableDefinition;
+    let mut s = choices();
+    s.max_actions = 1;
+    let field = VariableDefinition {
+        name: "decision",
+        initial: 0.,
+    }
+    .bind(&mut s.mechanics.variables_for("hero"))
+    .unwrap();
+    for (i, a) in s.allies[0].actions.iter_mut().enumerate() {
+        a.effects.push(field.set(Expression::Constant {
+            value: (i + 1) as f64,
+        }));
+    }
+    let mut root = BattleSession::new(&s, 42).unwrap();
+    let turn = turn_decision(&mut root);
+    let mut child = root.fork().unwrap();
+    for (session, idx) in [(&mut child, 1), (&mut root, 0)] {
+        let op = turn
+            .legal
+            .iter()
+            .find(|op| op.action == idx)
+            .unwrap()
+            .clone();
+        session.submit(turn.id, Some(op)).unwrap();
+    }
+    assert_eq!(state(&finish(child), "hero").dynamic_values["decision"], 2.);
+    assert_eq!(state(&finish(root), "hero").dynamic_values["decision"], 1.);
+}

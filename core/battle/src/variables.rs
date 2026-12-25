@@ -2,43 +2,190 @@
 
 use crate::{
     expression::Expression,
-    model::{Effect, Target},
+    model::{Effect, Mechanics, VariableKey},
 };
+use std::{collections::BTreeMap, sync::Arc};
 
-/// 把一组声明接入现有的角色或光锥安装上下文。
-///
-/// 同一持有者内，安装端负责限定名称并拒绝已有初值。安装失败时由阵容事务回滚。
-pub trait VariableRegistrar {
-    /// 登记经过校验的初值，返回表达式与快照共同使用的完整键。
-    fn variable(&mut self, name: &'static str, initial: f64) -> Result<String, String>;
-}
+/// 持有者布局内从零开始的编号。不同持有者独立分配和解析编号。
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+pub struct VariableId(u16);
 
-/// 装配期取得的完整场景键。读取时的单位由求值上下文决定，句柄不绑定单位实例。
-pub struct BoundVariable(String);
-
-impl BoundVariable {
-    /// 在当前求值单位上读取，变量缺失时由引擎报告错误。
-    pub fn read(&self) -> Expression {
-        Expression::Variable {
-            key: self.0.clone(),
-        }
+impl VariableId {
+    /// 从显式槽号构造编号。运行时读写会检查该槽是否已登记。
+    pub const fn new(slot: u16) -> Self {
+        Self(slot)
     }
 
-    /// 读取可选变量，缺失时返回指定值。
+    /// 返回本地槽数组的下标。
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// 场景和运行分支共享持有者的布局。追加声明时按需复制索引，名称继续共享。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct VariableLayout(Arc<Slots>);
+
+/// 同一名称由顺序表和反向索引共享。空位留给后续声明，缺少初值的已登记槽仍保留名称。
+#[derive(Clone, Debug, Default)]
+struct Slots {
+    names: Vec<Option<Arc<str>>>,
+    ids: BTreeMap<Arc<str>, VariableId>,
+    next: usize,
+}
+
+impl VariableLayout {
+    /// 返回含预留空位的槽数组长度。
+    pub(crate) fn len(&self) -> usize {
+        self.0.names.len()
+    }
+
+    /// 取已登记槽的观测名。
+    pub(crate) fn name(&self, index: usize) -> Option<&str> {
+        self.0.names.get(index)?.as_deref()
+    }
+
+    /// 为名称访问定位本持有者的槽号。
+    pub(crate) fn id(&self, name: &str) -> Option<VariableId> {
+        self.0.ids.get(name).copied()
+    }
+
+    /// 显式槽与自动分配共用冲突检查。游标始终指向最小可用编号。
+    fn register(&mut self, index: usize, name: &str) -> Result<VariableId, String> {
+        let id = VariableId::new(u16::try_from(index).map_err(|_| "too many local variables")?);
+        if name.trim().is_empty() || self.name(index).is_some() || self.0.ids.contains_key(name) {
+            return Err(format!(
+                "invalid or duplicate local variable {index}/{name:?}"
+            ));
+        }
+        let slots = Arc::make_mut(&mut self.0);
+        let name = Arc::<str>::from(name);
+        if index >= slots.names.len() {
+            slots.names.resize(index + 1, None);
+        }
+        slots.names[index] = Some(name.clone());
+        slots.ids.insert(name, id);
+        while slots.names.get(slots.next).is_some_and(Option::is_some) {
+            slots.next += 1;
+        }
+        Ok(id)
+    }
+}
+
+/// 回放按编号保存名称，空位编码为 null，反向索引在读取时重建。
+#[cfg(feature = "diagnostics")]
+impl serde::Serialize for VariableLayout {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.names.iter().map(Option::as_deref))
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+impl<'de> serde::Deserialize<'de> for VariableLayout {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let names = Vec::<Option<String>>::deserialize(deserializer)?;
+        if names.len() > usize::from(u16::MAX) + 1 {
+            return Err(D::Error::custom("too many local variables"));
+        }
+        let mut layout = Self::default();
+        for (index, name) in names.into_iter().enumerate() {
+            if let Some(name) = name {
+                layout.register(index, &name).map_err(D::Error::custom)?;
+            }
+        }
+        Ok(layout)
+    }
+}
+
+struct OwnerVariables<'a> {
+    mechanics: &'a mut Mechanics,
+    owner: &'a str,
+}
+
+impl VariableRegistrar for OwnerVariables<'_> {
+    fn variable(&mut self, name: &'static str, initial: f64) -> Result<VariableId, String> {
+        let owner = self.owner;
+        if owner.trim().is_empty() || name.trim().is_empty() || !initial.is_finite() {
+            return Err(format!("invalid variable {owner:?}/{name:?}"));
+        }
+        let values = &mut self.mechanics.dynamic_values;
+        if values
+            .get(owner)
+            .is_some_and(|entries| entries.contains_key(name))
+        {
+            return Err(format!("duplicate variable {owner:?}/{name:?}"));
+        }
+        let layout = self
+            .mechanics
+            .variable_keys
+            .entry(owner.to_owned())
+            .or_default();
+        let index = layout.0.next;
+        let id = layout.register(index, name)?;
+        values
+            .entry(owner.to_owned())
+            .or_default()
+            .insert(name.to_owned(), initial);
+        Ok(id)
+    }
+}
+
+impl Mechanics {
+    /// 预留本持有者的显式变量槽。初值可在 dynamic_values 中单独提供。
+    pub fn register_variable_key(&mut self, owner: &str, key: VariableKey) -> Result<(), String> {
+        if owner.trim().is_empty() || key.name().trim().is_empty() {
+            return Err(format!("invalid variable {owner:?}/{key:?}"));
+        }
+        self.variable_keys
+            .entry(owner.to_owned())
+            .or_default()
+            .register(key.index(), key.name())?;
+        Ok(())
+    }
+
+    /// 创建持有者的变量登记器。多次绑定沿用已有布局，跳过显式占用的槽号。
+    pub fn variables_for<'a>(&'a mut self, owner: &'a str) -> impl VariableRegistrar + 'a {
+        OwnerVariables {
+            mechanics: self,
+            owner,
+        }
+    }
+}
+
+/// 按声明顺序将变量登记到同一持有者，绑定失败由外层装配事务回滚。
+pub trait VariableRegistrar {
+    /// 登记名称和初值，返回本持有者内唯一的编号。
+    fn variable(&mut self, name: &'static str, initial: f64) -> Result<VariableId, String>;
+}
+
+/// 装配时分配的局部句柄。动作和监听器可以复用同一编号。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BoundVariable(VariableId);
+
+impl BoundVariable {
+    /// 返回声明在持有者布局中的编号。
+    pub const fn id(&self) -> VariableId {
+        self.0
+    }
+
+    /// 在当前求值单位上读取，缺值或编号未登记时报告错误。
+    pub fn read(&self) -> Expression {
+        Expression::LocalVariable { id: self.0 }
+    }
+
+    /// 已登记的槽暂时缺值时使用默认值，未登记的编号仍报错。
     pub fn read_or(&self, default: f64) -> Expression {
-        Expression::VariableOrDefault {
-            key: self.0.clone(),
+        Expression::LocalVariableOrDefault {
+            id: self.0,
             default,
         }
     }
 
-    /// 生成写入自身的效果，安装阶段不会执行该效果。
+    /// 生成写入施放者自身局部槽的效果。
     pub fn set(&self, value: Expression) -> Effect {
-        Effect::SetDynamicValue {
-            key: self.0.clone(),
-            value,
-            target: Target::SelfUnit,
-        }
+        Effect::SetLocalVariable { id: self.0, value }
     }
 }
 

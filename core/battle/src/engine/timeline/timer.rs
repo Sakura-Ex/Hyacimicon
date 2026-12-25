@@ -27,13 +27,14 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(in crate::engine) fn timer_owns_value(&self, owner: usize, key: &str) -> bool {
-        self.timers.iter().any(|t| {
-            let axis = &self.axes[t.axis];
-            !axis.dormant
-                && t.action.is_none()
-                && t.key == key
-                && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id.0 == owner)
+    /// 仅生效中的纯计时条占用持有者的变量，行动计时器的同名键仍可写入。
+    pub(in crate::engine) fn active_timer_keys(&self, owner: usize) -> impl Iterator<Item = &str> {
+        self.timers.iter().filter_map(move |timer| {
+            let axis = &self.axes[timer.axis];
+            (!axis.dormant
+                && timer.action.is_none()
+                && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id.0 == owner))
+            .then_some(timer.key.as_str())
         })
     }
 

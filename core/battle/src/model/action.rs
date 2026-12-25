@@ -573,7 +573,15 @@ pub enum Effect {
         /// 选择要立即行动的单位，跳过没有自然行动轴的目标。
         target: Target,
     },
-    /// 按接受者的变量环境计算并写入持久变量。
+    /// 以执行者自身为目标，在本人的变量环境中求值并写入已登记的局部槽位。
+    /// 与按名称写入自身一样，暂离时跳过，零血待结算且本人是事件目标时仍可写入。
+    SetLocalVariable {
+        /// 执行者装配时分配的局部编号。
+        id: crate::variables::VariableId,
+        /// 写入前计算的数值，可读取该槽位的旧值。
+        value: crate::expression::Expression,
+    },
+    /// 按接收者的变量环境计算并按名称写入持久变量。
     SetDynamicValue {
         /// 单位或临时作用域中的变量名。
         key: String,

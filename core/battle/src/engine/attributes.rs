@@ -1,6 +1,8 @@
 //! 战斗属性沿当前生效的状态读取。只在匹配的动态贡献上追溯来源。
 use super::*;
-use crate::expression::{Expression, TargetContextField, TargetHealthField, TargetValue};
+use crate::expression::{
+    Expression, TargetContextField, TargetHealthField, TargetValue, VariableRef,
+};
 
 struct Path<'a> {
     key: (usize, Attribute, Read),
@@ -202,6 +204,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(value)
     }
 
+    /// 按求值单位解析持久变量。动态属性取施加者，逐目标赋值取当前接收者。
     fn formula(
         &self,
         owner: usize,
@@ -209,7 +212,10 @@ impl<F: DamageFormula> State<'_, F> {
         path: Option<&Path<'_>>,
     ) -> Result<f64, String> {
         value.evaluate_in(
-            &|key| self.units[owner].dynamic_values.get(key).copied(),
+            &|variable| match variable {
+                VariableRef::Local(id) => self.units[owner].dynamic_values.get_local(id),
+                VariableRef::Named(key) => Ok(self.units[owner].dynamic_values.get(key).copied()),
+            },
             &|scope, key| self.dynamic_scopes.get(owner, scope, key),
             &|stat, read| self.expression_attribute(owner, stat, read, path),
             Some(self.units[owner].health),

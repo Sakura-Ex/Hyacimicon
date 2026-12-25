@@ -1,16 +1,16 @@
 //! 场景和快照使用变量名，角色按持有者的本地编号访问变量或资源。
 use super::ResourceId;
 use crate::model::performers::Counters;
-use crate::model::{Mechanics, VariableKey};
+use crate::model::Mechanics;
+use crate::variables::{VariableId, VariableLayout};
 use std::collections::BTreeMap;
 use std::ops::Index;
 
 type Named = BTreeMap<String, f64>;
 
-/// 槽位绑定后保留键。清除变量时只移走数值，重新写入仍使用同一槽。
+/// 外层 Option 区分未登记的槽。清除已登记的变量时只移走数值。
 #[derive(Clone, Copy)]
 struct PrivateValue {
-    key: VariableKey,
     value: Option<f64>,
 }
 
@@ -18,6 +18,7 @@ struct PrivateValue {
 #[derive(Clone, Default)]
 pub(in crate::engine) struct DynamicValues {
     named: Named,
+    layout: Option<VariableLayout>,
     private: Vec<Option<PrivateValue>>,
     pub(in crate::engine) bound: Option<Counters>,
 }
@@ -39,69 +40,70 @@ impl Index<ResourceId> for DynamicValues {
 }
 
 impl DynamicValues {
-    /// 按实例移走已登记的场景初值。未提供初值的槽保持缺失，直到首次写入。
+    /// 按编号装入已登记的初值。场景与分支共享布局，数值随运行状态独立复制。
     pub(in crate::engine) fn for_owner(mechanics: &Mechanics, owner: &str) -> Self {
-        let named = mechanics
-            .dynamic_values
-            .get(owner)
-            .cloned()
-            .unwrap_or_default();
-        let mut values = Self::from(named);
-        if let Some(keys) = mechanics.variable_keys.get(owner) {
-            let len = keys.iter().map(|key| key.index() + 1).max().unwrap_or(0);
-            values.private.resize(len, None);
-            for &key in keys {
-                values.private[key.index()] = Some(PrivateValue {
-                    key,
-                    value: values.named.remove(key.name()),
-                });
-            }
-            if values.named.is_empty() {
-                values.named = Named::new();
+        let initial = mechanics.dynamic_values.get(owner);
+        let Some(layout) = mechanics.variable_keys.get(owner) else {
+            return Self::from(initial.cloned().unwrap_or_default());
+        };
+        let mut values = Self {
+            private: (0..layout.len())
+                .map(|index| layout.name(index).map(|_| PrivateValue { value: None }))
+                .collect(),
+            layout: Some(layout.clone()),
+            ..Self::default()
+        };
+        if let Some(initial) = initial {
+            for (name, &value) in initial {
+                if let Some(id) = values.private_key(name) {
+                    values.private[id.index()] = Some(PrivateValue { value: Some(value) });
+                } else {
+                    values.named.insert(name.clone(), value);
+                }
             }
         }
         values
     }
 
-    /// 旧名称与表达式通过持有者的布局查找同一槽位。
-    fn private_key(&self, name: &str) -> Option<VariableKey> {
+    /// 按名称定位已登记的槽，动态读写与宏读写共用同一份数值。
+    fn private_key(&self, name: &str) -> Option<VariableId> {
+        self.layout.as_ref()?.id(name)
+    }
+
+    fn unknown(id: VariableId) -> String {
+        format!("unregistered local variable {}", id.index())
+    }
+
+    /// 按编号借用观测名，供计时器、资源规则和诊断核对。
+    pub(in crate::engine) fn local_name(&self, id: VariableId) -> Result<&str, String> {
+        self.layout
+            .as_ref()
+            .and_then(|layout| layout.name(id.index()))
+            .ok_or_else(|| Self::unknown(id))
+    }
+
+    /// 按编号读取。已登记的空槽返回 None，未登记的编号报错。
+    pub(in crate::engine) fn get_local(&self, id: VariableId) -> Result<Option<f64>, String> {
         self.private
-            .iter()
-            .flatten()
-            .find(|slot| slot.key.name() == name)
-            .map(|slot| slot.key)
+            .get(id.index())
+            .and_then(Option::as_ref)
+            .map(|slot| slot.value)
+            .ok_or_else(|| Self::unknown(id))
     }
 
-    /// 先按编号定位，再核对名称。跨人读取或旧场景缺少布局时按目标的名称解析。
-    pub(in crate::engine) fn get_key(&self, key: VariableKey) -> Option<&f64> {
-        match self.private.get(key.index()).and_then(Option::as_ref) {
-            Some(slot) if slot.key == key => slot.value.as_ref(),
-            _ => self.get(key.name()),
-        }
-    }
-
-    /// 更新已存在的私有变量。缺失时保留空槽，且不执行更新函数。
-    pub(in crate::engine) fn update_key(
+    /// 直接更新本持有者的已登记槽，允许恢复暂时清除的值。
+    pub(in crate::engine) fn set_local(
         &mut self,
-        key: VariableKey,
-        change: impl FnOnce(f64) -> f64,
-    ) -> Option<()> {
-        match self.private.get_mut(key.index()).and_then(Option::as_mut) {
-            Some(slot) if slot.key == key => {
-                let value = slot.value.as_mut()?;
-                *value = change(*value);
-                Some(())
-            }
-            _ => self.update(key.name(), change),
-        }
-    }
-
-    /// 直接写入持有者登记的槽。目标使用不同布局时沿用原名，避免覆盖同号异名变量。
-    pub(in crate::engine) fn insert_key(&mut self, key: VariableKey, value: f64) {
-        match self.private.get_mut(key.index()).and_then(Option::as_mut) {
-            Some(slot) if slot.key == key => slot.value = Some(value),
-            _ => self.insert(key.into(), value),
-        }
+        id: VariableId,
+        value: f64,
+    ) -> Result<(), String> {
+        let slot = self
+            .private
+            .get_mut(id.index())
+            .and_then(Option::as_mut)
+            .ok_or_else(|| Self::unknown(id))?;
+        slot.value = Some(value);
+        Ok(())
     }
 
     /// 先在待绑定的计数器中填入初值，全部校验成功后再移走原值。
@@ -159,7 +161,7 @@ impl DynamicValues {
 
     pub(in crate::engine) fn get(&self, key: &str) -> Option<&f64> {
         if let Some(id) = self.private_key(key) {
-            return self.get_key(id);
+            return self.private[id.index()].as_ref()?.value.as_ref();
         }
         match self.resolve(key) {
             Some(id) => Some(&self[id]),
@@ -173,7 +175,9 @@ impl DynamicValues {
         change: impl FnOnce(f64) -> f64,
     ) -> Option<()> {
         if let Some(id) = self.private_key(key) {
-            return self.update_key(id, change);
+            let value = self.private[id.index()].as_mut()?.value.as_mut()?;
+            *value = change(*value);
+            return Some(());
         }
         if let Some(id) = self.resolve(key) {
             self.replace(id, change(self[id]));
@@ -186,7 +190,7 @@ impl DynamicValues {
 
     pub(in crate::engine) fn insert(&mut self, key: String, value: f64) {
         if let Some(id) = self.private_key(&key) {
-            self.insert_key(id, value);
+            self.private[id.index()] = Some(PrivateValue { value: Some(value) });
         } else if let Some(id) = self.resolve(&key) {
             self.replace(id, value);
         } else {
@@ -195,22 +199,27 @@ impl DynamicValues {
     }
 
     pub(in crate::engine) fn remove(&mut self, key: &str) {
-        if let Some(slot) = self
-            .private
-            .iter_mut()
-            .flatten()
-            .find(|s| s.key.name() == key)
-        {
-            slot.value = None;
+        if let Some(id) = self.private_key(key) {
+            self.private[id.index()] = Some(PrivateValue { value: None });
         } else {
             self.named.remove(key);
         }
     }
 
-    fn project(private: &[Option<PrivateValue>], bound: Option<&Counters>, out: &mut Named) {
-        for slot in private.iter().flatten() {
-            if let Some(value) = slot.value {
-                out.insert(slot.key.into(), value);
+    fn project(
+        layout: Option<&VariableLayout>,
+        private: &[Option<PrivateValue>],
+        bound: Option<&Counters>,
+        out: &mut Named,
+    ) {
+        if let Some(layout) = layout {
+            for (index, slot) in private.iter().enumerate() {
+                if let Some(PrivateValue { value: Some(value) }) = slot {
+                    out.insert(
+                        layout.name(index).expect("registered variable").to_owned(),
+                        *value,
+                    );
+                }
             }
         }
         let Some(state) = bound else { return };
@@ -247,7 +256,12 @@ impl DynamicValues {
                 return;
             }
             out.clone_from(&self.named);
-            Self::project(&self.private, self.bound.as_ref(), out);
+            Self::project(
+                self.layout.as_ref(),
+                &self.private,
+                self.bound.as_ref(),
+                out,
+            );
         } else if out.len() == self.named.len() && out.keys().eq(self.named.keys()) {
             for (old, current) in out.values_mut().zip(self.named.values()) {
                 *old = *current;
@@ -258,7 +272,12 @@ impl DynamicValues {
     }
 
     pub(in crate::engine) fn into_map(mut self) -> Named {
-        Self::project(&self.private, self.bound.as_ref(), &mut self.named);
+        Self::project(
+            self.layout.as_ref(),
+            &self.private,
+            self.bound.as_ref(),
+            &mut self.named,
+        );
         self.named
     }
 }
@@ -302,7 +321,7 @@ mod tests {
         let other = VariableKey::new(2, "ally/count");
         let mut rules = Mechanics::default();
         for (owner, k) in [("hero", key), ("ally", other)] {
-            rules.variable_keys.insert(owner.into(), vec![k]);
+            rules.register_variable_key(owner, k).unwrap();
             rules.dynamic_values.insert(
                 owner.into(),
                 Named::from([(k.into(), 0.), ("legacy".into(), 4.)]),
@@ -310,12 +329,13 @@ mod tests {
         }
         let mut hero = DynamicValues::for_owner(&rules, "hero");
         let ally = DynamicValues::for_owner(&rules, "ally");
-        assert_eq!(ally.get_key(key), None);
-        assert_eq!(hero.get_key(other), None);
+        let id = crate::variables::VariableId::new(2);
+        assert_eq!(ally.get(key.name()), None);
+        assert_eq!(hero.get(other.name()), None);
         hero.update("hero/count", |v| v + 1.).unwrap();
-        assert_eq!(hero.get_key(key), Some(&1.));
+        assert_eq!(hero.get_local(id).unwrap(), Some(1.));
         let mut branch = hero.clone();
-        branch.update_key(key, |v| v + 2.).unwrap();
+        branch.set_local(id, 3.).unwrap();
         assert_eq!(branch.get("hero/count"), Some(&3.));
         let mut snapshot = Named::new();
         hero.snapshot(&mut snapshot);
@@ -323,9 +343,9 @@ mod tests {
         branch.remove(key.name());
         branch.snapshot(&mut snapshot);
         assert_eq!(snapshot, Named::from([("legacy".into(), 4.)]));
-        assert!(branch.update_key(key, |_| unreachable!()).is_none());
+        assert!(branch.update(key.name(), |_| unreachable!()).is_none());
         branch.insert(key.into(), 0.);
-        assert_eq!(branch.get_key(key), Some(&0.));
+        assert_eq!(branch.get_local(id).unwrap(), Some(0.));
         branch.snapshot(&mut snapshot);
         assert_eq!(snapshot, branch.into_map());
         assert_eq!(hero.into_map()["hero/count"], 1.);
