@@ -1,6 +1,134 @@
 use super::*;
 use run_core::{CrystalQuality, EquipmentBoxKind};
 
+fn cipher_before_boss(portal: u32, gift: u32) -> MatchSession {
+    let mut setup = opening();
+    std::sync::Arc::get_mut(&mut setup.catalog)
+        .unwrap()
+        .bind_s2_roles(&[100402, 111202, 120402, 110502, 121102, 140602])
+        .unwrap();
+    setup.lineup[2] = (setup.catalog.character_id(3, 0), Position::Field(4));
+    setup.lineup[3] = (setup.catalog.character_id(1, 2), Position::Bench(0));
+    let mut inputs = EnvironmentInputs::default();
+    if gift > 0 {
+        inputs.gift_contents = Some([run_core::CrystalReward::Coins(gift)].into());
+    }
+    let mut selection = EnvironmentSelection::new(91, 2, [portal, 101, 102]).unwrap();
+    let (run, route) = selection
+        .choose(action(0, 0), &setup, &inputs, |_| 0)
+        .unwrap();
+    let mut game = MatchSession::new(run, route).unwrap();
+    while game.route().current().id != "1-7" {
+        advance(&mut game);
+    }
+    let fight = game.start_battle(|| 57).unwrap();
+    game.finish_battle(fight.id, NodeResult::Win, 99., &mut vec![], |_| 0)
+        .unwrap();
+    assert_eq!(game.route().current().id, "1-8");
+    let income = game
+        .run()
+        .preview_node(
+            run_core::CompletedNode::Reward(game.route().current()),
+            u32::MAX,
+        )
+        .gold
+        .total();
+    game.preparation()
+        .unwrap()
+        .set_coins(u32::MAX - income - gift);
+    game
+}
+
+#[test]
+fn cipher_checks_new_charge_before_consuming_the_attempt_or_gift() {
+    for (portal, gift, error) in [
+        (105, 0, FinishNodeError::BalanceOverflow),
+        (134, 50, FinishNodeError::GiftBalanceOverflow),
+    ] {
+        let mut game = cipher_before_boss(portal, gift);
+        let balance = game.run().coins();
+        let wait = game.run().gift_wait();
+        let fight = game.start_battle(|| 58).unwrap();
+        let route = game.route().clone();
+        let mut drops = vec![run_core::CrystalDrop {
+            quality: CrystalQuality::Blue,
+            contents: [run_core::CrystalReward::Coins(1)].into(),
+        }];
+        let counters = run_core::session::BattleCounters {
+            cipher_coins: 15,
+            ..Default::default()
+        };
+        assert_eq!(
+            game.finish_battle_with_counters(
+                fight.id,
+                NodeResult::Win,
+                100.,
+                counters,
+                &mut drops,
+                |_| unreachable!()
+            ),
+            Err(error)
+        );
+        assert_eq!(*game.route(), route);
+        assert_eq!(game.run().coins(), balance);
+        assert_eq!(game.run().cipher_coins(), 0);
+        assert_eq!(game.run().gift_wait(), wait);
+        assert_eq!(drops.len(), 1);
+        game.finish_battle(fight.id, NodeResult::Win, 100., &mut drops, |_| 0)
+            .unwrap();
+        assert_eq!(game.route().current().id, "1-9");
+        assert_eq!(game.run().coins(), u32::MAX);
+        assert_eq!(game.run().gift_wait(), wait.map(|_| 0));
+        assert!(drops.is_empty());
+    }
+}
+
+#[test]
+fn cipher_checks_extra_supply_before_grant_and_pays_once_on_entry() {
+    let mut game = cipher_before_boss(107, 0);
+    let fight = game.start_battle(|| 58).unwrap();
+    let counters = run_core::session::BattleCounters {
+        cipher_coins: 15,
+        ..Default::default()
+    };
+    game.finish_battle_with_counters(
+        fight.id,
+        NodeResult::Win,
+        100.,
+        counters,
+        &mut vec![],
+        |_| 0,
+    )
+    .unwrap();
+    assert_eq!(game.route().stage(), RouteStage::SupplyChoice);
+    assert_eq!(game.run().coins(), u32::MAX);
+    let mut run = game.run().clone();
+    let mut route = game.route().clone();
+    let options = [SupplyOption {
+        character: run.catalog().character_id(2, 0),
+        equipment: &[19],
+    }];
+    assert_eq!(
+        route.take_supply(&mut run, &options, 0, |_| unreachable!()),
+        Err(run_core::TakeSupplyError::BalanceOverflow)
+    );
+    assert_eq!(
+        route
+            .complete_supply(&mut run, |_| unreachable!())
+            .unwrap_err()
+            .actual,
+        RouteStage::BalanceOverflow
+    );
+    assert_eq!(&route, game.route());
+    assert_eq!(run.bench(), game.run().bench());
+    assert_eq!(run.equipment(), game.run().equipment());
+    assert_eq!(run.coins(), u32::MAX);
+    run.set_coins(u32::MAX - 1);
+    route.take_supply(&mut run, &options, 0, |_| 0).unwrap();
+    assert_eq!(route.current().kind, run_core::route::NodeKind::Boss);
+    assert_eq!(run.coins(), u32::MAX);
+}
+
 fn hero_game() -> MatchSession {
     let start = StandardOpening {
         catalog: CharacterCatalog::new(

@@ -79,7 +79,7 @@ fn advances_through_all_positions_with_mandatory_choices() {
             }
             InvestmentGrant => panic!("无环境路线不等待额外计奖"),
             QualityInvestmentChoice => panic!("无环境路线不指定投资品质"),
-            BattleStarted | BattlePaused | Finished | Stale => {
+            BattleStarted | BattlePaused | Finished | Stale | BalanceOverflow => {
                 unreachable!("finished is checked after the final node")
             }
         }
