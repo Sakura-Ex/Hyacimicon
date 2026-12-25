@@ -1,8 +1,9 @@
-use crate::{CharacterCatalog, Consumable, RunState, TraitId};
+use crate::{CharacterCatalog, Consumable, RunState, TraitId, TraitKind};
 use std::sync::Arc;
 
 const MAX_STARS: u8 = 3;
 const TIERS: [usize; 4] = [3, 5, 7, 10];
+const CAT_THIEF: u32 = 511;
 
 /// 按基础池、扩展池的传入顺序编号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,7 @@ pub struct Recruitment {
 pub(crate) struct GardenDefinition {
     trait_id: TraitId,
     kinds: Box<[ChimeraKind]>,
+    s2_ids: Option<Box<[u32]>>,
     basic_count: usize,
 }
 
@@ -120,8 +122,43 @@ impl CharacterCatalog {
         self.garden = Some(Arc::new(GardenDefinition {
             trait_id: id,
             kinds: [basic, extra].concat().into_boxed_slice(),
+            s2_ids: None,
             basic_count: basic.len(),
         }));
+        true
+    }
+
+    /// 在 [Self::set_garden] 后按基础池、扩展池的顺序一次绑定 S2 奇美拉编号。
+    /// 可使用完整名录的子集。每个位置须提供一个唯一且类型匹配的游戏编号。
+    /// 校验失败时保留原目录。未绑定的自定义花园沿用招聘和合成规则。
+    pub fn bind_s2_chimeras(&mut self, ids: &[u32]) -> bool {
+        let Some(garden) = self.garden.as_ref() else {
+            return false;
+        };
+        let definition = self.trait_definition(garden.trait_id);
+        if garden.s2_ids.is_some()
+            || ids.len() != garden.kinds.len()
+            || definition.kind != TraitKind::Faction
+            || definition.s2_id.is_some_and(|id| id != 100202)
+        {
+            return false;
+        }
+        // 4.8 1d1c113d0，GridFightChimeraInfo 的 ID 和 RoleID。
+        // GridFightChimeraShopPool 的行号还包含道具和金币，不能用作奇美拉编号。
+        for (index, &id) in ids.iter().enumerate() {
+            let kind = match id {
+                501 | 503 | 504 | 505 | 508 | 510 | CAT_THIEF => ChimeraKind::Exclusive,
+                303 | 307 | 308 | 402 | 403 | 406 | 409 => ChimeraKind::Ordinary,
+                _ => return false,
+            };
+            if garden.kinds[index] != kind || ids[..index].contains(&id) {
+                return false;
+            }
+        }
+        let Some(garden) = &mut self.garden else {
+            return false;
+        };
+        Arc::make_mut(garden).s2_ids = Some(ids.into());
         true
     }
 }
@@ -129,6 +166,37 @@ impl CharacterCatalog {
 impl RunState {
     pub fn garden(&self) -> Option<&Garden> {
         self.traits.garden.as_deref()
+    }
+
+    /// 只读取羁绊生效时已入住的猫咪神偷。合成消耗的两只已由花园移除。
+    /// 不同星级或多只三星共存时按现存个体相加，这一情况仍待实测。
+    fn cat_thief_stars(&self) -> impl Iterator<Item = u8> {
+        let active = self.garden().and_then(|garden| {
+            let status = self.trait_status(garden.definition.trait_id);
+            let ids = garden.definition.s2_ids.as_ref()?;
+            (status.active_threshold > 0).then_some((garden, ids))
+        });
+        active.into_iter().flat_map(|(garden, ids)| {
+            garden.residents.iter().filter_map(|resident| {
+                (ids[resident.id.index()] == CAT_THIEF).then_some(resident.stars)
+            })
+        })
+    }
+
+    /// 4.8 GridFightChimeraInfo 511 的第二项参数。后台赛飞儿的临时基础点数
+    /// 随当前花园重新计算，战斗记录倍率和首领奖励共用，战后仅保存实际累计。
+    pub fn cipher_bonus_coins(&self) -> u32 {
+        if self.cipher_field().is_none() {
+            return 0;
+        }
+        self.cat_thief_stars()
+            .map(|stars| [10, 20, 40][usize::from(stars - 1)])
+            .sum()
+    }
+
+    /// 511 的第一项参数为全队幸运一击率，每星提高十个百分点，赛飞儿离场后仍按花园计算。
+    pub fn garden_lucky_hit_rate(&self) -> f64 {
+        f64::from(self.cat_thief_stars().map(u32::from).sum::<u32>()) / 10.
     }
 
     /// 在完整换人结束后检查，避免临时人数触发首次奖励。

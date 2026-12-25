@@ -70,7 +70,7 @@ pub struct RunState {
     win_streak: u32,
     streak_bonuses: StreakBonuses,
     battle_effects: route::BattleEffects,
-    feixiao_merit: u32,
+    battle_counters: session::BattleCounters,
     recurring_recruits: Vec<CharacterId>,
     health: Health,
     long_campaign: bool,
@@ -91,7 +91,31 @@ pub struct RunState {
 impl RunState {
     /// 本局已结算的飞霄战勋总数。换位、离场和重试都保留这份记录。
     pub fn feixiao_merit(&self) -> u32 {
-        self.feixiao_merit
+        self.battle_counters.feixiao_merit
+    }
+
+    /// 本局已结算的翻飞之币充能。首领前发放金币后保留累计值。
+    pub fn cipher_coins(&self) -> u32 {
+        self.battle_counters.cipher_coins
+    }
+
+    /// S2 赛飞儿在后台时使用翻飞之币。返回原场格下标，供战果按站位核对本人。
+    pub fn cipher_field(&self) -> Option<usize> {
+        self.back()
+            .iter()
+            .position(|slot| {
+                slot.is_some_and(|id| self.battle_role(self.unit(id).character) == Some(140602))
+            })
+            .map(|index| FRONT_SLOTS + index)
+    }
+
+    /// 4.8 1d1c113d0，GridFightBackBESkillConfig 1406029901 至 1406029903。
+    /// 进入首领节点前，后台赛飞儿的实际充能与花园基础点数合计每满 15 点发放 1 金币。
+    fn grant_cipher_gold(&mut self) {
+        if self.cipher_field().is_some() {
+            let total = u64::from(self.cipher_coins()) + u64::from(self.cipher_bonus_coins());
+            self.coins += (total / 15) as u32;
+        }
     }
 
     /// 预期实际参战的 S2 飞霄所占原场格。前台白厄会在装配时转化其他前台成员。
@@ -117,7 +141,7 @@ impl RunState {
             win_streak: 0,
             streak_bonuses: StreakBonuses::default(),
             battle_effects: route::BattleEffects::default(),
-            feixiao_merit: 0,
+            battle_counters: session::BattleCounters::default(),
             recurring_recruits: Vec::new(),
             health: Health::default(),
             long_campaign: false,
